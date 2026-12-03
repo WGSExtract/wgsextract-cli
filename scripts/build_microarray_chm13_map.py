@@ -180,7 +180,7 @@ class ReferenceSequences:
         self._cache: OrderedDict[str, str] = OrderedDict()
         self._windows: OrderedDict[tuple[str, int], str] = OrderedDict()
         self._verified: set[str] = set()
-        for line in dictionary.read_text().splitlines():
+        for line in dictionary.read_text(encoding="utf-8").splitlines():
             if not line.startswith("@SQ\t"):
                 continue
             fields = dict(field.split(":", 1) for field in line.split("\t")[1:])
@@ -677,7 +677,7 @@ def main() -> None:
     mt_provenance = mitochondrial_artifact(mt, rcrs, native_mt, args.outdir)
     par: list[PARInterval] = []
     y = native.sequence("chrY")
-    for line in args.par_bed.read_text().splitlines():
+    for line in args.par_bed.read_text(encoding="utf-8").splitlines():
         if not line.strip() or line.startswith("#"):
             continue
         chrom, start, end = line.split()[:3]
@@ -770,7 +770,7 @@ def main() -> None:
     manifest = write_site_map(
         rows, source.lengths, native.lengths, args.outdir, provenance
     )
-    print(manifest.read_text(), flush=True)
+    print(manifest.read_text(encoding="utf-8"), flush=True)
 
 
 if __name__ == "__main__":

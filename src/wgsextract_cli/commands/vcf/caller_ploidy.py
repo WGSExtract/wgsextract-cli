@@ -167,7 +167,7 @@ def calling_ploidy(
         ]
     kind, source = ploidy_args(None, None, library, options=None)
     if kind == "--ploidy-file":
-        text = Path(source).read_text()
+        text = Path(source).read_text(encoding="utf-8")
     else:
         from wgsextract_cli.core.ref_library.processing import _ploidy_content
 
@@ -240,12 +240,12 @@ def write_intervals(path: Path, intervals: list[PloidyInterval]) -> str:
     fd, name = tempfile.mkstemp(dir=path.parent, prefix=".policy-")
     temporary = Path(name)
     try:
-        with os.fdopen(fd, "w", newline="\n") as stream:
+        with os.fdopen(fd, "w", encoding="utf-8", newline="\n") as stream:
             stream.write(content)
         try:
             link_new_file(temporary, path)
         except FileExistsError:
-            if path.read_text() != content:
+            if path.read_text(encoding="utf-8") != content:
                 raise WGSExtractError(
                     f"Calling policy input has changed: {path}"
                 ) from None

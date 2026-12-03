@@ -92,7 +92,9 @@ def _gc_fractions(
             )
         queries[f"{t.chrom}:{t.start + 1}-{t.end}"] = _region(t)
     regions = scratch / "gc.regions"
-    regions.write_text("".join(f"{key}\n" for key in queries), newline="\n")
+    regions.write_text(
+        "".join(f"{key}\n" for key in queries), encoding="utf-8", newline="\n"
+    )
     # Read output as a stream: a user-provided interval can cover a chromosome.
     gc: dict[Region, float] = {}
     with tempfile.TemporaryFile(dir=scratch) as seq:

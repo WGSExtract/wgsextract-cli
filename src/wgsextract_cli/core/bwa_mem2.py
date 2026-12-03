@@ -113,7 +113,7 @@ def build_memory(ref: str) -> int:
         fai = Path(ref + ".fai")
         if fai.is_file():
             lengths: dict[str, int] = {}
-            for row in fai.read_text().splitlines():
+            for row in fai.read_text(encoding="utf-8").splitlines():
                 fields = row.split("\t")
                 if (
                     len(fields) != 5

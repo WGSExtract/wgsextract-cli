@@ -104,7 +104,7 @@ def prepare_input(
 ) -> str:
     """Subset and rename the input, expand reference evidence, and keep only GT."""
     regions = str(Path(directory, "pharmcat_regions.bed"))
-    with open(regions) as f:
+    with open(regions, encoding="utf-8") as f:
         bed_lines = [line.split("\t") for line in f if line.strip()]
     pharmcat_chroms = sorted({fields[0] for fields in bed_lines})
     input_chroms = vcf_chromosomes(input_vcf)
@@ -112,7 +112,7 @@ def prepare_input(
     # The regions, in the input's names.
     to_input = dict(chromosome_rename_mapping(pharmcat_chroms, input_chroms))
     local_bed = str(Path(work, "regions.bed"))
-    with open(local_bed, "w", newline="\n") as f:
+    with open(local_bed, "w", encoding="utf-8", newline="\n") as f:
         f.writelines(
             "\t".join([to_input.get(fields[0], fields[0]), *fields[1:]])
             for fields in bed_lines
@@ -130,7 +130,7 @@ def prepare_input(
     )
     if to_pharmcat:
         names = str(Path(work, "names.txt"))
-        with open(names, "w", newline="\n") as f:
+        with open(names, "w", encoding="utf-8", newline="\n") as f:
             f.writelines(f"{source} {target}\n" for source, target in to_pharmcat)
         renamed = str(Path(work, "renamed.vcf.gz"))
         run_command(["bcftools", "annotate", "--rename-chrs", names, "-Oz", "-o",
@@ -153,7 +153,7 @@ def prepare_input(
     # pipeline refuses any VCF that has them as a gVCF.
     header = run_command(["bcftools", "view", "-h", expanded], capture_output=True)
     header_file = str(Path(work, "header.txt"))
-    with open(header_file, "w", newline="\n") as f:
+    with open(header_file, "w", encoding="utf-8", newline="\n") as f:
         f.writelines(
             line + "\n"
             for line in header.stdout.splitlines()
@@ -180,7 +180,7 @@ def label_pgx_calls(
     diplotype is no better than the calls it rests on."""
     regions = str(Path(work, "regions.bed"))
     named: list[tuple[str, int, int, str]] = []
-    with open(regions) as f:
+    with open(regions, encoding="utf-8") as f:
         for line in f:
             fields = line.rstrip("\n").split("\t")
             if len(fields) >= 3:

@@ -181,12 +181,13 @@ def joint_trio_vcf(
                 f"*\t{_read_group_field(a)}\t{s}\n"
                 for a, s in zip(alignments, TRIO_SAMPLES, strict=True)
             ),
+            encoding="utf-8",
             newline="\n",
         )
         sex_lines = [f"{s}\t{x}\n" for s, x in zip(TRIO_SAMPLES, sexes, strict=True)]
         samples = (str(Path(work, "proband.txt")), str(Path(work, "trio.txt")))
-        Path(samples[0]).write_text(sex_lines[0], newline="\n")
-        Path(samples[1]).write_text("".join(sex_lines), newline="\n")
+        Path(samples[0]).write_text(sex_lines[0], encoding="utf-8", newline="\n")
+        Path(samples[1]).write_text("".join(sex_lines), encoding="utf-8", newline="\n")
         logging.info(
             f"Genotyping the trio from their alignments over {len(regions)} "
             f"region(s) with {threads} worker(s); a 30x whole genome takes about an hour with 8."
@@ -263,7 +264,11 @@ def write_isolated_denovo(denovo_vcf: str, out_vcf: str) -> tuple[int, int]:
         ensure_vcf_indexed(out_vcf)
         return 0, len(sites)
     with tempfile.NamedTemporaryFile(
-        "w", suffix=".tsv", dir=str(Path(out_vcf).parent), delete=False
+        "w",
+        encoding="utf-8",
+        suffix=".tsv",
+        dir=str(Path(out_vcf).parent),
+        delete=False,
     ) as targets:
         targets.writelines(f"{c}\t{p}\n" for c, p in isolated)
     try:

@@ -676,7 +676,9 @@ def run_acmg(params: VcfAcmgParams) -> None:
         "criteria": dict(tally.criteria.most_common()),
         "transcript_choice": dict(tally.transcripts.most_common()),
     }
-    summary_path.write_text(json.dumps(summary, indent=1) + "\n", newline="\n")
+    summary_path.write_text(
+        json.dumps(summary, indent=1) + "\n", encoding="utf-8", newline="\n"
+    )
     result.set_details(
         {
             "criteria_not_evaluated": criteria_not_evaluated,

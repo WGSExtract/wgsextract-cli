@@ -36,6 +36,7 @@ def build_artifacts(
         cwd=repo,
         capture_output=True,
         text=True,
+        encoding="utf-8",
         check=True,
     ).stdout.split("\0")
     with tarfile.open(serve / "wgsextract-cli.tar.gz", "w:gz") as tar:
@@ -64,7 +65,9 @@ def stage_cli_release(serve: Path, extension: str, *, interrupt: bool) -> None:
             source.writestr("wgsextract-cli-lab/00-installlab-publication.txt", "")
             for i in range(1500):
                 source.writestr(f"wgsextract-cli-lab/zz-installlab-{i:04}.txt", "")
-    asset.with_name(f"{asset.name}.sha256").write_text(f"{sha256(asset)}\n")
+    asset.with_name(f"{asset.name}.sha256").write_text(
+        f"{sha256(asset)}\n", encoding="utf-8"
+    )
 
 
 class _QuietHandler(http.server.SimpleHTTPRequestHandler):

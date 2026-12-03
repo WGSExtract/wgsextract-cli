@@ -239,7 +239,7 @@ def _ensure_read_group_sample(path: str, sample: str, ref: str) -> None:
     if fixed == lines:
         return
     with tempfile.NamedTemporaryFile(
-        "w", suffix=".sam", dir=str(Path(path).parent), delete=False
+        "w", encoding="utf-8", suffix=".sam", dir=str(Path(path).parent), delete=False
     ) as new_header:
         new_header.write("\n".join(fixed) + "\n")
     try:

@@ -24,7 +24,11 @@ def _gib(n: float) -> str:
 def _cpu_model() -> str:
     try:
         if sys.platform.startswith("linux"):
-            for line in Path("/proc/cpuinfo").read_text(errors="replace").splitlines():
+            for line in (
+                Path("/proc/cpuinfo")
+                .read_text(encoding="utf-8", errors="replace")
+                .splitlines()
+            ):
                 if line.lower().startswith(("model name", "hardware", "cpu model")):
                     return line.split(":", 1)[1].strip()
         elif sys.platform == "darwin":
@@ -32,6 +36,7 @@ def _cpu_model() -> str:
                 ["sysctl", "-n", "machdep.cpu.brand_string"],
                 capture_output=True,
                 text=True,
+                encoding="utf-8",
                 errors="replace",
                 timeout=5,
                 check=False,
@@ -53,6 +58,7 @@ def _install_type() -> str:
                 ["git", "-C", str(root), "rev-parse", "--short", "HEAD"],
                 capture_output=True,
                 text=True,
+                encoding="utf-8",
                 errors="replace",
                 timeout=5,
                 check=False,
@@ -85,7 +91,9 @@ def os_name() -> str:
         if "microsoft" in platform.release().lower():
             text += " (WSL)"
         try:
-            for line in Path("/etc/os-release").read_text().splitlines():
+            for line in (
+                Path("/etc/os-release").read_text(encoding="utf-8").splitlines()
+            ):
                 if line.startswith("PRETTY_NAME="):
                     text += f", {line.split('=', 1)[1].strip(chr(34))}"
         except OSError:

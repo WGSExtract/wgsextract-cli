@@ -128,6 +128,7 @@ def wait_for_ssh(
             ["ssh", *ssh_opts(port), "-l", user, "127.0.0.1", "whoami"],
             capture_output=True,
             text=True,
+            encoding="utf-8",
         )
         if probe.returncode == 0:
             return
@@ -155,6 +156,7 @@ def add_windows_artifacts(serve: Path) -> None:
         cwd=REPO,
         capture_output=True,
         text=True,
+        encoding="utf-8",
         check=True,
     ).stdout.split("\0")
     files = [
@@ -168,6 +170,7 @@ def add_windows_artifacts(serve: Path) -> None:
         input="\0".join(files),
         capture_output=True,
         text=True,
+        encoding="utf-8",
         check=True,
     ).stdout.split("\0")
     crlf = {attrs[i] for i in range(0, len(attrs) - 2, 3) if attrs[i + 2] == "crlf"}
@@ -260,7 +263,7 @@ class WindowsMachine:
         env = {**env, "LAB_RESULTS": self.results_in_guest}
         with tempfile.TemporaryDirectory() as tmp:
             env_file = Path(tmp) / "lab-env.json"
-            env_file.write_text(json.dumps(env))
+            env_file.write_text(json.dumps(env), encoding="utf-8")
             subprocess.run(
                 ["scp", *scp_opts(self.port), "-q", str(env_file),
                  f"{self.admin}@127.0.0.1:{GUEST_LAB}/lab-env.json"],
@@ -303,7 +306,7 @@ def x64_uefi_firmware() -> tuple[Path, Path]:
     dirs = [Path("/etc/qemu/firmware"), qemu_share() / "firmware",
             Path("/usr/share/qemu/firmware")]  # fmt: skip
     for descriptor in sorted(p for d in dirs if d.is_dir() for p in d.glob("*.json")):
-        fw = json.loads(descriptor.read_text())
+        fw = json.loads(descriptor.read_text(encoding="utf-8"))
         mapping = fw.get("mapping", {})
         if (
             "uefi" in fw.get("interface-types", [])
@@ -426,7 +429,7 @@ class QemuWindowsMachine(WindowsMachine):
         self.qmp = qmp_socket()
         self.vm = subprocess.Popen(
             qemu_command(self.disk, vars_fd, self.port, self.qmp, []),
-            stdout=(self.guest.parent / "qemu.log").open("w"),
+            stdout=(self.guest.parent / "qemu.log").open("w", encoding="utf-8"),
             stderr=subprocess.STDOUT,
         )
         log(f"Booting Windows VM {self.name} (ssh port {self.port})...")
@@ -558,7 +561,7 @@ def build_iso(*, use_apt_cache: bool) -> None:
     builds = json.loads(
         subprocess.run(
             ["curl", "-fsSL", f"{UUP_API}/listid.php?search=Windows%2011%20{ARCH}&sortByDate=1"],
-            capture_output=True, text=True, check=True,
+            capture_output=True, text=True, encoding="utf-8", check=True,
         ).stdout
     )["response"]["builds"]  # fmt: skip
     items = builds.values() if isinstance(builds, dict) else builds
@@ -594,7 +597,7 @@ def build_iso(*, use_apt_cache: bool) -> None:
     built = next(p for p in work.iterdir() if p.suffix.lower() == ".iso")
     built.rename(ISO)
     (WIN_DIR / f"win11-{ARCH}.json").write_text(
-        json.dumps({"build": build, "sha256": sha256(ISO)}, indent=2)
+        json.dumps({"build": build, "sha256": sha256(ISO)}, indent=2), encoding="utf-8"
     )
     shutil.rmtree(work)
 
@@ -720,7 +723,7 @@ def prepare(*, use_apt_cache: bool) -> None:
     )
     vm = subprocess.Popen(
         qemu_command(building, vars_fd, port, qmp, [ISO, unattend]),
-        stdout=(WIN_DIR / "prepare-qemu.log").open("w"),
+        stdout=(WIN_DIR / "prepare-qemu.log").open("w", encoding="utf-8"),
         stderr=subprocess.STDOUT,
     )
     try:

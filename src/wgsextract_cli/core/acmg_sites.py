@@ -298,7 +298,7 @@ def _cached(entry: Path) -> SiteDatabase | None:
     if not read_scope.may_follow(entry / META):
         return None
     try:
-        meta = json.loads((entry / META).read_text())
+        meta = json.loads((entry / META).read_text(encoding="utf-8"))
     except (OSError, ValueError):
         return None
     if not isinstance(meta, dict) or not all(
@@ -359,7 +359,9 @@ def _build(
             bytes_read=file.bytes_read - before[0],
             requests=file.source.requests - before[1],
         )
-        (stage / META).write_text(json.dumps(meta, indent=1) + "\n", newline="\n")
+        (stage / META).write_text(
+            json.dumps(meta, indent=1) + "\n", encoding="utf-8", newline="\n"
+        )
         stage.replace(entry)
     except OSError as e:
         # Another run built it meanwhile: use that one.

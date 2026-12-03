@@ -180,7 +180,7 @@ def env_tool(tool: str, env: str, note: str = "") -> list[str]:
 
 
 def write_bed(path: str, regions: Iterable[tuple[str, int, int]]) -> str:
-    with open(path, "w", newline="\n") as f:
+    with open(path, "w", encoding="utf-8", newline="\n") as f:
         f.writelines(f"{chrom}\t{start}\t{end}\n" for chrom, start, end in regions)
     return path
 

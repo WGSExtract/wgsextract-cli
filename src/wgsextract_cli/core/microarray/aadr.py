@@ -56,7 +56,7 @@ def aadr_markers(panel: str, reflib_dir: str | None = None) -> Iterator[AADRMark
         return
     if panel not in {"1240k", "ho", "1240k_ho"}:
         raise ValueError(f"Unknown AADR panel: {panel}")
-    with gzip.open(_MARKERS, "rt") as source:
+    with gzip.open(_MARKERS, "rt", encoding="utf-8") as source:
         for line in source:
             if line.startswith("#"):
                 continue
@@ -139,7 +139,7 @@ def build_aadr_target(
     markers: dict[tuple[str, int], str] = {}
     if base_target:
         opener = gzip.open if base_target.endswith((".gz", ".bgz")) else open
-        with opener(base_target, "rt") as source:
+        with opener(base_target, "rt", encoding="utf-8") as source:
             for line in source:
                 if line.startswith("#") or not line.strip():
                     continue
@@ -177,7 +177,7 @@ def aadr_vcf_nocalls(vcf: str, outdir: str) -> set[tuple[str, int]]:
     """Only invalidate calls: never undo CombinedKit's quality/no-call decisions."""
     seen: dict[tuple[str, int], str] = {}
     rejected: set[tuple[str, int]] = set()
-    with tempfile.TemporaryFile("w+", dir=outdir) as stream:
+    with tempfile.TemporaryFile("w+", encoding="utf-8", dir=outdir) as stream:
         run_command(
             ["bcftools", "query", "-f", "%CHROM\t%POS\t[%TGT]\n", vcf],
             stdout=stream,
@@ -201,7 +201,7 @@ def aadr_vcf_nocalls(vcf: str, outdir: str) -> set[tuple[str, int]]:
 
 def _read_calls(combined_kit: str) -> dict[tuple[str, int], str]:
     calls: dict[tuple[str, int], str] = {}
-    with open(combined_kit) as source:
+    with open(combined_kit, encoding="utf-8") as source:
         for line in source:
             if line.startswith("#") or not line.strip():
                 continue
@@ -248,9 +248,15 @@ def write_aadr_outputs(
     try:
         with contextlib.ExitStack() as stack:
             bed = stack.enter_context(staged[".bed"].open("wb"))
-            bim = stack.enter_context(staged[".bim"].open("w", newline="\n"))
-            geno = stack.enter_context(staged[".geno"].open("w", newline="\n"))
-            snp = stack.enter_context(staged[".snp"].open("w", newline="\n"))
+            bim = stack.enter_context(
+                staged[".bim"].open("w", encoding="utf-8", newline="\n")
+            )
+            geno = stack.enter_context(
+                staged[".geno"].open("w", encoding="utf-8", newline="\n")
+            )
+            snp = stack.enter_context(
+                staged[".snp"].open("w", encoding="utf-8", newline="\n")
+            )
             bed.write(b"\x6c\x1b\x01")
             markers = (
                 aadr_markers(panel, reflib_dir)
@@ -283,8 +289,12 @@ def write_aadr_outputs(
                     f"{marker.position}\t{marker.ref}\t{marker.alt}\n"
                 )
         sex_code = {"U": 0, "M": 1, "F": 2}[sex]
-        staged[".fam"].write_text(f"0 {sample_id} 0 0 {sex_code} -9\n", newline="\n")
-        staged[".ind"].write_text(f"{sample_id}\t{sex}\tUnknown\n", newline="\n")
+        staged[".fam"].write_text(
+            f"0 {sample_id} 0 0 {sex_code} -9\n", encoding="utf-8", newline="\n"
+        )
+        staged[".ind"].write_text(
+            f"{sample_id}\t{sex}\tUnknown\n", encoding="utf-8", newline="\n"
+        )
         for suffix, path in staged.items():
             move_file(path, output_prefix + suffix)
     finally:

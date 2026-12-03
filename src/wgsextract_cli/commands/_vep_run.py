@@ -350,7 +350,7 @@ def _warn_about_cache_gaps(version_dir: Path) -> None:
     without gnomAD columns in them, SIFT and PolyPhen without their
     prediction matrices."""
     try:
-        info = json.loads(Path(version_dir, "info.json").read_text())
+        info = json.loads(Path(version_dir, "info.json").read_text(encoding="utf-8"))
     except (OSError, ValueError):
         info = {}
     gaps = []

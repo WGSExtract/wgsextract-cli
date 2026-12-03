@@ -454,7 +454,9 @@ def _bedcov(
     with tempfile.TemporaryDirectory(dir=configured_temp_directory()) as tmp:
         bed = Path(tmp, "intervals.bed")
         bed.write_text(
-            "".join(f"{c}\t{s - 1}\t{e}\n" for c, s, e in intervals), newline="\n"
+            "".join(f"{c}\t{s - 1}\t{e}\n" for c, s, e in intervals),
+            encoding="utf-8",
+            newline="\n",
         )
         reference = ["--reference", ref] if ref else []
         out = run_command(
@@ -593,7 +595,7 @@ def warn_low_depth(
 def kit_tally(combined_kit: PathInput) -> GenotypeTally:
     """Autosomal genotypes of a CombinedKit (RSID, CHROM, POS, RESULT)."""
     tally = GenotypeTally()
-    with open(combined_kit) as f:
+    with open(combined_kit, encoding="utf-8") as f:
         for line in f:
             if line.startswith("#"):
                 continue

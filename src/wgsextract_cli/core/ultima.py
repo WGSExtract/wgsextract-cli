@@ -100,7 +100,7 @@ def fastq_has_flow_tags(fastq: PathInput) -> bool:
     path = fspath(fastq)
     opener = gzip.open if path.lower().endswith((".gz", ".bgz")) else open
     try:
-        with opener(path, "rt") as handle:
+        with opener(path, "rt", encoding="utf-8") as handle:
             line = handle.readline()
     except (OSError, UnicodeDecodeError):
         return False

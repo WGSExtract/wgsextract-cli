@@ -225,7 +225,7 @@ def _alignment_genotypes(
             f"{Path(aln.path).name} has none of the autosomes; ancestry needs them."
         )
     for n, (contig, rows) in enumerate(by_contig.items()):
-        with (work / f"sites.{n}.tsv").open("w", newline="\n") as f:
+        with (work / f"sites.{n}.tsv").open("w", encoding="utf-8", newline="\n") as f:
             f.writelines(f"{contig}\t{sites.pos[i]}\n" for i in rows)
     regions = {contig: work / f"sites.{n}.tsv" for n, contig in enumerate(by_contig)}
     lookup = _index(
@@ -363,7 +363,7 @@ def vcf_genotypes(
     contigs = vcf_header_chromosomes(header)
     chr_prefix = "chr1" in contigs or "1" not in contigs
     regions = work / "sites.tsv"
-    with regions.open("w", newline="\n") as f:
+    with regions.open("w", encoding="utf-8", newline="\n") as f:
         f.writelines(
             f"{_contig(int(c), chr_prefix)}\t{p}\n"
             for c, p in zip(sites.chrom, sites.pos, strict=True)
@@ -664,7 +664,10 @@ def run_ancestry(params: QcAncestryParams) -> None:
             genotypes.likelihoods,
             bootstrap=params.bootstrap,
         )
-    with atomic_output(table) as staged, open(staged, "w", newline="\n") as f:
+    with (
+        atomic_output(table) as staged,
+        open(staged, "w", encoding="utf-8", newline="\n") as f,
+    ):
         f.write(
             "k\tcomponent\tregion\tproportion\tlower_95\tupper_95\treference_populations\n"
         )

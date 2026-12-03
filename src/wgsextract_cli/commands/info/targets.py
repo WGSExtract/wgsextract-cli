@@ -259,7 +259,9 @@ def target_depths(
     """
     merged = _merged(targets, {name: i for i, name in enumerate(lengths)})
     scratch_bed.write_text(
-        "".join(f"{c}\t{s}\t{e}\n" for c, s, e in merged), newline="\n"
+        "".join(f"{c}\t{s}\t{e}\n" for c, s, e in merged),
+        encoding="utf-8",
+        newline="\n",
     )
     ref = _cram_reference_opts(input_path, reference)
     # -a walks uncovered spans even outside the BED. The histogram fills in
@@ -293,7 +295,9 @@ def _depth_total(
     Nanopore genome) prints only covered bases; their third column is summed.
     """
     bed.write_text(
-        "".join(f"{c}\t{s}\t{e}\n" for c, (s, e) in contigs.items()), newline="\n"
+        "".join(f"{c}\t{s}\t{e}\n" for c, (s, e) in contigs.items()),
+        encoding="utf-8",
+        newline="\n",
     )
     command = [
         "samtools", "depth", "-b", str(bed),

@@ -91,7 +91,7 @@ def read_group_from_name(qname: str) -> tuple[str | None, str | None]:
 def _first_fastq_name(path: str) -> str:
     opener = gzip.open if path.lower().endswith((".gz", ".bgz")) else open
     try:
-        with opener(path, "rt") as handle:
+        with opener(path, "rt", encoding="utf-8") as handle:
             line = handle.readline()
     except (OSError, UnicodeDecodeError) as e:
         raise WGSExtractError(f"Could not read FASTQ {path}: {e}") from e

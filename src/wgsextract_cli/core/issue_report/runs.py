@@ -289,7 +289,9 @@ def batch_names(path: str) -> set[str]:
     """Sample names and input files listed in an ``analyze --batch`` file;
     a batch's errors name its samples."""
     try:
-        with open(Path(path).expanduser(), newline="", errors="replace") as f:
+        with open(
+            Path(path).expanduser(), encoding="utf-8", newline="", errors="replace"
+        ) as f:
             head = f.read(1024)
             f.seek(0)
             try:

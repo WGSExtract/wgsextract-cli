@@ -68,7 +68,7 @@ def _reference_lengths(ref: str) -> dict[str, int]:
     fai = ref + ".fai"
     if not Path(fai).is_file():
         run_command(["samtools", "faidx", ref], capture_output=True)
-    with open(fai) as f:
+    with open(fai, encoding="utf-8") as f:
         rows = (line.split("\t", 2) for line in f if line.strip())
         return {name: int(length) for name, length, _ in rows}
 
@@ -132,7 +132,7 @@ def _prepare_vcf(
             )
             # A file, as names like HLA-A*01:01:01:01 break comma region lists.
             regions_file = str(Path(workdir, "contigs.tsv"))
-            with open(regions_file, "w", newline="\n") as f:
+            with open(regions_file, "w", encoding="utf-8", newline="\n") as f:
                 f.write("".join(f"{c}\t1\t{2**31 - 1}\n" for c in shared))
             view += ["--regions-file", regions_file]
     if not (
@@ -147,7 +147,7 @@ def _prepare_vcf(
     output = ["--threads", threads, "-Ob", "-o", prepared, "--write-index"]
     if mapping:
         map_file = str(Path(workdir, "contigs.txt"))
-        with open(map_file, "w", newline="\n") as f:
+        with open(map_file, "w", encoding="utf-8", newline="\n") as f:
             f.write("".join(f"{src} {dst}\n" for src, dst in mapping))
         rename = ["bcftools", "annotate", "--rename-chrs", map_file, *output, "-"]
         stages = [view + ["-Ou", vcf], rename]
@@ -199,7 +199,10 @@ def _match_ambiguous_ref_bases(vcf: str, ref: str, threads: str, workdir: str) -
     fixed_vcf = str(Path(workdir, "ambiguous.vcf"))
     regions_file = Path(workdir, "candidate_regions.txt")
     fixed_count = 0
-    with open(records_file) as records, open(fixed_vcf, "w", newline="\n") as dest:
+    with (
+        open(records_file, encoding="utf-8") as records,
+        open(fixed_vcf, "w", encoding="utf-8", newline="\n") as dest,
+    ):
         dest.write(header)
         while batch := list(islice(records, 2048)):
             regions = []
@@ -266,7 +269,10 @@ def write_uncalled_mask(
     cmd += (["--include", include] if include else []) + [vcf]
 
     seen: set[str] = set()
-    with tempfile.TemporaryFile() as err, open(out_bed, "w", newline="\n") as bed:
+    with (
+        tempfile.TemporaryFile() as err,
+        open(out_bed, "w", encoding="utf-8", newline="\n") as bed,
+    ):
 
         def gap(chrom: str, beg: int, end: int) -> None:
             lo, hi = bounds[chrom]

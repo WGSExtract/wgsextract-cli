@@ -359,7 +359,7 @@ def _merged_header(
         stem = _samtools_stem(Path(x.path).as_posix())
         # SAM text, named so that samtools' stripping gives back the stem.
         path = folder / f"{stem}.cram"
-        path.write_text(x.header, newline="\n")
+        path.write_text(x.header, encoding="utf-8", newline="\n")
         files.append(path.as_posix())
     return run_command(
         [samtools, "merge", "--no-PG", "-O", "SAM", "-o", "-", *flags, *files],
@@ -589,7 +589,7 @@ def run_merge(params: BamMergeParams) -> None:
                     )
                 else:
                     header_file = Path(scratch, "header.sam")
-                    header_file.write_text(header, newline="\n")
+                    header_file.write_text(header, encoding="utf-8", newline="\n")
                     run_pipeline(
                         [
                             [samtools, "merge", "-u", "-@", threads, "-o", "-"]

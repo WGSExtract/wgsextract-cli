@@ -53,7 +53,9 @@ def _reference_sequence(reference: Path) -> str:
         run_command(["samtools", "faidx", str(reference)])
     contigs = {
         line.split("\t")[0]
-        for line in Path(str(reference) + ".fai").read_text().splitlines()
+        for line in Path(str(reference) + ".fai")
+        .read_text(encoding="utf-8")
+        .splitlines()
     }
     name = next((name for name in Y_NAMES if name in contigs), None)
     if not name:

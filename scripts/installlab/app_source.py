@@ -14,7 +14,7 @@ REPOSITORIES = {"WGSExtract/wgsextract-cli", "WGSExtract/gui-for-cli"}
 
 def github_json(endpoint: str) -> dict[str, Any]:
     payload: dict[str, Any] = json.loads(
-        subprocess.check_output(["gh", "api", endpoint], text=True)
+        subprocess.check_output(["gh", "api", endpoint], text=True, encoding="utf-8")
     )
     return payload
 

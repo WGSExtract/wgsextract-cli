@@ -366,7 +366,7 @@ def _publish(items: list[Input], sketch_dir: Path) -> list[tuple[str, Input, Pat
 
 
 def _read_tsv(path: Path) -> list[dict[str, str]]:
-    with path.open(newline="") as f:
+    with path.open(encoding="utf-8", newline="") as f:
         lines = (line.lstrip("#") if i == 0 else line for i, line in enumerate(f))
         return list(csv.DictReader(lines, delimiter="\t"))
 
@@ -498,7 +498,7 @@ def _pair_row(pair: Pair) -> list[Value]:
 def _ped_rows(ped: str) -> list[list[str]]:
     """A PED/FAM file's rows, tab- or space-separated as PLINK writes them."""
     rows = []
-    with open(ped) as f:
+    with open(ped, encoding="utf-8") as f:
         for number, line in enumerate(f, start=1):
             fields = line.split()
             if not fields or fields[0].startswith("#"):
@@ -522,7 +522,7 @@ def _relate(
     if ped_rows is not None:
         # somalier reads only tab-separated pedigrees.
         ped = work / "expected.ped"
-        ped.write_text("".join("\t".join(row) + "\n" for row in ped_rows), newline="\n")
+        ped.write_text("".join("\t".join(row) + "\n" for row in ped_rows), encoding="utf-8", newline="\n")  # fmt: skip
         command += ["--ped", str(ped)]
     try:
         run_command(

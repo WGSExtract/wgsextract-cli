@@ -370,7 +370,7 @@ def run(args: argparse.Namespace) -> int:
     elif not quiet:
         fields["status"] = "not-quiet"
     write_report(out / "power.txt", fields)
-    with open(out / "power-samples.tsv", "w") as file:
+    with open(out / "power-samples.tsv", "w", encoding="utf-8") as file:
         file.write("end_s\tseconds\tcpu_mj\tgpu_mj\tane_mj\n")
         for s in samples:
             file.write(
@@ -383,7 +383,7 @@ def run(args: argparse.Namespace) -> int:
 
 
 def write_report(path: Path, fields: dict[str, str]) -> None:
-    with open(path, "w") as file:
+    with open(path, "w", encoding="utf-8") as file:
         file.writelines(f"{key}={value}\n" for key, value in fields.items())
 
 

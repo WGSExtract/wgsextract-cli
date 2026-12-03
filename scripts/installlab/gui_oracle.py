@@ -166,7 +166,9 @@ class GuiOracle(Oracle):
         return self.results.joinpath("workload", *parts)
 
     def result_file(self, name: str) -> dict[str, Any]:
-        data: dict[str, Any] = json.loads((self.results / name).read_text())
+        data: dict[str, Any] = json.loads(
+            (self.results / name).read_text(encoding="utf-8")
+        )
         return data
 
     def check_steps(self) -> None:
@@ -194,7 +196,9 @@ class GuiOracle(Oracle):
 
     def check_app_reports(self) -> None:
         try:
-            window = (self.results / self.app.window_file).read_text(errors="replace")
+            window = (self.results / self.app.window_file).read_text(
+                encoding="utf-8", errors="replace"
+            )
         except OSError as e:
             window = repr(e)
         shown = [line for line in window.splitlines() if self.app.window_text in line]
@@ -221,7 +225,9 @@ class GuiOracle(Oracle):
         self.check_setup_alone()
         try:
             report = self.result_file("bundle-report.json")
-            planned = [s["id"] for s in json.loads(PLAN.read_text())["steps"]]
+            planned = [
+                s["id"] for s in json.loads(PLAN.read_text(encoding="utf-8"))["steps"]
+            ]
             statuses = {s.get("id"): s["status"] for s in report["steps"]}
             not_passed = [
                 f"{i}={statuses.get(i)}" for i in planned if statuses.get(i) != "passed"
@@ -253,7 +259,9 @@ class GuiOracle(Oracle):
     def read_timeline(self) -> list[tuple[int, str]] | None:
         """The scenario's timeline.tsv as (milliseconds, event), in time order."""
         try:
-            text = (self.results / "timeline.tsv").read_text(errors="replace")
+            text = (self.results / "timeline.tsv").read_text(
+                encoding="utf-8", errors="replace"
+            )
         except OSError:
             return None
         rows = []
@@ -271,7 +279,9 @@ class GuiOracle(Oracle):
         its stderr.
         """
         try:
-            lines = (self.results / "setup-events.ndjson").read_text(errors="replace")
+            lines = (self.results / "setup-events.ndjson").read_text(
+                encoding="utf-8", errors="replace"
+            )
         except OSError:
             return []
         found = []
@@ -412,7 +422,9 @@ class GuiOracle(Oracle):
 
     def _info_bam(self) -> None:
         info = json.loads(
-            self.output("info", "HG00096.hg19-mini.bam.wgse_info.json").read_text()
+            self.output("info", "HG00096.hg19-mini.bam.wgse_info.json").read_text(
+                encoding="utf-8"
+            )
         )
         ok = (
             info["ref_model_str"].startswith(("GRCh37", "hg19"))
@@ -430,7 +442,7 @@ class GuiOracle(Oracle):
         # The app has no --ref-vcf-tab, so on the rebased mini genome only the
         # kit's format is checkable; genotype concordance is the CLI lab's job.
         kit = self.output("microarray", "HG00096.hg19-mini_23andMe_V5.txt")
-        rows = sum(1 for line in kit.open() if not line.startswith("#"))
+        rows = sum(1 for line in kit.open(encoding="utf-8") if not line.startswith("#"))
         self.record(
             "output.microarray",
             rows > 600_000,
@@ -441,7 +453,9 @@ class GuiOracle(Oracle):
         super().check_state(noise_patterns)
         try:
             installed = set(
-                (self.results / "inventory-after_install.txt").read_text().splitlines()
+                (self.results / "inventory-after_install.txt")
+                .read_text(encoding="utf-8")
+                .splitlines()
             )
         except OSError:
             installed = set()

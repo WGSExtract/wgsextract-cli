@@ -37,7 +37,7 @@ def is_r9(header: str) -> bool:
 
 def catalog_rows(aln: Alignment, caller: str) -> list[str]:
     """The bundled catalog's lines, with contig names as in the input."""
-    text = CATALOG.joinpath(f"{aln.build}.{caller}.bed").read_text()
+    text = CATALOG.joinpath(f"{aln.build}.{caller}.bed").read_text(encoding="utf-8")
     rows = []
     for line in text.splitlines():
         if line.startswith("#"):
@@ -159,10 +159,12 @@ def run_longtr(
         prefix=".longtr_", dir=scratch_parent(aln.outdir)
     ) as work:
         regions = Path(work, "regions.bed")
-        regions.write_text("".join(f"{row}\n" for row in rows), newline="\n")
+        regions.write_text(
+            "".join(f"{row}\n" for row in rows), encoding="utf-8", newline="\n"
+        )
         # One path per line: --bams splits at commas.
         bams = Path(work, "bams.txt")
-        bams.write_text(f"{aln.path}\n", newline="\n")
+        bams.write_text(f"{aln.path}\n", encoding="utf-8", newline="\n")
 
         def call(chrom: str) -> str:
             vcf = str(Path(work, f"{chroms.index(chrom)}.vcf.gz"))
@@ -199,7 +201,7 @@ def run_longtr(
 
 def parse_longtr(vcf: str) -> list[RepeatCall]:
     calls = []
-    with gzip.open(vcf, "rt") as f:
+    with gzip.open(vcf, "rt", encoding="utf-8") as f:
         for line in f:
             if line.startswith("#"):
                 continue
@@ -258,7 +260,9 @@ def run_strkit(
         prefix=".strkit_", dir=scratch_parent(aln.outdir)
     ) as work:
         loci = Path(work, "loci.bed")
-        loci.write_text("".join(f"{row}\n" for row in rows), newline="\n")
+        loci.write_text(
+            "".join(f"{row}\n" for row in rows), encoding="utf-8", newline="\n"
+        )
         ploidy = "XY" if sex == "male" else "XX"
         if x_copies is not None:
             config = Path(work, "ploidy.json")
@@ -294,7 +298,7 @@ def run_strkit(
 
 
 def parse_strkit(report: str) -> list[RepeatCall]:
-    with open(report) as f:
+    with open(report, encoding="utf-8") as f:
         results = json.load(f).get("results", [])
     calls = []
     for locus in results:

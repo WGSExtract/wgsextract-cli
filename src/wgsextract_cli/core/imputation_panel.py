@@ -301,7 +301,7 @@ def glimpse_version() -> str:
 
 def _marker(base: Path) -> dict[str, Any] | None:
     try:
-        marker = json.loads((base / _MARKER).read_text())
+        marker = json.loads((base / _MARKER).read_text(encoding="utf-8"))
     except (OSError, ValueError):
         return None
     return marker if isinstance(marker, dict) else None
@@ -426,7 +426,10 @@ def check_disk(chroms: list[str], reflib: str | None = None) -> None:
 
 def _write_plink_map(gmap: Path, out: Path) -> None:
     """GLIMPSE's ``pos chr cM`` map as Beagle's PLINK ``chr . cM pos``."""
-    with gzip.open(gmap, "rt") as src, out.open("w", newline="\n") as dst:
+    with (
+        gzip.open(gmap, "rt", encoding="utf-8") as src,
+        out.open("w", encoding="utf-8", newline="\n") as dst,
+    ):
         next(src)
         for line in src:
             pos, chrom, cm = line.split()
@@ -444,7 +447,7 @@ def _chunk(base: Path, chrom: str, threads: int, version: str) -> None:
     shutil.rmtree(bins, ignore_errors=True)
     bins.mkdir()
     chunks: list[list[str]] = []
-    for line in chunks_txt.read_text().splitlines():
+    for line in chunks_txt.read_text(encoding="utf-8").splitlines():
         fields = line.split()
         if len(fields) < 4:
             continue
@@ -467,7 +470,9 @@ def _chunk(base: Path, chrom: str, threads: int, version: str) -> None:
         raise WGSExtractError(f"GLIMPSE2_chunk made no chunks for {chrom}.")
     marker = _marker(base) or {}
     marker.update(glimpse=version, chunks=chunks)
-    (base / _MARKER).write_text(json.dumps(marker, indent=1), newline="\n")
+    (base / _MARKER).write_text(
+        json.dumps(marker, indent=1), encoding="utf-8", newline="\n"
+    )
 
 
 def install_chromosome(
@@ -490,7 +495,7 @@ def install_chromosome(
         staged = base / "panel.partial.vcf.gz"
         samples = base / "samples.txt"
         listed = run_command(["bcftools", "query", "-l", raw], capture_output=True)
-        samples.write_text(listed.stdout, newline="\n")
+        samples.write_text(listed.stdout, encoding="utf-8", newline="\n")
         run_pipeline(
             [
                 ["bcftools", "norm", "-m", "-any", "--threads", str(threads),
@@ -514,7 +519,9 @@ def install_chromosome(
             "panel_sha256": _PANEL[chrom][1],
             "map_sha256": _MAPS[chrom],
         }
-        (base / _MARKER).write_text(json.dumps(marker, indent=1), newline="\n")
+        (base / _MARKER).write_text(
+            json.dumps(marker, indent=1), encoding="utf-8", newline="\n"
+        )
     if not installed(chrom, reflib) or (_marker(base) or {}).get("glimpse") != version:
         logging.info(f"Writing GLIMPSE2's binary references for {chrom}")
         _chunk(base, chrom, threads, version)

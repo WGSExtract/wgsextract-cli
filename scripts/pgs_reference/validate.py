@@ -48,7 +48,7 @@ def _built(work: Path, scores: Mapping[str, object]) -> list[str]:
 
 
 def _samples(work: Path) -> list[dict[str, str]]:
-    with (work / "pcs" / "samples.tsv").open() as f:
+    with (work / "pcs" / "samples.tsv").open(encoding="utf-8") as f:
         return list(csv.DictReader(f, delimiter="\t"))
 
 
@@ -85,7 +85,7 @@ def ours(work: Path, targets: list[str]) -> None:
                          "score": float(value), **{f"PC{i}": pcs[i - 1] for i in range(1, 11)}, **a})  # fmt: skip
     for target in targets:
         name, path = target.split("=", 1)
-        data = json.loads(Path(path).read_text())
+        data = json.loads(Path(path).read_text(encoding="utf-8"))
         a = data["ancestry_calibration"]
         pcs = np.array(a["pcs"])
         adjusted = pgs_reference.similarity(reference, pcs)
@@ -96,7 +96,7 @@ def ours(work: Path, targets: list[str]) -> None:
                      **adjusted})  # fmt: skip
     out = work / "validate"
     out.mkdir(exist_ok=True)
-    with (out / "ours.tsv").open("w", newline="") as f:
+    with (out / "ours.tsv").open("w", encoding="utf-8", newline="") as f:
         writer = csv.DictWriter(f, fieldnames=list(rows[0]), delimiter="\t")
         writer.writeheader()
         writer.writerows(rows)
@@ -113,7 +113,7 @@ def phase1(work: Path, scores: Path, samples: list[str]) -> None:
 
     reference = pgs_reference.PgsReference(work / NAME)
     order = [s["IID"] for s in _samples(work)]
-    with (work / "scores" / "panel.afreq").open() as f:
+    with (work / "scores" / "panel.afreq").open(encoding="utf-8") as f:
         freq = {
             r["ID"]: float(r["ALT_FREQS"]) for r in csv.DictReader(f, delimiter="\t")
         }
@@ -121,7 +121,7 @@ def phase1(work: Path, scores: Path, samples: list[str]) -> None:
     with tempfile.TemporaryDirectory(dir=work) as tmp:
         for s in samples:
             keep = Path(tmp) / "keep.txt"
-            keep.write_text(f"{s}\n")
+            keep.write_text(f"{s}\n", encoding="utf-8")
             parts = []
             for name in ("subset", "overlaps"):
                 subprocess.run(["plink2", "--pfile", str(work / name / "panel"), "--keep", str(keep),
@@ -130,7 +130,7 @@ def phase1(work: Path, scores: Path, samples: list[str]) -> None:
                 parts.append(Path(f"{tmp}/{s}.{name}.vcf.gz"))
             head, body = [], set()
             for part in parts:
-                for line in gzip.open(part, "rt"):
+                for line in gzip.open(part, "rt", encoding="utf-8"):
                     if line.startswith("#"):
                         if part == parts[0]:
                             head.append(line)
@@ -141,11 +141,13 @@ def phase1(work: Path, scores: Path, samples: list[str]) -> None:
             rows = sorted(
                 body, key=lambda x: (int(x.split("\t")[0]), int(x.split("\t")[1]))
             )
-            Path(f"{tmp}/{s}.vcf").write_text("".join(head) + "".join(rows))
+            Path(f"{tmp}/{s}.vcf").write_text(
+                "".join(head) + "".join(rows), encoding="utf-8"
+            )
             subprocess.run(["bcftools", "view", "-e", 'TYPE!="snp" && (GT="RR" || GT="mis")',
                             "-Oz", "-o", f"{tmp}/{s}.vcf.gz", f"{tmp}/{s}.vcf"], check=True)  # fmt: skip
         for pgs_id in _built(work, reference.info["scores"]):
-            with (work / "scores" / f"{pgs_id}.rows.tsv").open() as f:
+            with (work / "scores" / f"{pgs_id}.rows.tsv").open(encoding="utf-8") as f:
                 score_rows = list(csv.DictReader(f, delimiter="\t"))
             # The reference's missing genotypes are imputed with panel-wide
             # frequencies (plink2 --read-freq); so are these.
@@ -175,7 +177,9 @@ def phase1(work: Path, scores: Path, samples: list[str]) -> None:
                 print(pgs_id, s, out[f"{pgs_id} {s}"], flush=True)
     print("max abs diff", max(v["abs_diff"] for v in out.values()))
     (work / "validate").mkdir(exist_ok=True)
-    (work / "validate" / "phase1.json").write_text(json.dumps(out, indent=1) + "\n")
+    (work / "validate" / "phase1.json").write_text(
+        json.dumps(out, indent=1) + "\n", encoding="utf-8"
+    )
 
 
 def theirs(work: Path) -> None:
@@ -280,7 +284,7 @@ def theirs(work: Path) -> None:
             ),
         )
     (work / "validate" / "report.json").write_text(
-        json.dumps(report, indent=2, default=str) + "\n"
+        json.dumps(report, indent=2, default=str) + "\n", encoding="utf-8"
     )
 
 

@@ -178,7 +178,7 @@ def _vcf_rows(
         for line in proc.stdout:
             yield line.rstrip("\n").split("\t")
     if proc.returncode:
-        tail = log.read_text(errors="replace").strip()[-500:]
+        tail = log.read_text(encoding="utf-8", errors="replace").strip()[-500:]
         raise CodedError(
             "roh_af_unreadable", f"bcftools couldn't read {source.path.name}: {tail}"
         )

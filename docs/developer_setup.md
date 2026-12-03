@@ -103,9 +103,7 @@ with LongRun(root, name="bench-123", target="wgsextract-cli") as run:
     reference = Path("out/shared/reference.dict")
     pin = Path("scratch/reference.dict.sha256").read_text().strip()
     run.check_sha256(reference, pin)
-    run.check_reference(
-        Path("out/shared/reads.cram"), reference, dictionary=True
-    )
+    run.check_reference(Path("out/shared/reads.cram"), reference, dictionary=True)
     if mode == "full":
         run.require_slice(out / "slice")
     run.stage(mode, ["bash", "scratch/benchmark.sh", mode, str(root)])
@@ -160,6 +158,11 @@ gh pr create --fill
 ```
 
 `just` lists every recipe. Each wraps a `pixi run` task, so `pixi run test` and friends work without `just`.
+
+Use `encoding="utf-8"` for project text files and text subprocess pipes. If an
+external format specifies a different encoding, use that encoding and document
+why. Keep binary streams in binary mode. Ruff's `PLW1514` checks text file opens
+for an explicit encoding.
 
 ### Checks and test data
 

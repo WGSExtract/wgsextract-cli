@@ -166,7 +166,9 @@ def _write_genome_config(example: GenomeExample, example_dir: Path) -> None:
     for file in example.files:
         if file.role in CONFIG_ROLES:
             lines.append(f'{file.role} = "{_filename(file.url_path)}"')
-    (example_dir / GENOME_CONFIG_NAME).write_text("\n".join(lines) + "\n", newline="\n")
+    (example_dir / GENOME_CONFIG_NAME).write_text(
+        "\n".join(lines) + "\n", encoding="utf-8", newline="\n"
+    )
 
 
 def _print_plan(

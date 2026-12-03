@@ -213,7 +213,7 @@ def run_whatshap(
         part = str(Path(work, f"batch{i}.vcf.gz"))
         # A regions file, as `-r` can't parse contig names with ':' (HLA-*).
         regions = str(Path(work, f"batch{i}.regions.txt"))
-        with open(regions, "w", newline="\n") as f:
+        with open(regions, "w", encoding="utf-8", newline="\n") as f:
             f.writelines(f"{contig}\t1\t2147483647\n" for contig in contigs)
         run_command(["bcftools", "view", "-R", regions, "-Oz", "-o", part, vcf])
         parts.append((part, str(Path(work, f"batch{i}.phased.vcf.gz"))))
@@ -374,7 +374,10 @@ def phase_stats(vcf: str) -> PhaseStats:
 
 
 def write_blocks(stats: PhaseStats, path: str) -> None:
-    with safe_output(path) as staged, open(staged, "w", newline="\n") as f:
+    with (
+        safe_output(path) as staged,
+        open(staged, "w", encoding="utf-8", newline="\n") as f,
+    ):
         f.write("contig\tphase_set\tfirst\tlast\tspan_bp\tvariants\n")
         for contig, ps, first, last, sites in stats.blocks:
             f.write(f"{contig}\t{ps}\t{first}\t{last}\t{last - first}\t{sites}\n")
@@ -534,7 +537,7 @@ def haplotag(
         # a contig the VCF lacks (a chr20-only VCF with whole-genome reads); its
         # reads are written untagged.
         contigs = str(Path(work, "contigs.txt"))
-        with open(contigs, "w", newline="\n") as f:
+        with open(contigs, "w", encoding="utf-8", newline="\n") as f:
             f.writelines(
                 line + "\n"
                 for line in _missing_contig_lines(vcf, get_bam_header(reads, ref))
