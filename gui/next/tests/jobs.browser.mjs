@@ -18,11 +18,12 @@ test("Jobs renders live mock progress, confirmation, reconnect and saved results
   const mutations = [];
   page.on("request", (request) => { if (request.method() !== "GET") mutations.push(request.url()); });
 
-  await page.route("**/v1/jobs?detail=1", (route) => route.fulfill({ json: { jobs: [] } }), { times: 1 });
+  await page.route("**/v1/jobs?detail=1", (route) => route.fulfill({ json: { jobs: [] } }));
   await page.goto(`${url}/next/#jobs`);
   await page.getByRole("heading", { name: "No jobs yet" }).waitFor();
   await mkdir(output, { recursive: true });
   await page.screenshot({ path: `${output}/jobs-empty-light.png`, animations: "disabled" });
+  await page.unroute("**/v1/jobs?detail=1");
 
   const running = page.getByRole("region", { name: "Running", exact: true });
   const progress = running.getByRole("progressbar");

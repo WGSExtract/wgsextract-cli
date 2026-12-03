@@ -50,6 +50,6 @@ export const jobsText = {
   pathHelp: "Check the allowed folders before retrying.", settings: "Settings",
   previousJob: "View previous attempt", finishedAt: "Finished", startedAt: "Started",
   diagnostic: "Server diagnostic", unknownDiagnostic: "The server did not include a message.",
-  oldServer: "This CLI provides job status only. Update the CLI for detailed progress and offline reruns.",
+  oldServer: "Update the CLI for detailed progress and offline reruns. You can still stop jobs.",
   finishTime: (time: string) => `Finished ${time}`,
 };

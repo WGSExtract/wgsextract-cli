@@ -339,6 +339,7 @@ def _serve_http(
             ready_json=ready_json,
             bind_url=server.bind_url if not server.loopback else None,
             client_job_ids=True,
+            concurrent_job_events=options.max_connections > 1,
         )
         server.serve_forever()
     except (KeyboardInterrupt, SystemExit):
@@ -358,6 +359,7 @@ def _announce(
     ready_json: bool,
     bind_url: str | None = None,
     client_job_ids: bool = False,
+    concurrent_job_events: bool = False,
 ) -> None:
     """Save the private discovery file and tell the user (on stderr) and, with
     --ready-json, the program that started the server (on stdout) where the
@@ -374,6 +376,7 @@ def _announce(
     if client_job_ids:
         address["client_job_ids"] = True
         address["offline_job_rerun"] = True
+        address["concurrent_job_events"] = concurrent_job_events
     if bind_url is not None:
         address["bind_url"] = bind_url
     write_private_json(discovery, address)

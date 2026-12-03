@@ -163,17 +163,28 @@ test("#2000: Next Jobs requires the shell token and only forwards offline reruns
   });
   await new Promise((resolve) => upstream.listen(0, "127.0.0.1", resolve));
   let canRerun = false;
+  let connected = false;
+  const address = () => ({
+    url: `http://127.0.0.1:${upstream.address().port}/v1`,
+    token: cliToken,
+    offlineJobRerun: canRerun,
+    concurrentJobEvents: false,
+  });
   const manifest = { ...testManifest(), id: "wgs-extract" };
   const { baseURL } = await withTestServer(t, {
     manifest,
     jobServer: {
       async address() {
-        return { url: `http://127.0.0.1:${upstream.address().port}/v1`, token: cliToken, offlineJobRerun: canRerun };
+        connected = true;
+        return address();
       },
+      activeAddress: () => connected ? address() : undefined,
     },
   });
   assert.equal((await fetch(`${baseURL}/api/next/jobs`)).status, 401);
-  assert.deepEqual(await (await apiFetch(baseURL, "/api/next/jobs")).json(), { jobs: [] });
+  assert.equal((await apiFetch(baseURL, "/api/next/jobs")).status, 503);
+  assert.deepEqual(await (await apiFetch(baseURL, "/api/next/jobs?connect=1")).json(), { jobs: [] });
+  assert.equal((await apiFetch(baseURL, "/api/next/jobs/stopped/events")).status, 503);
   const rerun = () => apiFetch(baseURL, "/api/next/jobs/stopped/rerun?resume=1&offline=0", {
     method: "POST",
     headers: { "content-type": "application/json" },

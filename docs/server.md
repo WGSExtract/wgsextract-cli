@@ -279,7 +279,10 @@ curl -H "Authorization: ******" \
   those parameters. `offline=1` sets the new job's network mode to `off`,
   without altering the original parameters or server settings. Desktop
   clients can check for `"offline_job_rerun": true` in HTTP discovery and
-  `--ready-json` before sending offline reruns.
+  `--ready-json` before sending offline reruns. Rerun lineage is kept beside
+  the job record so older versions still read both attempts if you roll back.
+  HTTP discovery also reports `concurrent_job_events`; use job snapshots
+  rather than an event stream if only one connection is available.
 
 - **Queries and jobs.** Quick queries (`info`, `info/chip`, `sample/show`,
   `ref/status`, `ref/library-list`) start at once. Other operations queue: `--max-jobs`

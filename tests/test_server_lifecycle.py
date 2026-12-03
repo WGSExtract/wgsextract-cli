@@ -159,8 +159,13 @@ def test_2000_offline_rerun_checks_current_guards_and_preserves_original(
     other = tmp_path / "other"
     other.mkdir()
     with _serve(tmp_path, [other]) as client:
+        _, saved = client.request("GET", f"/jobs/{again['id']}")
+        assert saved["rerun_of"] == original["id"]
         status, refusal = client.request("POST", f"{path}/rerun?offline=1")
         assert (status, refusal["error"]["code"]) == (403, "path_not_allowed")
+    # Older CLI versions can still read the attempt after a rollback.
+    saved_path = tmp_path / "state" / "jobs" / f"{again['id']}.json"
+    assert "rerun_of" not in json.loads(saved_path.read_text(encoding="utf-8"))
 
 
 @needs_tools("bwa", "samtools")
@@ -285,6 +290,7 @@ def test_serve_command_publishes_its_address_and_cleans_up(tmp_path, work):
         assert proc.stdout is not None
         assert json.loads(proc.stdout.readline()) == info
         assert info["client_job_ids"] is True
+        assert info["concurrent_job_events"] is True
         if sys.platform != "win32":
             assert discovery.stat().st_mode & 0o777 == 0o600
         client = Client(info["url"].removesuffix("/v1"))

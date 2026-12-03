@@ -78,12 +78,8 @@ export function createJobsApi(demo: boolean, getToken: () => string) {
   const path = (id: string) => `/${encodeURIComponent(id)}`;
 
   async function send(suffix: string, method: string, signal?: AbortSignal, lastEventId?: number) {
-    if (!suffix.endsWith("/events")) {
-      const deadline = AbortSignal.timeout(20_000);
-      signal = signal ? AbortSignal.any([deadline, signal]) : deadline;
-    }
     const response = await fetch(`${root}${suffix}`, {
-      method, signal, redirect: "error", cache: "no-store",
+      method, signal: signal ?? AbortSignal.timeout(20_000), redirect: "error", cache: "no-store",
       headers: {
         ...(!demo ? { "x-gfc-token": getToken() } : {}),
         ...(method === "POST" ? { "content-type": "application/json" } : {}),
@@ -98,13 +94,13 @@ export function createJobsApi(demo: boolean, getToken: () => string) {
   }
 
   return {
-    async list(signal: AbortSignal): Promise<Job[]> {
-      const response = await send("?detail=1", "GET", signal);
+    async list(signal: AbortSignal, connect: boolean): Promise<Job[]> {
+      const response = await send(connect && !demo ? "?detail=1&connect=1" : "?detail=1", "GET", signal);
       const data = await response.json() as { jobs: Job[] };
       return data.jobs;
     },
     async get(id: string, signal: AbortSignal): Promise<Job> {
-      return (await send(path(id), "GET", signal)).json();
+      return (await send(path(id) + (demo ? "" : "?connect=1"), "GET", signal)).json();
     },
     async log(id: string, signal: AbortSignal) {
       return (await send(`${path(id)}/log`, "GET", signal)).text();

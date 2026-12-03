@@ -32,9 +32,13 @@ export async function serveNextJobs(
     if (response.destroyed) abort();
     try {
         const upstream = await withCurrentWorkspace(context, async () => {
-            const address = await jobServer.address();
+            const connect = method === "GET" && !action && url.searchParams.get("connect") === "1";
+            const address = connect ? await jobServer.address() : jobServer.activeAddress();
             const base = address && localJobServerURL(address.url);
             if (!address || !base) throw new HttpError(503, "Job server unavailable");
+            if (action === "events" && !address.concurrentJobEvents) {
+                throw new HttpError(503, "Use job snapshots on this CLI.");
+            }
 
             const query = new URLSearchParams();
             if (path === "/jobs") query.set("detail", "1");

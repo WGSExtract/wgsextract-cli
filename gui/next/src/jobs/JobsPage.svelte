@@ -78,7 +78,7 @@
           <strong>{store.updated ? text.disconnected : text.unavailable}</strong>
           {#if store.updated}<p>{text.staleAt(time(store.updated))}</p>{/if}
         </div>
-        <button type="button" class="job-button" onclick={store.refresh}>{text.retry}</button>
+        <button type="button" class="job-button" onclick={store.connect}>{text.retry}</button>
       </div>
     {:else if statusOnly}
       <p class="job-notice" role="status">{text.oldServer}</p>
@@ -101,7 +101,7 @@
               <div class="job-sheet">
                 {#each section.jobs as job (job.id)}
                   <JobCard {job} progress={store.progress(job)} {api}
-                    locked={busy || store.disconnected || statusOnly}
+                    locked={busy || store.disconnected} rerunLocked={busy || store.disconnected || statusOnly}
                     stop={() => void askStop(job)} rerun={(resume) => void act(() => api.rerun(job.id, resume), text.queuedNew)} />
                 {/each}
               </div>

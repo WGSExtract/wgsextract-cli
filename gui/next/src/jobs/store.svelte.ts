@@ -27,7 +27,7 @@ export function createJobsStore(api: JobsApi) {
           jobs.set(id, { ...job, status: event.status });
           stream.abort();
         }
-        void reconcile();
+        void reconcile(false);
       }
     }, last.get(id)).catch(() => {
       if (!stream.signal.aborted) {
@@ -57,10 +57,10 @@ export function createJobsStore(api: JobsApi) {
     for (const id of wanted) if (!streams.has(id)) follow(id);
   }
 
-  function refresh() {
+  function refresh(connect = false) {
     pending ??= (async () => {
       try {
-        const listed = await api.list(scope.signal);
+        const listed = await api.list(scope.signal, connect);
         if (scope.signal.aborted) return;
         const current = new Set(listed.map((job) => job.id));
         for (const id of jobs.keys()) if (!current.has(id)) jobs.delete(id);
@@ -80,21 +80,24 @@ export function createJobsStore(api: JobsApi) {
     return pending;
   }
 
-  function reconcile() {
-    return pending ? pending.then(refresh) : refresh();
+  function reconcile(connect: boolean) {
+    return pending ? pending.then(() => refresh(connect)) : refresh(connect);
   }
 
   return {
     jobs,
     progress: (job: Job) => updates.get(job.id) ?? job.progress,
     setTracking(value: boolean) {
+      const entering = value && !tracking;
       tracking = value;
       syncStreams();
+      if (entering) void reconcile(true);
     },
     get loading() { return loading; },
     get disconnected() { return disconnected; },
     get updated() { return updated; },
-    refresh: reconcile,
+    refresh: () => reconcile(false),
+    connect: () => reconcile(true),
     start() {
       void refresh();
       timer = setInterval(() => void refresh(), 5000);

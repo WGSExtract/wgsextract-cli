@@ -77,6 +77,9 @@ paths or query parameters. The host always asks for an offline rerun and
 refuses it on a CLI that does not advertise support: a saved job can contain
 consent from an earlier session. Downloads still use the server's ordinary
 job queue; the separate download lane is not simulated in an installed build.
+Opening Jobs or a result can start the local CLI server. Background polling
+only uses an already-running session. The renderer falls back to snapshots
+when the CLI cannot serve a long-lived stream without blocking controls.
 
 ## Forms, routes and locale
 

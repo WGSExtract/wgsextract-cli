@@ -5,8 +5,8 @@
   import JobLog from "./JobLog.svelte";
   import { jobsText as text, statusLabel } from "./text.ts";
 
-  let { job, progress, api, locked, stop, rerun }: {
-    job: Job; progress?: Progress; api: JobsApi; locked: boolean;
+  let { job, progress, api, locked, rerunLocked, stop, rerun }: {
+    job: Job; progress?: Progress; api: JobsApi; locked: boolean; rerunLocked: boolean;
     stop: () => void; rerun: (resume: boolean) => void;
   } = $props();
   const running = $derived(job.status === "running");
@@ -59,9 +59,9 @@
     {:else}
       <a class="job-button" href={jobHref(job.id)}>{text.viewResult}</a>
       {#if canResume}
-        <button type="button" class="job-button" disabled={locked} onclick={() => rerun(true)}>{text.resume}</button>
+        <button type="button" class="job-button" disabled={rerunLocked} onclick={() => rerun(true)}>{text.resume}</button>
       {/if}
-      <button type="button" class="job-button" disabled={locked} onclick={() => rerun(false)}>{text.startOver}</button>
+      <button type="button" class="job-button" disabled={rerunLocked} onclick={() => rerun(false)}>{text.startOver}</button>
       {#if canResume}<span class="job-muted">{text.resumeHelp}</span>{/if}
     {/if}
   </div>
