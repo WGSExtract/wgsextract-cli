@@ -8,14 +8,15 @@ import hashlib
 from collections.abc import Iterator
 from pathlib import Path
 
+from wgsextract_cli.core import read_scope
 from wgsextract_cli.core.network_policy import require_download
 from wgsextract_cli.core.ref_library.assets import resolve_reference_library
 from wgsextract_cli.core.ref_library.downloads import download_file
 from wgsextract_cli.core.ref_library.resolver import library_roots
-from wgsextract_cli.core.utils import WGSExtractError
+from wgsextract_cli.core.utils import UsageError, WGSExtractError
 
 FOLDER = "panel"
-_RELEASE = (
+PANEL_RELEASE = (
     "https://github.com/WGSExtract/wgsextract-cli/releases/download/panel-reference-1/"
 )
 MANE_NAME = "mane-grch38-v1.tsv.gz"
@@ -58,11 +59,18 @@ def expected_syn(ref: Path | None) -> tuple[Path, dict[str, float]]:
 
 def _pinned(ref: Path | None, name: str, sha256: str, label: str) -> Path:
     path = panel_asset_path(ref, name)
+    if not read_scope.may_follow(path):
+        raise UsageError(f"Reference asset {path} is outside allowed folders.")
     if not path.is_file():
         require_download(f"{name} at {path} ({label})")
+        for candidate in (path.parent, *panel_staging_paths(path)):
+            if not read_scope.may_follow(candidate):
+                raise UsageError(
+                    f"Reference download path {candidate} is outside allowed folders."
+                )
         path.parent.mkdir(parents=True, exist_ok=True)
         if not download_file(
-            _RELEASE + name,
+            PANEL_RELEASE + name,
             str(path),
             expected_sha256=sha256,
             resolve_release_digest=False,

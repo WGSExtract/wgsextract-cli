@@ -10,7 +10,6 @@ import pytest
 
 from tests.htslib_helpers import bgzip_index, needs_htslib, run_wgsextract
 from wgsextract_cli import api
-from wgsextract_cli.commands.vcf.consensus import is_gvcf
 from wgsextract_cli.core.raw.diploid_codes import (
     decode_diploid_base,
     encode_diploid_pair,
@@ -18,6 +17,7 @@ from wgsextract_cli.core.raw.diploid_codes import (
     parse_fasta_header,
 )
 from wgsextract_cli.core.utils import run_command
+from wgsextract_cli.core.vcf_input import is_gvcf
 
 pytestmark = needs_htslib
 
@@ -158,7 +158,7 @@ def test_gvcf_to_dfna_encodes_all_variant_classes_and_headers(tmp_path: Path) ->
 
     body = "".join(
         [
-            _blk(1, "A", 2),
+            _rec(1, "A", "<X>", "0/0", info="END=2"),  # #1899: legacy block ALT
             _rec(3, "G", "A,<NON_REF>", "0/1"),  # het SNV G/A -> R
             _rec(4, "T", "C,<NON_REF>", "1/1"),  # hom alt T->C
             _rec(5, "A", "C,G,<NON_REF>", "1/2"),  # multiallelic C/G -> S

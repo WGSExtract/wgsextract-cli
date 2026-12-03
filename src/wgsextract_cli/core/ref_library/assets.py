@@ -22,7 +22,10 @@ from wgsextract_cli.core.paths import (
 )
 from wgsextract_cli.core.ref_library.layout import download_dirs
 
-FASTA_EXTENSIONS = (".fa", ".fasta", ".fna", ".fa.gz", ".fasta.gz", ".fna.gz")
+FASTA_EXTENSIONS = (
+    ".fa", ".fasta", ".fna", ".fa.gz", ".fasta.gz", ".fna.gz",
+    ".fa.bgz", ".fasta.bgz", ".fna.bgz",
+)  # fmt: skip
 FASTA_SUFFIX_RE = re.compile(r"\.(fa|fasta|fna)(\.gz)?$", re.IGNORECASE)
 # Genome-wide SNP targets. Not the bootstrap's snps_<build>.vcf.gz: it holds only
 # Y-chromosome SNPs (for Y-DNA work), so a microarray kit made from it is empty.

@@ -46,6 +46,7 @@ def run_report(params: ReportParams) -> None:
         input_file=params.input,
         sources=sources,
         gene_list=params.gene_list,
+        sample=params.sample,
         pgx_context=context,
         cpic=cpic,
     )

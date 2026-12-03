@@ -30,6 +30,6 @@ export function isTauriRuntime(globalInfo: TauriGlobalInfo = globalThis as Tauri
   return Boolean(globalInfo.__WGSEXTRACT_GUI_TAURI__ || globalInfo.__TAURI_INTERNALS__ || globalInfo.__TAURI__);
 }
 
-export function shouldRenderInPageBundleLoader(globalInfo: TauriGlobalInfo = globalThis as TauriGlobalInfo) {
-  return !isTauriRuntime(globalInfo);
+export function shouldRenderInPageBundleLoader(hideBundleLoader: boolean | undefined, globalInfo: TauriGlobalInfo = globalThis as TauriGlobalInfo) {
+  return hideBundleLoader !== true && !isTauriRuntime(globalInfo);
 }

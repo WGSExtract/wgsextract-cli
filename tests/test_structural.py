@@ -165,7 +165,7 @@ def test_delly_1250_finds_deletion_in_later_region(tmp_path, command, bed):
 @pytest.mark.parametrize(
     "region,message",
     [
-        ("chr1:1-10000,chr1:40000-20000", "Invalid interval"),
+        ("chr1:1-10000,chr1:40000-20000", "Invalid region interval"),
         ("chr1:1-10000,chrUn_decoy", "not in the reference"),
         ("chr1:1-10000,chr2", "not in the alignment header"),
         ("chr1:1-10000,chr1:59000-61000", "out of bounds"),

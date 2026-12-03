@@ -1,14 +1,22 @@
+import errno
 import subprocess
+from contextlib import suppress
 from io import TextIOWrapper
 from pathlib import Path
 
 from wgsextract_cli.api.vcf_specs.annotations import VcfRegulatoryParams
-from wgsextract_cli.core import regulatory_data, regulatory_overlap
+from wgsextract_cli.core import regulatory_data, regulatory_overlap, stop
 from wgsextract_cli.core.atomic_output import atomic_output
 from wgsextract_cli.core.dependency_checks import verify_dependencies
 from wgsextract_cli.core.paths import same_path
 from wgsextract_cli.core.results import current_result
-from wgsextract_cli.core.utils import UsageError, WGSExtractError, popen, run_command
+from wgsextract_cli.core.utils import (
+    ToolExecutionError,
+    UsageError,
+    WGSExtractError,
+    popen,
+    run_command,
+)
 
 from .annotation_helpers import annotation_context, record_annotated
 from .basic import vcf_input_handler
@@ -42,15 +50,39 @@ def _annotate(
                 for line in regulatory_overlap.annotate_lines(lines, table, source):
                     writer.stdin.write(line.encode("utf-8", errors="surrogateescape"))
             writer.stdin.close()
-            if reader.wait() != 0 or writer.wait() != 0:
+            reader_code = reader.wait()
+            stop.propagate_child_stop(reader_code)
+            writer_code = writer.wait()
+            stop.propagate_child_stop(writer_code)
+            if reader_code or writer_code:
                 raise WGSExtractError(
                     "Could not read the VCF or compress its annotation output."
                 )
-        except BaseException:
-            reader.kill()
-            writer.kill()
+        except BaseException as error:
+            try:
+                stop.propagate_child_stop(None)
+                if isinstance(error, ValueError):
+                    suspect = reader
+                elif isinstance(error, BrokenPipeError) or (
+                    isinstance(error, OSError) and error.errno == errno.EINVAL
+                ):
+                    # The Windows CRT can report a closed pipe as EINVAL.
+                    suspect = writer
+                else:
+                    raise
+                with suppress(subprocess.TimeoutExpired):
+                    stop.propagate_child_stop(suspect.wait(timeout=1))
+            finally:
+                reader.kill()
+                writer.kill()
+                with suppress(OSError):
+                    writer.stdin.close()
             raise
-    run_command(["tabix", "-p", "vcf", staged])
+    try:
+        run_command(["tabix", "-p", "vcf", staged])
+    except ToolExecutionError as error:
+        stop.propagate_child_stop(error.returncode)
+        raise
 
 
 def run_regulatory(params: VcfRegulatoryParams) -> None:

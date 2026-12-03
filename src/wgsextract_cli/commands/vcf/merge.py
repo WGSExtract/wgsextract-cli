@@ -16,40 +16,65 @@ from wgsextract_cli.core.ref_library.assets import input_stem
 from wgsextract_cli.core.results import current_result, human_output, warn
 from wgsextract_cli.core.utils import UsageError, WGSExtractError, run_command
 from wgsextract_cli.core.variant_files import ensure_vcf_indexed, verify_paths_exist
+from wgsextract_cli.core.variant_sample import indexed_vcf_copy
+from wgsextract_cli.core.vcf_samples import list_samples, vcf_sample_index
 
 from .basic import require_vcf_input, vcf_input_handler
 
 _BGZF_SUFFIXES = (".vcf.gz", ".vcf.bgz")
+_SAMPLE_WHITESPACE = " \t\n\r\v\f"
 
 
-def _samples(vcf: str) -> list[str]:
-    result = run_command(["bcftools", "query", "-l", vcf], capture_output=True)
-    return [line for line in result.stdout.splitlines() if line]
+def _reheader_sample(name: str) -> str:
+    return "".join(f"\\{c}" if c in _SAMPLE_WHITESPACE + "\\" else c for c in name)
 
 
-def merge_vcfs(vcfs: list[str], out_vcf: str) -> list[tuple[str, str]]:
+def merge_vcfs(
+    vcfs: list[str], out_vcf: str, *, selected: str | None = None
+) -> list[tuple[str, str]]:
     """Join single-sample VCFs into one, sorted by position, and index it.
     A part whose sample is named differently (Sniffles names it after the
     file) is renamed to the first part's sample; returns each renamed part
     with the name it had."""
     verify_dependencies(["bcftools", "tabix"])
+    inputs = []
+    for vcf in vcfs:
+        names = list_samples(vcf)
+        multi = len(names) > 1
+        name = names[vcf_sample_index(names, selected if multi else None, path=vcf)]
+        inputs.append((vcf, name, multi))
+    if (
+        any(multi for _, _, multi in inputs)
+        and len({name for _, name, _ in inputs}) > 1
+    ):
+        bindings = ", ".join(f"{vcf}: {name!r}" for vcf, name, _ in inputs)
+        raise UsageError(
+            "The resolved sample must have the same name across inputs when "
+            f"merging multi-sample VCFs ({bindings})."
+        )
     sample = None
     renamed: list[tuple[str, str]] = []
     with tempfile.TemporaryDirectory(dir=Path(out_vcf).parent) as work:
         parts: list[str] = []
-        for index, vcf in enumerate(vcfs):
-            names = _samples(vcf)
-            if len(names) != 1:
-                raise WGSExtractError(
-                    f"Can't merge {vcf}: it has {len(names)} samples, not one."
-                )
+        for index, (vcf, name, multi) in enumerate(inputs):
+            original = vcf
+            if multi:
+                subset = Path(work, f"sample{index}")
+                subset.mkdir()
+                vcf = indexed_vcf_copy(vcf, subset, name, clean_cohort_info=True)
             if sample is None:
-                sample = names[0]
-            elif names[0] != sample:
-                renamed.append((vcf, names[0]))
+                sample = name
+            elif name != sample:
+                renamed.append((original, name))
                 part = str(Path(work, f"part{index}.vcf.gz"))
                 samples_file = Path(work, f"part{index}.samples")
-                samples_file.write_text(f"{sample}\n", encoding="utf-8", newline="\n")
+                rename = sample
+                if any(c in _SAMPLE_WHITESPACE for c in sample):
+                    # A bare name with spaces looks like an old/new pair.
+                    # In pair mode reheader trims the last header field.
+                    old = name.rstrip(_SAMPLE_WHITESPACE)
+                    rename = f"{_reheader_sample(old)}\t{_reheader_sample(sample)}"
+                samples_file.write_text(rename + "\n", encoding="utf-8", newline="\n")
                 run_command(
                     ["bcftools", "reheader", "-s", str(samples_file)]
                     + ["-o", part, vcf]
@@ -161,7 +186,7 @@ def run_vcf_merge(params: VcfMergeParams) -> None:
     Path(output).parent.mkdir(parents=True, exist_ok=True)
     result.expect_output(output)
     logging.info(f"vcf merge: joining {len(vcfs)} VCFs into {output}")
-    for vcf, name in merge_vcfs(vcfs, output):
+    for vcf, name in merge_vcfs(vcfs, output, selected=params.sample):
         warn(
             "merge_sample_renamed",
             f"{Path(vcf).name} names its sample {name!r}; the merged VCF names "

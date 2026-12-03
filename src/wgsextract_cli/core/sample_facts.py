@@ -95,6 +95,8 @@ FACTS: dict[str, FactSpec] = {
             "ancestry",
             "Shares of the 7 continental HGDP+1KG reference components "
             "(qc ancestry; reference proportions, not ethnicity).",
+            # 3: #1900 does not store per-person facts for a shared VCF.
+            version=3,
         ),
     )
 }

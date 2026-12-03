@@ -47,6 +47,7 @@ from wgsextract_cli.core.alignment.metadata import get_bam_header as get_bam_hea
 from wgsextract_cli.core.alignment.profiles import (
     validate_output_profile as validate_output_profile,
 )
+from wgsextract_cli.core.alignment.publication import guard_alignment_output
 from wgsextract_cli.core.alignment.read_counts import (
     alignment_sample as alignment_sample,
 )
@@ -256,15 +257,11 @@ def run(params: RealignParams) -> None:
         _check_long_read_options(job)
     # Reject bad aligner/platform/preset combinations before hours of extraction.
     selected_aligner = align_cmd.select_aligner(job)
-    target = _prepare_alignment_target(job, selected_aligner, dry_run=params.dry_run)
-
     threads, memory = get_resource_defaults(job.threads, job.memory)
     # A URL's output goes to the current directory unless --outdir says.
     outdir = job.outdir or str(
         Path.cwd() if is_url(job.input) else absolute_path(job.input).parent
     )
-    Path(outdir).mkdir(parents=True, exist_ok=True)
-    warn_workload_storage(outdir, target if target and Path(target).is_file() else None)
     # The alignment writes here too, not beside a URL's path.
     job.outdir = outdir
 
@@ -284,6 +281,17 @@ def run(params: RealignParams) -> None:
     journal_output = align_cmd.aligned_output_path(
         outdir, logical_r1, logical_r2, job.format, selected_aligner
     )
+    sources = tuple(
+        p
+        for p in (job.input, job.r1, job.r2, job.input_ref, job.ref)
+        if p and not is_url(p)
+    )
+    guard_alignment_output(journal_output, *sources)
+    target = _prepare_alignment_target(job, selected_aligner, dry_run=params.dry_run)
+    if target:
+        guard_alignment_output(journal_output, target)
+    Path(outdir).mkdir(parents=True, exist_ok=True)
+    warn_workload_storage(outdir, target if target and Path(target).is_file() else None)
     with StepJournal.for_output(journal_output, "realign", policy) as journal:
         _run_steps(
             job,

@@ -154,8 +154,8 @@ function pauseJobRequest(ms: number, signal?: AbortSignal) {
     return delay(ms, undefined, signal ? { signal } : undefined);
 }
 
-export async function cancelJob(address: JobServerAddress, id: string): Promise<void> {
-    const response = await retryJobRequest(() => request(address, "DELETE", `/jobs/${encodeURIComponent(id)}`));
+export async function cancelJob(address: JobServerAddress, id: string, signal?: AbortSignal): Promise<void> {
+    const response = await retryJobRequest(() => request(address, "DELETE", `/jobs/${encodeURIComponent(id)}`, undefined, signal), signal);
     // 409: it had already finished.
     if (!response.ok && response.status !== 409) {
         throw new Error(`Cancelling job ${id}: HTTP ${response.status}`);
@@ -173,9 +173,9 @@ export async function getJob(address: JobServerAddress, id: string, signal?: Abo
 }
 
 /** The job's whole log, or "" when the server has none. */
-export async function jobLog(address: JobServerAddress, id: string): Promise<string> {
+export async function jobLog(address: JobServerAddress, id: string, signal?: AbortSignal): Promise<string> {
     const response = await retryJobRequest(() =>
-        request(address, "GET", `/jobs/${encodeURIComponent(id)}/log?tail=0`));
+        request(address, "GET", `/jobs/${encodeURIComponent(id)}/log?tail=0`, undefined, signal), signal);
     return response.ok ? response.text() : "";
 }
 

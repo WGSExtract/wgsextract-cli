@@ -12,7 +12,7 @@ from pathlib import Path
 import pytest
 from jsonschema import Draft202012Validator
 
-from tests.htslib_helpers import needs_tools
+from tests.htslib_helpers import needs_tools, sam_to_bam
 from wgsextract_cli.cli.dispatch import dispatch_command
 from wgsextract_cli.cli.parser import build_parser, parse_args
 from wgsextract_cli.commands._analyze_workflows import run_discovery_filter
@@ -431,6 +431,31 @@ def test_rare_variant_output_is_labelled(tmp_path):
 
 
 @needs_bcftools
+def test_1900_structural_discovery_excludes_other_participants_calls(tmp_path):
+    source = tmp_path / "family.vcf"
+    source.write_text(
+        "##fileformat=VCFv4.2\n##contig=<ID=chr1,length=50>\n"
+        '##FORMAT=<ID=GT,Number=1,Type=String,Description="Genotype">\n'
+        '##FORMAT=<ID=CN,Number=1,Type=Integer,Description="Copy number">\n'
+        '##ALT=<ID=DEL,Description="Deletion">\n'
+        "#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\tFORMAT\tMOTHER\tCHILD\n"
+        "chr1\t10\t.\tA\t<DEL>\t50\tPASS\t.\tGT:CN\t0/1:1\t0/0:2\n"
+        "chr1\t20\t.\tA\t<DEL>\t50\tPASS\t.\tGT:CN\t0/0:2\t0/1:1\n"
+        "chr1\t30\t.\tA\t<DEL>\t50\tPASS\t.\tGT:CN\t0/0:2\t./.:1\n"
+        "chr1\t40\t.\tA\t<DEL>\t50\tPASS\t.\tGT:CN\t0/1:1\t./.:.\n"
+        "chr1\t45\t.\tA\t<DEL>\t50\tPASS\t.\tGT:CN\t0/0:2\t./1:.\n"
+        "chr1\t46\t.\tA\t<DEL>\t50\tPASS\t.\tGT:CN\t0/1:1\t0/.:.\n"
+    )
+    out = tmp_path / "selected.vcf.gz"
+    with results.collecting(results.CommandResult(command="analyze comprehensive")):
+        assert run_discovery_filter(str(source), "cnv", str(out), sample="CHILD") == 3
+    records = run_command(
+        ["bcftools", "query", "-f", "%POS[\\t%SAMPLE]\\n", out], capture_output=True
+    ).stdout
+    assert records.splitlines() == ["20\tCHILD", "30\tCHILD", "45\tCHILD"]
+
+
+@needs_bcftools
 def test_discovery_report_labels_likely_pathogenic_findings(tmp_path):
     annotated = _vcf(
         tmp_path / "chain_annotated.vcf.gz",
@@ -616,32 +641,74 @@ def test_relabelling_replaces_earlier_labels():
     assert sum("ID=WGSE_CONF," in line for line in twice) == 1
 
 
-def test_multisample_vcfs_are_judged_by_their_first_sample(caplog):
+def test_1900_multisample_confidence_does_not_label_an_unselected_person():
     text = _text(["100 . C T 50 PASS . GT:AD:DP:GQ 0/1:15,15:30:99"])
     text = text.replace("\tS\n", "\tparticipant_a\tT\n").replace(
         ":99\n", ":99\t0/0:30,0:30:99\n"
     )
     t = Thresholds(min_depth=10, high_depth=20, min_gq=20, high_gq=30)
     with results.collecting(results.CommandResult(command="test")):
-        summary = list(label_records(text.splitlines(), t))[-1]
-        (warning,) = results.current_result().warnings
-    assert summary.counts["high"] == 1
-    assert warning.code == "confidence_first_sample_only"
-    assert warning.details["sample"] == "participant_a"
-    # #1726: the first sample's identifier is not logged.
-    (message,) = [r.message for r in caplog.records if "first sample" in r.message]
-    assert "participant_a" not in message
+        with pytest.raises(UsageError, match="--sample"):
+            list(label_records(text.splitlines(), t))
+        lines = list(label_records(text.splitlines(), t, sample="T"))
+    assert lines[-1].findings == []
+    assert lines[-2].endswith("\t0/0:30,0:30:99")
 
 
-def test_multisample_site_totals_are_not_one_samples_evidence():
+@needs_bcftools
+def test_1900_multisample_site_totals_are_not_one_samples_evidence(tmp_path):
     # INFO/DP and DP4 pool both samples: alone they can't vouch for the first.
     text = _text(["100 . C T 50 PASS DP=60;DP4=15,15,15,15 GT:GQ 0/1:99"])
-    text = text.replace("\tS\n", "\tS\tT\n").replace(":99\n", ":99\t0/0:99\n")
+    text = text.replace("\tS\n", "\tS\t^T,other\n").replace(
+        "0/1:99\n", "0/0:99\t0/1:99\n"
+    )
+    text = text.replace(
+        "##fileformat=VCFv4.2\n",
+        '##fileformat=VCFv4.2\n##INFO=<ID=DP,Number=1,Type=Integer,Description="Depth">\n',
+    )
+    source = tmp_path / "family.vcf"
+    source.write_text(text, encoding="utf-8")
+    out = tmp_path / "labelled.vcf.gz"
     t = Thresholds(min_depth=10, high_depth=20, min_gq=20, high_gq=30)
     with results.collecting(results.CommandResult(command="test")):
-        (finding,) = list(label_records(text.splitlines(), t))[-1].findings
+        (finding,) = label_vcf(source, out, t, sample="^T,other").findings
     assert finding.confidence.label == "moderate"
     assert finding.confidence.reasons == ["depth_unknown", "allele_balance_unknown"]
+
+
+@needs_tools("bcftools", "bgzip", "tabix", "samtools")
+def test_1900_joint_confidence_does_not_inherit_the_wrong_participants_freemix(
+    tmp_path,
+):
+    from wgsextract_cli.core.sample_workspace import SampleWorkspace
+
+    (tmp_path / "genome-config.toml").write_text("", encoding="utf-8")
+    bam = sam_to_bam([
+        "@HD\tVN:1.6\tSO:coordinate", "@SQ\tSN:chr1\tLN:50",
+        "@RG\tID:run\tSM:MOTHER",
+        "read\t0\tchr1\t1\t60\t5M\t*\t0\t0\tAAAAA\tIIIII\tRG:Z:run",
+    ], tmp_path / "reads.bam")  # fmt: skip
+    workspace = SampleWorkspace(tmp_path)
+    workspace.record(
+        "contamination", bam, 0.1, method="VerifyBamID2", confidence="high"
+    )
+    joint = tmp_path / "family.vcf"
+    text = _text(["100 . C T 50 PASS . GT:AD:DP:GQ 0/1:15,15:30:99"])
+    joint.write_text(
+        text.replace("\tS\n", "\tCHILD\tMOTHER\n").replace(
+            ":99\n", ":99\t0/1:15,15:30:99\n"
+        ),
+        encoding="utf-8",
+    )
+    thresholds = Thresholds(min_depth=10, high_depth=20, min_gq=20, high_gq=30)
+    with results.collecting(results.CommandResult(command="test")):
+        child = label_vcf(joint, None, thresholds, sample="CHILD", samples=(bam,))
+    assert child.contamination is None
+    assert child.counts["high"] == 1
+    with results.collecting(results.CommandResult(command="test")):
+        mother = label_vcf(joint, None, thresholds, sample="MOTHER", samples=(bam,))
+    assert mother.contamination == 0.1
+    assert mother.counts["moderate"] == 1
 
 
 @needs_bcftools

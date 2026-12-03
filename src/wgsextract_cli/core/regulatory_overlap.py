@@ -6,8 +6,13 @@ from collections.abc import Iterator
 from contextlib import ExitStack, contextmanager
 from pathlib import Path
 
-from wgsextract_cli.core import vcf_build
-from wgsextract_cli.core.utils import WGSExtractError, popen, run_command
+from wgsextract_cli.core import stop, vcf_build
+from wgsextract_cli.core.utils import (
+    ToolExecutionError,
+    WGSExtractError,
+    popen,
+    run_command,
+)
 from wgsextract_cli.core.variant_files import chromosome_aliases
 from wgsextract_cli.core.vcf_header import attributes
 
@@ -56,19 +61,33 @@ def _intervals(table: Path, chrom: str, start: int) -> Iterator[Iterator[Interva
 
         def rows() -> Iterator[Interval]:
             for line in stdout:
-                _, lo, hi, accession, group = line.rstrip("\n").split("\t")
-                yield int(lo), int(hi), accession, group
-            if query.wait() != 0:
+                try:
+                    _, lo, hi, accession, group = line.rstrip("\n").split("\t")
+                    interval = int(lo), int(hi), accession, group
+                except ValueError:
+                    try:
+                        stop.propagate_child_stop(query.wait(timeout=1))
+                    except subprocess.TimeoutExpired:
+                        pass
+                    raise
+                yield interval
+            returncode = query.wait()
+            stop.propagate_child_stop(returncode)
+            if returncode:
                 raise WGSExtractError(
                     f"Could not read SCREEN cCRE intervals on {chrom}."
                 )
 
         try:
             yield rows()
-        finally:
             # A sparse input need not consume the remainder of the chromosome.
+            # Use a distinct status for our own stop, then reap any earlier signal.
             if query.poll() is None:
-                query.terminate()
+                query.kill()
+            stop.propagate_child_stop(query.wait())
+        finally:
+            if query.poll() is None:
+                query.kill()
 
 
 class _Sweep:
@@ -115,9 +134,13 @@ def _annotation(
 def annotate_lines(
     lines: Iterator[str], table: Path, provenance: dict[str, str]
 ) -> Iterator[str]:
-    available = set(
-        run_command(["tabix", "-l", table], capture_output=True).stdout.splitlines()
-    )
+    try:
+        available = set(
+            run_command(["tabix", "-l", table], capture_output=True).stdout.splitlines()
+        )
+    except ToolExecutionError as error:
+        stop.propagate_child_stop(error.returncode)
+        raise
     aliases = vcf_build.primary_grch38_aliases()
     primary = {
         aliases[name.upper()].name: name

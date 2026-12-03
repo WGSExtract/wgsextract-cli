@@ -221,12 +221,21 @@ def _mapping(value: object) -> Mapping[str, Any]:
 
 
 def _phase_set(finding: Mapping[str, Any]) -> tuple[str, str] | None:
-    """(chrom, PS) of a call phased on a known copy; None if unphased."""
+    """(chrom, PS), with one implicit set per contig when PS is missing."""
     variant = _mapping(finding.get("variant"))
-    phase_set = str(variant.get("phase_set") or "")
-    if "|" not in str(variant.get("genotype") or "") or phase_set in ("", "."):
+    genotype = str(variant.get("genotype") or "")
+    # Only use implicit phase where the report records phase-set information.
+    if "|" not in genotype or "/" in genotype or "phase_set" not in variant:
         return None
-    return str(variant.get("chrom") or ""), phase_set
+    phase_set = str(variant.get("phase_set") or "")
+    chrom = str(variant.get("chrom") or "")
+    return (chrom[3:] if chrom.lower().startswith("chr") else chrom), (
+        "" if phase_set == "." else phase_set
+    )
+
+
+def _alleles(genotype: str | None) -> tuple[str, ...] | None:
+    return tuple(sorted(genotype.replace("|", "/").split("/"))) if genotype else None
 
 
 def _state(
@@ -271,13 +280,17 @@ def _kinds(
     fb: Mapping[str, Any],
     a: DeltaFindingStateDocument,
     b: DeltaFindingStateDocument,
+    *,
+    phase_changed: bool,
 ) -> list[FindingChange]:
     kinds: list[FindingChange] = []
     variant = isinstance(fb.get("variant"), Mapping)
-    if variant and (a["genotype"], a["zygosity"], a["phased_with"]) != (
-        b["genotype"],
-        b["zygosity"],
-        b["phased_with"],
+    # Copy labels are local to a phase set. Compare the alleles and the
+    # relationships between findings, not the order of the GT tokens.
+    if variant and (
+        _alleles(a["genotype"]) != _alleles(b["genotype"])
+        or a["zygosity"] != b["zygosity"]
+        or phase_changed
     ):
         kinds.append("genotype_changed")
     review_changed = (
@@ -322,29 +335,73 @@ def _keyed(findings: Sequence[Any]) -> dict[str, Mapping[str, Any]]:
     return keyed
 
 
-def _copies(finding: Mapping[str, Any]) -> set[int]:
-    """Which phased copies (haplotypes) carry an ALT allele."""
-    genotype = str(_mapping(finding.get("variant")).get("genotype") or "")
-    return {i for i, allele in enumerate(genotype.split("|")) if allele not in "0."}
+_PhaseLinks = dict[str, tuple[tuple[str, str], ...]]
+_PhasedCalls = dict[str, tuple[tuple[str, str], list[str]]]
 
 
-def _phase_partners(keyed: Mapping[str, Mapping[str, Any]]) -> dict[str, list[str]]:
-    """Each phased call's partners in its phase set, as 'key cis' or 'key
-    trans': the relationship, not the phase-set id, which may be renumbered."""
-    groups: dict[tuple[str, str], list[str]] = {}
-    for key, finding in keyed.items():
-        if (phase_set := _phase_set(finding)) is not None:
-            groups.setdefault(phase_set, []).append(key)
+def _phased_calls(keyed: Mapping[str, Mapping[str, Any]]) -> _PhasedCalls:
     return {
-        key: sorted(
-            f"{other} "
-            + ("cis" if _copies(keyed[key]) & _copies(keyed[other]) else "trans")
+        key: (phase_set, str(_mapping(finding.get("variant"))["genotype"]).split("|"))
+        for key, finding in keyed.items()
+        if (phase_set := _phase_set(finding)) is not None
+    }
+
+
+def _phase_links(calls: _PhasedCalls) -> dict[str, _PhaseLinks]:
+    """Allele pairs on shared copies, independent of phase-set and copy labels."""
+    groups: dict[tuple[tuple[str, str], int], list[str]] = {}
+    for key, (phase_set, alleles) in calls.items():
+        groups.setdefault((phase_set, len(alleles)), []).append(key)
+    return {
+        key: {
+            other: tuple(sorted(zip(calls[key][1], calls[other][1], strict=True)))
             for other in members
             if other != key
-        )
+        }
         for members in groups.values()
         for key in members
     }
+
+
+def _polyploid_phase_changes(
+    before: _PhasedCalls, after: _PhasedCalls, comparable: set[str]
+) -> set[str]:
+    # Pairwise phase is sufficient for diploid calls, but not for polyploid
+    # calls. Compare all shared loci that stay together in each report.
+    groups: dict[tuple[tuple[str, str], tuple[str, str], int], list[str]] = {}
+    for key in sorted(comparable & before.keys() & after.keys()):
+        (block_a, alleles_a), (block_b, _) = before[key], after[key]
+        if len(alleles_a) > 2 and len(set(alleles_a)) > 1:
+            groups.setdefault((block_a, block_b, len(alleles_a)), []).append(key)
+
+    def haplotypes(calls: _PhasedCalls, members: list[str]) -> list[tuple[str, ...]]:
+        return sorted(zip(*(calls[key][1] for key in members), strict=True))
+
+    return {
+        key
+        for members in groups.values()
+        if len(members) > 2
+        and haplotypes(before, members) != haplotypes(after, members)
+        for key in members
+    }
+
+
+def _phase_partners(links: _PhaseLinks) -> list[str]:
+    return [
+        f"{other} "
+        + (
+            "cis"
+            if any(a not in ("0", ".") and b not in ("0", ".") for a, b in pairs)
+            else "trans"
+        )
+        for other, pairs in sorted(links.items())
+    ]
+
+
+def _same_alleles(fa: Mapping[str, Any], fb: Mapping[str, Any]) -> bool:
+    return _alleles(_mapping(fa.get("variant")).get("genotype")) == _alleles(
+        _mapping(fb.get("variant")).get("genotype")
+    )
 
 
 def _gene_text(gene: Mapping[str, Any] | None) -> str | None:
@@ -395,11 +452,29 @@ def _sections(
     changes: list[DeltaChangeDocument] = []
     for name in [*old, *(n for n in new if n not in old)]:
         a, b = old.get(name) or {}, new.get(name) or {}
-        if not (a.get("findings") or b.get("findings")) and a.get("status") == b.get(
-            "status"
+        status_a, status_b = a.get("status"), b.get("status")
+        # A section can stay ok when one of its sources fails.
+        sources_a, sources_b = _sources(a), _sources(b)
+        commands = sorted(sources_a.keys() | sources_b.keys())
+        change_start = len(changes)
+        for command in commands:
+            source_a = sources_a.get(command, ("", None))[1]
+            source_b = sources_b.get(command, ("", None))[1]
+            if source_a != source_b:
+                changes.append(
+                    DeltaChangeDocument(
+                        area="status",
+                        key=f"{name} {command}",
+                        before=source_a,
+                        after=source_b,
+                    )
+                )
+        if (
+            not (a.get("findings") or b.get("findings"))
+            and status_a == status_b
+            and len(changes) == change_start
         ):
             continue
-        status_a, status_b = a.get("status"), b.get("status")
         section = DeltaSectionDocument(
             section=name,
             title=str(b.get("title") or a.get("title") or name),
@@ -422,21 +497,6 @@ def _sections(
         related = sorted(
             changed & set(resource_releases.SECTION_RESOURCES.get(name, ()))
         )
-        # A section is ok when any of its runs is: a run that failed (or
-        # didn't run) in either report leaves its own findings uncompared.
-        sources_a, sources_b = _sources(a), _sources(b)
-        for command in sorted(sources_a.keys() | sources_b.keys()):
-            status_a = sources_a.get(command, ("", None))[1]
-            status_b = sources_b.get(command, ("", None))[1]
-            if status_a != status_b:
-                changes.append(
-                    DeltaChangeDocument(
-                        area="status",
-                        key=f"{name} {command}",
-                        before=status_a,
-                        after=status_b,
-                    )
-                )
         genes_a, genes_b = _genes(a), _genes(b)
         for gene in sorted(genes_a.keys() | genes_b.keys()):
             if genes_a.get(gene) != genes_b.get(gene):
@@ -448,12 +508,12 @@ def _sections(
                         after=genes_b.get(gene),
                     )
                 )
-        skipped = sorted(
+        skipped = [
             command
-            for command in sources_a.keys() | sources_b.keys()
-            if not sources_a.get(command, (None, None))[1] == "ok"
-            or not sources_b.get(command, (None, None))[1] == "ok"
-        )
+            for command in commands
+            if sources_a.get(command, ("", None))[1] != "ok"
+            or sources_b.get(command, ("", None))[1] != "ok"
+        ]
         section["not_compared"] = skipped
         if skipped:
             section["note"] = (
@@ -465,8 +525,16 @@ def _sections(
             _keyed(a.get("findings") or []),
             _keyed(b.get("findings") or []),
         )
-        partners_a = _phase_partners(before_findings)
-        partners_b = _phase_partners(after_findings)
+        calls_a, calls_b = _phased_calls(before_findings), _phased_calls(after_findings)
+        phase_a, phase_b = _phase_links(calls_a), _phase_links(calls_b)
+        # A partner that disappeared or changed alleles is not evidence that
+        # the surviving finding changed phase.
+        comparable = {
+            key
+            for key in before_findings.keys() & after_findings.keys()
+            if _same_alleles(before_findings[key], after_findings[key])
+        }
+        polyploid_changed = _polyploid_phase_changes(calls_a, calls_b, comparable)
         for key in [
             *before_findings,
             *(k for k in after_findings if k not in before_findings),
@@ -478,14 +546,19 @@ def _sections(
                 shown, sources_b if fb else sources_a
             ) in skipped:
                 continue
-            sa = _state(fa, partners_a.get(key, [])) if fa else None
-            sb = _state(fb, partners_b.get(key, [])) if fb else None
+            links_a, links_b = phase_a.get(key, {}), phase_b.get(key, {})
+            sa = _state(fa, _phase_partners(links_a)) if fa else None
+            sb = _state(fb, _phase_partners(links_b)) if fb else None
             if fa is None or sa is None:
                 kinds: list[FindingChange] = ["added"]
             elif fb is None or sb is None:
                 kinds = ["removed"]
             else:
-                kinds = _kinds(fa, fb, sa, sb)
+                phase_changed = key in polyploid_changed or any(
+                    links_a.get(other) != links_b.get(other)
+                    for other in (links_a.keys() | links_b.keys()) & comparable
+                )
+                kinds = _kinds(fa, fb, sa, sb, phase_changed=phase_changed)
             if not kinds:
                 section["unchanged"] += 1
                 continue

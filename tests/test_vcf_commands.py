@@ -10,7 +10,7 @@ import random
 import shutil
 import subprocess
 from pathlib import Path
-from unittest.mock import MagicMock, patch
+from unittest.mock import patch
 
 import pytest
 
@@ -21,6 +21,7 @@ from tests.htslib_helpers import (
     run_wgsextract,
     write_fasta,
 )
+from tests.http_server import serving
 from wgsextract_cli.core.dependencies import get_tool_path
 from wgsextract_cli.core.utils import UsageError, WGSExtractError
 from wgsextract_cli.main import main
@@ -992,64 +993,6 @@ def test_plain_reference_decompresses_to_removed_temp_dir(tmp_path_factory):
 # --- annotation resources -------------------------------------------------------
 
 
-def _fake_downloads(urls):
-    from wgsextract_cli.core import annotation_resources as ar
-
-    def fake_download(url, dest, *_args):
-        urls.append(url)
-        Path(dest).write_bytes(b"\x1f\x8b data" + ar._BGZF_EOF)
-        return True
-
-    return fake_download
-
-
-def _tabix_query(lines, returncode=0, stderr=""):
-    query = MagicMock()
-    query.stdout = iter(lines)
-    query.stderr.read.return_value = stderr
-    query.wait.return_value = returncode
-    return query
-
-
-def test_spliceai_downloads_hg38_with_its_index_and_hg19_is_optional(tmp_path):
-    from wgsextract_cli.core import annotation_resources as ar
-
-    urls: list[str] = []
-    record = _tabix_query(["Y\t2786855\t.\tC\tA\t.\t.\tSpliceAI=...\n"])
-    with (
-        patch.object(ar, "get_tool_path", return_value="/usr/bin/tabix"),
-        patch.object(ar, "download_file", side_effect=_fake_downloads(urls)),
-        patch.object(
-            ar, "run_command", return_value=MagicMock(stdout="1\n2\nY\n")
-        ) as run,
-        patch.object(ar, "popen", return_value=record) as query,
-    ):
-        # hg19 has no open download; its absence is only a warning.
-        assert ar.download_spliceai(str(tmp_path)) is True
-    hg38 = ar.SPLICEAI_URLS["hg38"]
-    assert urls == [hg38, f"{hg38}.tbi"]  # the data before its index
-    dest = tmp_path / "downloads" / "spliceai_hg38.vcf.gz"
-    run.assert_called_once_with(["tabix", "-l", str(dest)], capture_output=True)
-    assert query.call_args.args[0] == ["tabix", str(dest), "Y"]
-    assert (tmp_path / "downloads" / "spliceai_hg38.vcf.gz.tbi").is_file()
-
-
-def test_spliceai_download_that_fails_its_check_is_removed(tmp_path):
-    from wgsextract_cli.core import annotation_resources as ar
-
-    with (
-        patch.object(ar, "get_tool_path", return_value="/usr/bin/tabix"),
-        patch.object(ar, "download_file", side_effect=_fake_downloads([])),
-        patch.object(ar, "run_command", return_value=MagicMock(stdout="1\nY\n")),
-        # A readable record, then a read error later in the contig.
-        patch.object(
-            ar, "popen", return_value=_tabix_query(["Y\t1\n"], 1, "truncated block")
-        ),
-    ):
-        assert ar.download_spliceai(str(tmp_path)) is False
-    assert os.listdir(tmp_path / "downloads") == []
-
-
 def test_spliceai_without_tabix_downloads_nothing(tmp_path):
     from wgsextract_cli.core import annotation_resources as ar
 
@@ -1064,7 +1007,10 @@ def test_spliceai_without_tabix_downloads_nothing(tmp_path):
 @pytest.mark.skipif(
     not (shutil.which("bgzip") and shutil.which("tabix")), reason="htslib missing"
 )
-def test_spliceai_check_reads_a_real_index(tmp_path):
+@pytest.mark.parametrize("valid_index", [True, False])
+def test_spliceai_checks_downloaded_index_and_hg19_is_optional(
+    tmp_path, monkeypatch, valid_index
+):
     from wgsextract_cli.core import annotation_resources as ar
 
     vcf = tmp_path / "src.vcf"
@@ -1076,27 +1022,22 @@ def test_spliceai_check_reads_a_real_index(tmp_path):
     )
     remote = bgzip_index(vcf)
 
-    def copy(url, dest, *_args):
-        shutil.copy(url, dest)
-        return True
+    data = Path(remote).read_bytes()
+    index = Path(f"{remote}.tbi").read_bytes() if valid_index else b"not an index"
+    with serving(None, {"scores.vcf.gz": data, "scores.vcf.gz.tbi": index}) as server:
+        monkeypatch.setitem(ar.SPLICEAI_URLS, "hg38", server.url_for("scores.vcf.gz"))
+        assert ar.download_spliceai(str(tmp_path / "lib")) is valid_index
+        assert server.get_paths == ["scores.vcf.gz", "scores.vcf.gz.tbi"]
 
-    with (
-        patch.dict(ar.SPLICEAI_URLS, {"hg38": remote, "hg19": None}),
-        patch.object(ar, "download_file", side_effect=copy),
-    ):
-        ar.download_spliceai(str(tmp_path / "lib"))
-    assert (tmp_path / "lib" / "downloads" / "spliceai_hg38.vcf.gz.tbi").is_file()
-
-    # Truncated: the index points past the end of the data.
-    Path(remote).write_bytes(Path(remote).read_bytes()[:40])
-    for name in ("spliceai_hg38.vcf.gz", "spliceai_hg38.vcf.gz.tbi"):
-        (tmp_path / "lib" / "downloads" / name).unlink()
-    with (
-        patch.dict(ar.SPLICEAI_URLS, {"hg38": remote, "hg19": None}),
-        patch.object(ar, "download_file", side_effect=copy),
-    ):
-        ar.download_spliceai(str(tmp_path / "lib"))
-    assert not (tmp_path / "lib" / "downloads" / "spliceai_hg38.vcf.gz").exists()
+    dest = tmp_path / "lib/downloads/spliceai_hg38.vcf.gz"
+    if valid_index:
+        query = subprocess.run(
+            ["tabix", str(dest), "Y"], capture_output=True, check=True, text=True
+        )
+        assert query.stdout.startswith("Y\t200\t")
+    else:
+        assert not dest.exists()
+        assert not Path(f"{dest}.tbi").exists()
 
 
 @pytest.mark.skipif(
@@ -1151,7 +1092,7 @@ def test_resource_download_rejects_html_payload(tmp_path):
 
     with patch.object(ar, "download_file", side_effect=fake_download):
         assert ar.download_alphamissense(str(tmp_path)) is False
-    assert os.listdir(tmp_path / "downloads") == []
+    assert not [p for p in (tmp_path / "downloads").iterdir() if p.suffix != ".guard"]
 
 
 @pytest.mark.skipif(not shutil.which("gzip"), reason="gzip missing")
@@ -1268,7 +1209,7 @@ def test_to_fasta_failure_before_writing_keeps_earlier_output(tmp_path, monkeypa
 
 @needs_bcftools
 def test_to_fasta_masks_sites_missing_from_gvcf(tmp_path):
-    from wgsextract_cli.commands.vcf.consensus import is_gvcf
+    from wgsextract_cli.core.vcf_input import is_gvcf
 
     body = (
         "{c}\t1\t.\tA\t<NON_REF>\t.\tPASS\tEND=100\tGT\t0/0\n"

@@ -647,6 +647,9 @@ def test_1287_null_matches_x_controls_and_counts_haploid_evidence(
         + "".join(variants),
         encoding="utf-8",
     )
+    # #1886: a companion with unspecified sex must not hide the VCF policy.
+    if sex == "XY" and nonpar_gt == "1/1":
+        header = header.replace('Sex="XY"', 'Sex=""')
     gvcf.write_text(
         header
         + columns

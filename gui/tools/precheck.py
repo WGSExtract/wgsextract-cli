@@ -12,6 +12,7 @@ import sys
 import uuid
 from dataclasses import dataclass
 from pathlib import Path
+from typing import Any
 
 CHECK_TIMEOUT_SECONDS = 30
 
@@ -74,45 +75,80 @@ def check_command(label: str, command: list[str], *, cwd: Path) -> CheckResult:
 
 
 def check_npm_dependencies(repo_root: Path) -> CheckResult:
-    npm = shutil.which("npm")
+    app = repo_root / "app"
     repair = (
-        "From the repository root, run 'npm --prefix gui/app ci' to install "
-        "the locked dependencies. Nothing was installed automatically."
+        "From the repository root, run 'npm --prefix gui/app ci --include=dev "
+        "--include=optional' to install the locked dependencies. Nothing was "
+        "installed automatically."
     )
-    if npm is None:
+    if shutil.which("npm") is None:
         return CheckResult(
-            "npm dependencies", False, f"npm not found on PATH. {repair}"
+            "npm dependencies", False, "Install Node.js and ensure npm is on PATH."
         )
     try:
-        result = subprocess.run(
-            [npm, "ls", "--depth=0", "--json", "--offline", "--include=dev"],
-            cwd=repo_root / "app",
-            text=True,
-            capture_output=True,
-            timeout=CHECK_TIMEOUT_SECONDS,
-            check=False,
-        )
-    except (OSError, subprocess.TimeoutExpired) as error:
-        return CheckResult("npm dependencies", False, f"{error}. {repair}")
-    if result.returncode == 0:
+        manifest = read_package_json(app / "package.json")
+        lock = read_package_json(app / "package-lock.json")
+        packages = lock.get("packages")
+        if not isinstance(packages, dict) or not isinstance(packages.get(""), dict):
+            raise ValueError("package-lock.json has no package entries")
+        root = packages[""]
+        for group in ("dependencies", "devDependencies", "optionalDependencies"):
+            required = manifest.get(group, {})
+            if not isinstance(required, dict) or required != root.get(group, {}):
+                raise ValueError("package.json and package-lock.json disagree")
+            for name in required:
+                if f"node_modules/{name}" not in packages:
+                    raise ValueError(f"{name} has no package-lock.json entry")
+        problems = locked_package_problems(app, packages)
+    except (OSError, ValueError) as error:
         return CheckResult(
-            "npm dependencies", True, str(repo_root / "app" / "node_modules")
+            "npm dependencies", False, f"{error}. Restore the checked-in npm manifests."
         )
-    try:
-        report = json.loads(result.stdout)
-    except json.JSONDecodeError:
-        detail = (
-            first_line(result.stderr or result.stdout) or "npm dependency check failed"
-        )
-    else:
-        detail = "; ".join(report.get("problems", [])) or (
-            first_line(result.stderr) or "npm dependency check failed"
-        )
-    return CheckResult(
-        "npm dependencies",
-        False,
-        f"{detail}. {repair}",
-    )
+    if problems:
+        detail = "; ".join(problems)
+        return CheckResult("npm dependencies", False, f"{detail}. {repair}")
+    return CheckResult("npm dependencies", True, str(app / "node_modules"))
+
+
+def read_package_json(path: Path) -> dict[str, Any]:
+    data = json.loads(path.read_text(encoding="utf-8"))
+    if not isinstance(data, dict):
+        raise ValueError(f"{path.name} is not a JSON object")
+    return data
+
+
+def locked_package_problems(app: Path, packages: dict[str, Any]) -> list[str]:
+    problems = []
+    for location, entry in packages.items():
+        if not location:
+            continue
+        parts = location.split("/")
+        if (
+            parts[0] != "node_modules"
+            or any(
+                part in {"", ".", ".."} or "\\" in part or ":" in part for part in parts
+            )
+            or not isinstance(entry, dict)
+            or not isinstance(entry.get("version"), str)
+        ):
+            raise ValueError(f"Invalid lockfile package entry: {location}")
+        version = entry["version"]
+        package = app.joinpath(*parts)
+        try:
+            installed = read_package_json(package / "package.json")
+        except FileNotFoundError:
+            # npm deliberately omits optional packages on unsupported platforms.
+            if not entry.get("optional") or package.exists():
+                problems.append(f"missing: {location} (expected {version})")
+            continue
+        except (OSError, ValueError):
+            problems.append(f"unreadable: {location}/package.json")
+            continue
+        if installed.get("version") != version:
+            problems.append(
+                f"outdated: {location} (installed {installed.get('version')}, expected {version})"
+            )
+    return problems
 
 
 def check_config_directory() -> CheckResult:

@@ -30,7 +30,7 @@ def _vcf(
         + header
         + "".join(f"##contig=<ID={c},length={length}>\n" for c in contigs)
         + '##FILTER=<ID=FAIL,Description="f">\n'
-        '##INFO=<ID=END,Number=1,Type=Integer,Description="e">\n'
+        '##INFO=<Number=1,Type=Integer,Description="e",ID=END>\n'
         '##INFO=<ID=SVTYPE,Number=1,Type=String,Description="s">\n'
         '##ALT=<ID=DEL,Description="d">\n'
         '##FORMAT=<ID=GT,Number=1,Type=String,Description="g">\n'
@@ -137,25 +137,38 @@ def test_1222_declared_gvcf_with_single_base_calls_masks_gaps(tmp_path, header):
     assert seqs == {"chr1:1-5": "NCNTN"}
 
 
-def test_1222_declared_gvcf_with_late_block_masks_gaps(tmp_path):
-    ref = REF * 12
-    # More single-base calls than the fallback probe inspects.
-    body = "".join(_rec(pos, ref[pos - 1], ".", "0/0") for pos in range(1, 2101))
-    body += _rec(2102, "C", "<NON_REF>", "0/0", info="END=2104")
+@pytest.mark.parametrize(
+    ("alt_suffix", "block_alt", "header"),
+    [
+        (
+            ",<NON_REF>",
+            "<NON_REF>",
+            '##ALT=<ID=NON_REF,Description="Any non-reference allele">\n',
+        ),
+        ("", ".", ""),
+    ],
+    ids=["non-ref-no-bands", "block-with-reordered-end-header"],
+)
+def test_1899_late_gvcf_block_masks_uncovered_consensus_bases(
+    tmp_path, alt_suffix, block_alt, header
+):
+    ref = REF * 53
+    body = "".join(
+        _rec(pos, base, ("C" if base == "A" else "A") + alt_suffix, "1/1")
+        for pos, base in enumerate(ref[:10_500], 1)
+    )
+    body += _rec(10_502, "C", block_alt, "0/0", info="END=10504")
     seqs = _to_fasta(
         tmp_path,
         body,
         "--uncalled",
         "auto",
         "--region",
-        "chr1:2100-2106",
-        header=(
-            '##ALT=<ID=NON_REF,Description="Any non-reference allele">\n'
-            "##GVCFBlock0-20=minGQ=0(inclusive),maxGQ=20(exclusive)\n"
-        ),
+        "chr1:10500-10506",
+        header=header,
         seq=ref,
     )
-    assert seqs == {"chr1:2100-2106": "TNCGTNN"}
+    assert seqs == {"chr1:10500-10506": "ANCGTNN"}
 
 
 def test_gvcf_no_call_block_is_masked_whole(tmp_path):
@@ -236,11 +249,12 @@ def test_region_outside_vcf_is_reference_and_unknown_contig_fails(tmp_path):
 
 
 def test_unknown_sample_and_sites_only_vcf_are_rejected(tmp_path):
-    with pytest.raises(WGSExtractError, match="'X' is not in"):
+    with pytest.raises(WGSExtractError, match="no sample named 'X'"):
         _to_fasta(tmp_path, _rec(12, "T", "C", "1/1"), "--sample", "X")
+    ref = tmp_path / "ref.fa"
     vcf = _vcf(tmp_path / "s.vcf.gz", "chr1\t12\t.\tT\tC\t50\tPASS\t.\n", samples=())
-    with pytest.raises(WGSExtractError, match="no genotype columns"):
-        consensus._pick_sample(vcf, None)
+    with pytest.raises(WGSExtractError, match="no samples"):
+        run_wgsextract("vcf", "to-fasta", "--input", vcf, "--ref", str(ref))
 
 
 def test_missing_reference_fails_before_writing(tmp_path):
@@ -413,9 +427,25 @@ def test_1222_structural_variant_end_does_not_mask_uncovered_bases(tmp_path):
     }
 
 
-def test_variant_with_non_ref_symbol_and_end_identifies_gvcf(tmp_path):
-    block = _rec(1, "A", "C,<NON_REF>", "0/1", info="END=1")
-    assert _to_fasta(tmp_path, block, "--uncalled", "auto") == {"chr1": "M" + "N" * 199}
+def test_1899_variant_with_undeclared_non_ref_alt_masks_gaps(tmp_path):
+    body = _rec(1, "A", "<NON_REF>,C", "0/2")
+    assert _to_fasta(tmp_path, body, "--uncalled", "auto") == {"chr1": "M" + "N" * 199}
+
+
+def test_1899_info_key_ending_in_end_does_not_make_reference_block(tmp_path):
+    body = _rec(1, "A", ".", "0/0", info="SVEND=10")
+    header = '##INFO=<ID=SVEND,Number=1,Type=Integer,Description="Another end tag">\n'
+    assert _to_fasta(tmp_path, body, "--uncalled", "auto", header=header) == {
+        "chr1": REF
+    }
+
+
+def test_1899_bcftools_variant_only_alt_declaration_does_not_mask_gaps(tmp_path):
+    header = '##ALT=<ID=*,Description="Represents allele(s) other than observed.">\n'
+    body = _rec(12, "T", "C", "1/1")
+    assert _to_fasta(tmp_path, body, "--uncalled", "auto", header=header) == {
+        "chr1": _with(12, "C")
+    }
 
 
 def test_uncalled_mask_lists_gaps_between_overlapping_records(tmp_path):
@@ -521,13 +551,19 @@ def test_compatible_indel_lookup_crosses_batch_boundary(tmp_path):
 
 
 def test_region_with_thousands_separators_applies_variants(tmp_path):
-    seqs = _to_fasta(tmp_path, _rec(12, "T", "C", "1/1"), "--region", "chr1:1-1,50")
-    assert list(seqs.values()) == [_with(12, "C")[:150]]
+    seq = REF * 10
+    seqs = _to_fasta(
+        tmp_path, _rec(12, "T", "C", "1/1"), "--region", "chr1:1-1,500", seq=seq
+    )
+    assert list(seqs.values()) == [_with(12, "C", seq=seq)[:1500]]
 
 
-def test_region_without_end_runs_to_the_contig_end(tmp_path):
-    seqs = _to_fasta(tmp_path, _rec(12, "T", "C", "1/1"), "--region", "chr1:12")
-    assert list(seqs.values()) == ["C" + REF[12:]]
+@pytest.mark.parametrize(
+    ("region", "expected"), [("chr1:12", "C"), ("chr1:12-", "C" + REF[12:])]
+)
+def test_1895_consensus_distinguishes_one_base_and_open_end(tmp_path, region, expected):
+    seqs = _to_fasta(tmp_path, _rec(12, "T", "C", "1/1"), "--region", region)
+    assert list(seqs.values()) == [expected]
 
 
 def test_iupac_keeps_reference_at_heterozygous_deletion(tmp_path):

@@ -7,6 +7,7 @@ import hashlib
 import json
 import os
 import platform
+import re
 import subprocess
 import sys
 import tempfile
@@ -19,9 +20,12 @@ if __package__ in {None, ""}:
     sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from scripts.ci_certifications import (  # noqa: E402
+    RELEASE_MACOS,
+    RELEASE_TAG_PATTERN,
     WRITERS,
     CertificationTestFailure,
     gh_api,
+    macos_release_description,
     publish_certification,
 )
 from scripts.ci_certify_inputs import validate_environments  # noqa: E402
@@ -69,7 +73,7 @@ def validate_head(pr: dict[str, Any], sha: str, repository: str) -> None:
         raise ValueError("Origin branch does not match HEAD")
 
 
-def pr_head() -> tuple[str, dict[str, Any], str]:
+def certification_repository() -> str:
     remote = json.loads(
         subprocess.check_output(
             ["gh", "repo", "view", "--json", "nameWithOwner,isFork"], text=True
@@ -77,19 +81,28 @@ def pr_head() -> tuple[str, dict[str, Any], str]:
     )
     if remote["isFork"]:
         raise ValueError("Refusing fork repository")
-    repository = remote["nameWithOwner"]
-    number = json.loads(
-        subprocess.check_output(["gh", "pr", "view", "--json", "number"], text=True)
-    )["number"]
-    pr = gh_api(f"repos/{repository}/pulls/{number}")
-    sha = git("rev-parse", "HEAD")
-    validate_head(pr, sha, repository)
+    repository: str = remote["nameWithOwner"]
+    return repository
+
+
+def require_writer(repository: str) -> None:
     user = gh_api("user")["login"]
     if (
         gh_api(f"repos/{repository}/collaborators/{user}/permission").get("permission")
         not in WRITERS
     ):
         raise ValueError("Certification requires repository write permission")
+
+
+def pr_head() -> tuple[str, dict[str, Any], str]:
+    repository = certification_repository()
+    number = json.loads(
+        subprocess.check_output(["gh", "pr", "view", "--json", "number"], text=True)
+    )["number"]
+    pr = gh_api(f"repos/{repository}/pulls/{number}")
+    sha = git("rev-parse", "HEAD")
+    validate_head(pr, sha, repository)
+    require_writer(repository)
     return repository, pr, sha
 
 
@@ -115,6 +128,7 @@ def run_layer(
     workers: int,
     *,
     stream_output: bool = False,
+    clean_pytest_env: bool = False,
 ) -> tuple[str, str]:
     directory = Path("out/certify") / sha / name
     directory.mkdir(parents=True, exist_ok=True)
@@ -186,14 +200,17 @@ def run_layer(
             stream.write(f"\n$ {json.dumps(command)} (cwd={cwd or '.'})\n")
             stream.flush()
             print(f"{name}: {' '.join(command[:7])}", flush=True)
-            env = None
+            env = os.environ.copy() if clean_pytest_env else None
+            if env is not None:
+                env.pop("PYTEST_ADDOPTS", None)
             if (
                 name in {"macos-arm64", "linux-arm64"}
                 and "tests/test_imputation.py" in command
             ):
                 # Imputation must use the verified package, not a GLIMPSE2
                 # already on the certifier's PATH (possibly under Rosetta).
-                env = os.environ.copy()
+                if env is None:
+                    env = os.environ.copy()
                 prefix = Path(".pixi/envs/imputation/bin").resolve()
                 env["PATH"] = f"{prefix}{os.pathsep}{env.get('PATH', '')}"
             try:
@@ -547,11 +564,70 @@ def required_environments(
     return environments
 
 
+def validate_release_tag(repository: str, tag: str, sha: str) -> None:
+    if git("status", "--porcelain", "--untracked-files=all"):
+        raise ValueError("Refusing dirty tree")
+    ref = gh_api(f"repos/{repository}/git/ref/tags/{tag}")["object"]
+    if ref["type"] == "tag":
+        ref = gh_api(f"repos/{repository}/git/tags/{ref['sha']}")["object"]
+    if ref["type"] != "commit" or ref["sha"] != sha or git("rev-parse", "HEAD") != sha:
+        raise ValueError(f"Checkout must match the pushed release tag {tag}")
+
+
+def certify_release_tag(tag: str, workers: int) -> None:
+    if not re.fullmatch(RELEASE_TAG_PATTERN, tag):
+        raise ValueError("Expected a release tag vX.Y.Z")
+    if host_platform() != RELEASE_MACOS:
+        raise ValueError("Release tag certification requires native macOS ARM64")
+    repository = certification_repository()
+    sha = git("rev-parse", "HEAD")
+    validate_release_tag(repository, tag, sha)
+    require_writer(repository)
+
+    def operation() -> tuple[str, str]:
+        validate_environments(
+            required_environments(RELEASE_MACOS, RELEASE_MACOS, True, "all")
+        )
+        pixi = ["pixi", "run", "--no-install"]
+        commands = [
+            *platform_commands(RELEASE_MACOS, "all", False),
+            [*pixi, "package-smoke"],
+            [
+                *pixi,
+                "wgsextract",
+                "benchmark",
+                "--dataset",
+                "real",
+                "--profile",
+                "smoke",
+            ],
+            [
+                *pixi,
+                "pytest",
+                "tests/test_smoke_real_full.py",
+                "--ci-require-real-data",
+            ],
+        ]
+        summary, log = run_layer(
+            RELEASE_MACOS, commands, sha, workers, clean_pytest_env=True
+        )
+        validate_release_tag(repository, tag, sha)
+        return macos_release_description(tag, summary), log
+
+    summary, log = publish_certification(repository, sha, RELEASE_MACOS, operation)
+    print(f"{RELEASE_MACOS}: {summary} (log {log})")
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument("--platform-only", action="store_true")
     mode.add_argument("--generic-only", action="store_true")
+    mode.add_argument(
+        "--release-tag",
+        metavar="vX.Y.Z",
+        help="Certify this release tag on native macOS ARM64.",
+    )
     parser.add_argument("--remote", metavar="ALIAS_OR_PLATFORM")
     parser.add_argument("--remote-config", type=Path, default=Path("config.toml"))
     parser.add_argument(
@@ -561,6 +637,11 @@ def main() -> None:
     )
     parser.add_argument("--workers", type=int, choices=range(1, 5), default=4)
     args = parser.parse_args()
+    if args.release_tag:
+        if args.remote or args.prepared_only:
+            parser.error("--release-tag runs on the local macOS certification host")
+        certify_release_tag(args.release_tag, args.workers)
+        return
     repository, pr, sha = pr_head()
     if args.remote:
         from scripts.ci_certify_remote import certify_remote

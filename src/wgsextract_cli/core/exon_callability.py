@@ -281,12 +281,12 @@ def bundled_model(build: str) -> ExonModel:
     return _parse_model(name, data.read_bytes(), build)
 
 
-def load_model(path: Path) -> ExonModel:
+def load_model(path: Path, *, build: str | None = None) -> ExonModel:
     try:
         data = path.read_bytes()
     except OSError as error:
         raise UsageError(f"Cannot read exon model {path}: {error}") from error
-    return _parse_model(path.name, data, None)
+    return _parse_model(path.name, data, build)
 
 
 def contig_names(model: ExonModel, lengths: Mapping[str, int]) -> dict[str, str]:

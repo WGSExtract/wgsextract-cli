@@ -1,6 +1,7 @@
 """Regression tests for the GUI development precheck."""
 
 import json
+import os
 import shutil
 import subprocess
 import sys
@@ -13,10 +14,25 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 import precheck
 
 
+REPAIR = "npm --prefix gui/app ci --include=dev --include=optional"
+
+
+def write_npm_project(
+    app: Path, manifest: dict[str, object], packages: dict[str, dict[str, object]]
+) -> None:
+    (app / "package.json").write_text(json.dumps(manifest), encoding="utf-8")
+    (app / "package-lock.json").write_text(
+        json.dumps({"lockfileVersion": 3, "packages": {"": manifest, **packages}}),
+        encoding="utf-8",
+    )
+
+
 @unittest.skipUnless(shutil.which("npm"), "npm is required")
 class NpmDependenciesTests(unittest.TestCase):
-    def test_missing_or_stale_dependency_is_reported_before_gui_build(self) -> None:
-        with tempfile.TemporaryDirectory() as temporary:
+    def test_issue_1945_missing_or_stale_locked_dependency_blocks_gui_build(
+        self,
+    ) -> None:
+        with tempfile.TemporaryDirectory(prefix="GUI source ") as temporary:
             root = Path(temporary)
             app = root / "app"
             app.mkdir()
@@ -25,17 +41,26 @@ class NpmDependenciesTests(unittest.TestCase):
             (typescript / "package.json").write_text(
                 json.dumps({"name": "typescript", "version": "7.0.2"})
             )
-            (app / "package.json").write_text(
-                json.dumps(
-                    {
-                        "name": "dependency-preflight-regression",
+            write_npm_project(
+                app,
+                {
+                    "name": "dependency-preflight-regression",
+                    "dependencies": {"smol-toml": "^1.6.0"},
+                    "devDependencies": {"typescript": "^7.0.0"},
+                },
+                {
+                    "node_modules/smol-toml": {"version": "1.9.1"},
+                    "node_modules/typescript": {"version": "7.0.2"},
+                    "node_modules/optional-platform-tool": {
                         "version": "1.0.0",
-                        "dependencies": {"smol-toml": "^1.6.0"},
-                        "devDependencies": {"typescript": "^7.0.0"},
-                    }
-                )
+                        "optional": True,
+                        "os": ["!win32", "!linux", "!darwin"],
+                    },
+                },
             )
-            for version in (None, "1.5.0", "1.6.0"):
+            lockfile = app / "package-lock.json"
+            locked = lockfile.read_bytes()
+            for version in (None, "1.5.0", "1.6.0", "1.9.1"):
                 with self.subTest(installed_version=version):
                     if version is not None:
                         package = app / "node_modules" / "smol-toml"
@@ -44,22 +69,46 @@ class NpmDependenciesTests(unittest.TestCase):
                             json.dumps({"name": "smol-toml", "version": version})
                         )
                     result = precheck.check_npm_dependencies(root)
-                    self.assertEqual(result.passed, version == "1.6.0", result.detail)
+                    self.assertEqual(result.passed, version == "1.9.1", result.detail)
                     if not result.passed:
                         self.assertIn("smol-toml", result.detail)
-                        self.assertIn("npm --prefix gui/app ci", result.detail)
             (typescript / "package.json").unlink()
             typescript.rmdir()
-            with patch.dict("os.environ", {"NODE_ENV": "production"}):
+            with patch.dict(os.environ, {"NODE_ENV": "production"}):
                 result = precheck.check_npm_dependencies(root)
             self.assertFalse(result.passed)
             self.assertIn("typescript", result.detail)
-            self.assertFalse((app / "package-lock.json").exists())
+            self.assertIn(REPAIR, result.detail)
+            self.assertEqual(lockfile.read_bytes(), locked)
 
-    def test_gui_run_commands_fail_with_repair_instructions_without_building(
+    def test_issue_1945_missing_nested_locked_dependency_blocks_gui_build(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            app = root / "app"
+            direct = app / "node_modules" / "@example" / "tool"
+            direct.mkdir(parents=True)
+            (direct / "package.json").write_text(
+                '{"version":"1.0.0"}', encoding="utf-8"
+            )
+            write_npm_project(
+                app,
+                {"devDependencies": {"@example/tool": "1.0.0"}},
+                {
+                    "node_modules/@example/tool": {"version": "1.0.0"},
+                    "node_modules/@example/tool/node_modules/helper": {
+                        "version": "2.0.0"
+                    },
+                },
+            )
+            result = precheck.check_npm_dependencies(root)
+            self.assertFalse(result.passed)
+            self.assertIn("node_modules/helper", result.detail)
+            self.assertIn(REPAIR, result.detail)
+
+    def test_issue_1945_run_commands_fail_with_repair_instructions_without_building(
         self,
     ) -> None:
-        with tempfile.TemporaryDirectory() as temporary:
+        with tempfile.TemporaryDirectory(prefix="GUI source ") as temporary:
             root = Path(temporary)
             tools = root / "tools"
             tools.mkdir()
@@ -67,16 +116,14 @@ class NpmDependenciesTests(unittest.TestCase):
             app.mkdir()
             for script in ("tasks.py", "precheck.py"):
                 shutil.copyfile(Path(precheck.__file__).parent / script, tools / script)
-            (app / "package.json").write_text(
-                json.dumps(
-                    {
-                        "name": "dependency-preflight-regression",
-                        "dependencies": {"smol-toml": "^1.6.0"},
-                        "scripts": {
-                            "dev": "node -e \"console.log('BUILD_STARTED')\" --"
-                        },
-                    }
-                )
+            write_npm_project(
+                app,
+                {
+                    "name": "dependency-preflight-regression",
+                    "dependencies": {"smol-toml": "^1.6.0"},
+                    "scripts": {"dev": "node -e \"console.log('BUILD_STARTED')\" --"},
+                },
+                {"node_modules/smol-toml": {"version": "1.6.0"}},
             )
             for target in ("dev", "browser", "web"):
                 with self.subTest(target=target):
@@ -90,7 +137,7 @@ class NpmDependenciesTests(unittest.TestCase):
                     )
                     self.assertEqual(result.returncode, 1)
                     self.assertIn("smol-toml", result.stderr)
-                    self.assertIn("npm --prefix gui/app ci", result.stderr)
+                    self.assertIn(REPAIR, result.stderr)
                     self.assertNotIn("BUILD_STARTED", result.stdout)
             self.assertFalse((app / "node_modules").exists())
             package = app / "node_modules" / "smol-toml"

@@ -65,7 +65,7 @@ def _indexes(path: Path) -> list[Path]:
     ]
     alternate = {".bam": ".bai", ".cram": ".crai"}.get(path.suffix.lower())
     if alternate:
-        indexes.append(path.with_suffix(alternate))
+        indexes.extend((path.with_suffix(alternate), path.with_suffix(".csi")))
     return indexes
 
 
@@ -92,6 +92,12 @@ def atomic_output(
     published: list[Path] = []
     previous = Path(f"{staged}.previous")
     replaced = False
+    indexes = _indexes(final) if retire_indexes else []
+    owned_indexes = set(indexes)
+    if retire_indexes and final.suffix.lower() in (".bam", ".cram"):
+        from wgsextract_cli.core.alignment.publication import retired_alignment_indexes
+
+        owned_indexes = set(retired_alignment_indexes(final))
     try:
         yield str(staged)
         if not staged.is_file():
@@ -132,8 +138,8 @@ def atomic_output(
                         Path(f"{previous}.identity").write_text(
                             json.dumps(identity), encoding="ascii", newline="\n"
                         )
-            for number, index in enumerate(_indexes(final) if retire_indexes else []):
-                if index.exists() or index.is_symlink():
+            for number, index in enumerate(indexes):
+                if index in owned_indexes and (index.exists() or index.is_symlink()):
                     backup = Path(f"{staged}.previous-{number}{index.suffix}")
                     os.replace(index, backup)
                     retired.append((index, backup))
@@ -236,6 +242,8 @@ def publish_output_set(
     checkpoint: Callable[[], None] | None = None,
     finalize: Callable[[], None] | None = None,
     preserve_permissions: bool = True,
+    allow_empty: bool = False,
+    retain_staged_on_error: bool = False,
 ) -> None:
     """Publish validated files staged on the destination volume.
 
@@ -244,6 +252,8 @@ def publish_output_set(
     are being replaced or removed. If supplied, ``finalize`` runs before
     backups are discarded, so its failure also rolls back the output set.
     Pass ``preserve_permissions=False`` to keep the staging mode and ACLs.
+    Pass ``allow_empty=True`` when an empty output is valid.
+    Pass ``retain_staged_on_error=True`` to recover inputs for a later retry.
     """
     files = list(staged_to_final.items())
     if files:
@@ -259,6 +269,8 @@ def publish_output_set(
                 checkpoint,
                 finalize,
                 preserve_permissions,
+                allow_empty,
+                retain_staged_on_error,
             )
 
 
@@ -304,6 +316,8 @@ def _publish_output_set(
     checkpoint: Callable[[], None] | None,
     finalize: Callable[[], None] | None,
     preserve_permissions: bool,
+    allow_empty: bool,
+    retain_staged_on_error: bool,
 ) -> None:
     from wgsextract_cli.core.utils import WGSExtractError
 
@@ -314,7 +328,9 @@ def _publish_output_set(
         *sources,
     ]:
         staged = sources.get(final)
-        if staged is not None and (not staged.is_file() or not staged.stat().st_size):
+        if staged is not None and (
+            not staged.is_file() or (not allow_empty and not staged.stat().st_size)
+        ):
             raise WGSExtractError(f"Output writer did not produce a nonempty {final}")
         try:
             info = final.lstat()
@@ -353,7 +369,10 @@ def _publish_output_set(
             # Cancellation can arrive just after a rename returns.
             for staged, final in reversed(publishing):
                 if not staged.exists():
-                    final.unlink(missing_ok=True)
+                    if retain_staged_on_error:
+                        final.replace(staged)
+                    else:
+                        final.unlink(missing_ok=True)
             for final, backup in reversed(retired):
                 if os.path.lexists(backup):
                     backup.replace(final)

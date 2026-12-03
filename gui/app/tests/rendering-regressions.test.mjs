@@ -19,7 +19,7 @@ test("hydrates whitespace-only row metadata as empty", () => {
   assert.equal(rows[0].status, undefined);
 });
 
-const wgsPages = ["fastq", "info-bam", "vcf", "raw", "extract-fastq", "extract", "extract-vcf", "extract-raw", "gene-bed", "workflows", "settings", "library", "datasets"]
+const wgsPages = ["fastq", "info-bam", "vcf", "raw", "extract-fastq", "extract", "extract-vcf", "extract-raw", "workflows", "settings", "library", "datasets"]
   .map((id) => JSON.parse(readFileSync(new URL(`../../examples/WGSExtract/pages/${id}.json`, import.meta.url), "utf8")));
 const wgsManifest = { pages: wgsPages };
 
@@ -161,7 +161,7 @@ test("#1721: rendered extraction sends associated scope only to Y and Y+MT, with
   const { createInitialState, state } = await import("../dist/web/src/client/state.js");
   const { renderPage } = await import("../dist/web/src/client/view/page.js");
   const extract = wgsPages.find((page) => page.id === "extract");
-  const sections = extract.sections.filter(({ id }) => ["extract-inputs", "extract-formats"].includes(id));
+  const sections = extract.sections.filter(({ id }) => id === "extract-inputs");
   const english = parseFlatToml(readFileSync(new URL("../../examples/WGSExtract/strings/strings.en.toml", import.meta.url), "utf8"));
   const manifest = localizeManifest({ pages: [{ ...extract, sections }] }, english);
   const [page] = manifest.pages;
@@ -184,10 +184,11 @@ test("#1721: rendered extraction sends associated scope only to Y and Y+MT, with
   };
   const basic = render();
   assert.match(basic.html, /Include Y-associated contigs/);
+  assert.ok(basic.html.indexOf("data-check-group=\"extract_formats\"") < basic.html.indexOf("data-action-id=\"region-mt\""));
   assert.ok(!args(basic, "region-y").includes(flag));
 
   state.uiMode = "advanced";
-  state.toggledSections.add("extract/extract-inputs");
+  state.sectionExpansion["extract/extract-inputs"] = true;
   state.checkedOptions.extract_poz = new Set(["--poz"]);
   state.checkedOptions.extract_ybrowse = new Set(["--ybrowse"]);
   assert.deepEqual(args(render(), "region-y").slice(-2), ["--poz", "--ybrowse"]);
@@ -316,8 +317,8 @@ test("WGSExtract BAM Information puts Viewer after Detailed Info, and Coverage h
       labels: { actionMissingInputsFormat: "Missing: %{inputs}", actionUnavailableTitle: "Unavailable" },
     });
     if (uiMode === "advanced") {
-      state.toggledSections.add("info-bam/info-commands");
-      state.toggledSections.add("info-bam/coverage");
+      state.sectionExpansion["info-bam/info-commands"] = true;
+      state.sectionExpansion["info-bam/coverage"] = true;
     }
     const html = renderSection(section, page);
     const rowsOf = (markup) => [...markup.matchAll(/<div class="action-row">([\s\S]*?)<\/div>/g)].map(([, body]) =>

@@ -31,8 +31,11 @@ from wgsextract_cli.core.dependency_checks import verify_dependencies
 from wgsextract_cli.core.native_support import is_arm64_docker_host, require_native_tool
 from wgsextract_cli.core.output_checks import warn_if_no_variants
 from wgsextract_cli.core.paths import absolute_path
+from wgsextract_cli.core.ref_library.assets import read_fai_lengths
 from wgsextract_cli.core.region_selection import (
+    is_bed_selection,
     is_region_file,
+    normalized_region,
     region_items,
 )
 from wgsextract_cli.core.resource_estimates import (
@@ -472,9 +475,10 @@ def run_deepvariant(params: VcfDeepvariantParams) -> None:
     native_gpu = False
     if gpu:
         require_gpu_host()
-        if params.region and any(
-            len(item.split()) > 1 for item in region_items(params.region, commas=True)
-        ):
+        items = region_items(params.region, commas=True) if params.region else []
+        if params.region and not items:
+            raise UsageError("--region: Selection covers no reference bases.")
+        if any(len(item.split()) > 1 for item in items):
             # A spaced item would be one path to serve's --allow check but
             # several to the depth check and DeepVariant.
             raise UsageError(
@@ -502,11 +506,9 @@ def run_deepvariant(params: VcfDeepvariantParams) -> None:
                 "experimental GPU image (Parabricks has no ULTIMA model)."
             )
             _verify_ultima_gpu(params)
-        if params.region:
+        if items:
             # --gpu's regions are comma-separated; DeepVariant's, spaced.
-            params = replace(
-                params, region=" ".join(region_items(params.region, commas=True))
-            )
+            params = replace(params, region=" ".join(items))
     checkpoint = str(params.checkpoint) if params.checkpoint else None
     native_path = native_deepvariant.installed() if native_gpu or not gpu else None
     native = None
@@ -545,6 +547,18 @@ def run_deepvariant(params: VcfDeepvariantParams) -> None:
     caller = caller or setup_caller(params)
     threads, outdir, ref = caller.threads, caller.outdir, caller.ref
     input_file, region = str(params.input), params.region
+    if region:
+        lengths = read_fai_lengths(ref) or None
+        try:
+            items = region_items(region, commas=False)
+            if not items:
+                raise ValueError("Selection covers no reference bases.")
+            region = " ".join(
+                item if is_bed_selection(item) else normalized_region(item, lengths)
+                for item in items
+            )
+        except ValueError as exc:
+            raise UsageError(f"--region: {exc}") from exc
     model_type = _model_type(params, ref, caller.platform)
     if arm64_image:
         _require_arm64_wgs(model_type, checkpoint)

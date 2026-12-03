@@ -129,5 +129,8 @@ def test_1093_unsort_leaves_no_sort_work_behind_in_the_selected_scratch(
     assert "SO:queryname" in header
     # The name sort's spill folder, in the configured scratch or the output
     # folder, goes with the run.
-    assert not any(p.name.startswith(".") for p in output.iterdir())
+    assert not any(
+        p.name.startswith(".") and not p.match(".wgse_publish-*.guard")
+        for p in output.iterdir()
+    )
     assert list(scratch.iterdir()) == []

@@ -1,5 +1,6 @@
 {
   "id": "wgs-extract",
+  "hideBundleLoader": true,
   // Keep this bundle version in sync with scripts/wgsextract-release-tag.txt so installer names match the bundled WGSExtract CLI release.
   "version": "0.12.0",
   // The settings file and the folders the user manages (outputs, libraries) grow large and belong to the user,
@@ -156,15 +157,14 @@
     }
   },
   "pages": [
-    "fastq.json",
     "info-bam.json",
-    "vcf.json",
-    "raw.json",
-    "extract-fastq.json",
     "extract.json",
+    "fastq.json",
+    "extract-fastq.json",
+    "vcf.json",
     "extract-vcf.json",
+    "raw.json",
     "extract-raw.json",
-    "gene-bed.json",
     "workflows.json",
     "datasets.json",
     "library.json",

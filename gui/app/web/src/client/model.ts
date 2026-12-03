@@ -147,8 +147,13 @@ export function renderTooltip(text: unknown): string {
         ? `<span class="tooltip" tabindex="0" role="button" aria-label="${escapeAttribute(text)}" data-tooltip="${escapeAttribute(text)}">i</span>`
         : "";
 }
-export function renderInlineError(message: unknown, accessory = ""): string {
-    return `<div class="inline-error"><span aria-hidden="true">${renderIcon("exclamationmark.triangle.fill", undefined, "⚠")}</span><span>${renderTextWithDocLinks(message)}</span>${accessory}</div>`;
+export function renderInlineError(message: unknown, accessory = "", details = ""): string {
+    return `<div class="inline-error"><span aria-hidden="true">${renderIcon("exclamationmark.triangle.fill", undefined, "⚠")}</span><span>${renderTextWithDocLinks(message)}</span>${accessory}</div>${renderErrorDetails(details)}`;
+}
+export function renderErrorDetails(details: string): string {
+    return details.trim()
+        ? `<details class="error-details"><summary>${escapeHTML(state.labels.dataSourceDetailsTitle)}</summary><pre>${escapeHTML(details)}</pre></details>`
+        : "";
 }
 export function renderLoadingInline(message: unknown): string {
     return `<p class="loading-inline"><span class="spinner small" aria-hidden="true"></span>${escapeHTML(message)}</p>`;

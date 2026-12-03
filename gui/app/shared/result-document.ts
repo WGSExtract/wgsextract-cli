@@ -29,6 +29,7 @@ export type ResultScalars = ResultDocumentRecord["metrics"];
 
 export interface ResultFile extends Pick<ResultFileRecord, "path" | "role" | "kind" | "exists" | "metrics"> {
     sizeBytes: ResultFileRecord["size_bytes"];
+    fingerprint: ResultFileRecord["fingerprint"];
 }
 
 export interface ResultWarning {
@@ -187,6 +188,7 @@ function resultFile(value: LooseRecord): ResultFile {
         kind: text(value.kind),
         exists: value.exists !== false,
         sizeBytes: typeof value.size_bytes === "number" ? value.size_bytes : null,
+        fingerprint: text(value.fingerprint) || null,
         metrics: scalars(value.metrics),
     };
 }

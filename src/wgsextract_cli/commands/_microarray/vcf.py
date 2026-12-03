@@ -32,6 +32,7 @@ from wgsextract_cli.core.utils import (
     run_command,
     run_pipeline,
 )
+from wgsextract_cli.core.variant_confidence import SYMBOLIC_REFERENCE_ALTS
 from wgsextract_cli.core.variant_files import (
     ensure_vcf_indexed,
     match_chromosome_name,
@@ -139,15 +140,12 @@ def _parallel_contigs(
 def _normalize_region_args_for_input(
     region_args: list[str], input_chroms: list[str]
 ) -> list[str]:
-    if len(region_args) != 2 or region_args[0] != "-r" or not input_chroms:
+    if len(region_args) != 2 or region_args[0] != "-r":
         return region_args
 
-    region = region_args[1]
-    chrom, sep, rest = region.partition(":")
-    match = match_chromosome_name(chrom, input_chroms)
-    if not match:
-        return region_args
-    return ["-r", f"{match}{sep}{rest}"]
+    from wgsextract_cli.core.region_selection import bcftools_region_args
+
+    return bcftools_region_args(region_args[1], lengths=dict.fromkeys(input_chroms))
 
 
 def _alignment_chromosomes(input_path: str, ref_fasta: str) -> list[str]:
@@ -340,7 +338,7 @@ def _recall_deep_contigs(
 
 
 # Reference-block ALTs: GATK, DeepVariant/bcftools, DRAGEN.
-_REFERENCE_BLOCK_ALTS = {"<NON_REF>", "<*>", "."}
+_REFERENCE_BLOCK_ALTS = {".", *SYMBOLIC_REFERENCE_ALTS}
 _EXPANDED = "WGSE_EXPANDED"
 
 

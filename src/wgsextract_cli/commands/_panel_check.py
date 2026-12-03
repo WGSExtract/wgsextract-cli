@@ -126,6 +126,16 @@ def _groups(
     return records, problems
 
 
+def _excluded_genes(names: list[str], notes: panel.Annotations) -> list[str]:
+    symbols = set()
+    for index, name in enumerate(names):
+        match = panel.match_gene(name, notes)
+        _note_match(match, notes, f"calibration.exclude_genes[{index}]", "calibration")
+        if match.symbol is not None:
+            symbols.add(notes.genes[match.symbol].symbol)
+    return sorted(symbols)
+
+
 def _coding_loci(notes: panel.Annotations) -> dict[str, list[panel.Locus]]:
     """Coding genes' loci by chromosome, once per run."""
     by_chrom: dict[str, list[panel.Locus]] = {}
@@ -255,6 +265,10 @@ def inspect_panel(
         haplotypes=_haplotypes(document, notes),
         calibration=panel_spec.effective_calibration(document),
     )
+    if "exclude_genes" in details["calibration"]:
+        details["calibration_excluded_genes"] = _excluded_genes(
+            details["calibration"]["exclude_genes"], notes
+        )
     if problems:
         _fail(details, problems, path)
     details["valid"] = True

@@ -1,11 +1,17 @@
 """#1624: SCREEN cCRE annotations are explicit, offline and allele-specific."""
 
 import csv
+import errno
 import gzip
 import hashlib
 import json
+import os
 import re
+import signal
+import sys
+from contextlib import suppress
 from pathlib import Path
+from unittest.mock import Mock
 from uuid import uuid4
 
 import pytest
@@ -16,8 +22,9 @@ from tests.http_server import serving
 from wgsextract_cli import api
 from wgsextract_cli.api.ref import RefRegulatoryParams
 from wgsextract_cli.api.vcf import VcfRegulatoryParams
-from wgsextract_cli.core import regulatory_data
-from wgsextract_cli.core.utils import run_command
+from wgsextract_cli.commands.vcf import regulatory
+from wgsextract_cli.core import regulatory_data, regulatory_overlap
+from wgsextract_cli.core.utils import popen, run_command
 
 BED = (
     b"chr1\t9\t11\tEH38D2\tEH38E2\tPLS\n"
@@ -95,6 +102,93 @@ def test_1722_screen_bgzip_honours_cli_override_and_config(tmp_path: Path) -> No
     assert tables[0].read_bytes() == tables[1].read_bytes()
     row = run_command(["tabix", tables[0], "chr1:14-14"], capture_output=True)
     assert row.stdout.strip() == "chr1\t13\t14\tEH38E3\tdELS"
+
+
+@pytest.mark.parametrize("tool", ["bcftools", "bgzip", "tabix"])
+def test_1887_stopped_screen_tool_is_reported_as_cancellation(
+    tmp_path: Path, imported: Path, monkeypatch: pytest.MonkeyPatch, tool: str
+) -> None:
+    if os.name == "nt":
+        stopped = "import ctypes; ctypes.windll.kernel32.ExitProcess(0xC000013A)"
+        expected = 128 + signal.SIGINT
+    else:
+        stopped = "import os, signal; os.kill(os.getpid(), signal.SIGTERM)"
+        expected = 128 + signal.SIGTERM
+
+    def launch(args, **kwargs):
+        if args[0] != tool:
+            return popen(args, **kwargs)
+        prefix = (
+            "print('chr1\\t10', end='', flush=True); "
+            if tool in {"bcftools", "tabix"}
+            else ""
+        )
+        command = [sys.executable, "-c", prefix + stopped]
+        process = popen(command, **kwargs)
+        if tool == "bgzip" and os.name != "nt":
+            # Simulate the CRT error from Windows shard 3 on Linux too.
+            stdin = process.stdin
+            assert stdin is not None
+
+            def close():
+                if stdin.closed:
+                    return
+                with suppress(BrokenPipeError):
+                    stdin.close()
+                raise OSError(errno.EINVAL, "closed compressor pipe")
+
+            process.stdin = Mock(wraps=stdin, close=close)
+        return process
+
+    monkeypatch.setattr(regulatory, "popen", launch)
+    monkeypatch.setattr(regulatory_overlap, "popen", launch)
+    out = tmp_path / "stopped"
+    result = api.vcf.regulatory(
+        VcfRegulatoryParams(input=_vcf(tmp_path), ref=imported, outdir=out),
+        check=False,
+    )
+    assert result.status == "cancelled"
+    assert result.exit_code == expected
+    assert not (out / "regulatory_annotated.vcf.gz").exists()
+
+
+@pytest.mark.parametrize("requested", [False, True], ids=["failure", "cancelled"])
+def test_1887_bgzip_exit_one_preserves_the_stop_request(
+    tmp_path: Path, imported: Path, monkeypatch: pytest.MonkeyPatch, requested: bool
+) -> None:
+    cancel = api.CancelToken()
+
+    def launch(args, **kwargs):
+        if args[0] != "bgzip":
+            return popen(args, **kwargs)
+        process = popen([sys.executable, "-c", "raise SystemExit(1)"], **kwargs)
+        stdin = process.stdin
+        assert stdin is not None
+
+        def close():
+            if stdin.closed:
+                return
+            process.wait(timeout=10)
+            if requested:
+                cancel.cancel()
+            with suppress(OSError):
+                stdin.close()
+            raise OSError(errno.EINVAL, "closed compressor pipe")
+
+        process.stdin = Mock(wraps=stdin, close=close)
+        return process
+
+    monkeypatch.setattr(regulatory, "popen", launch)
+    out = tmp_path / "exit-one"
+    result = api.vcf.regulatory(
+        VcfRegulatoryParams(input=_vcf(tmp_path), ref=imported, outdir=out),
+        cancel=cancel,
+        check=False,
+    )
+    assert (result.status, result.exit_code) == (
+        ("cancelled", 130) if requested else ("failed", 1)
+    )
+    assert not (out / "regulatory_annotated.vcf.gz").exists()
 
 
 @pytest.mark.parametrize("chain", [False, True], ids=["standalone", "chain"])

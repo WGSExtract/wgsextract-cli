@@ -5,6 +5,7 @@ import gc
 import gzip
 import hashlib
 import json
+import socket
 import sqlite3
 import warnings
 from contextlib import closing
@@ -83,7 +84,7 @@ def test_1290_filter_unions_sources_before_region_and_expression(
         [
             "vcf", "filter", "--vcf-input", vcf, "--outdir", str(out),
             "--gene", "BRCA1", "--gene", "BRCA2", "--gene-file", str(genes),
-            "--bed", str(bed), "--region", "chr1,13,17:43044500-43044501",
+            "--bed", str(bed), "--region", "chr1,13,17:43,044,500-43,044,501",
             "--expr", "QUAL>30",
         ]
     )  # fmt: skip
@@ -147,6 +148,7 @@ def test_1473_vcf_table_api_does_not_leak_a_pipe(
     out = tmp_path / "out"
     if broken_index:
         Path(f"{vcf}.tbi").write_text("not a tabix index", encoding="utf-8")
+    gc.collect()
     with warnings.catch_warnings(record=True) as caught:
         warnings.simplefilter("always", ResourceWarning)
         result = api.vcf.table(
@@ -155,7 +157,14 @@ def test_1473_vcf_table_api_does_not_leak_a_pipe(
         )
         gc.collect()
 
-    assert not [w.message for w in caught if issubclass(w.category, ResourceWarning)]
+    # #1921: the local table opens no sockets, but another test may leave one.
+    # Keep warnings with no source: Windows' tempfile cleanup may emit one.
+    assert not [
+        w.message
+        for w in caught
+        if issubclass(w.category, ResourceWarning)
+        and not isinstance(w.source, socket.socket)
+    ]
     table = out / "sample_variants.tsv"
     if broken_index:
         assert result.exit_code == 1

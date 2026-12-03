@@ -143,7 +143,9 @@ def test_bam_index_keeps_lab_folder_free_of_manifests_and_info_json(tmp_path):
     (lab / "sample.sam").unlink(missing_ok=True)
     api.bam.index(BamIndexParams(input=bam))
     assert (lab / "sample.bam.bai").is_file()
-    assert sorted(p.name for p in lab.iterdir()) == [
+    assert sorted(
+        p.name for p in lab.iterdir() if not p.match(".wgse_publish-*.guard")
+    ) == [
         "WGSEv6",
         "sample.bam",
         "sample.bam.bai",
@@ -151,7 +153,9 @@ def test_bam_index_keeps_lab_folder_free_of_manifests_and_info_json(tmp_path):
     assert (lab / "WGSEv6" / "manifests" / "sample.bam.bai.manifest.json").is_file()
 
     api.info.info(InfoParams(input=bam))
-    assert sorted(p.name for p in lab.iterdir()) == [
+    assert sorted(
+        p.name for p in lab.iterdir() if not p.match(".wgse_publish-*.guard")
+    ) == [
         "WGSEv6",
         "sample.bam",
         "sample.bam.bai",

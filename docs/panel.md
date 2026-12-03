@@ -51,6 +51,23 @@ Genes resolved in hg38 (NCBI RefSeq GCF_000001405.40-RS_2025_08):
 | `panel_haplotype_pharmcat_gene` | A haplotype watches a gene whose star alleles PharmCAT calls. The watch is allowed, but `wgsextract vcf pharmcat` handles that gene's exceptions and copy-number alleles; this watch only matches the panel's combinations. |
 | `panel_build_differs` | `--build` differs from the panel's build, so its sites and haplotypes can't be audited on that build. |
 
+## Export a gene BED
+
+`panel bed --panel FILE` takes the resolved genes from a JSON or TOML panel's
+groups and haplotype watches, skipping unresolved names with warnings. It
+doesn't turn standalone sites into gene targets. You can also give
+`--genes`, `--gene-file` or `--preset`. Coordinates use `--build`, the
+identified `--ref` build, the panel's build, or hg38, in that order.
+
+By default, the BED is padded by 100 kb per side and merged for adaptive
+sampling. Use `--no-merge` for exact RefSeq spans, with the canonical gene
+symbol in column 4. Padding is then zero; nonzero `--pad-kb` and presets
+that define multi-gene spans are rejected. Overlapping genes stay separate:
+
+```console
+wgsextract panel bed --genes CYP21A2,TNXB --no-merge
+```
+
 ## The format: `wgsextract.panel/1`
 
 A panel is TOML (`.toml`) or the same structure in JSON (`.json`). Both are
@@ -108,6 +125,7 @@ null_sets = 1000                     # 100 to 100000; default 1000
 match_on = ["callable_cds_bp"]       # default; see the gnomAD option below
 bins = 20                            # 2 to 100; default 20
 seed = 1287                          # default 0
+exclude_genes = ["GENE4"]            # optional: never draw these as controls
 ```
 
 A panel needs at least one group, site or haplotype.
@@ -234,6 +252,15 @@ Dosage categories never stack. Only qualifying ALTs are considered after
 vetoes, including zero-weight ALTs. The gene's separate biallelic evidence
 summary can report a demonstrated pair even when other hits are unresolved.
 
+Set `max_gene_weight` in a group's `dosage` to cap each gene's total
+small-variant weight. For example, `dosage = { max_gene_weight = 1.0 }`
+limits the gene to 1.0; choose a cap that matches the group's weight scale.
+If the uncapped sum exceeds the cap, the audit scales that gene's per-ALT
+contributions proportionally. Raw copy counts and phase are unchanged.
+Matched controls use the same cap. If the cap is the only weight, structural
+variants can still qualify for the unweighted counts, but do not contribute
+to the weighted sum. Separate CNV contributions are not capped.
+
 The audit JSON keeps raw copy counts and adds the applied clause weight,
 dosage category, multiplier, and contribution for each qualifying ALT. It
 reports gene-level dosage components and a group total; the allele table
@@ -249,17 +276,30 @@ the estimated number of extra copies. `panel check` validates the weights
 without reading sample data.
 
 Before reviewing variants or depth calls, choose a control pool independently
-of the observed outcomes. Put both the pool and panel genes in one BED, with
-one exact, nonoverlapping, 0-based half-open RefSeq gene span per row and the
-canonical symbol in column 4. Use this same design and WGS alignment for the
-entire screen. Padded targets, merged spans, partial genes and duplicate
-targets are not accepted. The placement in `panel check` gives exact spans
-on the panel's build. For example:
+of the observed outcomes. `panel bed --no-merge --control-pool N` can generate
+one BED for both the panel genes and controls, with one exact, nonoverlapping,
+0-based half-open RefSeq span per row. It selects controls offline, using the
+bundled conservative GIAB v3.5 segmental-duplication and low-mappability
+mask. Eligible controls are protein-coding genes with a unique autosomal locus
+and coding sequence (MANE Select on GRCh38). Selection excludes panel genes
+and overlaps with targets or other controls. It fails if it cannot select all N.
+`--seed` (default 0) makes the selection repeatable. This designs intervals;
+depth, callability and availability of matched controls still depend on the
+sample. With `--panel`, the control BED must use the declared panel build,
+if any. Use the same design and WGS alignment for the entire screen.
+
+An overlapping panel (such as `CYP21A2,TNXB`) can be exported exactly
+without controls, but cannot be used as-is for a joint target-CNV audit.
+Padded, merged, partial, duplicated and multi-locus targets are also not
+accepted. The placement in `panel check` gives exact spans on the panel's
+build. For example:
 
 ```console
+wgsextract panel bed --panel my_panel.json --no-merge --control-pool 500 \
+  --seed 1 --outdir design
 wgsextract typing target-cnv --input sample.bam --ref matching.fa.gz \
-  --bed whole_genes_and_controls.bed --outdir depth
-wgsextract panel audit --panel my_panel.toml --vcf-input sample.vcf.gz \
+  --bed design/*_exact_controls500_seed1.bed --outdir depth
+wgsextract panel audit --panel my_panel.json --vcf-input sample.vcf.gz \
   --gvcf sample.g.vcf.gz --null-sets 2000 --research-panel \
   --target-cnv depth/sample.target-cnv.tsv \
   --target-cnv-manifest depth/manifests/sample.target-cnv.tsv.manifest.json
@@ -270,6 +310,10 @@ against the TSV checksum, caller, assembly, and the alignment's read-group
 sample ID (which must match the VCF sample). Rerun `typing target-cnv` if an
 older manifest lacks this provenance. These inputs are never fetched or sent
 anywhere.
+
+For an annotated VCF with several samples, pass `--sample NAME` or
+[configure a matching sample identity](usage.md#choosing-a-vcf-sample).
+The audit only reads that person's genotypes and reference evidence.
 
 Only medium- or high-confidence calls for unmasked diploid autosomes can
 contribute. Missing, low-confidence, masked and specialist calls are not
@@ -379,13 +423,24 @@ The audit applies the same group filters to the observed and control genes.
 For calibration it counts only qualifying alleles inside coding bases where
 the gVCF supports a variant or reference call, or inside model CDS when no
 gVCF is supplied. It excludes genes with at least half their CDS in
-segmental duplications, and all panel genes from the control pool. Controls
-are drawn without replacement within quantile bins of coding length and the
-same chromosome class. ChrX is included only when the input declares known
-sex in its calling policy. Missing opportunity or too few matched genes
-does not produce a null statistic. ChrY is excluded from calibration. For XY
-samples, pseudoautosomal and non-pseudoautosomal X genes are matched separately;
-genes whose CDS crosses both are excluded. In haploid X regions, `1` and `1/1`
+segmental duplications, and all panel genes from the control pool. Use
+`calibration.exclude_genes` in the panel TOML or JSON to exclude additional
+symbols, synonyms or HGNC IDs from every control pool without adding them
+to a target group. `panel check` reports the resolved symbols and warns
+about unresolved or ambiguous names. Controls are drawn without replacement
+within quantile bins of coding length and the same chromosome class.
+With a third-party VCF, pass `--sex male` or `--sex female` (`M` and `F`
+also work) to include chrX. The flag overrides
+a sample workspace declaration and the calling-policy header for matching;
+it does not rewrite calls. Without the flag, audit uses a workspace
+override, the calling-policy header (companion gVCF first, then input VCF),
+then a current detected sex fact for that input. It does not scan alignments
+or reuse an unrelated file's detection. The audit JSON records `sex` and
+`sex_source` for an explicit flag or when calibration uses a workspace fact.
+The audit withholds the null statistic if opportunity is missing or too few
+genes match. ChrY is excluded from calibration. For XY samples, the audit
+matches pseudoautosomal and non-pseudoautosomal X genes separately and
+excludes genes whose CDS spans both. In haploid X regions, `1` and `1/1`
 each count as one ALT copy. In those regions, heterozygous and partial
 calls contribute no copies to calibration; ordinary audit counts are
 unaffected. The audit withholds the statistic if a target length lies

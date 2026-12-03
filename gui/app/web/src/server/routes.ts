@@ -1,4 +1,5 @@
 import type { IncomingMessage, ServerResponse } from "node:http";
+import { DataSourceProcessError } from "./action-runner.js";
 import { errorMessage, HttpError } from "./errors.js";
 import { json, notFound } from "./http.js";
 import { requireNetworkChoice } from "./network-settings.js";
@@ -24,7 +25,7 @@ const externalNetworkRoutes = new Set(["/api/viewer/remote/open", "/api/gene/iob
 
 const independentlyGuardedRoutes = new Set([
     "/api/workspace-location/move", "/api/setup/stream", "/api/uninstall/stream",
-    "/api/path/pick", "/api/shutdown", "/api/gene/iobio/open", "/api/certification/open", "/api/docs/open",
+    "/api/path/pick", "/api/shutdown", "/api/run/stop", "/api/gene/iobio/open", "/api/certification/open", "/api/docs/open",
 ]);
 
 export function createRequestHandler(context: RequestHandlerContext) {
@@ -86,7 +87,10 @@ export function createRequestHandler(context: RequestHandlerContext) {
                 }
                 return;
             }
-            json(response, { error: errorMessage(error) }, error instanceof HttpError ? error.status : 500);
+            json(response, {
+                error: errorMessage(error),
+                ...(error instanceof DataSourceProcessError ? { dataSourceError: error.diagnostic } : {}),
+            }, error instanceof HttpError ? error.status : 500);
         }
     };
 }

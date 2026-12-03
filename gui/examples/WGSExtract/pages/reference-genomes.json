@@ -97,6 +97,7 @@
             },
             {
               "id": "ref-index",
+              "primaryInput": "row.ref",
               "title": "actions.library.genome-management.ref-index.title",
               "tooltip": "actions.library.genome-management.ref-index.tooltip",
               "command": {
@@ -126,6 +127,7 @@
             },
             {
               "id": "ref-verify",
+              "primaryInput": "row.ref",
               "title": "actions.library.genome-management.ref-verify.title",
               "tooltip": "actions.library.genome-management.ref-verify.tooltip",
               "command": {
@@ -152,6 +154,7 @@
             },
             {
               "id": "ref-count-ns",
+              "primaryInput": "row.ref",
               "title": "actions.library.genome-management.ref-count-ns.title",
               "tooltip": "actions.library.genome-management.ref-count-ns.tooltip",
               "command": {
@@ -178,6 +181,7 @@
             },
             {
               "id": "ref-delete",
+              "primaryInput": "row.final",
               "title": "actions.library.genome-management.ref-delete.title",
               "role": "destructive",
               "tooltip": "actions.library.genome-management.ref-delete.tooltip",

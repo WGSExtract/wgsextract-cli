@@ -766,6 +766,9 @@ def parse_args(
 
     # Commands read this to tell user-supplied options from config defaults.
     args._explicit_dests = set(explicit_dests)
+    from wgsextract_cli.cli.info_routing import route_info
+
+    route_info(args, parser)
     return args, explicit_dests
 
 

@@ -55,7 +55,6 @@ from wgsextract_cli.core.variant_table import COLUMNS, INTEGER, REAL, Row
 _SCHEMA = "wgsextract.cohort_variants/2"
 _EXPORT_SCHEMA = "wgsextract.cohort_export/1"
 _AUTOSOME = re.compile(r"(?:chr)?(?:[1-9]|1[0-9]|2[0-2])\Z")
-_REGION = r"(?:chr)?(?:[1-9]|1[0-9]|2[0-2])(?::[0-9]+(?:-[0-9]+)?)?"
 _COLUMNS = (
     *COLUMNS[:4],
     Column("ac", INTEGER, "Number of called copies of this ALT."),
@@ -179,9 +178,9 @@ def _scope(params: CohortAnalysisParams, lengths: dict[str, int]) -> Intervals:
             selection = str(bed)
         else:
             assert params.region is not None
-            selection = params.region.replace(" ", "")
-            if not re.fullmatch(rf"{_REGION}(?:,{_REGION})*", selection):
-                raise ValueError
+            return selected_intervals(
+                params.region, autosomes, commas=True, files=False
+            )
         # Resolve aliases, then merge again to union intervals supplied under
         # both names (e.g., one BED uses both chr1 and 1).
         intervals = selected_intervals(

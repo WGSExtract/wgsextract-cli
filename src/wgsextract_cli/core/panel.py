@@ -16,6 +16,7 @@ from functools import cache
 from importlib import resources
 from pathlib import Path
 
+from wgsextract_cli.core.builds import build_from_chr1_length
 from wgsextract_cli.core.panel_presets import PRESETS, preset_genes
 from wgsextract_cli.core.utils import UsageError
 
@@ -208,13 +209,15 @@ def read_gene_file(path: Path) -> list[str]:
     """Symbols separated by newlines, commas or white space; # starts a comment."""
     try:
         text = path.read_text(encoding="utf-8-sig")
+    except UnicodeError as exc:
+        raise UsageError(f"--gene-file {path}: expected UTF-8 text.") from exc
     except OSError as exc:
         raise UsageError(f"Cannot read --gene-file {path}: {exc}") from exc
-    return [
-        word
-        for line in text.splitlines()
-        for word in line.split("#", 1)[0].replace(",", " ").split()
-    ]
+    return split_gene_names(line.split("#", 1)[0] for line in text.splitlines())
+
+
+def split_gene_names(values: Iterable[str]) -> list[str]:
+    return [word for value in values for word in value.replace(",", " ").split()]
 
 
 def reference_contigs(
@@ -234,6 +237,21 @@ def reference_contigs(
         if fai_lengths[match] != length:
             differ.append(chrom)
     return names, differ
+
+
+def build_from_contig_lengths(lengths: dict[str, int]) -> str | None:
+    if build := build_from_chr1_length(lengths):
+        return build
+    if not lengths:
+        return None
+    # A chromosome slice may have no chr1. Mitochondrial length alone
+    # doesn't distinguish the assemblies.
+    matches = []
+    for candidate in BUILDS:
+        names, differ = reference_contigs(lengths, load_annotations(candidate))
+        if names.keys() - {"chrM"} and not set(differ) - {"chrM"}:
+            matches.append(candidate)
+    return matches[0] if len(matches) == 1 else None
 
 
 @dataclass(frozen=True)
@@ -279,6 +297,16 @@ def bed_text(targets: Iterable[Target], names: Mapping[str, str]) -> str:
         f"{names.get(t.chrom, t.chrom)}\t{t.start}\t{t.end}\t{','.join(t.names)}\n"
         for t in targets
     )
+
+
+def exact_targets(loci: Iterable[Locus], contigs: Mapping[str, int]) -> list[Target]:
+    order = {chrom: i for i, chrom in enumerate(contigs)}
+    return [
+        Target(x.chrom, x.start, x.end, (x.symbol,))
+        for x in sorted(
+            set(loci), key=lambda x: (order[x.chrom], x.start, x.end, x.symbol)
+        )
+    ]
 
 
 def known_presets() -> tuple[str, ...]:

@@ -34,6 +34,10 @@ from wgsextract_cli.cli.registration.examples import register as register
 from wgsextract_cli.core.config import configured_mygenomes_library
 from wgsextract_cli.core.download_progress import redact_urls
 from wgsextract_cli.core.genome_library import GENOME_CONFIG_NAME
+from wgsextract_cli.core.ref_library.download_manifest import (
+    manifest_path,
+    verify_if_recorded,
+)
 from wgsextract_cli.core.ref_library.downloads import download_file
 from wgsextract_cli.core.results import current_result, human_output
 from wgsextract_cli.core.utils import (
@@ -142,6 +146,7 @@ def _download_file(
             redact_output_urls=True,
         )
         partial.replace(destination)
+        manifest_path(destination).unlink(missing_ok=True)
     except (OSError, subprocess.SubprocessError, WGSExtractError) as e:
         raise WGSExtractError(
             f"Download failed for {redact_urls(source)}: "
@@ -237,6 +242,7 @@ def run_download(params: ExampleGenomeDownloadParams) -> None:
         for source, destination, role, transfer_method in planned:
             checkpoint()
             if not params.force and destination.exists():
+                verify_if_recorded(destination)
                 logging.info(f"Skipping existing {destination}")
                 current_result().add_output(destination, role)
                 continue

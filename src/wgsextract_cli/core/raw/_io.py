@@ -232,7 +232,6 @@ def format_bcftools_region(contig: str, span: str = "") -> str:
 def parse_region_spec(
     name: str,
     *,
-    single_base_as_point: bool = False,
     known_contigs: set[str] | None = None,
     strict: bool = True,
 ) -> tuple[str, int, int | None]:
@@ -242,40 +241,26 @@ def parse_region_spec(
     ``HLA-A*01:01:01:01``) are matched whole against ``known_contigs`` first, and
     interval suffixes are split on the *rightmost* colon.
     """
+    from wgsextract_cli.core.region_selection import (
+        InvalidRegionBounds,
+        region_coordinates,
+    )
+
     if known_contigs and name in known_contigs:
         return name, 1, None
-    chrom, sep, span = name.rpartition(":")
-    if not sep:
-        return name, 1, None
-    cleaned = span.replace(",", "").strip()
-    if not cleaned:
-        if not strict:
-            return name, 1, None
-        raise WGSExtractError(f"Malformed region specification '{name}'.")
-    if "-" not in cleaned:
-        try:
-            pos = int(cleaned)
-        except ValueError as exc:
-            if not strict:
-                return name, 1, None
-            raise WGSExtractError(f"Malformed region specification '{name}'.") from exc
-        if not strict and known_contigs and chrom not in known_contigs:
-            return name, 1, None
-        if pos < 1:
-            raise WGSExtractError(f"Region start must be >= 1 in '{name}'.")
-        return chrom, pos, (pos if single_base_as_point else None)
-    start_s, _, end_s = cleaned.partition("-")
     try:
-        start = int(start_s) if start_s else 1
-        end = int(end_s) if end_s else None
+        chrom, start, end = region_coordinates(name)
+    except InvalidRegionBounds as exc:
+        raise WGSExtractError(str(exc)) from exc
     except ValueError as exc:
         if not strict:
             return name, 1, None
         raise WGSExtractError(f"Malformed region specification '{name}'.") from exc
-    if start < 1 or (end is not None and end < start):
-        raise WGSExtractError(
-            f"Invalid region interval '{name}': start ({start}) must be >= 1 and <= end ({end})."
-        )
+    if not strict and chrom != name and "-" not in name.rpartition(":")[2]:
+        # A legacy FASTA header can name a slice starting at this offset.
+        if known_contigs and chrom not in known_contigs:
+            return name, 1, None
+        return chrom, start, None
     return chrom, start, end
 
 

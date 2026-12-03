@@ -300,8 +300,39 @@ test("WGSExtract exposes My Genomes and reference genome library controls in Typ
   assert.equal(datasets.advancedOnly, undefined);
   const pageOrder = bundle.manifest.pages.map((page) => page.id);
   assert.equal(pageOrder.indexOf("datasets") + 1, pageOrder.indexOf("library"), "Datasets sits just above Reference Data");
-  // Owner's reorganization: Analyze and Extract groups for each file type, then Explore (Gene Region BED, Workflows last).
-  assert.deepEqual(pageOrder.slice(0, pageOrder.indexOf("datasets")), ["fastq", "info-bam", "vcf", "raw", "extract-fastq", "extract", "extract-vcf", "extract-raw", "gene-bed", "workflows"]);
+  // Owner's reorganization: one sidebar group per file type (as the CLI has fastq, bam and vcf), each with its Info and
+  // Extract & Transform pages, then Explore (Gene Region BED, Workflows last).
+  assert.deepEqual(pageOrder.slice(0, pageOrder.indexOf("datasets")), ["info-bam", "extract", "fastq", "extract-fastq", "vcf", "extract-vcf", "raw", "extract-raw", "workflows"]);
+  const fileTypePages = bundle.manifest.pages.slice(0, pageOrder.indexOf("workflows"));
+  assert.deepEqual(fileTypePages.map((page) => [page.sidebarGroup, page.title]), [
+    ["BAM / CRAM", "Analyze & Report"], ["BAM / CRAM", "Extract & Transform"],
+    ["FASTQ", "Analyze & Report"], ["FASTQ", "Extract & Transform"],
+    ["VCF / gVCF", "Analyze & Report"], ["VCF / gVCF", "Extract & Transform"],
+    ["RAW", "Analyze & Report"], ["RAW", "Extract & Transform"],
+  ]);
+  // Each Analyze & Report page leads with the CLI's `info`, which describes every kind of sample file.
+  for (const [id, input] of [["fastq", "{{fastq_r1}}"], ["info-bam", "{{bam_path}}"], ["vcf", "{{vcf_path}}"], ["raw", "{{chip_file}}"]]) {
+    const first = bundle.manifest.pages.find((page) => page.id === id).sections.flatMap((section) => section.actions ?? [])[0];
+    assert.deepEqual(first.command.arguments.slice(0, 3), ["info", "--input", input], id);
+  }
+  // Basecalling reads POD5 signal and writes reads: it is FASTQ work, not microarray RAW.
+  const sectionIds = (id) => bundle.manifest.pages.find((page) => page.id === id).sections.map((section) => section.id);
+  assert.ok(sectionIds("extract-fastq").includes("basecall"));
+  assert.ok(!sectionIds("extract-raw").includes("basecall"));
+  // Diploid consensus FASTA (.dfna) sits by what it reads: BAM/CRAM (calling its gVCF first, in one `raw to-fasta` run),
+  // gVCF, and the .dfna itself (a RAW file) back to a gVCF.
+  const dfnaCommands = (id) => bundle.manifest.pages.find((page) => page.id === id).sections
+    .find((section) => section.id === "diploid-fasta").actions.map((action) => action.command.arguments.slice(0, 4).join(" "));
+  assert.deepEqual(dfnaCommands("extract"), ["raw to-fasta --input {{bam_path}}"]);
+  assert.deepEqual(dfnaCommands("extract-vcf"), ["raw to-fasta --input {{vcf_path}}"]);
+  assert.deepEqual(dfnaCommands("extract-raw"), ["raw from-fasta --input {{dfna_fasta_input}}"]);
+  // Gene Region BED is a Workflows section, and the viewers stay just before Workflows in Explore.
+  const workflows = bundle.manifest.pages.find((page) => page.id === "workflows");
+  assert.ok(sectionIds("workflows").includes("panel"));
+  assert.equal(workflows.viewerNavigationBefore, true);
+  // Advanced mode opens every collapsible section collapsed: none starts open.
+  const openSections = bundle.manifest.pages.flatMap((page) => (page.sections ?? []).filter((section) => section.collapsible === "open").map((section) => `${page.id}/${section.id}`));
+  assert.deepEqual(openSections, []);
   const datasetPaths = datasets.sections.find((section) => section.id === "dataset-paths");
   assert.equal(datasetPaths.title, "Library Paths");
   const myGenomesControl = datasetPaths.controls.find((control) => control.id === "mygenomes_library");
@@ -512,7 +543,7 @@ test("WGSExtract exposes My Genomes and reference genome library controls in Typ
     vcfInfo.actions.map((action) => action.id),
     ["vcf-basic-info", "vcf-qc", "view-vcf", "vcf-variantqc", "vcf-granite-qc"],
   );
-  assert.deepEqual(vcfInfo.actions[0].command.arguments, ["vcf", "info", "--vcf-input", "{{vcf_path}}"]);
+  assert.deepEqual(vcfInfo.actions[0].command.arguments, ["info", "--input", "{{vcf_path}}"]);
   assert.deepEqual(vcfInfo.actions[1].command.arguments, ["qc", "vcf", "--vcf-input", "{{vcf_path}}"]);
   assert.equal(vcfInfo.actions[2].viewerInput, "vcf_path");
   assert.deepEqual(vcfInfo.actions[2].prerequisiteArguments, ["vcf", "to-fasta", "--vcf-input", "{{vcf_path}}"]);
@@ -535,7 +566,7 @@ test("WGSExtract exposes My Genomes and reference genome library controls in Typ
     bundleRootPath: wgsExtractBundleRoot,
   });
   const basicCmd = displayCommand(vcfInfo.actions[0].command, multiVcfContext);
-  assert.match(basicCmd, /vcf info --vcf-input \/data\/first\.vcf\.gz$/);
+  assert.match(basicCmd, / info --input \/data\/first\.vcf\.gz$/);
   const graniteCmd = displayCommand(vcfInfo.actions[4].command, multiVcfContext);
   assert.match(graniteCmd, /vcf granite-qc --vcf-input \/data\/first\.vcf\.gz$/);
   const variantqcCmd = displayCommand(vcfInfo.actions[3].command, multiVcfContext);

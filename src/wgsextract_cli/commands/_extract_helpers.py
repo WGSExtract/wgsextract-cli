@@ -13,13 +13,18 @@ from wgsextract_cli.core.alignment.fastq import (
     discarded_read_count,
     warn_discarded_reads,
 )
+from wgsextract_cli.core.alignment.publication import guard_alignment_output
 from wgsextract_cli.core.alignment.samtools_commands import parse_memory
 from wgsextract_cli.core.atomic_output import atomic_outputs_enabled
 from wgsextract_cli.core.messages import LOG_MESSAGES
 from wgsextract_cli.core.paths import PathInput, absolute_path
 from wgsextract_cli.core.ref_library.assets import input_stem, read_fai_lengths
 from wgsextract_cli.core.ref_library.models import sequence_lengths
-from wgsextract_cli.core.region_selection import is_region_file
+from wgsextract_cli.core.region_selection import (
+    is_region_file,
+    normalized_regions,
+    region_items,
+)
 from wgsextract_cli.core.remote_input import is_url
 from wgsextract_cli.core.run_log import is_run_log_path
 from wgsextract_cli.core.temp_directory import configured_temp_directory
@@ -130,32 +135,28 @@ def _matching_reference(
 
 def _check_region(region: str | None, contigs: dict[str, int], path: str) -> None:
     """samtools writes an empty file for a region naming no contig of the input."""
-    if is_region_file(region):  # a BED file of regions
+    if not region or is_region_file(region):  # a BED file of regions
         return
-    for part in (r.strip() for r in (region or "").split(",") if r.strip()):
-        # A whole name first: HLA allele contigs contain colons.
-        contig = part if part in contigs else part.rsplit(":", 1)[0]
-        if contig in contigs:
-            continue
-        bare = contig.removeprefix("chr")
-        candidates = {bare, f"chr{bare}"} | (
-            {"MT", "chrM", "M"} if bare in ("M", "MT") else set()
-        )
-        alt = next((c for c in sorted(candidates) if c in contigs), None)
-        hint = f"; it names it {alt}" if alt else ""
-        raise WGSExtractError(f"{contig} isn't a contig of {path}{hint}.")
+    try:
+        normalized_regions(region, contigs)
+    except ValueError as exc:
+        raise WGSExtractError(f"Invalid region for {path}: {exc}") from exc
+
+
+def samtools_region_args(region: str | None) -> tuple[list[str], list[str]]:
+    """Split an already-normalized selection into view options and operands."""
+    if not region:
+        return [], []
+    if is_region_file(region):
+        return ["-M", "-L", region], []
+    regions = region_items(region, commas=True, files=False)
+    return (["-M"] if len(regions) > 1 else []), regions
 
 
 def derive_output_path(input_path: PathInput, outdir: PathInput, suffix: str) -> str:
     """Return <outdir>/<input stem><suffix>, refusing to overwrite the input."""
     out_path = Path(outdir) / (input_stem(input_path) + suffix)
-    if out_path.resolve() == Path(input_path).resolve() or (
-        out_path.exists() and out_path.samefile(input_path)
-    ):
-        raise WGSExtractError(
-            f"Output {out_path} would overwrite the input file; "
-            "choose a different --outdir."
-        )
+    guard_alignment_output(out_path, input_path)
     return str(out_path)
 
 
@@ -326,7 +327,8 @@ def _fastq_stages(
             for i, arg in enumerate(cram_opt)
         )
     source = fspath(input_path) if is_url(input_path) else Path(input_path)
-    view.extend(["-" if from_stdin else source, *([region] if region else [])])
+    region_options, regions = samtools_region_args(region)
+    view.extend([*region_options, "--", "-" if from_stdin else source, *regions])
     collate = ["samtools", "collate", "-u", "-O", "--no-PG", "-@", threads]
     collate += [
         "-n",

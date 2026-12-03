@@ -3,14 +3,13 @@
   "title": "pages.extract-raw.title",
   "summary": "pages.extract-raw.summary",
   "headerTitle": "pages.extract-raw.header",
-  "sidebarGroup": "sidebar.groups.extract",
+  "sidebarGroup": "sidebar.groups.raw",
   "showWhenEmpty": true,
   "iconName": "microarray",
   "textIcon": "▦",
   "sections": [
     {
       "id": "raw-liftover",
-      "collapsible": "open",
       "title": "sections.cli.raw-liftover.title",
       "subtitle": "sections.cli.raw-liftover.subtitle",
       "iconName": "convert",
@@ -113,6 +112,7 @@
       "actions": [
         {
           "id": "microarray-liftover",
+          "role": "primary",
           "resultCard": true,
           "title": "actions.cli.microarray-liftover.title",
           "tooltip": "actions.cli.microarray-liftover.tooltip",
@@ -224,6 +224,7 @@
       "actions": [
         {
           "id": "microarray-merge",
+          "role": "primary",
           "resultCard": true,
           "title": "actions.cli.microarray-merge.title",
           "tooltip": "actions.cli.microarray-merge.tooltip",
@@ -258,19 +259,11 @@
     },
     {
       "id": "diploid-fasta",
-      "title": "sections.cli.diploid-fasta.title",
-      "subtitle": "sections.cli.diploid-fasta.subtitle",
+      "title": "sections.cli.dfna-to-gvcf.title",
+      "subtitle": "sections.cli.dfna-to-gvcf.subtitle",
       "iconName": "fasta",
       "textIcon": "🧬",
       "controls": [
-        {
-          "id": "dfna_gvcf_input",
-          "label": "controls.cli.dfna_gvcf_input.label",
-          "kind": "path",
-          "pathType": "file",
-          "defaultDirectory": "{{mygenomes_library}}",
-          "tooltip": "controls.cli.dfna_gvcf_input.tooltip"
-        },
         {
           "id": "dfna_fasta_input",
           "label": "controls.cli.dfna_fasta_input.label",
@@ -295,20 +288,6 @@
           "advancedOnly": true
         },
         {
-          "id": "dfna_min_dp",
-          "label": "controls.cli.dfna_min_dp.label",
-          "kind": "text",
-          "tooltip": "controls.cli.dfna_min_dp.tooltip",
-          "advancedOnly": true
-        },
-        {
-          "id": "dfna_min_gq",
-          "label": "controls.cli.dfna_min_gq.label",
-          "kind": "text",
-          "tooltip": "controls.cli.dfna_min_gq.tooltip",
-          "advancedOnly": true
-        },
-        {
           "id": "dfna_haploid_contigs",
           "label": "controls.cli.dfna_haploid_contigs.label",
           "kind": "text",
@@ -318,44 +297,8 @@
       ],
       "actions": [
         {
-          "id": "raw-to-fasta",
-          "resultCard": true,
-          "title": "actions.cli.raw-to-fasta.title",
-          "tooltip": "actions.cli.raw-to-fasta.tooltip",
-          "command": {
-            "executable": "{{bundleRoot}}/scripts/run-wgsextract.sh",
-            "arguments": [
-              "raw",
-              "to-fasta",
-              "--input",
-              "{{dfna_gvcf_input}}"
-            ],
-            "optionalArguments": [
-              [
-                "--ref",
-                "{{dfna_ref}}"
-              ],
-              [
-                "--region",
-                "{{dfna_region}}"
-              ],
-              [
-                "--min-dp",
-                "{{dfna_min_dp}}"
-              ],
-              [
-                "--min-gq",
-                "{{dfna_min_gq}}"
-              ],
-              [
-                "--outdir",
-                "{{out_dir}}"
-              ]
-            ]
-          }
-        },
-        {
           "id": "raw-from-fasta",
+          "role": "primary",
           "resultCard": true,
           "title": "actions.cli.raw-from-fasta.title",
           "tooltip": "actions.cli.raw-from-fasta.tooltip",
@@ -379,139 +322,6 @@
               [
                 "--haploid-contigs",
                 "{{dfna_haploid_contigs}}"
-              ],
-              [
-                "--outdir",
-                "{{out_dir}}"
-              ]
-            ]
-          }
-        }
-      ]
-    },
-    {
-      "id": "basecall",
-      "title": "sections.cli.basecall.title",
-      "subtitle": "sections.cli.basecall.subtitle",
-      "iconName": "basecall",
-      "textIcon": "🔬",
-      "advancedOnly": true,
-      "controls": [
-        {
-          "id": "pod5_input",
-          "label": "controls.cli.pod5_input.label",
-          "kind": "path",
-          "pathType": "file",
-          "tooltip": "controls.cli.pod5_input.tooltip",
-          "advancedOnly": true
-        },
-        {
-          "id": "basecall_model",
-          "label": "controls.cli.basecall_model.label",
-          "kind": "text",
-          "tooltip": "controls.cli.basecall_model.tooltip",
-          "advancedOnly": true
-        },
-        {
-          "id": "basecall_modified_bases",
-          "label": "controls.cli.basecall_modified_bases.label",
-          "kind": "text",
-          "tooltip": "controls.cli.basecall_modified_bases.tooltip",
-          "advancedOnly": true
-        },
-        {
-          "id": "basecall_device",
-          "label": "controls.cli.basecall_device.label",
-          "kind": "text",
-          "tooltip": "controls.cli.basecall_device.tooltip",
-          "advancedOnly": true
-        },
-        {
-          "id": "basecall_read_ids",
-          "label": "controls.cli.basecall_read_ids.label",
-          "kind": "path",
-          "pathType": "file",
-          "tooltip": "controls.cli.basecall_read_ids.tooltip",
-          "advancedOnly": true
-        },
-        {
-          "id": "basecall_regions_bed",
-          "label": "controls.cli.basecall_regions_bed.label",
-          "kind": "path",
-          "pathType": "file",
-          "tooltip": "controls.cli.basecall_regions_bed.tooltip",
-          "advancedOnly": true
-        },
-        {
-          "id": "basecall_alignment",
-          "label": "controls.cli.basecall_alignment.label",
-          "kind": "path",
-          "pathType": "file",
-          "tooltip": "controls.cli.basecall_alignment.tooltip",
-          "advancedOnly": true
-        },
-        {
-          "id": "basecall_models_dir",
-          "label": "controls.cli.basecall_models_dir.label",
-          "kind": "path",
-          "pathType": "directory",
-          "tooltip": "controls.cli.basecall_models_dir.tooltip",
-          "advancedOnly": true
-        },
-        {
-          "id": "dorado_path",
-          "label": "controls.cli.dorado_path.label",
-          "kind": "path",
-          "pathType": "file",
-          "tooltip": "controls.cli.dorado_path.tooltip",
-          "advancedOnly": true
-        }
-      ],
-      "actions": [
-        {
-          "id": "basecall",
-          "title": "actions.cli.basecall.title",
-          "tooltip": "actions.cli.basecall.tooltip",
-          "advancedOnly": true,
-          "command": {
-            "executable": "{{bundleRoot}}/scripts/run-wgsextract.sh",
-            "arguments": [
-              "basecall",
-              "--input",
-              "{{pod5_input}}"
-            ],
-            "optionalArguments": [
-              [
-                "--model",
-                "{{basecall_model}}"
-              ],
-              [
-                "--modified-bases",
-                "{{basecall_modified_bases}}"
-              ],
-              [
-                "--device",
-                "{{basecall_device}}"
-              ],
-              [
-                "--read-ids",
-                "{{basecall_read_ids}}"
-              ],
-              [
-                "--regions-bed",
-                "{{basecall_regions_bed}}"
-              ],
-              [
-                "--alignment",
-                "{{basecall_alignment}}"
-              ],
-              [
-                "--models-dir",
-                "{{basecall_models_dir}}"
-              ],
-              [
-                "--dorado-path",
-                "{{dorado_path}}"
               ],
               [
                 "--outdir",

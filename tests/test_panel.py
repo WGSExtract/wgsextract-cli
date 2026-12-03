@@ -1,12 +1,15 @@
 """``panel bed`` (#335): gene lists and presets to padded, merged BED targets."""
 
 from pathlib import Path
+from typing import Any
 
 import pytest
 
+from tests.htslib_helpers import run_wgsextract
 from wgsextract_cli import api
 from wgsextract_cli.core import panel
 from wgsextract_cli.core.panel_presets import PRESETS
+from wgsextract_cli.core.utils import UsageError
 
 
 def _bed(tmp_path: Path, **fields) -> tuple[api.Result, list[list[str]]]:
@@ -48,6 +51,49 @@ def test_pharmacogenes_are_padded_merged_and_clipped(tmp_path):
 def test_no_padding_gives_the_gene_span_and_t2t_coordinates(tmp_path):
     _, rows = _bed(tmp_path, genes=("cyp2d6",), pad_kb=0, build="t2t")
     assert rows == [["chr22", "42605989", "42610301", "CYP2D6"]]
+
+
+def test_1881_cli_keeps_overlapping_refseq_genes_separate_without_padding(
+    tmp_path: Path,
+) -> None:
+    run_wgsextract(
+        "panel", "bed", "--genes", "CYP21A2,TNXB", "--no-merge", "-o", str(tmp_path)
+    )
+    (exact,) = tmp_path.glob("*_exact.bed")
+    assert exact.read_text().splitlines() == [
+        "chr6\t32038414\t32041644\tCYP21A2",
+        "chr6\t32041152\t32109338\tTNXB",
+    ]
+    _, merged = _bed(tmp_path, genes=("CYP21A2,TNXB",), pad_kb=0)
+    assert merged == [["chr6", "32038414", "32109338", "CYP21A2,TNXB"]]
+
+
+@pytest.mark.parametrize(
+    ("fields", "message"),
+    [
+        ({"pad_kb": 100, "no_merge": True}, "--no-merge requires --pad-kb 0"),
+        ({"control_pool": 1}, "--control-pool requires --no-merge"),
+        ({"control_pool": 1, "no_merge": True}, "Panel targets overlap at chr6"),
+    ],
+)
+def test_1881_refuses_incompatible_exact_bed_designs(
+    tmp_path: Path, fields: dict[str, Any], message: str
+) -> None:
+    with pytest.raises((api.CommandFailed, UsageError), match=message):
+        _bed(tmp_path, genes=("CYP21A2,TNXB",), **fields)
+    assert not list(tmp_path.glob("*.bed"))
+
+
+def test_1881_t2t_pool_excludes_pseudogenes_with_annotated_cds(tmp_path: Path) -> None:
+    _, rows = _bed(
+        tmp_path, genes=("HES4",), build="t2t", no_merge=True, control_pool=500, seed=1
+    )
+    annotations = panel.load_annotations("t2t")
+    assert len(rows) == 501
+    assert all(
+        annotations.genes[symbol.upper()].biotype == "protein_coding"
+        for _, _, _, symbol in rows
+    )
 
 
 @pytest.mark.parametrize("build", panel.BUILDS)
@@ -120,8 +166,6 @@ def test_large_panel_warns(tmp_path):
 
 
 def test_cli_writes_the_bed_and_lists_presets(tmp_path, capsys):
-    from tests.htslib_helpers import run_wgsextract
-
     run_wgsextract("panel", "bed", "--list-presets")
     listing = capsys.readouterr().out
     assert all(f"{name}:" in listing for name in PRESETS)

@@ -8,6 +8,7 @@ import hashlib
 import json
 import logging
 import os
+import re
 import shutil
 import tempfile
 import threading
@@ -19,6 +20,7 @@ from typing import TYPE_CHECKING
 from urllib.error import HTTPError, URLError
 
 from wgsextract_cli.api._runtime import cancel_event, checkpoint
+from wgsextract_cli.core.atomic_output import atomic_write
 from wgsextract_cli.core.cancellable_http import http_response
 from wgsextract_cli.core.dependencies import get_tool_path
 from wgsextract_cli.core.dependency_checks import verify_dependencies
@@ -29,6 +31,7 @@ from wgsextract_cli.core.download_progress import (
 )
 from wgsextract_cli.core.execution_context import ContextThreadPoolExecutor
 from wgsextract_cli.core.ref_library import download_file
+from wgsextract_cli.core.ref_library.download_manifest import file_digest
 from wgsextract_cli.core.resource_estimates import (
     GIB,
     estimate_vep_download,
@@ -209,7 +212,7 @@ def _fetch(sources: list[_Source]) -> None:
         for candidate in candidates:
             for path in (candidate, *(Path(f"{candidate}{x}") for x in _SIDECARS)):
                 _require_in_scope(path)
-        if any(dest.is_file() and Path(f"{dest}.ok").is_file() for dest in candidates):
+        if any(_reuse_staged(dest) for dest in candidates):
             continue
         folder, filename = source.url.rsplit("/", 1)
         listing = _expected_sums(f"{folder}/{source.listing}", checksums)
@@ -248,9 +251,17 @@ def _fetch(sources: list[_Source]) -> None:
             return
         logging.info(f"Downloading {url}")
         try:
-            if not download_file(url, str(dest), None, _Stop()):
+            if not download_file(
+                url,
+                str(dest),
+                None,
+                _Stop(),
+                verify_checksum=lambda path: _check_download(path, expected, dest.name),
+            ):
                 raise WGSExtractError(f"Download failed: {url}")
-            _check_download(dest, expected)
+            atomic_write(
+                Path(f"{dest}.ok"), (file_digest(dest, _Stop())[0] + "\n").encode()
+            )
         except BaseException as e:
             # A download stopped because another failed fails too; only the
             # first failure is the one to report.
@@ -273,31 +284,53 @@ def _fetch(sources: list[_Source]) -> None:
 _SIDECARS = (".ok", ".partial", ".partial.segments", ".partial.source")
 
 
+def _reuse_staged(dest: Path) -> bool:
+    marker = Path(f"{dest}.ok")
+    if not (dest.is_file() and marker.is_file()):
+        return False
+    expected = marker.read_text(encoding="ascii").strip()
+    actual, _ = file_digest(dest, cancel_event())
+    if not expected:
+        # Older releases wrote an empty marker after checking the publisher sum.
+        warn(
+            "download_trust_on_first_use",
+            f"{dest.name}: legacy VEP staging marker has no digest; recording "
+            f"SHA-256 {actual} on trust-on-first-use for offline resume.",
+            sha256=actual,
+            manifest=str(marker),
+        )
+        atomic_write(marker, (actual + "\n").encode())
+    elif not re.fullmatch(r"[a-f0-9]{64}", expected) or expected != actual:
+        raise WGSExtractError(
+            f"{dest.name} differs from its recorded VEP staging checksum. "
+            f"Remove {dest} and {marker} and rerun the download."
+        )
+    return True
+
+
 # A file's checksum as its folder lists it: a BSD sum and 1 KiB block count
 # (Ensembl's CHECKSUMS), or an MD5 digest (md5sum.txt).
 _Sum = tuple[int, int] | str
 
 
-def _check_download(dest: Path, expected: _Sum) -> None:
+def _check_download(path: Path, expected: _Sum, filename: str) -> None:
     from ._vep_resources import calculate_bsd_sum
 
     actual: _Sum
     if isinstance(expected, str):
         digest = hashlib.md5(usedforsecurity=False)
-        with open(dest, "rb") as f:
+        with path.open("rb") as f:
             while chunk := f.read(16 << 20):
                 checkpoint()
                 digest.update(chunk)
         actual = digest.hexdigest()
     else:
-        actual = calculate_bsd_sum(str(dest))
+        actual = calculate_bsd_sum(str(path))
     if actual != expected:
-        dest.unlink()
         raise WGSExtractError(
-            f"{dest.name} failed its checksum (expected {expected}, got "
+            f"{filename} failed its checksum (expected {expected}, got "
             f"{actual}); run the download again."
         )
-    Path(f"{dest}.ok").touch()
 
 
 def _read_checksum_listing(url: str) -> str:

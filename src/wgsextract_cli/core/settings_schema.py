@@ -426,6 +426,7 @@ class Settings:
         True, "`methylation pileup`: sum both strands of each CpG into one row"
     )
     default_input_vcf: str | None = setting(None, "Default input VCF file", path=True)
+    vcf_sample: str | None = setting(None, "Sample name for multi-sample VCFs")
     microarray_min_gq: int = setting(
         20, "Microarray minimum sample GQ (0 disables filtering)", minimum=0
     )

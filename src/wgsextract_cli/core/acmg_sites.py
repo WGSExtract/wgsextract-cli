@@ -561,6 +561,12 @@ def _source_databases(
             continue
         chromosome = f"chr{contig_key(contig)}"
         where = location(source, chromosome, reflib, sa_dir)
+        if where not in opened and source == "spliceai" and Path(where).is_file():
+            from wgsextract_cli.core.ref_library.download_manifest import (
+                verify_indexed_download,
+            )
+
+            verify_indexed_download(Path(where))
         try:
             file = opened.get(where) or TabixFile(where, cancel)
         except FileNotFoundError as e:

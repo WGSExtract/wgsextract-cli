@@ -52,6 +52,15 @@ test("generic example bundles expose multiple pages", async (t) => {
   }
 });
 
+test("#1975 shipped WGS Extract opens on BAM/CRAM without a bundle switcher", async (t) => {
+  const { shouldRenderInPageBundleLoader } = await import("../dist/web/src/client/platform.js");
+  const { visiblePages } = await import("../dist/shared/ui-mode.js");
+  const source = await exampleBundleCopy(t, "WGSExtract");
+  const { manifest } = await loadLocalizedBundle("en", repoRoot, source, source);
+  assert.equal(visiblePages(manifest, "basic")[0]?.id, "info-bam");
+  assert.equal(shouldRenderInPageBundleLoader(manifest.hideBundleLoader, {}), false);
+});
+
 for (const example of examples) {
   const missingTools = example.requiredTools.filter((tool) => !commandExists(tool));
   test(

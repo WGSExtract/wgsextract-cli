@@ -15,11 +15,8 @@ from wgsextract_cli.core.dependency_checks import (
 from wgsextract_cli.core.output_checks import vcf_record_count
 from wgsextract_cli.core.paths import absolute_path
 from wgsextract_cli.core.ref_library.assets import n_count_paths
-from wgsextract_cli.core.reference_evidence_records import (
-    bcftools_gvcf_header,
-    header_declares_gvcf,
-)
 from wgsextract_cli.core.reference_resolver import ReferenceLibrary
+from wgsextract_cli.core.region_selection import bcftools_region_args
 from wgsextract_cli.core.results import current_result, warn
 from wgsextract_cli.core.temp_directory import scratch_parent
 from wgsextract_cli.core.utils import (
@@ -34,6 +31,7 @@ from wgsextract_cli.core.variant_files import (
     verify_paths_exist,
 )
 from wgsextract_cli.core.vcf_headers import vcf_header_ids
+from wgsextract_cli.core.vcf_input import has_spanning_symbolic_variant, is_gvcf
 
 from .._extract_helpers import cleanup_files
 from .basic import record_variants, require_vcf_input, vcf_input_handler
@@ -116,9 +114,7 @@ def run_filter(params: VcfFilterParams) -> None:
         region_args = (
             scope.args(work)
             if scope is not None
-            else ["-r", params.region]
-            if params.region
-            else []
+            else bcftools_region_args(params.region, vcf=input_vcf)
         )
         exclude_args = []
         if params.exclude_near_gaps:
@@ -241,21 +237,13 @@ def _summarize_trio_output(mode: str, out_vcf: str) -> None:
     current_result().add_metrics(**{f"{mode}_variants": metrics["variants"]})
 
 
-def _is_gvcf(header: str) -> bool:
-    return (
-        header_declares_gvcf(header)
-        or bcftools_gvcf_header(header)
-        or bool(vcf_header_ids(header, "ALT") & {"NON_REF", "*"})
-    )
-
-
 def _gvcf_reference(
     params: VcfTrioParams, inputs: dict[str, TrioInput], proband: str
 ) -> str | None:
     """Resolve the FASTA for `--gvcf`: bcftools then fills each sample's
     reference block in at the other samples' sites. Without it, a block
     that starts before the child's site cannot establish a parental call."""
-    if not any(_is_gvcf(item.header) for item in inputs.values()):
+    if not any(is_gvcf(item.prepared, item.header) for item in inputs.values()):
         return None
     ref = ReferenceLibrary(params.ref, None, input_path=proband).fasta
     if not ref:
@@ -318,8 +306,9 @@ def run_trio(params: VcfTrioParams) -> None:
         for role, path, sample in zip(roles, sources, selections, strict=True)
     }
     reference = _gvcf_reference(params, inputs, proband)
-    mappings = verify_trio_inputs(inputs, reference)
-    region_args = ["-r", params.region] if params.region else []
+    mappings, lengths = verify_trio_inputs(inputs, reference)
+    region_args = bcftools_region_args(params.region, lengths=lengths)
+    region = region_args[1] if region_args else None
     gvcf_args = ["--gvcf", reference] if reference else []
 
     with tempfile.TemporaryDirectory(
@@ -328,9 +317,17 @@ def run_trio(params: VcfTrioParams) -> None:
         merged_vcf = str(Path(work, "merged_trio.vcf.gz"))
         try:
             normalized = [
-                inputs[role].select(work, role, params.region, mappings[role])
+                inputs[role].select(work, role, region, mappings[role])
                 for role in roles
             ]
+            if gvcf_args and any(
+                has_spanning_symbolic_variant(vcf, region) for vcf in normalized
+            ):
+                raise UsageError(
+                    "vcf trio cannot merge gVCF reference blocks with spanning symbolic "
+                    "variants: bcftools would discard their INFO/END. Remove those "
+                    "variants for the gVCF trio and analyze them separately."
+                )
             run_command(
                 ["bcftools", "merge", "--force-samples", *gvcf_args, "-Oz", "-o"]
                 + [merged_vcf]
@@ -406,8 +403,15 @@ def _trio_from_alignments(
     # Joint calling compares reads at the same positions: the chromosomes being
     # called must have the same names and lengths in all three (extra decoy or
     # alt contigs don't matter).
+    from wgsextract_cli.core.region_selection import normalized_regions
+
     region = params.region
-    called = [trio_contig_lengths(a, region) for a in alignments]
+    try:
+        called = [trio_contig_lengths(a, region) for a in alignments]
+        if region:
+            region = ",".join(normalized_regions(region, called[0]))
+    except ValueError as exc:
+        raise UsageError(f"--region: {exc}") from exc
     if not called[0]:
         raise WGSExtractError(
             f"{proband} has none of the chromosomes to call "
@@ -457,7 +461,7 @@ def _trio_from_alignments(
         lib.fasta,
         ploidy,
         str(Path(outdir, "trio_joint.vcf.gz")),
-        params.region,
+        region,
         threads,
     )
     logging.info(f"Joint trio genotypes: {joint}")

@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { readFile } from "node:fs/promises";
 import test from "node:test";
 
 globalThis.localStorage = {
@@ -25,7 +26,7 @@ const { renderConfigSetting } = await import("../dist/web/src/client/view/config
 const { renderDropdownControl, renderTextControl } = await import("../dist/web/src/client/view/controls.js");
 const { renderPage } = await import("../dist/web/src/client/view/page.js");
 const { renderSettingFolderMoveDialog, renderWorkspaceLocationRows } = await import("../dist/web/src/client/view/workspace-location.js");
-const { bindWorkspaceLocationDialog } = await import("../dist/web/src/client/workspace-location.js");
+const { askToMoveSettingFolder, bindWorkspaceLocationDialog } = await import("../dist/web/src/client/workspace-location.js");
 
 function setupNetworkSettings() {
   return Promise.resolve(Response.json({ ...state.networkSettings, consent: "accepted", detectedCost: "unconstrained" }));
@@ -59,6 +60,29 @@ test("Settings toggles display native and form-encoded boolean values correctly"
     const html = renderConfigSetting(control, setting, {});
     assert.equal(/type="checkbox"\s+checked/.test(html), checked);
   }
+});
+
+test("#1975 collapsing during an Expand all save leaves the section collapsed after reload", async (t) => {
+  resetState();
+  const { persistSectionExpansion } = await import("../dist/web/src/client/operations-state.js");
+  const firstSave = Promise.withResolvers();
+  const releaseFirstSave = Promise.withResolvers();
+  const persisted = {};
+  t.mock.method(globalThis, "fetch", async (_url, { body }) => {
+    const { sectionExpansion } = JSON.parse(body).state;
+    if (sectionExpansion["bam/formats"]) {
+      firstSave.resolve();
+      await releaseFirstSave.promise;
+    }
+    Object.assign(persisted, sectionExpansion);
+    return Response.json({ sectionExpansion: persisted });
+  });
+  const expanded = persistSectionExpansion({ "bam/formats": true, "bam/output": true });
+  await firstSave.promise;
+  const collapsed = persistSectionExpansion({ "bam/formats": false });
+  releaseFirstSave.resolve();
+  await Promise.all([expanded, collapsed]);
+  assert.deepEqual(persisted, { "bam/formats": false, "bam/output": true });
 });
 
 test("Settings numeric dropdowns select the loaded number without converting stored values", () => {
@@ -113,6 +137,37 @@ test("#1727 moving the entire workspace to synced storage shows advice before co
   const rows = renderWorkspaceLocationRows();
   assert.match(rows, /data-storage-advisory[^>]*>Choose a local SSD/);
   assert.match(rows, /data-workspace-location-confirm>/);
+});
+
+test("#1922 shows the old folder before reloading after a move with leftover files", async (t) => {
+  resetState();
+  state.workspaceMove = { folder: "/new", running: false, percent: 0 };
+  state.labels.workspaceLocationMoveTitle = "Move";
+  state.labels.workspaceLocationRemainingSourceFormat = "Check %{path} for changed files.";
+  state.labels.prerequisitesContinueButtonTitle = "Continue";
+  let reloaded = false;
+  const previousWindow = globalThis.window;
+  globalThis.window = { ...previousWindow, location: { reload() { reloaded = true; } } };
+  t.after(() => { globalThis.window = previousWindow; });
+  t.mock.method(globalThis, "fetch", async () =>
+    new Response('{"type":"complete","remainingSource":"/old<&>"}\n'));
+  let confirm;
+  bindWorkspaceLocationDialog({
+    querySelector: () => null,
+    querySelectorAll: (selector) => selector === "[data-workspace-location-confirm]"
+      ? [{ addEventListener: (_type, callback) => { confirm = callback; } }]
+      : [],
+  });
+
+  const pending = confirm();
+  askToMoveSettingFolder("paths", "reference_library", "/library", "/new-library", () => {});
+  await pending;
+  assert.equal(reloaded, false);
+  const modal = renderSettingFolderMoveDialog();
+  assert.match(modal, /Check \/old&lt;&amp;&gt; for changed files/);
+  assert.match(modal, /data-workspace-location-confirm>Continue/);
+  await confirm();
+  assert.equal(reloaded, true);
 });
 
 async function waitUntil(predicate) {
@@ -529,7 +584,7 @@ test("setup holds data sources while running and reloads failed ones when it end
     ensureDataSource("control:reference", { command: { executable: "echo" } }, {});
     assert.equal(dataSourceRequests.length, 1);
 
-    state.dataSourceErrors.set("control:reference", "failed before setup");
+    state.dataSourceErrors.set("control:reference", { code: "setup-required", details: "failed before setup" });
     stream.write({ type: "complete", result: { status: "ok", results: [] } });
     stream.close();
     await setupPromise;
@@ -672,15 +727,18 @@ test("the Jobs tab lists each run with its outcome, start time and main input fi
     streams[0].close();
     await sortRun;
 
-    runAction({ ...action, title: "Index BAM" }, context, actionReference, { prerequisitesChecked: true });
+    const indexRun = runAction({ ...action, title: "Index BAM" }, context, actionReference, { prerequisitesChecked: true });
     await waitUntil(() => requests === 2);
     closeTerminalTab(state.terminalEntries.findIndex((entry) => entry.title === "Index BAM"));
+    streams[1].write({ type: "complete", result: { exitCode: 0, command: "tool", stderr: "" } });
+    streams[1].close();
+    await indexRun;
 
     const html = renderJobsList(state.terminalEntries[0]);
     const rows = [...html.matchAll(/<tr class="jobs-row ([a-z]+)">([\s\S]*?)<\/tr>/g)];
-    assert.deepEqual(rows.map(([, kind]) => kind), ["cancelled", "error"]);
+    assert.deepEqual(rows.map(([, kind]) => kind), ["success", "error"]);
     assert.match(rows[1][2], /Sort BAM[\s\S]*Failed[\s\S]*<time datetime="[^"]+">[\s\S]*title="\/data\/genomes\/HG002\.bam">HG002\.bam</);
-    assert.match(rows[0][2], /Index BAM[\s\S]*Cancelled/);
+    assert.match(rows[0][2], /Index BAM[\s\S]*Succeeded/);
     assert.equal(state.terminalEntries.some((entry) => entry.title === "Index BAM"), false);
   } finally {
     globalThis.fetch = originalFetch;
@@ -754,21 +812,237 @@ test("review regression: the 40-tab cap drops finished tabs before a running job
   }
 });
 
-test("#1235: a truncated submission stream leaves the recovery ID in Jobs", async (t) => {
+test("#1970: closing a job log leaves the submission and its reopenable output running", async (t) => {
   resetState();
-  state.labels.terminalJobSubmissionUnknown = "The server may still be running this job.";
+  state.isTerminalVisible = true;
+  const { closeTerminalTab, openJob, renderTerminalPane } = await import("../dist/web/src/client/terminal.js");
   const stream = setupStreamResponse();
-  t.mock.method(globalThis, "fetch", async () => stream.response);
+  let signal;
+  t.mock.method(globalThis, "fetch", async (_url, init) => {
+    signal = init.signal;
+    return stream.response;
+  });
   const run = runAction({
     title: "Coverage", command: { executable: "tool" }, serverOperation: { operation: "coverage" },
   }, { fieldValues: {} }, actionReference, { prerequisitesChecked: true });
   stream.write({ type: "submission-pending", jobID: "original-job-id" });
+  await waitUntil(() => state.jobHistory[0]?.pendingJobID === "original-job-id");
+  assert.match(renderTerminalPane(), /aria-label="Close log for Coverage"/);
+
+  closeTerminalTab(1);
+
+  assert.equal(signal.aborted, false);
+  assert.equal(state.terminalEntries.length, 1);
+  assert.match(renderTerminalPane(), /data-job-open[^>]*>[\s\S]*Coverage[\s\S]*Running/);
+
+  stream.write({ type: "start", command: "coverage" });
+  stream.write({ type: "output", text: "progress after closing\n" });
+  await waitUntil(() => state.jobHistory[0]?.body.includes("progress after closing"));
+  openJob(state.jobHistory[0].id);
+  assert.match(renderTerminalPane(), /progress after closing/);
+  stream.write({ type: "complete", result: { exitCode: 0, command: "coverage" } });
   stream.close();
   await run;
-  const [job] = state.jobHistory;
-  assert.equal(job.kind, "error");
-  assert.match(job.body, /may still be running/);
-  assert.match(job.body, /original-job-id/);
+  assert.doesNotMatch(renderTerminalPane(), /data-job-stop/);
+  assert.match(renderTerminalPane(), /exit 0/);
+});
+
+for (const [scenario, outcome] of [
+  ["confirm Stop", "Cancelled"],
+  ["dismiss Stop", "Succeeded"],
+  ["finish before Stop reaches the server", "Succeeded"],
+  ["reject Stop", "Succeeded"],
+]) {
+  test(`#1970: ${scenario} leaves the job ${outcome.toLowerCase()}`, async (t) => {
+    resetState();
+    const { requestStopJob } = await import("../dist/web/src/client/job-controls.js");
+    const { cancelConfirmation, confirmPending, renderConfirmationDialog } = await import("../dist/web/src/client/view/confirmation.js");
+    const { closeTerminalTab, renderTerminalPane } = await import("../dist/web/src/client/terminal.js");
+    state.isTerminalVisible = true;
+    const stream = setupStreamResponse();
+    const complete = () => stream.write({ type: "complete", result: { exitCode: 0, command: "tool" } });
+    let signal;
+    let stopRequests = 0;
+    t.mock.method(globalThis, "fetch", async (url, init) => {
+      if (url === "/api/run/stop") {
+        stopRequests += 1;
+        if (scenario === "reject Stop") return Response.json({ error: "Stop failed" }, { status: 500 });
+        if (outcome === "Cancelled") stream.write({ type: "cancelled" });
+        else complete();
+        stream.close();
+        return Response.json({ ok: true });
+      }
+      signal = init.signal;
+      return stream.response;
+    });
+    const page = JSON.parse(await readFile(new URL("../../examples/WGSExtract/pages/reference-genomes.json", import.meta.url), "utf8"));
+    const referenceIndex = page.sections.flatMap((section) => section.controls.flatMap((control) => control.rowActions ?? []))
+      .find((action) => action.id === "ref-index");
+    const run = runAction({ ...referenceIndex, title: "Index" }, { rowValues: { ref: "/data/A&B.fa" } }, actionReference, { prerequisitesChecked: true });
+    const [job] = state.jobHistory;
+    stream.write({ type: "stop-available" });
+    await waitUntil(() => renderTerminalPane().includes("data-job-stop"));
+    closeTerminalTab(1);
+    assert.match(renderTerminalPane(), /data-job-stop[^>]*>Stop job…</);
+
+    requestStopJob(job.id);
+    assert.equal(stopRequests, 0);
+    const dialog = renderConfirmationDialog();
+    assert.match(dialog, /Index[^<]*\/data\/A&amp;B\.fa/);
+    assert.match(dialog, /data-confirm-run[^>]*>Stop job</);
+    if (scenario === "dismiss Stop") {
+      cancelConfirmation();
+      assert.equal(stopRequests, 0);
+      complete();
+      stream.close();
+    } else {
+      await confirmPending();
+      assert.equal(stopRequests, 1);
+      if (scenario === "reject Stop") {
+        assert.match(renderTerminalPane(), /jobs-status">Running</);
+        assert.match(renderTerminalPane(), /data-job-stop/);
+        complete();
+        stream.close();
+      }
+    }
+    await run;
+    assert.equal(signal.aborted, false);
+    assert.match(renderTerminalPane(), new RegExp(`jobs-status">${outcome}<`));
+  });
+}
+
+test("#1970: many running logs leave a connection for Stop, and queued jobs can be cancelled", async (t) => {
+  resetState();
+  const { requestStopJob } = await import("../dist/web/src/client/job-controls.js");
+  const { renderJobsList } = await import("../dist/web/src/client/jobs-list.js");
+  const { renderTerminalPane } = await import("../dist/web/src/client/terminal.js");
+  const { confirmPending } = await import("../dist/web/src/client/view/confirmation.js");
+  const streams = new Map();
+  const complete = (stream) => {
+    stream.write({ type: "complete", result: { exitCode: 0, command: "tool" } });
+    stream.close();
+  };
+  let draining = false;
+  let delayedReady;
+  t.mock.method(globalThis, "fetch", async (url, init) => {
+    if (url === "/api/network-settings") return setupNetworkSettings();
+    if (url === "/api/state/save") return Response.json({});
+    if (url === "/api/setup/stream") return new Response('{"type":"complete","result":{"status":"success","results":[]}}\n');
+    if (url === "/api/workspace-location/move") {
+      return new Response('{"type":"error","error":"Workspace busy"}\n');
+    }
+    const { runID } = JSON.parse(init.body);
+    if (url === "/api/run/stop") {
+      const { stream } = streams.get(runID);
+      stream.write({ type: "cancelled" });
+      stream.close();
+      streams.delete(runID);
+      return Response.json({ ok: true });
+    }
+    const stream = setupStreamResponse();
+    streams.set(runID, { stream, signal: init.signal });
+    if (draining) complete(stream);
+    else if (runID !== delayedReady) stream.write({ type: "stop-available" });
+    return stream.response;
+  });
+  const action = { title: "Long job", command: { executable: "tool" } };
+  const runs = Array.from({ length: 6 }, (_value, index) => runAction(
+    { ...action, title: `Long job ${index}` }, {}, actionReference, { prerequisitesChecked: true },
+  ));
+  const [first, ...others] = state.jobHistory;
+  const queued = others.at(-1);
+  const promoted = others.at(-2);
+  delayedReady = promoted.id;
+  let setup;
+  try {
+    assert.match(renderJobsList(undefined), /jobs-status">Queued</);
+    assert.ok(streams.size < runs.length, "do not fill Chromium's six HTTP/1.1 connections");
+    state.workspaceMove = { folder: "/new", running: false, percent: 0 };
+    let confirmMove;
+    bindWorkspaceLocationDialog({
+      querySelector: () => null,
+      querySelectorAll: (selector) => selector === "[data-workspace-location-confirm]"
+        ? [{ addEventListener: (_type, callback) => { confirmMove = callback; } }]
+        : [],
+    });
+    const move = confirmMove();
+    await waitUntil(() => !state.workspaceMove);
+    await move;
+    assert.match(state.terminalEntries.at(-1).body, /Workspace busy/);
+
+    state.isTerminalVisible = false;
+    state.labels.terminalRunningCountFormat = "%{title} · %{count} running";
+    const runningCount = streams.size;
+    setup = runSetup(true);
+    await waitUntil(() => state.setupRun?.status === "running");
+    assert.match(renderTerminalPane(), new RegExp(`· ${runningCount} running`));
+
+    requestStopJob(queued.id);
+    await confirmPending();
+    assert.equal(streams.has(queued.id), false);
+    requestStopJob(promoted.id);
+    complete(streams.get(first.id).stream);
+    streams.delete(first.id);
+    await waitUntil(() => streams.has(promoted.id));
+    const promotedStream = streams.get(promoted.id);
+    await confirmPending();
+    assert.equal(promotedStream.signal.aborted, false, "do not abort the stream after the job was submitted");
+    promotedStream.stream.write({ type: "stop-available" });
+    await waitUntil(() => !streams.has(promoted.id));
+    assert.match(renderJobsList(undefined), /jobs-status">Cancelled</);
+  } finally {
+    draining = true;
+    for (const { stream } of streams.values()) complete(stream);
+    await Promise.all(runs);
+    await setup;
+  }
+  assert.equal(streams.has(queued.id), false);
+  assert.match(renderJobsList(undefined), /jobs-status">Succeeded</);
+});
+
+for (const stage of ["unconfirmed submission", "truncated submission", "truncated running job", "truncated command fallback"]) {
+  test(`#1970: Jobs reports the correct outcome for a ${stage}`, async (t) => {
+    resetState();
+    const { closeTerminalTab, openJob, renderTerminalPane } = await import("../dist/web/src/client/terminal.js");
+    state.isTerminalVisible = true;
+    state.labels.terminalJobSubmissionUnknown = "The server may still be running this job.";
+    const stream = setupStreamResponse();
+    t.mock.method(globalThis, "fetch", async () => stream.response);
+    const run = runAction({
+      title: "Coverage", command: { executable: "tool" }, serverOperation: { operation: "coverage" },
+    }, { fieldValues: {} }, actionReference, { prerequisitesChecked: true });
+    closeTerminalTab(1);
+    const accepted = stage === "truncated running job";
+    const fallback = stage === "truncated command fallback";
+    if (accepted || fallback) stream.write({ type: "start", command: "coverage", ...(accepted ? { jobID: "original-job-id" } : {}) });
+    else stream.write({ type: "submission-pending", jobID: "original-job-id" });
+    if (stage === "unconfirmed submission") stream.write({ type: "status-unknown", jobID: "original-job-id" });
+    stream.close();
+    await run;
+    assert.match(renderTerminalPane(), fallback ? /jobs-status">Failed</ : /jobs-status">Status unknown</);
+    assert.doesNotMatch(renderTerminalPane(), /data-job-stop/);
+    openJob(state.jobHistory[0].id);
+    if (!fallback) assert.match(renderTerminalPane(), /may still be running[\s\S]*original-job-id/);
+  });
+}
+
+test("#1971: a completed action with structured warnings shows the count and links to the card", async (t) => {
+  const { renderJobsList } = await import("../dist/web/src/client/jobs-list.js");
+  resetState();
+  const stream = setupStreamResponse();
+  t.mock.method(globalThis, "fetch", async () => stream.response);
+  const run = runAction({ title: "Basic Info", command: { executable: "tool" } }, { fieldValues: {} }, actionReference);
+  stream.write({ type: "complete", result: { exitCode: 0, command: "tool", historyCardID: "saved-card-1", resultDocument: {
+    status: "ok",
+    warnings: [{ code: "reads_unavailable", message: "No reads could be read" }],
+    outputs: [{ path: "sample.card.html", role: "result_card", exists: true }],
+  } } });
+  stream.close();
+  await run;
+
+  const html = renderJobsList(state.terminalEntries[0]);
+  assert.match(html, /data-job-result-card="saved-card-1"[^>]*>Completed · 1 warning<\/button>/);
+  assert.doesNotMatch(html, /Succeeded/);
 });
 
 test("an action's result document reaches its terminal tab, and a usage error its notice until the next run", async () => {
@@ -868,6 +1142,23 @@ test("action terminal marks truncated streams as errors", async () => {
   }
 });
 
+test("#1975 aborting a streamed install no longer leaves it running in the Jobs bar", async (t) => {
+  resetState();
+  const { streamCommand } = await import("../dist/web/src/client/operations-actions.js");
+  const { renderTerminalPane } = await import("../dist/web/src/client/terminal.js");
+  const controller = new AbortController();
+  state.labels.terminalRunningCountFormat = "%{title} · %{count} running";
+  t.mock.method(globalThis, "fetch", (_url, { signal }) => new Promise((_resolve, reject) => {
+    signal.addEventListener("abort", () => reject(signal.reason), { once: true });
+  }));
+  const install = streamCommand({ title: "Install gene viewer data" }, {}, "/api/run/stream", {}, null, { signal: controller.signal });
+  state.isTerminalVisible = false;
+  assert.match(renderTerminalPane(), /1 running/);
+  controller.abort();
+  await install;
+  assert.doesNotMatch(renderTerminalPane(), /1 running/);
+});
+
 test("action terminal marks streamed error events as errors", async () => {
   resetState();
   const originalFetch = globalThis.fetch;
@@ -930,13 +1221,14 @@ test("action terminal reports invalid stream JSON events clearly", async () => {
   }
 });
 
-test("PR #530 review: a section shown by a value from its own data source appears once the source loads", async () => {
+test("#530 and #1973: section visibility uses its own page's data", async () => {
   resetState();
   const originalFetch = globalThis.fetch;
   const requests = [];
-  globalThis.fetch = (path) => {
+  globalThis.fetch = (path, request) => {
     requests.push(path);
-    return Promise.resolve(new Response(JSON.stringify({ values: { methylationReady: "true" } }), { status: 200, headers: { "content-type": "application/json" } }));
+    const { source } = JSON.parse(request.body);
+    return Promise.resolve(Response.json({ values: { methylationReady: String(source.pageID === "vcf") } }));
   };
   const page = {
     id: "vcf",
@@ -954,9 +1246,67 @@ test("PR #530 review: a section shown by a value from its own data source appear
     await waitUntil(() => state.dataSourcePayloads.has("section:methylation"));
     assert.deepEqual(requests, ["/api/datasource"]);
     assert.match(renderPage(page), /Methylation pileup/);
+    const otherPage = { ...page, id: "other-vcf" };
+    assert.doesNotMatch(renderPage(otherPage), /Methylation pileup/);
+    await waitUntil(() => state.loadingDataSources.size === 0);
+    assert.doesNotMatch(renderPage(otherPage), /Methylation pileup/);
   } finally {
     globalThis.fetch = originalFetch;
   }
+});
+
+test("#1973: a page collects setup failures in one card and leaves independent errors by their lists", async (t) => {
+  resetState();
+  Object.assign(state.labels, {
+    dataSourceDetailsTitle: "Details",
+    dataSourceCommandUnavailableTitle: "A command needed to load this data is unavailable.",
+    dataSourceSetupRequiredTitle: "Finish setting up WGS Extract to use this page",
+    setupRunButtonTitle: "Run Setup",
+    libraryEmptyTitle: "No library items are defined.",
+    retryButtonTitle: "Retry",
+  });
+  const dataSource = { path: "scripts/run-wgsextract.sh" };
+  const list = (id, label) => ({ id, kind: "libraryList", label, dataSource });
+  const page = {
+    id: "references",
+    title: "References",
+    sections: [
+      { id: "first", title: "Reference settings", dataSource },
+      { id: "library", controls: [list("blocked", "Local library"), list("independent", "Independent library")] },
+      { id: "empty", controls: [list("empty", "New library")] },
+    ],
+  };
+  t.mock.method(globalThis, "fetch", async (_path, request) => {
+    const { source } = JSON.parse(request.body);
+    if (source.pageID === "other" || source.controlID === "empty") return Response.json({ rows: [] });
+    const diagnostic = source.controlID === "independent"
+      ? { code: "command-unavailable", details: "missing <independent-tool>" }
+      : { code: "setup-required", details: "runtime is not installed at /app/runtime" };
+    return Response.json({ error: "raw script error", dataSourceError: diagnostic }, { status: 500 });
+  });
+
+  state.setupRun = { status: "running", results: [] };
+  assert.doesNotMatch(renderPage(page), /No library items are defined/);
+  state.setupRun = { status: "failed", results: [] };
+  renderPage(page);
+  await waitUntil(() => state.loadingDataSources.size === 0);
+  const html = renderPage(page);
+  const withoutDetails = html.replace(/<details\b[\s\S]*?<\/details>/g, "");
+  assert.equal((html.match(/data-page-setup-required/g) ?? []).length, 1);
+  assert.match(withoutDetails, /Finish setting up WGS Extract to use this page[\s\S]*data-open-setup-review>Run Setup/);
+  assert.doesNotMatch(withoutDetails, /runtime is not installed|raw script error|independent-tool/);
+  assert.match(html, /<summary>Details<\/summary><pre>runtime is not installed at \/app\/runtime<\/pre>/);
+  assert.match(html, /Independent library[\s\S]*A command needed to load this data is unavailable\.[\s\S]*data-retry-source="control:independent"[\s\S]*<summary>Details<\/summary><pre>missing &lt;independent-tool&gt;<\/pre>/);
+  assert.equal((html.match(/data-retry-source=/g) ?? []).length, 1);
+  assert.equal((html.match(/No library items are defined\./g) ?? []).length, 1);
+  assert.match(html, /New library[\s\S]*No library items are defined\./);
+  const otherPage = { id: "other", title: "Other", sections: [{ id: "library", controls: [list("blocked", "Other library")] }] };
+  assert.doesNotMatch(renderPage(otherPage), /data-page-setup-required|No library items are defined/);
+  await waitUntil(() => state.loadingDataSources.size === 0);
+  assert.match(renderPage(otherPage), /Other library[\s\S]*No library items are defined\./);
+  renderPage(page);
+  await waitUntil(() => state.loadingDataSources.size === 0);
+  assert.match(renderPage(page), /data-page-setup-required/);
 });
 
 test("#1230 changing a setting saves only that setting, never this window's older values of the rest", async () => {

@@ -28,6 +28,7 @@ from wgsextract_cli.core.dev_download_cache import (
     store_download_in_dev_cache,
 )
 from wgsextract_cli.core.mini_genome import extract_zip_safely
+from wgsextract_cli.core.ref_library.download_manifest import verify_if_recorded
 from wgsextract_cli.core.utils import WGSExtractError
 from wgsextract_cli.core.variant_files import chromosome_aliases
 
@@ -64,6 +65,7 @@ def _real_dataset_zip_path(job: BenchmarkJob, outdir: Path) -> Path:
     cache_dir.mkdir(parents=True, exist_ok=True)
     zip_path = cache_dir / _download_filename(url)
     if zip_path.exists() and not expected_sha256:
+        verify_if_recorded(zip_path, url=url)
         return zip_path
     if zip_path.exists() and _file_digest(zip_path, "sha256") == expected_sha256:
         store_download_in_dev_cache(url, zip_path, checksum_hint=checksum_hint)
@@ -107,8 +109,10 @@ def _rename_region_contig(
 ) -> str | None:
     if not region:
         return None
-    chrom, sep, range_part = region.partition(":")
-    return f"{rename(chrom)}{sep}{range_part}"
+    from wgsextract_cli.core.region_selection import format_region, region_coordinates
+
+    chrom, start, end = region_coordinates(region)
+    return format_region(rename(chrom), start, end, brace_contigs=True)
 
 
 def _normalize_region_for_ref(region: str | None, ref_path: Path) -> str | None:

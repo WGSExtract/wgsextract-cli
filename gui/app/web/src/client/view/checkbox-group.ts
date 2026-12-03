@@ -16,10 +16,15 @@ export function renderCheckboxGroup(control: ControlSpec, context: CommandContex
     const checkbox = (option: ControlOption) => {
         // A disabled option shows unchecked and says on hover what makes it available.
         const disabled = optionDisabledReason(option, context, state.labels.actionUnavailableTitle);
+        const title = displayOption(option);
+        const group = String(option.group ?? "").trim();
+        const label = group && !sameLabel(group, title) ? ` aria-label="${escapeAttribute(`${group} ${title}`)}"` : "";
+        const note = notes.find((candidate) => candidate.id === option.footnote);
+        const description = note ? ` aria-describedby="${escapeAttribute(footnoteID(control, note))}"` : "";
         return `
               <label${disabled ? ` class="disabled" data-tooltip="${escapeAttribute(disabled)}" tabindex="0"` : ""}>
-                <input type="checkbox" data-check-group="${escapeAttribute(control.id)}" value="${escapeAttribute(option.id)}" ${selected.has(option.id) && !disabled ? "checked" : ""}${disabled ? " disabled" : ""}>
-                <span>${option.iconName || option.textIcon ? renderIconTitle(displayOption(option), option.iconName, option.textIcon) : escapeHTML(displayOption(option))}${footnoteMark(notes, option)}${optionSuffix}</span>
+                <input type="checkbox" data-check-group="${escapeAttribute(control.id)}" value="${escapeAttribute(option.id)}"${label}${description} ${selected.has(option.id) && !disabled ? "checked" : ""}${disabled ? " disabled" : ""}>
+                <span>${option.iconName || option.textIcon ? renderIconTitle(title, option.iconName, option.textIcon) : escapeHTML(title)}${footnoteMark(note)}${optionSuffix}</span>
               </label>`;
     };
     const body = control.layout === "rows"
@@ -39,7 +44,7 @@ export function renderCheckboxGroup(control: ControlSpec, context: CommandContex
     <fieldset class="checkbox-group">
       ${optionNamesGroup ? "" : `<legend>${escapeHTML(control.label)}${renderTooltip(control.tooltip)}</legend>`}
       ${body}
-      ${renderFootnotes(notes)}
+      ${renderFootnotes(control, notes)}
     </fieldset>
   `;
 }
@@ -56,13 +61,15 @@ function usedFootnotes(control: ControlSpec, options: ControlOption[]): Footnote
         .map((note, index) => ({ id: String(note.id ?? ""), text: String(note.text ?? ""), number: index + 1 }))
         .filter((note) => used.has(note.id));
 }
-function footnoteMark(notes: Footnote[], option: ControlOption): string {
-    const note = notes.find((candidate) => candidate.id === option.footnote);
-    return note ? `<sup class="footnote-ref" data-tooltip="${escapeAttribute(note.text)}" aria-label="${escapeAttribute(note.text)}">${note.number}</sup>` : "";
+function footnoteID(control: ControlSpec, note: Footnote): string {
+    return `footnote-${control.id}-${note.number}`;
 }
-function renderFootnotes(notes: Footnote[]): string {
+function footnoteMark(note: Footnote | undefined): string {
+    return note ? `<sup class="footnote-ref" data-tooltip="${escapeAttribute(note.text)}" aria-hidden="true">${note.number}</sup>` : "";
+}
+function renderFootnotes(control: ControlSpec, notes: Footnote[]): string {
     return notes.length
-        ? `<ol class="footnotes">${notes.map((note) => `<li><sup>${note.number}</sup> ${escapeHTML(note.text)}</li>`).join("")}</ol>`
+        ? `<ol class="footnotes">${notes.map((note) => `<li id="${escapeAttribute(footnoteID(control, note))}"><sup aria-hidden="true">${note.number}</sup> ${escapeHTML(note.text)}</li>`).join("")}</ol>`
         : "";
 }
 /**

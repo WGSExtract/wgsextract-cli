@@ -1045,8 +1045,8 @@ def _chm13_vcf(path: Path, samples: list[str], refcall: str) -> str:
     ("shape", "error"),
     [
         ("RefCall", "variants only"),
-        ("two samples", "single-sample VCF.*has 2 samples"),
-        ("sites only", "single-sample VCF.*has no samples"),
+        ("two samples", "--sample"),
+        ("sites only", "no samples"),
     ],
 )
 def test_mt_haplogroup_needs_reference_only_records_on_chm13_832(

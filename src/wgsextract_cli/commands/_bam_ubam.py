@@ -12,6 +12,11 @@ from pathlib import Path
 from wgsextract_cli.api._cli import cli_handler
 from wgsextract_cli.api._specs.bam import BamToUbamParams
 from wgsextract_cli.core import ultima
+from wgsextract_cli.core.alignment.publication import (
+    guard_alignment_output,
+    staged_alignment_output,
+)
+from wgsextract_cli.core.alignment.read_group_values import validate_read_group_value
 from wgsextract_cli.core.alignment.samtools_commands import (
     regular_files_bytes,
     samtools_sort_resources,
@@ -49,7 +54,6 @@ from wgsextract_cli.core.warnings import (
     indexed_read_count,
 )
 
-from ._extract_helpers import cleanup_files
 from .info.metrics import determine_sequencer
 
 # Tags that describe the raw read rather than an alignment (GATK RevertSam keeps
@@ -110,6 +114,8 @@ def _new_read_group(params: BamToUbamParams, qname: str | None, stem: str) -> li
     unit, platform = read_group_from_name(qname) if qname else (None, None)
     platform = params.platform or platform
     sample = params.sample or stem
+    validate_read_group_value("Read group sample", sample)
+    validate_read_group_value("Read group platform unit", unit)
     fields = [f"ID:{unit or sample}", f"SM:{sample}", f"LB:{params.library}"]
     if unit:
         fields.append(f"PU:{unit}")
@@ -236,10 +242,9 @@ def run_to_ubam(params: BamToUbamParams) -> None:
         threads, memory, input_bytes=input_bytes
     )
     outdir = Path(params.outdir) if params.outdir else absolute_path(source).parent
-    outdir.mkdir(parents=True, exist_ok=True)
     out_file = outdir / f"{_input_stem(source)}_unaligned.bam"
-    if out_file.resolve() == Path(source).resolve():
-        raise WGSExtractError(f"Output {out_file} would overwrite the input.")
+    guard_alignment_output(out_file, *(p for p in (source, r2, params.ref) if p))
+    outdir.mkdir(parents=True, exist_ok=True)
 
     size = sum(Path(p).stat().st_size for p in (source, r2) if p)
     temp_gb, final_gb = get_free_space_needed(
@@ -268,10 +273,10 @@ def run_to_ubam(params: BamToUbamParams) -> None:
             if input_path
             else _fastq_stages(params, source, r2, threads)
         )
-        stages.append(_sort_cmd(out_file, sort_threads, sort_mem, temp_dir))
         logging.info(f"Writing unaligned BAM {out_file}...")
         try:
-            with cleanup_files(on_failure=[out_file]):
+            with staged_alignment_output(out_file, indexed=False) as staged:
+                stages.append(_sort_cmd(Path(staged), sort_threads, sort_mem, temp_dir))
                 run_pipeline(stages, description="Unaligned BAM creation")
         except (OSError, subprocess.SubprocessError) as e:
             raise WGSExtractError(f"Unaligned BAM creation failed: {e}") from e

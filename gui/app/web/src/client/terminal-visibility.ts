@@ -5,6 +5,7 @@ const advancedExpandedKey = "wgsextractGui.advancedJobsPaneExpanded";
 
 /** The UI mode the pane's expanded state was last set for. */
 let appliedUIMode: string | null = null;
+let basicAutoExpanded = false;
 
 /** Sets whether the Jobs pane is expanded for the current UI mode: collapsed in Basic, the saved choice in Advanced. */
 export function applyUIModeTerminalVisibility() {
@@ -24,4 +25,11 @@ export function setTerminalVisible(visible: boolean) {
     if (state.uiMode === "advanced") {
         localStorage.setItem(advancedExpandedKey, visible ? "true" : "false");
     }
+}
+
+/** Once per launch, show the first job started in Basic without overriding later collapses. */
+export function revealFirstBasicJob() {
+    if (state.uiMode !== "basic" || basicAutoExpanded) return;
+    basicAutoExpanded = true;
+    setTerminalVisible(true);
 }

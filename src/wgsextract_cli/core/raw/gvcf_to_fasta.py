@@ -11,6 +11,7 @@ from typing import IO
 
 from wgsextract_cli.core.results import warn
 from wgsextract_cli.core.utils import WGSExtractError, run_command
+from wgsextract_cli.core.variant_confidence import SYMBOLIC_REFERENCE_ALTS
 from wgsextract_cli.core.variant_files import (
     match_chromosome_name,
     vcf_index_chromosomes,
@@ -40,7 +41,7 @@ from .diploid_codes import (
     insertion_needs_allele_metadata,
 )
 
-_GVCF_SYMBOLIC_ALTS = frozenset({".", "<NON_REF>", "<*>"})
+_GVCF_SYMBOLIC_ALTS = frozenset({".", *SYMBOLIC_REFERENCE_ALTS})
 _DOT_ORD = ord(".")
 _N_ORD = ord("N")
 _LOWER_N_ORD = ord("n")
@@ -635,7 +636,7 @@ def gvcf_to_diploid_fasta(
     if region:
         ref_lengths = reference_contig_lengths(ref_path)
         raw_contig, start1, end1 = parse_region_spec(
-            region, single_base_as_point=True, known_contigs=set(ref_lengths)
+            region, known_contigs=set(ref_lengths)
         )
         contig = match_chromosome_name(raw_contig, list(ref_lengths)) or raw_contig
         if end1 is not None:

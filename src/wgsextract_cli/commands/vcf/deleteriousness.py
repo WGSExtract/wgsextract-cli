@@ -44,6 +44,12 @@ def run_cadd(params: VcfCaddParams) -> None:
     logging.info(LOG_MESSAGES["vcf_cadd_start"].format(input=input_file))
 
     indel_file = resource(params, "cadd_indel_file", lib.cadd_indel_file)
+    if indel_file:
+        from wgsextract_cli.core.ref_library.download_manifest import (
+            verify_indexed_download,
+        )
+
+        verify_indexed_download(Path(indel_file))
     snv_file = require_annotation_file(
         resource(params, "cadd_file", lib.cadd_file), "vcf_cadd_missing", "cadd"
     )
@@ -123,6 +129,10 @@ def run_gerp(params: VcfGerpParams) -> None:
     gerp_file = require_annotation_file(
         resource(params, "gerp_file", lib.gerp_file), "vcf_gerp_missing", "gerp"
     )
+    if not params.gerp_file:
+        from wgsextract_cli.core.bigwig_resources import verify_library_bigwig
+
+        verify_library_bigwig(gerp_file, "gerp")
     logging.info(LOG_MESSAGES["vcf_gerp_resolve"].format(path=gerp_file))
     ann_out = str(Path(outdir, GERP_ANNOTATED))
     annotate_from_bigwig(

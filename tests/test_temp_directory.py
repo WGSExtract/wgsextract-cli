@@ -173,9 +173,12 @@ def test_bam_sort_budgets_spills_on_the_tmp_dir_volume_separately(
         assert _spills(seen[scratch])
         assert not _spills(seen[output])
         assert all(
-            len(Path(name).parts) == 1 or Path(name).parts[0] == "manifests"
+            len(Path(name).parts) == 1
+            or Path(name).parts[0] == "manifests"
+            or Path(name).parts[0].startswith(".wgse_alignment_")
             for name in seen[output]
         )
+        assert not list(output.glob(".wgse_alignment_*"))
     else:
         message = _failure(result)
         directory, needed = (

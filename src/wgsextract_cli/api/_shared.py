@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import argparse
+from collections.abc import Callable
 from typing import Any
 
 from wgsextract_cli.core.steps import (
@@ -14,6 +16,19 @@ from wgsextract_cli.core.table_writer import FORMATS, table_format_type
 from wgsextract_cli.core.thread_count import parse_thread_count
 
 from ._params import param
+
+
+def sample_fact_choice(name: str) -> Callable[[str], str]:
+    from wgsextract_cli.core.sample_facts import FACTS
+
+    def parse(text: str) -> str:
+        try:
+            return FACTS[name].normalize(text)
+        except ValueError as e:
+            raise argparse.ArgumentTypeError(str(e)) from None
+
+    parse.__name__ = name
+    return parse
 
 
 def input_param(

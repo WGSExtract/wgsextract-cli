@@ -13,7 +13,7 @@ from collections import Counter
 from collections.abc import Callable, Iterator, Sequence
 from contextvars import ContextVar
 from pathlib import Path
-from typing import Any, TypedDict
+from typing import Any
 
 from wgsextract_cli.commands.lineage import alignment_mito_problem
 from wgsextract_cli.core import reference_evidence, variant_confidence
@@ -48,6 +48,10 @@ from wgsextract_cli.core.variant_files import (
 )
 from wgsextract_cli.core.workspace_activity import forward_workspace_admission
 
+from ._analyze_sample import filter_structural_discoveries, selected_annotation_input
+from ._analyze_types import AnalyzeJob as AnalyzeJob
+from ._analyze_types import AnalyzeResult as AnalyzeResult
+
 
 def _safe_console_text(value: object) -> str:
     text = str(value)
@@ -61,38 +65,6 @@ def _safe_console_text(value: object) -> str:
 
 def _print(value: object = "") -> None:
     human_output(_safe_console_text(value))
-
-
-@dataclasses.dataclass(frozen=True, kw_only=True)
-class AnalyzeJob:
-    """One ``analyze comprehensive`` run, or one sample of a batch: its
-    settings, with paths as strings. ``debug`` and ``keep_awake`` pass on to
-    the steps' subcommands."""
-
-    input: str | None = None
-    vcf_inputs: tuple[str, ...] | None = None
-    ref: str | None = None
-    outdir: str | None = None
-    threads: int | None = None
-    batch: str | None = None
-    skip_calling: bool = False
-    confidence_depth: tuple[float, float] | None = None
-    confidence_gq: tuple[float, float] | None = None
-    restart: bool = False
-    force_steps: tuple[str, ...] | None = None
-    dry_run: bool = False
-    debug: bool = False
-    keep_awake: bool | None = None
-    input_from_config: bool = False
-    # A batch's sample: the configured batch file and VCFs don't apply.
-    batch_sample: bool = False
-
-
-class AnalyzeResult(TypedDict):
-    type: str
-    input: str
-    output: str
-    count: int
 
 
 # Step names for --force-step. annotate and discovery run once per VCF, as
@@ -291,6 +263,7 @@ def run_discovery_filter(
     called: str | None = None,
     clinvar: str | None = None,
     reference: str | None = None,
+    sample: str | None = None,
 ) -> int:
     """Dynamically builds filter based on type and headers."""
     try:
@@ -341,19 +314,7 @@ def run_discovery_filter(
         # Structural and copy-number calls carry no per-allele read evidence
         # the confidence rules understand, so they are filtered unlabelled.
         try:
-            run_command(
-                [
-                    "bcftools",
-                    "filter",
-                    "-i",
-                    filter_expr,
-                    "-Oz",
-                    "-o",
-                    out_vcf,
-                    ann_vcf,
-                ],
-                capture_output=True,
-            )
+            filter_structural_discoveries(ann_vcf, out_vcf, header, filter_expr, sample)
             ensure_vcf_indexed(out_vcf)
             res = run_command(["bcftools", "view", "-H", out_vcf], capture_output=True)
         except (OSError, subprocess.SubprocessError, WGSExtractError) as e:
@@ -374,6 +335,7 @@ def run_discovery_filter(
             include=filter_expr,
             summary_columns=columns,
             samples=samples,
+            sample=sample,
         )
         if called is not None:
             # The reference evidence of the caller's VCF: at the significant
@@ -414,7 +376,9 @@ def run_discovery_filter(
     return count
 
 
-def run_cli_subcommand(cmd_args: list[str], job: AnalyzeJob) -> dict[str, Scalar]:
+def run_cli_subcommand(
+    cmd_args: list[str], job: AnalyzeJob, *, transient_input: str | None = None
+) -> dict[str, Scalar]:
     """Run a wgsextract subcommand and return its reported metrics."""
     cmd = [
         sys.executable,
@@ -464,10 +428,10 @@ def run_cli_subcommand(cmd_args: list[str], job: AnalyzeJob) -> dict[str, Scalar
         try:
             run_command(forward_workspace_admission(cmd))
         except (OSError, subprocess.SubprocessError, WGSExtractError) as e:
-            record_step_result(result_file)
+            record_step_result(result_file, transient_input=transient_input)
             logging.warning(f"Subcommand failed: {' '.join(cmd)}. Error: {e}")
             raise WGSExtractError("Subcommand failed: " + " ".join(cmd)) from e
-        metrics = record_step_result(result_file)
+        metrics = record_step_result(result_file, transient_input=transient_input)
     return metrics
 
 
@@ -503,7 +467,9 @@ def _scalars(values: object) -> dict[str, Scalar]:
     }
 
 
-def record_step_result(document: Path) -> dict[str, Scalar]:
+def record_step_result(
+    document: Path, *, transient_input: str | None = None
+) -> dict[str, Scalar]:
     """Carry a step's result document into this run's: its manifest, its
     outputs with their metrics and its warnings with their details. Return
     the step's top-level metrics separately."""
@@ -520,12 +486,20 @@ def record_step_result(document: Path) -> dict[str, Scalar]:
     except (OSError, ValueError, KeyError, TypeError, AttributeError):
         return {}
     if running := _RUNNING.get():
+        temporary = Path(transient_input).resolve().parent if transient_input else None
         declared = {
             str(Path(p).absolute()) for p in running.decision.step.inputs.values() if p
         }
         for item in inputs:
             path = item.get("path") if isinstance(item, dict) else None
-            if path and str(Path(path).absolute()) not in declared:
+            if (
+                path
+                and str(Path(path).absolute()) not in declared
+                and (
+                    temporary is None
+                    or not Path(path).resolve().is_relative_to(temporary)
+                )
+            ):
                 running.add_input(f"{item.get('role') or 'input'}:{path}", path)
     result = current_result()
     child = step.get("run")
@@ -603,6 +577,7 @@ def run_vcf_workflow(
         )
         return None
     anns = ",".join(available)
+    sample = job.sample_bindings.get(vcf_path)
 
     work_dir = Path(outdir, f"work_{tag}")
     actual_ann_vcf = str(work_dir / "chain_annotated.vcf.gz")
@@ -611,7 +586,15 @@ def run_vcf_workflow(
 
     def annotate(handle: StepRun) -> None:
         work_dir.mkdir(parents=True, exist_ok=True)
-        run_cli_subcommand(command, job)
+        if sample is None:
+            run_cli_subcommand(command, job)
+        else:
+            with selected_annotation_input(vcf_path, work_dir, sample) as selected:
+                run_cli_subcommand(
+                    [*command[:3], selected, *command[4:]],
+                    job,
+                    transient_input=selected,
+                )
         if Path(actual_ann_vcf).exists():
             handle.add_output(actual_ann_vcf)
 
@@ -624,7 +607,10 @@ def run_vcf_workflow(
     annotate_step = Step(
         f"annotate:{tag}",
         inputs=inputs,
-        params=_step_params(job, command),
+        params={
+            **_step_params(job, command),
+            **({"sample": sample} if sample is not None else {}),
+        },
         tools=[
             "bcftools",
             *([vep_step_engine(lib).tool] if "vep" in available else []),
@@ -644,8 +630,13 @@ def run_vcf_workflow(
         f"discovery:{tag}",
         inputs=discovery_inputs,
         outputs=[discovery_vcf],
-        params={"type": v_type, "thresholds": dataclasses.asdict(thresholds)},
+        params={
+            "type": v_type,
+            "thresholds": dataclasses.asdict(thresholds),
+            **({"sample": sample} if sample is not None else {}),
+        },
         tools=["bcftools"],
+        version=2 if sample is not None and v_type != "snp-indel" else 1,
     )
     if journal.dry_run:
         journal.decide(discovery_step, after=[annotated])
@@ -666,10 +657,11 @@ def run_vcf_workflow(
             v_type,
             discovery_vcf,
             thresholds,
-            samples=(job.input, vcf_path),
+            samples=(vcf_path, job.input),
             called=vcf_path,
             clinvar=dataset("clinvar", lib) if "clinvar" in available else None,
             reference=lib.fasta,
+            sample=sample,
         )
         handle.metrics["variants"] = count
         for index in (".tbi", ".csi"):

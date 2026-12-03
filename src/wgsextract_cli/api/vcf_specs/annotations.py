@@ -48,11 +48,17 @@ class VcfClinvarParams(_AnnotatorParams):
     clinvar_file: Path | None = _resource_param(
         "Path to ClinVar VCF data file.", "clinvar_vcf_path"
     )
+    sample: str | None = param(None, help="VCF sample for confidence outputs.")
+    annotation_only: bool = param(
+        False, help="Skip sample confidence outputs.", action="store_true"
+    )
     confidence_depth: tuple[float, float] | None = confidence_depth_param()
     confidence_gq: tuple[float, float] | None = confidence_gq_param()
 
     def __post_init__(self) -> None:
         super().__post_init__()
+        if self.annotation_only and self.sample is not None:
+            raise UsageError("--sample cannot be used with --annotation-only.")
         check_confidence(self)
 
 
@@ -129,11 +135,14 @@ class VcfGnomadParams(_AnnotatorParams):
         doc="Also write the calls rarer than this gnomAD allele frequency "
         "(or absent from gnomAD), with confidence labels.",
     )
+    sample: str | None = param(None, help="VCF sample for --max-af outputs.")
     confidence_depth: tuple[float, float] | None = confidence_depth_param()
     confidence_gq: tuple[float, float] | None = confidence_gq_param()
 
     def __post_init__(self) -> None:
         super().__post_init__()
+        if self.sample is not None and self.max_af is None:
+            raise UsageError("--sample requires --max-af.")
         check_confidence(self)
 
 
@@ -151,6 +160,7 @@ class VcfSvFreqParams(_AnnotatorParams):
 
     COMMAND = "vcf sv-freq"
 
+    sample: str | None = param(None, help="VCF sample for the genotype table.")
     gnomad_sv_file: Path | None = _resource_param(
         "gnomAD-SV table (default: the library's, from 'ref gnomad-sv').",
         "gnomad_sv_path",
@@ -383,6 +393,7 @@ class VcfPharmcatParams(_VcfFileParams, DownloadParams):
 
     COMMAND = "vcf pharmcat"
 
+    sample: str | None = param(None, help="VCF sample name.")
     # Local only: <ref>/pharmcat holds the pipeline it runs.
     ref: Path | None = ref_param(local_only=True)
     pharmcat_dir: Path | None = param(
@@ -408,7 +419,8 @@ class VcfPharmcatParams(_VcfFileParams, DownloadParams):
     )
     alignment_reference: Path | None = param(
         None,
-        help="Indexed GRCh38 FASTA used to align --alignment (default: PharmCAT's FASTA).",
+        help="Indexed GRCh38 FASTA used for --alignment (default: the unique local "
+        "reference-library FASTA matching its contig names and lengths).",
         path="file",
         metavar="FASTA",
     )
@@ -461,9 +473,9 @@ class VcfPharmcatParams(_VcfFileParams, DownloadParams):
 
 @dataclass(frozen=True, kw_only=True)
 class VcfChainAnnotateParams(_VcfFileParams):
-    """Several annotations applied in turn, as ``chain_annotated.vcf.gz``;
-    steps whose tool or data is missing are skipped with a warning, except
-    explicitly requested SCREEN or GTEx tracks. A step journal supports resuming."""
+    """Apply tracks in order to ``chain_annotated.vcf.gz``. A journal supports
+    resuming. Missing tracks warn except SCREEN and GTEx, which fail by default.
+    Set ``continue_on_error`` to warn and skip missing or failed tracks."""
 
     COMMAND = "vcf chain-annotate"
 
@@ -471,21 +483,25 @@ class VcfChainAnnotateParams(_VcfFileParams):
     threads: int | None = threads_param()
     annotations: str = param(
         "clinvar,revel,phylop,gnomad,vep",
-        help="Distinct comma-separated annotations (default: clinvar,revel,phylop,gnomad,vep). "
-        "Include gtex to write a separate TSV for the final variants.",
+        help="Distinct comma-separated tracks; gtex writes a separate TSV.",
     )
     pairs: str | None = gtex_pairs_param()
+    continue_on_error: bool = param(
+        False,
+        help="Warn and skip failed or missing tracks.",
+        action="store_true",
+    )
     keep_intermediates: bool = param(
         False,
-        help="Keep intermediate VCFs after success so later runs can reuse them.",
+        help="Keep intermediate VCFs for reuse after success.",
         action="store_true",
     )
     region: str | None = _region_param(
-        "Only annotate this region (e.g. chr22:1000-2000) or comma-separated regions."
+        "Comma-separated regions (e.g. chr22:1000-2000)."
     )
     bed: Path | None = param(
         None,
-        help="Only annotate regions in this 0-based BED or BED.gz file; clip to known contig lengths.",
+        help="0-based BED or BED.gz regions, clipped to known contig lengths.",
         path="file",
     )
     restart: bool = restart_param(aliases=("--restart",))
@@ -502,6 +518,7 @@ class VcfChainAnnotateParams(_VcfFileParams):
         help="Also export a variant table and SQLite database.",
         action="store_true",
     )
+    sample: str | None = param(None, help="VCF sample for --to-table.")
     table_format: str | None = param(
         None, help="Format with --to-table (default: tsv).", choices=("tsv", "parquet")
     )
@@ -527,6 +544,8 @@ class VcfChainAnnotateParams(_VcfFileParams):
             raise UsageError("--region and --bed cannot be used together.")
         if self.table_format is not None and not self.to_table:
             raise UsageError("--table-format requires --to-table.")
+        if self.sample is not None and not self.to_table:
+            raise UsageError("--sample requires --to-table.")
         validate_tissue(self.pairs)
         if self.pairs is not None and "gtex" not in {
             ann.strip().lower() for ann in self.annotations.split(",")

@@ -16,7 +16,6 @@ from wgsextract_cli.core.messages import LOG_MESSAGES
 from wgsextract_cli.core.paths import absolute_path
 from wgsextract_cli.core.ref_library.assets import input_stem
 from wgsextract_cli.core.ref_library.resolver import ReferenceLibrary
-from wgsextract_cli.core.reference_evidence import header_declares_gvcf
 from wgsextract_cli.core.results import current_result, warn
 from wgsextract_cli.core.temp_directory import scratch_parent
 from wgsextract_cli.core.utils import (
@@ -30,10 +29,15 @@ from wgsextract_cli.core.variant_files import (
     check_vcf_build,
     chromosome_rename_mapping,
     ensure_vcf_prepared,
-    get_vcf_samples,
     match_chromosome_name,
     vcf_index_chromosomes,
     verify_paths_exist,
+)
+from wgsextract_cli.core.vcf_input import is_gvcf
+from wgsextract_cli.core.vcf_samples import (
+    list_samples,
+    sample_file_args,
+    vcf_sample_index,
 )
 
 from .basic import require_vcf_input, vcf_input_handler
@@ -45,9 +49,6 @@ HAPLOTYPE_OPTIONS = {
     "1": ["--haplotype", "1"],
     "2": ["--haplotype", "2"],
 }
-# Symbolic ALTs gVCF reference blocks use.
-_GVCF_REF_ALTS = {".", "<NON_REF>", "<*>"}
-_GVCF_PROBE_RECORDS = 2000
 _PASSING = 'FILTER="PASS" || FILTER="."'
 _IUPAC_BASES = {
     "R": "AG",
@@ -63,36 +64,6 @@ _IUPAC_BASES = {
 }
 
 
-def is_gvcf(vcf_path: str) -> bool:
-    """Detect declared gVCFs before probing for reference blocks."""
-    header = run_command(
-        ["bcftools", "view", "-h", vcf_path], capture_output=True
-    ).stdout
-    if header_declares_gvcf(header):
-        return True
-
-    proc = popen(
-        ["bcftools", "view", "-H", vcf_path],
-        stdout=subprocess.PIPE,
-        stderr=subprocess.DEVNULL,
-        text=True,
-    )
-    try:
-        assert proc.stdout is not None
-        for count, line in enumerate(proc.stdout):
-            fields = line.split("\t", 8)
-            if len(fields) > 7 and "END=" in fields[7]:
-                alts = fields[4].split(",")
-                if alts[-1] in _GVCF_REF_ALTS:
-                    return True
-            if count >= _GVCF_PROBE_RECORDS:
-                break
-        return False
-    finally:
-        proc.kill()
-        proc.wait()
-
-
 def _reference_lengths(ref: str) -> dict[str, int]:
     fai = ref + ".fai"
     if not Path(fai).is_file():
@@ -102,39 +73,16 @@ def _reference_lengths(ref: str) -> dict[str, int]:
         return {name: int(length) for name, length, _ in rows}
 
 
-def _pick_sample(vcf_path: str, sample: str | None) -> str | None:
-    samples = get_vcf_samples(vcf_path)
-    if sample:
-        if sample not in samples:
-            raise WGSExtractError(
-                f"Sample '{sample}' is not in {vcf_path} (samples: "
-                f"{', '.join(samples) or 'none'})."
-            )
-        return sample
-    if len(samples) > 1:
-        raise WGSExtractError(
-            f"{vcf_path} has {len(samples)} samples; choose one with --sample "
-            f"({', '.join(samples)})."
-        )
-    if not samples:
-        raise WGSExtractError(
-            f"{vcf_path} has no genotype columns, so a consensus cannot be built."
-        )
-    return None
-
-
 def _reference_region(region: str, lengths: dict[str, int]) -> str:
     """Rewrite a region's contig (e.g. 21 or MT) to the reference's naming and
     its span to an explicit ``beg-end`` without thousands separators, the one
     form samtools faidx, bcftools --regions and FASTA headers all agree on."""
-    contig, sep, span = region.partition(":")
-    matched = match_chromosome_name(contig, list(lengths))
-    if not matched:
-        raise WGSExtractError(f"Region contig '{contig}' is not in the reference.")
-    if not sep:
-        return matched
-    _, start, end = _region_bounds(f"{matched}:{span}", lengths)
-    return f"{matched}:{start + 1}-{end}"
+    from wgsextract_cli.core.region_selection import normalized_region
+
+    try:
+        return normalized_region(region, lengths)
+    except ValueError as exc:
+        raise WGSExtractError(f"Invalid region: {exc}") from exc
 
 
 def _prepare_vcf(
@@ -159,9 +107,16 @@ def _prepare_vcf(
 
     view = ["bcftools", "view", "--threads", threads]
     if region:
-        contig, sep, span = region.partition(":")
+        from wgsextract_cli.core.region_selection import (
+            format_region,
+            region_coordinates,
+        )
+
+        contig, start, end = (
+            (region, 1, None) if region in contigs else region_coordinates(region)
+        )
         vcf_contig = match_chromosome_name(contig, vcf_contigs) or contig
-        view += ["--regions", f"{vcf_contig}{sep}{span}"]
+        view += ["--regions", format_region(vcf_contig, start, end, brace_contigs=True)]
     else:
         shared = [c for c in vcf_contigs if match_chromosome_name(c, contigs)]
         if not shared:
@@ -180,10 +135,12 @@ def _prepare_vcf(
             with open(regions_file, "w", newline="\n") as f:
                 f.write("".join(f"{c}\t1\t{2**31 - 1}\n" for c in shared))
             view += ["--regions-file", regions_file]
-    if not (mapping or gvcf or "--regions" in view or "--regions-file" in view):
+    if not (
+        mapping or gvcf or sample or "--regions" in view or "--regions-file" in view
+    ):
         return vcf
     if sample:
-        view += ["--samples", sample]
+        view += sample_file_args(workdir, sample)
     if gvcf:
         view.append("--trim-alt-alleles")
     prepared = str(Path(workdir, "prepared.bcf"))
@@ -276,10 +233,9 @@ def _match_ambiguous_ref_bases(vcf: str, ref: str, threads: str, workdir: str) -
 
 
 def _region_bounds(region: str, lengths: dict[str, int]) -> tuple[str, int, int]:
-    """(contig, 0-based start, end) of a samtools-style region."""
-    contig, _, span = region.partition(":")
-    start, _, end = span.replace(",", "").partition("-")
-    return contig, max(int(start or 1) - 1, 0), int(end or lengths[contig])
+    from wgsextract_cli.core.region_selection import literal_region
+
+    return literal_region(region, lengths)
 
 
 def write_uncalled_mask(
@@ -301,7 +257,12 @@ def write_uncalled_mask(
         bounds = {name: (0, length) for name, length in lengths.items()}
     cmd = ["bcftools", "query", "-f", "%CHROM\t%POS0\t%END\n"]
     if region:
-        cmd += ["--regions", region, "--regions-overlap", "1"]
+        from wgsextract_cli.core.region_selection import format_region
+
+        cmd += [
+            "--regions", format_region(contig, lo + 1, hi, brace_contigs=True),
+            "--regions-overlap", "1",
+        ]  # fmt: skip
     cmd += (["--include", include] if include else []) + [vcf]
 
     seen: set[str] = set()
@@ -364,8 +325,10 @@ def run_to_fasta(params: VcfToFastaParams) -> None:
     stem = input_stem(input_vcf)
     out_fasta = Path(outdir, f"{stem}_consensus.fa.gz")
     out_chain = Path(outdir, f"{stem}_consensus.chain") if params.chain else None
-    input_vcf = ensure_vcf_prepared(input_vcf)
-    sample = _pick_sample(input_vcf, params.sample)
+    source = input_vcf
+    input_vcf = ensure_vcf_prepared(source)
+    samples = list_samples(input_vcf)
+    sample = samples[vcf_sample_index(samples, params.sample, path=source)]
 
     gvcf = is_gvcf(input_vcf)
     uncalled = params.uncalled
@@ -383,8 +346,6 @@ def run_to_fasta(params: VcfToFastaParams) -> None:
     region = _reference_region(params.region, lengths) if params.region else None
     include = None if params.include_filtered else _PASSING
     consensus_cmd = ["bcftools", "consensus", *HAPLOTYPE_OPTIONS[params.haplotype]]
-    if sample:
-        consensus_cmd += ["--samples", sample]
     if uncalled == "n":
         consensus_cmd += ["--missing", "N"]
     if mask:
@@ -410,7 +371,15 @@ def run_to_fasta(params: VcfToFastaParams) -> None:
             with tempfile.TemporaryDirectory(
                 dir=scratch_parent(outdir), prefix=".wgse_consensus_"
             ) as w:
-                vcf = _prepare_vcf(input_vcf, contigs, region, sample, gvcf, threads, w)
+                vcf = _prepare_vcf(
+                    input_vcf,
+                    contigs,
+                    region,
+                    sample if len(samples) > 1 else None,
+                    gvcf,
+                    threads,
+                    w,
+                )
                 vcf = _match_ambiguous_ref_bases(vcf, ref, threads, w)
                 if uncalled == "n":
                     uncalled_bed = str(Path(w, "uncalled.bed"))
@@ -421,9 +390,7 @@ def run_to_fasta(params: VcfToFastaParams) -> None:
                 if params.haplotype == "iupac":
                     # IUPAC codes can't express a heterozygous indel, which
                     # bcftools would apply in full; apply homozygous indels only.
-                    samples = get_vcf_samples(vcf)
-                    index = samples.index(sample) if sample in samples else 0
-                    het_indel = f'(TYPE!~"indel" || GT[{index}]!="het")'
+                    het_indel = '(TYPE!~"indel" || GT[0]!="het")'
                     consensus_include = (
                         f"({include}) && {het_indel}" if include else het_indel
                     )
@@ -447,9 +414,7 @@ def run_to_fasta(params: VcfToFastaParams) -> None:
     result = current_result()
     result.set_reference(ref)
     result.add_output(out_fasta, "consensus_fasta")
-    # No --sample means the VCF's only sample was used.
-    used = sample or next(iter(get_vcf_samples(input_vcf)), None)
-    result.add_metrics(sample=used, haplotype=params.haplotype, uncalled=uncalled)
+    result.add_metrics(sample=sample, haplotype=params.haplotype, uncalled=uncalled)
     if out_chain:
         logging.info(f"Liftover chain (reference -> consensus) written to {out_chain}")
         result.add_output(out_chain, "liftover_chain", kind="chain")

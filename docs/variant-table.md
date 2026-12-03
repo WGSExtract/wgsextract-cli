@@ -31,7 +31,10 @@ above works.
   samples) keeps every ALT.
 - gVCF reference blocks (`<NON_REF>`, `<*>`) and the spanning-deletion
   placeholder `*` never get a row.
-- A multi-sample VCF uses its first sample, or the one named with `--sample`.
+- For a multi-sample VCF, pass `--sample` or
+  [configure a matching sample identity](usage.md#choosing-a-vcf-sample).
+  `vcf chain-annotate --to-table` uses the same rule on its original input;
+  the annotated VCF still contains every sample.
 - `--region chr22` or `--region chr1:1000000-2000000` exports one region.
 
 ### Slice a VCF to a panel
@@ -104,6 +107,18 @@ of the BED file as supplied.
 | `protein_position`, `protein_position_end` | integer, integer | Start and inclusive end of the reported residue span, 1-based. Equal for a single residue. Only exported for protein-altering effects. |
 | `domains` | text | Overlapping protein features reported by VEP for the chosen transcript, as unique `source:id` entries separated by `&`. |
 | `ccre_class` | text | **Research use only.** SCREEN cCRE classes overlapping this ALT from [`vcf regulatory`](regulatory-annotation.md), separated by `\|`. Empty if unannotated or no overlap. |
+| `clinvar_source` | text | Source of `clinvar_significance`: `vcf_clinvar_alt` for allele-matched germline evidence, `info_clnsig` for direct `INFO/CLNSIG` without a confirmed germline match, or `vep_csq` for VEP's `CLIN_SIG`. Empty when no significance is available. |
+| `split_multiallelic` | integer | `1` when `INFO/OLD_MULTIALLELIC` identifies a single ALT split from a multi-ALT record, otherwise `0`. A split without this tag cannot be detected. |
+
+`vcf table` reads the existing annotations offline. The `vcf_clinvar_alt`
+source uses the same allele matching evidence as `panel audit`, based on
+ClinVar annotations matched by normalized REF and ALT. The source does not
+depend on the review status; the audit's benign veto still requires one.
+A scalar `CLNSIG` copied to split sibling records can still appear in
+`clinvar_significance`, but the copied value does not establish an allele
+match. Tagged components of an atomized single-ALT record are also
+labelled `info_clnsig`: the table cannot tell whether the annotation was
+added before or after atomization.
 
 When a WGSE annotation splits a multi-allelic record, it saves the original
 AD total so the read fraction stays the same. A known split without a

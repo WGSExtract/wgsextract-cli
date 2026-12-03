@@ -39,6 +39,7 @@ BAM/CRAMs, VCFs or FASTQ sets fail instead of guessing. Select files there:
 ```toml
 alignment = "bam files/sample.bam"
 vcf = "variants/sample.vcf.gz"
+vcf_sample = "HG002"  # optional exact column name for multi-sample VCFs
 fastq_r1 = "raw-fastqs/sample_R1.fastq.gz"
 fastq_r2 = "raw-fastqs/sample_R2.fastq.gz"
 ```

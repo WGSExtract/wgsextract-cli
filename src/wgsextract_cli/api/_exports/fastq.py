@@ -5,6 +5,9 @@ from ..fastq import (
     FastqArchiveParams as FastqArchiveParams,
 )
 from ..fastq import (
+    FastqInfoParams as FastqInfoParams,
+)
+from ..fastq import (
     FastqMergeParams as FastqMergeParams,
 )
 from ..fastq import (
