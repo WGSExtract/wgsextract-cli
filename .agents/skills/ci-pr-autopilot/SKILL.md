@@ -229,9 +229,9 @@ Repeat until complete or blocked:
 6. If PR state changes while you are working, re-read state before resolving threads or merging.
 7. Continue until no failing/pending required checks, no unresolved material threads, no unhandled requested changes, and no new review comments remain.
 
-Run four or more implementers actively working per machine for light work,
-adding more while `agent-coord status` shows headroom, and keep the slots
-filled while eligible work remains (AGENTS.md "Agent budget").
+Size the implementer team exactly as AGENTS.md "Agent budget" says (its
+headroom thresholds and the runaway check before each start or resume), and
+keep the slots filled while eligible work remains.
 Waiting agents hand their wait to the supervisor, free their slot, and are
 resumed for the same PR when a slot is free.
 Heavy compute stays under the resource coordinator. Implementers report after
