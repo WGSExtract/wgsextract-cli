@@ -5,6 +5,9 @@
   import Sidebar from "./Sidebar.svelte";
   import AddGenome from "./AddGenome.svelte";
   import GenomeTable from "./GenomeTable.svelte";
+  import DnaTest from "./guided/DnaTest.svelte";
+  import type { DnaSubmission } from "./guided/dna-test.ts";
+  import { guidedRoute } from "./guided/operations.ts";
   import JobResult from "./jobs/JobResult.svelte";
   import JobsPage from "./jobs/JobsPage.svelte";
   import { active, createJobsApi } from "./jobs/api.ts";
@@ -28,8 +31,12 @@
   let updateError = $state(false);
   let main: HTMLElement;
   const watchers = new SvelteMap<string, () => void>();
+  const dnaSubmissions = new SvelteMap<string, DnaSubmission>();
+  const dnaSources = new Map<string, string>();
   const scope = new AbortController();
   const selection = $derived(people.find((person) => route === `person/${encodeURIComponent(person.id)}`));
+  const guided = $derived(guidedRoute(route));
+  const guidedPerson = $derived(people.find((person) => encodeURIComponent(person.id) === guided?.personId));
   const settings = $derived(route === "settings");
   const adding = $derived(__WGSE_LIBRARY_EDITS__ && (route === "add" || route.startsWith("add/")));
   const initialPerson = $derived(people.find((person) => route === `add/${encodeURIComponent(person.id)}`)?.id);
@@ -60,7 +67,7 @@
 
   $effect(() => {
     document.documentElement.dataset.theme = theme === "system" ? (systemDark ? "dark" : "light") : theme;
-    document.title = `${settings ? text.settings : jobsRoute ? text.jobs : adding ? text.add : selection?.name ?? text.library} · ${text.title}`;
+    document.title = `${guided ? text.dnaTest : settings ? text.settings : jobsRoute ? text.jobs : adding ? text.add : selection?.name ?? text.library} · ${text.title}`;
   });
 
   $effect(() => {
@@ -159,6 +166,18 @@
       <JobResult id={jobId} api={jobsApi} />
     {:else if jobsRoute}
       <JobsPage store={jobs} api={jobsApi} {demo} />
+    {:else if guided}
+      {#if guided.personId && !guidedPerson}
+        <h1>{text.dnaTest}</h1>
+        {#if demo && loadState === "loading"}
+          <p role="status">{text.loading}</p>
+        {:else}
+          <p role="status">{text.personUnavailable}</p>
+          <a class="back" href="#dna-test">{text.useDifferentFile}</a>
+        {/if}
+      {:else}
+        {#key route}<DnaTest person={guidedPerson} formKey={route} sources={dnaSources} submissions={dnaSubmissions} />{/key}
+      {/if}
     {:else if settings}
       <h1>{text.settings}</h1>
       {#if !demo}
@@ -178,6 +197,7 @@
         <div>
           {#if selection}<a class="back" href="#library">{text.allPeople}</a>{/if}
           <h1>{selection?.name ?? text.library}</h1>
+          <a class="back" href={selection ? `#dna-test/${encodeURIComponent(selection.id)}` : "#dna-test"}>{text.dnaTest}</a>
           {#if demo && loadState === "ready"}
             <p>{selection ? (selection.note ?? "") : `${text.counts(people.length, files.length)} ${text.libraryHelp}`}</p>
           {/if}
