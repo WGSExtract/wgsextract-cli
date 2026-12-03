@@ -21,7 +21,7 @@ from wgsextract_cli.main import main
 
 def _fastq(path, names, lengths=(1000, 1500, 2000), quality="I", genome=None):
     opener = gzip.open if str(path).endswith(".gz") else open
-    with opener(path, "wt") as handle:
+    with opener(path, "wt", encoding="utf-8") as handle:
         for i, length in enumerate(lengths):
             seq = (
                 genome[100 + i * 2000 : 100 + i * 2000 + length]
@@ -125,7 +125,7 @@ def test_1070_wrapped_fastq_keeps_supported_platform_detection(tmp_path, length)
     path = tmp_path / "wrapped.fq"
     sequence = "\n".join(["A" * 50] * (length // 50))
     quality = "\n".join(["5" * 50] * (length // 50))
-    path.write_text(f"@renamed runid=abc\n{sequence}\n+\n{quality}\n")
+    path.write_text(f"@renamed runid=abc\n{sequence}\n+\n{quality}\n", encoding="utf-8")
     assert validate_fastq(str(path)).read_length == length
     assert resolve_platform(None, str(path)) == ("ont" if length > 300 else "illumina")
 
@@ -236,7 +236,7 @@ def test_1070_native_ont_name_survives_empty_or_malformed_sample_record(
     path = tmp_path / ("ont.fq.gz" if compressed else "ont.fq")
     opener = gzip.open if compressed else open
     uuid = "a18d071b-8bb9-42fe-b929-1f24cfe1d052"
-    with opener(path, "wt") as stream:
+    with opener(path, "wt", encoding="utf-8") as stream:
         stream.write(f"@{uuid}\n{'A' * 1500}\n+\n{'I' * 1500}\n")
         stream.write(bad_record)
         stream.write(f"@renamed\n{'A' * 2000}\n+\n{'I' * 2000}\n")
@@ -251,7 +251,7 @@ def test_1070_native_ont_name_survives_empty_or_malformed_sample_record(
 
 def test_1070_renamed_ont_sample_skips_zero_length_records(tmp_path):
     path = _fastq(tmp_path / "ont.fq", [f"r{i} runid=abc" for i in range(3)])
-    with path.open("a") as stream:
+    with path.open("a", encoding="utf-8") as stream:
         stream.write("@empty\n\n+\n\n")
     workspace = sample_workspace.SampleWorkspace(tmp_path)
     workspace.set_overrides({})
@@ -270,7 +270,7 @@ def test_1070_realistic_hifi_tail_and_capped_high_quality_ont_stay_distinct(
     path = tmp_path / "renamed.fq"
     rng = random.Random(1070)
     lengths = [int(rng.lognormvariate(9.74, 0.55)) for _ in range(400)]
-    with path.open("w") as stream:
+    with path.open("w", encoding="utf-8") as stream:
         for number, length in enumerate(lengths):
             scores = (quality * (length // len(quality) + 1))[:length]
             stream.write(f"@SRR123.{number}\n{'A' * length}\n+\n{scores}\n")
@@ -322,7 +322,7 @@ def test_1070_platform_sample_cache_invalidates_for_replaced_fastq(tmp_path):
 
 def test_1070_sampling_is_bounded_even_when_later_reads_differ(tmp_path):
     path = tmp_path / "reads.fq.gz"
-    with gzip.open(path, "wt") as handle:
+    with gzip.open(path, "wt", encoding="utf-8") as handle:
         for i in range(4200):
             tag = "runid=abc" if i < 4096 else "np=12"
             handle.write(f"@r{i} {tag}\n{'A' * 1000}\n+\n{'5' * 1000}\n")
@@ -482,7 +482,9 @@ def test_1070_long_fastq_maps_with_detected_preset_and_manifest(
         ("chr1", "2101"),
         ("chr1", "4101"),
     ]
-    manifest = json.loads(next(out.glob("manifests/*.manifest.json")).read_text())
+    manifest = json.loads(
+        next(out.glob("manifests/*.manifest.json")).read_text(encoding="utf-8")
+    )
     detection = manifest["provenance"]["params"]["platform_detection"][str(reads)]
     if tags == "native":
         assert detection["statistics"] is None

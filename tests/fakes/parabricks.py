@@ -184,12 +184,18 @@ class FakeParabricks:
     def runs(self) -> list[tuple[str, list[str]]]:
         if not self.log.exists():
             return []
-        records = [json.loads(line) for line in self.log.read_text().splitlines()]
+        records = [
+            json.loads(line)
+            for line in self.log.read_text(encoding="utf-8").splitlines()
+        ]
         return [(r["tool"], r["args"]) for r in records]
 
     def intervals(self) -> list[list[tuple[str, int, int]]]:
         """Each run's --interval-file BED intervals, as pbrun read them."""
         if not self.log.exists():
             return []
-        records = [json.loads(line) for line in self.log.read_text().splitlines()]
+        records = [
+            json.loads(line)
+            for line in self.log.read_text(encoding="utf-8").splitlines()
+        ]
         return [[(c, int(s), int(e)) for c, s, e in r["intervals"]] for r in records]

@@ -22,6 +22,7 @@ def resolve_viewer(source: Path, config: Path, *flags: str) -> dict[str, str]:
         check=True,
         capture_output=True,
         text=True,
+        encoding="utf-8",
     )
     parsed: object = json.loads(result.stdout)
     assert isinstance(parsed, dict)

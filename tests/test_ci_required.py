@@ -46,6 +46,7 @@ def test_802_ready_gate_fails_for_missing_routing_or_failed_selected_checks(
         },
         capture_output=True,
         text=True,
+        encoding="utf-8",
     )
     assert (result.returncode == 0) is ready
 
@@ -89,6 +90,7 @@ def test_802_queue_required_summary_accepts_its_small_matrix_but_not_missing_rou
         },
         capture_output=True,
         text=True,
+        encoding="utf-8",
     )
     assert (result.returncode == 0) is ready
 
@@ -119,6 +121,7 @@ def test_1045_queue_required_rejects_failed_or_skipped_routed_smoke(
         },
         capture_output=True,
         text=True,
+        encoding="utf-8",
     )
     assert (result.returncode == 0) is (conclusion == "success")
 
@@ -146,6 +149,7 @@ def test_949_required_consumes_area_verdict_for_windows_failure_or_certified_ski
         },
         capture_output=True,
         text=True,
+        encoding="utf-8",
     )
     needs = {
         "changes": {"result": "success"},
@@ -167,6 +171,7 @@ def test_949_required_consumes_area_verdict_for_windows_failure_or_certified_ski
         },
         capture_output=True,
         text=True,
+        encoding="utf-8",
     )
     assert (required.returncode == 0) is ready
     if not ready:
@@ -194,6 +199,7 @@ def test_949_pr_required_rejects_a_skipped_area_gate() -> None:
         },
         capture_output=True,
         text=True,
+        encoding="utf-8",
     )
     assert result.returncode != 0
     assert "ready-gate" in result.stderr

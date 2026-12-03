@@ -60,10 +60,12 @@ def python_tool(bindir: Path, name: str, source: str) -> Path:
     bindir.mkdir(parents=True, exist_ok=True)
     if not HOST_IS_WINDOWS:
         path = bindir / name
-        path.write_text(f"#!{sys.executable}\n{source}")
+        path.write_text(f"#!{sys.executable}\n{source}", encoding="utf-8")
         path.chmod(0o755)
         return path
-    (bindir / f"{name}.py").write_text(source)
+    (bindir / f"{name}.py").write_text(source, encoding="utf-8")
     launcher = bindir / f"{name}.cmd"
-    launcher.write_text(f'@"{sys.executable}" "%~dp0{name}.py" %*\r\n', newline="")
+    launcher.write_text(
+        f'@"{sys.executable}" "%~dp0{name}.py" %*\r\n', encoding="utf-8", newline=""
+    )
     return launcher

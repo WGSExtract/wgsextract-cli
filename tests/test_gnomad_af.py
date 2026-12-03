@@ -155,7 +155,8 @@ def test_1623_gnomad_schema3_works_offline_and_upgrades_with_per_alt_faf95(
         old.write_text(
             "## gnomAD v4.1 joint exomes+genomes, PASS alleles with AF_joint > 0; table schema 3\n"
             "#CHROM\tPOS\tREF\tALT\tAF\tAF_grpmax_joint\tnhomalt_joint\n"
-            "chr1\t100\tC\tT\t0.25\t0.4\t0\n"
+            "chr1\t100\tC\tT\t0.25\t0.4\t0\n",
+            encoding="utf-8",
         )
         with table.open("wb") as out:
             run_command(["bgzip", "-c", str(old)], stdout=out)
@@ -252,7 +253,7 @@ def test_1623_cold_and_warm_gnomad_match_shifted_indels_with_faf95(
     tmp_path: Path, split: bool
 ) -> None:
     ref = tmp_path / "ref.fa"
-    ref.write_text(">chr1\n" + "C" + "A" * 999 + "\n")
+    ref.write_text(">chr1\n" + "C" + "A" * 999 + "\n", encoding="utf-8")
     run_command(["samtools", "faidx", str(ref)])
     table = tmp_path / "joint.tsv"
     indels = (
@@ -266,7 +267,8 @@ def test_1623_cold_and_warm_gnomad_match_shifted_indels_with_faf95(
         f"## gnomAD v4.1 joint exomes+genomes, PASS alleles; table schema {4 if split else 2}\n"
         f"#CHROM\tPOS\tREF\tALT\tAF\tAF_grpmax_joint\tnhomalt_joint{faf95_col}\n"
         f"{indels}1\t50\tG\tT\t0.3\t0.4\t3{extra_faf}\n"
-        f"missing\t40\tA\tG\t0.4\t0.5\t4{extra_faf}\n"
+        f"missing\t40\tA\tG\t0.4\t0.5\t4{extra_faf}\n",
+        encoding="utf-8",
     )
     compressed = tmp_path / "joint.tsv.gz"
     with compressed.open("wb") as out:

@@ -48,7 +48,7 @@ def _fasta(path: Path, bases: dict[int, str], length: int) -> Path:
     sequence = ["N"] * length
     for pos, base in bases.items():
         sequence[pos - 1] = base
-    path.write_text(f">chrY\n{''.join(sequence)}\n")
+    path.write_text(f">chrY\n{''.join(sequence)}\n", encoding="utf-8")
     subprocess.run(["samtools", "faidx", str(path)], check=True)
     return path
 
@@ -58,7 +58,7 @@ def _inputs(tmp_path: Path) -> list[str]:
     (ytree / "ytree").mkdir(parents=True)
     with zipfile.ZipFile(ytree / "ytree/tree_1.0.0.zip", "w") as archive:
         archive.writestr("tree_1.0.0.json", json.dumps(YTREE))
-    (ytree / "LICENSE.md").write_text("CC BY 4.0\n")
+    (ytree / "LICENSE.md").write_text("CC BY 4.0\n", encoding="utf-8")
     git = ["git", "-C", str(ytree), "-c", "user.name=t", "-c", "user.email=t@t"]
     subprocess.run([*git, "init", "-q"], check=True)
     subprocess.run([*git, "add", "."], check=True)
@@ -69,16 +69,19 @@ def _inputs(tmp_path: Path) -> list[str]:
         + "".join(
             f"chrY,point,snp,{pos},{pos},{name},{anc},{der}\n"
             for name, pos, anc, der in YBROWSE
-        )
+        ),
+        encoding="utf-8",
     )
     # hg19 is GRCh38 shifted by 10; T2T is GRCh38 reverse-complemented.
     hg19_chain = tmp_path / "hg38ToHg19.over.chain"
     hg19_chain.write_text(
-        f"chain 1 chrY {SIZE} + 0 {SIZE} chrY {SIZE + 10} + 10 {SIZE + 10} 1\n{SIZE}\n\n"
+        f"chain 1 chrY {SIZE} + 0 {SIZE} chrY {SIZE + 10} + 10 {SIZE + 10} 1\n{SIZE}\n\n",
+        encoding="utf-8",
     )
     t2t_chain = tmp_path / "hg38ToHs1.over.chain"
     t2t_chain.write_text(
-        f"chain 1 chrY {SIZE} + 0 {SIZE} chrY {SIZE} - 0 {SIZE} 2\n{SIZE}\n\n"
+        f"chain 1 chrY {SIZE} + 0 {SIZE} chrY {SIZE} - 0 {SIZE} 2\n{SIZE}\n\n",
+        encoding="utf-8",
     )
     hg38 = _fasta(tmp_path / "hg38.fa", {10: "A", 30: "C", 50: "G"}, SIZE)
     # M4's hg19 reference base is neither allele, so hg19 drops it.
@@ -86,7 +89,7 @@ def _inputs(tmp_path: Path) -> list[str]:
     t2t = _fasta(tmp_path / "t2t.fa", {91: "T", 71: "G", 51: "C"}, SIZE)
     tables = tmp_path / "major_tables"
     tables.mkdir()
-    (tables / "Intermediates.txt").write_text("R\nR~\n")
+    (tables / "Intermediates.txt").write_text("R\nR~\n", encoding="utf-8")
     return [
         "--ytree", str(ytree), "--version", "1.0.0", "--ybrowse", str(ybrowse),
         "--ybrowse-date", "2026-11-05", "--chain-hg19", str(hg19_chain),
@@ -125,7 +128,7 @@ def test_issue1168_reference_filter_does_not_hide_recurrence_in_build_audit(
     tmp_path: Path,
 ) -> None:
     args = _inputs(tmp_path)
-    with (tmp_path / "snps_hg38.csv").open("a") as stream:
+    with (tmp_path / "snps_hg38.csv").open("a", encoding="utf-8") as stream:
         stream.write("chrY,point,snp,10,10,M9,C,T\n")
     args += ["--ref-haplogroup-hg38", "R1"]
     positions = _build(args, tmp_path / "out")["positions"]
@@ -209,7 +212,7 @@ def test_modules_hold_tree_and_build_marker_tables_reproducibly(
     assert b"CC-BY-SA Thomas Krahn YSEQ" in files["NOTICE-YBrowse.md"]
 
     _build(args, tmp_path / "b")
-    entry = json.loads((tmp_path / "a/trees_entry.json").read_text())
+    entry = json.loads((tmp_path / "a/trees_entry.json").read_text(encoding="utf-8"))
     # PR #902 review: a refresh rewrote "CC-BY-SA" without "version not stated"
     # and kept the previous release's terms.
     assert "version not stated" in entry["license"]
@@ -227,7 +230,7 @@ def test_modules_hold_tree_and_build_marker_tables_reproducibly(
     assert entry["modules"]["tree"]["files"]["tree.json"]["sha256"] == (
         hashlib.sha256(tree["tree.json"]).hexdigest()
     )
-    sums = (tmp_path / "a/SHA256SUMS").read_text().splitlines()
+    sums = (tmp_path / "a/SHA256SUMS").read_text(encoding="utf-8").splitlines()
     assert [line.split()[1] for line in sums] == [
         "yfull-tree-1.0.0.tar.gz",
         "yfull-tree-1.0.0.build_info.json",
@@ -255,7 +258,9 @@ def _untracked_tree(tmp_path: Path) -> None:
     [
         # A tree without one of Yleaf's QC1 backbone groups.
         (
-            lambda t: (t / "major_tables/Intermediates.txt").write_text("R\nQ\n"),
+            lambda t: (t / "major_tables/Intermediates.txt").write_text(
+                "R\nQ\n", encoding="utf-8"
+            ),
             "['Q']",
         ),
         # PR #451 review: an empty --major-tables used to pass the check.
@@ -272,7 +277,7 @@ def test_unverifiable_inputs_are_rejected(
     result = subprocess.run(
         [sys.executable, ROOT / "scripts/build_yfull_tree.py", *args,
          "--output", tmp_path / "out"],
-        capture_output=True, text=True,
+        capture_output=True, text=True, encoding="utf-8",
     )  # fmt: skip
     assert result.returncode != 0 and message in result.stderr
     assert not (tmp_path / "out").exists()

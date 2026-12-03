@@ -136,7 +136,7 @@ class TestExamplesDownload(unittest.TestCase):
 
         def fake_download(_source, destination, _method, _aspera_key, *, force=False):
             self.assertFalse(force)
-            destination.write_text("data")
+            destination.write_text("data", encoding="utf-8")
 
         with patch.object(examples, "_download_file", side_effect=fake_download):
             api.examples.download(params)
@@ -148,7 +148,7 @@ class TestExamplesDownload(unittest.TestCase):
             GENOME_CONFIG_NAME,
         )
         self.assertTrue(os.path.exists(config_path))
-        with open(config_path) as f:
+        with open(config_path, encoding="utf-8") as f:
             config = f.read()
             self.assertIn(
                 'vcf = "ALL.chrMT.phase3_callmom-v0_4.20130502.genotypes.vcf.gz"',
@@ -169,7 +169,7 @@ class TestExamplesDownload(unittest.TestCase):
         def fake_download(url, dest, *, cancel_event=None, **_kwargs):
             transfers.append((dest, cancel_event))
             token.cancel()
-            Path(dest).write_text("data")
+            Path(dest).write_text("data", encoding="utf-8")
             return True
 
         params = api.ExampleGenomeDownloadParams(
@@ -367,7 +367,7 @@ class TestCLILogic(unittest.TestCase):
         self.ref_dir = os.path.join(self.test_dir, "ref")
         os.makedirs(self.ref_dir)
         self.gene_file = os.path.join(self.ref_dir, "genes_hg38.tsv")
-        with open(self.gene_file, "w") as f:
+        with open(self.gene_file, "w", encoding="utf-8") as f:
             f.write("symbol\tchrom\tstart\tend\n")
             f.write("BRCA1\tchr17\t43044294\t43125364\n")
             f.write("KCNQ2\tchr20\t63400000\t63600000\n")
@@ -392,12 +392,12 @@ class TestCLILogic(unittest.TestCase):
 
     def test_gene_map_reflib_prefers_explicit_ref_maps(self):
         ref_path = os.path.join(self.ref_dir, "fake_ref_hg38.fa")
-        Path(ref_path).write_text(">chr1\nACGT\n")
+        Path(ref_path).write_text(">chr1\nACGT\n", encoding="utf-8")
         configured_reflib = tempfile.mkdtemp()
         self.addCleanup(shutil.rmtree, configured_reflib)
         os.makedirs(os.path.join(configured_reflib, "downloads"))
         Path(os.path.join(configured_reflib, "downloads", "genes_hg38.tsv")).write_text(
-            "symbol\tchrom\tstart\tend\nBRCA1\tchr1\t1\t2\n"
+            "symbol\tchrom\tstart\tend\nBRCA1\tchr1\t1\t2\n", encoding="utf-8"
         )
 
         self.assertEqual(
@@ -411,14 +411,14 @@ class TestCLILogic(unittest.TestCase):
         self.addCleanup(shutil.rmtree, ref_root)
         self.addCleanup(shutil.rmtree, configured_reflib)
         ref_path = os.path.join(ref_root, "fake_ref_hg38.fa")
-        Path(ref_path).write_text(">chr1\nACGT\n")
+        Path(ref_path).write_text(">chr1\nACGT\n", encoding="utf-8")
         os.makedirs(os.path.join(ref_root, "downloads"))
         Path(os.path.join(ref_root, "downloads", "genes_hg38.tsv")).write_text(
-            "symbol\tchrom\tstart\tend\nBRCA1\tchr1\t1\t2\n"
+            "symbol\tchrom\tstart\tend\nBRCA1\tchr1\t1\t2\n", encoding="utf-8"
         )
         os.makedirs(os.path.join(configured_reflib, "downloads"))
         Path(os.path.join(configured_reflib, "downloads", "genes_hg38.tsv")).write_text(
-            "symbol\tchrom\tstart\tend\nBRCA1\tchr1\t3\t4\n"
+            "symbol\tchrom\tstart\tend\nBRCA1\tchr1\t3\t4\n", encoding="utf-8"
         )
 
         self.assertEqual(
@@ -433,10 +433,10 @@ class TestCLILogic(unittest.TestCase):
         self.addCleanup(shutil.rmtree, configured_reflib)
         os.makedirs(os.path.join(ref_root, "ref"))
         ref_path = os.path.join(ref_root, "ref", "fake_ref_hg38.fa")
-        Path(ref_path).write_text(">chr1\nACGT\n")
+        Path(ref_path).write_text(">chr1\nACGT\n", encoding="utf-8")
         os.makedirs(os.path.join(configured_reflib, "downloads"))
         Path(os.path.join(configured_reflib, "downloads", "genes_hg38.tsv")).write_text(
-            "symbol\tchrom\tstart\tend\nBRCA1\tchr1\t1\t2\n"
+            "symbol\tchrom\tstart\tend\nBRCA1\tchr1\t1\t2\n", encoding="utf-8"
         )
 
         self.assertEqual(
@@ -450,15 +450,15 @@ class TestCLILogic(unittest.TestCase):
         self.addCleanup(shutil.rmtree, ref_root)
         self.addCleanup(shutil.rmtree, configured_reflib)
         ref_path = os.path.join(ref_root, "fake_ref_hg38.fa")
-        Path(ref_path).write_text(">chr1\nACGT\n")
+        Path(ref_path).write_text(">chr1\nACGT\n", encoding="utf-8")
         os.makedirs(os.path.join(ref_root, "microarray"))
         Path(os.path.join(ref_root, "microarray", "genes_hg38.tsv")).write_text(
-            "symbol\tchrom\tstart\tend\nBRCA1\tchr1\t1\t2\n"
+            "symbol\tchrom\tstart\tend\nBRCA1\tchr1\t1\t2\n", encoding="utf-8"
         )
         os.makedirs(os.path.join(configured_reflib, "microarray"))
         Path(
             os.path.join(configured_reflib, "microarray", "genes_hg38.tsv")
-        ).write_text("symbol\tchrom\tstart\tend\nBRCA1\tchr1\t3\t4\n")
+        ).write_text("symbol\tchrom\tstart\tend\nBRCA1\tchr1\t3\t4\n", encoding="utf-8")
 
         self.assertEqual(
             resolve_gene_map_reflib(ref_path, configured_reflib, "hg38"),
@@ -471,11 +471,11 @@ class TestCLILogic(unittest.TestCase):
         self.addCleanup(shutil.rmtree, ref_root)
         self.addCleanup(shutil.rmtree, configured_reflib)
         ref_path = os.path.join(ref_root, "fake_ref_hg38.fa")
-        Path(ref_path).write_text(">chr1\nACGT\n")
+        Path(ref_path).write_text(">chr1\nACGT\n", encoding="utf-8")
         os.makedirs(os.path.join(configured_reflib, "microarray"))
         Path(
             os.path.join(configured_reflib, "microarray", "genes_hg38.tsv")
-        ).write_text("symbol\tchrom\tstart\tend\nBRCA1\tchr1\t3\t4\n")
+        ).write_text("symbol\tchrom\tstart\tend\nBRCA1\tchr1\t3\t4\n", encoding="utf-8")
 
         self.assertEqual(
             resolve_gene_map_reflib(ref_path, configured_reflib, "hg38"),
@@ -504,7 +504,7 @@ class TestCLILogic(unittest.TestCase):
         bam_dir = os.path.join(genome_dir, "bam files")
         os.makedirs(bam_dir)
         cram_path = os.path.join(bam_dir, "sample.cram")
-        with open(cram_path, "w") as f:
+        with open(cram_path, "w", encoding="utf-8") as f:
             f.write("cram")
 
         from wgsextract_cli.core.config import settings
@@ -529,7 +529,7 @@ class TestCLILogic(unittest.TestCase):
         self.assertEqual(args.outdir, genome_dir)
         config_path = os.path.join(genome_dir, GENOME_CONFIG_NAME)
         self.assertTrue(os.path.exists(config_path))
-        with open(config_path) as f:
+        with open(config_path, encoding="utf-8") as f:
             self.assertIn('alignment = "bam files/sample.cram"', f.read())
 
     def test_genome_library_respects_explicit_outdir(self):
@@ -537,7 +537,7 @@ class TestCLILogic(unittest.TestCase):
         genome_dir = os.path.join(genome_root, "joe")
         os.makedirs(genome_dir)
         bam_path = os.path.join(genome_dir, "joe.bam")
-        with open(bam_path, "w") as f:
+        with open(bam_path, "w", encoding="utf-8") as f:
             f.write("bam")
 
         from wgsextract_cli.core.config import settings
@@ -564,9 +564,9 @@ class TestCLILogic(unittest.TestCase):
         os.makedirs(fastq_dir)
         r1_path = os.path.join(fastq_dir, "sue_R1.fastq.gz")
         r2_path = os.path.join(fastq_dir, "sue_R2.fastq.gz")
-        with open(r2_path, "w") as f:
+        with open(r2_path, "w", encoding="utf-8") as f:
             f.write("r2")
-        with open(r1_path, "w") as f:
+        with open(r1_path, "w", encoding="utf-8") as f:
             f.write("r1")
 
         from wgsextract_cli.core.config import settings
@@ -593,7 +593,7 @@ class TestCLILogic(unittest.TestCase):
         genome_dir = os.path.join(genome_root, "pacbio")
         os.makedirs(genome_dir)
         ccs_path = os.path.join(genome_dir, "pacbio.ccs.bam")
-        with open(ccs_path, "w") as f:
+        with open(ccs_path, "w", encoding="utf-8") as f:
             f.write("reads")
 
         from wgsextract_cli.core.config import settings
@@ -618,14 +618,14 @@ class TestCLILogic(unittest.TestCase):
 
         self.assertEqual(args.r1, ccs_path)
         self.assertIsNone(args.r2)
-        with open(os.path.join(genome_dir, GENOME_CONFIG_NAME)) as f:
+        with open(os.path.join(genome_dir, GENOME_CONFIG_NAME), encoding="utf-8") as f:
             self.assertIn('fastq_r1 = "pacbio.ccs.bam"', f.read())
 
     def test_genome_library_does_not_treat_pacbio_read_bam_as_alignment(self):
         genome_root = os.path.join(self.test_dir, "genomes")
         genome_dir = os.path.join(genome_root, "pacbio-info")
         os.makedirs(genome_dir)
-        with open(os.path.join(genome_dir, "reads.ccs.bam"), "w") as f:
+        with open(os.path.join(genome_dir, "reads.ccs.bam"), "w", encoding="utf-8") as f:  # fmt: skip
             f.write("reads")
 
         from wgsextract_cli.core.config import settings
@@ -653,9 +653,11 @@ class TestCLILogic(unittest.TestCase):
         genome_dir = os.path.join(genome_root, "pacbio-plain")
         os.makedirs(genome_dir)
         bam_path = os.path.join(genome_dir, "HG00732-hifi.bam")
-        with open(bam_path, "w") as f:
+        with open(bam_path, "w", encoding="utf-8") as f:
             f.write("reads")
-        with open(os.path.join(genome_dir, GENOME_CONFIG_NAME), "w") as f:
+        with open(
+            os.path.join(genome_dir, GENOME_CONFIG_NAME), "w", encoding="utf-8"
+        ) as f:
             f.write('fastq_r1 = "HG00732-hifi.bam"\n')
 
         from wgsextract_cli.core.config import settings
@@ -683,7 +685,7 @@ class TestCLILogic(unittest.TestCase):
         vcf_dir = os.path.join(genome_dir, "variant calls")
         os.makedirs(vcf_dir)
         vcf_path = os.path.join(vcf_dir, "mac.vcf.gz")
-        with open(vcf_path, "w") as f:
+        with open(vcf_path, "w", encoding="utf-8") as f:
             f.write("vcf")
 
         from wgsextract_cli.core.config import settings
@@ -714,7 +716,7 @@ class TestCLILogic(unittest.TestCase):
         genome_dir = os.path.join(genome_root, "qc-vcf")
         os.makedirs(genome_dir)
         vcf_path = os.path.join(genome_dir, "sample.vcf.gz")
-        with open(vcf_path, "w") as f:
+        with open(vcf_path, "w", encoding="utf-8") as f:
             f.write("vcf")
 
         from wgsextract_cli.core.config import settings
@@ -745,7 +747,7 @@ class TestCLILogic(unittest.TestCase):
         genome_dir = os.path.join(genome_root, "trio-child")
         os.makedirs(genome_dir)
         vcf_path = os.path.join(genome_dir, "child.vcf.gz")
-        with open(vcf_path, "w") as f:
+        with open(vcf_path, "w", encoding="utf-8") as f:
             f.write("vcf")
 
         from wgsextract_cli.core.config import settings
@@ -804,9 +806,11 @@ class TestCLILogic(unittest.TestCase):
         genome_dir = os.path.join(genome_root, "ambiguous")
         os.makedirs(os.path.join(genome_dir, "first"))
         os.makedirs(os.path.join(genome_dir, "second"))
-        with open(os.path.join(genome_dir, "first", "a.cram"), "w") as f:
+        with open(os.path.join(genome_dir, "first", "a.cram"), "w", encoding="utf-8") as f:  # fmt: skip
             f.write("a")
-        with open(os.path.join(genome_dir, "second", "b.bam"), "w") as f:
+        with open(
+            os.path.join(genome_dir, "second", "b.bam"), "w", encoding="utf-8"
+        ) as f:
             f.write("b")
 
         from wgsextract_cli.core.config import settings
@@ -834,12 +838,16 @@ class TestCLILogic(unittest.TestCase):
         genome_dir = os.path.join(genome_root, "configured")
         os.makedirs(os.path.join(genome_dir, "first"))
         os.makedirs(os.path.join(genome_dir, "second"))
-        with open(os.path.join(genome_dir, "first", "a.cram"), "w") as f:
+        with open(
+            os.path.join(genome_dir, "first", "a.cram"), "w", encoding="utf-8"
+        ) as f:
             f.write("a")
         selected = os.path.join(genome_dir, "second", "b.bam")
-        with open(selected, "w") as f:
+        with open(selected, "w", encoding="utf-8") as f:
             f.write("b")
-        with open(os.path.join(genome_dir, GENOME_CONFIG_NAME), "w") as f:
+        with open(
+            os.path.join(genome_dir, GENOME_CONFIG_NAME), "w", encoding="utf-8"
+        ) as f:
             f.write('alignment = "second/b.bam"\n')
 
         from wgsextract_cli.core.config import settings
@@ -865,9 +873,9 @@ class TestCLILogic(unittest.TestCase):
         os.makedirs(os.path.join(genome_dir, "run1"))
         os.makedirs(os.path.join(genome_dir, "run2"))
         for run in ["run1", "run2"]:
-            with open(os.path.join(genome_dir, run, f"{run}_R1.fastq.gz"), "w") as f:
+            with open(os.path.join(genome_dir, run, f"{run}_R1.fastq.gz"), "w", encoding='utf-8') as f:  # fmt: skip
                 f.write("r1")
-            with open(os.path.join(genome_dir, run, f"{run}_R2.fastq.gz"), "w") as f:
+            with open(os.path.join(genome_dir, run, f"{run}_R2.fastq.gz"), "w", encoding='utf-8') as f:  # fmt: skip
                 f.write("r2")
 
         from wgsextract_cli.core.config import settings
@@ -900,9 +908,9 @@ class TestCLILogic(unittest.TestCase):
         os.makedirs(genome_dir)
         r1 = os.path.join(genome_dir, "sample_R1.fastq.gz")
         r2 = os.path.join(genome_dir, "sample_R2.fastq.gz")
-        with open(r1, "w") as f:
+        with open(r1, "w", encoding="utf-8") as f:
             f.write("r1")
-        with open(r2, "w") as f:
+        with open(r2, "w", encoding="utf-8") as f:
             f.write("r2")
 
         from wgsextract_cli.core.config import settings
@@ -934,9 +942,9 @@ class TestCLILogic(unittest.TestCase):
         os.makedirs(genome_dir)
         r1 = os.path.join(genome_dir, "sampleA_R1.fastq.gz")
         r2 = os.path.join(genome_dir, "sampleB_R2.fastq.gz")
-        with open(r1, "w") as f:
+        with open(r1, "w", encoding="utf-8") as f:
             f.write("r1")
-        with open(r2, "w") as f:
+        with open(r2, "w", encoding="utf-8") as f:
             f.write("r2")
 
         from wgsextract_cli.core.config import settings
@@ -967,7 +975,7 @@ class TestCLILogic(unittest.TestCase):
         genome_dir = os.path.join(genome_root, "srr")
         os.makedirs(genome_dir)
         fastq = os.path.join(genome_dir, "SRR123.fastq.gz")
-        with open(fastq, "w") as f:
+        with open(fastq, "w", encoding="utf-8") as f:
             f.write("single")
 
         from wgsextract_cli.core.config import settings

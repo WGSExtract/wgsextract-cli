@@ -26,7 +26,7 @@ def _reference(folder: Path, rng: random.Random) -> tuple[Path, str]:
     seq = "".join(rng.choice("ACGT") for _ in range(LENGTH))
     fasta = folder / "ref.fa"
     lines = [seq[i : i + 60] for i in range(0, LENGTH, 60)]
-    fasta.write_text(f">{CONTIG}\n" + "\n".join(lines) + "\n")
+    fasta.write_text(f">{CONTIG}\n" + "\n".join(lines) + "\n", encoding="utf-8")
     subprocess.run(["samtools", "faidx", str(fasta)], check=True)
     return fasta, seq
 
@@ -52,7 +52,7 @@ def population(folder: Path, seed: int = 7) -> dict:
             [[int(rng.random() < s[3][group]) for _ in range(2)] for s in sites]
         )
     vcf = folder / "panel.vcf.gz"
-    with gzip.open(vcf, "wt") as f:
+    with gzip.open(vcf, "wt", encoding="utf-8") as f:
         f.write("##fileformat=VCFv4.2\n")
         f.write(f"##contig=<ID={CONTIG},length={LENGTH}>\n")
         f.write('##FORMAT=<ID=GT,Number=1,Type=String,Description="Genotype">\n')

@@ -202,7 +202,9 @@ def test_microarray_merge_bounds_and_mixed_build_rejection(tmp_path):
 
     # Mixed builds (GRCh37 + GRCh38) -> rejected with clear error (exit 1)
     hg38 = tmp_path / "kit_hg38.txt"
-    hg38.write_text("# reference human assembly build 38\nrs1\t1\t10000\tAA\n")
+    hg38.write_text(
+        "# reference human assembly build 38\nrs1\t1\t10000\tAA\n", encoding="utf-8"
+    )
     rc, _, stderr = _merge(files[0], hg38, "--outdir", tmp_path / "m")
     assert rc == 1
     assert "different reference genome builds" in stderr

@@ -28,17 +28,20 @@ from scripts.ci_optional_tools import require_executed as require_executed
 )
 def test_1046_failed_publisher_is_not_hidden_by_tee(tmp_path: Path) -> None:
     root = WORKFLOWS.parents[1]
-    source = (WORKFLOWS / "mirror_download_resources.yml").read_text()
+    source = (WORKFLOWS / "mirror_download_resources.yml").read_text(encoding="utf-8")
     step = source.split("- name: Stream, hash and publish one resource\n", 1)[1].split(
         "- name:", 1
     )[0]
     body = textwrap.dedent(step.split("run: |\n", 1)[1])
     script = tmp_path / "publish-step.sh"
-    script.write_text(body)
+    script.write_text(body, encoding="utf-8")
     binary = tmp_path / "bin"
     binary.mkdir()
     pixi = binary / "pixi"
-    pixi.write_text(f'#!/bin/sh\nshift 2\nexec {shlex.quote(sys.executable)} "$@"\n')
+    pixi.write_text(
+        f'#!/bin/sh\nshift 2\nexec {shlex.quote(sys.executable)} "$@"\n',
+        encoding="utf-8",
+    )
     pixi.chmod(0o755)
     (tmp_path / "scripts").symlink_to(root / "scripts", target_is_directory=True)
     env = os.environ | {
@@ -57,9 +60,12 @@ def test_1046_failed_publisher_is_not_hidden_by_tee(tmp_path: Path) -> None:
         env=env,
         capture_output=True,
         text=True,
+        encoding="utf-8",
     )
     assert result.returncode != 0
-    assert "upstream-only" in (tmp_path / "out/mirror/publish.log").read_text()
+    assert "upstream-only" in (tmp_path / "out/mirror/publish.log").read_text(
+        encoding="utf-8"
+    )
 
 
 @pytest.mark.parametrize(
@@ -88,7 +94,7 @@ def test_1046_changed_resource_paths_retain_live_pr_behavior_checks(
         any("test_built_in_gene_list_downloads" in target for target in targets)
         is gene_lists
     )
-    source = (WORKFLOWS / "remote_resources.yml").read_text()
+    source = (WORKFLOWS / "remote_resources.yml").read_text(encoding="utf-8")
     step = source.split(
         "- name: Check changed live SpliceAI and gene-list behavior\n", 1
     )[1]
@@ -113,18 +119,20 @@ def test_1199_optional_ci_rejects_skipped_or_empty_results(
             if result != "empty"
             else ""
         )
-        + "</testsuite></testsuites>"
+        + "</testsuite></testsuites>",
+        encoding="utf-8",
     )
     with pytest.raises(ValueError, match="Optional-tool tests"):
         require_executed(report)
     report.write_text(
-        '<testsuites><testsuite><testcase name="contamination"/></testsuite></testsuites>'
+        '<testsuites><testsuite><testcase name="contamination"/></testsuite></testsuites>',
+        encoding="utf-8",
     )
     require_executed(report)
 
 
 def test_1199_optional_ci_is_cached_linux_only_and_required() -> None:
-    source = (WORKFLOWS / "optional_tools.yml").read_text()
+    source = (WORKFLOWS / "optional_tools.yml").read_text(encoding="utf-8")
     assert "runs-on: ubuntu-latest" in source
     assert "scope: optional-tools" in source and 'writer: "true"' in source
     assert (
@@ -132,13 +140,13 @@ def test_1199_optional_ci_is_cached_linux_only_and_required() -> None:
         in source
     )
     assert "scripts/ci_optional_tools.py" in source
-    pr = (WORKFLOWS / "pr_ci.yml").read_text()
+    pr = (WORKFLOWS / "pr_ci.yml").read_text(encoding="utf-8")
     assert "needs.changes.outputs.optional_tests != '[]'" in pr
     for name in ("ready-gate", "required"):
         job = pr.split(f"\n  {name}:\n", 1)[1]
         needs = re.search(r"^\s+needs: \[(.*)\]$", job, re.M)
         assert needs is not None and "optional-tools" in needs[1]
-    ubuntu = (WORKFLOWS / "ubuntu_ci.yml").read_text()
+    ubuntu = (WORKFLOWS / "ubuntu_ci.yml").read_text(encoding="utf-8")
     optional = ubuntu.split("\n  optional-tools:\n", 1)[1].split("\n  imputation:", 1)[
         0
     ]
@@ -155,7 +163,9 @@ def test_1199_optional_ci_is_cached_linux_only_and_required() -> None:
         assert condition is not None
         assert "!inputs.optional-tools-only" in top_level_conjuncts(condition[1])
     for workflow in ("macos_ci.yml", "windows_ci.yml", "linux_arm64.yml"):
-        assert "optional_tools.yml" not in (WORKFLOWS / workflow).read_text()
+        assert "optional_tools.yml" not in (WORKFLOWS / workflow).read_text(
+            encoding="utf-8"
+        )
 
 
 def test_1199_missing_optional_tool_fails_before_pytest(
@@ -207,7 +217,8 @@ def write_workflow(root: Path, uses: str) -> None:
     directory = root / ".github" / "workflows"
     directory.mkdir(parents=True)
     (directory / "test.yml").write_text(
-        f"permissions: {{}}\njobs:\n  test:\n    timeout-minutes: 10\n    steps:\n      - {uses}\n"
+        f"permissions: {{}}\njobs:\n  test:\n    timeout-minutes: 10\n    steps:\n      - {uses}\n",
+        encoding="utf-8",
     )
 
 
@@ -255,7 +266,8 @@ def test_composite_actions_are_held_to_the_same_policy(
     action.mkdir(parents=True)
     (action / "action.yml").write_text(
         "runs:\n  using: composite\n  steps:\n"
-        "    - uses: actions/cache/restore@v6.1.0 # v6.1.0\n"
+        "    - uses: actions/cache/restore@v6.1.0 # v6.1.0\n",
+        encoding="utf-8",
     )
     monkeypatch.setattr(policy, "ROOT", tmp_path)
     assert any("full commit SHA" in item for item in policy.validate_workflows())
@@ -287,7 +299,7 @@ def test_wrapped_actions_are_used_only_through_the_shared_action(
     action = tmp_path / ".github" / "actions" / wrapper
     action.mkdir(parents=True)
     (action / "action.yml").write_text(
-        f"runs:\n  using: composite\n  steps:\n    - {uses}\n"
+        f"runs:\n  using: composite\n  steps:\n    - {uses}\n", encoding="utf-8"
     )
     monkeypatch.setattr(policy, "ROOT", tmp_path)
     errors = policy.validate_workflows()
@@ -311,7 +323,9 @@ def test_wrapped_actions_are_used_only_through_the_shared_action(
 def test_916_expensive_builds_use_trusted_shared_cache(
     workflow: str, action: str
 ) -> None:
-    text = (policy.ROOT / f".github/workflows/{workflow}.yml").read_text()
+    text = (policy.ROOT / f".github/workflows/{workflow}.yml").read_text(
+        encoding="utf-8"
+    )
     # CI contract: compile jobs cannot bypass the shared trust boundary.
     assert f"uses: ./.github/actions/{action}" in text
     assert "uses: actions/cache" not in text
@@ -338,7 +352,9 @@ def test_916_expensive_builds_use_trusted_shared_cache(
 def test_916_pr_refs_cannot_save_compiler_caches(
     action: str, ref: str, event: str, actor: str, expected: bool
 ) -> None:
-    text = (policy.ROOT / f".github/actions/{action}/action.yml").read_text()
+    text = (policy.ROOT / f".github/actions/{action}/action.yml").read_text(
+        encoding="utf-8"
+    )
     if action == "rust-cache":
         condition = text.split("save-if:", 1)[1]
     else:
@@ -404,7 +420,7 @@ MAIN_PUSH_WORKFLOWS = {
 
 
 def test_1552_pages_deploy_requires_visible_artifact_from_its_build() -> None:
-    source = (WORKFLOWS / "pages.yml").read_text()
+    source = (WORKFLOWS / "pages.yml").read_text(encoding="utf-8")
     build, deploy, *_ = re.split(r"\n  [\w-]+:\n", source.split("\njobs:\n", 1)[1])
     assert deploy.startswith("    needs: build\n")
     condition = deploy.split("\n    if: ", 1)[1].splitlines()[0]
@@ -505,7 +521,9 @@ def yaml_flow_value(text: str) -> object:
 def event_path_filters(workflow: Path, event: str) -> dict[str, list[str]] | None:
     """Read block/flow event filters without adding docs-job dependencies."""
     on = re.search(
-        r"^(?:on|'on'|\"on\"):(?P<value>[^\n]*)$", workflow.read_text(), re.MULTILINE
+        r"^(?:on|'on'|\"on\"):(?P<value>[^\n]*)$",
+        workflow.read_text(encoding="utf-8"),
+        re.MULTILINE,
     )
     assert on is not None, f"Unsupported event syntax in {workflow.name}"
     filter_keys = {
@@ -541,7 +559,7 @@ def event_path_filters(workflow: Path, event: str) -> dict[str, list[str]] | Non
         assert isinstance(events, dict), workflow.name
         return filters_from(events[event]) if event in events else None
 
-    text = workflow.read_text()
+    text = workflow.read_text(encoding="utf-8")
     lines = text[on.end() :].splitlines()
     in_event = False
     filters: dict[str, list[str]] = {}
@@ -758,7 +776,7 @@ def test_1373_failed_cancel_is_a_warning_not_a_failed_merge_group(
 
 
 def test_1373_queue_cleanup_has_write_access_alone_and_cannot_gate_required() -> None:
-    source = (WORKFLOWS / "pr_ci.yml").read_text()
+    source = (WORKFLOWS / "pr_ci.yml").read_text(encoding="utf-8")
     jobs = re.split(r"\n  (?=[a-z][\w-]*:\n)", source.split("\njobs:\n", 1)[1])
     writers = [job.split(":", 1)[0] for job in jobs if "actions: write" in job]
     assert writers == ["cancel-stale-queue"]
@@ -773,6 +791,6 @@ def test_1373_queue_cleanup_has_write_access_alone_and_cannot_gate_required() ->
 
 
 def test_1545_area_required_cannot_release_dependent_runner_jobs() -> None:
-    source = (WORKFLOWS / "pr_ci.yml").read_text()
+    source = (WORKFLOWS / "pr_ci.yml").read_text(encoding="utf-8")
     needs = re.findall(r"^    needs:\s*([^\n]*(?:\n      [^\n]*)*)", source, re.M)
     assert all(not re.search(r"(?<![\w-])required(?![\w-])", entry) for entry in needs)

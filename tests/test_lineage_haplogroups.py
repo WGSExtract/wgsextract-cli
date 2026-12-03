@@ -54,19 +54,19 @@ def _fake_tool(path: Path, body: str) -> str:
 
             def records(vcf):
                 opener = gzip.open if vcf.endswith(".gz") else open
-                with opener(vcf, "rt") as f:
+                with opener(vcf, "rt", encoding="utf-8") as f:
                     lines = [l.rstrip("\\n").split("\\t") for l in f]
                 return [l[:2] + l[3:5] + l[9:10] for l in lines if l[0][:1] != "#"]
 
             def log(**extra):
                 entry = {"argv": argv, "env": os.environ.get("YLEAF_DATA_DIR"), **extra}
-                with open(here / "calls.jsonl", "a") as f:
+                with open(here / "calls.jsonl", "a", encoding="utf-8") as f:
                     f.write(json.dumps(entry) + "\\n")
 
             """
         )
-        + textwrap.dedent(body)
-    )
+        + textwrap.dedent(body), encoding="utf-8"
+    )  # fmt: skip
     return str(path)
 
 
@@ -89,7 +89,7 @@ def _haplogrep(
 
 
 def _calls(tmp_path: Path) -> list[dict]:
-    lines = (tmp_path / "calls.jsonl").read_text().splitlines()
+    lines = (tmp_path / "calls.jsonl").read_text(encoding="utf-8").splitlines()
     return [json.loads(line) for line in lines]
 
 
@@ -101,7 +101,7 @@ def _vcf(path: Path, contigs: dict[str, int], body: str, meta: str = "") -> str:
         "#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\tFORMAT\tkit\n" + body
     )  # fmt: skip
     plain = path.with_suffix("")
-    plain.write_text(text)
+    plain.write_text(text, encoding="utf-8")
     return bgzip_index(plain, path)
 
 
@@ -120,7 +120,7 @@ _KIT_BODY = (
 
 
 def _y_rows(output: Path, suffix: str) -> list[dict[str, str]]:
-    with (output / f"yleaf/kit/kit.{suffix}").open() as stream:
+    with (output / f"yleaf/kit/kit.{suffix}").open(encoding="utf-8") as stream:
         return list(csv.DictReader(stream, delimiter="\t"))
 
 
@@ -223,10 +223,10 @@ def test_855_y_no_call_filtered_and_gt_order_are_unknown(
     panel = tmp_path / "positions.txt"
     panel.write_text(
         (native_tables / "hg38/new_positions.txt")
-        .read_text()
+        .read_text(encoding="utf-8")
         .replace("150\tA>G\tA\tG", "150\tG>A\tG\tA")
-        .replace("151\tA>G\tA\tG", "151\tG>A\tG\tA")
-    )
+        .replace("151\tA>G\tA\tG", "151\tG>A\tG\tA"), encoding="utf-8"
+    )  # fmt: skip
     output = tmp_path / "output"
     result = CommandResult(command="lineage y-haplogroup")
     with collecting(result):
@@ -444,7 +444,7 @@ def test_y_haplogroup_without_a_prediction_is_an_error(
 
     def no_call(_input, output, **_kwargs):
         output.mkdir(parents=True, exist_ok=True)
-        (output / "hg_prediction.hg").write_text(prediction)
+        (output / "hg_prediction.hg").write_text(prediction, encoding="utf-8")
         return output / "hg_prediction.hg"
 
     # Yleaf's analysis is the boundary: what it writes when nothing matched.
@@ -460,7 +460,7 @@ def test_mitochondrial_tree_links_are_opt_in(tmp_path, capsys):
     from wgsextract_cli.commands.lineage import _print_haplogrep_result
 
     output = tmp_path / "haplogrep.txt"
-    output.write_text(_HAPLOGREP + '"kit"\t"1-16569"\t"H1c"\t"1"\t"0.93"\n')
+    output.write_text(_HAPLOGREP + '"kit"\t"1-16569"\t"H1c"\t"1"\t"0.93"\n', encoding="utf-8")  # fmt: skip
     _print_haplogrep_result(str(output), None)
     assert "https://" not in capsys.readouterr().out
     _print_haplogrep_result(str(output), None, tree_links=True)
@@ -599,7 +599,7 @@ def test_y_haplogroup_from_cram_decodes_with_the_reference(tmp_path, native_tabl
     run_wgsextract(
         "lineage", "y-haplogroup", "--input", bam, "--ref", str(ref),
     )  # fmt: skip
-    bam_prediction = (tmp_path / "WGSEv6" / "yleaf/hg_prediction.hg").read_text()
+    bam_prediction = (tmp_path / "WGSEv6" / "yleaf/hg_prediction.hg").read_text(encoding="utf-8")  # fmt: skip
     assert _y_rows(tmp_path / "WGSEv6", "fmf") == []
 
     from wgsextract_cli.core.utils import run_command
@@ -610,9 +610,9 @@ def test_y_haplogroup_from_cram_decodes_with_the_reference(tmp_path, native_tabl
     run_wgsextract(
         "lineage", "y-haplogroup", "--input", cram, "--ref", str(ref),
     )  # fmt: skip
-    assert (
-        tmp_path / "WGSEv6" / "yleaf/hg_prediction.hg"
-    ).read_text() == bam_prediction
+    assert (tmp_path / "WGSEv6" / "yleaf/hg_prediction.hg").read_text(
+        encoding="utf-8"
+    ) == bam_prediction
     assert _y_rows(tmp_path / "WGSEv6", "fmf") == []
 
 
@@ -645,7 +645,7 @@ def test_y_haplogroup_from_cram_without_a_reference_fails(
 
 def test_y_haplogroup_rejects_unsupported_input(tmp_path):
     sam = tmp_path / "kit.sam"
-    sam.write_text("@SQ\tSN:chrY\tLN:10\n")
+    sam.write_text("@SQ\tSN:chrY\tLN:10\n", encoding="utf-8")
     with pytest.raises(WGSExtractError, match="Native Yleaf accepts"):
         run_wgsextract(
             "lineage", "y-haplogroup", "--input", str(sam),
@@ -1036,7 +1036,7 @@ def _chm13_vcf(path: Path, samples: list[str], refcall: str) -> str:
     plain.write_text(
         "##fileformat=VCFv4.2\n" + _CHM13_META
         + '##FORMAT=<ID=GT,Number=1,Type=String,Description="g">\n'
-        + header + "\n" + body
+        + header + "\n" + body, encoding="utf-8"
     )  # fmt: skip
     return bgzip_index(plain, path)
 
@@ -1200,7 +1200,7 @@ def test_a_modified_tree_is_downloaded_again(tmp_path, mini_tree):
     run_wgsextract(*argv, "--haplogrep-path", _haplogrep(tmp_path))
     tree_xml = next(library.glob("haplogrep3/trees/phylotree-fu-rcrs/*/tree.xml"))
     original = tree_xml.read_bytes()
-    tree_xml.write_text("<phylotree/>")
+    tree_xml.write_text("<phylotree/>", encoding="utf-8")
     run_wgsextract(*argv, "--haplogrep-path", _haplogrep(tmp_path))
     assert tree_xml.read_bytes() == original
     assert len(mini_tree.downloads) == 2
@@ -1241,7 +1241,7 @@ def test_contamination_check_reports_haplocheck_status(tmp_path, mini_tree):
 @needs_tools("haplocheck")
 def test_contamination_check_detects_a_mixture(tmp_path):
     # Issue #361: mutserve's calls on NA12878 chrM reads with 5% of HG01112's.
-    body = (Path(__file__).parent / "fixtures" / "mt_mixture_5pct.tsv").read_text()
+    body = (Path(__file__).parent / "fixtures" / "mt_mixture_5pct.tsv").read_text(encoding="utf-8")  # fmt: skip
     vcf = _mt_vcf(tmp_path / "mix.vcf.gz", body, af=True)
     result = _classify(vcf, tmp_path / "o", contamination=True)
     assert result.metrics["mt_contamination"] == "YES"
@@ -1297,8 +1297,8 @@ def test_contamination_check_on_a_bam_calls_heteroplasmies(tmp_path, mini_tree):
     # Too few variants to judge; mutserve called the 12-read homoplasmy at 150.
     assert result.metrics["mt_contamination"] == "ND"
     (row,) = csv.DictReader(
-        (tmp_path / "o" / "haplocheck_contamination.raw.txt").open(), delimiter="\t"
-    )
+        (tmp_path / "o" / "haplocheck_contamination.raw.txt").open(encoding="utf-8"), delimiter="\t"
+    )  # fmt: skip
     assert row["Sample Coverage"] == "12" and row["Overall Homoplasmies"] == "1"
 
 
@@ -1317,8 +1317,8 @@ def test_contamination_check_maps_chm13_heteroplasmies_onto_rcrs_832(
     result = _classify(bam, tmp_path / "o", ref=ref, contamination=True)
     assert result.metrics["mt_contamination"] == "ND"
     (row,) = csv.DictReader(
-        (tmp_path / "o" / "haplocheck_contamination.raw.txt").open(), delimiter="\t"
-    )
+        (tmp_path / "o" / "haplocheck_contamination.raw.txt").open(encoding="utf-8"), delimiter="\t"
+    )  # fmt: skip
     assert row["Overall Homoplasmies"] == "2"  # 750G and 10208C
     # #1175: the kept mutserve evidence stays in CHM13 positions, and says so.
     kept = result.details["heteroplasmy"]["mt_reference"]

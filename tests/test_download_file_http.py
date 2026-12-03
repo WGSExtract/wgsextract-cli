@@ -175,7 +175,7 @@ def test_1901_unpinned_download_records_first_use_and_rejects_changed_bytes(
     dest = tmp_path / "resource.gz"
     manifest = dest.with_name("resource.gz.download.json")
     assert downloads.download_file(server.url, str(dest), use_cache=False)
-    record = json.loads(manifest.read_text())
+    record = json.loads(manifest.read_text(encoding="utf-8"))
     assert record["verification"] == "trust-on-first-use"
     assert record["sha256"] == hashlib.sha256(DATA).hexdigest()
     assert record["size"] == len(DATA)
@@ -186,7 +186,7 @@ def test_1901_unpinned_download_records_first_use_and_rejects_changed_bytes(
     server.data = b"x" * len(DATA)
     assert not downloads.download_file(server.url, str(dest), use_cache=False)
     assert dest.read_bytes() == DATA
-    assert json.loads(manifest.read_text()) == record
+    assert json.loads(manifest.read_text(encoding="utf-8")) == record
 
 
 def test_1901_ref_download_reports_first_use_manifest(tmp_path, server):
@@ -199,7 +199,8 @@ def test_1901_ref_download_reports_first_use_manifest(tmp_path, server):
     manifest = dest.with_name("reference.fa.download.json")
     assert str(manifest) in [output.path for output in result.outputs]
     assert (
-        json.loads(manifest.read_text())["sha256"] == hashlib.sha256(DATA).hexdigest()
+        json.loads(manifest.read_text(encoding="utf-8"))["sha256"]
+        == hashlib.sha256(DATA).hexdigest()
     )
 
 
@@ -413,9 +414,9 @@ def test_aspera_switch_discards_sparse_segmented_state(tmp_path, monkeypatch):
     partial = Path(str(destination) + ".partial")
     partial.write_bytes(b"incomplete sparse payload")
     segments = Path(str(partial) + ".segments")
-    segments.write_text("{}")
+    segments.write_text("{}", encoding="utf-8")
     source = Path(str(partial) + ".source")
-    source.write_text("old source")
+    source.write_text("old source", encoding="utf-8")
     monkeypatch.setattr(examples, "_resolve_aspera_key", lambda _key: tmp_path / "key")
 
     def ascp(command, **_kwargs):
@@ -732,7 +733,9 @@ def test_a_cancelled_segmented_download_keeps_its_pieces(segmented_server, tmp_p
         worker.join()
         srv.body_pauses.clear()
     assert not dest.exists()
-    state = json.loads((tmp_path / "hs38.fa.gz.partial.segments").read_text())
+    state = json.loads(
+        (tmp_path / "hs38.fa.gz.partial.segments").read_text(encoding="utf-8")
+    )
     assert state["size"] == len(srv.data)
     srv.requests.clear()
     assert downloads.download_file(srv.url, str(dest))
