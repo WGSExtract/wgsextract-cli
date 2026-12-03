@@ -33,8 +33,8 @@ def register(
     parser = subparsers.add_parser(
         "serve",
         parents=[base_parser],
-        help="Serve the WGS Extract API to local apps and AI agents, over HTTP/JSON or MCP.",
-        description="Run the same operations as the CLI (info, vcf snp, ...) for other programs: as an HTTP/JSON API on loopback by default with a per-launch token (explicit --listen for remote access), or as an MCP server (--mcp) on stdio or on 127.0.0.1 over streamable HTTP. Operations run as background jobs with progress, cancelling and result manifests. Requests may only name files inside the folders you allow: --allow, config server_allowed_paths, mygenomes_library, reference_library, reference_genome_library and output_directory.",
+        help="Serve CLI operations over HTTP/JSON or MCP.",
+        description="Serve CLI operations as cancellable jobs with progress and manifests. HTTP/JSON binds to loopback with a per-launch token; --listen enables remote access. --mcp uses stdio or loopback HTTP. Requests are limited to --allow and configured folders.",
     )
     parser.add_argument(
         "--listen",
@@ -49,7 +49,7 @@ def register(
     parser.add_argument(
         "--port",
         type=int,
-        help="Listen port; overrides any port in server.listen or --listen (default: config server_port, or server_mcp_port for MCP over HTTP, else any free port).",
+        help="Listen port override (server_port or server_mcp_port; otherwise automatic).",
     )
     parser.add_argument(
         "--allow",
@@ -66,22 +66,22 @@ def register(
     parser.add_argument(
         "--max-downloads",
         type=int,
-        help="Dedicated downloads that run at once (default: config server_max_downloads, else 3).",
+        help="Concurrent downloads (server_max_downloads; default 3).",
     )
     parser.add_argument(
         "--mcp",
         action="store_true",
-        help="Speak the Model Context Protocol instead of the HTTP/JSON API: on stdin/stdout, or over HTTP with --mcp-transport http.",
+        help="Use MCP instead of HTTP/JSON (stdio by default).",
     )
     parser.add_argument(
         "--mcp-transport",
         choices=MCP_TRANSPORTS,
-        help="How --mcp is spoken (implies --mcp): stdio, or http for streamable HTTP on 127.0.0.1 with a per-launch token, which needs the optional 'mcp' package (default: config server_mcp_transport, else stdio).",
+        help="MCP transport; implies --mcp (server_mcp_transport, else stdio). HTTP needs mcp and binds to loopback.",
     )
     parser.add_argument(
         "--allow-jobs",
         action="store_true",
-        help="With --mcp, also offer the operations that write files or change a sample's settings, not just the read-only queries.",
+        help="Allow MCP jobs that write files or settings; otherwise queries only.",
     )
     parser.add_argument(
         "--allow-destructive",

@@ -19,7 +19,7 @@ def verify_conversion(
 
     return execute(
         params,
-        verify,
+        lambda request: verify(request.conversion_job_id),
         progress=progress,
         cancel=cancel,
         check=check,
@@ -38,7 +38,9 @@ def remove_source(
 
     return execute(
         params,
-        remove,
+        lambda request: remove(
+            request.verification_job_id, confirmed=request.confirmed
+        ),
         progress=progress,
         cancel=cancel,
         check=check,
