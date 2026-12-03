@@ -15,6 +15,7 @@ from scripts.server_transport_typescript import (
     result_typescript,
     typescript_records,
 )
+from tests.htslib_helpers import needs_htslib, snp_sample
 from tests.server_helpers import Mcp, _serve
 from wgsextract_cli.core.output_schema import Constraints
 from wgsextract_cli.server.http_api import openapi_document
@@ -72,6 +73,44 @@ def validate(value: object, name: str) -> None:
     schema["$ref"] = f"#/$defs/{name}"
     Draft202012Validator.check_schema(schema)
     Draft202012Validator(schema).validate(value)
+
+
+@needs_htslib
+@pytest.mark.parametrize(
+    ("problem", "code", "repair"),
+    [
+        ("index", "index_missing", "bam/index"),
+        ("reference", "reference_missing", "ref/library-list"),
+    ],
+)
+def test_2003_failed_calls_report_allowlisted_repair_without_running_it(
+    tmp_path: Path, problem: str, code: str, repair: str
+) -> None:
+    sample = snp_sample(tmp_path / "input")
+    index = Path(f"{sample.bam}.bai")
+    if problem == "index":
+        index.unlink()
+    request = {
+        "input": sample.bam,
+        "ref": sample.ref if problem == "index" else str(tmp_path / "missing.fa"),
+        "outdir": str(tmp_path / "output"),
+        "region": "chr1:500-2500",
+        "threads": 1,
+    }
+    with _serve(tmp_path, [tmp_path]) as client:
+        status, job = client.request("POST", "/ops/vcf/snp?wait=30", request)
+        assert (status, job["status"]) == (200, "failed")
+        status, result = client.request("GET", f"/jobs/{job['id']}")
+        assert status == 200
+        error = result["error"]
+        validate(error, "JobError")
+        assert (error["code"], error["repair_op"]) == (code, repair)
+        assert result["result"]["error"]["code"] == code
+        assert "repair_op" not in result["result"]["error"]
+        assert client.request("GET", f"/ops/{repair}")[0] == 200
+        assert len(client.request("GET", "/jobs")[1]["jobs"]) == 1
+        if problem == "index":
+            assert not index.exists()
 
 
 def test_929_checked_in_response_and_writer_schemas_do_not_drift() -> None:

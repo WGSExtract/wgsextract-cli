@@ -174,6 +174,12 @@ flight was rejected.
 The manifest's `provenance` (tool versions and the full parameters) appears
 only with `full=1`, to keep responses short.
 
+Some failed variant jobs additionally provide `error.repair_op` in the job
+response. It names an operation to offer, not one to run automatically:
+`bam/index` for an unusable alignment index, or `ref/library-list` when the
+caller cannot find a local FASTA. The result manifest is unchanged. Use
+`error.code` to identify the problem without parsing `error.message`.
+
 Operation submissions require `Content-Length` (use `0` for an empty body).
 Requests using `Transfer-Encoding` are rejected with 400. The server closes
 the connection if it cannot read the complete request body within 10 seconds.
