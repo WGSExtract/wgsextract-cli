@@ -122,6 +122,29 @@ test("the read-only preview reports unavailable conversion and never uses an una
   assert.equal(await page.evaluate(() => document.documentElement.scrollWidth), 390);
 });
 
+test("Library refreshes when a conversion finishes after leaving the form", { timeout: 45_000 }, async (t) => {
+  const url = await startPreview(t, ["--mock-guided"]);
+  const page = await openPage(t);
+  const library = await (await fetch(`${url}/v1/library`)).json();
+  let finished = false;
+  await page.route(`${url}/v1/library`, (route) => route.fulfill({ json: {
+    ...library, unassigned: finished ? [...library.unassigned, {
+      id: "conversion-output", name: "new-output.bam", tag: "BAM", status: "ready", size_gb: 1,
+    }] : library.unassigned,
+  } }));
+  await page.route(`${url}/v1/jobs/*`, (route) => route.fulfill({ json: {
+    id: route.request().url().split("/").at(-1), status: finished ? "succeeded" : "running",
+  } }));
+  await page.goto(`${url}/next/#convert`);
+  await page.getByRole("textbox", { name: "From", exact: true }).fill("/data/fixture.cram");
+  await page.getByRole("button", { name: "Convert", exact: true }).click();
+  await page.getByRole("link", { name: "View job" }).waitFor();
+  await page.getByRole("link", { name: "Library", exact: true }).click();
+  assert.equal(await page.getByText("new-output.bam").count(), 0);
+  finished = true;
+  await page.getByText("new-output.bam").waitFor();
+});
+
 test("guided mock submissions cannot be enabled on the real API preview", { timeout: 10_000 }, async (t) => {
   await assert.rejects(startPreview(t, ["--mock-guided", "--api", "real"]), /requires a loopback mock preview/);
 });

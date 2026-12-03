@@ -7,12 +7,12 @@
     validPath, validPercent, type Conversion,
   } from "./convert.ts";
   import ConvertRun from "./ConvertRun.svelte";
-  import type { ConvertSubmission } from "./convert-jobs.ts";
+  import type { ConvertSubmission, JobStatus } from "./convert-jobs.ts";
   import "./guided.css";
 
-  let { person, submissions, onSuccess }: {
+  let { person, submissions, trackConversion }: {
     person?: Person; submissions: Map<string, ConvertSubmission>;
-    onSuccess: (id: string) => void;
+    trackConversion: (key: string, id: string, status?: JobStatus) => void;
   } = $props();
   const fieldId = $props.id();
   const sourceFiles = $derived((person?.files ?? []).filter((file) =>
@@ -146,7 +146,7 @@
     <div class="guided-action">
       <div><strong>{choice.label}</strong><br><small>The original is kept.</small></div>
       {#key JSON.stringify([input, choice.op])}
-        <ConvertRun {input} op={choice.op} {params} {submissions} {onSuccess} />
+        <ConvertRun {input} op={choice.op} {params} {submissions} {trackConversion} />
       {/key}
     </div>
   {/if}

@@ -6,7 +6,7 @@
   import GenomeTable from "./GenomeTable.svelte";
   import Convert from "./guided/Convert.svelte";
   import ConvertJob from "./guided/ConvertJob.svelte";
-  import type { ConvertSubmission } from "./guided/convert-jobs.ts";
+  import { isActive, watchConversion, type ConvertSubmission, type JobStatus } from "./guided/convert-jobs.ts";
   import { diskSize, readLibrary, watchJob, type Disk, type GenomeFile, type JobUpdate, type Person } from "./library.ts";
   import { text } from "./strings.ts";
 
@@ -33,6 +33,7 @@
   const convert = $derived(/^convert(?:\/([^/]+))?$/.exec(route));
   const convertPerson = $derived(people.find((person) => encodeURIComponent(person.id) === convert?.[1]));
   const conversions = new SvelteMap<string, ConvertSubmission>();
+  const conversionWatchers = new SvelteMap<string, () => void>();
   const conversionJob = $derived(/^jobs\/([A-Za-z0-9-]+)$/.exec(route)?.[1]);
   const refreshedFor = new SvelteSet<string>();
 
@@ -40,6 +41,26 @@
     if (!demo || scope.signal.aborted || refreshedFor.has(id)) return;
     refreshedFor.add(id);
     void load(false);
+  }
+
+  function trackConversion(key: string, id: string, status?: JobStatus) {
+    if (scope.signal.aborted) return;
+    conversionWatchers.get(key)?.();
+    conversionWatchers.delete(key);
+    conversions.set(key, { state: "submitted", id, status });
+    if (status === "succeeded") refreshAfterConversion(id);
+    if (!isActive(status)) return;
+    conversionWatchers.set(key, watchConversion(id, (next) => {
+      conversions.set(key, { state: "submitted", id, status: next });
+      if (!isActive(next)) conversionWatchers.delete(key);
+      if (next === "succeeded") refreshAfterConversion(id);
+    }, (missing) => {
+      const submission = conversions.get(key);
+      if (submission?.state === "submitted" && submission.id === id) {
+        conversions.set(key, { ...submission, statusUnavailable: true });
+      }
+      if (missing) conversionWatchers.delete(key);
+    }, true));
   }
 
   function readTheme(): Theme {
@@ -100,6 +121,7 @@
     return () => {
       scope.abort();
       for (const stop of watchers.values()) stop();
+      for (const stop of conversionWatchers.values()) stop();
       systemTheme.removeEventListener("change", changeTheme);
       window.removeEventListener("hashchange", changeRoute);
       window.removeEventListener(updateEvent, checkForUpdates);
@@ -158,7 +180,7 @@
         {/if}
       {:else}
         {#key route}
-          <Convert person={convertPerson} submissions={conversions} onSuccess={refreshAfterConversion} />
+          <Convert person={convertPerson} submissions={conversions} {trackConversion} />
         {/key}
       {/if}
     {:else if conversionJob}

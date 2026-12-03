@@ -2,18 +2,16 @@
   import type { Conversion, ConversionParameters } from "./convert.ts";
   import {
     isActive, makeJobId, readConversionStatus, runKey, statusText, submitConversion,
-    watchConversion, type ConvertSubmission,
+    type ConvertSubmission, type JobStatus,
   } from "./convert-jobs.ts";
   import { jobLink, offersOperation, RequestError } from "./operations.ts";
 
-  let { input, op, params, submissions, onSuccess }: {
+  let { input, op, params, submissions, trackConversion }: {
     input: string; op: Conversion; params?: ConversionParameters; submissions: Map<string, ConvertSubmission>;
-    onSuccess: (id: string) => void;
+    trackConversion: (key: string, id: string, status?: JobStatus) => void;
   } = $props();
   let available = $state<"checking" | "ready" | "missing" | "error">();
   let check = $state(0);
-  let watchError = $state(false);
-  let refreshJob = $state(0);
   let checkingSubmission = $state(false);
   let canRetry = $state(false);
   let recoveryMessage = $state("");
@@ -37,17 +35,6 @@
     return () => controller.abort();
   });
 
-  $effect(() => {
-    watchError = false;
-    if (!jobId || !active || refreshJob < 0) return;
-    const id = jobId;
-    const requestKey = key;
-    return watchConversion(id, (status) => {
-      submissions.set(requestKey, { state: "submitted", id, status });
-      if (status === "succeeded") onSuccess(id);
-    }, () => { watchError = true; });
-  });
-
   async function submit(id: string, values: ConversionParameters, retrying = false) {
     const requestKey = key;
     canRetry = false;
@@ -55,7 +42,7 @@
     submissions.set(requestKey, { state: "pending" });
     try {
       const submittedId = await submitConversion(op, values, id);
-      submissions.set(requestKey, { state: "submitted", id: submittedId });
+      trackConversion(requestKey, submittedId);
     } catch (cause) {
       const rejected = !retrying && cause instanceof RequestError && cause.code !== "job_id_in_use"
         && (cause.status < 500 || (cause.status === 503 && cause.code === "stopping"));
@@ -83,8 +70,7 @@
     recoveryMessage = "";
     try {
       const status = await readConversionStatus(id, AbortSignal.timeout(10_000));
-      submissions.set(requestKey, { state: "submitted", id, status });
-      if (status === "succeeded") onSuccess(id);
+      trackConversion(requestKey, id, status);
     } catch (error) {
       canRetry = error instanceof RequestError && error.status === 404 && error.code === "unknown_job";
       recoveryMessage = canRetry
@@ -103,8 +89,8 @@
   {#if jobId}
     <p role="status">{statusText(jobStatus)} · <a href={jobLink(jobId)}>View job</a></p>
   {/if}
-  {#if watchError}
-    <p>Couldn’t refresh the job status. <button type="button" onclick={() => { refreshJob += 1; }}>Refresh status</button></p>
+  {#if jobId && submission?.state === "submitted" && submission.statusUnavailable}
+    <p>Couldn’t refresh the job status. <button type="button" onclick={() => trackConversion(key, jobId, jobStatus)}>Refresh status</button></p>
   {/if}
   {#if available === "checking"}
     <p role="status">Checking availability…</p>

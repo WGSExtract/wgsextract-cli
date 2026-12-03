@@ -1,14 +1,14 @@
 import { childPath, outputParent, runFolder, type ConversionParameters } from "./convert.ts";
 import { request, RequestError, startOperation } from "./operations.ts";
 
-type JobStatus = "queued" | "running" | "succeeded" | "failed" | "cancelled" | "interrupted";
+export type JobStatus = "queued" | "running" | "succeeded" | "failed" | "cancelled" | "interrupted";
 const statuses: readonly string[] = ["queued", "running", "succeeded", "failed", "cancelled", "interrupted"];
 
 export type ConvertSubmission =
   | { state: "pending" }
   | { state: "uncertain"; id: string; params: ConversionParameters }
   | { state: "rejected"; code?: string }
-  | { state: "submitted"; id: string; status?: JobStatus }
+  | { state: "submitted"; id: string; status?: JobStatus; statusUnavailable?: boolean }
   | undefined;
 
 export function isActive(status?: JobStatus) {
@@ -41,7 +41,9 @@ export async function readConversionStatus(id: string, signal: AbortSignal): Pro
   return value.status;
 }
 
-export function watchConversion(id: string, update: (status: JobStatus) => void, fail: (missing: boolean) => void) {
+export function watchConversion(
+  id: string, update: (status: JobStatus) => void, fail: (missing: boolean) => void, retryTemporary = false,
+) {
   const controller = new AbortController();
   let timer: ReturnType<typeof setTimeout>;
   async function check() {
@@ -51,7 +53,10 @@ export function watchConversion(id: string, update: (status: JobStatus) => void,
       update(status);
       if (isActive(status)) timer = setTimeout(() => { void check(); }, 2_000);
     } catch (error) {
-      if (!controller.signal.aborted) fail(error instanceof RequestError && error.status === 404);
+      if (controller.signal.aborted) return;
+      const missing = error instanceof RequestError && error.status === 404;
+      fail(missing);
+      if (retryTemporary && !missing) timer = setTimeout(() => { void check(); }, 5_000);
     }
   }
   void check();
