@@ -99,8 +99,19 @@ def check_npm_dependencies(repo_root: Path) -> CheckResult:
             for name in required:
                 if f"node_modules/{name}" not in packages:
                     raise ValueError(f"{name} has no package-lock.json entry")
-        problems = locked_package_problems(app, packages)
     except (OSError, ValueError) as error:
+        return CheckResult(
+            "npm dependencies", False, f"{error}. Restore the checked-in npm manifests."
+        )
+    try:
+        native_compiler = typescript_native_package(app, packages)
+    except (OSError, ValueError, subprocess.SubprocessError) as error:
+        return CheckResult("npm dependencies", False, f"{error}. {repair}")
+    try:
+        problems = locked_package_problems(
+            app, packages, native_compiler=native_compiler
+        )
+    except ValueError as error:
         return CheckResult(
             "npm dependencies", False, f"{error}. Restore the checked-in npm manifests."
         )
@@ -117,7 +128,42 @@ def read_package_json(path: Path) -> dict[str, Any]:
     return data
 
 
-def locked_package_problems(app: Path, packages: dict[str, Any]) -> list[str]:
+def typescript_native_package(app: Path, packages: dict[str, Any]) -> str | None:
+    typescript = "node_modules/typescript"
+    compiler = packages.get(typescript)
+    if not isinstance(compiler, dict):
+        return None
+    optional = compiler.get("optionalDependencies", {})
+    prefix = "@typescript/typescript-"
+    if not isinstance(optional, dict) or not any(
+        name.startswith(prefix) for name in optional
+    ):
+        return None
+    node = shutil.which("node")
+    if not node:
+        raise ValueError("Install Node.js and ensure it is on PATH")
+    # Match the Node executable npm will use, including emulated and 32-bit installs.
+    host = subprocess.run(
+        [node, "-p", "process.platform + '-' + process.arch"],
+        cwd=app,
+        capture_output=True,
+        text=True,
+        check=True,
+        timeout=CHECK_TIMEOUT_SECONDS,
+    ).stdout.strip()
+    name = f"{prefix}{host}"
+    if name not in optional:
+        raise ValueError(f"No native TypeScript compiler is available for {host}")
+    nested = f"{typescript}/node_modules/{name}"
+    location = nested if nested in packages else f"node_modules/{name}"
+    if location not in packages:
+        raise ValueError(f"{name} has no package-lock.json entry")
+    return location
+
+
+def locked_package_problems(
+    app: Path, packages: dict[str, Any], *, native_compiler: str | None
+) -> list[str]:
     problems = []
     for location, entry in packages.items():
         if not location:
@@ -138,7 +184,11 @@ def locked_package_problems(app: Path, packages: dict[str, Any]) -> list[str]:
             installed = read_package_json(package / "package.json")
         except FileNotFoundError:
             # npm deliberately omits optional packages on unsupported platforms.
-            if not entry.get("optional") or package.exists():
+            if (
+                location == native_compiler
+                or not entry.get("optional")
+                or package.exists()
+            ):
                 problems.append(f"missing: {location} (expected {version})")
             continue
         except (OSError, ValueError):

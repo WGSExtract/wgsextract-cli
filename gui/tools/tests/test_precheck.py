@@ -105,6 +105,47 @@ class NpmDependenciesTests(unittest.TestCase):
             self.assertIn("node_modules/helper", result.detail)
             self.assertIn(REPAIR, result.detail)
 
+    @unittest.skipUnless(shutil.which("node"), "Node.js is required")
+    def test_issue_1945_requires_only_the_host_typescript_compiler(self) -> None:
+        host = subprocess.check_output(
+            ["node", "-p", "`${process.platform}-${process.arch}`"], text=True
+        ).strip()
+        native = f"@typescript/typescript-{host}"
+        foreign = "@typescript/typescript-unsupported-x64"
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            app = root / "app"
+            typescript = app / "node_modules" / "typescript"
+            typescript.mkdir(parents=True)
+            (typescript / "package.json").write_text(
+                '{"version":"7.0.2"}', encoding="utf-8"
+            )
+            write_npm_project(
+                app,
+                {"devDependencies": {"typescript": "7.0.2"}},
+                {
+                    "node_modules/typescript": {
+                        "version": "7.0.2",
+                        "optionalDependencies": {native: "7.0.2", foreign: "7.0.2"},
+                    },
+                    f"node_modules/{native}": {"version": "7.0.2", "optional": True},
+                    f"node_modules/{foreign}": {"version": "7.0.2", "optional": True},
+                },
+            )
+            result = precheck.check_npm_dependencies(root)
+            self.assertFalse(result.passed)
+            self.assertIn(native, result.detail)
+            self.assertNotIn(foreign, result.detail)
+            self.assertIn(REPAIR, result.detail)
+
+            installed = app / "node_modules" / native
+            installed.mkdir(parents=True)
+            (installed / "package.json").write_text(
+                '{"version":"7.0.2"}', encoding="utf-8"
+            )
+            result = precheck.check_npm_dependencies(root)
+            self.assertTrue(result.passed, result.detail)
+
     def test_issue_1945_run_commands_fail_with_repair_instructions_without_building(
         self,
     ) -> None:
