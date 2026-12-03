@@ -718,6 +718,12 @@
               "type": "null"
             }
           ]
+        },
+        "repair_op": {
+          "enum": [
+            "bam/index",
+            "ref/library-list"
+          ]
         }
       }
     },

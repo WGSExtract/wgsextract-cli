@@ -190,6 +190,7 @@ class JobError(TypedDict, total=False):
     kind: str
     message: str
     code: str | None
+    repair_op: Literal["bam/index", "ref/library-list"]
 
 
 class Job(JobRequired, total=False):
