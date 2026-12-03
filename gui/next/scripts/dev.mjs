@@ -27,7 +27,11 @@ const port = Number(values.port);
 const speed = Number(values["mock-speed"]);
 if (!Number.isInteger(port) || port < 1 || port > 65535) throw new Error("Invalid --port");
 if (!Number.isFinite(speed) || speed < 0) throw new Error("Invalid --mock-speed");
-const guideOps = new Set(["/v1/ops/microarray", "/v1/ops/qc/ancestry", "/v1/ops/lineage/y-haplogroup", "/v1/ops/lineage/mt-haplogroup"]);
+const guideOps = new Set([
+  "/v1/ops/microarray", "/v1/ops/qc/ancestry", "/v1/ops/lineage/y-haplogroup", "/v1/ops/lineage/mt-haplogroup",
+  "/v1/ops/bam/to-cram", "/v1/ops/bam/to-bam", "/v1/ops/bam/sort",
+  "/v1/ops/bam/unalign", "/v1/ops/bam/to-ubam", "/v1/ops/extract/bam-subset",
+]);
 if (!["mock", "real"].includes(values.api)) throw new Error("--api must be mock or real");
 for (const option of ["mock-guided", "mock-tool-jobs"]) {
   if (values[option] && (values.api !== "mock" || values.host !== "127.0.0.1")) {
@@ -65,6 +69,7 @@ try {
     define: {
       __WGSE_LIBRARY_EDITS__: JSON.stringify(values["library-edits"] === true),
       __WGSE_REAL_PREVIEW__: JSON.stringify(real !== null),
+      __WGSE_MOCK_GUIDED__: JSON.stringify(values["mock-guided"] === true),
     },
     plugins: [{
       name: "next-preview-api",

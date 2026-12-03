@@ -235,6 +235,20 @@ launch and guarded path failure. Keep mocked browser tests for uncommon job
 transitions; large genome runs qualify actual analysis workflows rather than
 the Phase 0 scaffold.
 
+### Guided conversion
+
+Convert submits existing typed operations (`bam/to-cram`, `bam/to-bam`,
+`bam/sort`, `bam/unalign`, `bam/to-ubam`, `extract/bam-subset`) with networking
+off. Each run writes into a separate `convert-*` directory under the selected
+folder or the source's `WGSEv6` output area. Person-scoped forms use only ready
+BAM/CRAM files assigned to that person. The task leaves the source in place
+and does not claim read-for-read verification. Links use `#jobs/<id>`; when
+the Jobs view is present, let it handle this route before the preview fallback.
+The same-origin bridge must forward the conversion's `X-WGSE-Job-ID` header
+unchanged so a lost reply can be recovered without starting a second job.
+To review synthetic submissions use `--mock-guided` on loopback only; do not
+enable it on the real API review server.
+
 ## CLI gaps for v0.14.0
 
 These are capabilities, not commitments to the mock’s exact payloads. The

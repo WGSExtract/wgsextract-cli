@@ -1,10 +1,12 @@
 <script lang="ts">
   import { onMount, tick, untrack } from "svelte";
-  import { SvelteMap } from "svelte/reactivity";
+  import { SvelteMap, SvelteSet } from "svelte/reactivity";
   import { Monitor, Plus, Wrench } from "@lucide/svelte";
   import Sidebar from "./Sidebar.svelte";
   import AddGenome from "./AddGenome.svelte";
   import GenomeTable from "./GenomeTable.svelte";
+  import Convert from "./guided/Convert.svelte";
+  import { isActive, watchConversion, type ConvertSubmission, type JobStatus } from "./guided/convert-jobs.ts";
   import Ancestry from "./guided/Ancestry.svelte";
   import type { AncestryRun } from "./guided/ancestry-jobs.ts";
   import References from "./references/References.svelte";
@@ -66,6 +68,38 @@
   const initialPerson = $derived(people.find((person) => route === `add/${encodeURIComponent(person.id)}`)?.id);
   const files = $derived(people.flatMap((person) => person.files).concat(unassigned));
   const needsFix = $derived(files.filter((file) => file.status === "needs_fix").length);
+  const convert = $derived(/^convert(?:\/([^/]+))?$/.exec(route));
+  const convertPerson = $derived(people.find((person) => encodeURIComponent(person.id) === convert?.[1]));
+  const conversions = new SvelteMap<string, ConvertSubmission>();
+  const conversionWatchers = new SvelteMap<string, () => void>();
+  const refreshedFor = new SvelteSet<string>();
+
+  function refreshAfterConversion(id: string) {
+    if (scope.signal.aborted || refreshedFor.has(id)) return;
+    refreshedFor.add(id);
+    void load(false);
+  }
+
+  function trackConversion(key: string, id: string, status?: JobStatus) {
+    if (scope.signal.aborted) return;
+    conversionWatchers.get(key)?.();
+    conversionWatchers.delete(key);
+    conversions.set(key, { state: "submitted", id, status });
+    if (status === "succeeded") refreshAfterConversion(id);
+    if (!isActive(status)) return;
+    conversionWatchers.set(key, watchConversion(id, (next) => {
+      conversions.set(key, { state: "submitted", id, status: next });
+      if (!isActive(next)) conversionWatchers.delete(key);
+      if (next === "succeeded") refreshAfterConversion(id);
+    }, (missing) => {
+      const submission = conversions.get(key);
+      if (submission?.state === "submitted" && submission.id === id) {
+        conversions.set(key, { ...submission, statusUnavailable: true });
+      }
+      if (missing) conversionWatchers.delete(key);
+    }, true));
+  }
+
   const ancestry = $derived(/^ancestry(?:\/([^/]+))?$/.exec(route));
   const ancestryPerson = $derived(people.find((person) => encodeURIComponent(person.id) === ancestry?.[1]));
   const ancestryRuns = new SvelteMap<string, AncestryRun>();
@@ -97,7 +131,7 @@
     const title = route === "setup" ? settingsText.setup : route === "install" ? settingsText.tools :
       settings ? text.settings : references ? text.references : jobsRoute ? text.jobs : tools ? text.allTools :
         guided ? text.dnaTest : ancestry ? text.ancestry : learn ? text.learn :
-          access ? accessText[access].title : adding ? text.add : selection?.name ?? text.library;
+          access ? accessText[access].title : convert ? text.convert : adding ? text.add : selection?.name ?? text.library;
     document.title = `${title} · ${text.title}`;
   });
 
@@ -188,6 +222,7 @@
       scope.abort();
       jobs.dispose();
       for (const stop of watchers.values()) stop();
+      for (const stop of conversionWatchers.values()) stop();
       systemTheme.removeEventListener("change", changeTheme);
       window.removeEventListener("hashchange", changeRoute);
       window.removeEventListener(updateEvent, checkForUpdates);
@@ -231,6 +266,20 @@
         {/if}
       {:else}
         {#key route}<DnaTest person={guidedPerson} formKey={route} sources={dnaSources} submissions={dnaSubmissions} />{/key}
+      {/if}
+    {:else if convert}
+      {#if convert[1] && !convertPerson}
+        <h1>{text.convert}</h1>
+        {#if loadState === "loading"}
+          <p role="status">{text.loading}</p>
+        {:else}
+          <p role="status">{text.personUnavailable}</p>
+          <a class="back" href="#convert">{text.useDifferentFile}</a>
+        {/if}
+      {:else}
+        {#key route}
+          <Convert person={convertPerson} submissions={conversions} {trackConversion} />
+        {/key}
       {/if}
     {:else if access}
       <DesktopAccess page={access} {demo} />
@@ -286,6 +335,9 @@
           <a class="back" href={selection ? `#dna-test/${encodeURIComponent(selection.id)}` : "#dna-test"}>{text.dnaTest}</a>
           {#if loadState === "ready"}
             <p>{selection ? (selection.note ?? "") : `${text.counts(people.length, files.length)} ${text.libraryHelp}`}</p>
+          {/if}
+          {#if selection || !route.startsWith("person/")}
+            <a class="back" href={selection ? `#convert/${encodeURIComponent(selection.id)}` : "#convert"}>{text.convert}</a>
           {/if}
           <a class="back" href={selection ? `#ancestry/${encodeURIComponent(selection.id)}` : "#ancestry"}>{text.ancestry}</a>
         </div>
