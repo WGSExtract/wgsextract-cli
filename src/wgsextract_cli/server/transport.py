@@ -83,7 +83,7 @@ class JobProgress(TypedDict, total=False):
     fraction: float
     fraction_scope: Literal["job", "step"]
     step: str
-    step_status: Literal["planned", "running", "skipped", "succeeded"]
+    step_status: Literal["planned", "running", "skipped", "succeeded", "failed"]
     bytes_done: int
     bytes_total: int
     eta_s: float

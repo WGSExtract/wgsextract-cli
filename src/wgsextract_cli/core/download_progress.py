@@ -167,7 +167,7 @@ def report_transfer(label: str, done: int, total: int, speed: float) -> None:
         "download",
         label,
         min(1.0, done / total) if total else None,
-        step="download",
+        step=f"download:{label}",
         bytes_done=done,
         bytes_total=total or None,
         eta_s=max(0, total - done) / speed if total and speed > 0 else None,
@@ -193,11 +193,14 @@ def copy_response_to_file(
     if chunk_size <= 0:
         raise ValueError("chunk_size must be greater than zero")
 
-    content_length = _response_content_length(response)
+    headers = response.info()
+    content_length = _response_content_length(headers)
     total_size = (
         resource_size
         if resource_size is not None
-        else (initial_size + content_length if content_length > 0 else 0)
+        else initial_size + content_length
+        if content_length > 0 and not (headers and headers.get("Content-Range"))
+        else 0
     )
     bytes_downloaded = initial_size
     start_time = time.monotonic()
@@ -244,8 +247,7 @@ def copy_response_to_file(
         default_progress.report_complete(bytes_downloaded, total_size, speed)
 
 
-def _response_content_length(response: DownloadResponse) -> int:
-    headers = response.info()
+def _response_content_length(headers: Message | dict[str, str] | None) -> int:
     if headers is None:
         return 0
     try:

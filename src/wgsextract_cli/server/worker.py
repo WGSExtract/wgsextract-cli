@@ -76,33 +76,31 @@ def _run(request: dict[str, Any], control_in: TextIO, out: TextIO) -> int:
     op = find(request["op"])
     params = params_from_json(op, request["params"])
     journal_step: str | None = None
-    tool_step: str | None = None
     progress_lock = threading.Lock()
 
     def progress(event: api.ProgressEvent) -> None:
-        nonlocal journal_step, tool_step
+        nonlocal journal_step
         # Child API calls can emit their own start and finish events.
         if event.stage in {"start", "finish"}:
             return
         with progress_lock:
             if event.step_status == "running":
                 journal_step = event.step
-            if event.stage == "tool":
-                tool_step = event.step
             data = {
                 key: value for key, value in asdict(event).items() if value is not None
             }
-            data["step"] = (
-                (event.step if event.step_status else journal_step)
-                or event.step
-                or tool_step
-                or op.name
-            )
+            step = event.step or op.name
+            if journal_step and event.step_status is None and event.stage != "download":
+                step = journal_step
+            data["step"] = step
             if event.fraction is not None:
                 data["fraction_scope"] = "step"
             emit({"event": "progress", **data})
-            if event.step == journal_step and event.step_status == "succeeded":
-                journal_step = tool_step = None
+            if event.step == journal_step and event.step_status in {
+                "succeeded",
+                "failed",
+            }:
+                journal_step = None
 
     def boundary(stage: str, fraction: float) -> None:
         emit(

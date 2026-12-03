@@ -139,7 +139,7 @@ class Heartbeat:
             )
         else:
             count = f"{read:.0%} of the input read"
-        _report(count, (read + written) / 2)
+        _report(count, (read + written) / 2, self.worker)
         if not self.emit:
             return
         now = time.monotonic()
@@ -177,6 +177,7 @@ class Heartbeat:
                 if self.total
                 else f"{done:,} {self.unit}",
                 min(1.0, done / self.total) if self.total else None,
+                self.worker,
             )
         if not self.emit:
             return
@@ -289,8 +290,8 @@ class ContigProgress:
             )
 
 
-def _report(count: str, fraction: float | None) -> None:
+def _report(count: str, fraction: float | None, worker: Worker | None) -> None:
     # The CLI renders heartbeat events on its progress line (cli/dispatch).
     from wgsextract_cli.core.operation_signals import report
 
-    report("heartbeat", count, fraction)
+    report("heartbeat", count, fraction, step=f"tool:{worker.name}" if worker else None)

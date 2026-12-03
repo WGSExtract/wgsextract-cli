@@ -29,14 +29,23 @@ def test_2001_resumed_steps_report_skips_without_inventing_a_workflow_total(tmp_
                 pass
         with StepJournal(path, "workflow", ResumePolicy()) as journal:
             assert not journal.decide(step).run
+            with pytest.raises(OSError), journal.running(journal.decide(Step("index"))):
+                raise OSError("indexing failed")
             with journal.running(journal.decide(Step("align"))):
                 pass
+        with StepJournal(path, "workflow", ResumePolicy(dry_run=True)) as journal:
+            journal.decide(step)
+            journal.decide(Step("index"))
     assert [(event.step, event.step_status) for event in events] == [
         ("extract", "running"),
         ("extract", "succeeded"),
         ("extract", "skipped"),
+        ("index", "running"),
+        ("index", "failed"),
         ("align", "running"),
         ("align", "succeeded"),
+        ("extract", "skipped"),
+        ("index", "planned"),
     ]
     assert all(event.fraction is None for event in events)
 

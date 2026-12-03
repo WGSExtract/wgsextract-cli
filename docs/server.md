@@ -197,13 +197,16 @@ If the wait slots are busy, the server returns 503
 
 Progress events and the job's latest `progress` share the same fields.
 `step` is an identifier, not a display label. Journaled workflows report their
-step names and `step_status` (`planned`, `running`, `skipped`, `succeeded`).
+step names and `step_status` (`planned`, `running`, `skipped`, `succeeded`,
+`failed`). A failed step may be recovered by the workflow; only the job's
+terminal status determines its outcome.
 Other work uses an operation or activity identifier. `stage` describes the
 activity, and `message` is diagnostic text. If `fraction` (between 0 and 1)
 is present, `fraction_scope` says whether it measures the whole job (`job`)
 or only the current activity (`step`). A step reaching 1 does not mean the job
 finished; use the terminal `status` event. Work without a measurable total
-omits the fraction. Downloads can report `bytes_done` (including resumed bytes),
+omits the fraction. Downloads identify the transfer by its destination name
+(`download:<name>`) and can report `bytes_done` (including resumed bytes),
 `bytes_total` if known, and `eta_s` for the current transfer when there is a
 measured rate and a known total. Clients should not infer a job percentage from
 elapsed time or the number of skipped steps.

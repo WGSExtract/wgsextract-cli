@@ -252,7 +252,8 @@
             "planned",
             "running",
             "skipped",
-            "succeeded"
+            "succeeded",
+            "failed"
           ]
         },
         "bytes_done": {
@@ -292,7 +293,8 @@
             "planned",
             "running",
             "skipped",
-            "succeeded"
+            "succeeded",
+            "failed"
           ]
         },
         "bytes_done": {

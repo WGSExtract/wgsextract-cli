@@ -14,7 +14,7 @@ from wgsextract_cli.core import execution_context
 # Exit code of a cancelled operation, as for a CLI run stopped with Ctrl-C.
 EXIT_CANCELLED = 130
 
-StepStatus = Literal["planned", "running", "skipped", "succeeded"]
+StepStatus = Literal["planned", "running", "skipped", "succeeded", "failed"]
 
 
 @dataclass(frozen=True)

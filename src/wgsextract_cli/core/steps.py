@@ -49,6 +49,7 @@ from pathlib import Path
 from types import TracebackType
 from typing import TYPE_CHECKING, Any
 
+from wgsextract_cli.core.operation_signals import report
 from wgsextract_cli.core.paths import PathInput, absolute_path
 from wgsextract_cli.core.step_documents import SCHEMA as SCHEMA
 from wgsextract_cli.core.step_documents import (
@@ -633,8 +634,6 @@ class StepJournal:
         for inputs not named in ``inputs`` (realign's aligner reads the
         FASTQs it extracted, but records the BAM they came from).
         """
-        from wgsextract_cli.core.operation_signals import report
-
         decision = self.check(step, after=after)
         action = "run" if decision.run else "skip"
         self.plan.append(
@@ -653,7 +652,7 @@ class StepJournal:
                 "step",
                 message,
                 step=step.name,
-                step_status="planned" if self.dry_run else "skipped",
+                step_status="planned" if decision.run else "skipped",
             )
         return decision
 
@@ -668,6 +667,12 @@ class StepJournal:
         try:
             yield handle
             self.finish(handle)
+        except Exception:
+            name = decision.step.name
+            report(
+                "step", f"Step {name} did not finish.", step=name, step_status="failed"
+            )
+            raise
         finally:
             self._tag_processes(None)
 
@@ -681,8 +686,6 @@ class StepJournal:
         """Mark the step running. Keep partials when the step resumes its own
         work. If another step already wrote the output, omit the running
         progress event: only bookkeeping remains."""
-        from wgsextract_cli.core.operation_signals import report
-
         if self.dry_run:
             raise WGSExtractError(f"Step {decision.step.name} can't run in --dry-run.")
         step = decision.step
@@ -726,8 +729,6 @@ class StepJournal:
 
     def finish(self, handle: StepRun) -> None:
         """Record the step complete, once its outputs are all written."""
-        from wgsextract_cli.core.operation_signals import report
-
         seconds = time.monotonic() - handle.clock
         try:
             self._complete(handle.decision, handle, seconds)
