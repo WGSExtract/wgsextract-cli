@@ -653,6 +653,22 @@ test("#1726: troubleshooting opens only a public guide in the system browser aft
   assert.deepEqual(opened, [url]);
 });
 
+test("Next Learn opens only exact public links after consent", async (t) => {
+  const opened = [];
+  const { baseURL } = await withTestServer(t, { openBrowser: async (url) => { opened.push(url.href); } }, { fresh: true });
+  const route = "/api/docs/open";
+  const url = "https://h600.org/wiki/HomePage";
+  assert.equal((await apiFetch(baseURL, route, { body: { url } })).status, 403);
+  assert.equal((await apiFetch(baseURL, "/api/network-settings", { body: { consent: "accepted" } })).status, 200);
+  for (const invalid of [`${url}?sample=private`, `${url}#unexpected`, "https://h600.org/wiki/NotInLearn"]) {
+    assert.equal((await apiFetch(baseURL, route, { body: { url: invalid } })).status, 400);
+  }
+  assert.equal((await apiFetch(baseURL, route, { body: { url }, headers: { "x-gfc-token": "" } })).status, 401);
+  assert.deepEqual(opened, []);
+  assert.equal((await apiFetch(baseURL, route, { body: { url } })).status, 200);
+  assert.deepEqual(opened, [url]);
+});
+
 test("#1090: opening viewer files uses API authentication and rejects traversal or non-local paths", async (t) => {
   const manifest = testManifest();
   manifest.id = "wgs-extract";
