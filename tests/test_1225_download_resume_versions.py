@@ -8,6 +8,7 @@ import os
 import pytest
 
 from tests.http_server import RangeServer
+from wgsextract_cli.core.execution_context import bound
 from wgsextract_cli.core.ref_library import downloads, segmented
 from wgsextract_cli.core.ref_library.segmented import ranged_revision
 
@@ -118,6 +119,23 @@ def test_1225_an_unchanged_file_still_resumes_where_it_stopped(server, tmp_path,
 
     assert dest.read_bytes() == DATA
     assert server.gets() == [f"bytes={len(DATA) // 2}-"]
+
+
+def test_2001_content_range_gives_resumed_progress_without_content_length(
+    server, tmp_path
+):
+    server.etags = server.close_delimited_ranges = True
+    dest = tmp_path / "hs38.fa.gz"
+    halfway = len(DATA) // 2
+    server.leave_partial(server.url, dest, DATA[:halfway])
+    events = []
+    with bound(progress=events.append):
+        assert downloads.download_file(server.url, str(dest))
+
+    assert dest.read_bytes() == DATA
+    assert (events[0].bytes_done, events[0].bytes_total) == (halfway, len(DATA))
+    assert events[0].fraction == 0.5
+    assert events[-1].fraction == 1
 
 
 @pytest.mark.parametrize("changed", [False, True])

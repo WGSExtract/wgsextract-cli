@@ -14,15 +14,21 @@ from wgsextract_cli.core.download_progress import (
 from wgsextract_cli.core.execution_context import bound
 
 
-@pytest.mark.parametrize("size", [100, None])
-def test_2001_resumed_transfer_reports_bytes_and_does_not_guess_total(size):
+@pytest.mark.parametrize(
+    ("size", "resource_size"), [(100, None), (None, 150), (None, None)]
+)
+def test_2001_resumed_transfer_reports_bytes_and_does_not_guess_total(
+    size, resource_size
+):
     events = []
     response = FakeDownloadResponse(b"x" * 100, size)
     with bound(progress=events.append):
-        copy_response_to_file(response, io.BytesIO(), initial_size=50)
+        copy_response_to_file(
+            response, io.BytesIO(), initial_size=50, resource_size=resource_size
+        )
     assert events[0].bytes_done == 50 and events[0].eta_s is None
     assert events[-1].bytes_done == 150
-    if size is None:
+    if size is resource_size is None:
         assert events[-1].bytes_total is events[-1].fraction is events[-1].eta_s is None
     else:
         assert events[-1].bytes_total == 150 and events[-1].fraction == 1

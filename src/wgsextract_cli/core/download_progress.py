@@ -179,17 +179,26 @@ def copy_response_to_file(
     output: BinaryIO,
     *,
     initial_size: int = 0,
+    resource_size: int | None = None,
     progress_callback: ProgressCallback | None = None,
     progress_label: str = "Download",
     cancel_event: CancelEvent | None = None,
     chunk_size: int = 1024 * 256,
 ) -> None:
-    """Stream a URL response to a file while emitting progress updates."""
+    """Stream a URL response and report progress against the full resource.
+
+    The resource size may come from Content-Range; Content-Length counts
+    only this response's bytes and is checked separately for truncation.
+    """
     if chunk_size <= 0:
         raise ValueError("chunk_size must be greater than zero")
 
     content_length = _response_content_length(response)
-    total_size = initial_size + content_length if content_length > 0 else 0
+    total_size = (
+        resource_size
+        if resource_size is not None
+        else (initial_size + content_length if content_length > 0 else 0)
+    )
     bytes_downloaded = initial_size
     start_time = time.monotonic()
     default_progress = (

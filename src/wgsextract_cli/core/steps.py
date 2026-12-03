@@ -671,9 +671,16 @@ class StepJournal:
         finally:
             self._tag_processes(None)
 
-    def start(self, decision: Decision, *, keep_partial: bool = False) -> StepRun:
-        """Mark the step running. Stale staged outputs of an interrupted
-        attempt are removed first, unless the step resumes its own work."""
+    def start(
+        self,
+        decision: Decision,
+        *,
+        keep_partial: bool = False,
+        already_written: bool = False,
+    ) -> StepRun:
+        """Mark the step running. Keep partials when the step resumes its own
+        work. If another step already wrote the output, omit the running
+        progress event: only bookkeeping remains."""
         from wgsextract_cli.core.operation_signals import report
 
         if self.dry_run:
@@ -708,12 +715,13 @@ class StepJournal:
         self._steps[step.name] = dict(record)
         self._save()
         self._tag_processes(token)
-        report(
-            "step",
-            f"Running step {step.name}: {decision.reason}.",
-            step=step.name,
-            step_status="running",
-        )
+        if not already_written:
+            report(
+                "step",
+                f"Running step {step.name}: {decision.reason}.",
+                step=step.name,
+                step_status="running",
+            )
         return StepRun(decision, time.monotonic())
 
     def finish(self, handle: StepRun) -> None:
