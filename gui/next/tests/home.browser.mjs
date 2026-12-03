@@ -1,35 +1,14 @@
 import assert from "node:assert/strict";
-import { spawn } from "node:child_process";
-import { once } from "node:events";
 import { existsSync } from "node:fs";
 import { mkdir } from "node:fs/promises";
-import { createServer } from "node:net";
 import { fileURLToPath } from "node:url";
 import { chromium } from "playwright";
 import test from "node:test";
+import { startPreview } from "./preview.mjs";
 
-const root = fileURLToPath(new URL("..", import.meta.url));
 const output = fileURLToPath(new URL("../../../out/next-home/", import.meta.url));
 
-async function startPreview(t, options = []) {
-  const socket = createServer();
-  socket.listen(0, "127.0.0.1");
-  await once(socket, "listening");
-  const { port } = socket.address();
-  await new Promise((resolve, reject) => socket.close((error) => error ? reject(error) : resolve()));
-
-  const url = `http://127.0.0.1:${port}`;
-  const child = spawn(process.execPath, ["scripts/dev.mjs", "--port", String(port), "--mock-speed", "10", ...options], { cwd: root });
-  const closed = once(child, "close");
-  let logs = "";
-  child.stderr.on("data", (chunk) => { logs += chunk; });
-  child.stdout.on("data", (chunk) => { logs += chunk; });
-  t.after(async () => {
-    child.kill();
-    await closed;
-  });
-
-  test("#1998: tool preflight does not start a job and blocks Start until a successful check", { timeout: 45_000 }, async (t) => {
+test("#1998: tool preflight does not start a job and blocks Start until a successful check", { timeout: 45_000 }, async (t) => {
     const url = await startPreview(t, ["--mock-tool-jobs"]);
     const systemChromium = "/usr/bin/chromium";
     const executablePath = !existsSync(chromium.executablePath()) && existsSync(systemChromium) ? systemChromium : undefined;
@@ -74,15 +53,7 @@ async function startPreview(t, options = []) {
     await job.waitFor();
     assert.match(await job.getAttribute("href"), /^#jobs\/[^/]+$/);
     assert.equal(submissions, 1);
-  });
-  for (let attempt = 0; attempt < 100; attempt++) {
-    if (child.exitCode !== null) throw new Error(logs);
-    const ready = await fetch(`${url}/v1/library`).catch(() => null);
-    if (ready?.ok) return url;
-    await new Promise((resolve) => setTimeout(resolve, 100));
-  }
-  throw new Error(`Preview did not start:\n${logs}`);
-}
+});
 
 test("Home shows the v2 library, updates measured progress, and renders both themes", { timeout: 45_000 }, async (t) => {
   const url = await startPreview(t);
