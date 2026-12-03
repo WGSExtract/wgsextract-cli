@@ -39,14 +39,21 @@ test("first-run setup keeps downloads off until consent and a separate explicit 
   await page.addInitScript(() => { globalThis.__GFC_API_TOKEN__ = "test-shell"; });
   const network = { consent: "pending", mode: "automatic", detectedCost: "unknown", allowUpdateChecks: true };
   const calls = [];
+  const outbound = [];
   let setup = "not_run";
   let ui = "classic";
   const { promise: finishInstall, resolve: allowInstallToFinish } = Promise.withResolvers();
+  await page.route((target) => target.origin !== new URL(url).origin, (route) => {
+    outbound.push(route.request().url());
+    return route.abort();
+  });
+  await page.route(`${url}/v1/library`, (route) => route.fulfill({ status: 404 }));
+  const passiveJobs = page.waitForRequest((request) =>
+    new URL(request.url()).pathname === "/api/next/jobs");
   await page.route("**/api/**", async (route) => {
     const request = route.request();
-    const { pathname, search } = new URL(request.url());
-    // A passive Jobs snapshot neither launches the CLI nor starts any work.
-    if (pathname === "/api/next/jobs" && request.method() === "GET" && !search.includes("connect=")) {
+    const { pathname, searchParams } = new URL(request.url());
+    if (pathname === "/api/next/jobs" && request.method() === "GET" && !searchParams.has("connect")) {
       return route.fulfill({ json: { jobs: [] } });
     }
     calls.push(pathname);
@@ -89,6 +96,10 @@ test("first-run setup keeps downloads off until consent and a separate explicit 
   });
   await page.goto(`${url}/next/`);
   await page.getByRole("heading", { name: "Welcome to WGS Extract" }).waitFor();
+  const snapshot = await passiveJobs;
+  assert.equal(snapshot.method(), "GET");
+  assert.equal(new URL(snapshot.url()).searchParams.has("connect"), false);
+  assert.deepEqual(outbound, []);
   const install = page.getByRole("button", { name: "Install runtime and reference data" });
   assert.equal(await install.isDisabled(), true);
   assert.deepEqual(calls, ["/api/next/settings"]);
@@ -140,4 +151,5 @@ test("first-run setup keeps downloads off until consent and a separate explicit 
   assert.equal(await save.isDisabled(), true);
   await page.getByLabel("Color theme").selectOption("dark");
   await page.screenshot({ path: `${output}/settings-dark.png` });
+  assert.deepEqual(outbound, []);
 });
