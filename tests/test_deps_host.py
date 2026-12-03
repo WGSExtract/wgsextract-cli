@@ -177,7 +177,12 @@ def test_list_includes_wgsextract_cli_first_as_mandatory(host, capsys):
 def test_deps_list_reports_offline_download_sizes_from_pixi_lock_and_catalog(
     tmp_path, monkeypatch
 ):
-    from wgsextract_cli.core import optional_tools, pixi_tools, runtime
+    from wgsextract_cli.core import (
+        managed_binaries,
+        optional_tools,
+        pixi_tools,
+        runtime,
+    )
     from wgsextract_cli.core.pixi_lock import (
         locked_environment_download_bytes,
         read_locked_environment_sizes,
@@ -187,6 +192,12 @@ def test_deps_list_reports_offline_download_sizes_from_pixi_lock_and_catalog(
     non_v7.write_text("# comment\nversion: 6\nenvironments: {}\n", encoding="utf-8")
     assert read_locked_environment_sizes(non_v7) == {}
 
+    default_entries = "".join(
+        f"      {plat}:\n"
+        f"      - conda: https://example.org/a-1.0-0.conda\n"
+        f"      - pypi: https://example.org/b-1.0.whl\n"
+        for plat in ("osx-arm64", "osx-64", "linux-64", "linux-aarch64", "win-64")
+    )
     lock = tmp_path / "pixi.lock"
     lock.write_text(
         "# Pixi lockfile with leading comment\n"
@@ -194,9 +205,7 @@ def test_deps_list_reports_offline_download_sizes_from_pixi_lock_and_catalog(
         "environments:\n"
         "  default:\n"
         "    packages:\n"
-        "      osx-arm64:\n"
-        "      - conda: https://example.org/a-1.0-0.conda\n"
-        "      - pypi: https://example.org/b-1.0.whl\n"
+        f"{default_entries}"
         "  deepvariant:\n"
         "    packages:\n"
         "      linux-64-cuda:\n"
@@ -211,16 +220,37 @@ def test_deps_list_reports_offline_download_sizes_from_pixi_lock_and_catalog(
         encoding="utf-8",
     )
     sizes = read_locked_environment_sizes(lock)
-    assert sizes == {
-        ("default", "osx-arm64"): 350_000_000,
-        ("deepvariant", "linux-64-cuda"): 1_500_000_000,
-    }
+    assert sizes[("default", "osx-arm64")] == 350_000_000
+    assert sizes[("deepvariant", "linux-64-cuda")] == 1_500_000_000
 
     monkeypatch.setattr(runtime, "source_checkout_root", lambda: tmp_path)
     pixi_tools.clear_pixi_caches()
     assert locked_environment_download_bytes("deepvariant", "linux-64") == 1_500_000_000
     assert locked_environment_download_bytes("default", "osx-arm64") == 350_000_000
-    pixi_tools.clear_pixi_caches()
+
+    pixi_samtools = optional_tools.tool_row(
+        {
+            "name": "samtools",
+            "path": "/env/bin/samtools",
+            "runtime": "pixi",
+            "version": "1.21",
+            "alt_env": None,
+        },
+        "mandatory",
+    )
+    assert pixi_samtools["download_size"] == "~350 MB"
+
+    native_samtools = optional_tools.tool_row(
+        {
+            "name": "samtools",
+            "path": "/usr/bin/samtools",
+            "runtime": "native",
+            "version": "1.21",
+            "alt_env": None,
+        },
+        "mandatory",
+    )
+    assert native_samtools["download_size"] is None
 
     discvr = optional_tools.tool_row(
         {
@@ -233,6 +263,8 @@ def test_deps_list_reports_offline_download_sizes_from_pixi_lock_and_catalog(
         "optional",
     )
     assert discvr["download_size"] == "~419 MB"
+
+    monkeypatch.setattr(managed_binaries, "host_platform", lambda: "osx-arm64")
     dorado = optional_tools.tool_row(
         {
             "name": "dorado",
@@ -244,16 +276,17 @@ def test_deps_list_reports_offline_download_sizes_from_pixi_lock_and_catalog(
         "optional",
     )
     assert dorado["download_size"] and dorado["download_size"].startswith("~")
-    host_only = optional_tools.tool_row(
+    host_dorado = optional_tools.tool_row(
         {
-            "name": "plink2",
-            "path": "/usr/local/bin/plink2",
+            "name": "dorado",
+            "path": "/usr/local/bin/dorado",
             "runtime": "native",
-            "version": "PLINK v2.0",
+            "version": "dorado 2.2.0",
             "alt_env": None,
         },
         "optional",
     )
-    assert host_only["download_size"] is None
+    assert host_dorado["download_size"] is None
     unavail = optional_tools.unavailable_row("sambamba")
     assert unavail["download_size"] is None
+    pixi_tools.clear_pixi_caches()

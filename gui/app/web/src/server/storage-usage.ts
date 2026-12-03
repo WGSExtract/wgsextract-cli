@@ -1,4 +1,4 @@
-import { lstat, readdir, stat } from "node:fs/promises";
+import { lstat, readdir, realpath, stat } from "node:fs/promises";
 import { homedir } from "node:os";
 import path from "node:path";
 import { configEditorControls } from "../../../shared/rendering.js";
@@ -9,14 +9,24 @@ import { initialConfigFilePaths, initialConfigValues } from "./config-store.js";
 import { appSupportDirectory, expandWorkspaceToken } from "./paths.js";
 import { usersWorkspaceFor } from "./users-workspace.js";
 
+async function canonicalPath(target: string): Promise<string> {
+    const resolved = path.resolve(target);
+    try {
+        return await realpath(resolved);
+    } catch {
+        return resolved;
+    }
+}
+
 function sameResolvedPath(left: string, right: string): boolean {
     return isSameOrInsidePath(left, right) && isSameOrInsidePath(right, left);
 }
 
 /**
  * Async recursive regular-file byte sum. Follows a symlinked root directory itself
- * (via `stat`) while skipping descendant symlinks to avoid cycles, and deduplicates
- * multi-link hardlinks by `(dev, ino)` so Pixi/Conda envs are not over-counted.
+ * (via `realpath`/`stat`) while skipping descendant symlinks to avoid cycles, and
+ * deduplicates multi-link hardlinks by 64-bit `(dev, ino)` so Pixi/Conda envs are
+ * not over-counted.
  */
 export async function directorySizeBytes(
     rootPath: string,
@@ -24,12 +34,12 @@ export async function directorySizeBytes(
     seenInodes: Set<string> = new Set(),
 ): Promise<number> {
     if (!rootPath) return 0;
-    const resolvedRoot = path.resolve(rootPath);
-    const excluded = excludePaths.map((entry) => path.resolve(entry));
+    const resolvedRoot = await canonicalPath(rootPath);
+    const excluded = await Promise.all(excludePaths.filter(Boolean).map((entry) => canonicalPath(entry)));
     if (excluded.some((skip) => isSameOrInsidePath(skip, resolvedRoot))) return 0;
     let rootStat;
     try {
-        rootStat = await stat(resolvedRoot);
+        rootStat = await stat(resolvedRoot, { bigint: true });
     } catch {
         return 0;
     }
@@ -53,7 +63,7 @@ export async function directorySizeBytes(
                 stack.push(child);
             } else if (entry.isFile()) {
                 try {
-                    total += countFileSize(await lstat(child), seenInodes);
+                    total += countFileSize(await lstat(child, { bigint: true }), seenInodes);
                 } catch {
                     // Ignore transient files deleted mid-scan.
                 }
@@ -63,13 +73,13 @@ export async function directorySizeBytes(
     return total;
 }
 
-function countFileSize(info: { size: number; nlink: number; dev: number; ino: number }, seenInodes: Set<string>): number {
-    if (info.nlink > 1 && info.ino !== 0) {
+function countFileSize(info: { size: bigint; nlink: bigint; dev: bigint; ino: bigint }, seenInodes: Set<string>): number {
+    if (info.nlink > 1n && info.ino !== 0n) {
         const inodeKey = `${info.dev}:${info.ino}`;
         if (seenInodes.has(inodeKey)) return 0;
         seenInodes.add(inodeKey);
     }
-    return info.size;
+    return Number(info.size);
 }
 
 async function resolveMovableFolders(manifest: BundleManifest, bundleRoot: string): Promise<Record<string, string>> {
@@ -109,16 +119,22 @@ export async function computeStorageSummary(
     const runtimeRoot = activeAppDir ? path.resolve(activeAppDir, ".pixi") : bundledRuntime;
     const workspaceRoot = path.resolve(usersWorkspaceFor(bundleRoot));
 
+    const [appCanon, runtimeCanon, workspaceCanon, movableFolders] = await Promise.all([
+        canonicalPath(appSupport),
+        canonicalPath(runtimeRoot),
+        canonicalPath(workspaceRoot),
+        resolveMovableFolders(manifest, bundleRoot),
+    ]);
+
     // Exclude runtimeRoot and workspaceRoot from appData when nested so nothing is double-counted;
     // when WGSEXTRACT_APP_DIR points outside appSupport, any leftover bundled runtime stays counted in appData.
-    const appDataExcludes = [runtimeRoot, workspaceRoot].filter((candidate) => !sameResolvedPath(candidate, appSupport));
-    const runtimeExcludes = sameResolvedPath(runtimeRoot, workspaceRoot) ? [] : [workspaceRoot];
+    const appDataExcludes = [runtimeCanon, workspaceCanon].filter((candidate) => !sameResolvedPath(candidate, appCanon));
+    const runtimeExcludes = sameResolvedPath(runtimeCanon, workspaceCanon) ? [] : [workspaceCanon];
 
-    const [appDataBytes, runtimeBytes, workspaceBytes, movableFolders] = await Promise.all([
-        directorySizeBytes(appSupport, appDataExcludes),
-        directorySizeBytes(runtimeRoot, runtimeExcludes),
-        directorySizeBytes(workspaceRoot),
-        resolveMovableFolders(manifest, bundleRoot),
+    const [appDataBytes, runtimeBytes, workspaceBytes] = await Promise.all([
+        directorySizeBytes(appCanon, appDataExcludes),
+        directorySizeBytes(runtimeCanon, runtimeExcludes),
+        directorySizeBytes(workspaceCanon),
     ]);
 
     const appData: StorageUsageEntry = { path: appSupport, bytes: appDataBytes };
@@ -126,28 +142,36 @@ export async function computeStorageSummary(
     const workspace: StorageUsageEntry = { path: workspaceRoot, bytes: workspaceBytes };
 
     const folders: Record<string, StorageUsageEntry> = {};
-    const externalPaths: string[] = [];
+    const externalCandidates: Array<{ canon: string; bytes: number }> = [];
     const measured = await Promise.all(Object.entries(movableFolders).map(async ([key, resolved]) => {
-        const bytes = await directorySizeBytes(resolved);
-        return [key, { path: resolved, bytes }] as const;
+        const canon = await canonicalPath(resolved);
+        const bytes = await directorySizeBytes(canon);
+        return { key, canon, entry: { path: resolved, bytes } };
     }));
-    const coreRoots = [appSupport, runtimeRoot, workspaceRoot];
-    for (const [key, entry] of measured) {
+    const coreCanons = [appCanon, runtimeCanon, workspaceCanon];
+    for (const { key, canon, entry } of measured) {
         folders[key] = entry;
-        if (!coreRoots.some((root) => isSameOrInsidePath(root, entry.path))) {
-            externalPaths.push(entry.path);
+        if (!coreCanons.some((root) => isSameOrInsidePath(root, canon))) {
+            externalCandidates.push({ canon, bytes: entry.bytes });
         }
     }
 
-    // Deduplicate external folders (case-insensitively on Windows) and exclude core roots if an external folder is a parent.
-    const topExternal = externalPaths.filter((candidate, index) => !externalPaths.some((other, otherIndex) => {
+    // Deduplicate external folders (case-insensitively on Windows), reusing measured bytes
+    // unless a core root sits inside the external folder and must be excluded.
+    const topExternal = externalCandidates.filter((candidate, index) => !externalCandidates.some((other, otherIndex) => {
         if (index === otherIndex) return false;
-        if (sameResolvedPath(other, candidate)) return otherIndex < index;
-        return isSameOrInsidePath(other, candidate);
+        if (sameResolvedPath(other.canon, candidate.canon)) return otherIndex < index;
+        return isSameOrInsidePath(other.canon, candidate.canon);
     }));
     const externalContributions = await Promise.all(
-        topExternal.map((folderPath) => directorySizeBytes(folderPath, coreRoots)),
+        topExternal.map((folder) => (
+            coreCanons.some((root) => isSameOrInsidePath(folder.canon, root))
+                ? directorySizeBytes(folder.canon, coreCanons)
+                : Promise.resolve(folder.bytes)
+        )),
     );
-    const totalBytes = appDataBytes + runtimeBytes + workspaceBytes + externalContributions.reduce((sum, bytes) => sum + bytes, 0);
+    const appContribution = sameResolvedPath(appCanon, runtimeCanon) || sameResolvedPath(appCanon, workspaceCanon) ? 0 : appDataBytes;
+    const runtimeContribution = sameResolvedPath(runtimeCanon, workspaceCanon) ? 0 : runtimeBytes;
+    const totalBytes = appContribution + runtimeContribution + workspaceBytes + externalContributions.reduce((sum, bytes) => sum + bytes, 0);
     return { appData, runtime, workspace, totalBytes, folders };
 }

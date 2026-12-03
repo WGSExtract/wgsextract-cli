@@ -1,35 +1,50 @@
 // Shared async offline disk-usage helpers for WGSExtract library list transforms.
-import { lstat, readdir, stat } from "node:fs/promises";
+import { lstat, readdir, realpath, stat } from "node:fs/promises";
 import path from "node:path";
 
-function pathContains(parent, candidate) {
-    const normalize = (value) => (process.platform === "win32" ? path.resolve(value).toLowerCase() : path.resolve(value));
-    const rel = path.relative(normalize(parent), normalize(candidate));
-    return rel === "" || (!rel.startsWith("..") && !path.isAbsolute(rel));
+/** Canonical path via `realpath` with `path.resolve` fallback when the target does not exist. */
+export async function canonicalPath(target) {
+    const resolved = path.resolve(target);
+    try {
+        return await realpath(resolved);
+    } catch {
+        return resolved;
+    }
+}
+
+export function pathKey(target) {
+    const resolved = path.resolve(target);
+    return process.platform === "win32" ? resolved.toLowerCase() : resolved;
+}
+
+export function pathContains(parent, candidate) {
+    const rel = path.relative(pathKey(parent), pathKey(candidate));
+    return rel === "" || (rel !== ".." && !rel.startsWith(`..${path.sep}`) && !path.isAbsolute(rel));
 }
 
 function countInodeSize(info, seenInodes) {
-    if (info.nlink > 1 && info.ino !== 0) {
+    if (info.nlink > 1n && info.ino !== 0n) {
         const key = `${info.dev}:${info.ino}`;
         if (seenInodes.has(key)) return 0;
         seenInodes.add(key);
     }
-    return info.size;
+    return Number(info.size);
 }
 
 /**
  * Async recursive regular-file byte sum. Follows a symlinked root directory itself
- * (via `stat`) while skipping descendant symlinks to avoid cycles, excludes any
- * resolved paths in `excludePaths`, and deduplicates hardlinks via `seenInodes`.
+ * (via `realpath`/`stat`) while skipping descendant symlinks to avoid cycles, excludes
+ * canonical paths in `excludePaths`, and deduplicates hardlinks via `seenInodes`
+ * using 64-bit `bigint` device/inode numbers.
  */
 export async function recursiveDirectoryBytes(rootPath, { excludePaths = [], seenInodes = new Set() } = {}) {
     if (!rootPath || typeof rootPath !== "string") return 0;
-    const resolvedRoot = path.resolve(rootPath);
-    const excluded = excludePaths.filter(Boolean).map((entry) => path.resolve(entry));
+    const resolvedRoot = await canonicalPath(rootPath);
+    const excluded = await Promise.all(excludePaths.filter(Boolean).map((entry) => canonicalPath(entry)));
     if (excluded.some((skip) => pathContains(skip, resolvedRoot))) return 0;
     let rootStat;
     try {
-        rootStat = await stat(resolvedRoot);
+        rootStat = await stat(resolvedRoot, { bigint: true });
     } catch {
         return 0;
     }
@@ -53,7 +68,7 @@ export async function recursiveDirectoryBytes(rootPath, { excludePaths = [], see
                 stack.push(child);
             } else if (entry.isFile()) {
                 try {
-                    total += countInodeSize(await lstat(child), seenInodes);
+                    total += countInodeSize(await lstat(child, { bigint: true }), seenInodes);
                 } catch {
                     // Ignore files removed mid-scan.
                 }

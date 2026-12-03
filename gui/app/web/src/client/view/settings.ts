@@ -32,7 +32,7 @@ export function renderSettingsStorageSection() {
       </header>
       ${summary
         ? `<dl class="library-facts">${facts.map(([label, value, folderPath]) => `<div${folderPath ? ` data-tooltip="${escapeAttribute(folderPath)}"` : ""}><dt>${escapeHTML(label)}</dt><dd>${escapeHTML(value)}</dd></div>`).join("")}</dl>`
-        : `<p class="muted">${escapeHTML(state.labels.storageCalculatingLabel ?? "Calculating...")}</p>`}
+        : `<p class="muted">${escapeHTML(state.loadingStorageSummary ? (state.labels.storageCalculatingLabel ?? "Calculating...") : "—")}</p>`}
     </section>
   `;
 }

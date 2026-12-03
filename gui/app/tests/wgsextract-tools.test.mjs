@@ -231,8 +231,15 @@ test("Tools storage sums Pixi envs (deduping hardlinks), manifest-path commands,
     await writeFile(doradoBin, Buffer.alloc(3072));
 
     const manifestPath = path.join(tempRoot, "pixi.toml");
+    // Host-installed binary outside jartools must NOT walk its parent /bin prefix.
+    const hostPrefix = path.join(tempRoot, "fake-usr-local");
+    await mkdir(path.join(hostPrefix, "bin"), { recursive: true });
+    await writeFile(path.join(hostPrefix, "huge.bin"), Buffer.alloc(100_000));
+    const hostDorado = path.join(hostPrefix, "bin", "dorado");
+    await writeFile(hostDorado, Buffer.alloc(512));
+
     const prevAppDir = process.env.WGSEXTRACT_APP_DIR;
-    delete process.env.WGSEXTRACT_APP_DIR;
+    process.env.WGSEXTRACT_APP_DIR = tempRoot;
     try {
         const payload = await items({
             details: {
@@ -240,6 +247,7 @@ test("Tools storage sums Pixi envs (deduping hardlinks), manifest-path commands,
                     tool({ name: "gatk", status: "installed", path: `pixi run --manifest-path "${manifestPath}" -e gatk gatk`, environment: "gatk" }),
                     tool({ name: "discvrseq", status: "installed", path: `/usr/bin/java -jar "${discvrJar}"`, environment: "jartools" }),
                     tool({ name: "dorado", status: "installed", path: doradoBin, environment: "jartools" }),
+                    tool({ name: "plink2", status: "installed", path: hostDorado, environment: "jartools" }),
                 ],
             },
         });
@@ -247,6 +255,7 @@ test("Tools storage sums Pixi envs (deduping hardlinks), manifest-path commands,
         assert.deepEqual(payload.facts, [{ label: "Tools storage", value: "10.0 KB (default: 4.0 KB, optional: 6.0 KB)" }]);
     } finally {
         if (prevAppDir !== undefined) process.env.WGSEXTRACT_APP_DIR = prevAppDir;
+        else delete process.env.WGSEXTRACT_APP_DIR;
     }
 });
 

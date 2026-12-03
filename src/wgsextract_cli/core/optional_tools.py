@@ -252,7 +252,11 @@ def tool_row(row: dict[str, Any], group: str) -> dict[str, Any]:
             "can_install": can_install,
             "can_uninstall": can_uninstall,
             "preinstalled": False,
-            "download_size": jar_spec.size_label if status != UNAVAILABLE else None,
+            "download_size": (
+                jar_spec.size_label
+                if status != UNAVAILABLE and (can_install or can_uninstall)
+                else None
+            ),
             "note": note,
         }
     binary = managed_binary(tool) if group == "optional" else None
@@ -273,7 +277,11 @@ def tool_row(row: dict[str, Any], group: str) -> dict[str, Any]:
             "can_install": can_install,
             "can_uninstall": can_uninstall,
             "preinstalled": False,
-            "download_size": binary.size_label if status != UNAVAILABLE else None,
+            "download_size": (
+                binary.size_label
+                if status != UNAVAILABLE and (can_install or can_uninstall)
+                else None
+            ),
             "note": note,
             "license_acceptance_required": can_install and binary.license is not None,
             **license_fields(binary),

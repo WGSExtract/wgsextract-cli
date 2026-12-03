@@ -750,7 +750,7 @@ test("Settings renders storage summary and per-folder size badges next to movabl
   assert.equal(await directorySizeBytes(scanDir), 3072);
   assert.equal(await directorySizeBytes(scanDir, [subDir]), 2048);
   const linkDir = path.join(tempRoot, "scan-link");
-  symlinkSync(scanDir, linkDir, "dir");
+  symlinkSync(scanDir, linkDir, "junction");
   assert.equal(await directorySizeBytes(linkDir), 3072);
 
   // Verify computeStorageSummary derives movable folders server-side, expands {{usersWorkspace}},
