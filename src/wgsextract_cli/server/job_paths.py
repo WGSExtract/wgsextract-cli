@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import os
 import re
-from collections.abc import Mapping
+from collections.abc import Collection, Mapping
 from typing import Any
 
 from wgsextract_cli.api._params import with_config_defaults
@@ -66,6 +66,22 @@ def folder_key(folder: str) -> str:
     if not is_network_path(folder):
         folder = os.path.realpath(folder)
     return os.path.normcase(folder)
+
+
+def folders_overlap(left: Collection[str], right: Collection[str]) -> bool:
+    return any(
+        a == b
+        or (
+            a
+            and b
+            and (
+                a.startswith(b.rstrip(os.sep) + os.sep)
+                or b.startswith(a.rstrip(os.sep) + os.sep)
+            )
+        )
+        for a in left
+        for b in right
+    )
 
 
 def beside_folder(op: Operation, params: Mapping[str, Any]) -> str:

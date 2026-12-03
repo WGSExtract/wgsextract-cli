@@ -64,7 +64,7 @@
         {#if job.status !== "succeeded" && job.started}
           <button type="button" class="job-button" disabled={rerunLocked} onclick={() => rerun(true)}>{text.resumeDownload}</button>
         {/if}
-      {:else}
+      {:else if !["bam/remove-source", "ref/library-delete"].includes(job.op)}
         {#if canResume}
           <button type="button" class="job-button" disabled={rerunLocked} onclick={() => rerun(true)}>{text.resume}</button>
         {/if}
