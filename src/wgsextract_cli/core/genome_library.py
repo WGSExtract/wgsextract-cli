@@ -97,6 +97,14 @@ def apply_genome_selection(
         logging.debug(f"Resolved --genome {genome_id} VCF input: {args.vcf_input}")
 
 
+def genome_folder(root_dir: Path, genome_id: str) -> Path:
+    """The folder of a genome ID in the library at ``root_dir``, refusing an
+    ID or a link that leaves the library."""
+    folder = _genome_folder(root_dir, genome_id)
+    _check_inside_library(root_dir, folder, genome_id)
+    return folder
+
+
 def _genome_folder(root_dir: Path, genome_id: str) -> Path:
     """The folder of a genome ID: a relative, '/'-separated path inside the
     library, such as ``joe`` or ``test-1000genomes/na12878-lowcov-bam``."""
@@ -411,7 +419,11 @@ def _find_files(folder: Path, suffixes: tuple[str, ...]) -> list[Path]:
 
 
 def _find_fastq_sets(folder: Path) -> list[tuple[Path, Path | None]]:
-    fastqs = _find_files(folder, FASTQ_SUFFIXES)
+    return fastq_pairs(_find_files(folder, FASTQ_SUFFIXES))
+
+
+def fastq_pairs(fastqs: list[Path]) -> list[tuple[Path, Path | None]]:
+    """Read sets among FASTQ files: (R1, its R2) pairs, then unpaired files."""
     r1s = [p for p in fastqs if _fastq_rank(p) == 0]
     r2s = [p for p in fastqs if _fastq_rank(p) == 1]
     singles = [p for p in fastqs if _fastq_rank(p) == 2]
@@ -494,6 +506,12 @@ def _suffix_rank(path: Path, suffixes: tuple[str, ...]) -> int:
         if name.endswith(suffix):
             return index
     return len(suffixes)
+
+
+def fastq_mate(path: Path) -> int | None:
+    """1 or 2 for a FASTQ named as read 1 or read 2, None when unpaired."""
+    rank = _fastq_rank(path)
+    return None if rank == 2 else rank + 1
 
 
 def _fastq_rank(path: Path) -> int:
