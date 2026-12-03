@@ -85,7 +85,7 @@ def test_failed_run_report_names_the_failure_but_nothing_personal(
     assert "Invalid alignment input <path>/<file>.bam" in fields["diagnostics"]
     assert "exit code 1" in fields["diagnostics"]
     assert "--input <path>/<file>.bam" in fields["diagnostics"]
-    saved = Path(details["file"]).read_text()
+    saved = Path(details["file"]).read_text(encoding="utf-8")
     for leak in (str(Path.home()), USER, HOST, "jdoes-macbook", SAMPLE, "genomes"):
         for text in (details["url"], fields["title"], fields["diagnostics"], saved):
             assert leak.lower() not in text.lower(), (leak, text)
@@ -275,7 +275,7 @@ def test_sample_names_from_the_input_header_are_redacted(tmp_path: Path) -> None
     if get_tool_path("samtools") is None:
         pytest.skip("samtools not installed")
     sam = tmp_path / "cohort.sam"
-    sam.write_text("@HD\tVN:1.6\n@RG\tID:1\tSM:Ann_Lee\n")
+    sam.write_text("@HD\tVN:1.6\n@RG\tID:1\tSM:Ann_Lee\n", encoding="utf-8")
     run = issue_report.RunRecord(
         "last run",
         {
@@ -325,7 +325,7 @@ def test_1314_header_samples_are_redacted_with_pixi_only_tools(
     """Issue #1314: with the tools reachable only through Pixi, the header
     probe could not start them and the sample name reached the report."""
     data = tmp_path / name
-    data.write_text(header)
+    data.write_text(header, encoding="utf-8")
     run = issue_report.RunRecord(
         "last run",
         {
@@ -351,7 +351,7 @@ def test_1314_interrupt_does_not_leave_header_probe_running(
     if get_tool_path("samtools") is None:
         pytest.skip("samtools not installed")
     sam = tmp_path / "cohort.sam"
-    sam.write_text("@HD\tVN:1.6\n")
+    sam.write_text("@HD\tVN:1.6\n", encoding="utf-8")
     result = CommandResult(command="info")
     result.provenance.params = {"input": str(sam)}
 
@@ -384,7 +384,8 @@ def test_batch_sample_names_stay_out_of_the_report(
 ) -> None:
     batch = tmp_path / "people.csv"
     batch.write_text(
-        "name,input\nRobin_Roe,/data/missing/a.bam\nKim Lee,/data/missing/b.bam\n"
+        "name,input\nRobin_Roe,/data/missing/a.bam\nKim Lee,/data/missing/b.bam\n",
+        encoding="utf-8",
     )
     code, _, err = _cli(
         capfd,
@@ -524,7 +525,7 @@ def test_long_report_is_shortened_to_fit_the_link_and_says_so(
     shown = _issue_fields(report.url)["diagnostics"]
     assert "Shortened to fit in a GitHub link" in shown
     assert report.file_name in shown and path.name == report.file_name
-    saved = path.read_text()
+    saved = path.read_text(encoding="utf-8")
     assert "step 199" in saved and "step 100:" in saved and "step 99:" not in saved
 
 
@@ -590,14 +591,17 @@ def test_report_on_a_manifest_or_run_log_and_reject_other_files(
     capfd: pytest.CaptureFixture[str], tmp_path: Path
 ) -> None:
     log = tmp_path / f"{SAMPLE}.log"
-    log.write_text(f"INFO Reading {SAMPLE}.bam\nERROR boom in {Path.home()}/x\n")
+    log.write_text(
+        f"INFO Reading {SAMPLE}.bam\nERROR boom in {Path.home()}/x\n", encoding="utf-8"
+    )
     log.with_name(log.name + ".provenance.json").write_text(
         json.dumps(
             {
                 "argv": ["--log-file", str(log), "vcf", "snp", "-i", "S.bam"],
                 "status": "failed",
             }
-        )
+        ),
+        encoding="utf-8",
     )
     report = api.support.build_issue_report(api.ReportIssueParams(run=log))
     assert report.title == "vcf snp failed (exit code 1)"
@@ -605,6 +609,6 @@ def test_report_on_a_manifest_or_run_log_and_reject_other_files(
     assert SAMPLE not in report.url and SAMPLE not in report.diagnostics
 
     other = tmp_path / "notes.json"
-    other.write_text("{}")
+    other.write_text("{}", encoding="utf-8")
     code, _, err = _cli(capfd, "report-issue", "--run", str(other), "--print")
     assert code == 2 and "not a result manifest" in err

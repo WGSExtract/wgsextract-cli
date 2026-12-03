@@ -414,7 +414,7 @@ def main() -> int:
     args = parser.parse_args()
     github = GitHub(args.repository)
     if args.event:
-        event = json.loads(args.event.read_text())
+        event = json.loads(args.event.read_text(encoding="utf-8"))
         if "pull_request" in event:
             Quarantine(github).reset(event["pull_request"]["number"])
             return 0
@@ -423,7 +423,7 @@ def main() -> int:
         observer.rollup()
         return 0
     run = (
-        json.loads(args.event.read_text())["workflow_run"]
+        json.loads(args.event.read_text(encoding="utf-8"))["workflow_run"]
         if args.event
         else github.api("GET", f"actions/runs/{args.run_id}")
     )

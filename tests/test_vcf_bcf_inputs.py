@@ -18,6 +18,7 @@ def _write_vcf(path: Path, header: str, records: str, *, sample: str = "") -> st
         "##fileformat=VCFv4.2\n"
         "##contig=<ID=chr1,length=1000>\n"
         f"{header}{columns}\n{records}",
+        encoding="utf-8",
         newline="\n",
     )
     return bgzip_index(path)

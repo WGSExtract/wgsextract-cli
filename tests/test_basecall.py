@@ -98,7 +98,10 @@ class FakeDorado:
     def runs(self) -> list[list[str]]:
         if not self.log.exists():
             return []
-        return [json.loads(line) for line in self.log.read_text().splitlines()]
+        return [
+            json.loads(line)
+            for line in self.log.read_text(encoding="utf-8").splitlines()
+        ]
 
 
 @pytest.fixture
@@ -121,7 +124,9 @@ def genome(tmp_path):
 
 def _pod5(path: Path, reads: dict[str, str]) -> Path:
     path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text("".join(f"{name}\t{seq}\n" for name, seq in reads.items()))
+    path.write_text(
+        "".join(f"{name}\t{seq}\n" for name, seq in reads.items()), encoding="utf-8"
+    )
     return path
 
 
@@ -228,7 +233,7 @@ def test_a_split_read_is_re_basecalled_after_alignment(tmp_path, genome, dorado)
     aligned = _align(tmp_path / "out" / "run.hac.bam", ref, tmp_path / "aligned")
     assert {r[0] for r in _view(aligned)} == {"split0-a", "split0-b"}
     panel = tmp_path / "panel.bed"
-    panel.write_text("chr1\t5000\t6000\n")
+    panel.write_text("chr1\t5000\t6000\n", encoding="utf-8")
 
     result = _basecall(
         tmp_path, pod5, regions_bed=panel, alignment=aligned, ref=ref,
@@ -305,7 +310,7 @@ def test_reads_named_in_a_list_are_basecalled_alone(tmp_path, genome, dorado):
     seq, _ = genome
     pod5 = _pod5(tmp_path / "run.pod5", _reads(seq))
     ids = tmp_path / "ids.txt"
-    ids.write_text("read1\nread3\n")
+    ids.write_text("read1\nread3\n", encoding="utf-8")
 
     result = _basecall(tmp_path, pod5, read_ids=ids)
 
@@ -318,7 +323,7 @@ def test_a_read_list_matching_nothing_warns(tmp_path, genome, dorado):
     seq, _ = genome
     pod5 = _pod5(tmp_path / "run.pod5", _reads(seq))
     ids = tmp_path / "ids.txt"
-    ids.write_text("not-in-this-run\n")
+    ids.write_text("not-in-this-run\n", encoding="utf-8")
 
     result = _basecall(tmp_path, pod5, read_ids=ids)
 
@@ -355,7 +360,7 @@ def test_panel_reads_are_re_basecalled_by_their_pod5_id(tmp_path, genome, dorado
         tmp_path / "aligned.bam",
     )
     panel = tmp_path / "panel.bed"
-    panel.write_text("chr1\t900\t2000\n")
+    panel.write_text("chr1\t900\t2000\n", encoding="utf-8")
 
     result = _basecall(
         tmp_path, pod5, model="sup", regions_bed=panel, alignment=aligned, ref=ref
@@ -374,7 +379,7 @@ def test_a_panel_without_mapped_reads_is_refused(tmp_path, genome, dorado):
         tmp_path / "aligned.bam",
     )
     panel = tmp_path / "panel.bed"
-    panel.write_text("chr1\t900\t2000\n")
+    panel.write_text("chr1\t900\t2000\n", encoding="utf-8")
 
     with pytest.raises(api.CommandFailed, match="no mapped reads"):
         _basecall(tmp_path, pod5, regions_bed=panel, alignment=aligned)

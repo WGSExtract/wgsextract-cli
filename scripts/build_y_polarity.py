@@ -279,7 +279,7 @@ def build(
         isogg = read_markers(data / build / f"isogg_positions_{build}.txt")
         for tree in ("ftdna", "isogg"):
             tree_path = data / "hg_prediction_tables" / f"{tree}_tree.json"
-            children = json.loads(tree_path.read_text())
+            children = json.loads(tree_path.read_text(encoding="utf-8"))
             tree_identities[tree] = sha256_file(tree_path)
             path = data / build / f"{tree}_positions_{build}.txt"
             markers = read_markers(path)
@@ -354,7 +354,9 @@ def build(
         },
         archive,
     )
-    (output / "build_info.json").write_text(json.dumps(info, indent=2) + "\n")
+    (output / "build_info.json").write_text(
+        json.dumps(info, indent=2) + "\n", encoding="utf-8"
+    )
     spec = {
         "folder": "y-polarity",
         "license": metadata["source"]["license"],
@@ -365,7 +367,9 @@ def build(
         "size": archive.stat().st_size,
         "files": files,
     }
-    (output / "module.json").write_text(json.dumps(spec, indent=2) + "\n")
+    (output / "module.json").write_text(
+        json.dumps(spec, indent=2) + "\n", encoding="utf-8"
+    )
     return spec
 
 
@@ -386,10 +390,10 @@ def main() -> None:
     )
     if args.write_manifest:
         path = PACKAGE / "trees.json"
-        manifest = json.loads(path.read_text())
+        manifest = json.loads(path.read_text(encoding="utf-8"))
         for tree in ("ftdna", "isogg"):
             manifest["trees"][tree]["modules"] = {"polarity": spec}
-        path.write_text(json.dumps(manifest, indent=2) + "\n")
+        path.write_text(json.dumps(manifest, indent=2) + "\n", encoding="utf-8")
 
 
 if __name__ == "__main__":

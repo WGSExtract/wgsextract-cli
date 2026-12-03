@@ -510,7 +510,11 @@ def test_gvcf_to_vcf_keeps_only_the_variant_calls(tmp_path, ref_alt, extra_heade
     out = tmp_path / "o" / "s.vcf.gz"
     assert result.outputs[0].metrics["records"] == 2
     view = subprocess.run(
-        ["bcftools", "view", str(out)], capture_output=True, text=True, check=True
+        ["bcftools", "view", str(out)],
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        check=True,
     ).stdout
     calls = [line.split("\t") for line in view.splitlines() if line[:1] != "#"]
     # The calls keep their genotype, their symbolic allele and its likelihoods go.
@@ -649,6 +653,7 @@ def test_gvcf_to_vcf_keeps_the_span_of_symbolic_calls(tmp_path):
         ["bcftools", "view", str(tmp_path / "o" / "sv.vcf.gz")],
         capture_output=True,
         text=True,
+        encoding="utf-8",
         check=True,
     ).stdout
     calls = [line.split("\t") for line in view.splitlines() if line[:1] != "#"]

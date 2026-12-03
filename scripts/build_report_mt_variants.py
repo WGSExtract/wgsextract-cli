@@ -106,6 +106,7 @@ def clinvar_records(url: str) -> tuple[str, list[dict[str, object]]]:
         check=True,
         capture_output=True,
         text=True,
+        encoding="utf-8",
         cwd=work,
     ).stdout
     file_date = next(
@@ -118,6 +119,7 @@ def clinvar_records(url: str) -> tuple[str, list[dict[str, object]]]:
         check=True,
         capture_output=True,
         text=True,
+        encoding="utf-8",
         cwd=work,
     ).stdout
     records = []

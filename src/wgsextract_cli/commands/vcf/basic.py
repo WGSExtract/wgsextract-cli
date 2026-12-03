@@ -454,7 +454,7 @@ def _annotation_columns(ann_vcf: str) -> str:
         }
         try:
             open_func = gzip.open if ann_vcf.endswith(".gz") else open
-            with open_func(ann_vcf, "rt") as f:
+            with open_func(ann_vcf, "rt", encoding="utf-8") as f:
                 header = f.readline().strip().lstrip("#")
             found_cols = [
                 col_map.get(col.upper().lstrip("#"), "-") for col in header.split()

@@ -74,7 +74,7 @@ def window_depths(
     with tempfile.TemporaryDirectory(dir=temp_parent) as tmp:
         bed_p = str(Path(tmp, "windows.bed"))
         depth_p = str(Path(tmp, "depth.tsv"))
-        with open(bed_p, "w", newline="\n") as f:
+        with open(bed_p, "w", encoding="utf-8", newline="\n") as f:
             f.writelines(f"{n}\t{s}\t{e}\n" for n, s, e in windows)
         # view -M uses the index to fetch only reads overlapping the windows
         # (depth -b alone scans the whole file). depth then reports covered
@@ -97,7 +97,7 @@ def window_depths(
                 stdout=depth_out,
                 description="Sampled coverage",
             )
-        with open(depth_p) as f:
+        with open(depth_p, encoding="utf-8") as f:
             for line in f:
                 parts = line.split("\t")
                 if len(parts) >= 3 and (depth := int(parts[2])) > 0:

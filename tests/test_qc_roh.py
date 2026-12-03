@@ -120,7 +120,7 @@ def _sample(
     if not chr_prefix:
         rows = [row.removeprefix("chr") for row in rows]
     header = _header("hg38", chr_prefix, True, lengthless, with_gq, extra)
-    plain.write_text(header + "\n".join(rows) + "\n")
+    plain.write_text(header + "\n".join(rows) + "\n", encoding="utf-8")
     return bgzip_index(plain)
 
 
@@ -145,7 +145,7 @@ def _frequencies(
     )
     plain = tmp / f"pop_{build}.vcf"
     header = _header(build, chr_prefix, False, lengthless)
-    plain.write_text(header + "\n".join(rows) + "\n")
+    plain.write_text(header + "\n".join(rows) + "\n", encoding="utf-8")
     return bgzip_index(plain)
 
 
@@ -159,8 +159,8 @@ def _roh(tmp: Path, vcf: str, af: str, **options: object) -> results.CommandResu
 def _document(result: results.CommandResult) -> dict:
     assert result.status == "ok", result.error
     report = next(o.path for o in result.outputs if o.role == "roh_report")
-    document = json.loads(Path(report).read_text())
-    schema = json.loads(SCHEMA.read_text())
+    document = json.loads(Path(report).read_text(encoding="utf-8"))
+    schema = json.loads(SCHEMA.read_text(encoding="utf-8"))
     assert not list(Draft202012Validator(schema).iter_errors(document))
     return document
 
@@ -191,7 +191,9 @@ def test_issue_1174_flag_only_for_runs_over_an_imprinted_region(tmp_path):
     assert "Pseudohypoparathyroidism" in flag["message"]
     assert "not a diagnosis" in flag["message"]
     assert [w.code for w in result.warnings].count(flag["code"]) == 1
-    rows = (tmp_path / "out" / "sample.roh.tsv").read_text().splitlines()
+    rows = (
+        (tmp_path / "out" / "sample.roh.tsv").read_text(encoding="utf-8").splitlines()
+    )
     assert sum(row.endswith("\tyes") for row in rows) == 1
 
 
@@ -372,16 +374,19 @@ def test_issue_1174_mismatched_builds_and_missing_resources_are_refused(tmp_path
     assert hg19.error.code == "roh_af_build_mismatch"
 
     table = tmp_path / "af.tab"
-    table.write_text("chr20\t100000\tA,G\t0.2\n")
+    table.write_text("chr20\t100000\tA,G\t0.2\n", encoding="utf-8")
     assert _roh(tmp_path, vcf, str(table)).error.code == "roh_af_build_unknown"
 
     bed = tmp_path / "imprinted.bed"
-    bed.write_text("track name=imprinted db=hg19\nchr20\t57414802\t57486247\tGNAS\n")
+    bed.write_text(
+        "track name=imprinted db=hg19\nchr20\t57414802\t57486247\tGNAS\n",
+        encoding="utf-8",
+    )
     wrong = _roh(tmp_path, vcf, _frequencies(tmp_path), imprinted_regions=bed)
     assert wrong.error.code == "roh_regions_build_mismatch"
 
     # PR #1349 review: a reversed interval would match runs across it.
-    bed.write_text("track db=hg38\nchr20\t60000000\t58000000\tGNAS\n")
+    bed.write_text("track db=hg38\nchr20\t60000000\t58000000\tGNAS\n", encoding="utf-8")
     reversed_ = _roh(tmp_path, vcf, _frequencies(tmp_path), imprinted_regions=bed)
     assert reversed_.error.code == "roh_regions_unreadable"
     assert not (tmp_path / "out" / "sample.roh.tsv").exists()
@@ -407,7 +412,9 @@ def test_issue_1174_mismatched_builds_and_missing_resources_are_refused(tmp_path
 def test_issue_1519_roh_distinguishes_tabix_failures(tmp_path, sites, code, diagnostic):
     vcf = _sample(tmp_path, [], last=200_000)
     table = tmp_path / "af.tab"
-    table.write_text("".join(f"{chrom}\t{pos}\tA,G\t0.4\n" for chrom, pos in sites))
+    table.write_text(
+        "".join(f"{chrom}\t{pos}\tA,G\t0.4\n" for chrom, pos in sites), encoding="utf-8"
+    )
 
     result = _roh(tmp_path, vcf, str(table), af_build="hg38")
 
@@ -444,7 +451,9 @@ def test_issue_1174_cli_writes_segments_markers_and_manifest(tmp_path):
     args, _ = parse_args(*build_parser(), argv)
     dispatch_command(args, set())
 
-    manifest = json.loads((out / "manifests" / "sample.roh.manifest.json").read_text())
+    manifest = json.loads(
+        (out / "manifests" / "sample.roh.manifest.json").read_text(encoding="utf-8")
+    )
     assert not list(Draft202012Validator(results.load_schema()).iter_errors(manifest))
     assert {o["role"] for o in manifest["outputs"]} == {
         "roh_segments", "roh_report", "roh_markers"
@@ -453,7 +462,7 @@ def test_issue_1174_cli_writes_segments_markers_and_manifest(tmp_path):
     assert manifest["details"]["population_frequencies"]["release"] == "test panel"
     # PR #1349 review: the modelled-site count comes from the sites bcftools
     # roh wrote, not from its log, and matches the marker list.
-    with gzip.open(out / "sample.roh.markers.tsv.gz", "rt") as sites:
+    with gzip.open(out / "sample.roh.markers.tsv.gz", "rt", encoding="utf-8") as sites:
         rows = sum(1 for _ in sites) - 1
     assert (
         rows

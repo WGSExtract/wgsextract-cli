@@ -83,7 +83,8 @@ def test_issue_1004_input_under_misleading_parent_keeps_its_build(
         vcf = folder / f"{name}.vcf"
         vcf.write_text(
             f"##fileformat=VCFv4.2\n##contig=<ID=chr1,length={chr1_length}>\n"
-            "#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\n"
+            "#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\n",
+            encoding="utf-8",
         )
         sample = bgzip_index(vcf)
     library = tmp_path / parent / "library"
@@ -165,7 +166,8 @@ def test_issue_1004_vcf_assembly_metadata_survives_path_fix(
     vcf = tmp_path / "sample.vcf"
     vcf.write_text(
         f"##fileformat=VCFv4.2\n{metadata}\n"
-        "#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\n"
+        "#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\n",
+        encoding="utf-8",
     )
 
     assert get_vcf_build(bgzip_index(vcf)) == "hg38"
@@ -193,7 +195,8 @@ def test_vcf_reference_path_counts_only_its_file_name(
     vcf.write_text(
         f"##fileformat=VCFv4.2\n##reference={reference}\n"
         "##contig=<ID=chr1,length=1000>\n"
-        "#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\n"
+        "#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\n",
+        encoding="utf-8",
     )
     assert get_vcf_build(bgzip_index(vcf)) == build
 
@@ -210,7 +213,8 @@ def test_build_detected_from_a_folder_name_before_is_detected_again(
     vcf.write_text(
         "##fileformat=VCFv4.2\n##reference=file:///chm13-project/GRCh38.fa\n"
         "##contig=<ID=chr1,length=1000>\n"
-        "#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\n"
+        "#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\n",
+        encoding="utf-8",
     )
     sample = bgzip_index(vcf)
     name = Path(sample).name
@@ -221,6 +225,7 @@ def test_build_detected_from_a_folder_name_before_is_detected_again(
         f'{fact}]\nvalue = "t2t"\nmethod = "VCF header contigs"\n'
         'confidence = "high"\nversion = 1\nby = "wgsextract 0.8"\n'
         'at = "2026-01-01T00:00:00+00:00"\n',
+        encoding="utf-8",
         newline="\n",
     )
     library = tmp_path / "library"
@@ -239,7 +244,8 @@ def test_issue_1243_build_an_earlier_version_recorded_is_detected_again(
     vcf = tmp_path / "sample.vcf"
     vcf.write_text(
         "##fileformat=VCFv4.2\n##contig=<ID=chr1,length=248956422>\n"
-        "#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\n"
+        "#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\n",
+        encoding="utf-8",
     )
     sample = bgzip_index(vcf, tmp_path / "sample.vcf.bgz")
     fact = '[detected."sample.vcf.bgz".build'
@@ -250,6 +256,7 @@ def test_issue_1243_build_an_earlier_version_recorded_is_detected_again(
         f'{fact}]\nvalue = "hg19"\nmethod = "alignment header contigs"\n'
         'confidence = "high"\nversion = 1\nby = "wgsextract 0.1"\n'
         'at = "2020-01-01T00:00:00+00:00"\n',
+        encoding="utf-8",
         newline="\n",
     )
     library = tmp_path / "library"

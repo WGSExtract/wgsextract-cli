@@ -83,9 +83,9 @@ def crosscheck(matched: Path, work: Path, expected: float) -> dict[str, float]:
             if plink_process.wait():
                 raise WGSExtractError(
                     "PLINK 2 cross-check failed: "
-                    + (work / "plink.stdout.log").read_text()[-800:]
+                    + (work / "plink.stdout.log").read_text(encoding="utf-8")[-800:]
                 )
-    with (work / "plink.sscore").open() as source:
+    with (work / "plink.sscore").open(encoding="utf-8") as source:
         observed = float(next(csv.DictReader(source, delimiter="\t"))["WEIGHT_SUM"])
     difference = abs(observed - expected)
     if not math.isfinite(observed):

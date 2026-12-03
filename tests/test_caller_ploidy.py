@@ -250,9 +250,9 @@ def test_1103_native_policy_reaches_reference_and_calling_stages(sex_par, reques
     for stage in ("make_examples", "postprocess_variants"):
         opts = native.deepvariant.runs(f"wgse-deepvariant {stage}")[-1]["opts"]
         assert opts["haploid_contigs"] == "chrX"
-        assert Path(opts["par_regions_bed"]).read_text().splitlines() == [
-            f"chrX\t{sex_par.boundary}\t{sex_par.boundary + 2000}"
-        ]
+        assert Path(opts["par_regions_bed"]).read_text(
+            encoding="utf-8"
+        ).splitlines() == [f"chrX\t{sex_par.boundary}\t{sex_par.boundary + 2000}"]
     assert (sex_par.root / "calls" / "deepvariant.vcf.gz").is_file()
 
 
@@ -270,7 +270,9 @@ def test_sex_par_850_single_sex_custom_table_is_not_silently_diploid(
 ):
     require_bare_name_fakes()
     for build in ("hg19", "hg38"):
-        (sex_par.root / f"ploidy_{build}.txt").write_text("chr20 1 1000 F 1\n")
+        (sex_par.root / f"ploidy_{build}.txt").write_text(
+            "chr20 1 1000 F 1\n", encoding="utf-8"
+        )
     run_wgsextract("sample", "set", "--input", str(sex_par.bam), "--sex", "Male")
     common = {
         "input": sex_par.bam,
@@ -320,7 +322,7 @@ def test_sex_par_850_dry_run_cannot_rewrite_an_interrupted_runs_policy(
     original = Path(
         fake.deepvariant.runs("run_deepvariant")[-1]["opts"]["par_regions_bed"]
     )
-    content = original.read_text()
+    content = original.read_text(encoding="utf-8")
     from dataclasses import replace
 
     planned = api.vcf.deepvariant(
@@ -331,7 +333,7 @@ def test_sex_par_850_dry_run_cannot_rewrite_an_interrupted_runs_policy(
         )
     )
     assert planned.status == "ok"
-    assert original.read_text() == content
+    assert original.read_text(encoding="utf-8") == content
 
 
 @pytest.mark.parametrize("caller", ["gatk", "clair3", "deepvariant"])

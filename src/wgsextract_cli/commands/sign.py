@@ -147,7 +147,7 @@ def create_manifest(params: SignCreateParams) -> None:
     if signature.exists():
         signature.unlink()  # it would no longer match the new manifest
     with atomic_output(manifest, retire_indexes=False) as staged:
-        with open(staged, "x", newline="\n") as f:
+        with open(staged, "x", encoding="utf-8", newline="\n") as f:
             # GNU coreutils format, so `sha256sum -c SHA256SUMS` verifies it too.
             f.writelines(f"{d}  {n}\n" for d, n in zip(digests, names, strict=True))
     logging.info(f"Checksum manifest written to {manifest}")
@@ -210,15 +210,24 @@ def create_manifest(params: SignCreateParams) -> None:
 
 
 def _read_manifest(manifest: PathInput) -> list[tuple[str, str]]:
-    entries = []
-    with Path(manifest).open() as f:
-        for number, line in enumerate(f, 1):
-            # "<digest> <mode><name>": mode is " " (text) or "*" (binary).
-            match = re.fullmatch(r"([0-9a-fA-F]{64}) [ *](.+)", line.rstrip("\n"))
-            if not match:
-                raise WGSExtractError(f"{manifest}:{number}: not a SHA-256 line.")
-            entries.append((match[1].lower(), match[2]))
-    return entries
+    def read(encoding: str) -> list[tuple[str, str]]:
+        entries = []
+        with Path(manifest).open(encoding=encoding) as f:
+            for number, line in enumerate(f, 1):
+                # "<digest> <mode><name>": mode is " " (text) or "*" (binary).
+                match = re.fullmatch(r"([0-9a-fA-F]{64}) [ *](.+)", line.rstrip("\n"))
+                if not match:
+                    raise WGSExtractError(f"{manifest}:{number}: not a SHA-256 line.")
+                entries.append((match[1].lower(), match[2]))
+        return entries
+
+    try:
+        return read("utf-8")
+    except UnicodeDecodeError:
+        if sys.platform != "win32":
+            raise
+        # Older Windows releases wrote filenames in the Windows ANSI code page.
+        return read("mbcs")
 
 
 def _verify_signature(
@@ -238,7 +247,7 @@ def _verify_signature(
                     "--public-key must contain an ASCII SSH key type and key data."
                 ) from exc
             allowed = Path(tmp) / "allowed_signers"
-            with allowed.open("w", newline="\n") as f:
+            with allowed.open("w", encoding="utf-8", newline="\n") as f:
                 f.write(f'{_SIGNER} namespaces="{NAMESPACE}" {key_type} {key_data}\n')
             trust = ["verify", "-f", str(allowed), "-I", _SIGNER]
         elif params.allowed_signers:

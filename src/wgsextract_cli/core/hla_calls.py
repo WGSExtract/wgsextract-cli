@@ -31,7 +31,7 @@ def parse_t1k(genotype_tsv: str) -> list[HlaCall]:
     """T1K's genotype TSV: gene, allele count, then (alleles, abundance,
     quality) for up to two alleles, and secondary alleles."""
     calls = []
-    with open(genotype_tsv) as f:
+    with open(genotype_tsv, encoding="utf-8") as f:
         for line in f:
             fields = line.rstrip("\n").split("\t")
             if len(fields) < 8:

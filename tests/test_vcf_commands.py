@@ -44,7 +44,7 @@ def _write_vcf(
         + body.format(c=contig)
     )
     plain = path.with_suffix("")
-    plain.write_text(text)
+    plain.write_text(text, encoding="utf-8")
     return bgzip_index(plain, path)
 
 
@@ -53,6 +53,7 @@ def _query(vcf: str, fmt: str = "%ID\n") -> list[str]:
         [get_tool_path("bcftools"), "query", "-f", fmt, vcf],
         capture_output=True,
         text=True,
+        encoding="utf-8",
         check=True,
     )
     return res.stdout.split()
@@ -85,7 +86,11 @@ def test_bsd_sum_matches_reference(tmp_path, size):
         assert native == expected
     if os.path.exists("/usr/bin/sum") and os.uname().sysname == "Darwin":
         out = subprocess.run(
-            ["/usr/bin/sum", str(path)], capture_output=True, text=True, check=True
+            ["/usr/bin/sum", str(path)],
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            check=True,
         ).stdout.split()
         assert (int(out[0]), int(out[1])) == expected
 
@@ -183,9 +188,9 @@ def test_chain_uses_each_steps_known_output(tmp_path, monkeypatch, keep_awake):
         step_inputs.append(cmd[cmd.index("--input") + 1])
         outdir = Path(cmd[cmd.index("--outdir") + 1])
         # clinvar writes the full annotation, then the (newer) pathogenic subset.
-        (outdir / "clinvar_annotated.vcf.gz").write_text("annotated")
-        (outdir / "clinvar_pathogenic.vcf.gz").write_text("subset")
-        (outdir / "revel_annotated.vcf.gz").write_text("revel")
+        (outdir / "clinvar_annotated.vcf.gz").write_text("annotated", encoding="utf-8")
+        (outdir / "clinvar_pathogenic.vcf.gz").write_text("subset", encoding="utf-8")
+        (outdir / "revel_annotated.vcf.gz").write_text("revel", encoding="utf-8")
         return subprocess.CompletedProcess(cmd, 0, "", "")
 
     class Lib:
@@ -216,7 +221,9 @@ def test_chain_uses_each_steps_known_output(tmp_path, monkeypatch, keep_awake):
         "chain_step_1_clinvar",
         "clinvar_annotated.vcf.gz",
     )
-    assert (tmp_path / "out" / "chain_annotated.vcf.gz").read_text() == "revel"
+    assert (tmp_path / "out" / "chain_annotated.vcf.gz").read_text(
+        encoding="utf-8"
+    ) == "revel"
     assert sorted(
         p.name for p in (tmp_path / "out").iterdir() if not p.name.startswith(".")
     ) == [
@@ -332,11 +339,12 @@ def test_gaps_bed_parses_real_nbin_format(tmp_path):
         "#Processing Ref Model: hs38.fa.gz with >300bp of N runs\n"
         "#SN\tBinID\tStart\tSize\n"
         "chr1\t1\t0\t10,000\n"
-        "chr1\t5\t2,702,781\t43,509\n"
+        "chr1\t5\t2,702,781\t43,509\n",
+        encoding="utf-8",
     )
     bed = tmp_path / "gaps.bed"
     assert write_gaps_bed(str(ref), str(bed))
-    assert bed.read_text().splitlines() == [
+    assert bed.read_text(encoding="utf-8").splitlines() == [
         "chr1\t0\t10000",
         "chr1\t2702781\t2746290",
     ]
@@ -418,7 +426,9 @@ def test_manifest_lists_only_the_vcf_input_read(tmp_path, capsys, command, statu
     assert _inputs(result) == [("vcf_input", "sample.vcf.gz")]
     if command[1] == "clinvar":
         saved = json.loads(
-            (out / "manifests" / "clinvar_pathogenic.vcf.manifest.json").read_text()
+            (out / "manifests" / "clinvar_pathogenic.vcf.manifest.json").read_text(
+                encoding="utf-8"
+            )
         )
         assert _inputs(saved) == [("vcf_input", "sample.vcf.gz")]
 
@@ -432,7 +442,7 @@ def test_report_of_another_sample_leaves_out_a_run_on_vcf_input(tmp_path, capsys
     _cli_json(capsys, "vcf", "clinvar", "--input", other, "--vcf-input", sample,
               *_clinvar(tmp_path, sample), "--outdir", str(results))  # fmt: skip
     genes = tmp_path / "genes.tsv"
-    genes.write_text("gene\nBRCA1\n")
+    genes.write_text("gene\nBRCA1\n", encoding="utf-8")
 
     def sources(vcf: str) -> list[str]:
         report = _cli_json(
@@ -484,7 +494,9 @@ def test_trio_on_a_vcf_only_genome_is_the_genomes_report_vcf(tmp_path, capsys):
     genome = tmp_path / "genomes" / "child"
     genome.mkdir(parents=True)
     config = tmp_path / "config.toml"
-    config.write_text(f"mygenomes_library = {json.dumps(str(genome.parent))}\n")
+    config.write_text(
+        f"mygenomes_library = {json.dumps(str(genome.parent))}\n", encoding="utf-8"
+    )
     _write_vcf(genome / "child.vcf.gz", body, sample="S", header=gq)
     mom, dad = (
         _write_vcf(tmp_path / f"{name}.vcf.gz", body, sample="S", header=gq)
@@ -499,7 +511,10 @@ def test_trio_on_a_vcf_only_genome_is_the_genomes_report_vcf(tmp_path, capsys):
     report = _cli_json(capsys, "--config", str(config), "report", "--genome", "child")
     assert report["status"] == "ok", report["error"]
     document = next(o["path"] for o in report["outputs"] if o["path"].endswith(".json"))
-    assert json.loads(Path(document).read_text())["sample"]["vcf"] == "child.vcf.gz"
+    assert (
+        json.loads(Path(document).read_text(encoding="utf-8"))["sample"]["vcf"]
+        == "child.vcf.gz"
+    )
 
 
 @needs_bcftools
@@ -566,7 +581,8 @@ def test_clinvar_normalizes_contigs_and_leaves_no_temporaries(tmp_path):
         '##INFO=<ID=CLNDN,Number=.,Type=String,Description="d">\n'
         "#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\n"
         "1\t10\tc1\tA\tG\t.\t.\tCLNSIG=Pathogenic;CLNDN=X\n"
-        "1\t20\tc2\tA\tG\t.\t.\tCLNSIG=Benign;CLNDN=Y\n"
+        "1\t20\tc2\tA\tG\t.\t.\tCLNSIG=Benign;CLNDN=Y\n",
+        encoding="utf-8",
     )
 
     outdir = tmp_path / "out"
@@ -761,7 +777,7 @@ def test_phylop_download_keeps_a_bigwig_and_removes_anything_else(tmp_path):
     assert (tmp_path / "downloads" / "phylop_hg19.bw").is_file()
 
     def error_page(url, dest, *_args):
-        Path(dest).write_text("<html>404 Not Found</html>")
+        Path(dest).write_text("<html>404 Not Found</html>", encoding="utf-8")
         return True
 
     with patch.object(bigwig_resources, "download_file", side_effect=error_page):
@@ -822,7 +838,7 @@ def test_1289_gnomad_v4_build_and_annotation_keep_group_max_and_homozygotes(tmp_
         assert server.get_paths == ["chr3.vcf.bgz"]
 
     table = reflib / "downloads" / "gnomad_hg38.tsv.gz"
-    with gzip.open(table, "rt") as f:
+    with gzip.open(table, "rt", encoding="utf-8") as f:
         assert f.read().splitlines()[1:] == [
             "#CHROM\tPOS\tREF\tALT\tAF\tAF_grpmax_joint\tnhomalt_joint\tfafmax_faf95_max_joint",
             "chr1\t100\tC\tT\t0.125\t0.375\t0\t.",
@@ -849,7 +865,9 @@ def test_1289_gnomad_v4_build_and_annotation_keep_group_max_and_homozygotes(tmp_
         "%CHROM:%ID:%GNOMAD_AF:%GNOMAD_POPMAX_AF:%GNOMAD_NHOMALT\n",
     ) == ["1:m:0.5:0.625:3", "1:m:0.125:0.375:0", "1:f:.:.:.", "1:n:.:.:."]
     assert _query(str(outdir / "gnomad_af_lt_0.2.vcf.gz")) == ["m", "f", "n"]
-    with (outdir / "gnomad_af_lt_0.2.confidence.tsv").open(newline="") as f:
+    with (outdir / "gnomad_af_lt_0.2.confidence.tsv").open(
+        encoding="utf-8", newline=""
+    ) as f:
         rare = next(
             row
             for row in csv.DictReader(
@@ -907,7 +925,9 @@ def test_1623_reannotation_replaces_stale_faf95_with_the_selected_callset(
         "vcf", "table", "--vcf-input", str(outdir / "gnomad_annotated.vcf.gz"),
         "--outdir", str(outdir),
     )  # fmt: skip
-    with (outdir / "gnomad_annotated_variants.tsv").open(newline="") as f:
+    with (outdir / "gnomad_annotated_variants.tsv").open(
+        encoding="utf-8", newline=""
+    ) as f:
         row = next(csv.DictReader(f, delimiter="\t"))
     assert row["gnomad_af"] == "0.25"
     expected = ("", "") if resource_format == "legacy_tsv" else ("0.375", "7")
@@ -933,7 +953,9 @@ def test_annotate_vcf_per_contig_threads_match_single_process(tmp_path):
     )
     sample = _write_vcf(tmp_path / "s.vcf.gz", body, header=contigs)
     table = tmp_path / "t.tsv"
-    table.write_text("1\t5\tA\tG\t0.1\n1\t9\tA\tG\t0.2\n2\t9\tA\tG\t0.3\n")
+    table.write_text(
+        "1\t5\tA\tG\t0.1\n1\t9\tA\tG\t0.2\n2\t9\tA\tG\t0.3\n", encoding="utf-8"
+    )
     subprocess.run([get_tool_path("bgzip"), "-f", str(table)], check=True)
     subprocess.run(
         [get_tool_path("tabix"), "-s1", "-b2", "-e2", f"{table}.gz"], check=True
@@ -978,14 +1000,16 @@ def test_plain_reference_decompresses_to_removed_temp_dir(tmp_path_factory):
     from wgsextract_cli.commands.vcf.basic import plain_reference
 
     ref = tmp_path / "ref.fa.gz"
-    with gzip.open(ref, "wt") as f:
+    with gzip.open(ref, "wt", encoding="utf-8") as f:
         f.write(">chr1\nACGT\n")
     with patch(
         "wgsextract_cli.commands.vcf.basic.run_command",
-        side_effect=lambda cmd, **_k: Path(cmd[-1] + ".fai").write_text("chr1\t4\n"),
+        side_effect=lambda cmd, **_k: Path(cmd[-1] + ".fai").write_text(
+            "chr1\t4\n", encoding="utf-8"
+        ),
     ):
         with plain_reference(str(ref), str(tmp_path)) as plain:
-            assert Path(plain).read_text() == ">chr1\nACGT\n"
+            assert Path(plain).read_text(encoding="utf-8") == ">chr1\nACGT\n"
             assert os.path.exists(plain + ".fai")
     assert sorted(os.listdir(tmp_path)) == ["ref.fa.gz"]
 
@@ -1018,7 +1042,8 @@ def test_spliceai_checks_downloaded_index_and_hg19_is_optional(
         "##fileformat=VCFv4.2\n##contig=<ID=1>\n##contig=<ID=Y>\n"
         "#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\n"
         "1\t100\t.\tA\tG\t.\t.\tSpliceAI=G|X|0.1|0|0|0|1|2|3|4\n"
-        "Y\t200\t.\tC\tT\t.\t.\tSpliceAI=T|Y|0.9|0|0|0|1|2|3|4\n"
+        "Y\t200\t.\tC\tT\t.\t.\tSpliceAI=T|Y|0.9|0|0|0|1|2|3|4\n",
+        encoding="utf-8",
     )
     remote = bgzip_index(vcf)
 
@@ -1032,7 +1057,11 @@ def test_spliceai_checks_downloaded_index_and_hg19_is_optional(
     dest = tmp_path / "lib/downloads/spliceai_hg38.vcf.gz"
     if valid_index:
         query = subprocess.run(
-            ["tabix", str(dest), "Y"], capture_output=True, check=True, text=True
+            ["tabix", str(dest), "Y"],
+            capture_output=True,
+            check=True,
+            text=True,
+            encoding="utf-8",
         )
         assert query.stdout.startswith("Y\t200\t")
     else:
@@ -1053,7 +1082,8 @@ def test_spliceai_keeps_files_the_user_put_in_place(tmp_path):
     plain.write_text(
         "##fileformat=VCFv4.2\n##contig=<ID=1>\n"
         "#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\n"
-        "1\t100\t.\tA\tG\t.\t.\tSpliceAI=G|X|0.1|0|0|0|1|2|3|4\n"
+        "1\t100\t.\tA\tG\t.\t.\tSpliceAI=G|X|0.1|0|0|0|1|2|3|4\n",
+        encoding="utf-8",
     )
     subprocess.run(["bgzip", "-f", str(plain)], check=True)
     manual = ref / "spliceai_hg38.vcf.gz"
@@ -1087,7 +1117,7 @@ def test_resource_download_rejects_html_payload(tmp_path):
     from wgsextract_cli.core import annotation_resources as ar
 
     def fake_download(_url, dest, *_args, **_kwargs):
-        Path(dest).write_text("<html>login</html>")
+        Path(dest).write_text("<html>login</html>", encoding="utf-8")
         return True
 
     with patch.object(ar, "download_file", side_effect=fake_download):
@@ -1146,7 +1176,7 @@ def _consensus(tmp_path: Path, vcf: str, **overrides) -> str:
 
     ref = tmp_path / "ref.fa"
     if not ref.exists():
-        ref.write_text(">chr1\n" + "ACGT" * 250 + "\n")
+        ref.write_text(">chr1\n" + "ACGT" * 250 + "\n", encoding="utf-8")
     args = argparse.Namespace(
         vcf_input=vcf,
         input=None,
@@ -1167,7 +1197,7 @@ def _consensus(tmp_path: Path, vcf: str, **overrides) -> str:
     out = (
         tmp_path / "out" / (Path(vcf).name.removesuffix(".vcf.gz") + "_consensus.fa.gz")
     )
-    with gzip.open(out, "rt") as f:
+    with gzip.open(out, "rt", encoding="utf-8") as f:
         return "".join(line.strip() for line in f if not line.startswith(">"))
 
 
@@ -1234,7 +1264,7 @@ def test_to_fasta_needs_sample_for_multisample_vcf(tmp_path):
 def test_to_fasta_fixes_n_ref_at_reference_iupac_code(tmp_path):
     # Callers write REF N where the reference has an IUPAC code (hs38 chr7 R).
     (tmp_path / "ref.fa").write_text(
-        ">chr1\n" + "ACGTACGT" + "R" + "CGT" + "ACGT" * 247 + "\n"
+        ">chr1\n" + "ACGTACGT" + "R" + "CGT" + "ACGT" * 247 + "\n", encoding="utf-8"
     )
     body = (
         "{c}\t9\t.\tN\tNTT\t50\tPASS\t.\tGT\t0/1\n"
@@ -1249,7 +1279,7 @@ def test_to_fasta_fixes_n_ref_at_reference_iupac_code(tmp_path):
 
 @needs_bcftools
 def test_to_fasta_rejects_vcf_from_another_build(tmp_path):
-    (tmp_path / "ref.fa").write_text(">chr1\n" + "ACGT" * 200 + "\n")
+    (tmp_path / "ref.fa").write_text(">chr1\n" + "ACGT" * 200 + "\n", encoding="utf-8")
     body = "{c}\t10\t.\tC\tA\t50\tPASS\t.\tGT\t0/1\n"
     vcf = _write_vcf(tmp_path / "b.vcf.gz", body, "1", "S", _CONSENSUS_HEADER)
     with pytest.raises(WGSExtractError, match="different reference"):

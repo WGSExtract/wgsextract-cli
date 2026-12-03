@@ -7,11 +7,9 @@ HTTP/JSON API or the [Model Context Protocol](https://modelcontextprotocol.io)
 
 Both are generated from the [typed Python API](https://wgsextract.github.io/wgsextract-cli/api.html): the same `*Params`
 fields, defaults, config.toml settings, result manifests and error kinds as
-the CLI. So an operation joins the server as soon as its command moves onto
-the API. Today they are `info`, `info calculate-coverage`,
-`info coverage-sample`, `info chip`, `vcf snp`, `vcf indel`, the three
-`lineage` commands, `microarray`, `report`, [`lookup`](lookup.md) and
-`sample show`/`set`/`unset`.
+the CLI. Commands on the typed API can be served unless they are explicitly
+excluded. Use `GET /v1/ops` for the connected server's operation list and
+`GET /v1/ops/{op}` for its parameter schema.
 
 ```console
 $ wgsextract serve --allow ~/wgs
@@ -78,9 +76,9 @@ you start yourself:
 - **Deleting needs an opt-in.** Requests that delete data a command didn't
   make are refused (403 `destructive`) unless the server was started with
   `--allow-destructive`: `bam unindex`, `sample unset`,
-  `ref library-delete` (`ref library --delete`), and `ref gene-map`,
+  `bam remove-source`, `ref library-delete` (`ref library --delete`), and `ref gene-map`,
   `ref dense-sa` and `ref test-genome` with `delete`. Over MCP, `bam_unindex`, `sample_unset` and
-  `ref_library_delete` are offered only then, and their tools carry
+  `bam_remove_source` and `ref_library_delete` are offered only then, and their tools carry
   `destructiveHint`.
   Regenerating a command's own outputs (`restart`, `force_*`) isn't
   deleting in this sense.
@@ -121,7 +119,7 @@ Responses are compact JSON, except viewer file bytes. Errors are
 | 401 | Missing or wrong token |
 | 403 | A path outside the allowed folders (`path_not_allowed`), a request that deletes data (`destructive`), or a bad Host or Origin |
 | 404 | Unknown operation or job |
-| 409 | Cancelling a finished job |
+| 409 | Cancelling a finished job, an unavailable conversion or verification receipt, or `in_use` during guarded removal |
 | 411 | Missing `Content-Length` on an operation submission |
 
 A failed analysis is not an HTTP error. Its job finishes with status
@@ -132,8 +130,14 @@ A failed analysis is not an HTTP error. Its job finishes with status
 | `GET /v1/health` | `{"ok": true, "version": ...}`; needs no token |
 | `GET /v1` | Index and the allowed folders |
 | `GET /v1/openapi.json` | The OpenAPI 3.1 document, also `wgsextract serve --openapi` |
+| `GET /v1/library` | Read-only inventory of people and genome files in allowed folders |
+| `GET /v1/browse?root=&path=` | Browse explicit allowed roots or one directory within a root |
+| `POST /v1/library/register` | Associate an existing genome file with a person |
+| `GET /v1/disks` | Free, total and job-reserved bytes for each allowed folder's filesystem |
 | `GET /v1/ops` | Operations: `op`, `kind` (`query` or `job`), `destructive` when a request may delete data, and a one-line summary |
 | `GET /v1/ops/{op}` | One operation and the JSON Schema of its parameters |
+| `GET /v1/system` | Local compute capabilities |
+| `POST /v1/estimate` | Check typed inputs and estimate resources without submitting a job |
 | `POST /v1/ops/{op}?wait=S&card=1` | Start the operation as a job; the body is its parameters. `card` asks for its result card (or not), overriding `serve --card` and `result_card` |
 | `GET /v1/jobs?status=` | Jobs, newest last |
 | `GET /v1/jobs/{id}?wait=S&full=1` | A job; with `wait`, block up to S seconds (≤600) for it to finish |
@@ -157,6 +161,34 @@ curl -H "Authorization: Bearer $TOKEN" -H 'Content-Type: application/json' \
 curl -N -H "Authorization: Bearer $TOKEN" "$URL/jobs/20260105-100425-986af7/events"
 curl -H "Authorization: Bearer $TOKEN" "$URL/jobs/20260105-100425-986af7?wait=600"
 ```
+
+### Form metadata and preflight
+
+The parameter schema may include an ordered `x-ui-groups` list (group `id`,
+fallback `label` and `label-key`) and field annotations `x-ui-group`,
+`x-ui-advanced`, `x-ui-order`, `x-ui-label`, `x-ui-help`, and the corresponding
+`x-ui-label-key` and `x-ui-help-key`. These are hints, not validation rules.
+Clients can ignore them; put required fields in Essentials and others in
+Options when an annotation or group is unknown.
+
+With the same bearer token, `GET /v1/system` returns `architecture`,
+`logical_cpus`, `memory_bytes` (capacity visible to the server), and `gpu`
+(`NVIDIA` if a working local probe finds a device). Unavailable readings
+are `null`. No serial numbers, device names, or hostnames are returned.
+
+`POST /v1/estimate` accepts `{"op": "bam/sort", "params": {…}}` with the same
+typed parameter and path checks, including destructive permission. It does
+not start a job, create output folders, or download anything. The response
+includes `ready`, `diagnostics` (`code`, `field`, `severity`, `message`, and
+an optional `repair_op` to open, not execute), `steps`, and separate
+`output_bytes`, `temp_bytes`, `memory_bytes`, `download_bytes`, and
+`uncertainty`. Unavailable estimates are `null`; zero means no demand. The
+sort, align and realign estimates use input size, not a read scan. Alignment
+estimates omit memory, reference indexes, and read preparation until the
+engine and full inputs have been resolved. A successful preflight is not a
+reservation, integrity check, or substitute for validation by the operation.
+Warnings such as an unconfirmed alignment index or possible disk shortfall
+do not by themselves block it.
 
 A submission can include `X-WGSE-Job-ID` with a client-generated lowercase
 UUIDv4. The HTTP server advertises this as `"client_job_ids": true` in its
@@ -201,6 +233,22 @@ If the wait slots are busy, the server returns 503
 `busy`; retry later or poll without `wait`. Stalled writes time out after
 10 seconds.
 
+Progress events and the job's latest `progress` share the same fields.
+`step` is an identifier, not a display label. Journaled workflows report their
+step names and `step_status` (`planned`, `running`, `skipped`, `succeeded`,
+`failed`). A failed step may be recovered by the workflow; only the job's
+terminal status determines its outcome.
+Other work uses an operation or activity identifier. `stage` describes the
+activity, and `message` is diagnostic text. If `fraction` (between 0 and 1)
+is present, `fraction_scope` says whether it measures the whole job (`job`)
+or only the current activity (`step`). A step reaching 1 does not mean the job
+finished; use the terminal `status` event. Work without a measurable total
+omits the fraction. Downloads identify the transfer by its destination name
+(`download:<name>`) and can report `bytes_done` (including resumed bytes),
+`bytes_total` if known, and `eta_s` for the current transfer when there is a
+measured rate and a known total. Clients should not infer a job percentage from
+elapsed time or the number of skipped steps.
+
 On shutdown the server gives workers up to 30 seconds to stop, then allows
 five more seconds for job records and cleanup. MCP drains connections and
 tool calls within the same overall deadline. If storage is still blocked,
@@ -213,6 +261,55 @@ writes cannot replace records recovered by a new server. An HTTP/JSON server
 restart preserves saved final records and marks saved queued or running jobs
 `interrupted`. If cleanup also stalls, the discovery file can be left behind;
 the next server replaces it on startup.
+
+### Library and disk inventory
+
+`GET /v1/library` returns `people`, `unassigned` (empty for this scan), and
+`truncated`. A person has `id`, `name`, and `files`. By default the containing
+folder is the sample; an enclosing folder with `wgsextract.sample.toml` groups
+its descendants, until another workspace is found. IDs are opaque and stable
+while the folder or file stays at the same path.
+
+Each file has `id`, `name`, `kind` (`BAM`, `CRAM`, `VCF`, `gVCF`, `FASTQ`, or
+`RAW`), `size_bytes`, and `status` (`ready` means the file is listed, not that
+it passed format validation). Optional `build`, `depth` (mean coverage) and
+`sex` come from an existing sample workspace. The server checks recorded
+file fingerprints but does not detect missing facts, run tools, create
+workspaces or indexes, or write caches in the scanned folders. This endpoint
+does not transmit file contents. RAW finds `.raw` files, text with a recognizable
+microarray header and common vendor ZIP names.
+
+The scan ignores hidden and temporary entries, symbolic links and junctions
+beneath the allowed roots, and unreadable entries. It reports `truncated` if it
+skips a deeper subtree or reaches its entry/file budget. Limits per request:
+eight directory levels below each root, 20,000 entries and 2,000 files.
+
+`GET /v1/browse` without parameters returns the folders explicitly enabled
+by `--allow` or `server_allowed_paths`; implicit reference, output and
+My Genomes folders aren't included. Pass a folder entry's `root` and `path`
+as query parameters to browse it. A response contains `entries` (`root`,
+root-relative `path`, display `name`, and `kind`) and `truncated`. Each entry
+is a directory or a supported genome file. The server lists a single folder
+at a time, skips hidden and temporary entries, and does not follow symlinks
+or junctions. It examines up to 2,000 entries per request. Absolute paths
+aren't needed or accepted.
+
+To register an existing file, send its `root` and `path` from the directory
+listing with exactly one of `person_id` (from `GET /v1/library`) or `name`
+(to create a person). The response contains `person_id` and `file_id`.
+The assignment overrides the automatic folder grouping for that file.
+The server checks the file size, modification time and sampled bytes before
+reusing an assignment. A replacement with a different fingerprint reverts
+to automatic grouping and must be assigned again.
+Assignments are saved privately under the server's state directory, not
+beside the genome. Registering does not move, copy, index or upload any
+genome files. It does not infer a person's identity.
+
+`GET /v1/disks` returns `disks`, with `id`, `name` (the allowed path),
+`free_bytes`, `total_bytes`, and `reserved_bytes` (currently zero). Multiple
+folders on one filesystem report the same capacity and should not be added
+together. Both endpoints require the server token; the responses may reveal
+private names and metadata.
 
 ### Lookups
 
@@ -301,6 +398,67 @@ curl -H "Authorization: ******" \
   ([step-resume.md](step-resume.md)) continue from their last finished
   step. One HTTP server uses a state folder at a time; a second one refuses
   to start.
+
+### Verify a conversion before removing its source
+
+Conversion never removes its input. Submit `POST /v1/ops/bam/verify-conversion`
+with `{"conversion_job_id":"<id>"}` after a supported conversion job
+succeeds. The server uses its own job records, not paths or a manifest
+supplied by the client. A conversion and its verification must run in the
+same server session. CLI conversions and jobs from a prior server session
+have no usable receipt. The conversion records each source's identity before
+running and each output's afterward: absolute path, byte size, nanosecond
+mtime, filesystem identity and whole-file SHA-256. Files must be regular files
+at direct paths in allowed folders, not symlinks. Verification reads the files
+back and refuses any change.
+
+The verification job reports `result.details.verification`:
+
+| Conversion | What the server verifies | Can remove source? |
+| --- | --- | --- |
+| Whole BAM → CRAM or CRAM → BAM (`bam/to-cram`, `bam/to-bam`) | Both files pass `samtools quickcheck`. Their ordered sequence dictionaries, coordinate sort metadata and read groups (including sample names) agree. Both headers must carry matching contig MD5s (`M5`) verified against the actual local FASTA. The full ordered decoded alignment records must agree, including flags, names, coordinates, CIGARs, bases, qualities and typed tags. Auxiliary tag order, program history (`@PG`), reference URI and the derived BAM bin are not compared. The converted index must match a freshly rebuilt index and have no competing sidecar. | Yes, only if all checks pass. |
+| `bam/unalign` (FASTQ export) | Checks file identity, not equivalence: FASTQ cannot retain coordinates, all alignment records, or read groups. | No |
+| `bam/to-ubam` | Checks file identity only. uBAM discards mapped positions when the input is aligned; FASTQ lines also have fields a uBAM need not retain. | No |
+| `extract/bam-subset`, or conversion restricted to a region or gene | Checks file identity only. A subset never qualifies, even if it happens to contain every record. | No |
+
+An equivalent job reports `status: "equivalent"`, `removable: true`, the
+source, output and index identities, and `records` and `flag_counts` (counts
+by exact decimal SAM flag). A deliberately lossy operation reports
+`status: "not_equivalent"` and `removable: false`. Failed checks leave
+`removable: false` and fail the job. No job ID for a failed or ineligible
+verification can authorize removal.
+
+Server BAM → CRAM conversions store existing `MD` and `NM` tags, and compare
+the stored tags without asking the CRAM reader to fill in missing tags.
+CRAM → BAM compares against the same decoded records the conversion reads,
+including any `MD` or `NM` tags synthesized from the reference. A BAM with
+no original contig MD5s cannot prove it used the FASTA that now encodes the
+CRAM, even if its sequence names and lengths match, so keep that BAM.
+
+Only present removal after successful verification, and confirm the exact
+source path with the user first. Then send
+`POST /v1/ops/bam/remove-source` with
+`{"verification_job_id":"<verification job ID>","confirmed":true}`.
+The server must have been started with `--allow-destructive`. It refuses the
+operation if any job is being submitted, queued or running, and admits no other
+jobs until the move is complete. This also covers other HTTP and MCP servers
+using this version of WGS Extract under the same local account and user
+state folder. It rechecks the verified source, replacement,
+output index and local decoding reference files against the receipt;
+changed, missing or unverifiable files leave the source in place.
+The generic job `rerun` endpoint cannot repeat source removal.
+
+Removal moves only the original alignment into a private `.wgse-removed-*`
+folder beside it on the same filesystem; it does not permanently erase it
+or reclaim its space. Original indexes and other sidecars stay where they
+are. `result.details.removal.recovery_path` gives the path to move back if
+needed. WGS Extract never purges that folder. Cancellation is honored up to
+the move; once it starts, the job reports the outcome of the move. If the
+process is forcibly stopped, check the last progress message and the recovery
+folder before retrying. Avoid other programs writing to
+the files during verification or removal. If an external change is detected
+while moving the source, the job reports a failure and preserves the moved
+file in the recovery folder, even when it cannot restore the original name.
 
 ### Remote HTTP access
 

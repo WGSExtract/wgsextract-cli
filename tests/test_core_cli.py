@@ -54,7 +54,7 @@ def test_parse_thread_count_rejects_invalid(value):
 
 
 def test_config_threads_auto_becomes_none_default(temp_config):
-    temp_config.write_text('threads = "auto"\n')
+    temp_config.write_text('threads = "auto"\n', encoding="utf-8")
     config.reload_settings()
     cli_parser, base_parser = parser.build_parser()
 
@@ -83,7 +83,7 @@ def test_invalid_threads_flag_is_a_usage_error(temp_config):
 def test_invalid_config_threads_warns_and_allows_cli_override(
     temp_config, caplog, value
 ):
-    temp_config.write_text(f"threads = {value}\n")
+    temp_config.write_text(f"threads = {value}\n", encoding="utf-8")
     config.set_config_path(temp_config)
     config.reload_settings()
     cli_parser, base_parser = parser.build_parser()
@@ -103,7 +103,7 @@ def test_invalid_config_threads_warns_and_allows_cli_override(
 )
 @pytest.mark.parametrize("value", ['"false"', "0", "[]", "{}"])
 def test_boolean_config_settings_require_toml_booleans(temp_config, key, value):
-    temp_config.write_text(f"{key} = {value}\n")
+    temp_config.write_text(f"{key} = {value}\n", encoding="utf-8")
     with pytest.raises(WGSExtractError, match=rf"{key}.*TOML boolean"):
         config.load_config()
 
@@ -129,7 +129,7 @@ def test_boolean_config_settings_require_toml_booleans(temp_config, key, value):
     ],
 )
 def test_other_config_types_are_validated_at_load(temp_config, key, value, expected):
-    temp_config.write_text(f"{key} = {value}\n")
+    temp_config.write_text(f"{key} = {value}\n", encoding="utf-8")
     with pytest.raises(WGSExtractError, match=rf"{key}.*{expected}"):
         config.load_config()
 
@@ -140,7 +140,8 @@ def test_valid_config_types_preserve_values_and_defaults(temp_config):
         'ref = "~/reference.fa"\nvcf_input_paths = ["a.vcf", "b.vcf"]\n'
         "microarray_min_dp = 15\nqc_min_diploid_depth = 4\n"
         'qc_max_no_call_rate = 0.25\nnative_aligners = "OFF"\n'
-        "[dev]\ndownload_cache_ttl_seconds = 0\n"
+        "[dev]\ndownload_cache_ttl_seconds = 0\n",
+        encoding="utf-8",
     )
     loaded = config.load_config()
     assert loaded["atomic_outputs"] is False and loaded["keep_awake"] is True
@@ -153,7 +154,7 @@ def test_valid_config_types_preserve_values_and_defaults(temp_config):
     assert loaded["qc_min_diploid_depth"] == 4
     assert loaded["qc_max_no_call_rate"] == 0.25
     assert "quiet_mode" not in loaded
-    temp_config.write_text("")
+    temp_config.write_text("", encoding="utf-8")
     assert config.load_config() == {}
 
 
@@ -193,13 +194,13 @@ def test_param_config_key_must_name_a_setting():
 def test_old_top_level_dev_setting_names_its_dev_table(temp_config, caplog, key, moved):
     # Issue #823: developer and test settings moved into a [dev] table; an old
     # config must say where, not silently drop the setting.
-    temp_config.write_text(f"{key} = true\n")
+    temp_config.write_text(f"{key} = true\n", encoding="utf-8")
     with pytest.raises(WGSExtractError, match=rf"{key}.*\[dev\].*{moved} ="):
         config.load_config()
     assert "Unknown setting" not in caplog.text
     with pytest.raises(WGSExtractError, match=r"\[dev\]"):
         config.save_config({"cpu_threads": 4})
-    assert temp_config.read_text() == f"{key} = true\n"
+    assert temp_config.read_text(encoding="utf-8") == f"{key} = true\n"
 
 
 def test_typed_settings_read_the_loaded_config(temp_config, caplog):
@@ -207,7 +208,8 @@ def test_typed_settings_read_the_loaded_config(temp_config, caplog):
     temp_config.write_text(
         'threads = 6\nqc_min_diploid_depth = 8\nvcf_input_paths = ["~/a.vcf"]\n'
         'reference_library = "~/reflib"\n'
-        '[dev]\ndownload_cache = true\npet_r1_fastq = "~/r1.fq"\nreal_genome = 1\n'
+        '[dev]\ndownload_cache = true\npet_r1_fastq = "~/r1.fq"\nreal_genome = 1\n',
+        encoding="utf-8",
     )
     config.reload_settings()
     typed = config.typed_settings()
@@ -230,7 +232,7 @@ def test_typed_settings_reject_invalid_host_values(temp_config, monkeypatch):
 def test_typed_settings_read_invalid_config_threads_as_auto(temp_config, value):
     # PR #934 review: typed settings returned cpu_threads = 0 or "max" as-is
     # instead of the documented auto fallback.
-    temp_config.write_text(f"cpu_threads = {value}\n")
+    temp_config.write_text(f"cpu_threads = {value}\n", encoding="utf-8")
     config.reload_settings()
     assert config.typed_settings().cpu_threads == "auto"
 
@@ -238,9 +240,9 @@ def test_typed_settings_read_invalid_config_threads_as_auto(temp_config, value):
 def test_save_config_writes_and_clears_the_dev_table(temp_config):
     # PR #934 review: save_config silently dropped [dev] updates, which were
     # writable as top-level dev_* settings before the move.
-    temp_config.write_text('[dev]\npet_r2_fastq = "/r2.fq"\n')
+    temp_config.write_text('[dev]\npet_r2_fastq = "/r2.fq"\n', encoding="utf-8")
     config.save_config({"dev": {"download_cache": True, "pet_r1_fastq": "~/r1.fq"}})
-    dev = tomllib.loads(temp_config.read_text())["dev"]
+    dev = tomllib.loads(temp_config.read_text(encoding="utf-8"))["dev"]
     assert dev == {
         "pet_r2_fastq": "/r2.fq",
         "download_cache": True,
@@ -250,10 +252,13 @@ def test_save_config_writes_and_clears_the_dev_table(temp_config):
 
     with pytest.raises(WGSExtractError, match=r"dev\.download_cache.*boolean"):
         config.save_config({"dev": {"download_cache": "yes"}})
-    assert tomllib.loads(temp_config.read_text())["dev"]["download_cache"] is True
+    assert (
+        tomllib.loads(temp_config.read_text(encoding="utf-8"))["dev"]["download_cache"]
+        is True
+    )
 
     config.save_config({"dev": None})
-    assert "dev" not in tomllib.loads(temp_config.read_text())
+    assert "dev" not in tomllib.loads(temp_config.read_text(encoding="utf-8"))
     assert config.typed_settings().dev.download_cache is False
 
 
@@ -266,7 +271,7 @@ def test_save_config_names_the_dev_table_for_old_dev_keys(temp_config):
 
 
 def test_config_threads_retains_supported_numeric_string(temp_config):
-    temp_config.write_text('cpu_threads = "4"\n')
+    temp_config.write_text('cpu_threads = "4"\n', encoding="utf-8")
     config.reload_settings()
     assert config.settings["cpu_threads"] == "4"
     cli_parser, base_parser = parser.build_parser()
@@ -275,19 +280,19 @@ def test_config_threads_retains_supported_numeric_string(temp_config):
 
 
 def test_save_config_rejects_invalid_types_before_publication(temp_config):
-    temp_config.write_text("atomic_outputs = false\n")
+    temp_config.write_text("atomic_outputs = false\n", encoding="utf-8")
     config.reload_settings()
     with pytest.raises(WGSExtractError, match="atomic_outputs.*TOML boolean"):
         config.save_config({"atomic_outputs": "false"})
-    assert temp_config.read_text() == "atomic_outputs = false\n"
+    assert temp_config.read_text(encoding="utf-8") == "atomic_outputs = false\n"
     assert config.settings["atomic_outputs"] is False
 
 
 def test_save_config_rejects_invalid_threads_before_publication(temp_config):
-    temp_config.write_text("threads = 4\n")
+    temp_config.write_text("threads = 4\n", encoding="utf-8")
     with pytest.raises(WGSExtractError, match="cpu_threads.*positive TOML integer"):
         config.save_config({"cpu_threads": "max"})
-    assert temp_config.read_text() == "threads = 4\n"
+    assert temp_config.read_text(encoding="utf-8") == "threads = 4\n"
 
 
 @pytest.mark.parametrize("command", [["--version"], ["help"], ["config"], ["info"]])
@@ -295,7 +300,7 @@ def test_config_load_errors_are_one_line_without_traceback(tmp_path, capsys, com
     from wgsextract_cli.main import main
 
     path = tmp_path / "bad.toml"
-    path.write_text('keep_awake = "false"\n')
+    path.write_text('keep_awake = "false"\n', encoding="utf-8")
     with pytest.raises(SystemExit) as exc:
         main(["--config", str(path), *command])
     assert exc.value.code == 1
@@ -317,21 +322,28 @@ def test_startup_selects_alternate_config_before_validating_default(
     default = config.get_config_path()
     assert default.is_relative_to(home)
     default.parent.mkdir(parents=True, exist_ok=True)
-    default.write_text('atomic_outputs = "false"\n')
+    default.write_text('atomic_outputs = "false"\n', encoding="utf-8")
     alternate = tmp_path / "alternate.toml"
-    alternate.write_text("atomic_outputs = false\nkeep_awake = false\n")
+    alternate.write_text(
+        "atomic_outputs = false\nkeep_awake = false\n", encoding="utf-8"
+    )
     command = [sys.executable, "-m", "wgsextract_cli.main"]
 
     selected = subprocess.run(
         [*command, "--config", str(alternate), "help"],
         capture_output=True,
         text=True,
+        encoding="utf-8",
         check=False,
     )
     assert selected.returncode == 0, selected.stderr
     assert "COMMAND TREE:" in selected.stdout
     rejected = subprocess.run(
-        [*command, "help"], capture_output=True, text=True, check=False
+        [*command, "help"],
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        check=False,
     )
     assert rejected.returncode != 0
     assert "atomic_outputs" in rejected.stderr and "TOML boolean" in rejected.stderr
@@ -364,6 +376,7 @@ def test_1214_cli_rejects_malformed_toml(
         [sys.executable, "-m", "wgsextract_cli.main", *options, "help"],
         capture_output=True,
         text=True,
+        encoding="utf-8",
         check=False,
     )
 
@@ -375,14 +388,14 @@ def test_1214_cli_rejects_malformed_toml(
 
 
 def test_save_config_clears_aliases_of_cleared_key(temp_config):
-    temp_config.write_text('reflib = "/old/reference"\nthreads = 4\n')
+    temp_config.write_text('reflib = "/old/reference"\nthreads = 4\n', encoding="utf-8")
     config.reload_settings()
     assert config.settings["reference_library"] == "/old/reference"
 
     config.save_config({"reference_library": None})
 
     assert "reference_library" not in config.settings
-    assert "reflib" not in temp_config.read_text()
+    assert "reflib" not in temp_config.read_text(encoding="utf-8")
     assert config.settings["cpu_threads"] == 4
 
 
@@ -459,7 +472,7 @@ def test_command_echo_and_streamed_stderr_redact_urls_but_execute_original(
             [sys.executable, "-c", script, url, str(received)],
             redact_output_urls=True,
         )
-    assert received.read_text() == url
+    assert received.read_text(encoding="utf-8") == url
     diagnostics = (
         caplog.text + capsys.readouterr().err + str(error.value) + str(recorded)
     )
@@ -652,7 +665,7 @@ def test_config_path_from_argv(argv, expected):
 
 def test_config_flag_reads_and_saves_only_that_file(tmp_path):
     own = tmp_path / "own.toml"
-    own.write_text('output_directory = "/from/own/config"\n')
+    own.write_text('output_directory = "/from/own/config"\n', encoding="utf-8")
     user_config = config.get_config_path()
     user_config.unlink()
     try:
@@ -664,18 +677,19 @@ def test_config_flag_reads_and_saves_only_that_file(tmp_path):
     finally:
         config.set_config_path(None)
         config.reload_settings()
-    assert "reference_library" in own.read_text()
+    assert "reference_library" in own.read_text(encoding="utf-8")
     assert not user_config.exists()
 
 
 def test_config_flag_reaches_the_cli(tmp_path):
     own = tmp_path / "own.toml"
     outdir = tmp_path / "from-own-config"
-    own.write_text(f"output_directory = '{outdir}'\n")
+    own.write_text(f"output_directory = '{outdir}'\n", encoding="utf-8")
     result = subprocess.run(
         [sys.executable, "-m", "wgsextract_cli.main", "--config", str(own), "config"],
         capture_output=True,
         text=True,
+        encoding="utf-8",
         check=True,
     )
     assert f"Config File:      {own.resolve()}" in result.stdout

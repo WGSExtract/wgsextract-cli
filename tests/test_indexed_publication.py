@@ -139,6 +139,7 @@ def _lowercase_vcf(path):
         "##fileformat=VCFv4.2\n##contig=<ID=chr1,length=100>\n"
         "#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\n"
         "chr1\t10\t.\ta\tc\t.\tPASS\t.\n",
+        encoding="utf-8",
         newline="\n",
     )
     return path

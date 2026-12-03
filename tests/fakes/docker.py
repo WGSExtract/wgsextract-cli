@@ -173,7 +173,7 @@ class FakeDocker:
         python_tool(bindir, "docker", header + _FAKE_DOCKER)
 
     def _save(self) -> None:
-        (self.root / "state.json").write_text(json.dumps(self._state))
+        (self.root / "state.json").write_text(json.dumps(self._state), encoding="utf-8")
 
     def set(self, **answers: object) -> None:
         self._state.update(answers)
@@ -200,7 +200,7 @@ class FakeDocker:
     def keep_running(self, name: str, label: str | None) -> None:
         """List container ``name`` as running, as if its wgsextract was killed."""
         (self.root / "running" / name).write_text(
-            json.dumps({"label": label, "pid": 0})
+            json.dumps({"label": label, "pid": 0}), encoding="utf-8"
         )
 
     def stop(self, name: str) -> None:
@@ -210,7 +210,7 @@ class FakeDocker:
         """Its ``cmd`` (run, kill, info, ...) commands, or all of them."""
         log = self.root / "docker.jsonl"
         records = (
-            [json.loads(line) for line in log.read_text().splitlines()]
+            [json.loads(line) for line in log.read_text(encoding="utf-8").splitlines()]
             if log.exists()
             else []
         )

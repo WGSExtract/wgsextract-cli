@@ -65,7 +65,8 @@ def test_1591_default_cli_commands_never_attempt_network(tmp_path: Path) -> None
         '##FORMAT=<ID=DP,Number=1,Type=Integer,Description="Depth">\n'
         '##FORMAT=<ID=GQ,Number=1,Type=Integer,Description="Genotype quality">\n'
         "#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\tFORMAT\tfake\n"
-        "chr1\t20\trsFake\tA\tG\t50\tPASS\t.\tGT:DP:GQ\t0/1:30:60\n"
+        "chr1\t20\trsFake\tA\tG\t50\tPASS\t.\tGT:DP:GQ\t0/1:30:60\n",
+        encoding="utf-8",
     )
     fasta = write_fasta(
         tmp_path / "reference" / "genomes" / "hg19.fa",
@@ -75,9 +76,9 @@ def test_1591_default_cli_commands_never_attempt_network(tmp_path: Path) -> None
     library = fasta.parent.parent
     templates = library / "microarray" / "raw_file_templates" / "body"
     templates.mkdir(parents=True)
-    (templates / "FTDNA_V1_Affy.csv").write_text("rsFake,1,20,\n")
+    (templates / "FTDNA_V1_Affy.csv").write_text("rsFake,1,20,\n", encoding="utf-8")
     table = tmp_path / "chips.tab"
-    table.write_text("chr1\t20\trsFake\n")
+    table.write_text("chr1\t20\trsFake\n", encoding="utf-8")
     run_command([get_tool_path("bgzip"), "-f", str(table)])
     targets = tmp_path / "chips.tab.gz"
     run_command([get_tool_path("tabix"), "-s1", "-b2", "-e2", str(targets)])
@@ -160,7 +161,9 @@ finally:
     assert "hg18ToHg19.over.chain.gz" in run.stderr and "--download" in run.stderr
     output = tmp_path / "WGSEv6"
     assert (output / "fake_mtDNA.bam").is_file()
-    assert "rsFake\t1\t20\tAG" in (output / "fake_CombinedKit.txt").read_text()
+    assert "rsFake\t1\t20\tAG" in (output / "fake_CombinedKit.txt").read_text(
+        encoding="utf-8"
+    )
     assert (tmp_path / "fake_personal_report.html").is_file()
 
 
@@ -173,9 +176,12 @@ def test_1052_default_inspection_and_extraction_use_real_tools_offline(
         "@HD\tVN:1.6\tSO:coordinate\n"
         "@SQ\tSN:chr1\tLN:1000\n@SQ\tSN:chrM\tLN:16569\n"
         "fake1\t0\tchr1\t1\t60\t4M\t*\t0\t0\tACGT\tIIII\n"
-        "fakeMT\t0\tchrM\t1\t60\t4M\t*\t0\t0\tACGT\tIIII\n"
+        "fakeMT\t0\tchrM\t1\t60\t4M\t*\t0\t0\tACGT\tIIII\n",
+        encoding="utf-8",
     )
-    bam = sam_to_bam(sam.read_text().splitlines(), tmp_path / "fake.bam")
+    bam = sam_to_bam(
+        sam.read_text(encoding="utf-8").splitlines(), tmp_path / "fake.bam"
+    )
     info = api.info.info(api.InfoParams(input=Path(bam), outdir=tmp_path))
     assert info.exit_code == 0
     extracted = api.extract.mt_bam(
@@ -327,7 +333,8 @@ def test_1052_missing_ancestry_names_data_and_confirmation_without_connecting(
     sample.write_text(
         "##fileformat=VCFv4.2\n"
         "#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\tFORMAT\tfake\n"
-        "1\t10\t.\tA\tG\t50\tPASS\t.\tGT\t0/1\n"
+        "1\t10\t.\tA\tG\t50\tPASS\t.\tGT\t0/1\n",
+        encoding="utf-8",
     )
     result = api.qc.ancestry(
         api.QcAncestryParams(
@@ -422,6 +429,7 @@ def test_1052_subprocess_extraction_works_in_a_network_namespace(
         ],
         capture_output=True,
         text=True,
+        encoding="utf-8",
     )
     assert run.returncode == 0, run.stderr
     assert (tmp_path / "fake_mtDNA.bam").is_file()
@@ -440,7 +448,7 @@ def test_1052_runtime_launcher_never_resolves_or_uses_an_uninstalled_environment
         '[workspace]\nname = "offline-1052"\nversion = "0.1.0"\n'
         'channels = []\nplatforms = ["linux-64", "linux-aarch64"]\n'
     )
-    manifest.write_text(original)
+    manifest.write_text(original, encoding="utf-8")
     env = {
         key: value
         for key, value in os.environ.items()
@@ -457,6 +465,7 @@ def test_1052_runtime_launcher_never_resolves_or_uses_an_uninstalled_environment
         env=env,
         capture_output=True,
         text=True,
+        encoding="utf-8",
         check=True,
         timeout=30,
     )
@@ -472,6 +481,7 @@ def test_1052_runtime_launcher_never_resolves_or_uses_an_uninstalled_environment
         env=env,
         capture_output=True,
         text=True,
+        encoding="utf-8",
         check=True,
         timeout=30,
     )
@@ -482,7 +492,8 @@ def test_1052_runtime_launcher_never_resolves_or_uses_an_uninstalled_environment
             "channels = []",
             'channels = ["https://example.invalid/privacy-channel"]',
         )
-        + '\n[dependencies]\nprivacy-network-sentinel = "*"\n'
+        + '\n[dependencies]\nprivacy-network-sentinel = "*"\n',
+        encoding="utf-8",
     )
     launcher = (
         Path(__file__).parents[1]
@@ -501,6 +512,7 @@ def test_1052_runtime_launcher_never_resolves_or_uses_an_uninstalled_environment
         env=env,
         capture_output=True,
         text=True,
+        encoding="utf-8",
         timeout=30,
     )
     assert run.returncode == 0, run.stderr
@@ -508,7 +520,7 @@ def test_1052_runtime_launcher_never_resolves_or_uses_an_uninstalled_environment
     assert lock.read_bytes() == before
     (project / ".pixi/envs/default/conda-meta/pixi").unlink()
     refused = subprocess.run(
-        command, env=env, capture_output=True, text=True, timeout=30
+        command, env=env, capture_output=True, text=True, encoding="utf-8", timeout=30
     )
     assert refused.returncode == 127
     assert "setup" in refused.stderr.lower()

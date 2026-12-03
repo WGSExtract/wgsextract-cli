@@ -39,7 +39,7 @@ def hk(tmp_path, monkeypatch):
     module.WIN = module.WIN_DIRS[0]  # the ARM64 images, which most tests use
     bindir = tmp_path / "bin"
     python_tool(bindir, "ps", f"print(open({str(bindir / 'ps.txt')!r}).read())")
-    (bindir / "ps.txt").write_text("")
+    (bindir / "ps.txt").write_text("", encoding="utf-8")
     # Shadows the OrbStack fallback, so a developer's daemon is never reached.
     python_tool(bindir, "docker", "import sys; sys.exit(1)")
     module.ps_lines = bindir / "ps.txt"
@@ -108,7 +108,8 @@ def test_leftovers_of_killed_runs_go_unless_still_running(hk):
     qmp = make(Path(tempfile.gettempdir()) / "wgse-qmp-abc", 0.1)
     live_qmp = make(Path(tempfile.gettempdir()) / "wgse-qmp-live", 0.1)
     hk.ps_lines.write_text(
-        f"qemu -drive file={live}/disk.qcow2 -qmp unix:{live_qmp},server\n"
+        f"qemu -drive file={live}/disk.qcow2 -qmp unix:{live_qmp},server\n",
+        encoding="utf-8",
     )
 
     hk.collect_garbage(verbose=False)

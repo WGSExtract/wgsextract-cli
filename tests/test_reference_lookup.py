@@ -85,7 +85,8 @@ def orphan_cram(tmp_path: Path) -> Path:
     ]
     sam.write_text(
         "\n".join(["@HD\tVN:1.6\tSO:coordinate", "@SQ\tSN:chr1\tLN:2000", *reads])
-        + "\n"
+        + "\n",
+        encoding="utf-8",
     )
     cram = tmp_path / "reads.cram"
     samtools = get_tool_path("samtools")
@@ -251,7 +252,7 @@ def test_a_local_reference_cache_in_ref_path_still_decodes(
     cache = tmp_path / "cache"
     cache.mkdir()
     md5 = hashlib.md5(SEQUENCE.encode()).hexdigest()
-    (cache / md5).write_text(SEQUENCE)
+    (cache / md5).write_text(SEQUENCE, encoding="utf-8")
     remote = _server_url(reference_server)
     monkeypatch.setenv("REF_PATH", f"{remote}{os.pathsep}{cache}/%s")
 

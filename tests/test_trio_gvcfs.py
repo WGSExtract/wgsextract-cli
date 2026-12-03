@@ -67,7 +67,7 @@ def test_1899_gvcf_parent_block_covers_child_site_even_without_alt_declaration(
     genotypes = subprocess.run(
         [bcftools, "query", "-f", "[%GT ]\n",
          str(out / "trio_denovo.vcf.gz")],
-        capture_output=True, text=True, check=True,
+        capture_output=True, text=True, encoding="utf-8", check=True,
     ).stdout.split()  # fmt: skip
     assert genotypes[:2] == ["0/1", "0/0"]
 

@@ -37,9 +37,9 @@ def make_data(root: Path) -> Path:
     folder.mkdir(parents=True)
     # The yfull modules' layout (one root here): tree.json and
     # <build>/new_positions*.txt.
-    (root / "tree.json").write_text(json.dumps(tree))
+    (root / "tree.json").write_text(json.dumps(tree), encoding="utf-8")
     for name in ("tree", "yfull_v10_tree", "ftdna_tree", "isogg_tree"):
-        (folder / f"{name}.json").write_text(json.dumps(tree))
+        (folder / f"{name}.json").write_text(json.dumps(tree), encoding="utf-8")
     for name in (
         "major_tables",
         "yfull_v10_major_tables",
@@ -48,10 +48,10 @@ def make_data(root: Path) -> Path:
     ):
         tables = folder / name
         tables.mkdir()
-        (tables / "Intermediates.txt").write_text("R\nC\n")
+        (tables / "Intermediates.txt").write_text("R\nC\n", encoding="utf-8")
         for hg in ("R", "R1", "R1b"):
-            (tables / f"{hg}_int.txt").write_text("R\tD\nC\tA\n")
-        (tables / "C_int.txt").write_text("R\tA\nC\tD\n")
+            (tables / f"{hg}_int.txt").write_text("R\tD\nC\tA\n", encoding="utf-8")
+        (tables / "C_int.txt").write_text("R\tA\nC\tD\n", encoding="utf-8")
     for build in ("hg19", "hg38", "t2t"):
         (root / build).mkdir()
         for name in (
@@ -62,7 +62,7 @@ def make_data(root: Path) -> Path:
             f"isogg_positions_{build}",
             f"yfull_v10_positions_{build}",
         ):
-            (root / build / f"{name}.txt").write_text(MARKERS)
+            (root / build / f"{name}.txt").write_text(MARKERS, encoding="utf-8")
     # Synthetic tables have no polarity reversals; still bind their audit to
     # the exact tables, like the separately downloaded production module.
     (root / "polarity.json").write_text(
@@ -83,7 +83,8 @@ def make_data(root: Path) -> Path:
                     for build in ("hg19", "hg38", "t2t")
                 },
             }
-        )
+        ),
+        encoding="utf-8",
     )
     return root
 

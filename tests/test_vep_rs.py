@@ -72,7 +72,8 @@ def _variation_inputs(folder: Path) -> list[str]:
             '##INFO=<ID=TSA,Number=1,Type=String,Description="TSA">\n'
             + _ENSEMBL_VCF_HEADER
             + "#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\n"
-            + records
+            + records,
+            encoding="utf-8",
         )
         run_command([get_tool_path("bgzip") or "bgzip", "-f", str(plain)])
         run_command([get_tool_path("bcftools") or "bcftools", "index", f"{plain}.gz"])
@@ -147,7 +148,7 @@ def vep_rs_cache(tmp_path) -> Path:
 
 def _input(tmp_path: Path) -> str:
     plain = tmp_path / "in.vcf"
-    plain.write_text(_VCF)
+    plain.write_text(_VCF, encoding="utf-8")
     return bgzip_index(plain)
 
 
@@ -156,7 +157,7 @@ def _csq(vcf_gz: str) -> dict[int, dict[str, str]]:
     name from the header as the variant table reads it."""
     fields: list[str] = []
     out = {}
-    with gzip.open(vcf_gz, "rt") as f:
+    with gzip.open(vcf_gz, "rt", encoding="utf-8") as f:
         for line in f:
             if line.startswith("##INFO=<ID=CSQ"):
                 fields = line.split("Format: ")[1].split('"')[0].split("|")
@@ -197,7 +198,7 @@ def test_vep_rs_annotates_and_feeds_the_variant_table(tmp_path, vep_rs_cache):
 
     table = api.vcf.table(api.VcfTableParams(input=Path(annotated), outdir=out))
     rows = next(o.path for o in table.outputs if o.path.endswith(".tsv"))
-    text = Path(rows).read_text()
+    text = Path(rows).read_text(encoding="utf-8")
     assert "TINY1" in text and "missense_variant" in text
 
 
@@ -217,7 +218,7 @@ def test_1622_exports_residue_overlap_from_native_vep_rs_cache(tmp_path: Path) -
     )
     table = api.vcf.table(api.VcfTableParams(input=out / "in_vep.vcf.gz", outdir=out))
     tsv = next(o.path for o in table.outputs if o.role == "variant_table")
-    with open(tsv, newline="") as stream:
+    with open(tsv, encoding="utf-8", newline="") as stream:
         coding, intronic = csv.DictReader(stream, delimiter="\t")
     assert (coding["protein_position"], coding["protein_position_end"]) == ("2", "2")
     assert coding["domains"] == "Pfam:PF00102"
@@ -248,7 +249,7 @@ def test_1354_vep_rs_frequencies_are_1000_genomes_never_gnomad(tmp_path):
 
     table = api.vcf.table(api.VcfTableParams(input=Path(annotated), outdir=out))
     tsv = next(o.path for o in table.outputs if o.path.endswith(".tsv"))
-    with open(tsv, newline="") as f:
+    with open(tsv, encoding="utf-8", newline="") as f:
         rows = {r["pos"]: r for r in csv.DictReader(f, delimiter="\t")}
     assert (rows["1014"]["gnomad_af"], rows["1014"]["kg_af"]) == ("", "0.0755")
     assert (rows["1150"]["kg_af"], rows["1150"]["max_af"]) == ("0.4964", "0.6")
@@ -348,7 +349,9 @@ def test_verify_accepts_a_built_cache_and_catches_a_changed_file(
     assert result.metrics["missing_chromosomes"] == 24
 
     shard = next((vep_rs_cache / "transcripts" / "1").iterdir())
-    shard.write_text(shard.read_text().replace("TINY1", "TINY2"))
+    shard.write_text(
+        shard.read_text(encoding="utf-8").replace("TINY1", "TINY2"), encoding="utf-8"
+    )
     result = api.vep.verify(params, check=False)
     assert result.status != "ok"
     assert result.metrics["damaged_files"] == 1
@@ -361,7 +364,7 @@ def test_verify_fails_on_an_empty_or_escaping_manifest(
 ):
     """Copilot review on #626: a truncated or hostile CHECKSUMS.sha256 must not
     pass as a verified cache."""
-    (vep_rs_cache / "CHECKSUMS.sha256").write_text(manifest)
+    (vep_rs_cache / "CHECKSUMS.sha256").write_text(manifest, encoding="utf-8")
 
     result = api.vep.verify(
         VepVerifyParams(engine="vep-rs", vep_cache=vep_rs_cache.parents[2]),
@@ -706,7 +709,7 @@ def test_download_builds_a_chm13_cache_that_vep_run_annotates_with(
 
     # A CHM13 VCF, known by its chr1 length: no --assembly needed.
     vcf = tmp_path / "chm13.vcf"
-    vcf.write_text(_VCF.replace("length=3000", "length=248387328"))
+    vcf.write_text(_VCF.replace("length=3000", "length=248387328"), encoding="utf-8")
     run = api.vep.run(
         VepRunParams(input=Path(bgzip_index(vcf)), vep_cache=tmp_path / "c")
     )

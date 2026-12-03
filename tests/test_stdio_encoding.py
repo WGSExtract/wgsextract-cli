@@ -47,3 +47,26 @@ print("\u2139\ufe0f: done")
         check=True,
     )
     assert run.stdout == f"ℹ️: done{os.linesep}".encode()
+
+
+def test_1926_tool_pipes_decode_utf8_under_a_non_utf8_locale() -> None:
+    script = r"""
+import subprocess
+import sys
+
+from wgsextract_cli.core.utils import popen, run_command
+
+command = [sys.executable, "-c", r"import sys; sys.stdout.buffer.write(b'caf\xc3\xa9\n')"]
+assert run_command(command, capture_output=True).stdout == "caf\u00e9\n"
+with popen(command, stdout=subprocess.PIPE, text=True) as process:
+    assert process.communicate(timeout=10)[0] == "caf\u00e9\n"
+    assert process.returncode == 0
+"""
+    run = subprocess.run(
+        [sys.executable, "-X", "utf8=0", "-c", script],
+        env=dict(os.environ, LC_ALL="C", PYTHONCOERCECLOCALE="0"),
+        capture_output=True,
+        encoding="utf-8",
+        timeout=30,
+    )
+    assert run.returncode == 0, run.stderr

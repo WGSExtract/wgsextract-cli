@@ -174,7 +174,9 @@ def test_1183_a_cram_without_its_genome_names_the_explicit_download(
     library = tmp_path / "reference"
     (library / "genomes").mkdir(parents=True)
     config = tmp_path / "config.toml"
-    config.write_text(f"reference_library = {json.dumps(str(library))}\n")
+    config.write_text(
+        f"reference_library = {json.dumps(str(library))}\n", encoding="utf-8"
+    )
     cram = _cram(tmp_path, HS37D5_LIKE)
 
     code, details = ready(capsys, "--config", str(config), "info", "--input", cram)
@@ -298,7 +300,9 @@ def test_1183_checking_a_genome_command_line_writes_nothing_in_its_folder(
     shutil.copy(sample.bam, genome / "a.bam")
     shutil.copy(f"{sample.bam}.bai", genome / "a.bam.bai")
     config = tmp_path / "config.toml"
-    config.write_text(f"mygenomes_library = {json.dumps(str(genome.parent))}\n")
+    config.write_text(
+        f"mygenomes_library = {json.dumps(str(genome.parent))}\n", encoding="utf-8"
+    )
 
     code, details = ready(
         capsys, "--config", str(config), "bam", "identify", "--genome", "A"
@@ -315,10 +319,11 @@ def vcf_and_clinvar(tmp_path):
     vcf.write_text(
         "##fileformat=VCFv4.2\n##contig=<ID=chr1,length=3000>\n"
         "#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\n"
-        "chr1\t1000\t.\tT\tA\t50\tPASS\t.\n"
+        "chr1\t1000\t.\tT\tA\t50\tPASS\t.\n",
+        encoding="utf-8",
     )
     clinvar = tmp_path / "clinvar.vcf"
-    clinvar.write_text(vcf.read_text())
+    clinvar.write_text(vcf.read_text(encoding="utf-8"), encoding="utf-8")
     return vcf, clinvar
 
 
@@ -394,14 +399,14 @@ def test_1183_a_reference_with_other_sequences_of_the_same_lengths_is_incompatib
     ).stdout.splitlines()
     header.write_text(
         "\n".join(f"{line}\tM5:{'b' * 32}" if line.startswith("@SQ") else line
-                  for line in lines) + "\n"
+                  for line in lines) + "\n", encoding="utf-8"
     )  # fmt: skip
     bam = Path(sample.bam).with_name("m5.bam")
     with open(bam, "wb") as out:
         run_command(["samtools", "reheader", str(header), sample.bam], stdout=out)
     run_command(["samtools", "index", str(bam)])
     Path(reference_dict_path(sample.ref)).write_text(
-        f"@HD\tVN:1.0\n@SQ\tSN:chr1\tLN:3000\tM5:{'a' * 32}\n"
+        f"@HD\tVN:1.0\n@SQ\tSN:chr1\tLN:3000\tM5:{'a' * 32}\n", encoding="utf-8"
     )
 
     code, details = ready(

@@ -259,7 +259,7 @@ def test_1153_cli_repair_hint_keeps_selected_ref_and_config(
 ) -> None:
     config = tmp_path / "selected config.toml"
     library = tmp_path / "library with 'quotes'"
-    config.write_text("")
+    config.write_text("", encoding="utf-8")
     with pytest.raises(SystemExit):
         main(["--config", str(config), "--ref", str(library), "ref", "cytobands"])
     error = capsys.readouterr().err
@@ -274,11 +274,12 @@ def test_1153_default_library_ignores_configured_external_fasta(
     library = tmp_path / "library"
     fasta = tmp_path / "external" / "reference.fa"
     fasta.parent.mkdir()
-    fasta.write_text(">chr1\nACGT\n")
+    fasta.write_text(">chr1\nACGT\n", encoding="utf-8")
     config = tmp_path / "config.toml"
     config.write_text(
         f"reference_library = {json.dumps(str(library))}\n"
-        f"reference_fasta = {json.dumps(str(fasta))}\n"
+        f"reference_fasta = {json.dumps(str(fasta))}\n",
+        encoding="utf-8",
     )
     with api.scoped_config(config), serving(data=None) as server:
         source(monkeypatch, server, "hg38", gzip.compress(table("hg38"), mtime=0))

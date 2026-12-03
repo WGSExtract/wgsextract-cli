@@ -179,7 +179,7 @@ def estimate_alignment(
             complete = False
             if checkpoint.is_file():
                 try:
-                    saved_parts = json.loads(checkpoint.read_text())
+                    saved_parts = json.loads(checkpoint.read_text(encoding="utf-8"))
                     complete = (
                         isinstance(saved_parts, dict)
                         and saved_parts.get("complete") is True

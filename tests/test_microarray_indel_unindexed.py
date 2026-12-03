@@ -20,7 +20,7 @@ def test_cli_prepares_unindexed_sources_without_changing_originals(
         microarray, "_template_search_roots", lambda *a: [str(tmp_path)]
     )
     plain_target = tmp_path / "targets.tsv"
-    plain_target.write_text("chr1\t700\tC\n")
+    plain_target.write_text("chr1\t700\tC\n", encoding="utf-8")
     target = tmp_path / "targets.tsv.gz"
     with target.open("wb") as stream:
         run_command(["bgzip", "-c", str(plain_target)], stdout=stream)
@@ -32,7 +32,8 @@ def test_cli_prepares_unindexed_sources_without_changing_originals(
         '##FORMAT=<ID=DP,Number=1,Type=Integer,Description="Depth">\n'
         '##FORMAT=<ID=GQ,Number=1,Type=Integer,Description="Quality">\n'
         "#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\tFORMAT\tsample\n"
-        "1\t700\t.\tCGT\tC\t.\tPASS\t.\tGT:DP:GQ\t0/1:30:60\n"
+        "1\t700\t.\tCGT\tC\t.\tPASS\t.\tGT:DP:GQ\t0/1:30:60\n",
+        encoding="utf-8",
     )
     if kind != "vcf":
         binary = source.with_suffix("." + kind)
@@ -60,7 +61,7 @@ def test_cli_prepares_unindexed_sources_without_changing_originals(
         "--outdir",
         str(out),
     )
-    exported = next(out.glob("*23andMe_V4.txt")).read_text()
+    exported = next(out.glob("*23andMe_V4.txt")).read_text(encoding="utf-8")
     assert exported.rstrip().endswith("rsProbe\t1\t700\tDI")
     assert source.read_bytes() == original
     if kind != "vcf.gz":  # a bgzipped VCF is indexed beside itself

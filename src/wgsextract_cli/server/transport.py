@@ -23,9 +23,96 @@ class Error(TypedDict):
     error: ErrorDetail
 
 
+class Capabilities(TypedDict):
+    architecture: str | None
+    logical_cpus: int | None
+    memory_bytes: int | None
+    gpu: str | None
+
+
+class DiagnosticRequired(TypedDict):
+    code: str
+    field: str
+    severity: Literal["error", "warning"]
+    message: str
+
+
+class Diagnostic(DiagnosticRequired, total=False):
+    repair_op: str
+
+
+class Estimate(TypedDict):
+    ready: bool
+    diagnostics: list[Diagnostic]
+    steps: list[str]
+    memory_bytes: int | None
+    output_bytes: int | None
+    temp_bytes: int | None
+    download_bytes: int | None
+    uncertainty: list[str]
+
+
 class Health(TypedDict):
     ok: bool
     version: str
+
+
+GenomeKind = Literal["BAM", "CRAM", "VCF", "gVCF", "FASTQ", "RAW"]
+
+
+class LibraryFileRequired(TypedDict):
+    id: str
+    name: str
+    kind: GenomeKind
+    size_bytes: int
+    status: Literal["ready"]
+
+
+class LibraryFile(LibraryFileRequired, total=False):
+    build: str
+    depth: float
+    sex: str
+
+
+class LibraryPerson(TypedDict):
+    id: str
+    name: str
+    files: list[LibraryFile]
+
+
+class Library(TypedDict):
+    people: list[LibraryPerson]
+    unassigned: list[LibraryFile]
+    truncated: bool
+
+
+class LibraryDisk(TypedDict):
+    id: str
+    name: str
+    free_bytes: int
+    total_bytes: int
+    reserved_bytes: int
+
+
+class LibraryDisks(TypedDict):
+    disks: list[LibraryDisk]
+
+
+class BrowseEntry(TypedDict):
+    root: str
+    path: str
+    name: str
+    kind: GenomeKind | Literal["directory"]
+
+
+class LibraryBrowse(TypedDict):
+    entries: list[BrowseEntry]
+    truncated: bool
+
+
+class LibraryRegistration(TypedDict):
+    person_id: str
+    file_id: str
 
 
 class Index(TypedDict):
@@ -81,6 +168,12 @@ class JobProgress(TypedDict, total=False):
     stage: str
     message: str
     fraction: float
+    fraction_scope: Literal["job", "step"]
+    step: str
+    step_status: Literal["planned", "running", "skipped", "succeeded", "failed"]
+    bytes_done: int
+    bytes_total: int
+    eta_s: float
 
 
 class JobEventRequired(TypedDict):

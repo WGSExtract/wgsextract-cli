@@ -20,9 +20,9 @@ from wgsextract_cli.core.utils import run_command
 def test_761_cached_genomes_and_indexes_are_private_writable_copies(tmp_path):
     first = write_fasta(tmp_path / "first.fa", {"chr1": "ACGT"})
     second = write_fasta(tmp_path / "second.fa", {"chr1": "ACGT"})
-    first.write_text("changed")
+    first.write_text("changed", encoding="utf-8")
     Path(str(first) + ".fai").unlink()
-    assert second.read_text() == ">chr1\nACGT\n"
+    assert second.read_text(encoding="utf-8") == ">chr1\nACGT\n"
     assert (
         run_command(
             ["samtools", "faidx", str(second), "chr1:2-3"], capture_output=True

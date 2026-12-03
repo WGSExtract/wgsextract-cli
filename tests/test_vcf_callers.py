@@ -172,7 +172,7 @@ def test_gatk_calls_the_snp_from_a_regional_cram(genome, tmp_path):
     ref_dir = tmp_path / "ref"
     ref_dir.mkdir()
     ref = ref_dir / "ref.fa"
-    ref.write_text(Path(genome.ref).read_text())
+    ref.write_text(Path(genome.ref).read_text(encoding="utf-8"), encoding="utf-8")
     run_command(["samtools", "faidx", str(ref)])
     outdir = tmp_path / "out"
     run_wgsextract(
@@ -182,7 +182,7 @@ def test_gatk_calls_the_snp_from_a_regional_cram(genome, tmp_path):
     )  # fmt: skip
 
     assert [c[:5] for c in vcf_calls(outdir / "gatk.vcf.gz")] == [genome.call]
-    assert (ref_dir / "ref.dict").read_text().startswith("@HD")
+    assert (ref_dir / "ref.dict").read_text(encoding="utf-8").startswith("@HD")
     assert caller_output_names(outdir) == [
         "gatk.vcf.gz",
         "gatk.vcf.gz.tbi",
@@ -243,9 +243,9 @@ def test_1125_incompatible_crai_still_stages_the_whole_contig(
     if index_case == "different-sidecars":
         cram.with_suffix(".crai").write_bytes(index.read_bytes())
     else:
-        with gzip.open(index, "rt") as source:
+        with gzip.open(index, "rt", encoding="utf-8") as source:
             text = source.read()
-        with gzip.open(index, "wt") as target:
+        with gzip.open(index, "wt", encoding="utf-8") as target:
             target.write(text.replace("\t", " "))
     with caplog.at_level(logging.INFO):
         assert (
@@ -265,17 +265,17 @@ def _1000_genomes_style_cram(genome: Namespace, folder: Path) -> Path:
     sam += [
         f"u{i}\t4\t*\t0\t0\t*\t*\t0\t0\t{'ACGT' * 25}\t{'I' * 100}" for i in range(50)
     ]
-    (folder / "s.sam").write_text("\n".join(sam) + "\n")
+    (folder / "s.sam").write_text("\n".join(sam) + "\n", encoding="utf-8")
     cram = folder / "s.cram"
     run_command(["samtools", "sort", "-O", "cram", "--reference", genome.ref,
                  "--output-fmt-option", "version=3.0", "-o", str(cram),
                  str(folder / "s.sam")])  # fmt: skip
     run_command(["samtools", "index", str(cram)])
     index = Path(f"{cram}.crai")
-    with gzip.open(index, "rt") as f:
+    with gzip.open(index, "rt", encoding="utf-8") as f:
         rows = [line.split("\t") for line in f.read().splitlines()]
     assert [row[0] for row in rows][-1] == "-1"
-    with gzip.open(index, "wt") as f:
+    with gzip.open(index, "wt", encoding="utf-8") as f:
         f.writelines(
             "\t".join(row[:2] + ["100"] + row[3:] if row[0] == "-1" else row) + "\n"
             for row in rows
@@ -407,7 +407,7 @@ def test_1895_gatk_keeps_grouped_coordinates_during_cram_staging(
 
     assert result["status"] == "ok", result["error"]
     assert vcf_calls(outdir / "gatk.vcf.gz") == genome.calls
-    assert (tmp_path / "ref" / "ref.dict").read_text().startswith("@HD")
+    assert (tmp_path / "ref" / "ref.dict").read_text(encoding="utf-8").startswith("@HD")
     assert caller_output_names(outdir) == [
         "gatk.vcf.gz",
         "gatk.vcf.gz.tbi",
@@ -468,14 +468,14 @@ def test_gatk_intervals_dont_follow_a_link_in_the_outdir(
     outdir = tmp_path / "out"
     outdir.mkdir()
     target = tmp_path / "target.txt"
-    target.write_text("keep")
+    target.write_text("keep", encoding="utf-8")
     (outdir / "gatk_region.intervals").symlink_to(target)
     ref = _reference_copy(genome, tmp_path / "ref")
     result, _ = _gatk(capsys, genome, genome.bam, ref, outdir, tmp_path / "scratch",
                       "-r", f"chr1:{SNP - 100}-{SNP + 100}")  # fmt: skip
     assert result["status"] == "ok", result["error"]
     assert vcf_calls(outdir / "gatk.vcf.gz") == [genome.call]
-    assert target.read_text() == "keep"
+    assert target.read_text(encoding="utf-8") == "keep"
 
 
 @pytest.mark.parametrize("stage", ["gatk", "conversion"])
@@ -489,7 +489,7 @@ def test_gatk_failure_on_a_cram_region_cleans_up_without_a_cram_hint(
     gatk.set(fail="unexpected CRAM container")
     ref = _reference_copy(genome, tmp_path / "ref")
     if stage == "conversion":
-        seq = "".join(Path(ref).read_text().splitlines()[1:])
+        seq = "".join(Path(ref).read_text(encoding="utf-8").splitlines()[1:])
         write_fasta(Path(ref), {"chr1": seq[::-1]})
         run_command(["samtools", "faidx", ref])
     outdir = tmp_path / "out"

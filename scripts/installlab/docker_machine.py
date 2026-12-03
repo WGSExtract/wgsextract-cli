@@ -58,7 +58,7 @@ class DockerMachine(Machine):
             self.serve_host = subprocess.run(
                 [self.docker, "network", "inspect", "bridge", "--format",
                  "{{(index .IPAM.Config 0).Gateway}}"],
-                capture_output=True, text=True, check=True,
+                capture_output=True, text=True, encoding="utf-8", check=True,
             ).stdout.strip()  # fmt: skip
         try:
             with apt_cache.staged_cache(
@@ -98,6 +98,7 @@ class DockerMachine(Machine):
             [self.docker, "exec", self.name, "bash", "-c", apt_command],
             capture_output=True,
             text=True,
+            encoding="utf-8",
         )
         if apt.returncode:
             print(apt.stdout + apt.stderr, flush=True)
@@ -115,7 +116,7 @@ class DockerMachine(Machine):
                 chown = subprocess.run(
                     [self.docker, "exec", self.name, "chown", "-R",
                      f"{os.getuid()}:{os.getgid()}", "/results"],
-                    capture_output=True, text=True,
+                    capture_output=True, text=True, encoding="utf-8",
                 )  # fmt: skip
                 if chown.returncode:
                     log(f"could not take back /results: {chown.stderr.strip()}")

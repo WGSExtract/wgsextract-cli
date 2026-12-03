@@ -76,11 +76,14 @@ def test_629_missing_library_source_refuses_before_remote_reads(
 def test_629_manifest_update_never_follows_predictable_partial_symlink(tmp_path):
     sa, outside = tmp_path / "sa", tmp_path / "outside"
     sa.mkdir()
-    outside.write_text("unchanged")
+    outside.write_text("unchanged", encoding="utf-8")
     (sa / f"{acmg_data.MANIFEST}.partial").symlink_to(outside)
     acmg_data.record_site_data(sa, "per-run")
-    assert outside.read_text() == "unchanged"
-    assert json.loads((sa / acmg_data.MANIFEST).read_text())["site_data"] == "per-run"
+    assert outside.read_text(encoding="utf-8") == "unchanged"
+    assert (
+        json.loads((sa / acmg_data.MANIFEST).read_text(encoding="utf-8"))["site_data"]
+        == "per-run"
+    )
 
 
 @needs_fastvep
@@ -96,7 +99,7 @@ def test_629_normalization_skips_contigs_missing_from_reference(
         + "decoy\t10\t.\tA\tG\t50\tPASS\t.\tGT\t0/1\n"
     )
     extra = tmp_path / "decoy.vcf"
-    extra.write_text(plain, newline="\n")
+    extra.write_text(plain, encoding="utf-8", newline="\n")
     extra = _bgzf(extra)
     run_command([get_tool_path("tabix"), "-p", "vcf", str(extra)])
     result = _acmg_run(lib, extra, tmp_path / "out", "per-run")
@@ -142,7 +145,9 @@ def test_629_custom_spliceai_is_preserved_and_missing_source_never_substituted(
     vcf = _input(tmp_path)
     result = _acmg_run(lib, vcf, tmp_path / "first", "per-run")
     assert result.exit_code == 0, result.error
-    summary = json.loads((tmp_path / "first" / "acmg_summary.json").read_text())
+    summary = json.loads(
+        (tmp_path / "first" / "acmg_summary.json").read_text(encoding="utf-8")
+    )
     assert summary["site_data"]["per_run"]["spliceai"]["chr1"]["location"] == str(
         spliceai
     )
@@ -191,7 +196,9 @@ def test_629_spliceai_coverage_cannot_be_satisfied_by_another_chromosome(
     api.ref.acmg_data(_params(library, site_data="library"))
     spliceai = _write(
         tmp_path / "chr2.vcf",
-        (FIXTURES / "spliceai.vcf").read_text().replace("\n1\t", "\n2\t"),
+        (FIXTURES / "spliceai.vcf")
+        .read_text(encoding="utf-8")
+        .replace("\n1\t", "\n2\t"),
     )
     for path in _sa(library).glob("spliceai*"):
         path.unlink()

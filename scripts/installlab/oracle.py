@@ -88,7 +88,7 @@ class Oracle:
         self.tools = tools
         self.checks: list[Check] = []
         try:
-            meta = json.loads((results / "lab-run.json").read_text())
+            meta = json.loads((results / "lab-run.json").read_text(encoding="utf-8"))
         except (OSError, ValueError):
             meta = {}
         self.target = str(meta.get("target", ""))
@@ -106,20 +106,24 @@ class Oracle:
     def rc(self, step: str, workload: bool = False) -> int | None:
         path = self.evidence(step, workload).with_suffix(".rc")
         try:
-            return int(path.read_text().strip())
+            return int(path.read_text(encoding="utf-8").strip())
         except (OSError, ValueError):
             return None
 
     def log(self, step: str, workload: bool = False) -> str:
         path = self.evidence(step, workload).with_suffix(".log")
         try:
-            return path.read_text(errors="replace")
+            return path.read_text(encoding="utf-8", errors="replace")
         except OSError:
             return ""
 
     def run_tool(self, tool: str, *args: str) -> str:
         result = subprocess.run(
-            [self.tools[tool], *args], capture_output=True, text=True, check=True
+            [self.tools[tool], *args],
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            check=True,
         )
         return result.stdout
 
@@ -133,7 +137,7 @@ class Oracle:
 
     def check_run_identity(self) -> None:
         try:
-            nonce = (self.results / "nonce").read_text().strip()
+            nonce = (self.results / "nonce").read_text(encoding="utf-8").strip()
         except OSError:
             nonce = ""
         self.record(
@@ -145,14 +149,20 @@ class Oracle:
     def check_gatekeeper_enabled(self) -> None:
         """A macOS lab machine must have Gatekeeper on, like a user's Mac."""
         try:
-            status = (self.results / "gatekeeper-status.txt").read_text().strip()
+            status = (
+                (self.results / "gatekeeper-status.txt")
+                .read_text(encoding="utf-8")
+                .strip()
+            )
         except OSError:
             status = "no status recorded"
         self.record(
             "baseline.gatekeeper_enabled", status == "assessments enabled", status
         )
         try:
-            policy = json.loads((self.results / "gatekeeper-policy.json").read_text())
+            policy = json.loads(
+                (self.results / "gatekeeper-policy.json").read_text(encoding="utf-8")
+            )
             self.record(
                 "baseline.gatekeeper_policy", standard_policy(policy), str(policy)
             )
@@ -163,7 +173,11 @@ class Oracle:
 
     def check_clean_baseline(self) -> None:
         try:
-            lines = (self.results / "preexisting-tools.txt").read_text().splitlines()
+            lines = (
+                (self.results / "preexisting-tools.txt")
+                .read_text(encoding="utf-8")
+                .splitlines()
+            )
         except OSError:
             self.record("baseline.no_preinstalled_tools", False, "no tool survey")
             return
@@ -232,12 +246,12 @@ class Oracle:
         info = json.loads(
             self.output(
                 "info", "manifests", "HG00096.hg19-mini.bam.wgse_info.json"
-            ).read_text()
+            ).read_text(encoding="utf-8")
         )
         cram = json.loads(
             self.output(
                 "info_cram", "manifests", "HG00096.hg19-mini.cram.wgse_info.json"
-            ).read_text()
+            ).read_text(encoding="utf-8")
         )
         chr20 = next(
             line.split(",")
@@ -272,7 +286,9 @@ class Oracle:
         self.record("output.mito_vcf", 8 <= records <= 25, f"{records} variants")
 
     def _mt_haplogroup(self) -> None:
-        text = self.output("mt_haplo", "haplogrep_results.txt").read_text()
+        text = self.output("mt_haplo", "haplogrep_results.txt").read_text(
+            encoding="utf-8"
+        )
         match = re.search(r'"HG00096"\t"([^"]+)"', text)
         haplogroup = match.group(1) if match else None
         self.record(
@@ -301,7 +317,11 @@ class Oracle:
             "bcftools", "isec", "-c", "none", "-p", str(isec), str(truth), str(snps)
         )
         counts = [
-            sum(1 for line in (isec / f"000{i}.vcf").open() if not line.startswith("#"))
+            sum(
+                1
+                for line in (isec / f"000{i}.vcf").open(encoding="utf-8")
+                if not line.startswith("#")
+            )
             for i in range(3)
         ]
         return counts[0], counts[1], counts[2]  # truth only, calls only, shared
@@ -339,7 +359,9 @@ class Oracle:
         # doesn't cover, so it is all no-calls; the CombinedKit uses the dataset's
         # own targets. At 5x, weak sites must be no-calls, not wrong genotypes.
         kit_23andme = self.output("microarray", "HG00096.hg19-mini_23andMe_V5.txt")
-        rows_23andme = sum(1 for line in kit_23andme.open() if not line.startswith("#"))
+        rows_23andme = sum(
+            1 for line in kit_23andme.open(encoding="utf-8") if not line.startswith("#")
+        )
         truth: dict[tuple[str, str], str] = {}
         query = self.run_tool(
             "bcftools", "query", "-f", "%CHROM\t%POS\t[%TGT]\n",
@@ -391,7 +413,7 @@ class Oracle:
         reasons: dict[tuple[str, str], tuple[str, str]] = {}
         reason_errors = 0
         report = self.output("microarray", "HG00096.hg19-mini_CombinedKit_reasons.tsv")
-        with report.open() as source:
+        with report.open(encoding="utf-8") as source:
             for line in source:
                 if not line.startswith("#"):
                     _rsid, chrom, pos, genotype, reason = line.rstrip("\n").split("\t")
@@ -403,7 +425,7 @@ class Oracle:
         agree = total = called = no_calls = policy_errors = 0
         seen: set[tuple[str, str]] = set()
         kit = self.output("microarray", "HG00096.hg19-mini_CombinedKit.txt")
-        for line in kit.open():
+        for line in kit.open(encoding="utf-8"):
             if line.startswith("#"):
                 continue
             _rsid, chrom, pos, genotype = line.rstrip("\n").split("\t")[:4]
@@ -460,7 +482,9 @@ class Oracle:
     def _update(self) -> None:
         kept = self.log("update_kept_data").strip()
         self.record("output.update_kept_reference", kept == self.nonce, f"{kept!r}")
-        text = (self.results / "post_update_mt" / "haplogrep_results.txt").read_text()
+        text = (self.results / "post_update_mt" / "haplogrep_results.txt").read_text(
+            encoding="utf-8"
+        )
         self.record(
             "output.post_update_mt_haplogroup", HG00096_MT_HAPLOGROUP in text, ""
         )
@@ -470,7 +494,7 @@ class Oracle:
             path = self.results / f"inventory-{name}.txt"
             if not path.is_file():
                 return set()
-            return set(path.read_text().splitlines())
+            return set(path.read_text(encoding="utf-8").splitlines())
 
         baseline, installed, final = (
             load("baseline"),
