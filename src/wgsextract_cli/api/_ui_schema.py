@@ -23,7 +23,7 @@ _ADVANCED = frozenset(
 )
 
 
-def annotations(
+def field_annotations(
     command: str,
     name: str,
     *,

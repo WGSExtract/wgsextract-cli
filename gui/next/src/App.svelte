@@ -4,6 +4,7 @@
   import { Monitor, Plus, Wrench } from "@lucide/svelte";
   import Sidebar from "./Sidebar.svelte";
   import GenomeTable from "./GenomeTable.svelte";
+  import JobReceipt from "./tools/JobReceipt.svelte";
   import ToolsPage from "./tools/ToolsPage.svelte";
   import { diskSize, readLibrary, watchJob, type Disk, type GenomeFile, type JobUpdate, type Person } from "./library.ts";
   import { text } from "./strings.ts";
@@ -27,6 +28,7 @@
   const selection = $derived(people.find((person) => route === `person/${encodeURIComponent(person.id)}`));
   const settings = $derived(route === "settings");
   const tools = $derived(route === "tools" || route.startsWith("tools/"));
+  const jobId = $derived(/^jobs\/([a-z0-9-]+)$/i.exec(route)?.[1]);
   const files = $derived(people.flatMap((person) => person.files).concat(unassigned));
   const needsFix = $derived(files.filter((file) => file.status === "needs_fix").length);
 
@@ -127,6 +129,8 @@
     {#if updateError}<p role="alert">{text.updateFailed}</p>{/if}
     {#if tools}
       <ToolsPage {route} />
+    {:else if jobId}
+      {#key jobId}<JobReceipt id={jobId} />{/key}
     {:else if settings}
       <h1>{text.settings}</h1>
       {#if !demo}

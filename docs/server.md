@@ -181,10 +181,12 @@ includes `ready`, `diagnostics` (`code`, `field`, `severity`, `message`, and
 an optional `repair_op` to open, not execute), `steps`, and separate
 `output_bytes`, `temp_bytes`, `memory_bytes`, `download_bytes`, and
 `uncertainty`. Unavailable estimates are `null`; zero means no demand. The
-sort estimate uses input size, not a read scan. A successful preflight is
-not a reservation, integrity check, or substitute for validation by the
-operation. Warnings such as an unconfirmed alignment index may depend on
-the operation's other options and do not by themselves block it.
+sort, align and realign estimates use input size, not a read scan. Alignment
+estimates omit memory, reference indexes, and read preparation until the
+engine and full inputs have been resolved. A successful preflight is not a
+reservation, integrity check, or substitute for validation by the operation.
+Warnings such as an unconfirmed alignment index or possible disk shortfall
+do not by themselves block it.
 
 A submission can include `X-WGSE-Job-ID` with a client-generated lowercase
 UUIDv4. The HTTP server advertises this as `"client_job_ids": true` in its

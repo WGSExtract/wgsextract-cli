@@ -9,50 +9,54 @@ import { startPreview } from "./preview.mjs";
 const output = fileURLToPath(new URL("../../../out/next-home/", import.meta.url));
 
 test("#1998: tool preflight does not start a job and blocks Start until a successful check", { timeout: 45_000 }, async (t) => {
-    const url = await startPreview(t, ["--mock-tool-jobs"]);
-    const systemChromium = "/usr/bin/chromium";
-    const executablePath = !existsSync(chromium.executablePath()) && existsSync(systemChromium) ? systemChromium : undefined;
-    const browser = await chromium.launch({ executablePath });
-    t.after(() => browser.close());
-    const page = await browser.newPage({ viewport: { width: 1440, height: 900 }, colorScheme: "light" });
-    let submissions = 0;
-    let allowed = false;
-    page.on("request", (request) => {
-      if (request.method() === "POST" && request.url().endsWith("/v1/ops/realign")) submissions++;
-    });
-    await page.route("**/v1/estimate", (route) => route.fulfill({ json: {
-      ready: allowed,
-      diagnostics: allowed ? [] : [{ code: "missing_reference", message: "Reference unavailable." }],
-      steps: ["Extract reads", "Align", "Sort and index"],
-      output_bytes: 4096, temp_bytes: null, memory_bytes: null, download_bytes: 0,
-      uncertainty: ["Temporary storage depends on the selected aligner."],
-    } }));
-    await page.goto(`${url}/next/#tools`);
-    const catalog = page.getByRole("navigation", { name: "Tool catalog" });
-    await catalog.getByRole("link", { name: "Sort & index" }).waitFor();
-    await page.getByLabel("Find a tool").fill("bwa");
-    assert.equal(await catalog.getByRole("link", { name: "Sort & index" }).count(), 0);
-    await page.getByLabel("Find a tool").clear();
-    const toolOutput = fileURLToPath(new URL("../../../out/w3/", import.meta.url));
-    await mkdir(toolOutput, { recursive: true });
-    const input = page.getByRole("textbox", { name: /^Input(?: file)? \(required\)$/i });
-    await input.fill("/example/reads.bam");
-    await page.getByRole("button", { name: "Check inputs" }).click();
-    await page.getByText("Reference unavailable.").waitFor();
-    assert.equal(await page.getByRole("button", { name: "Start" }).isDisabled(), true);
-    assert.equal(submissions, 0);
-    allowed = true;
-    await page.getByRole("button", { name: "Check again" }).click();
-    await page.getByText(/Preflight checks passed/).waitFor();
-    await page.screenshot({ path: `${toolOutput}/tool-light.png`, animations: "disabled" });
-    await page.getByLabel("Color theme").selectOption("dark");
-    await page.waitForFunction(() => document.documentElement.dataset.theme === "dark");
-    await page.screenshot({ path: `${toolOutput}/tool-dark.png`, animations: "disabled" });
-    await page.getByRole("button", { name: "Start" }).click();
-    const job = page.getByRole("link", { name: "View job" });
-    await job.waitFor();
-    assert.match(await job.getAttribute("href"), /^#jobs\/[^/]+$/);
-    assert.equal(submissions, 1);
+  const url = await startPreview(t, ["--mock-tool-jobs"]);
+  const systemChromium = "/usr/bin/chromium";
+  const executablePath = !existsSync(chromium.executablePath()) && existsSync(systemChromium) ? systemChromium : undefined;
+  const browser = await chromium.launch({ executablePath });
+  t.after(() => browser.close());
+  const page = await browser.newPage({ viewport: { width: 1440, height: 900 }, colorScheme: "light" });
+  const submissions = [];
+  page.on("request", (request) => {
+    if (request.method() === "POST" && request.url().endsWith("/v1/ops/realign")) {
+      submissions.push(request.headers()["x-wgse-job-id"]);
+    }
+  });
+  await page.route("**/v1/estimate", (route) => route.fulfill({ json: {
+    ready: false,
+    diagnostics: [{ code: "missing_reference", field: "ref", severity: "error", message: "Reference unavailable." }],
+    steps: [], output_bytes: null, temp_bytes: null, memory_bytes: null, download_bytes: null,
+    uncertainty: [],
+  } }), { times: 1 });
+  await page.goto(`${url}/next/#tools`);
+  const catalog = page.getByRole("navigation", { name: "Tool catalog" });
+  await catalog.getByRole("link", { name: "Sort & index" }).waitFor();
+  await page.getByLabel("Find a tool").fill("bwa");
+  assert.equal(await catalog.getByRole("link", { name: "Sort & index" }).count(), 0);
+  await page.getByLabel("Find a tool").clear();
+  const toolOutput = fileURLToPath(new URL("../../../out/w3/", import.meta.url));
+  await mkdir(toolOutput, { recursive: true });
+  const input = page.getByRole("textbox", { name: /^Input(?: file)? \(required\)$/i });
+  await input.fill("/example/reads.bam");
+  await page.getByRole("button", { name: "Check inputs" }).click();
+  await page.getByText("Reference unavailable.").waitFor();
+  assert.equal(await page.getByRole("button", { name: "Start" }).isDisabled(), true);
+  assert.equal(submissions.length, 0);
+  await page.getByRole("button", { name: "Check again" }).click();
+  await page.getByText(/Preflight checks passed/).waitFor();
+  await page.screenshot({ path: `${toolOutput}/tool-light.png`, animations: "disabled" });
+  await page.getByLabel("Color theme").selectOption("dark");
+  await page.waitForFunction(() => document.documentElement.dataset.theme === "dark");
+  await page.screenshot({ path: `${toolOutput}/tool-dark.png`, animations: "disabled" });
+
+  await page.route("**/v1/ops/realign", (route) => route.abort(), { times: 1 });
+  await page.getByRole("button", { name: "Start" }).click();
+  await page.getByRole("button", { name: "Resend with the same job ID" }).click();
+  await page.getByRole("link", { name: "View job" }).click();
+  await page.getByRole("heading", { name: "Job status" }).waitFor();
+  await page.getByRole("status").getByText("realign").waitFor();
+  assert.equal(submissions.length, 2);
+  assert.match(submissions[0], /^[a-f0-9-]{36}$/);
+  assert.equal(submissions[0], submissions[1]);
 });
 
 test("Home shows the v2 library, updates measured progress, and renders both themes", { timeout: 45_000 }, async (t) => {

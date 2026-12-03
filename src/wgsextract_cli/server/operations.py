@@ -107,7 +107,7 @@ class Operation:
         schema["properties"] = {
             k: {
                 **v,
-                **_ui_schema.annotations(
+                **_ui_schema.field_annotations(
                     self.command,
                     k,
                     required=allowed[k].required,

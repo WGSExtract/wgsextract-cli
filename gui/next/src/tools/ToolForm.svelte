@@ -17,6 +17,7 @@
   let loadError = $state("");
   let phase = $state<"idle" | "checking" | "starting" | "recovering">("idle");
   let pending = $state("");
+  let canReplay = $state(false);
   let job = $state("");
   const controller = new AbortController();
   const localControls = new Set(["network", "allow_large_download", "download"]);
@@ -81,12 +82,29 @@
   async function recover() {
     if (!pending) return;
     phase = "recovering";
+    canReplay = false;
     try {
       job = (await lookupJob(pending)).id;
       pending = "";
       message = "";
+    } catch (error) {
+      canReplay = error instanceof ApiError && error.code === "unknown_job";
+      message = canReplay
+        ? "The server has not recorded this job. You can resend it with the original ID."
+        : "Could not confirm the job. Check its status before trying another run.";
+    } finally { phase = "idle"; }
+  }
+
+  async function replay() {
+    if (!pending || !checked || !canReplay || phase !== "idle") return;
+    phase = "starting";
+    canReplay = false;
+    try {
+      job = (await start(op, checked, pending)).id;
+      pending = "";
+      message = "";
     } catch {
-      message = "Could not confirm the job yet. Check again or open Jobs before attempting another run.";
+      await recover();
     } finally { phase = "idle"; }
   }
 
@@ -194,7 +212,7 @@
           <a class="primary" href={jobLink}>View job <ArrowRight size={16} aria-hidden="true" /></a>
         {:else if pending}
           <button type="button" disabled={phase !== "idle"} onclick={recover}>Find submitted job</button>
-          <a href="#jobs">Open Jobs</a>
+          {#if canReplay}<button type="button" onclick={replay}>Resend with the same job ID</button>{/if}
         {:else}
           <button class="primary" type="button" disabled={!checked || busy} onclick={run}><Play size={16} aria-hidden="true" />{phase === "starting" ? "Starting…" : "Start"}</button>
         {/if}

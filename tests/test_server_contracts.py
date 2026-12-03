@@ -15,6 +15,7 @@ from scripts.server_transport_typescript import (
     result_typescript,
     typescript_records,
 )
+from tests.htslib_helpers import needs_tools, sam_to_bam
 from tests.server_helpers import Mcp, _serve
 from wgsextract_cli.core.output_schema import Constraints
 from wgsextract_cli.server.http_api import openapi_document
@@ -162,15 +163,25 @@ def test_1996_compute_capabilities_require_auth_and_only_expose_capabilities(
     assert set(body) == {"architecture", "logical_cpus", "memory_bytes", "gpu"}
 
 
+@needs_tools("samtools")
 def test_1998_stat_estimate_checks_inputs_without_preparing_output_or_job(
     tmp_path: Path,
 ) -> None:
     allowed = tmp_path / "allowed"
     allowed.mkdir()
     reads = allowed / "sample.bam"
-    reads.write_bytes(b"fixture for file-size-only planning" * 10)
+    sam_to_bam(
+        [
+            "@HD\tVN:1.6\tSO:unsorted",
+            "@SQ\tSN:1\tLN:1000",
+            "later\t0\t1\t20\t60\t4M\t*\t0\t0\tACGT\tIIII",
+            "earlier\t0\t1\t10\t60\t4M\t*\t0\t0\tACGT\tIIII",
+        ],
+        reads,
+    )
     out = allowed / "new-output"
-    body = {"op": "bam/sort", "params": {"input": str(reads), "outdir": str(out)}}
+    params = {"input": str(reads), "outdir": str(out), "threads": 1}
+    body = {"op": "bam/sort", "params": params}
     with _serve(tmp_path, [allowed]) as client:
         assert client.request("POST", "/estimate", body, token=None)[0] == 401
         status, estimate = client.request("POST", "/estimate", body)
@@ -181,7 +192,10 @@ def test_1998_stat_estimate_checks_inputs_without_preparing_output_or_job(
         assert estimate["memory_bytes"] is None
         assert client.request("GET", "/jobs")[1]["jobs"] == []
         assert not out.exists()
-        body["params"]["input"] = str(tmp_path / "outside.bam")
+        status, job = client.request("POST", "/ops/bam/sort?wait=60", params)
+        assert (status, job["status"]) == (200, "succeeded"), job
+        assert (out / "sample_sorted.bam").is_file()
+        params["input"] = str(tmp_path / "outside.bam")
         assert client.request("POST", "/estimate", body)[1]["error"]["code"] == (
             "path_not_allowed"
         )
@@ -216,6 +230,32 @@ def test_2003_preflight_reports_stable_reference_and_index_diagnostics(
         assert status == 200
         assert unindexed["diagnostics"][0]["repair_op"] == "bam/index"
         assert unindexed["diagnostics"][0]["code"] == "alignment_index_not_found"
+
+
+def test_2003_filter_preflight_checks_the_effective_vcf_input(tmp_path: Path) -> None:
+    missing = tmp_path / "missing.vcf"
+    vcf = tmp_path / "calls.vcf"
+    vcf.write_text("##fileformat=VCFv4.2\n", encoding="utf-8")
+    with _serve(tmp_path, [tmp_path]) as client:
+        for params, code in (
+            ({}, "missing_input"),
+            ({"vcf_input": str(missing)}, "input_unavailable"),
+        ):
+            status, result = client.request(
+                "POST", "/estimate", {"op": "vcf/filter", "params": params}
+            )
+            assert status == 200 and not result["ready"]
+            assert result["diagnostics"][0]["code"] == code
+        status, result = client.request(
+            "POST",
+            "/estimate",
+            {
+                "op": "vcf/filter",
+                "params": {"vcf_input": str(vcf), "input": str(missing)},
+            },
+        )
+        assert status == 200 and result["ready"]
+        assert client.request("GET", "/jobs")[1]["jobs"] == []
 
 
 @pytest.mark.parametrize("full", [False, True])

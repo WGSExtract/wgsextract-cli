@@ -3,6 +3,7 @@ import { parseArgs } from "node:util";
 import { fileURLToPath } from "node:url";
 import { createServer } from "vite";
 import { createMockServer } from "../dev-mock/mock-server/server.mjs";
+import { formatToolResponse } from "./preview-tools.mjs";
 
 const root = fileURLToPath(new URL("..", import.meta.url));
 const { values } = parseArgs({
@@ -23,8 +24,8 @@ if (values["mock-tool-jobs"] && values.host !== "127.0.0.1") {
   throw new Error("--mock-tool-jobs requires the loopback preview");
 }
 
-// Each dev session has its own synthetic data. Never forward writes or credentials.
-const { server: mock } = createMockServer({ speed });
+// Each dev session has its own synthetic data. Never forward credentials.
+const { server: mock } = createMockServer({ speed, formatResponse: formatToolResponse });
 mock.listen(0, "127.0.0.1");
 await once(mock, "listening");
 const target = `http://127.0.0.1:${mock.address().port}`;
@@ -39,8 +40,9 @@ try {
           if (!request.url?.startsWith("/v1/")) return next();
           const route = request.url.split("?")[0];
           const ops = /^\/v1\/ops(?:\/[a-z0-9-]+(?:\/[a-z0-9-]+)*)?$/;
-          const read = request.method === "GET" &&
-            (ops.test(route) || /^\/v1\/(?:library|disks|jobs\/[A-Za-z0-9-]+\/events)$/.test(route));
+          const read = (request.method === "GET" &&
+            (ops.test(route) || /^\/v1\/(?:library|disks|system|jobs\/[A-Za-z0-9-]+(?:\/events)?)$/.test(route)))
+            || (request.method === "POST" && route === "/v1/estimate");
           const testJob = values["mock-tool-jobs"] && request.method === "POST" && route !== "/v1/ops" && ops.test(route);
           if ((read || testJob) && !request.headers.authorization && !request.headers.cookie &&
               !request.headers["x-gfc-token"]) return next();

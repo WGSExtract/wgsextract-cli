@@ -63,7 +63,8 @@ export const describe = (op: string, signal: AbortSignal) => request<Description
 export const system = (signal: AbortSignal) => request<Capabilities>("system", signal);
 export const estimate = (op: string, params: Params, signal: AbortSignal) => request<Estimate>("estimate", signal, { op, params });
 export const start = (op: string, params: Params, id: string) => request<{ id: string }>(opPath(op), undefined, params, id);
-export const lookupJob = (id: string) => request<{ id: string }>(`jobs/${encodeURIComponent(id)}`);
+export const lookupJob = (id: string, signal?: AbortSignal) =>
+  request<{ id: string; op: string; status: string }>(`jobs/${encodeURIComponent(id)}`, signal);
 
 export function newJobId(): string {
   const bytes = crypto.getRandomValues(new Uint8Array(16));
