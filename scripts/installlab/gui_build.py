@@ -24,7 +24,7 @@ def log(message: str) -> None:
 
 def run(cmd: list[str], **kwargs: object) -> subprocess.CompletedProcess[str]:
     result: subprocess.CompletedProcess[str] = subprocess.run(  # type: ignore[call-overload]
-        cmd, text=True, check=True, **kwargs
+        cmd, text=True, encoding="utf-8", check=True, **kwargs
     )
     return result
 
@@ -89,6 +89,7 @@ def build_gui_artifacts(
             ["codesign", "-dv", "--verbose=2", str(mount / "WGSExtract.app")],
             capture_output=True,
             text=True,
+            encoding="utf-8",
         ).stderr
     finally:
         run(["hdiutil", "detach", str(mount)])

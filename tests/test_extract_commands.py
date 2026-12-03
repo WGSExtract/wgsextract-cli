@@ -135,7 +135,9 @@ def test_unmapped_fastq_preserves_pairs_single_end_and_singletons(tmp_path):
         ("SE", {"single"}),
         ("singletons", {"orphan"}),
     ]:
-        with gzip.open(out / f"mixed_unmapped_{suffix}.fastq.gz", "rt") as f:
+        with gzip.open(
+            out / f"mixed_unmapped_{suffix}.fastq.gz", "rt", encoding="utf-8"
+        ) as f:
             records = f.read().splitlines()
         assert {name[1:].split("/")[0] for name in records[::4]} == names
     assert _names(out / "mixed_unmapped.bam") == {"pair", "orphan", "single"}
@@ -244,7 +246,7 @@ def test_custom_distinct_long_region_lists_keep_distinct_bams_977(tmp_path):
 
 def test_custom_extracts_bed_regions(genome, tmp_path):
     bed = tmp_path / "targets.bed"
-    bed.write_text("chrX\t200\t260\n")
+    bed.write_text("chrX\t200\t260\n", encoding="utf-8")
     _extract("custom", genome["male"], tmp_path, "-r", str(bed))
     assert _names(tmp_path / "male_targets.bed.bam") == {
         f"chrX_{s}" for s in READ_STARTS if s <= 260
@@ -287,7 +289,7 @@ def test_haploid_calling_finds_the_planted_snp(genome, tmp_path, cmd, contig, ou
 
 def test_mito_fasta_is_the_reference_with_the_planted_snp(genome, tmp_path):
     _extract("mito-fasta", genome["male"], tmp_path, "--ref", genome["ref"])
-    lines = (tmp_path / "male_MT.fasta").read_text().split()
+    lines = (tmp_path / "male_MT.fasta").read_text(encoding="utf-8").split()
     seq = genome["seqs"]["chrM"]
     assert lines[0] == ">chrM"
     assert "".join(lines[1:]) == (
@@ -394,7 +396,7 @@ def test_custom_result_preserves_single_locus_for_viewer_1149(
 ):
     if region == "bed":
         bed = tmp_path / "regions.bed"
-        bed.write_text("chr1\t200\t210\n")
+        bed.write_text("chr1\t200\t210\n", encoding="utf-8")
         region = str(bed)
     result = api.extract.custom(
         api.CustomParams(input=genome["male"], outdir=tmp_path, region=region)

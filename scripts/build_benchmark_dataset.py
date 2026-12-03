@@ -450,6 +450,7 @@ def run(
         command,
         check=True,
         text=True,
+        encoding="utf-8",
         capture_output=capture_output,
     )
 

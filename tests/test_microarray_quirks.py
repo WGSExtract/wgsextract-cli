@@ -26,7 +26,7 @@ FIXED_LATER = (
 def table(tmp_path, monkeypatch):
     def write(*rows: str):
         path = tmp_path / "strand.tsv"
-        path.write_text(HEADER + "".join(rows))
+        path.write_text(HEADER + "".join(rows), encoding="utf-8")
         monkeypatch.setattr(quirks, "STRAND_TABLE", path)
         quirks.load_strand_quirks.cache_clear()
         quirks.vendor_strand_flips.cache_clear()
@@ -41,16 +41,18 @@ def _export(tmp_path, template: str, **kwargs) -> list[str]:
     root = tmp_path / "lib" / "raw_file_templates"
     (root / "head").mkdir(parents=True, exist_ok=True)
     (root / "body").mkdir(exist_ok=True)
-    (root / "head" / f"{template}.txt").write_text("# h\n")
+    (root / "head" / f"{template}.txt").write_text("# h\n", encoding="utf-8")
     bodies = ["rsQ\t1\t1000\nrsP\t1\t2000\n"]
     for part, body in enumerate(bodies, 1):
         suffix = f"_{part}" if len(bodies) > 1 else ""
-        (root / "body" / f"{template}{suffix}.txt").write_text(body)
+        (root / "body" / f"{template}{suffix}.txt").write_text(body, encoding="utf-8")
     kit = tmp_path / "kit.txt"
-    kit.write_text("# RSID\tCHROM\tPOS\tRESULT\nx\t1\t1000\tCT\ny\t1\t2000\tAC\n")
+    kit.write_text(
+        "# RSID\tCHROM\tPOS\tRESULT\nx\t1\t1000\tCT\ny\t1\t2000\tAC\n", encoding="utf-8"
+    )
     out = tmp_path / f"{template}.txt"
     convert_to_vendor_format(template, str(kit), str(out), str(root.parent), **kwargs)
-    return out.read_text().splitlines()[1:]
+    return out.read_text(encoding="utf-8").splitlines()[1:]
 
 
 def test_each_template_gets_its_revisions_treatment_in_both_modes(tmp_path, table):

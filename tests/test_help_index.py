@@ -47,6 +47,7 @@ def test_1531_help_recovers_without_writing_package(
         ],
         env=env,
         text=True,
+        encoding="utf-8",
     ).strip()
     cache_path = Path(cache_name)
     assert cache_path.is_relative_to(tmp_path)

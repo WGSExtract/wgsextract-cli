@@ -96,6 +96,7 @@ def _serve(
         stdout=subprocess.PIPE,
         stderr=stderr,
         text=True,
+        encoding="utf-8",
     )
     try:
         assert proc.stdout is not None
@@ -103,7 +104,7 @@ def _serve(
         assert line, "serve exited"
         info = json.loads(line)
         discovery = state_directory() / "server" / "mcp.json"
-        assert json.loads(discovery.read_text()) == info
+        assert json.loads(discovery.read_text(encoding="utf-8")) == info
         # Discovery precedes ASGI startup; verify the endpoint is serving.
         status, _ = _post(
             info["url"], INITIALIZE, {"Authorization": f"Bearer {info['token']}"}
@@ -514,6 +515,7 @@ main()
         ],
         capture_output=True,
         text=True,
+        encoding="utf-8",
         timeout=60,
     )
     assert proc.returncode == 0, proc.stderr
@@ -645,7 +647,11 @@ def test_mcp_http_without_the_sdk_says_how_to_get_it(work):
         f"'--allow', {str(work)!r}]; main()"
     )
     proc = subprocess.run(
-        [sys.executable, "-c", code], capture_output=True, text=True, timeout=120
+        [sys.executable, "-c", code],
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        timeout=120,
     )
     assert proc.returncode == 3
     assert "wgsextract-cli[mcp]" in proc.stderr

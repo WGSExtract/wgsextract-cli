@@ -158,7 +158,7 @@ class FakePixi:
         )
 
     def _save(self) -> None:
-        self._state.write_text(json.dumps(self._data))
+        self._state.write_text(json.dumps(self._data), encoding="utf-8")
 
     def set(self, **outputs: object) -> None:
         """Replace an answer: info_stdout, list_stdout/list_returncode,
@@ -182,7 +182,7 @@ class FakePixi:
     def install(self, name: str) -> None:
         marker = self.root / "envs" / name / "conda-meta" / "pixi"
         marker.parent.mkdir(parents=True, exist_ok=True)
-        marker.write_text("{}")
+        marker.write_text("{}", encoding="utf-8")
 
     def uninstall(self, name: str) -> None:
         (self.root / "envs" / name / "conda-meta" / "pixi").unlink()

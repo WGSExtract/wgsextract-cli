@@ -141,7 +141,8 @@ def test_1735_stdio_exits_cleanly_with_an_unread_reply(
 ) -> None:
     manifest = work / "big.manifest.json"
     manifest.write_text(
-        json.dumps({"schema": SCHEMA_ID, "metrics": {"x": "a" * 2_000_000}})
+        json.dumps({"schema": SCHEMA_ID, "metrics": {"x": "a" * 2_000_000}}),
+        encoding="utf-8",
     )
     code = """
 from wgsextract_cli.main import main

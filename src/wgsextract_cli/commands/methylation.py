@@ -225,7 +225,7 @@ def sample_modification_tags(
     command = ["samtools", "view", "-F", "0x904", *cram, alignment, *regions]
     reads = tagged = opposite = duplex = 0
     stopped = False
-    with tempfile.TemporaryFile("w+") as errors:
+    with tempfile.TemporaryFile("w+", encoding="utf-8") as errors:
         process = popen(command, stdout=subprocess.PIPE, stderr=errors, text=True)
         assert process.stdout is not None
         try:
@@ -470,7 +470,7 @@ def summarize_bedmethyl(
     """
     tallies: dict[str, _ModTally] = {}
     opener = gzip.open if path.endswith((".gz", ".bgz")) else open
-    with opener(path, "rt") as handle:
+    with opener(path, "rt", encoding="utf-8") as handle:
         for number, line in enumerate(handle):
             if not number % 1_000_000:
                 checkpoint()
@@ -542,7 +542,7 @@ def populated_reference(fasta: str, contigs: Iterable[str], work: str) -> str:
     minutes and gigabytes for a single chromosome's reads (#611). Restricting
     the .fai leaves its read sampling and output unchanged."""
     keep = set(contigs)
-    with open(f"{fasta}.fai") as f:
+    with open(f"{fasta}.fai", encoding="utf-8") as f:
         entries = [line for line in f if line.split("\t", 1)[0] in keep]
     view = Path(work, Path(fasta).name)
     try:
@@ -550,7 +550,7 @@ def populated_reference(fasta: str, contigs: Iterable[str], work: str) -> str:
     except OSError as e:
         logging.debug(f"Tabulating all contigs; could not link {fasta}: {e}")
         return fasta
-    Path(f"{view}.fai").write_text("".join(entries), newline="\n")
+    Path(f"{view}.fai").write_text("".join(entries), encoding="utf-8", newline="\n")
     return str(view)
 
 
@@ -667,7 +667,7 @@ def run_pileup(params: MethylationPileupParams) -> None:
             intervals = region_intervals(region, lengths)
             contigs = {c for c, _, _ in intervals}
             bed = str(Path(work, "regions.bed"))
-            with open(bed, "w", newline="\n") as f:
+            with open(bed, "w", encoding="utf-8", newline="\n") as f:
                 f.writelines(f"{c}\t{s}\t{e}\n" for c, s, e in intervals)
         else:
             contigs = set(contigs_with_reads(input_path, use_ref)) & set(lengths)

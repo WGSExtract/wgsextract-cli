@@ -39,9 +39,10 @@ def check(ssh: list[str]) -> subprocess.CompletedProcess[str]:
     for attempt in range(5):
         result = subprocess.run(
             [*ssh, "/usr/bin/python3 -"],
-            input=(HERE / "guest" / "macos-policy.py").read_text(),
+            input=(HERE / "guest" / "macos-policy.py").read_text(encoding="utf-8"),
             capture_output=True,
             text=True,
+            encoding="utf-8",
             timeout=60,
         )
         if result.returncode != 255 or attempt == 4:
@@ -79,14 +80,14 @@ def locate(labels: list[Label], captions: set[str]) -> Label | None:
 def restore(ssh: list[str], vnc_log: Path, evidence: Path) -> None:
     before = check(ssh)
     evidence.mkdir(parents=True, exist_ok=True)
-    (evidence / "policy-before.json").write_text(before.stdout)
+    (evidence / "policy-before.json").write_text(before.stdout, encoding="utf-8")
     if before.returncode == 0:
         return
     print(before.stderr.strip(), flush=True)
     require_ui_tools()
     from vncdotool import api
 
-    match = re.search(r"vnc://[^\s]+", vnc_log.read_text())
+    match = re.search(r"vnc://[^\s]+", vnc_log.read_text(encoding="utf-8"))
     if match is None:
         raise RuntimeError("Tart did not provide an authenticated VNC endpoint.")
     endpoint = urlsplit(match[0])
@@ -98,9 +99,10 @@ def restore(ssh: list[str], vnc_log: Path, evidence: Path) -> None:
             [*ssh, "pgrep -x Finder >/dev/null"],
             capture_output=True,
             text=True,
+            encoding="utf-8",
             timeout=30,
         )
-        (evidence / "desktop.log").write_text(desktop.stderr)
+        (evidence / "desktop.log").write_text(desktop.stderr, encoding="utf-8")
         if desktop.returncode == 0:
             break
         time.sleep(2)
@@ -129,6 +131,7 @@ def restore(ssh: list[str], vnc_log: Path, evidence: Path) -> None:
                 check=True,
                 capture_output=True,
                 text=True,
+                encoding="utf-8",
                 timeout=60,
             )
             return [Label(**row) for row in json.loads(result.stdout)]
@@ -167,7 +170,7 @@ def restore(ssh: list[str], vnc_log: Path, evidence: Path) -> None:
         deadline = time.monotonic() + 30
         while time.monotonic() < deadline:
             after = check(ssh)
-            (evidence / "policy-after.json").write_text(after.stdout)
+            (evidence / "policy-after.json").write_text(after.stdout, encoding="utf-8")
             if after.returncode == 0:
                 client.captureScreen(str(evidence / "settings-restored.png"))
                 subprocess.run([*ssh, "sync && sleep 5"], check=True, timeout=30)

@@ -167,6 +167,7 @@ def test_915_passed_hashes_skip_pytest_and_are_listed_in_the_summary(
         ],
         capture_output=True,
         text=True,
+        encoding="utf-8",
         cwd=suite_repo,
     )
     assert result.returncode == 0, result.stderr
@@ -248,7 +249,8 @@ def run_suite(repo: Path, tmp_path: Path, *args: str) -> dict[str, Any]:
         "#!/bin/sh\nshift 3\n"
         f"exec {shlex.quote(sys.executable)} -m pytest "
         f"--basetemp {shlex.quote(str(tmp_path / 'pytest'))} "
-        f'--junitxml {shlex.quote(str(tmp_path / "pytest.xml"))} "$@"\n'
+        f'--junitxml {shlex.quote(str(tmp_path / "pytest.xml"))} "$@"\n',
+        encoding="utf-8",
     )
     pixi.chmod(0o755)
     scope = tmp_path / "scope.json"
@@ -264,6 +266,7 @@ def run_suite(repo: Path, tmp_path: Path, *args: str) -> dict[str, Any]:
         ],
         capture_output=True,
         text=True,
+        encoding="utf-8",
         cwd=repo,
         env=os.environ | {"PATH": f"{binary}{os.pathsep}{os.environ['PATH']}"},
     )

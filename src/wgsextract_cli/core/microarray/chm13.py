@@ -215,7 +215,7 @@ def validate_chm13_reference(fasta: Path, catalogue: CHM13Catalogue) -> dict[str
     fai = Path(str(fasta) + ".fai")
     try:
         names: dict[str, str] = {}
-        for line in fai.read_text().splitlines():
+        for line in fai.read_text(encoding="utf-8").splitlines():
             fields = line.split("\t")
             actual, length_text = fields[:2]
             chrom = chromosome_name(actual, prefixed=True)

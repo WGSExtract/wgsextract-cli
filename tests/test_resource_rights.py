@@ -66,7 +66,9 @@ def test_864_concurrent_reference_listings_both_have_terms(tmp_path, monkeypatch
 
 
 def test_864_missing_resource_rights_records() -> None:
-    rights = json.loads((ASSETS / "resource_terms/rights.json").read_text())
+    rights = json.loads(
+        (ASSETS / "resource_terms/rights.json").read_text(encoding="utf-8")
+    )
     covered: dict[str, set[str]] = {}
     for row in rights["records"]:
         label = f"{row['catalog']}: {row['entries']}"
@@ -90,8 +92,10 @@ def test_864_missing_resource_rights_records() -> None:
         seen.update(entries)
 
     yleaf = PACKAGE / "ydna/yleaf_native"
-    trees = json.loads((yleaf / "trees.json").read_text())["trees"]
-    ont = json.loads((ROOT / "docs/data/ont_hg002_manifest.json").read_text())
+    trees = json.loads((yleaf / "trees.json").read_text(encoding="utf-8"))["trees"]
+    ont = json.loads(
+        (ROOT / "docs/data/ont_hg002_manifest.json").read_text(encoding="utf-8")
+    )
     with (ASSETS / "reference/seed_genomes.csv").open(
         newline="", encoding="utf-8"
     ) as file:
@@ -99,10 +103,14 @@ def test_864_missing_resource_rights_records() -> None:
     for catalog, entries in {
         "reference": genomes,
         "clair3": set(
-            json.loads((ASSETS / "clair3/models.json").read_text())["models"]
+            json.loads((ASSETS / "clair3/models.json").read_text(encoding="utf-8"))[
+                "models"
+            ]
         ),
         "yleaf-archive": set(
-            json.loads((yleaf / "data_manifest.json").read_text())["archives"]
+            json.loads((yleaf / "data_manifest.json").read_text(encoding="utf-8"))[
+                "archives"
+            ]
         ),
         "yleaf-tree": {
             entry
@@ -111,7 +119,9 @@ def test_864_missing_resource_rights_records() -> None:
         }
         | {name for name, tree in trees.items() if tree["data"] == "yleaf"},
         "report-gene-list": set(
-            json.loads((ASSETS / "report/gene_lists.json").read_text())["lists"]
+            json.loads((ASSETS / "report/gene_lists.json").read_text(encoding="utf-8"))[
+                "lists"
+            ]
         ),
         "ont-hg002": {
             ont["source"]["name"],
@@ -123,7 +133,7 @@ def test_864_missing_resource_rights_records() -> None:
             f"{catalog}: missing rights for {entries - covered[catalog]}"
         )
 
-    mirrors = json.loads((ASSETS / "resource_mirrors.json").read_text())
+    mirrors = json.loads((ASSETS / "resource_mirrors.json").read_text(encoding="utf-8"))
     for row in mirrors["resources"]:
         for field in (
             "upstream_url",

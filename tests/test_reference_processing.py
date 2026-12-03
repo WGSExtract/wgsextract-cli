@@ -93,7 +93,9 @@ def _assert_installed(lib: Path, final: str) -> Path:
     assert get_genome_status(final, str(lib)) == "installed"
     assert is_bgzf(str(path))
     assert Path(f"{path}.gzi").is_file()
-    dict_lines = Path(rp.reference_dict_path(path)).read_text().splitlines()
+    dict_lines = (
+        Path(rp.reference_dict_path(path)).read_text(encoding="utf-8").splitlines()
+    )
     assert [line.split("\t")[1] for line in dict_lines[1:]] == ["SN:chrA", "SN:chrB"]
     assert _region(path, "chrA:61-80") == CHR_A[60:80]
     assert _region(path, "chrB:1991-2000") == CHR_B[-10:]
@@ -361,7 +363,7 @@ def test_reference_tool_cancel_stops_the_process(tmp_path):
 def _touch(*paths: Path) -> None:
     for path in paths:
         path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_text("x")
+        path.write_text("x", encoding="utf-8")
 
 
 def test_remove_genome_removes_every_sidecar_and_nothing_else(tmp_path):
@@ -446,7 +448,7 @@ def bootstrap_download(monkeypatch):
 def test_bootstrap_downloads_extracts_and_flattens(tmp_path, bootstrap_download):
     lib = tmp_path / "lib"
     (lib / "ref").mkdir(parents=True)
-    (lib / "ref" / "notes.txt").write_text("mine")
+    (lib / "ref" / "notes.txt").write_text("mine", encoding="utf-8")
     bootstrap_download += [
         None,
         _tarball(
@@ -461,7 +463,7 @@ def test_bootstrap_downloads_extracts_and_flattens(tmp_path, bootstrap_download)
     assert rp.download_bootstrap(str(lib))
     assert not bootstrap_download  # retried once after the failed attempt
     assert (lib / "ref" / "All_SNPs_hg38_ref.tab.gz").read_bytes() == b"snps"
-    assert (lib / "ref" / "notes.txt").read_text() == "mine"
+    assert (lib / "ref" / "notes.txt").read_text(encoding="utf-8") == "mine"
     assert not (lib / BOOTSTRAP_FILENAME).exists()
     assert not (lib / "reference").exists() and not (lib / "__MACOSX").exists()
     assert (lib / "ploidy_hg19.txt").is_file() and (lib / "ploidy_hg38.txt").is_file()
@@ -488,14 +490,14 @@ def test_flattening_keeps_conflicting_duplicates_in_place(tmp_path, caplog):
     nested.mkdir(parents=True)
     (tmp_path / "ref").mkdir()
     for name, ours, theirs in [("same.txt", "a", "a"), ("diff.txt", "a", "b")]:
-        (tmp_path / "ref" / name).write_text(ours)
-        (nested / name).write_text(theirs)
+        (tmp_path / "ref" / name).write_text(ours, encoding="utf-8")
+        (nested / name).write_text(theirs, encoding="utf-8")
     (tmp_path / "ref" / "sub").mkdir()
-    (nested / "sub").write_text("a file where a directory is")
+    (nested / "sub").write_text("a file where a directory is", encoding="utf-8")
     with caplog.at_level(logging.WARNING):
         rp.normalize_bootstrap_layout(str(tmp_path))
     assert sorted(p.name for p in nested.iterdir()) == ["diff.txt", "sub"]
-    assert (tmp_path / "ref" / "diff.txt").read_text() == "a"
+    assert (tmp_path / "ref" / "diff.txt").read_text(encoding="utf-8") == "a"
     assert "Leaving duplicate bootstrap file in place" in caplog.text
 
 
@@ -619,15 +621,15 @@ def test_bootstrap_upgrades_v020_library_without_overwriting_existing(
 
 
 def _ploidy_rules(path: Path) -> list[list[str]]:
-    lines = path.read_text().splitlines()
+    lines = path.read_text(encoding="utf-8").splitlines()
     return [line.split() for line in lines if line.strip() and line[0] != "#"]
 
 
 @needs_tools("bcftools")
 def test_ploidy_files_make_male_x_haploid_and_keep_existing(tmp_path):
-    (tmp_path / "ploidy_hg19.txt").write_text("custom\n")
+    (tmp_path / "ploidy_hg19.txt").write_text("custom\n", encoding="utf-8")
     assert rp.install_ploidy_files(str(tmp_path))
-    assert (tmp_path / "ploidy_hg19.txt").read_text() == "custom\n"
+    assert (tmp_path / "ploidy_hg19.txt").read_text(encoding="utf-8") == "custom\n"
     rules = _ploidy_rules(tmp_path / "ploidy_hg38.txt")
     assert ["X", "2781480"] == rules[1][:2] and rules[1][3:] == ["M", "1"]
     assert ["*", "*", "*", "M", "2"] in rules
@@ -639,7 +641,9 @@ def test_ploidy_falls_back_to_templates_without_bcftools(tmp_path, monkeypatch):
 
     monkeypatch.setattr(rp, "run_command", no_bcftools)
     assert rp.install_ploidy_files(str(tmp_path))
-    assert (tmp_path / "ploidy_hg19.txt").read_text() == rp._PLOIDY_TEMPLATES["GRCh37"]
+    assert (tmp_path / "ploidy_hg19.txt").read_text(
+        encoding="utf-8"
+    ) == rp._PLOIDY_TEMPLATES["GRCh37"]
 
 
 def test_ploidy_write_failure_is_reported(tmp_path):
@@ -689,9 +693,9 @@ def test_gnomad_downloads_are_indexed_and_failures_reported(tmp_path, monkeypatc
 @pytest.mark.parametrize("alias, name", [("GRCh37", "hg19"), ("GRCh38", "hg38")])
 def test_old_template_ploidy_file_is_replaced(tmp_path, alias, name):
     old = tmp_path / f"ploidy_{name}.txt"
-    old.write_text(rp._OLD_PLOIDY_TEMPLATES[alias])
+    old.write_text(rp._OLD_PLOIDY_TEMPLATES[alias], encoding="utf-8")
     assert rp.install_ploidy_files(str(tmp_path))
-    assert "chrX" in old.read_text()
+    assert "chrX" in old.read_text(encoding="utf-8")
 
 
 @needs_tools("bcftools")

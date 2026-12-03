@@ -10,13 +10,15 @@ from pathlib import Path
 
 
 def build_markers(panel_1240k: Path, panel_ho: Path, output: Path) -> int:
-    ho = {row[0]: row for line in panel_ho.open() if (row := line.split())}
+    ho = {
+        row[0]: row for line in panel_ho.open(encoding="utf-8") if (row := line.split())
+    }
     if not ho:
         raise ValueError("Empty HO panel")
     seen: set[str] = set()
     rows: list[str] = []
     previous = (0, 0)
-    with panel_1240k.open() as source:
+    with panel_1240k.open(encoding="utf-8") as source:
         for line in source:
             row = line.split()
             if len(row) != 6:

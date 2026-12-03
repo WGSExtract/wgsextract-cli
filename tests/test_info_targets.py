@@ -44,7 +44,7 @@ def _coverage(
     tmp_path: Path, bed: str, form: str = "bam", **fields
 ) -> tuple[api.Result, list[dict]]:
     path = tmp_path / "panel.bed"
-    path.write_text(bed)
+    path.write_text(bed, encoding="utf-8")
     sample = Path(_sample(tmp_path))
     if form == "unindexed":
         Path(f"{sample}.bai").unlink()
@@ -61,7 +61,7 @@ def _coverage(
         )
     )
     (table,) = [o for o in result.outputs if o.role == "target_coverage"]
-    with open(table.path, newline="") as stream:
+    with open(table.path, encoding="utf-8", newline="") as stream:
         return result, list(csv.DictReader(stream, delimiter="\t"))
 
 
@@ -97,7 +97,9 @@ def test_per_target_depth_enrichment_and_low_targets(tmp_path, form):
     assert metrics["targets_below_min_depth"] == 1
     assert [w.code for w in result.warnings] == ["targets_below_min_depth"]
     summary = next(o for o in result.outputs if o.role == "target_summary")
-    assert "Enrichment (on/off-target mean): 1.4x" in Path(summary.path).read_text()
+    assert "Enrichment (on/off-target mean): 1.4x" in Path(summary.path).read_text(
+        encoding="utf-8"
+    )
 
 
 @needs_samtools
@@ -150,7 +152,7 @@ def test_bug_861_regional_bam_denominators_retain_full_header(tmp_path, region):
         tmp_path / "regional.bam",
     )
     bed = tmp_path / "panel.bed"
-    bed.write_text("chr20\t0\t5\tA\nchr20\t2\t5\tB\n", newline="\n")
+    bed.write_text("chr20\t0\t5\tA\nchr20\t2\t5\tB\n", encoding="utf-8", newline="\n")
     result = api.info.calculate_coverage(
         api.CalculateCoverageParams(
             input=Path(sample),
@@ -179,10 +181,9 @@ def test_bug_861_regional_bam_denominators_retain_full_header(tmp_path, region):
     assert result.metrics["assessed_scope"] == (region or "whole alignment header")
     assert result.provenance.params["region"] == region
     summary = next(o for o in result.outputs if o.role == "target_summary")
-    assert (
-        f"Assessed scope: {region or 'whole alignment header'}"
-        in Path(summary.path).read_text()
-    )
+    assert f"Assessed scope: {region or 'whole alignment header'}" in Path(
+        summary.path
+    ).read_text(encoding="utf-8")
 
 
 @needs_samtools

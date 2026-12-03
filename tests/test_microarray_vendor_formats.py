@@ -36,7 +36,8 @@ KIT = [
 
 def _kit(path: Path, rows=KIT) -> str:
     path.write_text(
-        "# RSID\tCHROM\tPOS\tRESULT\n" + "".join("\t".join(r) + "\n" for r in rows)
+        "# RSID\tCHROM\tPOS\tRESULT\n" + "".join("\t".join(r) + "\n" for r in rows),
+        encoding="utf-8",
     )
     return str(path)
 
@@ -47,10 +48,12 @@ def _templates(root: Path, name: str, head: str, *bodies: str) -> Path:
     (templates / "head").mkdir(parents=True, exist_ok=True)
     (templates / "body").mkdir(exist_ok=True)
     stem, suffix = name.rsplit(".", 1)
-    (templates / "head" / name).write_text(head, newline="")
+    (templates / "head" / name).write_text(head, encoding="utf-8", newline="")
     for i, body in enumerate(bodies, 1):
         part = f"_{i}" if len(bodies) > 1 else ""
-        (templates / "body" / f"{stem}{part}.{suffix}").write_text(body, newline="")
+        (templates / "body" / f"{stem}{part}.{suffix}").write_text(
+            body, encoding="utf-8", newline=""
+        )
     return root
 
 
@@ -83,7 +86,7 @@ def test_issue_1043_correction_edits_take_effect_in_the_same_api_process(
     assets = tmp_path / "assets"
     assets.mkdir()
     corrections = assets / "corrections.tsv"
-    corrections.write_text("23andMe_V3\trs1\t1\t1000\t1000\n")
+    corrections.write_text("23andMe_V3\trs1\t1\t1000\t1000\n", encoding="utf-8")
     # Filesystem boundary: use an isolated package-resource directory.
     monkeypatch.setattr(microarray_utils, "_PACKAGED_TEMPLATES", assets)
     root = _templates(tmp_path / "lib", "23andMe_V3.txt", "# kit\n", "rs1\t1\t1000\n")
@@ -92,10 +95,10 @@ def test_issue_1043_correction_edits_take_effect_in_the_same_api_process(
     )
     out = tmp_path / "out.txt"
     convert_to_vendor_format("23andMe_V3", source, str(out), str(root))
-    assert out.read_text().splitlines()[-1] == "rs1\t1\t1000\tAA"
-    corrections.write_text("23andMe_V3\trs1\t1\t1000\t2000\n")
+    assert out.read_text(encoding="utf-8").splitlines()[-1] == "rs1\t1\t1000\tAA"
+    corrections.write_text("23andMe_V3\trs1\t1\t1000\t2000\n", encoding="utf-8")
     convert_to_vendor_format("23andMe_V3", source, str(out), str(root))
-    assert out.read_text().splitlines()[-1] == "rs1\t1\t2000\tCC"
+    assert out.read_text(encoding="utf-8").splitlines()[-1] == "rs1\t1\t2000\tCC"
 
 
 def test_ancestry_splits_alleles_into_columns_and_writes_no_calls_as_zero(tmp_path):
@@ -297,7 +300,7 @@ def test_vendor_files_are_named_after_the_input_and_template(tmp_path):
         "sample_CombinedKit.txt",
         "sample_FTDNA_V2.csv",
     ]
-    assert (outdir / "sample_23andMe_V5.txt").read_text() == (
+    assert (outdir / "sample_23andMe_V5.txt").read_text(encoding="utf-8") == (
         "# h\nrs1\t1\t1000\tAC\nrsMT\tMT\t7000\tC\n"
     )
 
@@ -323,16 +326,16 @@ def test_t2t_input_is_refused(tmp_path):
 
 def _chain(path: Path, *chains: str) -> str:
     """A UCSC chain file (hg38 = target, hg19 = query)."""
-    path.write_text("\n\n".join(chains) + "\n")
+    path.write_text("\n\n".join(chains) + "\n", encoding="utf-8")
     return str(path)
 
 
 def _lift(tmp_path: Path, rows, chain: str, **kwargs) -> list[list[str]]:
     src = tmp_path / "kit_hg38.txt"
-    src.write_text("".join("\t".join(r) + "\n" for r in rows))
+    src.write_text("".join("\t".join(r) + "\n" for r in rows), encoding="utf-8")
     out = tmp_path / "kit_hg19.txt"
     liftover_hg38_to_hg19(str(src), str(out), chain, **kwargs)
-    return [line.split("\t") for line in out.read_text().splitlines()]
+    return [line.split("\t") for line in out.read_text(encoding="utf-8").splitlines()]
 
 
 # hg38 chr1 [0,1000) -> hg19 chr1 [100,1100); hg38 chr1 [2000,3000) -> hg19
@@ -426,7 +429,7 @@ def test_issue_1042_public_mt_markers_survive_real_chain_cold_and_warm(tmp_path)
         kit = _kit(tmp_path / "kit.txt", lifted)
         out = tmp_path / "vendor.txt"
         convert_to_vendor_format("23andMe_V3", kit, str(out), str(root))
-        assert out.read_text().splitlines()[1:] == [
+        assert out.read_text(encoding="utf-8").splitlines()[1:] == [
             "rs2853515\tMT\t73\tG",
             "rs3937033\tMT\t16519\tC",
         ]
@@ -511,7 +514,7 @@ def test_issue_853_multiply_placed_sites_are_no_calls_not_first_hit(tmp_path):
             start_total=0.0,
         )
 
-    assert (outdir / "sample_23andMe_V5.txt").read_text() == (
+    assert (outdir / "sample_23andMe_V5.txt").read_text(encoding="utf-8") == (
         "# h\nrsAmb\t1\t201\t--\nrsAmbAlt\t1\t301\t--\nrsUniq\t1\t5001\tAG\n"
         "rsInv\t2\t1000\tGT\nrsCol\t3\t505\t--\nrsGone\t1\t9000\t--\n"
     )
@@ -559,7 +562,10 @@ def _convert_x_kit(tmp_path: Path, het_every: int) -> dict[str, str]:
     out = tmp_path / "out.txt"
     kit = _x_kit(tmp_path / "kit.txt", het_every)
     convert_to_vendor_format("23andMe_V3", kit, str(out), str(root))
-    return dict(line.split("\t")[::3] for line in out.read_text().splitlines()[1:])
+    return dict(
+        line.split("\t")[::3]
+        for line in out.read_text(encoding="utf-8").splitlines()[1:]
+    )
 
 
 def test_23andme_writes_a_mans_x_outside_the_pars_as_one_letter(tmp_path):
@@ -601,7 +607,7 @@ def test_template_corrections_move_yoruba_mt_positions_to_the_rcrs(tmp_path):
 
     convert_to_vendor_format("23andMe_V4", kit, str(out), str(root))
 
-    assert out.read_text() == "# h\nrs397507452\tMT\t7443\tA\n"
+    assert out.read_text(encoding="utf-8") == "# h\nrs397507452\tMT\t7443\tA\n"
 
 
 def test_ftdna_v1_finds_calls_at_its_markers_lifted_positions(tmp_path):
@@ -621,7 +627,10 @@ def test_ftdna_v1_finds_calls_at_its_markers_lifted_positions(tmp_path):
 
     convert_to_vendor_format("FTDNA_V1_Affy", kit, str(out), str(root), chain)
 
-    assert out.read_text().splitlines()[1:] == ["rsA,1,500,CT", "rsB,1,1500,--"]
+    assert out.read_text(encoding="utf-8").splitlines()[1:] == [
+        "rsA,1,500,CT",
+        "rsB,1,1500,--",
+    ]
 
 
 def test_ftdna_v1_complements_calls_in_regions_inverted_since_ncbi36(tmp_path):
@@ -641,7 +650,7 @@ def test_ftdna_v1_complements_calls_in_regions_inverted_since_ncbi36(tmp_path):
 
     convert_to_vendor_format("FTDNA_V1_Affy", kit, str(out), str(root), chain)
 
-    assert out.read_text().splitlines()[1:] == ["rsInv,1,1,GT"]
+    assert out.read_text(encoding="utf-8").splitlines()[1:] == ["rsInv,1,1,GT"]
 
 
 def test_ftdna_y_files_find_calls_at_their_grch38_markers_lifted(tmp_path):
@@ -662,7 +671,10 @@ def test_ftdna_y_files_find_calls_at_their_grch38_markers_lifted(tmp_path):
     convert_to_vendor_format("FTDNA_V2Y", kit, str(out), str(root), chain)
 
     # Written at the file's own GRCh38 positions, with FTDNA's doubled calls.
-    assert out.read_text().splitlines()[1:] == ["Z57,Y,500,GG", "CTS2,Y,1500,--"]
+    assert out.read_text(encoding="utf-8").splitlines()[1:] == [
+        "Z57,Y,500,GG",
+        "CTS2,Y,1500,--",
+    ]
 
 
 @pytest.mark.parametrize(
@@ -689,7 +701,7 @@ def test_single_letter_haploid_calls_follow_the_vendor(
         name, _kit(tmp_path / "kit.txt", rows), str(out), str(root)
     )
 
-    assert out.read_text().splitlines() == expected
+    assert out.read_text(encoding="utf-8").splitlines() == expected
 
 
 def test_a_delta_templates_bases_are_among_its_freshness_inputs():
@@ -719,11 +731,13 @@ def test_delta_template_resolves_base_in_reference_library_bootstrap(tmp_path):
     body.mkdir(parents=True)
     head.mkdir(parents=True)
     (head / "Ancestry_V2ab.txt").write_text(
-        "rsid\tchromosome\tposition\tallele1\tallele2\n"
+        "rsid\tchromosome\tposition\tallele1\tallele2\n", encoding="utf-8"
     )
-    with gzip.open(body / "Ancestry_V2cd.txt.gz", "wt") as handle:
+    with gzip.open(body / "Ancestry_V2cd.txt.gz", "wt", encoding="utf-8") as handle:
         handle.write("rsLocalBase\t1\t100\nrsSkipped\t1\t150\n")
-    with gzip.open(body / "Ancestry_V2ab.txt.delta.gz", "wt") as handle:
+    with gzip.open(
+        body / "Ancestry_V2ab.txt.delta.gz", "wt", encoding="utf-8"
+    ) as handle:
         handle.write("#base\tAncestry_V2cd\n=1\n+rsLocalDelta\t1\t200\n")
 
     out = tmp_path / "out.txt"
@@ -733,7 +747,7 @@ def test_delta_template_resolves_base_in_reference_library_bootstrap(tmp_path):
     )
     convert_to_vendor_format("Ancestry_V2ab", kit, str(out), str(tmp_path))
 
-    lines = out.read_text().splitlines()
+    lines = out.read_text(encoding="utf-8").splitlines()
     assert lines == [
         "rsid\tchromosome\tposition\tallele1\tallele2",
         "rsLocalBase\t1\t100\tA\tG",

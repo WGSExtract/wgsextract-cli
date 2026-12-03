@@ -107,7 +107,7 @@ def _write_vcf(
     skipped_count = 0
     mito_count = 0
     opener = gzip.open if source.lower().endswith((".gz", ".bgz")) else open
-    with opener(source, "rt") as records:
+    with opener(source, "rt", encoding="utf-8") as records:
         for line in records:
             if stop is not None and stop.is_set():
                 return records_written, has_multiallelic
@@ -222,7 +222,7 @@ def _normalize_query(source: str, reference: str, work: str) -> str:
     header = run_command(["bcftools", "view", "-h", source], capture_output=True).stdout
     check_contig_lengths(header, lengths, is_resource=False)
     staged = Path(work, "query.vcf")
-    with staged.open("w", newline="\n") as handle:
+    with staged.open("w", encoding="utf-8", newline="\n") as handle:
         _write_vcf(source, handle.write, header, vcf_chromosomes(source), False)
     renamed = normalize_vcf_chromosomes(str(staged), list(lengths), work)
     output = str(Path(work, "query.vcf.gz"))
@@ -341,7 +341,7 @@ def _normalize_resource(
         if mapping:
             rename_path = Path(work, "resource-chromosomes.txt")
             names = "".join(f"{a}\t{b}\n" for a, b in mapping)
-            rename_path.write_text(names, newline="\n")
+            rename_path.write_text(names, encoding="utf-8", newline="\n")
             stages.append(
                 ["bcftools", "annotate", "--rename-chrs", str(rename_path), "-Ou", "-"]
             )
@@ -409,7 +409,7 @@ def _compose(query: str, resource: str, work: str, thresholds: vc.Thresholds) ->
         return query
     targets = []
     intervals: dict[str, list[tuple[int, int]]] = {}
-    with gzip.open(resource, "rt") as source:
+    with gzip.open(resource, "rt", encoding="utf-8") as source:
         for line in source:
             if line.startswith("#"):
                 continue
@@ -443,7 +443,10 @@ def _compose(query: str, resource: str, work: str, thresholds: vc.Thresholds) ->
             "CREATE TABLE alleles (chrom TEXT, pos INTEGER, ref TEXT, alt TEXT, end INTEGER, record TEXT)"
         )
         db.execute("CREATE VIRTUAL TABLE spans USING rtree(record_id, start, end)")
-        with gzip.open(query, "rt") as source, output.open("w", newline="\n") as handle:
+        with (
+            gzip.open(query, "rt", encoding="utf-8") as source,
+            output.open("w", encoding="utf-8", newline="\n") as handle,
+        ):
             header = []
             for line in source:
                 if line.startswith("#"):
@@ -569,6 +572,7 @@ def _compose(query: str, resource: str, work: str, thresholds: vc.Thresholds) ->
     union_header = Path(work, "mnv-header.txt")
     union_header.write_text(
         run_command(["bcftools", "view", "-h", candidates], capture_output=True).stdout,
+        encoding="utf-8",
         newline="\n",
     )
     aligned_query = str(Path(work, "query-with-mnv-header.vcf.gz"))

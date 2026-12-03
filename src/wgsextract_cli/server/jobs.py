@@ -25,26 +25,30 @@ from collections import Counter, deque
 from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any, Literal, TextIO
+from typing import Any, Literal, TextIO, cast
 
 from wgsextract_cli.api._params import with_config_defaults
+from wgsextract_cli.api._specs._server_bam import REMOVE
 from wgsextract_cli.core.file_lock import exclusive_lock
 from wgsextract_cli.core.utils import WGSExtractError
 from wgsextract_cli.core.workspace_activity import WorkspaceLease, hold_workspace
 
-from .job_history import JobHistory
-from .job_paths import require_output_folder, write_folders
+from .conversion_jobs import ConversionJobs
+from .job_admission import job_admission
+from .job_history import JobHistory, Listing, merge_listings
+from .job_paths import require_output_folder, require_uuid4, write_folders
 from .job_record import FINISHED, Job, JobSnapshot, read_record, save_record
 from .job_record import job_timestamp as _now
 from .job_record import write_private_json as write_private_json
 from .operations import (
+    REFERENCE_REMOVAL,
     Operation,
     RequestError,
     expand_paths,
     params_from_json,
 )
 from .shutdown import ServerShutdown, WorkspaceCleanup
-from .transport import JobError, JobEvent, JobProgress, JobSummary, Status
+from .transport import JobDetail, JobError, JobEvent, JobProgress, JobSummary, Status
 from .worker_process import discard_worker, release_worker, spawn_worker, stop_worker
 
 MAX_FINISHED_JOBS = 128
@@ -105,6 +109,7 @@ class JobManager:
         self._lock = threading.Condition()
         self._jobs: dict[str, Job] = {}
         self._submitting: set[str] = set()
+        self._conversions = ConversionJobs()
         self._record_readers: Counter[str] = Counter()
         self._finished: deque[str] = deque()
         self._queue: list[str] = []
@@ -183,19 +188,21 @@ class JobManager:
                     self._lock.notify_all()
 
     def summaries(self, status: str | None = None) -> list[JobSummary]:
+        return self._list(status, Job.summary, self._history.summaries)
+
+    def details(self, status: str | None = None) -> list[JobDetail]:
+        return self._list(status, Job.detail, self._history.details)
+
+    def _list(
+        self,
+        status: str | None,
+        project: Callable[[Job], Listing],
+        history: Callable[[str | None], list[Listing]],
+    ) -> list[Listing]:
         with self._lock:
-            jobs = {job.id: job.summary() for job in self._jobs.values()}
-        if status is None or status in FINISHED:
-            # Only terminal summaries reach SQLite. They may be newer than
-            # the memory snapshot, so prefer them where the two overlap.
-            indexed = {job["id"]: job for job in self._history.summaries(status)}
-            jobs = indexed | {
-                job_id: job for job_id, job in jobs.items() if job_id not in indexed
-            }
-        return sorted(
-            (job for job in jobs.values() if status is None or job["status"] == status),
-            key=lambda job: job["created"],
-        )
+            jobs = [project(job) for job in self._jobs.values()]
+        saved = history(status) if status is None or status in FINISHED else []
+        return merge_listings(jobs, saved, status)
 
     def wait(self, job_id: str, timeout: float) -> JobSnapshot | None:
         """The job once finished, or as it is after ``timeout`` seconds."""
@@ -240,13 +247,7 @@ class JobManager:
 
     def check_job_id(self, job_id: str) -> None:
         """Reject invalid IDs and existing jobs before validating a submission."""
-        if not re.fullmatch(
-            r"[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}",
-            job_id,
-        ):
-            raise RequestError(
-                400, "invalid_job_id", "Job ID must be a lowercase UUIDv4."
-            )
+        require_uuid4(job_id)
         with self._lock:
             self._check_memory_id(job_id)
         self._check_saved_id(job_id)
@@ -266,6 +267,7 @@ class JobManager:
         *,
         card: bool | None = None,
         job_id: str | None = None,
+        rerun_of: str | None = None,
     ) -> JobSnapshot:
         try:
             workspace = hold_workspace()
@@ -273,7 +275,12 @@ class JobManager:
             raise RequestError(409, "workspace_busy", str(error)) from error
         with workspace.cleanup:
             return self._submit(
-                op, params, card=card, job_id=job_id, workspace=workspace
+                op,
+                params,
+                card=card,
+                job_id=job_id,
+                workspace=workspace,
+                rerun_of=rerun_of,
             )
 
     def _submit(
@@ -284,6 +291,7 @@ class JobManager:
         card: bool | None,
         job_id: str | None,
         workspace: WorkspaceLease,
+        rerun_of: str | None,
     ) -> JobSnapshot:
         if job_id is not None:
             self.check_job_id(job_id)
@@ -307,13 +315,21 @@ class JobManager:
             # Locks and workers see the folders the path checks approved.
             params=expand_paths(op, effective),
             card=card,
+            rerun_of=rerun_of,
         )
         require_output_folder(op, job.params, self.default_outdir)
         folders = write_folders(op, job.params, self.default_outdir)
         with self._lock:
             self._check_memory_id(job.id)
+            self._conversions.reserve(
+                job, busy=bool(self._submitting or self._active or self._queue)
+            )
             self._submitting.add(job.id)
         try:
+            self._conversions.prepare(job, self._get)
+            workspace.cleanup.enter_context(
+                job_admission(exclusive=job.op in (REMOVE, REFERENCE_REMOVAL))
+            )
             self._check_saved_id(job.id)
             with self._lock:
                 self._lock.wait_for(
@@ -343,6 +359,8 @@ class JobManager:
         finally:
             with self._lock:
                 self._submitting.remove(job.id)
+                if job.id not in self._jobs:
+                    self._conversions.release(job.id)
                 self._lock.notify_all()
 
     def cancel(self, job_id: str, *, strict: bool = False) -> JobSnapshot | None:
@@ -482,20 +500,14 @@ class JobManager:
         kind: Literal["status", "progress"],
         *,
         status: Status | Literal["cancelling"] | None = None,
-        stage: str | None = None,
-        message: str | None = None,
-        fraction: float | None = None,
+        progress: JobProgress | None = None,
     ) -> None:
         seq = job.events[-1]["seq"] + 1 if job.events else 1
-        event: JobEvent = {"seq": seq, "type": kind, "time": _now()}
+        event = cast(
+            JobEvent, {**(progress or {}), "seq": seq, "type": kind, "time": _now()}
+        )
         if status is not None:
             event["status"] = status
-        if stage is not None:
-            event["stage"] = stage
-        if message is not None:
-            event["message"] = message
-        if fraction is not None:
-            event["fraction"] = fraction
         job.events.append(event)
         self._lock.notify_all()
 
@@ -541,6 +553,7 @@ class JobManager:
             "op": job.op,
             "workspace_lease": workspace,
             "params": job.params,
+            "conversion_evidence": job.conversion_evidence,
             "config": str(self.config_path) if self.config_path else None,
             "debug": self.debug,
             "allowed": self.allowed,
@@ -643,17 +656,18 @@ class JobManager:
                 continue
             if message["event"] == "progress":
                 with self._lock:
-                    progress: JobProgress = {}
-                    if message.get("stage") is not None:
-                        progress["stage"] = message["stage"]
-                    if message.get("message") is not None:
-                        progress["message"] = message["message"]
-                    if message.get("fraction") is not None:
-                        progress["fraction"] = message["fraction"]
+                    progress = cast(
+                        JobProgress,
+                        {
+                            key: message[key]
+                            for key in JobProgress.__annotations__
+                            if message.get(key) is not None
+                        },
+                    )
                     # Tools often run in many short steps with the same message.
                     if progress != job.progress:
                         job.progress = progress
-                        self._event(job, "progress", **progress)
+                        self._event(job, "progress", progress=progress)
             elif message["event"] == "result":
                 result = message.get("result")
         return result
@@ -687,6 +701,8 @@ class JobManager:
                             status = "failed"
                     job.result = result
                     job.exit_code = result.get("exit_code", code)
+                    if status == "succeeded" and code == job.exit_code == 0:
+                        self._conversions.seal(job)
                     worker_error: JobError | None = result.get("error")
                     self._finish(
                         job,
@@ -738,7 +754,8 @@ class JobManager:
         error_record: JobError | None = None,
     ) -> None:
         workspace = self._workspace_leases.pop(job.id, None)
-        if workspace is not None and workspace.name is not None:
+        self._conversions.release(job.id)
+        if workspace is not None:
             self._finishing.add(job.id)
 
             def cleanup_done() -> None:

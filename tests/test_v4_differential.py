@@ -44,7 +44,10 @@ V44_2_PLOIDY = "* * * F 2\n* * * M 2"
 
 
 def _cases() -> dict[str, dict[str, Any]]:
-    return {case["id"]: case for case in json.loads(CORPUS.read_text())["cases"]}
+    return {
+        case["id"]: case
+        for case in json.loads(CORPUS.read_text(encoding="utf-8"))["cases"]
+    }
 
 
 def _tuple(value: Any) -> Any:
@@ -100,7 +103,8 @@ def _reads(
 def _targets(path: Path, markers: dict[str, tuple[str, int]]) -> str:
     path.write_text(
         "#CHROM\tPOS\tID\n"
-        + "".join(f"{c}\t{p}\t{rsid}\n" for rsid, (c, p) in markers.items())
+        + "".join(f"{c}\t{p}\t{rsid}\n" for rsid, (c, p) in markers.items()),
+        encoding="utf-8",
     )
     run_command([get_tool_path("bgzip"), "-f", str(path)])
     run_command([get_tool_path("tabix"), "-f", "-s1", "-b2", "-e2", f"{path}.gz"])
@@ -111,15 +115,18 @@ def _templates(root: Path, rows: dict[str, tuple[str, int]]) -> None:
     templates = root / "microarray" / "raw_file_templates"
     (templates / "head").mkdir(parents=True)
     (templates / "body").mkdir()
-    (templates / "head" / "23andMe_V3.txt").write_text("# rsid\tchromosome\n")
+    (templates / "head" / "23andMe_V3.txt").write_text(
+        "# rsid\tchromosome\n", encoding="utf-8"
+    )
     (templates / "body" / "23andMe_V3.txt").write_text(
-        "".join(f"{r}\t{c.removeprefix('chr')}\t{p}\t\n" for r, (c, p) in rows.items())
+        "".join(f"{r}\t{c.removeprefix('chr')}\t{p}\t\n" for r, (c, p) in rows.items()),
+        encoding="utf-8",
     )
 
 
 def _rows(path: Path) -> dict[str, tuple[str, ...]]:
     rows = {}
-    for line in path.read_text().splitlines():
+    for line in path.read_text(encoding="utf-8").splitlines():
         if line.startswith("#") or not line.strip():
             continue
         rsid, *fields = line.split("\t")
@@ -164,7 +171,7 @@ def _v44_2_combined_kit(
     all-diploid ploidy file, no MAPQ or depth/GQ gate, the sed allele sort."""
     bcftools = get_tool_path("bcftools")
     ploidy = work / "v44.2-ploidy.txt"
-    ploidy.write_text(V44_2_PLOIDY)
+    ploidy.write_text(V44_2_PLOIDY, encoding="utf-8")
     called = work / "CombKit_called.vcf.gz"
     pileup = [bcftools, "mpileup", "-B", "-I", "-C", "50", "-T", targets]
     pileup += ["-f", fasta, "-Ou", bam]
@@ -213,7 +220,7 @@ def test_liftover_block_edges_strand_and_ambiguous_hits(tmp_path, monkeypatch):
     (root / "genomes").mkdir(parents=True)
     fasta = str(write_fasta(root / "genomes" / "hg38.fa", seqs, assembly="GRCh38"))
     chain = root / "hg38ToHg19.over.chain.gz"
-    with gzip.open(chain, "wt") as handle:
+    with gzip.open(chain, "wt", encoding="utf-8") as handle:
         handle.write(CHAINS)
     _templates(root, {"liftover-interior": ("chr1", 901)})
     targets = _targets(tmp_path / "targets_hg38.tab", LIFT_MARKERS)
@@ -347,7 +354,7 @@ def test_indel_export_keeps_the_indels_v44_2_skipped(tmp_path):
 
     # Both programs get the released all-diploid ploidy file, as in #994's run.
     ploidy = tmp_path / "v44.2-ploidy.txt"
-    ploidy.write_text(V44_2_PLOIDY)
+    ploidy.write_text(V44_2_PLOIDY, encoding="utf-8")
     out = tmp_path / "out"
 
     run_wgsextract(
@@ -385,7 +392,7 @@ def test_corpus_cases_name_existing_evidence_or_a_tracking_issue():
             assert evidence is None and case["tracking"], case["id"]
             continue
         path, _, name = evidence.partition("::")
-        assert f"def {name}(" in (root / path).read_text(), case["id"]
+        assert f"def {name}(" in (root / path).read_text(encoding="utf-8"), case["id"]
 
 
 # --- the corpus runner ------------------------------------------------------
@@ -421,7 +428,9 @@ def test_migration_guide_names_current_commands_and_parseable_examples():
     from wgsextract_cli.cli.parser import build_parser, parse_args
 
     parser, base = build_parser()
-    guide = (Path(__file__).parent.parent / "docs" / "migrating-from-v4.md").read_text()
+    guide = (Path(__file__).parent.parent / "docs" / "migrating-from-v4.md").read_text(
+        encoding="utf-8"
+    )
     examples = guide.split("```sh", 1)[1].split("```", 1)[0]
     commands = [
         shlex.split(line)[1:]
@@ -456,11 +465,11 @@ def test_public_corpus_rejects_a_cached_input_changed_after_fetch(tmp_path, caps
     for member in public["reference_zip_members"]:
         path = reflib / member.removeprefix(ZIP_PREFIX)
         path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_text("edited after fetch\n")
+        path.write_text("edited after fetch\n", encoding="utf-8")
     for path in (cache / "HG00096.slice.bam", reflib / "chr20.fa"):
-        path.write_text("placeholder\n")
+        path.write_text("placeholder\n", encoding="utf-8")
     for name in ("targets.tab", "targets.tab.gz"):
-        (cache / name).write_text("placeholder\n")
+        (cache / name).write_text("placeholder\n", encoding="utf-8")
 
     assert main(["public", "--cache", str(cache), "--outdir", str(tmp_path / "o")]) == 1
     assert "does not match its pinned SHA-256" in capsys.readouterr().err
@@ -485,7 +494,8 @@ def test_public_corpus_runs_tools_resolved_to_wrapper_commands(tmp_path, monkeyp
     wrapper = tmp_path / "samtools_wrapper.py"
     wrapper.write_text(
         f"import subprocess, sys\n"
-        f"sys.exit(subprocess.call([{samtools!r}, *sys.argv[1:]]))\n"
+        f"sys.exit(subprocess.call([{samtools!r}, *sys.argv[1:]]))\n",
+        encoding="utf-8",
     )
     parts = [sys.executable, str(wrapper)]
     command = subprocess.list2cmdline(parts) if os.name == "nt" else shlex.join(parts)
@@ -526,11 +536,14 @@ def test_synthetic_corpus_fails_when_a_completed_fix_did_not_run(
                     {"issue": "#0", "evidence": f"{tests}::test_fix_is_skipped"}
                 ],
             }
-        )
+        ),
+        encoding="utf-8",
     )
     monkeypatch.setattr(corpus, "CORPUS", record)
 
     assert corpus.synthetic(tmp_path / "out") == 1
-    evidence = json.loads((tmp_path / "out" / "synthetic-evidence.json").read_text())
+    evidence = json.loads(
+        (tmp_path / "out" / "synthetic-evidence.json").read_text(encoding="utf-8")
+    )
     assert [c["outcome"] for c in evidence["cases"]] == ["passed"]
     assert [f["outcome"] for f in evidence["completed_fixes"]] == ["skipped"]

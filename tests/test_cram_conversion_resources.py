@@ -35,9 +35,10 @@ def test_1195_regional_cram_unknown_m5_budgets_whole_reference(
 ) -> None:
     monkeypatch.setattr(platform, "system", lambda: "Windows")
     reference = tmp_path / "ref.fa"
-    reference.write_text(">x\n")
+    reference.write_text(">x\n", encoding="utf-8")
     Path(f"{reference}.fai").write_text(
-        "".join(f"{name}\t{length}\t0\t60\t61\n" for name, length in HS38DH.items())
+        "".join(f"{name}\t{length}\t0\t60\t61\n" for name, length in HS38DH.items()),
+        encoding="utf-8",
     )
     report = _estimate(reference, tmp_path)
     assert report.resources[0].status == "LOW"

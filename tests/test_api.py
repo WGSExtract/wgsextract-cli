@@ -284,7 +284,7 @@ def test_config_is_loaded_on_first_call(monkeypatch, tmp_path):
     from wgsextract_cli.core import config
 
     path = tmp_path / "config.toml"
-    path.write_text("cpu_threads = 3\n")
+    path.write_text("cpu_threads = 3\n", encoding="utf-8")
     monkeypatch.setattr(config._PROCESS_CONFIG, "path", path)
     monkeypatch.setattr(config._PROCESS_CONFIG, "loaded", False)
     saved = dict(settings)
@@ -328,7 +328,7 @@ def _library_config(tmp_path: Path, name: str) -> tuple[Path, Path]:
     library = tmp_path / name
     library.mkdir()
     config = tmp_path / f"{name}.toml"
-    config.write_text(f"reference_library = {json.dumps(str(library))}\n")
+    config.write_text(f"reference_library = {json.dumps(str(library))}\n", encoding="utf-8")  # fmt: skip
     return config, library
 
 
@@ -561,13 +561,14 @@ def test_use_config_during_a_read_only_calls_first_load(tmp_path):
     B's path selected with the first file's settings."""
     first, second = tmp_path / "first.toml", tmp_path / "second.toml"
     first.write_text(
-        f"output_directory = {json.dumps(str(tmp_path / 'one'))}\nzz_first_only = 1\n"
+        f"output_directory = {json.dumps(str(tmp_path / 'one'))}\nzz_first_only = 1\n",
+        encoding="utf-8",
     )
-    second.write_text(f"output_directory = {json.dumps(str(tmp_path / 'two'))}\n")
+    second.write_text(f"output_directory = {json.dumps(str(tmp_path / 'two'))}\n", encoding="utf-8")  # fmt: skip
     done = subprocess.run(
         [sys.executable, "-c", _SWITCH_DURING_FIRST_LOAD, str(first), str(second)],
         capture_output=True,
-        text=True,
+        encoding="utf-8",
         timeout=120,
         cwd=CLI_ROOT,
     )
@@ -613,13 +614,13 @@ def test_entering_a_scoped_config_keeps_the_tool_versions_found(tmp_path, monkey
     bin_dir = tmp_path / "bin"
     bin_dir.mkdir()
     tool = bin_dir / "samtools"
-    tool.write_text('#!/bin/sh\ncat "$(dirname "$0")/version.txt"\n')
+    tool.write_text('#!/bin/sh\ncat "$(dirname "$0")/version.txt"\n', encoding="utf-8")
     tool.chmod(0o755)
-    (bin_dir / "version.txt").write_text("samtools 1.21\n")
+    (bin_dir / "version.txt").write_text("samtools 1.21\n", encoding="utf-8")
     monkeypatch.setenv("PATH", f"{bin_dir}{os.pathsep}{os.environ['PATH']}")
     found = get_tool_version("samtools")
     assert found and "1.21" in found
-    (bin_dir / "version.txt").write_text("samtools 1.22\n")
+    (bin_dir / "version.txt").write_text("samtools 1.22\n", encoding="utf-8")
     with api.scoped_config(_library_config(tmp_path, "lib")[0]):
         assert get_tool_version("samtools") == found
 
@@ -668,7 +669,7 @@ def test_vcf_snp_on_chrm(fake_data, tmp_path):
 
 
 def _samtools_view(*args: str) -> list[str]:
-    out = subprocess.run(["samtools", "view", *args], capture_output=True, text=True)
+    out = subprocess.run(["samtools", "view", *args], capture_output=True, encoding="utf-8")  # fmt: skip
     return out.stdout.splitlines()
 
 
@@ -732,7 +733,9 @@ def test_qc_vcf_reports_bcftools_stats(fake_data, tmp_path):
     stats = tmp_path / "fake.vcf.gz.vcfstats.txt"
     assert [o.role for o in result.outputs] == ["vcf_stats"]
     assert result.metrics["records"] > 0
-    assert stats.read_text().startswith("# This file was produced by bcftools stats")
+    assert stats.read_text(encoding="utf-8").startswith(
+        "# This file was produced by bcftools stats"
+    )
     with pytest.raises(api.UsageError, match="--input is required"):
         api.QcVcfParams()
 
@@ -741,7 +744,7 @@ def _vcf_records(vcf: Path, *args: str) -> list[str]:
     out = subprocess.run(
         ["bcftools", "view", "-H", *args, str(vcf)],
         capture_output=True,
-        text=True,
+        encoding="utf-8",
         check=True,
     )
     return out.stdout.splitlines()

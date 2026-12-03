@@ -78,7 +78,9 @@ sys.modules["mcp"] = None
     result.assert_outcomes(passed=len(sources) + 1)
     rows = [
         line.split()
-        for line in (pytester.path / "workers.txt").read_text().splitlines()
+        for line in (pytester.path / "workers.txt")
+        .read_text(encoding="utf-8")
+        .splitlines()
     ]
     assert sorted(name for name, _ in rows) == sorted((*sources, "test_smoke"))
     assert len({worker for _, worker in rows}) == 1

@@ -1,0 +1,298 @@
+"""Verify conversions and preserve their sources unless removal is confirmed (#2005)."""
+
+import hashlib
+import os
+from contextlib import ExitStack
+from pathlib import Path
+
+import pytest
+
+from tests.htslib_helpers import needs_htslib, sam_to_bam, write_fasta
+from tests.server_data import fake_data as fake_data
+from tests.server_data import slow_coverage as slow_coverage
+from tests.server_helpers import _serve
+from wgsextract_cli.api import CancelToken
+from wgsextract_cli.api._server_bam import RemoveSourceParams, remove_source
+from wgsextract_cli.core.execution_context import bound
+from wgsextract_cli.core.utils import run_command
+
+pytestmark = needs_htslib
+
+
+@pytest.fixture
+def alignment(tmp_path):
+    return _alignment(tmp_path.resolve())
+
+
+def _alignment(root, *, known_reference=True):
+    bases = "ACGT" * 100
+    ref = write_fasta(root / "reference.fa", {"chr1": bases})
+    m5 = hashlib.md5(bases.encode(), usedforsecurity=False).hexdigest()
+    bam = sam_to_bam(
+        [
+            "@HD\tVN:1.6\tSO:coordinate",
+            "@SQ\tSN:chr1\tLN:400" + (f"\tM5:{m5}" if known_reference else ""),
+            "@RG\tID:group\tSM:fixture\tPL:ILLUMINA",
+            "read1\t0\tchr1\t1\t60\t4M\t*\t0\t0\tACGT\tIIII\tRG:Z:group\tMD:Z:4\tNM:i:0",
+            "read2\t1024\tchr1\t9\t40\t4M\t*\t0\t0\tACGT\tHHHH\tRG:Z:group\tfx:f:0.50000006\tbt:B:f,0.49999997,0.50000006",
+            "read3\t4\t*\t0\t0\t*\t*\t0\t0\tACGT\tHHHH\tRG:Z:group",
+        ],
+        root / "input.bam",
+    )
+    return Path(bam), ref
+
+
+def _job(client, op, **params):
+    status, job = client.request("POST", f"/ops/{op}?wait=60", params)
+    assert status == 200, job
+    return job
+
+
+def _convert(client, source, ref, op="bam/to-cram", **options):
+    job = _job(
+        client,
+        op,
+        input=str(source),
+        ref=str(ref),
+        outdir=str(source.parent / "converted"),
+        threads=1,
+        **options,
+    )
+    assert job["status"] == "succeeded", job
+    return job
+
+
+def _verify(client, conversion):
+    return _job(client, "bam/verify-conversion", conversion_job_id=conversion["id"])
+
+
+def test_2005_verified_roundtrip_preserves_read_groups_and_moves_only_confirmed_source(
+    tmp_path, alignment
+):
+    bam, ref = alignment
+    with _serve(tmp_path, [tmp_path], allow_destructive=True) as client:
+        cram_job = _convert(client, bam, ref)
+        first = _verify(client, cram_job)
+        assert first["status"] == "succeeded", first
+        receipt = first["result"]["details"]["verification"]
+        assert receipt["status"] == "equivalent"
+        assert receipt["removable"] is True
+        assert receipt["flag_counts"] == {"0": 1, "4": 1, "1024": 1}
+        assert (
+            receipt["source"][0]["sha256"]
+            == hashlib.sha256(bam.read_bytes()).hexdigest()
+        )
+        cram = Path(receipt["outputs"][0]["path"])
+        second = _verify(client, _convert(client, cram, ref, "bam/to-bam"))
+        assert second["status"] == "succeeded", second
+        delete = "/ops/bam/remove-source"
+        for data, error in [
+            ({"verification_job_id": first["id"]}, "usage"),
+            (
+                {"verification_job_id": first["id"], "confirmed": False},
+                "confirmation_required",
+            ),
+        ]:
+            status, body = client.request("POST", delete, data)
+            assert status == 400
+            assert body["error"]["code"] == error
+        assert bam.is_file()
+        removed = _job(
+            client, "bam/remove-source", verification_job_id=first["id"], confirmed=True
+        )
+        assert removed["status"] == "succeeded", removed
+        recovery = Path(removed["result"]["details"]["removal"]["recovery_path"])
+        assert not bam.exists()
+        assert (
+            hashlib.sha256(recovery.read_bytes()).hexdigest()
+            == receipt["source"][0]["sha256"]
+        )
+        assert cram.is_file()
+        assert Path(f"{bam}.bai").is_file()
+        status, body = client.request("POST", f"/jobs/{removed['id']}/rerun")
+        assert status == 409
+        assert body["error"]["code"] == "confirmation_required"
+
+
+def test_2005_changed_original_and_failed_verification_never_authorize_removal(
+    tmp_path, alignment
+):
+    bam, ref = alignment
+    with _serve(tmp_path, [tmp_path], allow_destructive=True) as client:
+        conversion = _convert(client, bam, ref)
+        before = bam.stat()
+        raw = bam.read_bytes()
+        bam.write_bytes(raw[:-1] + bytes([raw[-1] ^ 1]))
+        os.utime(bam, ns=(before.st_atime_ns, before.st_mtime_ns))
+        verification = _verify(client, conversion)
+        assert verification["status"] == "failed"
+        assert verification["error"]["code"] == "conversion_changed"
+        assert verification["result"]["details"]["verification"]["removable"] is False
+        status, body = client.request(
+            "POST",
+            "/ops/bam/remove-source",
+            {"verification_job_id": verification["id"], "confirmed": True},
+        )
+        assert status == 409
+        assert body["error"]["code"] == "verification_required"
+        assert bam.is_file()
+
+
+def test_2005_lossy_subsets_never_qualify_even_when_they_keep_every_read(
+    tmp_path, alignment
+):
+    bam, ref = alignment
+    with _serve(tmp_path, [tmp_path], allow_destructive=True) as client:
+        conversion = _convert(client, bam, ref, region="chr1")
+        # A region-restricted conversion is ineligible independently of the size.
+        subset = _convert(client, bam, ref, "extract/bam-subset", fraction=0.999)
+        subset_path = subset["result"]["outputs"][0]["path"]
+        counts = [
+            run_command(["samtools", "view", "-c", path], capture_output=True).stdout
+            for path in (bam, subset_path)
+        ]
+        assert counts[0] == counts[1]
+        for job in (conversion, subset):
+            verification = _verify(client, job)
+            details = verification["result"]["details"]["verification"]
+            assert details["status"] == "not_equivalent"
+            assert details["removable"] is False
+            status, body = client.request(
+                "POST",
+                "/ops/bam/remove-source",
+                {"verification_job_id": verification["id"], "confirmed": True},
+            )
+            assert status == 409
+            assert body["error"]["code"] == "verification_required"
+        assert bam.is_file()
+
+
+@pytest.mark.parametrize("changed", ["source", "output", "index", "reference"])
+def test_2005_removal_refuses_changed_replacement_or_decoding_reference(
+    tmp_path, alignment, changed
+):
+    bam, ref = alignment
+    with _serve(tmp_path, [tmp_path], allow_destructive=True) as client:
+        verification = _verify(client, _convert(client, bam, ref))
+        assert verification["status"] == "succeeded", verification
+        details = verification["result"]["details"]["verification"]
+        target = {
+            "source": bam,
+            "output": Path(details["outputs"][0]["path"]),
+            "index": Path(details["index"]["path"]),
+            "reference": ref,
+        }[changed]
+        with target.open("ab") as stream:
+            stream.write(b"\n")
+        removal = _job(
+            client,
+            "bam/remove-source",
+            verification_job_id=verification["id"],
+            confirmed=True,
+        )
+        assert removal["status"] == "failed"
+        assert removal["error"]["code"] == "conversion_changed"
+        assert bam.is_file()
+
+
+def test_2005_wrong_reference_cannot_verify_even_when_length_matches(
+    tmp_path, alignment
+):
+    bam, ref = alignment
+    with _serve(tmp_path, [tmp_path], allow_destructive=True) as client:
+        conversion = _convert(client, bam, ref)
+        ref.write_text(">chr1\n" + "T" * 400 + "\n")
+        verification = _verify(client, conversion)
+        assert verification["status"] == "failed"
+        assert verification["error"]["code"] == "reference_mismatch"
+        assert verification["result"]["details"]["verification"]["removable"] is False
+        assert bam.is_file()
+
+
+def test_2005_bam_without_its_own_reference_md5_cannot_authorize_removal(tmp_path):
+    bam, ref = _alignment(tmp_path.resolve(), known_reference=False)
+    with _serve(tmp_path, [tmp_path], allow_destructive=True) as client:
+        verification = _verify(client, _convert(client, bam, ref))
+        assert verification["status"] == "failed"
+        assert verification["error"]["code"] == "reference_mismatch"
+        assert not verification["result"]["details"]["verification"]["removable"]
+        assert bam.is_file()
+
+
+def test_2005_late_cancel_reports_the_completed_move(tmp_path, alignment):
+    bam, ref = alignment
+    with _serve(tmp_path, [tmp_path]) as client:
+        verification = _verify(client, _convert(client, bam, ref))
+        assert verification["status"] == "succeeded", verification
+    token = CancelToken()
+
+    def cancel_after_move(event):
+        if event.stage == "source_moved":
+            token.cancel()
+
+    with bound(conversion_evidence=verification["result"]["details"]["verification"]):
+        result = remove_source(
+            RemoveSourceParams(verification_job_id=verification["id"], confirmed=True),
+            cancel=token,
+            progress=cancel_after_move,
+        )
+    assert result.status == "ok"
+    assert not bam.exists()
+    assert Path(result.to_dict()["details"]["removal"]["recovery_path"]).is_file()
+
+
+def test_2005_receipt_from_a_previous_server_session_is_not_current(
+    tmp_path, alignment
+):
+    bam, ref = alignment
+    with _serve(tmp_path, [tmp_path]) as client:
+        verification = _verify(client, _convert(client, bam, ref))
+        assert verification["status"] == "succeeded", verification
+        body = {"verification_job_id": verification["id"], "confirmed": True}
+        status, error = client.request("POST", "/ops/bam/remove-source", body)
+        assert status == 403
+        assert error["error"]["code"] == "destructive"
+    with _serve(tmp_path, [tmp_path], allow_destructive=True) as client:
+        assert client.request("GET", f"/jobs/{verification['id']}")[0] == 200
+        status, error = client.request("POST", "/ops/bam/remove-source", body)
+        assert status == 409
+        assert error["error"]["code"] == "verification_required"
+        assert bam.is_file()
+
+
+@pytest.mark.shared_fake_data
+@pytest.mark.parametrize("separate_server", [False, True])
+def test_2005_removal_refuses_an_overlapping_job(
+    tmp_path, alignment, slow_coverage, separate_server
+):
+    bam, ref = alignment
+    with ExitStack() as servers:
+        client = servers.enter_context(
+            _serve(tmp_path, [tmp_path], max_jobs=2, allow_destructive=True)
+        )
+        competing = (
+            servers.enter_context(_serve(tmp_path / "other", [tmp_path]))
+            if separate_server
+            else client
+        )
+        verification = _verify(client, _convert(client, bam, ref))
+        assert verification["status"] == "succeeded", verification
+        status, job = competing.request(
+            "POST",
+            "/ops/info/calculate-coverage",
+            {
+                "input": str(bam),
+                "ref": str(ref),
+                "outdir": str(bam.parent / "coverage"),
+            },
+        )
+        assert status == 202
+        assert job["status"] == "running"
+        status, error = client.request(
+            "POST",
+            "/ops/bam/remove-source",
+            {"verification_job_id": verification["id"], "confirmed": True},
+        )
+        assert status == 409
+        assert error["error"]["code"] == "in_use"
+        assert bam.is_file()

@@ -201,7 +201,10 @@ def test_1183_wgse_deepvariant_weights_are_checked_against_their_digests(
     offline, mac_native, capsys
 ):
     sample, config = mac_native.sample, mac_native.tmp / "config.toml"
-    config.write_text(f"deepvariant_weights = {json.dumps(str(mac_native.weights))}\n")
+    config.write_text(
+        f"deepvariant_weights = {json.dumps(str(mac_native.weights))}\n",
+        encoding="utf-8",
+    )
     command = (
         "--config", str(config),
         "vcf", "deepvariant", "--input", sample.bam, "--ref", sample.ref,

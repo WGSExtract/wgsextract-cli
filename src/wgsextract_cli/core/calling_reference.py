@@ -75,7 +75,7 @@ def validate_calling_reference(
 
     dictionary = Path(reference_dict_path(fasta))
     if dictionary.is_file():
-        reference_sequences = header_sequences(dictionary.read_text())
+        reference_sequences = header_sequences(dictionary.read_text(encoding="utf-8"))
     if reference_sequences:
         reference = {row["SN"]: row for row in reference_sequences}
         for sequence in sequences:

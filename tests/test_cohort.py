@@ -235,6 +235,7 @@ def test_1443_beacon_exports_only_eligible_allele_aggregates(beacon_cohort, tmp_
         ],
         capture_output=True,
         text=True,
+        encoding="utf-8",
         check=False,
     )
     assert proc.returncode == 0, proc.stderr
@@ -319,6 +320,7 @@ def test_1288_cohort_counts_reference_missing_other_alt_and_partial(cohort, tmp_
         ],
         capture_output=True,
         text=True,
+        encoding="utf-8",
         check=False,
     )
     assert proc.returncode == 0, proc.stderr
@@ -410,6 +412,7 @@ def test_1442_small_cells_are_flagged_locally_and_omitted_from_exports(
             ],
             capture_output=True,
             text=True,
+            encoding="utf-8",
             check=False,
         )
         assert proc.returncode == 0, proc.stderr

@@ -309,7 +309,7 @@ def run_library_delete(params: RefLibraryDeleteParams) -> None:
     """Delete a catalog genome and what it left beside it in the genomes folder."""
     genome = _catalog_genome(str(params.genome))
     reflib = str(params.library())
-    _delete_genome(genome, reflib)
+    _delete_genome(genome, reflib, expected=params.expected)
 
 
 def _catalog_genome(name: str) -> Mapping[str, str]:
@@ -323,14 +323,16 @@ def _catalog_genome(name: str) -> Mapping[str, str]:
     )
 
 
-def _delete_genome(genome: Mapping[str, str], reflib: str) -> None:
+def _delete_genome(
+    genome: Mapping[str, str], reflib: str, *, expected: str | None = None
+) -> None:
     folder = Path(reference_genomes_dir(reflib))
     if not read_scope.may_follow(folder):
         raise WGSExtractError(
             f"{folder} leads outside the folders this server may use; not deleting there."
         )
     deleted = library_removal.remove_genome(
-        folder, genome["final"], library=Path(reflib)
+        folder, genome["final"], library=Path(reflib), expected=expected
     )
     freed = sum(deleted.values())
     current_result().set_details(

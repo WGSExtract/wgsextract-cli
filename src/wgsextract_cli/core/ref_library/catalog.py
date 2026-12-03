@@ -182,23 +182,27 @@ def get_available_genomes() -> list[dict[str, Any]]:
     return genomes
 
 
-def get_genome_status(final_name: str, reflib_dir: str) -> str:
+def get_genome_status(
+    final_name: str, reflib_dir: str, *, require_gzi: bool = False
+) -> str:
     """Returns 'installed', 'unindexed', 'incomplete', or 'missing'."""
     if not reflib_dir:
         return "missing"
+    from wgsextract_cli.core import read_scope
     from wgsextract_cli.core.ref_library.assets import reference_genomes_dir
 
     target_dir = reference_genomes_dir(reflib_dir)
-    final_path = str(Path(target_dir, final_name))
-    partial_path = final_path + ".partial"
-    fai_path = final_path + ".fai"
+    fasta = Path(target_dir, final_name)
 
-    if Path(final_path).exists():
-        if Path(fai_path).exists():
-            return "installed"
-        else:
-            return "unindexed"
-    if Path(partial_path).exists():
+    def exists(path: Path) -> bool:
+        return read_scope.may_follow(path) and path.is_file()
+
+    if exists(fasta):
+        indexes = [Path(f"{fasta}.fai")]
+        if require_gzi and fasta.suffix.lower() in {".gz", ".bgz"}:
+            indexes.append(Path(f"{fasta}.gzi"))
+        return "installed" if all(exists(index) for index in indexes) else "unindexed"
+    if exists(Path(f"{fasta}.partial")):
         return "incomplete"
     return "missing"
 

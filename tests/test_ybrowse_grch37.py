@@ -106,7 +106,7 @@ def test_1927_y_chain_with_unmapped_first_base_keeps_block_edges(
 def test_issue_1186_grch37_install_lifts_checks_and_counts_every_allele(tmp_path):
     library, _ = library_with_grch37(tmp_path, name_fasta=False)
     directory, manifest = ybrowse_grch37.installed_grch37(library)
-    with gzip.open(directory / "sites.vcf.gz", "rt") as stream:
+    with gzip.open(directory / "sites.vcf.gz", "rt", encoding="utf-8") as stream:
         records = [line.split("\t") for line in stream if not line.startswith("#")]
     assert [r[1:5] + [r[7].rstrip()] for r in records] == [
         ["111", "SYN_ALIAS;SYN_C", "A", "C", "HG=R-C,R-C2;ISOGG=R1;AA=A"],

@@ -155,7 +155,7 @@ def sex_dependent_ploidy(
     if "--ploidy-file" in ploidy_args:
         path = ploidy_args[ploidy_args.index("--ploidy-file") + 1]
         try:
-            lines = Path(path).read_text().splitlines()
+            lines = Path(path).read_text(encoding="utf-8").splitlines()
         except OSError:
             return False
         rows = [

@@ -162,7 +162,7 @@ function streamEvents(mock, id, req, res, headers) {
   step();
 }
 
-export function createMockServer({ state, speed = null, prepareOperation } = {}) {
+export function createMockServer({ state, speed = null, prepareOperation, formatResponse } = {}) {
   const M = loadCore();
   const config = loadDemoData(M);
   const memory = new Map();
@@ -197,7 +197,8 @@ export function createMockServer({ state, speed = null, prepareOperation } = {})
     if (req.method === "POST" && url.pathname.startsWith("/v1/ops/") && prepareOperation) {
       body = prepareOperation(url.pathname, body);
     }
-    const out = await M.request(mock, req.method, url.pathname + url.search, body);
+    const result = await M.request(mock, req.method, url.pathname + url.search, body, req.headers["x-wgse-job-id"]);
+    const out = formatResponse ? formatResponse(req.method, url.pathname, result) : result;
     if (req.method !== "GET") console.log(`${new Date().toISOString()} ${req.method} ${url.pathname} ${out.status}`);
     send(out.status, out.body, out.type || "application/json");
   });

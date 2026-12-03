@@ -31,7 +31,7 @@ def _manifest(
         result.warn(code, code)
     document = result.to_dict()
     document["provenance"]["finished"] = finished
-    path.write_text(json.dumps(document))
+    path.write_text(json.dumps(document), encoding="utf-8")
     return path
 
 
@@ -149,18 +149,18 @@ def test_sample_name_strips_type_extensions(path, role, sample):
 
 def test_discovery_skips_other_json_hidden_dirs_and_own_files(tmp_path):
     _manifest(tmp_path / "info.json", "info", "s.bam", ard_mapped=1.0)
-    (tmp_path / "other.json").write_text('{"schema": "something/1"}')
-    (tmp_path / "broken.manifest.json").write_text("{")
+    (tmp_path / "other.json").write_text('{"schema": "something/1"}', encoding="utf-8")
+    (tmp_path / "broken.manifest.json").write_text("{", encoding="utf-8")
     hidden = tmp_path / ".cache"
     hidden.mkdir()
     _manifest(hidden / "x.manifest.json", "info", "h.bam", ard_mapped=1.0)
-    (tmp_path / "wgsextract_alignment_mqc.json").write_text("{}")
+    (tmp_path / "wgsextract_alignment_mqc.json").write_text("{}", encoding="utf-8")
     assert [p.name for p, _d in multiqc.find_documents(tmp_path)] == ["info.json"]
 
 
 def test_write_removes_stale_section_files(tmp_path):
-    (tmp_path / "wgsextract_lineage_mqc.json").write_text("{}")
-    (tmp_path / "unrelated_mqc.json").write_text("{}")
+    (tmp_path / "wgsextract_lineage_mqc.json").write_text("{}", encoding="utf-8")
+    (tmp_path / "unrelated_mqc.json").write_text("{}", encoding="utf-8")
     files = {"wgsextract_alignment_mqc.json": {"id": "x"}}
     written = multiqc.write_custom_content(files, tmp_path)
     assert written == [tmp_path / "wgsextract_alignment_mqc.json"]
@@ -181,7 +181,9 @@ def test_multiqc_metrics_command(tmp_path):
     _manifest(runs / "info.json", "info", "s.bam", ard_mapped=12.5)
     out = tmp_path / "mqc"
     run_wgsextract("qc", "multiqc-metrics", "--input", str(runs), "--outdir", str(out))
-    alignment = json.loads((out / "wgsextract_alignment_mqc.json").read_text())
+    alignment = json.loads(
+        (out / "wgsextract_alignment_mqc.json").read_text(encoding="utf-8")
+    )
     assert alignment["data"] == {"s": {"ard_mapped": 12.5}}
 
 
@@ -196,7 +198,7 @@ def test_multiqc_report_shows_wgsextract_sections(tmp_path):
     )
     out = tmp_path / "report"
     run_wgsextract("qc", "multiqc", "--input", str(tmp_path), "--outdir", str(out))
-    html = (out / "multiqc_report.html").read_text()
+    html = (out / "multiqc_report.html").read_text(encoding="utf-8")
     assert "WGS Extract" in html and "Haplogroups" in html and "U5a1a1" in html
     assert [p.name for p in out.iterdir() if not p.match(".wgse_publish-*.guard")] == [
         "multiqc_report.html"

@@ -85,7 +85,9 @@ def test_info_reports_long_reads_aligned_depth_not_record_count(long_reads, tmp_
     assert float(table["chrY"]["Map ARD"]) == pytest.approx(2, abs=0.5)
     assert float(table["chr1"]["Map ARD"]) == pytest.approx(20, rel=0.05)
     # The cached table is what the callers' low-coverage check reads.
-    cache = json.loads((tmp_path / "manifests" / "ont.bam.wgse_info.json").read_text())
+    cache = json.loads(
+        (tmp_path / "manifests" / "ont.bam.wgse_info.json").read_text(encoding="utf-8")
+    )
     assert cache["depth_method"].startswith("depth of sampled")
 
 
@@ -135,7 +137,7 @@ def test_unaligned_long_reads_detailed_info_is_reused(tmp_path):
     ]
     sam = tmp_path / "unaligned.sam"
     sam.write_text("\n".join(["@HD\tVN:1.6", "@RG\tID:ont\tSM:HG002\tPL:ONT"]
-                             + records) + "\n")  # fmt: skip
+                             + records) + "\n", encoding="utf-8")  # fmt: skip
     bam = str(tmp_path / "unaligned.bam")
     run_command(["samtools", "view", "-b", "-o", bam, str(sam)])
     ref = write_fasta(tmp_path / "ref.fa", {"chr1": "ACGT" * 1000})
@@ -220,6 +222,7 @@ def test_multi_reference_cram_samples_only_the_contigs_its_index_lists(tmp_path)
         f'{fact}]\nmethod = "sampled read depth"\nconfidence = "high"\n'
         'version = 2\nby = "wgsextract 0.1"\nat = "2020-01-01T00:00:00+00:00"\n'
         f"{fact}.value]\nautosomes = 40.0\nchrX = 0.0\nchrY = 0.0\nmtDNA = 0.0\n",
+        encoding="utf-8",
         newline="\n",
     )
     depths = warn_low_depth(cram, {AUTOSOMES}, outdir=str(tmp_path), ref=ref)
