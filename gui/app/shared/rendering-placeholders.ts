@@ -1,4 +1,4 @@
-import { contextPathList, contextValue } from "./rendering-context.js";
+import { contextPathList, contextValue, selectedPathField } from "./rendering-context.js";
 import type { CommandContext, CommandSpec, LooseRecord } from "./types.js";
 
 const PLACEHOLDER_PATTERN = /\{\{([^}]+)\}\}/g;
@@ -26,7 +26,9 @@ export function missingPlaceholders(command: CommandSpec, context: CommandContex
     return placeholdersIn([command.executable, ...(command.arguments ?? [])]).filter((placeholder) => {
         const value = String(contextValue(context, placeholder) ?? "").trim();
         return value.length === 0;
-    });
+    }).map((placeholder) => placeholder.startsWith("selectedPath.")
+        ? selectedPathField(context, placeholder.slice("selectedPath.".length)) ?? placeholder
+        : placeholder);
 }
 
 function expandGroup(group: string[], context: CommandContext): string[] {

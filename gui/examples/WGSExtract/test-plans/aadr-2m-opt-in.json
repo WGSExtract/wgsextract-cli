@@ -30,7 +30,7 @@
     {
       "id": "aadr-2m-export",
       "kind": "action",
-      "pageID": "extract",
+      "pageID": "dna-test-files",
       "sectionID": "microarray-formats",
       "actionID": "microarray-generate",
       "timeoutSeconds": 14400

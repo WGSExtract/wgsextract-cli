@@ -224,30 +224,54 @@ def process_chrom(
     cancel_event: CancelEvent | None = None,
 ) -> tuple[str, int]:
     """Call one chromosome; returns its annotated VCF and last deep site."""
-    chrom_vcf = str(Path(chrom_tmp_dir, f"{chrom}.vcf.gz"))
     logging.debug(f"Processing chromosome {chrom}...")
-    run_pipeline(
-        [
-            ["bcftools", "mpileup", "-r", chrom, *mpileup_args]
-            + ["-f", ref_fasta, "--targets-file", snp_file, input_path],
-            ["bcftools", "call", *ploidy_args]
-            + ["-m", "-V", "indels", *(call_format_args or []), "-Oz", "-o", chrom_vcf],
-        ],
-        stdout=subprocess.DEVNULL,
-        description=f"Variant calling for {chrom}",
+    annotated = str(Path(chrom_tmp_dir, f"{chrom}_ann.vcf.gz"))
+    _call_annotated(
+        chrom,
+        snp_file,
+        annotated,
+        f"Variant calling and annotation for {chrom}",
+        ref_fasta=ref_fasta,
+        ref_vcf_tab=ref_vcf_tab,
+        ploidy_args=ploidy_args,
+        input_path=input_path,
+        mpileup_args=mpileup_args,
+        call_format_args=call_format_args or [],
         cancel_event=cancel_event,
     )
-    ensure_vcf_indexed(chrom_vcf)
+    return annotated, _last_deep_position(annotated)
 
-    # Annotate RSIDs immediately
-    annotated_chrom_vcf = str(Path(chrom_tmp_dir, f"{chrom}_ann.vcf.gz"))
-    run_command(
-        ["bcftools", "annotate", "-a", ref_vcf_tab, "-c", "CHROM,POS,ID"]
-        + ["-Oz", "-o", annotated_chrom_vcf, chrom_vcf]
+
+def _call_annotated(
+    regions: str,
+    targets_file: str,
+    output: str,
+    description: str,
+    *,
+    ref_fasta: str,
+    ref_vcf_tab: str,
+    ploidy_args: list[str],
+    input_path: str,
+    mpileup_args: list[str],
+    call_format_args: list[str],
+    cancel_event: CancelEvent | None = None,
+) -> None:
+    # Keep both VCF text round-trips so QUAL rounding matches serial.
+    run_pipeline(
+        [
+            ["bcftools", "mpileup", "-r", regions, *mpileup_args]
+            + ["-f", ref_fasta, "--targets-file", targets_file, input_path],
+            ["bcftools", "call", *ploidy_args]
+            + ["-m", "-V", "indels", *call_format_args, "-Ov"],
+            ["bcftools", "annotate", "-a", ref_vcf_tab, "-c", "CHROM,POS,ID"]
+            + ["-Oz", "-o", output, "-"],
+        ],
+        stdout=subprocess.DEVNULL,
+        description=description,
+        cancel_event=cancel_event,
+        stderr_dir=Path(output).parent,
+        fail_fast=True,
     )
-    Path(chrom_vcf).unlink()
-    Path(chrom_vcf + ".tbi").unlink()
-    return annotated_chrom_vcf, _last_deep_position(annotated_chrom_vcf)
 
 
 # htslib's errmod_cal randomly subsamples a site with more than 255 bases,
@@ -295,25 +319,21 @@ def _recall_deep_contigs(
     stream exactly as the serial run does. Every other site is already exact.
     """
     logging.info(
-        f"Recalling {len(deep)} contigs with sites deeper than {SUBSAMPLED_DEPTH} "
-        "reads in one stream, matching serial calling."
+        f"Recalling deep sites on {len(deep)} contigs to match serial calling."
     )
     regions = ",".join(f"{chrom}:1-{last}" for chrom, last in deep.items())
-    recalled = str(Path(work_dir, "deep.vcf.gz"))
-    run_pipeline(
-        [
-            ["bcftools", "mpileup", "-r", regions, *mpileup_args]
-            + ["-f", ref_fasta, "--targets-file", ref_vcf_tab, input_path],
-            ["bcftools", "call", *ploidy_args]
-            + ["-m", "-V", "indels", *call_format_args, "-Oz", "-o", recalled],
-        ],
-        stdout=subprocess.DEVNULL,
-        description="Variant calling for deep sites",
-    )
     annotated = str(Path(work_dir, "deep_ann.vcf.gz"))
-    run_command(
-        ["bcftools", "annotate", "-a", ref_vcf_tab, "-c", "CHROM,POS,ID"]
-        + ["-Oz", "-o", annotated, recalled]
+    _call_annotated(
+        regions,
+        ref_vcf_tab,
+        annotated,
+        "Variant calling and annotation for deep sites",
+        ref_fasta=ref_fasta,
+        ref_vcf_tab=ref_vcf_tab,
+        ploidy_args=ploidy_args,
+        input_path=input_path,
+        mpileup_args=mpileup_args,
+        call_format_args=call_format_args,
     )
     by_chrom: dict[str, list[str]] = {chrom: [] for chrom in deep}
     for line in _vcf_lines(annotated)[1]:

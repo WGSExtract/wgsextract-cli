@@ -4,7 +4,7 @@ import { visibleControls, visibleSections } from "../../../shared/ui-mode.js";
 import { state } from "./state.js";
 
 export function isSectionCollapsible(section: PageSection): boolean {
-    return (state.uiMode === "advanced" || section.collapsed === true) && Boolean(section.title) && section.subsection !== true && section.collapsible !== false;
+    return !section.pageLink && (state.uiMode === "advanced" || section.collapsed === true) && Boolean(section.title) && section.subsection !== true && section.collapsible !== false;
 }
 
 export function sectionExpansionKey(page: BundlePage, section: PageSection): string {

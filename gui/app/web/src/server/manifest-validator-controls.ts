@@ -73,6 +73,7 @@ function validateServerOperation(operation: ServerOperationSpec, basePath: strin
 
 export function validateControl(control: ControlSpec, sectionPath: string): void {
     const basePath = `${sectionPath}.controls.${control.id}`;
+    validateConditions(control.visibleWhen, `${basePath}.visibleWhen`);
     requireNonEmpty(control.id, `${basePath}.id`);
     requireNonEmpty(control.label, `${basePath}.label`);
     validateUniqueIDs(control.options, `${basePath}.options`);
