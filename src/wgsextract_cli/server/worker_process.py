@@ -11,11 +11,31 @@ import sys
 import threading
 import time
 from collections.abc import Sequence
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from wgsextract_cli.core.process_registry import ProcessRegistry, terminate_trees
 
 _windows_workers = ProcessRegistry()
+
+if TYPE_CHECKING:
+    from .job_record import Job
+    from .jobs import JobManager
+
+
+def worker_request(manager: JobManager, job: Job, workspace: str) -> dict[str, object]:
+    return {
+        "op": job.op,
+        "workspace_lease": workspace,
+        "params": job.params,
+        "conversion_evidence": job.conversion_evidence,
+        "config": str(manager.config_path) if manager.config_path else None,
+        "debug": manager.debug,
+        "allowed": manager.allowed,
+        # A read-only MCP session writes no card, whatever a job asks.
+        "card": False
+        if manager.card is False
+        else (job.card if job.card is not None else manager.card),
+    }
 
 
 def spawn_worker(command: Sequence[str], **kwargs: Any) -> subprocess.Popen[str]:

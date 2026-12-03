@@ -34,6 +34,7 @@ from wgsextract_cli.core.utils import WGSExtractError
 from wgsextract_cli.core.workspace_activity import WorkspaceLease, hold_workspace
 
 from .conversion_jobs import ConversionJobs
+from .disk_reservations import ReservationLedger, estimate_job_disk
 from .job_admission import job_admission
 from .job_history import JobHistory
 from .job_paths import require_output_folder, write_folders
@@ -44,11 +45,18 @@ from .operations import (
     Operation,
     RequestError,
     expand_paths,
+    find,
     params_from_json,
 )
 from .shutdown import ServerShutdown, WorkspaceCleanup
 from .transport import JobError, JobEvent, JobProgress, JobSummary, Status
-from .worker_process import discard_worker, release_worker, spawn_worker, stop_worker
+from .worker_process import (
+    discard_worker,
+    release_worker,
+    spawn_worker,
+    stop_worker,
+    worker_request,
+)
 
 MAX_FINISHED_JOBS = 128
 
@@ -116,6 +124,7 @@ class JobManager:
         self._launchers: set[str] = set()
         # Folders each queued or running job writes in, for _pump.
         self._writes: dict[str, frozenset[str]] = {}
+        self.disk_reservations = ReservationLedger()
         self._workspace_leases: dict[str, WorkspaceLease] = {}
         self._finishing: set[str] = set()
         self._cancelling: set[str] = set()
@@ -525,6 +534,8 @@ class JobManager:
         self._launchers.add(job.id)
         job.status = "running"
         job.started = _now()
+        if job.kind == "job":
+            self.disk_reservations.start(job.id)
         self._event(job, "status", status="running")
         try:
             threading.Thread(
@@ -542,19 +553,7 @@ class JobManager:
 
     def _launch(self, job: Job, record: dict[str, Any], workspace: str) -> None:
         """Own a worker from launch through reaping, without holding the job lock."""
-        request = {
-            "op": job.op,
-            "workspace_lease": workspace,
-            "params": job.params,
-            "conversion_evidence": job.conversion_evidence,
-            "config": str(self.config_path) if self.config_path else None,
-            "debug": self.debug,
-            "allowed": self.allowed,
-            # A server that saves nothing (read-only MCP) writes no card, whatever a job asks.
-            "card": False
-            if self.card is False
-            else (job.card if job.card is not None else self.card),
-        }
+        request = worker_request(self, job, workspace)
         log: TextIO | None = None
         worker: _Worker | None = None
         started = False
@@ -566,6 +565,12 @@ class JobManager:
             with self._lock:
                 if self._shutdown.requested.is_set() or job.id in self._cancelling:
                     return
+                folders = self._writes[job.id]
+            if job.kind == "job":
+                budget = estimate_job_disk(
+                    find(job.op), job.params, self.default_outdir, folders
+                )
+                self.disk_reservations.publish(job.id, budget)
             log = open(self.log_path(job.id), "a", encoding="utf-8", newline="\n")  # noqa: SIM115
             phase = "start a worker"
             worker = _Worker(
@@ -769,6 +774,7 @@ class JobManager:
                 "message": error,
             }
         self._writes.pop(job.id, None)
+        self.disk_reservations.finish(job.id)
         self._unsaved[job.id] = None
         # One writer retries old failures when another job finishes.
         self._save_requested = True

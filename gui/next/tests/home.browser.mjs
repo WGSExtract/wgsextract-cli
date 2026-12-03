@@ -96,6 +96,7 @@ async function realFixture(t) {
   ] }];
   const directory = { root: "root1", path: "", name: "Fixture folder", kind: "directory" };
   const candidate = { ...directory, path: "new.vcf", name: "new.vcf", kind: "VCF" };
+  const disk = { id: "d1", name: "Fixture disk", free_bytes: 3e9, reserved_bytes: 1e9, known_reserved_bytes: 1e9 };
   const fake = createHttpServer(async (request, response) => {
     if (request.headers.authorization !== `Bearer ${token}`) {
       response.writeHead(401).end();
@@ -108,7 +109,7 @@ async function realFixture(t) {
     let body = {
       "/v1/": { name: "wgsextract", version: "fixture" },
       "/v1/library": { people, unassigned: [], truncated: false },
-      "/v1/disks": { disks: [{ id: "d1", name: "Fixture disk", free_bytes: 3e9 }] },
+      "/v1/disks": { disks: [disk] },
       "/v1/browse": { entries: [directory], truncated: false },
       "/v1/browse?root=root1&path=": { entries: [candidate], truncated: false },
     }[request.url];
@@ -141,11 +142,11 @@ async function realFixture(t) {
     url: `http://127.0.0.1:${fake.address().port}/v1`, pid: process.pid, token,
   }), { mode: 0o600 });
   await writeFile(review, password, { mode: 0o600 });
-  return { token, password, discovery, review };
+  return { token, password, discovery, review, disk, people };
 }
 
 test("Real preview authorizes LAN review without exposing the CLI bearer or mutating jobs", { timeout: 45_000 }, async (t) => {
-  const { token, password, discovery, review } = await realFixture(t);
+  const { token, password, discovery, review, disk, people } = await realFixture(t);
   const credentials = { authorization: `Basic ${Buffer.from(`review:${password}`).toString("base64")}` };
   const url = await startPreview(t, [
     "--api", "real", "--server-json", discovery, "--host", "0.0.0.0",
@@ -173,6 +174,14 @@ test("Real preview authorizes LAN review without exposing the CLI bearer or muta
   assert.ok(!(await document.text()).includes(token));
   await page.getByText("fixture.cram", { exact: true }).waitFor();
   await page.getByText("2 GB", { exact: true }).waitFor();
+  await page.getByText("3 GB free on Fixture disk · 1 GB budgeted for running jobs", { exact: true }).waitFor();
+  disk.free_bytes = 2e9;
+  disk.reserved_bytes = null;
+  await page.getByText("2 GB free on Fixture disk · 1 GB budgeted, with other estimates unavailable", { exact: true }).waitFor();
+  people.length = 0;
+  await page.reload();
+  await page.getByText("No genome files yet").waitFor();
+  await page.getByRole("list", { name: "Disk space" }).getByText("1 GB budgeted", { exact: false }).waitFor();
   assert.ok(await page.getByRole("button", { name: "Add files" }).isDisabled());
   assert.deepEqual(exposed, []);
 });

@@ -89,6 +89,7 @@ def _serve(
     card: bool | None = None,
     max_connections: int = 32,
     browse_roots: list[Path] | None = None,
+    worker_command: list[str] | None = None,
 ) -> Iterator[Client]:
     guard = PathGuard(roots, allow_destructive=allow_destructive)
     manager = JobManager(
@@ -97,6 +98,7 @@ def _serve(
         max_jobs=max_jobs,
         allowed=roots,
         card=card,
+        worker_command=worker_command,
     )
     server = Server(
         0,

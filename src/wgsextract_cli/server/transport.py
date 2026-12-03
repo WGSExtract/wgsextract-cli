@@ -91,7 +91,9 @@ class LibraryDisk(TypedDict):
     name: str
     free_bytes: int
     total_bytes: int
-    reserved_bytes: int
+    reserved_bytes: int | None
+    known_reserved_bytes: int
+    unestimated_jobs: int
 
 
 class LibraryDisks(TypedDict):

@@ -28,12 +28,17 @@ export interface Disk {
   id: string;
   name: string;
   free_gb: number;
+  reserved_gb: number | null;
+  known_reserved_gb: number;
 }
 
 type RealFile = Omit<GenomeFile, "tag" | "size_gb"> & { kind: string; size_bytes: number; sex?: string };
 type WireFile = GenomeFile | RealFile;
 type WireLibrary = { people: (Omit<Person, "files"> & { files: WireFile[] })[]; unassigned: WireFile[] };
-type WireDisk = Disk | (Omit<Disk, "free_gb"> & { free_bytes: number });
+type WireDisk = Pick<Disk, "id" | "name"> & (
+  { free_gb: number; held_gb?: number } |
+  { free_bytes: number; reserved_bytes?: number | null; known_reserved_bytes?: number }
+);
 
 function displayFile(file: WireFile): GenomeFile {
   return "kind" in file ? { ...file, tag: file.kind, size_gb: file.size_bytes / 1e9 } : file;
@@ -46,16 +51,28 @@ async function json<T>(path: string, signal: AbortSignal): Promise<T> {
 }
 
 export async function readLibrary(signal: AbortSignal) {
-  const [library, inventory] = await Promise.all([
+  const [library, disks] = await Promise.all([
     json<WireLibrary>("/v1/library", signal),
-    json<{ disks: WireDisk[] }>("/v1/disks", signal),
+    readDisks(signal),
   ]);
   return {
     people: library.people.filter((person) => !person.removed)
       .map((person) => ({ ...person, files: person.files.map(displayFile) })),
     unassigned: library.unassigned.map(displayFile),
-    disks: inventory.disks.map((disk) => "free_bytes" in disk ? { ...disk, free_gb: disk.free_bytes / 1e9 } : disk),
+    disks,
   } satisfies Library & { disks: Disk[] };
+}
+
+export async function readDisks(signal: AbortSignal): Promise<Disk[]> {
+  const { disks } = await json<{ disks: WireDisk[] }>("/v1/disks", signal);
+  return disks.map((disk) => "free_bytes" in disk ? {
+    id: disk.id, name: disk.name, free_gb: disk.free_bytes / 1e9,
+    reserved_gb: disk.reserved_bytes == null || disk.known_reserved_bytes == null ? null : disk.reserved_bytes / 1e9,
+    known_reserved_gb: (disk.known_reserved_bytes ?? 0) / 1e9,
+  } : {
+    id: disk.id, name: disk.name, free_gb: disk.free_gb,
+    reserved_gb: disk.held_gb ?? null, known_reserved_gb: disk.held_gb ?? 0,
+  });
 }
 
 export interface JobUpdate {
