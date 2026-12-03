@@ -110,12 +110,26 @@ class Operation:
 
     def schema(self, *, read_only: bool = False) -> dict[str, Any]:
         """The JSON Schema of a request's parameters."""
+        from wgsextract_cli.api import _ui_schema
+
         schema = json_schema(self.params)
         schema.pop("$schema", None)
-        allowed = {f.name for f in self.fields(read_only=read_only)}
+        allowed = {f.name: f for f in self.fields(read_only=read_only)}
         schema["properties"] = {
-            k: v for k, v in schema["properties"].items() if k in allowed
+            k: {
+                **v,
+                **_ui_schema.field_annotations(
+                    self.command,
+                    k,
+                    required=allowed[k].required,
+                    help_text=allowed[k].spec.description,
+                    declaration=self.params.UI_FIELDS.get(k),
+                ),
+            }
+            for k, v in schema["properties"].items()
+            if k in allowed
         }
+        schema["x-ui-groups"] = _ui_schema.groups(schema["properties"])
         schema["required"] = [k for k in schema["required"] if k in allowed]
         return schema
 

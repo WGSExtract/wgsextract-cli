@@ -7,7 +7,6 @@ another origin are refused, and so are POST bodies that aren't JSON.
 
 from __future__ import annotations
 
-import ipaddress
 import json
 import logging
 import math
@@ -16,7 +15,6 @@ import socket
 import sys
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager
-from http import HTTPStatus
 from threading import BoundedSemaphore
 from typing import Any
 from urllib.parse import SplitResult, parse_qs, urlsplit
@@ -24,11 +22,13 @@ from urllib.parse import SplitResult, parse_qs, urlsplit
 from wgsextract_cli import __version__
 from wgsextract_cli.api._specs._server_bam import REMOVE
 
+from . import preflight
 from .http_limits import LimitedHandler, LimitedHTTPServer
 from .http_request import (
     body_length,
     check_request,
     decode_body,
+    read_json_body,
     read_request_body,
     require_empty_body,
     require_json,
@@ -43,7 +43,12 @@ from .library_http import (
     library_paths,
 )
 from .library_suggest_http import ComparisonSlot
-from .listener import exact_headers, local_hosts, parse_listener
+from .listener import (
+    advertised_listener_url,
+    exact_headers,
+    local_hosts,
+    parse_listener,
+)
 from .operations import PathGuard, RequestError, find, operations, params_from_json
 from .queries import QUERIES
 from .transport import Health, Index, Jobs, OperationDescription, Operations
@@ -89,41 +94,9 @@ class Server(LimitedHTTPServer):
         self.allowed_hosts = exact_headers(tuple(allowed_hosts), origins=False)
         self.allowed_origins = exact_headers(tuple(allowed_origins), origins=True)
         self.viewer_files = viewer_files
-        self.public_url: str | None = None
-        if public_url is not None:
-            if self.loopback:
-                raise ValueError(
-                    "server.public_url is only for non-loopback listeners."
-                )
-            origin = exact_headers((public_url,), origins=True)
-            advertised = urlsplit(next(iter(origin)))
-            try:
-                address = ipaddress.ip_address(advertised.hostname or "")
-            except ValueError:
-                address = None
-            if address is not None and address.is_unspecified:
-                raise ValueError(
-                    "server.public_url cannot advertise a wildcard address."
-                )
-            host = (
-                str(address)
-                if address is not None
-                else (advertised.hostname or "").encode("idna").decode("ascii")
-            )
-            authority = f"[{host}]" if ":" in host else host
-            if advertised.port is not None and advertised.port != (
-                443 if advertised.scheme == "https" else 80
-            ):
-                authority += f":{advertised.port}"
-            if authority not in self.allowed_hosts:
-                raise ValueError(
-                    "server.public_url authority must be in server.allowed_hosts."
-                )
-            self.public_url = f"{advertised.scheme}://{authority}"
-        elif not self.loopback:
-            raise ValueError(
-                "Non-loopback listening requires a connectable server.public_url."
-            )
+        self.public_url = advertised_listener_url(
+            public_url, loopback=self.loopback, allowed_hosts=self.allowed_hosts
+        )
         if ":" in listener.address:
             self.address_family = socket.AF_INET6
         super().__init__(
@@ -382,6 +355,20 @@ class Handler(LimitedHandler):
             ),
         )
 
+    def system(self, match: re.Match[str], query: dict[str, list[str]]) -> None:
+        self._send_json(200, preflight.capabilities())
+
+    def estimate(self, match: re.Match[str], query: dict[str, list[str]]) -> None:
+        body = read_json_body(self)
+        self._send_json(
+            200,
+            preflight.estimate(
+                body,
+                self.server.guard,
+                default_outdir=self.server.manager.default_outdir,
+            ),
+        )
+
     def run_op(self, match: re.Match[str], query: dict[str, list[str]]) -> None:
         # Closing with unread POST data can reset the connection before the
         # client receives the conflict. Read the body without validating JSON yet.
@@ -509,6 +496,8 @@ ROUTES: list[tuple[str, re.Pattern[str], Route]] = [
         ("GET", "/v1/?", Handler.index),
         ("GET", "/v1/openapi.json", Handler.openapi),
         ("GET", "/v1/ops", Handler.list_ops),
+        ("GET", "/v1/system", Handler.system),
+        ("POST", "/v1/estimate", Handler.estimate),
         ("GET", f"/v1/ops/{_OP}", Handler.describe_op),
         ("POST", f"/v1/ops/{_OP}", Handler.run_op),
         ("GET", "/v1/jobs", Handler.list_jobs),
@@ -523,26 +512,6 @@ ROUTES: list[tuple[str, re.Pattern[str], Route]] = [
 
 
 # OpenAPI ---------------------------------------------------------------------
-
-
-def _response(description: str, schema: str) -> dict[str, Any]:
-    return {
-        "description": description,
-        "content": {
-            "application/json": {"schema": {"$ref": f"#/components/schemas/{schema}"}}
-        },
-    }
-
-
-def _errors(*codes: int) -> dict[str, Any]:
-    # Python 3.13 renamed the HTTP 413 phrase. Keep the published OpenAPI
-    # description identical across the Python versions that build or serve it.
-    return {
-        str(code): _response(
-            "Content Too Large" if code == 413 else HTTPStatus(code).phrase, "Error"
-        )
-        for code in codes
-    }
 
 
 _WAIT = {
@@ -578,12 +547,18 @@ def openapi_document(
 ) -> dict[str, Any]:
     """The OpenAPI 3.1 description of the HTTP API, generated from the API's
     Params classes."""
+    from .transport_schema import errors as _errors
+    from .transport_schema import response as _response
     from .transport_schema import response_schemas
     from .viewer_http import openapi_path
 
     schemas: dict[str, Any] = response_schemas()
     paths = library_paths(_response, _errors)
     paths["/v1/viewer-file"] = openapi_path()
+    paths["/v1/estimate"] = preflight.openapi_path(
+        _response("Readiness and estimates", "Estimate"),
+        _errors(400, 401, 403, 404, 411, 413, 415),
+    )
     for op in operations().values():
         name = op.params.__name__
         schemas[name] = op.schema()
@@ -758,6 +733,7 @@ def openapi_document(
         ("/v1/health", "health", "Health"),
         ("/v1/", "index", "Index"),
         ("/v1/ops", "list_ops", "Operations"),
+        ("/v1/system", "system_capabilities", "Capabilities"),
     ):
         paths[path] = {
             "get": {

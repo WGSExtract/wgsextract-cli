@@ -3,6 +3,7 @@ import { parseArgs } from "node:util";
 import { fileURLToPath } from "node:url";
 import { createServer } from "vite";
 import { createMockServer } from "../dev-mock/mock-server/server.mjs";
+import { formatToolResponse } from "./preview-tools.mjs";
 import { connectRealApi } from "./real-api.mjs";
 
 const root = fileURLToPath(new URL("..", import.meta.url));
@@ -13,6 +14,7 @@ const { values } = parseArgs({
     open: { type: "boolean" },
     "allowed-host": { type: "string", multiple: true },
     "mock-speed": { type: "string", default: "60" },
+    "mock-tool-jobs": { type: "boolean" },
     "mock-guided": { type: "boolean" },
     api: { type: "string", default: "mock" },
     "server-json": { type: "string" },
@@ -25,8 +27,10 @@ const speed = Number(values["mock-speed"]);
 if (!Number.isInteger(port) || port < 1 || port > 65535) throw new Error("Invalid --port");
 if (!Number.isFinite(speed) || speed < 0) throw new Error("Invalid --mock-speed");
 if (!["mock", "real"].includes(values.api)) throw new Error("--api must be mock or real");
-if (values["mock-guided"] && (values.api !== "mock" || values.host !== "127.0.0.1")) {
-  throw new Error("--mock-guided requires a loopback mock preview");
+for (const option of ["mock-guided", "mock-tool-jobs"]) {
+  if (values[option] && (values.api !== "mock" || values.host !== "127.0.0.1")) {
+    throw new Error(`--${option} requires a loopback mock preview`);
+  }
 }
 const real = values.api === "real" ? await connectRealApi(values, root) : null;
 if (!real && (values["server-json"] || values["review-password-file"])) {
@@ -40,7 +44,7 @@ if (values["library-edits"] &&
 let mock;
 let target = real?.target;
 if (!target) {
-  ({ server: mock } = createMockServer({ speed }));
+  ({ server: mock } = createMockServer({ speed, formatResponse: formatToolResponse }));
   mock.listen(0, "127.0.0.1");
   await once(mock, "listening");
   target = `http://127.0.0.1:${mock.address().port}`;
@@ -64,8 +68,12 @@ try {
           if (real && !real.authorize(request, response)) return;
           if (!request.url?.startsWith("/v1/")) return next();
           const route = request.url.split("?")[0];
+          const ops = /^\/v1\/ops(?:\/[a-z0-9-]+(?:\/[a-z0-9-]+)*)?$/;
+          const testJob = values["mock-tool-jobs"] && request.method === "POST" && route !== "/v1/ops" && ops.test(route);
           const knownRead = request.method === "GET" &&
-            /^\/v1\/(?:library|disks|jobs\/[A-Za-z0-9-]+\/events)$/.test(route);
+            (/^\/v1\/(?:library|disks|jobs\/[A-Za-z0-9-]+(?:\/events)?)$/.test(route) ||
+              (!real && (ops.test(route) || route === "/v1/system")));
+          const mockEstimate = !real && request.method === "POST" && route === "/v1/estimate";
           const guidedOperation = route === "/v1/ops/microarray";
           const guided = values["mock-guided"] && request.headers.host === `127.0.0.1:${port}` && (
             (request.method === "GET" && guidedOperation)
@@ -80,7 +88,7 @@ try {
           const editing = values["library-edits"] && (
             (request.method === "GET" && route === "/v1/browse") || libraryWrite
           );
-          if ((knownRead || editing || guided) && !request.headers.authorization &&
+          if ((knownRead || editing || guided || mockEstimate || testJob) && !request.headers.authorization &&
               !request.headers.cookie && !request.headers["x-gfc-token"]) return next();
           response.writeHead(404);
           response.end();
