@@ -25,6 +25,7 @@ from collections import defaultdict
 from dataclasses import dataclass
 from pathlib import Path
 
+from wgsextract_cli.core.chromosomes import strip_chr_prefix
 from wgsextract_cli.core.utils import WGSExtractError, run_command, run_pipeline
 from wgsextract_cli.core.vcf_input import is_gvcf
 from wgsextract_cli.core.vcf_output import uppercase_vcf
@@ -72,7 +73,7 @@ class Coverage:
 
 
 def is_sex_contig(contig: str) -> bool:
-    return contig.removeprefix("chr") in ("X", "Y")
+    return strip_chr_prefix(contig) in ("X", "Y")
 
 
 def canonical_sites(path: str, work: Path) -> str:
@@ -150,7 +151,7 @@ def _query(vcf: str, header: str, sites: str) -> str:
 
 
 def _autosome(contig: str) -> bool:
-    name = contig.removeprefix("chr")
+    name = strip_chr_prefix(contig)
     return name.isdigit() and 1 <= int(name) <= 22
 
 

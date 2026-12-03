@@ -185,9 +185,9 @@ def catalog_reference_names() -> set[str]:
 def header_samples(path: str) -> set[str]:
     """Sample names in a local BAM/CRAM's read groups (SM) or a VCF's columns,
     which messages may quote even when the file name is neutral."""
+    from wgsextract_cli.core.alignment.metadata import read_group_samples
     from wgsextract_cli.core.dependencies import get_tool_path
     from wgsextract_cli.core.process_registry import terminate_trees
-    from wgsextract_cli.core.ultima import read_groups
     from wgsextract_cli.core.utils import WGSExtractError, popen
 
     lower = path.lower()
@@ -219,7 +219,7 @@ def header_samples(path: str) -> set[str]:
         raise
     if tool == "bcftools":
         return set(output.split())
-    return {group["SM"] for group in read_groups(output) if group.get("SM")}
+    return set(read_group_samples(output))
 
 
 # Folder names too common to name a person; replacing them everywhere would

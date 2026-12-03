@@ -1,5 +1,7 @@
 """Research-only polygenic scoring."""
 
+from __future__ import annotations
+
 import csv
 import json
 import tempfile
@@ -33,44 +35,18 @@ def run_pgs(params: ScorePgsParams) -> None:
     verify_dependencies(["bcftools", *(["plink2"] if params.plink2_check else [])])
     outdir = (params.outdir or params.input.parent).resolve()
     outdir.mkdir(parents=True, exist_ok=True)
-    selected = params.pgs_id
-    if params.trait:
-        if params.trait not in pgs.CURATED:
-            raise UsageError(
-                f"Unknown trait {params.trait!r}. Choose: {', '.join(pgs.CURATED)}"
-            )
-        selected = pgs.CURATED[params.trait]
-    if not params.scoring_file and not selected:
-        raise UsageError("Choose --trait, --pgs-id or --scoring-file.")
-    warn("pgs_research_only", pgs.DISCLAIMER)
-    if not params.scoring_file and selected not in pgs.CURATED.values():
-        warn(
-            "pgs_uncurated_score",
-            "This PGS ID is not in the curated list; review its publication and licence.",
-        )
-    report("pgs", "Reading scoring file")
-    path = params.scoring_file or pgs.catalog_file(
-        str(selected), params.build, outdir / "pgs_catalog"
-    )
-    scoring = pgs.ScoringFile(
-        path,
-        params.build,
-        catalog_metadata=path.parent / f"{selected}.json"
-        if not params.scoring_file
-        else None,
-    )
-    if not params.scoring_file and scoring.metadata.get("pgs_id") != selected:
-        raise UsageError("Downloaded scoring file does not match the requested PGS ID.")
+    scorings = _scoring_files(params, outdir)
     confident = pgs.ConfidentBed(params.confident_bed) if params.confident_bed else None
     result = current_result()
     result.add_input(params.input, "vcf")
-    result.add_input(path, "pgs_scoring_file")
+    for scoring in scorings:
+        result.add_input(scoring.path, "pgs_scoring_file")
     if params.confident_bed:
         result.add_input(params.confident_bed, "confident_bed")
     if params.ref:
         result.add_input(params.ref, "reference")
-    calibration, reference_problem = _calibration(scoring, params)
-    report("pgs", "Indexing observed calls on disk")
+    report("pgs", "Loading calls at scoring sites")
+    results = []
     with (
         tempfile.TemporaryDirectory(prefix=".pgs-", dir=scratch_parent(outdir)) as work,
         ExitStack() as handles,
@@ -78,39 +54,122 @@ def run_pgs(params: ScorePgsParams) -> None:
         reference = pgs.Reference(params.ref, params.build) if params.ref else None
         if reference is not None:
             handles.callback(reference.close)
-        matched_file = Path(work) / "matched.tsv" if params.plink2_check else None
+        directory = Path(work)
         genotypes = pgs.Genotypes(
-            params.input, Path(work) / "calls.sqlite", params.sample, params.build
+            params.input,
+            directory / "calls.sqlite",
+            params.sample,
+            params.build,
+            scorings,
         )
         handles.callback(genotypes.close)
-        states = _reference_evidence(params, scoring, genotypes, reference, Path(work))
-        report("pgs", "Matching alleles and summing effect dosages")
-        data = pgs.score(
-            scoring,
-            genotypes,
-            confident=confident,
-            reference=reference,
-            min_match=params.min_match if params.min_match is not None else 0.75,
-            matched_file=matched_file,
-            keep_ambiguous=bool(params.keep_ambiguous),
-            calibration=calibration.accumulator if calibration else None,
-            states=states[0] if states else None,
+        states = _reference_evidence(params, genotypes, reference, directory)
+        projection = _Projection()
+        for index, scoring in enumerate(scorings):
+            calibration, reference_problem = _calibration(scoring, params)
+            report("pgs", "Matching alleles and summing effect dosages")
+            plink_work = directory / f"plink-{index}"
+            if params.plink2_check:
+                plink_work.mkdir()
+            matched_file = plink_work / "matched.tsv" if params.plink2_check else None
+            data = pgs.score(
+                scoring,
+                genotypes,
+                confident=confident,
+                reference=reference,
+                min_match=params.min_match if params.min_match is not None else 0.75,
+                matched_file=matched_file,
+                keep_ambiguous=bool(params.keep_ambiguous),
+                calibration=calibration.accumulator if calibration else None,
+                states=states[0] if states else None,
+            )
+            data["reference_evidence"] = (
+                states[0].describe(states[1], index) if states else None
+            )
+            if (
+                calibration is not None
+                and data["match_rate"] >= data["minimum_match_rate"]
+            ):
+                projection.project(
+                    calibration.reference,
+                    params,
+                    genotypes.sample,
+                    directory,
+                    confident,
+                    gvcf=states[2] if states else None,
+                )
+            if matched_file is not None and data["score_sum"] is not None:
+                report("pgs", "Cross-checking matched calls with PLINK 2")
+                data["plink2_crosscheck"] = pgs_plink.crosscheck(
+                    matched_file, plink_work, data["score_sum"]
+                )
+            _finish_score(
+                data, params, calibration, reference_problem, projection, outdir
+            )
+            results.append(data)
+    if params.pgs_ids and params.scoring_file is None:
+        result.details = {"scores": results}
+        result.add_metrics(scores_total=len(results))
+    else:
+        result.details = results[0]
+        result.add_metrics(
+            **{
+                key: results[0][key]
+                for key in (
+                    "score_sum",
+                    "match_rate",
+                    "variants_matched",
+                    "variants_total",
+                    "percentile",
+                    "z_adjusted",
+                )
+            }
         )
-        data["reference_evidence"] = states[0].describe(states[1]) if states else None
-        if calibration is not None and data["match_rate"] >= data["minimum_match_rate"]:
-            report("pgs", "Projecting the sample onto the ancestry PCA")
-            calibration.project(
-                params,
-                genotypes.sample,
-                Path(work),
-                confident,
-                gvcf=states[2] if states else None,
+
+
+def _scoring_files(params: ScorePgsParams, outdir: Path) -> list[pgs.ScoringFile]:
+    selected = params.pgs_id
+    if params.trait:
+        if params.trait not in pgs.CURATED:
+            raise UsageError(
+                f"Unknown trait {params.trait!r}. Choose: {', '.join(pgs.CURATED)}"
             )
-        if matched_file is not None and data["score_sum"] is not None:
-            report("pgs", "Cross-checking matched calls with PLINK 2")
-            data["plink2_crosscheck"] = pgs_plink.crosscheck(
-                matched_file, Path(work), data["score_sum"]
+        selected = pgs.CURATED[params.trait]
+    ids = params.pgs_ids or ((selected,) if selected else ())
+    if not params.scoring_file and not ids:
+        raise UsageError("Choose --trait, --pgs-id, --pgs-ids or --scoring-file.")
+    warn("pgs_research_only", pgs.DISCLAIMER)
+    report("pgs", "Reading scoring files")
+    if params.scoring_file:
+        return [pgs.ScoringFile(params.scoring_file, params.build)]
+    scorings = []
+    for pgs_id in ids:
+        if pgs_id not in pgs.CURATED.values():
+            warn(
+                "pgs_uncurated_score",
+                "This PGS ID is not in the curated list; review its publication and licence.",
+                **({"pgs_id": pgs_id} if len(ids) > 1 else {}),
             )
+        path = pgs.catalog_file(pgs_id, params.build, outdir / "pgs_catalog")
+        scoring = pgs.ScoringFile(
+            path, params.build, catalog_metadata=path.parent / f"{pgs_id}.json"
+        )
+        if scoring.metadata.get("pgs_id") != pgs_id:
+            raise UsageError(
+                "Downloaded scoring file does not match the requested PGS ID."
+            )
+        scorings.append(scoring)
+    return scorings
+
+
+def _finish_score(
+    data: dict[str, Any],
+    params: ScorePgsParams,
+    calibration: _Calibration | None,
+    reference_problem: str | None,
+    projection: _Projection,
+    outdir: Path,
+) -> None:
     if not params.scoring_file and pgs.author_license(data["license"]):
         warn(
             "pgs_license_restricted",
@@ -126,7 +185,7 @@ def run_pgs(params: ScorePgsParams) -> None:
             match_rate=data["match_rate"],
             minimum=data["minimum_match_rate"],
         )
-    _calibrate(data, calibration, reference_problem)
+    _calibrate(data, calibration, reference_problem, projection)
     if data["match_counts"].get("unsupported"):
         warn(
             "pgs_unsupported_variants",
@@ -145,15 +204,7 @@ def run_pgs(params: ScorePgsParams) -> None:
             variants=data["match_counts"]["strand_ambiguous"],
         )
     data["build"] = params.build
-    result.details = data
-    result.add_metrics(
-        score_sum=data["score_sum"],
-        match_rate=data["match_rate"],
-        variants_matched=data["variants_matched"],
-        variants_total=data["variants_total"],
-        percentile=data["percentile"],
-        z_adjusted=data["z_adjusted"],
-    )
+    result = current_result()
     stem = f"{input_stem(params.input)}_{data['pgs_id']}_pgs"
     output = outdir / f"{stem}.json"
     with atomic_output(output, retire_indexes=False) as staged:
@@ -217,7 +268,6 @@ def run_pgs(params: ScorePgsParams) -> None:
 
 def _reference_evidence(
     params: ScorePgsParams,
-    scoring: pgs.ScoringFile,
     genotypes: pgs.Genotypes,
     reference: pgs.Reference | None,
     work: Path,
@@ -254,7 +304,6 @@ def _reference_evidence(
     states = pgs.EvidenceStates(
         gvcf_read,
         genotypes.db,
-        ((v.chrom, v.pos) for v in scoring.variants() if v.supported),
         variant_confidence.thresholds_from(None),
         reference,
         build=params.build,
@@ -264,13 +313,19 @@ def _reference_evidence(
 
 
 class _Calibration:
-    """The reference distributions of a calibrated score, the sample's
-    calibrated sum (accumulated while scoring) and its ancestry PCs."""
+    """A score's reference distributions and sample dosages."""
 
     def __init__(self, reference: pgs_reference.PgsReference, pgs_id: str) -> None:
         self.reference = reference
         self.pgs_id = pgs_id
         self.accumulator = reference.accumulator(pgs_id)
+
+
+class _Projection:
+    """Ancestry PCA for the sample, independent of the selected scores."""
+
+    def __init__(self) -> None:
+        self.done = False
         self.pcs: Any = None
         self.pca_sites = 0.0
         self.training_regions: Any = None
@@ -279,6 +334,7 @@ class _Calibration:
 
     def project(
         self,
+        reference: pgs_reference.PgsReference,
         params: ScorePgsParams,
         sample: str,
         work: Path,
@@ -288,6 +344,10 @@ class _Calibration:
         """Project the sample onto the ancestry PCA. With ``gvcf`` (an
         indexed single-sample gVCF), a site the VCF lists no variant at is
         hom-ref only where the gVCF calls it callable reference."""
+        if self.done:
+            return
+        self.done = True
+        report("pgs", "Projecting the sample onto the ancestry PCA")
         from wgsextract_cli.commands.qc.ancestry import pca_projection, vcf_genotypes
 
         try:
@@ -295,10 +355,7 @@ class _Calibration:
                 ancestry_reference.library_for(str(params.ref) if params.ref else None),
                 cancel=cancel_event(),
             )
-            if (
-                ancestry_reference.SHA256
-                != self.reference.info["ancestry_reference_sha256"]
-            ):
+            if ancestry_reference.SHA256 != reference.info["ancestry_reference_sha256"]:
                 raise WGSExtractError(
                     "the ancestry reference isn't the one the PGS reference was built on"
                 )
@@ -315,7 +372,7 @@ class _Calibration:
             )
             self.evidence = genotypes.reference_evidence
             self.pcs, self.pca_sites = pca_projection(genotypes, ancestry)
-            self.training_regions = self.reference.training_regions(
+            self.training_regions = reference.training_regions(
                 ancestry.pca()["region"].astype(str)
             )
         except DownloadRequired:
@@ -369,6 +426,7 @@ def _calibrate(
     data: dict[str, Any],
     calibration: _Calibration | None,
     reference_problem: str | None,
+    projection: _Projection,
 ) -> None:
     """Fill the percentile fields, or say why there is none."""
     data["z_adjusted"] = None
@@ -390,22 +448,22 @@ def _calibrate(
     a: dict[str, Any] = {
         "reference": f"pgs-ref-{reference.version}",
         "method": reference.info["method"],
-        "pca_sites_fraction": calibration.pca_sites,
+        "pca_sites_fraction": projection.pca_sites,
         "pca_missing_site_states": None
-        if calibration.evidence is None
-        else calibration.evidence["missing_site_states"],
-        "pcs": None if calibration.pcs is None else [float(x) for x in calibration.pcs],
+        if projection.evidence is None
+        else projection.evidence["missing_site_states"],
+        "pcs": None if projection.pcs is None else [float(x) for x in projection.pcs],
     }
     data["ancestry_calibration"] = a
-    if calibration.pcs is None:
-        _withhold(data, "ancestry_projection_unavailable", str(calibration.problem))
+    if projection.pcs is None:
+        _withhold(data, "ancestry_projection_unavailable", str(projection.problem))
         return
-    if calibration.pca_sites < pgs_reference.MIN_ANCESTRY_SITES:
+    if projection.pca_sites < pgs_reference.MIN_ANCESTRY_SITES:
         _withhold(data, "ancestry_projection_incomplete",
-                  f"only {calibration.pca_sites:.0%} of the ancestry PCA sites have a "
+                  f"only {projection.pca_sites:.0%} of the ancestry PCA sites have a "
                   f"genotype (at least {pgs_reference.MIN_ANCESTRY_SITES:.0%} needed).")  # fmt: skip
         return
-    a.update(pgs_reference.similarity(reference, calibration.pcs))
+    a.update(pgs_reference.similarity(reference, projection.pcs))
     # Unmatched calibration rows at the mean of the most similar region.
     result = calibration.accumulator.result(a["most_similar_population"])
     a.update(
@@ -425,11 +483,11 @@ def _calibrate(
         _withhold(data, "ancestry_outside_reference",
                   "the sample's ancestry PCs are outside the HGDP+1KG reference's range.")  # fmt: skip
         return
-    a.update(pgs_reference.adjust(reference, calibration.pgs_id, result.total, calibration.pcs,
-                                  calibration.training_regions, a["most_similar_population"]))  # fmt: skip
+    a.update(pgs_reference.adjust(reference, calibration.pgs_id, result.total, projection.pcs,
+                                  projection.training_regions, a["most_similar_population"]))  # fmt: skip
     a["imputation_error_sd"] = pgs_reference.imputation_sd(
-        reference, calibration.pgs_id, result, calibration.pcs,
-        calibration.training_regions, a["most_similar_population"])  # fmt: skip
+        reference, calibration.pgs_id, result, projection.pcs,
+        projection.training_regions, a["most_similar_population"])  # fmt: skip
     spread = 1.96 * a["imputation_error_sd"]
     a["percentile_interval"] = [
         round(pgs_reference.normal_percentile(a["z_norm2"] - spread), 1),

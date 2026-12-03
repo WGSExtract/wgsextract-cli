@@ -2,9 +2,38 @@ from pathlib import Path
 
 import pytest
 
-from tests.htslib_helpers import needs_tools
+from tests.htslib_helpers import bgzip_index, needs_tools
 from tests.test_vcf_annotations import _vcf
 from wgsextract_cli.commands.vcf import bigwig_scores
+from wgsextract_cli.core.utils import WGSExtractError
+
+
+@needs_tools("bcftools", "bgzip", "tabix")
+def test_1925_bigwig_validates_the_contig_it_looks_up(tmp_path):
+    pybigwig = pytest.importorskip("pyBigWig")
+    track = str(tmp_path / "scores.bw")
+    with pybigwig.open(track, "w") as destination:
+        destination.addHeader([("chrM", 16571), ("chrMT", 16569)])
+        destination.addEntries("chrMT", 0, values=[2.0], span=1, step=1)
+    vcf = tmp_path / "mt.vcf"
+    vcf.write_text(
+        "##fileformat=VCFv4.2\n"
+        "##contig=<ID=M,length=16571>\n##contig=<ID=chrMT,length=16569>\n"
+        "#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\n"
+        "M\t1\t.\tA\tG\t.\tPASS\t.\n",
+        encoding="utf-8",
+    )
+    compressed = bgzip_index(vcf)
+    with pytest.raises(WGSExtractError, match=r"M \(16,571 vs 16,569\)"):
+        bigwig_scores.annotate_from_bigwig(
+            compressed,
+            track,
+            "GERP",
+            "GERP",
+            "test score",
+            str(tmp_path / "annotated.vcf.gz"),
+            str(tmp_path),
+        )
 
 
 @needs_tools("bcftools", "bgzip", "tabix")

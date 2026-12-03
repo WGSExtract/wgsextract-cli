@@ -49,6 +49,7 @@ from wgsextract_cli.core import (
 )
 from wgsextract_cli.core.atomic_output import atomic_output
 from wgsextract_cli.core.builds import build_from_chr1_length, canonical_build
+from wgsextract_cli.core.chromosomes import chromosome_aliases, chromosome_name
 from wgsextract_cli.core.dependency_checks import verify_dependencies
 from wgsextract_cli.core.execution_context import ContextThreadPoolExecutor
 from wgsextract_cli.core.microarray.raw_parse import (
@@ -150,7 +151,7 @@ def _given_build(params: QcAncestryParams) -> str | None:
 
 
 def _contig(chrom: int, chr_prefix: bool) -> str:
-    return f"chr{chrom}" if chr_prefix else str(chrom)
+    return chromosome_name(str(chrom), prefixed=chr_prefix)
 
 
 # --- BAM / CRAM ---------------------------------------------------------------
@@ -433,11 +434,7 @@ def vcf_genotypes(
             for contig, length in (
                 read_fai_lengths(reference_fasta) if reference_fasta else {}
             ).items()
-            for alias in (
-                contig,
-                contig.removeprefix("chr"),
-                f"chr{contig.removeprefix('chr')}",
-            )
+            for alias in chromosome_aliases(contig)
         }
         source = reference_evidence.ReferenceEvidence(
             evidence, known, required_reference_ploidy=required_reference_ploidy

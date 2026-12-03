@@ -38,10 +38,7 @@ def test_1046_failed_publisher_is_not_hidden_by_tee(tmp_path: Path) -> None:
     binary = tmp_path / "bin"
     binary.mkdir()
     pixi = binary / "pixi"
-    pixi.write_text(
-        f'#!/bin/sh\nshift 2\nexec {shlex.quote(sys.executable)} "$@"\n',
-        encoding="utf-8",
-    )
+    pixi.write_text(f'#!/bin/sh\nshift 2\nexec {shlex.quote(sys.executable)} "$@"\n', encoding="utf-8")  # fmt: skip
     pixi.chmod(0o755)
     (tmp_path / "scripts").symlink_to(root / "scripts", target_is_directory=True)
     env = os.environ | {
@@ -63,9 +60,7 @@ def test_1046_failed_publisher_is_not_hidden_by_tee(tmp_path: Path) -> None:
         encoding="utf-8",
     )
     assert result.returncode != 0
-    assert "upstream-only" in (tmp_path / "out/mirror/publish.log").read_text(
-        encoding="utf-8"
-    )
+    assert "upstream-only" in (tmp_path / "out/mirror/publish.log").read_text(encoding="utf-8")  # fmt: skip
 
 
 @pytest.mark.parametrize(
@@ -163,9 +158,7 @@ def test_1199_optional_ci_is_cached_linux_only_and_required() -> None:
         assert condition is not None
         assert "!inputs.optional-tools-only" in top_level_conjuncts(condition[1])
     for workflow in ("macos_ci.yml", "windows_ci.yml", "linux_arm64.yml"):
-        assert "optional_tools.yml" not in (WORKFLOWS / workflow).read_text(
-            encoding="utf-8"
-        )
+        assert "optional_tools.yml" not in (WORKFLOWS / workflow).read_text(encoding="utf-8")  # fmt: skip
 
 
 def test_1199_missing_optional_tool_fails_before_pytest(
@@ -323,9 +316,7 @@ def test_wrapped_actions_are_used_only_through_the_shared_action(
 def test_916_expensive_builds_use_trusted_shared_cache(
     workflow: str, action: str
 ) -> None:
-    text = (policy.ROOT / f".github/workflows/{workflow}.yml").read_text(
-        encoding="utf-8"
-    )
+    text = (policy.ROOT / f".github/workflows/{workflow}.yml").read_text(encoding="utf-8")  # fmt: skip
     # CI contract: compile jobs cannot bypass the shared trust boundary.
     assert f"uses: ./.github/actions/{action}" in text
     assert "uses: actions/cache" not in text
@@ -352,9 +343,7 @@ def test_916_expensive_builds_use_trusted_shared_cache(
 def test_916_pr_refs_cannot_save_compiler_caches(
     action: str, ref: str, event: str, actor: str, expected: bool
 ) -> None:
-    text = (policy.ROOT / f".github/actions/{action}/action.yml").read_text(
-        encoding="utf-8"
-    )
+    text = (policy.ROOT / f".github/actions/{action}/action.yml").read_text(encoding="utf-8")  # fmt: skip
     if action == "rust-cache":
         condition = text.split("save-if:", 1)[1]
     else:
@@ -521,10 +510,8 @@ def yaml_flow_value(text: str) -> object:
 def event_path_filters(workflow: Path, event: str) -> dict[str, list[str]] | None:
     """Read block/flow event filters without adding docs-job dependencies."""
     on = re.search(
-        r"^(?:on|'on'|\"on\"):(?P<value>[^\n]*)$",
-        workflow.read_text(encoding="utf-8"),
-        re.MULTILINE,
-    )
+        r"^(?:on|'on'|\"on\"):(?P<value>[^\n]*)$", workflow.read_text(encoding="utf-8"), re.MULTILINE
+    )  # fmt: skip
     assert on is not None, f"Unsupported event syntax in {workflow.name}"
     filter_keys = {
         "branches",
@@ -794,3 +781,19 @@ def test_1545_area_required_cannot_release_dependent_runner_jobs() -> None:
     source = (WORKFLOWS / "pr_ci.yml").read_text(encoding="utf-8")
     needs = re.findall(r"^    needs:\s*([^\n]*(?:\n      [^\n]*)*)", source, re.M)
     assert all(not re.search(r"(?<![\w-])required(?![\w-])", entry) for entry in needs)
+
+
+def test_2007_required_gate_reads_every_needed_result_without_job_outputs() -> None:
+    source = (WORKFLOWS / "pr_ci.yml").read_text(encoding="utf-8")
+    job = source.split("\n  required:\n", 1)[1]
+    job = job.split("\n  ", 1)[0] if re.match(r"\S", job) else job
+    needs = re.search(r"^\s+needs: \[(.*)\]$", job, re.M)
+    assert needs is not None
+    needed = [name.strip() for name in needs[1].split(",")]
+    # contract: whole `needs` (with every job output) overflowed the env limit (#2007)
+    assert "toJSON(needs)" not in job
+    results = dict(
+        re.findall(r'"([\w-]+)": "\$\{\{ needs\.([\w-]+)\.result \}\}"', job)
+    )
+    assert sorted(results) == sorted(needed)
+    assert all(key == value for key, value in results.items())

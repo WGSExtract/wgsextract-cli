@@ -18,6 +18,7 @@ from tests.test_pharmcat import (
 from tests.test_pharmcat import (
     pharmcat_env as pharmcat_env,
 )
+from tests.test_pharmcat_resources import update_positions
 from wgsextract_cli import api
 from wgsextract_cli.core.config import get_config_path
 from wgsextract_cli.core.reference_evidence import DEPTH_ONLY, ROLE, Provenance
@@ -32,15 +33,17 @@ pytestmark = needs_htslib
 @pytest.fixture
 def inputs(tmp_path: Path) -> tuple[Path, Path, Path]:
     release = _release(tmp_path / "pharmcat")
-    definitions = release / "pharmcat_positions.vcf"
-    with definitions.open("a", encoding="utf-8", newline="\n") as stream:
-        for pos, ref in [
-            (p, _base(p))
-            for p in (110, 125, 130, 135, 140, 145, 155, 160, 175, 185, 195, 199)
-        ] + [(165, _base(165) + _base(166))]:
-            stream.write(
-                f"chr1\t{pos}\t.\t{ref}\t{'A' if ref == 'T' else 'T'}\t.\t.\t.\n"
-            )
+    targets = [
+        (p, _base(p))
+        for p in (110, 125, 130, 135, 140, 145, 155, 160, 175, 185, 195, 199)
+    ] + [(165, _base(165) + _base(166))]
+    update_positions(
+        release,
+        "".join(
+            f"chr1\t{pos}\t.\t{ref}\t{'A' if ref == 'T' else 'T'}\t.\t.\t.\n"
+            for pos, ref in targets
+        ),
+    )
     vcf = Path(
         _vcf(
             tmp_path / "sample.vcf.gz",

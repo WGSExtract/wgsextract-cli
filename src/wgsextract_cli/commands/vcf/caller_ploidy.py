@@ -17,6 +17,7 @@ from wgsextract_cli.api.vcf_specs.calling import (
 from wgsextract_cli.commands.info.metrics import sample_sex
 from wgsextract_cli.commands.vcf.basic import CallerSetup
 from wgsextract_cli.core.bgzf import is_bgzf
+from wgsextract_cli.core.chromosomes import chromosome_name
 from wgsextract_cli.core.ref_library.assets import read_fai_lengths, sequence_dictionary
 from wgsextract_cli.core.ref_library.resolver import ReferenceLibrary
 from wgsextract_cli.core.region_selection import Intervals, selected_intervals
@@ -35,10 +36,10 @@ class PloidyInterval:
 
 
 def _sex_contig(chrom: str) -> str | None:
-    key = chrom.upper().removeprefix("CHR")
+    key = chromosome_name(chrom.upper(), prefixed=False, ignore_case=True)
     if key in {"X", "Y"}:
         return key
-    if key in {"M", "MT"} or re.fullmatch(r"NC_012920\.\d+", key):
+    if key == "MT" or re.fullmatch(r"NC_012920\.\d+", key):
         return "M"
     for accession, name in (("NC_000023", "X"), ("NC_000024", "Y")):
         if re.fullmatch(rf"{accession}\.\d+", key):

@@ -28,9 +28,9 @@ from scripts.chm13_mito_bridge import (  # noqa: E402
     file_sha256,
     mitochondrial_artifact,
 )
+from wgsextract_cli.core.chromosomes import aadr_chrom
 from wgsextract_cli.core.microarray.aadr import (
     _MARKERS,
-    _chrom_name,
     aadr_markers,
 )
 from wgsextract_cli.core.microarray.chm13_markers import non_snv_alleles
@@ -118,7 +118,7 @@ def collect_markers(
         if unsupported:
             aadr_counts["non_snv_marker_rows"] += 1
             non_snv_ids.add(marker.snp_id)
-        chrom = _chrom_for_liftover(_chrom_name(marker.chrom))
+        chrom = _chrom_for_liftover(aadr_chrom(marker.chrom))
         if chrom not in source_lengths or not (
             1 <= marker.position <= source_lengths[chrom]
         ):

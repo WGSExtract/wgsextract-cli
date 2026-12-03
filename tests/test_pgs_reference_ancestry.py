@@ -1,5 +1,6 @@
 """Reference evidence for PGS scoring and ancestry calibration."""
 
+import gzip
 import json
 import subprocess
 from dataclasses import replace
@@ -19,6 +20,150 @@ from tests.test_pgs import (
 )
 from wgsextract_cli import api
 from wgsextract_cli.core.results import fingerprint
+from wgsextract_cli.main import main
+
+
+@needs_htslib
+@pytest.mark.parametrize("indexed", [False, True])
+def test_1928_batch_matches_individual_scores(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str], indexed: bool
+) -> None:
+    gvcf = tmp_path / "input.vcf"
+    text = (FIXTURES / "sample.vcf").read_text(encoding="utf-8")
+    if indexed:
+        text = text.replace("#CHROM", "##GVCFBlock20-100=minGQ=20\n#CHROM")
+    # This deletion starts at an unscored locus but overlaps both scores.
+    gvcf.write_text(
+        text + "chr1\t88\t.\tCCCCCCCCC\tC\t.\tPASS\t.\tGT\t0/1\n", encoding="utf-8"
+    )
+    if indexed:
+        gvcf = Path(bgzip_index(gvcf))
+    cache = tmp_path / "pgs_catalog"
+    cache.mkdir()
+    ids = ("PGS999998", "PGS999999")
+    for pgs_id, rows in zip(
+        ids,
+        (
+            "1\t10\tG\tA\t1\n1\t70\tA\tC\t2\n1\t70\tA\tC\t3\n1\t95\tT\tC\t4\n",
+            "1\t95\tT\tC\t2\n1\t70\tA\tC\t3\n1\t20\tC\tT\t4\n1\t30\tA\tG\t5\n",
+        ),
+        strict=True,
+    ):
+        url = (
+            f"https://ftp.ebi.ac.uk/pub/databases/spot/pgs/scores/{pgs_id}/score.txt.gz"
+        )
+        (cache / f"{pgs_id}.json").write_text(
+            json.dumps(
+                {"ftp_harmonized_scoring_files": {"GRCh38": {"positions": url}}}
+            ),
+            encoding="utf-8",
+        )
+        (cache / f"{pgs_id}_GRCh38.txt.gz").write_bytes(
+            gzip.compress(
+                (
+                    f"#pgs_id={pgs_id}\n#genome_build=GRCh38\n"
+                    "chr_name\tchr_position\teffect_allele\tother_allele\teffect_weight\n"
+                    f"{rows}"
+                ).encode()
+            )
+        )
+
+    params = api.ScorePgsParams(
+        input=gvcf, build="GRCh38", outdir=tmp_path, ref=_reference(tmp_path)
+    )
+    singles = [api.score.pgs(replace(params, pgs_id=pgs_id)) for pgs_id in ids]
+    files = {
+        f.path: Path(f.path).read_bytes()
+        for result in singles
+        for f in result.outputs
+        if f.role in {"pgs", "pgs_table"}
+    }
+
+    main(
+        [
+            "score",
+            "pgs",
+            "--input",
+            str(gvcf),
+            "--build",
+            "GRCh38",
+            "--outdir",
+            str(tmp_path),
+            "--ref",
+            str(params.ref),
+            "--json",
+            "--pgs-ids",
+            *ids,
+        ]
+    )
+    batch = json.loads(capsys.readouterr().out)
+
+    assert batch["metrics"]["scores_total"] == 2
+    assert batch["details"]["scores"] == [result.details for result in singles]
+    first, second = batch["details"]["scores"]
+    assert first["match_counts"] == {
+        "called": 1,
+        "callable_reference": 2,
+        "overlapping_nonreference": 1,
+    }
+    assert first["score_sum"] == 11
+    assert second["score_sum"] == 14
+    assert first["reference_evidence"]["site_states"]["callable_reference"] == 1
+    assert second["reference_evidence"]["site_states"]["uncovered"] == 1
+    assert {
+        f["path"]: Path(f["path"]).read_bytes()
+        for f in batch["outputs"]
+        if f["role"] in {"pgs", "pgs_table"}
+    } == files
+    singleton_batch = api.score.pgs(replace(params, pgs_ids=ids[:1]))
+    assert singleton_batch.metrics["scores_total"] == 1
+    assert singleton_batch.details == {"scores": [singles[0].details]}
+
+
+@needs_htslib
+def test_1928_off_target_symbolic_record_still_identifies_gvcf(tmp_path: Path) -> None:
+    result = _gvcf_score(
+        tmp_path,
+        ["##fileformat=VCFv4.2", "##contig=<ID=chr1,length=100>"],
+        [
+            "chr1\t20\t.\tC\tT\t.\tPASS\t.\tGT:GQ:DP\t0/0:0:20",
+            "chr1\t60\t.\tC\t<*>\t.\tPASS\tEND=100\tGT:GQ:DP\t0/0:50:20",
+        ],
+    )
+    assert result.metrics["score_sum"] is None
+    details = result.details
+    assert details is not None
+    assert details["match_counts"] == {"low_quality_reference": 1, "not_assessed": 1}
+
+
+@needs_htslib
+def test_1928_string_end_deletion_is_not_missed_in_indexed_input(
+    tmp_path: Path,
+) -> None:
+    gvcf = tmp_path / "input.vcf"
+    text = (
+        (FIXTURES / "sample.vcf")
+        .read_text(encoding="utf-8")
+        .replace("ID=END,Number=1,Type=Integer", "ID=END,Number=1,Type=String")
+    )
+    text = text.replace("#CHROM", "##GVCFBlock20-100=minGQ=20\n#CHROM").replace(
+        "chr1\t20\t",
+        "chr1\t15\t.\tC\t<DEL>\t.\tPASS\tEND=50\tGT\t0/1\nchr1\t20\t",
+    )
+    gvcf.write_text(text, encoding="utf-8")
+
+    result = api.score.pgs(
+        replace(
+            _params(tmp_path), input=Path(bgzip_index(gvcf)), ref=_reference(tmp_path)
+        )
+    )
+
+    assert result.details is not None
+    assert result.details["match_counts"] == {
+        "called": 1,
+        "overlapping_nonreference": 3,
+        "uncovered": 2,
+    }
 
 
 @needs_htslib

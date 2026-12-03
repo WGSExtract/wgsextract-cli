@@ -3,6 +3,11 @@
 For the platform walkthrough, see the [site install guide](https://wgsextract.github.io/wgsextract-cli/install.html).
 For source development, use [developer setup](developer_setup.md) instead.
 
+The standalone Python package requires Python 3.10 or later. The installer and
+the default Pixi environment use Python 3.13, which runs the full CLI test
+suite. Release smoke tests also build and run the installed CLI on Python 3.10
+on Linux.
+
 ## Install
 
 macOS and Linux x86_64 or native ARM64 (`linux-aarch64`):

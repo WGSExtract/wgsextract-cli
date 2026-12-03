@@ -21,6 +21,7 @@ from wgsextract_cli.core.alignment.cram_counts import (
     multi_ref_contigs,
 )
 from wgsextract_cli.core.alignment.samtools_commands import alignment_index
+from wgsextract_cli.core.chromosomes import chromosome_name
 from wgsextract_cli.core.config import typed_settings
 from wgsextract_cli.core.contamination import warn_if_contaminated
 from wgsextract_cli.core.microarray.templates import GenotypeTally, is_autosome
@@ -80,10 +81,10 @@ def add_depth_argument(parser: argparse.ArgumentParser) -> None:
 
 
 def contig_target(contig: str) -> str | None:
-    key = contig.upper().removeprefix("CHR")
+    key = chromosome_name(contig.upper(), prefixed=False, ignore_case=True)
     if key.isdigit():
         return AUTOSOMES if is_autosome(key) else None
-    return {"X": CHR_X, "Y": CHR_Y, "M": MTDNA, "MT": MTDNA}.get(key)
+    return {"X": CHR_X, "Y": CHR_Y, "MT": MTDNA}.get(key)
 
 
 def region_targets(

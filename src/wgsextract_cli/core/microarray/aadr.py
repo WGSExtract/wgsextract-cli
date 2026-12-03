@@ -15,6 +15,8 @@ from pyliftover import LiftOver
 
 from wgsextract_cli.core.aadr_resources import require_aadr_2m
 from wgsextract_cli.core.builds import canonical_build
+from wgsextract_cli.core.chromosomes import aadr_chrom as _chrom_name
+from wgsextract_cli.core.chromosomes import chromosome_name
 from wgsextract_cli.core.microarray.targets import _write_target, hg19_to_hg38_chain
 from wgsextract_cli.core.temp_directory import move_file, scratch_parent
 from wgsextract_cli.core.utils import WGSExtractError, run_command
@@ -71,11 +73,6 @@ def validate_aadr_sample_id(sample_id: str) -> None:
             "--aadr-sample-id must be 1-39 ASCII letters, digits, dots, "
             "underscores or hyphens, starting with a letter or digit."
         )
-
-
-def _chrom_name(chrom: str) -> str:
-    chrom = chrom.removeprefix("chr")
-    return {"23": "X", "24": "Y", "90": "MT", "M": "MT"}.get(chrom, chrom)
 
 
 def aadr_chain(
@@ -147,7 +144,7 @@ def build_aadr_target(
                 normalized = _chrom_name(chrom)
                 markers[
                     (
-                        "chrM" if normalized == "MT" else "chr" + normalized,
+                        chromosome_name(normalized, prefixed=True),
                         int(position),
                     )
                 ] = snp_id

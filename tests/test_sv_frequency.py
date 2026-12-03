@@ -375,6 +375,30 @@ def test_a_table_with_bare_contig_names_matches_chr_named_calls(calls, tmp_path)
     assert records["ins_rare"]["SV_FREQ"] == "novel"
 
 
+@pytest.mark.parametrize("chrom", ["M", "MT"])
+def test_1925_frequency_keeps_chrmt_distinct_from_chrm(tmp_path, chrom):
+    vcf = _bgzip_vcf(
+        tmp_path / "sv.vcf.gz",
+        _CALLS_HEADER.replace("#CHROM", f"##contig=<ID={chrom},length=16569>\n#CHROM")
+        + _CALLS[0].replace("chr1\t", f"{chrom}\t", 1)
+        + "\n",
+    )
+    table = tmp_path / "mt.tsv"
+    table.write_text(
+        "##source=custom-SV\n##build=hg38\n"
+        "#CHROM\tPOS\tEND\tSVTYPE\tSVLEN\tAF\tPOPMAX_AF\tID\n"
+        "chrM\t10000\t12000\tDEL\t2000\t0.001\t0.001\tchrm\n"
+        "chrMT\t10000\t12000\tDEL\t2000\t0.2\t0.3\tchrmt\n",
+        encoding="utf-8",
+    )
+    subprocess.run(["bgzip", "-f", str(table)], check=True)
+    compressed = Path(f"{table}.gz")
+    subprocess.run(["tabix", "-s1", "-b2", "-e3", str(compressed)], check=True)
+    result = _sv_freq(vcf, None, tmp_path / "out", gnomad_sv_file=compressed)
+    records = _records(_output(result, "annotated_vcf"))
+    assert records["del_common"]["SV_AF"] == "0.2"
+
+
 def test_a_table_for_another_build_is_refused(library, calls, tmp_path):
     """#688 review: a GRCh37 gnomAD-SV v2.1 table silently annotated GRCh38
     calls with GRCh37 coordinates' frequencies."""

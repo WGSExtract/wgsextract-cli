@@ -11,7 +11,9 @@ from collections.abc import Iterator
 from pathlib import Path
 from typing import Protocol
 
+from wgsextract_cli.core.alignment.metadata import read_group_samples
 from wgsextract_cli.core.builds import ploidy_preset
+from wgsextract_cli.core.chromosomes import strip_chr_prefix
 from wgsextract_cli.core.sample_types import is_sex
 from wgsextract_cli.core.utils import UsageError, WGSExtractError, run_command
 
@@ -111,14 +113,7 @@ def alignment_samples(alignment: str) -> list[str]:
         header = run_command(["samtools", "view", "-H", alignment], capture_output=True)
     except (OSError, subprocess.SubprocessError):
         return [alignment]
-    names = [
-        field[3:]
-        for line in header.stdout.splitlines()
-        if line.startswith("@RG")
-        for field in line.split("\t")
-        if field.startswith("SM:")
-    ]
-    return list(dict.fromkeys(names)) or [alignment]
+    return read_group_samples(header.stdout) or [alignment]
 
 
 def _region_contigs(region: str | None) -> set[str] | None:
@@ -155,7 +150,7 @@ def sex_dependent_ploidy(
             return False
         if contigs is not None and preset in {"GRCh37", "GRCh38"}:
             autosomes = {str(i) for i in range(1, 23)} | {"m", "mt"}
-            return any(c.lower().removeprefix("chr") not in autosomes for c in contigs)
+            return any(strip_chr_prefix(c.lower()) not in autosomes for c in contigs)
         return True
     if "--ploidy-file" in ploidy_args:
         path = ploidy_args[ploidy_args.index("--ploidy-file") + 1]

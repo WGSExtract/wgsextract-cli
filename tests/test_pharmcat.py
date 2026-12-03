@@ -3,7 +3,6 @@ import json
 import logging
 import os
 import sys
-from argparse import Namespace
 from contextlib import closing
 from dataclasses import replace
 from pathlib import Path
@@ -12,39 +11,18 @@ import pytest
 
 from tests.htslib_helpers import bgzip_index, needs_htslib, run_wgsextract, write_fasta
 from tests.http_server import RangeServer
-from tests.test_pharmcat_resources import reference_archive
+from tests.test_pharmcat_resources import reference_archive, update_positions
 from wgsextract_cli import api
 from wgsextract_cli.commands.vcf import pharmcat
 from wgsextract_cli.commands.vcf.pharmcat import (
     merge_outside_calls,
-    pharmcat_directory,
     prepare_input,
     summarize,
 )
 from wgsextract_cli.core import pharmcat_resources as resources
 from wgsextract_cli.core import runtime
 from wgsextract_cli.core.pharmcat_resources import REFERENCE_FASTA
-from wgsextract_cli.core.reference_resolver import ReferenceLibrary
 from wgsextract_cli.core.utils import WGSExtractError, run_command
-
-
-def test_a_missing_pharmcat_install_says_where_to_get_it(tmp_path):
-    lib = ReferenceLibrary(str(tmp_path))
-    with pytest.raises(WGSExtractError) as error:
-        pharmcat_directory(Namespace(pharmcat_dir=None), lib)
-    message = str(error.value)
-    assert str(tmp_path / "pharmcat") in message
-    assert "github.com/PharmGKB/PharmCAT/releases" in message
-    assert "pharmcat_directory" in message and "--pharmcat-dir" in message
-
-
-def test_an_extracted_release_in_the_library_is_found(tmp_path):
-    release = tmp_path / "pharmcat"
-    release.mkdir()
-    for name in ("pharmcat_pipeline", "pharmcat.jar", "pharmcat_regions.bed"):
-        (release / name).write_text("x", encoding="utf-8")
-    lib = ReferenceLibrary(str(tmp_path))
-    assert pharmcat_directory(Namespace(pharmcat_dir=None), lib) == str(release)
 
 
 def test_summary_lists_called_genes_and_preserves_unknown(tmp_path):
@@ -137,7 +115,7 @@ def test_an_outside_call_file_that_does_not_exist_is_named(tmp_path):
 # output, then writes the outputs the real pipeline does (or exits with the
 # code in an `exit` file beside it).
 FAKE_PIPELINE = """\
-import json, os, shutil, sys
+import json, shutil, sys
 from pathlib import Path
 
 here = Path(__file__).parent
@@ -146,7 +124,7 @@ out, bf = Path(args[args.index("-o") + 1]), args[args.index("-bf") + 1]
 outside = out / f"{bf}.outside.tsv"
 shutil.copy(args[0], here / "seen.vcf.gz")
 (here / "run.json").write_text(json.dumps({
-    "argv": args, "cwd": os.getcwd(),
+    "argv": args, "shadow_jar": Path("pharmcat.jar").is_file(),
     "outside": outside.read_text() if outside.exists() else None,
 }))
 if (here / "exit").exists():
@@ -178,10 +156,11 @@ def _release(directory: Path) -> Path:
     (directory / "pharmcat_regions.bed").write_text(
         "chr1\t100\t200\tPX=CYP2C19\nchr2\t10\t50\tPX=DPYD\n", encoding="utf-8"
     )
-    (directory / "pharmcat_positions.vcf").write_text(
+    update_positions(
+        directory,
         "##fileformat=VCFv4.2\n##contig=<ID=chr1,length=400>\n"
-        "#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\n", encoding='utf-8'
-    )  # fmt: skip
+        "#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\n",
+    )
     plain = write_fasta(directory / "reference.fna", REF_SEQS)
     with open(directory / REFERENCE_FASTA, "wb") as f:
         run_command(["bgzip", "-c", str(plain)], stdout=f)
@@ -246,6 +225,8 @@ def test_pharmcat_runs_its_pipeline_on_the_gene_regions_in_its_names(
     release = _release(tmp_path / "pharmcat")
     vcf = _vcf(tmp_path / "HG002.hard-filtered.vcf.gz", SNPS)
     out = tmp_path / "out"
+    out.mkdir()
+    (out / "pharmcat.jar").touch()
     caplog.set_level(logging.INFO)
     run_wgsextract("vcf", "pharmcat", "--vcf-input", vcf, "--pharmcat-dir",
                    str(release), "--outdir", str(out), "--absent-to-ref")  # fmt: skip
@@ -256,7 +237,7 @@ def test_pharmcat_runs_its_pipeline_on_the_gene_regions_in_its_names(
     assert prepared.parent.parent == out
     assert run["argv"][1:] == ["-o", str(prepared.parent / "outputs"), "-bf", "HG002.hard-filtered", "-reporterHtml",
                                "-reporterJson", "--absent-to-ref"]  # fmt: skip
-    assert run["cwd"] == str(out)
+    assert not run["shadow_jar"]
     assert run["outside"] is None
     # Only the region's SNP, renamed to chr1, without INFO and with only GT.
     assert _view(release / "seen.vcf.gz", "-H") == [
@@ -264,7 +245,7 @@ def test_pharmcat_runs_its_pipeline_on_the_gene_regions_in_its_names(
     ]
     assert sorted(p.name for p in out.iterdir()) == [
         "HG002.hard-filtered.confidence.tsv", "HG002.hard-filtered.phenotype.json",
-        "HG002.hard-filtered.report.html",
+        "HG002.hard-filtered.report.html", "pharmcat.jar",
     ]  # fmt: skip
     # The calls the diplotypes rest on, in gene regions only, with their support:
     # 20 reads, but no genotype quality to judge by.
@@ -486,11 +467,12 @@ QUALITY_HEADER = (
 
 
 def _span_definition(release):
-    (release / "pharmcat_regions.bed").write_text("chr1\t100\t110\tPX=CYP2C19\n", encoding="utf-8")  # fmt: skip
-    with (release / "pharmcat_positions.vcf").open("a", encoding="utf-8") as stream:
-        stream.write(
-            f"chr1\t105\t.\t{_base(105)}{_base(106)}\t{_base(105)}\t.\tPASS\t.\n"
-        )
+    (release / "pharmcat_regions.bed").write_text(
+        "chr1\t100\t110\tPX=CYP2C19\n", encoding="utf-8"
+    )
+    update_positions(
+        release, f"chr1\t105\t.\t{_base(105)}{_base(106)}\t{_base(105)}\t.\tPASS\t.\n"
+    )
 
 
 @needs_htslib
@@ -593,8 +575,7 @@ def test_842_overlapping_no_call_keeps_worst_quality_for_single_and_multibase_de
 ):
     release = _release(tmp_path / "pharmcat")
     _span_definition(release)
-    with (release / "pharmcat_positions.vcf").open("a", encoding="utf-8") as stream:
-        stream.write(f"chr1\t105\t.\t{_base(105)}\tT\t.\tPASS\t.\n")
+    update_positions(release, f"chr1\t105\t.\t{_base(105)}\tT\t.\tPASS\t.\n")
     rows = [
         f"{{c}}\t105\t.\t{_base(105)}\t<NON_REF>\t.\tPASS\tEND=110\tGT:DP:GQ\t0/0:40:60\n",
         f"{{c}}\t105\t.\t{_base(105)}\tT\t.\tPASS\t.\tGT:DP:GQ\t./.:2:1\n",
@@ -782,6 +763,20 @@ def test_pharmcat_without_its_environment_says_how_to_install_it(tmp_path, monke
     with pytest.raises(WGSExtractError, match="pixi install --locked -e pharmcat"):
         run_wgsextract("vcf", "pharmcat", "--vcf-input", vcf, "--pharmcat-dir",
                        str(release))  # fmt: skip
+
+
+@needs_htslib
+def test_1931_pharmcat_does_not_start_without_its_official_positions_file(
+    tmp_path: Path, pharmcat_env: None
+) -> None:
+    release = _release(tmp_path / "pharmcat")
+    (release / "pharmcat_positions.vcf.bgz").unlink()
+    sample = Path(_vcf(tmp_path / "sample.vcf.gz", SNPS))
+    result = api.vcf.pharmcat(
+        api.VcfPharmcatParams(vcf_input=sample, pharmcat_dir=release), check=False
+    )
+    assert result.error and "pharmcat_positions.vcf.bgz" in result.error.message
+    assert not (release / "run.json").exists()
 
 
 @needs_htslib

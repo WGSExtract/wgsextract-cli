@@ -188,7 +188,12 @@ def plan_header(
     renames: list[tuple[str, str]] = []
     order = list(contigs.values())
     if ref_lengths is not None:
-        renames = chromosome_rename_mapping(list(contigs), list(ref_lengths))
+        renames = chromosome_rename_mapping(
+            list(contigs),
+            list(ref_lengths),
+            source_lengths={c.name: c.length for c in order if c.length is not None},
+            target_lengths=ref_lengths,
+        )
         for source, target in renames:
             contigs[source].final = target
         _refuse_name_collisions(order)

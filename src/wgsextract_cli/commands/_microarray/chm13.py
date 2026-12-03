@@ -16,12 +16,12 @@ from pathlib import Path
 from typing import TYPE_CHECKING
 
 from wgsextract_cli.core.alignment.metadata import get_bam_header
+from wgsextract_cli.core.chromosomes import aadr_chrom, chromosome_name
 from wgsextract_cli.core.config import settings
 from wgsextract_cli.core.genotype_qc import warn_about_genotypes
 from wgsextract_cli.core.library_cache import microarray_cache_root
 from wgsextract_cli.core.microarray import chm13_cache as microarray_chm13_cache
 from wgsextract_cli.core.microarray.aadr import (
-    _chrom_name,
     aadr_markers,
     aadr_panel,
     write_aadr_outputs,
@@ -148,7 +148,7 @@ def _marker_ids(
         if chrom in catalogue.source_lengths and pos <= catalogue.source_lengths[chrom]
     }
     for marker in aadr_markers("1240k"):
-        chrom = canonical_chromosome(_chrom_name(marker.chrom))
+        chrom = canonical_chromosome(aadr_chrom(marker.chrom))
         if chrom in catalogue.source_lengths and (
             1 <= marker.position <= catalogue.source_lengths[chrom]
         ):
@@ -322,7 +322,7 @@ def run_chm13(
             if aadr_marker.snp_id in rejected_ids:
                 marker_rejections.setdefault(
                     (
-                        canonical_chromosome(_chrom_name(aadr_marker.chrom)),
+                        canonical_chromosome(aadr_chrom(aadr_marker.chrom)),
                         aadr_marker.position,
                     ),
                     "unsupported_indel_marker",
@@ -504,9 +504,7 @@ def run_chm13(
             rejected_ids=rejected_ids,
             read_evidence=evidence,
         ):
-            chrom = (
-                "MT" if call.site.source_chrom == "chrM" else call.site.source_chrom[3:]
-            )
+            chrom = chromosome_name(call.site.source_chrom, prefixed=False)
             row = f"{call.snp_id}\t{chrom}\t{call.site.source_pos}\t{call.genotype}"
             destination.write(row + "\n")
             if reasons:

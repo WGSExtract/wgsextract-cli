@@ -17,6 +17,11 @@ from os import fspath
 from pathlib import Path
 
 from wgsextract_cli.api._specs.bam import BamMergeParams
+from wgsextract_cli.core.alignment.metadata import (
+    read_group_fields,
+    read_group_records,
+    read_groups,
+)
 from wgsextract_cli.core.alignment.publication import (
     guard_alignment_output,
     staged_alignment_output,
@@ -36,7 +41,6 @@ from wgsextract_cli.core.output_checks import record_alignment_output
 from wgsextract_cli.core.paths import absolute_path
 from wgsextract_cli.core.results import current_result, human_output, warn
 from wgsextract_cli.core.temp_directory import scratch_parent
-from wgsextract_cli.core.ultima import read_groups
 from wgsextract_cli.core.utils import (
     UsageError,
     WGSExtractError,
@@ -298,9 +302,9 @@ def _platform(inputs: Sequence[_Input]) -> str | None:
 def _names_run(rg_line: str) -> bool:
     """Whether an @RG line identifies its sequencing run: a platform unit, or
     the run ID ONT's basecallers write into DS."""
-    fields = rg_line.split("\t")[1:]
-    return any(f.startswith("PU:") and len(f) > 3 for f in fields) or any(
-        f.startswith("DS:") and "runid=" in f for f in fields
+    return any(
+        (tag == "PU" and value) or (tag == "DS" and "runid=" in value)
+        for tag, value in read_group_fields(rg_line) or ()
     )
 
 
@@ -372,16 +376,14 @@ def _with_sample(header: str, sample: str, platform: str | None) -> str:
     validate_read_group_value("Read group sample", sample)
     lines = []
     for line in header.splitlines():
-        if line.startswith("@RG\t"):
-            fields = line.split("\t")[1:]
-            sm = [i for i, f in enumerate(fields) if f.startswith("SM:")]
-            for i in sm:
-                fields[i] = f"SM:{sample}"
-            if not sm:
-                fields.append(f"SM:{sample}")
-            if platform and not any(f.startswith("PL:") for f in fields):
-                fields.append(f"PL:{PLATFORM_TAGS[platform]}")
-            line = "\t".join(["@RG", *fields])
+        if (fields := read_group_fields(line)) is not None:
+            tags = dict(fields)
+            fields = [(tag, sample if tag == "SM" else value) for tag, value in fields]
+            if "SM" not in tags:
+                fields.append(("SM", sample))
+            if platform and "PL" not in tags:
+                fields.append(("PL", PLATFORM_TAGS[platform]))
+            line = "\t".join(["@RG", *(f"{tag}:{value}" for tag, value in fields)])
         lines.append(line)
     return "".join(f"{line}\n" for line in lines)
 
@@ -529,11 +531,11 @@ def run_merge(params: BamMergeParams) -> None:
     lines: dict[str, set[str]] = {}
     holders: dict[str, list[_Input]] = {}
     for x in inputs:
-        for line in x.header.splitlines():
-            if line.startswith("@RG\t") and (m := re.search(r"\tID:([^\t]*)", line)):
-                lines.setdefault(m.group(1), set()).add(line)
-                if x not in holders.setdefault(m.group(1), []):
-                    holders[m.group(1)].append(x)
+        for line, fields in read_group_records(x.header):
+            if (group := next((v for k, v in fields if k == "ID"), None)) is not None:
+                lines.setdefault(group, set()).add(line)
+                if x not in holders.setdefault(group, []):
+                    holders[group].append(x)
     conflicting = sorted(i for i, found in lines.items() if len(found) > 1)
 
     def one_run(i: str) -> bool:

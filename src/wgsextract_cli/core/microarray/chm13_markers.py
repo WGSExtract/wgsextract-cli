@@ -6,6 +6,7 @@ import csv
 import re
 from collections.abc import Mapping
 
+from wgsextract_cli.core.chromosomes import chromosome_name
 from wgsextract_cli.core.microarray.indel_probes import _manifest_stream
 from wgsextract_cli.core.microarray.templates import (
     _resolve_templates_for_format,
@@ -67,9 +68,9 @@ def manifest_exclusions(
                     and position.isdigit()
                     and int(position) > 0
                 ):
-                    sites[
-                        ("chrM" if chrom == "MT" else "chr" + chrom, int(position))
-                    ] = "unsupported_indel_marker"
+                    sites[(chromosome_name(chrom, prefixed=True), int(position))] = (
+                        "unsupported_indel_marker"
+                    )
     return ids, sites
 
 

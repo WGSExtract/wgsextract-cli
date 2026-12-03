@@ -17,9 +17,10 @@ from typing import Any
 
 from wgsextract_cli.core.builds import display_build
 from wgsextract_cli.core.microarray.raw_parse import (
-    PAR_RAW_CHROMS,
     SNV_BASES,
+    is_par_raw_chrom,
     is_x_par,
+    normalize_chrom,
     normalize_genotype,
     normalize_strand_for_ref,
     parse_raw_file,
@@ -31,7 +32,7 @@ from wgsextract_cli.core.microarray.ref_bases import (
     load_ref_bases,
 )
 from wgsextract_cli.core.microarray.revisions import Detection
-from wgsextract_cli.core.microarray.templates import chr_to_int, vendor_chrom
+from wgsextract_cli.core.microarray.templates import chr_to_int
 
 
 @dataclass(frozen=True)
@@ -215,11 +216,9 @@ class _SeqAccum:
 
 def _order_block_key(raw: str) -> str:
     """Contig key for coordinate-order checks; keeps PAR blocks (25/XY) distinct from X."""
-    cleaned = raw.strip().upper().removeprefix("CHR")
-    if cleaned in PAR_RAW_CHROMS:
+    if is_par_raw_chrom(raw):
         return "PAR"
-    mapped = vendor_chrom(cleaned)
-    return "MT" if mapped == "M" else mapped
+    return normalize_chrom(raw)
 
 
 def _x_is_haploid(acc: _SeqAccum) -> bool:

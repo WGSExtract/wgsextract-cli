@@ -5,7 +5,7 @@ from __future__ import annotations
 from typing import TYPE_CHECKING
 
 from wgsextract_cli.core import ultima
-from wgsextract_cli.core.alignment.metadata import get_bam_header
+from wgsextract_cli.core.alignment.metadata import get_bam_header, read_groups
 from wgsextract_cli.core.alignment.read_group_values import validate_read_group_value
 from wgsextract_cli.core.genome_library import pair_stem
 
@@ -50,7 +50,7 @@ def read_group_descriptions(reads: str, input_ref: str | None) -> str:
     READTYPE; several distinct ones are all kept."""
     descriptions = dict.fromkeys(
         group["DS"]
-        for group in ultima.read_groups(get_bam_header(reads, input_ref))
+        for group in read_groups(get_bam_header(reads, input_ref))
         if group.get("DS")
     )
     return " ".join(descriptions)
@@ -63,7 +63,7 @@ def ultima_read_groups(header: str, sample: str | None, stem: str) -> list[str]:
     validate_read_group_value("Read group file stem", stem)
     validate_read_group_value("--sample", sample)
     lines = []
-    for rg in ultima.read_groups(header):
+    for rg in read_groups(header):
         rg.setdefault("SM", sample or pair_stem(stem))
         if sample:
             rg["SM"] = sample

@@ -11,6 +11,7 @@ from typing import Any, NamedTuple, TypedDict
 from wgsextract_cli.core import sample_workspace
 from wgsextract_cli.core.alignment.info_cache import cached_info
 from wgsextract_cli.core.alignment.sequencing import platform_from_metadata
+from wgsextract_cli.core.chromosomes import chromosome_name
 from wgsextract_cli.core.command_messages.info import LOG_MESSAGES
 from wgsextract_cli.core.constants import SEQUENCERS
 from wgsextract_cli.core.ref_library.assets import n_count_paths
@@ -31,7 +32,7 @@ class IdxStat(TypedDict):
 
 def contig_key(name: str) -> str:
     """Normalize a contig name for table lookups (chr1 -> 1, chrMT/MT -> M)."""
-    key = name.upper().removeprefix("CHR")
+    key = chromosome_name(name.upper(), prefixed=False, ignore_case=True)
     return "M" if key == "MT" else key
 
 

@@ -16,6 +16,7 @@ from tests.htslib_helpers import (
     write_fasta,
 )
 from tests.test_pharmcat import FAKE_PIPELINE
+from tests.test_pharmcat_resources import update_positions
 from wgsextract_cli import api
 from wgsextract_cli.commands.vcf import pharmcat
 from wgsextract_cli.core.reference_evidence import (
@@ -576,7 +577,8 @@ def test_863_pharmcat_fills_absent_sites_only_where_the_gvcf_read_reference(
     (release / "pharmcat_pipeline").write_text(FAKE_PIPELINE, encoding="utf-8")
     (release / "pharmcat.jar").write_text("", encoding="utf-8")
     (release / "pharmcat_regions.bed").write_text("chr20\t250\t1750\tPX=CYP2C19\n", encoding="utf-8")  # fmt: skip
-    (release / "pharmcat_positions.vcf").write_text(
+    update_positions(
+        release,
         "##fileformat=VCFv4.2\n##contig=<ID=chr20,length=3000>\n"
         "#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\n"
         + "".join(
@@ -584,7 +586,6 @@ def test_863_pharmcat_fills_absent_sites_only_where_the_gvcf_read_reference(
             "\t.\tPASS\t.\n"
             for pos in (300, 1200, 1700)
         ),
-        encoding="utf-8",
     )
     plain = write_fasta(release / "reference.fna", {"chr20": seq})
     with open(release / pharmcat.REFERENCE_FASTA, "wb") as stream:
@@ -766,9 +767,8 @@ def test_863_analyze_reports_the_gvcf_state_of_clinvar_pathogenic_sites(
         return next(
             json.loads(p.read_text(encoding="utf-8"))
             for p in out.glob("manifests/*.manifest.json")
-            if "confidence"
-            in (json.loads(p.read_text(encoding="utf-8")).get("details") or {})
-        )
+            if "confidence" in (json.loads(p.read_text(encoding="utf-8")).get("details") or {})
+        )  # fmt: skip
 
     manifest = run()
     summary = next(

@@ -11,6 +11,7 @@ from pathlib import Path
 from typing import IO
 
 from wgsextract_cli.core.builds import CHR1_LENGTH_BUILDS
+from wgsextract_cli.core.chromosomes import strip_chr_prefix
 from wgsextract_cli.core.download_progress import CancelEvent
 from wgsextract_cli.core.utils import (
     WGSExtractError,
@@ -30,7 +31,7 @@ def split_revel(
     complete. REVEL's rows come a chromosome at a time, so one CSV is written
     at a time; ``before_each`` runs before each is started (and may wait)."""
     out_dir.mkdir(parents=True, exist_ok=True)
-    keys = {c.removeprefix("chr"): c for c in chromosomes}
+    keys = {strip_chr_prefix(c): c for c in chromosomes}
     finished: set[str] = set()
     current: tuple[str, Path, IO[str]] | None = None
     try:

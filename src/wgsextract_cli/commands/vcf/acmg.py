@@ -33,6 +33,7 @@ from wgsextract_cli.core import acmg_data, acmg_sites, read_scope
 from wgsextract_cli.core.acmg import DISCLAIMER, require_opt_in
 from wgsextract_cli.core.acmg_regions import region_tracks
 from wgsextract_cli.core.builds import canonical_build
+from wgsextract_cli.core.chromosomes import chromosome_name
 from wgsextract_cli.core.csq_alleles import csq_entries, csq_for_allele, split_origin
 from wgsextract_cli.core.dependencies import get_tool_path
 from wgsextract_cli.core.dependency_checks import (
@@ -122,8 +123,7 @@ class _Tally:
 
 
 def _contig_key(name: str) -> str:
-    key = name.removeprefix("chr")
-    return "MT" if key == "M" else key
+    return chromosome_name(name, prefixed=False)
 
 
 def _chromosome_list(text: str) -> set[str]:

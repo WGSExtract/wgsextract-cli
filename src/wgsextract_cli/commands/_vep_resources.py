@@ -13,6 +13,11 @@ from wgsextract_cli.api._runtime import cancel_event, checkpoint
 from wgsextract_cli.commands._messages.vep import LOG_MESSAGES
 from wgsextract_cli.core import read_scope
 from wgsextract_cli.core.cancellable_http import http_response
+from wgsextract_cli.core.chromosomes import (
+    MITOCHONDRIAL_ALIASES,
+    chromosome_name,
+    strip_chr_prefix,
+)
 from wgsextract_cli.core.dependency_checks import verify_dependencies
 from wgsextract_cli.core.download_progress import redact_url
 from wgsextract_cli.core.network_policy import require_download, require_network
@@ -292,9 +297,9 @@ def _restore(placed: list[Path], saved: list[tuple[Path, Path]]) -> bool:
 
 
 def _chr_prefixed_standard_chrom(chrom: str) -> str | None:
-    if chrom in {"M", "MT", "chrM", "chrMT"}:
-        return "chrM"
-    bare = chrom.removeprefix("chr")
+    if chrom in MITOCHONDRIAL_ALIASES:
+        return chromosome_name(chrom, prefixed=True)
+    bare = strip_chr_prefix(chrom)
     if bare.isdigit() or bare in {"X", "Y"}:
         return f"chr{bare}"
     return None

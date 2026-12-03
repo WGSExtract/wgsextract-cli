@@ -29,6 +29,7 @@ from pathlib import Path
 from typing import Any
 
 from wgsextract_cli.core import runtime
+from wgsextract_cli.core.chromosomes import chromosome_name, strip_chr_prefix
 from wgsextract_cli.core.download_progress import CancelEvent, ProgressCallback
 from wgsextract_cli.core.ref_library.assets import resolve_reference_library
 from wgsextract_cli.core.ref_library.downloads import download_file
@@ -212,7 +213,7 @@ def chromosomes(text: str | None) -> list[str]:
         return list(AUTOSOMES)
     names: list[str] = []
     for item in (part.strip() for part in text.split(",")):
-        bare = item.removeprefix("chr")
+        bare = strip_chr_prefix(item)
         lo, dash, hi = bare.partition("-")
         span = (
             range(int(lo), int(hi) + 1)
@@ -433,7 +434,7 @@ def _write_plink_map(gmap: Path, out: Path) -> None:
         next(src)
         for line in src:
             pos, chrom, cm = line.split()
-            dst.write(f"chr{chrom.removeprefix('chr')}\t.\t{cm}\t{pos}\n")
+            dst.write(f"{chromosome_name(chrom, prefixed=True)}\t.\t{cm}\t{pos}\n")
 
 
 def _chunk(base: Path, chrom: str, threads: int, version: str) -> None:

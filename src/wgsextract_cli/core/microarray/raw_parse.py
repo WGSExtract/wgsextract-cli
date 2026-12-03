@@ -17,6 +17,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from wgsextract_cli.core.builds import canonical_build
+from wgsextract_cli.core.chromosomes import chromosome_name, strip_chr_prefix
 from wgsextract_cli.core.microarray.quirks import load_strand_quirks
 from wgsextract_cli.core.microarray.revisions import (
     _BUILD_CUES,
@@ -102,13 +103,14 @@ def raw_stem(path: Path) -> str:
 
 
 def normalize_chrom(raw: str) -> str:
-    cleaned = raw.strip().upper().removeprefix("CHR")
-    mapped = vendor_chrom(cleaned)
-    return "MT" if mapped == "M" else mapped
+    cleaned = strip_chr_prefix(raw.strip().upper(), ignore_case=True)
+    return chromosome_name(vendor_chrom(cleaned), prefixed=False)
 
 
 def is_par_raw_chrom(raw_chrom: str) -> bool:
-    return raw_chrom.strip().upper().removeprefix("CHR") in PAR_RAW_CHROMS
+    return (
+        strip_chr_prefix(raw_chrom.strip().upper(), ignore_case=True) in PAR_RAW_CHROMS
+    )
 
 
 def is_x_par(raw_chrom: str, pos: int, build: str | None) -> bool:

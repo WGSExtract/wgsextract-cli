@@ -217,6 +217,30 @@ def test_vcf_contigs_are_renamed_to_reference_naming(tmp_path):
     assert seqs == {"chrM:1-20": _with(12, "C")[:20]}
 
 
+@pytest.mark.parametrize(
+    ("chrom", "pos", "alt"), [("chrM", 12, "C"), ("chrMT", 16, "G")]
+)
+def test_1925_consensus_selects_the_source_in_its_rename_plan(
+    tmp_path, chrom, pos, alt
+):
+    body = _rec(12, "T", "C", "1/1", chrom="M") + _rec(16, "T", "G", "1/1", chrom="MT")
+    sequence = _to_fasta(
+        tmp_path,
+        body,
+        "--region",
+        f"{chrom}:1-20",
+        contigs=("M", "MT"),
+        ref=("chrM", "chrMT"),
+    )
+    assert sequence == {f"{chrom}:1-20": _with(pos, alt)[:20]}
+
+
+def test_1925_consensus_does_not_rename_an_unused_header_alias(tmp_path):
+    body = _rec(12, "T", "C", "1/1", chrom="chrM")
+    sequence = _to_fasta(tmp_path, body, contigs=("chrM", "MT"), ref=("chrM",))
+    assert sequence == {"chrM": _with(12, "C")}
+
+
 def test_vcf_contigs_missing_from_reference_are_skipped(tmp_path, caplog):
     body = _rec(12, "T", "C", "1/1") + _rec(12, "T", "C", "1/1", chrom="HLA-A*01:01")
     with caplog.at_level(logging.WARNING):

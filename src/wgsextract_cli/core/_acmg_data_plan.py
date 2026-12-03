@@ -14,6 +14,7 @@ from urllib.request import Request
 from wgsextract_cli.core import read_scope
 from wgsextract_cli.core.acmg_manifest import MANIFEST, load_manifest, site_data_of
 from wgsextract_cli.core.cancellable_http import http_response
+from wgsextract_cli.core.chromosomes import strip_chr_prefix
 from wgsextract_cli.core.dependency_checks import get_tool_version
 from wgsextract_cli.core.download_progress import format_bytes
 from wgsextract_cli.core.network_policy import require_network
@@ -252,7 +253,7 @@ def parse_chromosomes(text: str | None) -> list[str]:
         return list(CHROMOSOMES)
     names: set[str] = set()
     for item in (part.strip() for part in text.split(",")):
-        bare = item.removeprefix("chr").upper()
+        bare = strip_chr_prefix(item).upper()
         lo, dash, hi = bare.partition("-")
         span = [bare]
         if dash and (lo + hi).isascii() and lo.isdigit() and hi.isdigit():

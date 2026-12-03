@@ -20,6 +20,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
+from wgsextract_cli.core.chromosomes import has_chr_prefix
 from wgsextract_cli.core.paths import expand_path
 from wgsextract_cli.core.ref_library.assets import is_fasta_path, read_fai_lengths
 
@@ -422,7 +423,7 @@ def _compatible_vcf_fasta(
                 for name in present_contigs
             ):
                 continue
-        elif naming == "Chr" and not any(k.startswith("chr") for k in installed):
+        elif naming == "Chr" and not any(has_chr_prefix(k) for k in installed):
             continue
         elif naming == "Num" and "1" not in installed:
             continue
@@ -483,7 +484,7 @@ def _vcf_genome_need(command: str, args: argparse.Namespace) -> GenomeNeed | Non
     if not naming and present_contigs:
         naming = (
             "Chr"
-            if any(c.startswith(("chr", "CHR")) for c in present_contigs)
+            if any(has_chr_prefix(c, ignore_case=True) for c in present_contigs)
             else "Num"
         )
 

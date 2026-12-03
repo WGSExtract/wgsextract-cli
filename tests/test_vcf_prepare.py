@@ -138,6 +138,55 @@ def test_consumer_vcf_is_recompressed_renamed_declared_sorted_and_indexed(
     assert result.metrics["records_in"] == result.metrics["records_out"] == 7
 
 
+@pytest.mark.parametrize("declare_rcrs", ["##contig=<ID=chrMT>\n", ""])
+def test_1925_rename_does_not_collapse_distinct_mitochondrial_contigs(
+    tmp_path, declare_rcrs
+):
+    ref = write_fasta(tmp_path / "ref.fa", {"chrMT": "A" * 16569, "chrM": "C" * 16571})
+    vcf = tmp_path / "mito.vcf"
+    vcf.write_text(
+        "##fileformat=VCFv4.2\n"
+        "##contig=<ID=M,length=16571>\n"
+        + declare_rcrs
+        + FORMAT
+        + COLUMNS
+        + "M\t1\tother\tC\tT\t50\tPASS\t.\tGT\t1\n"
+        + "chrMT\t1\trcrs\tA\tG\t50\tPASS\t.\tGT\t1\n",
+        encoding="utf-8",
+    )
+    out = tmp_path / "out"
+    api.vcf.prepare(api.VcfPrepareParams(input=vcf, ref=ref, outdir=out))
+    rows = _records(out / "mito_prepared.vcf.gz")
+    assert [(row[0], row[2]) for row in rows] == [("chrMT", "rcrs"), ("chrM", "other")]
+
+
+@pytest.mark.parametrize("names", [("M", "MT"), ("MT", "M")])
+@pytest.mark.parametrize("rcrs_name", ["M", "MT"])
+def test_1925_competing_mitochondrial_aliases_use_lengths_not_input_order(
+    tmp_path, names, rcrs_name
+):
+    ref = write_fasta(tmp_path / "ref.fa", {"chrMT": "A" * 16569, "chrM": "C" * 16571})
+    sizes = {name: 16569 if name == rcrs_name else 16571 for name in names}
+    vcf = tmp_path / "mito.vcf"
+    vcf.write_text(
+        "##fileformat=VCFv4.2\n"
+        + "".join(f"##contig=<ID={name},length={sizes[name]}>\n" for name in names)
+        + FORMAT
+        + COLUMNS
+        + "".join(
+            f"{name}\t1\trcrs\tA\tG\t50\tPASS\t.\tGT\t1\n"
+            if name == rcrs_name
+            else f"{name}\t1\tother\tC\tT\t50\tPASS\t.\tGT\t1\n"
+            for name in names
+        ),
+        encoding="utf-8",
+    )
+    out = tmp_path / "out"
+    api.vcf.prepare(api.VcfPrepareParams(input=vcf, ref=ref, outdir=out))
+    rows = _records(out / "mito_prepared.vcf.gz")
+    assert [(row[0], row[2]) for row in rows] == [("chrMT", "rcrs"), ("chrM", "other")]
+
+
 def test_normalize_splits_multiallelics_and_left_aligns_keeping_every_record(
     tmp_path, reference
 ):

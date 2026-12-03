@@ -18,6 +18,7 @@ from pathlib import Path
 from statistics import median
 
 from wgsextract_cli.core.alignment.metadata import get_bam_header
+from wgsextract_cli.core.chromosomes import match_chromosome_name
 from wgsextract_cli.core.ref_library.models import sequence_lengths
 from wgsextract_cli.core.results import warn
 from wgsextract_cli.core.utils import WGSExtractError, run_command
@@ -44,7 +45,6 @@ CREDIT = (
     "Native Yleaf (Erasmus MC; Ralf et al., Mol Biol Evol 2018, "
     "doi:10.1093/molbev/msy032)"
 )
-Y_NAMES = ("Y", "chrY")
 LOW_PASS_Y_MARKER_READS = 4
 
 
@@ -57,7 +57,7 @@ def _reference_sequence(reference: Path) -> str:
         .read_text(encoding="utf-8")
         .splitlines()
     }
-    name = next((name for name in Y_NAMES if name in contigs), None)
+    name = match_chromosome_name("Y", contigs)
     if not name:
         raise WGSExtractError("The reference FASTA has no Y chromosome.")
     text = run_command(
@@ -76,7 +76,7 @@ def _alignment_calls(
     lengths = sequence_lengths(
         get_bam_header(str(path), str(reference) if reference else None)
     )
-    name = next((name for name in Y_NAMES if name in lengths), None)
+    name = match_chromosome_name("Y", lengths)
     if not name:
         raise WGSExtractError("Input alignment has no Y chromosome.")
     total_reads = "not assessed (regional Y query)"

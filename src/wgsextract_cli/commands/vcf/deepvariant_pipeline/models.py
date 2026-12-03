@@ -8,7 +8,7 @@ import sys
 
 from wgsextract_cli.api.vcf_specs.calling import VcfDeepvariantParams
 from wgsextract_cli.core import ultima
-from wgsextract_cli.core.alignment.metadata import get_bam_header
+from wgsextract_cli.core.alignment.metadata import get_bam_header, read_group_fields
 from wgsextract_cli.core.alignment.sequencing import (
     input_platform,
     refuse_mixed_platforms,
@@ -184,10 +184,8 @@ def _warn_ont_chemistry(alignment: str, ref: str) -> None:
     for line in get_bam_header(alignment, ref).splitlines():
         if line.startswith("@PG\t"):
             metadata.append(line)
-        elif line.startswith("@RG\t"):
-            metadata.extend(
-                field for field in line.split("\t") if field.startswith("DS:")
-            )
+        elif (fields := read_group_fields(line)) is not None:
+            metadata.extend(f"DS:{value}" for tag, value in fields if tag == "DS")
     if re.search(
         r"(?<![a-z0-9])r9[._-]4(?:[._-]1)?(?![a-z0-9])",
         "\n".join(metadata),

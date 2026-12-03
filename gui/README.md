@@ -63,6 +63,13 @@ same local Node backend without compiling Rust or downloading the Tauri Node
 runtime. Native desktop integration still needs `just gui-tauri`.
 Like `make dev`, it accepts `BUNDLE=<path>` and `PORT=<port>` before the command.
 
+The task runner checks npm dependencies before building or starting the app.
+If a pull leaves dependencies missing or outdated, it stops with the package
+names and a repair command. From the repository root, run
+`npm --prefix gui/app ci --include=dev --include=optional` to restore the
+locked dependencies, then retry.
+Run commands never install packages automatically.
+
 On Windows, use `powershell -ExecutionPolicy Bypass -File .\make.ps1 <target>`
 with the same target names; no machine execution-policy change is needed.
 

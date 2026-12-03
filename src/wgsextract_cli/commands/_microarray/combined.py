@@ -14,6 +14,7 @@ from dataclasses import replace
 from pathlib import Path
 from typing import TYPE_CHECKING, TextIO
 
+from wgsextract_cli.core.chromosomes import chromosome_name
 from wgsextract_cli.core.imputed_vcf import imputation_info
 from wgsextract_cli.core.microarray.command_output import command_lines
 from wgsextract_cli.core.microarray.identity import identity_policy
@@ -64,7 +65,7 @@ def _normalize_microarray_genotype(value: str) -> str | None:
 
 
 def _combined_kit_chrom(chrom: str) -> str:
-    return "MT" if chrom in ("chrM", "M", "chrMT") else chrom.removeprefix("chr")
+    return chromosome_name(chrom, prefixed=False)
 
 
 def _open_text(path: str) -> TextIO:
