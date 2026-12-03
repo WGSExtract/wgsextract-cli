@@ -4,8 +4,8 @@ const dateFormat = new Intl.DateTimeFormat(undefined, { dateStyle: "medium", tim
 
 export const percent = (fraction: number) => percentFormat.format(fraction);
 
-export function time(value: string | Date, includeDate = false) {
-  const date = value instanceof Date ? value : new Date(value);
+export function time(value: string | number, includeDate = false) {
+  const date = new Date(value);
   return Number.isNaN(date.valueOf()) ? "—" : (includeDate ? dateFormat : timeFormat).format(date);
 }
 

@@ -25,7 +25,7 @@ async function forwardResponse(upstream: Response, response: ServerResponse) {
         "content-type": upstream.headers.get("content-type") ?? "application/json",
         "cache-control": "no-store",
     });
-    if (upstream.body) await pipeline(Readable.fromWeb(upstream.body), response);
+    if (upstream.body) await pipeline(Readable.from(upstream.body), response);
     else response.end();
 }
 

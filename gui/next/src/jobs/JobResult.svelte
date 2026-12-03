@@ -49,7 +49,7 @@
         <h2>{text.files}</h2>
         {#if job.result.outputs?.length}
           <ul class="job-sheet job-list">
-            {#each job.result.outputs as output}
+            {#each job.result.outputs as output (output)}
               <li class="job-row">
                 <span class="job-grow">{output.label ?? output.path}</span>
                 {#if typeof output.size_bytes === "number"}<span class="job-muted">{bytes(output.size_bytes)}</span>{/if}
@@ -65,7 +65,7 @@
         <section class="job-section">
           <h2>{text.warnings}</h2>
           <ul class="job-sheet job-list">
-            {#each job.result.warnings as warning}
+            {#each job.result.warnings as warning (warning)}
               <li>
                 {warning.message ?? text.unknownDiagnostic}
                 {#if warning.code}<code>{warning.code}</code>{/if}

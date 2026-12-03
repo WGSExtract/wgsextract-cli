@@ -1,15 +1,15 @@
-import { SvelteMap } from "svelte/reactivity";
+import { SvelteMap, SvelteSet } from "svelte/reactivity";
 import { active, type Job, type JobsApi, type ProgressUpdate } from "./api.ts";
 
 export function createJobsStore(api: JobsApi) {
   const jobs = new SvelteMap<string, Job>();
   const updates = new SvelteMap<string, ProgressUpdate>();
-  const streams = new Map<string, AbortController>();
-  const last = new Map<string, number>();
+  const streams = new SvelteMap<string, AbortController>();
+  const last = new SvelteMap<string, number>();
   const scope = new AbortController();
   let loading = $state(true);
   let disconnected = $state(false);
-  let updated = $state<Date>();
+  let updated = $state<number>();
   let pending: Promise<void> | undefined;
   let timer: ReturnType<typeof setInterval> | undefined;
   let tracking = false;
@@ -43,7 +43,7 @@ export function createJobsStore(api: JobsApi) {
   }
 
   function syncStreams() {
-    const wanted = new Set((tracking ? [...jobs.values()] : []).filter((job) => job.status === "running")
+    const wanted = new SvelteSet((tracking ? [...jobs.values()] : []).filter((job) => job.status === "running")
       .sort((a, b) => Number(a.kind === "query") - Number(b.kind === "query"))
       .slice(0, 3).map((job) => job.id));
     for (const [id, stream] of streams) {
@@ -62,13 +62,13 @@ export function createJobsStore(api: JobsApi) {
       try {
         const listed = await api.list(scope.signal, connect);
         if (scope.signal.aborted) return;
-        const current = new Set(listed.map((job) => job.id));
+        const current = new SvelteSet(listed.map((job) => job.id));
         for (const id of jobs.keys()) if (!current.has(id)) jobs.delete(id);
         for (const job of listed) jobs.set(job.id, job);
         for (const id of updates.keys()) if (jobs.get(id)?.status !== "running") updates.delete(id);
         for (const id of last.keys()) if (jobs.get(id)?.status !== "running") last.delete(id);
         disconnected = false;
-        updated = new Date();
+        updated = Date.now();
         syncStreams();
       } catch {
         if (!scope.signal.aborted) disconnected = true;

@@ -68,8 +68,13 @@ export function groupJobs(jobs: Job[]) {
 }
 
 export class JobRequestError extends Error {
-  constructor(readonly status: number, readonly code?: string) {
+  readonly status: number;
+  readonly code?: string;
+
+  constructor(status: number, code?: string) {
     super(`Job request failed: ${status}`);
+    this.status = status;
+    this.code = code;
   }
 }
 
