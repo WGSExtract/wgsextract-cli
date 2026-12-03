@@ -98,7 +98,11 @@ Grouping is presentational: no change to CLI validation or scientific defaults.
 Use hash routes under `/next/` so desktop navigation, Reload and Back don’t
 depend on server history rewrites. The scaffold has Library, a per-person
 Library view and Settings; reserve distinct routes for person detail,
-person-scoped results/tasks, Jobs, Tools and Learn as those views land.
+person-scoped results/tasks, Jobs and Tools as those views land. Learn's
+bundled lessons and glossary use `#learn/<lesson>/<section>` and
+`#learn/glossary/<term>` for deep links. They fetch no public content;
+an explicit documentation click goes through the desktop's
+consent-gated `/api/docs/open` with an exact public URL allowlist.
 Long-running job state belongs to the data layer, not a particular route.
 
 Next’s English preview strings are isolated in a small catalog. Before real
