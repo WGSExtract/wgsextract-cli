@@ -12,7 +12,7 @@ export const text = {
   system: "System",
   light: "Light",
   dark: "Dark",
-  skip: "Skip to library",
+  skip: "Skip to content",
   preview: "Demo library",
   local: "This computer",
   libraryHelp: "They stay where they are on your disks; nothing is copied or uploaded.",

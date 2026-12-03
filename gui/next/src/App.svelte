@@ -6,13 +6,15 @@
   import GenomeTable from "./GenomeTable.svelte";
   import { diskSize, readLibrary, watchJob, type Disk, type GenomeFile, type JobUpdate, type Person } from "./library.ts";
   import { text } from "./strings.ts";
+  import { learnLocation } from "./routes/learn/routes.ts";
+  import { text as learnText } from "./routes/learn/text.ts";
 
   type Theme = "system" | "light" | "dark";
   const demo = import.meta.env.DEV;
   const systemTheme = matchMedia("(prefers-color-scheme: dark)");
   let theme: Theme = $state("system");
   let systemDark = $state(systemTheme.matches);
-  let route = $state("library");
+  let route = $state(location.hash.slice(1) || "library");
   let people: Person[] = $state([]);
   let unassigned: GenomeFile[] = $state([]);
   let disks: Disk[] = $state([]);
@@ -25,6 +27,9 @@
   const scope = new AbortController();
   const selection = $derived(people.find((person) => route === `person/${encodeURIComponent(person.id)}`));
   const settings = $derived(route === "settings");
+  const learn = $derived(learnLocation(route));
+  const learning = $derived(learn !== null);
+  const learnModule = $derived(learning ? import("./routes/learn/LearnPage.svelte") : null);
   const files = $derived(people.flatMap((person) => person.files).concat(unassigned));
   const needsFix = $derived(files.filter((file) => file.status === "needs_fix").length);
 
@@ -42,7 +47,7 @@
 
   $effect(() => {
     document.documentElement.dataset.theme = theme === "system" ? (systemDark ? "dark" : "light") : theme;
-    document.title = `${settings ? text.settings : selection?.name ?? text.library} · ${text.title}`;
+    document.title = `${settings ? text.settings : learn ? text.learn : selection?.name ?? text.library} · ${text.title}`;
   });
 
   async function load(showLoading = true) {
@@ -69,7 +74,7 @@
     const changeTheme = () => { systemDark = systemTheme.matches; };
     const changeRoute = () => {
       route = location.hash.slice(1) || "library";
-      void tick().then(() => main.focus());
+      if (!learnLocation(route)) void tick().then(() => { main.focus({ preventScroll: true }); window.scrollTo(0, 0); });
     };
     route = location.hash.slice(1) || "library";
     systemTheme.addEventListener("change", changeTheme);
@@ -112,7 +117,7 @@
 
 <a class="skip" href="#main" onclick={(event) => { event.preventDefault(); main.focus(); }}>{text.skip}</a>
 <div class="app">
-  <Sidebar {people} selection={selection?.id ?? null} {settings} />
+  <Sidebar {people} selection={selection?.id ?? null} {settings} learn={!!learn} />
   <header class="top">
     <span><Monitor size={16} aria-hidden="true" />{demo ? text.preview : text.local}</span>
     <label>{text.theme}
@@ -133,6 +138,14 @@
       {:else}
         <p>{text.demoSettings}</p>
       {/if}
+    {:else if learn && learnModule}
+      {#await learnModule}
+        <p role="status">{learnText.loading}</p>
+      {:then { default: LearnPage }}
+        <LearnPage {...learn} />
+      {:catch}
+        <p role="alert">{learnText.loadFailed}</p>
+      {/await}
     {:else}
       <div class="heading">
         <div>
