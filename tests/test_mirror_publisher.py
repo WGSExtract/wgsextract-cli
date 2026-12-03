@@ -17,7 +17,7 @@ from tests.http_server import RangeServer
 def test_1046_windows_checkout_preserves_pinned_terms_bytes(tmp_path):
     root = Path(__file__).resolve().parents[1]
     relative = Path("src/wgsextract_cli/assets/resource_terms")
-    index = json.loads((root / relative / "sources.json").read_text())
+    index = json.loads((root / relative / "sources.json").read_text(encoding="utf-8"))
     repo = tmp_path / "repo"
     repo.mkdir()
     (repo / ".gitattributes").write_bytes((root / ".gitattributes").read_bytes())
@@ -89,7 +89,8 @@ def test_1046_terms_403_uses_committed_audit_text(
                     }
                 }
             }
-        )
+        ),
+        encoding="utf-8",
     )
     monkeypatch.setattr(terms, "SNAPSHOT_INDEX", index)
     output = tmp_path / "LICENCE.txt"

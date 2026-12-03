@@ -15,7 +15,7 @@ from wgsextract_cli.core.utils import run_command
 
 def _bgzip_tsv(path: Path, rows: list[str]) -> str:
     plain = path.with_suffix("")
-    plain.write_text("".join(f"{row}\n" for row in rows))
+    plain.write_text("".join(f"{row}\n" for row in rows), encoding="utf-8")
     with open(path, "wb") as out:
         run_command(["bgzip", "-c", str(plain)], stdout=out)
     plain.unlink()
@@ -67,7 +67,7 @@ def _library(root: Path) -> ReferenceLibrary:
     """The hg38 library at ``root``, found from its genome FASTA."""
     fasta = root / "genomes" / "hg38.fa"
     fasta.parent.mkdir(parents=True)
-    fasta.write_text(">chr1\nACGT\n")
+    fasta.write_text(">chr1\nACGT\n", encoding="utf-8")
     return ReferenceLibrary(str(fasta))
 
 

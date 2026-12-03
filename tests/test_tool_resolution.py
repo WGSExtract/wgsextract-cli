@@ -50,7 +50,9 @@ def test_1713_scoped_config_resolves_its_own_executable(tmp_path, tool):
         executable = tmp_path / f"{name}-{tool}.exe"
         executable.touch()
         path = tmp_path / f"{name}.toml"
-        path.write_text(f"{tool}_executable = {json.dumps(str(executable))}\n")
+        path.write_text(
+            f"{tool}_executable = {json.dumps(str(executable))}\n", encoding="utf-8"
+        )
         configs.append((path, str(executable)))
 
     (outer, outer_tool), (inner, inner_tool) = configs
@@ -85,7 +87,8 @@ def test_1713_scoped_config_resolves_its_own_discvrseq(
         path = library / "config.toml"
         path.write_text(
             f"{jar_setting} = {json.dumps(str(setting_value))}\n"
-            f"java17_executable = {json.dumps(str(java))}\n"
+            f"java17_executable = {json.dumps(str(java))}\n",
+            encoding="utf-8",
         )
         configs.append((path, str(java), str(jar)))
 
@@ -112,7 +115,7 @@ def test_1713_scoped_config_resolves_its_own_managed_tool(tmp_path, monkeypatch)
         executable.parent.mkdir(parents=True)
         executable.touch()
         path = tmp_path / f"{name}.toml"
-        path.write_text(f"jar_directory = {json.dumps(str(jars))}\n")
+        path.write_text(f"jar_directory = {json.dumps(str(jars))}\n", encoding="utf-8")
         with config.scoped_config(path):
             assert dependencies.get_tool_path("dorado") == str(executable)
 
@@ -126,13 +129,14 @@ def test_1713_java17_fallback_does_not_reuse_the_generic_java_path(
         executable = tmp_path / str(version) / "java"
         executable.parent.mkdir()
         executable.write_text(
-            f"#!/bin/sh\nprintf 'openjdk version \"{version}.0\"\\n'\n"
+            f"#!/bin/sh\nprintf 'openjdk version \"{version}.0\"\\n'\n",
+            encoding="utf-8",
         )
         executable.chmod(0o755)
         java[version] = executable
 
     pixi = tmp_path / "pixi"
-    pixi.write_text("#!/bin/sh\nexit 1\n")
+    pixi.write_text("#!/bin/sh\nexit 1\n", encoding="utf-8")
     pixi.chmod(0o755)
     monkeypatch.setenv("PIXI_EXE", str(pixi))
     monkeypatch.setenv("PATH", str(java[11].parent))
@@ -391,7 +395,7 @@ class TestLegacyRuntimeSettings(unittest.TestCase):
     def test_legacy_runtime_settings_are_ignored_on_load(self):
         with tempfile.TemporaryDirectory() as tempdir:
             path = Path(tempdir) / "config.toml"
-            path.write_text(self.LEGACY + 'cpu_threads = "4"\n')
+            path.write_text(self.LEGACY + 'cpu_threads = "4"\n', encoding="utf-8")
             config.set_config_path(path)
             try:
                 with self.assertNoLogs(level="WARNING"):
@@ -403,11 +407,11 @@ class TestLegacyRuntimeSettings(unittest.TestCase):
     def test_saving_config_drops_legacy_runtime_settings(self):
         with tempfile.TemporaryDirectory() as tempdir:
             path = Path(tempdir) / "config.toml"
-            path.write_text(self.LEGACY)
+            path.write_text(self.LEGACY, encoding="utf-8")
             config.set_config_path(path)
             try:
                 config.save_config({"cpu_threads": "4"})
-                text = path.read_text()
+                text = path.read_text(encoding="utf-8")
             finally:
                 config.set_config_path(None)
                 config.reload_settings()
@@ -428,14 +432,18 @@ class TestSourceCheckout(unittest.TestCase):
             root = Path(tempdir).resolve()
             module = root / "src" / "wgsextract_cli" / "core" / "runtime.py"
             module.parent.mkdir(parents=True)
-            (root / "pyproject.toml").write_text('[project]\nname = "wgsextract-cli"\n')
+            (root / "pyproject.toml").write_text(
+                '[project]\nname = "wgsextract-cli"\n', encoding="utf-8"
+            )
             self.assertEqual(self._checkout_root_for(module), root)
 
     def test_source_checkout_root_ignores_enclosing_foreign_project(self):
         with tempfile.TemporaryDirectory() as tempdir:
             other_repo = Path(tempdir).resolve()
             (other_repo / ".git").mkdir()
-            (other_repo / "pyproject.toml").write_text('[project]\nname = "other"\n')
+            (other_repo / "pyproject.toml").write_text(
+                '[project]\nname = "other"\n', encoding="utf-8"
+            )
             module = (
                 other_repo
                 / ".venv/lib/python3.12/site-packages/wgsextract_cli/core/runtime.py"

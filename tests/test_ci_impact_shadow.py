@@ -20,7 +20,9 @@ ROOT = Path(__file__).resolve().parents[1]
 
 
 def _git(root: Path, *args: str) -> str:
-    return subprocess.check_output(["git", "-C", str(root), *args], text=True).strip()
+    return subprocess.check_output(
+        ["git", "-C", str(root), *args], text=True, encoding="utf-8"
+    ).strip()
 
 
 def _stage_impact_scripts(root: Path) -> None:
@@ -80,18 +82,20 @@ def test_shadow_reports_source_scans_and_base_only_failures(
     for file, contents in fixture_files.items():
         target = tmp_path / file
         target.parent.mkdir(exist_ok=True, parents=True)
-        target.write_text(contents)
+        target.write_text(contents, encoding="utf-8")
     # #1515: the observation hash describes the Git blob, not host text newlines.
     (tmp_path / "pixi.lock").write_bytes(b"lock\n")
     _git(tmp_path, "add", ".")
     _git(tmp_path, "commit", "-m", "Common base")
     _git(tmp_path, "switch", "-c", "pr")
-    (tmp_path / cmd_path).write_text("def write(path):\n    path.write_text('bad')\n")
+    (tmp_path / cmd_path).write_text(
+        "def write(path):\n    path.write_text('bad')\n", encoding="utf-8"
+    )
     _git(tmp_path, "commit", "-am", "Edit package writer")
     pr_head = _git(tmp_path, "rev-parse", "HEAD")
     _git(tmp_path, "switch", "main")
     (tmp_path / "tests/test_qualify_30x.py").write_text(
-        "def test_qualify(tmp_path):\n    assert False\n"
+        "def test_qualify(tmp_path):\n    assert False\n", encoding="utf-8"
     )
     _git(tmp_path, "commit", "-am", "Introduce base-only failure")
     base = _git(tmp_path, "rev-parse", "HEAD")
@@ -121,6 +125,7 @@ def test_shadow_reports_source_scans_and_base_only_failures(
         cwd=tmp_path,
         capture_output=True,
         text=True,
+        encoding="utf-8",
     )
     assert result.returncode == 1, result.stdout + result.stderr
     evidence = output / "map.json.gz"
@@ -148,7 +153,7 @@ def test_shadow_reports_source_scans_and_base_only_failures(
         )
     gate = output / "gate.json"
     if gate_receipt is not None:
-        gate.write_text(gate_receipt)
+        gate.write_text(gate_receipt, encoding="utf-8")
     _impact_script(
         tmp_path,
         "shadow",
@@ -171,7 +176,7 @@ def test_shadow_reports_source_scans_and_base_only_failures(
         "--gate-decision",
         str(gate),
     )
-    report = json.loads((output / "report.json").read_text())
+    report = json.loads((output / "report.json").read_text(encoding="utf-8"))
     assert report["tested_base"] == base
     assert report["pr_head"] == pr_head
     assert report["observation_gap"] is None, report["observation_gap"]
@@ -193,7 +198,9 @@ def test_shadow_reports_source_scans_and_base_only_failures(
         } <= set(variant["selected"])
         assert variant["observed_omitted_failures"] == ["tests/test_qualify_30x.py"]
         assert variant["estimated_test_minutes"] == 0.1
-    assert "not proof of PR origin" in (output / "summary.md").read_text()
+    assert "not proof of PR origin" in (output / "summary.md").read_text(
+        encoding="utf-8"
+    )
 
 
 BRANCHY_SOURCE = "src/wgsextract_cli/branchy.py"
@@ -209,6 +216,7 @@ def _run(root: Path, *args: str) -> str:
         check=False,
         capture_output=True,
         text=True,
+        encoding="utf-8",
     )
     assert result.returncode == 0, result.stdout + result.stderr
     return result.stdout
@@ -246,7 +254,7 @@ def nightly_line_checkout(tmp_path_factory: pytest.TempPathFactory) -> Path:
     for path, contents in files.items():
         target = base / path
         target.parent.mkdir(exist_ok=True, parents=True)
-        target.write_text(contents)
+        target.write_text(contents, encoding="utf-8")
     _git(base, "add", ".")
     _git(base, "commit", "-m", "Nightly tested base")
     _stage_impact_scripts(base)
@@ -321,12 +329,14 @@ def test_1452_line_shadow_uses_prior_base_contexts_without_deduplicating_tests(
     shutil.copytree(nightly_line_checkout, tmp_path, dirs_exist_ok=True)
     test_a, test_b, test_c, contract = BRANCHY_TESTS
     source = tmp_path / BRANCHY_SOURCE
-    original = source.read_text()
+    original = source.read_text(encoding="utf-8")
     if change == "corrupt-cache":
         # A gzip header followed by the reserved DEFLATE block type.
         (tmp_path / "out/lines.gz").write_bytes(b"\x1f\x8b\x08\x00\0\0\0\0\0\xff\x07")
     if change == "fixture-drift":
-        (tmp_path / "test-data/frozen.txt").write_text("different fixture")
+        (tmp_path / "test-data/frozen.txt").write_text(
+            "different fixture", encoding="utf-8"
+        )
         _git(tmp_path, "commit", "-am", "Change an input outside tests")
     _git(tmp_path, "switch", "-c", "pr")
     changed = (
@@ -334,7 +344,7 @@ def test_1452_line_shadow_uses_prior_base_contexts_without_deduplicating_tests(
         if change == "insertion"
         else original.replace("return 1", "return 10")
     )
-    source.write_text(changed)
+    source.write_text(changed, encoding="utf-8")
     _git(tmp_path, "commit", "-am", "Edit one body")
     _git(tmp_path, "switch", "main")
     _git(tmp_path, "merge", "--no-ff", "-m", "Synthetic PR tree", "pr")
@@ -376,7 +386,7 @@ def test_1452_line_shadow_uses_prior_base_contexts_without_deduplicating_tests(
         "--gate-decision",
         "out/gate.json",
     )
-    report = json.loads((tmp_path / "out/report.json").read_text())
+    report = json.loads((tmp_path / "out/report.json").read_text(encoding="utf-8"))
     line = report["variants"]["line"]
     if change == "replacement":
         assert report["gate_mode"] == "symbol"
@@ -470,7 +480,7 @@ def test_symbol_keeps_import_and_initialization_consumers(
     src = "src/wgsextract_cli/info.py"
     target = tmp_path / src
     target.parent.mkdir(parents=True)
-    target.write_text(before)
+    target.write_text(before, encoding="utf-8")
     tested = {"tests/test_report.py", "tests/test_other_api.py"}
     for test in tested:
         path = tmp_path / test
@@ -482,12 +492,14 @@ def test_symbol_keeps_import_and_initialization_consumers(
                 ("outer.py", "from .facade import LABEL\n"),
                 ("entry.py", "from .outer import LABEL\n"),
             ):
-                (target.parent / file).write_text(source)
+                (target.parent / file).write_text(source, encoding="utf-8")
             import_line = import_line.replace(".info import", ".entry import")
-        path.write_text(import_line + "def test_contract():\n    pass\n")
+        path.write_text(
+            import_line + "def test_contract():\n    pass\n", encoding="utf-8"
+        )
     _git(tmp_path, "add", ".")
     _git(tmp_path, "commit", "-m", "Existing observed report")
-    target.write_text(after)
+    target.write_text(after, encoding="utf-8")
     _git(tmp_path, "commit", "-am", "Change reader input")
 
     candidates, _, _ = compute(
@@ -520,18 +532,21 @@ def test_selection_keeps_observed_interface_users(tmp_path: Path, edit: str) -> 
     caller = "src/wgsextract_cli/commands/lookup.py"
     (tmp_path / caller).parent.mkdir()
     default = edit == "changed external default"
-    target.write_text("VALUE = 1\n" if default else "def lookup():\n    return 1\n")
+    target.write_text(
+        "VALUE = 1\n" if default else "def lookup():\n    return 1\n", encoding="utf-8"
+    )
     (tmp_path / caller).write_text(
         "from wgsextract_cli.info import VALUE\n"
-        "def lookup(value=VALUE):\n    return value\n"
+        "def lookup(value=VALUE):\n    return value\n",
+        encoding="utf-8",
     )
     tests = [f"tests/test_client_{n}.py" for n in range(6)]
     (tmp_path / "tests").mkdir()
     for path in tests:
-        (tmp_path / path).write_text("def test_lookup():\n    pass\n")
+        (tmp_path / path).write_text("def test_lookup():\n    pass\n", encoding="utf-8")
     _git(tmp_path, "add", ".")
     _git(tmp_path, "commit", "-m", "Existing observed interface")
-    target.write_text("VALUE = 2\n" if default else "")
+    target.write_text("VALUE = 2\n" if default else "", encoding="utf-8")
     _git(tmp_path, "commit", "-am", "Change interface")
     candidates, _, _ = compute(
         tmp_path,
@@ -557,10 +572,10 @@ def test_xunit_collection_failure_is_attributed_to_its_module(tmp_path: Path) ->
     (tmp_path / "pytest.ini").touch()
     (tmp_path / "tests").mkdir()
     path = "tests/test_broken.py"
-    (tmp_path / path).write_text("def test_working():\n    pass\n")
+    (tmp_path / path).write_text("def test_working():\n    pass\n", encoding="utf-8")
     _git(tmp_path, "add", ".")
     _git(tmp_path, "commit", "-m", "Working test")
-    (tmp_path / path).write_text("def invalid syntax\n")
+    (tmp_path / path).write_text("def invalid syntax\n", encoding="utf-8")
     _git(tmp_path, "commit", "-am", "Broken test")
     output = tmp_path / "out"
     output.mkdir()

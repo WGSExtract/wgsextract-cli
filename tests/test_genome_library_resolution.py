@@ -34,7 +34,7 @@ def _genome(library: Path, name: str, *files: str) -> Path:
     folder.mkdir()
     for rel in files:
         (folder / rel).parent.mkdir(parents=True, exist_ok=True)
-        (folder / rel).write_text("x")
+        (folder / rel).write_text("x", encoding="utf-8")
     return folder
 
 
@@ -74,7 +74,7 @@ def test_first_use_writes_the_config_with_placeholders(library):
     assert args.input == str(genome / "crams" / "ken.cram")
     assert args.outdir == str(genome)
     assert args.genome_dir == str(genome)
-    lines = (genome / GENOME_CONFIG_NAME).read_text().splitlines()
+    lines = (genome / GENOME_CONFIG_NAME).read_text(encoding="utf-8").splitlines()
     assert lines[4:] == [
         'alignment = "crams/ken.cram"',
         '# vcf = "relative/path/to/file"',
@@ -86,12 +86,12 @@ def test_first_use_writes_the_config_with_placeholders(library):
 def test_an_unchanged_config_is_not_rewritten(library):
     genome = _genome(library, "ken", "ken.bam", "a.vcf.gz", "b.vcf.gz")
     config = genome / GENOME_CONFIG_NAME
-    config.write_text('# my notes\nalignment = "ken.bam"\n')
+    config.write_text('# my notes\nalignment = "ken.bam"\n', encoding="utf-8")
 
     args = _select("ken", command="info")
 
     assert args.input == str(genome / "ken.bam")
-    assert config.read_text() == '# my notes\nalignment = "ken.bam"\n'
+    assert config.read_text(encoding="utf-8") == '# my notes\nalignment = "ken.bam"\n'
 
 
 def test_a_bom_config_with_non_ascii_paths_survives_discovery(library):
@@ -108,7 +108,7 @@ def test_a_bom_config_with_non_ascii_paths_survives_discovery(library):
 
 def test_a_broken_config_is_reported_with_its_path(library):
     genome = _genome(library, "ken", "ken.bam")
-    (genome / GENOME_CONFIG_NAME).write_text("alignment = \n")
+    (genome / GENOME_CONFIG_NAME).write_text("alignment = \n", encoding="utf-8")
 
     with pytest.raises(WGSExtractError, match="Failed to read .*genome-config.toml"):
         _select("ken", command="info")
@@ -116,7 +116,9 @@ def test_a_broken_config_is_reported_with_its_path(library):
 
 def test_a_configured_file_that_is_gone_names_the_config(library):
     genome = _genome(library, "ken", "ken.bam")
-    (genome / GENOME_CONFIG_NAME).write_text('alignment = "old.bam"\n')
+    (genome / GENOME_CONFIG_NAME).write_text(
+        'alignment = "old.bam"\n', encoding="utf-8"
+    )
 
     with pytest.raises(WGSExtractError, match="Configured alignment does not exist"):
         _select("ken", command="info")
@@ -125,21 +127,23 @@ def test_a_configured_file_that_is_gone_names_the_config(library):
 def test_a_configured_absolute_path_outside_the_folder_is_used(library, tmp_path):
     elsewhere = tmp_path / "nas" / "ken.cram"
     elsewhere.parent.mkdir()
-    elsewhere.write_text("x")
+    elsewhere.write_text("x", encoding="utf-8")
     genome = _genome(library, "ken", "local.bam")
-    (genome / GENOME_CONFIG_NAME).write_text(f'alignment = "{elsewhere.as_posix()}"\n')
+    (genome / GENOME_CONFIG_NAME).write_text(
+        f'alignment = "{elsewhere.as_posix()}"\n', encoding="utf-8"
+    )
 
     assert _select("ken", command="info").input == str(elsewhere)
 
 
 def test_a_non_string_config_value_is_kept_and_discovery_used(library):
     genome = _genome(library, "ken", "ken.bam")
-    (genome / GENOME_CONFIG_NAME).write_text("alignment = 5\n")
+    (genome / GENOME_CONFIG_NAME).write_text("alignment = 5\n", encoding="utf-8")
 
     args = _select("ken", command="info")
 
     assert args.input == str(genome / "ken.bam")
-    assert "alignment = 5" in (genome / GENOME_CONFIG_NAME).read_text()
+    assert "alignment = 5" in (genome / GENOME_CONFIG_NAME).read_text(encoding="utf-8")
 
 
 def test_explicit_input_and_outdir_win(library):
@@ -297,13 +301,15 @@ def test_1219_single_vcf_input_wins_over_genome_discovery(
             capture_output=True,
         ).stdout
         assert positions.splitlines() == [expected_pos]
-        manifest = json.loads(next(out.glob("manifests/*.manifest.json")).read_text())
+        manifest = json.loads(
+            next(out.glob("manifests/*.manifest.json")).read_text(encoding="utf-8")
+        )
         assert manifest["inputs"] == result["inputs"]
     elif command[1] == "table":
-        table = next(out.glob("*.tsv")).read_text()
+        table = next(out.glob("*.tsv")).read_text(encoding="utf-8")
         assert table.splitlines()[1].split("\t")[:2] == ["chr1", expected_pos]
     else:
-        report = (out / "b.vcf.gz.vcfstats.txt").read_text()
+        report = (out / "b.vcf.gz.vcfstats.txt").read_text(encoding="utf-8")
         assert any(
             line.startswith("ID\t0\t") and line.endswith("b.vcf.gz")
             for line in report.splitlines()
@@ -350,7 +356,7 @@ def test_explicit_r2_finds_its_r1(library):
 def test_configured_reads_are_used(library):
     genome = _genome(library, "ken", "a_R1.fq", "a_R2.fq", "b_R1.fq", "b_R2.fq")
     (genome / GENOME_CONFIG_NAME).write_text(
-        'fastq_r1 = "b_R1.fq"\nfastq_r2 = "b_R2.fq"\n'
+        'fastq_r1 = "b_R1.fq"\nfastq_r2 = "b_R2.fq"\n', encoding="utf-8"
     )
 
     args = _select("ken", command="align", r1=None, r2=None)
@@ -360,7 +366,7 @@ def test_configured_reads_are_used(library):
 
 def test_configured_r1_finds_its_r2(library):
     genome = _genome(library, "ken", "a_R1.fq", "a_R2.fq", "b_R1.fq", "b_R2.fq")
-    (genome / GENOME_CONFIG_NAME).write_text('fastq_r1 = "b_R1.fq"\n')
+    (genome / GENOME_CONFIG_NAME).write_text('fastq_r1 = "b_R1.fq"\n', encoding="utf-8")
 
     args = _select("ken", command="align", r1=None, r2=None)
 
@@ -397,7 +403,7 @@ def test_the_parsed_command_line_resolves_genome_inputs(library):
 def test_a_symlinked_genome_folder_is_allowed(library, tmp_path):
     nas = tmp_path / "nas" / "ken"
     nas.mkdir(parents=True)
-    (nas / "ken.bam").write_text("x")
+    (nas / "ken.bam").write_text("x", encoding="utf-8")
     (library / "ken").symlink_to(nas, target_is_directory=True)
 
     assert _select("ken", command="info").input == str(library / "ken" / "ken.bam")
@@ -406,7 +412,7 @@ def test_a_symlinked_genome_folder_is_allowed(library, tmp_path):
 def test_a_nested_genome_id_resolves_to_its_own_folder(library):
     genome = library / "test-1000genomes" / "na12878-lowcov-bam"
     genome.mkdir(parents=True)
-    (genome / "na12878.bam").write_text("x")
+    (genome / "na12878.bam").write_text("x", encoding="utf-8")
 
     args, explicit = parse_args(
         *build_parser(), ["--genome", "test-1000genomes/na12878-lowcov-bam/", "info"]
@@ -453,7 +459,7 @@ def test_genome_ids_that_could_escape_the_library_are_refused(library, genome_id
 def test_a_link_out_of_the_library_on_the_way_to_a_genome_is_refused(library, tmp_path):
     outside = tmp_path / "elsewhere"
     (outside / "ken").mkdir(parents=True)
-    (outside / "ken" / "ken.bam").write_text("x")
+    (outside / "ken" / "ken.bam").write_text("x", encoding="utf-8")
     (library / "people").symlink_to(outside, target_is_directory=True)
 
     with pytest.raises(WGSExtractError, match="cannot escape the My Genomes library"):

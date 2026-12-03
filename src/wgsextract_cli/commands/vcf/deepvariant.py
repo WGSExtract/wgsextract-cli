@@ -397,7 +397,7 @@ def _pbrun_deepvariant(
         assert region is not None
         contigs = dict.fromkeys(
             line.split("\t", 1)[0]
-            for line in Path(region).read_text().splitlines()
+            for line in Path(region).read_text(encoding="utf-8").splitlines()
             if line.strip()
         )
         options += ["--haploid-contigs", ",".join(contigs)]

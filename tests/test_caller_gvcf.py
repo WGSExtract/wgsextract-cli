@@ -107,7 +107,7 @@ def call(sample, caller, request, sex, region=None, **extra):
 
 
 def records(gvcf):
-    with gzip.open(gvcf, "rt") as text:
+    with gzip.open(gvcf, "rt", encoding="utf-8") as text:
         return [line.rstrip("\n").split("\t") for line in text if line[0] != "#"]
 
 
@@ -168,6 +168,7 @@ def test_1654_uppercase_rewrite_protects_staging_and_keeps_private_modes(
         "##fileformat=VCFv4.2\n"
         "#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\n"
         "chr1\t2\t.\ta\tc\t.\tPASS\t.\n",
+        encoding="utf-8",
         newline="\n",
     )
     final = Path(bgzip_index(source))
@@ -214,6 +215,7 @@ def test_1654_mixed_case_sibling_keeps_shared_short_index(tmp_path, index_alias)
     body = "chr1\t2\t.\ta\tc\t.\tPASS\t.\n"
     source.write_text(
         "##fileformat=VCFv4.2\n#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\n" + body,
+        encoding="utf-8",
         newline="\n",
     )
     final = Path(bgzip_index(source))
@@ -406,7 +408,7 @@ def test_a_gvcf_that_cant_be_written_reports_the_write_error_863(sample, tmp_pat
         f"chr20\t{p}\t.\tA\t<NON_REF>\t.\t.\tEND={p}\tGT\t0/0" for p in range(1, 5001)
     ]
     source = tmp_path / "raw.vcf"
-    source.write_text("\n".join(rows) + "\n")
+    source.write_text("\n".join(rows) + "\n", encoding="utf-8")
     target = tmp_path / "cut.g.vcf.gz"
     target.mkdir()
 
@@ -475,7 +477,7 @@ def test_a_deletion_starting_before_a_partition_covers_its_bases_1009(
     rows.append("#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\tFORMAT\ts")
     rows += [deletion, f"chr20\t102\t.\t{seq[101]}\t<NON_REF>\t.\t.\tEND=300\tGT:DP:GQ:MIN_DP\t0/0:30:60:30"]  # fmt: skip
     source = tmp_path / "raw.vcf"
-    source.write_text("\n".join(rows) + "\n")
+    source.write_text("\n".join(rows) + "\n", encoding="utf-8")
     first = 0 if before == "partition" else 99
     partitions = [
         [PloidyInterval("chr20", first, 100, 1)],

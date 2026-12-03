@@ -169,7 +169,7 @@ def panel_read_ids(alignment: str, bed: str, ref: str | None, out: str) -> int:
     multi = ["-M"] if alignment_index(alignment) else []
     command = ["samtools", "view", "-F", "0x4", *multi, "-L", bed, *cram, alignment]
     ids: set[str] = set()
-    with tempfile.TemporaryFile("w+") as errors:
+    with tempfile.TemporaryFile("w+", encoding="utf-8") as errors:
         process = popen(command, stdout=subprocess.PIPE, stderr=errors, text=True)
         assert process.stdout is not None
         with process.stdout:
@@ -182,7 +182,7 @@ def panel_read_ids(alignment: str, bed: str, ref: str | None, out: str) -> int:
             raise WGSExtractError(
                 f"samtools couldn't read {alignment} in {bed}: {errors.read().strip()}"
             )
-    with open(out, "w", newline="\n") as f:
+    with open(out, "w", encoding="utf-8", newline="\n") as f:
         f.writelines(f"{read}\n" for read in sorted(ids))
     return len(ids)
 

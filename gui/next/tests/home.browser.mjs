@@ -1,19 +1,151 @@
 import assert from "node:assert/strict";
+import { Buffer } from "node:buffer";
+import { randomBytes } from "node:crypto";
+import { once } from "node:events";
 import { existsSync } from "node:fs";
-import { mkdir } from "node:fs/promises";
+import { mkdir, rm, writeFile } from "node:fs/promises";
+import { createServer as createHttpServer } from "node:http";
 import { fileURLToPath } from "node:url";
 import { chromium } from "playwright";
 import test from "node:test";
 import { startPreview } from "./preview.mjs";
 
 const output = fileURLToPath(new URL("../../../out/next-home/", import.meta.url));
+const editOutput = fileURLToPath(new URL("../../../out/w1/", import.meta.url));
 
-test("Home shows the v2 library, updates measured progress, and renders both themes", { timeout: 45_000 }, async (t) => {
-  const url = await startPreview(t);
+async function openBrowser(t) {
   const systemChromium = "/usr/bin/chromium";
   const executablePath = !existsSync(chromium.executablePath()) && existsSync(systemChromium) ? systemChromium : undefined;
   const browser = await chromium.launch({ executablePath });
   t.after(() => browser.close());
+  return browser;
+}
+
+async function realFixture(t) {
+  const token = randomBytes(32).toString("hex");
+  const password = randomBytes(32).toString("hex");
+  const people = [{ id: "p1", name: "Example Sample", files: [
+    { id: "f1", name: "fixture.cram", kind: "CRAM", size_bytes: 2e9, status: "ready" },
+  ] }];
+  const directory = { root: "root1", path: "", name: "Fixture folder", kind: "directory" };
+  const candidate = { ...directory, path: "new.vcf", name: "new.vcf", kind: "VCF" };
+  const fake = createHttpServer(async (request, response) => {
+    if (request.headers.authorization !== `Bearer ${token}`) {
+      response.writeHead(401).end();
+      return;
+    }
+    if (request.url === "/v1/jobs/example/events") {
+      response.writeHead(200, { "Content-Type": "text/event-stream" }).end('event: status\ndata: {"status":"succeeded"}\n\n');
+      return;
+    }
+    let body = {
+      "/v1/": { name: "wgsextract", version: "fixture" },
+      "/v1/library": { people, unassigned: [], truncated: false },
+      "/v1/disks": { disks: [{ id: "d1", name: "Fixture disk", free_bytes: 3e9 }] },
+      "/v1/browse": { entries: [directory], truncated: false },
+      "/v1/browse?root=root1&path=": { entries: [candidate], truncated: false },
+    }[request.url];
+    if (request.method === "POST" && request.url === "/v1/library/register") {
+      let payload = "";
+      for await (const chunk of request) payload += chunk;
+      const { root, path, person_id: personId } = JSON.parse(payload);
+      if (root !== candidate.root || path !== candidate.path || personId !== people[0].id) {
+        response.writeHead(400).end();
+        return;
+      }
+      people[0].files.push({ id: "f2", name: candidate.name, kind: candidate.kind, size_bytes: 123, status: "ready" });
+      body = { person_id: personId, file_id: "f2" };
+    }
+    if (!body) {
+      response.writeHead(500).end();
+      return;
+    }
+    response.writeHead(200, { "Content-Type": "application/json" }).end(JSON.stringify(body));
+  });
+  fake.listen(0, "127.0.0.1");
+  await once(fake, "listening");
+  t.after(() => fake.close());
+  const privateDir = `${output}real-${randomBytes(8).toString("hex")}`;
+  await mkdir(privateDir, { recursive: true, mode: 0o700 });
+  t.after(() => rm(privateDir, { recursive: true, force: true }));
+  const discovery = `${privateDir}/server.json`;
+  const review = `${privateDir}/review.txt`;
+  await writeFile(discovery, JSON.stringify({
+    url: `http://127.0.0.1:${fake.address().port}/v1`, pid: process.pid, token,
+  }), { mode: 0o600 });
+  await writeFile(review, password, { mode: 0o600 });
+  return { token, password, discovery, review };
+}
+
+test("Real preview authorizes LAN review without exposing the CLI bearer or mutating jobs", { timeout: 45_000 }, async (t) => {
+  const { token, password, discovery, review } = await realFixture(t);
+  const credentials = { authorization: `Basic ${Buffer.from(`review:${password}`).toString("base64")}` };
+  const url = await startPreview(t, [
+    "--api", "real", "--server-json", discovery, "--host", "0.0.0.0",
+    "--review-password-file", review,
+  ], credentials);
+
+  assert.equal((await fetch(`${url}/next/`)).status, 401);
+  assert.equal((await fetch(`${url}/v1/library`)).status, 401);
+  assert.equal((await fetch(`${url}/v1/library`, {
+    headers: { ...credentials, origin: "http://untrusted.invalid" },
+  })).status, 403);
+  for (const [path, method] of [
+    ["library", "POST"], ["library/register", "POST"], ["browse", "GET"], ["ops", "GET"], ["jobs/example", "DELETE"],
+  ]) {
+    assert.equal((await fetch(`${url}/v1/${path}`, { method, headers: credentials })).status, 404);
+  }
+  const events = await fetch(`${url}/v1/jobs/example/events`, { headers: credentials });
+  assert.match(await events.text(), /succeeded/);
+
+  const browser = await openBrowser(t);
+  const page = await browser.newPage({ httpCredentials: { username: "review", password } });
+  const exposed = [];
+  page.on("request", (request) => { if (JSON.stringify(request.headers()).includes(token)) exposed.push(request.url()); });
+  const document = await page.goto(`${url}/next/`);
+  assert.ok(!(await document.text()).includes(token));
+  await page.getByText("fixture.cram", { exact: true }).waitFor();
+  await page.getByText("2 GB", { exact: true }).waitFor();
+  assert.ok(await page.getByRole("button", { name: "Add files" }).isDisabled());
+  assert.deepEqual(exposed, []);
+});
+
+test("Add files browses behind the loopback opt-in and returns to the selected person (#2004)", { timeout: 45_000 }, async (t) => {
+  const { discovery } = await realFixture(t);
+  const url = await startPreview(t, ["--api", "real", "--server-json", discovery, "--library-edits"]);
+  const post = { method: "POST", headers: { "content-type": "application/json" }, body: "{}" };
+  assert.equal((await fetch(`${url}/v1/library/register`, post)).status, 404);
+  assert.equal((await fetch(`${url}/v1/library/register`, {
+    ...post, headers: { ...post.headers, origin: "http://untrusted.invalid" },
+  })).status, 403);
+
+  const browser = await openBrowser(t);
+  const page = await browser.newPage({ viewport: { width: 1440, height: 900 }, colorScheme: "light" });
+  await page.goto(`${url}/next/#person/p1`);
+  await page.getByRole("heading", { name: "Example Sample" }).waitFor();
+  await page.route("**/v1/browse", (route) => route.abort(), { times: 1 });
+  await page.getByRole("link", { name: "Add files" }).click();
+  await page.getByRole("alert").waitFor();
+  await page.getByRole("button", { name: "Try again" }).click();
+  await page.getByRole("button", { name: "Fixture folder" }).click();
+  await page.getByRole("button", { name: "new.vcf" }).click();
+  await page.waitForFunction(() => document.activeElement?.textContent === "new.vcf");
+  assert.equal(await page.getByLabel("Whose is it?").inputValue(), "p1");
+  await mkdir(editOutput, { recursive: true });
+  await page.screenshot({ path: `${editOutput}/add-light.png`, animations: "disabled" });
+  await page.getByLabel("Color theme").selectOption("dark");
+  await page.waitForFunction(() => document.documentElement.dataset.theme === "dark");
+  await page.screenshot({ path: `${editOutput}/add-dark.png`, animations: "disabled" });
+  await page.setViewportSize({ width: 390, height: 844 });
+  assert.equal(await page.evaluate(() => document.documentElement.scrollWidth), 390);
+  await page.getByRole("button", { name: "Add file", exact: true }).click();
+  await page.getByRole("heading", { name: "Example Sample" }).waitFor();
+  await page.getByRole("table").getByText("new.vcf", { exact: true }).waitFor();
+});
+
+test("Home shows the v2 library, updates measured progress, and renders both themes", { timeout: 45_000 }, async (t) => {
+  const url = await startPreview(t);
+  const browser = await openBrowser(t);
   const page = await browser.newPage({ viewport: { width: 1440, height: 900 }, colorScheme: "light" });
   const outbound = [];
   page.on("request", (request) => { if (!request.url().startsWith(`${url}/`)) outbound.push(request.url()); });

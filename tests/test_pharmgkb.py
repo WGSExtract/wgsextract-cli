@@ -80,7 +80,7 @@ def test_1901_pharmgkb_reinstall_checks_archives_against_persistent_digests(
     installed_records = [manifest_path(p) for p in (dest, index)]
     for path, record in zip((dest, index), installed_records, strict=True):
         assert (
-            json.loads(record.read_text())["sha256"]
+            json.loads(record.read_text(encoding="utf-8"))["sha256"]
             == hashlib.sha256(path.read_bytes()).hexdigest()
         )
 
@@ -90,7 +90,7 @@ def test_1901_pharmgkb_reinstall_checks_archives_against_persistent_digests(
         if w.code == "download_trust_on_first_use"
     ]
     assert {
-        json.loads(path.read_text())["sha256"]
+        json.loads(path.read_text(encoding="utf-8"))["sha256"]
         for path in manifests
         if path.parent == dest.parent
     } == {hashlib.sha256(body).hexdigest() for body in (clinical, variants)}
@@ -121,7 +121,8 @@ def test_vcf_pharmgkb_annotates_matching_alleles_only(tmp_path):
         "chr10\t94761900\t.\tC\tT\t50\tPASS\t.\tGT\t1/1\n"
         # A reference block spanning rs200's site, and another allele at it.
         "chr16\t31096000\t.\tG\t.\t50\tPASS\tEND=31096367\tGT\t0/0\n"
-        "chr16\t31096368\t.\tC\tA\t50\tPASS\t.\tGT\t0/1\n"
+        "chr16\t31096368\t.\tC\tA\t50\tPASS\t.\tGT\t0/1\n",
+        encoding="utf-8",
     )
     vcf_gz = bgzip_index(vcf)
     reference_for_vcf(library / "genomes" / "hg38.fa.gz", vcf_gz)
@@ -140,7 +141,9 @@ def test_vcf_pharmgkb_annotates_matching_alleles_only(tmp_path):
     )
 
     assert rc == 0, stderr
-    with gzip.open(tmp_path / "out" / "pharmgkb_annotated.vcf.gz", "rt") as out:
+    with gzip.open(
+        tmp_path / "out" / "pharmgkb_annotated.vcf.gz", "rt", encoding="utf-8"
+    ) as out:
         info = [
             dict(item.partition("=")[::2] for item in line.split("\t")[7].split(";"))
             for line in out
@@ -165,7 +168,8 @@ def _hg38_library(tmp_path, header=()):
         '##FORMAT=<ID=GT,Number=1,Type=String,Description="Genotype">\n'
         "##contig=<ID=chr10,length=133797422>\n"
         "#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\tFORMAT\tS\n"
-        "chr10\t94761900\t.\tC\tT\t50\tPASS\t.\tGT\t1/1\n"
+        "chr10\t94761900\t.\tC\tT\t50\tPASS\t.\tGT\t1/1\n",
+        encoding="utf-8",
     )
     vcf_gz = bgzip_index(vcf)
     reference_for_vcf(library / "genomes" / "hg38.fa.gz", vcf_gz)
@@ -202,7 +206,9 @@ def test_864_vcf_pharmgkb_carries_the_clinpgx_licence_into_its_outputs(tmp_path)
     assert source["clinical_annotations"] == "https://x/c.zip (created 2025-07-05)"
     assert source["retrieved"] == "2026-11-14"
     assert "CC-BY-SA-4.0" in source["license"]
-    with gzip.open(tmp_path / "out" / "pharmgkb_annotated.vcf.gz", "rt") as out:
+    with gzip.open(
+        tmp_path / "out" / "pharmgkb_annotated.vcf.gz", "rt", encoding="utf-8"
+    ) as out:
         vcf_header = [line for line in out if line.startswith("##PHARMGKB_")]
     assert any(
         line.startswith("##PHARMGKB_license=CC-BY-SA-4.0") for line in vcf_header
@@ -247,7 +253,8 @@ def test_vcf_pharmgkb_on_grch37_says_the_data_is_grch38(tmp_path):
         "##contig=<ID=1,length=249250621>\n"
         "##contig=<ID=10,length=135534747>\n"
         "#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\tFORMAT\tS\n"
-        "10\t96521657\t.\tC\tT\t50\tPASS\t.\tGT\t1/1\n"
+        "10\t96521657\t.\tC\tT\t50\tPASS\t.\tGT\t1/1\n",
+        encoding="utf-8",
     )
 
     rc, _, stderr = run_cli(
@@ -275,7 +282,8 @@ def test_vcf_pharmgkb_on_grch37_without_a_library_says_the_data_is_grch38(tmp_pa
         '##FORMAT=<ID=GT,Number=1,Type=String,Description="Genotype">\n'
         "##contig=<ID=1,length=249250621>\n"
         "#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\tFORMAT\tS\n"
-        "1\t1000\t.\tC\tT\t50\tPASS\t.\tGT\t1/1\n"
+        "1\t1000\t.\tC\tT\t50\tPASS\t.\tGT\t1/1\n",
+        encoding="utf-8",
     )
 
     rc, _, stderr = run_cli(

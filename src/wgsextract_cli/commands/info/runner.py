@@ -90,7 +90,7 @@ def _load_cache(path: str, signature: dict[str, int | str] | None) -> dict[str, 
     if signature is None or not read_scope.may_follow(path):
         return {}
     try:
-        with open(path) as f:
+        with open(path, encoding="utf-8") as f:
             data = json.load(f)
     except FileNotFoundError:
         logging.debug(f"No cache file at {path}")

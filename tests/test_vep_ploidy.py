@@ -30,9 +30,10 @@ def _read_less_bam(
     """A FASTA stand-in indexed with ``contigs`` and a read-less BAM whose
     header lists ``bam_contigs`` of them (default: all)."""
     fasta = tmp_path / "ref.fa"
-    fasta.write_text("".join(f">{name}\nA\n" for name in contigs))
+    fasta.write_text("".join(f">{name}\nA\n" for name in contigs), encoding="utf-8")
     Path(f"{fasta}.fai").write_text(
-        "".join(f"{name}\t{length}\t0\t1\t2\n" for name, length in contigs.items())
+        "".join(f"{name}\t{length}\t0\t1\t2\n" for name, length in contigs.items()),
+        encoding="utf-8",
     )
     bam = sam_to_bam(
         ["@HD\tVN:1.6\tSO:coordinate"]
@@ -70,7 +71,7 @@ def test_1244_bam_of_a_build_without_a_ploidy_preset_is_refused(
     assert not (tmp_path / "WGSEv6" / "s_vep.vcf.gz").exists()
 
     ploidy = tmp_path / "ploidy.txt"
-    ploidy.write_text("* * * M 2\n* * * F 2\n")
+    ploidy.write_text("* * * M 2\n* * * F 2\n", encoding="utf-8")
     api.vep.run(replace(params, ploidy_file=ploidy))
     assert len(fake_vep()) == 1
     assert (tmp_path / "WGSEv6" / "s_vep.vcf.gz").exists()
@@ -288,7 +289,7 @@ def test_1244_unknown_build_bam_uses_the_library_ploidy_file(
     fake_vep.install(tool="vep-rs")
     _vep_rs_caches(tmp_path, "GRCh38", "T2T-CHM13v2.0")
     fasta, bam = _bam_with_snps(tmp_path)
-    (tmp_path / name).write_text("* * * M 1\n* * * F 1\n")
+    (tmp_path / name).write_text("* * * M 1\n* * * F 1\n", encoding="utf-8")
 
     api.vep.run(
         VepRunParams(

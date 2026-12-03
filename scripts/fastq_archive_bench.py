@@ -100,7 +100,9 @@ def _measure(method: str, action: str, work: Path) -> tuple[float, float]:
         action,
         str(work),
     ]
-    result = subprocess.run(command, capture_output=True, text=True, check=False)
+    result = subprocess.run(
+        command, capture_output=True, text=True, encoding="utf-8", check=False
+    )
     if result.returncode:
         raise RuntimeError(f"{method} {action} failed:\n{result.stderr}")
     seconds, rss = json.loads(result.stdout)

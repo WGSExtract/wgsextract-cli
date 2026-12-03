@@ -73,7 +73,7 @@ def _htsjdk_crai_problem(
         if require_valid_rows and not compressed:
             return "the index is not gzip-compressed"
         opener = gzip.open if compressed else open
-        with opener(index, "rt") as source:
+        with opener(index, "rt", encoding="utf-8") as source:
             number = 0
             for number, line in enumerate(source, 1):
                 fields = (
@@ -193,7 +193,7 @@ def _transcode_regions(
         else region_intervals(region, _reference_lengths(ref), tool)
     )
     bed = Path(work, "regions.bed")
-    with bed.open("w", newline="\n") as destination:
+    with bed.open("w", encoding="utf-8", newline="\n") as destination:
         for chrom, ranges in merged.items():
             for start, end in ranges:
                 destination.write(f"{chrom}\t{start}\t{end}\n")
@@ -220,7 +220,7 @@ def indexed_slice_bytes(
         opener = gzip.open if compressed else open
         seen: dict[tuple[int, int], int] = {}
         selected: set[tuple[int, int]] = set()
-        with opener(index, "rt") as source:
+        with opener(index, "rt", encoding="utf-8") as source:
             for line in source:
                 rid, start, span, container, offset, size = map(int, line.split())
                 if (

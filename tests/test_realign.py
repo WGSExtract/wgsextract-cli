@@ -229,7 +229,9 @@ def test_realign_cram_decoded_with_library_reference_and_fastqs_kept(
     out = tmp_path / "old" / "x_aligned.bam"
     assert len(_view("view", str(out)).splitlines()) == 2 * pairs
     for mate in ("R1", "R2"):
-        with gzip.open(tmp_path / "old" / f"x_{mate}.fastq.gz", "rt") as f:
+        with gzip.open(
+            tmp_path / "old" / f"x_{mate}.fastq.gz", "rt", encoding="utf-8"
+        ) as f:
             assert sum(1 for _ in f) == 4 * pairs
 
 
@@ -245,7 +247,7 @@ def test_cram_input_ref_must_exist(tmp_path):
         realign._input_cram_reference(
             RealignJob(input="in.cram", input_ref=str(tmp_path / "gone.fa"))
         )
-    (tmp_path / "old.fa").write_text(">c\nA\n")
+    (tmp_path / "old.fa").write_text(">c\nA\n", encoding="utf-8")
     opt = realign._input_cram_reference(
         RealignJob(input="in.CRAM", input_ref=str(tmp_path / "old.fa"))
     )
@@ -280,8 +282,8 @@ def _write_alignment(args):
     """What a finished alignment leaves: the BAM and its index."""
     outdir = args.outdir or str(Path(args.input).parent)
     out = realign.align_cmd.aligned_output_path(outdir, args.r1, args.r2, args.format)
-    Path(out).write_text("aligned")
-    Path(out + ".bai").write_text("index")
+    Path(out).write_text("aligned", encoding="utf-8")
+    Path(out + ".bai").write_text("index", encoding="utf-8")
 
 
 def _visible(directory):
@@ -332,7 +334,7 @@ class _Fakes:
         # Extraction writes staged copies; record the FASTQs they become.
         self.extracted.append(tuple(map(_published, (r1, r2))))
         for path in (r1, r2):
-            Path(path).write_text("@r\nA\n+\nI\n")
+            Path(path).write_text("@r\nA\n+\nI\n", encoding="utf-8")
 
     def align(self, args, *, before_write=None):
         if before_write is not None:
@@ -430,7 +432,8 @@ def _dying_tools(tmp_path: Path, log: Path) -> Path:
             f'  kill -"$sig" -- "-$(cat "{tmp_path}/run.pid")"\n'
             "  kill -9 0\n"
             "fi\n"
-            f'exec "{real}" "$@"\n'
+            f'exec "{real}" "$@"\n',
+            encoding="utf-8",
         )
         script.chmod(script.stat().st_mode | stat.S_IEXEC)
     return shims
@@ -448,8 +451,8 @@ def _realign_cli(
     import sys
 
     if die:
-        (shims.parent / "die").write_text(die + "\n")
-        (shims.parent / "signal").write_text(signal + "\n")
+        (shims.parent / "die").write_text(die + "\n", encoding="utf-8")
+        (shims.parent / "signal").write_text(signal + "\n", encoding="utf-8")
     env = {**os.environ, "PATH": f"{shims}{os.pathsep}{os.environ['PATH']}"}
     command = [sys.executable, "-m", "wgsextract_cli.main"]
     if available_memory is not None or effective_uid is not None:
@@ -474,9 +477,10 @@ def _realign_cli(
         stdout=subprocess.PIPE,
         stderr=subprocess.PIPE,
         text=True,
+        encoding="utf-8",
         start_new_session=True,  # its own process group, for the shim to kill
     ) as run:
-        (shims.parent / "run.pid").write_text(str(run.pid))
+        (shims.parent / "run.pid").write_text(str(run.pid), encoding="utf-8")
         stdout, stderr = run.communicate()
     return subprocess.CompletedProcess(run.args, run.returncode, stdout, stderr)
 

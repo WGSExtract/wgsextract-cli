@@ -70,7 +70,7 @@ def test_1537_root_help_does_not_load_command_registration_modules():
             "for name in sys.modules)\n",
         ],
         capture_output=True,
-        text=True,
+        encoding="utf-8",
         check=False,
     )
     assert proc.returncode == 0, proc.stderr
@@ -284,7 +284,7 @@ print(json.dumps(sorted(
         [sys.executable, "-c", code],
         cwd=ROOT,
         capture_output=True,
-        text=True,
+        encoding="utf-8",
         check=True,
     )
     assert json.loads(completed.stdout) == []
@@ -417,7 +417,7 @@ def test_piped_help_has_no_colour():
     result = subprocess.run(
         [sys.executable, "-m", "wgsextract_cli.main", "help", "--all"],
         capture_output=True,
-        text=True,
+        encoding="utf-8",
         check=True,
     )
     assert "Start here" in result.stdout and not ANSI.search(result.stdout)
@@ -455,8 +455,8 @@ def test_help_index_has_no_settings_from_the_users_config(tmp_path):
         ["help", "vcf", "--json"],
     ):
         result = subprocess.run(
-            [*base, *words], capture_output=True, text=True, check=True
-        )
+            [*base, *words], capture_output=True, encoding="utf-8", check=True
+        )  # fmt: skip
         outputs[" ".join(words)] = result.stdout
     for words, out in outputs.items():
         assert private not in out, words

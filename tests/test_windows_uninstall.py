@@ -45,6 +45,7 @@ def powershell(
         },
         capture_output=True,
         text=True,
+        encoding="utf-8",
         check=False,
         timeout=30,
     )
@@ -59,9 +60,9 @@ def test_1087_windows_full_removal_cleans_owned_config_but_preserves_data(
     workspace = home / "wgs-extract"
     workspace.mkdir(parents=True)
     config = workspace / "config.toml"
-    config.write_text("cpu_threads = 2\n")
+    config.write_text("cpu_threads = 2\n", encoding="utf-8")
     marker = workspace / ".users-workspace"
-    marker.write_text("WGS Extract users workspace\n")
+    marker.write_text("WGS Extract users workspace\n", encoding="utf-8")
     sample = workspace / "mygenomes" / "sample.bam"
     if data:
         sample.parent.mkdir()
@@ -95,9 +96,9 @@ def test_1087_windows_uninstall_keeps_unmarked_workspace_config(
     workspace = tmp_path / "unmarked"
     workspace.mkdir()
     config = workspace / "config.toml"
-    config.write_text("unrelated = true\n")
+    config.write_text("unrelated = true\n", encoding="utf-8")
     if marker is not None:
-        (workspace / ".users-workspace").write_text(marker)
+        (workspace / ".users-workspace").write_text(marker, encoding="utf-8")
     result = powershell(
         ROOT / "scripts/remove_users_workspace_config.ps1",
         "-Workspace",
@@ -106,7 +107,7 @@ def test_1087_windows_uninstall_keeps_unmarked_workspace_config(
         home=tmp_path / "home",
     )
     assert result.returncode == 0, result.stderr
-    assert config.read_text() == "unrelated = true\n"
+    assert config.read_text(encoding="utf-8") == "unrelated = true\n"
 
 
 @pytest.mark.parametrize("config_link", [False, True])
@@ -116,8 +117,10 @@ def test_1717_windows_uninstall_refuses_workspace_links(
     shared = tmp_path / "shared"
     shared.mkdir()
     config = shared / "config.toml"
-    config.write_text("cpu_threads = 3\n")
-    (shared / ".users-workspace").write_text("WGS Extract users workspace\n")
+    config.write_text("cpu_threads = 3\n", encoding="utf-8")
+    (shared / ".users-workspace").write_text(
+        "WGS Extract users workspace\n", encoding="utf-8"
+    )
     workspace = tmp_path / "workspace"
     link = workspace
     try:
@@ -139,7 +142,7 @@ def test_1717_windows_uninstall_refuses_workspace_links(
     )
     assert result.returncode != 0
     assert link.is_symlink()
-    assert config.read_text() == "cpu_threads = 3\n"
+    assert config.read_text(encoding="utf-8") == "cpu_threads = 3\n"
 
 
 @pytest.mark.skipif(sys.platform != "win32", reason="requires native cmd.exe")
@@ -156,8 +159,10 @@ def test_1087_windows_batch_full_removal_reaches_workspace_cleanup(
     home = tmp_path / "lab user"
     workspace = home / "wgs-extract"
     workspace.mkdir(parents=True)
-    (workspace / "config.toml").write_text("cpu_threads = 2\n")
-    (workspace / ".users-workspace").write_text("WGS Extract users workspace\n")
+    (workspace / "config.toml").write_text("cpu_threads = 2\n", encoding="utf-8")
+    (workspace / ".users-workspace").write_text(
+        "WGS Extract users workspace\n", encoding="utf-8"
+    )
     cache = install / "tmp" / "cache"
     help_cache = cache / "cli" / "version-registry"
     help_cache.mkdir(parents=True)
@@ -185,6 +190,7 @@ def test_1087_windows_batch_full_removal_reaches_workspace_cleanup(
         },
         capture_output=True,
         text=True,
+        encoding="oem",
         timeout=60,
         check=False,
     )
@@ -317,7 +323,9 @@ def test_1717_windows_uninstall_uses_recorded_custom_pixi_paths(
     ]:
         metadata = envs / name / "envs/default/conda-meta"
         metadata.mkdir(parents=True)
-        (metadata / "pixi").write_text(json.dumps({"manifest_path": str(owner)}))
+        (metadata / "pixi").write_text(
+            json.dumps({"manifest_path": str(owner)}), encoding="utf-8"
+        )
     result = powershell(
         helper,
         "-Action",
@@ -395,6 +403,7 @@ def test_1717_windows_batch_reports_literal_option_text(
         f'cmd.exe /d /s /c ""{installer}" "{literal}""',
         capture_output=True,
         text=True,
+        encoding="oem",
         check=False,
         timeout=30,
     )
@@ -443,6 +452,7 @@ def test_1717_windows_standalone_archive_digest_allows_safe_retry(
             env=env,
             capture_output=True,
             text=True,
+            encoding="oem",
             check=False,
             timeout=60,
         )
@@ -469,6 +479,7 @@ def test_1717_windows_missing_digest_does_not_consume_dry_run(tmp_path: Path) ->
         f'cmd.exe /d /s /c ""{installer}" --archive-sha256 --dry-run"',
         capture_output=True,
         text=True,
+        encoding="oem",
         check=False,
         timeout=30,
     )
@@ -490,6 +501,7 @@ def test_1717_windows_uninstall_distinguishes_msys2_path_from_option(
         f'cmd.exe /d /s /c ""{installer}" --remove-msys2 --msys2-root {root} --dry-run"',
         capture_output=True,
         text=True,
+        encoding="oem",
         check=False,
         timeout=30,
     )
@@ -518,7 +530,8 @@ def test_1087_windows_uninstall_answers_new_workspace_prompt_without_accepting_e
         " keep = (Get-WorkspaceRemovalAnswer $new $false)\n"
         " legacy = (Get-WorkspaceRemovalAnswer $old $true)\n"
         " error = (Get-WorkspaceRemovalAnswer 'Some setup files could not be removed.' $true)\n"
-        "} | ConvertTo-Json -Compress\n"
+        "} | ConvertTo-Json -Compress\n",
+        encoding="utf-8",
     )
     result = powershell(runner, str(helper), home=tmp_path / "home")
     assert result.returncode == 0, result.stderr

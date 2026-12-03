@@ -58,7 +58,7 @@ def _n_runs(ref: str, contig: str, work: Path) -> list[tuple[int, int]]:
                 runs.append((start, end))
             offset += len(bases)
     if query.wait() != 0:
-        detail = errors.read_text(errors="replace").strip()
+        detail = errors.read_text(encoding="utf-8", errors="replace").strip()
         raise WGSExtractError(f"samtools faidx could not read {contig}: {detail}")
     return runs
 

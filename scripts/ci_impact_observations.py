@@ -136,12 +136,16 @@ def main() -> None:
     data = coverage.CoverageData(basename=str(args.coverage_file))
     data.read()
     tracked = set(
-        subprocess.check_output(["git", "ls-files", "-z"], text=True).split("\0")
+        subprocess.check_output(
+            ["git", "ls-files", "-z"], text=True, encoding="utf-8"
+        ).split("\0")
     )
     observations = read_observations(data, root, tracked)
     if not observations["observed_tests"]:
         parser.error("coverage database contains no attributed test contexts")
-    sha = subprocess.check_output(["git", "rev-parse", "HEAD"], text=True).strip()
+    sha = subprocess.check_output(
+        ["git", "rev-parse", "HEAD"], text=True, encoding="utf-8"
+    ).strip()
     lock_sha256 = hashlib.sha256((root / "pixi.lock").read_bytes()).hexdigest()
     manifest = {
         "schema": SCHEMA,

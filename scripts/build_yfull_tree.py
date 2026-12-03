@@ -205,12 +205,14 @@ def lift(markers: list[Marker], chain: Path) -> tuple[list[Marker], Counter[str]
 def chr_y(reference: Path) -> tuple[str, str]:
     """The reference's chrY name and upper-case sequence (needs a faidx index)."""
     fai = Path(f"{reference}.fai")
-    contigs = {line.split("\t")[0] for line in fai.read_text().splitlines()}
+    contigs = {
+        line.split("\t")[0] for line in fai.read_text(encoding="utf-8").splitlines()
+    }
     contig = next((c for c in ("chrY", "Y") if c in contigs), None)
     if contig is None:
         raise SystemExit(f"{reference} has no chrY")
     text = subprocess.check_output(
-        ["samtools", "faidx", str(reference), contig], text=True
+        ["samtools", "faidx", str(reference), contig], text=True, encoding="utf-8"
     )
     return contig, "".join(text.splitlines()[1:]).upper()
 

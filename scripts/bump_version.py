@@ -42,7 +42,7 @@ def main(argv: list[str]) -> int:
     old = set()
     for name, pattern in VERSIONS:
         path = ROOT / name
-        text = path.read_text()
+        text = path.read_text(encoding="utf-8")
         match = re.search(pattern, text, re.MULTILINE)
         if not match:
             print(f"{name} has no version line; update it by hand.", file=sys.stderr)
@@ -55,7 +55,9 @@ def main(argv: list[str]) -> int:
         version = re.compile(rf"(?<![\d.]){re.escape(current)}(?!\.?\d)")
         for name in SITE:
             path = ROOT / name
-            text, count = version.subn(new, changes.get(path, path.read_text()))
+            text, count = version.subn(
+                new, changes.get(path, path.read_text(encoding="utf-8"))
+            )
             if not count:
                 print(
                     f"{name} doesn't mention {current}; update it by hand.",

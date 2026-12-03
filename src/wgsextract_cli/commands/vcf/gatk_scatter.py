@@ -112,7 +112,7 @@ def _run_worker(command: list[str], log: Path, cancelled: Event) -> None:
                 if cancelled.wait(0.1):
                     raise WGSExtractError("GATK scattering cancelled.")
             if process.returncode:
-                with log.open(errors="replace") as source:
+                with log.open(encoding="utf-8", errors="replace") as source:
                     tail = "".join(deque(source, maxlen=20)).strip()
                 raise WGSExtractError(
                     f"GATK scatter worker failed (exit {process.returncode}):\n{tail}"

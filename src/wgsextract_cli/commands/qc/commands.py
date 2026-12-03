@@ -64,6 +64,7 @@ def _supported_multiqc_flags(tool_cmd: str | None) -> tuple[str, ...]:
             stdin=subprocess.DEVNULL,
             capture_output=True,
             text=True,
+            encoding="utf-8",
             errors="replace",
             timeout=15,
             check=False,
@@ -156,7 +157,7 @@ def fastp_stem(r1: str, r2: str | None) -> str:
 def _fastp_summary(report: str) -> dict[str, int | float]:
     """Read counts and rates from a fastp JSON report; empty if unreadable."""
     try:
-        with open(report) as f:
+        with open(report, encoding="utf-8") as f:
             document = json.load(f)
         before = document["summary"]["before_filtering"]
         after = document["summary"]["after_filtering"]
@@ -459,7 +460,7 @@ def run_vcf_qc(params: QcVcfParams) -> None:
     try:
         with (
             cleanup_files(on_failure=[out_stats]),
-            open(out_stats, "w", newline="\n") as f,
+            open(out_stats, "w", encoding="utf-8", newline="\n") as f,
         ):
             run_command(["bcftools", "stats", input_file], stdout=f)
     except (OSError, subprocess.SubprocessError) as e:
@@ -495,7 +496,7 @@ _STATS_KEYS = {
 def bcftools_stats_summary(path: str) -> dict[str, int | float]:
     """Counts and Ts/Tv for all records (id 0) from a bcftools stats file."""
     metrics: dict[str, int | float] = {}
-    with open(path) as f:
+    with open(path, encoding="utf-8") as f:
         for line in f:
             fields = line.rstrip("\n").split("\t")
             if fields[0] == "SN" and len(fields) >= 4 and fields[1] == "0":

@@ -27,6 +27,7 @@ def smoke_package(root: Path) -> str:
             cwd=root,
             capture_output=True,
             text=True,
+            encoding="utf-8",
             timeout=60,
         )
     except subprocess.TimeoutExpired:

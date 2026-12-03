@@ -55,7 +55,7 @@ from wgsextract_cli.core.config import settings
 
 def test_issue1403_clearing_gpu_preference_restores_unset_config(tmp_path):
     path = tmp_path / "config.toml"
-    path.write_text("prefer_native_gpu = false\n")
+    path.write_text("prefer_native_gpu = false\n", encoding="utf-8")
     with config.scoped_config(path):
         assert config.typed_settings().prefer_native_gpu is False
 
@@ -485,7 +485,7 @@ def test_issue747_preference_does_not_rerun_an_already_fitting_gpu_alignment(
 
     assert bam.stat().st_mtime_ns == written
     assert _native(first) == _native(resumed)
-    journal = json.loads(bam.with_suffix(".bam.steps.json").read_text())
+    journal = json.loads(bam.with_suffix(".bam.steps.json").read_text(encoding="utf-8"))
     assert "prefer_native_gpu" not in journal["steps"]["align"]["params"]
 
 
@@ -573,7 +573,9 @@ def test_realign_keeps_streaming_when_only_metal_would_not_fit(tmp_path, bwa_bin
 
     bam = str(outdir / "x_aligned.bam")
     assert _mapper(bam).startswith("wgse-bwa mem ") and " -p " in _mapper(bam)
-    steps = json.loads((outdir / "x_aligned.bam.steps.json").read_text())["steps"]
+    steps = json.loads(
+        (outdir / "x_aligned.bam.steps.json").read_text(encoding="utf-8")
+    )["steps"]
     assert "extract" not in steps
     assert not list(outdir.glob("*.fastq.gz"))
     assert result.metrics["native_aligner_backend"] == "cpu"

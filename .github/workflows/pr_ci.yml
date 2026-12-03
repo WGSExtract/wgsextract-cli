@@ -571,14 +571,29 @@ jobs:
     steps:
       - name: Require routing and every selected required job to pass
         env:
-          NEEDS: ${{ toJSON(needs) }}
+          # Results only: the whole needs context carries every `changes` output (file and test
+          # lists) and exceeds the 128 KiB per-variable limit on wide PRs (#2007).
+          # Keep these keys equal to `needs:` (tests/test_github_actions_policy.py).
+          NEEDS_RESULTS: >-
+            {"changes": "${{ needs.changes.result }}",
+            "draft-fast": "${{ needs.draft-fast.result }}",
+            "docs": "${{ needs.docs.result }}",
+            "python-lint": "${{ needs.python-lint.result }}",
+            "ci-policy": "${{ needs.ci-policy.result }}",
+            "optional-tools": "${{ needs.optional-tools.result }}",
+            "ubuntu": "${{ needs.ubuntu.result }}",
+            "queue-smoke": "${{ needs.queue-smoke.result }}",
+            "gitleaks": "${{ needs.gitleaks.result }}",
+            "native-smoke": "${{ needs.native-smoke.result }}",
+            "pages": "${{ needs.pages.result }}",
+            "ready-gate": "${{ needs.ready-gate.result }}"}
           ROUTED: ${{ needs.changes.outputs.routed }}
           EVENT_NAME: ${{ github.event_name }}
           QUEUE_RUNNERS: ${{ needs.changes.outputs.queue_runners }}
         run: |
           python3 - <<'PY'
           import json, os, sys
-          results = {job: need["result"] for job, need in json.loads(os.environ["NEEDS"]).items()}
+          results = json.loads(os.environ["NEEDS_RESULTS"])
           print("\n".join(f"{job}: {result}" for job, result in results.items()))
           # Path routing may skip a job only when routing itself succeeded.
           bad = [job for job, result in results.items() if result not in {"success", "skipped"}]

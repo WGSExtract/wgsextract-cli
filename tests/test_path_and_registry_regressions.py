@@ -154,6 +154,7 @@ def test_1766_cli_stops_detached_tool_after_launcher_exits(
             stdout=subprocess.PIPE,
             stderr=subprocess.PIPE,
             text=True,
+            encoding="utf-8",
         ) as cli,
     ):
         try:
@@ -166,7 +167,7 @@ def test_1766_cli_stops_detached_tool_after_launcher_exits(
                 while not registered.exists():
                     assert time.monotonic() < deadline and cli.poll() is None
                     time.sleep(0.01)
-                _, pid = map(int, pids.read_text().split())
+                _, pid = map(int, pids.read_text(encoding="utf-8").split())
                 # The refusing registration must stop it, not final CLI cleanup.
                 assert not _process_live(pid)
                 cancelled.unlink()
@@ -185,13 +186,13 @@ def test_1766_cli_stops_detached_tool_after_launcher_exits(
                 assert "disappeared" in cli.stderr.readline()
                 release.touch()
                 assert cli.wait(timeout=6) == 1
-                _, pid = map(int, pids.read_text().split())
+                _, pid = map(int, pids.read_text(encoding="utf-8").split())
                 assert not _process_live(pid)
                 return
             while not (pids.exists() and ready.exists()):
                 assert time.monotonic() < deadline and cli.poll() is None
                 time.sleep(0.01)
-            launcher_pid, child_pid = map(int, pids.read_text().split())
+            launcher_pid, child_pid = map(int, pids.read_text(encoding="utf-8").split())
             orphan = psutil.Process(child_pid)
             while _process_live(launcher_pid) and time.monotonic() < deadline:
                 time.sleep(0.01)
@@ -214,7 +215,7 @@ def test_1766_cli_stops_detached_tool_after_launcher_exits(
             if cli.poll() is None:
                 cli.kill()
             if orphan is None and pids.exists():
-                _, pid = map(int, pids.read_text().split())
+                _, pid = map(int, pids.read_text(encoding="utf-8").split())
                 with suppress(psutil.NoSuchProcess, psutil.AccessDenied):
                     candidate = psutil.Process(pid)
                     if str(pids) in candidate.cmdline():
@@ -320,6 +321,7 @@ def test_1746_interrupt_reaps_step_with_a_surviving_descendant(
         stdout=subprocess.PIPE,
         stderr=subprocess.PIPE,
         text=True,
+        encoding="utf-8",
     ) as cli:
         try:
             deadline = time.monotonic() + 15
@@ -328,7 +330,7 @@ def test_1746_interrupt_reaps_step_with_a_surviving_descendant(
                 or (pool_wait == "shutdown" and not closing_pool.exists())
             ) and time.monotonic() < deadline:
                 time.sleep(0.01)
-            launcher_pid, child_pid = map(int, pids.read_text().split())
+            launcher_pid, child_pid = map(int, pids.read_text(encoding="utf-8").split())
             if pool_wait == "shutdown":
                 assert closing_pool.exists()
             while (
@@ -357,7 +359,7 @@ def test_1746_interrupt_reaps_step_with_a_surviving_descendant(
             if cli.poll() is None:
                 cli.kill()
             if pids.exists():
-                for pid in map(int, pids.read_text().split()):
+                for pid in map(int, pids.read_text(encoding="utf-8").split()):
                     if _process_live(pid):
                         with suppress(psutil.NoSuchProcess):
                             psutil.Process(pid).kill()
@@ -405,14 +407,16 @@ with signal_handlers():
             while not ready.exists():
                 assert time.monotonic() < deadline and cli.poll() is None
                 time.sleep(0.01)
-            pid = int(ready.read_text())
+            pid = int(ready.read_text(encoding="utf-8"))
             cli.send_signal(signal.SIGINT)
             assert cli.wait(timeout=6) == 130
             assert not _process_live(pid)
         finally:
             if cli.poll() is None:
                 cli.kill()
-            if ready.exists() and _process_live(pid := int(ready.read_text())):
+            if ready.exists() and _process_live(
+                pid := int(ready.read_text(encoding="utf-8"))
+            ):
                 with suppress(psutil.NoSuchProcess):
                     psutil.Process(pid).kill()
 
@@ -523,7 +527,7 @@ def test_1643_windows_cleanup_kills_break_ignoring_descendants_in_both_trees(tmp
             assert all(parent.poll() is None for parent in parents)
             assert time.monotonic() < deadline, "descendants did not initialize"
             time.sleep(0.05)
-        descendants = [int(path.read_text()) for path in pid_files]
+        descendants = [int(path.read_text(encoding="utf-8")) for path in pid_files]
         registry.cleanup()
         for parent in parents:
             parent.wait(timeout=5)
@@ -532,6 +536,7 @@ def test_1643_windows_cleanup_kills_break_ignoring_descendants_in_both_trees(tmp
                 ["tasklist", "/FI", f"PID eq {pid}", "/FO", "CSV", "/NH"],
                 capture_output=True,
                 text=True,
+                encoding="utf-8",
                 check=True,
                 timeout=10,
             )
@@ -594,7 +599,7 @@ Path(sys.argv[2]).write_text(str(child.pid))
         # Start the descendant only after the registry has assigned the job.
         start.touch()
         assert parent.wait(timeout=10) == 0
-        child = psutil.Process(int(child_pid.read_text()))
+        child = psutil.Process(int(child_pid.read_text(encoding="utf-8")))
         assert not drained.wait(0.25), "child must still hold stderr open"
 
         registry.cleanup(scope)
@@ -608,7 +613,7 @@ Path(sys.argv[2]).write_text(str(child.pid))
             parent.wait(timeout=5)
         with suppress(psutil.NoSuchProcess):
             if child is None and child_pid.exists():
-                child = psutil.Process(int(child_pid.read_text()))
+                child = psutil.Process(int(child_pid.read_text(encoding="utf-8")))
             if child is not None:
                 child.kill()
         reader.join(timeout=5)
@@ -695,7 +700,7 @@ subprocess.Popen(
             time.sleep(seconds)
             return
         if child is None:
-            child = psutil.Process(int(ready.read_text()))
+            child = psutil.Process(int(ready.read_text(encoding="utf-8")))
             cancelled_at = time.monotonic()
             token.cancel()
             return

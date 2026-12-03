@@ -43,7 +43,8 @@ def test_1897_trio_refuses_mismatched_or_unverifiable_assemblies(
         plain.write_text(
             HEADER.replace("ID=chr1,length=100000", attributes)
             + f"#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\tFORMAT\t{role}\n"
-            + f"{chrom}\t100\tcandidate\tA\tG\t50\tPASS\t.\tGT:GQ\t{gt}:99\n"
+            + f"{chrom}\t100\tcandidate\tA\tG\t50\tPASS\t.\tGT:GQ\t{gt}:99\n",
+            encoding="utf-8",
         )
         files.append(bgzip_index(plain))
     out = tmp_path / "out"
@@ -90,7 +91,8 @@ def test_1897_plain_vcfs_with_known_build_can_omit_contig_lines(
             HEADER.replace("##contig=<ID=chr1,length=100000>", "##assembly=38")
             + extra_header
             + f"#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\tFORMAT\t{role}\n"
-            + f"{chrom}\t100\tcandidate\tA\tG\t50\tPASS\t.\tGT:GQ\t{gt}:99\n"
+            + f"{chrom}\t100\tcandidate\tA\tG\t50\tPASS\t.\tGT:GQ\t{gt}:99\n",
+            encoding="utf-8",
         )
         files.append(str(plain))
     out = tmp_path / "out"

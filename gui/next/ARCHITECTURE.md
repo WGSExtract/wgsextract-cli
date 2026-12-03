@@ -155,6 +155,36 @@ checks the operation schema before enabling submission and sends
 `download: false`. Running against real genomes requires the authenticated
 desktop bridge; the mock does not read or write genome files.
 
+### Development against the real CLI
+
+Start a version of `wgsextract serve` with `/v1/library` and `/v1/disks`.
+Bind it to `127.0.0.1` and give it only the folders you intend to list.
+Use its private discovery file (outside `gui/next`):
+
+```sh
+npm --prefix gui/next run dev -- --api real \
+  --server-json /path/to/state/server/server.json
+```
+
+By default, only Library, disk inventory and job event GETs are proxied. The CLI bearer
+stays in the Node process; the browser never receives it. Restart Vite after
+the CLI server restarts. The packaged preview is unchanged.
+
+To test Add files on your own computer, start the CLI with `--allow DIR` for
+the folders you want to browse, and add `--library-edits` to the loopback
+Vite command above. This also proxies the guarded browser and same-origin
+registration. Select a person yourself; this preview doesn't infer a match.
+The CLI stores the association in its local server state and leaves the
+original file in place. The opt-in is refused on non-loopback hosts.
+
+Non-loopback real mode also requires `--review-password-file PATH`. Create
+it outside the Vite root with `umask 077; openssl rand -hex 32 > PATH` and
+give the reviewer the password privately (username: `review`). Vite's host
+checks remain enabled. HTTP Basic authentication does **not** encrypt the
+password or personal library metadata: use loopback or an encrypted private
+network such as Tailscale, never a public or untrusted network. Stop the
+review listener when done. The mock remains the default for LAN demos.
+
 ## Test plan
 
 `just gui-lint` runs ESLint and Svelte Check (strict TypeScript);

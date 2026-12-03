@@ -15,7 +15,11 @@ needs_samtools = needs_tools("samtools")
 def _saved_bins(folder: Path) -> list[dict[str, str]]:
     """The rows of the one bins TSV report in ``folder``."""
     (report,) = folder.glob("*_coverage_bins.tsv")
-    lines = [ln for ln in report.read_text().splitlines() if not ln.startswith("#")]
+    lines = [
+        ln
+        for ln in report.read_text(encoding="utf-8").splitlines()
+        if not ln.startswith("#")
+    ]
     return list(csv.DictReader(lines, delimiter="\t"))
 
 

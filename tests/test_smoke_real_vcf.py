@@ -112,7 +112,7 @@ class TestVcfTrioSmoke:
             ("FATHER", "0/0", self.dad_vcf),
         ]:
             raw = p.replace(".gz", "")
-            with open(raw, "w") as f:
+            with open(raw, "w", encoding="utf-8") as f:
                 f.write(
                     f"{vcf_header}\t{n}\nchrM\t100\t.\tA\tG\t100\tPASS\t.\tGT\t{gt}\n"
                 )

@@ -61,7 +61,7 @@ SV_INFO = ("SVTYPE", "SVLEN")
 def fetch(outdir: Path, names: list[str]) -> None:
     from wgsextract_cli.core.ref_library.downloads import download_file
 
-    manifest = json.loads(MANIFEST.read_text())
+    manifest = json.loads(MANIFEST.read_text(encoding="utf-8"))
     outdir.mkdir(parents=True, exist_ok=True)
     for asset in manifest["assets"] + manifest["truth"]:
         if names and asset["name"] not in names:
@@ -150,6 +150,7 @@ def _truth(url: str, window: tuple[int, int]) -> list[str]:
         ["bcftools", "view", "-H", "-r", region, url],
         capture_output=True,
         text=True,
+        encoding="utf-8",
         check=True,
     ).stdout
     rows = []
@@ -178,7 +179,9 @@ def _window_files(
     outdir.mkdir(parents=True, exist_ok=True)
     sequence = pysam.FastaFile(ref).fetch(CONTIG, lo, hi).upper()
     lines = [sequence[i : i + 60] for i in range(0, len(sequence), 60)]
-    (outdir / "ref.fa").write_text(f">{CONTIG}\n" + "\n".join(lines) + "\n")
+    (outdir / "ref.fa").write_text(
+        f">{CONTIG}\n" + "\n".join(lines) + "\n", encoding="utf-8"
+    )
     with gzip.GzipFile(outdir / "reads.fastq.gz", "wb", mtime=0) as handle:
         reads = _trimmed_reads(cram, ref, window, modifications)
         handle.write("".join(reads).encode())
@@ -187,7 +190,9 @@ def _window_files(
 def _write_provenance(outdir: Path, provenance: dict[str, object]) -> None:
     files = sorted(p for p in outdir.iterdir() if p.name != "provenance.json")
     provenance["sha256"] = {p.name: _sha256(p) for p in files}
-    (outdir / "provenance.json").write_text(json.dumps(provenance, indent=2) + "\n")
+    (outdir / "provenance.json").write_text(
+        json.dumps(provenance, indent=2) + "\n", encoding="utf-8"
+    )
     for p in files:
         print(f"{p}: {p.stat().st_size} bytes")
 
@@ -221,7 +226,9 @@ def fixture(cram: str, ref: str) -> None:
         ("truth_small.vcf", SMALL_TRUTH_URL),
         ("truth_sv.vcf", SV_TRUTH_URL),
     ):
-        (FIXTURE / name).write_text("\n".join(header + _truth(url, WINDOW)) + "\n")
+        (FIXTURE / name).write_text(
+            "\n".join(header + _truth(url, WINDOW)) + "\n", encoding="utf-8"
+        )
 
     provenance = {
         "sample": "HG002 (GIAB NA24385)",
@@ -247,7 +254,9 @@ def phasing_fixture(cram: str, ref: str) -> None:
         "#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\tFORMAT\tHG002",
     ]
     truth = _truth(PHASED_TRUTH_URL, PHASING_WINDOW)
-    (PHASING_FIXTURE / "truth_phased.vcf").write_text("\n".join(header + truth) + "\n")
+    (PHASING_FIXTURE / "truth_phased.vcf").write_text(
+        "\n".join(header + truth) + "\n", encoding="utf-8"
+    )
     provenance = {
         "sample": "HG002 (GIAB NA24385)",
         "reads": _read_provenance("modification tags dropped"),
