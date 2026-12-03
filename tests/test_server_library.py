@@ -149,6 +149,25 @@ def test_2004_browse_lists_only_explicit_roots_and_supported_files(
         assert client.request("GET", f"/browse?root={root['root']}&root=")[0] == 400
 
 
+def test_2004_browse_keeps_case_distinct_roots_separate(tmp_path: Path) -> None:
+    upper, lower = tmp_path / "Data", tmp_path / "data"
+    upper.mkdir()
+    if lower.exists():
+        pytest.skip("The test directory is on a case-insensitive filesystem")
+    lower.mkdir()
+    (upper / "upper.bam").touch()
+    (lower / "lower.bam").touch()
+
+    with _serve(tmp_path, [upper, lower], browse_roots=[upper, lower]) as client:
+        status, roots = client.request("GET", "/browse")
+        assert status == 200
+        by_name = {entry["name"]: entry["root"] for entry in roots["entries"]}
+        for root, genome in (("Data", "upper.bam"), ("data", "lower.bam")):
+            status, body = client.request("GET", _browse_path(by_name[root]))
+            assert status == 200
+            assert [entry["name"] for entry in body["entries"]] == [genome]
+
+
 def test_2004_browse_and_register_reject_escapes_without_leaking_paths(
     client: Client, tmp_path: Path, work: Path
 ) -> None:
