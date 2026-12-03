@@ -34,6 +34,7 @@ from wgsextract_cli.core.alignment.memory import MappingMemory as MappingMemory
 from wgsextract_cli.core.alignment.read_counts import AlignmentSample as AlignmentSample
 from wgsextract_cli.core.alignment.read_counts import UnpairedSample as UnpairedSample
 from wgsextract_cli.core.config import settings as settings
+from wgsextract_cli.core.execution_context import bound
 from wgsextract_cli.core.utils import WGSExtractError as WGSExtractError
 from wgsextract_cli.core.utils import run_command as run_command
 
@@ -101,10 +102,10 @@ def test_realign_bam_to_new_reference(tmp_path, genome_and_ref):
     outdir = tmp_path / "out"
 
     events = []
-    realign_api(
-        _args(source, ref=ref, outdir=str(outdir), sample="Ann", no_preflight=False),
-        progress=events.append,
-    )
+    with bound(progress=events.append):
+        realign.run(
+            _args(source, ref=ref, outdir=str(outdir), sample="Ann", no_preflight=False)
+        )
 
     out = outdir / "x_aligned.bam"
     assert (outdir / "x_aligned.bam.bai").is_file()
