@@ -105,6 +105,13 @@ an explicit documentation click goes through the desktop's
 consent-gated `/api/docs/open` with an exact public URL allowlist.
 Long-running job state belongs to the data layer, not a particular route.
 
+The Next genome viewer entry opens the desktop host's existing `/viewer`
+document in the same window. IGV, track checks and scoped file grants are
+shared with Classic; Next does not put sample paths or credentials in its
+viewer link. The local Next theme and a fixed Back link identify the
+handoff. Phone access only explains the planned pairing safeguards until
+the desktop has a separate gateway and scoped per-device authorization.
+
 Next’s English preview strings are isolated in a small catalog. Before real
 Library ships, extract matching keys from `gui/resources/BuiltinStrings` at
 build time and seed a Next namespace in the same TOML catalogs for new copy;
