@@ -149,6 +149,12 @@ starts the same synthetic demo; `just gui-web --ui next` opens a browser too.
 The mock intentionally does not write desktop preferences; a regular classic
 web run uses the persisted desktop-development setting and built assets.
 
+For guided DNA exports, pass `--mock-guided` to the Next dev launcher. It
+adds same-origin microarray submissions to the loopback mock only. The form
+checks the operation schema before enabling submission and sends
+`download: false`. Running against real genomes requires the authenticated
+desktop bridge; the mock does not read or write genome files.
+
 ## Test plan
 
 `just gui-lint` runs ESLint and Svelte Check (strict TypeScript);

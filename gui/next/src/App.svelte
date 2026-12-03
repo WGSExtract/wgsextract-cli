@@ -4,6 +4,9 @@
   import { Monitor, Plus, Wrench } from "@lucide/svelte";
   import Sidebar from "./Sidebar.svelte";
   import GenomeTable from "./GenomeTable.svelte";
+  import DnaTest from "./guided/DnaTest.svelte";
+  import type { DnaSubmission } from "./guided/dna-test.ts";
+  import { guidedRoute } from "./guided/operations.ts";
   import { diskSize, readLibrary, watchJob, type Disk, type GenomeFile, type JobUpdate, type Person } from "./library.ts";
   import { text } from "./strings.ts";
 
@@ -22,8 +25,11 @@
   let updateError = $state(false);
   let main: HTMLElement;
   const watchers = new SvelteMap<string, () => void>();
+  const dnaSubmissions = new SvelteMap<string, DnaSubmission>();
   const scope = new AbortController();
   const selection = $derived(people.find((person) => route === `person/${encodeURIComponent(person.id)}`));
+  const guided = $derived(guidedRoute(route));
+  const guidedPerson = $derived(people.find((person) => encodeURIComponent(person.id) === guided?.personId));
   const settings = $derived(route === "settings");
   const files = $derived(people.flatMap((person) => person.files).concat(unassigned));
   const needsFix = $derived(files.filter((file) => file.status === "needs_fix").length);
@@ -42,7 +48,7 @@
 
   $effect(() => {
     document.documentElement.dataset.theme = theme === "system" ? (systemDark ? "dark" : "light") : theme;
-    document.title = `${settings ? text.settings : selection?.name ?? text.library} · ${text.title}`;
+    document.title = `${guided ? text.dnaTest : settings ? text.settings : selection?.name ?? text.library} · ${text.title}`;
   });
 
   async function load(showLoading = true) {
@@ -123,7 +129,9 @@
   </header>
   <main id="main" tabindex="-1" bind:this={main}>
     {#if updateError}<p role="alert">{text.updateFailed}</p>{/if}
-    {#if settings}
+    {#if guided}
+      {#key route}<DnaTest person={guidedPerson} submissions={dnaSubmissions} />{/key}
+    {:else if settings}
       <h1>{text.settings}</h1>
       {#if !demo}
         <div class="settings">
@@ -138,6 +146,7 @@
         <div>
           {#if selection}<a class="back" href="#library">{text.allPeople}</a>{/if}
           <h1>{selection?.name ?? text.library}</h1>
+          <a class="back" href={selection ? `#dna-test/${encodeURIComponent(selection.id)}` : "#dna-test"}>{text.dnaTest}</a>
           {#if demo && loadState === "ready"}
             <p>{selection ? (selection.note ?? "") : `${text.counts(people.length, files.length)} ${text.libraryHelp}`}</p>
           {/if}

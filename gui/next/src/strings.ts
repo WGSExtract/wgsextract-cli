@@ -1,6 +1,7 @@
 // Preview catalog. See ARCHITECTURE.md for the translation handoff.
 export const text = {
   library: "Library",
+  dnaTest: "DNA-test files",
   title: "WGS Extract",
   people: "People",
   jobs: "Jobs",
