@@ -172,3 +172,52 @@ def test_list_includes_wgsextract_cli_first_as_mandatory(host, capsys):
     assert first["status"] == "installed"
     assert first["version"] == f"wgsextract {__version__}"
     assert not first["can_install"] and not first["can_uninstall"]
+
+
+def test_deps_list_reports_offline_download_sizes_from_pixi_lock_and_catalog(
+    tmp_path,
+):
+    from wgsextract_cli.core import optional_tools
+    from wgsextract_cli.core.pixi_lock import read_locked_environment_sizes
+
+    lock = tmp_path / "pixi.lock"
+    lock.write_text(
+        "version: 7\n"
+        "environments:\n"
+        "  default:\n"
+        "    packages:\n"
+        "      osx-arm64:\n"
+        "      - conda: https://example.org/a-1.0-0.conda\n"
+        "      - conda: https://example.org/b-1.0-0.conda\n"
+        "  gatk:\n"
+        "    packages:\n"
+        "      osx-arm64:\n"
+        "      - conda: https://example.org/gatk-4.6-0.conda\n"
+        "packages:\n"
+        "- conda: https://example.org/a-1.0-0.conda\n"
+        "  size: 100000000\n"
+        "- conda: https://example.org/b-1.0-0.conda\n"
+        "  size: 250000000\n"
+        "- conda: https://example.org/gatk-4.6-0.conda\n"
+        "  size: 583000000\n",
+        encoding="utf-8",
+    )
+    sizes = read_locked_environment_sizes(lock)
+    assert sizes == {
+        ("default", "osx-arm64"): 350_000_000,
+        ("gatk", "osx-arm64"): 583_000_000,
+    }
+
+    discvr = optional_tools.tool_row(
+        {
+            "name": "discvrseq",
+            "path": None,
+            "runtime": None,
+            "version": None,
+            "alt_env": None,
+        },
+        "optional",
+    )
+    assert discvr["download_size"] == "~419 MB"
+    unavail = optional_tools.unavailable_row("sambamba")
+    assert unavail["download_size"] is None

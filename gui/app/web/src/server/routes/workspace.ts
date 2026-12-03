@@ -4,6 +4,7 @@ import { HttpError } from "../errors.js";
 import { streamNDJSON } from "../ndjson.js";
 import { optionalString } from "../request-bodies.js";
 import { systemOpener } from "../result-paths.js";
+import { computeStorageSummary } from "../storage-usage.js";
 import { assertCurrentUsersWorkspace, workspaceMoveRevision } from "../users-workspace.js";
 import { withWorkspaceMove, withWorkspaceUse } from "../workspace-activity.js";
 import type { WorkspaceMoveTarget } from "../workspace-move.js";
@@ -34,6 +35,15 @@ export function workspaceRoutes(context: RequestHandlerContext): PostRoutes {
         "/api/open-bundle-workspace": jsonRoute(context, async () => {
             await openPath(context.bundleRoot, context.runProcess);
             return { ok: true };
+        }),
+        "/api/storage/summary": jsonRoute(context, async (body) => {
+            const rawFolders = body.folders && typeof body.folders === "object" && !Array.isArray(body.folders)
+                ? body.folders as Record<string, unknown>
+                : {};
+            const folders = Object.fromEntries(
+                Object.entries(rawFolders).filter(([, value]) => typeof value === "string") as [string, string][],
+            );
+            return computeStorageSummary(context.bundleRoot, folders);
         }),
         "/api/workspace-location/move": async (request, response) => {
             const body = await readBody(request, context);

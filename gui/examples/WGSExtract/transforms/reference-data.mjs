@@ -4,6 +4,7 @@
 import { readdirSync, statSync } from "node:fs";
 import path from "node:path";
 
+import { formatDiskBytes, recursiveDirectoryBytes } from "./disk-usage.mjs";
 import { formatProvenanceTooltip } from "./tooltip-format.mjs";
 
 const PROVENANCE = {
@@ -318,7 +319,9 @@ export function items(document) {
     ];
     rows.sort((a, b) => Number(a.status === "missing") - Number(b.status === "missing")
         || a.title.localeCompare(b.title, "en", { sensitivity: "base" }));
-    return { items: rows, displayPaths: { ref_path: refRoot } };
+    const storageBytes = recursiveDirectoryBytes(refRoot, { excludeNames: new Set(["genomes"]) });
+    const facts = [{ label: "Storage used", value: formatDiskBytes(storageBytes, { showZero: true }) }];
+    return { items: rows, facts, displayPaths: { ref_path: refRoot } };
 }
 
 function annotationRow(id, name, buildsMap, version, build, usedFor, downloadSize) {
@@ -416,19 +419,4 @@ function directoryBytes(dirPath) {
     } catch {
         return 0;
     }
-}
-
-function formatDiskBytes(bytes) {
-    if (!Number.isFinite(bytes) || bytes <= 0) return "";
-    const units = [
-        [1024 ** 3, "GB"],
-        [1024 ** 2, "MB"],
-        [1024, "KB"],
-    ];
-    for (const [scale, label] of units) {
-        if (bytes >= scale) {
-            return `${(bytes / scale).toFixed(1)} ${label}`;
-        }
-    }
-    return `${bytes} B`;
 }

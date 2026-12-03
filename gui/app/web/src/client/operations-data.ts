@@ -3,7 +3,7 @@ import { api, ApiResponseError } from "./api.js";
 import { errorMessage } from "./model.js";
 import { scheduleRender } from "./rerender.js";
 import { state } from "./state.js";
-import type { ActionReference, ActionSpec, CommandContext, DataSourceError, DataSourcePayload, FileStateResponse, ManifestLocation, PrecheckResult } from "../../../shared/types.js";
+import type { ActionReference, ActionSpec, CommandContext, DataSourceError, DataSourcePayload, FileStateResponse, ManifestLocation, PrecheckResult, StorageSummaryResponse } from "../../../shared/types.js";
 
 const precheckLabelKeys = [
     "actionPrecheckDiskSpaceTitle",
@@ -25,6 +25,43 @@ let dataSourceGeneration = 0;
 const keyGenerations = new Map<string, number>();
 const sourcePages = new Map<string, string>();
 
+let storageSummaryGeneration = 0;
+
+export function clearStorageSummaryCache() {
+    storageSummaryGeneration += 1;
+    state.storageSummary = null;
+    state.storageSummaryKey = "";
+    state.loadingStorageSummary = false;
+}
+
+export function ensureStorageSummary(folders: Record<string, string>) {
+    const key = JSON.stringify([state.usersWorkspacePath, Object.entries(folders).sort(([a], [b]) => a.localeCompare(b))]);
+    if (state.storageSummaryKey === key && (state.storageSummary || state.loadingStorageSummary)) {
+        return;
+    }
+    if (state.setupRun?.status === "running") {
+        return;
+    }
+    state.storageSummaryKey = key;
+    state.loadingStorageSummary = true;
+    const generation = storageSummaryGeneration;
+    api<StorageSummaryResponse>("/api/storage/summary", { method: "POST", body: { folders } })
+        .then((summary) => {
+            if (generation === storageSummaryGeneration && state.storageSummaryKey === key) {
+                state.storageSummary = summary;
+            }
+        })
+        .catch(() => {
+            // Keep UI responsive if the storage scan fails.
+        })
+        .finally(() => {
+            if (generation === storageSummaryGeneration && state.storageSummaryKey === key) {
+                state.loadingStorageSummary = false;
+                scheduleRender();
+            }
+        });
+}
+
 export function clearDataSourceCache() {
     dataSourceGeneration += 1;
     keyGenerations.clear();
@@ -32,6 +69,7 @@ export function clearDataSourceCache() {
     state.dataSourcePayloads.clear();
     state.dataSourceErrors.clear();
     state.loadingDataSources.clear();
+    clearStorageSummaryCache();
 }
 
 /** Drops the cached results (and errors and loads under way) of the data sources `drop` picks, so they load again. */

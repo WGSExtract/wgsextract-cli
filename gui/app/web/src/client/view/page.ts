@@ -13,7 +13,7 @@ import { matrixClaims } from "./checkbox-matrix.js";
 import { renderControls } from "./controls.js";
 import { pageSetupErrors, renderDataSourceError, reportDataSourceSetupError, type ReportSetupRequired } from "./data-source-error.js";
 import { renderDisclosureHeader } from "./section-header.js";
-import { renderSetupStatusSection, renderStandardOptionsAccessory } from "./settings.js";
+import { renderSettingsStorageSection, renderSetupStatusSection, renderStandardOptionsAccessory } from "./settings.js";
 import { renderSettingFolderMoveDialog, renderWorkspaceLocationRows } from "./workspace-location.js";
 
 export function renderPage(page: BundlePage, invocations: ActionInvocations = new Map()) {
@@ -25,7 +25,7 @@ export function renderPage(page: BundlePage, invocations: ActionInvocations = ne
     return `
     <article>
       ${renderPageHeader(page)}
-      ${page.id === "settings" ? `${renderSetupStatusSection()}${renderStandardOptionsAccessory()}` : ""}
+      ${page.id === "settings" ? `${renderSettingsStorageSection()}${renderSetupStatusSection()}${renderStandardOptionsAccessory()}` : ""}
       <div class="sections">
         ${setupErrors.render()}
         ${sections}

@@ -27,9 +27,9 @@ const depsList = {
     schema: "wgsextract.result/1",
     details: {
         tools: [
-            tool({ name: "samtools", group: "mandatory", status: "installed", path: "/env/bin/samtools", runtime: "pixi", version: "samtools 1.24" }),
-            tool({ name: "fastp", status: "installed", path: "/env/bin/fastp", runtime: "pixi", version: "fastp 1.4.0", preinstalled: true }),
-            tool({ name: "gatk", environment: "gatk", environment_tools: ["gatk"], can_install: true }),
+            tool({ name: "samtools", group: "mandatory", status: "installed", path: "/env/bin/samtools", runtime: "pixi", version: "samtools 1.24", download_size: "~354 MB" }),
+            tool({ name: "fastp", status: "installed", path: "/env/bin/fastp", runtime: "pixi", version: "fastp 1.4.0", preinstalled: true, download_size: "~354 MB" }),
+            tool({ name: "gatk", environment: "gatk", environment_tools: ["gatk"], can_install: true, download_size: "~583 MB" }),
             tool({
                 name: "sniffles", status: "installed", path: "pixi run -e pacbio sniffles", runtime: "pixi", alt_env: "pacbio",
                 version: "Sniffles2 2.6", environment: "pacbio", environment_tools: ["pbmm2", "pbsv", "sniffles"], can_uninstall: true,
@@ -79,6 +79,9 @@ test("each Tools row shows its status, whether it is mandatory, and where it com
     assert.deepEqual(rows.gatk.tags.map((tag) => tag.title), ["optional"]);
     assert.equal(rows.samtools.values.details, "samtools 1.24");
     assert.equal(rows.fastp.values.environment, "default");
+    assert.equal(rows.samtools.values.size, "~354 MB");
+    assert.equal(rows.gatk.values.size, "~583 MB");
+    assert.equal(rows.sambamba.values.size, "");
     assert.equal(rows.sambamba.values.details, "sambamba isn't available on Windows: only Linux uses it.");
     // The uninstall confirmation names every tool the environment takes with it.
     assert.equal(rows.sniffles.values.environmentTools, "pbmm2, pbsv, sniffles");

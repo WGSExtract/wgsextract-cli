@@ -88,6 +88,113 @@ def cached_locked_packages(
     return read_locked_packages(path)
 
 
+@lru_cache(maxsize=8)
+def cached_locked_environment_sizes(
+    path: Path, stamp: FileStamp
+) -> dict[tuple[str, str], int]:
+    return read_locked_environment_sizes(path)
+
+
+def read_locked_environment_sizes(path: Path) -> dict[tuple[str, str], int]:
+    """Total compressed package download bytes per (environment, platform) in a Pixi v7 lockfile."""
+    try:
+        lines = path.read_text(encoding="utf-8").splitlines()
+    except OSError:
+        return {}
+    if not lines or lines[0].strip() != "version: 7":
+        return {}
+    env_packages: dict[tuple[str, str], list[tuple[str, str]]] = {}
+    pkg_sizes: dict[tuple[str, str], int] = {}
+    section: str | None = None
+    current_env: str | None = None
+    current_platform: str | None = None
+    current_pkg: tuple[str, str] | None = None
+    for line in lines:
+        if line == "environments:":
+            section = "environments"
+            continue
+        if line == "packages:":
+            section = "packages"
+            continue
+        if section == "environments":
+            if (
+                line.startswith("  ")
+                and not line.startswith("   ")
+                and line.endswith(":")
+            ):
+                current_env = line.strip()[:-1]
+                current_platform = None
+            elif (
+                current_env
+                and line.startswith("      ")
+                and not line.startswith("       ")
+                and line.endswith(":")
+            ):
+                current_platform = line.strip()[:-1]
+                env_packages[(current_env, current_platform)] = []
+            elif current_env and current_platform and line.startswith("      - "):
+                item = line[8:]
+                if item.startswith("conda: "):
+                    env_packages[(current_env, current_platform)].append(
+                        ("conda", item[7:].strip())
+                    )
+                elif item.startswith("pypi: "):
+                    env_packages[(current_env, current_platform)].append(
+                        ("pypi", item[6:].strip())
+                    )
+        elif section == "packages":
+            if line.startswith("- conda: "):
+                current_pkg = ("conda", line[9:].strip())
+            elif line.startswith("- pypi: "):
+                current_pkg = ("pypi", line[8:].strip())
+            elif current_pkg and line.startswith("  size: "):
+                try:
+                    pkg_sizes[current_pkg] = int(line[8:].strip())
+                except ValueError:
+                    pass
+            elif line and not line.startswith(" "):
+                current_pkg = None
+    result: dict[tuple[str, str], int] = {}
+    for key, packages in env_packages.items():
+        total = sum(pkg_sizes.get(pkg, 0) for pkg in packages)
+        if total > 0:
+            result[key] = total
+    return result
+
+
+def locked_environment_download_bytes(env: str, platform: str | None) -> int | None:
+    """Locked download bytes for ``env`` on ``platform`` from the workspace's ``pixi.lock``."""
+    import os
+
+    from wgsextract_cli.core import runtime
+
+    if not platform:
+        return None
+    candidates: list[Path] = []
+    root = runtime.source_checkout_root()
+    if root is not None:
+        candidates.append(root / "pixi.lock")
+    if inherited := os.environ.get("PIXI_PROJECT_MANIFEST"):
+        candidates.append(Path(inherited).parent / "pixi.lock")
+    candidates.append(Path.cwd() / "pixi.lock")
+    lock_path = next((p for p in candidates if p.is_file()), None)
+    if lock_path is None:
+        return None
+    stamp = file_stamp(lock_path)
+    if stamp is None:
+        return None
+    sizes = cached_locked_environment_sizes(lock_path, stamp)
+    platforms = (
+        ("linux-64-cuda", platform)
+        if env == "deepvariant" and platform == "linux-64"
+        else (platform,)
+    )
+    for plat in platforms:
+        if (total := sizes.get((env, plat))) is not None:
+            return total
+    return None
+
+
 def _conda_name(location: str) -> str | None:
     filename = unquote(urlsplit(location).path.rsplit("/", 1)[-1])
     for extension in (".conda", ".tar.bz2"):

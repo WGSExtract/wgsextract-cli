@@ -697,3 +697,81 @@ test("checkboxMatrix serializes overlapping bulk updates and keeps installed fix
     assert.ok(Array.isArray(action.disabledWhen) && action.disabledWhen.length > 0, `${action.id} should declare disabledWhen`);
   }
 });
+
+test("library list row actions keep disabled notes in tooltips instead of duplicating them under Actions buttons", async () => {
+  const { state, renderLibraryList } = await clientView();
+  state.labels.libraryTagLabels = { mandatory: "Mandatory", "pre-installed": "Pre-Installed", optional: "Optional" };
+  state.labels.libraryStatusLabels = { installed: "Installed", missing: "Missing", unavailable: "Not Available" };
+  const control = {
+    id: "tools", kind: "libraryList", label: "Tools",
+    columns: [{ id: "name", title: "Tool" }, { id: "details", title: "Version or note" }],
+    rows: [
+      { id: "java", title: "java", status: "installed", tags: [{ id: "pre-installed", title: "pre-installed" }], values: { name: "java", details: "openjdk 21", action: "" } },
+      { id: "bonefish", title: "bonefish", status: "missing", tags: [{ id: "optional", title: "optional" }], values: { name: "bonefish", details: "Install bonefish manually.", note: "Install bonefish manually.", action: "manual" } },
+      { id: "sambamba", title: "sambamba", status: "unavailable", tags: [{ id: "optional", title: "optional" }], values: { name: "sambamba", details: "Linux only.", note: "Linux only.", action: "unavailable" } },
+    ],
+    rowActions: [
+      { id: "tool-manual", title: "Install it yourself", tooltip: "Install it yourself.", disabledTooltip: "{{row.note}}", visibleWhen: [{ placeholder: "row.action", equals: "manual" }], disabledWhen: [{ placeholder: "row.action", equals: "manual" }] },
+      { id: "tool-unavailable", title: "Not available", tooltip: "Not available here.", disabledTooltip: "{{row.note}}", visibleWhen: [{ placeholder: "row.action", equals: "unavailable" }], disabledWhen: [{ placeholder: "row.action", equals: "unavailable" }] },
+    ],
+  };
+  const html = renderLibraryList(control, {}, { pageID: "tools", sectionID: "tool-management" });
+  assert.match(html, />Pre-Installed</);
+  assert.match(html, />Not Available</);
+  assert.doesNotMatch(html, /class="action-status"/);
+  assert.match(html, /data-tooltip="Install it yourself\.\nInstall bonefish manually\."/);
+  assert.match(html, /data-tooltip="Not available here\.\nLinux only\."/);
+  assert.match(html, /<span id="action-status-[^"]+" hidden>Install bonefish manually\.<\/span>/);
+  assert.match(html, /<span id="action-status-[^"]+" hidden>Linux only\.<\/span>/);
+});
+
+test("Settings renders storage summary and per-folder size badges next to movable workspace folders", async () => {
+  const { state } = await clientView();
+  const { renderSettingsStorageSection } = await import("../dist/web/src/client/view/settings.js");
+  const { renderWorkspaceLocationRows } = await import("../dist/web/src/client/view/workspace-location.js");
+  const { renderConfigSetting } = await import("../dist/web/src/client/view/config-editor.js");
+  const { mkdtempSync, mkdirSync, writeFileSync, rmSync } = await import("node:fs");
+  const { tmpdir } = await import("node:os");
+  const path = await import("node:path");
+  const { directorySizeBytes } = await import("../dist/web/src/server/storage-usage.js");
+
+  const tempRoot = mkdtempSync(path.join(tmpdir(), "wgse-storage-"));
+  try {
+    mkdirSync(path.join(tempRoot, "sub"));
+    writeFileSync(path.join(tempRoot, "a.bin"), Buffer.alloc(2048));
+    writeFileSync(path.join(tempRoot, "sub", "b.bin"), Buffer.alloc(1024));
+    assert.equal(await directorySizeBytes(tempRoot), 3072);
+    assert.equal(await directorySizeBytes(tempRoot, [path.join(tempRoot, "sub")]), 2048);
+  } finally {
+    rmSync(tempRoot, { recursive: true, force: true });
+  }
+
+  state.storageSummary = {
+    appData: { path: "/app-data", bytes: 10 * 1024 ** 2 },
+    runtime: { path: "/runtime/.pixi", bytes: 2 * 1024 ** 3 },
+    workspace: { path: "/users/wgs-extract", bytes: 512 * 1024 ** 2 },
+    totalBytes: 2 * 1024 ** 3 + 522 * 1024 ** 2,
+    folders: {
+      reference_library: { path: "/users/wgs-extract/reference", bytes: 256 * 1024 ** 2 },
+    },
+  };
+  state.storageSummaryKey = JSON.stringify([state.usersWorkspacePath, []]);
+  state.workspaceLocation = { workspaceRoot: "/users/wgs-extract", defaultRoot: "/users/wgs-extract", usingDefault: true };
+
+  const summaryHtml = renderSettingsStorageSection();
+  assert.match(summaryHtml, /Storage Used/);
+  assert.match(summaryHtml, /2\.5 GB/);
+  assert.match(summaryHtml, /10\.0 MB/);
+  assert.match(summaryHtml, /2\.0 GB/);
+  assert.match(summaryHtml, /512\.0 MB/);
+
+  const wsHtml = renderWorkspaceLocationRows();
+  assert.match(wsHtml, /data-workspace-storage-size>512\.0 MB</);
+
+  const settingHtml = renderConfigSetting(
+    { id: "wgs_settings", kind: "configEditor", label: "Settings" },
+    { id: "ref_path", key: "reference_library", label: "Reference Data Library", kind: "path", moveContents: true },
+    { pageID: "settings", sectionID: "settings-paths" },
+  );
+  assert.match(settingHtml, /data-folder-storage-size="reference_library"[^>]*>256\.0 MB</);
+});

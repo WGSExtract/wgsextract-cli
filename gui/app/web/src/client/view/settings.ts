@@ -6,11 +6,53 @@ import { renderAppUpdateStepStatus } from "./setup-app-update.js";
 import { renderSetupNetworkControls } from "./setup-network.js";
 import { renderDisclosureHeader } from "./section-header.js";
 import { explicitSectionExpansion } from "../section-expansion.js";
-import { formatDurationMs } from "../../../../shared/rendering.js";
+import { configEditorControls, configValueKey, formatDurationMs, formatStorageBytes } from "../../../../shared/rendering.js";
+import { ensureStorageSummary } from "../operations.js";
 import { setupStepsForPlatform } from "../../../../shared/setup-platforms.js";
 import { isSetupStepKind, setupStepKindLabelKeys } from "../../../../shared/setup-step-kinds.js";
 import type { LocalizedOption, SetupRun, SetupStep, SetupStepResult } from "../../../../shared/types.js";
 import { effectiveNetworkMode } from "../../../../shared/network-settings.js";
+
+export function renderSettingsStorageSection() {
+  const folders = movableSettingsFolders();
+  ensureStorageSummary(folders);
+  const summary = state.storageSummary;
+  const title = state.labels.storageSummaryTitle ?? "Storage Used";
+  const facts = summary
+    ? [
+        [state.labels.storageTotalLabel ?? "Total", formatStorageBytes(summary.totalBytes), ""],
+        [state.labels.storageAppDataLabel ?? "GUI App Data", formatStorageBytes(summary.appData.bytes), summary.appData.path],
+        [state.labels.storageRuntimeLabel ?? "Pixi & CLI", formatStorageBytes(summary.runtime.bytes), summary.runtime.path],
+        [state.labels.storageWorkspaceLabel ?? "Users Workspace", formatStorageBytes(summary.workspace.bytes), summary.workspace.path],
+      ]
+    : [];
+  return `
+    <section class="card storage-summary-card">
+      <header class="section-header">
+        <h3>${renderIconTitle(title, "internaldrive", undefined, "💽")}</h3>
+      </header>
+      ${summary
+        ? `<dl class="library-facts">${facts.map(([label, value, folderPath]) => `<div${folderPath ? ` data-tooltip="${escapeAttribute(folderPath)}"` : ""}><dt>${escapeHTML(label)}</dt><dd>${escapeHTML(value)}</dd></div>`).join("")}</dl>`
+        : `<p class="muted">${escapeHTML(state.labels.storageCalculatingLabel ?? "Calculating...")}</p>`}
+    </section>
+  `;
+}
+
+function movableSettingsFolders(): Record<string, string> {
+  const folders: Record<string, string> = {};
+  for (const control of configEditorControls(state.manifest ?? {})) {
+    for (const setting of control.settings ?? []) {
+      if (setting.kind === "path" && setting.moveContents === true) {
+        const key = setting.key ?? setting.id;
+        const value = String(state.configValues[configValueKey(control, setting)] ?? setting.value ?? "").trim();
+        if (key && value) {
+          folders[key] = value;
+        }
+      }
+    }
+  }
+  return folders;
+}
 
 export function renderSetupStatusSection() {
   const steps = setupStepsForPlatform(state.manifest?.setup?.steps ?? []);

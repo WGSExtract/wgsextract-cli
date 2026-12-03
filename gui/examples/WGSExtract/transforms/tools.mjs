@@ -9,6 +9,9 @@
 // version, so the page gives its data source 300 seconds (half a minute on
 // Windows, more on a first start).
 
+import path from "node:path";
+
+import { formatDiskBytes, recursiveDirectoryBytes } from "./disk-usage.mjs";
 import { formatProvenanceTooltip } from "./tooltip-format.mjs";
 
 const HTSLIB_META = {
@@ -367,7 +370,52 @@ export function items(document) {
     if (!Array.isArray(tools)) {
         throw new Error("wgsextract deps list printed no tool list.");
     }
-    return { items: [...tools].sort(compareTools).map(row), facts: hostFacts(document.details.host) };
+    const facts = hostFacts(document.details.host);
+    const storage = installedToolsStorage(tools);
+    if (storage) {
+        facts.push({ label: "Tools storage", value: storage });
+    }
+    return { items: [...tools].sort(compareTools).map(row), facts };
+}
+
+/** Installed disk usage across the CLI's Pixi tool environments and managed jartools. */
+function installedToolsStorage(tools) {
+    const envRoots = new Set();
+    const toolEnvs = new Set(["default"]);
+    const jarPaths = new Set();
+    for (const tool of tools) {
+        if (tool.environment && tool.environment !== "jartools") {
+            toolEnvs.add(tool.environment);
+        }
+        const toolPath = typeof tool.path === "string" ? tool.path : "";
+        if (!toolPath) continue;
+        const envsMatch = /^(.+?[\\/]\.pixi[\\/]envs)[\\/]/i.exec(toolPath);
+        if (envsMatch?.[1]) {
+            envRoots.add(envsMatch[1]);
+        } else if (tool.environment === "jartools") {
+            const jarDir = path.dirname(toolPath);
+            jarPaths.add(path.basename(jarDir) === "bin" ? path.dirname(path.dirname(jarDir)) : jarDir);
+        }
+    }
+    let defaultBytes = 0;
+    let optionalBytes = 0;
+    for (const envsRoot of envRoots) {
+        for (const env of toolEnvs) {
+            const bytes = recursiveDirectoryBytes(path.join(envsRoot, env));
+            if (env === "default") defaultBytes += bytes;
+            else optionalBytes += bytes;
+        }
+    }
+    for (const jarPath of jarPaths) {
+        optionalBytes += recursiveDirectoryBytes(jarPath);
+    }
+    const total = defaultBytes + optionalBytes;
+    if (total <= 0) return "";
+    const formattedTotal = formatDiskBytes(total);
+    if (defaultBytes > 0 && optionalBytes > 0) {
+        return `${formattedTotal} (default: ${formatDiskBytes(defaultBytes)}, optional: ${formatDiskBytes(optionalBytes)})`;
+    }
+    return formattedTotal;
 }
 
 /** The computer the CLI runs on, shown above the table: what deps list's `host` reports. */
@@ -449,6 +497,7 @@ function row(tool) {
             usedBy: (tool.used_by ?? []).join(","),
             details: installed ? tool.version ?? "" : tool.note ?? "",
             environment: source(tool),
+            size: tool.download_size ?? "",
             environmentTools: (tool.environment_tools ?? []).join(", "),
             action: action(tool),
             note: tool.note ?? "",

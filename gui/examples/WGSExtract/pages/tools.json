@@ -40,6 +40,10 @@
             {
               "id": "environment",
               "title": "columns.tools.tool-management.tools.environment.title"
+            },
+            {
+              "id": "size",
+              "title": "columns.tools.tool-management.tools.size.title"
             }
           ],
           "hideRows": {
@@ -61,6 +65,7 @@
               "usedBy": "{{usedBy}}",
               "details": "{{details}}",
               "environment": "{{environment}}",
+              "size": "{{size}}",
               "environmentTools": "{{environmentTools}}",
               "action": "{{action}}",
               "note": "{{note}}",
