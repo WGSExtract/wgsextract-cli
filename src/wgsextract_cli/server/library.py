@@ -1,0 +1,247 @@
+"""Bounded, read-only inventory of allowed local folders."""
+
+import hashlib
+import math
+import os
+import shutil
+import stat
+import sys
+from collections.abc import Callable
+from pathlib import Path
+from typing import Literal
+
+from wgsextract_cli.core.sample_state import WorkspaceState
+from wgsextract_cli.core.sample_workspace import SampleWorkspace
+from wgsextract_cli.core.sample_workspace_format import WORKSPACE_FILE, read_workspace
+
+from .operations import PathGuard
+from .transport import Library, LibraryDisk, LibraryDisks, LibraryFile, LibraryPerson
+
+FileKind = Literal["BAM", "CRAM", "VCF", "gVCF", "FASTQ", "RAW"]
+MAX_DEPTH = 8
+MAX_ENTRIES = 20_000
+MAX_FILES = 2_000
+MAX_WORKSPACE_BYTES = 1 << 20
+_SUFFIXES: tuple[tuple[FileKind, tuple[str, ...]], ...] = (
+    ("BAM", (".bam",)),
+    ("CRAM", (".cram",)),
+    ("gVCF", (".g.vcf", ".g.vcf.gz", ".g.vcf.bgz", ".gvcf", ".gvcf.gz", ".gvcf.bgz")),
+    ("VCF", (".vcf", ".vcf.gz", ".vcf.bgz")),
+    ("FASTQ", (".fastq", ".fq", ".fastq.gz", ".fq.gz", ".fastq.bgz", ".fq.bgz")),
+    ("RAW", (".raw", ".raw.gz")),
+)
+
+
+def _id(path: Path) -> str:
+    # Distinct filesystem entries can differ only by case, even on NTFS.
+    return hashlib.sha256(os.fsencode(path)).hexdigest()
+
+
+def _visible(name: str) -> bool:
+    name = name.lower()
+    return not (
+        name.startswith((".", "~", "tmp-", "tmp_", "temp-", "temp_"))
+        or name.endswith(("~", ".tmp", ".part", ".partial"))
+        or name in {"tmp", "temp"}
+        or any(marker in name for marker in (".tmp.", ".part.", ".partial.", ".temp."))
+    )
+
+
+def _read_head(path: Path) -> bytes:
+    with path.open("rb") as stream:
+        return stream.read(4096)
+
+
+def _kind(
+    path: Path, read_head: Callable[[Path], bytes] = _read_head
+) -> FileKind | None:
+    name = path.name.lower()
+    for kind, suffixes in _SUFFIXES:
+        if name.endswith(suffixes):
+            return kind
+    if path.suffix.lower() not in {".txt", ".csv", ".tsv", ".zip"}:
+        return None
+    if name.endswith(".zip"):
+        return (
+            "RAW"
+            if name.startswith(
+                ("genome_", "23andme", "ancestrydna", "myheritage", "ftdna")
+            )
+            else None
+        )
+    head = read_head(path).lower()
+    if any(vendor in head for vendor in (b"23andme", b"ancestrydna", b"myheritage")):
+        return "RAW"
+    for line in head.splitlines():
+        columns = line.replace(b'"', b"").lstrip(b"# ").replace(b",", b"\t").split()
+        if {b"rsid", b"chromosome", b"position"}.issubset(columns) and (
+            b"genotype" in columns or {b"allele1", b"allele2"}.issubset(columns)
+        ):
+            return "RAW"
+    return None
+
+
+def _linked(info: os.stat_result) -> bool:
+    return stat.S_ISLNK(info.st_mode) or bool(
+        getattr(info, "st_file_attributes", 0) & stat.FILE_ATTRIBUTE_REPARSE_POINT
+    )
+
+
+def _workspace(
+    folder: Path, guard: PathGuard, *, read_facts: bool
+) -> tuple[SampleWorkspace, WorkspaceState] | None:
+    workspace = SampleWorkspace(folder)
+    if not guard.allows(workspace.path):
+        return None
+    try:
+        info = workspace.path.lstat()
+    except OSError:
+        return None
+    if _linked(info) or not stat.S_ISREG(info.st_mode):
+        return None
+    doc = (
+        read_workspace(workspace.path)
+        if read_facts and info.st_size <= MAX_WORKSPACE_BYTES
+        else WorkspaceState({})
+    )
+    return workspace, doc
+
+
+def _add_facts(
+    file: LibraryFile, path: Path, workspace: SampleWorkspace, doc: WorkspaceState
+) -> None:
+    build = workspace.fact("build", path, doc=doc)
+    if build and isinstance(build.value, str):
+        file["build"] = build.value
+    depth = workspace.fact("mean_coverage", path, doc=doc)
+    if (
+        depth
+        and isinstance(depth.value, (float, int))
+        and not isinstance(depth.value, bool)
+    ):
+        if 0 <= depth.value <= sys.float_info.max and math.isfinite(depth.value):
+            file["depth"] = float(depth.value)
+    sex = workspace.fact("sex", path, doc=doc)
+    if sex and isinstance(sex.value, str):
+        file["sex"] = sex.value
+
+
+def list_library(
+    guard: PathGuard,
+    *,
+    vcf_paths: dict[str, Path] | None = None,
+    preview_allowed: Callable[[Path], bool] | None = None,
+    preview_exclude: Path | None = None,
+) -> Library:
+    preview = vcf_paths is not None
+    entry_limit = 1_000 if preview else MAX_ENTRIES
+    people: dict[Path, LibraryPerson] = {}
+    seen: set[Path] = set()
+    pending: list[tuple[Path, int, tuple[SampleWorkspace, WorkspaceState] | None]] = [
+        (root, 0, None)
+        for root in sorted(guard.roots, key=lambda p: len(p.parts), reverse=True)
+    ]
+    entries = files = 0
+    truncated = False
+    while pending and entries < entry_limit and files < MAX_FILES:
+        folder, depth, inherited = pending.pop()
+        if preview_exclude is not None and folder.is_relative_to(preview_exclude):
+            continue
+        if preview_allowed is not None and not preview_allowed(folder):
+            truncated = True
+            continue
+        if folder in seen or not guard.allows(folder):
+            continue
+        seen.add(folder)
+        workspace = _workspace(folder, guard, read_facts=not preview) or inherited
+        person_folder = workspace[0].folder if workspace else folder
+        try:
+            with os.scandir(folder) as listing:
+                for entry in listing:
+                    entries += 1
+                    if entries > entry_limit or files >= MAX_FILES:
+                        truncated = True
+                        break
+                    if not _visible(entry.name) or entry.name == WORKSPACE_FILE:
+                        continue
+                    path = folder / entry.name
+                    if preview_allowed is not None and not preview_allowed(path):
+                        truncated = True
+                        continue
+                    try:
+                        if entry.is_symlink() or (
+                            os.name == "nt"
+                            and _linked(entry.stat(follow_symlinks=False))
+                        ):
+                            continue
+                        if entry.is_dir(follow_symlinks=False):
+                            if depth < MAX_DEPTH:
+                                pending.append((path, depth + 1, workspace))
+                            else:
+                                truncated = True
+                            continue
+                        if not entry.is_file(follow_symlinks=False) or not guard.allows(
+                            path
+                        ):
+                            continue
+                        if preview and not path.name.lower().endswith(_SUFFIXES[3][1]):
+                            continue
+                        info = entry.stat(follow_symlinks=False)
+                        if _linked(info) or not stat.S_ISREG(info.st_mode):
+                            continue
+                        kind = _kind(path)
+                        if kind is None:
+                            continue
+                        file = LibraryFile(
+                            id=_id(path),
+                            name=entry.name,
+                            kind=kind,
+                            size_bytes=info.st_size,
+                            status="ready",
+                        )
+                        if vcf_paths is not None:
+                            if kind != "VCF":
+                                continue
+                            vcf_paths[file["id"]] = path
+                        elif workspace:
+                            _add_facts(file, path, *workspace)
+                    except OSError:
+                        truncated |= preview
+                        continue
+                    if person_folder not in people:
+                        people[person_folder] = LibraryPerson(
+                            id=_id(person_folder), name=person_folder.name, files=[]
+                        )
+                    people[person_folder]["files"].append(file)
+                    files += 1
+        except OSError:
+            truncated |= preview
+            continue
+    for person in people.values():
+        person["files"].sort(key=lambda file: (file["name"].casefold(), file["id"]))
+    return Library(
+        people=sorted(people.values(), key=lambda p: (p["name"].casefold(), p["id"])),
+        unassigned=[],
+        truncated=truncated or bool(pending),
+    )
+
+
+def list_disks(guard: PathGuard) -> LibraryDisks:
+    disks: list[LibraryDisk] = []
+    for root in guard.roots:
+        if not guard.allows(root):
+            continue
+        try:
+            usage = shutil.disk_usage(root)
+        except OSError:
+            continue
+        disks.append(
+            LibraryDisk(
+                id=_id(root),
+                name=str(root),
+                free_bytes=usage.free,
+                total_bytes=usage.total,
+                reserved_bytes=0,
+            )
+        )
+    return LibraryDisks(disks=disks)

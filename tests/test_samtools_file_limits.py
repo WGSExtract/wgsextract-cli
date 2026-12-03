@@ -143,6 +143,7 @@ def test_issue1724_tiny_cram_region_can_sort_under_low_limit(tmp_path: Path) -> 
             str(tmp_path / "input_sorted.cram"),
         ],
         text=True,
+        encoding="utf-8",
         timeout=30,
     )
     assert int(result) == 1
@@ -187,17 +188,24 @@ except WGSExtractError as exc:
 subprocess.run([*command, source], check=True)
 """
     args = [sys.executable, "-c", script, str(source), str(output)]
-    refused = subprocess.run([*args, "1M"], capture_output=True, text=True, timeout=30)
+    refused = subprocess.run(
+        [*args, "1M"], capture_output=True, text=True, encoding="utf-8", timeout=30
+    )
     assert refused.returncode != 0
     assert "spill files" in refused.stderr and "ulimit -Sn" in refused.stderr
     assert not output.exists()
 
     sorted_run = subprocess.run(
-        [*args, "4M"], capture_output=True, text=True, timeout=30, check=True
+        [*args, "4M"],
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        timeout=30,
+        check=True,
     )
     assert re.search(r"merging from [1-9]\d* files", sorted_run.stderr)
     stats = subprocess.check_output(
-        ["samtools", "idxstats", str(output)], text=True, timeout=30
+        ["samtools", "idxstats", str(output)], text=True, encoding="utf-8", timeout=30
     )
     assert f"chr1\t100000\t{records}\t0" in stats.splitlines()
     assert output.with_suffix(".bam.bai").is_file()

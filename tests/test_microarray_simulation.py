@@ -71,14 +71,14 @@ def _templates(root: Path) -> None:
     templates = root / "microarray" / "raw_file_templates"
     (templates / "head").mkdir(parents=True)
     (templates / "body").mkdir()
-    (templates / "head" / "23andMe_V3.txt").write_text("# rsid\tchromosome\n")
+    (templates / "head" / "23andMe_V3.txt").write_text("# rsid\tchromosome\n", encoding="utf-8")  # fmt: skip
     (templates / "body" / "23andMe_V3.txt").write_text(
-        "".join(f"{r}\t{CHROM_23ANDME[c]}\t{p}\t\n" for r, c, p in MARKERS)
-    )
-    (templates / "head" / "FTDNA_V2.csv").write_text("RSID,CHROMOSOME\n")
+        "".join(f"{r}\t{CHROM_23ANDME[c]}\t{p}\t\n" for r, c, p in MARKERS), encoding="utf-8"
+    )  # fmt: skip
+    (templates / "head" / "FTDNA_V2.csv").write_text("RSID,CHROMOSOME\n", encoding="utf-8")  # fmt: skip
     (templates / "body" / "FTDNA_V2.csv").write_text(
-        "".join(f'"{r}","{CHROM_23ANDME[c]}","{p}",\n' for r, c, p in MARKERS)
-    )
+        "".join(f'"{r}","{CHROM_23ANDME[c]}","{p}",\n' for r, c, p in MARKERS), encoding="utf-8"
+    )  # fmt: skip
 
 
 def _library(
@@ -115,7 +115,7 @@ def _bam(
 
 def _rows(path: Path, sep: str = "\t") -> dict[str, list[str]]:
     rows = {}
-    for line in path.read_text().splitlines():
+    for line in path.read_text(encoding="utf-8").splitlines():
         if line.startswith("#") or not line.strip():
             continue
         parts = [p.strip('"') for p in line.split(sep)]
@@ -196,7 +196,7 @@ def test_male_kit_genotypes_and_no_calls(tmp_path, library):
     ftdna = _genotypes(tmp_path / "out" / "male_FTDNA_V2.csv", ",")
     assert ftdna == {"RSID": "CHROMOSOME", **kit, "rsMT": "CC", "rsY": "TT"}
     # Positions and chromosome names follow the template, in its order.
-    lines = (tmp_path / "out" / "male_FTDNA_V2.csv").read_text().splitlines()
+    lines = (tmp_path / "out" / "male_FTDNA_V2.csv").read_text(encoding="utf-8").splitlines()  # fmt: skip
     assert lines[0] == "RSID,CHROMOSOME"
     assert [line.split(",")[0].strip('"') for line in lines[1:]] == [
         r for r, _, _ in MARKERS
@@ -217,7 +217,7 @@ def test_male_y_markers_are_called(tmp_path, library):
 
 
 def _target_tab(path: Path) -> str:
-    path.write_text("".join(f"{c}\t{p}\t{r}\n" for r, c, p in MARKERS))
+    path.write_text("".join(f"{c}\t{p}\t{r}\n" for r, c, p in MARKERS), encoding='utf-8')  # fmt: skip
     run_command([get_tool_path("bgzip"), "-f", str(path)])
     run_command([get_tool_path("tabix"), "-s1", "-b2", "-e2", f"{path}.gz"])
     return f"{path}.gz"
@@ -240,7 +240,7 @@ def test_1334_unknown_build_is_refused_not_called_all_diploid(tmp_path):
     args = (bam, fasta, tmp_path / "o", "--ref-vcf-tab", _target_tab(tmp_path / "t"))
     with pytest.raises(WGSExtractError, match="build: unknown.*ploidy.txt"):
         _microarray(*args)  # #1334: called all-diploid, his chrX came out het
-    (tmp_path / "reference" / "ploidy.txt").write_text("chrX 1 5000 M 1\n")
+    (tmp_path / "reference" / "ploidy.txt").write_text("chrX 1 5000 M 1\n", encoding="utf-8")  # fmt: skip
     _microarray(*args)
     assert _genotypes(tmp_path / "o" / "male_CombinedKit.txt")["rsX"] in ("AA", "GG")
 
@@ -268,7 +268,7 @@ def test_female_x_is_diploid_and_y_is_a_no_call(tmp_path, library):
 
 def test_library_ploidy_file_calls_male_y(tmp_path, library):
     fasta, seqs = library
-    (tmp_path / "reference" / "ploidy.txt").write_text("* * * F 2\n* * * M 2\n")
+    (tmp_path / "reference" / "ploidy.txt").write_text("* * * F 2\n* * * M 2\n", encoding="utf-8")  # fmt: skip
     bam = _bam(tmp_path / "male.bam", seqs, MALE)
 
     _microarray(bam, fasta, tmp_path / "out")
@@ -283,8 +283,8 @@ def test_parallel_calling_writes_the_same_kit_in_natural_order(tmp_path, library
     _microarray(bam, fasta, tmp_path / "serial")
     _microarray(bam, fasta, tmp_path / "parallel", "--parallel")
 
-    serial = (tmp_path / "serial" / "male_CombinedKit.txt").read_text()
-    parallel = (tmp_path / "parallel" / "male_CombinedKit.txt").read_text()
+    serial = (tmp_path / "serial" / "male_CombinedKit.txt").read_text(encoding="utf-8")
+    parallel = (tmp_path / "parallel" / "male_CombinedKit.txt").read_text(encoding="utf-8")  # fmt: skip
     assert parallel == serial
     chroms = [line.split("\t")[1] for line in serial.splitlines()[1:]]
     assert list(dict.fromkeys(chroms)) == ["1", "X", "Y", "MT"]
@@ -472,8 +472,8 @@ def _vcf(
         + '##FORMAT=<ID=GT,Number=1,Type=String,Description="Genotype">\n'
         + extra_headers
         + "#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\tFORMAT\tS\n"
-        + "".join(r.replace(" ", "\t") + "\n" for r in records)
-    )
+        + "".join(r.replace(" ", "\t") + "\n" for r in records), encoding="utf-8"
+    )  # fmt: skip
     return bgzip_index(path)
 
 
@@ -815,7 +815,7 @@ def test_retired_identity_is_reported_and_cannot_reappear_in_vendor_output(
     for template in (
         Path(fasta).parents[1] / "microarray/raw_file_templates/body"
     ).iterdir():
-        template.write_text(template.read_text().replace("rsHet", "rs20"))
+        template.write_text(template.read_text(encoding="utf-8").replace("rsHet", "rs20"), encoding="utf-8")  # fmt: skip
     monkeypatch.setattr(
         microarray_identity,
         "load_rsid_map",
@@ -858,7 +858,7 @@ def test_hg38_input_is_lifted_to_the_hg19_templates(tmp_path, monkeypatch):
     (root / "genomes").mkdir(parents=True)
     fasta = str(write_fasta(root / "genomes" / "hg38.fa", shifted, assembly="GRCh38"))
     _templates(root)
-    with gzip.open(root / "hg38ToHg19.over.chain.gz", "wt") as chain:
+    with gzip.open(root / "hg38ToHg19.over.chain.gz", "wt", encoding="utf-8") as chain:
         for i, c in enumerate(CONTIGS, 1):
             chain.write(
                 f"chain 1 {c} {LENGTH} + 100 {LENGTH} {c} {LENGTH} + 0 "
@@ -866,8 +866,8 @@ def test_hg38_input_is_lifted_to_the_hg19_templates(tmp_path, monkeypatch):
             )
     targets = tmp_path / "targets_hg38.tab"
     targets.write_text(
-        "#CHROM\tPOS\tID\n" + "".join(f"{c}\t{p + 100}\t{r}\n" for r, c, p in MARKERS)
-    )
+        "#CHROM\tPOS\tID\n" + "".join(f"{c}\t{p + 100}\t{r}\n" for r, c, p in MARKERS), encoding="utf-8"
+    )  # fmt: skip
     run_command([get_tool_path("bgzip"), "-f", str(targets)])
     targets_gz = f"{targets}.gz"
     run_command([get_tool_path("tabix"), "-s", "1", "-b", "2", "-e", "2", targets_gz])
@@ -973,11 +973,11 @@ def test_library_default_runs_from_an_unguarded_spawn_script(tmp_path, library):
         "microarray_targets._FORMATS = ['23andMe_V3', 'FTDNA_V2']\n"
         "api.microarray.generate(api.MicroarrayParams(\n"
         f"    input={bam!r}, ref={fasta!r}, outdir={str(tmp_path / 'api')!r},\n"
-        "    formats='23andme_v3,ftdna_v2', threads=2))\n"
-    )
+        "    formats='23andme_v3,ftdna_v2', threads=2))\n", encoding="utf-8"
+    )  # fmt: skip
     done = subprocess.run(
-        [sys.executable, str(script)], capture_output=True, text=True, timeout=300
-    )
+        [sys.executable, str(script)], capture_output=True, encoding="utf-8", timeout=300
+    )  # fmt: skip
     assert done.returncode == 0, done.stderr[-2000:]
     assert "chromosomes in parallel" in done.stderr
     for name in ("CombinedKit.txt", "23andMe_V3.txt", "FTDNA_V2.csv"):

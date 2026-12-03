@@ -34,6 +34,7 @@ def _tool(*args: str, stdin: str | None = None) -> str:
         input=stdin,
         capture_output=True,
         text=True,
+        encoding="utf-8",
         check=True,
     ).stdout
 
@@ -146,7 +147,7 @@ def test_repair_bam_cram_with_missing_reference_fails(tmp_path):
 
 def test_repair_bam_unreadable_input_fails_without_output(tmp_path):
     bad = tmp_path / "bad.bam"
-    bad.write_text("not a bam\n")
+    bad.write_text("not a bam\n", encoding="utf-8")
     with pytest.raises(WGSExtractError, match="FTDNA BAM repair failed"):
         run_wgsextract("repair", "ftdna-bam", "--input", str(bad))
     assert not (tmp_path / "bad_repaired.bam").exists()
@@ -154,7 +155,7 @@ def test_repair_bam_unreadable_input_fails_without_output(tmp_path):
 
 def test_repair_bam_unreadable_input_names_the_reader(tmp_path):
     bad = tmp_path / "bad.bam"
-    bad.write_text("not a bam\n")
+    bad.write_text("not a bam\n", encoding="utf-8")
     with pytest.raises(WGSExtractError, match=r"samtools view -h \(exit"):
         run_wgsextract("repair", "ftdna-bam", "--input", str(bad))
 
@@ -194,7 +195,7 @@ def test_repair_bam_requires_existing_input(tmp_path):
 
 def test_1087_repair_cli_streams_stdin_to_stdout_without_input(monkeypatch, tmp_path):
     config = tmp_path / "config.toml"
-    config.write_text("")
+    config.write_text("", encoding="utf-8")
     sam = "@SQ\tSN:chrY\tLN:300\nA B C\t4\t*\t0\t0\t*\t*\t0\t0\tAC\tII\n"
     monkeypatch.setattr(sys, "stdin", io.StringIO(sam))
     monkeypatch.setattr(sys, "stdout", out := io.StringIO())
@@ -239,13 +240,13 @@ def test_1185_uninterpretable_filter_is_not_guessed_into_a_declared_id(
     # Stripping "Low Qual;q<10" to "LowQual;q10" borrowed the meanings of
     # declared filters the expression may not have had.
     src = tmp_path / "kit.vcf"
-    src.write_text(_VCF)
+    src.write_text(_VCF, encoding="utf-8")
     if suffix == ".vcf.gz":
         src = Path(bgzip_index(src))
     run_wgsextract("repair", "ftdna-vcf", "--input", str(src))
     out = tmp_path / "WGSEv6" / "kit_repaired.vcf"
     assert _filters(out) == ["101 PASS 7 1", "105 FTDNA_UNKNOWN 2 1"]
-    assert out.read_text().splitlines()[:7] == _VCF.splitlines()[:7]
+    assert out.read_text(encoding="utf-8").splitlines()[:7] == _VCF.splitlines()[:7]
 
 
 @pytest.mark.parametrize("configured_temp", [False, True])
@@ -256,7 +257,7 @@ def test_1093_repair_vcf_keeps_its_bcf_working_copy_off_system_temp(
     from tests.test_temp_directory import _python_writes, _wgsextract
 
     plain = tmp_path / "kit.vcf"
-    plain.write_text(_VCF.replace("Low Qual;q<10", "LowQual"))
+    plain.write_text(_VCF.replace("Low Qual;q<10", "LowQual"), encoding="utf-8")
     bcf = tmp_path / "kit.bcf"
     _tool("bcftools", "view", "-Ob", "-o", str(bcf), str(plain))
     out = tmp_path / "fixed" / "kit.vcf"
@@ -305,12 +306,12 @@ def test_repair_vcf_requires_existing_input(tmp_path):
 
 def test_repair_vcf_in_place_keeps_the_records(tmp_path):
     vcf = tmp_path / "kit.vcf"
-    vcf.write_text(_VCF)
+    vcf.write_text(_VCF, encoding="utf-8")
     try:
         run_wgsextract("repair", "ftdna-vcf", "--input", str(vcf), "--output", str(vcf))
     except WGSExtractError:
         pass  # refusing is fine; destroying the input is not
-    assert vcf.read_text().count("chrY\t") == 2
+    assert vcf.read_text(encoding="utf-8").count("chrY\t") == 2
 
 
 @pytest.mark.parametrize("link_kind", ["hardlink", "symlink"])
@@ -467,7 +468,11 @@ def _repair_json(capsys, src: Path, out: Path) -> dict:
 
 def _bcftools(*args: str) -> subprocess.CompletedProcess[str]:
     return subprocess.run(
-        [get_tool_path("bcftools"), *args], capture_output=True, text=True, check=True
+        [get_tool_path("bcftools"), *args],
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        check=True,
     )
 
 
@@ -528,13 +533,14 @@ def test_1185_already_valid_vcf_is_copied_unchanged(tmp_path, capsys):
     valid.write_text(
         "".join(
             line
-            for line in _CORPUS.read_text().splitlines(keepends=True)
+            for line in _CORPUS.read_text(encoding="utf-8").splitlines(keepends=True)
             if line.startswith("#") or line.split("\t")[6] in ("PASS", ".", "LowQual")
-        ).replace("#CHROM", declared + "#CHROM")
+        ).replace("#CHROM", declared + "#CHROM"),
+        encoding="utf-8",
     )
     out = tmp_path / "fixed.vcf"
     result = _repair_json(capsys, valid, out)
-    assert out.read_text() == valid.read_text()
+    assert out.read_text(encoding="utf-8") == valid.read_text(encoding="utf-8")
     assert not [w for w in result["warnings"] if w["code"].startswith("ftdna_vcf")]
     assert result["metrics"]["repaired_records"] == 0
 
@@ -544,12 +550,13 @@ def test_1185_mapped_id_already_declared_with_another_meaning_is_renamed(
 ):
     src = tmp_path / "conflict.vcf"
     src.write_text(
-        _CORPUS.read_text().replace(
+        _CORPUS.read_text(encoding="utf-8").replace(
             "##FILTER=<ID=q10,",
             # The declaration's ID isn't its first attribute.
             '##FILTER=<Description="Depth below 1x, in window",ID=DP1>\n'
             "##FILTER=<ID=q10,",
-        )
+        ),
+        encoding="utf-8",
     )
     out = tmp_path / "fixed.vcf"
     result = _repair_json(capsys, src, out)
@@ -565,15 +572,17 @@ def test_1185_malformed_record_fails_without_partial_output(
     tmp_path, capsys, monkeypatch
 ):
     bad = tmp_path / "bad.vcf"
-    bad.write_text(_CORPUS.read_text() + "chrY\t200\t.\tA\n")
+    bad.write_text(
+        _CORPUS.read_text(encoding="utf-8") + "chrY\t200\t.\tA\n", encoding="utf-8"
+    )
     out = tmp_path / "fixed.vcf"
     result = _repair_json(capsys, bad, out)
     assert result["status"] == "failed" and "Line 29" in result["error"]["message"]
     assert not out.exists()
 
     config = tmp_path / "config.toml"
-    config.write_text("")
-    monkeypatch.setattr(sys, "stdin", io.StringIO(bad.read_text()))
+    config.write_text("", encoding="utf-8")
+    monkeypatch.setattr(sys, "stdin", io.StringIO(bad.read_text(encoding="utf-8")))
     monkeypatch.setattr(sys, "stdout", stream := io.StringIO())
     with pytest.raises(SystemExit) as exit_info:
         main(["--config", str(config), "repair", "ftdna-vcf"])
@@ -586,7 +595,7 @@ def test_1185_bare_carriage_return_in_a_streamed_record_is_not_split(
     # Replaying the spool split a record at a bare CR and crashed after the
     # header had been written to stdout.
     config = tmp_path / "config.toml"
-    config.write_text("")
+    config.write_text("", encoding="utf-8")
     vcf = "#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\nchrY\t5\t.\tA\tG\t9\tDP=1\tX=a\rb\n"
     monkeypatch.setattr(sys, "stdin", io.StringIO(vcf))
     monkeypatch.setattr(sys, "stdout", stream := io.StringIO())

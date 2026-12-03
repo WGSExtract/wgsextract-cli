@@ -53,7 +53,7 @@ def host_platform() -> str:
 
 
 def git(*args: str) -> str:
-    return subprocess.check_output(["git", *args], text=True).strip()
+    return subprocess.check_output(["git", *args], text=True, encoding="utf-8").strip()
 
 
 def validate_head(pr: dict[str, Any], sha: str, repository: str) -> None:
@@ -76,7 +76,9 @@ def validate_head(pr: dict[str, Any], sha: str, repository: str) -> None:
 def certification_repository() -> str:
     remote = json.loads(
         subprocess.check_output(
-            ["gh", "repo", "view", "--json", "nameWithOwner,isFork"], text=True
+            ["gh", "repo", "view", "--json", "nameWithOwner,isFork"],
+            text=True,
+            encoding="utf-8",
         )
     )
     if remote["isFork"]:
@@ -97,7 +99,9 @@ def require_writer(repository: str) -> None:
 def pr_head() -> tuple[str, dict[str, Any], str]:
     repository = certification_repository()
     number = json.loads(
-        subprocess.check_output(["gh", "pr", "view", "--json", "number"], text=True)
+        subprocess.check_output(
+            ["gh", "pr", "view", "--json", "number"], text=True, encoding="utf-8"
+        )
     )["number"]
     pr = gh_api(f"repos/{repository}/pulls/{number}")
     sha = git("rev-parse", "HEAD")

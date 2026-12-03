@@ -71,7 +71,8 @@ def test_issue_1341_selects_sample_with_undeclared_contigs(tmp_path, caplog, lay
             + '##FORMAT=<ID=GQ,Number=1,Type=Integer,Description="Quality">\n'
             + extra_headers
             + "#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\tFORMAT\tOTHER\tPICK\n"
-            + "".join(r.replace(" ", "\t") + "\n" for r in records)
+            + "".join(r.replace(" ", "\t") + "\n" for r in records),
+            encoding="utf-8",
         )
         if "bgzf" in layout:
             compressed = vcf.with_suffix(".vcf.gz")
@@ -115,7 +116,8 @@ def test_issue_1341_stale_no_call_sample_kit_is_regenerated(tmp_path):
         '##FORMAT=<ID=DP,Number=1,Type=Integer,Description="Depth">\n'
         '##FORMAT=<ID=GQ,Number=1,Type=Integer,Description="Quality">\n'
         "#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\tFORMAT\tOTHER\tPICK\n"
-        "1\t1000\t.\tA\tC\t50\tPASS\t.\tGT:DP:GQ\t0/0:30:60\t0/1:30:60\n"
+        "1\t1000\t.\tA\tC\t50\tPASS\t.\tGT:DP:GQ\t0/0:30:60\t0/1:30:60\n",
+        encoding="utf-8",
     )
     outdir = tmp_path / "out"
 
@@ -127,14 +129,19 @@ def test_issue_1341_stale_no_call_sample_kit_is_regenerated(tmp_path):
     kit = outdir / "cohort_PICK_CombinedKit.txt"
     assert _rows(kit)["rsHet"][-1] == "AC"
     stamp = kit.stat()
-    kit.write_text(kit.read_text().replace("rsHet\t1\t1000\tAC", "rsHet\t1\t1000\t--"))
+    kit.write_text(
+        kit.read_text(encoding="utf-8").replace(
+            "rsHet\t1\t1000\tAC", "rsHet\t1\t1000\t--"
+        ),
+        encoding="utf-8",
+    )
     # Match the saved output identity: the reuse policy is the only stale input.
     os.utime(kit, ns=(stamp.st_atime_ns, stamp.st_mtime_ns))
     assert _rows(kit)["rsHet"][-1] == "--"
     assert (outdir / f"{kit.name}.inputs.json").is_file()
     for receipt in outdir.glob("*.inputs.json"):
-        data = json.loads(receipt.read_text())
+        data = json.loads(receipt.read_text(encoding="utf-8"))
         data["inputs"].pop("vcf_sample_preparation_policy", None)
-        receipt.write_text(json.dumps(data))
+        receipt.write_text(json.dumps(data), encoding="utf-8")
     run()
     assert _rows(kit)["rsHet"][-1] == "AC"

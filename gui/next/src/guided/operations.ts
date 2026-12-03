@@ -1,5 +1,11 @@
 export type Parameters = Record<string, string | number | boolean>;
 
+export function guidedRoute(route: string): { personId?: string } | undefined {
+  const [task, personId, extra] = route.split("/");
+  if (extra !== undefined || task !== "dna-test") return;
+  return { personId };
+}
+
 export function localPath(value: string) {
   return /^(?:\/(?![/\\])|[a-z]:[/\\](?![/\\]))/i.test(value.trim());
 }
@@ -34,6 +40,7 @@ export async function request(path: string, init?: RequestInit): Promise<unknown
 }
 
 export async function offersOperation(op: string, signal: AbortSignal): Promise<boolean> {
+  if (import.meta.env.DEV && !headers()["x-gfc-token"] && !__WGSE_MOCK_GUIDED__) return false;
   try {
     const value = await request(`/v1/ops/${op}`, { signal }) as { op?: string; params?: { properties?: unknown } } | undefined;
     if (value?.op === op && value.params?.properties) return true;

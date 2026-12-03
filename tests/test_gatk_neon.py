@@ -202,7 +202,7 @@ vcf.unlink()
     result = json.loads(capsys.readouterr().out)
     assert result["status"] == "ok"
     assert vcf_calls(out / "gatk.vcf.gz") == [("chr1", "50", "A", "C", "1/1")]
-    args = json.loads(args_file.read_text())
+    args = json.loads(args_file.read_text(encoding="utf-8"))
     # contract: double precision prevents the observed reference-block DP regression.
     assert args[args.index("--native-pair-hmm-use-double-precision") + 1] == "true"
     # contract: native PairHMM must honor the CLI's thread budget.
@@ -222,7 +222,7 @@ def test_1117_invalid_sidecar_fails_before_cram_reindex(
     cram = tmp_path / "reads.cram"
     run_command(["samtools", "view", "-C", "-T", str(ref), "-o", str(cram), str(bam)])
     index = Path(str(cram) + ".crai")
-    index.write_text("-1\t0\t100\t0\t0\t100\n")
+    index.write_text("-1\t0\t100\t0\t0\t100\n", encoding="utf-8")
     jar = tmp_path / "invalid.jar"
     jar.write_bytes(b"not a jar")
     with pytest.raises(SystemExit) as done:
@@ -246,7 +246,7 @@ def test_1117_invalid_sidecar_fails_before_cram_reindex(
     assert "sidecar" in captured.err
     assert "indexing the CRAM again" not in captured.err
     assert not (tmp_path / "ref.dict").exists()
-    assert index.read_text() == "-1\t0\t100\t0\t0\t100\n"
+    assert index.read_text(encoding="utf-8") == "-1\t0\t100\t0\t0\t100\n"
 
 
 @pytest.mark.usefixtures("apple_silicon")

@@ -1,0 +1,57 @@
+.utility-page { max-width: 860px; overflow-wrap: anywhere; }
+.utility-page a:not(.primary) { color: var(--c-primary); }
+.utility-page h2 { font-size: 15px; margin: 0 0 8px; }
+.utility-section { margin: 22px 0; }
+.utility-sheet {
+  border: 1px solid var(--c-border);
+  border-radius: var(--v2-r);
+  background: var(--c-surface);
+}
+.utility-pad { padding: 14px 16px; }
+.utility-pad > :first-child { margin-top: 0; }
+.utility-pad > :last-child { margin-bottom: 0; }
+.utility-field {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, .85fr);
+  align-items: center;
+  gap: 12px;
+  min-height: 48px;
+  padding: 9px 0;
+  border-bottom: 1px solid var(--c-border);
+}
+.utility-field:last-child { border-bottom: 0; }
+.utility-field + a { display: inline-block; margin-top: 10px; }
+.utility-field small { display: block; color: var(--c-text-2); }
+.utility-field small:empty { display: none; }
+.utility-field input:not([type="checkbox"]) {
+  min-width: 0;
+  padding: 6px 8px;
+  background: var(--c-bg);
+  color: var(--c-text);
+  border: 1px solid var(--c-border-strong);
+  border-radius: var(--r-sm);
+  font: inherit;
+}
+.utility-field input[type="checkbox"] { justify-self: start; accent-color: var(--c-primary); }
+.utility-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; }
+.utility-button {
+  min-height: var(--v2-h);
+  padding: 4px 12px;
+  color: var(--c-text);
+  background: var(--c-surface);
+  border: 1px solid var(--c-border-strong);
+  border-radius: var(--v2-r);
+}
+.utility-button:not(:disabled):hover { background: var(--c-surface-3); }
+.utility-list { list-style: none; padding: 0; margin: 0; }
+.utility-list li { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 8px; padding: 9px 16px; }
+.utility-list li + li { border-top: 1px solid var(--c-border); }
+.setup-steps { padding-left: 1.8rem; }
+.setup-steps li { padding: 8px 0 12px 8px; }
+.setup-steps li + li { border-top: 1px solid var(--c-border); }
+.setup-steps li::marker { font-weight: 650; color: var(--c-primary); }
+.setup-steps h2 + p { margin-top: 0; }
+
+@media (max-width: 520px) {
+  .utility-field { grid-template-columns: minmax(0, 1fr); gap: 4px; }
+}

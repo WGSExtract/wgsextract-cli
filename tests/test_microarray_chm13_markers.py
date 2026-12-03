@@ -16,7 +16,8 @@ def test_unverified_manifest_markers_remain_known_indels(tmp_path: Path) -> None
         "realSNP,[A/G],37,1,12,short[A/G]flank\n"
         " multiIndel ,[A/AT/G], 37 , 1 , 13 ,short[A/AT/G]flank\n"
         " spacedID ,[ I / D ], 37 , 1 , invalid ,unverified\n"
-        "spacedSNP,[ A / G ],37,1,14,short[ A / G ]flank\n"
+        "spacedSNP,[ A / G ],37,1,14,short[ A / G ]flank\n",
+        encoding="utf-8",
     )
     ids, sites = manifest_exclusions({"23andMe_V5": str(manifest)})
     assert ids == {
@@ -37,7 +38,7 @@ def test_known_ids_mask_exact_raw_vendor_rows(tmp_path: Path, monkeypatch) -> No
     from wgsextract_cli.core.microarray import chm13_markers as markers
 
     template = tmp_path / "body.txt"
-    template.write_text("")
+    template.write_text("", encoding="utf-8")
     monkeypatch.setattr(
         markers, "_resolve_templates_for_format", lambda *_args: ("", [str(template)])
     )

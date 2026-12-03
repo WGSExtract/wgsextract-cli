@@ -68,12 +68,14 @@ def test_text_from_results_is_shown_as_text_in_html_and_markdown(sample):
     rows = [*pos, *[HOSTILE] * 4, "high", "", 30, 99, 0.5, f"Pathogenic{HOSTILE}"]
     rows.append(HOSTILE)
     table = sample / "clinvar_pathogenic.confidence.tsv"
-    table.write_text(TSV_HEADER + "\t".join(map(str, rows)) + "\n")
+    table.write_text(TSV_HEADER + "\t".join(map(str, rows)) + "\n", encoding="utf-8")
     haplogrep = json.loads(
-        (sample / "manifests" / "haplogrep.manifest.json").read_text()
+        (sample / "manifests" / "haplogrep.manifest.json").read_text(encoding="utf-8")
     )
     haplogrep["metrics"]["haplogroup"] = HOSTILE
-    (sample / "manifests" / "haplogrep.manifest.json").write_text(json.dumps(haplogrep))
+    (sample / "manifests" / "haplogrep.manifest.json").write_text(
+        json.dumps(haplogrep), encoding="utf-8"
+    )
     report = pr.build_report(sample)
     (clinvar,) = report["sections"]["clinvar"]["findings"]
     assert {clinvar["variant"][k] for k in ("ref", "alt", "genotype", "zygosity")} == {
@@ -142,9 +144,11 @@ def test_cli_writes_offline_self_contained_documents(sample, monkeypatch):
     assert code == 0, out
     assert "Technical result, not diagnosis." in out
 
-    html = (sample / "HG002_personal_report.html").read_text()
-    markdown = (sample / "HG002_personal_report.md").read_text()
-    document = json.loads((sample / "HG002_personal_report.json").read_text())
+    html = (sample / "HG002_personal_report.html").read_text(encoding="utf-8")
+    markdown = (sample / "HG002_personal_report.md").read_text(encoding="utf-8")
+    document = json.loads(
+        (sample / "HG002_personal_report.json").read_text(encoding="utf-8")
+    )
     jsonschema.validate(document, pr.load_schema())
     for remote in ("<script", "<link", "src=", "@import", "url("):
         assert remote not in html
@@ -152,12 +156,18 @@ def test_cli_writes_offline_self_contained_documents(sample, monkeypatch):
     for text in (html, markdown, json.dumps(document)):
         assert str(sample) not in text
 
-    rows = (sample / "HG002_personal_report_findings.tsv").read_text().splitlines()
+    rows = (
+        (sample / "HG002_personal_report_findings.tsv")
+        .read_text(encoding="utf-8")
+        .splitlines()
+    )
     rows = [r for r in rows if not r.startswith("#")]
     assert len(rows) == 1 + len(pr.findings(document))
 
     manifest = json.loads(
-        (sample / "manifests" / "HG002_personal_report.manifest.json").read_text()
+        (sample / "manifests" / "HG002_personal_report.manifest.json").read_text(
+            encoding="utf-8"
+        )
     )
     assert manifest["status"] == "ok"
     assert {o["role"] for o in manifest["outputs"]} == {
@@ -174,7 +184,7 @@ def test_api_report_to_another_folder_links_back(sample, tmp_path):
     outdir = tmp_path / "reports"
     result = api.report.build(api.ReportParams(workspace=sample, outdir=outdir))
     assert result.details["schema"] == "wgsextract.report/1"
-    html = (outdir / "HG002_personal_report.html").read_text()
+    html = (outdir / "HG002_personal_report.html").read_text(encoding="utf-8")
     assert 'href="../HG002/clinvar_pathogenic.vcf.gz"' in html
     # A second report does not read the first one as a source.
     again = api.report.build(api.ReportParams(workspace=sample, outdir=outdir))

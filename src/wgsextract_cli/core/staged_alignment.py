@@ -373,13 +373,13 @@ def run_staged_alignment(
         with _disk_guard(
             [workspace.parent, Path(out_path).parent], expected_reads
         ) as cancel:
-            previous = json.loads(state.read_text()) if state.exists() else None
+            previous = json.loads(state.read_text(encoding="utf-8")) if state.exists() else None  # fmt: skip
             if previous and previous["contract"] != contract:
                 raise WGSExtractError(
                     f"Staged checkpoint inputs/settings changed; remove {workspace} to discard it"
                 )
             manifest = (
-                json.loads(manifest_path.read_text())
+                json.loads(manifest_path.read_text(encoding="utf-8"))
                 if manifest_path.exists()
                 else None
             )
@@ -465,7 +465,7 @@ def run_staged_alignment(
                     stderr_dir=workspace,
                     heartbeat=True,
                 )
-                manifest = json.loads(manifest_path.read_text())
+                manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
                 manifest["complete"] = True
                 _save(manifest_path, manifest)
                 raw.unlink()
@@ -624,7 +624,7 @@ def _merge(options: argparse.Namespace) -> None:
     samtools = _tool_command_parts(options.samtools)
     workspace: Path = options.workspace
     manifest_path = workspace / "parts.json"
-    manifest = json.loads(manifest_path.read_text())
+    manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
     parts = manifest["parts"]
     for part in parts:
         _part_path(workspace, part["name"])

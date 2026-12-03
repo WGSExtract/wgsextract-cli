@@ -237,9 +237,19 @@
       return changed;
     }
 
+    function checkJobId(id) {
+      if (id === undefined) return;
+      if (!/^[\da-f]{8}-[\da-f]{4}-4[\da-f]{3}-[89ab][\da-f]{3}-[\da-f]{12}$/.test(id)) {
+        M.fail(400, "invalid_job_id", "Job ID must be a lowercase UUIDv4.");
+      }
+      if (doc.jobs.some(function (job) { return job.id === id; })) {
+        M.fail(409, "job_id_in_use", "Job ID is already in use.");
+      }
+    }
+
     function submit(op, params, now, card, id) {
       var job = make(op, params, { created: now, card: card });
-      if (id) job.id = id;
+      if (id !== undefined) job.id = id;
       if (mock.preflight) mock.preflight(job);
       doc.jobs.push(job);
       advance(now);
@@ -380,6 +390,7 @@
       register(mock);
     });
     /* Every request first catches the jobs up to the simulated now */
+    mock.checkJobId = checkJobId;
     mock.handle = function (method, url, body, jobId) {
       mock.tick();
       return mock.router.handle(method, url, clone(body), jobId);

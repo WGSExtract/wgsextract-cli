@@ -34,11 +34,13 @@ def _reference(tmp_path, bases=1000, index=False):
     # These tests read reference metadata, not sequence. Model large genomes in
     # the .fai without allocating or writing gigabytes of dummy bases.
     ref = tmp_path / "ref.fa"
-    ref.write_text(">chr1\nA\n")
-    (tmp_path / "ref.fa.fai").write_text(f"chr1\t{bases}\t6\t{bases}\t{bases + 1}\n")
+    ref.write_text(">chr1\nA\n", encoding="utf-8")
+    (tmp_path / "ref.fa.fai").write_text(
+        f"chr1\t{bases}\t6\t{bases}\t{bases + 1}\n", encoding="utf-8"
+    )
     if index:
         for suffix in bwa_mem2.INDEX_SUFFIXES:
-            (tmp_path / f"ref.fa{suffix}").write_text("x")
+            (tmp_path / f"ref.fa{suffix}").write_text("x", encoding="utf-8")
     return str(ref)
 
 
@@ -189,7 +191,7 @@ def test_mapping_estimate_uses_resident_files_and_index_length_without_fai(
     sizes = [129, 513, 1025]
     for suffix, size in zip(suffixes, sizes, strict=True):
         Path(ref + suffix).write_bytes(b"x" * size)
-    Path(ref + ".ann").write_text("3000000000 1 11\n")
+    Path(ref + ".ann").write_text("3000000000 1 11\n", encoding="utf-8")
     before = alignment_memory.estimate_mapping_memory(
         ref, tool, threads="6", memory="0.5G"
     )
@@ -327,8 +329,8 @@ def test_realign_refuses_mem2_memory_before_extracting(
     # MEM2 maps its index into RAM; a sparse one is as big without the disk.
     sparse_truncate(Path(ref + ".bwt.2bit.64"), 8 * GB)
     # A small genome the input wasn't aligned to: it would fit.
-    (library / "hg19.fa").write_text(">chr2\nA\n")
-    (library / "hg19.fa.fai").write_text("chr2\t1\t6\t1\t2\n")
+    (library / "hg19.fa").write_text(">chr2\nA\n", encoding="utf-8")
+    (library / "hg19.fa.fai").write_text("chr2\t1\t6\t1\t2\n", encoding="utf-8")
     small = alignment_memory.estimate_mapping_memory(
         str(library / "hg19.fa"), "bwa-mem2", threads="6", memory="256M", reads=2
     )
@@ -420,7 +422,8 @@ def test_select_aligner_accepts_bwa_mem2_for_short_reads():
 def _write_dict(tmp_path, rows):
     (tmp_path / "ref.dict").write_text(
         "@HD\tVN:1.0\n"
-        + "".join(f"@SQ\tSN:{n}\tLN:{ln}\tM5:{m5}\tUR:file:x\n" for n, ln, m5 in rows)
+        + "".join(f"@SQ\tSN:{n}\tLN:{ln}\tM5:{m5}\tUR:file:x\n" for n, ln, m5 in rows),
+        encoding="utf-8",
     )
 
 
@@ -473,7 +476,10 @@ def test_align_indexes_a_bare_fasta_for_mem2(tmp_path, ram):
 
     bam = _align(ref, r1, r2, tmp_path / "out", "--aligner", "bwa-mem2")
 
-    assert Path(ref + ".fai").read_text().split("\t")[:2] == ["chr1", "20000"]
+    assert Path(ref + ".fai").read_text(encoding="utf-8").split("\t")[:2] == [
+        "chr1",
+        "20000",
+    ]
     assert bwa_mem2.has_index(ref)
     assert "\tID:bwa-mem2\t" in _header(bam)
 
@@ -528,7 +534,7 @@ def test_unknown_or_incomplete_length_cannot_bypass_build_memory_preflight(
     if metadata is None:
         fai.unlink()
     else:
-        fai.write_text(metadata)
+        fai.write_text(metadata, encoding="utf-8")
     ram(8 * GB)
     before = _mem2_index(ref)
     with pytest.raises(WGSExtractError, match="reference length.*samtools faidx"):
@@ -543,7 +549,7 @@ def test_unknown_or_incomplete_length_cannot_bypass_build_memory_preflight(
 def test_ann_length_can_protect_large_build_without_a_fai(tmp_path, ram):
     ref = _reference(tmp_path, bases=3_217_346_917)
     Path(ref + ".fai").unlink()
-    Path(ref + ".ann").write_text("3217346917 3366 11\n")
+    Path(ref + ".ann").write_text("3217346917 3366 11\n", encoding="utf-8")
     ram(8 * GB)
     with pytest.raises(WGSExtractError, match="needs.*memory"):
         bwa_mem2.ensure_index(ref, download=False)
@@ -570,7 +576,8 @@ def test_large_existing_index_remains_usable(tmp_path, ram):
     bwa_mem2.ensure_index(ref, download=False)
     # Kept as it is, not rebuilt.
     assert all(
-        Path(ref + suffix).read_text() == "x" for suffix in bwa_mem2.INDEX_SUFFIXES
+        Path(ref + suffix).read_text(encoding="utf-8") == "x"
+        for suffix in bwa_mem2.INDEX_SUFFIXES
     )
 
 

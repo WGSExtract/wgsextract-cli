@@ -144,7 +144,9 @@ def test_fq2bam_aligns_with_the_read_group_and_alt_file(tmp_path, gpu, genome, p
     reads = _view(cram, ref, "-F", "4").splitlines()
     assert len(reads) == 100 * (2 if paired else 1)
     # BWA's ALT list sits beside the reference, as for align --aligner bwa.
-    assert (tmp_path / "ref" / "ref.fa.alt").read_text() == "chr1_KI1_alt\n"
+    assert (tmp_path / "ref" / "ref.fa.alt").read_text(
+        encoding="utf-8"
+    ) == "chr1_KI1_alt\n"
     # Parabricks' chromosome list isn't left beside the output.
     assert sorted(p.name for p in out.iterdir() if not p.name.startswith(".")) == [
         f"{stem}_aligned.cram",
@@ -153,7 +155,7 @@ def test_fq2bam_aligns_with_the_read_group_and_alt_file(tmp_path, gpu, genome, p
 
 
 def _hifi_fastq(seq, path):
-    with open(path, "w") as out:
+    with open(path, "w", encoding="utf-8") as out:
         for i, start in enumerate(range(0, 5_000, 250)):
             read = seq[start : start + 1_000]
             out.write(f"@m{i}\n{read}\n+\n{'I' * len(read)}\n")
@@ -196,7 +198,7 @@ def test_unaligned_bam_read_groups_without_a_sample_get_one(tmp_path, gpu, genom
         lines.append(f"m{i}\t4\t*\t0\t0\t*\t*\t0\t0\t{read}\t{'I' * len(read)}\tRG:Z:movie")  # fmt: skip
     unaligned = tmp_path / "reads" / "movie.hifi_reads.bam"
     sam = tmp_path / "reads" / "movie.sam"
-    sam.write_text("\n".join(lines) + "\n")
+    sam.write_text("\n".join(lines) + "\n", encoding="utf-8")
     run_command(["samtools", "view", "-b", "-o", str(unaligned), str(sam)])
     out = tmp_path / "out"
 
@@ -225,9 +227,9 @@ def test_gpu_alignment_without_a_parabricks_equivalent_is_refused(
 ):
     # Refused before the reference is read: no index needed.
     ref = tmp_path / "ref.fa"
-    ref.write_text(">chr1\n" + "ACGT" * 100 + "\n")
+    ref.write_text(">chr1\n" + "ACGT" * 100 + "\n", encoding="utf-8")
     for name in ("r1.fq", "r2.fq"):
-        (tmp_path / name).write_text("@r\nACGT\n+\nIIII\n")
+        (tmp_path / name).write_text("@r\nACGT\n+\nIIII\n", encoding="utf-8")
     options = [str(tmp_path / "r2.fq") if o == "R2" else o for o in options]
     out = tmp_path / "out"
     with pytest.raises(WGSExtractError, match=message):
@@ -248,7 +250,7 @@ def test_gpu_refuses_long_reads_in_a_cram_or_sam(tmp_path, gpu, genome, suffix):
     sam = tmp_path / "movie.sam"
     read = seq[:1_000]
     sam.write_text(f"@RG\tID:m\tPL:PACBIO\tSM:s\nm0\t4\t*\t0\t0\t*\t*\t0\t0\t{read}"
-                   f"\t{'I' * len(read)}\tRG:Z:m\n")  # fmt: skip
+                   f"\t{'I' * len(read)}\tRG:Z:m\n", encoding="utf-8")  # fmt: skip
     reads = sam
     if suffix == ".cram":
         reads = tmp_path / "movie.cram"
@@ -334,7 +336,7 @@ def test_gpu_calling_reads_a_bed_region_from_its_own_folder(tmp_path, gpu, linke
     sample = snp_sample(tmp_path / "sample")
     bed = tmp_path / "targets" / ("dataset_7.dat" if linked else "panel.bed")
     bed.parent.mkdir()
-    bed.write_text("chr1\t1499\t1600\nchr1\t2199\t2300\n")
+    bed.write_text("chr1\t1499\t1600\nchr1\t2199\t2300\n", encoding="utf-8")
     if linked:
         (tmp_path / "links").mkdir()
         (tmp_path / "links" / "panel.bed").symlink_to(bed)
@@ -518,7 +520,9 @@ def test_gpu_memory_reported_as_unknown_runs_with_the_defaults(
     # Unified-memory GPUs (DGX Spark's GB10) report no memory of their own.
     smi = gpu.bin / "nvidia-smi"
     smi.write_text(
-        smi.read_text().split("\n")[0] + "\nprint('0, NVIDIA GB10, [N/A], [N/A]')\n"
+        smi.read_text(encoding="utf-8").split("\n")[0]
+        + "\nprint('0, NVIDIA GB10, [N/A], [N/A]')\n",
+        encoding="utf-8",
     )
     assert parabricks.gpu_memory()[0].free_bytes is None
     assert parabricks.plan_gpu_memory("minimap2", "align", report=False) == []

@@ -96,15 +96,15 @@ test("guided Convert submits a subset in a separate folder and only shows the jo
   assert.equal(await viewJob.getAttribute("href"), `#jobs/${job.id}`);
   assert.equal(await run.isDisabled(), true);
   await viewJob.click();
-  await page.getByText("Full job details aren’t available in this preview.").waitFor();
-  assert.match(await page.getByRole("main").innerText(), new RegExp(job.id));
+  await page.getByRole("heading", { name: "extract/bam-subset", exact: true }).waitFor();
+  assert.ok(page.url().endsWith(`#jobs/${job.id}`));
   await page.goBack();
   await page.getByRole("heading", { name: "Convert genome files" }).waitFor();
   await source.fill("/data/fixture.bam");
   await page.getByRole("radio", { name: /Subset reads/ }).check();
   await viewJob.click();
   await page.reload();
-  await page.getByText(/^(Queued|Running|Finished)$/).waitFor();
+  await page.getByRole("heading", { name: "extract/bam-subset", exact: true }).waitFor();
   assert.deepEqual(outbound, []);
 });
 

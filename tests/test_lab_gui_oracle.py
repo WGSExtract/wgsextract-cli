@@ -23,7 +23,9 @@ OTHER = "dir\t/Users/runner/Library/Application Support/dev.guiforcli.embed.wgse
 
 @pytest.fixture
 def oracle(tmp_path):
-    (tmp_path / "lab-run.json").write_text(json.dumps({"target": "host"}))
+    (tmp_path / "lab-run.json").write_text(
+        json.dumps({"target": "host"}), encoding="utf-8"
+    )
     return gui_oracle.GuiOracle(tmp_path, "nonce", {}, signed=True)
 
 
@@ -38,7 +40,7 @@ def test_1065_mutation_evidence_excludes_unreadable_locks_and_guards(tmp_path):
     reference.mkdir(parents=True)
     evidence = source / "evidence"
     evidence.mkdir()
-    (evidence / "snp.rc").write_text("0\n")
+    (evidence / "snp.rc").write_text("0\n", encoding="utf-8")
     (reference / "chain.gz").write_bytes(b"chain data")
     locks = [reference / f"chain.gz{suffix}" for suffix in (".lock", ".lock.guard")]
     for path in locks:
@@ -47,7 +49,9 @@ def test_1065_mutation_evidence_excludes_unreadable_locks_and_guards(tmp_path):
     try:
         destination = tmp_path / "mutant"
         evidence_mutations.copy_mutation_evidence(source, destination)
-        assert (destination / "evidence" / "snp.rc").read_text() == "0\n"
+        assert (destination / "evidence" / "snp.rc").read_text(
+            encoding="utf-8"
+        ) == "0\n"
         assert (
             destination / "workload" / "reference" / "chain.gz"
         ).read_bytes() == b"chain data"
@@ -97,12 +101,15 @@ def test_other_platforms_excuse_nothing(oracle):
 @pytest.mark.parametrize("rendered", [True, False])
 def test_tauri_macos_requires_the_current_apps_window_evidence(oracle, rendered):
     (oracle.results / "lab-run.json").write_text(
-        json.dumps({"target": "host", "macos_runtime": "tauri"})
+        json.dumps({"target": "host", "macos_runtime": "tauri"}), encoding="utf-8"
     )
     # The old Swift window marker must not make a Tauri run pass.
-    (oracle.results / "startup.txt").write_text("window_appeared_ms=42\n")
+    (oracle.results / "startup.txt").write_text(
+        "window_appeared_ms=42\n", encoding="utf-8"
+    )
     (oracle.results / "app-stdout.txt").write_text(
-        "metric webAppRendered_ms=42\n" if rendered else "metric windowShown_ms=42\n"
+        "metric webAppRendered_ms=42\n" if rendered else "metric windowShown_ms=42\n",
+        encoding="utf-8",
     )
     tauri = gui_oracle.GuiOracle(oracle.results, "nonce", {}, signed=True)
     tauri.check_app_reports()
@@ -116,10 +123,14 @@ def test_tauri_macos_requires_the_current_apps_window_evidence(oracle, rendered)
 @pytest.mark.parametrize("runtime", ["swiftui", "tauri"])
 def test_no_window_mutation_removes_the_active_runtime_evidence(oracle, runtime):
     (oracle.results / "lab-run.json").write_text(
-        json.dumps({"target": "host", "macos_runtime": runtime})
+        json.dumps({"target": "host", "macos_runtime": runtime}), encoding="utf-8"
     )
-    (oracle.results / "startup.txt").write_text("window_appeared_ms=42\n")
-    (oracle.results / "app-stdout.txt").write_text("metric webAppRendered_ms=42\n")
+    (oracle.results / "startup.txt").write_text(
+        "window_appeared_ms=42\n", encoding="utf-8"
+    )
+    (oracle.results / "app-stdout.txt").write_text(
+        "metric webAppRendered_ms=42\n", encoding="utf-8"
+    )
     evidence_mutations.GUI_MUTATIONS["no-window"](oracle.results)
     current = gui_oracle.GuiOracle(oracle.results, "nonce", {}, signed=True)
     current.check_app_reports()
@@ -132,11 +143,13 @@ def test_no_window_mutation_removes_the_active_runtime_evidence(oracle, runtime)
 @pytest.mark.parametrize("runtime", ["swiftui", "tauri"])
 def test_gatekeeper_off_mutation_is_checked_by_both_macos_runtimes(oracle, runtime):
     (oracle.results / "lab-run.json").write_text(
-        json.dumps({"target": "host", "macos_runtime": runtime})
+        json.dumps({"target": "host", "macos_runtime": runtime}), encoding="utf-8"
     )
-    (oracle.results / "gatekeeper-status.txt").write_text("assessments enabled\n")
+    (oracle.results / "gatekeeper-status.txt").write_text(
+        "assessments enabled\n", encoding="utf-8"
+    )
     (oracle.results / "gatekeeper-policy.json").write_text(
-        json.dumps(dict.fromkeys(macos_policy.POLICY_KEYS, True))
+        json.dumps(dict.fromkeys(macos_policy.POLICY_KEYS, True)), encoding="utf-8"
     )
     current = gui_oracle.GuiOracle(oracle.results, "nonce", {}, signed=True)
     checks = {check.name: check.ok for check in current.run(oracle.results, [])}
@@ -153,12 +166,17 @@ def test_tauri_preferences_mutation_uses_the_current_identifier(oracle):
     (oracle.results / "lab-run.json").write_text(
         json.dumps(
             {"target": "host", "host_platform": "darwin", "macos_runtime": "tauri"}
-        )
+        ),
+        encoding="utf-8",
     )
-    (oracle.results / "inventory-after_uninstall.txt").write_text("")
+    (oracle.results / "inventory-after_uninstall.txt").write_text("", encoding="utf-8")
     evidence_mutations.GUI_MUTATIONS["preferences-kept"](oracle.results)
     current = gui_oracle.GuiOracle(oracle.results, "nonce", {}, signed=True)
-    added = (oracle.results / "inventory-after_uninstall.txt").read_text().splitlines()
+    added = (
+        (oracle.results / "inventory-after_uninstall.txt")
+        .read_text(encoding="utf-8")
+        .splitlines()
+    )
     assert added[0].endswith(current.app.emptied_preferences)
     assert current.excuse_leftovers(added) == (added, [])
 
@@ -174,12 +192,14 @@ def test_tauri_preferences_mutation_uses_the_current_identifier(oracle):
 )
 def test_mutations_plant_the_run_machines_paths(tmp_path, meta, home):
     # Where lab.py ran says nothing about a container's or VM's paths.
-    (tmp_path / "lab-run.json").write_text(json.dumps(meta))
+    (tmp_path / "lab-run.json").write_text(json.dumps(meta), encoding="utf-8")
     assert evidence_mutations._planted(tmp_path)["home"] == home
 
 
 def _linux_run(results: Path, timeline: list[str] | None, signal_text: str) -> None:
-    (results / "lab-run.json").write_text(json.dumps({"target": "linux"}))
+    (results / "lab-run.json").write_text(
+        json.dumps({"target": "linux"}), encoding="utf-8"
+    )
     events = [
         {"type": "step-start", "step": {"id": "install-wgsextract"}},
         {"type": "output", "id": "install-wgsextract", "text": "Installing Pixi...\n"},
@@ -196,10 +216,12 @@ def _linux_run(results: Path, timeline: list[str] | None, signal_text: str) -> N
         {"type": "complete", "result": {"status": "failed", "results": []}},
     ]
     (results / "setup-events.ndjson").write_text(
-        "".join(json.dumps(e) + "\n" for e in events)
+        "".join(json.dumps(e) + "\n" for e in events), encoding="utf-8"
     )
     if timeline is not None:
-        (results / "timeline.tsv").write_text("".join(f"{t}\n" for t in timeline))
+        (results / "timeline.tsv").write_text(
+            "".join(f"{t}\n" for t in timeline), encoding="utf-8"
+        )
 
 
 def _linux_checks(results: Path) -> dict[str, str]:
@@ -318,12 +340,14 @@ def test_the_harness_notes_a_crashed_apps_events_then_stops_what_it_left(oracle)
     import subprocess
 
     root = oracle.results
-    (root / "lab-run.json").write_text(json.dumps({"target": "linux"}))
+    (root / "lab-run.json").write_text(
+        json.dumps({"target": "linux"}), encoding="utf-8"
+    )
     events = root / "setup-events.ndjson"
     (root / "app").mkdir()
     (root / "ws").mkdir()
     (root / "ws" / "install.sh").write_text(
-        "trap 'exit 143' TERM\nwhile :; do sleep 0.2; done\n"
+        "trap 'exit 143' TERM\nwhile :; do sleep 0.2; done\n", encoding="utf-8"
     )
     done = {"type": "step-complete", "result": {"id": "install-wgsextract"}}
     done["result"].update(status="failed", exitCode=143, stderr="Terminated\n")
@@ -333,14 +357,16 @@ def test_the_harness_notes_a_crashed_apps_events_then_stops_what_it_left(oracle)
         f"printf '%s\\n' '{json.dumps({'type': 'step-start'})}' >> \"{events}\"\n"
         "sleep 3\n"
         f"printf '%s\\n' '{json.dumps(done)}' >> \"{events}\"\n"
-        "exit 3\n"
+        "exit 3\n",
+        encoding="utf-8",
     )
     driver = root / "driver.sh"
     driver.write_text(
         f'. "{LAB_SCRIPTS}/guest/app-lifecycle.sh"\n'
         'sh "$APP_MAIN" & app_pid=$!\n'
         "app_launched\n"
-        "await_setup 60\n"
+        "await_setup 60\n",
+        encoding="utf-8",
     )
     env = {
         "PATH": "/usr/bin:/bin",
@@ -350,7 +376,12 @@ def test_the_harness_notes_a_crashed_apps_events_then_stops_what_it_left(oracle)
         "APP_TREE": f"{root}/app/|{root}/ws/",
     }
     run = subprocess.run(
-        ["sh", str(driver)], env=env, capture_output=True, text=True, timeout=120
+        ["sh", str(driver)],
+        env=env,
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        timeout=120,
     )
     assert run.returncode == 1, run.stdout + run.stderr
     assert "the app exited during setup (exit status 3)" in run.stdout
@@ -358,7 +389,7 @@ def test_the_harness_notes_a_crashed_apps_events_then_stops_what_it_left(oracle)
     assert found.stdout == b""
     timeline = [
         line.split("\t", 1)[1]
-        for line in (root / "timeline.tsv").read_text().splitlines()
+        for line in (root / "timeline.tsv").read_text(encoding="utf-8").splitlines()
     ]
     closes = timeline.index("harness-closes-app the app exited during setup")
     # Everything the app wrote is noted before the harness acts, and it ends closed.
@@ -375,11 +406,11 @@ def test_optional_tools_install_into_the_workspace_runtime(tmp_path: Path) -> No
     workspace = tmp_path / "wgs-extract"
     manifest = workspace / "runtime" / "wgsextract-cli" / "app" / "pixi.toml"
     manifest.parent.mkdir(parents=True)
-    manifest.write_text("")
+    manifest.write_text("", encoding="utf-8")
     pixi = manifest.parents[1] / ".pixi" / "bin" / "pixi"
     pixi.parent.mkdir(parents=True)
     calls = tmp_path / "pixi-args"
-    pixi.write_text(f'#!/bin/sh\nprintf "%s\\n" "$@" > "{calls}"\n')
+    pixi.write_text(f'#!/bin/sh\nprintf "%s\\n" "$@" > "{calls}"\n', encoding="utf-8")
     pixi.chmod(0o755)
     app_data = tmp_path / "app-data"
     (app_data / "WebKitCache").mkdir(parents=True)
@@ -389,16 +420,18 @@ def test_optional_tools_install_into_the_workspace_runtime(tmp_path: Path) -> No
         ["sh", str(script), str(app_data), str(workspace)],
         capture_output=True,
         text=True,
+        encoding="utf-8",
     )
     missing = subprocess.run(
         ["sh", str(script), str(app_data)],
         capture_output=True,
         text=True,
+        encoding="utf-8",
     )
 
     assert found.returncode == 0, found.stderr
     # contract: the gatk env must be installed into the app's own runtime.
-    assert calls.read_text().split() == [
+    assert calls.read_text(encoding="utf-8").split() == [
         "install",
         "--locked",
         "--manifest-path",
@@ -430,7 +463,8 @@ def test_a_plan_action_the_released_app_lacks_is_named_as_a_version_mismatch(ora
                     {"id": "download_reference", "status": "skipped"},
                 ],
             }
-        )
+        ),
+        encoding="utf-8",
     )
     actions = _linux_checks(oracle.results)["app.actions"]
     assert actions.startswith("FAIL")
@@ -450,19 +484,21 @@ def test_801_pinned_expectations_ignore_tree_and_artifact_plans(
     shutil.copy2(LAB_SCRIPTS / "gui_oracle.py", scripts / "gui_oracle.py")
     release_plan = {"steps": [{"id": "released-action"}]}
     plan_path = scripts / "gui" / "wgsextract-plan.json"
-    plan_path.write_text(json.dumps(release_plan))
+    plan_path.write_text(json.dumps(release_plan), encoding="utf-8")
     plan, oracle_type = load_contract(source)
-    assert json.loads(plan.read_text()) == release_plan
+    assert json.loads(plan.read_text(encoding="utf-8")) == release_plan
 
     results = tmp_path / "evidence"
     results.mkdir()
     _linux_run(results, None, "")
     # Collected evidence cannot replace the trusted tag's required checks.
-    (results / "gui-plan.json").write_text(json.dumps({"steps": []}))
+    (results / "gui-plan.json").write_text(json.dumps({"steps": []}), encoding="utf-8")
     steps = [{"id": "not-a-release-action", "status": "passed"}]
     if release_step_passed:
         steps.append({"id": "released-action", "status": "passed"})
-    (results / "bundle-report.json").write_text(json.dumps({"steps": steps}))
+    (results / "bundle-report.json").write_text(
+        json.dumps({"steps": steps}), encoding="utf-8"
+    )
     current = oracle_type(results, "nonce", {}, signed=False)
     current.check_app_reports()
     actions = next(c for c in current.checks if c.name == "app.actions")
@@ -475,7 +511,9 @@ def test_801_tagged_oracle_cannot_relax_scientific_or_state_checks(
 ) -> None:
     scripts = tmp_path / "tag" / "scripts" / "installlab"
     (scripts / "gui").mkdir(parents=True)
-    (scripts / "gui" / "wgsextract-plan.json").write_text('{"steps": []}')
+    (scripts / "gui" / "wgsextract-plan.json").write_text(
+        '{"steps": []}', encoding="utf-8"
+    )
     # Model a tag whose historical scientific/state checks were less strict.
     (scripts / "gui_oracle.py").write_text(
         "from pathlib import Path\n"
@@ -490,7 +528,8 @@ def test_801_tagged_oracle_cannot_relax_scientific_or_state_checks(
         "    def check_outputs(self, dataset):\n"
         "        raise AssertionError('must not use old scientific checks')\n"
         "    def check_state(self, noise_patterns):\n"
-        "        raise AssertionError('must not use old state checks')\n"
+        "        raise AssertionError('must not use old state checks')\n",
+        encoding="utf-8",
     )
     _, oracle_type = load_contract(tmp_path / "tag")
     results = tmp_path / "evidence"
@@ -521,29 +560,34 @@ def test_801_release_lifecycle_uses_tagged_platform_without_changing_state_check
         scripts / "gui" / "wgsextract-plan.json",
     )
     (scripts / "gui_oracle.py").write_text(
-        (LAB_SCRIPTS / "gui_oracle.py").read_text()
+        (LAB_SCRIPTS / "gui_oracle.py").read_text(encoding="utf-8")
         + "\ntree_app_platform = app_platform\n"
         "def app_platform(meta):\n"
         "    return replace(tree_app_platform(meta),\n"
         "        steps=['release-only', 'release-signature'],\n"
         "        signature_step='release-signature', signed_text='release-signed',\n"
         "        unsigned_text='release-unsigned', window_file='release-window.txt',\n"
-        "        window_text='release-rendered', install_marker='/release-state')\n"
+        "        window_text='release-rendered', install_marker='/release-state')\n",
+        encoding="utf-8",
     )
     _, oracle_type = load_contract(tmp_path / "tag")
     results = tmp_path / "evidence"
     results.mkdir()
     _linux_run(results, None, "")
-    (results / "lab-run.json").write_text(json.dumps({"target": target}))
+    (results / "lab-run.json").write_text(
+        json.dumps({"target": target}), encoding="utf-8"
+    )
     (results / "evidence").mkdir(exist_ok=True)
     if missing != "step":
-        (results / "evidence" / "release-only.rc").write_text("0")
-    (results / "evidence" / "release-signature.rc").write_text("0")
+        (results / "evidence" / "release-only.rc").write_text("0", encoding="utf-8")
+    (results / "evidence" / "release-signature.rc").write_text("0", encoding="utf-8")
     (results / "evidence" / "release-signature.log").write_text(
-        "" if missing == "signature" else "release-signed"
+        "" if missing == "signature" else "release-signed", encoding="utf-8"
     )
     if missing != "window":
-        (results / "release-window.txt").write_text("release-rendered")
+        (results / "release-window.txt").write_text(
+            "release-rendered", encoding="utf-8"
+        )
     current = oracle_type(results, "nonce", {}, signed=True)
     tree_platform = current.app
     current.check_steps()
@@ -566,14 +610,16 @@ def test_801_action_failed_mutation_corrupts_a_required_selected_plan_step(
     (scripts / "gui").mkdir(parents=True)
     shutil.copy2(LAB_SCRIPTS / "gui_oracle.py", scripts / "gui_oracle.py")
     plan = scripts / "gui" / "wgsextract-plan.json"
-    plan.write_text(json.dumps({"steps": [{"id": step}]}))
+    plan.write_text(json.dumps({"steps": [{"id": step}]}), encoding="utf-8")
     _, oracle_type = load_contract(tmp_path / "tag")
     monkeypatch.setattr(app_contract, "plan_path", plan)
     results = tmp_path / "evidence"
     results.mkdir()
     _linux_run(results, None, "")
     report = results / "bundle-report.json"
-    report.write_text(json.dumps({"steps": [{"id": step, "status": "passed"}]}))
+    report.write_text(
+        json.dumps({"steps": [{"id": step, "status": "passed"}]}), encoding="utf-8"
+    )
     before = oracle_type(results, "nonce", {}, signed=False)
     before.check_app_reports()
     assert next(c.ok for c in before.checks if c.name == "app.actions")

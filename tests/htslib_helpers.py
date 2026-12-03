@@ -105,7 +105,7 @@ def reference_for_vcf(path: Path, vcf: str | Path, *resources: str | Path) -> Pa
 
     for file in (vcf, *resources):
         opener = gzip.open if str(file).endswith(".gz") else open
-        with opener(file, "rt") as source:
+        with opener(file, "rt", encoding="utf-8") as source:
             for line in source:
                 if line.startswith("#"):
                     continue
@@ -169,9 +169,10 @@ def t2t_stand_in(directory: Path, *names: str) -> tuple[str, list[str]]:
     stand-in) and read-less BAMs whose headers list those contigs, one per
     name: inputs a command recognises as T2T without a real genome."""
     fasta = directory / "chm13_stand_in.fa"
-    fasta.write_text("".join(f">{name}\nA\n" for name in T2T_CONTIGS))
+    fasta.write_text("".join(f">{name}\nA\n" for name in T2T_CONTIGS), encoding="utf-8")
     Path(f"{fasta}.fai").write_text(
-        "".join(f"{name}\t{length}\t0\t1\t2\n" for name, length in T2T_CONTIGS.items())
+        "".join(f"{name}\t{length}\t0\t1\t2\n" for name, length in T2T_CONTIGS.items()),
+        encoding="utf-8",
     )
     header = ["@HD\tVN:1.6\tSO:coordinate"] + [
         f"@SQ\tSN:{name}\tLN:{length}" for name, length in T2T_CONTIGS.items()
@@ -183,7 +184,7 @@ def t2t_stand_in(directory: Path, *names: str) -> tuple[str, list[str]]:
 def sam_to_bam(lines: Iterable[str], bam_path: Path) -> str:
     """Write SAM lines (header included) beside ``bam_path``, then sort and index."""
     sam = bam_path.with_suffix(".sam")
-    sam.write_text("\n".join(lines) + "\n")
+    sam.write_text("\n".join(lines) + "\n", encoding="utf-8")
     samtools = get_tool_path("samtools")
     assert samtools is not None
     if not cacheable_tool(samtools):
@@ -241,7 +242,7 @@ def snp_sample(
 def soft_mask_reference(reference: str, path: Path, start: int, end: int) -> str:
     """Copy a tiny fixture FASTA, masking the 1-based inclusive interval."""
     sequences = {}
-    for entry in Path(reference).read_text().split(">")[1:]:
+    for entry in Path(reference).read_text(encoding="utf-8").split(">")[1:]:
         name, *lines = entry.splitlines()
         seq = "".join(lines)
         sequences[name] = seq[: start - 1] + seq[start - 1 : end].lower() + seq[end:]
@@ -285,7 +286,7 @@ def write_read_pairs(
     """Write 100 bp FR read pairs from ``frag``-bp fragments of ``genome`` at
     ``starts``, named p0, p1, ..."""
     comp = str.maketrans("ACGT", "TGCA")
-    with open(r1, "w") as f1, open(r2, "w") as f2:
+    with open(r1, "w", encoding="utf-8") as f1, open(r2, "w", encoding="utf-8") as f2:
         for i, start in enumerate(starts):
             piece = genome[start : start + frag]
             f1.write(f"@p{i}\n{piece[:100]}\n+\n{'I' * 100}\n")

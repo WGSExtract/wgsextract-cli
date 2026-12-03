@@ -18,7 +18,7 @@ def test_marker_cache_roundtrips_and_rebuilds_corruption(tmp_path: Path) -> None
     assert cache.marker_ids(tmp_path, build) == markers
     assert cache.marker_ids(tmp_path, build) == markers
     assert build.call_count == 1
-    (tmp_path / "markers.tsv").write_text("chr1\t10\twrong\n")
+    (tmp_path / "markers.tsv").write_text("chr1\t10\twrong\n", encoding="utf-8")
     assert cache.marker_ids(tmp_path, build) == markers
     assert build.call_count == 2
     (tmp_path / "markers.tsv.json").unlink()
@@ -146,14 +146,14 @@ def test_cache_key_tracks_templates_chain_catalogue_and_library(
     templates = tmp_path / "microarray" / "raw_file_templates"
     (templates / "head").mkdir(parents=True)
     (templates / "body").mkdir()
-    (templates / "head" / "23andMe_V3.txt").write_text("# rsid\n")
+    (templates / "head" / "23andMe_V3.txt").write_text("# rsid\n", encoding="utf-8")
     template = templates / "body" / "23andMe_V3.txt"
-    template.write_text("rs1\t1\t10\n")
+    template.write_text("rs1\t1\t10\n", encoding="utf-8")
     chain = tmp_path / "hg18ToHg19.over.chain.gz"
     chain.write_bytes(b"chain")
     args = (tmp_path / "library", catalogue, [str(tmp_path)])
     original = cache.cache_directory(*args)
-    template.write_text("rs1\t1\t100\n")
+    template.write_text("rs1\t1\t100\n", encoding="utf-8")
     changed = cache.cache_directory(*args)
     assert changed != original
     chain.write_bytes(b"different chain")

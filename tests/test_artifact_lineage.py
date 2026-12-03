@@ -32,7 +32,7 @@ HG19_CHR1 = 249250621
 
 
 def _manifest(path: Path) -> dict[str, Any]:
-    document: dict[str, Any] = json.loads(path.read_text())
+    document: dict[str, Any] = json.loads(path.read_text(encoding="utf-8"))
     Draft202012Validator(load_schema()).validate(document)
     return document
 
@@ -60,7 +60,8 @@ def _clinvar_config(tmp_path: Path, sample: Any) -> Path:
         "##fileformat=VCFv4.2\n##contig=<ID=chr1,length=3000>\n"
         '##INFO=<ID=CLNSIG,Number=.,Type=String,Description="s">\n'
         '##INFO=<ID=CLNDN,Number=.,Type=String,Description="d">\n'
-        "#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\n" + "\n".join(rows) + "\n"
+        "#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\n" + "\n".join(rows) + "\n",
+        encoding="utf-8",
     )
     clinvar = bgzip_index(plain)
     lib = tmp_path / "lib"
@@ -68,7 +69,8 @@ def _clinvar_config(tmp_path: Path, sample: Any) -> Path:
     config = tmp_path / "config.toml"
     config.write_text(
         f"reference_library = '{lib}'\nclinvar_vcf_path = '{clinvar}'\n"
-        + state_directory_setting(tmp_path)
+        + state_directory_setting(tmp_path),
+        encoding="utf-8",
     )
     return config
 
@@ -172,12 +174,12 @@ def test_1182_resuming_a_journal_without_lineage_never_credits_the_resuming_run(
     earlier_runs = {earlier["id"]} | {c["run"] for c in earlier["children"]}
     # A journal written before run lineage: no step names who wrote its files.
     for journal in analysis.glob("*.steps.json"):
-        document = json.loads(journal.read_text())
+        document = json.loads(journal.read_text(encoding="utf-8"))
         for step in document["steps"].values():
             for output in step.get("outputs") or []:
                 output.pop("result_artifact", None)
                 output.pop("result_producer", None)
-        journal.write_text(json.dumps(document))
+        journal.write_text(json.dumps(document), encoding="utf-8")
 
     code, _, stderr = run_cli(argv)
     assert code == 0, stderr
@@ -264,7 +266,9 @@ def test_1182_caller_refuses_another_assembly_or_reference_before_calling(
 ) -> None:
     bam = _bam(tmp_path / "s.bam", bam_chr1)
     ref = write_fasta(tmp_path / "ref.fa", {"chr1": "A" * 3000})
-    Path(f"{ref}.fai").write_text(f"chr1\t{fai_chr1}\t6\t3000\t3001\n")
+    Path(f"{ref}.fai").write_text(
+        f"chr1\t{fai_chr1}\t6\t3000\t3001\n", encoding="utf-8"
+    )
     exit_code, stdout, _ = run_cli([
         "--json", "vcf", "snp", "--input", bam, "--ref", str(ref), "--ploidy", "2",
         "--outdir", str(tmp_path / "out"),
@@ -363,7 +367,8 @@ def test_1182_analyze_refuses_a_vcf_index_of_another_file(tmp_path: Path) -> Non
     plain = tmp_path / "other.vcf"
     plain.write_text(
         "##fileformat=VCFv4.2\n##contig=<ID=chrX,length=3000>\n"
-        "#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\nchrX\t5\t.\tA\tG\t.\t.\t.\n"
+        "#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\nchrX\t5\t.\tA\tG\t.\t.\t.\n",
+        encoding="utf-8",
     )
     other = bgzip_index(plain)
     shutil.copyfile(f"{other}.tbi", calls / "snps.vcf.gz.tbi")
@@ -409,7 +414,8 @@ def test_1182_bcf_index_refusal_names_the_bcftools_fix(tmp_path: Path) -> None:
             "##fileformat=VCFv4.2\n"
             + "".join(f"##contig=<ID={c},length=3000>\n" for c in contigs)
             + "#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\n"
-            + "".join(f"{c}\t5\t.\tA\tG\t.\t.\t.\n" for c in contigs)
+            + "".join(f"{c}\t5\t.\tA\tG\t.\t.\t.\n" for c in contigs),
+            encoding="utf-8",
         )
         out = tmp_path / f"{name}.bcf"
         run_command(["bcftools", "view", "-Ob", "-o", str(out), str(plain)])
@@ -439,7 +445,8 @@ def test_1182_vcf_contigs_declared_without_length_keep_their_index(
     plain.write_text(
         "##fileformat=VCFv4.2\n##contig=<ID=chr1,length=3000>\n##contig=<ID=chrM>\n"
         "#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\n"
-        "chr1\t5\t.\tA\tG\t.\t.\t.\nchrM\t5\t.\tA\tG\t.\t.\t.\n"
+        "chr1\t5\t.\tA\tG\t.\t.\t.\nchrM\t5\t.\tA\tG\t.\t.\t.\n",
+        encoding="utf-8",
     )
     vcf = bgzip_index(plain)
     code, stdout, _ = run_cli([
@@ -491,7 +498,8 @@ def _other_vcf(tmp_path: Path) -> str:
     plain = tmp_path / "other.vcf"
     plain.write_text(
         "##fileformat=VCFv4.2\n##contig=<ID=chrX,length=3000>\n"
-        "#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\nchrX\t5\t.\tA\tG\t.\t.\t.\n"
+        "#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\nchrX\t5\t.\tA\tG\t.\t.\t.\n",
+        encoding="utf-8",
     )
     vcf = bgzip_index(plain)
     run_command(["tabix", "-C", "-p", "vcf", vcf])
@@ -559,7 +567,8 @@ def test_1182_bcf_contigs_declared_without_length_keep_their_index(
     plain.write_text(
         "##fileformat=VCFv4.2\n##contig=<ID=chr1,length=3000>\n##contig=<ID=chrM>\n"
         "#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\n"
-        "chr1\t5\t.\tA\tG\t.\t.\t.\nchrM\t5\t.\tA\tG\t.\t.\t.\n"
+        "chr1\t5\t.\tA\tG\t.\t.\t.\nchrM\t5\t.\tA\tG\t.\t.\t.\n",
+        encoding="utf-8",
     )
     bcf = tmp_path / "calls.bcf"
     run_command(["bcftools", "view", "-Ob", "-o", str(bcf), str(plain)])
@@ -581,11 +590,13 @@ def _calls_with_manifest_outside(tmp_path: Path, sample: Any, allowed: Path) -> 
     vcf = allowed / "snps.vcf.gz"
     shutil.copyfile(calls / "snps.vcf.gz", vcf)
     shutil.copyfile(calls / "snps.vcf.gz.tbi", f"{vcf}.tbi")
-    manifest = json.loads((calls / "manifests" / "snps.vcf.manifest.json").read_text())
+    manifest = json.loads(
+        (calls / "manifests" / "snps.vcf.manifest.json").read_text(encoding="utf-8")
+    )
     for record in manifest["outputs"]:
         record["path"] = record["path"].replace(str(calls), str(allowed))
     outside = tmp_path / "outside.manifest.json"
-    outside.write_text(json.dumps(manifest))
+    outside.write_text(json.dumps(manifest), encoding="utf-8")
     (allowed / "manifests").mkdir(exist_ok=True)
     (allowed / "manifests" / "snps.vcf.manifest.json").symlink_to(outside)
     return vcf

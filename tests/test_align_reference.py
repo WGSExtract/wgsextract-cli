@@ -8,8 +8,8 @@ def _library(tmp_path, *names):
     genomes = tmp_path / "genomes"
     genomes.mkdir()
     for name in names:
-        (genomes / name).write_text(">chr1\nACGT\n")
-        (genomes / f"{name}.fai").write_text("chr1\t4\t6\t4\t5\n")
+        (genomes / name).write_text(">chr1\nACGT\n", encoding="utf-8")
+        (genomes / f"{name}.fai").write_text("chr1\t4\t6\t4\t5\n", encoding="utf-8")
     return tmp_path
 
 

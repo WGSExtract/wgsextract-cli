@@ -33,7 +33,9 @@ _HEADER = (
 
 
 def _vcf(path: Path, sample: str, records: list[str], info: str = "") -> str:
-    path.write_text(_HEADER.format(sample=sample, info=info) + "".join(records))
+    path.write_text(
+        _HEADER.format(sample=sample, info=info) + "".join(records), encoding="utf-8"
+    )
     return bgzip_index(path)
 
 
@@ -237,7 +239,7 @@ def test_1630_and_1654_soft_masked_calls_keep_the_same_records(
     bam, fasta = small_sample
     sequences = {
         name: seq[:90] + seq[90:170].lower() + seq[170:]
-        for entry in fasta.read_text().split(">")[1:]
+        for entry in fasta.read_text(encoding="utf-8").split(">")[1:]
         for name, seq in [entry.splitlines()]
     }
     masked = write_fasta(tmp_path / "masked.fa", sequences)
@@ -246,7 +248,7 @@ def test_1630_and_1654_soft_masked_calls_keep_the_same_records(
     _call(tmp_path / "masked", (bam, masked), *flags)
 
     def records(folder):
-        with gzip.open(tmp_path / folder / filename, "rt") as vcf:
+        with gzip.open(tmp_path / folder / filename, "rt", encoding="utf-8") as vcf:
             return [line.split("\t") for line in vcf if not line.startswith("#")]
 
     original = records("plain")
@@ -339,7 +341,8 @@ def test_vcf_merge_refuses_vcfs_called_on_different_builds(
         _HEADER.replace("chr1,length=1000", f"{contig},length={length}").format(
             sample="HG002", info=""
         )
-        + f"{contig}\t700\t.\tG\tA\t50\tPASS\t.\tGT\t0/1\n"
+        + f"{contig}\t700\t.\tG\tA\t50\tPASS\t.\tGT\t0/1\n",
+        encoding="utf-8",
     )
     rc, _, stderr = run_cli(
         ["vcf", "merge", "--vcf-input", snps, "--extra-vcf", bgzip_index(other)]

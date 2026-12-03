@@ -40,8 +40,8 @@ def test_archive_graph_reads_utf8_and_preserves_merge_and_withdrawal_states(
 def test_public_template_census_handles_csv_api_order_and_gzip(tmp_path):
     body = tmp_path / "body"
     body.mkdir()
-    (body / "api.txt").write_text("1\t1000\trs10\nrs20\tX\t2000\n")
-    with gzip.open(body / "vendor.csv.gz", "wt") as output:
+    (body / "api.txt").write_text("1\t1000\trs10\nrs20\tX\t2000\n", encoding="utf-8")
+    with gzip.open(body / "vendor.csv.gz", "wt", encoding="utf-8") as output:
         output.write('"rs30","1","3000"\n"i123","2","4000"\n')
     assert template_ids([tmp_path]) == {10, 20, 30}
 
@@ -73,7 +73,7 @@ def test_transitive_history_converges_or_fails_closed_and_is_reproducible(tmp_pa
         summary = write_subset(connection, relevant, first)
         write_subset(connection, relevant, second)
         assert first.read_bytes() == second.read_bytes()
-        with gzip.open(first, "rt") as source:
+        with gzip.open(first, "rt", encoding="utf-8") as source:
             rows = {
                 fields[0]: fields[1:]
                 for line in source
@@ -103,7 +103,7 @@ def test_distant_ancestor_cannot_poison_a_resolvable_suffix_or_convergence(tmp_p
         for index, relevant in enumerate(({64, 1000}, {1, 64, 1000})):
             output = tmp_path / f"map-{index}.gz"
             summary = write_subset(connection, relevant, output)
-            with gzip.open(output, "rt") as source:
+            with gzip.open(output, "rt", encoding="utf-8") as source:
                 rows = {
                     fields[0]: fields[1:]
                     for line in source

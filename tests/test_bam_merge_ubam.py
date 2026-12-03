@@ -26,6 +26,7 @@ def _samtools(*args: str, stdin: str | None = None) -> str:
         input=stdin,
         capture_output=True,
         text=True,
+        encoding="utf-8",
         check=True,
     ).stdout
 
@@ -107,8 +108,8 @@ def test_to_ubam_strips_alignment_and_name_sorts(tmp_path):
 def test_to_ubam_adds_read_group_to_fastq(tmp_path):
     name = "A00123:8:HABCDEFXX:2:1101:1000:2000"
     r1, r2 = tmp_path / "x_R1.fq", tmp_path / "x_R2.fq"
-    r1.write_text(f"@{name} 1:N:0:ACGT\n{_SEQ}\n+\n{_QUAL}\n")
-    r2.write_text(f"@{name} 2:N:0:ACGT\n{_SEQ}\n+\n{_QUAL}\n")
+    r1.write_text(f"@{name} 1:N:0:ACGT\n{_SEQ}\n+\n{_QUAL}\n", encoding="utf-8")
+    r2.write_text(f"@{name} 2:N:0:ACGT\n{_SEQ}\n+\n{_QUAL}\n", encoding="utf-8")
     # --r1 overrides a configured default input (not given on the command line).
     configured = str(tmp_path / "configured.bam")
     cmd_to_ubam(

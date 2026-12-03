@@ -103,7 +103,7 @@ def _collect_template_sites(
             if rows is None:
                 if body_path.name.endswith(".delta.gz"):
                     rows = []
-                    with gzip.open(body_path, "rt") as handle:
+                    with gzip.open(body_path, "rt", encoding="utf-8") as handle:
                         for line in handle:
                             if line.startswith("+"):
                                 parts = line[1:].rstrip("\n").split("\t")
@@ -184,6 +184,7 @@ def _extract_bases(
             check=True,
             capture_output=True,
             text=True,
+            encoding="utf-8",
         )
         seq = "".join(
             line.strip()

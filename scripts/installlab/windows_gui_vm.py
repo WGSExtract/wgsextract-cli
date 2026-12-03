@@ -352,7 +352,7 @@ def prepare_gui() -> None:
     qmp = windows_vm.qmp_socket()
     vm = subprocess.Popen(
         windows_vm.qemu_command(building, vars_fd, port, qmp, []),
-        stdout=(WIN_DIR / "prepare-gui-qemu.log").open("w"),
+        stdout=(WIN_DIR / "prepare-gui-qemu.log").open("w", encoding="utf-8"),
         stderr=subprocess.STDOUT,
     )
     machine = windows_vm.WindowsMachine("gui-base", WIN_DIR, WIN_DIR)

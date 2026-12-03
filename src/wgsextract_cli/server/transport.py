@@ -23,9 +23,145 @@ class Error(TypedDict):
     error: ErrorDetail
 
 
+class Capabilities(TypedDict):
+    architecture: str | None
+    logical_cpus: int | None
+    memory_bytes: int | None
+    gpu: str | None
+
+
+class DiagnosticRequired(TypedDict):
+    code: str
+    field: str
+    severity: Literal["error", "warning"]
+    message: str
+
+
+class Diagnostic(DiagnosticRequired, total=False):
+    repair_op: str
+
+
+class DiskEstimate(TypedDict):
+    paths: list[str]
+    estimated_bytes: int | None
+    available_bytes: int | None
+    components: dict[str, int]
+
+
+class Estimate(TypedDict):
+    ready: bool
+    diagnostics: list[Diagnostic]
+    steps: list[str]
+    memory_bytes: int | None
+    output_bytes: int | None
+    temp_bytes: int | None
+    download_bytes: int | None
+    uncertainty: list[str]
+    disk: list[DiskEstimate] | None
+    threads: int | None
+    wall_time_class: (
+        Literal["under_hour", "one_to_four_hours", "over_four_hours"] | None
+    )
+    unknown: list[
+        Literal[
+            "disk",
+            "memory_bytes",
+            "output_bytes",
+            "temp_bytes",
+            "download_bytes",
+            "threads",
+            "wall_time_class",
+        ]
+    ]
+
+
 class Health(TypedDict):
     ok: bool
     version: str
+
+
+GenomeKind = Literal["BAM", "CRAM", "VCF", "gVCF", "FASTQ", "RAW"]
+
+
+class LibraryFileRequired(TypedDict):
+    id: str
+    name: str
+    kind: GenomeKind
+    size_bytes: int
+    status: Literal["ready"]
+
+
+class LibraryFile(LibraryFileRequired, total=False):
+    build: str
+    depth: float
+    sex: str
+
+
+class LibraryPerson(TypedDict):
+    id: str
+    name: str
+    files: list[LibraryFile]
+
+
+class Library(TypedDict):
+    people: list[LibraryPerson]
+    unassigned: list[LibraryFile]
+    truncated: bool
+
+
+class LibraryDisk(TypedDict):
+    id: str
+    name: str
+    free_bytes: int
+    total_bytes: int
+    reserved_bytes: int
+
+
+class LibraryDisks(TypedDict):
+    disks: list[LibraryDisk]
+
+
+class BrowseEntry(TypedDict):
+    root: str
+    path: str
+    name: str
+    kind: GenomeKind | Literal["directory"]
+
+
+class LibraryBrowse(TypedDict):
+    entries: list[BrowseEntry]
+    truncated: bool
+
+
+class LibraryRegistration(TypedDict):
+    person_id: str
+    file_id: str
+
+
+class LibrarySuggestionEvidence(TypedDict):
+    person_id: str
+    confidence: Literal["strong_similarity"]
+    shared_sites: int
+    chromosomes: int
+    relatedness: float
+    opposing_genotypes: int
+
+
+class LibrarySuggestion(TypedDict):
+    status: Literal["match", "ambiguous", "no_match", "insufficient_data"]
+    reason: (
+        Literal[
+            "unsupported_format",
+            "panel_unavailable",
+            "size_limit",
+            "time_limit",
+            "cancelled",
+        ]
+        | None
+    )
+    compared: int
+    matches: list[LibrarySuggestionEvidence]
+    incomplete: bool
 
 
 class Index(TypedDict):
@@ -81,6 +217,12 @@ class JobProgress(TypedDict, total=False):
     stage: str
     message: str
     fraction: float
+    fraction_scope: Literal["job", "step"]
+    step: str
+    step_status: Literal["planned", "running", "skipped", "succeeded", "failed"]
+    bytes_done: int
+    bytes_total: int
+    eta_s: float
 
 
 class JobEventRequired(TypedDict):
@@ -97,6 +239,26 @@ class JobError(TypedDict, total=False):
     kind: str
     message: str
     code: str | None
+    repair_op: Literal["bam/index", "ref/library-list"]
+
+
+class JobDetailRequired(JobRequired):
+    supports_step_resume: bool
+    output_count: int
+    warning_count: int
+
+
+class JobDetail(JobDetailRequired, total=False):
+    started: Timestamp
+    finished: Timestamp
+    cancel_requested: Timestamp
+    progress: JobProgress
+    error: JobError
+    rerun_of: str
+
+
+class DetailedJobs(TypedDict):
+    jobs: list[JobDetail]
 
 
 class Job(JobRequired, total=False):
@@ -108,6 +270,7 @@ class Job(JobRequired, total=False):
     result: dict[str, object]
     cancel_requested: Timestamp
     params: dict[str, object]
+    rerun_of: str
 
 
 class VariantPageRequired(TypedDict):

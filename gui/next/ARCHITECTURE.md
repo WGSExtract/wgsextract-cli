@@ -5,7 +5,8 @@ JSON page bundle. The [v2 mockups](https://github.com/WGSExtract/wgsextract-cli/
 set the visual and interaction direction: Library is Home, files belong to
 people, work appears next to the file it affects, and status is communicated in
 words as well as color. Classic remains the default. The installed preview
-does not yet connect to real samples; its Library links back to Classic.
+uses the local job server; individual screens still depend on the routes
+available in the installed CLI.
 
 ## Framework decision
 
@@ -27,21 +28,19 @@ another runtime or state library.
 - **Phase 0:** Vite calls the pinned v2 mock server on the same origin. The
   preview reads Library and disk inventory and subscribes to file-producing
   jobs’ SSE. Unknown progress stays indeterminate. The classic backend serves
-  the built app under `/next/` solely as a shell, with an explicit Classic
-  escape route at `/classic/`. It does not load sample data or enable the mock
-  proxy. Neither the Next components nor their data adapter consume page
+  the built app under `/next/`, with an explicit Classic escape route at
+  `/classic/`. Next Jobs uses the installed CLI job server through the
+  same-origin `/api/next/jobs` bridge. It does not use the mock proxy in a
+  packaged build. Neither the Next components nor their data adapter consume page
   definitions, arbitrary scripts, or classic result-card HTML.
-- **Phase 1:** make the desktop host own a CLI server session using the same
+- **Phase 1:** the desktop host owns a CLI server session using the same
   installed runtime, selected workspace/config and process lifecycle as
   Classic. Reuse the existing
-  [`JobServer`](../app/web/src/server/job-server.ts) supervisor/transport
-  where applicable so the two frontends don’t compete for the same server
-  state. Launch `wgsextract --parent-pid PID serve --ready-json` on loopback.
-  If attaching to an owned existing session, use its private
-  `<state>/server/server.json` discovery record and check ownership, live PID,
-  numeric loopback URL and authenticated API/version before reuse. Don’t trust
-  hostnames, follow redirects, or connect to a stale or unrelated server.
-  A conflict on the state directory must surface as a recoverable error.
+  [`JobServer`](../app/web/src/server/job-server.ts) supervisor so the
+  two frontends don’t compete for the same server state. The supervisor
+  starts `wgsextract --parent-pid PID serve --ready-json` on loopback and
+  reads its ready line. It does not attach to an external server's discovery
+  file. A conflict on the state directory surfaces as an unavailable server.
 - **Credential handoff:** the host keeps the CLI bearer in memory and attaches
   it to requests through an allowlisted same-origin bridge. The webview gets
   the address of that bridge and the existing per-launch shell credential,
@@ -51,6 +50,9 @@ another runtime or state library.
   origins or relax loopback CORS. All API access follows
   [the server contract](../../docs/server.md); server path guards remain
   authoritative and the host does not enable destructive operations by default.
+  Next uses [`desktopFetch`](src/desktop-api.ts) and
+  [`watchServerEvents`](src/server-events.ts) to carry the shell credential
+  in a header in desktop builds. The Vite preview has no desktop credential.
 - **Transport:** separate catalog/schema queries, library snapshots, job
   state, and lazy result/manifest queries. Key state by operation, person/file
   or job ID. Use `GET /v1/ops[/{op}]` to discover a command,
@@ -69,6 +71,16 @@ another runtime or state library.
   `GET /v1/manifest?path=…`; fetch `full=1` only for requested provenance.
   Group errors by stable codes and keep raw messages in diagnostics, not
   in code that decides what to fix.
+
+The Jobs bridge can list jobs, read a saved result or log, stream progress,
+stop an active job and rerun a finished one. It never forwards arbitrary
+paths or query parameters. The host always asks for an offline rerun and
+refuses it on a CLI that does not advertise support: a saved job can contain
+consent from an earlier session. Downloads still use the server's ordinary
+job queue; the separate download lane is not simulated in an installed build.
+Opening Jobs or a result can start the local CLI server. Background polling
+only uses an already-running session. The renderer falls back to snapshots
+when the CLI cannot serve a long-lived stream without blocking controls.
 
 ## Forms, routes and locale
 
@@ -110,7 +122,11 @@ widths. Keep the system font and icons local.
 Use the existing host settings and consent policy shared with setup and
 updates. The installed Phase 0 app makes no automatic network requests.
 The native update menu reuses the shell’s consent-checked updater; Classic
-continues to run shared setup and consent flows during the preview. In Phase 1
+and Next use the same consent store and setup runner. Next opens Setup when
+network consent is pending, but downloads only when the user explicitly starts
+setup. Its tool check runs the CLI server's `deps/list` operation in Off mode.
+Next edits a narrow allowlist in the same TOML settings file as Classic.
+In Phase 1
 the bridge must enforce effective Off/Low/Full settings at dispatch, alongside
 the server’s operation-specific opt-ins. Downloads name source and destination
 before approval. Sample-derived data needs a separate opt-in naming what will
@@ -148,6 +164,49 @@ starts the same synthetic demo; `just gui-web --ui next` opens a browser too.
 `npm --prefix gui/app run dev -- --ui next` exposes the same launcher switch.
 The mock intentionally does not write desktop preferences; a regular classic
 web run uses the persisted desktop-development setting and built assets.
+
+For the guided ancestry workflow, `--mock-guided` allows same-origin
+submissions for `qc/ancestry` and the two lineage operations on the
+loopback mock. The preview does not fetch models or read real genomes.
+The guided form uses a new output directory per run under `WGSEv6` beside
+the source, so operations with fixed report names cannot overwrite one
+another. Use the full tool form to choose a different output location.
+
+For guided DNA exports, pass `--mock-guided` to the Next dev launcher. It
+adds same-origin microarray submissions to the loopback mock only. The form
+checks the operation schema before enabling submission and sends
+`download: false`. Running against real genomes requires the authenticated
+desktop bridge; the mock does not read or write genome files.
+
+### Development against the real CLI
+
+Start a version of `wgsextract serve` with `/v1/library` and `/v1/disks`.
+Bind it to `127.0.0.1` and give it only the folders you intend to list.
+Use its private discovery file (outside `gui/next`):
+
+```sh
+npm --prefix gui/next run dev -- --api real \
+  --server-json /path/to/state/server/server.json
+```
+
+By default, only Library, disk inventory and job list, status, log and event GETs
+are proxied. The CLI bearer stays in the Node process; the browser never receives it. Restart Vite after
+the CLI server restarts. The packaged preview is unchanged.
+
+To test Add files on your own computer, start the CLI with `--allow DIR` for
+the folders you want to browse, and add `--library-edits` to the loopback
+Vite command above. This also proxies the guarded browser and same-origin
+registration. Select a person yourself; this preview doesn't infer a match.
+The CLI stores the association in its local server state and leaves the
+original file in place. The opt-in is refused on non-loopback hosts.
+
+Non-loopback real mode also requires `--review-password-file PATH`. Create
+it outside the Vite root with `umask 077; openssl rand -hex 32 > PATH` and
+give the reviewer the password privately (username: `review`). Vite's host
+checks remain enabled. HTTP Basic authentication does **not** encrypt the
+password or personal library metadata: use loopback or an encrypted private
+network such as Tailscale, never a public or untrusted network. Stop the
+review listener when done. The mock remains the default for LAN demos.
 
 ## Test plan
 
@@ -193,7 +252,7 @@ none belong in the real server.
 | Compute capabilities (`GET /v1/system`) | [#1996 · System capabilities](https://github.com/WGSExtract/wgsextract-cli/issues/1996) |
 | Disk free space and reservations (`GET /v1/disks`) | [#1997 · Disk inventory](https://github.com/WGSExtract/wgsextract-cli/issues/1997) |
 | Typed preflight (`POST /v1/estimate` or structured dry-run) | [#1998 · Structured preflight](https://github.com/WGSExtract/wgsextract-cli/issues/1998) |
-| Reference/index inventory and guarded removal (`GET /v1/references`, `DELETE /v1/references/{id}` or reuse of existing `ref/*` operations) | [#1999 · Reference inventory](https://github.com/WGSExtract/wgsextract-cli/issues/1999) |
+| Reference/index inventory and guarded removal reuse the typed `ref/status`, `ref/library-list` and `ref/library-delete` operations; in-app downloads use a separate flow. | [#1999 · Reference inventory](https://github.com/WGSExtract/wgsextract-cli/issues/1999) |
 | Detailed aggregate job views (`GET /v1/jobs?detail=1` and data behind the mock `ui` field) | [#2000 · Detailed job list](https://github.com/WGSExtract/wgsextract-cli/issues/2000) |
 | Stable steps and measured/indeterminate SSE progress | [#2001 · Structured job progress](https://github.com/WGSExtract/wgsextract-cli/issues/2001) |
 | Separate download lane with bytes, ETA, cancellation and partial resume | [#2002 · Download scheduler](https://github.com/WGSExtract/wgsextract-cli/issues/2002) |

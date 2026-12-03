@@ -41,6 +41,7 @@ def run_validator(root: Path) -> subprocess.CompletedProcess[str]:
         [sys.executable, str(root / VALIDATOR)],
         cwd=root / "site_src",
         text=True,
+        encoding="utf-8",
         capture_output=True,
         check=False,
     )
@@ -106,6 +107,7 @@ def test_1781_desktop_validation_still_runs_as_module(sites: Path) -> None:
         [sys.executable, "-m", "scripts.validate_site_sources"],
         cwd=sites / "gui",
         text=True,
+        encoding="utf-8",
         capture_output=True,
         check=False,
     )

@@ -53,5 +53,5 @@ def test_keeps_the_files_line_endings(tmp_path):
 
 def test_a_missing_row_is_an_error(tmp_path):
     path = tmp_path / "README.md"
-    path.write_text(README.replace("[v6]", "[six]"))
+    path.write_text(README.replace("[v6]", "[six]"), encoding="utf-8")
     assert site.main(["update", str(path), "v0.8.6", "2026-11-10"]) == 1

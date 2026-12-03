@@ -106,7 +106,9 @@ def test_storing_the_cache_item_itself_only_renews_it(enabled):
 
 
 def test_an_unusable_cache_skips_caching(enabled, tmp_path, monkeypatch):
-    (tmp_path / "xdg").write_text("a file where the cache folder should be")
+    (tmp_path / "xdg").write_text(
+        "a file where the cache folder should be", encoding="utf-8"
+    )
     assert cache.store_download_in_dev_cache(URL, enabled) is None
 
     monkeypatch.setenv("XDG_CACHE_HOME", str(tmp_path / "xdg2"))
@@ -142,7 +144,7 @@ def test_prune_removes_stale_folders_and_keeps_fresh_ones(tmp_path):
     root = tmp_path / "cache"
     stale = root / "old-dataset"
     (stale / "sub").mkdir(parents=True)
-    (stale / "sub" / "reads.fq").write_text("x")
+    (stale / "sub" / "reads.fq").write_text("x", encoding="utf-8")
     _age(stale, cache.CACHE_TTL_SECONDS + 60)
     fresh = root / "new-dataset"
     fresh.mkdir()
@@ -151,7 +153,7 @@ def test_prune_removes_stale_folders_and_keeps_fresh_ones(tmp_path):
 
     assert not stale.exists() and fresh.exists()
     cache.prune_expired_cache_items(tmp_path / "missing")
-    (tmp_path / "file").write_text("x")
+    (tmp_path / "file").write_text("x", encoding="utf-8")
     cache.prune_expired_cache_items(tmp_path / "file")  # not a folder: no error
 
 

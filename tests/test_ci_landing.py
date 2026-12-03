@@ -251,6 +251,7 @@ def test_757_landing_cli_rejects_an_empty_check_report() -> None:
         input=json.dumps([]),
         capture_output=True,
         text=True,
+        encoding="utf-8",
     )
     assert result.returncode == 1
 
@@ -264,7 +265,7 @@ def test_876_superseded_workflow_checks_do_not_hide_the_latest_result(
     fixture = json.loads(
         (
             Path(__file__).parent / "fixtures/ci_failures/cancelled_draft_gate.json"
-        ).read_text()
+        ).read_text(encoding="utf-8")
     )
     draft = fixture["run"]
     ready = {
@@ -438,7 +439,7 @@ def test_876_recorded_pr_run_with_empty_associations_is_still_verified(
     fixture = json.loads(
         (
             Path(__file__).parent / "fixtures/ci_failures/cancelled_draft_gate.json"
-        ).read_text()
+        ).read_text(encoding="utf-8")
     )
     run = {
         **fixture["run"],
@@ -474,14 +475,12 @@ def test_876_active_run_cannot_pass_with_a_failed_or_timed_out_dependency(
     fixture = json.loads(
         (
             Path(__file__).parent / "fixtures/ci_failures/cancelled_draft_gate.json"
-        ).read_text()
+        ).read_text(encoding="utf-8")
     )
-    needs = {
-        job["name"]: {"result": "success"}
-        for job in fixture["jobs"]
-        if job["name"] != "required"
+    results = {
+        job["name"]: "success" for job in fixture["jobs"] if job["name"] != "required"
     }
-    needs["gitleaks / gitleaks"]["result"] = dependency_result
+    results["gitleaks / gitleaks"] = dependency_result
     result = subprocess.run(
         [
             "bash",
@@ -490,13 +489,14 @@ def test_876_active_run_cannot_pass_with_a_failed_or_timed_out_dependency(
         ],
         env={
             **os.environ,
-            "NEEDS": json.dumps(needs),
+            "NEEDS_RESULTS": json.dumps(results),
             "ROUTED": "true",
             "EVENT_NAME": "merge_group",
             "QUEUE_RUNNERS": "[]",
         },
         capture_output=True,
         text=True,
+        encoding="utf-8",
     )
     assert result.returncode != 0
     assert "gitleaks / gitleaks" in result.stderr

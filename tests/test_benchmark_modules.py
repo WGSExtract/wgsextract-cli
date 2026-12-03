@@ -159,7 +159,7 @@ def test_cached_remote_file_downloads_verifies_and_then_trusts_marker(tmp_path, 
     assert path.read_bytes() == b"cram bytes"
     marker = datasets._verified_checksum_path(path, remote.md5)
     assert marker.name == f".sample.cram.{remote.md5.lower()}.verified"
-    assert marker.read_text().splitlines()[0] == remote.md5.lower()
+    assert marker.read_text(encoding="utf-8").splitlines()[0] == remote.md5.lower()
 
     # The marker vouches for an unchanged file without rehashing it: same-size
     # bytes swapped in under the old mtime are kept, not refetched.
@@ -173,9 +173,14 @@ def test_cached_remote_file_downloads_verifies_and_then_trusts_marker(tmp_path, 
 
 def test_cached_remote_file_without_md5_reuses_any_existing_file(tmp_path, served):
     _, fetched = served
-    (tmp_path / "ref.fa").write_text("old")
+    (tmp_path / "ref.fa").write_text("old", encoding="utf-8")
     remote = BenchmarkRemoteFile("ref", "https://example.test/ref.fa", "ref.fa")
-    assert datasets._cached_remote_dataset_file(remote, tmp_path).read_text() == "old"
+    assert (
+        datasets._cached_remote_dataset_file(remote, tmp_path).read_text(
+            encoding="utf-8"
+        )
+        == "old"
+    )
     assert fetched == []
 
 
@@ -211,7 +216,7 @@ def test_cached_remote_file_refetches_after_a_corrupt_download(tmp_path, served)
     # An older marker that records only the MD5 can't vouch for the file.
     (tmp_path / "sample.cram").write_bytes(b"CRAM BYTES")
     datasets._verified_checksum_path(tmp_path / "sample.cram", remote.md5).write_text(
-        remote.md5 + "\n"
+        remote.md5 + "\n", encoding="utf-8"
     )
     assert datasets._cached_remote_dataset_file(remote, tmp_path).read_bytes() == good
     assert fetched == [url, url, url, url]
@@ -320,8 +325,10 @@ def test_download_filename_rejects_url_ending_in_slash():
 def _write_dataset(root: Path, files: dict[str, str], **manifest) -> Path:
     root.mkdir(parents=True, exist_ok=True)
     for name in filter(None, files.values()):
-        (root / name).write_text("x")
-    (root / "manifest.json").write_text(json.dumps({"files": files, **manifest}))
+        (root / name).write_text("x", encoding="utf-8")
+    (root / "manifest.json").write_text(
+        json.dumps({"files": files, **manifest}), encoding="utf-8"
+    )
     return root
 
 
@@ -355,7 +362,7 @@ def test_load_dataset_finds_single_nested_manifest_and_defaults(tmp_path):
     ],
 )
 def test_load_dataset_rejects_bad_manifests(tmp_path, files, error):
-    (tmp_path / "s.bam").write_text("x")
+    (tmp_path / "s.bam").write_text("x", encoding="utf-8")
     _write_dataset(tmp_path / "d", files)
     with pytest.raises(WGSExtractError, match=error):
         datasets._load_real_benchmark_dataset(tmp_path / "d")
@@ -364,11 +371,13 @@ def test_load_dataset_rejects_bad_manifests(tmp_path, files, error):
 def test_load_dataset_reports_missing_files_and_manifest(tmp_path):
     with pytest.raises(WGSExtractError, match="manifest not found"):
         datasets._load_real_benchmark_dataset(tmp_path)
-    (tmp_path / "manifest.json").write_text(json.dumps({"files": ["r.fa"]}))
+    (tmp_path / "manifest.json").write_text(
+        json.dumps({"files": ["r.fa"]}), encoding="utf-8"
+    )
     with pytest.raises(WGSExtractError, match="no files object"):
         datasets._load_real_benchmark_dataset(tmp_path)
     (tmp_path / "manifest.json").write_text(
-        json.dumps({"files": {"ref": "r.fa", "bam": "s.bam"}})
+        json.dumps({"files": {"ref": "r.fa", "bam": "s.bam"}}), encoding="utf-8"
     )
     with pytest.raises(WGSExtractError, match=r"incomplete.*r\.fa, .*s\.bam"):
         datasets._load_real_benchmark_dataset(tmp_path)
@@ -412,7 +421,7 @@ def test_real_archive_downloads_once_verifies_and_extracts(
         args, tmp_path / "run1", tmp_path
     )
     assert dataset.root == tmp_path / "run1" / "real" / DATASET_DIR
-    assert dataset.bam.read_text() == DATASET_FILES["bam"]
+    assert dataset.bam.read_text(encoding="utf-8") == DATASET_FILES["bam"]
     assert dataset.targets_index.name == DATASET_FILES["targets_index"]
     assert (dataset.dataset_id, dataset.build, dataset.default_region) == (
         "hg19-mini-hg00096",
@@ -519,7 +528,7 @@ def test_extract_zip_refuses_entries_outside_the_target(tmp_path, entry):
 
 
 def test_extract_zip_reports_non_zip(tmp_path):
-    (tmp_path / "x.zip").write_text("not a zip")
+    (tmp_path / "x.zip").write_text("not a zip", encoding="utf-8")
     with pytest.raises(WGSExtractError, match="Invalid dataset zip"):
         extract_zip_safely(tmp_path / "x.zip", tmp_path / "out")
 
@@ -584,7 +593,7 @@ def test_cli_step_child_inherits_config_flags_threads_memory_and_source(
     from wgsextract_cli.core import config
 
     own = tmp_path / "own.toml"
-    own.write_text("")
+    own.write_text("", encoding="utf-8")
     config.set_config_path(own)
     monkeypatch.setitem(config.settings, "keep_awake", True)
     monkeypatch.setenv("PYTHONPATH", "/elsewhere")
@@ -602,7 +611,7 @@ json.dump({{"argv": sys.argv[1:], "pythonpath": os.environ["PYTHONPATH"]}},
     )
 
     assert result.status == "PASS"
-    child = json.loads(log.read_text())
+    child = json.loads(log.read_text(encoding="utf-8"))
     argv = child["argv"]
     assert argv[:4] == ["-m", "wgsextract_cli.main", "--parent-pid", str(os.getpid())]
     # contract: each step runs with the parent's config file, its sleep override,
@@ -628,7 +637,10 @@ json.dump({{"argv": sys.argv[1:], "pythonpath": os.environ["PYTHONPATH"]}},
         BenchmarkJob(quiet=True), "Info", "i", ["info"], tmp_path,
         tmp_path / "logs", [],
     )  # fmt: skip
-    assert json.loads(log.read_text())["argv"][-2:] == ["--quiet", "info"]
+    assert json.loads(log.read_text(encoding="utf-8"))["argv"][-2:] == [
+        "--quiet",
+        "info",
+    ]
     assert quiet.status == "PASS"
 
 
@@ -654,8 +666,8 @@ def test_cli_step_passes_logs_output_and_label(tmp_path, monkeypatch):
         0,
         None,
     )
-    assert Path(result.stdout_log).read_text() == "hi\n"
-    assert Path(result.stderr_log).read_text() == "warn\n"
+    assert Path(result.stdout_log).read_text(encoding="utf-8") == "hi\n"
+    assert Path(result.stderr_log).read_text(encoding="utf-8") == "warn\n"
     assert result.seconds > 0 and result.expected_outputs == [str(out)]
 
 
@@ -698,7 +710,7 @@ def test_pipe_step_streams_file_through_the_command(tmp_path, monkeypatch):
         [dst],
     )
     assert result.status == "PASS" and dst.read_bytes() == b"ACGT\n"
-    assert Path(result.stdout_log).read_text() == f"{dst}\n"
+    assert Path(result.stdout_log).read_text(encoding="utf-8") == f"{dst}\n"
 
 
 @needs_htslib
@@ -717,9 +729,9 @@ def test_pipe_step_runs_real_ftdna_vcf_repair_on_benchmark_fixture(tmp_path):
         tmp_path / "l",
         [out],
     )
-    assert result.status == "PASS", Path(result.stderr_log).read_text()
-    assert "PASS!BAD" in vcf.read_text()
-    record = out.read_text().splitlines()[-1].split("\t")
+    assert result.status == "PASS", Path(result.stderr_log).read_text(encoding="utf-8")
+    assert "PASS!BAD" in vcf.read_text(encoding="utf-8")
+    record = out.read_text(encoding="utf-8").splitlines()[-1].split("\t")
     assert record[:2] == ["chr1", "1"] and record[6] != "PASS!BAD"
 
 
@@ -788,7 +800,7 @@ def _steps(monkeypatch, tmp_path: Path, *fail: str, noop: bool = False) -> None:
 
 def _report(tmp_path: Path) -> dict:
     (path,) = tmp_path.glob("runs/*/benchmark_results.json")
-    return json.loads(path.read_text())
+    return json.loads(path.read_text(encoding="utf-8"))
 
 
 needs_benchmark_tools = needs_tools("samtools", "bcftools", "bgzip", "tabix", "bwa")
@@ -876,7 +888,7 @@ def test_real_smoke_run_uses_archive_files_and_records_base_size(tmp_path, monke
     assert str(root / DATASET_FILES["bam"]) in steps["00a-info-detailed"]["command"]
     assert steps["03-bam-unalign"]["command"][-4:-2] == ["--region", "MT:1-500"]
     assert "00-generate-bam" not in steps
-    md = (Path(meta["run_dir"]) / "benchmark_report.md").read_text()
+    md = (Path(meta["run_dir"]) / "benchmark_report.md").read_text(encoding="utf-8")
     assert "- Data source: `real` (HG00096 mini)" in md
     assert (
         f"Benchmark base file: {root / DATASET_FILES['bam']} ({len(DATASET_FILES['bam'])} bytes)"
@@ -913,7 +925,7 @@ def test_cli_run_ignores_the_configured_output_directory(tmp_path, monkeypatch, 
     the config's output_directory."""
     configured = tmp_path / "configured"
     own = tmp_path / "own.toml"
-    own.write_text(f"output_directory = {str(configured)!r}\n")
+    own.write_text(f"output_directory = {str(configured)!r}\n", encoding="utf-8")
     isolate_home(monkeypatch, tmp_path / "home")
     monkeypatch.chdir(tmp_path)
     _steps(monkeypatch, tmp_path, noop=True)
@@ -937,7 +949,8 @@ def test_trio_inputs_are_renamed_copies_with_indexes(tmp_path):
         "##fileformat=VCFv4.2\n##contig=<ID=chrM,length=100>\n"
         '##FORMAT=<ID=GT,Number=1,Type=String,Description="GT">\n'
         "#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\tFORMAT\tS\n"
-        "chrM\t5\t.\tA\tG\t50\tPASS\t.\tGT\t0/1\n"
+        "chrM\t5\t.\tA\tG\t50\tPASS\t.\tGT\t0/1\n",
+        encoding="utf-8",
     )
     source = Path(bgzip_index(plain))
     outputs = {
@@ -962,9 +975,11 @@ def test_trio_inputs_are_renamed_copies_with_indexes(tmp_path):
 def test_trio_region_prefers_mito_then_first_contig(tmp_path):
     ref = tmp_path / "r.fa"
     assert fixtures._trio_benchmark_region(ref) is None
-    Path(f"{ref}.fai").write_text("chr1\t250000\t6\t60\t61\nchrM\t16569\t1\t60\t61\n")
+    Path(f"{ref}.fai").write_text(
+        "chr1\t250000\t6\t60\t61\nchrM\t16569\t1\t60\t61\n", encoding="utf-8"
+    )
     assert fixtures._trio_benchmark_region(ref) == "chrM:1-16569"
-    Path(f"{ref}.fai").write_text("chr1\t250000\t6\t60\t61\n")
+    Path(f"{ref}.fai").write_text("chr1\t250000\t6\t60\t61\n", encoding="utf-8")
     assert fixtures._trio_benchmark_region(ref) == "chr1:1-100000"
 
 
@@ -998,7 +1013,7 @@ def test_target_tab_has_requested_count_inside_region(tmp_path):
     tab = tmp_path / "t.tab.gz"
     fixtures._create_target_snp_tab(ref, tab, 25, "chr1:1001-2000")
     assert Path(f"{tab}.tbi").exists() and not (tmp_path / "t.tab").exists()
-    with gzip.open(tab, "rt") as handle:
+    with gzip.open(tab, "rt", encoding="utf-8") as handle:
         rows = [line.split("\t") for line in handle.read().splitlines()]
     assert rows[0] == ["#CHROM", "POS", "ID", "REF", "ALT"]
     body = rows[1:]
@@ -1016,11 +1031,13 @@ def test_target_tab_has_requested_count_inside_region(tmp_path):
 @needs_htslib
 def test_target_tab_spreads_over_whole_genome_and_indexes_missing_fai(tmp_path):
     ref = tmp_path / "r.fa"
-    ref.write_text(">chr1\n" + "A" * 3000 + "\n>chrM\n" + "C" * 1000 + "\n")
+    ref.write_text(
+        ">chr1\n" + "A" * 3000 + "\n>chrM\n" + "C" * 1000 + "\n", encoding="utf-8"
+    )
     tab = tmp_path / "t.tab.gz"
     fixtures._create_target_snp_tab(ref, tab, 40, None)
     assert Path(f"{ref}.fai").exists()
-    with gzip.open(tab, "rt") as handle:
+    with gzip.open(tab, "rt", encoding="utf-8") as handle:
         chroms = [line.split("\t")[0] for line in handle.read().splitlines()[1:]]
     assert 30 <= chroms.count("chr1") <= 31 and 10 <= chroms.count("chrM") <= 11
     with pytest.raises(WGSExtractError, match="No reference contigs match"):
@@ -1164,7 +1181,7 @@ def test_linux_drive_speed_reads_sys_block_rotational(
     queue = tmp_path / "nvme0n1" / "queue"
     queue.mkdir(parents=True)
     if flag is not None:
-        (queue / "rotational").write_text(flag)
+        (queue / "rotational").write_text(flag, encoding="utf-8")
     real_path = Path
     monkeypatch.setattr(
         machine, "Path", lambda p: tmp_path if p == "/sys/block" else real_path(p)

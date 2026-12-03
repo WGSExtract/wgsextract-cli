@@ -102,7 +102,7 @@ def _plink(work: Path, panel: Path, *args: str) -> None:
 
 
 def _read_sscore(path: Path) -> tuple[list[str], dict[str, np.ndarray]]:
-    with path.open() as f:
+    with path.open(encoding="utf-8") as f:
         rows = list(csv.reader(f, delimiter="\t"))
     header = rows[0]
     iid = header.index("IID") if "IID" in header else header.index("#IID")
@@ -136,7 +136,7 @@ def subset(
                 positions.add((v.chrom, v.pos))
     out = work / "subset"
     out.mkdir(parents=True, exist_ok=True)
-    with (out / "sites.bed").open("w") as f:
+    with (out / "sites.bed").open("w", encoding="utf-8") as f:
         f.writelines(f"{c}\t{p - 1}\t{p}\n" for c, p in sorted(positions, key=lambda x: (int(x[0]), x[1]))
                      if chrom in (None, c))  # fmt: skip
     _run("plink2", "--pfile", str(panel / PANEL), "vzs", "--extract", "bed0",
@@ -155,7 +155,7 @@ def _project(work: Path, panel: Path, ancestry: Path) -> tuple[list[str], np.nda
     freq, loadings = ref["pca_frequency"].astype(np.float64), ref["pca_loadings"]
     out = work / "pcs"
     out.mkdir(parents=True, exist_ok=True)
-    with (out / "loadings.tsv").open("w") as f:
+    with (out / "loadings.tsv").open("w", encoding="utf-8") as f:
         f.write(
             "ID\tA1\t"
             + "\t".join(f"PC{i + 1}" for i in range(loadings.shape[1]))
@@ -163,7 +163,7 @@ def _project(work: Path, panel: Path, ancestry: Path) -> tuple[list[str], np.nda
         )
         for vid, (_, alt), row in zip(ids, alleles, loadings, strict=True):
             f.write(f"{vid}\t{alt}\t" + "\t".join(f"{x:.9g}" for x in row) + "\n")
-    with (out / "pca.afreq").open("w") as f:
+    with (out / "pca.afreq").open("w", encoding="utf-8") as f:
         f.write("#CHROM\tID\tREF\tALT\tALT_FREQS\tOBS_CT\n")
         for c, vid, (r, a), p in zip(chrom, ids, alleles, freq, strict=True):
             f.write(f"{c}\t{vid}\t{r}\t{a}\t{p:.9g}\t6258\n")
@@ -214,7 +214,7 @@ def training(work: Path, panel: Path, ancestry: Path, base: Path) -> None:
     near = second < 2 * gap
     print(f"{int(near.sum())} matches have a second panel sample within twice "
           f"the distance; package --base checks them by their genotypes")  # fmt: skip
-    with (work / "training.tsv").open("w") as f:
+    with (work / "training.tsv").open("w", encoding="utf-8") as f:
         f.write("training_row\tIID\tpopulation\tregion\n")
         for t, n in zip(rows, nearest, strict=True):
             f.write(
@@ -229,7 +229,7 @@ def pcs(work: Path, panel: Path, ancestry: Path, training: Path) -> None:
     trained = ref["pca_scores"].astype(np.float64)
     # The training samples by ID (training_ids.py); their projection here is
     # checked against their in-sample PCA scores.
-    with training.open() as f:
+    with training.open(encoding="utf-8") as f:
         rows = {
             r["IID"]: int(r["training_row"]) for r in csv.DictReader(f, delimiter="\t")
         }
@@ -249,10 +249,12 @@ def pcs(work: Path, panel: Path, ancestry: Path, training: Path) -> None:
     # for validation.
     holdout_file = training.parent / "sets" / "holdout.txt"
     holdout = (
-        set(holdout_file.read_text().split()[1::2]) if holdout_file.is_file() else set()
+        set(holdout_file.read_text(encoding="utf-8").split()[1::2])
+        if holdout_file.is_file()
+        else set()
     )
     psam = _psam(panel)
-    with (work / "pcs" / "samples.tsv").open("w") as f:
+    with (work / "pcs" / "samples.tsv").open("w", encoding="utf-8") as f:
         f.write("IID\ttraining_row\theld_out\tregion\tpopulation\tpanel_superpop\tpanel_population\t"
                 + "\t".join(f"PC{i + 1}" for i in range(k)) + "\n")  # fmt: skip
         for i, s in enumerate(samples):
@@ -266,7 +268,7 @@ def pcs(work: Path, panel: Path, ancestry: Path, training: Path) -> None:
 
 
 def _psam(panel: Path) -> dict[str, dict[str, str]]:
-    with (panel / f"{PANEL}.psam").open() as f:
+    with (panel / f"{PANEL}.psam").open(encoding="utf-8") as f:
         rows = list(csv.reader(f, delimiter="\t"))
     header = [h.lstrip("#") for h in rows[0]]
     return {
@@ -279,7 +281,7 @@ def _panel_snvs(
 ) -> dict[tuple[str, int], list[tuple[str, str, str]]]:
     """The panel's SNV records (REF, ALT, FILTER) at the wanted positions."""
     found: dict[tuple[str, int], list[tuple[str, str, str]]] = {}
-    with (work / "subset" / "panel.pvar").open() as pvar:
+    with (work / "subset" / "panel.pvar").open(encoding="utf-8") as pvar:
         for line in pvar:
             if line.startswith("#"):
                 continue
@@ -349,7 +351,7 @@ def score(
             )
             rows.append((number, vid, v.effect == alt))
         offsets[pgs_id] = offset
-        with (out / f"{pgs_id}.rows.tsv").open("w") as f:
+        with (out / f"{pgs_id}.rows.tsv").open("w", encoding="utf-8") as f:
             f.write("row\tid\teffect_is_alt\n")
             f.writelines(f"{n}\t{vid}\t{int(a)}\n" for n, vid, a in rows)
         summary[pgs_id] = {
@@ -360,7 +362,7 @@ def score(
         }
         print(pgs_id, summary[pgs_id], flush=True)
     order = list(files)
-    with (out / "weights.tsv").open("w") as f:
+    with (out / "weights.tsv").open("w", encoding="utf-8") as f:
         f.write("ID\tA1\t" + "\t".join(order) + "\n")
         for vid, ws in weights.items():
             f.write(f"{vid}\t{vid.rsplit(':', 1)[1]}\t"
@@ -371,14 +373,15 @@ def score(
     # imputes a user's missing rows with those of the region they are most
     # similar to (panel-wide frequencies bias the imputed sum by up to 0.24 SD
     # for a non-European sample; out/617/impute_check.json).
-    with (work / "pcs" / "samples.tsv").open() as f:
+    with (work / "pcs" / "samples.tsv").open(encoding="utf-8") as f:
         training = [
             r for r in csv.DictReader(f, delimiter="\t") if int(r["training_row"]) >= 0
         ]
     for region in sorted({r["region"] for r in training}):
         keep = out / f"{region}.keep"
         keep.write_text(
-            "".join(f"{r['IID']}\n" for r in training if r["region"] == region)
+            "".join(f"{r['IID']}\n" for r in training if r["region"] == region),
+            encoding="utf-8",
         )
         _plink(work, panel, "--extract", str(out / "weights.tsv"), "--keep", str(keep),
                "--freq", "--out", str(out / f"region_{region}"))  # fmt: skip
@@ -387,13 +390,15 @@ def score(
            "--score", str(out / "weights.tsv"), "1", "2", "header-read",
            "cols=+scoresums", "--score-col-nums", "3" if len(order) == 1 else f"3-{len(order) + 2}",
            "--out", str(out / "panel"))  # fmt: skip
-    (out / "summary.json").write_text(json.dumps(summary, indent=2) + "\n")
+    (out / "summary.json").write_text(
+        json.dumps(summary, indent=2) + "\n", encoding="utf-8"
+    )
 
 
 def _raw(path: Path) -> tuple[list[str], list[str], np.ndarray]:
     """Samples, variant IDs (chrom:pos:ref:alt) and ALT dosages (NaN when
     missing) of a plink2 ``--export A`` file."""
-    with path.open() as f:
+    with path.open(encoding="utf-8") as f:
         header = f.readline().rstrip("\n").split("\t")
         samples, rows = [], []
         for line in f:
@@ -425,7 +430,7 @@ def overlaps(work: Path, panel: Path) -> None:
     rows_by_id: dict[str, list[str]] = {}
     positions: dict[str, set[int]] = {}
     for path in sorted(out.glob("*.rows.tsv")):
-        with path.open() as f:
+        with path.open(encoding="utf-8") as f:
             for r in csv.DictReader(f, delimiter="\t"):
                 rows_by_id.setdefault(r["id"], [])
                 c, p = r["id"].split(":")[:2]
@@ -434,7 +439,7 @@ def overlaps(work: Path, panel: Path) -> None:
     pairs: list[tuple[str, str]] = []  # (overlapping record, SNV position key)
     starts: set[tuple[str, int]] = set()
     with subprocess.Popen(["zstd", "-dc", str(panel / f"{PANEL}.pvar.zst")],
-                          stdout=subprocess.PIPE, text=True) as zstd:  # fmt: skip
+                          stdout=subprocess.PIPE, text=True, encoding="utf-8") as zstd:  # fmt: skip
         assert zstd.stdout is not None
         for line in zstd.stdout:
             if line.startswith("#"):
@@ -460,12 +465,12 @@ def overlaps(work: Path, panel: Path) -> None:
     )
     work_dir = work / "overlaps"
     work_dir.mkdir(exist_ok=True)
-    with (work_dir / "starts.bed").open("w") as f:
+    with (work_dir / "starts.bed").open("w", encoding="utf-8") as f:
         f.writelines(
             f"{c}\t{p - 1}\t{p}\n"
             for c, p in sorted(starts, key=lambda x: (int(x[0]), x[1]))
         )
-    with (work_dir / "records.txt").open("w") as f:
+    with (work_dir / "records.txt").open("w", encoding="utf-8") as f:
         f.writelines(f"{r}\n" for r in sorted({r for r, _ in pairs}))
     _run("plink2", "--pfile", str(panel / PANEL), "vzs", "--extract", "bed0",
          str(work_dir / "starts.bed"), "--threads", str(_threads), "--memory", str(_memory),
@@ -476,7 +481,9 @@ def overlaps(work: Path, panel: Path) -> None:
          "--threads", str(_threads), "--memory", "4000")  # fmt: skip
     keys = {k for _, k in pairs}
     snvs = [vid for vid in rows_by_id if ":".join(vid.split(":")[:2]) in keys]
-    (work_dir / "snvs.txt").write_text("".join(f"{v}\n" for v in snvs))
+    (work_dir / "snvs.txt").write_text(
+        "".join(f"{v}\n" for v in snvs), encoding="utf-8"
+    )
     _plink(work, panel, "--extract", str(work_dir / "snvs.txt"), "--export", "A",
            "--out", str(work_dir / "snvs"))  # fmt: skip
     samples, record_ids, carried = _raw(work_dir / "records.raw")
@@ -495,11 +502,11 @@ def overlaps(work: Path, panel: Path) -> None:
         for j in snv_by_key.get(key, []):
             blocked[:, j] |= carriers
     freq = {}
-    with (out / "panel.afreq").open() as f:
+    with (out / "panel.afreq").open(encoding="utf-8") as f:
         for r in csv.DictReader(f, delimiter="\t"):
             freq[r["ID"]] = float(r["ALT_FREQS"])
     wanted = set(snv_ids)
-    with (out / "weights.tsv").open() as f:
+    with (out / "weights.tsv").open(encoding="utf-8") as f:
         reader = csv.DictReader(f, delimiter="\t")
         ids = [c for c in reader.fieldnames or [] if c not in ("ID", "A1")]
         alt_weight = {
@@ -508,7 +515,7 @@ def overlaps(work: Path, panel: Path) -> None:
     f_alt = np.array([freq[v] for v in snv_ids])
     # Mean imputation minus the scored genotype (already imputed if missing).
     delta = np.where(blocked & ~np.isnan(g), 2 * f_alt[None, :] - np.nan_to_num(g), 0.0)
-    with (work / "pcs" / "samples.tsv").open() as f:
+    with (work / "pcs" / "samples.tsv").open(encoding="utf-8") as f:
         order = [r["IID"] for r in csv.DictReader(f, delimiter="\t")]
     position = {s: i for i, s in enumerate(samples)}
     summary = {}
@@ -519,7 +526,9 @@ def overlaps(work: Path, panel: Path) -> None:
         summary[pgs_id] = {"rows_blocked_per_sample_mean": float((blocked & (a != 0)[None, :]).sum(1).mean()),
                            "max_abs_correction": float(np.abs(correction).max())}  # fmt: skip
         print(pgs_id, summary[pgs_id], flush=True)
-    (work_dir / "summary.json").write_text(json.dumps(summary, indent=2) + "\n")
+    (work_dir / "summary.json").write_text(
+        json.dumps(summary, indent=2) + "\n", encoding="utf-8"
+    )
 
 
 def main() -> None:

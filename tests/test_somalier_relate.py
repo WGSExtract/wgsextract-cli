@@ -82,7 +82,8 @@ def family(tmp_path_factory):
         '##INFO=<ID=AF,Number=A,Type=Float,Description="Allele frequency">\n'
         + "".join(f"##contig=<ID={c},length={n}>\n" for c, n in CONTIGS.items())
         + "#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\n"
-        + "".join(f"{c}\t{p}\t.\t{r}\t{a}\t.\tPASS\tAF=0.5\n" for c, p, r, a in sites)
+        + "".join(f"{c}\t{p}\t.\t{r}\t{a}\t.\tPASS\tAF=0.5\n" for c, p, r, a in sites),
+        encoding="utf-8",
     )
     run_command([get_tool_path("bgzip"), "-f", str(vcf)])
     run_command([get_tool_path("tabix"), "-f", "-p", "vcf", f"{vcf}.gz"])
@@ -130,7 +131,7 @@ def _relate(family, outdir, *inputs, **params):
 
 
 def _table(path):
-    header, *rows = Path(path).read_text().splitlines()
+    header, *rows = Path(path).read_text(encoding="utf-8").splitlines()
     names = header.split("\t")
     return [dict(zip(names, row.split("\t"), strict=True)) for row in rows]
 
@@ -191,7 +192,8 @@ def test_a_swapped_parent_is_flagged_against_the_pedigree(family, tmp_path):
     ped = tmp_path / "trio.ped"
     # Space-separated, as PLINK writes .fam files.
     ped.write_text(
-        "fam dad 0 0 1 -9\nfam stranger 0 0 1 -9\nfam kid dad stranger 1 -9\n"
+        "fam dad 0 0 1 -9\nfam stranger 0 0 1 -9\nfam kid dad stranger 1 -9\n",
+        encoding="utf-8",
     )
 
     result = _relate(
@@ -304,8 +306,8 @@ def test_1630_a_vcf_and_a_bam_relate_with_lowercase_sites(family, tmp_path):
     vcf = _variants_vcf(family, tmp_path, "dad")
     sites = tmp_path / "lowercase.vcf"
     alleles = r"(?<=\t\.\t)[ACGT]\t[ACGT](?=\t)"
-    with gzip.open(family / "sites.vcf.gz", "rt") as source:
-        sites.write_text(re.sub(alleles, lambda m: m[0].lower(), source.read()))
+    with gzip.open(family / "sites.vcf.gz", "rt", encoding="utf-8") as source:
+        sites.write_text(re.sub(alleles, lambda m: m[0].lower(), source.read()), encoding="utf-8")  # fmt: skip
     result = _relate(family, tmp_path / "out", vcf, "kid.bam", "stranger.bam", sites=Path(bgzip_index(sites)))  # fmt: skip
 
     assert _relatedness(result, "dad", "kid") == pytest.approx(0.5, abs=0.1)
@@ -325,7 +327,7 @@ def test_a_renamed_sketch_keeps_its_sample(family, tmp_path):
     renamed = tmp_path / "from-uncle-bob.somalier"
     renamed.write_bytes(sketches["dad"].read_bytes())
     ped = tmp_path / "f.ped"
-    ped.write_text("f dad 0 0 2 -9\nf kid dad 0 1 -9\n")
+    ped.write_text("f dad 0 0 2 -9\nf kid dad 0 1 -9\n", encoding="utf-8")
 
     result = _relate(family, tmp_path / "b", renamed, sketches["kid"], ped=ped)
 
@@ -591,7 +593,7 @@ def test_another_record_at_a_site_doesnt_hide_its_snp(family, tmp_path):
                 ]
             )
         )
-    plain.write_text("\n".join(lines) + "\n")
+    plain.write_text("\n".join(lines) + "\n", encoding="utf-8")
     decoyed = bgzip_index(plain)
 
     first = _relate(family, tmp_path / "a", vcf, "kid.bam")
@@ -624,7 +626,7 @@ def _reheader(family, tmp_path, name, rg_lines):
         [samtools, "view", "-H", str(family / "dad.bam")], capture_output=True
     ).stdout
     kept = [line for line in header.splitlines() if not line.startswith("@RG")]
-    (tmp_path / "h.sam").write_text("\n".join([*kept, *rg_lines]) + "\n")
+    (tmp_path / "h.sam").write_text("\n".join([*kept, *rg_lines]) + "\n", encoding="utf-8")  # fmt: skip
     bam = tmp_path / name
     with open(bam, "wb") as out:
         run_command(
@@ -745,7 +747,7 @@ def _with_header(vcf, out, old, new):
     ).stdout
     assert old in text
     plain = out.with_suffix("")
-    plain.write_text(text.replace(old, new, 1))
+    plain.write_text(text.replace(old, new, 1), encoding="utf-8")
     return bgzip_index(plain, out)
 
 

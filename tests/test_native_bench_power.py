@@ -50,13 +50,15 @@ FAKE_POWERMETRICS = textwrap.dedent(
 
 def fake_powermetrics(tmp_path: Path, *options: str) -> tuple[str, Path]:
     script = tmp_path / "fake_powermetrics.py"
-    script.write_text(FAKE_POWERMETRICS)
+    script.write_text(FAKE_POWERMETRICS, encoding="utf-8")
     marker = tmp_path / "busy"
     return shlex.join([sys.executable, str(script), str(marker), *options]), marker
 
 
 def read_report(path: Path) -> dict[str, str]:
-    return dict(line.split("=", 1) for line in path.read_text().splitlines())
+    return dict(
+        line.split("=", 1) for line in path.read_text(encoding="utf-8").splitlines()
+    )
 
 
 def test_run_reports_energy_above_the_idle_baseline(tmp_path: Path) -> None:
@@ -72,6 +74,7 @@ def test_run_reports_energy_above_the_idle_baseline(tmp_path: Path) -> None:
         + ["--idle", "0.5", "--out", str(out), "--", sys.executable, "-c", command],
         capture_output=True,
         text=True,
+        encoding="utf-8",
         timeout=60,
     )
 
@@ -95,6 +98,7 @@ def test_check_reports_a_sampler_that_cannot_run(tmp_path: Path) -> None:
         [sys.executable, str(POWER), "check", "--cmd", cmd],
         capture_output=True,
         text=True,
+        encoding="utf-8",
         timeout=60,
     )
     failing = subprocess.run(
@@ -107,6 +111,7 @@ def test_check_reports_a_sampler_that_cannot_run(tmp_path: Path) -> None:
         ],
         capture_output=True,
         text=True,
+        encoding="utf-8",
         timeout=60,
     )
 
@@ -129,6 +134,7 @@ def test_sampler_that_stops_while_waiting_for_quiet_does_not_hold_up_the_run(
         + [sys.executable, "-c", "print('alignments')"],
         capture_output=True,
         text=True,
+        encoding="utf-8",
         timeout=120,
     )
 
@@ -148,6 +154,7 @@ def test_check_rejects_a_sampler_without_gpu_power(tmp_path: Path) -> None:
         [sys.executable, str(POWER), "check", "--cmd", cmd],
         capture_output=True,
         text=True,
+        encoding="utf-8",
         timeout=60,
     )
 

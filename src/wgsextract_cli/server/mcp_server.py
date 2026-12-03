@@ -124,7 +124,12 @@ class McpTools:
         tools = [
             _tool(
                 op.tool_name,
-                f"{op.summary} (`wgsextract {op.command}`"
+                f"{op.summary} ("
+                + (
+                    f"`wgsextract {op.command}`"
+                    if op.params.certification_path()
+                    else "server-only operation"
+                )
                 + (
                     "; waits for the result)"
                     if op.kind == "query"

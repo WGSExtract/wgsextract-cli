@@ -59,7 +59,7 @@ def write_vcf(
         *(f"chr1\t{p}\t{i}\tA\tG\t{q}\tPASS\t{inf}" for p, i, q, inf in records),
     ]
     plain = Path(str(path).removesuffix(".gz"))
-    plain.write_text("\n".join(lines) + "\n")
+    plain.write_text("\n".join(lines) + "\n", encoding="utf-8")
     return bgzip_index(plain, path)
 
 
@@ -196,15 +196,15 @@ class FakeSteps:
         # Every annotation's data is installed, and VEP with its cache.
         data = home / "data"
         data.mkdir()
-        self.config = get_config_path().read_text()
+        self.config = get_config_path().read_text(encoding="utf-8")
         # The FASTA is installed; annotation availability comes from config.
         (home / "library").mkdir()
         genomes = home / "library" / "genomes"
         genomes.mkdir()
-        (genomes / "hg38.fa").write_text(">chr1\n" + "A" * 1000 + "\n")
+        (genomes / "hg38.fa").write_text(">chr1\n" + "A" * 1000 + "\n", encoding="utf-8")  # fmt: skip
         self.settings: dict[str, object] = {"reference_library": str(home / "library")}
         for ann, key in _ANNOTATION_DATA.items():
-            (data / ann).write_text(f"{ann} release 1")
+            (data / ann).write_text(f"{ann} release 1", encoding="utf-8")
             self.settings[key] = str(data / ann)
         (data / "vep").mkdir()
         self.settings["vep_cache_directory"] = str(data / "vep")
@@ -229,7 +229,7 @@ class FakeSteps:
     def calls(self) -> list[list[str]]:
         """The child command lines of the last run, without global flags."""
         log = self.home / "calls.jsonl"
-        return [json.loads(line) for line in log.read_text().splitlines()] if (
+        return [json.loads(line) for line in log.read_text(encoding="utf-8").splitlines()] if (
             log.exists()
         ) else []  # fmt: skip
 
@@ -249,13 +249,13 @@ class FakeSteps:
             "writer": self.writer, "skip_existing": sorted(self.skip_existing),
             "leave_info_cache": self.leave_info_cache, "outputs": self.outputs,
             "reference": str(self.reference) if self.reference else None,
-        }))  # fmt: skip
+        }), encoding="utf-8")  # fmt: skip
         # Literal strings: TOML would read a Windows path's backslashes as escapes.
         get_config_path().write_text(
             self.config
             + "".join(f"{k} = '{v}'\n" for k, v in self.settings.items())
-            + self.tables
-        )
+            + self.tables, encoding="utf-8"
+        )  # fmt: skip
 
     def run(self, *argv: str) -> Run:
         self.prepare()
@@ -266,7 +266,7 @@ class FakeSteps:
             main(["analyze", "comprehensive", *argv, "--result-file", str(document)])
         except SystemExit as error:
             code = int(error.code or 0)
-        result = json.loads(document.read_text()) if document.exists() else {}
+        result = json.loads(document.read_text(encoding="utf-8")) if document.exists() else {}  # fmt: skip
         steps = (result.get("details") or {}).get("steps") or []
         ran = [s["step"] for s in steps if s["action"] == "run"]
         return Run(code, result, ran)
@@ -351,7 +351,7 @@ def test_custom_y_tree_resume_keys_on_pins_and_local_files_not_url_tokens(
     # Issue #360 review: a signed URL's token leaked into analyze.steps.json
     # and the "settings changed" reason; editing a local tree file didn't rerun.
     markers = tmp_path / "markers.txt"
-    markers.write_text("chrY\tM-X\tX\t100\tA>G\tA\tG\n")
+    markers.write_text("chrY\tM-X\tX\t100\tA>G\tA\tG\n", encoding="utf-8")
 
     def entry(token: str, version: str = "1") -> str:
         url = f"https://example.org/t.json?token={token}"
@@ -370,7 +370,7 @@ def test_custom_y_tree_resume_keys_on_pins_and_local_files_not_url_tokens(
         documents.append(json.dumps(run.document))
     # A rotated token with the same pin is the same tree.
     assert run.ran == []
-    markers.write_text("chrY\tM-X\tX\t200\tA>G\tA\tG\n")
+    markers.write_text("chrY\tM-X\tX\t200\tA>G\tA\tG\n", encoding="utf-8")
     run = fake.run("--input", bam, "--outdir", str(out), "--skip-calling")
     assert run.ran == ["y-haplogroup"]
 
@@ -383,7 +383,7 @@ def test_custom_y_tree_resume_keys_on_pins_and_local_files_not_url_tokens(
     plan = json.dumps(run.document)
     assert "settings changed: tree" in plan
     documents.append(plan)
-    seen = [*documents, (out / wf.JOURNAL).read_text(), *capsys.readouterr()]
+    seen = [*documents, (out / wf.JOURNAL).read_text(encoding="utf-8"), *capsys.readouterr()]  # fmt: skip
     assert not [text for text in seen if "SECRET" in text]
 
 
@@ -393,7 +393,7 @@ def test_custom_y_tree_url_with_uppercase_scheme_stays_remote_and_redacted(
     # Issue #360 review: "HTTPS://u:pw@..." passed as a URL but was then
     # treated as a local path, so its credentials reached the journal.
     markers = tmp_path / "markers.txt"
-    markers.write_text("chrY\tM-X\tX\t100\tA>G\tA\tG\n")
+    markers.write_text("chrY\tM-X\tX\t100\tA>G\tA\tG\n", encoding="utf-8")
     fake.settings["y_tree"] = "mine"
     fake.tables = (
         "\n[y_trees.mine]\nversion = '1'\n"
@@ -404,7 +404,7 @@ def test_custom_y_tree_url_with_uppercase_scheme_stays_remote_and_redacted(
     out = tmp_path / "o"
     run = fake.run("--input", bam, "--outdir", str(out), "--skip-calling")
     assert "y-haplogroup" in run.ran
-    seen = [json.dumps(run.document), (out / wf.JOURNAL).read_text()]
+    seen = [json.dumps(run.document), (out / wf.JOURNAL).read_text(encoding="utf-8")]
     assert not [text for text in [*seen, *capsys.readouterr()] if "SECRET" in text]
 
 
@@ -494,15 +494,15 @@ def test_confidence_thresholds_given_on_the_command_line_judge_discovery(
         '##FORMAT=<ID=GQ,Number=1,Type=Integer,Description="q">\n'
         "#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\tFORMAT\tS\n"
         "chr1\t100\tp\tA\tG\t50\tPASS\tCLNSIG=Pathogenic\t"
-        "GT:AD:DP:GQ\t0/1:7,7:14:99\n"
-    )
+        "GT:AD:DP:GQ\t0/1:7,7:14:99\n", encoding="utf-8"
+    )  # fmt: skip
     fake.outputs["vcf chain-annotate"] = bgzip_index(plain, tmp_path / "ann.vcf.gz")
     vcf = write_vcf(tmp_path / "s.vcf.gz", [(100, "x", "50", ".")])
     out = tmp_path / "out"
     # 14 reads: moderate at the default depth thresholds (10, 20).
     fake.run("--vcf-inputs", vcf, "--outdir", str(out),
              "--confidence-depth", "5", "10")  # fmt: skip
-    table = (out / "significant_snp-indel_s.confidence.tsv").read_text()
+    table = (out / "significant_snp-indel_s.confidence.tsv").read_text(encoding="utf-8")
     row = next(line for line in table.splitlines() if line.startswith("chr1"))
     assert "\thigh\t" in row
 
@@ -551,7 +551,7 @@ def test_chm13_chrm_runs_the_mt_haplogroup_on_its_reference_832(
     # the step is still skipped, and the run still calls variants.
     rcrs, chm13 = pinned_sequences()
     fasta = tmp_path / "chm13.fa"
-    fasta.write_text(f">chrM\n{chm13 if reference == 'CHM13' else rcrs}\n")
+    fasta.write_text(f">chrM\n{(chm13 if reference == 'CHM13' else rcrs)}\n", encoding="utf-8")  # fmt: skip
     chrm = f"@SQ\tSN:chrM\tLN:16569\tM5:{CHM13_CHRM_MD5}"
     bam = _bam(tmp_path / "in" / "chm13.bam", "S", chrm)
     run = fake.run("--input", bam, "--outdir", str(tmp_path / "o"), "--ref", str(fasta))
@@ -613,7 +613,7 @@ def test_a_rerun_waits_for_a_killed_runs_tools_and_never_keeps_their_output(
     writer = None
     try:
         assert fake.run("--input", bam, "--outdir", str(out)).code != 0
-        pid = int((fake.home / "writer.pid").read_text())
+        pid = int((fake.home / "writer.pid").read_text(encoding="utf-8"))
         with suppress(psutil.NoSuchProcess, psutil.ZombieProcess):
             writer = psutil.Process(pid)
         fake.die = None
@@ -730,16 +730,16 @@ def test_updated_reference_or_annotation_data_redo_the_steps_that_read_them(
 ) -> None:
     out = tmp_path / "out"
     fasta = fake.reference = tmp_path / "ref.fa"
-    fasta.write_text(">chr1\nACGT\n")
+    fasta.write_text(">chr1\nACGT\n", encoding="utf-8")
     fake.run("--input", bam, "--outdir", str(out))
 
-    Path(str(fake.settings["clinvar_vcf_path"])).write_text("clinvar release 2")
+    Path(str(fake.settings["clinvar_vcf_path"])).write_text("clinvar release 2", encoding="utf-8")  # fmt: skip
     run = fake.run("--input", bam, "--outdir", str(out))
     assert [s for s in run.ran if not s.startswith("discovery")] == [
         "annotate:snp-indel_snps", "annotate:snp-indel_indels"
     ]  # fmt: skip
 
-    fasta.write_text(">chr1\nACGA\n")
+    fasta.write_text(">chr1\nACGA\n", encoding="utf-8")
     run = fake.run("--input", bam, "--outdir", str(out))
     assert [s for s in run.ran if not s.startswith("discovery")] == [
         "snp", "annotate:snp-indel_snps"
@@ -753,12 +753,12 @@ def test_858_edited_file_in_vep_cache_reruns_annotation(
     # Issue #858: a changed file inside VEP's cache directory kept old results.
     release = Path(str(fake.settings["vep_cache_directory"]), "homo_sapiens", "116")
     release.mkdir(parents=True)
-    (release / "info.txt").write_text("release-one")
+    (release / "info.txt").write_text("release-one", encoding="utf-8")
     out = tmp_path / "out"
     fake.run("--input", bam, "--outdir", str(out))
     assert fake.run("--input", bam, "--outdir", str(out)).ran == []
 
-    (release / "info.txt").write_text("release-two")
+    (release / "info.txt").write_text("release-two", encoding="utf-8")
     # A later edit: a second on, for filesystems with coarse timestamps.
     mtime = (release / "info.txt").stat().st_mtime_ns + 1_000_000_000
     os.utime(release / "info.txt", ns=(mtime, mtime))
@@ -896,7 +896,7 @@ def test_discovery_reports_zero_for_no_matches(tmp_path: Path) -> None:
 
 def test_discovery_failure_is_a_wgsextract_error(tmp_path: Path) -> None:
     bad = tmp_path / "bad.vcf.gz"
-    bad.write_text("not a vcf")
+    bad.write_text("not a vcf", encoding="utf-8")
     with pytest.raises(WGSExtractError, match="Discovery filter failed for sv"):
         wf.run_discovery_filter(str(bad), "sv", str(tmp_path / "out.vcf.gz"))
 
@@ -937,7 +937,7 @@ def test_subcommand_forwards_ref_threads_debug_and_config(
     flag: str | None,
 ) -> None:
     own = tmp_path / "own.toml"
-    own.write_text(f"keep_awake = {str(configured).lower()}\n")
+    own.write_text(f"keep_awake = {str(configured).lower()}\n", encoding="utf-8")
     sleep = {None: [], True: ["--keep-awake"], False: ["--no-keep-awake"]}[keep_awake]
     fake.prepare()
     main(["--config", str(own), *sleep, "analyze", "comprehensive", "--input", bam,
@@ -999,8 +999,8 @@ def test_vcf_input_end_to_end_with_clinvar(
     # Literal strings: TOML would read a Windows path's backslashes as escapes.
     cfg.write_text(
         f"reference_library = '{lib}'\nclinvar_vcf_path = '{clinvar}'\n"
-        + state_directory_setting(tmp_path)
-    )
+        + state_directory_setting(tmp_path), encoding="utf-8"
+    )  # fmt: skip
 
     calls = write_vcf(
         tmp_path / "me.vcf.gz",
@@ -1022,7 +1022,7 @@ def test_vcf_input_end_to_end_with_clinvar(
 
 
 def write_batch(path: Path, rows: list[list[str]], delimiter: str = ",") -> str:
-    with open(path, "w", newline="") as f:
+    with open(path, "w", encoding="utf-8", newline="") as f:
         csv.writer(f, delimiter=delimiter).writerows(rows)
     return str(path)
 
@@ -1096,13 +1096,13 @@ def test_batch_gen_output_drives_a_batch_run(fake: FakeSteps, tmp_path: Path) ->
     write_vcf(scan / "a" / "alice_SV.vcf.gz", [(100, "x", "50", ".")])
     (scan / "b").mkdir()
     write_vcf(scan / "b" / "bob.vcf.gz", [(100, "x", "50", ".")])
-    Path(scan / "b" / "notes.txt").write_text("x")
+    Path(scan / "b" / "notes.txt").write_text("x", encoding="utf-8")
     batch = tmp_path / "batch.csv"
 
     run_wgsextract(
         "analyze", "batch-gen", "--directory", str(scan), "--output", str(batch)
     )
-    rows = list(csv.DictReader(batch.open()))
+    rows = list(csv.DictReader(batch.open(encoding="utf-8")))
     assert [r["name"] for r in rows] == ["alice", "bob"]
     assert rows[0]["input"] == alice
     assert sorted(rows[0]["vcf"].split(";")) == [
@@ -1161,7 +1161,7 @@ def test_batch_sample_names_stay_inside_outdir_and_blank_names_differ(
     fake: FakeSteps, bam: str, tmp_path: Path
 ) -> None:
     batch = tmp_path / "batch.csv"
-    batch.write_text(f"name,input\n../escape,{bam}\n,{bam}\n,{bam}\n")
+    batch.write_text(f"name,input\n../escape,{bam}\n,{bam}\n,{bam}\n", encoding="utf-8")
     out = tmp_path / "out"
     run = fake.run("--batch", str(batch), "--outdir", str(out))
     assert run.code == 1 and "../escape" in run.error
@@ -1173,8 +1173,8 @@ def test_batch_sample_names_stay_inside_outdir_and_blank_names_differ(
 def test_batch_gen_refuses_two_alignments_with_one_sample_name(tmp_path: Path) -> None:
     for d in ("d1", "d2"):
         (tmp_path / d).mkdir()
-        (tmp_path / d / "child.bam").write_text("x")
-    (tmp_path / "d1" / "significant_snp-indel_child.vcf.gz").write_text("x")
+        (tmp_path / d / "child.bam").write_text("x", encoding="utf-8")
+    (tmp_path / "d1" / "significant_snp-indel_child.vcf.gz").write_text("x", encoding="utf-8")  # fmt: skip
     with pytest.raises(WGSExtractError, match="would both be sample child"):
         run_wgsextract(
             "analyze",

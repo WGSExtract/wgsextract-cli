@@ -70,7 +70,7 @@ def _members(corpus: Path, limit: int) -> dict[str, list[int]]:
         if r.kind != "composite" and r.exports and r.build == "GRCh37"
     }
     found: dict[str, list[int]] = collections.defaultdict(list)
-    for line in (corpus / "fingerprints.jsonl").open():
+    for line in (corpus / "fingerprints.jsonl").open(encoding="utf-8"):
         record = json.loads(line)
         # The revision's own coordinates: an export of the same marker list on
         # another build differs in positions and orientation.
@@ -172,7 +172,7 @@ COMPLEMENT = str.maketrans("ACGT", "TGCA")
 
 
 def _read_counts(path: Path) -> Iterator[tuple[str, str, int, list[int]]]:
-    with gzip.open(path, "rt") as source:
+    with gzip.open(path, "rt", encoding="utf-8") as source:
         for line in source:
             if line[0] == "#":
                 continue
@@ -182,7 +182,7 @@ def _read_counts(path: Path) -> Iterator[tuple[str, str, int, list[int]]]:
 
 
 def _exports(path: Path) -> int:
-    with gzip.open(path, "rt") as source:
+    with gzip.open(path, "rt", encoding="utf-8") as source:
         return int(source.readline().split("\t")[1])
 
 
@@ -236,7 +236,7 @@ def _inverted_since_ncbi36(chain: Path) -> dict[str, list[tuple[int, int]]]:
     """GRCh37 intervals (1-based, inclusive) that hg18ToHg19 maps from the other
     strand of NCBI36."""
     intervals: dict[str, list[tuple[int, int]]] = collections.defaultdict(list)
-    with gzip.open(chain, "rt") as source:
+    with gzip.open(chain, "rt", encoding="utf-8") as source:
         for line in source:
             if line.startswith("chain"):
                 *_, q_name, q_size, q_strand, q_start, q_end, _ = line.split()
@@ -307,7 +307,7 @@ def build(
                 ref = reference_bases[(chrom, pos)]
                 observed[(chrom, pos)].append(_observe(revision, marker, ref, row))
 
-    with gzip.open(workdir / "candidates.tsv.gz", "wt") as dump:
+    with gzip.open(workdir / "candidates.tsv.gz", "wt", encoding="utf-8") as dump:
         dump.write("#chrom\tpos\tref\trevision\tid\talleles\tcalls\tstrand\tshare\n")
         for (chrom, pos), seen in sorted(observed.items()):
             for o in seen:
@@ -440,7 +440,9 @@ def build(
             for r in rows
             if any(lo <= int(r[3]) <= hi for lo, hi in inverted.get(r[2], ()))
         )
-    (workdir / "build-summary.json").write_text(json.dumps(summary, indent=1) + "\n")
+    (workdir / "build-summary.json").write_text(
+        json.dumps(summary, indent=1) + "\n", encoding="utf-8"
+    )
     print(json.dumps(summary, indent=1))
 
 
