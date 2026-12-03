@@ -394,16 +394,16 @@ def gather_gvcf(parts: Sequence[str], work: str, output: str) -> None:
     reference order. A record starting before the selection may reach into
     two partitions, so each copy after the first (same POS, REF and ALT) is
     dropped."""
-    combined = str(Path(work, "combined.g.vcf.gz"))
-    run_command(["bcftools", "concat", "--no-version", "-a", "-Oz", "-o", combined, *parts])  # fmt: skip
     run_pipeline(
         [
-            ["bcftools", "sort", "-T", work, "-Ou", combined],
+            ["bcftools", "concat", "--no-version", "-a", "-Ou", *parts],
+            ["bcftools", "sort", "-T", work, "-Ou", "-"],
             ["bcftools", "norm", "--no-version", "-d", "exact", "-Oz", "-o", output],
         ],
         description="Reference evidence (gVCF) gather",
+        stderr_dir=work,
+        fail_fast=True,
     )
-    Path(combined).unlink()
 
 
 def publish_gvcf(
