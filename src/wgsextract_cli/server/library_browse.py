@@ -16,7 +16,7 @@ from typing import BinaryIO
 
 from wgsextract_cli.core.folder_scope import is_network_path
 
-from .library import _kind, _linked, _visible
+from .library import _id, _kind, _linked, _visible
 from .operations import PathGuard, RequestError
 from .transport import BrowseEntry, GenomeKind, LibraryBrowse
 
@@ -65,15 +65,10 @@ def _valid_part(part: str) -> bool:
     )
 
 
-def _root_id(root: Path) -> str:
-    # Resolved directory names that differ only by case can coexist on NTFS.
-    return hashlib.sha256(os.fsencode(root)).hexdigest()
-
-
 def _selection(
     guard: PathGuard, root_id: str, relative: str
 ) -> tuple[Path, tuple[str, ...]]:
-    root = next((path for path in guard.roots if _root_id(path) == root_id), None)
+    root = next((path for path in guard.roots if _id(path) == root_id), None)
     if root is None or is_network_path(str(root)) or len(relative) > MAX_PATH_LENGTH:
         raise _denied()
     parts = tuple(relative.split("/")) if relative else ()
@@ -210,7 +205,7 @@ def browse(guard: PathGuard, root_id: str, relative: str) -> LibraryBrowse:
             raise _denied()
         entries: list[BrowseEntry] = [
             {
-                "root": _root_id(root),
+                "root": _id(root),
                 "path": "",
                 "name": root.name or "Allowed folder",
                 "kind": "directory",

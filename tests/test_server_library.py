@@ -149,23 +149,39 @@ def test_2004_browse_lists_only_explicit_roots_and_supported_files(
         assert client.request("GET", f"/browse?root={root['root']}&root=")[0] == 400
 
 
-def test_2004_browse_keeps_case_distinct_roots_separate(tmp_path: Path) -> None:
+def test_2004_browse_and_register_keep_case_distinct_roots_separate(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
     upper, lower = tmp_path / "Data", tmp_path / "data"
     upper.mkdir()
     if lower.exists():
         pytest.skip("The test directory is on a case-insensitive filesystem")
     lower.mkdir()
-    (upper / "upper.bam").touch()
-    (lower / "lower.bam").touch()
+    (upper / "sample.bam").write_bytes(b"first")
+    (lower / "sample.bam").write_bytes(b"second")
+    # Simulate the OS's case-folding normalizer, not its filesystem lookup.
+    monkeypatch.setattr(os.path, "normcase", lambda path: os.fspath(path).casefold())
 
     with _serve(tmp_path, [upper, lower], browse_roots=[upper, lower]) as client:
         status, roots = client.request("GET", "/browse")
         assert status == 200
         by_name = {entry["name"]: entry["root"] for entry in roots["entries"]}
-        for root, genome in (("Data", "upper.bam"), ("data", "lower.bam")):
+        for root, name in (("Data", "First person"), ("data", "Second person")):
             status, body = client.request("GET", _browse_path(by_name[root]))
             assert status == 200
-            assert [entry["name"] for entry in body["entries"]] == [genome]
+            assert [entry["name"] for entry in body["entries"]] == ["sample.bam"]
+            status, _ = client.request(
+                "POST",
+                "/library/register",
+                {"root": by_name[root], "path": "sample.bam", "name": name},
+            )
+            assert status == 200
+        status, inventory = client.request("GET", "/library")
+        assert status == 200
+        assert {
+            person["name"]: [file["size_bytes"] for file in person["files"]]
+            for person in inventory["people"]
+        } == {"First person": [5], "Second person": [6]}
 
 
 def test_2004_browse_and_register_reject_escapes_without_leaking_paths(

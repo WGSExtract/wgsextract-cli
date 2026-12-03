@@ -33,7 +33,8 @@ _SUFFIXES: tuple[tuple[FileKind, tuple[str, ...]], ...] = (
 
 
 def _id(path: Path) -> str:
-    return hashlib.sha256(os.fsencode(os.path.normcase(path))).hexdigest()
+    # Distinct filesystem entries can differ only by case, even on NTFS.
+    return hashlib.sha256(os.fsencode(path)).hexdigest()
 
 
 def _visible(name: str) -> bool:
