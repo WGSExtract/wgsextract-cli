@@ -12,6 +12,7 @@ from wgsextract_cli.core import ybrowse, ybrowse_grch37
 from wgsextract_cli.core.config import settings
 from wgsextract_cli.core.network_policy import DownloadRequired
 from wgsextract_cli.core.utils import WGSExtractError, run_command
+from wgsextract_cli.core.y_liftover import YLiftOver
 
 Y38 = ybrowse.Y_LENGTH
 Y37 = ybrowse_grch37.Y_LENGTH
@@ -77,6 +78,28 @@ def library_with_grch37(
         "--chain", str(chain), "--ref", str(fasta if name_fasta else library),
     )  # fmt: skip
     return library, fasta
+
+
+@pytest.mark.parametrize(
+    ("source", "target", "source_start", "query_start", "first", "last"),
+    [(100, 150, 10, 50, 100, 97), (150, 100, 96, 86, 14, 11)],
+    ids=["forward-chain", "reverse-chain"],
+)
+def test_1927_y_chain_with_unmapped_first_base_keeps_block_edges(
+    tmp_path, source, target, source_start, query_start, first, last
+):
+    chain = tmp_path / "y.chain"
+    chain.write_text(
+        f"chain 90 chrY {source} + {source_start} {source_start + 4} "
+        f"Y {target} - {query_start} {query_start + 4} 1\n4\n",
+        encoding="ascii",
+    )
+    lifter = YLiftOver(chain, lengths=(source, target))
+
+    assert lifter.place(source_start) == "unlifted"
+    assert lifter.place(source_start + 1) == (first, True)
+    assert lifter.place(source_start + 4) == (last, True)
+    assert lifter.place(source_start + 5) == "unlifted"
 
 
 @needs_htslib

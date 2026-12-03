@@ -3,7 +3,7 @@ requires = [
     "hatchling",
     # The artifact hook imports the CLI's operation catalog.
     "platformdirs",
-    "pyliftover",
+    "pyliftover==0.4.1",
     "tomli; python_version < '3.11'",
     "tomli-w",
 ]
@@ -19,7 +19,7 @@ license = "GPL-3.0-or-later"
 license-files = ["LICENSE", "NOTICE"]
 authors = [{ name = "WGS Extract Contributors" }]
 dependencies = [
-    "pyliftover",    # Performs hg38 to hg19 coordinate liftover for microarray simulations
+    "pyliftover==0.4.1", # Keep coordinate mapping stable; see docs/developer_setup.md.
     "psutil",        # Detects system RAM/CPU for automatic resource tuning (e.g., samtools memory)
     "platformdirs",  # For cross-platform configuration directories
     "tomli; python_version < '3.11'", # TOML parser for Python < 3.11
@@ -107,7 +107,7 @@ packages = ["src/wgsextract_cli"]
 
 [tool.hatch.build.hooks.custom]
 path = "scripts/build_package_artifacts.py"
-dependencies = ["platformdirs", "pyliftover", "tomli-w", "tomli; python_version < '3.11'"]
+dependencies = ["platformdirs", "pyliftover==0.4.1", "tomli-w", "tomli; python_version < '3.11'"]
 
 [tool.pytest.ini_options]
 pythonpath = [".", "src", "tests"]

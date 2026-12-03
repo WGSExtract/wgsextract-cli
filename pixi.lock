@@ -38800,7 +38800,7 @@ packages:
 - pypi: ./
   name: wgsextract-cli
   requires_dist:
-  - pyliftover
+  - pyliftover==0.4.1
   - psutil
   - platformdirs
   - tomli ; python_full_version < '3.11'
