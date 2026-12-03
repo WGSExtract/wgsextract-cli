@@ -66,6 +66,7 @@ def streamed_lengths(url: str) -> dict[str, int]:
             check=True,
             capture_output=True,
             text=True,
+            encoding="utf-8",
         ).stdout
     rows = (line.split("\t") for line in out.splitlines())
     return {name: int(length) for name, length in rows}

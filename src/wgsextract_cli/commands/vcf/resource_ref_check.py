@@ -33,7 +33,7 @@ def reference_lengths(reference: str) -> dict[str, int]:
         )
     return {
         f[0]: int(f[1])
-        for line in fai.read_text().splitlines()
+        for line in fai.read_text(encoding="utf-8").splitlines()
         if (f := line.split("\t"))
     }
 
@@ -139,7 +139,7 @@ def check_table_build(
     if len(sites) + beyond < _WRONG_BUILD_MIN_RECORDS:
         return
     sample, kept = Path(work, "build-sample.vcf"), Path(work, "build-sample.vcf.gz")
-    with sample.open("w", newline="\n") as handle:
+    with sample.open("w", encoding="utf-8", newline="\n") as handle:
         handle.write("##fileformat=VCFv4.2\n")
         handle.writelines(f"##contig=<ID={c},length={n}>\n" for c, n in lengths.items())
         handle.write("#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\n")

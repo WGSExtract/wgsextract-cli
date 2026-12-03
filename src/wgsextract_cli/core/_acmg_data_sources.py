@@ -69,7 +69,11 @@ def split_revel(
                             )
                         before_each()
                         path = out_dir / f"revel_{chrom}.csv"
-                        current = (chrom, path, path.open("w", newline=""))
+                        current = (
+                            chrom,
+                            path,
+                            path.open("w", encoding="utf-8", newline=""),
+                        )
                         current[2].write(header)
                     current[2].write(line)
         if current:
@@ -185,7 +189,7 @@ def clingen_to_genemap(src: Path, dst: Path) -> int:
             "are read as having none: %s",
             dict(sorted(unknown_moi.items())),
         )
-    with dst.open("w", newline="\n") as out:
+    with dst.open("w", encoding="utf-8", newline="\n") as out:
         out.write(
             "# Synthetic genemap2 from ClinGen Gene-Disease Validity\n"
             "# col5=mim_proxy (always 0), col8=gene_symbol, col12=phenotypes\n"

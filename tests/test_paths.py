@@ -79,7 +79,9 @@ def test_compound_output_stems_keep_sample_dots(tmp_path: Path, extension: str) 
 def test_pathlike_reference_and_sidecars(tmp_path: Path) -> None:
     fasta = tmp_path / "hg38.fa.gz"
     fasta.touch()
-    append_suffix(fasta, ".fai").write_text("chr1\t248956422\t0\t60\t61\n")
+    append_suffix(fasta, ".fai").write_text(
+        "chr1\t248956422\t0\t60\t61\n", encoding="utf-8"
+    )
     dictionary = tmp_path / "hg38.dict"
     dictionary.touch()
 
@@ -251,7 +253,7 @@ def test_verify_paths_exist_wants_files_not_programs_or_folders(tmp_path):
     from wgsextract_cli.core.utils import WGSExtractError
     from wgsextract_cli.core.variant_files import verify_paths_exist
 
-    (tmp_path / "x.bam").write_text("x")
+    (tmp_path / "x.bam").write_text("x", encoding="utf-8")
     verify_paths_exist({"--input": str(tmp_path / "x.bam")})
     with pytest.raises(WGSExtractError, match="not found"):
         verify_paths_exist({"--ref": "sh"})  # a program on PATH isn't a file

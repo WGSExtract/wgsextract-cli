@@ -28,7 +28,7 @@ CONTEXT = LEFT + "[GT/-]" + RIGHT
 
 
 def _manifest(path, rows):
-    with path.open("w", newline="") as stream:
+    with path.open("w", encoding="utf-8", newline="") as stream:
         writer = csv.writer(stream)
         writer.writerow(["[Header]"])
         writer.writerow(["Name", "SNP", "GenomeBuild", "Chr", "MapInfo", "SourceSeq"])
@@ -130,7 +130,7 @@ def alignment(tmp_path_factory):
 @pytest.fixture
 def probe_inputs(tmp_path, alignment):
     ref = Path(alignment["ref"])
-    sequence = "".join(ref.read_text().splitlines()[1:])
+    sequence = "".join(ref.read_text(encoding="utf-8").splitlines()[1:])
     context = sequence[640:700] + "[GT/-]" + sequence[702:762]
     manifest = _manifest(
         tmp_path / "manifest.csv",
@@ -138,7 +138,7 @@ def probe_inputs(tmp_path, alignment):
     )
     root = tmp_path / "raw_file_templates"
     (root / "body").mkdir(parents=True)
-    (root / "body/23andMe_V4.txt").write_text("rsProbe\t1\t700\n")
+    (root / "body/23andMe_V4.txt").write_text("rsProbe\t1\t700\n", encoding="utf-8")
     return manifest, SimpleNamespace(
         fasta=str(ref),
         build="hg19",
@@ -211,7 +211,8 @@ def test_vcf_aliases_and_region_limits_never_call_absent_contigs(
         '##FORMAT=<ID=DP,Number=1,Type=Integer,Description="Depth">\n'
         '##FORMAT=<ID=GQ,Number=1,Type=Integer,Description="Quality">\n'
         "#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\tFORMAT\tsample\n"
-        f"{chrom}\t700\t.\tCGT\tC\t.\tPASS\t.\tGT:DP:GQ\t{genotype}:30:60\n"
+        f"{chrom}\t700\t.\tCGT\tC\t.\tPASS\t.\tGT:DP:GQ\t{genotype}:30:60\n",
+        encoding="utf-8",
     )
     if input_kind == "indexed_vcf":
         prepared = bgzip_index(source)
@@ -260,7 +261,9 @@ def test_sequence_free_known_indel_ids_are_explicitly_missing(
             ["rsUnknown", "[I/D]", "37", "1", "701", LEFT + "[I/D]" + RIGHT],
         ],
     )
-    with (tmp_path / "raw_file_templates/body/23andMe_V4.txt").open("a") as stream:
+    with (tmp_path / "raw_file_templates/body/23andMe_V4.txt").open(
+        "a", encoding="utf-8"
+    ) as stream:
         stream.write("rsUnknown\t1\t701\n")
     calls = call_manifest_indels(
         {"23andMe_V4": manifest},
@@ -309,7 +312,7 @@ def test_vcf_quality_unsupported_alleles_and_conflicts_cannot_restore_calls(
     for record in records:
         ref, alt, filtered, call = record.split("\t")
         rows.append(f"chr1\t700\t.\t{ref}\t{alt}\t.\t{filtered}\t.\tGT:DP:GQ\t{call}\n")
-    source.write_text(header + "".join(rows))
+    source.write_text(header + "".join(rows), encoding="utf-8")
     result = _calls_from_vcf(
         str(source),
         {"P0": IndelSite("chr1", 700, "CGT", "C", "I")},
@@ -338,7 +341,8 @@ def test_identity_rejection_of_probe_or_source_cannot_be_restored(
         '##FORMAT=<ID=GT,Number=1,Type=String,Description="Genotype">\n'
         "#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\tFORMAT\tsample\n"
         f"chr1\t700\t{identifier}\tCGT\tC\t.\tPASS\t.\tGT\t0/1\n"
-        "chr1\t700\t.\tCGT\tC\t.\tPASS\t.\tGT\t0/1\n"
+        "chr1\t700\t.\tCGT\tC\t.\tPASS\t.\tGT\t0/1\n",
+        encoding="utf-8",
     )
     calls = _calls_from_vcf(
         str(source),
@@ -370,7 +374,9 @@ def test_haploid_indels_follow_each_verified_vendor_ploidy_style(
             "aadr_lifter",
             lambda *_a: pytest.fail("MT must not require a chain"),
         )
-    sequence = "".join(Path(alignment["ref"]).read_text().splitlines()[1:])
+    sequence = "".join(
+        Path(alignment["ref"]).read_text(encoding="utf-8").splitlines()[1:]
+    )
     reference_chrom = "chrM" if chrom == "MT" else "chrY"
     ref = write_fasta(tmp_path / "ref.fa", {reference_chrom: sequence})
     manifest = _manifest(
@@ -388,9 +394,13 @@ def test_haploid_indels_follow_each_verified_vendor_ploidy_style(
     )
     bodies = tmp_path / "raw_file_templates/body"
     bodies.mkdir(parents=True)
-    (bodies / "23andMe_V4.txt").write_text(f"rsProbe\t{chrom}\t700\n")
-    (bodies / "Ancestry_V2cd.txt").write_text(f"rsProbe\t{ancestry_chrom}\t700\n")
-    (bodies / "MyHeritage_V3.csv").write_text(f'"rsProbe","{chrom}","700",\n')
+    (bodies / "23andMe_V4.txt").write_text(f"rsProbe\t{chrom}\t700\n", encoding="utf-8")
+    (bodies / "Ancestry_V2cd.txt").write_text(
+        f"rsProbe\t{ancestry_chrom}\t700\n", encoding="utf-8"
+    )
+    (bodies / "MyHeritage_V3.csv").write_text(
+        f'"rsProbe","{chrom}","700",\n', encoding="utf-8"
+    )
     source = tmp_path / "input.vcf"
     source.write_text(
         f"##fileformat=VCFv4.2\n##contig=<ID={reference_chrom},length=1000>\n"
@@ -398,7 +408,8 @@ def test_haploid_indels_follow_each_verified_vendor_ploidy_style(
         '##FORMAT=<ID=DP,Number=1,Type=Integer,Description="Depth">\n'
         '##FORMAT=<ID=GQ,Number=1,Type=Integer,Description="Quality">\n'
         "#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\tFORMAT\tsample\n"
-        f"{reference_chrom}\t700\t.\tCGT\tC\t.\tPASS\t.\tGT:DP:GQ\t{gt}:30:60\n"
+        f"{reference_chrom}\t700\t.\tCGT\tC\t.\tPASS\t.\tGT:DP:GQ\t{gt}:30:60\n",
+        encoding="utf-8",
     )
     calls = call_manifest_indels(
         dict.fromkeys(("23andMe_V4", "Ancestry_V2cd", "MyHeritage_V3"), manifest),

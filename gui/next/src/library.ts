@@ -29,6 +29,15 @@ export interface Disk {
   free_gb: number;
 }
 
+type RealFile = Omit<GenomeFile, "tag" | "size_gb"> & { kind: string; size_bytes: number; sex?: string };
+type WireFile = GenomeFile | RealFile;
+type WireLibrary = { people: (Omit<Person, "files"> & { files: WireFile[] })[]; unassigned: WireFile[] };
+type WireDisk = Disk | (Omit<Disk, "free_gb"> & { free_bytes: number });
+
+function displayFile(file: WireFile): GenomeFile {
+  return "kind" in file ? { ...file, tag: file.kind, size_gb: file.size_bytes / 1e9 } : file;
+}
+
 async function json<T>(path: string, signal: AbortSignal): Promise<T> {
   const response = await fetch(path, { redirect: "error", signal });
   if (!response.ok) throw new Error(`Library request returned ${response.status}`);
@@ -37,10 +46,15 @@ async function json<T>(path: string, signal: AbortSignal): Promise<T> {
 
 export async function readLibrary(signal: AbortSignal) {
   const [library, inventory] = await Promise.all([
-    json<Library>("/v1/library", signal),
-    json<{ disks: Disk[] }>("/v1/disks", signal),
+    json<WireLibrary>("/v1/library", signal),
+    json<{ disks: WireDisk[] }>("/v1/disks", signal),
   ]);
-  return { people: library.people.filter((person) => !person.removed), unassigned: library.unassigned, disks: inventory.disks };
+  return {
+    people: library.people.filter((person) => !person.removed)
+      .map((person) => ({ ...person, files: person.files.map(displayFile) })),
+    unassigned: library.unassigned.map(displayFile),
+    disks: inventory.disks.map((disk) => "free_bytes" in disk ? { ...disk, free_gb: disk.free_bytes / 1e9 } : disk),
+  } satisfies Library & { disks: Disk[] };
 }
 
 export interface JobUpdate {

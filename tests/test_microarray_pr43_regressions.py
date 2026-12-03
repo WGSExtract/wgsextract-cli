@@ -84,7 +84,7 @@ def test_microarray_format_aliases_match_template_names(format_key, expected):
 def test_convert_microarray_outputs_preserves_vendor_wgsextract_error(tmp_path):
     combined_kit = tmp_path / "sample_CombinedKit.txt"
     ref_fasta = tmp_path / "ref.fa"
-    combined_kit.write_text("rs1\t1\t100\tAA\n")
+    combined_kit.write_text("rs1\t1\t100\tAA\n", encoding="utf-8")
     ref_fasta.touch()
     args = microarray_params(formats="23andme_v5")
     lib = SimpleNamespace(root=str(tmp_path), build="GRCh37")
@@ -112,20 +112,26 @@ def _vcf(path: Path, contigs: tuple[str, ...], records: list[str]) -> str:
         + "".join(f"##contig=<ID={c},length={LENGTH}>\n" for c in contigs)
         + '##FORMAT=<ID=GT,Number=1,Type=String,Description="Genotype">\n'
         + "#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\tFORMAT\tS\n"
-        + "".join(r.replace(" ", "\t") + "\n" for r in records)
+        + "".join(r.replace(" ", "\t") + "\n" for r in records),
+        encoding="utf-8",
     )
     return str(path)
 
 
 def _targets(path: Path, rows: list[str], header: str = "#CHROM\tPOS\tID") -> str:
-    path.write_text(header + "\n" + "".join(r.replace(" ", "\t") + "\n" for r in rows))
+    path.write_text(
+        header + "\n" + "".join(r.replace(" ", "\t") + "\n" for r in rows),
+        encoding="utf-8",
+    )
     return str(path)
 
 
 def _indexed_targets(path: Path, rows: list[str]) -> str:
     """A bgzipped, tabix-indexed CHROM/POS/ID/REF target tab, as libraries ship."""
     plain = path.with_suffix("")
-    plain.write_text("".join(r.replace(" ", "\t") + "\n" for r in rows))
+    plain.write_text(
+        "".join(r.replace(" ", "\t") + "\n" for r in rows), encoding="utf-8"
+    )
     run_command([get_tool_path("bgzip"), "-f", str(plain)])
     run_command([get_tool_path("tabix"), "-f", "-s1", "-b2", "-e2", str(path)])
     return str(path)
@@ -144,7 +150,7 @@ def _kit(tmp_path: Path, *, is_vcf: bool, out_vcf: str, fasta: str, targets: str
         ref_fasta=fasta,
         ref_vcf_tab=targets,
     )
-    return Path(combined_kit).read_text().splitlines()[1:]
+    return Path(combined_kit).read_text(encoding="utf-8").splitlines()[1:]
 
 
 @needs_htslib
@@ -253,19 +259,22 @@ def test_liftover_accepts_prefixed_chromosome_names(tmp_path):
     chain_file = tmp_path / "hg38ToHg19.over.chain"
     chain_file.write_text(
         "chain 1 chr1 1000 + 0 990 chr1 1000 + 10 1000 1\n990\n\n"
-        "chain 1 chrM 16569 + 0 990 chrM 16571 + 10 1000 2\n990\n"
+        "chain 1 chrM 16569 + 0 990 chrM 16571 + 10 1000 2\n990\n",
+        encoding="utf-8",
     )
     input_txt = tmp_path / "input.txt"
     output_txt = tmp_path / "output.txt"
     input_txt.write_text(
-        "rsChrM\tchrM\t100\tAA\nrsChr1\tchr1\t200\tCC\nrsMT\tMT\t300\tGG\n"
+        "rsChrM\tchrM\t100\tAA\nrsChr1\tchr1\t200\tCC\nrsMT\tMT\t300\tGG\n",
+        encoding="utf-8",
     )
     liftover_hg38_to_hg19(str(input_txt), str(output_txt), str(chain_file))
 
     rows = {
         parts[0]: parts
         for parts in (
-            line.split("\t") for line in output_txt.read_text().strip().splitlines()
+            line.split("\t")
+            for line in output_txt.read_text(encoding="utf-8").strip().splitlines()
         )
     }
     assert rows["rsChrM"] == ["rsChrM", "MT", "100", "AA"]
@@ -328,7 +337,7 @@ def test_microarray_vcf_targets_normalize_to_input_vcf_chromosomes(tmp_path):
         targets, str(tmp_path / "input.vcf.gz"), str(tmp_path), ["1", "MT"]
     )
 
-    with gzip.open(normalized, "rt") as handle:
+    with gzip.open(normalized, "rt", encoding="utf-8") as handle:
         assert handle.read().splitlines() == ["1\t100\trs1\tA", "MT\t200\trsM\tC"]
     tabix = [get_tool_path("tabix"), "-l", normalized]
     assert run_command(tabix, capture_output=True).stdout.split() == ["1", "MT"]
@@ -379,7 +388,7 @@ def test_microarray_alignment_targets_normalize_to_input_chromosomes(tmp_path):
         out_vcf=str(tmp_path / "sample_combined.vcf.gz"),
     )
 
-    with gzip.open(normalized, "rt") as handle:
+    with gzip.open(normalized, "rt", encoding="utf-8") as handle:
         assert [line.split("\t")[0] for line in handle] == ["chr1", "chrM"]
     query = [get_tool_path("bcftools"), "query", "-f", "%ID %CHROM %POS [%GT]\n"]
     calls = run_command([*query, out_vcf], capture_output=True).stdout.splitlines()
@@ -491,7 +500,8 @@ def test_imputed_low_confidence_genotypes_become_no_calls_not_reference(tmp_path
         '##wgsextract_imputation=<Tool=GLIMPSE2,Version="2.0.1",Panel="p">\n'
         "#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\tFORMAT\tS\n"
         "chr1\t100\t.\tA\tT\t.\tPASS\tIMP\tGT\t0/1\n"
-        f"chr1\t102\t.\t{low_ref}\t{low_alt}\t.\tImpLowConf\tIMP\tGT\t1/1\n"
+        f"chr1\t102\t.\t{low_ref}\t{low_alt}\t.\tImpLowConf\tIMP\tGT\t1/1\n",
+        encoding="utf-8",
     )
     vcf = bgzip_index(imputed)
     targets = _indexed_targets(

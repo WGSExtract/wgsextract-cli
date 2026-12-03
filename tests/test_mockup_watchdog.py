@@ -43,16 +43,17 @@ class Watchdog:
     def run(
         self, *, now: int, first: str = "down", retry: str = "down", ssh: int = 0
     ) -> int:
-        (self.root / "first").write_text(first)
-        (self.root / "retry").write_text(retry)
-        (self.root / "ssh-status").write_text(str(ssh))
-        (self.root / "phase").write_text("first")
+        (self.root / "first").write_text(first, encoding="utf-8")
+        (self.root / "retry").write_text(retry, encoding="utf-8")
+        (self.root / "ssh-status").write_text(str(ssh), encoding="utf-8")
+        (self.root / "phase").write_text("first", encoding="utf-8")
         bin_dir = self.root / "bin"
         result = subprocess.run(
             self.command(now),
             env={**os.environ, "PATH": str(bin_dir) + os.pathsep + os.defpath},
             capture_output=True,
             text=True,
+            encoding="utf-8",
             timeout=10,
         )
         assert not result.stderr, result.stderr
@@ -60,7 +61,9 @@ class Watchdog:
 
     def messages(self) -> list[str]:
         alerts = self.root / "alerts"
-        return alerts.read_text().splitlines() if alerts.exists() else []
+        return (
+            alerts.read_text(encoding="utf-8").splitlines() if alerts.exists() else []
+        )
 
 
 @pytest.fixture
@@ -80,7 +83,7 @@ def watchdog(tmp_path: Path) -> Watchdog:
     }
     for name, body in commands.items():
         path = bin_dir / name
-        path.write_text("#!/bin/sh\nset -eu\n" + body)
+        path.write_text("#!/bin/sh\nset -eu\n" + body, encoding="utf-8")
         path.chmod(0o755)
     return Watchdog(tmp_path)
 
@@ -97,6 +100,7 @@ def test_watchdog_requires_both_destinations(
         [str(SCRIPT), "--state-file", str(state / "watchdog"), *args],
         capture_output=True,
         text=True,
+        encoding="utf-8",
         timeout=10,
     )
     assert result.returncode == 2
@@ -199,7 +203,7 @@ def test_1451_overlapping_watchdogs_send_only_one_outage_alert(
     nested = shlex.join(watchdog.command(100))
     if old_flock:
         flock = watchdog.root / "bin" / "flock"
-        flock.write_text("#!/bin/sh\nexit 2\n")
+        flock.write_text("#!/bin/sh\nexit 2\n", encoding="utf-8")
         flock.chmod(0o755)
     (watchdog.root / "bin" / "ssh").write_text(
         "#!/bin/sh\n"
@@ -207,7 +211,8 @@ def test_1451_overlapping_watchdogs_send_only_one_outage_alert(
         f"    touch {root}/overlap\n"
         f"    {nested}\n"
         "fi\n"
-        "exit 0\n"
+        "exit 0\n",
+        encoding="utf-8",
     )
     assert watchdog.run(now=100) == 1
     (outage,) = watchdog.messages()

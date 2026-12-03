@@ -39,7 +39,7 @@ def chain_case(tmp_path: Path) -> ChainCase:
     sample = _sample(
         tmp_path, ["45 shifted AA A . PASS . GT 0/1", *SAMPLE_ROWS], length=1000
     )
-    with gzip.open(sample, "rt") as f:
+    with gzip.open(sample, "rt", encoding="utf-8") as f:
         content = f.read()
     content = content.replace(
         "##contig=<ID=chr1,length=1000>\n",
@@ -91,10 +91,12 @@ def test_1291_targeted_chain_matches_full_chain_then_slice(
                                "--outdir", str(full)])  # fmt: skip
     assert code == 0, errors
     sorted_bed = tmp_path / "sorted.bed"
-    sorted_bed.write_text("chr1\t0\t1\nchr1\t99\t100\nchr1\t303\t310\n")
+    sorted_bed.write_text(
+        "chr1\t0\t1\nchr1\t99\t100\nchr1\t303\t310\n", encoding="utf-8"
+    )
     full_slice = subprocess.check_output(
         [_tool("bcftools"), "view", "-H", "-T", str(sorted_bed),
-         "--targets-overlap", "1", str(full / "chain_annotated.vcf.gz")], text=True
+         "--targets-overlap", "1", str(full / "chain_annotated.vcf.gz")], text=True, encoding="utf-8"
     )  # fmt: skip
     assert [r.split("\t")[2] for r in full_slice.splitlines()] == [
         "shifted",
@@ -103,7 +105,7 @@ def test_1291_targeted_chain_matches_full_chain_then_slice(
     ]
 
     bed = tmp_path / "unsorted.bed.gz"
-    with gzip.open(bed, "wt") as f:
+    with gzip.open(bed, "wt", encoding="utf-8") as f:
         f.write("1\t309\t310\nchr1\t99\t100\nchr1\t304\t307\n1\t0\t1\n1\t303\t306\n")
     for flag, value, threads in (
         ("--region", "1:1,1:100,1:304-310", "2"),
@@ -122,7 +124,9 @@ def test_1291_targeted_chain_matches_full_chain_then_slice(
         target = out / "chain_annotated.vcf.gz"
         assert (
             subprocess.check_output(
-                [_tool("bcftools"), "view", "-H", str(target)], text=True
+                [_tool("bcftools"), "view", "-H", str(target)],
+                text=True,
+                encoding="utf-8",
             )
             == full_slice
         )
@@ -130,7 +134,9 @@ def test_1291_targeted_chain_matches_full_chain_then_slice(
             (manifest,) = out.glob(f"chain_step_*_{child}/manifests/*.manifest.json")
             expected = None if threads == "auto" else int(threads)
             assert (
-                json.loads(manifest.read_text())["provenance"]["params"]["threads"]
+                json.loads(manifest.read_text(encoding="utf-8"))["provenance"][
+                    "params"
+                ]["threads"]
                 == expected
             )
 
@@ -161,7 +167,10 @@ def test_1475_empty_scope_warns_and_writes_an_indexed_vcf_and_table(
     assert _query(roles["annotated_vcf"]) == []
     assert "no_variants" in {warning["code"] for warning in result["warnings"]}
     assert Path(str(roles["annotated_vcf"]) + ".tbi").is_file()
-    assert "clinvar_significance" in roles["variant_table"].read_text().splitlines()[0]
+    assert (
+        "clinvar_significance"
+        in roles["variant_table"].read_text(encoding="utf-8").splitlines()[0]
+    )
     assert roles["variant_database"].is_file()
 
 
@@ -184,7 +193,9 @@ def test_1900_chain_projects_only_the_table_sample(tmp_path, revel_chain, select
     if selection == "explicit":
         extra = ["--sample", name]
     elif selection == "workspace":
-        (source.parent / "genome-config.toml").write_text(f'vcf_sample = "{name}"\n')
+        (source.parent / "genome-config.toml").write_text(
+            f'vcf_sample = "{name}"\n', encoding="utf-8"
+        )
     code, stdout, stderr = run_cli([
         *revel_chain, "--input", str(source), "--outdir", str(out), "--to-table",
         *extra,
@@ -199,7 +210,7 @@ def test_1900_chain_projects_only_the_table_sample(tmp_path, revel_chain, select
         f"child:1:mother,{name},",
         f"mother:1:mother,{name},",
     ]
-    with files["variant_table"].open() as stream:
+    with files["variant_table"].open(encoding="utf-8") as stream:
         assert [row["pos"] for row in csv.DictReader(stream, delimiter="\t")] == ["100"]
 
 
@@ -309,7 +320,9 @@ def test_1475_bed_reports_the_clipped_union_and_source_digest(
         "chr1:100",
         "chr2:100",
     ]
-    result = json.loads(Path(json.loads(stdout)["manifest"]).read_text())
+    result = json.loads(
+        Path(json.loads(stdout)["manifest"]).read_text(encoding="utf-8")
+    )
     counts = {"region_intervals": 2, "region_bases": 903}
     for key, value in counts.items():
         assert result["metrics"][key] == result["provenance"]["params"][key] == value
@@ -323,7 +336,7 @@ def test_1475_absent_bed_contigs_warn_without_widening_scope(
 ) -> None:
     args, _, _ = chain_case
     bed = tmp_path / "absent.bed"
-    bed.write_text("chrNotPresent\t0\t100\n")
+    bed.write_text("chrNotPresent\t0\t100\n", encoding="utf-8")
     out = tmp_path / "absent"
     code, stdout, errors = run_cli([
         *args, "--annotations", "clinvar", "--outdir", str(out), "--bed", str(bed),
@@ -366,7 +379,7 @@ def test_1475_dry_run_plans_without_touching_existing_chain(
     ]
     assert not result["outputs"]
     plan = Path(result["manifest"])
-    manifest = json.loads(plan.read_text())
+    manifest = json.loads(plan.read_text(encoding="utf-8"))
     assert manifest["details"] == result["details"]
     assert not manifest["run"].get("children")
     assert not list(out.glob("*_variants.*"))
@@ -450,7 +463,7 @@ def test_1291_empty_target_keeps_the_bigwig_annotation_header(
     vcf = out / "chain_annotated.vcf.gz"
     assert _query(vcf) == []
     assert "##INFO=<ID=GERP," in subprocess.check_output(
-        [_tool("bcftools"), "view", "-h", str(vcf)], text=True
+        [_tool("bcftools"), "view", "-h", str(vcf)], text=True, encoding="utf-8"
     )
 
 
@@ -459,7 +472,7 @@ def test_1291_chain_resumes_after_failed_child_and_invalidates_downstream(
 ) -> None:
     args, revel, sample = chain_case
     out = tmp_path / "resume"
-    revel.write_text("not gzip")
+    revel.write_text("not gzip", encoding="utf-8")
     base = [*args, "--outdir", str(out), "--keep-intermediates"]
     code, _, errors = run_cli([*base, "--annotations", "clinvar,revel"])
     assert code != 0
@@ -490,7 +503,7 @@ def test_1291_chain_resumes_after_failed_child_and_invalidates_downstream(
     ]
     assert rerun("revel,clinvar") == [("revel:1", "run"), ("clinvar:2", "run")]
 
-    with gzip.open(sample, "rt") as f:
+    with gzip.open(sample, "rt", encoding="utf-8") as f:
         text = f.read()
     _bgzip(Path(sample), text.replace("\tsnv\t", "\tchanged\t"))
     subprocess.run([_tool("tabix"), "-f", "-p", "vcf", sample], check=True)

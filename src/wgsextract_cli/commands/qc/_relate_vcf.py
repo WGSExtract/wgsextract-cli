@@ -89,7 +89,11 @@ def canonical_sites(path: str, work: Path) -> str:
 
 def read_sites(path: str) -> list[Site]:
     compressed = path.lower().endswith((".gz", ".bgz"))
-    with gzip.open(path, "rt") if compressed else open(path) as f:
+    with (
+        gzip.open(path, "rt", encoding="utf-8")
+        if compressed
+        else open(path, encoding="utf-8") as f
+    ):
         sites = []
         for line in f:
             if line.startswith("#"):
@@ -267,7 +271,7 @@ def prepare(
         coverage.append(Coverage(name, ratio, on, density, variants_only, filled))
 
     out = folder / "calls.vcf"
-    with out.open("w", newline="\n") as f:
+    with out.open("w", encoding="utf-8", newline="\n") as f:
         f.write("##fileformat=VCFv4.2\n")
         f.write('##FORMAT=<ID=GT,Number=1,Type=String,Description="Genotype">\n')
         f.write('##FORMAT=<ID=AD,Number=R,Type=Integer,Description="Depths">\n')

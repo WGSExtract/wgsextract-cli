@@ -26,7 +26,7 @@ pytestmark = [needs_htslib, needs_tools("minimap2")]
 
 
 def _truth(name: str) -> list[list[str]]:
-    lines = (FIXTURE / name).read_text().splitlines()
+    lines = (FIXTURE / name).read_text(encoding="utf-8").splitlines()
     return [line.split("\t") for line in lines if not line.startswith("#")]
 
 
@@ -35,6 +35,7 @@ def _query(vcf: Path, fmt: str, *extra: str) -> list[list[str]]:
         [get_tool_path("bcftools"), "query", *extra, "-f", fmt, str(vcf)],
         capture_output=True,
         text=True,
+        encoding="utf-8",
         check=True,
     ).stdout
     return [line.split("\t") for line in out.splitlines()]
@@ -59,7 +60,10 @@ def test_align_detects_ont_and_keeps_reads_and_modification_tags(aligned):
     bam, _ref = aligned
     samtools = get_tool_path("samtools")
     header = subprocess.run(
-        [samtools, "view", "-H", str(bam)], capture_output=True, text=True
+        [samtools, "view", "-H", str(bam)],
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
     ).stdout
     assert any(
         line.startswith("@RG") and "\tPL:ONT" in line and "\tSM:HG002" in line
@@ -68,9 +72,12 @@ def test_align_detects_ont_and_keeps_reads_and_modification_tags(aligned):
     # contract: the map-ont preset is what makes these alignments ONT-aware.
     assert "map-ont" in header
     records = subprocess.run(
-        [samtools, "view", "-F", "0x900", str(bam)], capture_output=True, text=True
+        [samtools, "view", "-F", "0x900", str(bam)],
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
     ).stdout.splitlines()
-    with gzip.open(FIXTURE / "reads.fastq.gz", "rt") as fastq:
+    with gzip.open(FIXTURE / "reads.fastq.gz", "rt", encoding="utf-8") as fastq:
         names = {line[1:].split("\t")[0] for line in fastq if line.startswith("@")}
     assert {r.split("\t")[0] for r in records} == names
     assert all(int(r.split("\t")[1]) & 4 == 0 for r in records)
@@ -142,7 +149,7 @@ def test_deepvariant_plans_the_ont_model_for_the_aligned_reads(
     )  # fmt: skip
     plans = [
         json.loads(line)
-        for line in deepvariant_plan.read_text().splitlines()
+        for line in deepvariant_plan.read_text(encoding="utf-8").splitlines()
         if "--dry_run=true" in line
     ]
     assert plans

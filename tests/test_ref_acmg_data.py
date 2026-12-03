@@ -35,7 +35,7 @@ GENE = Path(__file__).parent / "fixtures" / "vep_rs"
 needs_fastvep = needs_tools("fastvep")
 pytestmark = needs_htslib
 
-GNOMAD = (FIXTURES / "gnomad_joint.vcf").read_text()
+GNOMAD = (FIXTURES / "gnomad_joint.vcf").read_text(encoding="utf-8")
 # A one-base deletion in the AAAAAA at 1669-1674, written right-shifted:
 # gnomAD has it left-aligned, at 1668.
 SHIFTED_DELETION = "1\t1673\t.\tAA\tA\t50\tPASS\t.\tGT\t0/1\n"
@@ -51,7 +51,7 @@ GFF3 = "Homo_sapiens.GRCh38.116.gff3.gz"
 
 
 def _write(path: Path, text: str) -> Path:
-    path.write_text(text, newline="\n")
+    path.write_text(text, encoding="utf-8", newline="\n")
     return path
 
 
@@ -83,7 +83,8 @@ def _revel_zip() -> bytes:
     out = io.BytesIO()
     with zipfile.ZipFile(out, "w") as archive:
         archive.writestr(
-            "revel_with_transcript_ids", (FIXTURES / "revel.csv").read_text()
+            "revel_with_transcript_ids",
+            (FIXTURES / "revel.csv").read_text(encoding="utf-8"),
         )
     return out.getvalue()
 
@@ -148,7 +149,7 @@ def publishers(tmp_path, monkeypatch):
 def _spliceai(folder: Path) -> Path:
     """The fixture SpliceAI VCF, GRCh38 by its header, bgzipped and indexed."""
     folder.mkdir(exist_ok=True)
-    text = (FIXTURES / "spliceai.vcf").read_text()
+    text = (FIXTURES / "spliceai.vcf").read_text(encoding="utf-8")
     text = text.replace("##INFO", "##contig=<ID=1,length=248956422>\n##INFO", 1)
     spliceai = _bgzf(_write(folder / "spliceai.vcf", text))
     run_command([get_tool_path("tabix"), "-p", "vcf", str(spliceai)])
@@ -183,7 +184,7 @@ def _sa(library) -> Path:
 
 
 def _manifest(library) -> dict:
-    return json.loads((_sa(library) / "acmg_data.json").read_text())
+    return json.loads((_sa(library) / "acmg_data.json").read_text(encoding="utf-8"))
 
 
 def _gets(server: RangeServer) -> int:
@@ -193,7 +194,7 @@ def _gets(server: RangeServer) -> int:
 def _acmg(vcf: Path) -> dict[int, dict[str, str]]:
     """Each record's ACMG_* INFO values, by position."""
     out = {}
-    with gzip.open(vcf, "rt") as f:
+    with gzip.open(vcf, "rt", encoding="utf-8") as f:
         for line in f:
             if not line.startswith("#"):
                 cols = line.split("\t")
@@ -206,7 +207,7 @@ def _acmg(vcf: Path) -> dict[int, dict[str, str]]:
 
 def _classes(vcf: Path) -> dict[int, str]:
     out = {}
-    with gzip.open(vcf, "rt") as f:
+    with gzip.open(vcf, "rt", encoding="utf-8") as f:
         for line in f:
             if not line.startswith("#"):
                 info = dict(
@@ -245,7 +246,7 @@ def test_builds_every_database_vcf_acmg_then_finds_in_the_library(
     assert status["gnomadRegionFlagChromosomes"] == ["chr1"]
 
     # vcf acmg reads the library's databases and GFF3 without being told.
-    vcf = _bgzf(_write(tmp_path / "in_vep.vcf", (FIXTURES / "in_vep.vcf").read_text()))
+    vcf = _bgzf(_write(tmp_path / "in_vep.vcf", (FIXTURES / "in_vep.vcf").read_text(encoding='utf-8')))  # fmt: skip
     run_command([get_tool_path("tabix"), "-p", "vcf", str(vcf)])
     api.vcf.acmg(
         VcfAcmgParams(
@@ -258,7 +259,9 @@ def test_builds_every_database_vcf_acmg_then_finds_in_the_library(
     classes = _classes(tmp_path / "out" / "acmg_annotated.vcf.gz")
     assert classes[1017] == "LP"  # a null variant in a constrained, curated gene
     assert classes[1150] == "B"  # gnomAD joint AF 0.3, kept by the reduction: BA1
-    summary = json.loads((tmp_path / "out" / "acmg_summary.json").read_text())
+    summary = json.loads(
+        (tmp_path / "out" / "acmg_summary.json").read_text(encoding="utf-8")
+    )
     assert summary["databases"]["sources"]["clinvar"]["release"] == "20261108"
 
 
@@ -302,7 +305,7 @@ def test_too_little_free_space_is_refused_before_any_download(
 
 @needs_fastvep
 def test_a_spliceai_vcf_of_another_assembly_is_refused(publishers, library, tmp_path):
-    text = (FIXTURES / "spliceai.vcf").read_text()
+    text = (FIXTURES / "spliceai.vcf").read_text(encoding="utf-8")
     text = text.replace("##INFO", "##contig=<ID=1,length=249250621>\n##INFO", 1)
     grch37 = _bgzf(_write(tmp_path / "grch37.vcf", text))
     run_command([get_tool_path("tabix"), "-p", "vcf", str(grch37)])
@@ -340,7 +343,7 @@ def test_files_an_interrupted_run_left_are_checked_and_recorded_again(
     api.ref.acmg_data(_params(library))
     manifest = _manifest(library)
     del manifest["gff3"]
-    (_sa(library) / "acmg_data.json").write_text(json.dumps(manifest))
+    (_sa(library) / "acmg_data.json").write_text(json.dumps(manifest), encoding="utf-8")
     (lib / "downloads" / "acmg" / "sources" / "revel.zip").unlink()
     for path in _sa(library).glob("revel_chr1*"):
         path.unlink()
@@ -359,11 +362,11 @@ def test_a_dry_run_leaves_the_last_builds_result_manifest(publishers, library):
     acmg = library[0] / "downloads" / "acmg"
     acmg.mkdir(parents=True)
     previous = acmg / "acmg_data.manifest.json"
-    previous.write_text('{"outputs": ["the last build"]}\n')
+    previous.write_text('{"outputs": ["the last build"]}\n', encoding="utf-8")
 
     api.ref.acmg_data(_params(library, dry_run=True))
 
-    assert previous.read_text() == '{"outputs": ["the last build"]}\n'
+    assert previous.read_text(encoding="utf-8") == '{"outputs": ["the last build"]}\n'
 
 
 @pytest.mark.parametrize("damage", ["{not json", '{"databases": {"x": 1}}'])
@@ -374,7 +377,7 @@ def test_ref_status_reports_an_unreadable_acmg_manifest_instead_of_failing(
     the app's --values call) fail."""
     sa = _sa(library)
     sa.mkdir(parents=True)
-    (sa / "acmg_data.json").write_text(damage)
+    (sa / "acmg_data.json").write_text(damage, encoding="utf-8")
 
     status = api.ref.status(RefStatusParams(ref=library[0]))
 
@@ -387,7 +390,7 @@ def test_revel_is_cut_one_chromosome_at_a_time(tmp_path):
     """#1010 review: every chromosome's REVEL CSV was written before any was
     built, about 6.5 GB for the genome, beyond the disk check's estimate; a
     CSV now waits for its slot, so those built and removed are all there is."""
-    rows = (FIXTURES / "revel.csv").read_text().splitlines(keepends=True)
+    rows = (FIXTURES / "revel.csv").read_text(encoding="utf-8").splitlines(keepends=True)  # fmt: skip
     header, row = rows[0], rows[1]
     body = "".join(row.replace("1,", f"{c},", 1) for c in ("1", "2", "3"))
     zipped = tmp_path / "revel.zip"
@@ -402,7 +405,9 @@ def test_revel_is_cut_one_chromosome_at_a_time(tmp_path):
         parts,
         lambda: present.append(len(list(parts.iterdir()))),
     ):
-        assert part.read_text().count("\n") == 2, chromosome  # header and row
+        assert part.read_text(encoding="utf-8").count("\n") == 2, (
+            chromosome
+        )  # header and row
         part.unlink()
 
     assert present == [0, 0]  # nothing left waiting when the next is started
@@ -442,7 +447,7 @@ def test_a_new_clinvar_release_is_fetched_with_the_download_cache_on(
     )
     manifest = _manifest(library)
     del manifest["databases"]["clinvar"]
-    (_sa(library) / "acmg_data.json").write_text(json.dumps(manifest))
+    (_sa(library) / "acmg_data.json").write_text(json.dumps(manifest), encoding="utf-8")
 
     api.ref.acmg_data(_params(library))
 
@@ -597,7 +602,9 @@ def test_a_server_checks_the_gff3_vcf_acmg_finds_through_its_databases(tmp_path)
     outside.mkdir()
     gff3 = outside / GFF3
     gff3.write_bytes(b"")
-    (sa / "acmg_data.json").write_text(json.dumps({"gff3": {"file": str(gff3)}}))
+    (sa / "acmg_data.json").write_text(
+        json.dumps({"gff3": {"file": str(gff3)}}), encoding="utf-8"
+    )
     vcf = allowed / "in.vcf.gz"
     request = {"input": str(vcf), "research_acmg": True}
     op = find("vcf/acmg")
@@ -652,7 +659,7 @@ def test_a_server_checks_the_per_run_cache_and_spliceai_vcf_vcf_acmg_uses(
 
 
 def _input(tmp_path: Path, extra: str = "") -> Path:
-    lines = (FIXTURES / "in_vep.vcf").read_text().splitlines(keepends=True)
+    lines = (FIXTURES / "in_vep.vcf").read_text(encoding='utf-8').splitlines(keepends=True)  # fmt: skip
     at = next(i for i, line in enumerate(lines) if line.startswith("1\t2500\t"))
     vcf = _bgzf(
         _write(tmp_path / "in_vep.vcf", "".join([*lines[:at], extra, *lines[at:]]))
@@ -697,7 +704,9 @@ def test_per_run_gnomad_and_spliceai_classify_as_the_full_databases_do(
     # gnomAD holds the deletion left-aligned, 5 bases before where it's written.
     assert per_run[1673]["ACMG_CLASS"] == "B"
     assert per_run[1150]["ACMG_CLASS"] == "B"
-    summary = json.loads((tmp_path / "per_run" / "acmg_summary.json").read_text())
+    summary = json.loads(
+        (tmp_path / "per_run" / "acmg_summary.json").read_text(encoding="utf-8")
+    )
     read = summary["site_data"]["per_run"]
     assert read["gnomad"]["chr1"]["records"] == 2
     assert read["gnomad"]["chr1"]["bytes_read"] > 0
@@ -709,7 +718,9 @@ def test_per_run_gnomad_and_spliceai_classify_as_the_full_databases_do(
     again = _acmg_run(lib, vcf, tmp_path / "again", site_data="per-run")
     assert len(publishers.gets()) == gets
     assert _acmg(tmp_path / "again" / "acmg_annotated.vcf.gz") == per_run
-    summary = json.loads((tmp_path / "again" / "acmg_summary.json").read_text())
+    summary = json.loads(
+        (tmp_path / "again" / "acmg_summary.json").read_text(encoding="utf-8")
+    )
     assert summary["site_data"]["per_run"]["gnomad"]["chr1"]["cached"] is True
     assert again.exit_code == 0
 
@@ -718,7 +729,9 @@ def test_per_run_gnomad_and_spliceai_classify_as_the_full_databases_do(
     full = _acmg_run(lib, vcf, tmp_path / "library")
     assert full.exit_code == 0, full.error
     assert _acmg(tmp_path / "library" / "acmg_annotated.vcf.gz") == per_run
-    summary = json.loads((tmp_path / "library" / "acmg_summary.json").read_text())
+    summary = json.loads(
+        (tmp_path / "library" / "acmg_summary.json").read_text(encoding="utf-8")
+    )
     assert summary["site_data"]["per_run"] == {}
 
     # Per run beside them: theirs are left out, and left as they were (a

@@ -144,7 +144,7 @@ def test_fast_bam_snps_are_exactly_the_reads_mismatches():
 
 def _fasta(path):
     seqs: dict[str, list[str]] = {}
-    for line in path.read_text().splitlines():
+    for line in path.read_text(encoding="utf-8").splitlines():
         if line.startswith(">"):
             name = seqs.setdefault(line[1:].split()[0], [])
         else:

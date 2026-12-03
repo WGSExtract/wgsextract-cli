@@ -225,7 +225,7 @@ time.sleep(60)
     assert (result.status, result.exit_code) == ("cancelled", 130)
     assert time.monotonic() - started < 30
     assert list((tmp_path / "o" / "runs").iterdir()) == []
-    pid = int(marker.read_text())
+    pid = int(marker.read_text(encoding="utf-8"))
     # Windows can still report a PID after the process has terminated.
     deadline = time.monotonic() + 5
     while psutil.pid_exists(pid) and time.monotonic() < deadline:
@@ -241,7 +241,7 @@ class BenchmarkRun:
     @property
     def document(self) -> dict[str, Any]:
         document: dict[str, Any] = json.loads(
-            (self.run_dir / "benchmark_results.json").read_text()
+            (self.run_dir / "benchmark_results.json").read_text(encoding="utf-8")
         )
         return document
 
@@ -255,7 +255,7 @@ def _benchmark(outdir: Path, *argv: str) -> BenchmarkRun:
     completed = subprocess.run(
         [sys.executable, "-m", "wgsextract_cli.main", "benchmark", "--profile",
          "smoke", "--dataset", "fake", "--outdir", str(outdir), *argv],
-        capture_output=True, text=True, check=False,
+        capture_output=True, text=True, encoding="utf-8", check=False,
     )  # fmt: skip
     assert completed.returncode == 0, completed.stdout + completed.stderr
     (run_dir,) = (outdir / "runs").iterdir()
@@ -319,7 +319,7 @@ def test_issue_856_smoke_benchmark_calls_sparse_sex_chromosomes_with_explicit_pl
         assert results[step]["status"] == "PASS"
         assert all(Path(path).is_file() for path in results[step]["expected_outputs"])
     info_path = next(core_run.run_dir.glob("steps/info/manifests/*.wgse_info.json"))
-    assert json.loads(info_path.read_text())["gender"] == "Unknown"
+    assert json.loads(info_path.read_text(encoding="utf-8"))["gender"] == "Unknown"
     assert {row["status"] for row in results.values()} == {"PASS"}
 
 
@@ -441,7 +441,10 @@ print("3200\\n3200\\n\\n2667")
 
     assert benchmark._ram_speed() == "3200, 2667 MT/s"
     # contract: wmic is removed from recent Windows 11; CIM replaces it.
-    assert "Get-CimInstance Win32_PhysicalMemory" in json.loads(log.read_text())[-1]
+    assert (
+        "Get-CimInstance Win32_PhysicalMemory"
+        in json.loads(log.read_text(encoding="utf-8"))[-1]
+    )
 
 
 def test_dataset_zip_sha256_is_verified(tmp_path: Path) -> None:

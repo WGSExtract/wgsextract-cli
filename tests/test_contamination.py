@@ -25,7 +25,7 @@ def _genome_folder(tmp_path: Path, freemix: float) -> tuple[Path, Path]:
     """A genome folder whose BAM `qc contamination` measured at ``freemix``."""
     folder = tmp_path / "genome"
     folder.mkdir()
-    (folder / "genome-config.toml").write_text("")
+    (folder / "genome-config.toml").write_text("", encoding="utf-8")
     bam = folder / "sample.bam"
     bam.write_bytes(b"BAM\x01")
     assert sample_workspace.SampleWorkspace(folder).record(
@@ -126,7 +126,7 @@ def test_freemix_measures_a_mixture_and_is_recorded(
     pop, prefix = panel
     folder = tmp_path / "genome"
     folder.mkdir()
-    (folder / "genome-config.toml").write_text("")
+    (folder / "genome-config.toml").write_text("", encoding="utf-8")
     bam = reads_bam(pop, folder / "s.bam", 0, 1 if fraction else None, fraction)
     result = api.qc.contamination(
         api.QcContaminationParams(
@@ -141,7 +141,10 @@ def test_freemix_measures_a_mixture_and_is_recorded(
     assert not list(folder.glob("s.contamination.*"))
     assert Path(result.manifest).parent == out / "manifests"
     assert (
-        json.loads(Path(result.manifest).read_text())["metrics"]["freemix"] == freemix
+        json.loads(Path(result.manifest).read_text(encoding="utf-8"))["metrics"][
+            "freemix"
+        ]
+        == freemix
     )
     fact = sample_workspace.SampleWorkspace(folder).fact(contamination.FACT, bam)
     assert fact is not None and fact.value == freemix
@@ -171,12 +174,15 @@ def _renamed_panel(prefix: str, folder: Path, rename) -> str:
     folder.mkdir()
     local = str(folder / "panel")
     for suffix, sep in ((".bed", "\t"), (".mu", ":")):
-        lines = Path(prefix + suffix).read_text().splitlines(keepends=True)
+        lines = (
+            Path(prefix + suffix).read_text(encoding="utf-8").splitlines(keepends=True)
+        )
         Path(local + suffix).write_text(
             "".join(
                 rename(ln.partition(sep)[0]) + sep + ln.partition(sep)[2]
                 for ln in lines
-            )
+            ),
+            encoding="utf-8",
         )
     for suffix in (".UD", ".V"):
         if Path(prefix + suffix).is_file():
@@ -208,7 +214,7 @@ def test_no_reads_at_panel_sites_records_no_estimate(tmp_path, panel):
     pop, prefix = panel
     folder = tmp_path / "genome"
     folder.mkdir()
-    (folder / "genome-config.toml").write_text("")
+    (folder / "genome-config.toml").write_text("", encoding="utf-8")
     seq = pop["seq"][:READ_LEN]
     bam = Path(sam_to_bam(
         ["@SQ\tSN:chr20\tLN:1200000", "@SQ\tSN:chrM\tLN:16569",

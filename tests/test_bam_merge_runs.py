@@ -251,7 +251,8 @@ def test_runs_on_references_with_other_sequences_are_refused(tmp_path):
             "".join(
                 line + (f"\tM5:{md5}" if line.startswith("@SQ") else "") + "\n"
                 for line in _view(path, "-H", "--no-PG")
-            )
+            ),
+            encoding="utf-8",
         )
         fixed = path.with_suffix(".m5.bam")
         with open(fixed, "wb") as f:
@@ -301,7 +302,7 @@ def test_an_input_mixing_platforms_is_refused(tmp_path):
         line + "\n" for line in _view(mixed, "-H", "--no-PG") if line[:3] != "@RG"
     )
     sam = tmp_path / "mixed.h.sam"
-    sam.write_text(header + rgs + "\n", newline="\n")
+    sam.write_text(header + rgs + "\n", encoding="utf-8", newline="\n")
     fixed = tmp_path / "mixed2.bam"
     with open(fixed, "wb") as f:
         run_command(

@@ -374,7 +374,7 @@ def test_tmp_dir_overrides_the_configured_one_for_one_run(
     sorted_file = output / f"sample_sorted{suffix}"
     gone = json.dumps(str(tmp_path / "gone"))
     config = tmp_path / "config.toml"
-    config.write_text(f"temp_directory = {gone}\n")
+    config.write_text(f"temp_directory = {gone}\n", encoding="utf-8")
     if failure:
         # The sort spills, then can't write its output.
         sorted_file.mkdir()
@@ -413,7 +413,7 @@ def test_tmp_dir_overrides_the_configured_one_for_one_run(
     # The run's workspace is removed, also after a failure, and the override
     # is not saved.
     assert list(chosen.iterdir()) == []
-    assert config.read_text() == f"temp_directory = {gone}\n"
+    assert config.read_text(encoding="utf-8") == f"temp_directory = {gone}\n"
 
 
 def test_child_commands_inherit_the_runs_workspace(tmp_path):
@@ -681,8 +681,8 @@ def test_1241_link_new_file_fallback_does_not_overwrite_a_concurrent_link(
     from wgsextract_cli.core import temp_directory
 
     ours, theirs, report = tmp_path / "ours", tmp_path / "theirs", tmp_path / "r"
-    ours.write_text("ours")
-    theirs.write_text("theirs")
+    ours.write_text("ours", encoding="utf-8")
+    theirs.write_text("theirs", encoding="utf-8")
     real = os.link
 
     def too_many_links(source, destination):
@@ -697,7 +697,7 @@ def test_1241_link_new_file_fallback_does_not_overwrite_a_concurrent_link(
     )
     temp_directory.link_new_file(ours, report)
     threads[0].join()
-    assert report.read_text() == "ours"
+    assert report.read_text(encoding="utf-8") == "ours"
     assert [type(e) for e in errors] == [FileExistsError]
 
 
@@ -710,8 +710,8 @@ def test_1241_force_replacement_is_not_lost_to_a_concurrent_fallback(
     from wgsextract_cli.core import temp_directory
 
     ours, theirs, report = tmp_path / "ours", tmp_path / "theirs", tmp_path / "r"
-    ours.write_text("ours")
-    theirs.write_text("forced")
+    ours.write_text("ours", encoding="utf-8")
+    theirs.write_text("forced", encoding="utf-8")
 
     def no_hard_links(source, destination):
         raise OSError(errno.ENOTSUP, os.strerror(errno.ENOTSUP), str(source))
@@ -724,7 +724,7 @@ def test_1241_force_replacement_is_not_lost_to_a_concurrent_fallback(
     temp_directory.link_new_file(ours, report)
     threads[0].join()
     assert errors == []
-    assert report.read_text() == "forced"
+    assert report.read_text(encoding="utf-8") == "forced"
 
 
 @needs_tools("bcftools")

@@ -668,6 +668,10 @@ def table_rows(report: ReportDocument) -> list[list[Value]]:
 
 def load_schema() -> dict[str, Any]:
     """The wgsextract.report/1 JSON Schema shipped with the package."""
-    text = resources.files("wgsextract_cli").joinpath(SCHEMA_RESOURCE).read_text()
+    text = (
+        resources.files("wgsextract_cli")
+        .joinpath(SCHEMA_RESOURCE)
+        .read_text(encoding="utf-8")
+    )
     schema: dict[str, Any] = json.loads(text)
     return schema

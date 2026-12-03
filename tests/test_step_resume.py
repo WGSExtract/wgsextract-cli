@@ -67,6 +67,7 @@ print(json.dumps([before, child_tag()]))
         [sys.executable, "-c", code, str(tmp_path / "steps.json")],
         env={**os.environ, RUN_TAG: ""},
         text=True,
+        encoding="utf-8",
         capture_output=True,
         check=True,
     )
@@ -109,7 +110,10 @@ class Workflow:
                 with journal.running(first):
                     releases = sorted(self.database.rglob("*.txt"))
                     self.analysis.write_text(
-                        "".join(f"from-{p.read_text()}\n" for p in releases)
+                        "".join(
+                            f"from-{p.read_text(encoding='utf-8')}\n" for p in releases
+                        ),
+                        encoding="utf-8",
                     )
             summary = Step(
                 "summary", inputs={"analysis": self.analysis}, outputs=(self.summary,)
@@ -117,22 +121,24 @@ class Workflow:
             second = journal.decide(summary, after=[first])
             if second.run:
                 with journal.running(second):
-                    lines = self.analysis.read_text().splitlines()
-                    self.summary.write_text(f"{len(lines)} releases\n")
+                    lines = self.analysis.read_text(encoding="utf-8").splitlines()
+                    self.summary.write_text(
+                        f"{len(lines)} releases\n", encoding="utf-8"
+                    )
             for decision in (first, second):
                 verb = "ran" if decision.run else "skipped"
                 reasons[decision.step.name] = f"{verb}: {decision.reason}"
         return reasons
 
     def run_id(self, step: str) -> str:
-        document = json.loads(self.journal.read_text())
+        document = json.loads(self.journal.read_text(encoding="utf-8"))
         return str(document["steps"][step]["run_id"])
 
 
 def rewrite(path: Path, text: str) -> None:
     """Rewrite ``path`` as a later edit would: a second on, so filesystems
     with coarse timestamps (a few ms) see a new mtime."""
-    path.write_text(text)
+    path.write_text(text, encoding="utf-8")
     mtime = path.stat().st_mtime_ns + 1_000_000_000
     os.utime(path, ns=(mtime, mtime))
 
@@ -140,7 +146,7 @@ def rewrite(path: Path, text: str) -> None:
 @pytest.fixture
 def workflow(tmp_path: Path) -> Workflow:
     flow = Workflow(tmp_path / "out")
-    (flow.database / "release.txt").write_text("release-one")
+    (flow.database / "release.txt").write_text("release-one", encoding="utf-8")
     flow.run()
     return flow
 
@@ -155,7 +161,7 @@ def test_858_changed_file_inside_directory_input_reruns_and_regenerates_output(
     reasons = workflow.run()
 
     assert reasons["annotation"].startswith("ran: its database")
-    assert workflow.analysis.read_text() == "from-release-two\n"
+    assert workflow.analysis.read_text(encoding="utf-8") == "from-release-two\n"
     assert workflow.run_id("annotation") != first_run
     # The step that reads the regenerated output reruns too.
     assert reasons["summary"].startswith("ran:")
@@ -175,31 +181,31 @@ def test_858_directory_contents_changes_rerun_the_dependent_steps(
         # A new release unpacked over the old one at the same path.
         shutil.rmtree(database)
         database.mkdir()
-        (database / "release.txt").write_text("release-2")
+        (database / "release.txt").write_text("release-2", encoding="utf-8")
     elif change == "add":
-        (database / "patch.txt").write_text("patch-one")
+        (database / "patch.txt").write_text("patch-one", encoding="utf-8")
     elif change == "remove":
         (database / "release.txt").unlink()
     else:
         (database / "chr1").mkdir()
-        (database / "chr1" / "part.txt").write_text("part-one")
+        (database / "chr1" / "part.txt").write_text("part-one", encoding="utf-8")
 
     reasons = workflow.run()
 
     assert reasons["annotation"].startswith("ran: its database")
     assert reasons["summary"].startswith("ran:")
     expected = sorted(database.rglob("*.txt"))
-    assert workflow.analysis.read_text() == "".join(
-        f"from-{p.read_text()}\n" for p in expected
+    assert workflow.analysis.read_text(encoding="utf-8") == "".join(
+        f"from-{p.read_text(encoding='utf-8')}\n" for p in expected
     )
-    assert workflow.summary.read_text() == f"{len(expected)} releases\n"
+    assert workflow.summary.read_text(encoding="utf-8") == f"{len(expected)} releases\n"
 
 
 def test_858_lock_files_in_directory_input_do_not_force_a_rerun(
     workflow: Workflow,
 ) -> None:
     # Another run downloading into the same library holds a lock there.
-    (workflow.database / "release.txt.lock").write_text("{}")
+    (workflow.database / "release.txt.lock").write_text("{}", encoding="utf-8")
     reasons = workflow.run()
     assert reasons["annotation"].startswith("skipped: complete")
 
@@ -208,16 +214,16 @@ def test_858_journal_from_before_directory_fingerprints_reruns_safely(
     workflow: Workflow,
 ) -> None:
     # An earlier wgsextract recorded a directory input as only its kind.
-    document = json.loads(workflow.journal.read_text())
+    document = json.loads(workflow.journal.read_text(encoding="utf-8"))
     for item in document["steps"]["annotation"]["inputs"]:
         for key in ("fingerprint", "files", "size"):
             item.pop(key, None)
-    workflow.journal.write_text(json.dumps(document))
+    workflow.journal.write_text(json.dumps(document), encoding="utf-8")
 
     reasons = workflow.run()
 
     assert "an earlier wgsextract didn't record" in reasons["annotation"]
-    assert workflow.analysis.read_text() == "from-release-one\n"
+    assert workflow.analysis.read_text(encoding="utf-8") == "from-release-one\n"
     assert workflow.run()["annotation"].startswith("skipped: complete")
 
 
@@ -226,7 +232,7 @@ def test_858_directory_a_step_reports_reading_is_checked_on_resume(
 ) -> None:
     models = tmp_path / "models"
     models.mkdir()
-    (models / "weights.txt").write_text("weights-one")
+    (models / "weights.txt").write_text("weights-one", encoding="utf-8")
     output = tmp_path / "calls.txt"
 
     def run() -> bool:
@@ -236,14 +242,17 @@ def test_858_directory_a_step_reports_reading_is_checked_on_resume(
                 with j.running(decision) as handle:
                     # A child command names the directory only once it runs.
                     handle.add_input("models", models)
-                    output.write_text((models / "weights.txt").read_text())
+                    output.write_text(
+                        (models / "weights.txt").read_text(encoding="utf-8"),
+                        encoding="utf-8",
+                    )
             return decision.run
 
     assert run()
     assert not run()
     rewrite(models / "weights.txt", "weights-two")
     assert run()
-    assert output.read_text() == "weights-two"
+    assert output.read_text(encoding="utf-8") == "weights-two"
 
 
 def test_858_file_name_that_is_not_utf8_does_not_break_resume(
@@ -264,7 +273,7 @@ def test_858_repointed_link_in_directory_input_reruns(tmp_path: Path) -> None:
     for release in ("a", "b"):
         folder = tmp_path / release
         folder.mkdir()
-        (folder / "release.txt").write_text("release-x")
+        (folder / "release.txt").write_text("release-x", encoding="utf-8")
         os.utime(folder / "release.txt", ns=(10**18, 10**18))
     try:
         (flow.database / "current").symlink_to(tmp_path / "a", True)
@@ -391,7 +400,9 @@ def test_1181_journal_reports_digest_algorithm_and_strength(tmp_path: Path) -> N
     source = tmp_path / "reads.bin"
     source.write_bytes(b"ACGT" * 1000)
     copy_step(tmp_path, source)
-    record = json.loads((tmp_path / "copy.steps.json").read_text())["steps"]["copy"]
+    record = json.loads((tmp_path / "copy.steps.json").read_text(encoding="utf-8"))[
+        "steps"
+    ]["copy"]
     full = {"algorithm": "sha256", "strength": "full"}
     assert record["inputs"][0]["digest"] == full
     assert record["outputs"][0]["digest"] == full
@@ -405,10 +416,10 @@ def test_1181_journal_without_digests_reruns_with_a_reason(tmp_path: Path) -> No
     source.write_bytes(b"ACGT" * 1000)
     copy_step(tmp_path, source)
     journal = tmp_path / "copy.steps.json"
-    document = json.loads(journal.read_text())
+    document = json.loads(journal.read_text(encoding="utf-8"))
     for item in document["steps"]["copy"]["inputs"]:
         item.pop("digest")
-    journal.write_text(json.dumps(document))
+    journal.write_text(json.dumps(document), encoding="utf-8")
 
     reason, _ = copy_step(tmp_path, source)
 
@@ -431,8 +442,10 @@ class Report:
             if decision.run:
                 with j.running(decision) as handle:
                     self.folder.mkdir(exist_ok=True)
-                    (self.folder / "table.tsv").write_text("gene\tcalls\nAPOE\t2\n")
-                    (self.folder / "plot.svg").write_text("<svg/>")
+                    (self.folder / "table.tsv").write_text(
+                        "gene\tcalls\nAPOE\t2\n", encoding="utf-8"
+                    )
+                    (self.folder / "plot.svg").write_text("<svg/>", encoding="utf-8")
                     (self.folder / "cache").mkdir(exist_ok=True)
                     (self.folder / "cache" / "tiles.bin").write_bytes(b"0" * 64)
                     if self.members is not None:
@@ -454,10 +467,10 @@ def test_1181_changed_required_member_of_directory_output_reruns(
     elif change == "replace":
         rewrite(table, "gene\tcalls\nAPOE\t3\n")
     else:
-        table.write_text("gene")
+        table.write_text("gene", encoding="utf-8")
 
     assert report.run().startswith("ran: ")
-    assert table.read_text() == "gene\tcalls\nAPOE\t2\n"
+    assert table.read_text(encoding="utf-8") == "gene\tcalls\nAPOE\t2\n"
     assert report.run().startswith("skipped: complete")
 
 
@@ -467,14 +480,14 @@ def test_1181_disposable_member_of_directory_output_does_not_rerun(
     report = Report(tmp_path, ["table.tsv", "plot.svg"])
     report.run()
     shutil.rmtree(report.folder / "cache")
-    (report.folder / "table.tsv.lock").write_text("")
+    (report.folder / "table.tsv.lock").write_text("", encoding="utf-8")
     assert report.run().startswith("skipped: complete")
 
 
 def test_1181_without_declared_members_every_file_is_required(tmp_path: Path) -> None:
     report = Report(tmp_path)
     report.run()
-    (report.folder / "table.tsv.lock").write_text("")
+    (report.folder / "table.tsv.lock").write_text("", encoding="utf-8")
     assert report.run().startswith("skipped: complete")
     (report.folder / "cache" / "tiles.bin").unlink()
     assert "report's contents changed" in report.run()
@@ -524,9 +537,9 @@ def test_1181_unreadable_large_input_is_not_a_digest_match(tmp_path: Path) -> No
     _, output = copy_step(tmp_path, source)
     # A completion whose sampled read failed recorded no fingerprint.
     journal = tmp_path / "copy.steps.json"
-    document = json.loads(journal.read_text())
+    document = json.loads(journal.read_text(encoding="utf-8"))
     document["steps"]["copy"]["inputs"][0]["fingerprint"] = None
-    journal.write_text(json.dumps(document))
+    journal.write_text(json.dumps(document), encoding="utf-8")
     source.chmod(0)
     try:
         reason = plan(
@@ -553,7 +566,7 @@ def test_1181_skip_reason_counts_inputs_a_step_reported_while_running(
         with j.running(j.decide(step)) as handle:
             # A child command names its reference only once it runs.
             handle.add_input("reference", reference)
-            output.write_text("calls")
+            output.write_text("calls", encoding="utf-8")
 
     reason = plan(tmp_path, step)
 

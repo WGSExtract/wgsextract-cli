@@ -328,9 +328,11 @@ class SampleWorkspace:
         ]
         return sorted(found, key=lambda fact: fact.at or "", reverse=True)
 
-    def fact(self, name: str, file: PathInput | None) -> Fact | None:
+    def fact(
+        self, name: str, file: PathInput | None, *, doc: WorkspaceState | None = None
+    ) -> Fact | None:
         """The fact in effect: the override, else ``file``'s current detection."""
-        doc = self._load()
+        doc = doc or self._load()
         if file is not None:
             own = self.file_overrides(file, doc).get(name)
             if own is not None:

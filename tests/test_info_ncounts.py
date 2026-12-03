@@ -12,7 +12,7 @@ def _library_entry(folder: Path, name: str, lengths: dict, ns: dict) -> Path:
     counts = {seq: (length, ns.get(seq, 0)) for seq, length in lengths.items()}
     entry = ncount_table.measured_entry(name, sequence_signature(lengths), counts)
     ncount_table.add_to_library(folder, entry)
-    (folder / name).write_text(">placeholder\nA\n")
+    (folder / name).write_text(">placeholder\nA\n", encoding="utf-8")
     return folder / name
 
 
@@ -56,7 +56,7 @@ def test_one_signature_with_different_n_masks_needs_the_fasta(tmp_path, monkeypa
     assert reference_n_lengths(lengths, signature, str(a)).n_lengths == {"1": 10}
     # Review of #1271: a user's own FASTA never takes another genome's counts.
     other = tmp_path / "elsewhere.fa"
-    other.write_text(">chr1\nA\n")
+    other.write_text(">chr1\nA\n", encoding="utf-8")
     found = reference_n_lengths(lengths, signature, str(other))
     assert found.problem and found.problem[0] == "n_counts_unavailable"
 
@@ -85,9 +85,9 @@ def test_a_ref_fastas_own_n_counts_win_and_need_the_measured_length(tmp_path):
     _library_entry(tmp_path, "catalog.fa.gz", lengths, {"chr1": 10})
     mine = tmp_path / "mine" / "mine.fa"
     mine.parent.mkdir()
-    mine.write_text(">chr1\nA\n")
+    mine.write_text(">chr1\nA\n", encoding="utf-8")
     (mine.parent / "mine_ncnt.csv").write_text(
-        "#Seq\tNumBP\tNumNs\nchr1\t1000\t300\nchr2\t999\t50\n"
+        "#Seq\tNumBP\tNumNs\nchr1\t1000\t300\nchr2\t999\t50\n", encoding="utf-8"
     )
     found = reference_n_lengths(lengths, sequence_signature(lengths), str(mine))
     assert found == ({"1": 300}, None)  # chr2's count is for a 999 bp chr2
@@ -108,12 +108,13 @@ def test_n_counts_never_cross_contigs_or_lengths(tmp_path):
     from wgsextract_cli.commands.info.ncounts import reference_n_lengths
 
     fasta = tmp_path / "mine.fa"
-    fasta.write_text(">chr1\nA\n")
-    (tmp_path / "mine_ncnt.csv").write_text("#SN,NumNs\nchr1,5000\n")
+    fasta.write_text(">chr1\nA\n", encoding="utf-8")
+    (tmp_path / "mine_ncnt.csv").write_text("#SN,NumNs\nchr1,5000\n", encoding="utf-8")
     found = reference_n_lengths({"chr1": 1000}, None, str(fasta))
     assert found.problem and found.problem[0] == "n_counts_unavailable"
     (tmp_path / "mine_ncnt.csv").write_text(
-        "#Seq\tNumBP\tNumNs\nchr1\t1000\t300\n1\t500\t0\nchr2\t800\t8\n"
+        "#Seq\tNumBP\tNumNs\nchr1\t1000\t300\n1\t500\t0\nchr2\t800\t8\n",
+        encoding="utf-8",
     )
     both = {"chr1": 1000, "1": 500, "chr2": 800}
     assert reference_n_lengths(both, None, str(fasta)).n_lengths == {"2": 8}

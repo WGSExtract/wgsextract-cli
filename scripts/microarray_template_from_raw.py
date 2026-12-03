@@ -244,7 +244,7 @@ def encode_delta(rows: Sequence[Row], base: Sequence[Row]) -> list[str]:
 def _delta_base(path: Path) -> str | None:
     if not path.name.endswith(DELTA_SUFFIX):
         return None
-    with gzip.open(path, "rt") as f:
+    with gzip.open(path, "rt", encoding="utf-8") as f:
         return f.readline().rstrip("\n").split("\t")[-1]
 
 
@@ -330,7 +330,9 @@ def build_template(
 
     head = _header(name, exports[0][1])
     if head:
-        with head_path.open("w" if overwrite else "x", newline="") as output:
+        with head_path.open(
+            "w" if overwrite else "x", encoding="utf-8", newline=""
+        ) as output:
             output.write(head)
     elif overwrite:
         head_path.unlink(missing_ok=True)

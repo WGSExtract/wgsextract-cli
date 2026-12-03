@@ -39,7 +39,8 @@ def test_issue_1043_aadr_forward_chain_edit_recomputes_genotypes(tmp_path, marke
         '##FORMAT=<ID=GQ,Number=1,Type=Integer,Description="Quality">\n'
         "#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\tFORMAT\tS\n"
         "chr1\t100\t.\tA\tG\t.\tPASS\t.\tGT:DP:GQ\t0/0:30:60\n"
-        "chr1\t200\t.\tA\tG\t.\tPASS\t.\tGT:DP:GQ\t1/1:30:60\n"
+        "chr1\t200\t.\tA\tG\t.\tPASS\t.\tGT:DP:GQ\t1/1:30:60\n",
+        encoding="utf-8",
     )
     source = bgzip_index(plain)
     out = tmp_path / "out"
@@ -48,12 +49,12 @@ def test_issue_1043_aadr_forward_chain_edit_recomputes_genotypes(tmp_path, marke
     )
     api.microarray.generate(params)
     genotype = out / "sample_AADR_ho.geno"
-    assert genotype.read_text().splitlines()[0] == "2"
+    assert genotype.read_text(encoding="utf-8").splitlines()[0] == "2"
     chain.write_bytes(
         gzip.compress(b"chain 1 chr1 1000 + 0 900 chr1 1000 + 100 1000 1\n900\n\n")
     )
     result = api.microarray.generate(params)
-    assert genotype.read_text().splitlines()[0] == "0"
+    assert genotype.read_text(encoding="utf-8").splitlines()[0] == "0"
     assert all(not output.metrics.get("reused") for output in result.outputs)
 
 
@@ -84,7 +85,9 @@ def test_issue_1249_missing_aadr_chain_is_fetched_once(
         )
         body = library / "raw_file_templates" / "body"
         body.mkdir(parents=True)
-        (body / "23andMe_V4.txt").write_text("rs1\t1\t100\nrsProbe\t1\t700\n")
+        (body / "23andMe_V4.txt").write_text(
+            "rs1\t1\t100\nrsProbe\t1\t700\n", encoding="utf-8"
+        )
         manifest = _manifest(
             tmp_path / "manifest.csv",
             [["rsProbe", "[I/D]", "37", "1", "700", CONTEXT]],
@@ -100,7 +103,8 @@ def test_issue_1249_missing_aadr_chain_is_fetched_once(
         '##FORMAT=<ID=GQ,Number=1,Type=Integer,Description="Quality">\n'
         "#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\tFORMAT\tS\n"
         "chr1\t200\t.\tA\tG\t.\tPASS\t.\tGT:DP:GQ\t1/1:30:60\n"
-        f"chr1\t800\t.\t{LEFT[-1]}GT\t{LEFT[-1]}\t.\tPASS\t.\tGT:DP:GQ\t0/1:30:60\n"
+        f"chr1\t800\t.\t{LEFT[-1]}GT\t{LEFT[-1]}\t.\tPASS\t.\tGT:DP:GQ\t0/1:30:60\n",
+        encoding="utf-8",
     )
     out = tmp_path / "out"
     server = RangeServer(None, {name: data})
@@ -126,9 +130,11 @@ def test_issue_1249_missing_aadr_chain_is_fetched_once(
         gets = server.gets()
     finally:
         server.close()
-    assert (out / "sample_AADR_ho.geno").read_text().splitlines()[0] == "0"
+    assert (out / "sample_AADR_ho.geno").read_text(encoding="utf-8").splitlines()[
+        0
+    ] == "0"
     if manifest_indels:
-        kit = (out / "sample_23andMe_V4.txt").read_text()
+        kit = (out / "sample_23andMe_V4.txt").read_text(encoding="utf-8")
         assert "rsProbe\t1\t700\tDI" in kit.splitlines()
     assert len(gets) == 1
 
@@ -136,7 +142,7 @@ def test_issue_1249_missing_aadr_chain_is_fetched_once(
 @pytest.fixture
 def markers(tmp_path, monkeypatch):
     source = tmp_path / "markers.tsv.gz"
-    with gzip.open(source, "wt") as stream:
+    with gzip.open(source, "wt", encoding="utf-8") as stream:
         stream.write(
             "# AADR test markers\n"
             "rs1\t1\t0.01\t100\tA\tG\t1\n"
@@ -161,7 +167,8 @@ def installed_2m(tmp_path, markers, monkeypatch):
         "rs3 1 0.003 300 G A\n"
         "rs4 1 0.004 400 A C\n"
         "rs5 23 0.005 500 A G\n"
-        "new_probe_x 23 0.0055 550 T C\n"
+        "new_probe_x 23 0.0055 550 T C\n",
+        encoding="utf-8",
     )
     monkeypatch.setattr(
         aadr_resources,
@@ -177,22 +184,32 @@ def test_2m_projection_preserves_calls_but_uses_its_own_genetic_map(
     calls = tmp_path / "calls.txt"
     calls.write_text(
         "rs1\t1\t100\tAA\nnew_probe\t1\t150\tTC\n"
-        "rs2\t1\t200\tCT\nrs3\t1\t300\tAA\nrs4\t1\t400\tAG\nrs5\tX\t500\tG\n"
+        "rs2\t1\t200\tCT\nrs3\t1\t300\tAA\nrs4\t1\t400\tAG\nrs5\tX\t500\tG\n",
+        encoding="utf-8",
     )
     old = str(tmp_path / "old")
     new = str(tmp_path / "new")
     aadr.write_aadr_outputs("1240k", str(calls), old)
     aadr.write_aadr_outputs("2m", str(calls), new, reflib_dir=str(installed_2m))
-    old_snps = [line.split() for line in Path(old + ".snp").read_text().splitlines()]
-    new_snps = [line.split() for line in Path(new + ".snp").read_text().splitlines()]
-    old_geno = Path(old + ".geno").read_text().splitlines()
-    new_geno = Path(new + ".geno").read_text().splitlines()
+    old_snps = [
+        line.split()
+        for line in Path(old + ".snp").read_text(encoding="utf-8").splitlines()
+    ]
+    new_snps = [
+        line.split()
+        for line in Path(new + ".snp").read_text(encoding="utf-8").splitlines()
+    ]
+    old_geno = Path(old + ".geno").read_text(encoding="utf-8").splitlines()
+    new_geno = Path(new + ".geno").read_text(encoding="utf-8").splitlines()
     projected = {
         row[0]: genotype for row, genotype in zip(new_snps, new_geno, strict=True)
     }
     assert [projected[row[0]] for row in old_snps] == old_geno
     assert new_snps[0] == ["rs1", "1", "0.001", "100", "A", "G"]
-    assert Path(new + ".bim").read_text().splitlines()[0] == "1\trs1\t0.100\t100\tA\tG"
+    assert (
+        Path(new + ".bim").read_text(encoding="utf-8").splitlines()[0]
+        == "1\trs1\t0.100\t100\tA\tG"
+    )
     assert old_snps[0][2] == "0.01"
     legacy_bytes = {
         ext: Path(old + ext).read_bytes()
@@ -213,10 +230,10 @@ def test_2m_selected_with_ho_builds_the_superset_not_the_legacy_target(
     target = aadr.build_aadr_target(
         panels, str(tmp_path), None, reflib_dir=str(installed_2m)
     )
-    with gzip.open(target, "rt") as stream:
+    with gzip.open(target, "rt", encoding="utf-8") as stream:
         assert "chr1\t150\tnew_probe\n" in stream.read()
     legacy = aadr.build_aadr_target(["ho"], str(tmp_path), None)
-    with gzip.open(legacy, "rt") as stream:
+    with gzip.open(legacy, "rt", encoding="utf-8") as stream:
         assert "new_probe" not in stream.read()
 
 
@@ -236,10 +253,10 @@ def test_missing_or_corrupt_2m_never_downloads_or_repairs_at_runtime(
             reflib_dir=str(tmp_path / "absent"),
         )
     source = aadr_resources.aadr_2m_path(str(installed_2m))
-    source.write_text("corrupt\n")
+    source.write_text("corrupt\n", encoding="utf-8")
     with pytest.raises(WGSExtractError, match="SHA256 mismatch"):
         list(aadr.aadr_markers("2m", str(installed_2m)))
-    assert source.read_text() == "corrupt\n"
+    assert source.read_text(encoding="utf-8") == "corrupt\n"
     assert not list(tmp_path.glob("missing*"))
 
 
@@ -282,7 +299,9 @@ def test_2m_grch38_requires_an_installed_chain_without_auto_fetch(
 
 def _fasta(path: Path, chroms=("chr1",), length=600) -> Path:
     path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text("".join(f">{chrom}\n{'A' * length}\n" for chrom in chroms))
+    path.write_text(
+        "".join(f">{chrom}\n{'A' * length}\n" for chrom in chroms), encoding="utf-8"
+    )
     run_command(["samtools", "faidx", str(path)])
     return path
 
@@ -292,7 +311,8 @@ def _plain_vcf(path: Path) -> Path:
         "##fileformat=VCFv4.2\n##contig=<ID=chr1,length=600>\n"
         '##FORMAT=<ID=GT,Number=1,Type=String,Description="Genotype">\n'
         "#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\tFORMAT\tsample\n"
-        "chr1\t100\trs1\tA\tG\t.\tPASS\t.\tGT\t1/1\n"
+        "chr1\t100\trs1\tA\tG\t.\tPASS\t.\tGT\t1/1\n",
+        encoding="utf-8",
     )
     return path
 
@@ -331,7 +351,10 @@ def test_sparse_vcf_2m_only_hit_does_not_reference_fill_legacy_panels(
     fasta.parent.mkdir()
     sequence = list("A" * 600)
     sequence[199], sequence[299], sequence[549] = "C", "G", "T"
-    fasta.write_text("".join(f">{chrom}\n{''.join(sequence)}\n" for chrom in chroms))
+    fasta.write_text(
+        "".join(f">{chrom}\n{''.join(sequence)}\n" for chrom in chroms),
+        encoding="utf-8",
+    )
     run_command(["samtools", "faidx", str(fasta)])
     plain = tmp_path / "input.vcf"
     plain.write_text(
@@ -342,7 +365,8 @@ def test_sparse_vcf_2m_only_hit_does_not_reference_fill_legacy_panels(
         '##FORMAT=<ID=GQ,Number=1,Type=Integer,Description="Quality">\n'
         "#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\tFORMAT\tsample\n"
         f"{chroms[0]}\t100\trs1\tA\t{legacy_alt}\t.\tPASS\t.\tGT:DP:GQ\t{legacy_gt}:30:60\n"
-        f"{chroms[1]}\t550\tnew_probe_x\tT\tC\t.\tPASS\t.\tGT:DP:GQ\t0/1:30:60\n"
+        f"{chroms[1]}\t550\tnew_probe_x\tT\tC\t.\tPASS\t.\tGT:DP:GQ\t0/1:30:60\n",
+        encoding="utf-8",
     )
     compressed = str(plain) + ".gz"
     with open(compressed, "wb") as stream:
@@ -384,16 +408,26 @@ def test_sparse_vcf_2m_only_hit_does_not_reference_fill_legacy_panels(
     args.outdir = str(tmp_path / "mixed")
     microarray.run(args)
     if legacy_alt == "AT":
-        dosages = (tmp_path / "mixed" / "input_AADR_ho.geno").read_text().splitlines()
+        dosages = (
+            (tmp_path / "mixed" / "input_AADR_ho.geno")
+            .read_text(encoding="utf-8")
+            .splitlines()
+        )
         assert dosages[:2] == ["9", "9"]  # rs1 is indel-only; rs2 is absent.
     assert len(baseline) == 12
     assert all(
         (tmp_path / "mixed" / name).read_bytes() == data
         for name, data in baseline.items()
     )
-    assert (tmp_path / "mixed/input_AADR_ho.geno").read_text().splitlines()[-1] == "9"
-    snps = (tmp_path / "mixed/input_AADR_2m.snp").read_text().splitlines()
-    genotypes = (tmp_path / "mixed/input_AADR_2m.geno").read_text().splitlines()
+    assert (tmp_path / "mixed/input_AADR_ho.geno").read_text(
+        encoding="utf-8"
+    ).splitlines()[-1] == "9"
+    snps = (
+        (tmp_path / "mixed/input_AADR_2m.snp").read_text(encoding="utf-8").splitlines()
+    )
+    genotypes = (
+        (tmp_path / "mixed/input_AADR_2m.geno").read_text(encoding="utf-8").splitlines()
+    )
     projected = {
         snp.split()[0]: genotype for snp, genotype in zip(snps, genotypes, strict=True)
     }
@@ -424,22 +458,24 @@ def test_outputs_preserve_aadr_alleles_order_and_reference_dosage(tmp_path, mark
         "rs2\t1\t200\tTC\n"
         "rs3\t1\t300\tAA\n"
         "rs4\t1\t400\tAG\n"
-        "rs5\tX\t500\tG\n"
+        "rs5\tX\t500\tG\n",
+        encoding="utf-8",
     )
     prefix = str(tmp_path / "kit")
     counts = aadr.write_aadr_outputs("1240k", str(calls), prefix, sex="M")
     assert counts == {"markers": 5, "called": 4, "incompatible": 1}
-    assert Path(prefix + ".geno").read_text() == "2\n1\n0\n9\n0\n"
+    assert Path(prefix + ".geno").read_text(encoding="utf-8") == "2\n1\n0\n9\n0\n"
     assert Path(prefix + ".bed").read_bytes() == b"\x6c\x1b\x01\x00\x02\x03\x01\x03"
-    assert Path(prefix + ".snp").read_text().splitlines()[:2] == [
+    assert Path(prefix + ".snp").read_text(encoding="utf-8").splitlines()[:2] == [
         "rs1\t1\t0.01\t100\tA\tG",
         "rs2\t1\t0.02\t200\tC\tT",
     ]
     assert (
-        Path(prefix + ".bim").read_text().splitlines()[0] == "1\trs1\t1.00\t100\tA\tG"
+        Path(prefix + ".bim").read_text(encoding="utf-8").splitlines()[0]
+        == "1\trs1\t1.00\t100\tA\tG"
     )
-    assert Path(prefix + ".fam").read_text() == "0 sample 0 0 1 -9\n"
-    assert Path(prefix + ".ind").read_text() == "sample\tM\tUnknown\n"
+    assert Path(prefix + ".fam").read_text(encoding="utf-8") == "0 sample 0 0 1 -9\n"
+    assert Path(prefix + ".ind").read_text(encoding="utf-8") == "sample\tM\tUnknown\n"
     assert not list(tmp_path.glob("*.tmp"))
 
 
@@ -447,12 +483,13 @@ def test_ho_filters_without_reordering_and_missing_sites_are_not_imputed(
     tmp_path, markers
 ):
     calls = tmp_path / "kit.txt"
-    calls.write_text("rs1\t1\t100\tAG\n")
+    calls.write_text("rs1\t1\t100\tAG\n", encoding="utf-8")
     prefix = str(tmp_path / "ho")
     aadr.write_aadr_outputs("ho", str(calls), prefix)
-    assert Path(prefix + ".geno").read_text() == "1\n9\n9\n"
+    assert Path(prefix + ".geno").read_text(encoding="utf-8") == "1\n9\n9\n"
     assert [
-        line.split()[0] for line in Path(prefix + ".snp").read_text().splitlines()
+        line.split()[0]
+        for line in Path(prefix + ".snp").read_text(encoding="utf-8").splitlines()
     ] == ["rs1", "rs3", "rs5"]
     assert list(aadr.aadr_markers("1240k_ho")) == list(aadr.aadr_markers("1240k"))
 
@@ -473,24 +510,27 @@ def test_unsafe_sample_labels_fail_before_output(tmp_path, sample_id):
 
 def test_conflicting_calls_at_one_coordinate_are_missing(tmp_path, markers):
     calls = tmp_path / "kit.txt"
-    calls.write_text("rs1\t1\t100\tAA\nother\tchr1\t100\tGG\n")
+    calls.write_text("rs1\t1\t100\tAA\nother\tchr1\t100\tGG\n", encoding="utf-8")
     prefix = str(tmp_path / "conflict")
     aadr.write_aadr_outputs("ho", str(calls), prefix)
-    assert Path(prefix + ".geno").read_text() == "9\n9\n9\n"
+    assert Path(prefix + ".geno").read_text(encoding="utf-8") == "9\n9\n9\n"
 
 
 def test_grch38_forward_mapping_and_inversion_keep_grch37_output(tmp_path, markers):
     chain = tmp_path / "hg19ToHg38.chain"
-    chain.write_text("chain 1000 chr1 1000 + 0 1000 chr1 1100 - 0 1000 1\n1000\n\n")
+    chain.write_text(
+        "chain 1000 chr1 1000 + 0 1000 chr1 1100 - 0 1000 1\n1000\n\n", encoding="utf-8"
+    )
     lifter = LiftOver(str(chain))
     calls = tmp_path / "kit.txt"
     # GRCh37 A/G -> GRCh38 T/C on the inverted chain.
-    calls.write_text("rs1\t1\t1001\tTT\nrs2\t1\t901\tGA\n")
+    calls.write_text("rs1\t1\t1001\tTT\nrs2\t1\t901\tGA\n", encoding="utf-8")
     prefix = str(tmp_path / "inverted")
     aadr.write_aadr_outputs("1240k", str(calls), prefix, lifter=lifter)
-    assert Path(prefix + ".geno").read_text() == "2\n1\n9\n9\n9\n"
+    assert Path(prefix + ".geno").read_text(encoding="utf-8") == "2\n1\n9\n9\n9\n"
     assert (
-        Path(prefix + ".snp").read_text().splitlines()[0] == "rs1\t1\t0.01\t100\tA\tG"
+        Path(prefix + ".snp").read_text(encoding="utf-8").splitlines()[0]
+        == "rs1\t1\t0.01\t100\tA\tG"
     )
 
 
@@ -503,10 +543,10 @@ def test_ambiguous_or_alt_contig_liftover_is_not_used(tmp_path, markers, hits):
             return hits
 
     calls = tmp_path / "kit.txt"
-    calls.write_text("rs1\t1\t100\tAA\nrs1\t1_alt\t100\tAA\n")
+    calls.write_text("rs1\t1\t100\tAA\nrs1\t1_alt\t100\tAA\n", encoding="utf-8")
     prefix = str(tmp_path / "lifted")
     aadr.write_aadr_outputs("ho", str(calls), prefix, lifter=Lifter())
-    assert Path(prefix + ".geno").read_text() == "9\n9\n9\n"
+    assert Path(prefix + ".geno").read_text(encoding="utf-8") == "9\n9\n9\n"
 
 
 def test_installed_chain_is_reused_read_only_without_a_download(
@@ -524,10 +564,10 @@ def test_installed_chain_is_reused_read_only_without_a_download(
     out = tmp_path / "not_created"
     lifter = aadr.aadr_lifter("hg38", str(out), str(library))
     calls = tmp_path / "kit.txt"
-    calls.write_text("rs1\t1\t200\tAA\n")  # rs1 is GRCh37 chr1:100
+    calls.write_text("rs1\t1\t200\tAA\n", encoding="utf-8")  # rs1 is GRCh37 chr1:100
     prefix = str(tmp_path / "lifted")
     aadr.write_aadr_outputs("ho", str(calls), prefix, lifter=lifter)
-    assert Path(prefix + ".geno").read_text() == "2\n9\n9\n"
+    assert Path(prefix + ".geno").read_text(encoding="utf-8") == "2\n9\n9\n"
     assert not out.exists()
 
 
@@ -537,12 +577,12 @@ def test_separate_target_keeps_legacy_ids_and_does_not_modify_source(
     tmp_path, markers, suffix
 ):
     original = tmp_path / ("legacy.tab" + suffix)
-    with gzip.open(original, "wt") as stream:
+    with gzip.open(original, "wt", encoding="utf-8") as stream:
         stream.write("#CHROM\tPOS\tID\nchr1\t100\told_id\nchr20\t100\trs20\n")
     before = original.read_bytes()
     target = aadr.build_aadr_target(["ho"], str(tmp_path), None, str(original))
     assert original.read_bytes() == before
-    with gzip.open(target, "rt") as stream:
+    with gzip.open(target, "rt", encoding="utf-8") as stream:
         text = stream.read()
     assert "chr1\t100\told_id\n" in text
     assert "chr1\t300\trs3\n" in text
@@ -554,7 +594,7 @@ def test_separate_target_keeps_legacy_ids_and_does_not_modify_source(
     assert second != target
     assert Path(target).read_bytes() == before_target
     assert Path(target + ".tbi").is_file()
-    with gzip.open(second, "rt") as stream:
+    with gzip.open(second, "rt", encoding="utf-8") as stream:
         assert "chr1\t200\trs2\n" in stream.read()
 
 
@@ -562,10 +602,10 @@ def test_marker_builder_rejects_panel_conflicts_and_has_no_genotypes(tmp_path):
     panel = tmp_path / "1240k.snp"
     ho = tmp_path / "ho.snp"
     out = tmp_path / "out.tsv.gz"
-    panel.write_text("rs1 1 0.01 100 A G\nrs2 2 0.02 200 C T\n")
-    ho.write_text("rs1 1 0.01 100 A G\n")
+    panel.write_text("rs1 1 0.01 100 A G\nrs2 2 0.02 200 C T\n", encoding="utf-8")
+    ho.write_text("rs1 1 0.01 100 A G\n", encoding="utf-8")
     assert build_markers(panel, ho, out) == 2
-    with gzip.open(out, "rt") as stream:
+    with gzip.open(out, "rt", encoding="utf-8") as stream:
         assert stream.read().splitlines()[1:] == [
             "rs1\t1\t0.01\t100\tA\tG\t1",
             "rs2\t2\t0.02\t200\tC\tT\t0",
@@ -573,7 +613,7 @@ def test_marker_builder_rejects_panel_conflicts_and_has_no_genotypes(tmp_path):
     first = out.read_bytes()
     build_markers(panel, ho, out)
     assert out.read_bytes() == first
-    ho.write_text("rs1 1 0.01 100 G A\n")
+    ho.write_text("rs1 1 0.01 100 G A\n", encoding="utf-8")
     with pytest.raises(ValueError, match="Panels disagree"):
         build_markers(panel, ho, out)
     assert out.read_bytes() == first
@@ -581,7 +621,7 @@ def test_marker_builder_rejects_panel_conflicts_and_has_no_genotypes(tmp_path):
 
 def test_aadr_dispatch_uses_input_build_calls_without_reverse_chain(tmp_path, markers):
     calls = tmp_path / "input_CombinedKit.txt"
-    calls.write_text("rs1\t1\t100\tAA\n")
+    calls.write_text("rs1\t1\t100\tAA\n", encoding="utf-8")
     library = tmp_path / "library"
     library.mkdir()
     chain = library / "hg19ToHg38.over.chain.gz"
@@ -598,7 +638,7 @@ def test_aadr_dispatch_uses_input_build_calls_without_reverse_chain(tmp_path, ma
         start_total=time.time(),
         aadr_liftover=LiftOver(str(chain)),
     )
-    assert (tmp_path / "input_AADR_ho.geno").read_text() == "2\n9\n9\n"
+    assert (tmp_path / "input_AADR_ho.geno").read_text(encoding="utf-8") == "2\n9\n9\n"
     assert not (tmp_path / "input_CombinedKit_hg19.txt").exists()
 
 
@@ -610,8 +650,8 @@ def test_aadr_requires_a_known_supported_build(tmp_path, build):
 
 def test_a_bad_marker_table_leaves_no_partial_outputs(tmp_path, markers):
     calls = tmp_path / "calls.txt"
-    calls.write_text("")
-    with gzip.open(markers, "at") as stream:
+    calls.write_text("", encoding="utf-8")
+    with gzip.open(markers, "at", encoding="utf-8") as stream:
         stream.write("malformed\n")
     with pytest.raises(ValueError):
         aadr.write_aadr_outputs("ho", str(calls), str(tmp_path / "broken"))
@@ -661,7 +701,7 @@ def test_cli_vcf_rejected_calls_cannot_be_reference_filled(
     fasta = tmp_path / "hg19.fa"
     sequence = list("A" * 500)
     sequence[299] = "G"
-    fasta.write_text(">chr1\n" + "".join(sequence) + "\n")
+    fasta.write_text(">chr1\n" + "".join(sequence) + "\n", encoding="utf-8")
     run_command(["samtools", "faidx", str(fasta)])
     plain = tmp_path / "input.vcf"
     records = "".join(
@@ -676,7 +716,8 @@ def test_cli_vcf_rejected_calls_cannot_be_reference_filled(
         '##FORMAT=<ID=GT,Number=1,Type=String,Description="Genotype">\n'
         '##FORMAT=<ID=GQ,Number=1,Type=Integer,Description="Genotype quality">\n'
         '##FORMAT=<ID=DP,Number=1,Type=Integer,Description="Depth">\n'
-        "#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\tFORMAT\tsample\n" + records
+        "#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\tFORMAT\tsample\n" + records,
+        encoding="utf-8",
     )
     compressed = str(plain) + ".gz"
     with open(compressed, "wb") as stream:
@@ -696,7 +737,7 @@ def test_cli_vcf_rejected_calls_cannot_be_reference_filled(
         **policy,
     )
     microarray.run(args)
-    assert (out / "input_AADR_ho.geno").read_text() == expected
+    assert (out / "input_AADR_ho.geno").read_text(encoding="utf-8") == expected
     working = list(out.glob("AADR_*/AADR_targets_*.tab.gz"))
     assert len(working) == 1
     assert working[0].is_file()
@@ -706,8 +747,11 @@ def test_cli_vcf_rejected_calls_cannot_be_reference_filled(
     microarray.run(args)
     assert first_kit.read_bytes() == first_bytes
     assert len(list(out.glob("AADR_*/input_CombinedKit.txt"))) == 2
-    assert len((out / "input_AADR_1240k.geno").read_text().splitlines()) == 5
-    assert (out / "input_AADR_ho.geno").read_text() == expected
+    assert (
+        len((out / "input_AADR_1240k.geno").read_text(encoding="utf-8").splitlines())
+        == 5
+    )
+    assert (out / "input_AADR_ho.geno").read_text(encoding="utf-8") == expected
 
 
 @needs_tools("bcftools", "bgzip", "tabix", "samtools")
@@ -723,7 +767,7 @@ def test_issue_853_changing_aadr_panels_regenerates_vendor_kits(tmp_path, marker
     templates = library / "microarray" / "raw_file_templates"
     for part, text in (("head", "# h\n"), ("body", "rs1\t1\t100\n")):
         (templates / part).mkdir(parents=True)
-        (templates / part / "23andMe_V3.txt").write_text(text)
+        (templates / part / "23andMe_V3.txt").write_text(text, encoding="utf-8")
     target = microarray_targets.build_genome_wide_target(
         str(library), "hg19", [str(library)]
     )

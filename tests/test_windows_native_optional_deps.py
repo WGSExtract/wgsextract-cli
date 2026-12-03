@@ -174,7 +174,12 @@ def test_1860_windows_installer_retries_with_the_original_digest(
     }
     env.pop("PIXI_WORKSPACE_MANIFEST", None)
     info = subprocess.check_output(
-        [pixi, "info", "--json"], cwd=tmp_path, env=env, text=True, timeout=15
+        [pixi, "info", "--json"],
+        cwd=tmp_path,
+        env=env,
+        text=True,
+        encoding="utf-8",
+        timeout=15,
     )
     host = json.loads(info)["platform"]
     filename = "bcftools-1.0-wgse_0.conda"
@@ -241,6 +246,7 @@ packages:
             env=env,
             capture_output=True,
             text=True,
+            encoding="utf-8",
             errors="replace",
             timeout=45,
         )
@@ -292,7 +298,9 @@ def test_pixi_bootstrap_sha256_fails_closed(tmp_path: Path) -> None:
         pytest.skip("PowerShell is not installed")
     payload = tmp_path / "pixi.exe"
     payload.write_bytes(b"fixture executable")
-    bootstrap = (ROOT / "scripts/bootstrap_windows_prereqs.ps1").read_text()
+    bootstrap = (ROOT / "scripts/bootstrap_windows_prereqs.ps1").read_text(
+        encoding="utf-8"
+    )
     functions = bootstrap.rsplit("\nEnsure-Pixi", 1)[0]
     script = tmp_path / "verify.ps1"
     quoted = str(payload).replace("'", "''")
@@ -304,22 +312,22 @@ def test_pixi_bootstrap_sha256_fails_closed(tmp_path: Path) -> None:
     ]:
         # Windows PowerShell started from PowerShell 7 (the GUI installer) can't
         # load Get-FileHash; the check mustn't depend on it.
+        legacy_powershell = Path(pwsh).stem.lower() == "powershell"
         script.write_text(
             functions
             + "\nfunction Get-FileHash { throw 'Get-FileHash unavailable' }"
             + f"\nAssert-FileSha256 -Path '{quoted}' "
-            f"-ExpectedSha256 '{expected}' -Label 'Pixi executable'\n"
+            f"-ExpectedSha256 '{expected}' -Label 'Pixi executable'\n",
+            # Windows PowerShell 5.1 needs a BOM to recognize UTF-8 scripts.
+            encoding="utf-8-sig" if legacy_powershell else "utf-8",
         )
         result = subprocess.run(
             [pwsh, "-NoProfile"]
-            + (
-                ["-ExecutionPolicy", "Bypass"]
-                if Path(pwsh).stem.lower() == "powershell"
-                else []
-            )
+            + (["-ExecutionPolicy", "Bypass"] if legacy_powershell else [])
             + ["-File", str(script)],
             capture_output=True,
             text=True,
+            encoding="oem" if legacy_powershell else "utf-8",
         )
         assert result.returncode == (1 if error else 0), result
         if error:
@@ -331,7 +339,9 @@ def test_pixi_user_path_preserves_variables_and_deduplicates(tmp_path) -> None:
     pwsh = shutil.which("pwsh") or shutil.which("powershell")
     if not pwsh:
         pytest.skip("PowerShell is not installed")
-    bootstrap = (ROOT / "scripts/bootstrap_windows_prereqs.ps1").read_text()
+    bootstrap = (ROOT / "scripts/bootstrap_windows_prereqs.ps1").read_text(
+        encoding="utf-8"
+    )
     script = tmp_path / "registry-path.ps1"
     script.write_text(
         bootstrap.rsplit("\nEnsure-Pixi", 1)[0]
@@ -352,12 +362,14 @@ try {
     $key.Dispose()
     [Microsoft.Win32.Registry]::CurrentUser.DeleteSubKeyTree($name)
 }
-"""
+""",
+        encoding="utf-8",
     )
     result = subprocess.run(
         [pwsh, "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", str(script)],
         capture_output=True,
         text=True,
+        encoding="utf-8",
     )
     assert result.returncode == 0, result.stderr
 
@@ -416,7 +428,11 @@ def test_native_vep_starts_on_apple_silicon() -> None:
     manifest = ["--manifest-path", str(ROOT / "pixi.toml")]
     # Pixi's own prefix, which honours its detached-environments setting.
     info = subprocess.run(
-        [pixi, "info", *manifest, "--json"], capture_output=True, text=True, timeout=60
+        [pixi, "info", *manifest, "--json"],
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        timeout=60,
     )
     envs = json.loads(info.stdout)["environments_info"]
     prefix = next(env["prefix"] for env in envs if env["name"] == "vep")
@@ -427,6 +443,7 @@ def test_native_vep_starts_on_apple_silicon() -> None:
         + ["vep", "--help"],
         capture_output=True,
         text=True,
+        encoding="utf-8",
         timeout=120,
     )
     assert result.returncode == 0, result.stderr

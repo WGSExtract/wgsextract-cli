@@ -128,7 +128,7 @@ def test_describe():
 
 def _catalog() -> list[dict[str, str]]:
     path = resources.files("wgsextract_cli") / "assets/reference/seed_genomes.csv"
-    with path.open() as f:
+    with path.open(encoding="utf-8") as f:
         return list(csv.DictReader(f))
 
 

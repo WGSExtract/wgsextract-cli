@@ -45,7 +45,7 @@ def test_1458_bp3_and_region_flags_reach_fastvep(
 ):
     lib, _ = library
     api.ref.acmg_data(_params(library, site_data=site_data))
-    template = (FIXTURES / "in_vep.vcf").read_text()
+    template = (FIXTURES / "in_vep.vcf").read_text(encoding="utf-8")
     extra = (
         "1\t1023\t.\tTGTG\tT\t50\tPASS\t.\tGT\t0/1\n"
         "1\t1050\t.\tATAA\tA\t50\tPASS\t.\tGT\t0/1\n"
@@ -81,7 +81,9 @@ def test_1458_bp3_and_region_flags_reach_fastvep(
         if "ACMG_GNOMAD_REGION" in info
     } == {1120: "lcr", 1130: "segdup"}
     assert result.details["gnomad_region_flags_not_evaluated"] == {}
-    summary = json.loads((tmp_path / "out" / "acmg_summary.json").read_text())
+    summary = json.loads(
+        (tmp_path / "out" / "acmg_summary.json").read_text(encoding="utf-8")
+    )
     assert "BP3" not in summary["criteria_not_evaluated"]
     assert summary["gnomad_region_flags_not_evaluated"] == {}
     assert "PM2_Supporting" in summary["gnomad_region_flags_scope"]

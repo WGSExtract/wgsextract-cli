@@ -487,6 +487,7 @@ def test_1872_import_layers_run_for_combined_resource_and_specs_changes(
             ["git", "-c", "core.hooksPath=/dev/null", *args],
             cwd=tmp_path,
             text=True,
+            encoding="utf-8",
         ).strip()
 
     def commit(*paths: str) -> None:
@@ -577,6 +578,7 @@ def test_914_empty_selection_skips_without_starting_pixi() -> None:
         ],
         capture_output=True,
         text=True,
+        encoding="utf-8",
     )
     assert result.returncode == 0
     assert "skipping" in result.stdout
@@ -660,6 +662,7 @@ def test_914_explicit_e2e_paths_keep_the_dedicated_runner() -> None:
         ],
         capture_output=True,
         text=True,
+        encoding="utf-8",
     )
     assert result.returncode == 0
     assert "skipping" in result.stdout
@@ -678,17 +681,18 @@ def test_923_local_selector_cli_prints_only_diff_selection(tmp_path: Path) -> No
             ["git", "-c", "core.hooksPath=/dev/null", *args],
             cwd=tmp_path,
             text=True,
+            encoding="utf-8",
         ).strip()
 
     git("init", "--quiet")
     git("config", "user.name", "CI Test")
     git("config", "user.email", "ci@example.invalid")
-    (tmp_path / "README.md").write_text("initial")
+    (tmp_path / "README.md").write_text("initial", encoding="utf-8")
     repository(tmp_path, {"tests/test_unrelated.py": "def test_unrelated(): pass\n"})
     git("add", ".")
     git("commit", "--quiet", "-m", "base")
     base = git("rev-parse", "HEAD")
-    (tmp_path / "README.md").write_text("changed")
+    (tmp_path / "README.md").write_text("changed", encoding="utf-8")
     git("add", ".")
     git("commit", "--quiet", "-m", "prose")
     assert json.loads(run_router(tmp_path, base, "--print-tests")) == []

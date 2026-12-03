@@ -53,7 +53,9 @@ def test_issue_1242_unindexed_vcf_forms_get_the_bgzipped_kit(tmp_path, library, 
     kits, regional = {}, {}
     for form, source in sources.items():
         sim._microarray(source, fasta, tmp_path / f"out-{form}")
-        kits[form] = (tmp_path / f"out-{form}/female_23andMe_V3.txt").read_text()
+        kits[form] = (tmp_path / f"out-{form}/female_23andMe_V3.txt").read_text(
+            encoding="utf-8"
+        )
         sim._microarray(source, fasta, tmp_path / f"region-{form}", "--region", region)
         regional[form] = sim._genotypes(
             tmp_path / f"region-{form}/female_CombinedKit.txt"
@@ -99,7 +101,8 @@ def _plain_vcf(
         + "#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\tFORMAT\t"
         + "\t".join(samples)
         + "\n"
-        + "".join(line + "\n" for line in body)
+        + "".join(line + "\n" for line in body),
+        encoding="utf-8",
     )
     return str(path)
 
@@ -132,8 +135,10 @@ def test_issue_1242_plain_vcf_layouts_get_the_bgzipped_kit(
     sim._microarray(vcf_gz, fasta, tmp_path / "out-indexed")
     sim._microarray(plain, fasta, tmp_path / "out-plain")
 
-    kit = (tmp_path / "out-plain/female_23andMe_V3.txt").read_text()
-    assert kit == (tmp_path / "out-indexed/female_23andMe_V3.txt").read_text()
+    kit = (tmp_path / "out-plain/female_23andMe_V3.txt").read_text(encoding="utf-8")
+    assert kit == (tmp_path / "out-indexed/female_23andMe_V3.txt").read_text(
+        encoding="utf-8"
+    )
     assert "rsAlt\t1\t2000\tCC" in kit  # the later of two calls at one position
 
 
@@ -164,8 +169,10 @@ def test_issue_1242_bgzipped_vcf_that_cannot_be_indexed_uses_a_copy(
         folder.chmod(0o755)
 
     sim._microarray(vcf_gz, fasta, tmp_path / "out-indexed")
-    kit = (tmp_path / "out/female_23andMe_V3.txt").read_text()
-    assert kit == (tmp_path / "out-indexed/female_23andMe_V3.txt").read_text()
+    kit = (tmp_path / "out/female_23andMe_V3.txt").read_text(encoding="utf-8")
+    assert kit == (tmp_path / "out-indexed/female_23andMe_V3.txt").read_text(
+        encoding="utf-8"
+    )
     assert not list((tmp_path / "out").rglob("input.vcf.gz"))
 
 
@@ -204,9 +211,9 @@ def test_issue_1242_kits_made_before_the_fix_are_regenerated(tmp_path, library):
     sidecars = list((tmp_path / "out").glob("*.inputs.json"))
     assert sidecars
     for sidecar in sidecars:
-        saved = json.loads(sidecar.read_text())
+        saved = json.loads(sidecar.read_text(encoding="utf-8"))
         del saved["inputs"]["vcf_preparation_policy"]
-        sidecar.write_text(json.dumps(saved))
+        sidecar.write_text(json.dumps(saved), encoding="utf-8")
 
     rerun = api.microarray.generate(params)
 

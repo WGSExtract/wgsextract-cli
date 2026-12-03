@@ -55,7 +55,7 @@ def whole_contig_ns(
 
 def parse_samtools_coverage(path: str) -> dict[str, tuple[int, int]]:
     covered: dict[str, tuple[int, int]] = {}
-    with open(path) as f:
+    with open(path, encoding="utf-8") as f:
         for line in f:
             if line.startswith("#"):
                 continue
@@ -70,7 +70,7 @@ def parse_samtools_coverage(path: str) -> dict[str, tuple[int, int]]:
 def parse_legacy_bincvg(path: str) -> dict[str, tuple[int, int]]:
     """Parse the older ``samtools depth | awk`` ``_bincvg.csv`` summary."""
     covered: dict[str, tuple[int, int]] = {}
-    with open(path) as f:
+    with open(path, encoding="utf-8") as f:
         next(f, None)
         for line in f:
             p = line.rstrip("\n").split("\t")

@@ -49,7 +49,7 @@ def _two_samples(path: Path, chr1_length: int = 100) -> Path:
     """sample.vcf with a second sample, OTHER, homozygous for the effect
     allele at chr1:10 (a score of 1.5 rather than SAMPLE's 1.0)."""
     lines = []
-    for line in (FIXTURES / "sample.vcf").read_text().splitlines():
+    for line in (FIXTURES / "sample.vcf").read_text(encoding="utf-8").splitlines():
         if line.startswith("##contig"):
             line = f"##contig=<ID=chr1,length={chr1_length}>"
         elif line.startswith("#CHROM"):
@@ -58,7 +58,7 @@ def _two_samples(path: Path, chr1_length: int = 100) -> Path:
             fields = line.split("\t")
             line += "\t" + ("1/1:50:30" if fields[1] == "10" else fields[-1])
         lines.append(line)
-    path.write_text("\n".join(lines) + "\n")
+    path.write_text("\n".join(lines) + "\n", encoding="utf-8")
     return path
 
 
@@ -84,7 +84,7 @@ def test_1233_managed_bcftools_header_still_checks_the_build(tmp_path: Path) -> 
 @pytest.mark.usefixtures("managed_bcftools")
 def test_1233_unreadable_vcf_reports_what_bcftools_said(tmp_path: Path) -> None:
     vcf = tmp_path / "broken.vcf"
-    vcf.write_text("not a VCF\n")
+    vcf.write_text("not a VCF\n", encoding="utf-8")
     result = api.score.pgs(_params(vcf, tmp_path), check=False)
     assert result.error is not None
     assert "bcftools" in result.error.message

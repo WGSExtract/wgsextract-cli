@@ -53,7 +53,8 @@ def mps_clair3(tmp_path, monkeypatch, fake_clair3):
                 "streaming_mps": 1,
                 "mps_available": True,
             }
-        )
+        ),
+        encoding="utf-8",
     )
     tool = fake_clair3.models.parent / "wgse-clair3"
     python_tool(
@@ -114,7 +115,7 @@ def test_1101_mps_refuses_before_work_when_device_or_patch_missing(
         monkeypatch.setenv("PATH", path)
     else:
         mps_clair3.state.write_text(
-            state if isinstance(state, str) else json.dumps(state)
+            state if isinstance(state, str) else json.dumps(state), encoding="utf-8"
         )
     out = tmp_path / "not-created"
     result = api.vcf.clair3(
@@ -226,7 +227,7 @@ def test_1106_mps_sex_partitions_handle_haploid_and_excluded_intervals(
     if evidence == "gvcf":
         import gzip
 
-        with gzip.open(out / "clair3.g.vcf.gz", "rt") as source:
+        with gzip.open(out / "clair3.g.vcf.gz", "rt", encoding="utf-8") as source:
             contigs = {
                 line.split("\t")[0] for line in source if not line.startswith("#")
             }

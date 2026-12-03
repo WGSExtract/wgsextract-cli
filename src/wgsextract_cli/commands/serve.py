@@ -397,7 +397,7 @@ def _remove_discovery(discovery: Path) -> None:
     import json
 
     try:
-        if json.loads(discovery.read_text()).get("pid") == os.getpid():
+        if json.loads(discovery.read_text(encoding="utf-8")).get("pid") == os.getpid():
             discovery.unlink()
     except (OSError, ValueError):
         pass

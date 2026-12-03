@@ -202,7 +202,9 @@ def test_ybrowse_delete_removes_every_snapshot(tmp_path):
     root = reflib / "ybrowse" / "hg38"
     version = "a" * 64
     _touch(root / version / "manifest.json", root / ("b" * 64) / "manifest.json")
-    (root / "current.json").write_text(json.dumps({"version": version}))
+    (root / "current.json").write_text(
+        json.dumps({"version": version}), encoding="utf-8"
+    )
     assert _values(reflib)["library.ybrowseInstalled"] == "true"
 
     run_wgsextract("ref", "ybrowse", "--delete", "--ref", str(reflib))

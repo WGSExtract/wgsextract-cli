@@ -58,15 +58,15 @@ class TestAnalyzeBatch(unittest.TestCase):
         os.makedirs(os.path.join(self.scan_dir, "sampleA"), exist_ok=True)
         self.sampleA_bam = os.path.join(self.scan_dir, "sampleA", "sampleA.bam")
         self.sampleA_vcf = os.path.join(self.scan_dir, "sampleA", "sampleA.vcf.gz")
-        with open(self.sampleA_bam, "w") as f:
+        with open(self.sampleA_bam, "w", encoding="utf-8") as f:
             f.write("dummy")
-        with open(self.sampleA_vcf, "w") as f:
+        with open(self.sampleA_vcf, "w", encoding="utf-8") as f:
             f.write("dummy")
 
         # Sample B: CRAM
         os.makedirs(os.path.join(self.scan_dir, "sampleB"), exist_ok=True)
         self.sampleB_cram = os.path.join(self.scan_dir, "sampleB", "sampleB.cram")
-        with open(self.sampleB_cram, "w") as f:
+        with open(self.sampleB_cram, "w", encoding="utf-8") as f:
             f.write("dummy")
 
     def test_batch_gen_fails_for_a_directory_without_genomes(self):
@@ -96,7 +96,7 @@ class TestAnalyzeBatch(unittest.TestCase):
         self.assertEqual(rc, 0)
         self.assertTrue(os.path.exists(batch_file))
 
-        with open(batch_file) as f:
+        with open(batch_file, encoding="utf-8") as f:
             reader = csv.DictReader(f)
             rows = list(reader)
             self.assertEqual(len(rows), 2)
@@ -132,11 +132,12 @@ class TestAnalyzeBatch(unittest.TestCase):
             "##fileformat=VCFv4.2\n"
             "##contig=<ID=chr1,length=10000>\n"
             "#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\n"
-            "chr1\t101\t.\tA\tG\t50\tPASS\t.\n"
+            "chr1\t101\t.\tA\tG\t50\tPASS\t.\n",
+            encoding="utf-8",
         )
         vcf = bgzip_index(plain)
         batch_file = os.path.join(self.outdir, "run_batch.csv")
-        with open(batch_file, "w", newline="") as f:
+        with open(batch_file, "w", encoding="utf-8", newline="") as f:
             writer = csv.writer(f)
             writer.writerow(["name", "input", "vcf"])
             writer.writerow(["Sample1", bam, vcf])

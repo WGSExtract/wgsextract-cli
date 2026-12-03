@@ -81,7 +81,9 @@ def _alignment() -> tuple[str, str, int]:
             "provenance"
         ]["mitochondria"]
         records: list[list[str]] = []
-        with gzip.open(_ASSETS / bridge["alignment_file"], "rt") as fasta:
+        with gzip.open(
+            _ASSETS / bridge["alignment_file"], "rt", encoding="utf-8"
+        ) as fasta:
             for line in fasta:
                 if line.startswith(">"):
                     records.append([])

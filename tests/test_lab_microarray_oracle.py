@@ -66,18 +66,21 @@ def export(
         )
         kit.append(f"rs{pos}\t20\t{pos}\t{genotype}\n")
         reasons.append(f"rs{pos}\t20\t{pos}\t{genotype}\t{reason}\n")
-    with gzip.open(dataset / f"{STEM}.vcf.gz", "wt") as stream:
+    with gzip.open(dataset / f"{STEM}.vcf.gz", "wt", encoding="utf-8") as stream:
         stream.write(header + "".join(truth))
-    with gzip.open(output / f"{STEM}_combined.vcf.gz", "wt") as stream:
+    with gzip.open(
+        output / f"{STEM}_combined.vcf.gz", "wt", encoding="utf-8"
+    ) as stream:
         stream.write(header + "".join(calls))
     (output / f"{STEM}_CombinedKit.txt").write_text(
-        "# RSID\tCHROM\tPOS\tRESULT\n" + "".join(kit)
+        "# RSID\tCHROM\tPOS\tRESULT\n" + "".join(kit), encoding="utf-8"
     )
     (output / f"{STEM}_CombinedKit_reasons.tsv").write_text(
-        "# RSID\tCHROM\tPOS\tRESULT\tCALL_REASON\n" + "".join(reasons)
+        "# RSID\tCHROM\tPOS\tRESULT\tCALL_REASON\n" + "".join(reasons), encoding="utf-8"
     )
     (output / f"{STEM}_23andMe_V5.txt").write_text(
-        "# rsid\tchromosome\tposition\tgenotype\n" + "rs0\t20\t0\t--\n" * 600_001
+        "# rsid\tchromosome\tposition\tgenotype\n" + "rs0\t20\t0\t--\n" * 600_001,
+        encoding="utf-8",
     )
     return current, dataset, output
 
@@ -113,39 +116,54 @@ def test_918_oracle_rejects_confidence_policy_drift(
     kit = output / f"{STEM}_CombinedKit.txt"
     reasons = output / f"{STEM}_CombinedKit_reasons.tsv"
     if corruption == "weak_call":
-        kit.write_text(kit.read_text().replace("rs7\t20\t7\t--", "rs7\t20\t7\tAG"))
+        kit.write_text(
+            kit.read_text(encoding="utf-8").replace("rs7\t20\t7\t--", "rs7\t20\t7\tAG"),
+            encoding="utf-8",
+        )
         reasons.write_text(
-            reasons.read_text().replace(
+            reasons.read_text(encoding="utf-8").replace(
                 "rs7\t20\t7\t--\tlow_dp", "rs7\t20\t7\tAG\tcalled"
-            )
+            ),
+            encoding="utf-8",
         )
     elif corruption == "all_no_calls":
         kit.write_text(
-            kit.read_text().replace("\tAG\n", "\t--\n").replace("\tAA\n", "\t--\n")
+            kit.read_text(encoding="utf-8")
+            .replace("\tAG\n", "\t--\n")
+            .replace("\tAA\n", "\t--\n"),
+            encoding="utf-8",
         )
     elif corruption == "wrong_reason":
         reasons.write_text(
-            reasons.read_text().replace(
+            reasons.read_text(encoding="utf-8").replace(
                 "rs1\t20\t1\tAG\tcalled", "rs1\t20\t1\tAG\tlow_dp"
-            )
+            ),
+            encoding="utf-8",
         )
     elif corruption == "duplicate_weak":
-        kit.write_text(kit.read_text() + "rs7\t20\t7\t--\n")
+        kit.write_text(
+            kit.read_text(encoding="utf-8") + "rs7\t20\t7\t--\n", encoding="utf-8"
+        )
     elif corruption == "duplicate_reason":
         reasons.write_text(
-            reasons.read_text().replace(
+            reasons.read_text(encoding="utf-8").replace(
                 "rs7\t20\t7\t--\tlow_dp",
                 "rs7\t20\t7\t--\tlow_gq\nrs7\t20\t7\t--\tlow_dp",
-            )
+            ),
+            encoding="utf-8",
         )
     elif corruption == "duplicate_correct_reason":
-        reasons.write_text(reasons.read_text() + "rs7\t20\t7\t--\tlow_dp\n")
+        reasons.write_text(
+            reasons.read_text(encoding="utf-8") + "rs7\t20\t7\t--\tlow_dp\n",
+            encoding="utf-8",
+        )
     else:
         replacement = "low_gq" if corruption == "wrong_weak_reason" else ""
         reasons.write_text(
-            reasons.read_text().replace(
+            reasons.read_text(encoding="utf-8").replace(
                 "rs7\t20\t7\t--\tlow_dp", f"rs7\t20\t7\t--\t{replacement}"
-            )
+            ),
+            encoding="utf-8",
         )
     current._microarray(dataset)
     assert not current.checks[-1].ok
@@ -156,9 +174,9 @@ def test_918_callable_genotypes_still_require_independent_truth_agreement(
 ) -> None:
     current, dataset, _ = export
     truth = dataset / f"{STEM}.vcf.gz"
-    with gzip.open(truth, "rt") as stream:
+    with gzip.open(truth, "rt", encoding="utf-8") as stream:
         content = stream.read()
-    with gzip.open(truth, "wt") as stream:
+    with gzip.open(truth, "wt", encoding="utf-8") as stream:
         stream.write(
             content.replace(
                 "20\t1\trs1\tA\tG\t60\tPASS\t.\tGT\t0/1",

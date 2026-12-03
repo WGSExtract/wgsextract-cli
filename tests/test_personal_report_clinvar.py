@@ -59,7 +59,7 @@ def test_built_in_lists_match_the_cited_acmg_sf_tables():
     pinned = json.loads(
         Path(gene_lists.__file__)
         .parent.parent.joinpath("assets/report/gene_lists.json")
-        .read_text()
+        .read_text(encoding="utf-8")
     )
     lists = pinned["lists"]
     assert pinned["default"] == "acmg-sf-3.3"
@@ -83,7 +83,7 @@ def test_built_in_list_is_downloaded_once_and_checked_on_each_use(sample, served
     assert served_lists.downloads == ["https://example.invalid/acmg-sf-3.3.tsv"]
     (stored,) = served_lists.library.joinpath("report", "gene_lists").glob("*.tsv")
     # A changed copy fails its pinned SHA-256 and is downloaded again.
-    stored.write_text(MINI_LIST.replace("MUTYH", "MUTYX"))
+    stored.write_text(MINI_LIST.replace("MUTYH", "MUTYX"), encoding="utf-8")
     again = pr.build_report(sample)["sections"]["clinvar"]
     assert {f["gene"] for f in again["findings"]} == {"BRCA2", "MUTYH"}
     assert len(served_lists.downloads) == 2
@@ -121,7 +121,9 @@ def test_without_a_verified_list_clinvar_calls_are_not_placed(
     )
     code, _ = _cli("report", "--workspace", str(sample))
     assert code == 0
-    report = json.loads((sample / "HG002_personal_report.json").read_text())
+    report = json.loads(
+        (sample / "HG002_personal_report.json").read_text(encoding="utf-8")
+    )
     clinvar = report["sections"]["clinvar"]
     assert [w["code"] for w in clinvar["warnings"]] == ["gene_list_unavailable"]
     assert "--gene-list" in clinvar["warnings"][0]["message"]
@@ -343,7 +345,9 @@ def test_a_split_tag_without_alt_numbers_proves_nothing(sample):
         f"MAP\tMUTYH:4595\t{chrom}|{pos}|A|{alt}\n"
         for alt in ("C", "G")
     ]
-    (sample / "clinvar_pathogenic.confidence.tsv").write_text(header + "".join(rows))
+    (sample / "clinvar_pathogenic.confidence.tsv").write_text(
+        header + "".join(rows), encoding="utf-8"
+    )
     (mutyh,) = pr.build_report(sample)["sections"]["clinvar"]["genes"]
     assert (mutyh["heterozygous"], mutyh["status"]) == (2, "possible_biallelic")
 
@@ -373,28 +377,28 @@ def test_statuses_from_a_truncated_call_list_are_only_the_certain_ones(sample):
                 "CLNSIG": "Pathogenic", "GENEINFO": "MUTYH:4595"}  # fmt: skip
 
     manifest = sample / "manifests" / "clinvar_pathogenic.vcf.manifest.json"
-    document = json.loads(manifest.read_text())
+    document = json.loads(manifest.read_text(encoding="utf-8"))
     document["outputs"] = [
         o for o in document["outputs"] if o["role"] != "confidence_table"
     ]
     document["details"] = {"confidence": [{"role": "clinvar_pathogenic",
                                            "findings": [finding(1000, "het")],
                                            "findings_truncated": True}]}  # fmt: skip
-    manifest.write_text(json.dumps(document))
+    manifest.write_text(json.dumps(document), encoding="utf-8")
     clinvar = pr.build_report(sample)["sections"]["clinvar"]
     assert [w["code"] for w in clinvar["warnings"]] == ["calls_truncated"]
     (mutyh,) = clinvar["genes"]
     assert (mutyh["heterozygous"], mutyh["status"]) == (1, None)
 
     document["details"]["confidence"][0]["findings"].append(finding(2000, "hom"))
-    manifest.write_text(json.dumps(document))
+    manifest.write_text(json.dumps(document), encoding="utf-8")
     (mutyh,) = pr.build_report(sample)["sections"]["clinvar"]["genes"]
     assert mutyh["status"] == "biallelic"
 
 
 def test_a_list_without_inheritance_counts_calls_but_gives_no_status(sample, tmp_path):
     listed = tmp_path / "genes.tsv"
-    listed.write_text("gene\nMUTYH\n")
+    listed.write_text("gene\nMUTYH\n", encoding="utf-8")
     chrom, pos = _mid("MUTYH")
     _clinvar_table(sample, (chrom, pos, "Pathogenic", "MUTYH:4595", "hom"))
     clinvar = pr.build_report(sample, gene_list=listed)["sections"]["clinvar"]
@@ -434,11 +438,14 @@ def test_gene_list_from_the_flag_or_config_is_a_tsv_or_bed(
     bed = tmp_path / "my_panel.bed"
     bed.write_text(
         f"track name=mine\n{mutyh[0]}\t{mutyh[1] - 1}\t{mutyh[1]}\tMUTYH\n"
-        f"{brca2[0]}\t{brca2[1]}\t{brca2[1] + 10}\tBRCA2\n"
+        f"{brca2[0]}\t{brca2[1]}\t{brca2[1] + 10}\tBRCA2\n",
+        encoding="utf-8",
     )
     code, _ = _cli("report", "--workspace", str(sample), "--gene-list", str(bed))
     assert code == 0
-    report = json.loads((sample / "HG002_personal_report.json").read_text())
+    report = json.loads(
+        (sample / "HG002_personal_report.json").read_text(encoding="utf-8")
+    )
     jsonschema.validate(report, pr.load_schema())
     clinvar = report["sections"]["clinvar"]
     assert [f["gene"] for f in clinvar["findings"]] == ["MUTYH"]
@@ -452,13 +459,13 @@ def test_gene_list_from_the_flag_or_config_is_a_tsv_or_bed(
         "genes": 2,
     }
     assert str(tmp_path) not in json.dumps(report)
-    markdown = (sample / "HG002_personal_report.md").read_text()
+    markdown = (sample / "HG002_personal_report.md").read_text(encoding="utf-8")
     assert "Gene list: my\\_panel.bed (2 genes)." in markdown
 
     # A list of symbols alone relies on ClinVar's GENEINFO: a call without it
     # is unplaced, not outside the list.
     symbols = tmp_path / "symbols.tsv"
-    symbols.write_text("# mine\ngene\nBRCA2\n")
+    symbols.write_text("# mine\ngene\nBRCA2\n", encoding="utf-8")
     monkeypatch.setitem(settings, "report_gene_list", str(symbols))
     _clinvar_table(
         sample,
@@ -486,7 +493,8 @@ def test_a_bed_gene_keeps_every_interval(sample, tmp_path):
         "chrX\t600000\t650000\tSHOX\n"
         "chrY\t600000\t650000\tSHOX\n"
         "chr1\t1000\t2000\tSNORD3\n"
-        "chr1\t9000000\t9001000\tSNORD3\n"
+        "chr1\t9000000\t9001000\tSNORD3\n",
+        encoding="utf-8",
     )
     _clinvar_table(
         sample,
@@ -526,7 +534,7 @@ def test_a_malformed_gene_list_file_is_a_usage_error(
     sample, tmp_path, name, text, error
 ):
     bad = tmp_path / name
-    bad.write_text(text)
+    bad.write_text(text, encoding="utf-8")
     with pytest.raises(api.CommandFailed, match=error):
         api.report.build(api.ReportParams(workspace=sample, gene_list=str(bad)))
     assert not list(sample.glob("*_personal_report*"))
