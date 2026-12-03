@@ -163,7 +163,9 @@ def locked_packages(name: str) -> list[dict[str, Any]]:
         )
     packages: list[dict[str, Any]] = json.loads(
         subprocess.check_output(
-            ["pixi", "list", "--locked", "--json", "-e", name], text=True
+            ["pixi", "list", "--locked", "--json", "-e", name],
+            text=True,
+            encoding="utf-8",
         )
     )
     return packages

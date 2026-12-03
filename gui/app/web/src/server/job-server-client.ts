@@ -10,6 +10,9 @@ export interface JobServerAddress {
     url: string;
     token: string;
     clientJobIDs?: boolean;
+    referenceRemoval?: boolean;
+    offlineJobRerun?: boolean;
+    concurrentJobEvents?: boolean;
 }
 
 /** A job record; servers may add fields. `exit_code` is set once the job has finished. */
@@ -27,6 +30,7 @@ export interface JobEvent {
 
 export type StartJobResult =
     | { kind: "accepted"; job: JobRecord }
+    | { kind: "blocked"; reason: string }
     | { kind: "rejected" | "unavailable" | "indeterminate"; reason: string };
 
 const submissionTimeoutMs = 15_000;
@@ -50,6 +54,7 @@ export async function startJob(address: JobServerAddress, id: string | null, ope
         }
         reason = `HTTP ${response.status}: ${describeError(body)}`;
         const code = responseErrorCode(body);
+        if (response.status === 409 && code === "in_use") return { kind: "blocked", reason };
         if (code && rejectionStatus.get(code) === response.status) {
             return { kind: "rejected", reason };
         }

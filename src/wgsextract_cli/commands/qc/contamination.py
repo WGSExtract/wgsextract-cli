@@ -91,7 +91,7 @@ def _matching_panel(prefix: str, aln: Alignment, work: str) -> str:
     """The panel with its contigs named as the alignment's (chr20 or 20): the
     1000 Genomes GRCh37 panel names them 20, the GRCh38 one chr20. Decided by
     the contigs both have, so a one-chromosome alignment matches too."""
-    with open(prefix + ".bed") as f:
+    with open(prefix + ".bed", encoding="utf-8") as f:
         contigs = {line.split("\t", 1)[0] for line in f if line.strip()}
     if contigs & aln.lengths.keys():
         return prefix
@@ -102,11 +102,17 @@ def _matching_panel(prefix: str, aln: Alignment, work: str) -> str:
             f"(panel: {', '.join(sorted(contigs)[:3])}...)."
         )
     local = str(Path(work, Path(prefix).name))
-    with open(prefix + ".bed") as src, open(local + ".bed", "w", newline="\n") as dst:
+    with (
+        open(prefix + ".bed", encoding="utf-8") as src,
+        open(local + ".bed", "w", encoding="utf-8", newline="\n") as dst,
+    ):
         for line in src:
             contig, sep, rest = line.partition("\t")
             dst.write(renamed.get(contig, contig) + sep + rest)
-    with open(prefix + ".mu") as src, open(local + ".mu", "w", newline="\n") as dst:
+    with (
+        open(prefix + ".mu", encoding="utf-8") as src,
+        open(local + ".mu", "w", encoding="utf-8", newline="\n") as dst,
+    ):
         for line in src:
             contig, sep, rest = line.partition(":")
             dst.write(renamed.get(contig, contig) + sep + rest)
@@ -128,7 +134,7 @@ def _require_one_sample(path: str, reference: str | None) -> None:
 
 def parse_self_sm(path: str) -> tuple[float, int, float]:
     """(FREEMIX, #READS, AVG_DP) from a VerifyBamID2 .selfSM file."""
-    with open(path) as f:
+    with open(path, encoding="utf-8") as f:
         header = f.readline().rstrip("\n").split("\t")
         row = dict(zip(header, f.readline().rstrip("\n").split("\t"), strict=False))
     try:
@@ -140,7 +146,7 @@ def parse_self_sm(path: str) -> tuple[float, int, float]:
 def parse_ancestry(path: str) -> dict[str, float]:
     """The PCs of the intended sample from a .Ancestry file (pc1, pc2, ...)."""
     pcs: dict[str, float] = {}
-    with open(path) as f:
+    with open(path, encoding="utf-8") as f:
         next(f, None)
         for line in f:
             fields = line.split()

@@ -106,7 +106,7 @@ def _abandoned(path: Path, timeout: float) -> bool:
     import psutil
 
     try:
-        record = json.loads(path.read_text())
+        record = json.loads(path.read_text(encoding="utf-8"))
         if record["host"] != socket.gethostname():
             return time.time() - path.stat().st_mtime > _REMOTE_STALE_SECONDS
         try:
@@ -131,7 +131,11 @@ def _heartbeat(path: Path, record: str, stop: threading.Event) -> None:
     while not stop.wait(_HEARTBEAT_INTERVAL):
         try:
             with _reclaim_guard(path, time.monotonic() + _RELEASE_TIMEOUT):
-                if stop.is_set() or not path.exists() or path.read_text() != record:
+                if (
+                    stop.is_set()
+                    or not path.exists()
+                    or path.read_text(encoding="utf-8") != record
+                ):
                     return
                 os.utime(path, None)
         except (OSError, WGSExtractError):
@@ -203,7 +207,7 @@ def build_lock(lock: str, timeout: float = 1800) -> Iterator[None]:
         stop.set()
         try:
             with _reclaim_guard(path, time.monotonic() + _RELEASE_TIMEOUT):
-                if path.exists() and path.read_text() == record:
+                if path.exists() and path.read_text(encoding="utf-8") == record:
                     path.unlink(missing_ok=True)
         except Exception:
             if not body_failed:
@@ -351,7 +355,11 @@ def _reclaim_abandoned_shared_lock(lock: Path) -> None:
 
 @contextlib.contextmanager
 def shared_file_lock(
-    path: Path, timeout: float = 60, *, follow_symlinks: bool = True
+    path: Path,
+    timeout: float = 60,
+    *,
+    follow_symlinks: bool = True,
+    busy_with: str | None = None,
 ) -> Iterator[Path]:
     """Hold ``.<name>.lock`` beside the real file behind ``path`` while one
     read-modify-write of it runs, and yield that real path. Every alias of the
@@ -377,6 +385,11 @@ def shared_file_lock(
             if not _windows_busy(error) or time.monotonic() - busy_since > 2:
                 raise
         if time.monotonic() >= deadline:
+            if busy_with is not None:
+                raise WGSExtractError(
+                    f"Timed out waiting for {lock}: another run is {busy_with}. "
+                    "Try again after it finishes."
+                )
             raise WGSExtractError(
                 f"Timed out waiting for {lock}: another WGS Extract command or "
                 "the app is saving this file. If neither is, delete the lock "

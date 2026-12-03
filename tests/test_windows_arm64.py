@@ -47,6 +47,7 @@ def test_native_process_audit_drains_both_full_output_pipes(tmp_path: Path) -> N
         ["pwsh", "-NoProfile", "-Command", command],
         capture_output=True,
         text=True,
+        encoding="utf-8",
         check=True,
         timeout=30,
     )
@@ -293,6 +294,7 @@ def test_native_arm64_installer_refuses_before_bootstrap() -> None:
         ["cmd.exe", "/d", "/c", str(root / "install_windows.bat"), "--dry-run"],
         capture_output=True,
         text=True,
+        encoding="oem",
         check=False,
     )
     assert result.returncode == 1

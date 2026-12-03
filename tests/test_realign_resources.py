@@ -385,7 +385,7 @@ def test_preflight_needs_room_for_the_extraction_only_when_extracting(
     )
     Volumes(monkeypatch).free[tmp_path] = 0
     reads = tmp_path / "reads.fq"
-    reads.write_text("")
+    reads.write_text("", encoding="utf-8")
     args = _args(
         source,
         no_preflight=False,
@@ -431,7 +431,7 @@ def test_stream_overlap_without_ram_uses_files_without_changing_aligner(
 ):
     fakes = _Fakes(monkeypatch)
     ref = tmp_path / "ref.fa"
-    ref.write_text(">c\nA\n")
+    ref.write_text(">c\nA\n", encoding="utf-8")
     monkeypatch.setattr(realign.bwa_mem2, "check_index", lambda *_a: None)
     monkeypatch.setattr(realign.bwa_mem2, "has_index", lambda *_a: True)
     monkeypatch.setattr(
@@ -558,8 +558,8 @@ def test_realign_uses_actual_input_count_before_extraction_for_memory_and_disk(
     ram(128 * GIB)
     _Fakes(monkeypatch)
     ref = tmp_path / "ref.fa"
-    ref.write_text(">c\nA\n")
-    Path(str(ref) + ".fai").write_text("c\t1\t3\t1\t2\n")
+    ref.write_text(">c\nA\n", encoding="utf-8")
+    Path(str(ref) + ".fai").write_text("c\t1\t3\t1\t2\n", encoding="utf-8")
     monkeypatch.setattr(realign.bwa_mem2, "check_index", lambda *_: None)
 
     def indexed_count(*_args):
@@ -587,7 +587,7 @@ def test_realign_uses_actual_input_count_before_extraction_for_memory_and_disk(
     if provided_fastqs:
         for mate in ("r1", "r2"):
             fastq = tmp_path / f"{mate}.fq"
-            fastq.write_text("@r\nA\n+\nI\n")
+            fastq.write_text("@r\nA\n+\nI\n", encoding="utf-8")
             overrides[mate] = str(fastq)
     realign.run(
         _args(source, ref=str(ref), aligner="bwa-mem2", no_preflight=False, **overrides)
@@ -618,8 +618,8 @@ def test_ultima_realign_counts_index_once_and_passes_through_unknown_counts(
     def align_ultima(args, *_a, before_write):
         before_write()
         calls.append(("align", args.read_count))
-        Path(tmp_path, "x_aligned.bam").write_text("aligned")
-        Path(tmp_path, "x_aligned.bam.bai").write_text("index")
+        Path(tmp_path, "x_aligned.bam").write_text("aligned", encoding="utf-8")
+        Path(tmp_path, "x_aligned.bam.bai").write_text("index", encoding="utf-8")
 
     monkeypatch.setattr(realign.align_cmd, "align_ultima", align_ultima)
     realign.run(

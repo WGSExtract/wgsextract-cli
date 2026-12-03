@@ -216,7 +216,7 @@ def _isolate(
     config.parent.mkdir(parents=True, exist_ok=True)
     # First: a top-level key after config_text's [dev] or [y_trees.*] tables
     # would land in the last table.
-    config.write_text(state_directory_setting(home) + config_text)
+    config.write_text(state_directory_setting(home) + config_text, encoding="utf-8")
     monkeypatch.setattr(
         "wgsextract_cli.core.last_run._default_state_directory",
         lambda: home / "state",

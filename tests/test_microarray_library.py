@@ -47,17 +47,18 @@ def _library(root: Path) -> tuple[Path, str]:
     (templates / "head").mkdir(parents=True)
     (templates / "body").mkdir()
     (templates / "head" / "23andMe_V3.txt").write_text(
-        "# rsid\tchromosome\tposition\tgenotype\n"
+        "# rsid\tchromosome\tposition\tgenotype\n", encoding="utf-8"
     )
     (templates / "body" / "23andMe_V3.txt").write_text(
-        "".join(f"{rsid}\t1\t{pos}\t\n" for rsid, pos, _ in MARKERS)
+        "".join(f"{rsid}\t1\t{pos}\t\n" for rsid, pos, _ in MARKERS), encoding="utf-8"
     )
     # The bootstrap's Y-SNP set: once resolved as the genome-wide target.
     y_snps = root / "snps_hg19.vcf"
     y_snps.write_text(
         "##fileformat=VCFv4.2\n##contig=<ID=chrY,length=59373566>\n"
         "#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\n"
-        "chrY\t7000000\tSYN_Y1\tG\tA\t.\tPASS\t.\n"
+        "chrY\t7000000\tSYN_Y1\tG\tA\t.\tPASS\t.\n",
+        encoding="utf-8",
     )
     bgzip_index(y_snps)
     return fasta, "".join(seq)
@@ -93,7 +94,7 @@ def _shadow_packaged_bodies(library: Path) -> None:
         name = bundled.name.removesuffix(".gz").removesuffix(".delta")
         body = local / name
         if not body.exists():
-            body.write_text("rs9001\t1\t4000\n")
+            body.write_text("rs9001\t1\t4000\n", encoding="utf-8")
 
 
 def test_microarray_builds_its_target_and_calls_the_chip_markers(
@@ -106,7 +107,8 @@ def test_microarray_builds_its_target_and_calls_the_chip_markers(
     config = tmp_path / "config.toml"
     config.write_text(
         f'reference_library = "{library.as_posix()}"\n'
-        + state_directory_setting(tmp_path)
+        + state_directory_setting(tmp_path),
+        encoding="utf-8",
     )
     outdir = tmp_path / "out"
 
@@ -121,7 +123,9 @@ def test_microarray_builds_its_target_and_calls_the_chip_markers(
     assert (library / "microarray" / "All_SNPs_hg19_ref.tab.gz.tbi").is_file()
     kit = {
         line.split("\t")[0]: line.split("\t")[3].strip()
-        for line in (outdir / "sample_23andMe_V3.txt").read_text().splitlines()
+        for line in (outdir / "sample_23andMe_V3.txt")
+        .read_text(encoding="utf-8")
+        .splitlines()
         if not line.startswith("#")
     }
     assert kit == {rsid: genotype for rsid, _, genotype in MARKERS}
@@ -173,7 +177,7 @@ def test_1052_microarray_chain_download_needs_consent_and_then_reuses_cache(
         kit = {
             line.split("\t")[0]: line.split("\t")[3].strip()
             for line in (tmp_path / folder / "sample_23andMe_V3.txt")
-            .read_text()
+            .read_text(encoding="utf-8")
             .splitlines()
             if not line.startswith("#")
         }
@@ -200,7 +204,8 @@ def test_ref_outside_the_library_still_finds_the_library_liftover_chain(
     config = tmp_path / "config.toml"
     config.write_text(
         f'reference_library = "{library.as_posix()}"\n'
-        + state_directory_setting(tmp_path)
+        + state_directory_setting(tmp_path),
+        encoding="utf-8",
     )
     outdir = tmp_path / "out"
 
@@ -213,7 +218,9 @@ def test_ref_outside_the_library_still_finds_the_library_liftover_chain(
 
     kit = {
         line.split("\t")[0]: line.split("\t")[3].strip()
-        for line in (outdir / "sample_23andMe_V3.txt").read_text().splitlines()
+        for line in (outdir / "sample_23andMe_V3.txt")
+        .read_text(encoding="utf-8")
+        .splitlines()
         if not line.startswith("#")
     }
     assert kit == {rsid: genotype for rsid, _, genotype in MARKERS}
@@ -249,7 +256,8 @@ def test_1380_downloads_reverse_chain_with_an_existing_hg38_target(
         '##FORMAT=<ID=DP,Number=1,Type=Integer,Description="Read Depth">\n'
         '##FORMAT=<ID=GQ,Number=1,Type=Integer,Description="Genotype Quality">\n'
         "#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\tFORMAT\tsample\n"
-        "chr1\t1000\trs101\tA\tC\t.\tPASS\t.\tGT:DP:GQ\t0/1:40:99\n"
+        "chr1\t1000\trs101\tA\tC\t.\tPASS\t.\tGT:DP:GQ\t0/1:40:99\n",
+        encoding="utf-8",
     )
     settings["reference_library"] = str(library)
     params = api.MicroarrayParams(
@@ -290,7 +298,7 @@ def test_1380_downloads_reverse_chain_with_an_existing_hg38_target(
         assert len(server.paths) == requests
 
     kit = tmp_path / "out" / "variants_23andMe_V3.txt"
-    assert "rs101\t1\t1000\tAC" in kit.read_text().splitlines()
+    assert "rs101\t1\t1000\tAC" in kit.read_text(encoding="utf-8").splitlines()
 
 
 def test_a_missing_liftover_chain_names_the_directories_searched(
@@ -308,7 +316,8 @@ def test_a_missing_liftover_chain_names_the_directories_searched(
     config = tmp_path / "config.toml"
     config.write_text(
         f'reference_library = "{library.as_posix()}"\n'
-        + state_directory_setting(tmp_path)
+        + state_directory_setting(tmp_path),
+        encoding="utf-8",
     )
 
     result = subprocess.run(
@@ -317,6 +326,7 @@ def test_a_missing_liftover_chain_names_the_directories_searched(
         + ["--ref", str(fasta), "--outdir", str(tmp_path / "out"), "--json"],
         capture_output=True,
         text=True,
+        encoding="utf-8",
     )
 
     assert result.returncode == 1, result.stderr
@@ -347,7 +357,8 @@ def test_files_beside_an_outside_fasta_come_before_the_library(
     config = tmp_path / "config.toml"
     config.write_text(
         f'reference_library = "{library.as_posix()}"\n'
-        + state_directory_setting(tmp_path)
+        + state_directory_setting(tmp_path),
+        encoding="utf-8",
     )
     outdir = tmp_path / "out"
 
@@ -360,7 +371,9 @@ def test_files_beside_an_outside_fasta_come_before_the_library(
 
     kit = {
         line.split("\t")[0]: line.split("\t")[3].strip()
-        for line in (outdir / "sample_23andMe_V3.txt").read_text().splitlines()
+        for line in (outdir / "sample_23andMe_V3.txt")
+        .read_text(encoding="utf-8")
+        .splitlines()
         if not line.startswith("#")
     }
     assert kit == {rsid: genotype for rsid, _, genotype in MARKERS}

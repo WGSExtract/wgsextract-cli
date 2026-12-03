@@ -110,7 +110,8 @@ def test_1508_core_mypy_ratchet_rejects_weaker_config(
     )
     (tmp_path / "pyproject.toml").write_text(
         '[project]\nrequires-python = ">=3.10"\n'
-        f'[tool.mypy]\nfiles = ["src/wgsextract_cli", "scripts"]\n{target}{strict}{change}\n'
+        f'[tool.mypy]\nfiles = ["src/wgsextract_cli", "scripts"]\n{target}{strict}{change}\n',
+        encoding="utf-8",
     )
     if error is None:
         assert_core_mypy_policy(tmp_path)

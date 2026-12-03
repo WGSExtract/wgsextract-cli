@@ -40,7 +40,7 @@ def normalized_resource(
     output, metadata = cache / "resource.vcf.gz", cache / "ready.json"
     with exclusive_lock(cache / "build", timeout=3600):
         if output.is_file() and metadata.is_file():
-            saved = json.loads(metadata.read_text())
+            saved = json.loads(metadata.read_text(encoding="utf-8"))
             if all(
                 Path(name).is_file()
                 and Path(name).stat().st_size == size
@@ -81,6 +81,7 @@ def normalized_resource(
                         "warnings": [asdict(w) for w in warnings],
                     }
                 ),
+                encoding="utf-8",
                 newline="\n",
             )
         current_result().add_metrics(annotation_normalization_cache_hit=False)

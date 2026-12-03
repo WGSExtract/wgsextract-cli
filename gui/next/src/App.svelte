@@ -1,15 +1,31 @@
 <script lang="ts">
-  import { onMount, tick } from "svelte";
+  import { onMount, tick, untrack } from "svelte";
   import { SvelteMap } from "svelte/reactivity";
   import { Monitor, Plus, Wrench } from "@lucide/svelte";
   import Sidebar from "./Sidebar.svelte";
+  import AddGenome from "./AddGenome.svelte";
   import GenomeTable from "./GenomeTable.svelte";
-  import { desktopFetch } from "./desktop-api.ts";
+  import References from "./references/References.svelte";
+  import JobResult from "./jobs/JobResult.svelte";
+  import JobsPage from "./jobs/JobsPage.svelte";
+  import { active, createJobsApi } from "./jobs/api.ts";
+  import { createJobsStore } from "./jobs/store.svelte.ts";
+  import { jobsText } from "./jobs/text.ts";
+  import ToolsPage from "./tools/ToolsPage.svelte";
+  import DnaTest from "./guided/DnaTest.svelte";
+  import type { DnaSubmission } from "./guided/dna-test.ts";
+  import { guidedRoute } from "./guided/operations.ts";
   import { diskSize, readLibrary, watchJob, type Disk, type GenomeFile, type JobUpdate, type Person } from "./library.ts";
   import { text } from "./strings.ts";
+  import Desktop from "./settings/Desktop.svelte";
+  import Setup from "./settings/Setup.svelte";
+  import Tools from "./settings/Tools.svelte";
+  import { desktop, desktopToken, runSetup, type DesktopSettings } from "./settings/api.ts";
+  import { settingsText } from "./settings/strings.ts";
+  import "./settings/utility.css";
 
   type Theme = "system" | "light" | "dark";
-  const demo = import.meta.env.DEV;
+  const demo = import.meta.env.DEV && !desktopToken();
   const systemTheme = matchMedia("(prefers-color-scheme: dark)");
   let theme: Theme = $state("system");
   let systemDark = $state(systemTheme.matches);
@@ -19,15 +35,37 @@
   let disks: Disk[] = $state([]);
   let progress: Record<string, JobUpdate> = $state({});
   let loadState: "loading" | "error" | "unavailable" | "ready" = $state("loading");
-  let switchError = $state(false);
+  let desktopSettings = $state<DesktopSettings>();
+  let desktopError = $state(false);
+  let installing = $state(false);
+  let installError = $state(false);
+  let installStep = $state("");
   let updateError = $state(false);
   let main: HTMLElement;
   const watchers = new SvelteMap<string, () => void>();
+  const dnaSubmissions = new SvelteMap<string, DnaSubmission>();
+  const dnaSources = new Map<string, string>();
   const scope = new AbortController();
   const selection = $derived(people.find((person) => route === `person/${encodeURIComponent(person.id)}`));
-  const settings = $derived(route === "settings");
+  const references = $derived(route === "references");
+  const tools = $derived(route === "tools" || route.startsWith("tools/"));
+  const guided = $derived(guidedRoute(route));
+  const guidedPerson = $derived(people.find((person) => encodeURIComponent(person.id) === guided?.personId));
+  const settings = $derived(["settings", "setup", "install"].includes(route));
+  const adding = $derived(__WGSE_LIBRARY_EDITS__ && (route === "add" || route.startsWith("add/")));
+  const initialPerson = $derived(people.find((person) => route === `add/${encodeURIComponent(person.id)}`)?.id);
   const files = $derived(people.flatMap((person) => person.files).concat(unassigned));
   const needsFix = $derived(files.filter((file) => file.status === "needs_fix").length);
+  const jobId = $derived(/^jobs\/([A-Za-z0-9-]+)$/.exec(route)?.[1]);
+  const jobsRoute = $derived(route === "jobs" || jobId !== undefined);
+  const jobsApi = createJobsApi(demo, localToken);
+  const jobs = createJobsStore(jobsApi);
+  const activeJobs = $derived(jobs.disconnected ? 0 : [...jobs.jobs.values()].filter(active).length);
+
+  function localToken() {
+    return (window as Window & { __GFC_API_TOKEN__?: string }).__GFC_API_TOKEN__
+      ?? document.querySelector<HTMLMetaElement>('meta[name="gfc-api-token"]')?.content ?? "";
+  }
 
   function readTheme(): Theme {
     try {
@@ -43,8 +81,44 @@
 
   $effect(() => {
     document.documentElement.dataset.theme = theme === "system" ? (systemDark ? "dark" : "light") : theme;
-    document.title = `${settings ? text.settings : selection?.name ?? text.library} · ${text.title}`;
+    const title = route === "setup" ? settingsText.setup : route === "install" ? settingsText.tools :
+      settings ? text.settings : references ? text.references : jobsRoute ? text.jobs : tools ? text.allTools :
+        guided ? text.dnaTest : adding ? text.add : selection?.name ?? text.library;
+    document.title = `${title} · ${text.title}`;
   });
+
+  $effect(() => {
+    const followJobs = route === "jobs";
+    untrack(() => jobs.setTracking(followJobs));
+  });
+
+  async function loadDesktop(initial = false) {
+    desktopError = false;
+    try {
+      desktopSettings = await desktop<DesktopSettings>("next/settings", {}, scope.signal);
+      if (initial && route === "library" && desktopSettings.network.consent === "pending") {
+        location.replace("#setup");
+      }
+
+    } catch { if (!scope.signal.aborted) desktopError = true; }
+  }
+
+  function patchDesktop(patch: Partial<DesktopSettings>) {
+    if (desktopSettings) desktopSettings = { ...desktopSettings, ...patch };
+  }
+
+  async function install() {
+    if (!desktopSettings || installing) return;
+    installing = true;
+    installError = false;
+    installStep = "";
+    try { await runSetup(desktopSettings, (label) => { installStep = label; }, scope.signal); }
+    catch { if (!scope.signal.aborted) installError = true; }
+    finally {
+      if (!scope.signal.aborted) await loadDesktop();
+      installing = false;
+    }
+  }
 
   async function load(showLoading = true) {
     if (showLoading) loadState = "loading";
@@ -69,8 +143,15 @@
     }
   }
 
+  async function added(personId: string) {
+    const from = route;
+    await load(false);
+    if (route === from) location.hash = `person/${encodeURIComponent(personId)}`;
+  }
+
   onMount(() => {
     theme = readTheme();
+    jobs.start();
     const changeTheme = () => { systemDark = systemTheme.matches; };
     const changeRoute = () => {
       route = location.hash.slice(1) || "library";
@@ -88,8 +169,10 @@
     };
     if (!demo) window.addEventListener(updateEvent, checkForUpdates);
     void load();
+    if (!demo) void loadDesktop(true);
     return () => {
       scope.abort();
+      jobs.dispose();
       for (const stop of watchers.values()) stop();
       systemTheme.removeEventListener("change", changeTheme);
       window.removeEventListener("hashchange", changeRoute);
@@ -97,26 +180,16 @@
     };
   });
 
-  async function switchToClassic() {
-    switchError = false;
-    try {
-      const result = await desktopFetch("/api/ui-preference", {
-        method: "POST", headers: { "content-type": "application/json" },
-        body: JSON.stringify({ ui: "classic" }),
-      });
-      if (!result.ok) throw new Error("Could not save setting");
-      location.assign("/classic/");
-    } catch {
-      switchError = true;
-    }
-  }
 </script>
 
 <a class="skip" href="#main" onclick={(event) => { event.preventDefault(); main.focus(); }}>{text.skip}</a>
 <div class="app">
-  <Sidebar {people} selection={selection?.id ?? null} {settings} />
+  <Sidebar {people} selection={selection?.id ?? null} {settings} {references} {tools} {jobsRoute} {activeJobs} />
   <header class="top">
-    <span><Monitor size={16} aria-hidden="true" />{demo ? text.preview : text.local}</span>
+    <span><Monitor size={16} aria-hidden="true" />{demo && !__WGSE_REAL_PREVIEW__ ? text.preview : text.local}</span>
+    {#if activeJobs > 0}
+      <a class="job-strip" href="#jobs"><span class="job-dot" aria-hidden="true"></span>{jobsText.activeCount(activeJobs)}</a>
+    {/if}
     <label>{text.theme}
       <select bind:value={theme} onchange={saveTheme}>
         <option value="system">{text.system}</option><option value="light">{text.light}</option><option value="dark">{text.dark}</option>
@@ -125,26 +198,63 @@
   </header>
   <main id="main" tabindex="-1" bind:this={main}>
     {#if updateError}<p role="alert">{text.updateFailed}</p>{/if}
-    {#if settings}
-      <h1>{text.settings}</h1>
-      {#if !demo}
-        <div class="settings">
-          <button type="button" class="primary" onclick={switchToClassic}>{text.classicSetting}</button>
-          {#if switchError}<p role="alert">{text.switchFailed}</p>{/if}
-        </div>
+    {#if references}
+      <References {demo} />
+    {:else if jobId}
+      <JobResult id={jobId} api={jobsApi} />
+    {:else if jobsRoute}
+      <JobsPage store={jobs} api={jobsApi} {demo} />
+    {:else if tools}
+      <ToolsPage {route} />
+    {:else if guided}
+      {#if guided.personId && !guidedPerson}
+        <h1>{text.dnaTest}</h1>
+        {#if loadState === "loading"}
+          <p role="status">{text.loading}</p>
+        {:else}
+          <p role="status">{text.personUnavailable}</p>
+          <a class="back" href="#dna-test">{text.useDifferentFile}</a>
+        {/if}
       {:else}
-        <p>{text.demoSettings}</p>
+        {#key route}<DnaTest person={guidedPerson} formKey={route} sources={dnaSources} submissions={dnaSubmissions} />{/key}
       {/if}
+    {:else if route === "install"}
+      <Tools {demo} docsAllowed={!!desktopSettings && desktopSettings.network.consent !== "pending" && desktopSettings.network.mode !== "off"} />
+    {:else if settings}
+      {#if demo}
+        <h1>{route === "setup" ? settingsText.setup : text.settings}</h1>
+        <p>{settingsText.demo}</p>
+        <a href="#install">{settingsText.tools}</a>
+      {:else if desktopSettings}
+        {#if route === "setup"}
+            <Setup settings={desktopSettings} changed={patchDesktop} {install} busy={installing} error={installError} step={installStep} />
+        {:else}
+            {#key JSON.stringify([desktopSettings.path, desktopSettings.target])}
+              <Desktop settings={desktopSettings} changed={patchDesktop} {installing} />
+            {/key}
+        {/if}
+      {:else if desktopError}
+        <p role="alert">{settingsText.loadError}</p><button type="button" onclick={() => loadDesktop()}>{text.retry}</button>
+      {:else}
+        <p role="status">{settingsText.loading}</p>
+      {/if}
+    {:else if adding && loadState === "ready"}
+      {#key route}
+        <AddGenome {people} {initialPerson} {added} />
+      {/key}
     {:else}
       <div class="heading">
         <div>
           {#if selection}<a class="back" href="#library">{text.allPeople}</a>{/if}
           <h1>{selection?.name ?? text.library}</h1>
+          <a class="back" href={selection ? `#dna-test/${encodeURIComponent(selection.id)}` : "#dna-test"}>{text.dnaTest}</a>
           {#if loadState === "ready"}
             <p>{selection ? (selection.note ?? "") : `${text.counts(people.length, files.length)} ${text.libraryHelp}`}</p>
           {/if}
         </div>
-        {#if demo}
+        {#if __WGSE_LIBRARY_EDITS__ && loadState === "ready"}
+          <a class="primary" href={selection ? `#add/${encodeURIComponent(selection.id)}` : "#add"}><Plus size={16} aria-hidden="true" />{text.add}</a>
+        {:else if demo && !__WGSE_LIBRARY_EDITS__}
           <button class="primary" type="button" disabled title={text.addLater}><Plus size={16} aria-hidden="true" />{text.add}</button>
         {/if}
       </div>
@@ -152,10 +262,14 @@
         <p role="status">{text.loading}</p>
       {:else if loadState === "unavailable"}
         <p>{text.installed}</p>
-        {#if !demo}<a class="primary classic" href="/classic/">{text.classic}</a>{/if}
+        {#if installing}<p>{settingsText.classicAfterSetup}</p>
+        {:else if !demo}<a class="primary classic" href="/classic/">{text.classic}</a>{/if}
       {:else if loadState === "error"}
         <p role="alert">{text.failed}</p><button type="button" onclick={() => load()}>{text.retry}</button>
-        {#if !demo}<a class="primary classic" href="/classic/">{text.classic}</a>{/if}
+        {#if installing}<p>{settingsText.classicAfterSetup}</p>
+        {:else if !demo}<a class="primary classic" href="/classic/">{text.classic}</a>{/if}
+      {:else if route.startsWith("person/") && !selection}
+        <p>{text.personUnavailable}</p><a class="back" href="#library">{text.allPeople}</a>
       {:else if files.length === 0}
         <p>{text.noLibrary}</p>
       {:else}

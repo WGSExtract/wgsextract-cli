@@ -4,6 +4,7 @@ import { watchServerEvents } from "./server-events.ts";
 export interface GenomeFile {
   id: string;
   name: string;
+  path?: string;
   tag: string;
   build?: string | null;
   ref?: string | null;
@@ -32,7 +33,7 @@ export interface Disk {
   free_gb: number;
 }
 
-type RealFile = Omit<GenomeFile, "tag" | "size_gb"> & { kind: string; size_bytes: number };
+type RealFile = Omit<GenomeFile, "tag" | "size_gb"> & { kind: string; size_bytes: number; sex?: string };
 type WireFile = GenomeFile | RealFile;
 type WireLibrary = { people: (Omit<Person, "files"> & { files: WireFile[] })[]; unassigned: WireFile[] };
 type WireDisk = Disk | (Omit<Disk, "free_gb"> & { free_bytes: number });
@@ -70,6 +71,8 @@ export interface JobUpdate {
   fraction?: number;
 }
 
+export type TerminalJobStatus = "succeeded" | "failed" | "cancelled" | "interrupted";
+
 export function readProgress(data: string): JobUpdate {
   const value: unknown = JSON.parse(data);
   if (!value || typeof value !== "object") return {};
@@ -82,15 +85,15 @@ export function readProgress(data: string): JobUpdate {
   };
 }
 
-export function watchJob(id: string, update: (progress: JobUpdate) => void, finished: () => void) {
+export function watchJob(id: string, update: (progress: JobUpdate) => void, finished: (status: TerminalJobStatus) => void) {
   const stop = watchServerEvents(`/v1/jobs/${encodeURIComponent(id)}/events`, (event, data) => {
     try {
       if (event === "progress") update(readProgress(data));
       if (event === "status") {
         const { status } = JSON.parse(data);
-        if (["succeeded", "failed", "cancelled", "interrupted"].includes(status)) {
+        if (status === "succeeded" || status === "failed" || status === "cancelled" || status === "interrupted") {
           stop();
-          finished();
+          finished(status);
         }
       }
     } catch (error) {

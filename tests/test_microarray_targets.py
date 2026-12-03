@@ -17,14 +17,16 @@ def _templates(root: Path) -> Path:
     body = root / "microarray" / "raw_file_templates" / "body"
     body.mkdir(parents=True)
     (body / "23andMe_V3.txt").write_text(
-        "rs1\t1\t1000\t\nrs2\t2\t2000\t\nrs3\tX\t3000\t\n"
+        "rs1\t1\t1000\t\nrs2\t2\t2000\t\nrs3\tX\t3000\t\n", encoding="utf-8"
     )
     # MyHeritage: quoted CSV; rs1's position again (one marker, first rsID kept).
-    (body / "MyHeritage_V2.csv").write_text('"rs9","1","1000"\n"rs4","MT","73"\n')
+    (body / "MyHeritage_V2.csv").write_text(
+        '"rs9","1","1000"\n"rs4","MT","73"\n', encoding="utf-8"
+    )
     # 23andMe's API list puts the rsID last.
-    (body / "23andMe_SNPs_API.txt").write_text("chr7\t5000\trs5\n")
+    (body / "23andMe_SNPs_API.txt").write_text("chr7\t5000\trs5\n", encoding="utf-8")
     # FTDNA's Affymetrix export is NCBI36: only its lifted positions are targets.
-    (body / "FTDNA_V1_Affy.csv").write_text("rs6,3,999999\n")
+    (body / "FTDNA_V1_Affy.csv").write_text("rs6,3,999999\n", encoding="utf-8")
     (root / _HG18_CHAIN_NAME).write_bytes(gzip.compress(_HG18_CHAIN.encode()))
     return root / "microarray"
 
@@ -49,7 +51,7 @@ def test_markers_are_the_union_of_the_grch37_templates(tmp_path):
 def test_unplaced_export_markers_are_not_genotyping_targets(tmp_path):
     templates = _templates(tmp_path)
     (templates / "raw_file_templates/body/Ancestry_V2cd.txt").write_text(
-        "rs77\t20\t0\nrs78\t20\t12345\n"
+        "rs77\t20\t0\nrs78\t20\t12345\n", encoding="utf-8"
     )
     markers = mt.collect_template_markers([str(templates)])
     assert ("chr20", 0) not in markers
@@ -61,9 +63,9 @@ def test_issue_1329_target_keeps_corrections_scoped_to_their_template(
 ) -> None:
     templates = _templates(tmp_path)
     body = templates / "raw_file_templates/body"
-    (body / "23andMe_V4.txt").write_text("rs397507452\tMT\t7444\n")
+    (body / "23andMe_V4.txt").write_text("rs397507452\tMT\t7444\n", encoding="utf-8")
     (body / "Ancestry_V2cd.txt").write_text(
-        "rs397507452\t26\t7444\nrsLater\tchrM\t7443\n"
+        "rs397507452\t26\t7444\nrsLater\tchrM\t7443\n", encoding="utf-8"
     )
 
     assert mt.collect_template_markers(
@@ -74,9 +76,11 @@ def test_issue_1329_target_keeps_corrections_scoped_to_their_template(
 def test_placeholder_ids_yield_to_real_ids_or_get_their_own(tmp_path):
     templates = _templates(tmp_path)
     body = templates / "raw_file_templates/body"
-    (body / "TellMeGen_V1.csv").write_text(".\t5\t500\n.\t4\t4000\n.\t4\t4100\n")
+    (body / "TellMeGen_V1.csv").write_text(
+        ".\t5\t500\n.\t4\t4000\n.\t4\t4100\n", encoding="utf-8"
+    )
     # Later in the template order than tellmeGen.
-    (body / "SelfDecode_V1.txt").write_text("rs50\t5\t500\n")
+    (body / "SelfDecode_V1.txt").write_text("rs50\t5\t500\n", encoding="utf-8")
     markers = mt.collect_template_markers([str(templates)])
     assert markers[("chr5", 500)] == "rs50"
     assert markers[("chr4", 4000)] == "chr4_4000"
@@ -94,11 +98,14 @@ def test_ncbi36_markers_are_lifted_to_grch37(tmp_path):
 
 def test_grch38_y_markers_are_lifted_to_grch37(tmp_path):
     templates = _templates(tmp_path)
-    (templates / "raw_file_templates/body/FTDNA_V2Y.csv").write_text("Z57\tY\t2500\n")
+    (templates / "raw_file_templates/body/FTDNA_V2Y.csv").write_text(
+        "Z57\tY\t2500\n", encoding="utf-8"
+    )
     # GRCh38 chrY:2000-3000 sits 500 bp later on GRCh37.
     chain = tmp_path / "hg38ToHg19.over.chain"
     chain.write_text(
-        "chain 1000 chrY 9000 + 2000 3000 chrY 9000 + 2500 3500 1\n1000\n\n"
+        "chain 1000 chrY 9000 + 2000 3000 chrY 9000 + 2500 3500 1\n1000\n\n",
+        encoding="utf-8",
     )
     assert mt.lifted_builds([str(templates)]) == {"NCBI36", "GRCh38"}
     markers = mt.collect_template_markers(
@@ -117,7 +124,7 @@ def test_hg19_target_is_written_sorted_and_indexed(tmp_path):
 
     assert out == str(tmp_path / "microarray" / "All_SNPs_hg19_ref.tab.gz")
     assert Path(out + ".tbi").is_file()
-    with gzip.open(out, "rt") as f:
+    with gzip.open(out, "rt", encoding="utf-8") as f:
         lines = f.read().splitlines()
     assert lines == [
         _VERSION,
@@ -130,7 +137,10 @@ def test_hg19_target_is_written_sorted_and_indexed(tmp_path):
         "chrX\t3000\trs3",
     ]
     region = subprocess.run(
-        [get_tool_path("tabix"), out, "chr2"], capture_output=True, text=True
+        [get_tool_path("tabix"), out, "chr2"],
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
     )
     assert region.stdout == "chr2\t2000\trs2\n"
 
@@ -161,10 +171,13 @@ def test_issue_1043_target_rebuilds_after_preserved_mtime_resource_edit(
             )
         )
     else:
-        resource.write_text(resource.read_text().replace(before, after))
+        resource.write_text(
+            resource.read_text(encoding="utf-8").replace(before, after),
+            encoding="utf-8",
+        )
     os.utime(resource, ns=(stat.st_atime_ns, stat.st_mtime_ns))
     mt.build_genome_wide_target(str(tmp_path), "hg19", [str(templates)])
-    with gzip.open(target, "rt") as source:
+    with gzip.open(target, "rt", encoding="utf-8") as source:
         assert expected in source.read()
 
 
@@ -180,13 +193,13 @@ def test_version2_target_adds_new_layouts_without_changing_existing_ids(
         )
         target = mt.build_genome_wide_target(str(tmp_path), "hg19", [str(templates)])
     (templates / "raw_file_templates/body/MyHeritage_V3.csv").write_text(
-        "rs77\t4\t12345\n"
+        "rs77\t4\t12345\n", encoding="utf-8"
     )
     (templates / "raw_file_templates/body/Ancestry_V2cd.txt").write_text(
-        "rs78\t26\t73\n"
+        "rs78\t26\t73\n", encoding="utf-8"
     )
     mt.build_genome_wide_target(str(tmp_path), "hg19", [str(templates)])
-    with gzip.open(target, "rt") as stream:
+    with gzip.open(target, "rt", encoding="utf-8") as stream:
         text = stream.read()
     assert "chr4\t12345\trs77\n" in text
     assert "chrM\t73\trs4\n" in text
@@ -207,7 +220,7 @@ _CHAIN = (
 
 def test_lift_to_hg38_offsets_and_drops_unmappable(tmp_path):
     chain = tmp_path / "hg19ToHg38.over.chain"
-    chain.write_text(_CHAIN)
+    chain.write_text(_CHAIN, encoding="utf-8")
     lifted = mt._lift_to_hg38(
         {
             ("chr1", 1000): "rs1",  # shifted by 100
@@ -224,7 +237,7 @@ def test_hg38_target_uses_the_librarys_chain(tmp_path):
     templates = _templates(tmp_path)
     (tmp_path / "hg19ToHg38.over.chain.gz").write_bytes(gzip.compress(_CHAIN.encode()))
     out = mt.build_genome_wide_target(str(tmp_path), "hg38", [str(templates)])
-    with gzip.open(out, "rt") as f:
+    with gzip.open(out, "rt", encoding="utf-8") as f:
         # chrM keeps its positions: GRCh37's MT and hg38's chrM are both the rCRS.
         assert f.read().splitlines() == [
             _VERSION,
@@ -259,9 +272,9 @@ def test_issue_853_targets_skip_markers_with_several_placements(tmp_path):
     hg19 = mt.build_genome_wide_target(str(tmp_path), "hg19", [str(templates)])
     hg38 = mt.build_genome_wide_target(str(tmp_path), "hg38", [str(templates)])
 
-    with gzip.open(hg19, "rt") as f:
+    with gzip.open(hg19, "rt", encoding="utf-8") as f:
         assert "rs6" not in f.read()
-    with gzip.open(hg38, "rt") as f:
+    with gzip.open(hg38, "rt", encoding="utf-8") as f:
         assert f.read().splitlines()[2:] == ["chr1\t1100\trs1", "chrM\t73\trs4"]
 
 
@@ -275,7 +288,7 @@ def test_a_target_from_an_older_builder_is_rebuilt(tmp_path):
 
     mt.build_genome_wide_target(str(tmp_path), "GRCh37", [str(templates)])
 
-    with gzip.open(out, "rt") as f:
+    with gzip.open(out, "rt", encoding="utf-8") as f:
         lines = f.read().splitlines()
     assert lines[0] == _VERSION
     assert "chr1\t1\trsOld" not in lines
@@ -323,7 +336,10 @@ def test_simultaneous_builds_leave_one_valid_target(tmp_path):
     out = str(tmp_path / "microarray" / "All_SNPs_hg19_ref.tab.gz")
     assert results == [out] * 4
     region = subprocess.run(
-        [get_tool_path("tabix"), out, "chr1"], capture_output=True, text=True
+        [get_tool_path("tabix"), out, "chr1"],
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
     )
     assert region.stdout == "chr1\t1000\trs1\n"
     leftovers = {p.name for p in (tmp_path / "microarray").iterdir()} - {
@@ -357,7 +373,9 @@ def _pre_inputs_target(root: Path) -> str:
     stamped = root / "pre-inputs.tab"
     root.mkdir(parents=True, exist_ok=True)
     stamped.write_text(
-        mt._VERSION_LINE + source.read_text().split("\n", 1)[1], newline="\n"
+        mt._VERSION_LINE + source.read_text(encoding="utf-8").split("\n", 1)[1],
+        encoding="utf-8",
+        newline="\n",
     )
     target = mt.genome_wide_target_path(str(root), "hg38")
     Path(target).parent.mkdir(parents=True, exist_ok=True)

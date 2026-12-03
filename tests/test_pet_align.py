@@ -153,7 +153,7 @@ def test_missing_reads_or_reference_are_reported(tmp_path):
 def test_alignment_failure_is_reported(tmp_path):
     ref, reads = _dog(tmp_path)
     for suffix in (".amb", ".ann", ".bwt", ".pac", ".sa"):  # a corrupt index
-        Path(f"{ref}{suffix}").write_text("not an index\n")
+        Path(f"{ref}{suffix}").write_text("not an index\n", encoding="utf-8")
     with pytest.raises(api.CommandFailed, match="Alignment failed in bwa mem"):
         _align(reads, ref, outdir=tmp_path / "out")
     assert list((tmp_path / "out").iterdir()) == []
@@ -188,7 +188,7 @@ def test_failed_vcf_indexing_removes_the_vcf_and_its_partial_index(tmp_path, req
 def test_failed_variant_calling_leaves_no_partial_vcf(tmp_path):
     ref, reads = _dog(tmp_path)
     run_command(["samtools", "faidx", str(ref)])
-    Path(f"{ref}.fai").write_text("chr1\tnot a length\n")
+    Path(f"{ref}.fai").write_text("chr1\tnot a length\n", encoding="utf-8")
     out = tmp_path / "out"
     with pytest.raises(
         api.CommandFailed, match="Variant calling failed in bcftools mpileup"

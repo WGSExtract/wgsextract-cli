@@ -1,9 +1,11 @@
 import gzip
 import os
+from pathlib import Path
 
 import pytest
 
 from tests.htslib_helpers import bgzip_index
+from tests.server_helpers import _serve
 from tests.smoke_utils import run_cli, verify_vcf
 from wgsextract_cli.core.utils import run_command
 
@@ -48,7 +50,7 @@ def fake_data_dir(tmp_path_factory):
     # Generate a dummy SNP tab for microarray testing
     # Format: CHROM\tPOS\tID
     snp_tab = os.path.join(outdir, "dummy_snps.tab")
-    with open(snp_tab, "w") as f:
+    with open(snp_tab, "w", encoding="utf-8") as f:
         f.write("#CHROM\tPOS\tID\tREF\tALT\n")
         f.write("chr1\t1000\trs123\tA\tG\n")
         f.write("chrM\t100\trs456\tC\tT\n")
@@ -73,8 +75,10 @@ def fake_data_dir(tmp_path_factory):
         check=True,
     )
     with (
-        open(ref_path + ".fai") as fai,
-        gzip.open(os.path.join(outdir, "hg38ToHg19.over.chain.gz"), "wt") as chain,
+        open(ref_path + ".fai", encoding="utf-8") as fai,
+        gzip.open(
+            os.path.join(outdir, "hg38ToHg19.over.chain.gz"), "wt", encoding="utf-8"
+        ) as chain,
     ):
         for index, line in enumerate(fai, start=1):
             name, length = line.split("\t")[:2]
@@ -243,6 +247,65 @@ def test_microarray_generation(fake_data_dir):
     assert os.path.exists(os.path.join(fake_data_dir, "fake_CombinedKit.txt")), (
         f"CombinedKit.txt not found. STDOUT: {stdout}\nSTDERR: {stderr}"
     )
+
+
+@pytest.mark.parametrize("extension", ["bam", "cram", "vcf.gz"])
+def test_1992_guided_dna_export_receives_a_real_job_and_kit(
+    fake_data_dir: str, tmp_path: Path, extension: str
+) -> None:
+    source = Path(fake_data_dir)
+    formats = "all"
+    if extension == "bam":
+        formats = "23andme_v5"
+        templates = source / "raw_file_templates"
+        (templates / "head").mkdir(parents=True)
+        (templates / "body").mkdir()
+        (templates / "head" / "23andMe_V5.txt").write_text(
+            "# rsid\tchromosome\tposition\tgenotype\n", encoding="utf-8"
+        )
+        (templates / "body" / "23andMe_V5_1.txt").write_text(
+            "rs123\t1\t1000\n", encoding="utf-8"
+        )
+        (templates / "body" / "23andMe_V5_2.txt").write_text(
+            "rs456\tMT\t100\n", encoding="utf-8"
+        )
+    with _serve(tmp_path, [source, tmp_path]) as client:
+        input_path = source / f"fake.{extension}"
+        if extension == "cram":
+            status, declared = client.request(
+                "POST",
+                "/ops/sample/set?wait=30",
+                {"input": str(input_path), "sex": "Male"},
+            )
+            assert status == 200 and declared["status"] == "succeeded", declared
+        status, op = client.request("GET", "/ops/microarray")
+        assert status == 200 and "formats" in op["params"]["properties"]
+        status, queued = client.request(
+            "POST",
+            "/ops/microarray",
+            {
+                "input": str(input_path),
+                "formats": formats,
+                "download": False,
+                "ref": str(source / "systematic_fake_ref.fa"),
+                "ref_vcf_tab": str(source / "dummy_snps.tab.gz"),
+                "outdir": str(tmp_path),
+                "threads": 1,
+            },
+        )
+        assert status == 202
+        status, job = client.request("GET", f"/jobs/{queued['id']}?wait=60")
+
+    assert status == 200 and job["status"] == "succeeded", job
+    kit = next(
+        item for item in job["result"]["outputs"] if item["role"] == "combined_kit"
+    )
+    assert "rs456" in Path(kit["path"]).read_text(encoding="utf-8")
+    if extension == "bam":
+        vendor = next(
+            item for item in job["result"]["outputs"] if item["role"] == "vendor_kit"
+        )
+        assert "rs123" in Path(vendor["path"]).read_text(encoding="utf-8")
 
 
 def test_qc_vcf(fake_data_dir):

@@ -52,6 +52,7 @@ def test_1482_restores_only_a_compatible_trusted_main_artifact(
             ],
             cwd=tmp_path,
             text=True,
+            encoding="utf-8",
         ).strip()
 
     git("init", "-qb", "main")
@@ -176,6 +177,6 @@ def test_1482_restores_only_a_compatible_trusted_main_artifact(
     else:
         expected = 2 if newest == "compatible" else 1
         assert selected_run == expected
-        with gzip.open(output, "rt") as stream:
+        with gzip.open(output, "rt", encoding="utf-8") as stream:
             assert json.load(stream)["manifest"]["run_id"] == expected
     assert not (tmp_path / "outside").exists()

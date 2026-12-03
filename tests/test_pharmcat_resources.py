@@ -49,7 +49,7 @@ def test_1931_pharmcat_release_checks_resources_beside_real_launcher(
         "pharmcat_pipeline", "pharmcat.jar", "pharmcat_regions.bed",
         "pharmcat_positions.vcf.bgz",
     ):  # fmt: skip
-        (release / name).write_text("x")
+        (release / name).write_text("x", encoding="utf-8")
     lib = ReferenceLibrary(str(tmp_path))
     args = Namespace(pharmcat_dir=None)
     if not linked_launcher:
@@ -68,7 +68,7 @@ def test_1931_pharmcat_release_checks_resources_beside_real_launcher(
 
 def update_positions(directory: Path, text: str) -> None:
     definitions = directory / "pharmcat_positions.vcf"
-    with definitions.open("a") as stream:
+    with definitions.open("a", encoding="utf-8") as stream:
         stream.write(text)
     with (directory / "pharmcat_positions.vcf.bgz").open("wb") as stream:
         run_command(["bgzip", "-c", str(definitions)], stdout=stream)

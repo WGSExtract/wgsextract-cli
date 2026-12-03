@@ -94,7 +94,9 @@ def publish_certification(
 
 def gh_api(endpoint: str) -> Any:
     return json.loads(
-        subprocess.check_output(["gh", "api", endpoint], text=True, timeout=30)
+        subprocess.check_output(
+            ["gh", "api", endpoint], text=True, encoding="utf-8", timeout=30
+        )
     )
 
 
@@ -215,7 +217,9 @@ def main() -> None:
     parser.add_argument("--repository", required=True)
     parser.add_argument("--output", type=Path, required=True)
     args = parser.parse_args()
-    valid = certifications(args.repository, json.loads(args.event.read_text()))
+    valid = certifications(
+        args.repository, json.loads(args.event.read_text(encoding="utf-8"))
+    )
     with args.output.open("a", encoding="utf-8") as stream:
         for name in (*PLATFORMS, "generic"):
             stream.write(f"{name.replace('-', '_')}={str(name in valid).lower()}\n")

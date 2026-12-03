@@ -508,7 +508,7 @@ def rename_vcf_chromosomes(
     fd, map_file = tempfile.mkstemp(
         suffix=".txt", dir=workdir or input_scratch_directory()
     )
-    with os.fdopen(fd, "w", newline="\n") as f:
+    with os.fdopen(fd, "w", encoding="utf-8", newline="\n") as f:
         f.write("\n".join(f"{source} {target}" for source, target in mapping))
 
     # Use a unique temporary file for the normalized VCF to avoid collisions.

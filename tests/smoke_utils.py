@@ -102,12 +102,12 @@ def verify_vcf(file_path: str, allow_empty: bool = False) -> bool:
             if file_path.endswith(".gz"):
                 import gzip
 
-                with gzip.open(file_path, "rt") as f:
+                with gzip.open(file_path, "rt", encoding="utf-8") as f:
                     for line in f:
                         if not line.startswith("#"):
                             return True
             else:
-                with open(file_path) as f:
+                with open(file_path, encoding="utf-8") as f:
                     for line in f:
                         if not line.startswith("#"):
                             return True
@@ -126,10 +126,10 @@ def verify_fastq(file_path: str) -> bool:
         if file_path.endswith(".gz"):
             import gzip
 
-            with gzip.open(file_path, "rt") as f:
+            with gzip.open(file_path, "rt", encoding="utf-8") as f:
                 lines = [next(f) for _ in range(4)]
         else:
-            with open(file_path) as f:
+            with open(file_path, encoding="utf-8") as f:
                 lines = [next(f) for _ in range(4)]
         return len(lines) == 4
     except (StopIteration, OSError):
@@ -142,7 +142,7 @@ def assert_file_contains(file_path: str, pattern: str) -> bool:
     if not os.path.exists(file_path):
         return False
     try:
-        with open(file_path, errors="ignore") as f:
+        with open(file_path, encoding="utf-8", errors="ignore") as f:
             content = f.read()
             return pattern in content
     except Exception:
@@ -170,6 +170,7 @@ def run_cli(
         input=stdin_str,
         capture_output=True,
         text=True,
+        encoding="utf-8",
         errors="replace",
         env={**os.environ, **env} if env else None,
         timeout=timeout,
@@ -251,7 +252,7 @@ def _generate_fake_data(directory: Path, coverage: float) -> None:
     # would record this run in the checkout's state/ (#979).
     with tempfile.TemporaryDirectory(dir=directory.parent) as scratch:
         config = Path(scratch) / "config.toml"
-        config.write_text(state_directory_setting(Path(scratch)))
+        config.write_text(state_directory_setting(Path(scratch)), encoding="utf-8")
         fake_dir = str(directory)
         rc, stdout, stderr = run_cli(
             ["--config", str(config), "qc", "fake-data", "--outdir", fake_dir]

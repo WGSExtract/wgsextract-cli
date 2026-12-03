@@ -43,6 +43,7 @@ def _driver(root: Path, body: str, *args: str) -> subprocess.CompletedProcess[st
         cwd=ROOT,
         capture_output=True,
         text=True,
+        encoding="utf-8",
         timeout=10,
     )
 
@@ -113,6 +114,7 @@ def test_1636_cram_identity_refuses_wrong_reference_before_staging(
         ["samtools", "view", "-C", "-T", str(reference), "-o", str(cram), "-"],
         input=sam,
         text=True,
+        encoding="utf-8",
         check=True,
         timeout=10,
     )
@@ -212,6 +214,7 @@ def test_1638_failed_stage_leader_cannot_leave_worker_running(
                 ["ps", "-o", "stat=", "-p", str(pid)],
                 capture_output=True,
                 text=True,
+                encoding="utf-8",
                 timeout=2,
             ).stdout.strip()
             if not state or state.startswith("Z"):

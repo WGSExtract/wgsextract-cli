@@ -97,12 +97,15 @@ def _write_summary(
             indent=2,
         )
         + "\n",
+        encoding="utf-8",
         newline="\n",
     )
 
 
 def _query_lines(command: list[str], workdir: str) -> list[str]:
-    with tempfile.TemporaryFile("w+", dir=workdir, newline="\n") as stream:
+    with tempfile.TemporaryFile(
+        "w+", encoding="utf-8", dir=workdir, newline="\n"
+    ) as stream:
         run_command(command, stdout=stream)
         stream.seek(0)
         return stream.read().splitlines()
@@ -120,7 +123,11 @@ def _calling_regions(
             merged[-1] = chrom, start, max(previous_end, end)
         else:
             merged.append((site.chrom, start, end))
-    path.write_text("".join(f"{c}\t{s}\t{e}\n" for c, s, e in merged), newline="\n")
+    path.write_text(
+        "".join(f"{c}\t{s}\t{e}\n" for c, s, e in merged),
+        encoding="utf-8",
+        newline="\n",
+    )
 
 
 def _reference_windows(
@@ -132,7 +139,7 @@ def _reference_windows(
     if not Path(ref_fasta + ".fai").exists():
         run_command(["samtools", "faidx", ref_fasta])
     contigs = {}
-    with open(ref_fasta + ".fai") as stream:
+    with open(ref_fasta + ".fai", encoding="utf-8") as stream:
         for line in stream:
             parts = line.split("\t")
             contigs[parts[0]] = int(parts[1])
@@ -152,7 +159,7 @@ def _reference_windows(
         regions[f"{matched}:{start}-{end}"].append(key)
     regions_path = str(Path(workdir, "probe-windows.txt"))
     Path(regions_path).write_text(
-        "".join(region + "\n" for region in regions), newline="\n"
+        "".join(region + "\n" for region in regions), encoding="utf-8", newline="\n"
     )
     lines = _query_lines(["samtools", "faidx", "-r", regions_path, ref_fasta], workdir)
     sequences: dict[str, str] = {}
@@ -180,7 +187,7 @@ def _normalize_sites(
     sites: dict[str, IndelSite], ref_fasta: str, workdir: str
 ) -> dict[str, IndelSite]:
     raw = Path(workdir, "probe-sites.vcf")
-    with raw.open("w", newline="\n") as stream:
+    with raw.open("w", encoding="utf-8", newline="\n") as stream:
         stream.write("##fileformat=VCFv4.2\n")
         for chrom in sorted({s.chrom for s in sites.values()}):
             stream.write(f"##contig=<ID={chrom}>\n")
@@ -194,7 +201,7 @@ def _normalize_sites(
         ["bcftools", "norm", "-f", ref_fasta, "-Ov", "-o", normalized, str(raw)]
     )
     result = {}
-    with open(normalized) as stream:
+    with open(normalized, encoding="utf-8") as stream:
         for line in stream:
             if line.startswith("#"):
                 continue
@@ -366,7 +373,9 @@ def call_manifest_indels(
             )
         }
     counts["reference_verified_normalized_probes"] = len(sites)
-    with open(Path(workdir, "probe-map.tsv"), "w", newline="\n") as stream:
+    with open(
+        Path(workdir, "probe-map.tsv"), "w", encoding="utf-8", newline="\n"
+    ) as stream:
         stream.write(
             "#PROBE\tFORMAT\tID\tCHROM\tPOS\tCALL_CHROM\tCALL_POS\tREF\tALT\tREF_CODE\tALT_CODE\n"
         )
@@ -388,12 +397,12 @@ def call_manifest_indels(
             )
     if not sites:
         Path(workdir, "indel-calls.tsv").write_text(
-            "#FORMAT\tID\tCHROM\tPOS\tCALL\n", newline="\n"
+            "#FORMAT\tID\tCHROM\tPOS\tCALL\n", encoding="utf-8", newline="\n"
         )
         _write_summary(workdir, counts, manifest_hashes, lib.build)
         return output
     targets = Path(workdir, "alleles.tsv")
-    with targets.open("w", newline="\n") as stream:
+    with targets.open("w", encoding="utf-8", newline="\n") as stream:
         for site in sorted(set(sites.values()), key=lambda s: (s.chrom, s.position)):
             stream.write(f"{site.chrom}\t{site.position}\t{site.ref},{site.alt}\n")
     run_command(["bgzip", "-f", str(targets)])
@@ -406,7 +415,7 @@ def call_manifest_indels(
         chroms = vcf_index_chromosomes(source)
         if not any(match_chromosome_name(s.chrom, set(chroms)) for s in sites.values()):
             Path(workdir, "indel-calls.tsv").write_text(
-                "#FORMAT\tID\tCHROM\tPOS\tCALL\n", newline="\n"
+                "#FORMAT\tID\tCHROM\tPOS\tCALL\n", encoding="utf-8", newline="\n"
             )
             _write_summary(workdir, counts, manifest_hashes, lib.build)
             return output
@@ -421,6 +430,7 @@ def call_manifest_indels(
                     )
                 )
             ),
+            encoding="utf-8",
             newline="\n",
         )
         regions = Path(workdir, "input-regions.tsv")
@@ -496,7 +506,9 @@ def call_manifest_indels(
         {key: data[1] for key, data in metadata.items()},
         reference_qual=not is_vcf,
     )
-    with open(Path(workdir, "indel-calls.tsv"), "w", newline="\n") as stream:
+    with open(
+        Path(workdir, "indel-calls.tsv"), "w", encoding="utf-8", newline="\n"
+    ) as stream:
         stream.write("#FORMAT\tID\tCHROM\tPOS\tCALL\n")
         for key, result in calls.items():
             format_name, marker, chrom, position = metadata[key]

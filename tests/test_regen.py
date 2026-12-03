@@ -46,6 +46,7 @@ def git(repo: Path, *args: str, check: bool = True) -> subprocess.CompletedProce
         cwd=repo,
         capture_output=True,
         text=True,
+        encoding="utf-8",
         check=check,
     )
 
@@ -94,6 +95,7 @@ def resolve(repo: Path) -> subprocess.CompletedProcess[str]:
         env={**os.environ, **isolated_home_env(repo / "home")},
         capture_output=True,
         text=True,
+        encoding="utf-8",
     )
 
 
@@ -162,6 +164,7 @@ def test_regen_resolve_rebuilds_and_stages_all_generated_outputs(
             cwd=regen_repo,
             capture_output=True,
             text=True,
+            encoding="utf-8",
         )
         assert checked.returncode == 0, checked.stderr
 
@@ -213,6 +216,7 @@ def test_989_stale_server_response_schema_reports_readable_field_diff(
         cwd=regen_repo,
         capture_output=True,
         text=True,
+        encoding="utf-8",
     )
 
     assert checked.returncode == 1

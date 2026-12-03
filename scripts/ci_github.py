@@ -82,7 +82,9 @@ def gh_api_object(api: ArtifactApi, path: str) -> dict[str, Any]:
 
 
 def gh_json(*args: str) -> Any:
-    return json.loads(subprocess.check_output(["gh", *args], text=True))
+    return json.loads(
+        subprocess.check_output(["gh", *args], text=True, encoding="utf-8")
+    )
 
 
 @dataclass(frozen=True)
@@ -124,6 +126,7 @@ class GitHub:
             input=json.dumps(data) if data is not None else None,
             capture_output=True,
             text=True,
+            encoding="utf-8",
             check=True,
             timeout=timeout,
         )
@@ -185,6 +188,7 @@ class GitHub:
             ],
             capture_output=True,
             text=True,
+            encoding="utf-8",
             check=False,
         )
         # Expired/unavailable logs must never make an unknown failure retryable.

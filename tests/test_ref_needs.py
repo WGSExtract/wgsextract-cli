@@ -49,9 +49,9 @@ def _install_fasta(
 
     fasta = library / "genomes" / name
     fasta.parent.mkdir(parents=True, exist_ok=True)
-    fasta.write_text(">c0\nACGT\n")
+    fasta.write_text(">c0\nACGT\n", encoding="utf-8")
     Path(f"{fasta}.fai").write_text(
-        "".join(f"{n}\t{ln}\t0\t60\t61\n" for n, ln in contigs)
+        "".join(f"{n}\t{ln}\t0\t60\t61\n" for n, ln in contigs), encoding="utf-8"
     )
     recorded = header_sequences(get_bam_header(like) or "") if like else []
     sums = {sq["SN"]: sq.get("M5", "") for sq in recorded}
@@ -63,7 +63,8 @@ def _install_fasta(
                 for n, ln in contigs
             ]
         )
-        + "\n"
+        + "\n",
+        encoding="utf-8",
     )
     return fasta
 
@@ -76,11 +77,16 @@ def _cram(tmp_path: Path, contigs) -> str:
     work = tmp_path / "writer"
     work.mkdir()
     ref = work / "ref.fa"
-    ref.write_text("".join(f">{n}\n{'A' * min(ln, 50)}\n" for n, ln in contigs))
+    ref.write_text(
+        "".join(f">{n}\n{'A' * min(ln, 50)}\n" for n, ln in contigs), encoding="utf-8"
+    )
     samtools = get_tool_path("samtools")
     subprocess.run([samtools, "faidx", str(ref)], check=True)
     sam = work / "in.sam"
-    sam.write_text("\n".join(_header(contigs) + [READ.replace("ACGT", "AAAA")]) + "\n")
+    sam.write_text(
+        "\n".join(_header(contigs) + [READ.replace("ACGT", "AAAA")]) + "\n",
+        encoding="utf-8",
+    )
     cram = tmp_path / "sample.cram"
     subprocess.run(
         [samtools, "view", "-C", "-T", str(ref), "-o", str(cram), str(sam)],
@@ -91,7 +97,9 @@ def _cram(tmp_path: Path, contigs) -> str:
 
 def _needs(capsys, library: Path, *command: str) -> list[dict]:
     config = library.parent / "config.toml"
-    config.write_text(f"reference_library = {json.dumps(str(library))}\n")
+    config.write_text(
+        f"reference_library = {json.dumps(str(library))}\n", encoding="utf-8"
+    )
     capsys.readouterr()
     main(["--config", str(config), "--json", "ref", "needs", "--", *command])
     return json.loads(capsys.readouterr().out)["details"]["missing"]
@@ -175,7 +183,9 @@ def test_the_commands_own_config_chooses_the_library(tmp_path, library, capsys):
     other = tmp_path / "other"
     (other / "genomes").mkdir(parents=True)
     other_config = tmp_path / "other.toml"
-    other_config.write_text(f"reference_library = {json.dumps(str(other))}\n")
+    other_config.write_text(
+        f"reference_library = {json.dumps(str(other))}\n", encoding="utf-8"
+    )
 
     missing = _needs(
         capsys, library, "info", "--config", str(other_config), "--input", cram
@@ -220,7 +230,7 @@ def test_a_bam_needs_no_reference_to_read_but_one_to_call_variants(
 def test_an_explicit_fasta_is_trusted(tmp_path, library, capsys):
     cram = _cram(tmp_path, HS37D5_LIKE)
     fasta = tmp_path / "mine.fa"
-    fasta.write_text(">1\nA\n")
+    fasta.write_text(">1\nA\n", encoding="utf-8")
 
     assert _needs(capsys, library, "info", "--input", cram, "--ref", str(fasta)) == []
 
@@ -239,7 +249,8 @@ def test_missing_annotation_data_names_its_download(tmp_path, library, capsys):
     vcf = tmp_path / "calls.vcf"
     vcf.write_text(
         "##fileformat=VCFv4.2\n##contig=<ID=chr1,length=248956422>\n"
-        "#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\n"
+        "#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\n",
+        encoding="utf-8",
     )
 
     missing = _needs(capsys, library, "vcf", "clinvar", "--vcf-input", str(vcf))
@@ -252,7 +263,8 @@ def _vcf(tmp_path: Path) -> str:
     vcf = tmp_path / "calls.vcf"
     vcf.write_text(
         "##fileformat=VCFv4.2\n##contig=<ID=chr1,length=248956422>\n"
-        "#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\n"
+        "#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\n",
+        encoding="utf-8",
     )
     return str(vcf)
 
@@ -281,7 +293,8 @@ def test_annotation_reads_the_configured_default_vcf(tmp_path, library, capsys):
     config.write_text(
         f"reference_library = {json.dumps(str(library))}\n"
         f"default_input_vcf = {json.dumps(vcf)}\n"
-        f"input_path = {json.dumps(cram)}\n"
+        f"input_path = {json.dumps(cram)}\n",
+        encoding="utf-8",
     )
 
     missing = _needs(capsys, library, "vcf", "clinvar", "--config", str(config))
@@ -299,7 +312,8 @@ def test_the_check_is_not_recorded_as_the_last_run(tmp_path, library, capsys):
     config.write_text(
         f"reference_library = {json.dumps(str(library))}\n"
         f"state_directory = {json.dumps(str(state))}\n"
-        f"log_dir = {json.dumps(str(logs))}\n"
+        f"log_dir = {json.dumps(str(logs))}\n",
+        encoding="utf-8",
     )
     main(["--config", str(config), "ref", "needs", "--", "info", "--input", "x.bam"])
 
@@ -310,7 +324,9 @@ def test_the_check_is_not_recorded_as_the_last_run(tmp_path, library, capsys):
 def test_report_json_prints_only_the_missing_list(tmp_path, library, capsys):
     cram = _cram(tmp_path, HS37D5_LIKE)
     config = library.parent / "config.toml"
-    config.write_text(f"reference_library = {json.dumps(str(library))}\n")
+    config.write_text(
+        f"reference_library = {json.dumps(str(library))}\n", encoding="utf-8"
+    )
     capsys.readouterr()
 
     main(

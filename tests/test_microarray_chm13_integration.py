@@ -29,7 +29,7 @@ pytestmark = pytest.mark.skipif(
 def _native_library(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     """An all-A chr1 whose sites rs10..rs14 sit at native positions 20..24."""
     fasta = tmp_path / "input.fa"
-    fasta.write_text(">chr1\n" + "A" * 100 + "\n")
+    fasta.write_text(">chr1\n" + "A" * 100 + "\n", encoding="utf-8")
     subprocess.run(["samtools", "faidx", str(fasta)], check=True)
     manifest = write_site_map(
         [
@@ -95,7 +95,8 @@ def test_missing_hg38_chain_is_named_not_no_called(
     source.write_text(
         "##fileformat=VCFv4.2\n##contig=<ID=chr1,length=100>\n"
         '##FORMAT=<ID=GT,Number=1,Type=String,Description="Genotype">\n'
-        "#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\tFORMAT\tS\n"
+        "#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\tFORMAT\tS\n",
+        encoding="utf-8",
     )
     args = microarray_params(
         input=str(source), region=None, ref_vcf_tab=None, ploidy_file=None
@@ -132,7 +133,8 @@ def test_pr1490_chm13_download_installs_missing_chain_before_marker_ids(
         "##fileformat=VCFv4.2\n##contig=<ID=chr1,length=100>\n"
         '##FORMAT=<ID=GT,Number=1,Type=String,Description="Genotype">\n'
         "#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\tFORMAT\tS\n"
-        "chr1\t10\t.\tC\t.\t50\tPASS\t.\tGT\t0/0\n"
+        "chr1\t10\t.\tC\t.\t50\tPASS\t.\tGT\t0/0\n",
+        encoding="utf-8",
     )
     args = microarray_params(
         input=str(source),
@@ -171,7 +173,8 @@ def test_native_vcf_quality_and_unsupported_masks_survive_canonical_aadr_export(
                 (22, "G", "0/0", 10),
                 (23, "AT", "0/0", 10),
             )
-        )
+        ),
+        encoding="utf-8",
     )
     out = tmp_path / "outputs"
     args = microarray_params(
@@ -205,17 +208,22 @@ def test_native_vcf_quality_and_unsupported_masks_survive_canonical_aadr_export(
             for ext in ("bed", "bim", "fam", "geno", "ind", "snp")
         },
     }
-    assert [line.split("\t")[3] for line in combined.read_text().splitlines()[1:]] == [
+    assert [
+        line.split("\t")[3]
+        for line in combined.read_text(encoding="utf-8").splitlines()[1:]
+    ] == [
         "CT",
         "--",
         "--",
         "--",
         "--",
     ]
-    assert (out / "sample_AADR_1240k.geno").read_text().splitlines() == list("19999")
+    assert (out / "sample_AADR_1240k.geno").read_text(
+        encoding="utf-8"
+    ).splitlines() == list("19999")
     # Without a configured library nothing is cached, least of all beside --ref.
     assert not list(tmp_path.rglob("sites-v1-*.bin"))
-    report = json.loads((out / "sample_CHM13_report.json").read_text())
+    report = json.loads((out / "sample_CHM13_report.json").read_text(encoding="utf-8"))
     assert report["call_reasons"] == {
         "called": 1,
         "low_dp": 1,
@@ -228,7 +236,8 @@ def test_native_vcf_quality_and_unsupported_masks_survive_canonical_aadr_export(
     manifest.write_text(
         "Name,SNP,GenomeBuild,Chr,MapInfo,SourceSeq\n"
         "rs10,[I/D],37,1,10,unverified context\n"
-        "rs14,[D/I],37,1,invalid,unverified context\n"
+        "rs14,[D/I],37,1,invalid,unverified context\n",
+        encoding="utf-8",
     )
     args = replace(args, min_dp=0)
     command.run_chm13(
@@ -239,13 +248,17 @@ def test_native_vcf_quality_and_unsupported_masks_survive_canonical_aadr_export(
         "1",
         indel_bindings={"23andMe_V5": str(manifest)},
     )
-    assert (out / "sample_AADR_1240k.geno").read_text().splitlines() == list("91999")
-    masked_report = json.loads((out / "sample_CHM13_report.json").read_text())
+    assert (out / "sample_AADR_1240k.geno").read_text(
+        encoding="utf-8"
+    ).splitlines() == list("91999")
+    masked_report = json.loads(
+        (out / "sample_CHM13_report.json").read_text(encoding="utf-8")
+    )
     assert masked_report["asset_summary"]["manifest_indel_ids"] == 2
     assert masked_report["asset_summary"]["quarantined_asset_sites"] == 2
     args = replace(args, min_dp=5)
     original = combined.read_bytes()
-    records = source.read_text().splitlines(keepends=True)
+    records = source.read_text(encoding="utf-8").splitlines(keepends=True)
     insertion = next(
         index for index, line in enumerate(records) if line.startswith(f"{chrom}\t20\t")
     )
@@ -253,15 +266,22 @@ def test_native_vcf_quality_and_unsupported_masks_survive_canonical_aadr_export(
         insertion,
         f"{chrom}\t19\t.\tAAA\tA\t.\tPASS\t.\tGT:DP:GQ\t0/1:10:30\n",
     )
-    source.write_text("".join(records))
+    source.write_text("".join(records), encoding="utf-8")
     command.run_chm13(
         args, SimpleNamespace(root=str(tmp_path)), str(fasta), str(out), "1"
     )
     assert combined.read_bytes() == original
-    assert (out / "sample_AADR_1240k.geno").read_text().splitlines() == list("99999")
-    updated = json.loads((out / "sample_CHM13_report.json").read_text())
+    assert (out / "sample_AADR_1240k.geno").read_text(
+        encoding="utf-8"
+    ).splitlines() == list("99999")
+    updated = json.loads((out / "sample_CHM13_report.json").read_text(encoding="utf-8"))
     assert updated["call_reasons"]["unsupported_indel"] == 3
-    source.write_text(source.read_text().replace("\t20\t.\tA\tG\t", "\t20\t.\tC\tG\t"))
+    source.write_text(
+        source.read_text(encoding="utf-8").replace(
+            "\t20\t.\tA\tG\t", "\t20\t.\tC\tG\t"
+        ),
+        encoding="utf-8",
+    )
     with pytest.raises(subprocess.CalledProcessError):
         command.run_chm13(
             args, SimpleNamespace(root=str(tmp_path)), str(fasta), str(out), "1"
@@ -292,7 +312,8 @@ def _run_gvcf(
         "#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\tFORMAT\tS\n"
         "chr1\t1\t.\tA\t<*>\t.\t.\tEND=21\tGT\t0/0\n"
         "chr1\t22\t.\tA\tG,<*>\t.\tPASS\t.\tGT\t0/1\n"
-        "chr1\t23\t.\tA\t<*>\t.\t.\tEND=23\tGT\t./.\n"
+        "chr1\t23\t.\tA\t<*>\t.\t.\tEND=23\tGT\t./.\n",
+        encoding="utf-8",
     )
     args = microarray_params(
         input=str(source),
@@ -320,7 +341,10 @@ def _run_gvcf(
             gvcf=True,
         )
     combined = next(out.glob("CHM13_*/*_CombinedKit.txt"))
-    calls = [line.split("\t")[3] for line in combined.read_text().splitlines()[1:]]
+    calls = [
+        line.split("\t")[3]
+        for line in combined.read_text(encoding="utf-8").splitlines()[1:]
+    ]
     return calls, result
 
 
@@ -337,7 +361,9 @@ def test_native_gvcf_reference_blocks_are_calls_and_gaps_are_no_calls(
     # rs10's source strand is complemented; native 0/0 A is a homozygous call.
     assert calls[0][0] == calls[0][1] != "-"
     assert calls[1:] == ["AA", "AG", "--", "--"]
-    report = json.loads((out / "sample.g_CHM13_report.json").read_text())
+    report = json.loads(
+        (out / "sample.g_CHM13_report.json").read_text(encoding="utf-8")
+    )
     assert report["call_reasons"] == {
         "called": 3,
         "missing_gt": 1,
@@ -368,13 +394,13 @@ def test_chm13_cache_is_reused_and_ignores_full_digest_caches(
     digest = "ab" * 32
     legacy = library / "microarray" / "chm13" / digest
     legacy.mkdir(parents=True)
-    (legacy / "markers.tsv").write_text("chr1\t20\trsStale\n")
-    (legacy / "markers.tsv.json").write_text("{}")
+    (legacy / "markers.tsv").write_text("chr1\t20\trsStale\n", encoding="utf-8")
+    (legacy / "markers.tsv.json").write_text("{}", encoding="utf-8")
     stale_sites = library / "microarray" / "chm13" / f"sites-v1-little-{digest}.bin"
     stale_sites.write_bytes(b"stale")
     calls, _result = _run_gvcf(tmp_path, fasta, tmp_path / "first")
     assert calls == expected
-    assert (legacy / "markers.tsv").read_text() == "chr1\t20\trsStale\n"
+    assert (legacy / "markers.tsv").read_text(encoding="utf-8") == "chr1\t20\trsStale\n"
     assert stale_sites.read_bytes() == b"stale"
     cached = {
         path: path.stat().st_mtime_ns for path in library.rglob("*") if path.is_file()

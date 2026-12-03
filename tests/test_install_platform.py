@@ -41,7 +41,8 @@ def test_1211_failed_upgrade_keeps_the_previous_app(
     payload = tmp_path / "source"
     payload.mkdir()
     (payload / "pixi.toml").write_text(
-        '[workspace]\nplatforms = ["linux-64", "linux-aarch64", "osx-arm64", "osx-64"]\n'
+        '[workspace]\nplatforms = ["linux-64", "linux-aarch64", "osx-arm64", "osx-64"]\n',
+        encoding="utf-8",
     )
     shutil.copy(ROOT / "uninstall.sh", payload / "uninstall.sh")
     archive = tmp_path / "source.tar.gz"
@@ -51,25 +52,29 @@ def test_1211_failed_upgrade_keeps_the_previous_app(
     installation = tmp_path / "installation"
     app = installation / "app"
     (app / "reference").mkdir(parents=True)
-    (app / "reference/keep.fa").write_text("user reference")
-    (app / "pixi.toml").write_text("previous manifest")
-    (installation / "wgsextract").write_text("previous launcher")
-    (installation / "uninstall.sh").write_text("#!/bin/sh\n# previous uninstaller\n")
+    (app / "reference/keep.fa").write_text("user reference", encoding="utf-8")
+    (app / "pixi.toml").write_text("previous manifest", encoding="utf-8")
+    (installation / "wgsextract").write_text("previous launcher", encoding="utf-8")
+    (installation / "uninstall.sh").write_text(
+        "#!/bin/sh\n# previous uninstaller\n", encoding="utf-8"
+    )
     install_record = installation / "install-manifest.json"
     if step == "finalization":
         install_record.mkdir()
         install_record /= "keep"
-    install_record.write_text("previous install record")
+    install_record.write_text("previous install record", encoding="utf-8")
     local_envs = app / ".pixi/envs"
     envs = tmp_path / "detached/envs" if detached else local_envs
     (envs / "default").mkdir(parents=True)
-    (envs / "default/keep").write_text("working environment")
+    (envs / "default/keep").write_text("working environment", encoding="utf-8")
     if detached:
         local_envs.parent.mkdir()
         local_envs.symlink_to(envs, target_is_directory=True)
     if step in {"finalization", "layout"}:
         (local_envs / "gatk").mkdir()
-        (local_envs / "gatk/keep").write_text("working optional environment")
+        (local_envs / "gatk/keep").write_text(
+            "working optional environment", encoding="utf-8"
+        )
 
     binary = tmp_path / "pixi"
     candidate_detached = tmp_path / "detached/envs" if step == "layout" else envs
@@ -82,7 +87,7 @@ def test_1211_failed_upgrade_keeps_the_previous_app(
     second_upgrade = ""
     if step == "concurrent":
         other_pixi = tmp_path / "working-pixi"
-        other_pixi.write_text("#!/bin/sh\nexit 0\n")
+        other_pixi.write_text("#!/bin/sh\nexit 0\n", encoding="utf-8")
         other_pixi.chmod(0o755)
         second_upgrade = (
             f'  PIXI="{other_pixi}" sh "{ROOT / "install.sh"}" > "{second_log}" 2>&1 '
@@ -98,7 +103,8 @@ def test_1211_failed_upgrade_keeps_the_previous_app(
         f"  [ '{step}' != install ] || {{ echo 'injected install failure' >&2; exit 42; }}\n"
         f"elif [ \"$3\" = deps ] && [ '{step}' = deps ]; then\n"
         "  echo 'injected deps failure' >&2; exit 42\n"
-        "fi\n"
+        "fi\n",
+        encoding="utf-8",
     )
     binary.chmod(0o755)
     env = {
@@ -119,6 +125,7 @@ def test_1211_failed_upgrade_keeps_the_previous_app(
             env=env,
             capture_output=True,
             text=True,
+            encoding="utf-8",
             timeout=15,
         )
     finally:
@@ -127,7 +134,9 @@ def test_1211_failed_upgrade_keeps_the_previous_app(
 
     if step in {"finalization", "layout"}:
         assert result.returncode == 1, result.stderr
-        assert (local_envs / "gatk/keep").read_text() == "working optional environment"
+        assert (local_envs / "gatk/keep").read_text(
+            encoding="utf-8"
+        ) == "working optional environment"
         assert (
             "install-manifest.json"
             if step == "finalization"
@@ -136,17 +145,23 @@ def test_1211_failed_upgrade_keeps_the_previous_app(
     else:
         assert result.returncode == 42, result.stderr
         assert f"injected {step} failure" in result.stderr
-    assert (app / "pixi.toml").read_text() == "previous manifest"
-    assert (app / "reference/keep.fa").read_text() == "user reference"
-    assert (local_envs / "default/keep").read_text() == "working environment"
-    assert (installation / "wgsextract").read_text() == "previous launcher"
-    assert "previous uninstaller" in (installation / "uninstall.sh").read_text()
-    assert install_record.read_text() == "previous install record"
+    assert (app / "pixi.toml").read_text(encoding="utf-8") == "previous manifest"
+    assert (app / "reference/keep.fa").read_text(encoding="utf-8") == "user reference"
+    assert (local_envs / "default/keep").read_text(
+        encoding="utf-8"
+    ) == "working environment"
+    assert (installation / "wgsextract").read_text(
+        encoding="utf-8"
+    ) == "previous launcher"
+    assert "previous uninstaller" in (installation / "uninstall.sh").read_text(
+        encoding="utf-8"
+    )
+    assert install_record.read_text(encoding="utf-8") == "previous install record"
     assert not list(installation.glob(".source-download.*"))
     assert not list(installation.glob(".wgse-launcher.*"))
     assert not (installation / ".app-install-lock").exists()
     if step == "concurrent":
-        log = second_log.read_text()
+        log = second_log.read_text(encoding="utf-8")
         assert "Could not lock" in log
         assert log.splitlines()[-1] == "1"
     if detached:
@@ -160,7 +175,8 @@ def test_1138_installer_rejects_old_pixi_before_replacing_existing_app(
     payload = tmp_path / "source"
     payload.mkdir()
     (payload / "pixi.toml").write_text(
-        '[workspace]\nrequires-pixi = ">=0.82.0"\nplatforms = ["linux-64", "linux-aarch64", "osx-arm64", "osx-64"]\n'
+        '[workspace]\nrequires-pixi = ">=0.82.0"\nplatforms = ["linux-64", "linux-aarch64", "osx-arm64", "osx-64"]\n',
+        encoding="utf-8",
     )
     archive = tmp_path / "source.tar.gz"
     with tarfile.open(archive, "w:gz") as tar:
@@ -169,13 +185,14 @@ def test_1138_installer_rejects_old_pixi_before_replacing_existing_app(
     binary = home / ".pixi/bin/pixi"
     binary.parent.mkdir(parents=True)
     binary.write_text(
-        '#!/bin/sh\nif [ "$1" = "--version" ]; then echo "pixi 0.69.0"; else exit 99; fi\n'
+        '#!/bin/sh\nif [ "$1" = "--version" ]; then echo "pixi 0.69.0"; else exit 99; fi\n',
+        encoding="utf-8",
     )
     binary.chmod(0o755)
     installation = tmp_path / "installation"
     app = installation / "app"
     app.mkdir(parents=True)
-    (app / "keep").write_text("existing app")
+    (app / "keep").write_text("existing app", encoding="utf-8")
     env = {
         **{
             key: value
@@ -197,6 +214,7 @@ def test_1138_installer_rejects_old_pixi_before_replacing_existing_app(
         env=env,
         capture_output=True,
         text=True,
+        encoding="utf-8",
         timeout=15,
     )
     assert result.returncode == 1
@@ -204,8 +222,8 @@ def test_1138_installer_rejects_old_pixi_before_replacing_existing_app(
     assert "0.69.0" in result.stderr
     assert "self-update" in result.stderr
     assert str(binary) in result.stderr
-    assert (app / "keep").read_text() == "existing app"
-    assert "0.69.0" in binary.read_text()
+    assert (app / "keep").read_text(encoding="utf-8") == "existing app"
+    assert "0.69.0" in binary.read_text(encoding="utf-8")
 
 
 @pytest.mark.parametrize(
@@ -221,20 +239,21 @@ def test_1138_pinned_release_without_pixi_minimum_installs_but_bad_constraint_fa
     manifest = '[workspace]\nplatforms = ["linux-64", "linux-aarch64", "osx-arm64", "osx-64"]\n'
     if requirement:
         manifest += requirement + "\n"
-    (payload / "pixi.toml").write_text(manifest)
+    (payload / "pixi.toml").write_text(manifest, encoding="utf-8")
     shutil.copy(ROOT / "uninstall.sh", payload / "uninstall.sh")
     archive = tmp_path / "source.tar.gz"
     with tarfile.open(archive, "w:gz") as tar:
         tar.add(payload, arcname="wgsextract-cli")
     binary = tmp_path / "pixi"
     binary.write_text(
-        '#!/bin/sh\nif [ "$1" = "--version" ]; then echo "pixi 0.69.0"; fi\n'
+        '#!/bin/sh\nif [ "$1" = "--version" ]; then echo "pixi 0.69.0"; fi\n',
+        encoding="utf-8",
     )
     binary.chmod(0o755)
     installation = tmp_path / "installation"
     app = installation / "app"
     app.mkdir(parents=True)
-    (app / "keep").write_text("existing app")
+    (app / "keep").write_text("existing app", encoding="utf-8")
     result = subprocess.run(
         [str(SH), str(ROOT / "install.sh")],
         env={
@@ -253,16 +272,17 @@ def test_1138_pinned_release_without_pixi_minimum_installs_but_bad_constraint_fa
         },
         capture_output=True,
         text=True,
+        encoding="utf-8",
         timeout=15,
     )
     if requirement is None:
         assert result.returncode == 0, result.stderr
-        assert (app / "pixi.toml").read_text() == manifest
+        assert (app / "pixi.toml").read_text(encoding="utf-8") == manifest
         assert (installation / "wgsextract").is_file()
     else:
         assert result.returncode == 1
         assert "Cannot read the minimum Pixi version" in result.stderr
-        assert (app / "keep").read_text() == "existing app"
+        assert (app / "keep").read_text(encoding="utf-8") == "existing app"
 
 
 @pytest.mark.parametrize(
@@ -277,7 +297,8 @@ def test_1717_installer_verifies_source_digest_and_expands_tilde(
     payload.mkdir()
     (payload / "pixi.toml").write_text(
         '[workspace]\nplatforms = ["linux-64", "linux-aarch64", "osx-arm64", "osx-64"]\n'
-        'requires-pixi = ">=0.82.0,<1" # minimum and upper bound\n'
+        'requires-pixi = ">=0.82.0,<1" # minimum and upper bound\n',
+        encoding="utf-8",
     )
     shutil.copy(ROOT / "uninstall.sh", payload / "uninstall.sh")
     archive = tmp_path / "source.tar.gz"
@@ -288,7 +309,8 @@ def test_1717_installer_verifies_source_digest_and_expands_tilde(
     )
     binary = tmp_path / "pixi"
     binary.write_text(
-        '#!/bin/sh\nif [ "$1" = "--version" ]; then echo "pixi 0.83.0-beta.1"; fi\n'
+        '#!/bin/sh\nif [ "$1" = "--version" ]; then echo "pixi 0.83.0-beta.1"; fi\n',
+        encoding="utf-8",
     )
     binary.chmod(0o755)
     home = tmp_path / "home"
@@ -298,7 +320,7 @@ def test_1717_installer_verifies_source_digest_and_expands_tilde(
         fake_bin = tmp_path / "fake-bin"
         fake_bin.mkdir()
         rm = fake_bin / "rm"
-        rm.write_text("#!/bin/sh\nexit 1\n")
+        rm.write_text("#!/bin/sh\nexit 1\n", encoding="utf-8")
         rm.chmod(0o755)
         path = str(fake_bin) + os.pathsep + path
     result = subprocess.run(
@@ -317,6 +339,7 @@ def test_1717_installer_verifies_source_digest_and_expands_tilde(
         },
         capture_output=True,
         text=True,
+        encoding="utf-8",
         check=False,
         timeout=15,
     )
@@ -326,8 +349,8 @@ def test_1717_installer_verifies_source_digest_and_expands_tilde(
         assert (home / "install/app/pixi.toml").is_file()
         assert (home / "bin/wgsextract").is_file()
         assert (home / "cache").is_dir()
-        assert (
-            str(home / "envs") in (home / "install/app/.pixi/config.toml").read_text()
+        assert str(home / "envs") in (home / "install/app/.pixi/config.toml").read_text(
+            encoding="utf-8"
         )
     else:
         assert result.returncode != 0
@@ -349,17 +372,20 @@ def test_issue_801_macos_preflight_does_not_initialize_developer_state(
     if compiler:
         clang = developer / compiler
         clang.parent.mkdir(parents=True)
-        clang.write_text("#!/bin/sh\nexit 0\n")
+        clang.write_text("#!/bin/sh\nexit 0\n", encoding="utf-8")
         clang.chmod(0o755)
     home = tmp_path / "home"
     home.mkdir()
     select = tmp_path / "xcode-select"
-    select.write_text(f"#!/bin/sh\nprintf '%s\\n' '{developer}'\n")
+    select.write_text(f"#!/bin/sh\nprintf '%s\\n' '{developer}'\n", encoding="utf-8")
     select.chmod(0o755)
     xcrun = tmp_path / "xcrun"
-    xcrun.write_text('#!/bin/sh\nmkdir -p "$HOME/Library/Developer/CoreSimulator"\n')
+    xcrun.write_text(
+        '#!/bin/sh\nmkdir -p "$HOME/Library/Developer/CoreSimulator"\n',
+        encoding="utf-8",
+    )
     xcrun.chmod(0o755)
-    source = (ROOT / "install.sh").read_text()
+    source = (ROOT / "install.sh").read_text(encoding="utf-8")
     preflight = source.split("verify_xcode_command_line_tools() {", 1)[1].split(
         "\nresolve_latest_release_tag()", 1
     )[0]
@@ -379,6 +405,7 @@ def test_issue_801_macos_preflight_does_not_initialize_developer_state(
         env={**os.environ, "HOME": str(home)},
         capture_output=True,
         text=True,
+        encoding="utf-8",
         timeout=10,
     )
 
@@ -437,6 +464,7 @@ def test_linux_arm_reaches_normal_dependency_setup(
         input="",
         capture_output=True,
         text=True,
+        encoding="utf-8",
         timeout=10,
     )
     assert result.returncode == 1
@@ -452,10 +480,11 @@ def test_linux_arm_pixi_asset_is_native(tmp_path: Path, architecture: str) -> No
     commands.mkdir()
     uname = commands / "uname"
     uname.write_text(
-        f'#!/bin/sh\ncase "$1" in -s) echo Linux;; -m) echo {architecture};; esac\n'
+        f'#!/bin/sh\ncase "$1" in -s) echo Linux;; -m) echo {architecture};; esac\n',
+        encoding="utf-8",
     )
     uname.chmod(0o755)
-    source = (ROOT / "install.sh").read_text()
+    source = (ROOT / "install.sh").read_text(encoding="utf-8")
     function = source.split("pixi_asset_name() {", 1)[1].split(
         "\nmake_staging_directory()", 1
     )[0]
@@ -464,6 +493,7 @@ def test_linux_arm_pixi_asset_is_native(tmp_path: Path, architecture: str) -> No
         env={"PATH": str(commands)},
         capture_output=True,
         text=True,
+        encoding="utf-8",
         check=True,
     )
     assert result.stdout == "pixi-aarch64-unknown-linux-musl.tar.gz"
@@ -516,26 +546,30 @@ def test_linux_arm_validates_downloaded_ref_before_pixi_or_app_changes(
     commands.mkdir()
     uname = commands / "uname"
     uname.write_text(
-        f'#!/bin/sh\ncase "$1" in -s) echo Linux;; -m) echo {architecture};; esac\n'
+        f'#!/bin/sh\ncase "$1" in -s) echo Linux;; -m) echo {architecture};; esac\n',
+        encoding="utf-8",
     )
     uname.chmod(0o755)
     network_marker = tmp_path / "network-invoked"
     curl = commands / "curl"
-    curl.write_text(f"#!/bin/sh\nprintf invoked > '{network_marker}'\nexit 99\n")
+    curl.write_text(
+        f"#!/bin/sh\nprintf invoked > '{network_marker}'\nexit 99\n", encoding="utf-8"
+    )
     curl.chmod(0o755)
     pixi_marker = tmp_path / "pixi-invoked"
     if supported:
         pixi = commands / "pixi"
         pixi.write_text(
             '#!/bin/sh\nif [ "$1" = "--version" ]; then echo "pixi 0.82.0"; exit; fi\n'
-            f'printf "%s\\n" "$*" >> \'{pixi_marker}\'\n'
+            f'printf "%s\\n" "$*" >> \'{pixi_marker}\'\n',
+            encoding="utf-8",
         )
         pixi.chmod(0o755)
 
     payload = tmp_path / "payload"
     payload.mkdir()
     manifest_text = '[workspace]\nrequires-pixi = ">=0.82.0"\n' + declaration + "\n"
-    (payload / "pixi.toml").write_text(manifest_text)
+    (payload / "pixi.toml").write_text(manifest_text, encoding="utf-8")
     shutil.copy(ROOT / "uninstall.sh", payload / "uninstall.sh")
     archive = tmp_path / "source.tar.gz"
     with tarfile.open(archive, "w:gz") as tar:
@@ -546,8 +580,10 @@ def test_linux_arm_validates_downloaded_ref_before_pixi_or_app_changes(
     launcher = installation / "wgsextract"
     if existing_app:
         app.mkdir(parents=True)
-        (app / "existing-app").write_text("preserve until payload is validated")
-        launcher.write_text("existing launcher")
+        (app / "existing-app").write_text(
+            "preserve until payload is validated", encoding="utf-8"
+        )
+        launcher.write_text("existing launcher", encoding="utf-8")
     before = {
         path.relative_to(installation): path.read_bytes() if path.is_file() else None
         for path in installation.rglob("*")
@@ -573,15 +609,16 @@ def test_linux_arm_validates_downloaded_ref_before_pixi_or_app_changes(
         env=env,
         capture_output=True,
         text=True,
+        encoding="utf-8",
         timeout=10,
     )
     assert not network_marker.exists()
     assert not list(installation.glob(".source-download*"))
     if supported:
         assert result.returncode == 0, result.stderr
-        assert "install --locked" in pixi_marker.read_text()
-        assert (app / "pixi.toml").read_text() == manifest_text
-        assert launcher.read_text() != "existing launcher"
+        assert "install --locked" in pixi_marker.read_text(encoding="utf-8")
+        assert (app / "pixi.toml").read_text(encoding="utf-8") == manifest_text
+        assert launcher.read_text(encoding="utf-8") != "existing launcher"
         assert (installation / "uninstall.sh").exists()
         assert (installation / "install-manifest.json").exists()
     else:
@@ -607,14 +644,15 @@ def test_1246_upgrade_keeps_cache_creation_record_across_path_spellings(
     payload = tmp_path / "source"
     payload.mkdir()
     (payload / "pixi.toml").write_text(
-        '[workspace]\nplatforms = ["linux-64", "linux-aarch64", "osx-arm64", "osx-64"]\n'
+        '[workspace]\nplatforms = ["linux-64", "linux-aarch64", "osx-arm64", "osx-64"]\n',
+        encoding="utf-8",
     )
     shutil.copy(ROOT / "uninstall.sh", payload / "uninstall.sh")
     archive = tmp_path / "source.tar.gz"
     with tarfile.open(archive, "w:gz") as tar:
         tar.add(payload, arcname="wgsextract-cli")
     binary = tmp_path / "pixi"
-    binary.write_text("#!/bin/sh\nexit 0\n")
+    binary.write_text("#!/bin/sh\nexit 0\n", encoding="utf-8")
     binary.chmod(0o755)
     installation = tmp_path / "installation"
     cache = tmp_path / "pixi-cache"
@@ -633,6 +671,7 @@ def test_1246_upgrade_keeps_cache_creation_record_across_path_spellings(
             env={**env, "WGSEXTRACT_PIXI_CACHE_DIR": spelling},
             capture_output=True,
             text=True,
+            encoding="utf-8",
             timeout=15,
         )
         assert result.returncode == 0, result.stderr
@@ -642,6 +681,7 @@ def test_1246_upgrade_keeps_cache_creation_record_across_path_spellings(
         env={k: v for k, v in env.items() if k != "PIXI"},
         capture_output=True,
         text=True,
+        encoding="utf-8",
         timeout=15,
     )
 

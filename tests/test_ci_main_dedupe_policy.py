@@ -13,7 +13,7 @@ from tests.test_github_actions_policy import WORKFLOWS, matches_workflow_conditi
 
 
 def suite_step(name: str) -> str:
-    suite = (WORKFLOWS / "os_tests.yml").read_text()
+    suite = (WORKFLOWS / "os_tests.yml").read_text(encoding="utf-8")
     return suite.split(f"      - name: {name}\n", 1)[1].split("      - name:", 1)[0]
 
 
@@ -65,7 +65,7 @@ def test_1482_map_reads_are_limited_to_linux_pr_and_queue(
 
 
 def test_1373_daily_linux_backstop_cannot_reuse_push_coverage() -> None:
-    ubuntu = (WORKFLOWS / "ubuntu_ci.yml").read_text()
+    ubuntu = (WORKFLOWS / "ubuntu_ci.yml").read_text(encoding="utf-8")
     assert re.search(r'^  schedule:\n    - cron: "\d+ \d+ \* \* \*"', ubuntu, re.M)
     suite = ubuntu.split("\n  test-ubuntu:\n", 1)[1].split(
         "\n  test-ubuntu-balanced:", 1
@@ -73,7 +73,11 @@ def test_1373_daily_linux_backstop_cannot_reuse_push_coverage() -> None:
     # contract: latest-main regular pytest bypasses green-push reuse, and its
     # uncached pass refreshes cache while a failure retains replay evidence.
     assert "needs: nightly" not in suite
-    shared = (WORKFLOWS / "os_tests.yml").read_text().split("\n  test:\n", 1)[1]
+    shared = (
+        (WORKFLOWS / "os_tests.yml")
+        .read_text(encoding="utf-8")
+        .split("\n  test:\n", 1)[1]
+    )
     checkout = shared.split("      - name: Verify native runner architecture", 1)[0]
     assert not re.search(r"^\s+ref:", checkout, re.M)
     main = suite_step("Run Tests").split('elif [ "$REF" = refs/heads/main ]; then', 1)[
@@ -97,7 +101,11 @@ def test_1373_queue_dedupe_is_limited_to_suites_the_queue_runs() -> None:
         "if: inputs.queue-dedupe && github.event_name == 'push' && "
         "github.ref == 'refs/heads/main'" in lookup
     )
-    jobs = re.split(r"^  [\w-]+:\n", (WORKFLOWS / "pr_ci.yml").read_text(), flags=re.M)
+    jobs = re.split(
+        r"^  [\w-]+:\n",
+        (WORKFLOWS / "pr_ci.yml").read_text(encoding="utf-8"),
+        flags=re.M,
+    )
     for caller in (
         "ubuntu_ci.yml",
         "windows_ci.yml",
@@ -106,7 +114,9 @@ def test_1373_queue_dedupe_is_limited_to_suites_the_queue_runs() -> None:
     ):
         job = next(job for job in jobs if f"uses: ./.github/workflows/{caller}" in job)
         queued = "github.event_name != 'merge_group'" not in job
-        dedupes = "queue-dedupe: true" in (WORKFLOWS / caller).read_text()
+        dedupes = "queue-dedupe: true" in (WORKFLOWS / caller).read_text(
+            encoding="utf-8"
+        )
         assert dedupes is queued, caller
 
 
@@ -133,7 +143,7 @@ def test_1373_queue_dedupe_is_limited_to_suites_the_queue_runs() -> None:
 def test_1464_only_full_ubuntu_main_runs_publish_observations(
     event: str, ref: str, optional_only: bool, balanced: bool, trusted: bool
 ) -> None:
-    ubuntu = (WORKFLOWS / "ubuntu_ci.yml").read_text()
+    ubuntu = (WORKFLOWS / "ubuntu_ci.yml").read_text(encoding="utf-8")
     gate = re.search(r"main-backstop-candidate: \$\{\{ (.+) \}\}", ubuntu)
     assert gate is not None
     inputs: dict[str, str | bool] = {
@@ -181,7 +191,7 @@ def test_1464_backstop_requires_the_exact_main_ref(
         env=os.environ | {"GITHUB_REF": ref, "GITHUB_OUTPUT": output.as_posix()},
         check=True,
     )
-    assert (output.read_text().strip() if output.exists() else "") == (
+    assert (output.read_text(encoding="utf-8").strip() if output.exists() else "") == (
         "trusted=true" if trusted else ""
     )
 
@@ -200,7 +210,7 @@ def test_1464_backstop_requires_the_exact_main_ref(
 def test_1464_miss_publisher_only_considers_failed_main_backstops(
     event: str, branch: str, repository: str, conclusion: str, eligible: bool
 ) -> None:
-    source = (WORKFLOWS / "selector_misses.yml").read_text()
+    source = (WORKFLOWS / "selector_misses.yml").read_text(encoding="utf-8")
     condition = source.split("    if: >-\n", 1)[1].split("    runs-on:", 1)[0]
     contexts: dict[str, str | bool] = {
         "github.event.workflow_run.event": event,

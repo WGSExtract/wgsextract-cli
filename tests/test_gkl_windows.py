@@ -23,7 +23,7 @@ def test_windows_gatk_loads_native_utils_omp_pairhmm_and_smithwaterman(
     )  # fmt: skip
     captured = capfd.readouterr()
     log = captured.out + captured.err
-    (tmp_path / "gatk-native.log").write_text(log)
+    (tmp_path / "gatk-native.log").write_text(log, encoding="utf-8")
     assert "Intel GKL Utils loaded" in log
     assert (
         "Using the OpenMP multi-threaded AVX-accelerated native PairHMM implementation"
@@ -40,7 +40,9 @@ def test_windows_gatk_loads_native_utils_omp_pairhmm_and_smithwaterman(
     ).stdout
     (tmp_path / "decoded-body.vcf").write_bytes(body.encode("utf-8"))
     golden = Path(__file__).parent / "fixtures/gatk-linux-avx2/body.tsv"
-    assert body == golden.read_text(), "Native GATK VCF fields differ from Linux AVX2"
+    assert body == golden.read_text(encoding="utf-8"), (
+        "Native GATK VCF fields differ from Linux AVX2"
+    )
 
 
 @pytest.mark.skipif(sys.platform != "win32", reason="Native Windows launcher")
@@ -68,7 +70,7 @@ def test_native_probe_comparison_rejects_regressions(tmp_path, regression):
         row = next(row for row in records if row["kind"] == "pair")
         row["value"] = (float.fromhex(row["value"]) + 0.01).hex()
     candidate = tmp_path / "candidate.tsv"
-    with candidate.open("w", newline="") as stream:
+    with candidate.open("w", encoding="utf-8", newline="") as stream:
         writer = csv.DictWriter(stream, fieldnames=list(records[0]), delimiter="\t")
         writer.writeheader()
         writer.writerows(records)

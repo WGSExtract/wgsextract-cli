@@ -15,10 +15,11 @@ from scripts.server_transport_typescript import (
     result_typescript,
     typescript_records,
 )
+from tests.htslib_helpers import needs_htslib, needs_tools, sam_to_bam, snp_sample
 from tests.server_helpers import Mcp, _serve
 from wgsextract_cli.core.output_schema import Constraints
 from wgsextract_cli.server.http_api import openapi_document
-from wgsextract_cli.server.job_record import Job
+from wgsextract_cli.server.job_record import Job, save_record
 
 ROOT = Path(__file__).resolve().parents[1]
 SCHEMAS = ROOT / "src/wgsextract_cli/assets/schemas"
@@ -72,6 +73,44 @@ def validate(value: object, name: str) -> None:
     schema["$ref"] = f"#/$defs/{name}"
     Draft202012Validator.check_schema(schema)
     Draft202012Validator(schema).validate(value)
+
+
+@needs_htslib
+@pytest.mark.parametrize(
+    ("problem", "code", "repair"),
+    [
+        ("index", "index_missing", "bam/index"),
+        ("reference", "reference_missing", "ref/library-list"),
+    ],
+)
+def test_2003_failed_calls_report_allowlisted_repair_without_running_it(
+    tmp_path: Path, problem: str, code: str, repair: str
+) -> None:
+    sample = snp_sample(tmp_path / "input")
+    index = Path(f"{sample.bam}.bai")
+    if problem == "index":
+        index.unlink()
+    request = {
+        "input": sample.bam,
+        "ref": sample.ref if problem == "index" else str(tmp_path / "missing.fa"),
+        "outdir": str(tmp_path / "output"),
+        "region": "chr1:500-2500",
+        "threads": 1,
+    }
+    with _serve(tmp_path, [tmp_path]) as client:
+        status, job = client.request("POST", "/ops/vcf/snp?wait=30", request)
+        assert (status, job["status"]) == (200, "failed")
+        status, result = client.request("GET", f"/jobs/{job['id']}")
+        assert status == 200
+        error = result["error"]
+        validate(error, "JobError")
+        assert (error["code"], error["repair_op"]) == (code, repair)
+        assert result["result"]["error"]["code"] == code
+        assert "repair_op" not in result["result"]["error"]
+        assert client.request("GET", f"/ops/{repair}")[0] == 200
+        assert len(client.request("GET", "/jobs")[1]["jobs"]) == 1
+        if problem == "index":
+            assert not index.exists()
 
 
 def test_929_checked_in_response_and_writer_schemas_do_not_drift() -> None:
@@ -131,6 +170,166 @@ def test_1537_gui_transport_follows_openapi_response_fields(tmp_path: Path) -> N
     assert "reviewed?: boolean;" in render_typescript(document)
 
 
+def test_2006_served_realign_schema_groups_fields_without_changing_validation(
+    tmp_path: Path,
+) -> None:
+    with _serve(tmp_path, [tmp_path]) as client:
+        status, payload = client.request("GET", "/ops/realign")
+    assert status == 200
+    schema = payload["params"]
+    assert [group["id"] for group in schema["x-ui-groups"]][:3] == [
+        "essentials",
+        "aligner",
+        "resources",
+    ]
+    assert schema["properties"]["aligner"]["x-ui-group"] == "aligner"
+    assert schema["properties"]["prefer_native_gpu"]["x-ui-advanced"] is True
+    validator = Draft202012Validator(schema)
+    assert validator.is_valid({"input": "/example/a.bam"})
+    assert not validator.is_valid({"input": "/example/a.bam", "aligner": "unknown"})
+    assert not validator.is_valid({"aligner": "auto"})
+
+
+def test_1996_compute_capabilities_require_auth_and_only_expose_capabilities(
+    tmp_path: Path,
+) -> None:
+    with _serve(tmp_path, [tmp_path]) as client:
+        assert client.request("GET", "/system", token=None)[0] == 401
+        status, body = client.request("GET", "/system")
+    assert status == 200
+    validate(body, "Capabilities")
+    assert set(body) == {"architecture", "logical_cpus", "memory_bytes", "gpu"}
+
+
+@needs_tools("samtools")
+def test_1998_stat_estimate_checks_inputs_without_preparing_output_or_job(
+    tmp_path: Path,
+) -> None:
+    allowed = tmp_path / "allowed"
+    allowed.mkdir()
+    reads = allowed / "sample.bam"
+    sam_to_bam(
+        [
+            "@HD\tVN:1.6\tSO:unsorted",
+            "@SQ\tSN:1\tLN:1000",
+            "later\t0\t1\t20\t60\t4M\t*\t0\t0\tACGT\tIIII",
+            "earlier\t0\t1\t10\t60\t4M\t*\t0\t0\tACGT\tIIII",
+        ],
+        reads,
+    )
+    out = allowed / "new-output"
+    params = {"input": str(reads), "outdir": str(out), "threads": 1}
+    body = {"op": "bam/sort", "params": params}
+    with _serve(tmp_path, [allowed]) as client:
+        assert client.request("POST", "/estimate", body, token=None)[0] == 401
+        status, estimate = client.request("POST", "/estimate", body)
+        assert status == 200
+        validate(estimate, "Estimate")
+        assert estimate["ready"] and estimate["steps"]
+        assert estimate["output_bytes"] > 0 and estimate["temp_bytes"] > 0
+        assert estimate["memory_bytes"] is None
+        assert client.request("GET", "/jobs")[1]["jobs"] == []
+        assert not out.exists()
+        status, job = client.request("POST", "/ops/bam/sort?wait=60", params)
+        assert (status, job["status"]) == (200, "succeeded"), job
+        assert (out / "sample_sorted.bam").is_file()
+        params["input"] = str(tmp_path / "outside.bam")
+        assert client.request("POST", "/estimate", body)[1]["error"]["code"] == (
+            "path_not_allowed"
+        )
+        body["op"] = "bam/unindex"
+        body["params"] = {"input": str(reads)}
+        assert client.request("POST", "/estimate", body)[1]["error"]["code"] == (
+            "destructive"
+        )
+
+
+def test_2003_preflight_reports_stable_reference_and_index_diagnostics(
+    tmp_path: Path,
+) -> None:
+    reads = tmp_path / "sample.bam"
+    reads.touch()
+    with _serve(tmp_path, [tmp_path]) as client:
+        status, missing = client.request(
+            "POST",
+            "/estimate",
+            {
+                "op": "realign",
+                "params": {"input": str(reads), "ref": str(tmp_path / "missing.fa")},
+            },
+        )
+        assert status == 200 and not missing["ready"]
+        assert missing["diagnostics"][0]["code"] == "missing_reference"
+        status, unindexed = client.request(
+            "POST",
+            "/estimate",
+            {"op": "info/coverage-sample", "params": {"input": str(reads)}},
+        )
+        assert status == 200
+        assert unindexed["diagnostics"][0]["repair_op"] == "bam/index"
+        assert unindexed["diagnostics"][0]["code"] == "alignment_index_not_found"
+
+
+def test_2003_filter_preflight_checks_the_effective_vcf_input(tmp_path: Path) -> None:
+    missing = tmp_path / "missing.vcf"
+    vcf = tmp_path / "calls.vcf"
+    vcf.write_text("##fileformat=VCFv4.2\n", encoding="utf-8")
+    with _serve(tmp_path, [tmp_path]) as client:
+        for params, code in (
+            ({}, "missing_input"),
+            ({"vcf_input": str(missing)}, "input_unavailable"),
+        ):
+            status, result = client.request(
+                "POST", "/estimate", {"op": "vcf/filter", "params": params}
+            )
+            assert status == 200 and not result["ready"]
+            assert result["diagnostics"][0]["code"] == code
+        status, result = client.request(
+            "POST",
+            "/estimate",
+            {
+                "op": "vcf/filter",
+                "params": {"vcf_input": str(vcf), "input": str(missing)},
+            },
+        )
+        assert status == 200 and result["ready"]
+        assert client.request("GET", "/jobs")[1]["jobs"] == []
+
+
+def test_2003_trio_preflight_honors_the_proband_override(tmp_path: Path) -> None:
+    child = tmp_path / "child.bam"
+    child.touch()
+    request = {
+        "op": "vcf/trio",
+        "params": {"proband": str(child), "vcf_input": str(tmp_path / "unused.vcf")},
+    }
+    with _serve(tmp_path, [tmp_path]) as client:
+        status, result = client.request("POST", "/estimate", request)
+        assert status == 200 and result["ready"]
+        child.unlink()
+        status, result = client.request("POST", "/estimate", request)
+        assert status == 200 and not result["ready"]
+        assert result["diagnostics"][0]["field"] == "proband"
+
+
+def test_1998_realign_preflight_uses_the_actual_output_profile(tmp_path: Path) -> None:
+    reads = tmp_path / "sample.bam"
+    reads.write_bytes(b"stat-only planning input\n" * 1000)
+    with _serve(tmp_path, [tmp_path]) as client:
+        base = {"input": str(reads)}
+        status, bam = client.request(
+            "POST", "/estimate", {"op": "realign", "params": base}
+        )
+        assert status == 200 and bam["ready"] and bam["steps"]
+        status, cram = client.request(
+            "POST",
+            "/estimate",
+            {"op": "realign", "params": {**base, "output_profile": "archive"}},
+        )
+    assert status == 200 and cram["ready"]
+    assert 0 < cram["output_bytes"] < bam["output_bytes"]
+
+
 @pytest.mark.parametrize("full", [False, True])
 def test_929_job_projections_preserve_omission_and_extension_data(full: bool) -> None:
     job = Job("example", "info", "query", {"input": "sample.bam"})
@@ -187,6 +386,7 @@ def test_929_http_response_schemas_match_live_discovery_and_errors(
             ("/ops", "Operations"),
             ("/ops/info", "OperationDescription"),
             ("/jobs", "Jobs"),
+            ("/jobs?detail=1", "DetailedJobs"),
         ):
             status, body = client.request("GET", route)
             assert status == 200
@@ -202,6 +402,36 @@ def test_929_http_response_schemas_match_live_discovery_and_errors(
         assert status == 200
         validate(body, "VariantPage")
         assert body["rows"] == [{"chrom": "chr1", "pos": 100, "gene": "BRCA1"}]
+
+
+def test_2000_bulk_details_keep_result_counts_without_copying_manifests(
+    tmp_path: Path,
+) -> None:
+    job = Job(
+        id="finished-example",
+        op="example-genome/list",
+        kind="query",
+        params={"target_root": str(tmp_path)},
+        status="succeeded",
+        result={
+            "status": "ok",
+            "outputs": [{"path": str(tmp_path / "output.tsv")}],
+            "warnings": [{"code": "example_warning"}],
+        },
+    )
+    saved = tmp_path / "state" / "jobs"
+    saved.mkdir(parents=True)
+    save_record(saved, job.record())
+    with _serve(tmp_path, [tmp_path]) as client:
+        _, compact = client.request("GET", "/jobs")
+        status, detailed = client.request("GET", "/jobs?detail=1&status=succeeded")
+        assert status == 200
+        validate(detailed, "DetailedJobs")
+        assert "output_count" not in compact["jobs"][0]
+        (row,) = detailed["jobs"]
+        assert row["id"] == job.id and row["output_count"] == row["warning_count"] == 1
+        assert "params" not in row and "result" not in row
+        assert client.request("GET", "/jobs?detail=1&status=failed")[1]["jobs"] == []
 
 
 def test_1023_variant_pages_with_acmg_classes_carry_the_research_disclaimer(

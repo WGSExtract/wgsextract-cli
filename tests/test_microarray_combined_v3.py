@@ -41,14 +41,14 @@ def _install_classic_v3_templates(
         assert fmt is not None
         suffix = fmt["suffix"]
         parts = int(fmt.get("parts", 1))
-        (head / f"{name}{suffix}").write_text("# header\n")
+        (head / f"{name}{suffix}").write_text("# header\n", encoding="utf-8")
         content = overrides.get(name, "")
         if parts > 1:
-            (body / f"{name}_1{suffix}").write_text(content)
+            (body / f"{name}_1{suffix}").write_text(content, encoding="utf-8")
             for idx in range(2, parts + 1):
-                (body / f"{name}_{idx}{suffix}").write_text("")
+                (body / f"{name}_{idx}{suffix}").write_text("", encoding="utf-8")
         else:
-            (body / f"{name}{suffix}").write_text(content)
+            (body / f"{name}{suffix}").write_text(content, encoding="utf-8")
     chain = root / "hg18ToHg19.over.chain.gz"
     chain.write_bytes(gzip.compress(_HG18_CHAIN.encode()))
     return str(chain)
@@ -63,19 +63,20 @@ def test_combined_v3_filters_combinedkit_v5_to_classic_templates(tmp_path):
         {"23andMe_V3": "rsV3Name\t1\t100\nrsShared\t1\t200\n"},
     )
     body = tmp_path / "microarray/raw_file_templates/body"
-    (body / "MyHeritage_V3.csv").write_text("rsV5Only\t1\t300\n")
+    (body / "MyHeritage_V3.csv").write_text("rsV5Only\t1\t300\n", encoding="utf-8")
 
     kit_v5 = tmp_path / "sample_CombinedKit.txt"
     kit_v5.write_text(
         "# rsid\tchromosome\tposition\tgenotype\n"
         "rsV2Name\t1\t100\tAG\n"
         "rsShared\t1\t200\tCC\n"
-        "rsV5Only\t1\t300\tTT\n"
+        "rsV5Only\t1\t300\tTT\n",
+        encoding="utf-8",
     )
     out_v3 = tmp_path / "sample_CombinedKit_v3.txt"
     tally = convert_to_combined_v3(str(kit_v5), str(out_v3), str(tmp_path), chain)
 
-    assert out_v3.read_text().splitlines() == [
+    assert out_v3.read_text(encoding="utf-8").splitlines() == [
         "# rsid\tchromosome\tposition\tgenotype",
         "rsV3Name\t1\t100\tAG",
         "rsShared\t1\t200\tCC",
@@ -94,7 +95,7 @@ def test_combined_v3_filters_combinedkit_v5_to_classic_templates(tmp_path):
         chain,
         rejected_ids={"rsV3Name"},
     )
-    assert out_masked.read_text().splitlines() == [
+    assert out_masked.read_text(encoding="utf-8").splitlines() == [
         "# rsid\tchromosome\tposition\tgenotype",
         "rsV3Name\t1\t100\t--",
         "rsShared\t1\t200\tCC",
@@ -119,7 +120,8 @@ def test_combined_v3_resolve_rsids_and_offline_chain_lookup(tmp_path):
     kit_v5.write_text(
         "# rsid\tchromosome\tposition\tgenotype\n"
         "rsUnlistedV5\t1\t100\tAG\n"
-        "rsKept\t1\t200\tCC\n"
+        "rsKept\t1\t200\tCC\n",
+        encoding="utf-8",
     )
     out_v3 = tmp_path / "sample_CombinedKit_v3.txt"
     tally = convert_to_combined_v3(
@@ -129,7 +131,7 @@ def test_combined_v3_resolve_rsids_and_offline_chain_lookup(tmp_path):
         chain,
         identity=MicroarrayIdentity(resolve_rsids=True),
     )
-    assert out_v3.read_text().splitlines() == [
+    assert out_v3.read_text(encoding="utf-8").splitlines() == [
         "# rsid\tchromosome\tposition\tgenotype",
         f"{retired}\t1\t100\t--",
         "rsKept\t1\t200\tCC",
@@ -200,7 +202,9 @@ def test_stale_v03_delta_falls_through_to_packaged_templates(tmp_path):
 
     body = tmp_path / "microarray/raw_file_templates/body"
     body.mkdir(parents=True)
-    with gzip.open(body / "Ancestry_V2cd.txt.delta.gz", "wt") as handle:
+    with gzip.open(
+        body / "Ancestry_V2cd.txt.delta.gz", "wt", encoding="utf-8"
+    ) as handle:
         handle.write("#base\tAncestry_V2_2021\n=1\n")
 
     fmt = get_template_format("Ancestry_V2cd")
@@ -221,7 +225,9 @@ def test_combined_v3_requires_hg18_chain_when_affy_template_present(tmp_path):
     )
 
     kit_v5 = tmp_path / "sample_CombinedKit.txt"
-    kit_v5.write_text("# rsid\tchromosome\tposition\tgenotype\nrs1\t1\t100\tAA\n")
+    kit_v5.write_text(
+        "# rsid\tchromosome\tposition\tgenotype\nrs1\t1\t100\tAA\n", encoding="utf-8"
+    )
     out_v3 = tmp_path / "sample_CombinedKit_v3.txt"
 
     with pytest.raises(WGSExtractError, match="hg18ToHg19.over.chain.gz"):
@@ -238,7 +244,9 @@ def test_combined_v3_rejects_incomplete_template_installation(tmp_path):
         skip={"LDNA_V2"},
     )
     kit_v5 = tmp_path / "sample_CombinedKit.txt"
-    kit_v5.write_text("# rsid\tchromosome\tposition\tgenotype\nrs1\t1\t100\tAA\n")
+    kit_v5.write_text(
+        "# rsid\tchromosome\tposition\tgenotype\nrs1\t1\t100\tAA\n", encoding="utf-8"
+    )
     out_v3 = tmp_path / "sample_CombinedKit_v3.txt"
 
     with pytest.raises(WGSExtractError, match=r"LDNA_V2.*ref bootstrap"):
