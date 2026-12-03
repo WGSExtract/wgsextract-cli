@@ -7,11 +7,14 @@
   import GenomeTable from "./GenomeTable.svelte";
   import Convert from "./guided/Convert.svelte";
   import { isActive, watchConversion, type ConvertSubmission, type JobStatus } from "./guided/convert-jobs.ts";
+  import type { FollowUp } from "./guided/verification.ts";
   import Ancestry from "./guided/Ancestry.svelte";
   import type { AncestryRun } from "./guided/ancestry-jobs.ts";
   import References from "./references/References.svelte";
   import JobResult from "./jobs/JobResult.svelte";
   import JobsPage from "./jobs/JobsPage.svelte";
+  import StatesPage from "./jobs/StatesPage.svelte";
+  import { statesText } from "./jobs/states.ts";
   import { active, createJobsApi } from "./jobs/api.ts";
   import { createJobsStore } from "./jobs/store.svelte.ts";
   import { jobsText } from "./jobs/text.ts";
@@ -21,7 +24,7 @@
   import { guidedRoute } from "./guided/operations.ts";
   import LibraryDialog from "./LibraryDialog.svelte";
   import { changeVisibility, LibraryError, type LibraryAction } from "./library-edit.ts";
-  import { diskSize, readLibrary, watchJob, type Disk, type GenomeFile, type JobUpdate, type Person } from "./library.ts";
+  import { diskSize, readDisks, readLibrary, watchJob, type Disk, type GenomeFile, type JobUpdate, type Person } from "./library.ts";
   import { text } from "./strings.ts";
   import DesktopAccess from "./routes/access/DesktopAccess.svelte";
   import { accessText } from "./routes/access/text.ts";
@@ -51,6 +54,7 @@
   let undoBusy = $state(false);
   let undoError = $state("");
   let disks: Disk[] = $state([]);
+  let disksStale = $state(false);
   let progress: Record<string, JobUpdate> = $state({});
   let loadState: "loading" | "error" | "unavailable" | "ready" = $state("loading");
   let desktopSettings = $state<DesktopSettings>();
@@ -82,6 +86,7 @@
   const convert = $derived(/^convert(?:\/([^/]+))?$/.exec(route));
   const convertPerson = $derived(people.find((person) => encodeURIComponent(person.id) === convert?.[1]));
   const conversions = new SvelteMap<string, ConvertSubmission>();
+  const conversionFollowUps = new SvelteMap<string, FollowUp>();
   const conversionWatchers = new SvelteMap<string, () => void>();
   const refreshedFor = new SvelteSet<string>();
 
@@ -115,7 +120,8 @@
   const ancestryPerson = $derived(people.find((person) => encodeURIComponent(person.id) === ancestry?.[1]));
   const ancestryRuns = new SvelteMap<string, AncestryRun>();
   const jobId = $derived(/^jobs\/([A-Za-z0-9-]+)$/.exec(route)?.[1]);
-  const jobsRoute = $derived(route === "jobs" || jobId !== undefined);
+  const statesRoute = $derived(route === "states");
+  const jobsRoute = $derived(route === "jobs" || jobId !== undefined || statesRoute);
   const jobsApi = createJobsApi(demo, localToken);
   const jobs = createJobsStore(jobsApi);
   const activeJobs = $derived(jobs.disconnected ? 0 : [...jobs.jobs.values()].filter(active).length);
@@ -140,7 +146,7 @@
   $effect(() => {
     document.documentElement.dataset.theme = theme === "system" ? (systemDark ? "dark" : "light") : theme;
     const title = route === "setup" ? settingsText.setup : route === "install" ? settingsText.tools :
-      settings ? text.settings : references ? text.references : jobsRoute ? text.jobs : tools ? text.allTools :
+      settings ? text.settings : references ? text.references : statesRoute ? statesText.title : jobsRoute ? text.jobs : tools ? text.allTools :
         guided ? text.dnaTest : ancestry ? text.ancestry : learn ? text.learn :
           access ? accessText[access].title : convert ? text.convert : adding ? text.add : selection?.name ?? text.library;
     document.title = `${title} · ${text.title}`;
@@ -190,6 +196,7 @@
         return;
       }
       ({ people, unassigned, unlisted, version, disks } = library);
+      disksStale = false;
       loadState = "ready";
       const jobs = new Set(library.people.flatMap((person) => person.files).concat(library.unassigned)
         .flatMap((file) => file.status === "being_made" && file.job ? [file.job] : []));
@@ -260,6 +267,25 @@
     } finally { undoBusy = false; }
   }
 
+  async function refreshDisks() {
+    if (route !== "library" || loadState !== "ready" || document.hidden) return;
+    try {
+      disks = await readDisks(AbortSignal.any([scope.signal, AbortSignal.timeout(3_000)]));
+      disksStale = false;
+    } catch {
+      if (!scope.signal.aborted) disksStale = true;
+    }
+  }
+
+  function diskBudget(disk: Disk) {
+    if (disk.reserved_gb === null) {
+      return disk.known_reserved_gb > 0
+        ? text.diskSomeEstimated(diskSize(disk.known_reserved_gb))
+        : text.diskBudgetUnknown;
+    }
+    return disk.reserved_gb > 0 ? text.diskBudget(diskSize(disk.reserved_gb)) : "";
+  }
+
   onMount(() => {
     theme = readTheme();
     jobs.start();
@@ -282,7 +308,9 @@
     if (!demo) window.addEventListener(updateEvent, checkForUpdates);
     void load();
     if (!demo) void loadDesktop(true);
+    const diskTimer = setInterval(() => void refreshDisks(), 5_000);
     return () => {
+      clearInterval(diskTimer);
       scope.abort();
       jobs.dispose();
       for (const stop of watchers.values()) stop();
@@ -314,7 +342,9 @@
     {#if references}
       <References {demo} />
     {:else if jobId}
-      <JobResult id={jobId} api={jobsApi} />
+      <JobResult id={jobId} api={jobsApi} onConversionChanged={refreshAfterConversion} />
+    {:else if statesRoute}
+      <StatesPage store={jobs} synthetic={demo && !__WGSE_REAL_PREVIEW__} />
     {:else if jobsRoute}
       <JobsPage store={jobs} api={jobsApi} {demo} />
     {:else if tools}
@@ -342,7 +372,7 @@
         {/if}
       {:else}
         {#key route}
-          <Convert person={convertPerson} submissions={conversions} {trackConversion} />
+          <Convert person={convertPerson} submissions={conversions} followUps={conversionFollowUps} {trackConversion} />
         {/key}
       {/if}
     {:else if access}
@@ -470,12 +500,18 @@
             </ul>
           </details>
         {/if}
-        {#if !selection && disks.length}
-          <p class="disk-note">{disks.map((disk) => text.freeOn(diskSize(disk.free_gb), disk.name)).join(" · ")}</p>
-        {/if}
         {#if editor}
           <LibraryDialog {...editor} cancel={dismissEditor} reload={refreshLibrary} saved={edited} />
         {/if}
+      {/if}
+      {#if loadState === "ready" && route === "library" && disks.length}
+        <ul class="disk-note" aria-label={text.diskSpace}>
+          {#each disks as disk (disk.id)}
+            {@const budget = diskBudget(disk)}
+            <li>{text.freeOn(diskSize(disk.free_gb), disk.name)}{budget ? ` · ${budget}` : ""}</li>
+          {/each}
+        </ul>
+        {#if disksStale}<p class="disk-note">{text.diskEstimateStale}</p>{/if}
       {/if}
     {/if}
   </main>

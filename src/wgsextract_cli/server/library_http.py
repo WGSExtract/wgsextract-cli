@@ -45,7 +45,10 @@ def _library(http: Handler, match: re.Match[str], query: dict[str, list[str]]) -
 def _disks(http: Handler, match: re.Match[str], query: dict[str, list[str]]) -> None:
     from .library import list_disks
 
-    http._send_json(200, list_disks(http.server.guard))
+    server = http.server
+    http._send_json(
+        200, list_disks(server.guard, *server.manager.disk_reservations.snapshot())
+    )
 
 
 def _browse(http: Handler, match: re.Match[str], query: dict[str, list[str]]) -> None:

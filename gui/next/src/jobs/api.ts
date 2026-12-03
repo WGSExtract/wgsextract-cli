@@ -1,3 +1,6 @@
+import { desktopFetch } from "../desktop-api.ts";
+import { readDownloadConsent, type DownloadConsent } from "./consent.ts";
+
 export type JobStatus = "queued" | "running" | "succeeded" | "failed" | "cancelled" | "interrupted";
 
 export interface Progress {
@@ -23,6 +26,7 @@ export interface Job {
   op: string;
   status: JobStatus;
   kind?: "job" | "query";
+  lane?: "download";
   created: string;
   started?: string;
   finished?: string;
@@ -56,25 +60,33 @@ export function fraction(progress: Progress | undefined) {
 
 export function groupJobs(jobs: Job[]) {
   const ordered = [...jobs].sort((a, b) => a.created.localeCompare(b.created));
+  const analysis = ordered.filter((job) => job.lane !== "download");
+  const downloads = ordered.filter((job) => job.lane === "download");
   const handled = new Set(jobs.flatMap((job) => job.rerun_of ? [job.rerun_of] : []));
   const needsAttention = (job: Job) =>
     (job.status === "failed" || job.status === "interrupted") && !handled.has(job.id);
   return {
-    running: ordered.filter((job) => job.status === "running"),
-    queued: ordered.filter((job) => job.status === "queued"),
-    attention: ordered.filter(needsAttention).reverse(),
-    history: ordered.filter((job) => !active(job) && !needsAttention(job)).reverse().slice(0, 50),
+    running: analysis.filter((job) => job.status === "running"),
+    queued: analysis.filter((job) => job.status === "queued"),
+    downloads: [
+      ...downloads.filter(active),
+      ...downloads.filter((job) => !active(job)).reverse().slice(0, 50),
+    ],
+    attention: analysis.filter(needsAttention).reverse(),
+    history: analysis.filter((job) => !active(job) && !needsAttention(job)).reverse().slice(0, 50),
   };
 }
 
 export class JobRequestError extends Error {
   readonly status: number;
   readonly code?: string;
+  readonly consent?: DownloadConsent;
 
-  constructor(status: number, code?: string) {
+  constructor(status: number, code?: string, consent?: DownloadConsent) {
     super(`Job request failed: ${status}`);
     this.status = status;
     this.code = code;
+    this.consent = consent;
   }
 }
 
@@ -93,11 +105,7 @@ export function createJobsApi(demo: boolean, getToken: () => string) {
         ...(lastEventId !== undefined ? { "last-event-id": String(lastEventId) } : {}),
       },
     });
-    if (!response.ok) {
-      const problem = await response.json().catch(() => undefined) as { error?: Diagnostic } | undefined;
-      throw new JobRequestError(response.status, problem?.error?.code);
-    }
-    return response;
+    return checked(response);
   }
 
   return {
@@ -115,8 +123,14 @@ export function createJobsApi(demo: boolean, getToken: () => string) {
     async cancel(id: string) {
       return send(path(id), "DELETE");
     },
-    async rerun(id: string, resume: boolean): Promise<Job> {
-      return (await send(`${path(id)}/rerun${resume ? "?resume=1" : ""}`, "POST")).json();
+    async rerun(id: string, resume: boolean, approval?: string): Promise<Job> {
+      const response = await desktopFetch(`/v1/jobs${path(id)}/rerun`, {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        signal: typeof AbortSignal.timeout === "function" ? AbortSignal.timeout(20_000) : undefined,
+        body: JSON.stringify({ resume, approval }),
+      });
+      return (await checked(response)).json();
     },
     async follow(id: string, signal: AbortSignal, update: (event: StreamUpdate) => void, after?: number) {
       const response = await send(`${path(id)}/events`, "GET", signal, after);
@@ -142,6 +156,14 @@ export function createJobsApi(demo: boolean, getToken: () => string) {
       }
     },
   };
+}
+
+async function checked(response: Response) {
+  if (!response.ok) {
+    const problem = await response.json().catch(() => undefined) as { error?: Diagnostic; consent?: unknown } | undefined;
+    throw new JobRequestError(response.status, problem?.error?.code, readDownloadConsent(problem?.consent));
+  }
+  return response;
 }
 
 export type JobsApi = ReturnType<typeof createJobsApi>;

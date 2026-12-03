@@ -131,6 +131,9 @@ def _run(args: argparse.Namespace) -> None:
         65535,
     )
     max_jobs = _option_int(args.max_jobs, configured.server_max_jobs, "--max-jobs", 1)
+    max_downloads = _option_int(
+        args.max_downloads, configured.server_max_downloads, "--max-downloads", 1
+    )
 
     from wgsextract_cli.server.operations import PathGuard
 
@@ -159,6 +162,7 @@ def _run(args: argparse.Namespace) -> None:
         jobs,
         config_path=get_config_path(),
         max_jobs=max_jobs,
+        max_downloads=max_downloads,
         debug=bool(getattr(args, "debug", False)),
         # A read-only MCP session saves nothing, whatever config.toml says.
         card=False
@@ -392,6 +396,7 @@ def _announce(
     if client_job_ids:
         address["client_job_ids"] = True
         address["offline_job_rerun"] = True
+        address["guarded_job_rerun"] = True
         address["concurrent_job_events"] = concurrent_job_events
     if reference_removal:
         address["reference_removal"] = True

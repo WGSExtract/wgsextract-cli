@@ -15,6 +15,7 @@ from wgsextract_cli.core.sample_state import WorkspaceState
 from wgsextract_cli.core.sample_workspace import SampleWorkspace
 from wgsextract_cli.core.sample_workspace_format import WORKSPACE_FILE, read_workspace
 
+from .disk_reservations import DiskAmount, VolumeKey, VolumeLookup
 from .operations import PathGuard
 from .transport import LibraryDisk, LibraryDisks, LibraryFile, LibraryPerson
 
@@ -249,22 +250,33 @@ def scan_library(
     )
 
 
-def list_disks(guard: PathGuard) -> LibraryDisks:
+def list_disks(
+    guard: PathGuard, reservations: dict[VolumeKey, DiskAmount], unspecified: DiskAmount
+) -> LibraryDisks:
     disks: list[LibraryDisk] = []
+    seen: set[VolumeKey] = set()
+    volumes = VolumeLookup()
     for root in guard.roots:
         if not guard.allows(root):
+            continue
+        device = volumes.of(root)
+        if device is None or device in seen:
             continue
         try:
             usage = shutil.disk_usage(root)
         except OSError:
             continue
+        seen.add(device)
+        amount = reservations.get(device, DiskAmount()) + unspecified
         disks.append(
             LibraryDisk(
                 id=_id(root),
                 name=str(root),
                 free_bytes=usage.free,
                 total_bytes=usage.total,
-                reserved_bytes=0,
+                reserved_bytes=amount.total,
+                known_reserved_bytes=amount.known,
+                unestimated_jobs=amount.unknown_jobs,
             )
         )
     return LibraryDisks(disks=disks)

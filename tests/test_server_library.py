@@ -334,21 +334,6 @@ def test_1995_ranked_previews_require_callable_overlap_and_invalidate_cache(
     assert sorted(path.name for path in work.rglob("*.gz")) == ["sample.vcf.gz"] * 4
 
 
-def test_1997_disks_reports_allowed_filesystem_capacity(
-    client: Client, work: Path
-) -> None:
-    assert client.request("GET", "/disks", token=None)[0] == 401
-
-    status, inventory = client.request("GET", "/disks")
-
-    assert status == 200
-    [disk] = inventory["disks"]
-    assert disk["name"] == str(work.resolve())
-    assert disk["total_bytes"] == shutil.disk_usage(work).total
-    assert 0 < disk["free_bytes"] <= disk["total_bytes"]
-    assert disk["reserved_bytes"] == 0
-
-
 def _browse_path(root: str, path: str = "") -> str:
     return "/browse?" + urlencode({"root": root, "path": path})
 

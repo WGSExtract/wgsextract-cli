@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { decodeEvent, fraction, groupJobs, type Job } from "../src/jobs/api.ts";
+import { summarizeStates } from "../src/jobs/states.ts";
 
 test("Jobs keeps unexplained failures separate from attempts already rerun (#2000)", () => {
   const examples: Pick<Job, "id" | "status" | "rerun_of">[] = [
@@ -27,4 +28,32 @@ test("A replayed measured step advances the bar, but a job boundary does not (#2
   assert.equal(fraction(event.progress), 0.6);
   assert.equal(fraction({ stage: "start", fraction: 0 }), undefined);
   assert.equal(fraction({ step: "index" }), undefined);
+});
+
+test("Downloads stay separate from analysis regardless of status (#2002)", () => {
+  const jobs: Job[] = [
+    { id: "local", op: "ref/index", status: "running", created: "2026-01-01" },
+    { id: "paused", op: "ref/library", lane: "download", status: "cancelled", created: "2026-01-01" },
+    { id: "fetch", op: "ref/library", lane: "download", status: "running", created: "2026-01-02" },
+    { id: "missing", op: "ref/clinvar", lane: "download", status: "failed", created: "2026-01-03" },
+  ];
+  const groups = groupJobs(jobs);
+  assert.deepEqual(groups.running.map((job) => job.id), ["local"]);
+  assert.deepEqual(groups.downloads.map((job) => job.id), ["fetch", "missing", "paused"]);
+  assert.deepEqual([...groups.queued, ...groups.history, ...groups.attention], []);
+});
+
+test("States chooses the most recent outcome, not the most recently submitted job", () => {
+  const jobs: Job[] = [
+    { id: "earlier-start", op: "ref/library", status: "failed", created: "2026-01-01", finished: "2026-01-05" },
+    { id: "later-start", op: "ref/index", status: "failed", created: "2026-01-02", finished: "2026-01-03" },
+    { id: "same-finish", op: "ref/gtex", status: "failed", created: "2026-01-03", finished: "2026-01-05" },
+    { id: "still-going", op: "ref/index", status: "running", created: "2026-01-03" },
+  ];
+  const states = summarizeStates(jobs);
+  assert.equal(states.get("failed")?.latest.finished, "2026-01-05");
+  assert.equal(states.get("failed")?.tied, 2);
+  assert.equal(states.get("failed")?.count, 3);
+  assert.equal(states.get("running")?.latest.id, "still-going");
+  assert.equal(states.has("succeeded"), false);
 });

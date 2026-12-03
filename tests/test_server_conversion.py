@@ -20,7 +20,7 @@ from wgsextract_cli.core.dependencies import get_tool_path
 from wgsextract_cli.core.execution_context import bound
 from wgsextract_cli.core.utils import run_command
 
-pytestmark = needs_htslib
+pytestmark = [needs_htslib, pytest.mark.shared_fake_data]
 
 
 def test_1992_guided_convert_runs_offline_without_replacing_its_source(
@@ -150,6 +150,44 @@ def _convert(client, source, ref, op="bam/to-cram", **options):
 
 def _verify(client, conversion):
     return _job(client, "bam/verify-conversion", conversion_job_id=conversion["id"])
+
+
+@pytest.mark.parametrize("enabled", [False, True])
+def test_guided_convert_reads_effective_move_opt_in_from_the_real_server(
+    tmp_path, alignment, enabled
+):
+    bam, ref = alignment
+    with _serve(tmp_path, [tmp_path], allow_destructive=enabled) as client:
+        conversion = _convert(client, bam, ref)
+        verification = _verify(client, conversion)
+        status, job = client.request("GET", f"/jobs/{verification['id']}")
+        assert status == 200 and job["op"] == "bam/verify-conversion"
+        receipt = job["result"]["details"]["verification"]
+        assert receipt["conversion_job_id"] == conversion["id"]
+        assert receipt["removable"] is True
+        assert receipt["reference"] == str(ref)
+        assert receipt["records"] == 3
+        assert Path(receipt["index"]["path"]).is_file()
+        endpoint = "/ops/bam/remove-source"
+        status, capability = client.request("GET", endpoint)
+        assert status == 200 and capability["destructive_allowed"] is enabled
+        status, outcome = client.request(
+            "POST",
+            f"{endpoint}?wait=60",
+            {"verification_job_id": verification["id"], "confirmed": True},
+        )
+        if enabled:
+            assert status == 200 and outcome["status"] == "succeeded"
+            recovery = Path(outcome["result"]["details"]["removal"]["recovery_path"])
+            assert recovery.parent.parent == bam.parent
+            assert not bam.exists()
+            recovery.rename(bam)
+        else:
+            assert status == 403 and outcome["error"]["code"] == "destructive"
+        assert (
+            hashlib.sha256(bam.read_bytes()).hexdigest()
+            == receipt["source"][0]["sha256"]
+        )
 
 
 def test_2005_verified_roundtrip_preserves_read_groups_and_moves_only_confirmed_source(

@@ -7,6 +7,7 @@ export function createJobsStore(api: JobsApi) {
   const streams = new SvelteMap<string, AbortController>();
   const last = new SvelteMap<string, number>();
   const scope = new AbortController();
+  let snapshot = $state.raw<readonly Job[]>([]);
   let loading = $state(true);
   let disconnected = $state(false);
   let updated = $state<number>();
@@ -65,6 +66,7 @@ export function createJobsStore(api: JobsApi) {
         const current = new SvelteSet(listed.map((job) => job.id));
         for (const id of jobs.keys()) if (!current.has(id)) jobs.delete(id);
         for (const job of listed) jobs.set(job.id, job);
+        snapshot = listed;
         for (const id of updates.keys()) if (jobs.get(id)?.status !== "running") updates.delete(id);
         for (const id of last.keys()) if (jobs.get(id)?.status !== "running") last.delete(id);
         disconnected = false;
@@ -94,6 +96,7 @@ export function createJobsStore(api: JobsApi) {
       if (entering) void reconcile(true);
     },
     get loading() { return loading; },
+    get snapshot() { return snapshot; },
     get disconnected() { return disconnected; },
     get updated() { return updated; },
     refresh: () => reconcile(false),

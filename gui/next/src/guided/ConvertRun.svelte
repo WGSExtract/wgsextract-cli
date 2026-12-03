@@ -6,9 +6,10 @@
   } from "./convert-jobs.ts";
   import { jobLink, offersOperation, RequestError } from "./operations.ts";
 
-  let { input, op, params, submissions, trackConversion }: {
+  let { input, op, params, submissions, trackConversion, followUpLocked }: {
     input: string; op: Conversion; params?: ConversionParameters; submissions: Map<string, ConvertSubmission>;
     trackConversion: (key: string, id: string, status?: JobStatus) => void;
+    followUpLocked: boolean;
   } = $props();
   let available = $state<"checking" | "ready" | "missing" | "error">();
   let check = $state(0);
@@ -20,7 +21,7 @@
   const jobId = $derived(submission?.state === "submitted" ? submission.id : undefined);
   const jobStatus = $derived(submission?.state === "submitted" ? submission.status : undefined);
   const active = $derived(Boolean(jobId) && isActive(jobStatus));
-  const locked = $derived(active || submission?.state === "pending" || submission?.state === "uncertain");
+  const locked = $derived(followUpLocked || active || submission?.state === "pending" || submission?.state === "uncertain");
 
   $effect(() => {
     const operation = op;

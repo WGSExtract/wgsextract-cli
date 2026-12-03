@@ -15,7 +15,7 @@ from typing import Any
 import pytest
 
 from tests.smoke_utils import get_cli_command
-from wgsextract_cli.core.config import get_config_path
+from wgsextract_cli.core.config import get_config_path, settings
 from wgsextract_cli.server.http_api import Server
 from wgsextract_cli.server.jobs import JobManager
 from wgsextract_cli.server.operations import PathGuard
@@ -85,6 +85,9 @@ def _serve(
     roots: list[Path],
     max_jobs: int = 1,
     *,
+    max_downloads: int = 3,
+    worker_command: list[str] | None = None,
+    allow_large_download: bool = False,
     allow_destructive: bool = False,
     card: bool | None = None,
     max_connections: int = 32,
@@ -95,6 +98,10 @@ def _serve(
         tmp_path / "state" / "jobs",
         config_path=get_config_path(),
         max_jobs=max_jobs,
+        max_downloads=max_downloads,
+        worker_command=worker_command,
+        default_outdir=settings.get("output_directory"),
+        allow_large_download=allow_large_download,
         allowed=roots,
         card=card,
     )

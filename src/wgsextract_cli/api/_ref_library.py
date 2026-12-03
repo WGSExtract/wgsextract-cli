@@ -38,9 +38,11 @@ class _InLibrary:
 
     def write_folders(self) -> Iterator[Path]:
         from wgsextract_cli.core.ref_library.assets import reference_genomes_dir
+        from wgsextract_cli.core.ref_library.layout import download_dirs
 
         library = self.library()
         yield from (library, Path(reference_genomes_dir(library)))
+        yield from download_dirs(library)
 
 
 class _ConfiguredLibrary(_InLibrary, Params):

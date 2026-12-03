@@ -1,18 +1,18 @@
 <script lang="ts">
   import type { Snippet } from "svelte";
+  import { desktopToken } from "../../settings/api.ts";
   import { text } from "./text.ts";
 
   let { href, children }: { href: string; children: Snippet } = $props();
   let failure = $state<"blocked" | "open" | undefined>();
   let pending = $state(false);
-  const demo = import.meta.env.DEV;
+  const demo = import.meta.env.DEV && !desktopToken();
 
   async function open(event: MouseEvent) {
     if (!event.isTrusted || pending) return;
     failure = undefined;
     pending = true;
-    const token = (window as Window & { __GFC_API_TOKEN__?: string }).__GFC_API_TOKEN__
-      ?? document.querySelector<HTMLMetaElement>('meta[name="gfc-api-token"]')?.content ?? "";
+    const token = desktopToken();
     try {
       const response = await fetch("/api/docs/open", {
         method: "POST",

@@ -15,6 +15,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
+from .download_jobs import is_download
 from .transport import Job as JobView
 from .transport import (
     JobDetail,
@@ -58,6 +59,7 @@ class Job:
     server_pid: int = field(default_factory=os.getpid)
     conversion_signature: str | None = None
     conversion_evidence: dict[str, Any] | None = field(default=None, repr=False)
+    approved_download_plan: str | None = field(default=None, repr=False)
     events: deque[JobEvent] = field(
         default_factory=lambda: deque(maxlen=MAX_JOB_EVENTS), repr=False
     )
@@ -66,12 +68,41 @@ class Job:
     def done(self) -> bool:
         return self.status in FINISHED
 
+    @property
+    def is_download(self) -> bool:
+        return is_download(self.op, self.params)
+
+    def worker_request(
+        self,
+        workspace: str,
+        config: Path | None,
+        debug: bool,
+        allowed: list[str] | None,
+        card: bool | None,
+    ) -> dict[str, Any]:
+        return {
+            "op": self.op,
+            "workspace_lease": workspace,
+            "params": self.params,
+            "conversion_evidence": self.conversion_evidence,
+            "approved_download_plan": self.approved_download_plan,
+            "config": str(config) if config else None,
+            "debug": debug,
+            "allowed": allowed,
+            # A read-only MCP server writes no card, whatever the job asks.
+            "card": False
+            if card is False
+            else self.card
+            if self.card is not None
+            else card,
+        }
+
     def record(self) -> dict[str, Any]:
         """What is saved: everything but the event history."""
         data = {
             k: v
             for k, v in vars(self).items()
-            if k not in {"events", "conversion_evidence"}
+            if k not in {"events", "conversion_evidence", "approved_download_plan"}
         }
         if self.conversion_signature is None:
             data.pop("conversion_signature", None)
@@ -86,6 +117,8 @@ class Job:
         }
         if self.finished is not None:
             data["finished"] = self.finished
+        if self.is_download:
+            data["lane"] = "download"
         return data
 
     def view(self, *, full: bool = False) -> JobView:
@@ -100,6 +133,8 @@ class Job:
         }
         if full:
             data["params"] = self.params
+        if self.is_download:
+            data["lane"] = "download"
         if self.started is not None:
             data["started"] = self.started
         if self.finished is not None:
@@ -135,6 +170,8 @@ class Job:
             "output_count": len(outputs) if isinstance(outputs, list) else 0,
             "warning_count": len(warnings) if isinstance(warnings, list) else 0,
         }
+        if self.is_download:
+            data["lane"] = "download"
         if self.started is not None:
             data["started"] = self.started
         if self.finished is not None:
@@ -177,8 +214,16 @@ class JobSnapshot:
         return self._data["status"]
 
     @property
+    def started(self) -> str | None:
+        return self._data.get("started")
+
+    @property
     def done(self) -> bool:
         return self.status in FINISHED
+
+    @property
+    def is_download(self) -> bool:
+        return self._data.get("lane") == "download"
 
     @property
     def params(self) -> dict[str, Any]:

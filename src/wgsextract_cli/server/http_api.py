@@ -34,6 +34,7 @@ from .http_request import (
 )
 from .job_logs import read_job_log
 from .job_record import JobSnapshot
+from .job_rerun_plan import describe_rerun
 from .jobs import JobManager
 from .library_http import (
     BROWSE_PATH,
@@ -51,7 +52,7 @@ from .listener import (
 )
 from .operations import PathGuard, RequestError, find, operations, params_from_json
 from .queries import QUERIES
-from .transport import Health, Index, OperationDescription, Operations
+from .transport import Health, Index, Operations
 from .transport import Job as JobView
 
 MAX_WAIT_SECONDS = 600.0
@@ -347,12 +348,7 @@ class Handler(LimitedHandler):
 
     def describe_op(self, match: re.Match[str], query: dict[str, list[str]]) -> None:
         op = find(match["op"])
-        self._send_json(
-            200,
-            OperationDescription(
-                **op.describe(), command=op.command, params=op.schema()
-            ),
-        )
+        self._send_json(200, op.describe_http(self.server.guard.allow_destructive))
 
     def system(self, match: re.Match[str], query: dict[str, list[str]]) -> None:
         self._send_json(200, preflight.capabilities())
@@ -419,6 +415,9 @@ class Handler(LimitedHandler):
             self.server.manager, self.server.guard, self._job(match), query
         )
         self._send_json(202, job_view(new, query))
+
+    def rerun_plan(self, match: re.Match[str], query: dict[str, list[str]]) -> None:
+        self._send_json(200, describe_rerun(self._job(match), self.server.guard))
 
     def job_log(self, match: re.Match[str], query: dict[str, list[str]]) -> None:
         job = self._job(match)
@@ -495,6 +494,7 @@ ROUTES: list[tuple[str, re.Pattern[str], Route]] = [
         ("GET", f"/v1/jobs/{_ID}", Handler.get_job),
         ("DELETE", f"/v1/jobs/{_ID}", Handler.cancel_job),
         ("POST", f"/v1/jobs/{_ID}/rerun", Handler.rerun_job),
+        ("GET", f"/v1/jobs/{_ID}/rerun", Handler.rerun_plan),
         ("GET", f"/v1/jobs/{_ID}/log", Handler.job_log),
         ("GET", f"/v1/jobs/{_ID}/events", Handler.job_events),
         ("GET", "/v1/(?P<route>manifest|variants|report)", Handler.lookup),
@@ -663,12 +663,28 @@ def openapi_document(
             },
             "/v1/jobs/{id}/rerun": {
                 "parameters": [_JOB_ID],
+                "get": {
+                    "operationId": "rerun_plan",
+                    "summary": "Describe a guarded public download or offline rerun",
+                    "responses": {
+                        "200": job_api.PLAN_RESPONSE,
+                        **_errors(401, 403, 404, 409),
+                    },
+                },
                 "post": {
                     "operationId": "rerun_job",
                     "summary": "Run a job's params again; long workflows resume "
                     "from their completed steps",
                     "description": "Send an empty request body.",
-                    "parameters": [_FULL, job_api.RESUME, job_api.OFFLINE],
+                    "parameters": [
+                        _FULL,
+                        job_api.RESUME,
+                        job_api.OFFLINE,
+                        job_api.DOWNLOAD,
+                        job_api.LARGE_DOWNLOAD,
+                        job_api.DOWNLOAD_PLAN,
+                        job_api.NETWORK,
+                    ],
                     "responses": {
                         "202": _response("The new job", "Job"),
                         **_errors(400, 401, 403, 404, 409, 413),

@@ -133,13 +133,17 @@ loopback origin. It authenticates to the app with its per-launch desktop
 credential (`X-GFC-Token`); the app puts the CLI bearer on a separate server-side
 request. This bridge only forwards catalog and schema reads, system/library
 reads and guarded registration, preflight, typed operation submissions,
-manifest and job reads (including events and logs), and job cancellation.
+manifest and job reads, job cancellation, offline reruns and approved public
+download resumes.
 Operation submissions set `network: "off"` even when the desktop has permitted
 network use elsewhere. Server path guards and destructive opt-ins still apply.
-The bridge does not expose rerun, which would replay a saved job's network
-parameters, or viewer files, which have their own sessions. The separate
-owner-data review preview remains read-only. Routes the installed CLI does not
-implement still return its normal 404.
+The bridge never forwards saved network permissions or arbitrary rerun query
+parameters. For a supported public download, it shows the request recipients
+and local destination before asking for approval. Off mode and pending
+first-launch consent block the transfer; in Low mode approval covers just this
+attempt. The bridge does not send sample-derived data or expose viewer files,
+which have their own sessions. The separate review preview remains read-only.
+Routes the installed CLI does not implement still return its normal 404.
 
 | Request | Does |
 | --- | --- |
@@ -163,7 +167,8 @@ implement still return its normal 404.
 | `GET /v1/jobs/{id}/events` | Server-sent events: status changes and progress; ends when the job does |
 | `GET /v1/jobs/{id}/log?tail=N` | The last N lines of the job's log (default 200; 0 for all) |
 | `DELETE /v1/jobs/{id}` | Cancel a queued or running job |
-| `POST /v1/jobs/{id}/rerun?resume=1&offline=1` | Start a new job with the same parameters; optional resume and offline restrictions; no request body |
+| `POST /v1/jobs/{id}/rerun?resume=1&offline=1` | Start a new job with the same parameters; optional resume and offline restrictions. To resume a download, use `resume=1&download=1` instead. No request body. |
+| `GET /v1/jobs/{id}/rerun` | Inspect an offline rerun or guarded public download plan without starting a job |
 | `GET /v1/manifest?path=&full=1` | A result manifest (`*.manifest.json`); `provenance` only with `full=1` |
 | `GET /v1/variants?path=&gene=&rsid=&region=&clinvar=&min_confidence=&columns=&limit=&cursor=` | Rows of a `vcf table` output; see [Lookups](#lookups) |
 | `GET /v1/report?path=&section=` | A sample's personal report; see [Lookups](#lookups) |
@@ -217,7 +222,21 @@ metadata. Mixed callers, automatic runtime selection and alignment or
 reference staging can leave part of the footprint unknown. The thread count
 is the resolved setting, not a count of busy cores. A successful preflight is not a
 reservation, integrity check, or substitute for validation by the operation.
-Warnings such as an unconfirmed alignment index or possible disk shortfall
+For local BAM/CRAM input, preflight runs a bounded `samtools quickcheck`
+and reads the alignment header without decoding reads. It also checks
+VCF/BCF headers and BGZF end markers. These checks cannot verify every
+record or detect corruption in intervening blocks.
+
+Preflight reports missing or unusable sidecar indexes, declared sort order,
+reference mismatches, and unknown builds or unconfirmed local FASTAs. An
+older index is not necessarily stale: preflight checks what the index
+describes rather than using timestamps alone. Diagnostics name the input
+field and, where applicable, the file path. Errors set `ready` to `false`;
+warnings describe uncertainty (for example, CRAM may embed its reference).
+An allowlisted `repair_op` identifies a form the client can open; preflight
+never runs it, creates sidecars, or follows a reference URI in a header.
+
+Warnings such as an unconfirmed local reference or possible disk shortfall
 do not by themselves block it.
 
 A submission can include `X-WGSE-Job-ID` with a client-generated lowercase
@@ -399,6 +418,26 @@ Person and visibility edits return the resulting `{version}`, which can also
 be used for an immediate undo of unlisting. These operations only write the
 server's private registry, not the genome folders, and make no network calls.
 
+`GET /v1/disks` returns one entry per filesystem containing an allowed
+folder. `id` and `name` use the first allowed path on that filesystem.
+`free_bytes` and `total_bytes` are live filesystem capacity, not estimates.
+`reserved_bytes` is the sum of estimated output and temporary budgets for
+running jobs on that filesystem, or `null` if one or more running jobs
+could use it but lack an estimate. `known_reserved_bytes` and
+`unestimated_jobs` report what is known even then. Only allowed filesystems
+are reported; add a separate scratch filesystem explicitly to see it.
+
+The budgets use the same local resource planner as preflight checks for
+sorting, conversion, and supported alignment and realignment modes. Plans
+that depend on read inspection or a worker's backend choice stay unknown.
+Budgets neither allocate space nor
+prevent a submission. A growing partial already reduces `free_bytes`, so
+do not subtract the whole budget from it. Queued and finished (including
+cancelled/interrupted) jobs do not reserve space; leftover partials still
+count toward filesystem use. Restart recovery does not restore reservations
+for interrupted jobs. Both endpoints require the server token; the
+responses may reveal private names and metadata.
+
 On loopback only, `POST /v1/library/suggest` accepts `root` and `path` from
 the browser listing and a client-generated lowercase UUIDv4 as `id`. The
 request never registers a file. `DELETE /v1/library/suggest?id=<id>` cancels
@@ -426,11 +465,6 @@ means the server couldn't make that judgment. `incomplete` flags skipped files
 or a limit, even if a suggestion was possible. Review the evidence and choose
 the person before sending a separate registration request.
 
-`GET /v1/disks` returns `disks`, with `id`, `name` (the allowed path),
-`free_bytes`, `total_bytes`, and `reserved_bytes` (currently zero). Multiple
-folders on one filesystem report the same capacity and should not be added
-together. Both endpoints require the server token; the responses may reveal
-private names and metadata.
 
 ### Lookups
 
@@ -509,13 +543,41 @@ curl -H "Authorization: ******" \
   rather than an event stream if only one connection is available.
 
 - **Queries and jobs.** Quick queries (`info`, `info/chip`, `sample/show`,
-  `ref/status`, `ref/library-list`) start at once. Other operations queue: `--max-jobs`
-  (setting `server_max_jobs`, default 1) of them run at a time. Jobs that save to
-  the same folder run one after another, since commands use fixed file
-  names there. `ref/index`, `ref/count-ns` and `ref/verify` save beside
-  their FASTA, so they need no `outdir`; given a library folder, they also
-  hold its `genomes` folder. The library installers hold their library and
-  its `genomes` folder.
+  `ref/status`, `ref/library-list`) start at once. Analysis jobs and dedicated
+  downloads have independent limits (`--max-jobs`, default 1, and
+  `--max-downloads`, default 3). The job response and both job listings mark
+  dedicated downloads with `"lane": "download"`. These include explicit catalog
+  installs (`ref/library`, `vep/download`, `example-genome/download`) and
+  dedicated resource fetches (for example `ref/cytobands` with `download: true`).
+  Local indexing, imports, deletion and analysis that may fetch prerequisites
+  stay in the analysis lane. An install can still verify and prepare its own
+  download locally. Jobs that save to the same folder run one after another
+  across both lanes because commands use fixed file names there. `ref/index`,
+  `ref/count-ns` and `ref/verify` save beside their FASTA; given a library folder
+  they also hold its `genomes` folder. Library installers hold both folders.
+- **Resuming downloads.** `POST /v1/jobs/{id}/rerun?resume=1&download=1`
+  explicitly starts a new attempt for a cancelled, failed or interrupted
+  download. It never accepts a source URL from the caller. The installer uses
+  its existing partial only when it matches the source URL and integrity
+  checks; when it cannot resume, it starts again. `offline=1` cannot be used to
+  authorize a transfer. The original job's network mode (bounded by the current
+  server's mode) still applies. In Low mode, also send `allow_large_download=1`
+  after confirming the bulk transfer; the old job's bulk consent isn't reused.
+  A forced example download can leave some previous files untouched; restart it
+  with `force` rather than resuming it here. Aspera does not report live byte
+  counts or ETA, and older Aspera partials with no source record restart once
+  rather than reusing bytes from an unknown URL.
+- **Guarded download plan.** HTTP discovery and `--ready-json` advertise
+  `guarded_job_rerun`. `GET /v1/jobs/{id}/rerun` returns `kind: "offline"` or a
+  public-download plan (`origins`, `files`, `folders`, and a `plan` ID).
+  Plans are available for previously started, unfinished catalog reference
+  installs and HTTP example downloads, not forced replacements or Aspera
+  transfers. After disclosing the plan and obtaining fresh consent, add its
+  `plan` ID and the current `network=low` or `network=full` to the explicit
+  download-resume request. The server rejects a changed plan and restricts
+  the worker to public reads at the disclosed origins, including redirects.
+  The caller still enforces consent and supplies `allow_large_download=1`
+  when approved in Low mode; a plan ID is not a credential.
 - **Isolation.** Each job runs the API function in its own worker process.
   A crash or a cancel affects only that job. Its log, at the CLI's log level
   (`--debug` for more), is `<state>/server/jobs/<id>.log`. A worker gets its
@@ -576,7 +638,11 @@ no original contig MD5s cannot prove it used the FASTA that now encodes the
 CRAM, even if its sequence names and lengths match, so keep that BAM.
 
 Only present removal after successful verification, and confirm the exact
-source path with the user first. Then send
+source path with the user first. `GET /v1/ops/bam/remove-source` reports
+`destructive_allowed` for the current server session; a client should only
+offer the move when it is `true`. This is not authorization for a later
+request: the server checks its opt-in and the receipt again on submission.
+Then send
 `POST /v1/ops/bam/remove-source` with
 `{"verification_job_id":"<verification job ID>","confirmed":true}`.
 The server must have been started with `--allow-destructive`. It refuses the
@@ -811,6 +877,7 @@ running ones and removes the job records, as on stdio.
 | `server.viewer_files` | | false |
 | `server_allowed_paths` | `--allow DIR` (adds) | none, plus the library and output folders |
 | `server_max_jobs` | `--max-jobs` | 1 |
+| `server_max_downloads` | `--max-downloads` | 3 |
 | `server_mcp_transport` | `--mcp-transport stdio\|http` (implies `--mcp`) | stdio |
 | `server_mcp_port` | `--port`, for MCP over HTTP | 0: any free port |
 | | `--allow-destructive` | off: requests that delete data are refused |

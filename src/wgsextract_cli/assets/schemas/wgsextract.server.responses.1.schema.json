@@ -28,6 +28,53 @@
         "error"
       ]
     },
+    "OfflineRerun": {
+      "type": "object",
+      "properties": {
+        "kind": {
+          "const": "offline"
+        }
+      },
+      "required": [
+        "kind"
+      ]
+    },
+    "DownloadRerun": {
+      "type": "object",
+      "properties": {
+        "kind": {
+          "const": "public-download"
+        },
+        "plan": {
+          "type": "string"
+        },
+        "origins": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "files": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "folders": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        }
+      },
+      "required": [
+        "kind",
+        "plan",
+        "origins",
+        "files",
+        "folders"
+      ]
+    },
     "Capabilities": {
       "type": "object",
       "properties": {
@@ -98,6 +145,23 @@
           "type": "string"
         },
         "repair_op": {
+          "anyOf": [
+            {
+              "enum": [
+                "bam/index",
+                "ref/library-list"
+              ]
+            },
+            {
+              "enum": [
+                "bam/sort",
+                "vcf/index",
+                "vcf/bgzf"
+              ]
+            }
+          ]
+        },
+        "path": {
           "type": "string"
         }
       },
@@ -421,6 +485,19 @@
           "type": "integer"
         },
         "reserved_bytes": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "known_reserved_bytes": {
+          "type": "integer"
+        },
+        "unestimated_jobs": {
           "type": "integer"
         }
       },
@@ -429,7 +506,9 @@
         "name",
         "free_bytes",
         "total_bytes",
-        "reserved_bytes"
+        "reserved_bytes",
+        "known_reserved_bytes",
+        "unestimated_jobs"
       ]
     },
     "LibraryDisks": {
@@ -781,6 +860,9 @@
         "params": {
           "type": "object",
           "additionalProperties": {}
+        },
+        "destructive_allowed": {
+          "type": "boolean"
         }
       },
       "required": [
@@ -832,6 +914,9 @@
         "finished": {
           "type": "string",
           "format": "date-time"
+        },
+        "lane": {
+          "const": "download"
         }
       },
       "required": [
@@ -1037,6 +1122,9 @@
         "warning_count": {
           "type": "integer"
         },
+        "lane": {
+          "const": "download"
+        },
         "started": {
           "type": "string",
           "format": "date-time"
@@ -1112,6 +1200,9 @@
             "query",
             "job"
           ]
+        },
+        "lane": {
+          "const": "download"
         },
         "started": {
           "type": "string",
