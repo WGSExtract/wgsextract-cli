@@ -17,6 +17,7 @@ from scripts.server_transport_typescript import (
     typescript_records,
 )
 from tests.htslib_helpers import (
+    bgzip_index,
     needs_htslib,
     needs_tools,
     sam_to_bam,
@@ -352,6 +353,12 @@ def test_2003_preflight_distinguishes_sort_order_and_truncation(tmp_path: Path) 
                 "params": {"input": str(reads)},
             },
         )[1]["ready"]
+        _, converted = client.request(
+            "POST", "/estimate", {"op": "bam/to-bam", "params": {"input": str(reads)}}
+        )
+        assert any(
+            row.get("repair_op") == "bam/sort" for row in converted["diagnostics"]
+        )
 
 
 @needs_tools("samtools")
@@ -427,6 +434,8 @@ def test_2003_preflight_hints_for_bgzip_and_truncated_bcf(tmp_path: Path) -> Non
         encoding="utf-8",
     )
     bcf = tmp_path / "variants.bcf"
+    raw = tmp_path / "raw.bcf"
+    run_command(["bcftools", "view", "-Ou", "-o", raw, variants])
     run_command(["bcftools", "view", "-Ob", "-o", bcf, variants])
     bcf.write_bytes(bcf.read_bytes()[:-28])
     with _serve(tmp_path, [tmp_path]) as client:
@@ -445,6 +454,17 @@ def test_2003_preflight_hints_for_bgzip_and_truncated_bcf(tmp_path: Path) -> Non
             assert status == 200 and not body["ready"]
             assert body["diagnostics"][0]["code"] == code
             assert body["diagnostics"][0].get("repair_op") == repair
+        _, regional = client.request(
+            "POST",
+            "/estimate",
+            {"op": "vep/run", "params": {"input": str(raw), "region": "1:1-10"}},
+        )
+        assert any(
+            row["code"] == "index_missing"
+            and row["severity"] == "error"
+            and row.get("repair_op") == "vcf/index"
+            for row in regional["diagnostics"]
+        )
 
 
 def test_2003_filter_preflight_checks_the_effective_vcf_input(tmp_path: Path) -> None:
@@ -496,22 +516,35 @@ def test_2003_preflight_accepts_structural_callers_reference_subset(
         assert "reference_mismatch" in {item["code"] for item in body["diagnostics"]}
 
 
+@needs_htslib
 def test_2003_preflight_checks_additional_merge_inputs(tmp_path: Path) -> None:
     first = tmp_path / "first.vcf"
     second = tmp_path / "second.vcf"
     header = (
-        "##fileformat=VCFv4.2\n##contig=<ID=chr1,length={}>\n"
+        "##fileformat=VCFv4.2\n##contig=<ID=chr20,length={}>\n"
         "#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\n"
     )
-    first.write_text(header.format(248956422), encoding="utf-8")
-    second.write_text(header.format(249250621), encoding="utf-8")
+    first.write_text(header.format(1000), encoding="utf-8")
+    second.write_text(header.format(1001), encoding="utf-8")
     with _serve(tmp_path, [tmp_path]) as client:
-        status, body = client.request(
+        _, plain = client.request(
             "POST",
             "/estimate",
             {
                 "op": "vcf/merge",
                 "params": {"vcf_input": str(first), "extra_vcf": [str(second)]},
+            },
+        )
+        assert any(row.get("repair_op") == "vcf/bgzf" for row in plain["diagnostics"])
+        status, body = client.request(
+            "POST",
+            "/estimate",
+            {
+                "op": "vcf/merge",
+                "params": {
+                    "vcf_input": bgzip_index(first),
+                    "extra_vcf": [bgzip_index(second)],
+                },
             },
         )
         assert status == 200 and not body["ready"]

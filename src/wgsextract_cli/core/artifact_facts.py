@@ -37,14 +37,24 @@ class ArtifactIndex:
     ]
 
 
-def _bgzf_record(path: Path, magic: bytes) -> str | None:
-    with gzip.open(path, "rb") as stream:
+def _packed_record(path: Path, magic: bytes, *, allow_raw: bool = False) -> str | None:
+    raw = False
+    if allow_raw:
+        with path.open("rb") as probe:
+            raw = probe.read(len(magic)) == magic
+    opener = open if raw else gzip.open
+    with opener(path, "rb") as stream:
         if stream.read(len(magic)) != magic:
             return None
         (length,) = struct.unpack("<i", stream.read(4))
         if not 0 <= length <= _HEADER_LIMIT:
             return None
-        return stream.read(length).decode("utf-8", "replace").rstrip("\0")
+        header = stream.read(length)
+        return (
+            header.decode("utf-8", "replace").rstrip("\0")
+            if len(header) == length
+            else None
+        )
 
 
 def _vcf_header(path: Path) -> str | None:
@@ -72,9 +82,9 @@ def read_header(path: str | os.PathLike[str], kind: str) -> str | None:
     file = Path(path)
     try:
         if kind == "bam":
-            return _bgzf_record(file, b"BAM\x01")
+            return _packed_record(file, b"BAM\x01")
         if kind == "bcf":
-            return _bgzf_record(file, b"BCF\x02\x02")
+            return _packed_record(file, b"BCF\x02\x02", allow_raw=True)
         if kind == "vcf":
             return _vcf_header(file)
     except (OSError, EOFError, ValueError, struct.error, zlib.error):

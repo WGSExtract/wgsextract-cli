@@ -110,6 +110,7 @@ def check_inputs(
     selected = with_config_defaults(params, only=_REFERENCE_FIELDS)
     seen: set[Path] = set()
     builds: set[str] = set()
+    merge_lengths: dict[str, int] = {}
     with read_scope.limited_to(guard.allows):
         for field, paths in checked.items():
             if field in _REFERENCE_FIELDS:
@@ -128,24 +129,31 @@ def check_inputs(
                     )
                     return result
                 seen.add(path)
-                rows, build = _check_one(
+                rows, build, lengths = _check_one(
                     name, field, path, kind, selected, values, guard
                 )
                 result.extend(rows)
-                if build and name in _SAME_BUILD:
-                    if builds and build not in builds:
-                        result.append(
-                            diagnostic(
-                                "assembly_mismatch",
-                                field,
-                                "Input files declare different reference builds.",
-                                path=path,
-                                severity="warning"
-                                if name == "vcf/annotate"
-                                else "error",
-                            )
+                contig_conflict = name == "vcf/merge" and any(
+                    merge_lengths.get(contig, length) != length
+                    for contig, length in lengths.items()
+                )
+                build_conflict = bool(
+                    build and name in _SAME_BUILD and builds and build not in builds
+                )
+                if contig_conflict or build_conflict:
+                    result.append(
+                        diagnostic(
+                            "assembly_mismatch",
+                            field,
+                            "Input files declare incompatible reference builds or contig lengths.",
+                            path=path,
+                            severity="warning" if name == "vcf/annotate" else "error",
                         )
+                    )
+                if build and name in _SAME_BUILD:
                     builds.add(build)
+                if name == "vcf/merge":
+                    merge_lengths.update(lengths)
     return result
 
 
@@ -164,22 +172,26 @@ def _check_one(
     params: Params,
     values: Mapping[str, Any],
     guard: PathGuard,
-) -> tuple[list[Diagnostic], str | None]:
+) -> tuple[list[Diagnostic], str | None, dict[str, int]]:
     rows: list[Diagnostic] = []
     alignment = kind in {"bam", "cram"}
     header = read_cram_header(path) if kind == "cram" else read_header(path, kind)
     if alignment:
         valid = _quickcheck(path) if guard.allows(path) else None
         if valid is False:
-            return [
-                diagnostic(
-                    "alignment_quickcheck_failed",
-                    field,
-                    "Could not read the alignment header or end marker. Check the original file or replace this copy.",
-                    path=path,
-                    severity="error",
-                )
-            ], None
+            return (
+                [
+                    diagnostic(
+                        "alignment_quickcheck_failed",
+                        field,
+                        "Could not read the alignment header or end marker. Check the original file or replace this copy.",
+                        path=path,
+                        severity="error",
+                    )
+                ],
+                None,
+                {},
+            )
         if valid is None:
             rows.append(
                 diagnostic(
@@ -198,34 +210,56 @@ def _check_one(
                     path=path,
                 )
             )
-            return rows, None
+            return rows, None, {}
     elif not header or not (
         header.startswith("##fileformat=VCF") and "\n#CHROM\t" in header
     ):
-        return [
-            diagnostic(
-                "variant_header_unreadable",
-                field,
-                "The VCF or BCF header could not be read.",
-                path=path,
-                severity="error",
-            )
-        ], None
+        return (
+            [
+                diagnostic(
+                    "variant_header_unreadable",
+                    field,
+                    "The VCF or BCF header could not be read.",
+                    path=path,
+                    severity="error",
+                )
+            ],
+            None,
+            {},
+        )
     elif _missing_bgzf_eof(path):
-        return [
-            diagnostic(
-                "variant_eof_missing",
-                field,
-                "The BGZF end marker is missing. Check the original file or replace this copy.",
-                path=path,
-                severity="error",
-            )
-        ], None
+        return (
+            [
+                diagnostic(
+                    "variant_eof_missing",
+                    field,
+                    "The BGZF end marker is missing. Check the original file or replace this copy.",
+                    path=path,
+                    severity="error",
+                )
+            ],
+            None,
+            {},
+        )
 
     lengths = header_lengths(header)
     if alignment:
         build = assembly_of(lengths)
-        if name in _COORDINATE:
+        if (
+            name == "bam/to-bam"
+            and lengths
+            and _sort_order(header) in {"unsorted", "queryname"}
+        ):
+            rows.append(
+                diagnostic(
+                    "alignment_not_coordinate_sorted",
+                    field,
+                    "Sort mapped reads before converting to an indexed BAM. Unmapped reads can be converted as they are.",
+                    path=path,
+                    repair="bam/sort",
+                )
+            )
+        elif name in _COORDINATE:
             sort = _sort_order(header)
             if not lengths or sort in {"unsorted", "queryname"}:
                 rows.append(
@@ -259,7 +293,7 @@ def _check_one(
                 severity="error" if name == "vcf/trio" else "warning",
             )
             if name == "vcf/trio":
-                return [problem], None
+                return [problem], None, lengths
             rows.append(problem)
             build = assembly_of(lengths)
 
@@ -283,7 +317,7 @@ def _check_one(
                 guard,
             )
         )
-    return rows, build
+    return rows, build, lengths
 
 
 def _sort_order(header: str) -> str | None:
@@ -360,7 +394,7 @@ def _index_diagnostics(
                         repair="vcf/bgzf",
                     )
                 ]
-                if name == "vcf/index"
+                if name in {"vcf/index", "vcf/merge"}
                 else []
             )
     if name == "vcf/index":
@@ -372,6 +406,7 @@ def _index_diagnostics(
             and bool(values.get("region") or values.get("gene"))
         )
     )
+    needed |= kind == "bcf" and name == "vep/run" and bool(values.get("region"))
     try:
         index = index_state(path, kind, header, max_bytes=_MAX_INDEX_BYTES)
     except IndexProbeLimit:
