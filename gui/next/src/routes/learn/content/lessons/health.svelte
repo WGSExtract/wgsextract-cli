@@ -1,0 +1,90 @@
+<script lang="ts">
+  import ExternalLink from "../../ExternalLink.svelte";
+</script>
+
+<aside class="v2-sheet v2-sheet__pad v2-section">
+    <strong>Before acting on anything health-related</strong>
+    <p>WGS Extract runs research tools on personal files; its outputs are not clinical diagnoses and cannot rule a condition out. Do not change medications or screening based on results here. Bring any concerning finding to a physician or genetic counsellor, who can arrange accredited clinical testing.</p>
+  </aside>
+  <section class="v2-section" id="annotation" tabindex="-1">
+    <h2>How annotation labels a raw variant</h2>
+    <p><a class="v2-term" href="#learn/glossary/annotation">Annotation</a> tools such as Ensembl’s Variant Effect Predictor (<a class="v2-term" href="#learn/glossary/vep">VEP</a>) compare each variant in a VCF (Variant Call Format) file against known gene transcripts, estimating how the DNA (deoxyribonucleic acid) change affects RNA (ribonucleic acid) or protein sequence and attaching population frequencies and clinical records. A <a class="v2-term" href="#learn/glossary/missense">missense</a> variant swaps one amino acid in a protein; many are benign, and the same variant can receive different labels on alternate transcripts of one gene.</p>
+  </section>
+  <section class="v2-section" id="clinvar" tabindex="-1">
+    <h2>Reading ClinVar entries and review stars</h2>
+    <p><a class="v2-term" href="#learn/glossary/clinvar">ClinVar</a> (Clinical Variation database) gathers lab interpretations scored zero to four stars by reviewer consensus. Check the disorder, stars, dates and inheritance together: one recessive copy (<code>0/1</code>) ordinarily marks unaffected carrier status, and many dominant variants show incomplete penetrance, meaning not everyone with the variant develops the condition.</p>
+    <p>Sparse or divided evidence earns a variant of uncertain significance (<a class="v2-term" href="#learn/glossary/vus">VUS</a>) label, which guidelines treat as unactionable alone. Reports also cite the American College of Medical Genetics and Genomics (<a class="v2-term" href="#learn/glossary/acmg">ACMG</a>) in two ways: the ACMG Secondary Findings list of actionable genes, and the joint ACMG and Association for Molecular Pathology (<a class="v2-term" href="#learn/glossary/amp">AMP</a>) evidence rules labs use to classify variants.</p>
+    <figure data-diagram="evidence-ladder" class="v2-diagram">
+    <svg viewBox="0 0 360 460" width="360" height="460" class="dg-narrow" role="img" aria-labelledby="v2-diagram-11-title" aria-describedby="v2-diagram-11-desc" focusable="false">
+      <title id="v2-diagram-11-title">Five clinical variant classifications</title>
+      <desc id="v2-diagram-11-desc">Five equal-size boxes list the ACMG/AMP classification terms: benign, likely benign, variant of uncertain significance, likely pathogenic and pathogenic. Benign and likely benign support a non-disease-causing interpretation; a VUS has insufficient or conflicting evidence; likely pathogenic and pathogenic support a disease-causing interpretation in the relevant condition and inheritance context. These are categories, not a numerical score or a patient's chance of disease. Clinical confirmation and a clinician's assessment are needed before health decisions.</desc>
+      <text x="18" y="27" class="dg-heading">ACMG / AMP classification</text>
+      <text x="18" y="51" class="dg-muted">Evidence categories, not a risk score</text>
+      <rect x="18" y="72" width="324" height="42" rx="5" class="dg-ramp dg-ramp-0"></rect>
+      <text x="32" y="99" class="dg-heading">Benign</text>
+      <rect x="18" y="125" width="324" height="42" rx="5" class="dg-ramp dg-ramp-1"></rect>
+      <text x="32" y="152" class="dg-heading">Likely benign</text>
+      <rect x="18" y="178" width="324" height="42" rx="5" class="dg-ramp dg-ramp-2 dg-vus"></rect>
+      <text x="32" y="205" class="dg-heading">VUS · uncertain significance</text>
+      <rect x="18" y="231" width="324" height="42" rx="5" class="dg-ramp dg-ramp-3"></rect>
+      <text x="32" y="258" class="dg-heading">Likely pathogenic</text>
+      <rect x="18" y="284" width="324" height="42" rx="5" class="dg-ramp dg-ramp-4"></rect>
+      <text x="32" y="311" class="dg-heading">Pathogenic</text>
+      <text x="18" y="365" class="dg-muted">Condition and inheritance matter.</text>
+      <text x="18" y="384" class="dg-muted">Pathogenic does not mean you are ill.</text>
+      <path d="M18 403 L342 403" class="dg-line"></path>
+      <text x="18" y="432" class="dg-heading">Confirm clinically before acting</text>
+    </svg>
+    <svg viewBox="0 0 720 290" width="720" height="290" class="dg-wide" role="img" aria-labelledby="v2-diagram-12-title" aria-describedby="v2-diagram-12-desc" focusable="false">
+      <title id="v2-diagram-12-title">Five clinical variant classifications</title>
+      <desc id="v2-diagram-12-desc">Five equal-size boxes list the ACMG/AMP classification terms: benign, likely benign, variant of uncertain significance, likely pathogenic and pathogenic. Benign and likely benign support a non-disease-causing interpretation; a VUS has insufficient or conflicting evidence; likely pathogenic and pathogenic support a disease-causing interpretation in the relevant condition and inheritance context. These are categories, not a numerical score or a patient's chance of disease. Clinical confirmation and a clinician's assessment are needed before health decisions.</desc>
+      <text x="18" y="30" class="dg-heading">ACMG / AMP classification</text>
+      <rect x="18" y="65" width="128" height="110" rx="5" class="dg-ramp dg-ramp-0"></rect>
+      <text x="82" y="126" class="dg-center">Benign</text>
+      <rect x="157" y="65" width="128" height="110" rx="5" class="dg-ramp dg-ramp-1"></rect>
+      <text x="221" y="108" class="dg-center">Likely</text>
+      <text x="221" y="127" class="dg-center">benign</text>
+      <rect x="296" y="65" width="128" height="110" rx="5" class="dg-ramp dg-ramp-2 dg-vus"></rect>
+      <text x="360" y="108" class="dg-center">VUS</text>
+      <text x="360" y="127" class="dg-center">Uncertain</text>
+      <text x="360" y="146" class="dg-center">significance</text>
+      <rect x="435" y="65" width="128" height="110" rx="5" class="dg-ramp dg-ramp-3"></rect>
+      <text x="499" y="108" class="dg-center">Likely</text>
+      <text x="499" y="127" class="dg-center">pathogenic</text>
+      <rect x="574" y="65" width="128" height="110" rx="5" class="dg-ramp dg-ramp-4"></rect>
+      <text x="638" y="126" class="dg-center">Pathogenic</text>
+      <text x="18" y="211" class="dg-muted">Condition and inheritance matter; these categories describe evidence.</text>
+      <path d="M18 237 L702 237" class="dg-line"></path>
+      <text x="18" y="268" class="dg-heading">Confirm clinically before acting</text>
+    </svg>
+    <figcaption>Classification describes a variant in a clinical context. A qualified clinician can assess the evidence alongside your history before decisions about care.</figcaption>
+  </figure>
+  </section>
+  <section class="v2-section" id="frequency" tabindex="-1">
+    <h2>Checking how common a variant is in gnomAD</h2>
+    <p>The Genome Aggregation Database (<a class="v2-term" href="#learn/glossary/gnomad">gnomAD</a>) reports <a class="v2-term" href="#learn/glossary/af">allele frequency (AF)</a> across hundreds of thousands of people, counting chromosome copies (AF 0.01 = 1% of measured copies). High frequency rules out a solo cause of a rare Mendelian disorder, whereas absence from gnomAD is ordinary for benign private variants or under-sampled ancestries.</p>
+  </section>
+  <section class="v2-section" id="scores" tabindex="-1">
+    <h2>Computational scores rank candidates</h2>
+    <ul>
+      <li>Combined Annotation Dependent Depletion (<a class="v2-term" href="#learn/glossary/cadd">CADD</a>) scores genome-wide changes; a scaled score of 20 sits in the top 1% of predicted-damaging substitutions, without stating a probability of disease.</li>
+      <li>Rare Exome Variant Ensemble Learner (<a class="v2-term" href="#learn/glossary/revel">REVEL</a>) scores missense changes from 0 to 1; protein-structure predictors such as AlphaMissense use the same 0-to-1 scale.</li>
+      <li><a class="v2-term" href="#learn/glossary/spliceai">SpliceAI</a>, a deep-learning model from Illumina, scores from 0 to 1 how likely a variant is to change how RNA is spliced.</li>
+    </ul>
+    <p>Because many predictors draw on the same evolutionary conservation data, matching high scores often reflect one shared signal and routinely flag benign variants.</p>
+  </section>
+  <section class="v2-section" id="medicines" tabindex="-1">
+    <h2>Genes that influence how medicines work</h2>
+    <p><a class="v2-term" href="#learn/glossary/pgx">Pharmacogenomics (PGx)</a> studies genes affecting drug metabolism; the Pharmacogenomics Clinical Annotation Tool (<a class="v2-term" href="#learn/glossary/pharmcat">PharmCAT</a>) links genotypes to Clinical Pharmacogenetics Implementation Consortium (CPIC) guidance using named <a class="v2-term" href="#learn/glossary/staralleles">star alleles</a> like <code>CYP2C19*2</code>.</p>
+    <p>Unread sites in a variant-only file like Helen’s VCF leave star-allele blind spots, and structurally complex genes such as <a class="v2-term" href="#learn/glossary/cyp2d6">CYP2D6</a> (cytochrome P450 2D6) and human leukocyte antigen (<a class="v2-term" href="#learn/glossary/hla">HLA</a>) loci require specialized callers and clinical typing. Even an accurate genotype is only one piece of drug response, which also depends on organ function and interacting drugs.</p>
+  </section>
+  <section class="v2-section" id="polygenic" tabindex="-1">
+    <h2>Polygenic scores and population percentiles</h2>
+    <p>A <a class="v2-term" href="#learn/glossary/pgs">polygenic score (PGS)</a>, called a <a class="v2-term" href="#learn/glossary/prs">polygenic risk score (PRS)</a> when applied to disease, sums small weights across thousands of common alleles. Landing in the 80th percentile means scoring higher than 80% of a comparison group, not having an 80% chance of illness; actual risk depends on baseline prevalence, clinical factors and how closely your ancestry matches the study cohort.</p>
+  </section>
+  <aside class="v2-sheet v2-sheet__pad v2-section">
+    <h2>Try it</h2>
+    <p>Open <ExternalLink href="https://wgse.bio/wgsextract-cli/docs/variant-confidence.html#clinvar-review-evidence-is-not-sequencing-confidence">ClinVar lookup</ExternalLink> and <ExternalLink href="https://wgse.bio/wgsextract-cli/docs/personal-report.html">Personal report</ExternalLink> to see how review stars and unassessed regions are shown.</p>
+    <h2>Key terms</h2>
+    <div class="v2-lesson__terms"><a class="v2-link" href="#learn/glossary/annotation">Annotation</a><a class="v2-link" href="#learn/glossary/vus">VUS</a><a class="v2-link" href="#learn/glossary/gnomad">gnomAD</a><a class="v2-link" href="#learn/glossary/acmg">ACMG</a><a class="v2-link" href="#learn/glossary/pgs">PGS</a></div>
+  </aside>

@@ -98,8 +98,19 @@ Grouping is presentational: no change to CLI validation or scientific defaults.
 Use hash routes under `/next/` so desktop navigation, Reload and Back don’t
 depend on server history rewrites. The scaffold has Library, a per-person
 Library view and Settings; reserve distinct routes for person detail,
-person-scoped results/tasks, Jobs, Tools and Learn as those views land.
+person-scoped results/tasks, Jobs and Tools as those views land. Learn's
+bundled lessons and glossary use `#learn/<lesson>/<section>` and
+`#learn/glossary/<term>` for deep links. They fetch no public content;
+an explicit documentation click goes through the desktop's
+consent-gated `/api/docs/open` with an exact public URL allowlist.
 Long-running job state belongs to the data layer, not a particular route.
+
+The Next genome viewer entry opens the desktop host's existing `/viewer`
+document in the same window. IGV, track checks and scoped file grants are
+shared with Classic; Next does not put sample paths or credentials in its
+viewer link. The local Next theme and a fixed Back link identify the
+handoff. Phone access only explains the planned pairing safeguards until
+the desktop has a separate gateway and scoped per-device authorization.
 
 Next’s English preview strings are isolated in a small catalog. Before real
 Library ships, extract matching keys from `gui/resources/BuiltinStrings` at

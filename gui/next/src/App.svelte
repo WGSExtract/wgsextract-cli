@@ -21,6 +21,10 @@
   import { guidedRoute } from "./guided/operations.ts";
   import { diskSize, readLibrary, watchJob, type Disk, type GenomeFile, type JobUpdate, type Person } from "./library.ts";
   import { text } from "./strings.ts";
+  import DesktopAccess from "./routes/access/DesktopAccess.svelte";
+  import { accessText } from "./routes/access/text.ts";
+  import { learnLocation } from "./routes/learn/routes.ts";
+  import { text as learnText } from "./routes/learn/text.ts";
   import Desktop from "./settings/Desktop.svelte";
   import Setup from "./settings/Setup.svelte";
   import Tools from "./settings/Tools.svelte";
@@ -33,7 +37,7 @@
   const systemTheme = matchMedia("(prefers-color-scheme: dark)");
   let theme: Theme = $state("system");
   let systemDark = $state(systemTheme.matches);
-  let route = $state("library");
+  let route = $state(location.hash.slice(1) || "library");
   let people: Person[] = $state([]);
   let unassigned: GenomeFile[] = $state([]);
   let disks: Disk[] = $state([]);
@@ -51,6 +55,10 @@
   const dnaSources = new Map<string, string>();
   const scope = new AbortController();
   const selection = $derived(people.find((person) => route === `person/${encodeURIComponent(person.id)}`));
+  const access = $derived(route === "viewer" || route === "phone" ? route : null);
+  const learn = $derived(learnLocation(route));
+  const learning = $derived(learn !== null);
+  const learnModule = $derived(learning ? import("./routes/learn/LearnPage.svelte") : null);
   const references = $derived(route === "references");
   const tools = $derived(route === "tools" || route.startsWith("tools/"));
   const guided = $derived(guidedRoute(route));
@@ -122,7 +130,8 @@
     document.documentElement.dataset.theme = theme === "system" ? (systemDark ? "dark" : "light") : theme;
     const title = route === "setup" ? settingsText.setup : route === "install" ? settingsText.tools :
       settings ? text.settings : references ? text.references : jobsRoute ? text.jobs : tools ? text.allTools :
-        guided ? text.dnaTest : ancestry ? text.ancestry : convert ? text.convert : adding ? text.add : selection?.name ?? text.library;
+        guided ? text.dnaTest : ancestry ? text.ancestry : learn ? text.learn :
+          access ? accessText[access].title : convert ? text.convert : adding ? text.add : selection?.name ?? text.library;
     document.title = `${title} · ${text.title}`;
   });
 
@@ -194,7 +203,7 @@
     const changeTheme = () => { systemDark = systemTheme.matches; };
     const changeRoute = () => {
       route = location.hash.slice(1) || "library";
-      void tick().then(() => main.focus());
+      if (!learnLocation(route)) void tick().then(() => { main.focus({ preventScroll: true }); window.scrollTo(0, 0); });
     };
     route = location.hash.slice(1) || "library";
     systemTheme.addEventListener("change", changeTheme);
@@ -224,7 +233,7 @@
 
 <a class="skip" href="#main" onclick={(event) => { event.preventDefault(); main.focus(); }}>{text.skip}</a>
 <div class="app">
-  <Sidebar {people} selection={selection?.id ?? null} {settings} {references} {tools} {jobsRoute} {activeJobs} />
+  <Sidebar {people} selection={selection?.id ?? null} {settings} {references} {tools} {jobsRoute} {activeJobs} learn={!!learn} {access} />
   <header class="top">
     <span><Monitor size={16} aria-hidden="true" />{demo && !__WGSE_REAL_PREVIEW__ ? text.preview : text.local}</span>
     {#if activeJobs > 0}
@@ -272,6 +281,16 @@
           <Convert person={convertPerson} submissions={conversions} {trackConversion} />
         {/key}
       {/if}
+    {:else if access}
+      <DesktopAccess page={access} {demo} />
+    {:else if learn && learnModule}
+      {#await learnModule}
+        <p role="status">{learnText.loading}</p>
+      {:then { default: LearnPage }}
+        <LearnPage {...learn} />
+      {:catch}
+        <p role="alert">{learnText.loadFailed}</p>
+      {/await}
     {:else if ancestry}
       {#if ancestry[1] && !ancestryPerson}
         <h1>{text.ancestry}</h1>
