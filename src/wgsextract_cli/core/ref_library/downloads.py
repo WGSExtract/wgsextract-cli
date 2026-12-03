@@ -651,6 +651,7 @@ def _urllib_download(
                         response,
                         f,
                         initial_size=initial_size,
+                        resource_size=served.size,
                         progress_callback=progress_callback,
                         progress_label=Path(dest).name,
                         cancel_event=cancel_event,

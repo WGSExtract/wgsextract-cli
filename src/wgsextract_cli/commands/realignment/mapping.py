@@ -177,7 +177,7 @@ def _finish_alignment(journal: StepJournal, aligning: StepRun) -> None:
     aligning.metrics.update(_native_aligner_metrics(current_result().metrics))
     journal.finish(aligning)
     index = journal.check(_index_step(str(aligning.decision.step.outputs[0])))
-    journal.finish(journal.start(index, keep_partial=True))
+    journal.finish(journal.start(index, keep_partial=True, already_written=True))
 
 
 def _resume_alignment(

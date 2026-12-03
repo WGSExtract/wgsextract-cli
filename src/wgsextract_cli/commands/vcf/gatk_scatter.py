@@ -180,7 +180,9 @@ def call_scattered(
     logging.debug("GATK scatter intervals: %s", shards)
     with (
         ContextThreadPoolExecutor(max_workers=len(shards)) as pool,
-        Heartbeat("GATK scatter", len(shards), "shards") as progress,
+        Heartbeat(
+            "GATK scatter", len(shards), "shards", step="gatk/scatter"
+        ) as progress,
     ):
         futures = [
             pool.submit(_run_worker, cmd, work / f"{index:06d}.log", cancelled)
