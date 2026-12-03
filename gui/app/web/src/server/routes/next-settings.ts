@@ -63,6 +63,7 @@ export function nextSettingsRoutes(context: RequestHandlerContext): PostRoutes {
                 workspaceRevision: context.workspaceMoveRevision,
                 appVersion: context.appVersion,
                 ui: await savedAppUI(),
+                colorTheme: state.colorTheme,
                 network: await readNetworkSettings(),
             };
         })),
