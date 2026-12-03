@@ -1,6 +1,7 @@
 """Chromosome spelling and aliases, independent of file format."""
 
-from collections.abc import Collection, Iterable, Sequence
+from collections import Counter
+from collections.abc import Collection, Iterable, Mapping, Sequence
 
 MITOCHONDRIAL_ALIASES = ("chrM", "MT", "chrMT", "M")
 _VENDOR_CHROMS = {"23": "X", "24": "Y", "25": "X", "26": "MT", "XY": "X"}
@@ -78,21 +79,53 @@ def match_chromosome_name(target: str, available: Iterable[str]) -> str | None:
 
 
 def chromosome_rename_mapping(
-    source_chroms: Sequence[str], target_chroms: Sequence[str]
+    source_chroms: Sequence[str],
+    target_chroms: Sequence[str],
+    *,
+    source_lengths: Mapping[str, int] | None = None,
+    target_lengths: Mapping[str, int] | None = None,
 ) -> list[tuple[str, str]]:
-    """Build bcftools --rename-chrs mappings from source names to target names."""
+    """Reserve exact names, then pair aliases by length and spelling."""
     targets = set(target_chroms)
     unclaimed = targets.difference(source_chroms)
-    mapping = []
+    choices: dict[str, list[str]] = {}
     for source in source_chroms:
         if source in targets:
             continue
-        # Don't translate an alias onto a contig retained under its exact
-        # name if another target spelling is available.
-        match = match_chromosome_name(source, unclaimed) or match_chromosome_name(
-            source, targets
-        )
-        if match:
-            mapping.append((source, match))
-            unclaimed.discard(match)
-    return mapping
+        aliases = [
+            alias
+            for alias in chromosome_aliases(source, ignore_prefix_case=True)
+            if alias in targets
+        ]
+        if not aliases:
+            continue
+        available = [alias for alias in aliases if alias in unclaimed] or aliases
+        size = source_lengths.get(source) if source_lengths is not None else None
+        if size is not None and target_lengths is not None:
+            matching_lengths = [
+                alias for alias in available if target_lengths.get(alias) == size
+            ]
+            available = matching_lengths or available
+        choices[source] = available
+
+    demand = Counter(alias for aliases in choices.values() for alias in aliases)
+    preferred = {
+        source: spelling
+        for source, aliases in choices.items()
+        if (spelling := toggle_chr_prefix(source)) in aliases and demand[spelling] > 1
+    }
+
+    mapping = {}
+    for source in sorted(
+        choices, key=lambda s: (len(choices[s]), s not in preferred, s)
+    ):
+        aliases = choices[source]
+        preferred_spelling = preferred.get(source)
+        if preferred_spelling is not None and preferred_spelling in unclaimed:
+            match = preferred_spelling
+        else:
+            # Keep a collision visible to callers when no assignment fits.
+            match = next((alias for alias in aliases if alias in unclaimed), aliases[0])
+        mapping[source] = match
+        unclaimed.discard(match)
+    return [(source, mapping[source]) for source in source_chroms if source in mapping]

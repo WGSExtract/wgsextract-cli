@@ -394,14 +394,16 @@ def check_header_build(
     """Fail when a VCF header's ##contig lengths show a build other than
     ``against``'s."""
     declared = header_contig_lengths(header)
-    if renames is None:
-        names = list(dict.fromkeys([*vcf_header_chromosomes(header), *declared]))
-        renames = dict(chromosome_rename_mapping(names, tuple(lengths)))
+
+    def target(name: str) -> str | None:
+        if renames is None:
+            return match_chromosome_name(name, lengths)
+        return name if name in lengths else renames.get(name)
+
     mismatched = [
         f"{name} ({length:,} vs {lengths[other]:,})"
         for name, length in declared.items()
-        if (other := name if name in lengths else renames.get(name))
-        and lengths[other] != length
+        if (other := target(name)) and lengths[other] != length
     ]
     if mismatched:
         raise WGSExtractError(
