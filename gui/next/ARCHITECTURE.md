@@ -149,6 +149,29 @@ starts the same synthetic demo; `just gui-web --ui next` opens a browser too.
 The mock intentionally does not write desktop preferences; a regular classic
 web run uses the persisted desktop-development setting and built assets.
 
+### Development against the real CLI
+
+Start a version of `wgsextract serve` with `/v1/library` and `/v1/disks`.
+Bind it to `127.0.0.1` and give it only the folders you intend to list.
+Use its private discovery file (outside `gui/next`):
+
+```sh
+npm --prefix gui/next run dev -- --api real \
+  --server-json /path/to/state/server/server.json
+```
+
+Only Library, disk inventory and job event GETs are proxied. The CLI bearer
+stays in the Node process; the browser never receives it. Restart Vite after
+the CLI server restarts. The packaged preview is unchanged.
+
+Non-loopback real mode also requires `--review-password-file PATH`. Create
+it outside the Vite root with `umask 077; openssl rand -hex 32 > PATH` and
+give the reviewer the password privately (username: `review`). Vite's host
+checks remain enabled. HTTP Basic authentication does **not** encrypt the
+password or personal library metadata: use loopback or an encrypted private
+network such as Tailscale, never a public or untrusted network. Stop the
+review listener when done. The mock remains the default for LAN demos.
+
 ## Test plan
 
 `just gui-lint` runs ESLint and Svelte Check (strict TypeScript);
