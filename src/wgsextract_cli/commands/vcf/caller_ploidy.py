@@ -24,7 +24,7 @@ from wgsextract_cli.core.region_selection import Intervals, selected_intervals
 from wgsextract_cli.core.results import current_result, warn
 from wgsextract_cli.core.sample_ploidy import ploidy_args
 from wgsextract_cli.core.temp_directory import link_new_file, scratch_parent
-from wgsextract_cli.core.utils import WGSExtractError, run_command
+from wgsextract_cli.core.utils import WGSExtractError, run_command, run_pipeline
 
 
 @dataclass(frozen=True)
@@ -293,9 +293,12 @@ def call_partitioned(
     the GPU too. Each partition's gVCF is cut at its edges, gathered and
     published as ``<name>.g.vcf.gz`` with its provenance."""
     from wgsextract_cli.commands.vcf.basic import record_variants
-    from wgsextract_cli.core.atomic_output import output_publication_scope, safe_output
+    from wgsextract_cli.core.atomic_output import output_publication_scope
     from wgsextract_cli.core.output_checks import warn_if_no_variants
-    from wgsextract_cli.core.variant_files import ensure_vcf_indexed
+    from wgsextract_cli.core.variant_files import (
+        ensure_vcf_indexed,
+        publish_indexed_vcf,
+    )
 
     from .reference_evidence import (
         caller_provenance,
@@ -431,31 +434,30 @@ def call_partitioned(
                 for suffix in ("", ".tbi"):
                     Path(f"{raw}{suffix}").unlink(missing_ok=True)
                 evidence.append(clipped)
-        combined = str(Path(work, "combined.vcf.gz"))
-        run_command(["bcftools", "concat", "-a", "-Oz", "-o", combined, *parts])
-        if provenance is None:
-            with safe_output(output) as staged:
-                run_command(
-                    ["bcftools", "sort", "-T", work, "-Oz", "-o", staged, combined]
-                )
-        else:
-            gathered = str(Path(work, "gathered.g.vcf.gz"))
-            gather_gvcf(evidence, work, gathered)
-            with tempfile.TemporaryDirectory(
-                dir=setup.outdir, prefix=".wgse_calls_"
-            ) as publish:
-                staged_vcf = Path(publish, output.name)
-                run_command(
-                    ["bcftools", "sort", "-T", work, "-Oz", "-o", staged_vcf, combined]
-                )
+        with tempfile.TemporaryDirectory(
+            dir=setup.outdir, prefix=".wgse_calls_"
+        ) as publish:
+            staged_vcf = Path(publish, output.name)
+            run_pipeline(
+                [
+                    ["bcftools", "concat", "-a", "-Ou", *parts],
+                    ["bcftools", "sort", "-T", work, "-Oz", "-o", staged_vcf, "-"],
+                ],
+                description="Partitioned variant gather",
+                stderr_dir=work,
+                fail_fast=True,
+            )
+            if provenance is None:
+                publish_indexed_vcf(staged_vcf, output)
+            else:
+                gathered = str(Path(work, "gathered.g.vcf.gz"))
+                gather_gvcf(evidence, work, gathered)
                 ensure_vcf_indexed(staged_vcf)
                 with output_publication_scope():
                     publish_gvcf(
                         gathered, str(Path(publish, out_gvcf.name)), provenance
                     )
                 publish_callset(Path(publish), output, out_gvcf)
-    if provenance is None:
-        ensure_vcf_indexed(output)
     record_variants(
         str(output),
         "variants",

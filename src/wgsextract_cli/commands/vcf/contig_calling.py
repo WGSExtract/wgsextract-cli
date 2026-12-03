@@ -71,8 +71,6 @@ _DRAW_DEPTH = 256
 # read cap, even when overlap detection discounts one mate of every pair.
 _DENSE_DEPTH = 100
 _LEAD_IN = 10_000
-# Header lines that mpileup -g adds; call -v keeps no record that uses them.
-_BAND_TAGS = ("##INFO=<ID=END,", "##INFO=<ID=MIN_DP,")
 
 Window = tuple[str, int, int]
 
@@ -634,20 +632,6 @@ def _then_report(
         progress.done(contig)
 
 
-def _drop_band_header(merged: str, work: str) -> str:
-    header = run_command(["bcftools", "view", "-h", merged], capture_output=True)
-    lines = [
-        line for line in header.stdout.splitlines() if not line.startswith(_BAND_TAGS)
-    ]
-    header_file = Path(work, "header.txt")
-    header_file.write_text(
-        "".join(f"{line}\n" for line in lines), encoding="utf-8", newline="\n"
-    )
-    result = str(Path(work, "reheadered.vcf.gz"))
-    run_command(["bcftools", "reheader", "-h", str(header_file), "-o", result, merged])
-    return result
-
-
 def calling_contigs(
     alignment: str, ref: str, threads: str, region: str | None, parallel: bool
 ) -> dict[str, int]:
@@ -775,21 +759,32 @@ def call_small_variants(
             "".join(f"{part}\n" for part in parts), encoding="utf-8", newline="\n"
         )
         merged = str(Path(work, "merged.vcf.gz"))
-        run_command(
-            [
-                "bcftools",
-                "concat",
-                "--threads",
-                threads,
-                "-f",
-                str(file_list),
-                "-Oz",
-                "-o",
-                merged,
-            ]  # fmt: skip
-        )
+        concat = ["bcftools", "concat", "--threads", threads, "-f", str(file_list)]
         if caller.bands:
-            merged = _drop_band_header(merged, work)
+            # mpileup -g adds these definitions, but call -v keeps no blocks.
+            run_pipeline(
+                [
+                    [*concat, "-Ov"],
+                    [
+                        "bcftools",
+                        "annotate",
+                        "--no-version",
+                        "-x",
+                        "INFO/END,INFO/MIN_DP",
+                        "--threads",
+                        threads,
+                        "-Oz",
+                        "-o",
+                        merged,
+                        "-",
+                    ],
+                ],  # fmt: skip
+                description="SNP gather",
+                stderr_dir=work,
+                fail_fast=True,
+            )
+        else:
+            run_command([*concat, "-Oz", "-o", merged])
         move_file(merged, output)
         for suffix in (".tbi", ".csi"):
             Path(output + suffix).unlink(missing_ok=True)
