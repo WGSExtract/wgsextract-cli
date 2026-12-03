@@ -16,9 +16,14 @@ const reads = new Set([
     "/v1/ops", "/v1/system", "/v1/library", "/v1/disks", "/v1/browse", "/v1/jobs", "/v1/manifest",
 ]);
 const posts = new Set(["/v1/estimate", "/v1/library/register"]);
+const verifyConversion = "/v1/ops/bam/verify-conversion";
+const removeSource = "/v1/ops/bam/remove-source";
 const responseTypes = new Set(["application/json", "text/event-stream", "text/plain"]);
 
 function isAllowed(method: string, pathname: string) {
+    // Enumerate the conversion follow-ups explicitly. The authenticated CLI
+    // still checks the opt-in, confirmation and receipt before any move.
+    if (pathname === verifyConversion || pathname === removeSource) return method === "GET" || method === "POST";
     if (method === "GET") return reads.has(pathname) || operation.test(pathname) || job.test(pathname)
         || eventStream.test(pathname) || /^\/v1\/jobs\/[A-Za-z0-9-]+\/log$/.test(pathname);
     if (method === "POST") return posts.has(pathname) || operation.test(pathname);
