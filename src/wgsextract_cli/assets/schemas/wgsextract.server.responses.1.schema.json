@@ -498,6 +498,85 @@
         "file_id"
       ]
     },
+    "LibrarySuggestionEvidence": {
+      "type": "object",
+      "properties": {
+        "person_id": {
+          "type": "string"
+        },
+        "confidence": {
+          "const": "strong_similarity"
+        },
+        "shared_sites": {
+          "type": "integer"
+        },
+        "chromosomes": {
+          "type": "integer"
+        },
+        "relatedness": {
+          "type": "number"
+        },
+        "opposing_genotypes": {
+          "type": "integer"
+        }
+      },
+      "required": [
+        "person_id",
+        "confidence",
+        "shared_sites",
+        "chromosomes",
+        "relatedness",
+        "opposing_genotypes"
+      ]
+    },
+    "LibrarySuggestion": {
+      "type": "object",
+      "properties": {
+        "status": {
+          "enum": [
+            "match",
+            "ambiguous",
+            "no_match",
+            "insufficient_data"
+          ]
+        },
+        "reason": {
+          "anyOf": [
+            {
+              "enum": [
+                "unsupported_format",
+                "panel_unavailable",
+                "size_limit",
+                "time_limit",
+                "cancelled"
+              ]
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "compared": {
+          "type": "integer"
+        },
+        "matches": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/LibrarySuggestionEvidence"
+          }
+        },
+        "incomplete": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "status",
+        "reason",
+        "compared",
+        "matches",
+        "incomplete"
+      ]
+    },
     "Index": {
       "type": "object",
       "properties": {

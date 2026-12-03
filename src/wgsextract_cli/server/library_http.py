@@ -5,6 +5,8 @@ from __future__ import annotations
 from collections.abc import Callable
 from typing import TYPE_CHECKING, Any
 
+from .http_request import read_json_body
+from .library_suggest_http import SUGGEST_PATH, cancel_suggestion, suggest
 from .operations import RequestError
 
 if TYPE_CHECKING:
@@ -14,6 +16,7 @@ if TYPE_CHECKING:
 
 BROWSE_PATH = "/v1/browse"
 REGISTER_PATH = "/v1/library/register"
+LIBRARY_JSON_ROUTES = frozenset((REGISTER_PATH, SUGGEST_PATH))
 
 
 def _library(http: Handler, match: re.Match[str], query: dict[str, list[str]]) -> None:
@@ -41,11 +44,23 @@ def _browse(http: Handler, match: re.Match[str], query: dict[str, list[str]]) ->
 def _register(http: Handler, match: re.Match[str], query: dict[str, list[str]]) -> None:
     if query:
         raise RequestError(400, "usage", "Use a JSON body to select a genome file.")
-    data = http._decode_body(http._read_body())
+    data = read_json_body(http)
     server = http.server
     http._send_json(
         200, server.library_registry.register(data, server.guard, server.browse_guard)
     )
+
+
+def _suggest(http: Handler, match: re.Match[str], query: dict[str, list[str]]) -> None:
+    if query:
+        raise RequestError(400, "usage", "Use a JSON body to select a genome file.")
+    suggest(http)
+
+
+def _cancel_suggest(
+    http: Handler, match: re.Match[str], query: dict[str, list[str]]
+) -> None:
+    cancel_suggestion(http, query)
 
 
 LIBRARY_ROUTES = (
@@ -53,13 +68,42 @@ LIBRARY_ROUTES = (
     ("GET", "/v1/disks", _disks),
     ("GET", BROWSE_PATH, _browse),
     ("POST", REGISTER_PATH, _register),
+    ("POST", SUGGEST_PATH, _suggest),
+    ("DELETE", SUGGEST_PATH, _cancel_suggest),
 )
+
+
+def _selection_body(
+    fields: dict[str, Any],
+    required: list[str],
+    **rules: object,
+) -> dict[str, Any]:
+    return {
+        "required": True,
+        "content": {
+            "application/json": {
+                "schema": {
+                    "type": "object",
+                    "properties": {
+                        "root": {"type": "string", "minLength": 1, "maxLength": 4096},
+                        "path": {"type": "string", "minLength": 1, "maxLength": 4096},
+                        **fields,
+                    },
+                    "required": ["root", "path", *required],
+                    "additionalProperties": False,
+                    **rules,
+                },
+            },
+        },
+    }
 
 
 def library_paths(
     response: Callable[[str, str], dict[str, Any]],
     errors: Callable[..., dict[str, Any]],
 ) -> dict[str, Any]:
+    comparison_id = {"type": "string", "format": "uuid"}
+    json_errors = errors(400, 401, 403, 404, 409, 411, 413, 415, 503)
     return {
         "/v1/library": {
             "get": {
@@ -91,38 +135,48 @@ def library_paths(
             "post": {
                 "operationId": "register_genome",
                 "summary": "Assign an existing genome file without copying or moving it",
-                "requestBody": {
-                    "required": True,
-                    "content": {
-                        "application/json": {
-                            "schema": {
-                                "type": "object",
-                                "properties": {
-                                    key: {
-                                        "type": "string",
-                                        "minLength": 1,
-                                        "maxLength": limit,
-                                    }
-                                    for key, limit in (
-                                        ("root", 4096),
-                                        ("path", 4096),
-                                        ("person_id", 4096),
-                                        ("name", 120),
-                                    )
-                                },
-                                "required": ["root", "path"],
-                                "oneOf": [
-                                    {"required": ["person_id"]},
-                                    {"required": ["name"]},
-                                ],
-                                "additionalProperties": False,
-                            },
+                "requestBody": _selection_body(
+                    {
+                        "person_id": {
+                            "type": "string",
+                            "minLength": 1,
+                            "maxLength": 4096,
                         },
+                        "name": {"type": "string", "minLength": 1, "maxLength": 120},
                     },
-                },
+                    [],
+                    oneOf=[{"required": ["person_id"]}, {"required": ["name"]}],
+                ),
                 "responses": {
                     "200": response("The saved association", "LibraryRegistration"),
-                    **errors(400, 401, 403, 404, 409, 411, 413, 415, 503),
+                    **json_errors,
+                },
+            },
+        },
+        SUGGEST_PATH: {
+            "post": {
+                "operationId": "suggest_genome_person",
+                "summary": "Compare sampled genotypes locally without assigning a person",
+                "requestBody": _selection_body({"id": comparison_id}, ["id"]),
+                "responses": {
+                    "200": response("The comparison report", "LibrarySuggestion"),
+                    **json_errors,
+                },
+            },
+            "delete": {
+                "operationId": "cancel_genome_comparison",
+                "summary": "Cancel a local genome comparison by its client-generated UUID",
+                "parameters": [
+                    {
+                        "name": "id",
+                        "in": "query",
+                        "required": True,
+                        "schema": comparison_id,
+                    }
+                ],
+                "responses": {
+                    "200": {"description": "Cancellation accepted"},
+                    **errors(400, 401, 403),
                 },
             },
         },

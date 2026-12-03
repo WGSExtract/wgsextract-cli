@@ -23,14 +23,27 @@ from wgsextract_cli import __version__
 
 from . import job_api, preflight
 from .http_limits import LimitedHandler, LimitedHTTPServer
-from .http_request import body_length, check_http_singletons, require_json
+from .http_request import (
+    body_length,
+    check_request,
+    decode_body,
+    read_json_body,
+    read_request_body,
+    require_empty_body,
+    require_json,
+)
 from .job_logs import read_job_log
 from .job_record import JobSnapshot
 from .jobs import JobManager
-from .library_http import BROWSE_PATH, LIBRARY_ROUTES, REGISTER_PATH, library_paths
+from .library_http import (
+    BROWSE_PATH,
+    LIBRARY_JSON_ROUTES,
+    LIBRARY_ROUTES,
+    library_paths,
+)
+from .library_suggest_http import ComparisonSlot
 from .listener import (
     advertised_listener_url,
-    check_headers,
     exact_headers,
     local_hosts,
     parse_listener,
@@ -40,7 +53,6 @@ from .queries import QUERIES
 from .transport import Health, Index, OperationDescription, Operations
 from .transport import Job as JobView
 
-BODY_TIMEOUT_SECONDS = 10.0
 MAX_WAIT_SECONDS = 600.0
 SSE_KEEPALIVE_SECONDS = 15.0
 INTERNAL_ERROR = "Internal server error."
@@ -77,6 +89,7 @@ class Server(LimitedHTTPServer):
         self.library_registry = LibraryRegistry(
             manager.directory.parent / "library.json"
         )
+        self.comparison_slot = ComparisonSlot()
         self.allowed_hosts = exact_headers(tuple(allowed_hosts), origins=False)
         self.allowed_origins = exact_headers(tuple(allowed_origins), origins=True)
         self.viewer_files = viewer_files
@@ -114,6 +127,10 @@ class Server(LimitedHTTPServer):
         if isinstance(sys.exc_info()[1], (ConnectionError, TimeoutError)):
             return
         super().handle_error(request, client_address)
+
+    def server_close(self) -> None:
+        self.comparison_slot.close()
+        super().server_close()
 
     @property
     def url(self) -> str:
@@ -217,39 +234,7 @@ class Handler(LimitedHandler):
         self._send_json(error.status, error.to_dict(), **headers)
 
     def _check_request(self, path: str, *, preflight: bool = False) -> None:
-        check_http_singletons(self.headers)
-        viewer = path == "/v1/viewer-file"
-        check_headers(
-            self.headers.get,
-            self.server.hosts,
-            None
-            if preflight or (path == "/v1/health" and self.server.loopback)
-            else self.server.token,
-            "server.json",
-            self.server.allowed_origins if viewer or not self.server.loopback else None,
-        )
-        if self.command != "POST":
-            self._require_empty_body()
-
-    def _require_empty_body(self) -> None:
-        if body_length(self.headers, required=False):
-            raise RequestError(400, "bad_length", "This route does not accept a body.")
-
-    def _read_body(self) -> bytes:
-        length = body_length(self.headers)
-        raw = self.read_body(length, timeout=BODY_TIMEOUT_SECONDS) if length else b""
-        if len(raw) != length:
-            raise RequestError(400, "bad_length", "Incomplete request body.")
-        return raw
-
-    def _decode_body(self, raw: bytes) -> object:
-        if not raw:
-            return {}
-        require_json(self.headers)
-        try:
-            return json.loads(raw)
-        except (ValueError, RecursionError) as e:
-            raise RequestError(400, "bad_json", f"Invalid JSON: {e}") from None
+        check_request(self, path, preflight=preflight)
 
     def _request_url(self) -> SplitResult:
         try:
@@ -263,14 +248,10 @@ class Handler(LimitedHandler):
             self._check_request(path)
             for method, pattern, route in ROUTES:
                 if method == self.command and pattern.fullmatch(path):
-                    accepts_body = (
-                        route in (Handler.run_op, Handler.estimate)
-                        or path == REGISTER_PATH
-                    )
-                    if accepts_body and body_length(self.headers):
+                    if route is Handler.rerun_job:
+                        require_empty_body(self.headers)
+                    elif method == "POST" and body_length(self.headers):
                         require_json(self.headers)
-                    elif route is Handler.rerun_job:
-                        self._require_empty_body()
                     return super().handle_expect_100()
             raise RequestError(404, "not_found", "No matching route.")
         except RequestError as error:
@@ -283,7 +264,8 @@ class Handler(LimitedHandler):
                 url = self._request_url()
                 query = parse_qs(
                     url.query,
-                    keep_blank_values=url.path in (BROWSE_PATH, REGISTER_PATH),
+                    keep_blank_values=url.path == BROWSE_PATH
+                    or url.path in LIBRARY_JSON_ROUTES,
                 )
                 self._check_request(url.path)
                 for route_method, pattern, route in ROUTES:
@@ -375,7 +357,7 @@ class Handler(LimitedHandler):
         self._send_json(200, preflight.capabilities())
 
     def estimate(self, match: re.Match[str], query: dict[str, list[str]]) -> None:
-        body = self._decode_body(self._read_body())
+        body = read_json_body(self)
         self._send_json(
             200,
             preflight.estimate(
@@ -388,13 +370,13 @@ class Handler(LimitedHandler):
     def run_op(self, match: re.Match[str], query: dict[str, list[str]]) -> None:
         # Closing with unread POST data can reset the connection before the
         # client receives the conflict. Read the body without validating JSON yet.
-        raw = self._read_body()
+        raw = read_request_body(self)
         job_id = self.headers.get("X-WGSE-Job-ID")
         if job_id is not None:
             self.server.manager.check_job_id(job_id)
         op = find(match["op"])
         wait = _wait(query)
-        params = params_from_json(op, self._decode_body(raw))
+        params = params_from_json(op, decode_body(raw, self.headers))
         params = self.server.guard.check(params)
         card = _flag(query, "card") if "card" in query else None
         with self.server.wait_slot(needed=bool(wait)):
@@ -431,7 +413,7 @@ class Handler(LimitedHandler):
         self._send_json(200 if job.done else 202, job_view(job, query))
 
     def rerun_job(self, match: re.Match[str], query: dict[str, list[str]]) -> None:
-        self._require_empty_body()
+        require_empty_body(self.headers)
         new = job_api.rerun(
             self.server.manager, self.server.guard, self._job(match), query
         )

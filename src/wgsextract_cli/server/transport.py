@@ -138,6 +138,32 @@ class LibraryRegistration(TypedDict):
     file_id: str
 
 
+class LibrarySuggestionEvidence(TypedDict):
+    person_id: str
+    confidence: Literal["strong_similarity"]
+    shared_sites: int
+    chromosomes: int
+    relatedness: float
+    opposing_genotypes: int
+
+
+class LibrarySuggestion(TypedDict):
+    status: Literal["match", "ambiguous", "no_match", "insufficient_data"]
+    reason: (
+        Literal[
+            "unsupported_format",
+            "panel_unavailable",
+            "size_limit",
+            "time_limit",
+            "cancelled",
+        ]
+        | None
+    )
+    compared: int
+    matches: list[LibrarySuggestionEvidence]
+    incomplete: bool
+
+
 class Index(TypedDict):
     name: str
     version: str
