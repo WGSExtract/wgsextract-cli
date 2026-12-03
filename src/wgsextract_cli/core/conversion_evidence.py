@@ -8,14 +8,13 @@ import stat
 from collections.abc import Iterator
 from contextlib import contextmanager
 from pathlib import Path
-from typing import TYPE_CHECKING, TypedDict
+from typing import TYPE_CHECKING, ClassVar, Protocol, TypedDict
 
 from wgsextract_cli.core import read_scope
 from wgsextract_cli.core.errors import CodedError
 from wgsextract_cli.core.operation_signals import checkpoint, report
 
 if TYPE_CHECKING:
-    from wgsextract_cli.api._params import Params
     from wgsextract_cli.core.results import CommandResult
 
 
@@ -51,6 +50,10 @@ class ConversionEvidence(TypedDict):
     index: FileIdentity | None
     reference: str | None
     ineligible: str | None
+
+
+class _ConversionCommand(Protocol):
+    COMMAND: ClassVar[str]
 
 
 def stat_values(info: os.stat_result) -> FileStat:
@@ -120,7 +123,7 @@ def require_current(files: list[FileIdentity], *, full: bool = False) -> None:
                 raise _changed(path)
 
 
-def _ineligible(params: Params, sources: list[FileIdentity]) -> str | None:
+def _ineligible(params: _ConversionCommand, sources: list[FileIdentity]) -> str | None:
     suffixes = {"bam to-bam": ".cram", "bam to-cram": ".bam"}
     expected = suffixes.get(params.COMMAND)
     if not expected or getattr(params, "region", None) or getattr(params, "gene", None):
@@ -131,7 +134,9 @@ def _ineligible(params: Params, sources: list[FileIdentity]) -> str | None:
 
 
 @contextmanager
-def capture_conversion(params: Params, result: CommandResult) -> Iterator[None]:
+def capture_conversion(
+    params: _ConversionCommand, result: CommandResult
+) -> Iterator[None]:
     """An unavailable receipt must not break the conversion itself."""
     from wgsextract_cli.core.alignment.samtools_commands import written_index
 

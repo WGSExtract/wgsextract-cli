@@ -9,7 +9,7 @@ import subprocess
 from contextlib import suppress
 from pathlib import Path
 from struct import error as StructError
-from typing import TYPE_CHECKING, cast
+from typing import cast
 
 from wgsextract_cli.core import execution_context, read_scope
 from wgsextract_cli.core.alignment.bam_digest import decoded_bam_digest
@@ -32,12 +32,6 @@ from wgsextract_cli.core.results import current_result
 from wgsextract_cli.core.temp_directory import scratch_directory
 from wgsextract_cli.core.utils import UsageError, run_command
 
-if TYPE_CHECKING:
-    from wgsextract_cli.api._specs._server_bam import (
-        RemoveSourceParams,
-        VerifyConversionParams,
-    )
-
 
 class _VerifiedConversion(ConversionEvidence):
     reference_files: list[FileIdentity]
@@ -50,11 +44,11 @@ def _evidence() -> dict[str, object]:
     return dict(evidence)
 
 
-def verify(params: VerifyConversionParams) -> None:
+def verify(conversion_job_id: str) -> None:
     evidence = cast(ConversionEvidence, _evidence())
     verification = {
         **evidence,
-        "conversion_job_id": params.conversion_job_id,
+        "conversion_job_id": conversion_job_id,
         "status": "failed",
         "removable": False,
     }
@@ -219,9 +213,9 @@ def _check_index(output: Path, index: Path) -> None:
                     break
 
 
-def remove(params: RemoveSourceParams) -> None:
+def remove(verification_job_id: str, *, confirmed: bool) -> None:
     evidence = cast(_VerifiedConversion, _evidence())
-    if not params.confirmed:
+    if not confirmed:
         raise UsageError("Confirm source removal explicitly.")
     (source,) = evidence["source"]
     (output,) = evidence["outputs"]
@@ -262,7 +256,7 @@ def remove(params: RemoveSourceParams) -> None:
     result.set_details(
         {
             "removal": {
-                "verification_job_id": params.verification_job_id,
+                "verification_job_id": verification_job_id,
                 "source": source,
                 "recovery_path": str(target),
             }
