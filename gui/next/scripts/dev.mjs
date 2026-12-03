@@ -1,0 +1,71 @@
+import { once } from "node:events";
+import { parseArgs } from "node:util";
+import { fileURLToPath } from "node:url";
+import { createServer } from "vite";
+import { createMockServer } from "../dev-mock/mock-server/server.mjs";
+
+const root = fileURLToPath(new URL("..", import.meta.url));
+const { values } = parseArgs({
+  options: {
+    host: { type: "string", default: "127.0.0.1" },
+    port: { type: "string", default: "5173" },
+    open: { type: "boolean" },
+    "allowed-host": { type: "string", multiple: true },
+    "mock-speed": { type: "string", default: "60" },
+  },
+});
+const port = Number(values.port);
+const speed = Number(values["mock-speed"]);
+if (!Number.isInteger(port) || port < 1 || port > 65535) throw new Error("Invalid --port");
+if (!Number.isFinite(speed) || speed < 0) throw new Error("Invalid --mock-speed");
+
+// Each dev session has its own synthetic data. Never forward writes or credentials.
+const { server: mock } = createMockServer({ speed });
+mock.listen(0, "127.0.0.1");
+await once(mock, "listening");
+const target = `http://127.0.0.1:${mock.address().port}`;
+let vite;
+try {
+  vite = await createServer({
+    root,
+    plugins: [{
+      name: "next-preview-reads",
+      configureServer(server) {
+        server.middlewares.use((request, response, next) => {
+          if (!request.url?.startsWith("/v1/")) return next();
+          const route = request.url.split("?")[0];
+          if (request.method === "GET" && /^\/v1\/(?:library|disks|jobs\/[A-Za-z0-9-]+\/events)$/.test(route) &&
+              !request.headers.authorization && !request.headers.cookie && !request.headers["x-gfc-token"]) return next();
+          response.writeHead(404);
+          response.end();
+        });
+      },
+    }],
+    server: {
+      host: values.host,
+      port,
+      strictPort: true,
+      allowedHosts: values["allowed-host"],
+      fs: { allow: [root] },
+      open: values.open ? "/next/" : false,
+      proxy: {
+        "/v1/": { target, changeOrigin: true },
+      },
+    },
+  });
+  await vite.listen();
+  vite.printUrls();
+} catch (error) {
+  mock.closeAllConnections();
+  mock.close();
+  await vite?.close();
+  throw error;
+}
+
+for (const signal of ["SIGINT", "SIGTERM"]) {
+  process.once(signal, () => {
+    mock.closeAllConnections();
+    mock.close();
+    void vite.close();
+  });
+}

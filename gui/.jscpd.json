@@ -24,6 +24,7 @@
     "**/Cargo.lock",
     "**/site/**",
     "**/mockups/**",
+    "**/next/dev-mock/**",
     "**/examples/**/genomes/**",
     "**/examples/**/runtime/**",
     "**/examples/**/output/**",

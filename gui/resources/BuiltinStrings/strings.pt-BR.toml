@@ -150,6 +150,9 @@
 "app.network.offBadge.tooltip" = "O modo de rede está Desligado, então o app não faz nenhuma solicitação de rede. Altere-o em Configuração, na página Configurações."  # i18n-source-hash:582f5a2d
 "app.network.saveError" = "Não foi possível salvar as configurações de rede. Tente novamente."  # i18n-source-hash:7eecfa8b
 "app.network.title" = "Rede e privacidade"  # i18n-source-hash:ac0186fe
+"app.next.classic" = "Clássica"  # i18n-source-hash:130cd7fe
+"app.next.interface" = "Interface na próxima inicialização"  # i18n-source-hash:76db50b1
+"app.next.preview" = "Nova interface (prévia)"  # i18n-source-hash:e6b4790a
 "app.page.empty.title" = "Nenhuma página"  # i18n-source-hash:d269aee1
 "app.pathPicker.chooseButton.title" = "Escolher..."  # i18n-source-hash:1f77e839
 "app.pathPicker.error.title" = "Não foi possível escolher o caminho"  # i18n-source-hash:fa84a44d

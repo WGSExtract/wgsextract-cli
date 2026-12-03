@@ -30,6 +30,7 @@ pub(crate) struct BackendLaunch<'a> {
     pub application_name: &'a str,
     pub application_version: &'a str,
     pub api_token: &'a str,
+    pub ui_override: Option<&'static str>,
 }
 
 struct BackendState {
@@ -166,6 +167,9 @@ impl BackendProcess {
             )
             .env("GFC_NATIVE_PICKER_PORT", launch.picker_port.to_string())
             .stdin(Stdio::null());
+        if let Some(ui) = launch.ui_override {
+            command.args(["--ui", ui]);
+        }
         #[cfg(target_os = "macos")]
         command
             .arg("--network-cost-executable")

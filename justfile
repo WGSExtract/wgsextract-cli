@@ -165,13 +165,13 @@ gui-run:
 
 # Serve the app's Web UI with TypeScript watch and server reload
 [working-directory("gui")]
-gui-dev:
-    uv run --locked python tools/tasks.py run dev
+gui-dev *args:
+    uv run --locked python tools/tasks.py run dev {{args}}
 
 # Open the app in the system browser with live reload, without building Rust
 [working-directory("gui")]
-gui-web:
-    uv run --locked python tools/tasks.py run browser
+gui-web *args:
+    uv run --locked python tools/tasks.py run browser {{args}}
 
 # Run the Tauri desktop app in dev mode
 [working-directory("gui")]

@@ -12,7 +12,18 @@ export function bundleArgument(argv, cwd = process.cwd()) {
     if (arg === "--bundle" && index + 1 < argv.length) return path.resolve(cwd, argv[index + 1]);
     if (arg.startsWith("--bundle=")) return path.resolve(cwd, arg.slice("--bundle=".length));
   }
+
   return null;
+}
+
+export function uiArgument(argv) {
+  const index = argv.indexOf("--ui");
+  if (index === -1) return { ui: undefined, args: argv };
+  const ui = argv[index + 1];
+  if (ui !== "classic" && ui !== "next") throw new Error("--ui must be followed by 'classic' or 'next'.");
+  const args = argv.filter((_, position) => position !== index && position !== index + 1);
+  if (args.includes("--ui")) throw new Error("Specify --ui at most once.");
+  return { ui, args };
 }
 
 /**
@@ -131,10 +142,9 @@ export function supervise(children) {
   return { done, stop };
 }
 
-if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
-  const appRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
-  const openBrowser = process.argv.slice(2).includes("--open");
-  const serverArgs = process.argv.slice(2).filter((arg) => arg !== "--open");
+async function runClassic(appRoot, argv) {
+  const openBrowser = argv.includes("--open");
+  const serverArgs = argv.filter((arg) => arg !== "--open");
   const styles = watchStyles();
   const compiler = spawn(process.execPath, [
     "node_modules/typescript/bin/tsc", "-p", "tsconfig.json",
@@ -163,6 +173,7 @@ if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.me
         runner.stop(1);
       });
     }
+
     // A bundle edit restarts the server, as a server edit does: touching its
     // entry point trips node --watch, and the restart re-copies the bundle and
     // reloads the browser.
@@ -186,5 +197,17 @@ if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.me
       bundleWatcher?.close();
       styles.close();
     }
+  }
+}
+
+if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
+  const appRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
+  const { ui, args } = uiArgument(process.argv.slice(2));
+  if (ui === "next") {
+    const nextRoot = path.resolve(appRoot, "../next");
+    const child = spawn(process.execPath, ["scripts/dev.mjs", ...args], { cwd: nextRoot, stdio: "inherit" });
+    process.exitCode = await supervise([child]).done;
+  } else {
+    await runClassic(appRoot, ui === "classic" ? ["--ui", "classic", ...args] : args);
   }
 }

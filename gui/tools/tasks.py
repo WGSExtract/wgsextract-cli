@@ -44,6 +44,10 @@ def npm(*args: str) -> Command:
     return ["npm", "--prefix", APP_DIR, *args]
 
 
+def npm_next(*args: str) -> Command:
+    return ["npm", "--prefix", "next", *args]
+
+
 def python(*args: str) -> Command:
     return [PYTHON, *args]
 
@@ -75,6 +79,8 @@ def bundle_paths() -> list[str]:
 
 def lint(_: str) -> list[Command]:
     return [
+        npm_next("run", "lint"),
+        npm_next("run", "typecheck"),
         npm("run", "check"),
         [
             "node",
@@ -103,6 +109,7 @@ def test(_: str) -> list[Command]:
         PYTHON_TEST_DIRS if IS_WINDOWS else (*PYTHON_TEST_DIRS, *POSIX_TEST_DIRS)
     )
     return [
+        npm_next("test"),
         npm("test"),
         *(python("-m", "unittest", "discover", "-s", path) for path in test_dirs),
     ]
@@ -154,6 +161,7 @@ def powershell(script: str) -> Command:
 def clean(_: str) -> list[Command]:
     paths = [
         f"{APP_DIR}/dist",
+        "next/dist",
         f"{APP_DIR}/.cache",
         f"{APP_DIR}/web/packagers/tauri/target",
         "out",
@@ -206,7 +214,7 @@ def resolve(action: str, target: str | None) -> list[Command]:
 
 def execute(command: Command) -> int:
     if command[0] == "npm":
-        dependencies = check_npm_dependencies(REPO_ROOT)
+        dependencies = check_npm_dependencies(REPO_ROOT, command[2])
         if not dependencies.passed:
             print(f"FAIL {dependencies.label} - {dependencies.detail}", file=sys.stderr)
             return 1
@@ -230,11 +238,32 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("action", choices=list(ACTIONS))
     parser.add_argument("target", nargs="?")
     parser.add_argument(
+        "--ui",
+        choices=("classic", "next"),
+        help="Choose the UI for run dev or run browser.",
+    )
+    parser.add_argument(
         "--dry-run", action="store_true", help="Print commands without running them."
     )
     args = parser.parse_args(argv)
+    if args.ui and (args.action != "run" or args.target not in {"dev", "browser"}):
+        parser.error("--ui requires run dev or run browser")
 
-    for command in resolve(args.action, args.target):
+    commands = resolve(args.action, args.target)
+    if args.ui == "next":
+        commands = [
+            npm_next(
+                "run",
+                "dev",
+                "--",
+                "--port",
+                web_port(),
+                *(["--open"] if args.target == "browser" else []),
+            )
+        ]
+    elif args.ui == "classic":
+        commands = [[*command, "--ui", "classic"] for command in commands]
+    for command in commands:
         print(f"+ {shlex.join(command)}", flush=True)
         if args.dry_run:
             continue

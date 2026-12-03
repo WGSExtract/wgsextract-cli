@@ -1,0 +1,194 @@
+# WGS Extract’s next desktop UI
+
+Phase zero establishes a separate web app, not another renderer for the classic
+JSON page bundle. The [v2 mockups](https://github.com/WGSExtract/wgsextract-cli/tree/mockups/v2/gui/mockups)
+set the visual and interaction direction: Library is Home, files belong to
+people, work appears next to the file it affects, and status is communicated in
+words as well as color. Classic remains the default. The installed preview
+does not yet connect to real samples; its Library links back to Classic.
+
+## Framework decision
+
+| | Svelte 5 | React | Solid |
+|---|---|---|---|
+| Browser cost | Compiles templates to DOM updates and ships a small runtime. This scaffold’s production build is ~27 KB JS and ~4 KB CSS gzipped, including the shell and icons. | React plus React DOM start at a higher runtime cost; splitting routes can defer app code, not the renderer. | Compiled JSX plus a small signals runtime; likely the smallest baseline of the three. |
+| Job stream | `$state` and `$derived` let a keyed row subscribe to one job’s fields. No need to rerender the Library on every event. | A keyed external store with `useSyncExternalStore` or selectors works well. Putting progress in broad context or parent component state would fan out updates. | Signals and keyed stores give the same targeted update model; JSX does not imply a virtual DOM here. |
+| Forms, a11y, i18n | Native controls, compiler accessibility warnings, and Svelte libraries such as Bits UI and Paraglide. JSON Schema validation is framework-agnostic. | Broadest ecosystem and examples: React Hook Form/RJSF, React Aria, react-i18next. JSX requires an additional a11y lint rule. | Native controls and Kobalte cover common patterns; fewer ready-made schema form and i18n integrations. |
+| Testing and familiarity | Svelte Check, browser contracts via Playwright, and plain TypeScript unit tests. Component syntax is close to the repo’s HTML/TypeScript and the mockups; runes are new to learn. | Most familiar to contributors and coding agents and has the deepest Testing Library ecosystem. This repo would still be adopting React from scratch. | Straightforward Playwright and Solid Testing Library; fewer team examples and more room for agents to mistake its JSX lifecycle for React’s. |
+
+Use **Svelte 5 + Vite**. Solid is a credible alternative if runtime cost becomes
+the binding constraint; React is stronger if extensive third-party accessible
+forms become the priority. The size figure is for this implementation, not a
+same-app benchmark. Measure real Jobs and generated forms before introducing
+another runtime or state library.
+
+## Runtime and data
+
+- **Phase 0:** Vite calls the pinned v2 mock server on the same origin. The
+  preview reads Library and disk inventory and subscribes to file-producing
+  jobs’ SSE. Unknown progress stays indeterminate. The classic backend serves
+  the built app under `/next/` solely as a shell, with an explicit Classic
+  escape route at `/classic/`. It does not load sample data or enable the mock
+  proxy. Neither the Next components nor their data adapter consume page
+  definitions, arbitrary scripts, or classic result-card HTML.
+- **Phase 1:** make the desktop host own a CLI server session using the same
+  installed runtime, selected workspace/config and process lifecycle as
+  Classic. Reuse the existing
+  [`JobServer`](../app/web/src/server/job-server.ts) supervisor/transport
+  where applicable so the two frontends don’t compete for the same server
+  state. Launch `wgsextract --parent-pid PID serve --ready-json` on loopback.
+  If attaching to an owned existing session, use its private
+  `<state>/server/server.json` discovery record and check ownership, live PID,
+  numeric loopback URL and authenticated API/version before reuse. Don’t trust
+  hostnames, follow redirects, or connect to a stale or unrelated server.
+  A conflict on the state directory must surface as a recoverable error.
+- **Credential handoff:** the host keeps the CLI bearer in memory and attaches
+  it to requests through an allowlisted same-origin bridge. The webview gets
+  the address of that bridge and the existing per-launch shell credential,
+  with exact-origin checks. The CLI bearer never appears in frontend storage,
+  page URLs, command lines or logs. Viewer bytes use a separate restricted
+  session, not the CLI bearer. Production CSP needn’t grant the app arbitrary
+  origins or relax loopback CORS. All API access follows
+  [the server contract](../../docs/server.md); server path guards remain
+  authoritative and the host does not enable destructive operations by default.
+- **Transport:** separate catalog/schema queries, library snapshots, job
+  state, and lazy result/manifest queries. Key state by operation, person/file
+  or job ID. Use `GET /v1/ops[/{op}]` to discover a command,
+  `POST /v1/ops/{op}` to submit it, and read `/v1/jobs/{id}` plus `/events`
+  for progress. Use server event IDs when supported, abort unused streams and
+  reconcile from a job snapshot after reconnect/restart; pool or bound streams
+  so they leave capacity for Cancel and other requests. Only use numeric
+  progress supplied by the server, never elapsed-time guesses. Terminal state
+  refreshes affected snapshots and manifests; rerun returns a new ID and may
+  resume earlier steps if the operation supports it.
+- **Errors and results:** separate connection/reconnect failures, HTTP error
+  `code` (`usage`, `path_not_allowed`, `destructive`, unauthorized, missing,
+  conflict), and a job ending `failed`/`cancelled`/`interrupted`. Never retry
+  a non-idempotent submit blindly; reconcile the job list first. Read
+  manifest outputs, warnings and errors from the job or
+  `GET /v1/manifest?path=…`; fetch `full=1` only for requested provenance.
+  Group errors by stable codes and keep raw messages in diagnostics, not
+  in code that decides what to fix.
+
+## Forms, routes and locale
+
+Use JSON Schema for types, descriptions, constraints and defaults; validate
+locally for feedback and submit to the CLI for authoritative validation. Render
+enums, booleans, numbers, arrays and declared file fields with labelled native
+controls before adding specialist widgets. Don’t infer file semantics from a
+field’s spelling, or submit omitted fields as empty strings (which can change
+CLI defaults). Propose field `x-ui-group` and boolean `x-ui-advanced` plus an
+ordered `x-ui-groups` list with stable translation keys. Without annotations,
+show required fields first and keep all supported fields reachable. Ignore
+unknown vendor metadata and test for schema drift against the supported CLI.
+Grouping is presentational: no change to CLI validation or scientific defaults.
+
+Use hash routes under `/next/` so desktop navigation, Reload and Back don’t
+depend on server history rewrites. The scaffold has Library, a per-person
+Library view and Settings; reserve distinct routes for person detail,
+person-scoped results/tasks, Jobs, Tools and Learn as those views land.
+Long-running job state belongs to the data layer, not a particular route.
+
+Next’s English preview strings are isolated in a small catalog. Before real
+Library ships, extract matching keys from `gui/resources/BuiltinStrings` at
+build time and seed a Next namespace in the same TOML catalogs for new copy;
+reuse the locale resolver and fallback rules, not the page bundle. Put
+locale/number/date/unit formatting behind `Intl` and use proper locale
+plurals. Preserve source-hash validation; user names, paths and CLI diagnostics
+are data, never translation keys. Add pseudo-locale overflow checks before
+expanding the forms.
+
+Use labelled controls, semantic landmarks and tables, visible keyboard focus,
+text with status indicators, a skip link, and native determinate/indeterminate
+progress. On route changes, move focus to content; announce status transitions
+rather than every progress tick. Match the user’s theme and reduced motion,
+check both color schemes for contrast, and test keyboard navigation and narrow
+widths. Keep the system font and icons local.
+
+## Consent and packaging
+
+Use the existing host settings and consent policy shared with setup and
+updates. The installed Phase 0 app makes no automatic network requests.
+The native update menu reuses the shell’s consent-checked updater; Classic
+continues to run shared setup and consent flows during the preview. In Phase 1
+the bridge must enforce effective Off/Low/Full settings at dispatch, alongside
+the server’s operation-specific opt-ins. Downloads name source and destination
+before approval. Sample-derived data needs a separate opt-in naming what will
+be sent and to whom. A host binding for phone access is a separate permission,
+not part of launch or setup.
+
+The existing Tauri installer includes `gui/app/dist`; `npm run build:next`
+builds into `gui/app/dist/next` for the same window and package. No second
+installer or runtime. In Classic, **Settings → Standard UI Options →
+Interface on next launch** persists `ui` in the existing desktop
+`settings.json` without interrupting setup or other work. Next Settings can
+switch back. `--ui next` or `--ui classic`
+overrides that setting only for the current desktop launch; for Tauri
+development use `npm --prefix gui/app run tauri:dev -- -- -- --ui next`
+(npm’s separator followed by Tauri’s runner and application separators).
+
+The mock server is a pinned development fixture copied from mockups/v2
+(`9db7c9004aa4c99e18f03df778e5bfa5227c5ea3`), not a Git dependency or a runtime
+service. This makes CI and the preview reproducible from one checkout while
+the review branch changes. [`dev-mock/README.md`](dev-mock/README.md) records
+the subset and update rules. Only the Vite launcher imports the fixture; it
+binds the mock to loopback with isolated in-memory state and forwards only
+the needed read/SSE routes. The mock clock, state-changing endpoints and
+fixture files are not included in the packaged app.
+
+```sh
+npm --prefix gui/next ci --ignore-scripts
+npm --prefix gui/next run dev -- --host 0.0.0.0 --port 5173
+```
+
+Open `http://<LAN-or-Tailscale-IP>:5173/next/` only on a trusted network. A
+custom DNS name needs an explicit `--allowed-host NAME`. Use loopback (the
+default) unless reviewing from another device. `just gui-dev --ui next`
+starts the same synthetic demo; `just gui-web --ui next` opens a browser too.
+`npm --prefix gui/app run dev -- --ui next` exposes the same launcher switch.
+The mock intentionally does not write desktop preferences; a regular classic
+web run uses the persisted desktop-development setting and built assets.
+
+## Test plan
+
+`just gui-lint` runs ESLint and Svelte Check (strict TypeScript);
+`just gui-test` runs Next’s unit tests and the classic GUI suite, including
+switch persistence/precedence and API auth. `gui-ci.yml` already includes the
+`gui/next/**` subtree through its `gui/**` filter and runs the Chromium preview
+test against the real v2 mock HTTP server. The browser test covers loading
+recovery, routing, rendering, progress updates, themes, and refusal to proxy
+mock writes. It captures 1440 × 900 screenshots in `out/next-home/`.
+
+For Phase 1 add small real-server contract tests with local fixtures: schema
+validation, at least one operation, progress and terminal manifest, offline
+launch and guarded path failure. Keep mocked browser tests for uncommon job
+transitions; large genome runs qualify actual analysis workflows rather than
+the Phase 0 scaffold.
+
+## CLI gaps for v0.14.0
+
+These are capabilities, not commitments to the mock’s exact payloads. The
+[mock API spec](https://github.com/WGSExtract/wgsextract-cli/blob/mockups/v2/gui/mockups/MOCK_API.md)
+also defines review-only controls (clock, scenarios, generated demo files);
+none belong in the real server.
+
+| Gap | CLI issue |
+| --- | --- |
+| Library index, guarded registration, people CRUD, file assignment and unlisting (`/v1/library` family) | [#1994 · People and genome library](https://github.com/WGSExtract/wgsextract-cli/issues/1994) |
+| Local same-person suggestion when adding a file | [#1995 · Same-person suggestion](https://github.com/WGSExtract/wgsextract-cli/issues/1995) |
+| Compute capabilities (`GET /v1/system`) | [#1996 · System capabilities](https://github.com/WGSExtract/wgsextract-cli/issues/1996) |
+| Disk free space and reservations (`GET /v1/disks`) | [#1997 · Disk inventory](https://github.com/WGSExtract/wgsextract-cli/issues/1997) |
+| Typed preflight (`POST /v1/estimate` or structured dry-run) | [#1998 · Structured preflight](https://github.com/WGSExtract/wgsextract-cli/issues/1998) |
+| Reference/index inventory and guarded removal (`GET /v1/references`, `DELETE /v1/references/{id}` or reuse of existing `ref/*` operations) | [#1999 · Reference inventory](https://github.com/WGSExtract/wgsextract-cli/issues/1999) |
+| Detailed aggregate job views (`GET /v1/jobs?detail=1` and data behind the mock `ui` field) | [#2000 · Detailed job list](https://github.com/WGSExtract/wgsextract-cli/issues/2000) |
+| Stable steps and measured/indeterminate SSE progress | [#2001 · Structured job progress](https://github.com/WGSExtract/wgsextract-cli/issues/2001) |
+| Separate download lane with bytes, ETA, cancellation and partial resume | [#2002 · Download scheduler](https://github.com/WGSExtract/wgsextract-cli/issues/2002) |
+| Stable readiness/repair diagnostics | [#2003 · Repair hints](https://github.com/WGSExtract/wgsextract-cli/issues/2003) |
+| Allowed-folder browsing for remote file selection | [#2004 · Guarded directory browser](https://github.com/WGSExtract/wgsextract-cli/issues/2004) |
+| Verified conversion and separate guarded source removal | [#2005 · Conversion verification](https://github.com/WGSExtract/wgsextract-cli/issues/2005) |
+| Form grouping, advanced fields and localization metadata | [#2006 · Operation schema annotations](https://github.com/WGSExtract/wgsextract-cli/issues/2006) |
+
+The mock design notes’ older “remote listener” gap is closed: the real
+server can already opt into non-loopback with exact host/origin restrictions.
+V2 phone pairing, approval and permission UI are separate from Phase 0 and
+must not be treated as authorization to expose a desktop token.
