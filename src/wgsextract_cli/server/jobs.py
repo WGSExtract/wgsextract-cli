@@ -27,22 +27,19 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Literal, TextIO, cast
 
+from wgsextract_cli.api._specs._server_bam import REMOVE
 from wgsextract_cli.core.file_lock import exclusive_lock
 from wgsextract_cli.core.utils import WGSExtractError
 from wgsextract_cli.core.workspace_activity import WorkspaceLease, hold_workspace
 
-from .download_jobs import is_download
+from .conversion_jobs import ConversionJobs
+from .job_admission import job_admission
 from .job_history import JobHistory, Listing, merge_listings
 from .job_paths import require_output_folder, submission_values, write_folders
 from .job_record import FINISHED, Job, JobSnapshot, read_record, save_record
 from .job_record import job_timestamp as _now
 from .job_record import write_private_json as write_private_json
-from .operations import (
-    Operation,
-    RequestError,
-    expand_paths,
-    params_from_json,
-)
+from .operations import Operation, RequestError
 from .shutdown import ServerShutdown, WorkspaceCleanup
 from .transport import JobDetail, JobError, JobEvent, JobProgress, JobSummary, Status
 from .worker_process import discard_worker, release_worker, spawn_worker, stop_worker
@@ -107,6 +104,7 @@ class JobManager:
         self._lock = threading.Condition()
         self._jobs: dict[str, Job] = {}
         self._submitting: set[str] = set()
+        self._conversions = ConversionJobs()
         self._record_readers: Counter[str] = Counter()
         self._finished: deque[str] = deque()
         self._queue: list[str] = []
@@ -298,25 +296,21 @@ class JobManager:
     ) -> JobSnapshot:
         if job_id is not None:
             self.check_job_id(job_id)
-        effective = submission_values(op, params_from_json(op, params), self.allowed)
-        from wgsextract_cli.core.network_options import NETWORK_MODES
-
-        if self.network is not None:
-            requested = effective.get("network") or self.network
-            effective["network"] = max(self.network, requested, key=NETWORK_MODES.index)
-        if self.allow_large_download and not (
-            rerun_of and is_download(op.name, effective)
-        ):
-            effective["allow_large_download"] = True
-        if self.default_outdir and "outdir" in effective and not params.get("outdir"):
-            effective["outdir"] = self.default_outdir
         job = Job(
             id=job_id
             or time.strftime("%Y%m%d-%H%M%S-", time.gmtime()) + secrets.token_hex(3),
             op=op.name,
             kind=op.kind,
             # Locks and workers see the folders the path checks approved.
-            params=expand_paths(op, effective),
+            params=submission_values(
+                op,
+                params,
+                allowed=self.allowed,
+                network=self.network,
+                allow_large_download=self.allow_large_download,
+                rerun=rerun_of is not None,
+                default_outdir=self.default_outdir,
+            ),
             card=card,
             rerun_of=rerun_of,
         )
@@ -324,8 +318,13 @@ class JobManager:
         folders = write_folders(op, job.params, self.default_outdir)
         with self._lock:
             self._check_memory_id(job.id)
+            self._conversions.reserve(
+                job, busy=bool(self._submitting or self._active or self._queue)
+            )
             self._submitting.add(job.id)
         try:
+            self._conversions.prepare(job, self._get)
+            workspace.cleanup.enter_context(job_admission(exclusive=job.op == REMOVE))
             self._check_saved_id(job.id)
             with self._lock:
                 self._lock.wait_for(
@@ -355,6 +354,8 @@ class JobManager:
         finally:
             with self._lock:
                 self._submitting.remove(job.id)
+                if job.id not in self._jobs:
+                    self._conversions.release(job.id)
                 self._lock.notify_all()
 
     def cancel(self, job_id: str, *, strict: bool = False) -> JobSnapshot | None:
@@ -550,6 +551,7 @@ class JobManager:
             "op": job.op,
             "workspace_lease": workspace,
             "params": job.params,
+            "conversion_evidence": job.conversion_evidence,
             "config": str(self.config_path) if self.config_path else None,
             "debug": self.debug,
             "allowed": self.allowed,
@@ -697,6 +699,8 @@ class JobManager:
                             status = "failed"
                     job.result = result
                     job.exit_code = result.get("exit_code", code)
+                    if status == "succeeded" and code == job.exit_code == 0:
+                        self._conversions.seal(job)
                     worker_error: JobError | None = result.get("error")
                     self._finish(
                         job,
@@ -748,7 +752,8 @@ class JobManager:
         error_record: JobError | None = None,
     ) -> None:
         workspace = self._workspace_leases.pop(job.id, None)
-        if workspace is not None and workspace.name is not None:
+        self._conversions.release(job.id)
+        if workspace is not None:
             self._finishing.add(job.id)
 
             def cleanup_done() -> None:

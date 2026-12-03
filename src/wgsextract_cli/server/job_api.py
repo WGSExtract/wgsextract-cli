@@ -2,6 +2,8 @@
 
 from typing import Any
 
+from wgsextract_cli.api._specs._server_bam import REMOVE
+
 from .job_record import JobSnapshot, supports_step_resume
 from .jobs import JobManager
 from .operations import PathGuard, RequestError, find, params_from_json
@@ -22,6 +24,12 @@ def list_jobs(manager: JobManager, query: dict[str, list[str]]) -> DetailedJobs 
 def rerun(
     manager: JobManager, guard: PathGuard, job: JobSnapshot, query: dict[str, list[str]]
 ) -> JobSnapshot:
+    if job.op == REMOVE:
+        raise RequestError(
+            409,
+            "confirmation_required",
+            "Submit source removal with a fresh confirmation.",
+        )
     if not job.done:
         raise RequestError(
             409, "active_job", "Wait for this job to finish before rerunning it."

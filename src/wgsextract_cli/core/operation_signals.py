@@ -59,10 +59,11 @@ class CancelToken:
         self._event = threading.Event()
         self._lock = threading.Lock()
         self._callbacks: list[Callable[[], None]] = []
+        self._committed = False
 
     def cancel(self) -> None:
         with self._lock:
-            if self._event.is_set():
+            if self._event.is_set() or self._committed:
                 return
             self._event.set()
             callbacks = list(self._callbacks)
@@ -83,6 +84,12 @@ class CancelToken:
     def raise_if_cancelled(self) -> None:
         if self.cancelled:
             raise Cancelled("Cancelled.")
+
+    def commit(self) -> None:
+        """Check cancellation and close the cancellation window before publishing."""
+        with self._lock:
+            self.raise_if_cancelled()
+            self._committed = True
 
     def on_cancel(self, callback: Callable[[], None]) -> Callable[[], None]:
         """Call ``callback`` on cancellation (at once if already cancelled);

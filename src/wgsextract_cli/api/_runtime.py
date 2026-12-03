@@ -338,6 +338,7 @@ def _run(
                     allow_downloads=_allows_downloads(params),
                     compression_threads=getattr(params, "threads", None),
                 ),
+                _conversion_scope(params, result),
             ):
                 impl(params)
             checkpoint()
@@ -364,6 +365,20 @@ def _run(
         with execution_context.bound(config=config):
             card_path = _card_path(params, result, requested)
     return result, error, created if default_outdir else None, card_path
+
+
+def _conversion_scope(
+    params: Params, result: CommandResult
+) -> contextlib.AbstractContextManager[None]:
+    if execution_context.current().server_job:
+        from wgsextract_cli.core.conversion_evidence import (
+            CONVERSION_OPS,
+            capture_conversion,
+        )
+
+        if params.COMMAND.replace(" ", "/") in CONVERSION_OPS:
+            return capture_conversion(params, result)
+    return contextlib.nullcontext()
 
 
 def _one_vcf_input(params: P) -> P:
