@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
-import { EventEmitter } from "node:events";
+import { EventEmitter, once } from "node:events";
 import { cp, mkdir, mkdtemp, readFile, rename, rm, writeFile } from "node:fs/promises";
 import { createServer, request as httpRequest } from "node:http";
 import { connect } from "node:net";
@@ -163,6 +163,151 @@ test("#1993: Classic is the default and UI preference survives requests without 
   const saved = JSON.parse(await readFile(appSettingsPath(), "utf8"));
   assert.equal(saved.ui, "next", "A launch override never overwrites the saved setting");
   assert.equal(saved.networkConsent, "deferred");
+});
+
+const cliBearer = "fake-cli-credential-only-known-to-the-host";
+
+async function bridgeServer(t, upstreamHandler) {
+  const upstream = createServer(upstreamHandler).listen(0, "127.0.0.1");
+  await once(upstream, "listening");
+  t.after(() => {
+    upstream.closeAllConnections();
+    return new Promise((resolve) => upstream.close(resolve));
+  });
+  const upstreamURL = `http://127.0.0.1:${upstream.address().port}/v1`;
+  const address = { url: upstreamURL, token: cliBearer };
+  const app = await withTestServer(t, {
+    manifest: { ...testManifest(), id: "wgs-extract" },
+    jobServer: { address: async () => address, stop() {} },
+  }, { fresh: true });
+  return { ...app, address };
+}
+
+test("#1992: desktop Next authenticates catalog and job routes and refuses other writes", async (t) => {
+  const upstreamRequests = [];
+  const { baseURL, port, context } = await bridgeServer(t, (request, response) => {
+    upstreamRequests.push({ headers: request.headers, route: request.url, method: request.method });
+    response.writeHead(200, {
+      "content-type": "application/json",
+      "x-private-token": cliBearer,
+      "set-cookie": `private=${cliBearer}`,
+    });
+    response.end('{"ok":true}');
+  });
+
+  assert.equal((await fetch(`${baseURL}/v1/ops`)).status, 401);
+  assert.equal((await apiFetch(baseURL, "/v1/ops", { headers: { "x-gfc-token": cliBearer } })).status, 401);
+  assert.equal((await apiFetch(baseURL, "/v1/ops", { headers: { origin: "http://other.invalid" } })).status, 403);
+  context.hostnames = ["review.invalid"];
+  assert.equal((await rawRequest(port, "/v1/ops", {
+    method: "GET", headers: { host: `review.invalid:${port}`, "x-gfc-token": apiToken },
+  })).status, 403);
+  for (const [method, route, body] of [
+    ["POST", "/v1/library", {}],
+    ["DELETE", "/v1/library/register"],
+    ["POST", "/v1/jobs/job-1/rerun", {}],
+    ["POST", "/v1/ops/vcf/snp/../../library/register", {}],
+    ["GET", "/v1/viewer-file"],
+    ["GET", "/v1/library%2fregister"],
+  ]) {
+    const result = await rawRequest(port, route, {
+      method, headers: { "x-gfc-token": apiToken, ...(body ? { "content-type": "application/json" } : {}) },
+      ...(body ? { body: JSON.stringify(body) } : {}),
+    });
+    assert.equal(result.status, 404, `${method} ${route}`);
+  }
+  assert.equal(upstreamRequests.length, 0);
+
+  const routes = ["/v1/ops", "/v1/ops/vcf/snp", "/v1/system", "/v1/library", "/v1/disks",
+    "/v1/browse?root=demo&path=with+spaces", "/v1/jobs?detail=1", "/v1/jobs/job-1", "/v1/jobs/job-1/log?tail=25"];
+  for (const route of routes) {
+    const result = await apiFetch(baseURL, route, { headers: { authorization: "Bearer not-the-cli-token", cookie: "browser=value" } });
+    assert.equal(result.status, 200, route);
+    assert.equal(result.headers.get("set-cookie"), null);
+    assert.equal(result.headers.get("x-private-token"), null);
+    assert.equal(result.headers.get("cache-control"), "no-store");
+    assert.deepEqual(await result.json(), { ok: true });
+  }
+  assert.deepEqual(upstreamRequests.map(({ route }) => route), routes);
+  for (const { headers } of upstreamRequests) {
+    assert.equal(headers.authorization, `Bearer ${cliBearer}`);
+    assert.equal(headers["x-gfc-token"], undefined);
+    assert.equal(headers.cookie, undefined);
+  }
+});
+
+test("#1992: Next submissions stay offline before consent and keep CLI path and destructive decisions", async (t) => {
+  const submissions = [];
+  const { baseURL, address } = await bridgeServer(t, async (request, response) => {
+    const chunks = [];
+    for await (const chunk of request) chunks.push(chunk);
+    const body = Buffer.concat(chunks).toString();
+    submissions.push({ route: request.url, body: body && JSON.parse(body), wire: body, id: request.headers["x-wgse-job-id"] });
+    if (request.url === "/v1/ops") {
+      response.writeHead(302, { location: `/v1/jobs?token=${cliBearer}` }).end();
+    } else {
+      const error = request.url.endsWith("/unindex") ? "destructive" : request.url.startsWith("/v1/library/register") ? "path_not_allowed" : null;
+      response.writeHead(error ? 403 : 202, { "content-type": "application/json" });
+      response.end(JSON.stringify(error ? { error: { code: error } } : { id: "job-1" }));
+    }
+  });
+  const id = "b88856fa-8b78-43c2-908d-ee0ee84dc4a2";
+  assert.equal((await apiFetch(baseURL, "/v1/ops/panel/bed?wait=1", {
+    body: '{"input":"/sample.bam","network":"full","seed":9007199254740993}', headers: { "x-wgse-job-id": id },
+  })).status, 202);
+  const estimate = { op: "vcf/snp", params: { input: "/sample.bam" } };
+  assert.equal((await apiFetch(baseURL, "/v1/estimate", { body: estimate })).status, 202);
+  for (const [route, body, code] of [
+    ["/v1/ops/bam/unindex", { input: "/sample.bam" }, "destructive"],
+    ["/v1/library/register", { root: "demo", path: "../sample.bam", name: "Example" }, "path_not_allowed"],
+  ]) {
+    const result = await apiFetch(baseURL, route, { body });
+    assert.equal(result.status, 403);
+    assert.equal((await result.json()).error.code, code);
+  }
+  assert.equal((await apiFetch(baseURL, "/v1/jobs/job-1", { method: "DELETE" })).status, 202);
+  assert.equal(submissions[0].route, "/v1/ops/panel/bed?wait=1");
+  assert.equal(submissions[0].id, id);
+  assert.equal(submissions[0].body.network, "off");
+  assert.match(submissions[0].wire, /"seed":9007199254740993\b/);
+  assert.deepEqual(submissions[1].body, estimate);
+  const refusedRedirect = await apiFetch(baseURL, "/v1/ops");
+  assert.equal(refusedRedirect.status, 502);
+  assert.equal(refusedRedirect.headers.get("location"), null);
+  assert.equal((await refusedRedirect.json()).error.code, "job_server_unavailable");
+  address.url = address.url.replace("127.0.0.1", "localhost");
+  assert.equal((await apiFetch(baseURL, "/v1/ops")).status, 502);
+  assert.equal(submissions.length, 6);
+});
+
+test("#1992: Next receives job events before EOF and closes the upstream after disconnect", { timeout: 5_000 }, async (t) => {
+  const closed = Promise.withResolvers();
+  const progress = 'id: 5\nevent: progress\ndata: {"fraction":0.5}\n\n';
+  const { baseURL } = await bridgeServer(t, (request, response) => {
+    if (request.headers.authorization !== `Bearer ${cliBearer}` || request.headers["last-event-id"] !== "4") {
+      response.writeHead(403, { "content-type": "application/json" }).end("{}");
+      return;
+    }
+    response.once("close", closed.resolve);
+    response.writeHead(200, { "content-type": "text/event-stream" });
+    response.write(progress);
+  });
+  const connection = new AbortController();
+  t.after(() => connection.abort());
+  const events = await fetch(`${baseURL}/v1/jobs/job-1/events`, {
+    signal: connection.signal, headers: { "x-gfc-token": apiToken, "last-event-id": "4" },
+  });
+  assert.equal(events.headers.get("content-type"), "text/event-stream");
+  const reader = events.body.pipeThrough(new TextDecoderStream()).getReader();
+  let received = "";
+  while (received.length < progress.length) {
+    const chunk = await reader.read();
+    assert.equal(chunk.done, false);
+    received += chunk.value;
+  }
+  assert.equal(received, progress);
+  connection.abort();
+  await closed.promise;
 });
 
 test("#1113: gene.iobio hand-off needs fresh consent and passes only gene and build to the browser", async (t) => {

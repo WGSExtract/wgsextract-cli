@@ -5,7 +5,8 @@ JSON page bundle. The [v2 mockups](https://github.com/WGSExtract/wgsextract-cli/
 set the visual and interaction direction: Library is Home, files belong to
 people, work appears next to the file it affects, and status is communicated in
 words as well as color. Classic remains the default. The installed preview
-does not yet connect to real samples; its Library links back to Classic.
+uses the local job server; individual screens still depend on the routes
+available in the installed CLI.
 
 ## Framework decision
 
@@ -27,21 +28,18 @@ another runtime or state library.
 - **Phase 0:** Vite calls the pinned v2 mock server on the same origin. The
   preview reads Library and disk inventory and subscribes to file-producing
   jobs’ SSE. Unknown progress stays indeterminate. The classic backend serves
-  the built app under `/next/` solely as a shell, with an explicit Classic
-  escape route at `/classic/`. It does not load sample data or enable the mock
-  proxy. Neither the Next components nor their data adapter consume page
+  the built app under `/next/`, with an explicit Classic escape route at
+  `/classic/`. It does not enable the mock proxy. Neither the Next components
+  nor their data adapter consume page
   definitions, arbitrary scripts, or classic result-card HTML.
-- **Phase 1:** make the desktop host own a CLI server session using the same
+- **Phase 1:** the desktop host owns a CLI server session using the same
   installed runtime, selected workspace/config and process lifecycle as
   Classic. Reuse the existing
-  [`JobServer`](../app/web/src/server/job-server.ts) supervisor/transport
-  where applicable so the two frontends don’t compete for the same server
-  state. Launch `wgsextract --parent-pid PID serve --ready-json` on loopback.
-  If attaching to an owned existing session, use its private
-  `<state>/server/server.json` discovery record and check ownership, live PID,
-  numeric loopback URL and authenticated API/version before reuse. Don’t trust
-  hostnames, follow redirects, or connect to a stale or unrelated server.
-  A conflict on the state directory must surface as a recoverable error.
+  [`JobServer`](../app/web/src/server/job-server.ts) supervisor so the
+  two frontends don’t compete for the same server state. The supervisor
+  starts `wgsextract --parent-pid PID serve --ready-json` on loopback and
+  reads its ready line. It does not attach to an external server's discovery
+  file. A conflict on the state directory surfaces as an unavailable server.
 - **Credential handoff:** the host keeps the CLI bearer in memory and attaches
   it to requests through an allowlisted same-origin bridge. The webview gets
   the address of that bridge and the existing per-launch shell credential,
@@ -51,6 +49,9 @@ another runtime or state library.
   origins or relax loopback CORS. All API access follows
   [the server contract](../../docs/server.md); server path guards remain
   authoritative and the host does not enable destructive operations by default.
+  Next uses [`desktopFetch`](src/desktop-api.ts) and
+  [`watchServerEvents`](src/server-events.ts) to carry the shell credential
+  in a header in desktop builds. The Vite preview has no desktop credential.
 - **Transport:** separate catalog/schema queries, library snapshots, job
   state, and lazy result/manifest queries. Key state by operation, person/file
   or job ID. Use `GET /v1/ops[/{op}]` to discover a command,
@@ -110,12 +111,12 @@ widths. Keep the system font and icons local.
 Use the existing host settings and consent policy shared with setup and
 updates. The installed Phase 0 app makes no automatic network requests.
 The native update menu reuses the shell’s consent-checked updater; Classic
-continues to run shared setup and consent flows during the preview. In Phase 1
-the bridge must enforce effective Off/Low/Full settings at dispatch, alongside
-the server’s operation-specific opt-ins. Downloads name source and destination
-before approval. Sample-derived data needs a separate opt-in naming what will
-be sent and to whom. A host binding for phone access is a separate permission,
-not part of launch or setup.
+continues to run shared setup and consent flows during the preview. Next's
+loopback bridge only dispatches offline jobs, even when Classic has network
+permission. To add downloads, first add a consent flow that names source and
+destination and respects the effective Off/Low/Full mode. Sample-derived data
+needs a separate opt-in naming what will be sent and to whom. A host binding
+for phone access is a separate permission, not part of launch or setup.
 
 The existing Tauri installer includes `gui/app/dist`; `npm run build:next`
 builds into `gui/app/dist/next` for the same window and package. No second

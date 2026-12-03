@@ -1,3 +1,4 @@
+import { Agent, request as httpRequest, type IncomingMessage } from "node:http";
 import { setTimeout as delay } from "node:timers/promises";
 import type { LooseRecord } from "../../../shared/types.js";
 import type { Job as TransportJob } from "../../../shared/generated/server-transport.js";
@@ -31,6 +32,8 @@ export type StartJobResult =
 const submissionTimeoutMs = 15_000;
 const jobPollIntervalMs = 500;
 const transientConnectionCodes = new Set(["ECONNREFUSED", "ECONNRESET", "EPIPE", "UND_ERR_SOCKET"]);
+// Explicit agent: do not inherit an environment proxy, or hold idle CLI connection slots.
+const bridgeAgent = new Agent({ keepAlive: false });
 
 /** Starts a job once. A lost reply can be recovered by reading the original ID, not by submitting again. */
 export async function startJob(address: JobServerAddress, id: string | null, operation: string, parameters: LooseRecord, card = false): Promise<StartJobResult> {
@@ -186,12 +189,46 @@ function request(address: JobServerAddress, method: string, path: string, body?:
         method,
         redirect: "error",
         headers: {
-            authorization: `Bearer ${address.token}`,
+            ...jobServerAuthorization(address),
             ...(body ? { "content-type": "application/json" } : {}),
             ...headers,
         },
         ...(body ? { body: JSON.stringify(body) } : {}),
         ...(signal ? { signal } : {}),
+    });
+}
+
+function jobServerAuthorization(address: JobServerAddress) {
+    return { authorization: `Bearer ${address.token}` };
+}
+
+/** Open a raw HTTP response for the desktop bridge, without redirects or any browser credentials. */
+export async function openJobServerResponse(
+    address: JobServerAddress, method: string, path: string, headers: Record<string, string>,
+    body: string | undefined, signal: AbortSignal,
+): Promise<IncomingMessage> {
+    const local = localJobServerURL(address.url);
+    if (!local) throw new Error("Local job server requires a numeric loopback URL.");
+    const base = new URL(local);
+    if (base.protocol !== "http:" || base.pathname !== "/v1") {
+        throw new Error("Invalid local HTTP job-server address.");
+    }
+    return new Promise((resolve, reject) => {
+        const upstream = httpRequest(base, {
+            agent: bridgeAgent, method, path, signal,
+            headers: {
+                ...headers,
+                ...jobServerAuthorization(address),
+                ...(body === undefined ? {} : {
+                    "content-type": "application/json",
+                    "content-length": Buffer.byteLength(body),
+                }),
+            },
+        }, resolve);
+        upstream.once("error", reject);
+        // The CLI's longest wait is 600 seconds. This is an idle limit, not a stream duration limit.
+        upstream.setTimeout(610_000, () => upstream.destroy(new Error("Local job server timed out.")));
+        upstream.end(body);
     });
 }
 

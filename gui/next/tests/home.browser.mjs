@@ -18,6 +18,7 @@ test("Home shows the v2 library, updates measured progress, and renders both the
   const outbound = [];
   page.on("request", (request) => { if (!request.url().startsWith(`${url}/`)) outbound.push(request.url()); });
 
+  await page.route("**/v1/disks", (route) => route.fulfill({ status: 404 }));
   await page.route("**/v1/library", (route) => route.abort(), { times: 1 });
   await page.goto(`${url}/next/`);
   await page.getByRole("alert").waitFor();
@@ -44,4 +45,9 @@ test("Home shows the v2 library, updates measured progress, and renders both the
   assert.deepEqual(outbound, []);
   assert.equal((await fetch(`${url}/v1/mock/state`)).status, 404);
   assert.equal((await fetch(`${url}/v1/library`, { method: "POST" })).status, 404);
+
+  await page.route("**/v1/library", (route) => route.fulfill({ status: 404 }));
+  await page.reload();
+  await page.getByText("The local job server doesn’t provide a library yet.").waitFor();
+  assert.equal(await page.getByRole("button", { name: "Try again" }).count(), 0);
 });

@@ -3,7 +3,7 @@ import { DataSourceProcessError } from "./action-runner.js";
 import { errorMessage, HttpError } from "./errors.js";
 import { json, notFound } from "./http.js";
 import { requireNetworkChoice } from "./network-settings.js";
-import { applySecurityHeaders, guardRequest } from "./request-guard.js";
+import { applySecurityHeaders, guardRequest, isJobServerBridgePath } from "./request-guard.js";
 import { ResultPaths } from "./result-paths.js";
 import { actionRoutes } from "./routes/actions.js";
 import { assetRoutes } from "./routes/assets.js";
@@ -11,6 +11,7 @@ import { bundleRoutes, serveBundleInfo } from "./routes/bundle.js";
 import type { PostRoutes, RequestHandlerContext } from "./routes/context.js";
 import { docsRoutes } from "./routes/docs.js";
 import { geneRoutes } from "./routes/gene.js";
+import { serveJobServerBridge } from "./routes/job-server.js";
 import { settingsRoutes } from "./routes/settings.js";
 import { setupRoutes } from "./routes/setup.js";
 import { viewerRoutes } from "./routes/viewer.js";
@@ -45,9 +46,15 @@ export function createRequestHandler(context: RequestHandlerContext) {
     };
     return async (request: IncomingMessage, response: ServerResponse) => {
         applySecurityHeaders(response);
+        let jobServerRequest = false;
         try {
             const url = new URL(request.url ?? "/", "http://localhost");
+            jobServerRequest = isJobServerBridgePath(url.pathname);
             guardRequest(request, url.pathname, { apiToken: context.apiToken, hostnames: context.hostnames ?? [] });
+            if (jobServerRequest) {
+                await serveJobServerBridge(request, response, url, context);
+                return;
+            }
             const method = request.method ?? "GET";
             const headOnly = method === "HEAD";
             if (url.pathname.startsWith("/viewer-remote-data/")) {
@@ -88,10 +95,17 @@ export function createRequestHandler(context: RequestHandlerContext) {
                 }
                 return;
             }
+            const status = error instanceof HttpError ? error.status : 500;
+            if (jobServerRequest) {
+                const code = error instanceof HttpError ? error.code : undefined;
+                json(response, { error: { code: code ?? "bridge_request_failed",
+                    message: error instanceof HttpError ? error.message : "The desktop job-server request failed." } }, status);
+                return;
+            }
             json(response, {
                 error: errorMessage(error),
                 ...(error instanceof DataSourceProcessError ? { dataSourceError: error.diagnostic } : {}),
-            }, error instanceof HttpError ? error.status : 500);
+            }, status);
         }
     };
 }

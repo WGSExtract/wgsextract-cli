@@ -4,6 +4,7 @@
   import { Monitor, Plus, Wrench } from "@lucide/svelte";
   import Sidebar from "./Sidebar.svelte";
   import GenomeTable from "./GenomeTable.svelte";
+  import { desktopFetch } from "./desktop-api.ts";
   import { diskSize, readLibrary, watchJob, type Disk, type GenomeFile, type JobUpdate, type Person } from "./library.ts";
   import { text } from "./strings.ts";
 
@@ -17,7 +18,7 @@
   let unassigned: GenomeFile[] = $state([]);
   let disks: Disk[] = $state([]);
   let progress: Record<string, JobUpdate> = $state({});
-  let loadState: "loading" | "error" | "ready" = $state("loading");
+  let loadState: "loading" | "error" | "unavailable" | "ready" = $state("loading");
   let switchError = $state(false);
   let updateError = $state(false);
   let main: HTMLElement;
@@ -49,6 +50,10 @@
     if (showLoading) loadState = "loading";
     try {
       const library = await readLibrary(scope.signal);
+      if (!library) {
+        loadState = "unavailable";
+        return;
+      }
       ({ people, unassigned, disks } = library);
       loadState = "ready";
       const jobs = new Set(library.people.flatMap((person) => person.files).concat(library.unassigned)
@@ -82,7 +87,7 @@
       void tauri?.core.invoke("gfc_update_check_from_menu").catch(() => { updateError = true; });
     };
     if (!demo) window.addEventListener(updateEvent, checkForUpdates);
-    if (demo) void load();
+    void load();
     return () => {
       scope.abort();
       for (const stop of watchers.values()) stop();
@@ -94,12 +99,9 @@
 
   async function switchToClassic() {
     switchError = false;
-    const token = (window as Window & { __GFC_API_TOKEN__?: string }).__GFC_API_TOKEN__
-      ?? document.querySelector<HTMLMetaElement>('meta[name="gfc-api-token"]')?.content ?? "";
     try {
-      const result = await fetch("/api/ui-preference", {
-        method: "POST", redirect: "error",
-        headers: { "content-type": "application/json", "x-gfc-token": token },
+      const result = await desktopFetch("/api/ui-preference", {
+        method: "POST", headers: { "content-type": "application/json" },
         body: JSON.stringify({ ui: "classic" }),
       });
       if (!result.ok) throw new Error("Could not save setting");
@@ -138,7 +140,7 @@
         <div>
           {#if selection}<a class="back" href="#library">{text.allPeople}</a>{/if}
           <h1>{selection?.name ?? text.library}</h1>
-          {#if demo && loadState === "ready"}
+          {#if loadState === "ready"}
             <p>{selection ? (selection.note ?? "") : `${text.counts(people.length, files.length)} ${text.libraryHelp}`}</p>
           {/if}
         </div>
@@ -146,12 +148,14 @@
           <button class="primary" type="button" disabled title={text.addLater}><Plus size={16} aria-hidden="true" />{text.add}</button>
         {/if}
       </div>
-      {#if !demo}
-        <p>{text.installed}</p><a class="primary classic" href="/classic/">{text.classic}</a>
-      {:else if loadState === "loading"}
+      {#if loadState === "loading"}
         <p role="status">{text.loading}</p>
+      {:else if loadState === "unavailable"}
+        <p>{text.installed}</p>
+        {#if !demo}<a class="primary classic" href="/classic/">{text.classic}</a>{/if}
       {:else if loadState === "error"}
         <p role="alert">{text.failed}</p><button type="button" onclick={() => load()}>{text.retry}</button>
+        {#if !demo}<a class="primary classic" href="/classic/">{text.classic}</a>{/if}
       {:else if files.length === 0}
         <p>{text.noLibrary}</p>
       {:else}

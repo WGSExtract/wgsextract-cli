@@ -38,7 +38,7 @@ export const text = {
   counts: (people: number, files: number) => `${people} ${people === 1 ? "person" : "people"}, ${files} ${files === 1 ? "file" : "files"}.`,
   reviewCount: (count: number) => `${count} ${count === 1 ? "file needs" : "files need"} attention`,
   progress: (name: string) => `Progress for ${name}`,
-  installed: "The new library isn’t connected in this preview. Use Classic to add or open your genome files.",
+  installed: "The local job server doesn’t provide a library yet.",
   classic: "Open Classic",
   classicSetting: "Use Classic at startup",
   demoSettings: "The demo does not change your desktop settings.",
