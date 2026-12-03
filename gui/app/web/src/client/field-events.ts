@@ -1,5 +1,6 @@
 import { bulkSelection, configValueKey, splitPathList } from "../../../shared/rendering.js";
 import type { ConfigSetting, ControlSpec } from "../../../shared/types.js";
+import { disableActionButtonsUntilRender } from "./action-invocations.js";
 import { delegateControls, requiredDataset } from "./delegated-controls.js";
 import { invalidateAfterFieldChange } from "./list-cache.js";
 import { findControl } from "./model.js";
@@ -26,8 +27,7 @@ export function bindFieldEvents(root: HTMLElement) {
                     nextValue = entered.join("\n");
                 }
             }
-            await fieldValueChanged(nextValue, control);
-            clearFieldDataSourcesAndRender(id);
+            await applyFieldValue(root, nextValue, control);
         },
         "input[data-check-group]": async (input) => {
             if (!(input instanceof HTMLInputElement)) return;
@@ -84,8 +84,7 @@ export function bindFieldEvents(root: HTMLElement) {
             const control = findControl(id);
             const value = await chooseLocalPath(control, state.fieldValues[id] ?? "");
             if (value) {
-                await fieldValueChanged(value, control);
-                clearFieldDataSourcesAndRender(id);
+                await applyFieldValue(root, value, control);
             }
         },
         "[data-path-add]": async (button, event) => {
@@ -98,8 +97,7 @@ export function bindFieldEvents(root: HTMLElement) {
                 const added = splitPathList(value).filter((entry) => !existing.includes(entry));
                 const combined = [...existing, ...added];
                 if (combined.length > 0) {
-                    await fieldValueChanged(combined.join("\n"), control);
-                    clearFieldDataSourcesAndRender(id);
+                    await applyFieldValue(root, combined.join("\n"), control);
                 }
             }
         },
@@ -113,8 +111,7 @@ export function bindFieldEvents(root: HTMLElement) {
             const existing = splitPathList(state.fieldValues[id]);
             if (Number.isInteger(index) && index >= 0 && index < existing.length) {
                 existing.splice(index, 1);
-                await fieldValueChanged(existing.join("\n"), control);
-                clearFieldDataSourcesAndRender(id);
+                await applyFieldValue(root, existing.join("\n"), control);
             }
         },
         "[data-config-path-prompt]": async (button, event) => {
@@ -143,6 +140,15 @@ export function bindFieldEvents(root: HTMLElement) {
 function consumeClick(event: MouseEvent) {
     event.preventDefault();
     event.stopPropagation();
+}
+
+async function applyFieldValue(root: HTMLElement, value: string, control: ControlSpec) {
+    disableActionButtonsUntilRender(root);
+    try {
+        await fieldValueChanged(value, control);
+    } finally {
+        clearFieldDataSourcesAndRender(control.id);
+    }
 }
 
 function inputValue(input: FieldInput) {

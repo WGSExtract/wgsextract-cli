@@ -6,8 +6,7 @@ Extract CLI engine.
 
 ## Sidebar pages
 
-The sidebar groups the WGS Extract pages by kind of file, as the CLI groups
-its commands (`fastq`, `bam`, `vcf`), then **Explore**:
+The sidebar includes both file-type groups and task pages:
 
 - **BAM / CRAM**, **FASTQ**, **VCF / gVCF** and **RAW** each have two pages:
   - **Analyze & Report** describes and reports on a file: quality reports,
@@ -16,16 +15,20 @@ its commands (`fastq`, `bam`, `vcf`), then **Explore**:
     `info`, which describes any of these files (`info --input <file>`).
   - **Extract & Transform** makes other files from it: merging, splitting,
     aligning and basecalling reads; managing, subsetting and realigning
-    BAM/CRAMs; calling variants; generating microarray RAW files and diploid
-    consensus FASTAs (.dfna); repairing VCFs, variant tables and consensus
-    genomes; changing a RAW file's build.
+    BAM/CRAMs; calling variants; generating diploid consensus FASTAs (.dfna);
+    repairing VCFs, variant tables and consensus genomes; merging RAW files or
+    changing their build.
+- **DNA-test files** makes microarray RAW files for DNA-testing sites from
+  BAM/CRAM or VCF. Choose the input type to use the file already selected on
+  that file's page, or pick a different file. If you have multiple VCFs
+  selected, only the first is used. **RAW: Extract & Transform** is still
+  where you work with existing DNA-test RAW files.
 - **Explore:** **Genome viewer** and **Gene page**, then, in Advanced mode,
   **Workflows**, which also writes gene-region BEDs.
 
-Each operation sits under the kind of file it reads: variant calling reads a
-BAM/CRAM, so it is on **BAM / CRAM: Extract & Transform** although it writes a
-VCF. Each page's heading names its file type, for example **BAM / CRAM:
-Analyze & Report**.
+File-type pages are named for what they read. For example, variant calling
+reads a BAM/CRAM, so it is on **BAM / CRAM: Extract & Transform** even though
+it writes a VCF.
 
 ## Basic mode (default)
 
