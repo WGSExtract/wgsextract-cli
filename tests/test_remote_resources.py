@@ -59,7 +59,7 @@ def test_spliceai_hg38_annotates_known_brca1_scores(tmp_path: Path) -> None:
         sliced = _run([tabix, "-h", SPLICEAI_HG38, BRCA1_REGION], tmp_path)
     assert "##INFO=<ID=SpliceAI," in sliced
     scores = tmp_path / "spliceai_slice.vcf"
-    scores.write_text(sliced)
+    scores.write_text(sliced, encoding="utf-8")
     _run([bgzip, "-f", str(scores)], tmp_path)
     _run([tabix, "-p", "vcf", f"{scores}.gz"], tmp_path)
 
@@ -69,7 +69,8 @@ def test_spliceai_hg38_annotates_known_brca1_scores(tmp_path: Path) -> None:
         "##fileformat=VCFv4.2\n##contig=<ID=chr17,length=83257441>\n"
         "#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\n"
         "chr17\t43045700\t.\tT\tA\t50\tPASS\t.\n"
-        "chr17\t43045803\t.\tC\tA\t50\tPASS\t.\n"
+        "chr17\t43045803\t.\tC\tA\t50\tPASS\t.\n",
+        encoding="utf-8",
     )
     outdir = tmp_path / "out"
     subprocess.run(

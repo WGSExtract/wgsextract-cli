@@ -91,7 +91,9 @@ def _record(path: Path) -> dict[str, int | str]:
 
 def _verified(path: Path) -> bool:
     try:
-        record = json.loads(path.with_suffix(path.suffix + ".json").read_text())
+        record = json.loads(
+            path.with_suffix(path.suffix + ".json").read_text(encoding="utf-8")
+        )
         return bool(record == _record(path))
     except (OSError, ValueError):
         return False
@@ -111,7 +113,7 @@ def _target_record(path: Path) -> dict[str, dict[str, int | str]]:
 
 def _target_current(path: Path) -> bool:
     try:
-        record = json.loads(Path(str(path) + ".json").read_text())
+        record = json.loads(Path(str(path) + ".json").read_text(encoding="utf-8"))
         return bool(record == _target_record(path))
     except (OSError, ValueError):
         return False

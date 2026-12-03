@@ -17,7 +17,11 @@ TEST_DOMAIN = "user/1234"
 
 def git_text(repo: Path, *args: str) -> str:
     return subprocess.run(
-        ["git", "-C", str(repo), *args], check=True, capture_output=True, text=True
+        ["git", "-C", str(repo), *args],
+        check=True,
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
     ).stdout.strip()
 
 
@@ -27,7 +31,7 @@ def source_repo(root: Path) -> Path:
     git(source, "init", "-b", "main")
     git(source, "config", "user.email", "test@example.org")
     git(source, "config", "user.name", "Reviewer")
-    (source / "README.md").write_text("initial")
+    (source / "README.md").write_text("initial", encoding="utf-8")
     git(source, "add", ".")
     git(source, "commit", "-m", "initial")
     return source
@@ -38,6 +42,7 @@ def test_installer_requires_an_explicit_review_authority() -> None:
         [sys.executable, str(SCRIPT.parent / "hosting/install.py")],
         capture_output=True,
         text=True,
+        encoding="utf-8",
         timeout=10,
     )
     assert result.returncode == 2
@@ -88,7 +93,7 @@ def test_776_updater_switches_to_existing_main_after_feature_merge(
 
     source = source_repo(tmp_path)
     git(source, "checkout", "-b", "feature")
-    (source / "README.md").write_text("feature")
+    (source / "README.md").write_text("feature", encoding="utf-8")
     git(source, "add", ".")
     git(source, "commit", "-m", "feature")
     git(tmp_path, "clone", "--branch", "feature", str(source), str(tmp_path / "app"))
@@ -99,12 +104,12 @@ def test_776_updater_switches_to_existing_main_after_feature_merge(
     running = tmp_path / "running-version"
 
     def restart(domain: str) -> None:
-        running.write_text(git_text(app, "rev-parse", "HEAD"))
+        running.write_text(git_text(app, "rev-parse", "HEAD"), encoding="utf-8")
 
     monkeypatch.setattr(update, "restart", restart)
     update.update(tmp_path, TEST_DOMAIN)
     assert git_text(app, "branch", "--show-current") == "main"
-    assert running.read_text() == git_text(source, "rev-parse", "main")
+    assert running.read_text(encoding="utf-8") == git_text(source, "rev-parse", "main")
 
 
 def test_776_failed_restart_retries_even_after_checkout_has_advanced(
@@ -119,9 +124,9 @@ def test_776_failed_restart_retries_even_after_checkout_has_advanced(
     git(tmp_path, "clone", str(source), str(app))
     old = git_text(app, "rev-parse", "HEAD")
     running = tmp_path / "running-version"
-    running.write_text(old)
-    (tmp_path / "app-restarted.sha").write_text(old)
-    (source / "README.md").write_text("new version")
+    running.write_text(old, encoding="utf-8")
+    (tmp_path / "app-restarted.sha").write_text(old, encoding="utf-8")
+    (source / "README.md").write_text("new version", encoding="utf-8")
     git(source, "add", ".")
     git(source, "commit", "-m", "new version")
     failed = False
@@ -131,15 +136,15 @@ def test_776_failed_restart_retries_even_after_checkout_has_advanced(
         if not failed:
             failed = True
             raise OSError("launchd temporarily unavailable")
-        running.write_text(git_text(app, "rev-parse", "HEAD"))
+        running.write_text(git_text(app, "rev-parse", "HEAD"), encoding="utf-8")
 
     monkeypatch.setattr(update, "restart", restart)
     with pytest.raises(OSError):
         update.update(tmp_path, TEST_DOMAIN)
-    assert running.read_text() == old
+    assert running.read_text(encoding="utf-8") == old
     assert git_text(app, "rev-parse", "HEAD") != old
     update.update(tmp_path, TEST_DOMAIN)
-    assert running.read_text() == git_text(source, "rev-parse", "main")
+    assert running.read_text(encoding="utf-8") == git_text(source, "rev-parse", "main")
 
 
 def test_776_recovery_registers_server_backup_and_updater_without_running_backup(

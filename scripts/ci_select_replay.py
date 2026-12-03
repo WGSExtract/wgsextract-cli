@@ -95,6 +95,7 @@ def replay(
                     "--log-failed",
                 ],
                 text=True,
+                encoding="utf-8",
                 capture_output=True,
             )
             (output / f"pr-{number}-run-{run['id']}.log").write_text(

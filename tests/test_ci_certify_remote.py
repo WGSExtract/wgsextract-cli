@@ -30,9 +30,10 @@ def remote_pr(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> dict[str, Any]
     )
     monkeypatch.chdir(tmp_path / "repo")
     Path("config.toml").write_text(
-        '[[certification.hosts]]\nalias = "mac-fixture"\nplatform = "macos-arm64"\n'
+        '[[certification.hosts]]\nalias = "mac-fixture"\nplatform = "macos-arm64"\n',
+        encoding="utf-8",
     )
-    Path(".gitignore").write_text("out/\nconfig.toml\n")
+    Path(".gitignore").write_text("out/\nconfig.toml\n", encoding="utf-8")
     subprocess.run(["git", "add", ".gitignore"], check=True)
     subprocess.run(
         [
@@ -50,7 +51,9 @@ def remote_pr(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> dict[str, Any]
     )
     subprocess.run(["git", "remote", "add", "origin", "../origin.git"], check=True)
     subprocess.run(["git", "push", "-q", "origin", "HEAD"], check=True)
-    sha = subprocess.check_output(["git", "rev-parse", "HEAD"], text=True).strip()
+    sha = subprocess.check_output(
+        ["git", "rev-parse", "HEAD"], text=True, encoding="utf-8"
+    ).strip()
     return {
         "number": 972,
         "state": "open",
@@ -100,13 +103,14 @@ def transport(
                     **kwargs,
                 )
             alias = command[-2]
-            if transport_does_not_start and kwargs.get("encoding"):
+            streaming = kwargs.get("errors") == "replace"
+            if transport_does_not_start and streaming:
                 raise OSError("SSH did not start")
-            if terminated and kwargs.get("encoding"):
+            if terminated and streaming:
                 os.kill(os.getpid(), signal.SIGTERM)
             if cancel_interrupted and "stderr" not in kwargs:
                 raise KeyboardInterrupt
-            if remote_environment is not None and kwargs.get("encoding"):
+            if remote_environment is not None and streaming:
                 return popen(
                     [
                         sys.executable,
@@ -222,7 +226,7 @@ def test_972_remote_success_streams_and_posts_local_log_digest(
     log = Path("out/certify") / sha / "remote-mac-fixture/macos-arm64/run.log"
     digest = hashlib.sha256(log.read_bytes()).hexdigest()
     assert "live remote test output" in capsys.readouterr().out
-    assert "live remote test output" in log.read_text()
+    assert "live remote test output" in log.read_text(encoding="utf-8")
     assert [status["state"] for status in statuses] == ["pending", "success"]
     assert "mac-fixture" in statuses[-1]["description"]
     assert digest in statuses[-1]["description"]
@@ -370,11 +374,13 @@ def test_1632_prepared_only_remote_bootstrap(
         (meta / "pixi").touch()
         dist = prefix / "lib/python3/site-packages/retained-1.dist-info"
         dist.mkdir(parents=True)
-        (dist / "METADATA").write_text(metadata)
-        (dist / "RECORD").write_text("retained-1.dist-info/RECORD,,\n")
+        (dist / "METADATA").write_text(metadata, encoding="utf-8")
+        (dist / "RECORD").write_text(
+            "retained-1.dist-info/RECORD,,\n", encoding="utf-8"
+        )
     if checkout.exists():
         # Keep prepared environments and logs out of the clean-tree check.
-        with (root / ".git/info/exclude").open("a") as ignore:
+        with (root / ".git/info/exclude").open("a", encoding="utf-8") as ignore:
             ignore.write("\n.pixi/\nscratch/\n")
 
     tools = {
@@ -413,14 +419,16 @@ elif 'scripts/ci_certify_setup.py' in args or 'install' in args:
             f"#!{sys.executable}\nimport json, os, sys\nfrom pathlib import Path\n"
             f"args = sys.argv[1:]\ndef note(event):\n"
             f"    with Path({str(audit)!r}).open('a') as log:\n"
-            f"        log.write(event + '\\n')\n{body}"
+            f"        log.write(event + '\\n')\n{body}",
+            encoding="utf-8",
         )
         executable.chmod(0o700)
 
     platform = host_platform()
     config = tmp_path / "remote-hosts.toml"
     config.write_text(
-        f'[[certification.hosts]]\nalias = "prepared-host"\nplatform = "{platform}"\n'
+        f'[[certification.hosts]]\nalias = "prepared-host"\nplatform = "{platform}"\n',
+        encoding="utf-8",
     )
     statuses, locks = transport(
         monkeypatch,
@@ -449,13 +457,13 @@ elif 'scripts/ci_certify_setup.py' in args or 'install' in args:
             )
     log = Path("out/certify") / head / "remote-prepared-host/generic/run.log"
     if refusal is not None:
-        assert refusal in log.read_text()
+        assert refusal in log.read_text(encoding="utf-8")
     assert [entry["state"] for entry in statuses] == [
         "pending",
         "success" if refusal is None else "error",
     ]
     assert locks == ["lock", "unlock"]
-    events = audit.read_text().splitlines() if audit.exists() else []
+    events = audit.read_text(encoding="utf-8").splitlines() if audit.exists() else []
     assert "provisioned" not in events
     if scenario in {"missing-checkout", "busy"}:
         assert events == (["capacity check"] if scenario == "busy" else [])
@@ -470,7 +478,8 @@ def test_1495_selects_next_native_windows_host(
     config = tmp_path / "config.toml"
     config.write_text(
         '[[certification.hosts]]\nalias = "windows-offline"\nplatform = "windows-x64"\n'
-        '[[certification.hosts]]\nalias = "windows-fixture"\nplatform = "windows-x64"\n'
+        '[[certification.hosts]]\nalias = "windows-fixture"\nplatform = "windows-x64"\n',
+        encoding="utf-8",
     )
     statuses, locks = transport(
         monkeypatch,
@@ -501,7 +510,7 @@ def test_remote_macos_requires_a_registered_host(
 ) -> None:
     config = Path("unconfigured-hosts.toml")
     if has_config:
-        config.write_text("[certification]\nhosts = []\n")
+        config.write_text("[certification]\nhosts = []\n", encoding="utf-8")
     statuses, locks = transport(monkeypatch, remote_pr)
     with pytest.raises(ValueError, match="No registered certification host") as error:
         certify(remote_pr, remote="macos-arm64", config=config)
@@ -540,7 +549,7 @@ def test_1495_invalid_registration_points_to_config_file(
     remote_pr: dict[str, Any], tmp_path: Path
 ) -> None:
     config = tmp_path / "host-registry.toml"
-    config.write_text("[[certification.hosts]\n")
+    config.write_text("[[certification.hosts]\n", encoding="utf-8")
     with pytest.raises(ValueError, match="host-registry.toml"):
         certify(remote_pr, config=config)
 
@@ -582,6 +591,7 @@ def test_1495_refuses_repository_local_public_https_overrides(
         env={**os.environ, "HOME": str(tmp_path), "USERPROFILE": str(tmp_path)},
         capture_output=True,
         text=True,
+        encoding="utf-8",
         check=False,
     )
     assert run.returncode != 0
@@ -611,6 +621,7 @@ def test_972_disconnect_reaps_remote_test_children(tmp_path: Path) -> None:
         stdout=subprocess.PIPE,
         stderr=subprocess.STDOUT,
         text=True,
+        encoding="utf-8",
     ) as process:
         assert process.stdin is not None and process.stdout is not None
         process.stdin.write(request(run_id, child_script))
@@ -622,6 +633,7 @@ def test_972_disconnect_reaps_remote_test_children(tmp_path: Path) -> None:
             input=request("b" * 32, "print('retry bootstrapped')"),
             capture_output=True,
             text=True,
+            encoding="utf-8",
             timeout=15,
             check=False,
         )
@@ -635,7 +647,12 @@ def test_972_disconnect_reaps_remote_test_children(tmp_path: Path) -> None:
     control = tmp_path / "src/wgsextract-cli/out/certify/remote-control"
     assert (control / (run_id + ".done")).is_file()
     with subprocess.Popen(
-        supervisor, env=env, stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True
+        supervisor,
+        env=env,
+        stdin=subprocess.PIPE,
+        stdout=subprocess.PIPE,
+        text=True,
+        encoding="utf-8",
     ) as retry_process:
         assert retry_process.stdin is not None and retry_process.stdout is not None
         retry_process.stdin.write(request("c" * 32, "print('retry bootstrapped')"))
@@ -644,13 +661,16 @@ def test_972_disconnect_reaps_remote_test_children(tmp_path: Path) -> None:
         assert retry_process.wait(timeout=15) == 0
     if sys.platform == "win32":
         rows = subprocess.check_output(
-            ["tasklist", "/FI", f"PID eq {pid}", "/FO", "CSV", "/NH"], text=True
+            ["tasklist", "/FI", f"PID eq {pid}", "/FO", "CSV", "/NH"],
+            text=True,
+            encoding="utf-8",
         )
         assert f'"{pid}"' not in rows
     else:
         status = subprocess.run(
             ["ps", "-o", "stat=", "-p", str(pid)],
             text=True,
+            encoding="utf-8",
             stdout=subprocess.PIPE,
             check=False,
         )

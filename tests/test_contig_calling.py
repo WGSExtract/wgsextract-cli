@@ -542,7 +542,7 @@ def test_iupac_indels_are_valid_without_changing_other_contigs(
     bam, original_ref = multicontig_sample
     sequences = {
         entry.splitlines()[0]: "".join(entry.splitlines()[1:])
-        for entry in Path(original_ref).read_text().split(">")[1:]
+        for entry in Path(original_ref).read_text(encoding="utf-8").split(">")[1:]
     }
     sequence = sequences["chr20"]
     sequences["chr20"] = sequence[:699] + "YR" + sequence[701:]
@@ -577,7 +577,9 @@ def test_iupac_indels_are_valid_without_changing_other_contigs(
         "--region", "chr20:695-710", "--haplotype", "alt",
         "--outdir", str(consensus_dir),
     )  # fmt: skip
-    with gzip.open(next(consensus_dir.glob("*_consensus.fa.gz")), "rt") as source:
+    with gzip.open(
+        next(consensus_dir.glob("*_consensus.fa.gz")), "rt", encoding="utf-8"
+    ) as source:
         consensus = "".join(source.read().splitlines()[1:])
     expected = sequences["chr20"][694:699] + "C" + sequences["chr20"][702:710]
     assert consensus == expected
@@ -688,17 +690,19 @@ with signal_handlers():
             deadline = time.monotonic() + 10
             while not all(p.is_file() for p in pids):
                 assert time.monotonic() < deadline and cli.poll() is None, (
-                    stderr.read_text()
+                    stderr.read_text(encoding="utf-8")
                 )
                 time.sleep(0.01)
             cli.send_signal(signal.SIGINT)
-            assert cli.wait(timeout=6) == 130, stderr.read_text()
-            assert all(_gone(int(p.read_text())) for p in pids)
+            assert cli.wait(timeout=6) == 130, stderr.read_text(encoding="utf-8")
+            assert all(_gone(int(p.read_text(encoding="utf-8"))) for p in pids)
         finally:
             if cli.poll() is None:
                 cli.kill()
             for path in pids:
-                if path.exists() and not _gone(pid := int(path.read_text())):
+                if path.exists() and not _gone(
+                    pid := int(path.read_text(encoding="utf-8"))
+                ):
                     with suppress(ProcessLookupError):
                         os.kill(pid, signal.SIGKILL)
 
@@ -730,7 +734,7 @@ def test_worker_failure_stops_a_running_sibling_before_cleanup(
     with pytest.raises(WGSExtractError, match="chr21"):
         _call((bam, ref), outdir, "snp", 2, "--parallel")
     assert time.monotonic() - started < 30
-    assert _gone(int(pids.read_text()))
+    assert _gone(int(pids.read_text(encoding="utf-8")))
     assert list(outdir.iterdir()) == []
 
 
@@ -759,7 +763,7 @@ def test_unknown_cram_index_does_not_skip_any_contigs(
     contents: str, tmp_path: Path
 ) -> None:
     index = tmp_path / "input.cram.crai"
-    with gzip.open(index, "wt") as stream:
+    with gzip.open(index, "wt", encoding="utf-8") as stream:
         stream.write(contents)
     assert contig_calling._cram_contigs(str(index), ["chr20", "chr21"]) == {
         "chr20",

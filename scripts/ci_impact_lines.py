@@ -177,10 +177,14 @@ def main() -> None:
     root = Path.cwd().resolve()
     if not args.coverage_file.is_file():
         parser.error("coverage database missing")
-    sha = subprocess.check_output(["git", "rev-parse", "HEAD"], text=True).strip()
+    sha = subprocess.check_output(
+        ["git", "rev-parse", "HEAD"], text=True, encoding="utf-8"
+    ).strip()
     subprocess.run(["git", "diff", "--quiet", sha, "--"], check=True)
     tracked = set(
-        subprocess.check_output(["git", "ls-files", "-z"], text=True).split("\0")
+        subprocess.check_output(
+            ["git", "ls-files", "-z"], text=True, encoding="utf-8"
+        ).split("\0")
     )
     data = coverage.CoverageData(basename=str(args.coverage_file))
     data.read()

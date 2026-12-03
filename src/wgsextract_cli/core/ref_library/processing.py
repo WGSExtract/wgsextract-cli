@@ -676,7 +676,9 @@ def install_ploidy_files(reflib_dir: str) -> bool:
     }
     ok = True
     for alias, output in outputs.items():
-        existing = Path(output).read_text() if Path(output).is_file() else None
+        existing = (
+            Path(output).read_text(encoding="utf-8") if Path(output).is_file() else None
+        )
         if existing is not None and existing != _OLD_PLOIDY_TEMPLATES[alias]:
             logging.info("Ploidy file already installed: %s", output)
             continue

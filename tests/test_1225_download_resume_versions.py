@@ -208,7 +208,9 @@ def test_1225_an_unchanged_segmented_download_resumes_only_its_missing_pieces(
     srv.drop_starts = {5000}
     dest = tmp_path / "hs38.fa.gz"
     assert not downloads.download_file(srv.url, str(dest))
-    state = json.loads((tmp_path / "hs38.fa.gz.partial.segments").read_text())
+    state = json.loads(
+        (tmp_path / "hs38.fa.gz.partial.segments").read_text(encoding="utf-8")
+    )
     srv.drop_starts = set()
     srv.requests.clear()
 

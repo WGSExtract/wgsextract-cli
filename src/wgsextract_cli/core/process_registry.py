@@ -615,8 +615,12 @@ def run_captured(
     if not during_cleanup:
         checkpoint()
     with (
-        tempfile.TemporaryFile(mode="w+t", errors="replace") as stdout,
-        tempfile.TemporaryFile(mode="w+t", errors="replace") as stderr,
+        tempfile.TemporaryFile(
+            encoding="utf-8", mode="w+t", errors="replace"
+        ) as stdout,
+        tempfile.TemporaryFile(
+            encoding="utf-8", mode="w+t", errors="replace"
+        ) as stderr,
     ):
         try:
             with managed_process(
@@ -665,6 +669,7 @@ def run_captured_pipes(
             stdout=subprocess.PIPE,
             stderr=subprocess.PIPE,
             text=True,
+            encoding="utf-8",
             errors="replace",
             cwd=cwd,
         ) as process:

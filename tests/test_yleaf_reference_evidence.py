@@ -61,7 +61,8 @@ def test_1169_variant_only_vcf_does_not_drift_to_reference_r1b(
                 "R1b": ["R1b1"],
                 "R1b1": [],
             }
-        )
+        ),
+        encoding="utf-8",
     )
     panel = tmp_path / "positions.txt"
     panel.write_text(
@@ -70,7 +71,8 @@ def test_1169_variant_only_vcf_does_not_drift_to_reference_r1b(
         + "".join(
             f"Y\tR{pos}\t{'R1b1' if pos == 202 else 'R1b'}\t{pos}\tA>G\tA\tG\n"
             for pos in range(200, 203)
-        )
+        ),
+        encoding="utf-8",
     )
     tree = file_tree(tree_path, panel, "hg38")
     sequence = list("A" * 1000)
@@ -112,7 +114,7 @@ def test_1169_variant_only_vcf_does_not_drift_to_reference_r1b(
                 reference=reference,
                 assume_reference=assume,
             )
-        with file.open() as stream:
+        with file.open(encoding="utf-8") as stream:
             hg = next(csv.DictReader(stream, delimiter="\t"))["Hg"]
         return hg, result, output
 
@@ -122,7 +124,7 @@ def test_1169_variant_only_vcf_does_not_drift_to_reference_r1b(
         w for w in result.warnings if w.code == "y_reference_evidence_missing"
     )
     assert "gVCF" in warning.message and "all-sites VCF" in warning.message
-    with (output / "variants" / "variants.fmf").open() as stream:
+    with (output / "variants" / "variants.fmf").open(encoding="utf-8") as stream:
         failed = list(csv.DictReader(stream, delimiter="\t"))
     assert {r["pos"] for r in failed} == {"110", "200", "201", "202"}
     for path, mode in ((gvcf, "gvcf"), (all_sites, "all-sites")):
@@ -134,8 +136,10 @@ def test_1169_variant_only_vcf_does_not_drift_to_reference_r1b(
     hg, result, output = prediction(variants, "upstream", assume=True)
     assert hg == "R1b1"
     assert any(w.code == "y_reference_assumed" for w in result.warnings)
-    assert json.loads((output / "run.json").read_text())["assume_reference"]
-    with (output / "variants/variants.out").open() as stream:
+    assert json.loads((output / "run.json").read_text(encoding="utf-8"))[
+        "assume_reference"
+    ]
+    with (output / "variants/variants.out").open(encoding="utf-8") as stream:
         inferred = [
             r for r in csv.DictReader(stream, delimiter="\t") if int(r["pos"]) >= 200
         ]
@@ -171,9 +175,9 @@ def test_1169_reference_blocks_need_quality_depth_and_sample_filter(
         )
     assert any(w.code == "y_reference_evidence_missing" for w in result.warnings)
     assessed = {str(pos) for pos in (110, 120, 130, 140) if pos <= end}
-    with (output / "kit/kit.out").open() as stream:
+    with (output / "kit/kit.out").open(encoding="utf-8") as stream:
         assert not {r["pos"] for r in csv.DictReader(stream, delimiter="\t")} & assessed
-    with (output / "kit/kit.fmf").open() as stream:
+    with (output / "kit/kit.fmf").open(encoding="utf-8") as stream:
         failed = list(csv.DictReader(stream, delimiter="\t"))
     assert {r["pos"] for r in failed} >= assessed
     assert next(r for r in failed if r["pos"] == "110")["reads"] == sample.split(":")[1]
@@ -192,7 +196,7 @@ def test_1169_upstream_opt_in_rejects_alignment_and_explicit_only_mode(tmp_path)
 
 
 def _marker_rows(output, sample, suffix):
-    with (output / sample / f"{sample}.{suffix}").open() as stream:
+    with (output / sample / f"{sample}.{suffix}").open(encoding="utf-8") as stream:
         return {int(row["pos"]): row for row in csv.DictReader(stream, delimiter="\t")}
 
 
@@ -266,7 +270,8 @@ def test_1169_observed_multibase_record_interiors_are_never_assumed(
         "Y\tR1\tR1\t101\tA>C\tA\tC\n"
         "Y\tR1b\tR1b\t102\tA>G\tA\tG\n"
         "Y\tR1-extra\tR1\t104\tA>G\tA\tG\n"
-        "Y\tleaf\tR1b1\t130\tA>G\tA\tG\n"
+        "Y\tleaf\tR1b1\t130\tA>G\tA\tG\n",
+        encoding="utf-8",
     )
     vcf = _vcf(
         tmp_path / "kit.vcf.gz",

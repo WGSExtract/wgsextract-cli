@@ -50,8 +50,8 @@ def test_summary_lists_called_genes_and_preserves_unknown(tmp_path):
                     },
                 }
             }
-        )
-    )
+        ), encoding="utf-8"
+    )  # fmt: skip
     called, unknown = summarize(str(phenotype))
     assert (called.gene, called.diplotype, called.phenotype) == (
         "CYP2C19",
@@ -79,8 +79,8 @@ def test_843_haploid_pharmcat_summary_keeps_a_known_g6pd_call(tmp_path):
                     }
                 }
             }
-        )
-    )
+        ), encoding="utf-8"
+    )  # fmt: skip
     (call,) = summarize(str(phenotype))
     assert call.status == "resolved"
     assert call.diplotype == "B"
@@ -151,10 +151,10 @@ def _release(directory: Path) -> Path:
     """A PharmCAT release whose pipeline is FAKE_PIPELINE, with gene regions
     chr1:101-200 and chr2:11-50 and its GRCh38 reference already fetched."""
     directory.mkdir(parents=True)
-    (directory / "pharmcat_pipeline").write_text(FAKE_PIPELINE)
-    (directory / "pharmcat.jar").write_text("")
+    (directory / "pharmcat_pipeline").write_text(FAKE_PIPELINE, encoding="utf-8")
+    (directory / "pharmcat.jar").write_text("", encoding="utf-8")
     (directory / "pharmcat_regions.bed").write_text(
-        "chr1\t100\t200\tPX=CYP2C19\nchr2\t10\t50\tPX=DPYD\n"
+        "chr1\t100\t200\tPX=CYP2C19\nchr2\t10\t50\tPX=DPYD\n", encoding="utf-8"
     )
     update_positions(
         directory,
@@ -190,8 +190,8 @@ def _vcf(
         '##FORMAT=<ID=GT,Number=1,Type=String,Description="g">\n'
         '##FORMAT=<ID=AD,Number=R,Type=Integer,Description="a">\n'
         "#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\tFORMAT\tHG002\n"
-        + body.format(c=contig)
-    )
+        + body.format(c=contig), encoding="utf-8"
+    )  # fmt: skip
     return bgzip_index(plain, path)
 
 
@@ -231,7 +231,7 @@ def test_pharmcat_runs_its_pipeline_on_the_gene_regions_in_its_names(
     run_wgsextract("vcf", "pharmcat", "--vcf-input", vcf, "--pharmcat-dir",
                    str(release), "--outdir", str(out), "--absent-to-ref")  # fmt: skip
 
-    run = json.loads((release / "run.json").read_text())
+    run = json.loads((release / "run.json").read_text(encoding="utf-8"))
     prepared = Path(run["argv"][0])
     assert prepared.name == "prepared.vcf.gz"
     assert prepared.parent.parent == out
@@ -249,7 +249,7 @@ def test_pharmcat_runs_its_pipeline_on_the_gene_regions_in_its_names(
     ]  # fmt: skip
     # The calls the diplotypes rest on, in gene regions only, with their support:
     # 20 reads, but no genotype quality to judge by.
-    table = (out / "HG002.hard-filtered.confidence.tsv").read_text().splitlines()
+    table = (out / "HG002.hard-filtered.confidence.tsv").read_text(encoding="utf-8").splitlines()  # fmt: skip
     rows = [line.split("\t") for line in table if not line.startswith("#")]
     columns = rows[0]
     assert [dict(zip(columns, row, strict=True)) for row in rows[1:]] == [
@@ -307,7 +307,7 @@ def test_issue_622_windows_report_says_cyp2d6_not_called_with_spaced_paths(
         api.VcfPharmcatParams(vcf_input=Path(vcf), pharmcat_dir=release, outdir=out)
     )
     assert (out / "my genome.phenotype.json").is_file()
-    argv = json.loads((release / "run.json").read_text())["argv"]
+    argv = json.loads((release / "run.json").read_text(encoding="utf-8"))["argv"]
     assert argv[1:3] == [
         "-o",
         str(Path(argv[0]).parent / "outputs"),
@@ -328,7 +328,7 @@ def test_issue_622_windows_process_count_stays_within_61_on_many_cores(
     vcf = _vcf(tmp_path / "s.vcf.gz", SNPS)
     run_wgsextract("vcf", "pharmcat", "--vcf-input", vcf, "--pharmcat-dir",
                    str(release))  # fmt: skip
-    argv = json.loads((release / "run.json").read_text())["argv"]
+    argv = json.loads((release / "run.json").read_text(encoding="utf-8"))["argv"]
     # contract: Python's ProcessPoolExecutor on Windows allows at most 61 workers.
     assert argv[argv.index("-cp") + 1] == "61"
 
@@ -337,7 +337,7 @@ def test_issue_622_windows_process_count_stays_within_61_on_many_cores(
 def test_pharmcat_takes_an_uncompressed_vcf(tmp_path, pharmcat_env):
     release = _release(tmp_path / "pharmcat")
     plain = tmp_path / "s.vcf"
-    plain.write_text("\n".join(_view(_vcf(tmp_path / "gz.vcf.gz", SNPS))) + "\n")
+    plain.write_text("\n".join(_view(_vcf(tmp_path / "gz.vcf.gz", SNPS))) + "\n", encoding="utf-8")  # fmt: skip
     run_wgsextract("vcf", "pharmcat", "--vcf-input", str(plain), "--pharmcat-dir",
                    str(release))  # fmt: skip
     assert len(_view(release / "seen.vcf.gz", "-H")) == 1
@@ -386,15 +386,15 @@ def test_pharmcat_merges_outside_calls_where_its_pipeline_looks(
     release = _release(tmp_path / "pharmcat")
     vcf = _vcf(tmp_path / "s.vcf.gz", SNPS)
     cyp2d6 = tmp_path / "s.cyp2d6.pharmcat.tsv"
-    cyp2d6.write_text("CYP2D6\t*1/*4\n")
+    cyp2d6.write_text("CYP2D6\t*1/*4\n", encoding="utf-8")
     hla = tmp_path / "s.hla.pharmcat.tsv"
-    hla.write_text("HLA-B\t*57:01/*07:02\n")
+    hla.write_text("HLA-B\t*57:01/*07:02\n", encoding="utf-8")
     caplog.set_level(logging.INFO)
     run_wgsextract("vcf", "pharmcat", "--vcf-input", vcf, "--pharmcat-dir",
                    str(release), "--outside-call", str(cyp2d6), "--outside-call",
                    str(hla))  # fmt: skip
 
-    run = json.loads((release / "run.json").read_text())
+    run = json.loads((release / "run.json").read_text(encoding="utf-8"))
     assert run["outside"] == "CYP2D6\t*1/*4\nHLA-B\t*57:01/*07:02\n"
     assert "--absent-to-ref" not in run["argv"]
     assert "pass them with --outside-call" not in caplog.text
@@ -407,7 +407,7 @@ def test_845_stale_outside_calls_do_not_change_rerun_phenotypes_or_provenance(
     release = _release(tmp_path / "pharmcat")
     vcf = _vcf(tmp_path / "s.vcf.gz", SNPS)
     outside = tmp_path / "calls.tsv"
-    outside.write_text("CYP2D6\t*1/*1\n")
+    outside.write_text("CYP2D6\t*1/*1\n", encoding="utf-8")
     first = api.vcf.pharmcat(
         api.VcfPharmcatParams(
             vcf_input=Path(vcf),
@@ -416,9 +416,9 @@ def test_845_stale_outside_calls_do_not_change_rerun_phenotypes_or_provenance(
             outside_call=(outside,),
         )
     )
-    assert (
-        json.loads((release / "run.json").read_text())["outside"] == outside.read_text()
-    )
+    assert json.loads((release / "run.json").read_text(encoding="utf-8"))[
+        "outside"
+    ] == outside.read_text(encoding="utf-8")
     consumed = [f for f in first.inputs if f.role == "pharmcat_outside_call"]
     assert len(consumed) == 1 and consumed[0].fingerprint
     assert Path(consumed[0].path) == outside
@@ -432,7 +432,7 @@ def test_845_stale_outside_calls_do_not_change_rerun_phenotypes_or_provenance(
             outdir=tmp_path,
         )
     )
-    run = json.loads((release / "run.json").read_text())
+    run = json.loads((release / "run.json").read_text(encoding="utf-8"))
     assert run["outside"] is None
     assert not [f for f in second.inputs if f.role == "pharmcat_outside_call"]
     assert not [f for f in second.outputs if f.role == "pharmcat_outside_calls"]
@@ -447,16 +447,16 @@ def test_845_missing_new_phenotypes_cannot_publish_a_stale_outside_call_result(
     release = _release(tmp_path / "pharmcat")
     vcf = _vcf(tmp_path / "s.vcf.gz", SNPS)
     previous = tmp_path / "s.phenotype.json"
-    previous.write_text('{"geneReports":{"CYP2D6":{"old":true}}}')
+    previous.write_text('{"geneReports":{"CYP2D6":{"old":true}}}', encoding="utf-8")
     old_report = tmp_path / "s.report.html"
-    old_report.write_text("previous report")
-    (release / "omit-phenotypes").write_text("")
+    old_report.write_text("previous report", encoding="utf-8")
+    (release / "omit-phenotypes").write_text("", encoding="utf-8")
     with pytest.raises(WGSExtractError, match="readable phenotypes"):
         run_wgsextract(
             "vcf", "pharmcat", "--vcf-input", vcf, "--pharmcat-dir", str(release)
         )
-    assert json.loads(previous.read_text())["geneReports"]["CYP2D6"]["old"]
-    assert old_report.read_text() == "previous report"
+    assert json.loads(previous.read_text(encoding="utf-8"))["geneReports"]["CYP2D6"]["old"]  # fmt: skip
+    assert old_report.read_text(encoding="utf-8") == "previous report"
     assert not list(tmp_path.glob(".wgse_pharmcat_*"))
 
 
@@ -467,7 +467,9 @@ QUALITY_HEADER = (
 
 
 def _span_definition(release):
-    (release / "pharmcat_regions.bed").write_text("chr1\t100\t110\tPX=CYP2C19\n")
+    (release / "pharmcat_regions.bed").write_text(
+        "chr1\t100\t110\tPX=CYP2C19\n", encoding="utf-8"
+    )
     update_positions(
         release, f"chr1\t105\t.\t{_base(105)}{_base(106)}\t{_base(105)}\t.\tPASS\t.\n"
     )
@@ -633,7 +635,7 @@ def test_842_weak_reference_block_keeps_low_gq_in_user_confidence(
     assert single["genotype_quality"] == 2
     assert "low_gq" in single["reasons"]
     assert single["PGX_STATE"] == "low_quality_reference"
-    assert "low_gq" in (tmp_path / "out" / "weak.confidence.tsv").read_text()
+    assert "low_gq" in (tmp_path / "out" / "weak.confidence.tsv").read_text(encoding="utf-8")  # fmt: skip
 
 
 @needs_htslib
@@ -723,7 +725,7 @@ def test_a_failed_pharmcat_run_is_an_error_and_leaves_no_work_files(
     tmp_path, pharmcat_env
 ):
     release = _release(tmp_path / "pharmcat")
-    (release / "exit").write_text("3")
+    (release / "exit").write_text("3", encoding="utf-8")
     vcf = _vcf(tmp_path / "s.vcf.gz", SNPS)
     out = tmp_path / "out"
     with pytest.raises(WGSExtractError, match=r"PharmCAT failed \(exit 3\)"):
@@ -836,7 +838,7 @@ def test_863_definition_partly_outside_the_gvcfs_region_is_not_reference(tmp_pat
     )
     (row,) = [r.split("\t") for r in _view(prepared, "-H") if r.split("\t")[1] == "105"]
     assert row[9] == "./."
-    evidence = (work / "evidence.vcf").read_text()
+    evidence = (work / "evidence.vcf").read_text(encoding="utf-8")
     assert "PGX_STATE=not_assessed" in evidence
 
 

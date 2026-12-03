@@ -24,6 +24,7 @@ def exfat_volume(tmp_path: Path) -> Iterator[Path]:
             [hdiutil, *command, "-quiet"],
             capture_output=True,
             text=True,
+            encoding="utf-8",
             timeout=120,
         )
         if done.returncode:

@@ -49,6 +49,7 @@ def _start_app_save(path: Path, seconds: float) -> subprocess.Popen[str]:
         [sys.executable, "-c", _APP_SAVE, str(path), str(seconds)],
         stdout=subprocess.PIPE,
         text=True,
+        encoding="utf-8",
     )
     assert child.stdout is not None and child.stdout.readline() == "holding\n"
     return child
@@ -58,7 +59,7 @@ def _start_app_save(path: Path, seconds: float) -> subprocess.Popen[str]:
 def test_1230_concurrent_saves_keep_both_changes(temp_config, tmp_path, alias):
     # Issue #1230: the app and a command saving config.toml at once each read
     # it, and the later write silently dropped the other's change.
-    temp_config.write_text('output_directory = "/out"\n')
+    temp_config.write_text('output_directory = "/out"\n', encoding="utf-8")
     path = temp_config
     if alias:
         link = tmp_path / "alias"
@@ -70,7 +71,7 @@ def test_1230_concurrent_saves_keep_both_changes(temp_config, tmp_path, alias):
     child = _start_app_save(path, 0.5)
     config.save_config({"reference_library": "/ref"})
     assert child.wait(10) == 0
-    assert tomllib.loads(temp_config.read_text()) == {
+    assert tomllib.loads(temp_config.read_text(encoding="utf-8")) == {
         "output_directory": "/out",
         "reference_library": "/ref",
         "app_setting": "kept",
@@ -83,12 +84,15 @@ def test_1230_a_crashed_savers_lock_does_not_block_saves(temp_config):
         [sys.executable, "-c", "import os; print(os.getpid())"],
         capture_output=True,
         text=True,
+        encoding="utf-8",
         check=True,
     )
     lock = temp_config.with_name(".config.toml.lock")
-    lock.write_text(_lock_record(int(dead.stdout)))
+    lock.write_text(_lock_record(int(dead.stdout)), encoding="utf-8")
     config.save_config({"reference_library": "/ref"})
-    assert tomllib.loads(temp_config.read_text()) == {"reference_library": "/ref"}
+    assert tomllib.loads(temp_config.read_text(encoding="utf-8")) == {
+        "reference_library": "/ref"
+    }
     assert not lock.exists()
 
 
@@ -106,13 +110,13 @@ def test_1230_an_abandoned_lock_does_not_block_saves(temp_config, left):
     # Issue #1230: such a lock named this live process, or none, so every
     # later save timed out until it was deleted by hand.
     lock = temp_config.with_name(".config.toml.lock")
-    lock.write_text(left)
+    lock.write_text(left, encoding="utf-8")
     if not left:
         minute_ago = time.time() - 60
         os.utime(lock, (minute_ago, minute_ago))
     with shared_file_lock(temp_config, timeout=5) as target:
-        target.write_text("saved\n")
-    assert temp_config.read_text() == "saved\n"
+        target.write_text("saved\n", encoding="utf-8")
+    assert temp_config.read_text(encoding="utf-8") == "saved\n"
     assert not lock.exists()
 
 
@@ -134,14 +138,14 @@ def test_1230_a_lock_windows_would_not_let_its_maker_check_does_not_block(
 
     monkeypatch.setattr(Path, "read_bytes", refuse_first_read)
     with shared_file_lock(temp_config, timeout=5) as target:
-        target.write_text("saved\n")
+        target.write_text("saved\n", encoding="utf-8")
     assert refused
-    assert temp_config.read_text() == "saved\n"
+    assert temp_config.read_text(encoding="utf-8") == "saved\n"
     assert not lock.exists()
 
 
 def test_1230_a_lock_still_being_written_is_not_taken(temp_config):
-    temp_config.with_name(".config.toml.lock").write_text("")
+    temp_config.with_name(".config.toml.lock").write_text("", encoding="utf-8")
     with pytest.raises(WGSExtractError, match="Timed out waiting"):
         with shared_file_lock(temp_config, timeout=0.2):
             pytest.fail("took a lock its maker is still writing")
@@ -149,7 +153,7 @@ def test_1230_a_lock_still_being_written_is_not_taken(temp_config):
 
 def test_1230_a_save_that_cannot_get_the_lock_fails_loudly(temp_config):
     # Issue #1230: a save must fail rather than overwrite a concurrent one.
-    temp_config.write_text('output_directory = "/out"\n')
+    temp_config.write_text('output_directory = "/out"\n', encoding="utf-8")
     child = _start_app_save(temp_config, 30)
     # However long the save has taken, its owner is alive: never overtake it.
     hour_ago = time.time() - 3600
@@ -161,7 +165,7 @@ def test_1230_a_save_that_cannot_get_the_lock_fails_loudly(temp_config):
     finally:
         child.kill()
         child.wait()
-    assert temp_config.read_text() == 'output_directory = "/out"\n'
+    assert temp_config.read_text(encoding="utf-8") == 'output_directory = "/out"\n'
 
 
 def test_1713_save_config_expands_paths_but_preserves_literal_settings(tmp_path):
@@ -180,4 +184,4 @@ def test_1713_save_config_expands_paths_but_preserves_literal_settings(tmp_path)
             "report_gene_list": str(Path.home() / "gene-list.bed"),
         }
         assert config.load_config() == expected
-        assert tomllib.loads(path.read_text()) == expected
+        assert tomllib.loads(path.read_text(encoding="utf-8")) == expected

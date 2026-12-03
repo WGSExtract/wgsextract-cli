@@ -119,7 +119,7 @@ MOTIF_UNCHECKED = {"RFC1"}
 
 
 def parse_expansionhunter(json_path: str) -> list[RepeatCall]:
-    with open(json_path) as f:
+    with open(json_path, encoding="utf-8") as f:
         loci = json.load(f).get("LocusResults", {})
     calls = []
     for locus in loci.values():

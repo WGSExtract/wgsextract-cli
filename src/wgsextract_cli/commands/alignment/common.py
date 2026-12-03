@@ -185,7 +185,9 @@ def alt_contigs(ref: str) -> list[str]:
     ensure_fasta_index(ref)
     if not fai.is_file():
         return []
-    names = [line.split("\t", 1)[0] for line in fai.read_text().splitlines()]
+    names = [
+        line.split("\t", 1)[0] for line in fai.read_text(encoding="utf-8").splitlines()
+    ]
     return [n for n in names if n.endswith("_alt") or n.startswith("HLA-")]
 
 
@@ -202,7 +204,9 @@ def ensure_bwa_alt_file(ref: str) -> None:
     if not names:
         return
     try:
-        alt_file.write_text("".join(f"{n}\n" for n in names), newline="\n")
+        alt_file.write_text(
+            "".join(f"{n}\n" for n in names), encoding="utf-8", newline="\n"
+        )
     except OSError as e:
         raise WGSExtractError(
             f"{ref} has {len(names)} ALT contigs, and BWA needs {alt_file} listing "

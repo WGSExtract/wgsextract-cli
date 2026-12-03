@@ -90,7 +90,7 @@ def test_854_regional_cram_coverage_never_scans_other_contigs(
             else b"exact (calculate-coverage)"
         )
     else:
-        with table.open() as stream:
+        with table.open(encoding="utf-8") as stream:
             rows = list(csv.DictReader(stream, delimiter="\t"))
         assert rows == [{"seq_name": "Y", "breadth_pct": "100"}]
 
@@ -138,7 +138,7 @@ def test_854_yhap_cram_uses_only_indexed_y_evidence(
         str(tmp_path / "yhap"),
     )
     output = tmp_path / "yhap/yleaf"
-    with (output / "hg_prediction.hg").open() as stream:
+    with (output / "hg_prediction.hg").open(encoding="utf-8") as stream:
         prediction = next(csv.DictReader(stream, delimiter="\t"))
     assert prediction["Hg"] == "R1b1"
     assert prediction["Total_reads"] == "not assessed (regional Y query)"

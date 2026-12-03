@@ -217,7 +217,7 @@ def write_table(
     """Write, bgzip and tabix-index the table at dest (a .tsv.gz path), after
     the ``##`` provenance ``header`` lines."""
     plain = dest[: -len(".gz")]
-    with open(plain, "w", newline="\n") as out:
+    with open(plain, "w", encoding="utf-8", newline="\n") as out:
         out.writelines(line + "\n" for line in header)
         out.write("#CHROM\tPOS\tREF\tALT\tPHARMGKB\n")
         out.writelines("\t".join(map(str, row)) + "\n" for row in rows)

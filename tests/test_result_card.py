@@ -80,7 +80,9 @@ def test_card_shows_result_and_provenance_beside_the_manifest(tmp_path):
     assert "sample_snps.vcf.manifest.json" in html
 
     manifest = json.loads(
-        (outdir / "manifests" / "sample_snps.vcf.manifest.json").read_text()
+        (outdir / "manifests" / "sample_snps.vcf.manifest.json").read_text(
+            encoding="utf-8"
+        )
     )
     assert not list(VALIDATOR.iter_errors(manifest))
     roles = {Path(o["path"]).name: o["role"] for o in manifest["outputs"]}
@@ -110,7 +112,7 @@ def test_failed_attempt_card_shows_the_error_and_keeps_the_manifest_name(tmp_pat
     assert "Failed" in html and manifest.name in html
     assert "Bad &lt;b&gt;input&lt;/b&gt; &amp; more." in html
     assert "<b>input</b>" not in html
-    document = json.loads(manifest.read_text())
+    document = json.loads(manifest.read_text(encoding="utf-8"))
     assert [o["role"] for o in document["outputs"]] == ["result_card"]
 
 
@@ -121,12 +123,14 @@ def test_directory_output_keeps_its_manifest_name(tmp_path):
 
     def command(args):
         folder.mkdir()
-        (folder / "a.txt").write_text("x")
+        (folder / "a.txt").write_text("x", encoding="utf-8")
         results.current_result().add_output(folder, "cache")
 
     assert dispatch(command, tmp_path, card=True) == 0
     assert (folder / "vep.card.html").is_file()
-    document = json.loads((folder / "manifests" / "vep.manifest.json").read_text())
+    document = json.loads(
+        (folder / "manifests" / "vep.manifest.json").read_text(encoding="utf-8")
+    )
     assert {o["role"] for o in document["outputs"]} == {"cache", "result_card"}
     assert not list(folder.glob("*.card.html.manifest.json"))
 
@@ -175,12 +179,12 @@ def test_card_hides_other_folders_and_url_secrets(tmp_path):
     library.mkdir(parents=True)
     other = tmp_path / "private" / "scratch" / "x.tmp"
     other.parent.mkdir()
-    other.write_text("x")
+    other.write_text("x", encoding="utf-8")
     output = tmp_path / "out.txt"
 
     def command(args):
         result = results.current_result()
-        output.write_text("x")
+        output.write_text("x", encoding="utf-8")
         result.add_output(output, "out")
         result.add_metrics(table=str(other))
         results.human_output(
@@ -196,7 +200,7 @@ def test_card_hides_other_folders_and_url_secrets(tmp_path):
 
 def test_runs_without_card_write_no_card(tmp_path):
     def command(args):
-        (tmp_path / "x.txt").write_text("x")
+        (tmp_path / "x.txt").write_text("x", encoding="utf-8")
         results.current_result().add_output(tmp_path / "x.txt", "out")
 
     assert dispatch(command, tmp_path) == 0
@@ -244,7 +248,9 @@ def test_cli_report_only_info_gets_a_card_and_manifest(tmp_path):
     assert first_line.split()[0] in html
     assert "samtools" in html and str(FAKE_DIR) not in html
     manifest = json.loads(
-        (tmp_path / "manifests" / "fake.bam_info.manifest.json").read_text()
+        (tmp_path / "manifests" / "fake.bam_info.manifest.json").read_text(
+            encoding="utf-8"
+        )
     )
     assert [o["role"] for o in manifest["outputs"]] == ["result_card"]
 
@@ -326,7 +332,9 @@ def test_cli_info_without_outdir_puts_its_card_in_the_default_wgse_folder(tmp_pa
     card = lab / "WGSEv6" / "fake.bam_info.card.html"
     assert "Avg Read Length" in card.read_text(encoding="utf-8")
     manifest = json.loads(
-        (lab / "WGSEv6" / "manifests" / "fake.bam_info.manifest.json").read_text()
+        (lab / "WGSEv6" / "manifests" / "fake.bam_info.manifest.json").read_text(
+            encoding="utf-8"
+        )
     )
     assert [o["path"] for o in manifest["outputs"]] == [str(card)]
 
@@ -349,7 +357,8 @@ def test_analyze_does_not_take_its_steps_cards(tmp_path):
                     },
                 ],
             }
-        )
+        ),
+        encoding="utf-8",
     )
     result = results.CommandResult(command="analyze")
     with results.collecting(result):
@@ -378,7 +387,9 @@ def test_concurrent_runs_never_pair_a_card_with_another_runs_manifest(tmp_path):
         for thread in threads:
             thread.join()
         manifest = json.loads(
-            (tmp_path / "manifests" / "s_info.manifest.json").read_text()
+            (tmp_path / "manifests" / "s_info.manifest.json").read_text(
+                encoding="utf-8"
+            )
         )
         assert f"<code>{manifest['command']}</code>" in card.read_text(encoding="utf-8")
 
@@ -550,13 +561,13 @@ def test_a_card_that_cannot_be_locked_keeps_the_manifest(tmp_path, monkeypatch):
     output = tmp_path / "s.txt"
     locks = tmp_path / "state" / "card-locks"
     locks.parent.mkdir(exist_ok=True)
-    locks.write_text("not a folder")  # so no lock can be taken
+    locks.write_text("not a folder", encoding="utf-8")  # so no lock can be taken
     monkeypatch.setattr(
         "wgsextract_cli.core.last_run.state_directory", lambda: tmp_path / "state"
     )
 
     def command(args):
-        output.write_text("x")
+        output.write_text("x", encoding="utf-8")
         results.current_result().add_output(output, "out")
 
     assert dispatch(command, tmp_path, card=True) == 0
@@ -572,12 +583,12 @@ def test_card_hides_paths_with_spaces(tmp_path):
     sample, tool = ward / "sample one.bam", ward / "bin" / "wgse bwa"
     sample.write_bytes(b"x")
     tool.parent.mkdir()
-    tool.write_text("x")
+    tool.write_text("x", encoding="utf-8")
     output = tmp_path / "out.txt"
 
     def command(args):
         results.current_result().add_input(sample)
-        output.write_text("x")
+        output.write_text("x", encoding="utf-8")
         results.current_result().add_output(output, "out")
         results.human_output(f"Read {sample}; skipped {tool}.")
 
@@ -593,7 +604,7 @@ def test_internal_steps_write_no_cards_when_config_asks_for_them(tmp_path):
     from wgsextract_cli.core import config
 
     own = tmp_path / "own.toml"
-    own.write_text("result_card = true\n")
+    own.write_text("result_card = true\n", encoding="utf-8")
     try:
         config.set_config_path(own)
         config.reload_settings()
@@ -619,7 +630,7 @@ def test_card_shows_model_tag_or_major_build_for_reference(
     tmp_path, fasta_name, build, expected_badge
 ):
     ref = tmp_path / fasta_name
-    ref.write_text(">chr1\nA\n")
+    ref.write_text(">chr1\nA\n", encoding="utf-8")
     result = results.CommandResult("info")
     result.set_reference(ref, build)
     html = result_card.render_card(result)

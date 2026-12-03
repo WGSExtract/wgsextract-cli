@@ -734,7 +734,7 @@ def _export_genotypes(
     vendor formatting) as a typed table."""
 
     def rows() -> Iterator[tuple[str, str, int, str]]:
-        with open(combined_kit_txt) as kit:
+        with open(combined_kit_txt, encoding="utf-8") as kit:
             for line in kit:
                 if line.startswith("#") or not line.strip():
                     continue

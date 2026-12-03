@@ -3,6 +3,7 @@
   import { SvelteMap } from "svelte/reactivity";
   import { Monitor, Plus, Wrench } from "@lucide/svelte";
   import Sidebar from "./Sidebar.svelte";
+  import AddGenome from "./AddGenome.svelte";
   import GenomeTable from "./GenomeTable.svelte";
   import JobResult from "./jobs/JobResult.svelte";
   import JobsPage from "./jobs/JobsPage.svelte";
@@ -30,6 +31,8 @@
   const scope = new AbortController();
   const selection = $derived(people.find((person) => route === `person/${encodeURIComponent(person.id)}`));
   const settings = $derived(route === "settings");
+  const adding = $derived(__WGSE_LIBRARY_EDITS__ && (route === "add" || route.startsWith("add/")));
+  const initialPerson = $derived(people.find((person) => route === `add/${encodeURIComponent(person.id)}`)?.id);
   const files = $derived(people.flatMap((person) => person.files).concat(unassigned));
   const needsFix = $derived(files.filter((file) => file.status === "needs_fix").length);
   const jobId = $derived(/^jobs\/([A-Za-z0-9-]+)$/.exec(route)?.[1]);
@@ -57,7 +60,7 @@
 
   $effect(() => {
     document.documentElement.dataset.theme = theme === "system" ? (systemDark ? "dark" : "light") : theme;
-    document.title = `${settings ? text.settings : jobsRoute ? text.jobs : selection?.name ?? text.library} · ${text.title}`;
+    document.title = `${settings ? text.settings : jobsRoute ? text.jobs : adding ? text.add : selection?.name ?? text.library} · ${text.title}`;
   });
 
   $effect(() => {
@@ -82,6 +85,12 @@
     } catch {
       if (!scope.signal.aborted) loadState = "error";
     }
+  }
+
+  async function added(personId: string) {
+    const from = route;
+    await load(false);
+    if (route === from) location.hash = `person/${encodeURIComponent(personId)}`;
   }
 
   onMount(() => {
@@ -134,7 +143,7 @@
 <div class="app">
   <Sidebar {people} selection={selection?.id ?? null} {settings} {jobsRoute} {activeJobs} />
   <header class="top">
-    <span><Monitor size={16} aria-hidden="true" />{demo ? text.preview : text.local}</span>
+    <span><Monitor size={16} aria-hidden="true" />{demo && !__WGSE_REAL_PREVIEW__ ? text.preview : text.local}</span>
     {#if activeJobs > 0}
       <a class="job-strip" href="#jobs"><span class="job-dot" aria-hidden="true"></span>{jobsText.activeCount(activeJobs)}</a>
     {/if}
@@ -160,6 +169,10 @@
       {:else}
         <p>{text.demoSettings}</p>
       {/if}
+    {:else if adding && loadState === "ready"}
+      {#key route}
+        <AddGenome {people} {initialPerson} {added} />
+      {/key}
     {:else}
       <div class="heading">
         <div>
@@ -169,7 +182,9 @@
             <p>{selection ? (selection.note ?? "") : `${text.counts(people.length, files.length)} ${text.libraryHelp}`}</p>
           {/if}
         </div>
-        {#if demo}
+        {#if __WGSE_LIBRARY_EDITS__ && loadState === "ready"}
+          <a class="primary" href={selection ? `#add/${encodeURIComponent(selection.id)}` : "#add"}><Plus size={16} aria-hidden="true" />{text.add}</a>
+        {:else if demo && !__WGSE_LIBRARY_EDITS__}
           <button class="primary" type="button" disabled title={text.addLater}><Plus size={16} aria-hidden="true" />{text.add}</button>
         {/if}
       </div>
@@ -179,6 +194,8 @@
         <p role="status">{text.loading}</p>
       {:else if loadState === "error"}
         <p role="alert">{text.failed}</p><button type="button" onclick={() => load()}>{text.retry}</button>
+      {:else if route.startsWith("person/") && !selection}
+        <p>{text.personUnavailable}</p><a class="back" href="#library">{text.allPeople}</a>
       {:else if files.length === 0}
         <p>{text.noLibrary}</p>
       {:else}

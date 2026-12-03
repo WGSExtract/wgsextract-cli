@@ -74,6 +74,7 @@ def test_1509_hs38_install_verifies_both_release_assets(
         ],
         capture_output=True,
         text=True,
+        encoding="utf-8",
     )
     assert support_file.read_bytes() == b"from bootstrap"
     if corrupted:
@@ -120,7 +121,7 @@ def _build(
         cmd.append("--no-templates")
     else:
         cmd.extend(["--templates", str(templates)])
-    return subprocess.run(cmd, capture_output=True, text=True)
+    return subprocess.run(cmd, capture_output=True, text=True, encoding="utf-8")
 
 
 def test_bootstrap_build_drops_ybrowse_files_and_is_reproducible(tmp_path):
@@ -132,7 +133,9 @@ def test_bootstrap_build_drops_ybrowse_files_and_is_reproducible(tmp_path):
     built = (tmp_path / "a" / name).read_bytes()
     assert built == (tmp_path / "b" / name).read_bytes()
     digest = hashlib.sha256(built).hexdigest()
-    assert (tmp_path / "a/SHA256SUMS").read_text() == f"{digest}  {name}\n"
+    assert (tmp_path / "a/SHA256SUMS").read_text(
+        encoding="utf-8"
+    ) == f"{digest}  {name}\n"
 
     with tarfile.open(tmp_path / "a" / name) as tar:
         assert tar.getnames() == [

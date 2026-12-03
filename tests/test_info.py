@@ -92,7 +92,7 @@ def test_info_fast_mode(info_env):
     assert "Avg Read Length             150 bp" in output
     assert "Avg Insert Size             300 bp" in output
     assert "Sequencer                   Illumina NS 6000 (Dante)" in output
-    cache = json.loads(next(sample.parent.glob("manifests/*.json")).read_text())
+    cache = json.loads(next(sample.parent.glob("manifests/*.json")).read_text(encoding="utf-8"))  # fmt: skip
     assert cache["input_signature"]["size"] == sample.stat().st_size
 
 
@@ -139,7 +139,7 @@ def test_1215_info_recomputes_metrics_for_same_size_and_mtime_bam(tmp_path):
     sample = tmp_path / "sample.bam"
     samtools = get_tool_path("samtools")
     assert samtools is not None
-    (tmp_path / "genome-config.toml").write_text("")
+    (tmp_path / "genome-config.toml").write_text("", encoding="utf-8")
     workspace = SampleWorkspace(tmp_path)
 
     def bam_bytes(read_length, read_name):
@@ -162,7 +162,7 @@ def test_1215_info_recomputes_metrics_for_same_size_and_mtime_bam(tmp_path):
     workspace.record("sex", sample, "Female", method="screening", confidence="high")
     assert workspace.detected("sex", sample) is not None
     cache = tmp_path / "manifests" / "sample.bam.wgse_info.json"
-    assert json.loads(cache.read_text())["avg_read_len"] == 20
+    assert json.loads(cache.read_text(encoding="utf-8"))["avg_read_len"] == 20
     before = sample.stat()
 
     sample.write_bytes(bam_bytes(22, "read"))
@@ -174,7 +174,7 @@ def test_1215_info_recomputes_metrics_for_same_size_and_mtime_bam(tmp_path):
         before.st_mtime_ns,
     )
     assert "22 bp" in _run_info(sample, "info")
-    assert json.loads(cache.read_text())["avg_read_len"] == 22
+    assert json.loads(cache.read_text(encoding="utf-8"))["avg_read_len"] == 22
     assert workspace.detected("sex", sample) is None
     read_length = workspace.detected("read_length", sample)
     assert read_length is not None and read_length.value == 22
@@ -187,7 +187,9 @@ def test_1215_cached_info_returns_no_metrics_for_a_missing_input(tmp_path):
 @pytest.mark.parametrize("payload", ['{"filename": "x", "avg_read_len": 99}', "{bad"])
 def test_info_legacy_or_corrupt_cache_is_recomputed(info_env, payload):
     sample, calls = info_env
-    Path(str(sample) + ".wgse_info.json").write_text(payload)  # where it used to be
+    Path(str(sample) + ".wgse_info.json").write_text(
+        payload, encoding="utf-8"
+    )  # where it used to be
 
     output = _run_info(sample, "info")
 
@@ -201,18 +203,18 @@ def test_cached_reference_from_older_detection_is_recomputed(info_env):
     sample, calls = info_env
     _run_info(sample, "info", "--detailed")
     cache_path = sample.parent / "manifests" / f"{sample.name}.wgse_info.json"
-    cache = json.loads(cache_path.read_text())
+    cache = json.loads(cache_path.read_text(encoding="utf-8"))
     cache["ref_model_str"] = "hg19 (Chr), , 1 SNs"
-    cache_path.write_text(json.dumps(cache))
+    cache_path.write_text(json.dumps(cache), encoding="utf-8")
 
     output = _run_info(sample, "info", "--detailed")
 
     assert "hg38 [hg38h] (Num), , 1 SNs" in output
     assert calls["run_body_sample"] == 2
     assert calls["parse_idxstats"] == 2
-    assert json.loads(cache_path.read_text())["ref_model_str"].startswith(
-        "hg38 [hg38h]"
-    )
+    assert json.loads(cache_path.read_text(encoding="utf-8"))[
+        "ref_model_str"
+    ].startswith("hg38 [hg38h]")
 
 
 def test_reference_name_counts_only_for_a_fasta_the_user_named(info_env, monkeypatch):
@@ -303,7 +305,8 @@ def test_load_n_counts_reads_reference_bundle_format(tmp_path):
         "\n"
         # Genome totals trailer; its first field is a sequence count, not a contig.
         "#TOTALS:\n"
-        "2\t249,000,000\t18,475,410\t40\t\t\t0\n"
+        "2\t249,000,000\t18,475,410\t40\t\t\t0\n",
+        encoding="utf-8",
     )
 
     assert metrics.load_n_counts(str(ref)) == {"1": 18475410, "M": 0}
@@ -312,7 +315,7 @@ def test_load_n_counts_reads_reference_bundle_format(tmp_path):
 def test_load_n_counts_accepts_two_column_csv(tmp_path):
     ref = tmp_path / "custom.fasta"
     ref.write_bytes(b"")
-    (tmp_path / "custom_ncnt.csv").write_text('#SN,NumNs\nMT,5\n2,"1,000"\n')
+    (tmp_path / "custom_ncnt.csv").write_text('#SN,NumNs\nMT,5\n2,"1,000"\n', encoding="utf-8")  # fmt: skip
 
     assert metrics.load_n_counts(str(ref)) == {"M": 5, "2": 1000}
 
@@ -365,7 +368,7 @@ def test_sample_windows_are_proportional_and_in_bounds():
 def _write_coverage(path: Path, rows: list[tuple[str, int, int]]) -> None:
     lines = ["#rname\tstartpos\tendpos\tnumreads\tcovbases\tcoverage"]
     lines += [f"{n}\t1\t{length}\t10\t{cov}\t0" for n, length, cov in rows]
-    path.write_text("\n".join(lines) + "\n")
+    path.write_text("\n".join(lines) + "\n", encoding="utf-8")
 
 
 def test_full_coverage_reuses_only_fresh_results(tmp_path, monkeypatch):
@@ -398,7 +401,8 @@ def test_full_coverage_accepts_fresh_legacy_bincvg(tmp_path, monkeypatch):
     legacy = tmp_path / "s.bam_bincvg.csv"
     legacy.write_text(
         "chr\tzero\tnonzero\tsum nz\tfract nz\tavg nz\tavg all\tTotalBC\n"
-        "chr1\t25\t75\t0\t0\t0\t0\t100\n"
+        "chr1\t25\t75\t0\t0\t0\t0\t100\n",
+        encoding="utf-8",
     )
     monkeypatch.setattr(
         render, "run_command", lambda *a, **k: pytest.fail("should reuse legacy")
@@ -423,7 +427,7 @@ def test_full_coverage_failure_raises_and_leaves_no_output(tmp_path, monkeypatch
     out = tmp_path / "s.bam_coverage.tsv"
 
     def failing(cmd, *args, **kwargs):
-        Path(cmd[cmd.index("-o") + 1]).write_text("#partial\nchr1\t1\t9")
+        Path(cmd[cmd.index("-o") + 1]).write_text("#partial\nchr1\t1\t9", encoding="utf-8")  # fmt: skip
         raise subprocess.CalledProcessError(1, cmd)
 
     monkeypatch.setattr(render, "run_command", failing)
@@ -462,7 +466,7 @@ def test_coverage_commands_against_real_samtools(tiny_bam, tmp_path):
         str(tiny_bam), None, idx_stats, str(tmp_path / "s.json"), region="chr1"
     )
     assert sampled == {"1": "~50 %"}
-    assert json.loads((tmp_path / "s.json").read_text()) == sampled
+    assert json.loads((tmp_path / "s.json").read_text(encoding="utf-8")) == sampled
 
     exact = render.run_sampled_coverage(
         str(tiny_bam), None, idx_stats, str(tmp_path / "r.json"), "chr1:4901-5100"
@@ -589,9 +593,10 @@ def _half_n_genome(tmp_path: Path) -> tuple[Path, Path]:
     if not get_tool_path("samtools"):
         pytest.skip("samtools not available")
     ref = tmp_path / "ref.fa"
-    ref.write_text(f">chr1\n{'ACGT' * 1250}{'N' * 5000}\n>chr2\n{'ACGT' * 200}\n")
+    ref.write_text(f">chr1\n{'ACGT' * 1250}{'N' * 5000}\n>chr2\n{'ACGT' * 200}\n", encoding="utf-8")  # fmt: skip
     (tmp_path / "ref_ncnt.csv").write_text(
-        "#Seq\tNumBP\tNumNs\tNumNreg\nchr1\t10000\t5000\t1\nchr2\t800\t0\t0\n"
+        "#Seq\tNumBP\tNumNs\tNumNreg\nchr1\t10000\t5000\t1\nchr2\t800\t0\t0\n",
+        encoding="utf-8",
     )
     read, qual = "A" * 100, "I" * 100
     records = [
@@ -605,7 +610,7 @@ def _half_n_genome(tmp_path: Path) -> tuple[Path, Path]:
 
 
 def _table_breadth(path: Path) -> dict[str, str]:
-    rows = [line.split("\t") for line in path.read_text().splitlines()]
+    rows = [line.split("\t") for line in path.read_text(encoding="utf-8").splitlines()]
     rows = [r for r in rows if not r[0].startswith("#")]
     col = rows[0].index("breadth_pct")
     return {r[0]: r[col] for r in rows[1:]}
@@ -643,7 +648,7 @@ def test_detailed_coverage_bins_leave_ns_out_and_feed_detailed_info(tmp_path):
     assert total.split()[-2:] == ["93.10", "%"]  # 5,400 of 5,800 non-N bases
 
     report = tmp_path / "s.bam_coverage_bins.tsv"
-    rows = [ln for ln in report.read_text().splitlines() if not ln.startswith("#")]
+    rows = [ln for ln in report.read_text(encoding="utf-8").splitlines() if not ln.startswith("#")]  # fmt: skip
     chr1 = next(r for r in csv.DictReader(rows, delimiter="\t"))
     assert chr1["Model N Len"] == "5000"
     assert chr1["Depth 0 bases"] == "5000"  # the Ns, which the fractions leave out
@@ -671,7 +676,7 @@ def test_n_counts_counted_after_detailed_coverage_update_it_without_rescan(
 
     bam, ref = _half_n_genome(tmp_path)
     ncnt = tmp_path / "ref_ncnt.csv"
-    counts = ncnt.read_text()
+    counts = ncnt.read_text(encoding="utf-8")
     ncnt.unlink()
     manifest = json.loads(
         _run_info(
@@ -687,7 +692,7 @@ def test_n_counts_counted_after_detailed_coverage_update_it_without_rescan(
     assert "n_counts_unavailable" in {w["code"] for w in manifest["warnings"]}
     assert _table_breadth_from_cache(tmp_path)["chr1"] == "50 %"
 
-    ncnt.write_text(counts)
+    ncnt.write_text(counts, encoding="utf-8")
     status = json.loads(
         _run_info(bam, "--json", "info", "calculate-coverage", "--status")
     )
@@ -700,13 +705,13 @@ def test_n_counts_counted_after_detailed_coverage_update_it_without_rescan(
     )
     assert _bins_total(shown) == "93.10"
     report = tmp_path / "s.bam_coverage_bins.tsv"
-    rows = [ln for ln in report.read_text().splitlines() if not ln.startswith("#")]
+    rows = [ln for ln in report.read_text(encoding="utf-8").splitlines() if not ln.startswith("#")]  # fmt: skip
     assert next(csv.DictReader(rows, delimiter="\t"))["Model N Len"] == "5000"
     assert _table_breadth_from_cache(tmp_path)["chr1"] == "100 %"
 
 
 def _table_breadth_from_cache(folder: Path) -> dict[str, str]:
-    cache = json.loads((folder / "manifests" / "s.bam.wgse_info.json").read_text())
+    cache = json.loads((folder / "manifests" / "s.bam.wgse_info.json").read_text(encoding="utf-8"))  # fmt: skip
     rows = list(csv.reader(io.StringIO(cache["chrom_table_csv"])))
     col = rows[0].index("Breadth Coverage")
     return {r[0]: r[col] for r in rows[1:]}
@@ -720,10 +725,10 @@ def test_bins_report_from_before_n_column_is_reused_with_ns(tmp_path, monkeypatc
     report = tmp_path / "s.bam_coverage_bins.tsv"
     old = [
         "\t".join(c for i, c in enumerate(line.split("\t")) if i != 2)
-        for line in report.read_text().splitlines()
+        for line in report.read_text(encoding="utf-8").splitlines()
         if not line.startswith("#")
     ]
-    report.write_text("\n".join(old) + "\n")
+    report.write_text("\n".join(old) + "\n", encoding="utf-8")
     monkeypatch.setattr(
         bins, "popen", Mock(side_effect=AssertionError("bins must be reused"))
     )
@@ -731,7 +736,7 @@ def test_bins_report_from_before_n_column_is_reused_with_ns(tmp_path, monkeypatc
         bam, "info", "calculate-coverage", "--with-bins", "--ref", str(ref)
     )
     assert _bins_total(rerun) == "93.10"
-    assert "Model N Len" in report.read_text()
+    assert "Model N Len" in report.read_text(encoding="utf-8")
 
 
 def test_bins_report_from_1203_is_not_double_n_subtracted(tmp_path, monkeypatch):
@@ -742,12 +747,12 @@ def test_bins_report_from_1203_is_not_double_n_subtracted(tmp_path, monkeypatch)
     bam, ref = _half_n_genome(tmp_path)
     _run_info(bam, "info", "calculate-coverage", "--with-bins", "--ref", str(ref))
     report = tmp_path / "s.bam_coverage_bins.tsv"
-    lines = report.read_text().splitlines()
+    lines = report.read_text(encoding="utf-8").splitlines()
     for i, line in enumerate(lines):
         cols = line.split("\t")
         if cols[0] == "chr1":  # as #1203 wrote it: 5,000 Ns, none uncovered
             lines[i] = "\t".join([*cols[:3], "0", *cols[4:]])
-    report.write_text("\n".join(lines) + "\n")
+    report.write_text("\n".join(lines) + "\n", encoding="utf-8")
     monkeypatch.setattr(
         bins, "popen", Mock(side_effect=AssertionError("bins must be reused"))
     )
@@ -755,7 +760,7 @@ def test_bins_report_from_1203_is_not_double_n_subtracted(tmp_path, monkeypatch)
         bam, "info", "calculate-coverage", "--with-bins", "--ref", str(ref)
     )
     assert _bins_total(shown) == "93.10"
-    rows = [ln for ln in report.read_text().splitlines() if not ln.startswith("#")]
+    rows = [ln for ln in report.read_text(encoding="utf-8").splitlines() if not ln.startswith("#")]  # fmt: skip
     assert next(csv.DictReader(rows, delimiter="\t"))["Depth 0 bases"] == "5000"
 
 
@@ -771,7 +776,7 @@ def test_partial_region_needs_no_n_counts_and_csv_is_one_table(tmp_path):
     rows = list(csv.reader(out.splitlines()))
     assert [r[0] for r in rows] == ["Seq Name", "chr1"]
     bins = tmp_path / "s.bam_chr1_1_6000_coverage_bins.tsv"
-    assert rows == list(csv.reader(bins.read_text().splitlines(), delimiter="\t"))
+    assert rows == list(csv.reader(bins.read_text(encoding="utf-8").splitlines(), delimiter="\t"))  # fmt: skip
 
 
 def test_truncated_bins_report_is_rescanned(tmp_path):
@@ -779,13 +784,14 @@ def test_truncated_bins_report_is_rescanned(tmp_path):
     bam, ref = _half_n_genome(tmp_path)
     _run_info(bam, "info", "calculate-coverage", "--with-bins", "--ref", str(ref))
     report = tmp_path / "s.bam_coverage_bins.tsv"
-    lines = report.read_text().splitlines()
+    lines = report.read_text(encoding="utf-8").splitlines()
     report.write_text(
         "\n".join(
             ln if not ln.startswith("chr1") else "chr1\t10000\t5000\t5000"
             for ln in lines
         )
-        + "\n"
+        + "\n",
+        encoding="utf-8",
     )
     shown = _run_info(
         bam, "info", "calculate-coverage", "--with-bins", "--ref", str(ref)

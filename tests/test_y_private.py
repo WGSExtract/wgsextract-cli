@@ -78,7 +78,7 @@ def _hg38_sample(tmp_path) -> tuple[str, str]:
     reference = tmp_path / "other-library/genomes/ref.fa"
     reference.parent.mkdir(parents=True)
     (tmp_path / "other-library/yleaf/v4.1.6/hg_prediction_tables").mkdir(parents=True)
-    with reference.open("w", newline="\n") as stream:
+    with reference.open("w", encoding="utf-8", newline="\n") as stream:
         stream.write(">chrY\n")
         for start in range(0, ybrowse.Y_LENGTH, 100_000):
             stream.write("A" * min(100_000, ybrowse.Y_LENGTH - start) + "\n")
@@ -108,7 +108,8 @@ def _vcf(
         "##FORMAT=<ID=GT,Number=1,Type=String,"
         'Description="g">\n##FORMAT=<ID=AD,Number=R,Type=Integer,Description="d">\n'
         "#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\tFORMAT\tkit\n"
-        + "".join(f"{row}\n" for row in body)
+        + "".join(f"{row}\n" for row in body),
+        encoding="utf-8",
     )
     return bgzip_index(path)
 
@@ -118,7 +119,11 @@ def _private(**params):
 
 
 def _table(path: Path) -> list[dict[str, str]]:
-    lines = [row for row in path.read_text().splitlines() if not row.startswith("#")]
+    lines = [
+        row
+        for row in path.read_text(encoding="utf-8").splitlines()
+        if not row.startswith("#")
+    ]
     header = lines[0].split("\t")
     return [dict(zip(header, row.split("\t"), strict=True)) for row in lines[1:]]
 
@@ -134,7 +139,7 @@ def test_bam_candidates_exclude_known_markers_and_failed_filters(tmp_path, libra
         (str(OTHER_ALLELE), "G", "known site, other allele"),
     ]
     assert rows[0]["alt_reads"] == "30" and rows[0]["af"] == "1.0"
-    header = report.read_text()
+    header = report.read_text(encoding="utf-8")
     assert "CANDIDATE" in header and "YBrowse SNP snapshot" in header
     assert "CombBED/McDonald/Poznik" in header and "pseudoautosomal" in header
 
@@ -276,7 +281,8 @@ def test_vcf_without_allele_depths_is_refused(tmp_path, library):
         f"##contig=<ID=chrY,length={T2T_Y}>\n"
         '##FORMAT=<ID=GT,Number=1,Type=String,Description="g">\n'
         "#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\tFORMAT\tkit\n"
-        f"chrY\t{NOVEL}\t.\tA\tT\t60\t.\t.\tGT\t1\n"
+        f"chrY\t{NOVEL}\t.\tA\tT\t60\t.\t.\tGT\t1\n",
+        encoding="utf-8",
     )
     with pytest.raises(CommandFailed, match="FORMAT/AD"):
         _private(input=Path(bgzip_index(plain)), outdir=tmp_path / "out")

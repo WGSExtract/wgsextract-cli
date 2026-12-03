@@ -48,14 +48,16 @@ def _x64_host(monkeypatch: pytest.MonkeyPatch) -> None:
 def _run(command: str, *args: str) -> str:
     """Run a resolved command, split as the CLI splits it, returning its output."""
     argv = [*_tool_command_parts(command), *args]
-    return subprocess.run(argv, capture_output=True, text=True, check=True).stdout
+    return subprocess.run(
+        argv, capture_output=True, text=True, encoding="utf-8", check=True
+    ).stdout
 
 
 def _broken_pixi(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     """A PIXI_EXE that can't be started."""
     pixi = tmp_path / "broken" / "pixi"
     pixi.parent.mkdir()
-    pixi.write_text("not a program")
+    pixi.write_text("not a program", encoding="utf-8")
     monkeypatch.setenv("PIXI_EXE", str(pixi))
 
 
@@ -111,7 +113,9 @@ def test_a_script_off_the_path_runs_with_the_environments_python(fake_pixi):
     """GATK's launcher is a Python script; run it with the environment's
     Python when it isn't an executable on PATH."""
     prefix = fake_pixi.env("gatk")
-    (prefix / "bin" / "gatk").write_text("import sys; print(sys.prefix)")
+    (prefix / "bin" / "gatk").write_text(
+        "import sys; print(sys.prefix)", encoding="utf-8"
+    )
 
     command = pixi_tools.pixi_env_tool("gatk")
 
@@ -221,7 +225,7 @@ def test_in_its_own_environment_the_cli_runs_tools_without_pixi(
     link to it in bin/, so it runs the script with Python."""
     script = tmp_path / "env" / "opt" / "fastqc-0.13.0" / "fastqc"
     script.parent.mkdir(parents=True)
-    script.write_text('print("FastQC v0.13.0")')
+    script.write_text('print("FastQC v0.13.0")', encoding="utf-8")
     monkeypatch.setenv("PATH", str(tmp_path / "empty"))
     _broken_pixi(tmp_path, monkeypatch)
     _in_environment(monkeypatch, "default", tmp_path / "env", windows=windows)
@@ -259,9 +263,9 @@ def test_embedded_pixi_is_used_only_in_an_install_layout(
     checkout (~/wgsextract-cli) that path is the user's own ~/.pixi."""
     app = tmp_path / "app"
     app.mkdir()
-    (app / "pixi.toml").write_text("")
+    (app / "pixi.toml").write_text("", encoding="utf-8")
     if installed:
-        (tmp_path / "install-manifest.json").write_text("{}")
+        (tmp_path / "install-manifest.json").write_text("{}", encoding="utf-8")
     monkeypatch.setattr(runtime, "source_checkout_root", lambda: app)
     embedded = FakePixi(tmp_path / "e", app / "pixi.toml", tmp_path / ".pixi" / "bin")
     on_path = FakePixi(tmp_path / "p", app / "pixi.toml")
@@ -329,7 +333,7 @@ def test_the_repair_command_installs_from_any_directory(tmp_path, monkeypatch):
     """It names the app's manifest when the app runs from a checkout."""
     app = tmp_path / "app"
     app.mkdir()
-    (app / "pixi.toml").write_text("")
+    (app / "pixi.toml").write_text("", encoding="utf-8")
     monkeypatch.setattr(runtime, "source_checkout_root", lambda: app)
     pixi = FakePixi(tmp_path / "pixi", app / "pixi.toml")
     pixi.env("gatk", locked=("gatk4",), installed=False)
@@ -351,9 +355,9 @@ def test_the_repair_command_is_offered_from_a_large_working_directory(
     from the checkout, as `pixi list` walked its .pixi to size the app."""
     app = tmp_path / "app"
     (app / ".pixi").mkdir(parents=True)
-    (app / "pixi.toml").write_text("")
+    (app / "pixi.toml").write_text("", encoding="utf-8")
     for i in range(20):
-        (app / ".pixi" / f"file{i}").write_text("")
+        (app / ".pixi" / f"file{i}").write_text("", encoding="utf-8")
     monkeypatch.setattr(runtime, "source_checkout_root", lambda: app)
     pixi = FakePixi(tmp_path / "pixi", app / "pixi.toml")
     pixi.env("gatk", locked=("gatk4",), installed=False)
@@ -369,7 +373,7 @@ def test_the_repair_command_is_offered_with_a_relative_pixi_path(tmp_path, monke
     a relative PIXI_EXE must not be resolved from there."""
     app = tmp_path / "app"
     app.mkdir()
-    (app / "pixi.toml").write_text("")
+    (app / "pixi.toml").write_text("", encoding="utf-8")
     monkeypatch.setattr(runtime, "source_checkout_root", lambda: app)
     pixi = FakePixi(tmp_path / "pixi", app / "pixi.toml")
     pixi.env("gatk", locked=("gatk4",), installed=False)
@@ -386,7 +390,7 @@ def test_without_a_checkout_the_repair_command_installs_into_this_workspace(
     workspace from the current directory, as it does for the CLI itself."""
     workspace = tmp_path / "workspace"
     (workspace / "sub").mkdir(parents=True)
-    (workspace / "pixi.toml").write_text("")
+    (workspace / "pixi.toml").write_text("", encoding="utf-8")
     monkeypatch.setattr(runtime, "source_checkout_root", lambda: tmp_path / "app")
     pixi = FakePixi(tmp_path / "pixi", workspace / "pixi.toml")
     pixi.env("gatk", locked=("gatk4",), installed=False)

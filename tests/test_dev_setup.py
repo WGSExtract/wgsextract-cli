@@ -16,8 +16,10 @@ ROOT = Path(__file__).resolve().parents[1]
 
 
 def test_766_pixi_minimum_matches_ci_pin() -> None:
-    manifest = tomllib.loads((ROOT / "pixi.toml").read_text())
-    bootstrap = (ROOT / ".github/actions/setup-pixi/pixi-binary.sh").read_text()
+    manifest = tomllib.loads((ROOT / "pixi.toml").read_text(encoding="utf-8"))
+    bootstrap = (ROOT / ".github/actions/setup-pixi/pixi-binary.sh").read_text(
+        encoding="utf-8"
+    )
     pins = re.findall(r"^version=v(\d+\.\d+\.\d+)$", bootstrap, re.MULTILINE)
     assert pins
     assert manifest["workspace"]["requires-pixi"] == f">={pins[0]}"
@@ -63,20 +65,35 @@ def test_1634_pinned_binary_recovers_from_an_outage_without_trusting_cache(
                 str(destination),
             ]
             result = subprocess.run(
-                argv, capture_output=True, text=True, check=False, timeout=10
+                argv,
+                capture_output=True,
+                text=True,
+                encoding="utf-8",
+                check=False,
+                timeout=10,
             )
             assert result.returncode == 0, result.stderr
             assert destination.read_bytes() == binary
             assert requests == 2
             result = subprocess.run(
-                argv, capture_output=True, text=True, check=False, timeout=10
+                argv,
+                capture_output=True,
+                text=True,
+                encoding="utf-8",
+                check=False,
+                timeout=10,
             )
             assert result.returncode == 0, result.stderr
             assert requests == 2  # A warm verified executable avoids the network.
             destination.unlink()
             payload = b"unexpected release content"
             result = subprocess.run(
-                argv, capture_output=True, text=True, check=False, timeout=10
+                argv,
+                capture_output=True,
+                text=True,
+                encoding="utf-8",
+                check=False,
+                timeout=10,
             )
             assert result.returncode != 0
             assert "SHA-256 mismatch" in result.stdout
@@ -105,13 +122,14 @@ def test_766_setup_rejects_old_pixi_before_manifest_loading(
     shutil.copy(ROOT / "scripts/check_pixi_version.sh", scripts)
     shutil.copy(ROOT / "pixi.toml", tmp_path)
     binary = tmp_path / "pixi"
-    binary.write_text(f"#!/bin/sh\nprintf 'pixi {version}\\n'\n")
+    binary.write_text(f"#!/bin/sh\nprintf 'pixi {version}\\n'\n", encoding="utf-8")
     binary.chmod(0o755)
     result = subprocess.run(
         ["sh", str(scripts / "check_pixi_version.sh")],
         env={**os.environ, "PATH": f"{tmp_path}:{os.environ['PATH']}"},
         capture_output=True,
         text=True,
+        encoding="utf-8",
         check=False,
     )
     assert (result.returncode == 0) is accepted
@@ -143,7 +161,7 @@ def test_766_setup_excludes_macos_heavy_folders_idempotently(
         "copilot": "exit 0",
     }.items():
         binary = binaries / name
-        binary.write_text(f"#!/bin/sh\n{body}\n")
+        binary.write_text(f"#!/bin/sh\n{body}\n", encoding="utf-8")
         binary.chmod(0o755)
     for _ in range(2):
         result = subprocess.run(
@@ -155,6 +173,7 @@ def test_766_setup_excludes_macos_heavy_folders_idempotently(
             },
             capture_output=True,
             text=True,
+            encoding="utf-8",
             check=False,
         )
         assert result.returncode == 0, result.stderr
@@ -173,7 +192,7 @@ def _run_windows_setup(
     shutil.copy(ROOT / "scripts/dev_setup.ps1", scripts)
     shutil.copy(ROOT / "pixi.toml", tmp_path)
     (scripts / "bootstrap_windows_prereqs.ps1").write_text(
-        "# Installer boundary: already present.\n"
+        "# Installer boundary: already present.\n", encoding="utf-8"
     )
     runner = tmp_path / "run.ps1"
     runner.write_text(
@@ -189,13 +208,15 @@ function global:gh {{ $global:LASTEXITCODE = 0 }}
 function global:copilot {{ $global:LASTEXITCODE = 0 }}
 $env:USERPROFILE = $PSScriptRoot
 & (Join-Path $PSScriptRoot "scripts/dev_setup.ps1") -SkipTests
-"""
+""",
+        encoding="utf-8",
     )
     return subprocess.run(
         ["pwsh", "-NoProfile", "-File", str(runner)],
         env={**os.environ, "PATH": path or os.environ["PATH"]},
         capture_output=True,
         text=True,
+        encoding="utf-8",
         check=False,
     )
 
@@ -222,7 +243,7 @@ def test_windows_setup_reads_path_with_platform_separator(tmp_path: Path) -> Non
     """A long POSIX PATH was tested as one directory and failed as too long."""
     just_dir = tmp_path / "just-bin"
     just_dir.mkdir()
-    (just_dir / "just.exe").write_text("")
+    (just_dir / "just.exe").write_text("", encoding="utf-8")
     padding = [str(tmp_path / f"missing-{i:03d}-{'x' * 20}") for i in range(60)]
     path = os.pathsep.join([*padding, str(just_dir), os.environ["PATH"]])
     result = _run_windows_setup(tmp_path, "0.82.0", path)

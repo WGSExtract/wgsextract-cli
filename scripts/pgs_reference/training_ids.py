@@ -50,25 +50,28 @@ def main() -> None:
     (data / "related_sample_ids.txt").write_text(
         "".join(
             s + "\n" for s in sorted(related.aggregate(hl.agg.collect(related.node.s)))
-        )
+        ),
+        encoding="utf-8",
     )
     columns = hl.read_table(str(data / "mt" / "cols")).s.collect()
     plink = args.work / "plink"
     plink.mkdir(parents=True, exist_ok=True)
     (plink / "hgdp1kg.fam").write_text(
-        "".join(f"0\t{s}\t0\t0\t0\t-9\n" for s in columns)
+        "".join(f"0\t{s}\t0\t0\t0\t-9\n" for s in columns), encoding="utf-8"
     )
     # prepare() without its plink2 steps: the sample selection only.
     ancestry_build._plink = lambda *a: None
     (args.work / "sets").mkdir(exist_ok=True)
-    (args.work / "sets" / "train.snplist").write_text("")
+    (args.work / "sets" / "train.snplist").write_text("", encoding="utf-8")
     ancestry_build.prepare(args.work)
     meta = ancestry_build.read_metadata(args.work)
     train = [
         line.split()[1]
-        for line in (args.work / "sets" / "train.txt").read_text().splitlines()
+        for line in (args.work / "sets" / "train.txt")
+        .read_text(encoding="utf-8")
+        .splitlines()
     ]
-    with (args.work / "training.tsv").open("w") as f:
+    with (args.work / "training.tsv").open("w", encoding="utf-8") as f:
         f.write("training_row\tIID\tpopulation\tregion\n")
         for i, s in enumerate(train):
             f.write(f"{i}\t{s}\t{meta[s]['hgdp_tgp_meta.Population']}\t"

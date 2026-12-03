@@ -26,7 +26,8 @@ def _reference_with_alt(tmp_path: Path) -> tuple[Path, str]:
     ref = tmp_path / "ref.fa"
     ref.write_text(
         f">chr1\n{chrom}\n>chr1_KI000001v1_alt\n{''.join(alt)}\n"
-        f">HLA-A*01:01:01:01\n{chrom[:500]}\n>chrUn_JTFH01000001v1_decoy\nACGT\n"
+        f">HLA-A*01:01:01:01\n{chrom[:500]}\n>chrUn_JTFH01000001v1_decoy\nACGT\n",
+        encoding="utf-8",
     )
     subprocess.run([get_tool_path("samtools"), "faidx", str(ref)], check=True)
     return ref, chrom
@@ -37,18 +38,21 @@ def test_the_alt_file_lists_alt_and_hla_contigs(tmp_path):
     ref, _ = _reference_with_alt(tmp_path)
     assert alt_contigs(str(ref)) == ["chr1_KI000001v1_alt", "HLA-A*01:01:01:01"]
     ensure_bwa_alt_file(str(ref))
-    assert Path(f"{ref}.alt").read_text() == "chr1_KI000001v1_alt\nHLA-A*01:01:01:01\n"
+    assert (
+        Path(f"{ref}.alt").read_text(encoding="utf-8")
+        == "chr1_KI000001v1_alt\nHLA-A*01:01:01:01\n"
+    )
 
 
 @needs_samtools
 def test_an_existing_alt_file_is_kept_and_none_is_made_without_alts(tmp_path):
     ref, _ = _reference_with_alt(tmp_path)
-    Path(f"{ref}.alt").write_text("@SQ\tSN:chr1\tLN:20000\nbwakit\n")
+    Path(f"{ref}.alt").write_text("@SQ\tSN:chr1\tLN:20000\nbwakit\n", encoding="utf-8")
     ensure_bwa_alt_file(str(ref))
-    assert Path(f"{ref}.alt").read_text().endswith("bwakit\n")
+    assert Path(f"{ref}.alt").read_text(encoding="utf-8").endswith("bwakit\n")
 
     plain = tmp_path / "plain.fa"
-    plain.write_text(">chr1\nACGTACGT\n")
+    plain.write_text(">chr1\nACGTACGT\n", encoding="utf-8")
     ensure_bwa_alt_file(str(plain))
     assert not Path(f"{plain}.alt").exists()
 
@@ -60,7 +64,7 @@ def test_bwa_with_the_alt_file_maps_reads_to_the_chromosome(tmp_path):
     subprocess.run([bwa, "index", str(ref)], check=True, capture_output=True)
     rng = random.Random(2)
     reads = tmp_path / "reads.fq"
-    with open(reads, "w") as f:
+    with open(reads, "w", encoding="utf-8") as f:
         for i in range(100):
             # Between the copies' differences at 7,000 and 10,000: identical in both.
             start = rng.randint(7001, 9899)
@@ -76,6 +80,7 @@ def test_bwa_with_the_alt_file_maps_reads_to_the_chromosome(tmp_path):
             check=True,
             capture_output=True,
             text=True,
+            encoding="utf-8",
         ).stdout
         return primary_mapq(sam)
 

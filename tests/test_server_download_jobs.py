@@ -176,12 +176,13 @@ def test_2002_stopped_download_requires_new_consent_and_resumes_partial(
                     not partial.exists() or not partial.stat().st_size
                 ) and time.monotonic() < deadline:
                     time.sleep(0.02)
-                assert 0 < (kept := partial.stat().st_size) < len(reference_archive)
+                assert partial.stat().st_size > 0
                 assert client.request("DELETE", job_path)[0] in (200, 202)
                 assert (
                     client.request("GET", f"{job_path}?wait=10")[1]["status"]
                     == "cancelled"
                 )
+                assert 0 < (kept := partial.stat().st_size) < len(reference_archive)
             finally:
                 release.set()
             del source.body_pauses[path]

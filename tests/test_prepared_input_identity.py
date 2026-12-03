@@ -71,7 +71,8 @@ def test_1093_pharmcat_reports_keep_the_supplied_plain_symlink_basename(
     archived = tmp_path / "archive" / "0001.vcf"
     archived.parent.mkdir()
     archived.write_text(
-        "\n".join(_view(pharmcat_vcf(tmp_path / "fixture.vcf.gz", SNPS))) + "\n"
+        "\n".join(_view(pharmcat_vcf(tmp_path / "fixture.vcf.gz", SNPS))) + "\n",
+        encoding="utf-8",
     )
     source = tmp_path / "sample.vcf"
     try:
@@ -100,6 +101,7 @@ def test_1093_plain_vcf_copy_uses_owned_output_fallback_and_leaves_inputs_untouc
         "##fileformat=VCFv4.2\n##contig=<ID=chr1,length=1000>\n"
         "#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\n"
         "chr1\t10\tc\tA\tG\t50\tPASS\t.\nchr1\t20\td\tA\tT\t5\tPASS\t.\n",
+        encoding="utf-8",
         newline="\n",
     )
     before = _tree(lab)
@@ -161,7 +163,7 @@ def test_1093_plain_table_preparation_is_reused_without_writing_beside_input(
     assert prepared.name == f"{plain.name}.gz"
     assert not prepared.is_relative_to(tmp_path)
     assert list(tmp_path.iterdir()) == [plain]
-    with gzip.open(prepared, "rt") as table:
+    with gzip.open(prepared, "rt", encoding="utf-8") as table:
         assert table.read().endswith("0.5\n")
     if equal_mtimes:
         source = plain.stat()
@@ -200,7 +202,9 @@ def test_1747_plain_table_preparation_refreshes_changed_input(
 
 
 def _write_revel(path: Path, row: str) -> None:
-    path.write_text(f"#Chr\tStart\tEnd\tRef\tAlt\tREVEL\n{row}\n", newline="\n")
+    path.write_text(
+        f"#Chr\tStart\tEnd\tRef\tAlt\tREVEL\n{row}\n", encoding="utf-8", newline="\n"
+    )
 
 
 def _plain_vcf(path: Path, *, frequency: bool = False) -> Path:
@@ -217,6 +221,7 @@ def _plain_vcf(path: Path, *, frequency: bool = False) -> Path:
         + "#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\tFORMAT\tS\n"
         + f"chr1\t10\trs10\tA\tG\t50\tPASS\t{info}\tGT\t0/1\n"
         + f"chr1\t30\trs30\tA\tT\t50\tPASS\t{info}\tGT\t0/1\n",
+        encoding="utf-8",
         newline="\n",
     )
     return path
@@ -280,7 +285,9 @@ def test_1093_plain_proband_keeps_adjacent_gvcf_reference_evidence(
     ref_folder = lab if reference_source == "adjacent" else tmp_path / "reference"
     ref = write_fasta(ref_folder / "ref.fa", {"chr1": "T" * 100_000})
     if reference_source == "manifest":
-        (lab / "manifest.json").write_text(json.dumps({"files": {"ref": str(ref)}}))
+        (lab / "manifest.json").write_text(
+            json.dumps({"files": {"ref": str(ref)}}), encoding="utf-8"
+        )
     child = Path(_vcf(lab / "child.vcf.gz", ["500 dn T A 0/1:50"]))
     plain = child.with_suffix("")
     with gzip.open(child, "rb") as stream:
@@ -319,7 +326,9 @@ def test_1093_resource_cache_survives_run_cleanup_and_temporary_copy_identities(
     if resource_format == "tsv":
         annotation.unlink()
         annotation = annotation.with_suffix(".tsv")
-        annotation.write_text("#CHROM\tPOS\tREF\tALT\tAF\nchr1\t10\tA\tG\t0.25\n")
+        annotation.write_text(
+            "#CHROM\tPOS\tREF\tALT\tAF\nchr1\t10\tA\tG\t0.25\n", encoding="utf-8"
+        )
     ref = write_fasta(tmp_path / "reference" / "ref.fa", {"chr1": "A" * 1000})
     scratch, output = tmp_path / "scratch", tmp_path / "out"
     scratch.mkdir()

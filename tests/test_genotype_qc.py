@@ -171,7 +171,7 @@ def _kit(path: Path, hom: int, het: int, no_calls: int = 0) -> Path:
     rows += [f"rs{i}\t2\t{i}\tAG" for i in range(het)]
     rows += [f"rs{i}\t3\t{i}\t--" for i in range(no_calls)]
     rows += [f"rsx{i}\tX\t{i}\tAG" for i in range(500)]  # not autosomal
-    path.write_text("\n".join(rows) + "\n")
+    path.write_text("\n".join(rows) + "\n", encoding="utf-8")
     return path
 
 
@@ -289,7 +289,7 @@ def test_issue_430_vcf_region_is_judged_by_its_own_depth(
     argv += ["--region", region, "--ploidy", "2", "--outdir", str(outdir)]
     main([*argv, "--config", str(tmp_path / "config.toml")])
     (manifest,) = outdir.glob("manifests/*.manifest.json")
-    warnings = json.loads(manifest.read_text())["warnings"]
+    warnings = json.loads(manifest.read_text(encoding="utf-8"))["warnings"]
     low = [w for w in warnings if w["code"] == "low_coverage"]
     assert bool(low) is warned
     if warned:

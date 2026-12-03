@@ -91,6 +91,7 @@ def _serve(
     allow_destructive: bool = False,
     card: bool | None = None,
     max_connections: int = 32,
+    browse_roots: list[Path] | None = None,
 ) -> Iterator[Client]:
     guard = PathGuard(roots, allow_destructive=allow_destructive)
     manager = JobManager(
@@ -104,7 +105,14 @@ def _serve(
         allowed=roots,
         card=card,
     )
-    server = Server(0, TOKEN, manager, guard, max_connections=max_connections)
+    server = Server(
+        0,
+        TOKEN,
+        manager,
+        guard,
+        browse_guard=PathGuard(browse_roots or ()),
+        max_connections=max_connections,
+    )
     thread = threading.Thread(
         target=server.serve_forever,
         kwargs={"poll_interval": 0.01},
@@ -166,6 +174,7 @@ main()
         ],
         capture_output=True,
         text=True,
+        encoding="utf-8",
         timeout=60,
     )
 
@@ -180,6 +189,7 @@ class Mcp:
             stdout=subprocess.PIPE,
             stderr=subprocess.DEVNULL,
             text=True,
+            encoding="utf-8",
         )
         self.messages: Queue[dict[str, Any]] = Queue()
         self.next_id = 0

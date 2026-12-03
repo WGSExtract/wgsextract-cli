@@ -47,7 +47,9 @@ def served_cpic(
     served = ServedCpic(tmp_path_factory.mktemp("library"), CPIC_MINI.read_bytes())
     config = get_config_path()
     config.write_text(
-        config.read_text() + f"reference_library = {json.dumps(str(served.library))}\n"
+        config.read_text(encoding="utf-8")
+        + f"reference_library = {json.dumps(str(served.library))}\n",
+        encoding="utf-8",
     )
     reload_settings()
     monkeypatch.setitem(
@@ -66,7 +68,7 @@ def served_cpic(
 def _sample(tmp_path: Path) -> Path:
     folder = tmp_path / "HG002"
     folder.mkdir()
-    (folder / "genome-config.toml").write_text("")
+    (folder / "genome-config.toml").write_text("", encoding="utf-8")
     workspace = SampleWorkspace(folder)
     workspace.record("build", _touch(folder / "HG002.vcf.gz"), "hg38",
                      method="VCF header", confidence="high")  # fmt: skip
@@ -105,7 +107,7 @@ def _pharmcat(
         for gene, alternatives in genes.items()
     }
     phenotypes = folder / "HG002.phenotype.json"
-    phenotypes.write_text(json.dumps({"geneReports": reports}))
+    phenotypes.write_text(json.dumps({"geneReports": reports}), encoding="utf-8")
     table = folder / "HG002.confidence.tsv"
     table.write_text(
         "# PharmCAT calls\nchrom\tpos\tref\talt\tgenotype\tzygosity\tconfidence\t"
@@ -113,7 +115,8 @@ def _pharmcat(
         + "".join(
             f"chr1\t{i}\tC\tT\t0/1\thet\t{label}\t{reasons}\t30\t60\t0.5\t{gene}\n"
             for i, (gene, (label, reasons)) in enumerate(labels.items(), start=1)
-        )
+        ),
+        encoding="utf-8",
     )
     manifest = _manifest(
         folder,
@@ -124,7 +127,7 @@ def _pharmcat(
         + (() if truncated else ((table, "confidence_table"),)),
     )
     if truncated:
-        document = json.loads(manifest.read_text())
+        document = json.loads(manifest.read_text(encoding="utf-8"))
         listed = [
             {"gene": gene, "confidence": label, "reasons": reasons.split("|") if reasons else []}
             for gene, (label, reasons) in labels.items()
@@ -132,7 +135,7 @@ def _pharmcat(
         document["details"] = {"confidence": [
             {"role": "pgx_calls", "findings": listed, "findings_truncated": True}
         ]}  # fmt: skip
-        manifest.write_text(json.dumps(document))
+        manifest.write_text(json.dumps(document), encoding="utf-8")
 
 
 def _cyrius(folder: Path, **metrics: Any) -> None:
@@ -163,7 +166,9 @@ def _context(folder: Path, *medications: str | dict[str, str]) -> Path:
         return "{ " + ", ".join(f"{k} = {json.dumps(v)}" for k, v in m.items()) + " }"
 
     path = folder.parent / "medications.toml"
-    path.write_text(f"medications = [{', '.join(map(item, medications))}]\n")
+    path.write_text(
+        f"medications = [{', '.join(map(item, medications))}]\n", encoding="utf-8"
+    )
     return path
 
 
@@ -603,6 +608,8 @@ def test_1176_manifest_records_cpic_release_and_context_and_needs_download_conse
 def test_1176_an_invalid_context_file_is_a_usage_error(tmp_path, served_cpic):
     folder = _sample(tmp_path)
     context = folder.parent / "medications.toml"
-    context.write_text('medications = [{ name = "codeine", dose = "30 mg" }]\n')
+    context.write_text(
+        'medications = [{ name = "codeine", dose = "30 mg" }]\n', encoding="utf-8"
+    )
     code, _ = _cli("report", "--workspace", str(folder), "--pgx-context", str(context))
     assert code == 2

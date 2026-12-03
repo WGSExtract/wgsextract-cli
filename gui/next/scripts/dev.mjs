@@ -3,6 +3,7 @@ import { parseArgs } from "node:util";
 import { fileURLToPath } from "node:url";
 import { createServer } from "vite";
 import { createMockServer } from "../dev-mock/mock-server/server.mjs";
+import { connectRealApi } from "./real-api.mjs";
 
 const root = fileURLToPath(new URL("..", import.meta.url));
 const { values } = parseArgs({
@@ -12,30 +13,63 @@ const { values } = parseArgs({
     open: { type: "boolean" },
     "allowed-host": { type: "string", multiple: true },
     "mock-speed": { type: "string", default: "60" },
+    api: { type: "string", default: "mock" },
+    "server-json": { type: "string" },
+    "review-password-file": { type: "string" },
+    "library-edits": { type: "boolean" },
   },
 });
 const port = Number(values.port);
 const speed = Number(values["mock-speed"]);
 if (!Number.isInteger(port) || port < 1 || port > 65535) throw new Error("Invalid --port");
 if (!Number.isFinite(speed) || speed < 0) throw new Error("Invalid --mock-speed");
+if (!["mock", "real"].includes(values.api)) throw new Error("--api must be mock or real");
+const real = values.api === "real" ? await connectRealApi(values, root) : null;
+if (!real && (values["server-json"] || values["review-password-file"])) {
+  throw new Error("Discovery and review credentials require --api real");
+}
+if (values["library-edits"] &&
+    (!real || !["127.0.0.1", "::1"].includes(values.host))) {
+  throw new Error("--library-edits requires a loopback real preview");
+}
 
-// Each dev session has its own synthetic data. Never forward writes or credentials.
-const { server: mock } = createMockServer({ speed });
-mock.listen(0, "127.0.0.1");
-await once(mock, "listening");
-const target = `http://127.0.0.1:${mock.address().port}`;
+let mock;
+let target = real?.target;
+if (!target) {
+  ({ server: mock } = createMockServer({ speed }));
+  mock.listen(0, "127.0.0.1");
+  await once(mock, "listening");
+  target = `http://127.0.0.1:${mock.address().port}`;
+}
+function closeMock() {
+  mock?.closeAllConnections();
+  mock?.close();
+}
 let vite;
 try {
   vite = await createServer({
     root,
+    define: {
+      __WGSE_LIBRARY_EDITS__: JSON.stringify(values["library-edits"] === true),
+      __WGSE_REAL_PREVIEW__: JSON.stringify(real !== null),
+    },
     plugins: [{
-      name: "next-preview-reads",
+      name: "next-preview-api",
       configureServer(server) {
         server.middlewares.use((request, response, next) => {
+          if (real && !real.authorize(request, response)) return;
           if (!request.url?.startsWith("/v1/")) return next();
           const route = request.url.split("?")[0];
-          if (request.method === "GET" && /^\/v1\/(?:library|disks|jobs(?:\/[A-Za-z0-9-]+(?:\/(?:events|log))?)?)$/.test(route) &&
-              !request.headers.authorization && !request.headers.cookie && !request.headers["x-gfc-token"]) return next();
+          const knownRead = request.method === "GET" &&
+            /^\/v1\/(?:library|disks|jobs(?:\/[A-Za-z0-9-]+(?:\/(?:events|log))?)?)$/.test(route);
+          const editing = values["library-edits"] && (
+            (request.method === "GET" && route === "/v1/browse") ||
+            (request.method === "POST" && route === "/v1/library/register" &&
+              request.headers["content-type"] === "application/json" &&
+              request.headers.origin === `http://${request.headers.host}`)
+          );
+          if ((knownRead || editing) && !request.headers.authorization &&
+              !request.headers.cookie && !request.headers["x-gfc-token"]) return next();
           response.writeHead(404);
           response.end();
         });
@@ -46,18 +80,18 @@ try {
       port,
       strictPort: true,
       allowedHosts: values["allowed-host"],
+      ...(real ? { cors: false, ws: false, watch: null } : {}),
       fs: { allow: [root] },
       open: values.open ? "/next/" : false,
       proxy: {
-        "/v1/": { target, changeOrigin: true },
+        "/v1/": { target, changeOrigin: true, configure: real?.configure },
       },
     },
   });
   await vite.listen();
   vite.printUrls();
 } catch (error) {
-  mock.closeAllConnections();
-  mock.close();
+  closeMock();
   await vite?.close();
   throw error;
 }
@@ -66,8 +100,7 @@ let stopping = false;
 function shutdown() {
   if (stopping) return;
   stopping = true;
-  mock.closeAllConnections();
-  mock.close();
+  closeMock();
   void vite.close();
 }
 for (const signal of ["SIGINT", "SIGTERM"]) process.once(signal, shutdown);

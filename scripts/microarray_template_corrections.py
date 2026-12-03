@@ -33,7 +33,7 @@ HEADER = """\
 
 def _rows(path: Path) -> Iterator[tuple[str, str, str]]:
     opener = gzip.open if path.suffix == ".gz" else open
-    with opener(path, "rt") as f:
+    with opener(path, "rt", encoding="utf-8") as f:
         for line in f:
             if not line.startswith("#"):
                 parts = line.split()
@@ -56,7 +56,7 @@ def main() -> None:
                 hits = lifter.convert_coordinate("chrM", int(pos) - 1)
                 if hits and hits[0][1] + 1 == exported[snp_id]:
                     lines.append(f"{name}\t{snp_id}\tMT\t{pos}\t{exported[snp_id]}\n")
-    OUT.write_text(HEADER + "".join(lines))
+    OUT.write_text(HEADER + "".join(lines), encoding="utf-8")
     print(f"Wrote {len(lines)} corrections to {OUT}")
 
 

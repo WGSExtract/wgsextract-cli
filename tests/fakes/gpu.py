@@ -50,4 +50,4 @@ def set_gpus(path: Path, *gpus: tuple[int, int] | None, error: str = "") -> None
     nvidia-smi fails with that message, as with a broken driver."""
     path.parent.mkdir(parents=True, exist_ok=True)
     gpu_list = [None if g is None else {"total": g[0], "used": g[1]} for g in gpus]
-    path.write_text(json.dumps(error or gpu_list))
+    path.write_text(json.dumps(error or gpu_list), encoding="utf-8")

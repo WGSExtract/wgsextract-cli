@@ -132,6 +132,10 @@ A failed analysis is not an HTTP error. Its job finishes with status
 | `GET /v1/health` | `{"ok": true, "version": ...}`; needs no token |
 | `GET /v1` | Index and the allowed folders |
 | `GET /v1/openapi.json` | The OpenAPI 3.1 document, also `wgsextract serve --openapi` |
+| `GET /v1/library` | Read-only inventory of people and genome files in allowed folders |
+| `GET /v1/browse?root=&path=` | Browse explicit allowed roots or one directory within a root |
+| `POST /v1/library/register` | Associate an existing genome file with a person |
+| `GET /v1/disks` | Free, total and job-reserved bytes for each allowed folder's filesystem |
 | `GET /v1/ops` | Operations: `op`, `kind` (`query` or `job`), `destructive` when a request may delete data, and a one-line summary |
 | `GET /v1/ops/{op}` | One operation and the JSON Schema of its parameters |
 | `POST /v1/ops/{op}?wait=S&card=1` | Start the operation as a job; the body is its parameters. `card` asks for its result card (or not), overriding `serve --card` and `result_card` |
@@ -223,6 +227,55 @@ writes cannot replace records recovered by a new server. An HTTP/JSON server
 restart preserves saved final records and marks saved queued or running jobs
 `interrupted`. If cleanup also stalls, the discovery file can be left behind;
 the next server replaces it on startup.
+
+### Library and disk inventory
+
+`GET /v1/library` returns `people`, `unassigned` (empty for this scan), and
+`truncated`. A person has `id`, `name`, and `files`. By default the containing
+folder is the sample; an enclosing folder with `wgsextract.sample.toml` groups
+its descendants, until another workspace is found. IDs are opaque and stable
+while the folder or file stays at the same path.
+
+Each file has `id`, `name`, `kind` (`BAM`, `CRAM`, `VCF`, `gVCF`, `FASTQ`, or
+`RAW`), `size_bytes`, and `status` (`ready` means the file is listed, not that
+it passed format validation). Optional `build`, `depth` (mean coverage) and
+`sex` come from an existing sample workspace. The server checks recorded
+file fingerprints but does not detect missing facts, run tools, create
+workspaces or indexes, or write caches in the scanned folders. This endpoint
+does not transmit file contents. RAW finds `.raw` files, text with a recognizable
+microarray header and common vendor ZIP names.
+
+The scan ignores hidden and temporary entries, symbolic links and junctions
+beneath the allowed roots, and unreadable entries. It reports `truncated` if it
+skips a deeper subtree or reaches its entry/file budget. Limits per request:
+eight directory levels below each root, 20,000 entries and 2,000 files.
+
+`GET /v1/browse` without parameters returns the folders explicitly enabled
+by `--allow` or `server_allowed_paths`; implicit reference, output and
+My Genomes folders aren't included. Pass a folder entry's `root` and `path`
+as query parameters to browse it. A response contains `entries` (`root`,
+root-relative `path`, display `name`, and `kind`) and `truncated`. Each entry
+is a directory or a supported genome file. The server lists a single folder
+at a time, skips hidden and temporary entries, and does not follow symlinks
+or junctions. It examines up to 2,000 entries per request. Absolute paths
+aren't needed or accepted.
+
+To register an existing file, send its `root` and `path` from the directory
+listing with exactly one of `person_id` (from `GET /v1/library`) or `name`
+(to create a person). The response contains `person_id` and `file_id`.
+The assignment overrides the automatic folder grouping for that file.
+The server checks the file size, modification time and sampled bytes before
+reusing an assignment. A replacement with a different fingerprint reverts
+to automatic grouping and must be assigned again.
+Assignments are saved privately under the server's state directory, not
+beside the genome. Registering does not move, copy, index or upload any
+genome files. It does not infer a person's identity.
+
+`GET /v1/disks` returns `disks`, with `id`, `name` (the allowed path),
+`free_bytes`, `total_bytes`, and `reserved_bytes` (currently zero). Multiple
+folders on one filesystem report the same capacity and should not be added
+together. Both endpoints require the server token; the responses may reveal
+private names and metadata.
 
 ### Lookups
 

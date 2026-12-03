@@ -80,7 +80,7 @@ def _call(cmd, sample, outdir, *extra):
 
 
 def _mpileup_argv(vcf):
-    with gzip.open(vcf, "rt") as source:
+    with gzip.open(vcf, "rt", encoding="utf-8") as source:
         command = next(
             line.split("=", 1)[1]
             for line in source
@@ -169,7 +169,9 @@ def test_982_cli_baq_overrides_persistent_choice(sample, tmp_path, monkeypatch, 
             # contract: CLI/config BAQ selection must reach the real mpileup (#982).
             assert ("-B" not in argv) is expected
             manifest = json.loads(
-                (output / "manifests" / f"{kind}s.vcf.manifest.json").read_text()
+                (output / "manifests" / f"{kind}s.vcf.manifest.json").read_text(
+                    encoding="utf-8"
+                )
             )
             assert manifest["provenance"]["params"]["baq"] is expected
 
@@ -183,7 +185,9 @@ def test_982_ultima_profile_cannot_silently_disable_requested_baq(
         ["samtools", "view", "-H", sample["bam"]], capture_output=True
     ).stdout
     header_path = tmp_path / "ultima.sam"
-    header_path.write_text(header + "@RG\tID:ultima\tPL:ULTIMA\tSM:sample\n")
+    header_path.write_text(
+        header + "@RG\tID:ultima\tPL:ULTIMA\tSM:sample\n", encoding="utf-8"
+    )
     bam = tmp_path / "ultima.bam"
     with bam.open("wb") as target:
         run_command(
@@ -237,7 +241,7 @@ def test_caller_warns_when_its_region_has_no_variants(sample, tmp_path, caplog, 
 @needs_htslib
 def test_caller_applies_the_ploidy_file(sample, tmp_path):
     ploidy = tmp_path / "ploidy.txt"
-    ploidy.write_text("chr1 1 1000 M 1\nchr1 1 1000 F 1\n")
+    ploidy.write_text("chr1 1 1000 M 1\nchr1 1 1000 F 1\n", encoding="utf-8")
     run_wgsextract(
         "vcf", "snp", "--input", sample["bam"], "--ref", sample["ref"],
         "--outdir", str(tmp_path), "--ploidy-file", str(ploidy),
@@ -287,7 +291,7 @@ def test_vcf_indel_default_prior_keeps_low_support_het_indel_issue_860(tmp_path)
             ],
             stdout=out,
         )
-    calls = default_vcf.read_text().splitlines()
+    calls = default_vcf.read_text(encoding="utf-8").splitlines()
     assert [line for line in calls if not line.startswith("#")] == []
 
 
@@ -338,8 +342,8 @@ def test_vcf_input_selection(monkeypatch, vcf_input, input_path, explicit, expec
 @needs_htslib
 def test_plain_reference_uses_and_indexes_the_uncompressed_sibling(tmp_path):
     plain = tmp_path / "ref.fa"
-    plain.write_text(">chr1\nACGT\n")
-    with gzip.open(tmp_path / "ref.fa.gz", "wt") as f:
+    plain.write_text(">chr1\nACGT\n", encoding="utf-8")
+    with gzip.open(tmp_path / "ref.fa.gz", "wt", encoding="utf-8") as f:
         f.write(">chr1\nACGT\n")
     with basic.plain_reference(str(tmp_path / "ref.fa.gz"), str(tmp_path)) as ref:
         assert ref == str(plain)
@@ -367,7 +371,7 @@ def test_plain_reference_reports_a_corrupt_gzip(tmp_path):
 )
 def test_annotation_columns_from_a_tab_header(tmp_path, header, expected):
     tab = tmp_path / "ann.tab.gz"
-    with gzip.open(tab, "wt") as f:
+    with gzip.open(tab, "wt", encoding="utf-8") as f:
         f.write(header)
     assert basic._annotation_columns(str(tab)) == expected
 
@@ -375,7 +379,7 @@ def test_annotation_columns_from_a_tab_header(tmp_path, header, expected):
 @needs_htslib
 def test_annotation_columns_of_an_unreadable_vcf_default_to_id(tmp_path):
     vcf = tmp_path / "ann.vcf"
-    vcf.write_text("not a vcf\n")
+    vcf.write_text("not a vcf\n", encoding="utf-8")
     assert basic._annotation_columns(str(vcf)) == "ID"
 
 
@@ -384,7 +388,8 @@ def _vcf(path: Path, records: list[str], info: str = "") -> str:
         "##fileformat=VCFv4.2\n##contig=<ID=chr1,length=1000>\n"
         + info
         + "#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\n"
-        + "".join(f"{r}\n" for r in records)
+        + "".join(f"{r}\n" for r in records),
+        encoding="utf-8",
     )
     return bgzip_index(path)
 
@@ -534,7 +539,7 @@ def test_1231_index_refresh_fails_when_source_changes_mid_build(
         [
             sys.executable, "-m", "wgsextract_cli.main", "vcf", "annotate",
             "--input", str(vcf), "--ann-vcf", ann, "--outdir", str(tmp_path),
-        ], capture_output=True, text=True, check=False,
+        ], capture_output=True, text=True, encoding="utf-8", check=False,
     )  # fmt: skip
     assert result.returncode == 1
     assert "changed while indexing" in result.stderr

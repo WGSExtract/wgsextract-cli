@@ -339,7 +339,7 @@ def download_segmented(
         with lock:
             snapshot = dict(received)
         tmp = state_path + ".tmp"
-        with open(tmp, "w", newline="\n") as f:
+        with open(tmp, "w", encoding="utf-8", newline="\n") as f:
             json.dump(
                 {"url_sha256": url_digest, **remote.to_json(), "received": snapshot},
                 f,

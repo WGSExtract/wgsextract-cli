@@ -22,6 +22,7 @@ from wgsextract_cli.core.config import (
     settings,
     typed_settings,
 )
+from wgsextract_cli.core.folder_scope import is_network_path
 from wgsextract_cli.core.results import json_mode
 from wgsextract_cli.core.utils import UsageError, WGSExtractError
 
@@ -33,17 +34,23 @@ if TYPE_CHECKING:
 MCP_TRANSPORTS = ("stdio", "http")
 
 
-def allowed_roots(extra: Iterable[str]) -> list[Path]:
-    """The folders requests may use: ``extra`` and server_allowed_paths, which
-    must exist, and the configured data folders that do (one not created or
-    mounted yet doesn't stop the server)."""
+def _explicit_roots(extra: Iterable[str]) -> list[Path]:
     configured = settings.get("server_allowed_paths") or []
     if isinstance(configured, str):
         configured = [configured]
     roots = [Path(os.path.expanduser(root)) for root in (*extra, *configured)]
     for root in roots:
+        if is_network_path(str(root)):
+            raise UsageError(
+                "Allowed folders must be local paths, not network or device paths."
+            )
         if not root.is_dir():
             raise UsageError(f"Allowed folder {root} doesn't exist.")
+    return roots
+
+
+def _configured_roots() -> list[Path]:
+    """Data folders that operations can use, but that clients can't browse."""
     configured_roots = {
         "mygenomes_library": configured_mygenomes_library(),
         "reference_library": settings.get("reference_library"),
@@ -52,7 +59,7 @@ def allowed_roots(extra: Iterable[str]) -> list[Path]:
     }
     # The users workspace folder a command writes to when nothing is set.
     defaults = [Path(mygenomes_library())]
-    roots += [root for root in defaults if root.is_dir()]
+    roots = [root for root in defaults if root.is_dir()]
     for key, value in configured_roots.items():
         if not value:
             continue
@@ -130,7 +137,8 @@ def _run(args: argparse.Namespace) -> None:
 
     from wgsextract_cli.server.operations import PathGuard
 
-    roots = allowed_roots(args.allow)
+    explicit_roots = _explicit_roots(args.allow)
+    roots = explicit_roots + _configured_roots()
     guard = PathGuard(roots, allow_destructive=args.allow_destructive)
     if not guard.roots:
         logging.warning(
@@ -189,6 +197,7 @@ def _run(args: argparse.Namespace) -> None:
                 port,
                 discovery,
                 ready_json=args.ready_json,
+                browse_guard=PathGuard(explicit_roots),
                 listen=args.listen or configured.server.listen,
                 explicit_port=args.port is not None,
                 public_url=args.public_url
@@ -282,6 +291,7 @@ def _serve_http(
     discovery: Path,
     *,
     ready_json: bool,
+    browse_guard: PathGuard,
     listen: str = "127.0.0.1",
     explicit_port: bool = False,
     public_url: str | None = None,
@@ -310,6 +320,7 @@ def _serve_http(
             token,
             manager,
             guard,
+            browse_guard=browse_guard,
             listen=listener.address,
             allowed_hosts=exact_headers(options.allowed_hosts, origins=False),
             allowed_origins=exact_headers(options.allowed_origins, origins=True),
@@ -405,7 +416,7 @@ def _remove_discovery(discovery: Path) -> None:
     import json
 
     try:
-        if json.loads(discovery.read_text()).get("pid") == os.getpid():
+        if json.loads(discovery.read_text(encoding="utf-8")).get("pid") == os.getpid():
             discovery.unlink()
     except (OSError, ValueError):
         pass

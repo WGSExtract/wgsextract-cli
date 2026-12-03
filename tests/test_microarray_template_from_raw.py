@@ -45,7 +45,8 @@ def test_template_bytes_do_not_depend_on_calls_or_missingness(tmp_path):
         raw = tmp_path / f"source-{index}.csv"
         raw.write_text(
             "RSID,CHROMOSOME,POSITION,RESULT\n"
-            f"rs1,1,100,{calls[0]}\nrs2,2,200,{calls[1]}\n"
+            f"rs1,1,100,{calls[0]}\nrs2,2,200,{calls[1]}\n",
+            encoding="utf-8",
         )
         root = tmp_path / f"templates-{index}"
         build_template([raw], "MyHeritage_V3", root)
@@ -69,7 +70,7 @@ def test_template_bytes_do_not_depend_on_calls_or_missingness(tmp_path):
 )
 def test_invalid_or_reordered_schema_publishes_nothing(tmp_path, content):
     raw = tmp_path / "source.csv"
-    raw.write_text(content)
+    raw.write_text(content, encoding="utf-8")
     root = tmp_path / "templates"
     with pytest.raises(ValueError):
         build_template([raw], "MyHeritage_V3", root)
@@ -78,11 +79,11 @@ def test_invalid_or_reordered_schema_publishes_nothing(tmp_path, content):
 
 def test_existing_template_is_not_overwritten_without_explicit_permission(tmp_path):
     raw = tmp_path / "source.csv"
-    raw.write_text("RSID,CHROMOSOME,POSITION,RESULT\nrs1,1,100,AA\n")
+    raw.write_text("RSID,CHROMOSOME,POSITION,RESULT\nrs1,1,100,AA\n", encoding="utf-8")
     root = tmp_path / "templates"
     build_template([raw], "MyHeritage_V3", root)
     original = (root / "body/MyHeritage_V3.csv.gz").read_bytes()
-    raw.write_text("RSID,CHROMOSOME,POSITION,RESULT\nrs2,2,200,TT\n")
+    raw.write_text("RSID,CHROMOSOME,POSITION,RESULT\nrs2,2,200,TT\n", encoding="utf-8")
     with pytest.raises(FileExistsError):
         build_template([raw], "MyHeritage_V3", root)
     assert (root / "body/MyHeritage_V3.csv.gz").read_bytes() == original
@@ -95,7 +96,7 @@ def test_existing_template_is_not_overwritten_without_explicit_permission(tmp_pa
 
 def test_ancestry_preserves_numeric_sex_chromosomes_without_alleles(tmp_path):
     raw = tmp_path / "source.txt.gz"
-    with gzip.open(raw, "wt") as stream:
+    with gzip.open(raw, "wt", encoding="utf-8") as stream:
         stream.write(
             "#AncestryDNA raw data download\n"
             "rsid\tchromosome\tposition\tallele1\tallele2\n"
@@ -120,7 +121,7 @@ def test_existing_headless_template_is_not_shadowed(tmp_path, suffix):
     existing.write_bytes(gzip.compress(content) if suffix.endswith(".gz") else content)
     original = existing.read_bytes()
     raw = tmp_path / "source.txt"
-    raw.write_text("rs2\t1\t200\tAA\n")
+    raw.write_text("rs2\t1\t200\tAA\n", encoding="utf-8")
     with pytest.raises(FileExistsError):
         build_template([raw], "Nucleus_V1", root)
     assert existing.read_bytes() == original
@@ -129,11 +130,15 @@ def test_existing_headless_template_is_not_shadowed(tmp_path, suffix):
 
 def test_variant_exports_merge_in_vendor_order(tmp_path):
     first = tmp_path / "v2a.csv"
-    first.write_text("RSID,CHROMOSOME,POSITION,RESULT\nrs1,1,100,AA\nrs3,1,300,GG\n")
+    first.write_text(
+        "RSID,CHROMOSOME,POSITION,RESULT\nrs1,1,100,AA\nrs3,1,300,GG\n",
+        encoding="utf-8",
+    )
     second = tmp_path / "v2b.csv"
     second.write_text(
         "RSID,CHROMOSOME,POSITION,RESULT\nrs0,1,50,AA\nrs1,1,100,AA\n"
-        "rs2,1,200,CC\nrs3,1,300,GG\n"
+        "rs2,1,200,CC\nrs3,1,300,GG\n",
+        encoding="utf-8",
     )
     root = tmp_path / "templates"
     assert build_template([first, second], "MyHeritage_V3", root) == (4, None)
@@ -185,16 +190,16 @@ def test_merge_keeps_every_new_marker(first, later, expected):
 @pytest.mark.parametrize("name", ["SelfDecode_V1", "TellMeGen_V1", "FTDNA_V3Y"])
 def test_marker_lists_are_read_for_vendors_without_a_column_header(tmp_path, name):
     raw = tmp_path / "list.txt"
-    raw.write_text("rs1\t1\t100\nrs2\t2\t200\n")
+    raw.write_text("rs1\t1\t100\nrs2\t2\t200\n", encoding="utf-8")
     assert build_template([raw], name, tmp_path / "templates") == (2, None)
 
 
 def test_y_snp_names_and_marker_lists_without_genotypes_are_read(tmp_path):
     raw = tmp_path / "y.txt"
-    raw.write_text("Z57\tY\t2782660\nFGC7837_SK1172\tY\t2793195\n")
+    raw.write_text("Z57\tY\t2782660\nFGC7837_SK1172\tY\t2793195\n", encoding="utf-8")
     root = tmp_path / "templates"
     assert build_template([raw], "FTDNA_V3Y", root) == (2, None)
-    assert (root / "head/FTDNA_V3Y.csv").read_text() == (
+    assert (root / "head/FTDNA_V3Y.csv").read_text(encoding="utf-8") == (
         "RSID,CHROMOSOME,POSITION,RESULT\n"
     )
 
@@ -221,7 +226,8 @@ def test_delta_against_a_shipped_template_reproduces_the_rows(
     raw = tmp_path / "export.csv"
     raw.write_text(
         "RSID,CHROMOSOME,POSITION,RESULT\n"
-        + "".join(f"{i},{c},{p},--\n" for i, c, p in rows).replace("rs_new", "rs9")
+        + "".join(f"{i},{c},{p},--\n" for i, c, p in rows).replace("rs_new", "rs9"),
+        encoding="utf-8",
     )
     expected = [(i.replace("rs_new", "rs9"), c, p) for i, c, p in rows]
     root = tmp_path / "templates"

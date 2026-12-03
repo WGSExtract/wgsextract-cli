@@ -106,7 +106,7 @@ def _abandoned(path: Path, timeout: float) -> bool:
     import psutil
 
     try:
-        record = json.loads(path.read_text())
+        record = json.loads(path.read_text(encoding="utf-8"))
         if record["host"] != socket.gethostname():
             return time.time() - path.stat().st_mtime > _REMOTE_STALE_SECONDS
         try:
@@ -131,7 +131,11 @@ def _heartbeat(path: Path, record: str, stop: threading.Event) -> None:
     while not stop.wait(_HEARTBEAT_INTERVAL):
         try:
             with _reclaim_guard(path, time.monotonic() + _RELEASE_TIMEOUT):
-                if stop.is_set() or not path.exists() or path.read_text() != record:
+                if (
+                    stop.is_set()
+                    or not path.exists()
+                    or path.read_text(encoding="utf-8") != record
+                ):
                     return
                 os.utime(path, None)
         except (OSError, WGSExtractError):
@@ -203,7 +207,7 @@ def build_lock(lock: str, timeout: float = 1800) -> Iterator[None]:
         stop.set()
         try:
             with _reclaim_guard(path, time.monotonic() + _RELEASE_TIMEOUT):
-                if path.exists() and path.read_text() == record:
+                if path.exists() and path.read_text(encoding="utf-8") == record:
                     path.unlink(missing_ok=True)
         except Exception:
             if not body_failed:

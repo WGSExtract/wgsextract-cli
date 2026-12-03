@@ -74,14 +74,16 @@ def boolean_query(name: str, description: str) -> dict[str, Any]:
 DETAIL = boolean_query(
     "detail", "Include progress, error and output and warning counts."
 )
-RESUME = boolean_query(
-    "resume", "Resume an interrupted workflow or an explicitly confirmed download."
-)
-OFFLINE = boolean_query("offline", "Restrict the rerun to offline operation.")
-DOWNLOAD = boolean_query("download", "Confirm a new attempt to resume a download.")
-LARGE_DOWNLOAD = boolean_query(
-    "allow_large_download", "Confirm a bulk download in low network mode."
-)
+RERUN_PARAMETERS = [
+    boolean_query(
+        "resume", "Resume an interrupted workflow or an explicitly confirmed download."
+    ),
+    boolean_query("offline", "Restrict the rerun to offline operation."),
+    boolean_query("download", "Confirm a new attempt to resume a download."),
+    boolean_query(
+        "allow_large_download", "Confirm a bulk download in low network mode."
+    ),
+]
 LIST_RESPONSE = {
     "description": "The jobs (DetailedJobs with detail=1).",
     "content": {

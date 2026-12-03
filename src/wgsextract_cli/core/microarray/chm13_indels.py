@@ -63,7 +63,9 @@ class FlankedSite:
 
 def _sequences(fasta: str, regions: Iterable[str], directory: Path) -> dict[str, str]:
     path = directory / "reference-windows.txt"
-    path.write_text("".join(region + "\n" for region in regions), newline="\n")
+    path.write_text(
+        "".join(region + "\n" for region in regions), encoding="utf-8", newline="\n"
+    )
     result: dict[str, str] = {}
     current = ""
     for line in _query_lines(
@@ -116,7 +118,7 @@ def native_probe_sites(
     # Include definitions rejected at identical anchors when finding *other*
     # overlapping events; dropping one collision partner must not rescue another.
     all_sites = []
-    with (directory / "normalized-probe-sites.vcf").open() as stream:
+    with (directory / "normalized-probe-sites.vcf").open(encoding="utf-8") as stream:
         for line in stream:
             if not line.startswith("#"):
                 chrom, pos, key, ref, alt = line.split("\t")[:5]
@@ -207,7 +209,7 @@ def expected_ploidy(path: Path, sex: str, site: FlankedSite) -> int:
     """No call spans a PAR boundary, a masked Y interval or the circular origin."""
     rows = [
         line.split()
-        for line in path.read_text().splitlines()
+        for line in path.read_text(encoding="utf-8").splitlines()
         if not line.startswith("#")
     ]
     relevant = [
@@ -495,6 +497,7 @@ def call_chm13_indels(
                     set(sites.values()), key=lambda site: (site.chrom, site.position)
                 )
             ),
+            encoding="utf-8",
             newline="\n",
         )
         run_command(["bgzip", "-f", str(targets)])
@@ -563,6 +566,7 @@ def call_chm13_indels(
                 f"{probe.site.chrom}\t{probe.start - 1}\t{probe.end}\n"
                 for probe in flanked.values()
             ),
+            encoding="utf-8",
             newline="\n",
         )
         evidence = flank_evidence(
@@ -585,7 +589,9 @@ def call_chm13_indels(
             ),
             flanked,
         )
-    with (directory / "probe-calls.tsv").open("w", newline="\n") as stream:
+    with (directory / "probe-calls.tsv").open(
+        "w", encoding="utf-8", newline="\n"
+    ) as stream:
         stream.write(
             "#PROBE\tFORMAT\tID\tCHROM\tPOS\tNATIVE_CHROM\tNATIVE_POS\tREF\tALT\tREF_CODE\tPLOIDY\tRESULT\tREF_FRAGMENTS\tALT_FRAGMENTS\tAMBIGUOUS\n"
         )
@@ -651,6 +657,7 @@ def call_chm13_indels(
             sort_keys=True,
         )
         + "\n",
+        encoding="utf-8",
         newline="\n",
     )
     return output

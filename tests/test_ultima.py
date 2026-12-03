@@ -119,12 +119,16 @@ def test_ultima_read_names_are_recognized():
 
 def test_fastq_flow_tags_are_found_in_the_comment(tmp_path):
     tagged = tmp_path / "t.fastq"
-    tagged.write_text(f"@r1\ttp:B:c,0,1\tt0:Z:DD\n{_SEQ}\n+\nABCDEFGHIJ\n")
+    tagged.write_text(
+        f"@r1\ttp:B:c,0,1\tt0:Z:DD\n{_SEQ}\n+\nABCDEFGHIJ\n", encoding="utf-8"
+    )
     plain = tmp_path / "p.fastq"
-    plain.write_text(f"@SRR30784715.1 1/1\n{_SEQ}\n+\nABCDEFGHIJ\n")
+    plain.write_text(f"@SRR30784715.1 1/1\n{_SEQ}\n+\nABCDEFGHIJ\n", encoding="utf-8")
     assert ultima.fastq_has_flow_tags(tagged)
     spaced = tmp_path / "s.fastq"
-    spaced.write_text(f"@r1 tp:B:c,0,1\tt0:Z:DD\n{_SEQ}\n+\nABCDEFGHIJ\n")
+    spaced.write_text(
+        f"@r1 tp:B:c,0,1\tt0:Z:DD\n{_SEQ}\n+\nABCDEFGHIJ\n", encoding="utf-8"
+    )
     assert ultima.fastq_has_flow_tags(spaced)
     assert not ultima.fastq_has_flow_tags(plain)
 
@@ -198,7 +202,7 @@ def _samtools_reads(path) -> list[str]:
 
     return subprocess.run(
         [get_tool_path("samtools"), "view", str(path)],
-        capture_output=True, text=True, check=True,
+        capture_output=True, text=True, encoding="utf-8", check=True,
     ).stdout.splitlines()  # fmt: skip
 
 
