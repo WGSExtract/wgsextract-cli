@@ -174,6 +174,76 @@
         "disks"
       ]
     },
+    "BrowseEntry": {
+      "type": "object",
+      "properties": {
+        "root": {
+          "type": "string"
+        },
+        "path": {
+          "type": "string"
+        },
+        "name": {
+          "type": "string"
+        },
+        "kind": {
+          "anyOf": [
+            {
+              "enum": [
+                "BAM",
+                "CRAM",
+                "VCF",
+                "gVCF",
+                "FASTQ",
+                "RAW"
+              ]
+            },
+            {
+              "const": "directory"
+            }
+          ]
+        }
+      },
+      "required": [
+        "root",
+        "path",
+        "name",
+        "kind"
+      ]
+    },
+    "LibraryBrowse": {
+      "type": "object",
+      "properties": {
+        "entries": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/BrowseEntry"
+          }
+        },
+        "truncated": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "entries",
+        "truncated"
+      ]
+    },
+    "LibraryRegistration": {
+      "type": "object",
+      "properties": {
+        "person_id": {
+          "type": "string"
+        },
+        "file_id": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "person_id",
+        "file_id"
+      ]
+    },
     "Index": {
       "type": "object",
       "properties": {

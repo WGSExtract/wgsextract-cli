@@ -160,9 +160,16 @@ npm --prefix gui/next run dev -- --api real \
   --server-json /path/to/state/server/server.json
 ```
 
-Only Library, disk inventory and job event GETs are proxied. The CLI bearer
+By default, only Library, disk inventory and job event GETs are proxied. The CLI bearer
 stays in the Node process; the browser never receives it. Restart Vite after
 the CLI server restarts. The packaged preview is unchanged.
+
+To test Add files on your own computer, start the CLI with `--allow DIR` for
+the folders you want to browse, and add `--library-edits` to the loopback
+Vite command above. This also proxies the guarded browser and same-origin
+registration. Select a person yourself; this preview doesn't infer a match.
+The CLI stores the association in its local server state and leaves the
+original file in place. The opt-in is refused on non-loopback hosts.
 
 Non-loopback real mode also requires `--review-password-file PATH`. Create
 it outside the Vite root with `umask 077; openssl rand -hex 32 > PATH` and
