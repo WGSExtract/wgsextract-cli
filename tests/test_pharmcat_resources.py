@@ -4,6 +4,7 @@ import random
 import tarfile
 import threading
 import time
+from argparse import Namespace
 from collections.abc import Callable
 from contextlib import closing
 from pathlib import Path
@@ -16,14 +17,61 @@ from tests.htslib_helpers import needs_htslib, write_fasta
 from tests.http_server import RangeServer
 from wgsextract_cli.api import CancelToken
 from wgsextract_cli.api._runtime import Cancelled
+from wgsextract_cli.commands.vcf.pharmcat import pharmcat_directory
 from wgsextract_cli.core import execution_context
 from wgsextract_cli.core import pharmcat_resources as resources
 from wgsextract_cli.core.execution_context import ContextThreadPoolExecutor
 from wgsextract_cli.core.network_policy import DownloadRequired
 from wgsextract_cli.core.ref_library import downloads
+from wgsextract_cli.core.reference_resolver import ReferenceLibrary
 from wgsextract_cli.core.utils import WGSExtractError, run_command
 
 pytestmark = needs_htslib
+
+
+def test_a_missing_pharmcat_install_says_where_to_get_it(tmp_path: Path) -> None:
+    lib = ReferenceLibrary(str(tmp_path))
+    with pytest.raises(WGSExtractError) as error:
+        pharmcat_directory(Namespace(pharmcat_dir=None), lib)
+    message = str(error.value)
+    assert str(tmp_path / "pharmcat") in message
+    assert "github.com/PharmGKB/PharmCAT/releases" in message
+    assert "pharmcat_directory" in message and "--pharmcat-dir" in message
+
+
+@pytest.mark.parametrize("linked_launcher", [False, True])
+def test_1931_pharmcat_release_checks_resources_beside_real_launcher(
+    tmp_path: Path, linked_launcher: bool
+) -> None:
+    release = tmp_path / "pharmcat"
+    release.mkdir()
+    for name in (
+        "pharmcat_pipeline", "pharmcat.jar", "pharmcat_regions.bed",
+        "pharmcat_positions.vcf.bgz",
+    ):  # fmt: skip
+        (release / name).write_text("x")
+    lib = ReferenceLibrary(str(tmp_path))
+    args = Namespace(pharmcat_dir=None)
+    if not linked_launcher:
+        assert pharmcat_directory(args, lib) == str(release)
+        return
+    launcher = release / "pharmcat_pipeline"
+    target = tmp_path / launcher.name
+    launcher.rename(target)
+    try:
+        launcher.symlink_to(target)
+    except OSError as exc:
+        pytest.skip(f"Cannot create a symlink: {exc}")
+    with pytest.raises(WGSExtractError, match="complete extracted release"):
+        pharmcat_directory(args, lib)
+
+
+def update_positions(directory: Path, text: str) -> None:
+    definitions = directory / "pharmcat_positions.vcf"
+    with definitions.open("a") as stream:
+        stream.write(text)
+    with (directory / "pharmcat_positions.vcf.bgz").open("wb") as stream:
+        run_command(["bgzip", "-c", str(definitions)], stdout=stream)
 
 
 @pytest.fixture(scope="module")

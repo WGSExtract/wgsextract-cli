@@ -21,6 +21,7 @@ from scripts.ci_test_dependencies import (
 )
 
 SITE_SOURCE_TEST = "tests/test_ci_site_sources.py"
+NATIVE_UPSTREAM_TEST = "tests/test_ci_native_upstream.py"
 CI_TESTS = (
     "tests/test_ci_changes.py",
     "tests/test_ci_landing.py",
@@ -57,6 +58,7 @@ CI_TESTS = (
     "tests/test_ci_test_budget.py",
     "tests/test_check_remote_resources.py",
     "tests/test_maintainer_downloads.py",
+    NATIVE_UPSTREAM_TEST,
 )
 CI_TEST_HELPERS = frozenset({"tests/ci_certify_helpers.py"})
 SMOKE_TESTS = ("tests/test_microarray_vendor_formats.py", "tests/test_table_writer.py")
@@ -568,6 +570,14 @@ def ci_test_targets(paths: list[str], *, repository: Path = ROOT) -> list[str]:
     )
     if isinstance(selected, str):
         return list(CI_TESTS)
+    if (
+        any(
+            path.startswith(("native/", "packaging/")) and not path.endswith(".md")
+            for path in paths
+        )
+        and (repository / NATIVE_UPSTREAM_TEST).is_file()
+    ):
+        selected = sorted({*selected, NATIVE_UPSTREAM_TEST})
     if (
         SITE_SOURCE_VALIDATORS.intersection(paths)
         and (repository / SITE_SOURCE_TEST).is_file()

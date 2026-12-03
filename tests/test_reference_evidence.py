@@ -16,6 +16,7 @@ from tests.htslib_helpers import (
     write_fasta,
 )
 from tests.test_pharmcat import FAKE_PIPELINE
+from tests.test_pharmcat_resources import update_positions
 from wgsextract_cli import api
 from wgsextract_cli.commands.vcf import pharmcat
 from wgsextract_cli.core.reference_evidence import (
@@ -566,14 +567,15 @@ def test_863_pharmcat_fills_absent_sites_only_where_the_gvcf_read_reference(
     (release / "pharmcat_pipeline").write_text(FAKE_PIPELINE)
     (release / "pharmcat.jar").write_text("")
     (release / "pharmcat_regions.bed").write_text("chr20\t250\t1750\tPX=CYP2C19\n")
-    (release / "pharmcat_positions.vcf").write_text(
+    update_positions(
+        release,
         "##fileformat=VCFv4.2\n##contig=<ID=chr20,length=3000>\n"
         "#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\n"
         + "".join(
             f"chr20\t{pos}\t.\t{seq[pos - 1]}\t{'C' if seq[pos - 1] != 'C' else 'G'}"
             "\t.\tPASS\t.\n"
             for pos in (300, 1200, 1700)
-        )
+        ),
     )
     plain = write_fasta(release / "reference.fna", {"chr20": seq})
     with open(release / pharmcat.REFERENCE_FASTA, "wb") as stream:
