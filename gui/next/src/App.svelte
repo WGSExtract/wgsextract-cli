@@ -13,6 +13,8 @@
   import References from "./references/References.svelte";
   import JobResult from "./jobs/JobResult.svelte";
   import JobsPage from "./jobs/JobsPage.svelte";
+  import StatesPage from "./jobs/StatesPage.svelte";
+  import { statesText } from "./jobs/states.ts";
   import { active, createJobsApi } from "./jobs/api.ts";
   import { createJobsStore } from "./jobs/store.svelte.ts";
   import { jobsText } from "./jobs/text.ts";
@@ -106,7 +108,8 @@
   const ancestryPerson = $derived(people.find((person) => encodeURIComponent(person.id) === ancestry?.[1]));
   const ancestryRuns = new SvelteMap<string, AncestryRun>();
   const jobId = $derived(/^jobs\/([A-Za-z0-9-]+)$/.exec(route)?.[1]);
-  const jobsRoute = $derived(route === "jobs" || jobId !== undefined);
+  const statesRoute = $derived(route === "states");
+  const jobsRoute = $derived(route === "jobs" || jobId !== undefined || statesRoute);
   const jobsApi = createJobsApi(demo, localToken);
   const jobs = createJobsStore(jobsApi);
   const activeJobs = $derived(jobs.disconnected ? 0 : [...jobs.jobs.values()].filter(active).length);
@@ -131,7 +134,7 @@
   $effect(() => {
     document.documentElement.dataset.theme = theme === "system" ? (systemDark ? "dark" : "light") : theme;
     const title = route === "setup" ? settingsText.setup : route === "install" ? settingsText.tools :
-      settings ? text.settings : references ? text.references : jobsRoute ? text.jobs : tools ? text.allTools :
+      settings ? text.settings : references ? text.references : statesRoute ? statesText.title : jobsRoute ? text.jobs : tools ? text.allTools :
         guided ? text.dnaTest : ancestry ? text.ancestry : learn ? text.learn :
           access ? accessText[access].title : convert ? text.convert : adding ? text.add : selection?.name ?? text.library;
     document.title = `${title} · ${text.title}`;
@@ -253,6 +256,8 @@
       <References {demo} />
     {:else if jobId}
       <JobResult id={jobId} api={jobsApi} onConversionChanged={refreshAfterConversion} />
+    {:else if statesRoute}
+      <StatesPage store={jobs} synthetic={demo && !__WGSE_REAL_PREVIEW__} />
     {:else if jobsRoute}
       <JobsPage store={jobs} api={jobsApi} {demo} />
     {:else if tools}
