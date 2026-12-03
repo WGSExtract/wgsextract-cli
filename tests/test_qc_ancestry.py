@@ -10,6 +10,7 @@ import json
 import os
 import shutil
 from pathlib import Path
+from typing import Any
 
 import jsonschema
 import numpy as np
@@ -19,6 +20,7 @@ import tomli_w
 from tests.ancestry_helpers import build, calls_vcf, raw_23andme, reads_bam
 from tests.fake_tool_launchers import python_tool, require_bare_name_fakes
 from tests.htslib_helpers import needs_htslib
+from tests.server_helpers import _serve
 from wgsextract_cli import api
 from wgsextract_cli.core import (
     ancestry,
@@ -194,6 +196,29 @@ def test_all_sites_vcf_and_microarray_file(tmp_path, sample):
     assert result.exit_code == 0, result.error
     assert result.metrics["ancestry_build"] == "hg38"
     _close_to_truth(_k7(tmp_path / "WGSEv6" / "kit.ancestry.tsv"), 0.05)
+
+
+@needs_htslib
+def test_1992_guided_ancestry_job_exposes_an_unusable_local_panel(
+    tmp_path: Path, sample: dict[str, Any]
+) -> None:
+    raw = raw_23andme(sample, tmp_path / "kit.txt")
+    with _serve(tmp_path, [tmp_path, sample["reflib"]]) as client:
+        status, queued = client.request(
+            "POST",
+            "/ops/qc/ancestry",
+            {
+                "input": str(raw),
+                "ref": str(sample["fasta"]),
+                "outdir": str(tmp_path),
+                "download": False,
+            },
+        )
+        assert status == 202, queued
+        status, job = client.request("GET", f"/jobs/{queued['id']}?wait=30")
+    assert status == 200 and job["status"] == "failed", job
+    assert "pinned SHA-256" in job["result"]["error"]["message"]
+    assert not list(tmp_path.glob("*.ancestry.tsv"))
 
 
 @needs_htslib

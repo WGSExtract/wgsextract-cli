@@ -4,6 +4,8 @@
   import { Monitor, Plus, Wrench } from "@lucide/svelte";
   import Sidebar from "./Sidebar.svelte";
   import GenomeTable from "./GenomeTable.svelte";
+  import Ancestry from "./guided/Ancestry.svelte";
+  import type { AncestryRun } from "./guided/ancestry-jobs.ts";
   import { diskSize, readLibrary, watchJob, type Disk, type GenomeFile, type JobUpdate, type Person } from "./library.ts";
   import { text } from "./strings.ts";
 
@@ -27,6 +29,9 @@
   const settings = $derived(route === "settings");
   const files = $derived(people.flatMap((person) => person.files).concat(unassigned));
   const needsFix = $derived(files.filter((file) => file.status === "needs_fix").length);
+  const ancestry = $derived(/^ancestry(?:\/([^/]+))?$/.exec(route));
+  const ancestryPerson = $derived(people.find((person) => encodeURIComponent(person.id) === ancestry?.[1]));
+  const ancestryRuns = new SvelteMap<string, AncestryRun>();
 
   function readTheme(): Theme {
     try {
@@ -42,7 +47,7 @@
 
   $effect(() => {
     document.documentElement.dataset.theme = theme === "system" ? (systemDark ? "dark" : "light") : theme;
-    document.title = `${settings ? text.settings : selection?.name ?? text.library} · ${text.title}`;
+    document.title = `${settings ? text.settings : ancestry ? text.ancestry : selection?.name ?? text.library} · ${text.title}`;
   });
 
   async function load(showLoading = true) {
@@ -133,6 +138,18 @@
       {:else}
         <p>{text.demoSettings}</p>
       {/if}
+    {:else if ancestry}
+      {#if ancestry[1] && !ancestryPerson}
+        <h1>{text.ancestry}</h1>
+        {#if demo && loadState === "loading"}
+          <p role="status">{text.loading}</p>
+        {:else}
+          <p role="status">{text.personUnavailable}</p>
+          <a class="back" href="#ancestry">{text.useDifferentFile}</a>
+        {/if}
+      {:else}
+        {#key route}<Ancestry person={ancestryPerson} runs={ancestryRuns} />{/key}
+      {/if}
     {:else}
       <div class="heading">
         <div>
@@ -141,6 +158,7 @@
           {#if demo && loadState === "ready"}
             <p>{selection ? (selection.note ?? "") : `${text.counts(people.length, files.length)} ${text.libraryHelp}`}</p>
           {/if}
+          <a class="back" href={selection ? `#ancestry/${encodeURIComponent(selection.id)}` : "#ancestry"}>{text.ancestry}</a>
         </div>
         {#if demo}
           <button class="primary" type="button" disabled title={text.addLater}><Plus size={16} aria-hidden="true" />{text.add}</button>

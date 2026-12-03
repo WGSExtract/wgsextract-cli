@@ -149,6 +149,15 @@ starts the same synthetic demo; `just gui-web --ui next` opens a browser too.
 The mock intentionally does not write desktop preferences; a regular classic
 web run uses the persisted desktop-development setting and built assets.
 
+For the guided ancestry workflow, `--mock-guided` allows same-origin
+submissions for `qc/ancestry` and the two lineage operations on the
+loopback mock. The preview does not fetch models or read real genomes.
+The guided form uses a new output directory per run under `WGSEv6` beside
+the source, so operations with fixed report names cannot overwrite one
+another. Use the full tool form to choose a different output location.
+The installed app needs the authenticated desktop bridge before the
+guided screens can start real jobs.
+
 ## Test plan
 
 `just gui-lint` runs ESLint and Svelte Check (strict TypeScript);

@@ -10,7 +10,7 @@
     "lint": "eslint .",
     "typecheck": "svelte-check --tsconfig tsconfig.json",
     "test": "node --disable-warning=ExperimentalWarning --experimental-strip-types --test tests/*.test.*",
-    "test:browser": "node --test tests/home.browser.mjs"
+    "test:browser": "node --test --test-concurrency=1 \"tests/*.browser.mjs\""
   },
   "dependencies": {
     "@lucide/svelte": "^1.86.0",

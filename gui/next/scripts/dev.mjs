@@ -3,6 +3,7 @@ import { parseArgs } from "node:util";
 import { fileURLToPath } from "node:url";
 import { createServer } from "vite";
 import { createMockServer } from "../dev-mock/mock-server/server.mjs";
+import { guidedAncestryBody } from "./mock-ancestry.mjs";
 
 const root = fileURLToPath(new URL("..", import.meta.url));
 const { values } = parseArgs({
@@ -12,15 +13,18 @@ const { values } = parseArgs({
     open: { type: "boolean" },
     "allowed-host": { type: "string", multiple: true },
     "mock-speed": { type: "string", default: "60" },
+    "mock-guided": { type: "boolean" },
   },
 });
 const port = Number(values.port);
 const speed = Number(values["mock-speed"]);
 if (!Number.isInteger(port) || port < 1 || port > 65535) throw new Error("Invalid --port");
 if (!Number.isFinite(speed) || speed < 0) throw new Error("Invalid --mock-speed");
+if (values["mock-guided"] && values.host !== "127.0.0.1") throw new Error("--mock-guided requires a loopback preview");
 
-// Each dev session has its own synthetic data. Never forward writes or credentials.
-const { server: mock } = createMockServer({ speed });
+// Each dev session has its own synthetic data. Never forward credentials.
+const guideOps = new Set(["/v1/ops/qc/ancestry", "/v1/ops/lineage/y-haplogroup", "/v1/ops/lineage/mt-haplogroup"]);
+const { server: mock } = createMockServer({ speed, prepareOperation: values["mock-guided"] ? guidedAncestryBody : undefined });
 mock.listen(0, "127.0.0.1");
 await once(mock, "listening");
 const target = `http://127.0.0.1:${mock.address().port}`;
@@ -34,8 +38,14 @@ try {
         server.middlewares.use((request, response, next) => {
           if (!request.url?.startsWith("/v1/")) return next();
           const route = request.url.split("?")[0];
-          if (request.method === "GET" && /^\/v1\/(?:library|disks|jobs\/[A-Za-z0-9-]+\/events)$/.test(route) &&
-              !request.headers.authorization && !request.headers.cookie && !request.headers["x-gfc-token"]) return next();
+          const noCredentials = !request.headers.authorization && !request.headers.cookie && !request.headers["x-gfc-token"];
+          const basicRead = request.method === "GET" && /^\/v1\/(?:library|disks|jobs\/[A-Za-z0-9-]+\/events)$/.test(route);
+          const guide = values["mock-guided"] && request.headers.host === `127.0.0.1:${port}` && (
+            (request.method === "GET" && (guideOps.has(route) || /^\/v1\/jobs\/[A-Za-z0-9-]+$/.test(route)))
+            || (request.method === "POST" && guideOps.has(route)
+              && request.headers.origin === `http://127.0.0.1:${port}` && request.headers["content-type"] === "application/json")
+          );
+          if (noCredentials && (basicRead || guide)) return next();
           response.writeHead(404);
           response.end();
         });
