@@ -128,6 +128,19 @@ Responses are compact JSON, except viewer file bytes. Errors are
 A failed analysis is not an HTTP error. Its job finishes with status
 `failed` and the manifest's `error`.
 
+The installed Next desktop interface reaches these routes on the app's own
+loopback origin. It authenticates to the app with its per-launch desktop
+credential (`X-GFC-Token`); the app puts the CLI bearer on a separate server-side
+request. This bridge only forwards catalog and schema reads, system/library
+reads and guarded registration, preflight, typed operation submissions,
+manifest and job reads (including events and logs), and job cancellation.
+Operation submissions set `network: "off"` even when the desktop has permitted
+network use elsewhere. Server path guards and destructive opt-ins still apply.
+The bridge does not expose rerun, which would replay a saved job's network
+parameters, or viewer files, which have their own sessions. The separate
+owner-data review preview remains read-only. Routes the installed CLI does not
+implement still return its normal 404.
+
 | Request | Does |
 | --- | --- |
 | `GET /v1/health` | `{"ok": true, "version": ...}`; needs no token |

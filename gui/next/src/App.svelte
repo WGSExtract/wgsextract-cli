@@ -34,7 +34,7 @@
   let unassigned: GenomeFile[] = $state([]);
   let disks: Disk[] = $state([]);
   let progress: Record<string, JobUpdate> = $state({});
-  let loadState: "loading" | "error" | "ready" = $state("loading");
+  let loadState: "loading" | "error" | "unavailable" | "ready" = $state("loading");
   let desktopSettings = $state<DesktopSettings>();
   let desktopError = $state(false);
   let installing = $state(false);
@@ -124,6 +124,10 @@
     if (showLoading) loadState = "loading";
     try {
       const library = await readLibrary(scope.signal);
+      if (!library) {
+        loadState = "unavailable";
+        return;
+      }
       ({ people, unassigned, disks } = library);
       loadState = "ready";
       const jobs = new Set(library.people.flatMap((person) => person.files).concat(library.unassigned)
@@ -164,8 +168,8 @@
       void tauri?.core.invoke("gfc_update_check_from_menu").catch(() => { updateError = true; });
     };
     if (!demo) window.addEventListener(updateEvent, checkForUpdates);
-    if (demo) void load();
-    else void loadDesktop(true);
+    void load();
+    if (!demo) void loadDesktop(true);
     return () => {
       scope.abort();
       jobs.dispose();
@@ -205,7 +209,7 @@
     {:else if guided}
       {#if guided.personId && !guidedPerson}
         <h1>{text.dnaTest}</h1>
-        {#if demo && loadState === "loading"}
+        {#if loadState === "loading"}
           <p role="status">{text.loading}</p>
         {:else}
           <p role="status">{text.personUnavailable}</p>
@@ -244,7 +248,7 @@
           {#if selection}<a class="back" href="#library">{text.allPeople}</a>{/if}
           <h1>{selection?.name ?? text.library}</h1>
           <a class="back" href={selection ? `#dna-test/${encodeURIComponent(selection.id)}` : "#dna-test"}>{text.dnaTest}</a>
-          {#if demo && loadState === "ready"}
+          {#if loadState === "ready"}
             <p>{selection ? (selection.note ?? "") : `${text.counts(people.length, files.length)} ${text.libraryHelp}`}</p>
           {/if}
         </div>
@@ -254,13 +258,16 @@
           <button class="primary" type="button" disabled title={text.addLater}><Plus size={16} aria-hidden="true" />{text.add}</button>
         {/if}
       </div>
-      {#if !demo}
-        <p>{text.installed}</p>
-        {#if installing}<p>{settingsText.classicAfterSetup}</p>{:else}<a class="primary classic" href="/classic/">{text.classic}</a>{/if}
-      {:else if loadState === "loading"}
+      {#if loadState === "loading"}
         <p role="status">{text.loading}</p>
+      {:else if loadState === "unavailable"}
+        <p>{text.installed}</p>
+        {#if installing}<p>{settingsText.classicAfterSetup}</p>
+        {:else if !demo}<a class="primary classic" href="/classic/">{text.classic}</a>{/if}
       {:else if loadState === "error"}
         <p role="alert">{text.failed}</p><button type="button" onclick={() => load()}>{text.retry}</button>
+        {#if installing}<p>{settingsText.classicAfterSetup}</p>
+        {:else if !demo}<a class="primary classic" href="/classic/">{text.classic}</a>{/if}
       {:else if route.startsWith("person/") && !selection}
         <p>{text.personUnavailable}</p><a class="back" href="#library">{text.allPeople}</a>
       {:else if files.length === 0}
