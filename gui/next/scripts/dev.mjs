@@ -3,6 +3,7 @@ import { parseArgs } from "node:util";
 import { fileURLToPath } from "node:url";
 import { createServer } from "vite";
 import { createMockServer } from "../dev-mock/mock-server/server.mjs";
+import { guidedAncestryBody } from "./mock-ancestry.mjs";
 import { formatToolResponse } from "./preview-tools.mjs";
 import { connectRealApi } from "./real-api.mjs";
 
@@ -26,6 +27,7 @@ const port = Number(values.port);
 const speed = Number(values["mock-speed"]);
 if (!Number.isInteger(port) || port < 1 || port > 65535) throw new Error("Invalid --port");
 if (!Number.isFinite(speed) || speed < 0) throw new Error("Invalid --mock-speed");
+const guideOps = new Set(["/v1/ops/microarray", "/v1/ops/qc/ancestry", "/v1/ops/lineage/y-haplogroup", "/v1/ops/lineage/mt-haplogroup"]);
 if (!["mock", "real"].includes(values.api)) throw new Error("--api must be mock or real");
 for (const option of ["mock-guided", "mock-tool-jobs"]) {
   if (values[option] && (values.api !== "mock" || values.host !== "127.0.0.1")) {
@@ -44,7 +46,10 @@ if (values["library-edits"] &&
 let mock;
 let target = real?.target;
 if (!target) {
-  ({ server: mock } = createMockServer({ speed, formatResponse: formatToolResponse }));
+  ({ server: mock } = createMockServer({
+    speed, formatResponse: formatToolResponse,
+    prepareOperation: values["mock-guided"] ? guidedAncestryBody : undefined,
+  }));
   mock.listen(0, "127.0.0.1");
   await once(mock, "listening");
   target = `http://127.0.0.1:${mock.address().port}`;
@@ -74,7 +79,7 @@ try {
             (/^\/v1\/(?:library|disks|jobs(?:\/[A-Za-z0-9-]+(?:\/(?:events|log))?)?)$/.test(route) ||
               (!real && (ops.test(route) || route === "/v1/system")));
           const mockEstimate = !real && request.method === "POST" && route === "/v1/estimate";
-          const guidedOperation = route === "/v1/ops/microarray";
+          const guidedOperation = guideOps.has(route);
           const guided = values["mock-guided"] && request.headers.host === `127.0.0.1:${port}` && (
             (request.method === "GET" && guidedOperation)
             || (request.method === "POST" && guidedOperation

@@ -5,6 +5,8 @@
   import Sidebar from "./Sidebar.svelte";
   import AddGenome from "./AddGenome.svelte";
   import GenomeTable from "./GenomeTable.svelte";
+  import Ancestry from "./guided/Ancestry.svelte";
+  import type { AncestryRun } from "./guided/ancestry-jobs.ts";
   import References from "./references/References.svelte";
   import JobResult from "./jobs/JobResult.svelte";
   import JobsPage from "./jobs/JobsPage.svelte";
@@ -56,6 +58,9 @@
   const initialPerson = $derived(people.find((person) => route === `add/${encodeURIComponent(person.id)}`)?.id);
   const files = $derived(people.flatMap((person) => person.files).concat(unassigned));
   const needsFix = $derived(files.filter((file) => file.status === "needs_fix").length);
+  const ancestry = $derived(/^ancestry(?:\/([^/]+))?$/.exec(route));
+  const ancestryPerson = $derived(people.find((person) => encodeURIComponent(person.id) === ancestry?.[1]));
+  const ancestryRuns = new SvelteMap<string, AncestryRun>();
   const jobId = $derived(/^jobs\/([A-Za-z0-9-]+)$/.exec(route)?.[1]);
   const jobsRoute = $derived(route === "jobs" || jobId !== undefined);
   const jobsApi = createJobsApi(demo, localToken);
@@ -83,7 +88,7 @@
     document.documentElement.dataset.theme = theme === "system" ? (systemDark ? "dark" : "light") : theme;
     const title = route === "setup" ? settingsText.setup : route === "install" ? settingsText.tools :
       settings ? text.settings : references ? text.references : jobsRoute ? text.jobs : tools ? text.allTools :
-        guided ? text.dnaTest : adding ? text.add : selection?.name ?? text.library;
+        guided ? text.dnaTest : ancestry ? text.ancestry : adding ? text.add : selection?.name ?? text.library;
     document.title = `${title} · ${text.title}`;
   });
 
@@ -218,6 +223,18 @@
       {:else}
         {#key route}<DnaTest person={guidedPerson} formKey={route} sources={dnaSources} submissions={dnaSubmissions} />{/key}
       {/if}
+    {:else if ancestry}
+      {#if ancestry[1] && !ancestryPerson}
+        <h1>{text.ancestry}</h1>
+        {#if loadState === "loading"}
+          <p role="status">{text.loading}</p>
+        {:else}
+          <p role="status">{text.personUnavailable}</p>
+          <a class="back" href="#ancestry">{text.useDifferentFile}</a>
+        {/if}
+      {:else}
+        {#key route}<Ancestry person={ancestryPerson} runs={ancestryRuns} />{/key}
+      {/if}
     {:else if route === "install"}
       <Tools {demo} docsAllowed={!!desktopSettings && desktopSettings.network.consent !== "pending" && desktopSettings.network.mode !== "off"} />
     {:else if settings}
@@ -251,6 +268,7 @@
           {#if loadState === "ready"}
             <p>{selection ? (selection.note ?? "") : `${text.counts(people.length, files.length)} ${text.libraryHelp}`}</p>
           {/if}
+          <a class="back" href={selection ? `#ancestry/${encodeURIComponent(selection.id)}` : "#ancestry"}>{text.ancestry}</a>
         </div>
         {#if __WGSE_LIBRARY_EDITS__ && loadState === "ready"}
           <a class="primary" href={selection ? `#add/${encodeURIComponent(selection.id)}` : "#add"}><Plus size={16} aria-hidden="true" />{text.add}</a>

@@ -15,14 +15,60 @@ from scripts.server_transport_typescript import (
     result_typescript,
     typescript_records,
 )
-from tests.htslib_helpers import needs_htslib, needs_tools, sam_to_bam, snp_sample
+from tests.htslib_helpers import (
+    bgzip_index,
+    needs_htslib,
+    needs_tools,
+    sam_to_bam,
+    snp_sample,
+)
 from tests.server_helpers import Mcp, _serve
+from tests.yleaf_helpers import make_data
 from wgsextract_cli.core.output_schema import Constraints
 from wgsextract_cli.server.http_api import openapi_document
 from wgsextract_cli.server.job_record import Job, save_record
 
 ROOT = Path(__file__).resolve().parents[1]
 SCHEMAS = ROOT / "src/wgsextract_cli/assets/schemas"
+
+
+@needs_htslib
+def test_1992_guided_lineage_returns_the_y_haplogroup_in_the_job(
+    tmp_path: Path,
+) -> None:
+    tables = make_data(tmp_path / "tables")
+    vcf = tmp_path / "kit.vcf"
+    vcf.write_text(
+        "##fileformat=VCFv4.2\n"
+        "##reference=GRCh38.fa\n"
+        "##contig=<ID=chrY,length=57227415>\n"
+        '##FORMAT=<ID=GT,Number=1,Type=String,Description="Genotype">\n'
+        '##FORMAT=<ID=DP,Number=1,Type=Integer,Description="Depth">\n'
+        "#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\tFORMAT\tkit\n"
+        + "".join(
+            f"chrY\t{pos}\t.\tA\tG\t50\tPASS\t.\tGT:DP\t{gt}:20\n"
+            for pos, gt in ((100, 1), (110, 1), (120, 1), (130, 1), (140, 0), (150, 0))
+        ),
+        encoding="utf-8",
+    )
+    with _serve(tmp_path, [tmp_path]) as client:
+        status, queued = client.request(
+            "POST",
+            "/ops/lineage/y-haplogroup",
+            {
+                "input": bgzip_index(vcf),
+                "outdir": str(tmp_path / "output"),
+                "download": False,
+                "tree_file": str(tables / "tree.json"),
+                "pos_file": str(tables / "hg38/new_positions.txt"),
+                "no_ref_inference": True,
+            },
+        )
+        assert status == 202, queued
+        status, job = client.request("GET", f"/jobs/{queued['id']}?wait=30")
+    assert status == 200 and job["status"] == "succeeded", job
+    assert job["result"]["metrics"]["haplogroup"] == "R1b1"
+    assert any(item["role"] == "haplogroup_report" for item in job["result"]["outputs"])
 
 
 @pytest.mark.parametrize("nested", [False, True])
