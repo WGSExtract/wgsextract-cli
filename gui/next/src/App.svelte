@@ -22,7 +22,7 @@
   import DnaTest from "./guided/DnaTest.svelte";
   import type { DnaSubmission } from "./guided/dna-test.ts";
   import { guidedRoute } from "./guided/operations.ts";
-  import { diskSize, readLibrary, watchJob, type Disk, type GenomeFile, type JobUpdate, type Person } from "./library.ts";
+  import { diskSize, readDisks, readLibrary, watchJob, type Disk, type GenomeFile, type JobUpdate, type Person } from "./library.ts";
   import { text } from "./strings.ts";
   import DesktopAccess from "./routes/access/DesktopAccess.svelte";
   import { accessText } from "./routes/access/text.ts";
@@ -44,6 +44,7 @@
   let people: Person[] = $state([]);
   let unassigned: GenomeFile[] = $state([]);
   let disks: Disk[] = $state([]);
+  let disksStale = $state(false);
   let progress: Record<string, JobUpdate> = $state({});
   let loadState: "loading" | "error" | "unavailable" | "ready" = $state("loading");
   let desktopSettings = $state<DesktopSettings>();
@@ -182,6 +183,7 @@
         return;
       }
       ({ people, unassigned, disks } = library);
+      disksStale = false;
       loadState = "ready";
       const jobs = new Set(library.people.flatMap((person) => person.files).concat(library.unassigned)
         .flatMap((file) => file.status === "being_made" && file.job ? [file.job] : []));
@@ -200,6 +202,25 @@
     const from = route;
     await load(false);
     if (route === from) location.hash = `person/${encodeURIComponent(personId)}`;
+  }
+
+  async function refreshDisks() {
+    if (route !== "library" || loadState !== "ready" || document.hidden) return;
+    try {
+      disks = await readDisks(AbortSignal.any([scope.signal, AbortSignal.timeout(3_000)]));
+      disksStale = false;
+    } catch {
+      if (!scope.signal.aborted) disksStale = true;
+    }
+  }
+
+  function diskBudget(disk: Disk) {
+    if (disk.reserved_gb === null) {
+      return disk.known_reserved_gb > 0
+        ? text.diskSomeEstimated(diskSize(disk.known_reserved_gb))
+        : text.diskBudgetUnknown;
+    }
+    return disk.reserved_gb > 0 ? text.diskBudget(diskSize(disk.reserved_gb)) : "";
   }
 
   onMount(() => {
@@ -223,7 +244,9 @@
     if (!demo) window.addEventListener(updateEvent, checkForUpdates);
     void load();
     if (!demo) void loadDesktop(true);
+    const diskTimer = setInterval(() => void refreshDisks(), 5_000);
     return () => {
+      clearInterval(diskTimer);
       scope.abort();
       jobs.dispose();
       for (const stop of watchers.values()) stop();
@@ -376,9 +399,15 @@
           </aside>
         {/if}
         <GenomeTable people={selection ? [selection] : people} unassigned={selection ? [] : unassigned} {progress} />
-        {#if !selection && disks.length}
-          <p class="disk-note">{disks.map((disk) => text.freeOn(diskSize(disk.free_gb), disk.name)).join(" · ")}</p>
-        {/if}
+      {/if}
+      {#if loadState === "ready" && route === "library" && disks.length}
+        <ul class="disk-note" aria-label={text.diskSpace}>
+          {#each disks as disk (disk.id)}
+            {@const budget = diskBudget(disk)}
+            <li>{text.freeOn(diskSize(disk.free_gb), disk.name)}{budget ? ` · ${budget}` : ""}</li>
+          {/each}
+        </ul>
+        {#if disksStale}<p class="disk-note">{text.diskEstimateStale}</p>{/if}
       {/if}
     {/if}
   </main>
