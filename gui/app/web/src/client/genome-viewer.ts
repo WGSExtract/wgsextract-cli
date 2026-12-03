@@ -56,14 +56,22 @@ try {
     document.documentElement.lang = labels.locale;
     document.documentElement.dir = labels.direction;
     const embedded = window.parent !== window;
+    const fromNext = !embedded && new URLSearchParams(location.search).get("from") === "next";
+    if (fromNext) {
+        try {
+            const theme = localStorage.getItem("wgse-next-theme");
+            if (theme === "light" || theme === "dark") document.documentElement.dataset.theme = theme;
+        } catch { /* The system theme still works if browser storage is disabled. */ }
+    }
     document.documentElement.toggleAttribute("data-viewer-embedded", embedded);
     document.documentElement.toggleAttribute("data-viewer-direct", embedded && Boolean(labels.inputPath));
     document.title = `${text("title")} · WGS Extract`;
     root.innerHTML = `
       <header class="page-header">
-        <a class="genome-viewer-back" href="/">${escapeHTML(text("back"))}</a>
+        <a class="genome-viewer-back" href="${fromNext ? "/next/#viewer" : "/"}">${escapeHTML(text("back"))}</a>
         <h1>${escapeHTML(text("title"))}</h1>
         <p class="viewer-privacy">${escapeHTML(text("privacy"))}</p>
+        <p data-viewer-update-error class="inline-error" role="alert" hidden></p>
       </header>
       <p data-viewer-status role="status" aria-live="polite">${escapeHTML(text("empty"))}</p>
       <p data-gene-status role="status" aria-live="polite" hidden></p>
@@ -111,6 +119,7 @@ try {
     const navigation = required<HTMLFormElement>("[data-locus]");
     const host = required<HTMLElement>("[data-igv]");
     const libraryForm = required<HTMLFormElement>("[data-library]");
+    if (fromNext) bindNextUpdateMenu(required<HTMLElement>("[data-viewer-update-error]"));
     bindRemoteViewer(root, text, status, async (session) => {
         await openTracks(session.files, session.locus, navigation, host);
     }, () => {
@@ -158,6 +167,19 @@ try {
     }
 } catch (error) {
     root.textContent = error instanceof Error ? error.message : String(error);
+}
+
+function bindNextUpdateMenu(problem: HTMLElement) {
+    const tauri = (window as Window & { __TAURI__?: { core: { invoke: (name: string) => Promise<unknown> } } }).__TAURI__;
+    if (!tauri) return;
+    window.addEventListener("wgsextract-gui-check-for-updates", () => {
+        problem.hidden = true;
+        // The native menu command enforces the app's network settings.
+        void tauri.core.invoke("gfc_update_check_from_menu").catch((error: unknown) => {
+            problem.textContent = String(error);
+            problem.hidden = false;
+        });
+    });
 }
 
 function required<T extends Element>(selector: string): T {

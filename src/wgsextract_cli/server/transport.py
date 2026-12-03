@@ -23,6 +23,18 @@ class Error(TypedDict):
     error: ErrorDetail
 
 
+class OfflineRerun(TypedDict):
+    kind: Literal["offline"]
+
+
+class DownloadRerun(TypedDict):
+    kind: Literal["public-download"]
+    plan: str
+    origins: list[str]
+    files: list[str]
+    folders: list[str]
+
+
 class Capabilities(TypedDict):
     architecture: str | None
     logical_cpus: int | None
@@ -46,6 +58,13 @@ class Diagnostic(DiagnosticRequired, total=False):
     path: str
 
 
+class DiskEstimate(TypedDict):
+    paths: list[str]
+    estimated_bytes: int | None
+    available_bytes: int | None
+    components: dict[str, int]
+
+
 class Estimate(TypedDict):
     ready: bool
     diagnostics: list[Diagnostic]
@@ -55,6 +74,22 @@ class Estimate(TypedDict):
     temp_bytes: int | None
     download_bytes: int | None
     uncertainty: list[str]
+    disk: list[DiskEstimate] | None
+    threads: int | None
+    wall_time_class: (
+        Literal["under_hour", "one_to_four_hours", "over_four_hours"] | None
+    )
+    unknown: list[
+        Literal[
+            "disk",
+            "memory_bytes",
+            "output_bytes",
+            "temp_bytes",
+            "download_bytes",
+            "threads",
+            "wall_time_class",
+        ]
+    ]
 
 
 class Health(TypedDict):
@@ -96,7 +131,9 @@ class LibraryDisk(TypedDict):
     name: str
     free_bytes: int
     total_bytes: int
-    reserved_bytes: int
+    reserved_bytes: int | None
+    known_reserved_bytes: int
+    unestimated_jobs: int
 
 
 class LibraryDisks(TypedDict):
@@ -120,6 +157,32 @@ class LibraryRegistration(TypedDict):
     file_id: str
 
 
+class LibrarySuggestionEvidence(TypedDict):
+    person_id: str
+    confidence: Literal["strong_similarity"]
+    shared_sites: int
+    chromosomes: int
+    relatedness: float
+    opposing_genotypes: int
+
+
+class LibrarySuggestion(TypedDict):
+    status: Literal["match", "ambiguous", "no_match", "insufficient_data"]
+    reason: (
+        Literal[
+            "unsupported_format",
+            "panel_unavailable",
+            "size_limit",
+            "time_limit",
+            "cancelled",
+        ]
+        | None
+    )
+    compared: int
+    matches: list[LibrarySuggestionEvidence]
+    incomplete: bool
+
+
 class Index(TypedDict):
     name: str
     version: str
@@ -141,9 +204,13 @@ class OperationSummary(OperationRequired, total=False):
     destructive: bool
 
 
-class OperationDescription(OperationSummary):
+class _OperationDescriptionRequired(OperationSummary):
     command: str
     params: dict[str, object]
+
+
+class OperationDescription(_OperationDescriptionRequired, total=False):
+    destructive_allowed: bool
 
 
 class Operations(TypedDict):
@@ -159,6 +226,7 @@ class JobSummaryRequired(TypedDict):
 
 class JobSummary(JobSummaryRequired, total=False):
     finished: Timestamp
+    lane: Literal["download"]
 
 
 class Jobs(TypedDict):
@@ -198,7 +266,28 @@ class JobError(TypedDict, total=False):
     repair_op: FailedJobRepair
 
 
+class JobDetailRequired(JobRequired):
+    supports_step_resume: bool
+    output_count: int
+    warning_count: int
+
+
+class JobDetail(JobDetailRequired, total=False):
+    lane: Literal["download"]
+    started: Timestamp
+    finished: Timestamp
+    cancel_requested: Timestamp
+    progress: JobProgress
+    error: JobError
+    rerun_of: str
+
+
+class DetailedJobs(TypedDict):
+    jobs: list[JobDetail]
+
+
 class Job(JobRequired, total=False):
+    lane: Literal["download"]
     started: Timestamp
     finished: Timestamp
     exit_code: int
@@ -207,6 +296,7 @@ class Job(JobRequired, total=False):
     result: dict[str, object]
     cancel_requested: Timestamp
     params: dict[str, object]
+    rerun_of: str
 
 
 class VariantPageRequired(TypedDict):

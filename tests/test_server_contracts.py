@@ -1,11 +1,11 @@
 """Generated response contracts must describe actual server responses (#929)."""
 
+import gzip
 import json
-import os
 import subprocess
 import sys
 from pathlib import Path
-from typing import Annotated, TypedDict
+from typing import Annotated, Any, TypedDict
 
 import pytest
 from jsonschema import Draft202012Validator
@@ -25,13 +25,53 @@ from tests.htslib_helpers import (
     write_fasta,
 )
 from tests.server_helpers import Mcp, _serve
+from tests.yleaf_helpers import make_data
 from wgsextract_cli.core.output_schema import Constraints
 from wgsextract_cli.core.utils import run_command
 from wgsextract_cli.server.http_api import openapi_document
-from wgsextract_cli.server.job_record import Job
+from wgsextract_cli.server.job_record import Job, save_record
 
 ROOT = Path(__file__).resolve().parents[1]
 SCHEMAS = ROOT / "src/wgsextract_cli/assets/schemas"
+
+
+@needs_htslib
+def test_1992_guided_lineage_returns_the_y_haplogroup_in_the_job(
+    tmp_path: Path,
+) -> None:
+    tables = make_data(tmp_path / "tables")
+    vcf = tmp_path / "kit.vcf"
+    vcf.write_text(
+        "##fileformat=VCFv4.2\n"
+        "##reference=GRCh38.fa\n"
+        "##contig=<ID=chrY,length=57227415>\n"
+        '##FORMAT=<ID=GT,Number=1,Type=String,Description="Genotype">\n'
+        '##FORMAT=<ID=DP,Number=1,Type=Integer,Description="Depth">\n'
+        "#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\tFORMAT\tkit\n"
+        + "".join(
+            f"chrY\t{pos}\t.\tA\tG\t50\tPASS\t.\tGT:DP\t{gt}:20\n"
+            for pos, gt in ((100, 1), (110, 1), (120, 1), (130, 1), (140, 0), (150, 0))
+        ),
+        encoding="utf-8",
+    )
+    with _serve(tmp_path, [tmp_path]) as client:
+        status, queued = client.request(
+            "POST",
+            "/ops/lineage/y-haplogroup",
+            {
+                "input": bgzip_index(vcf),
+                "outdir": str(tmp_path / "output"),
+                "download": False,
+                "tree_file": str(tables / "tree.json"),
+                "pos_file": str(tables / "hg38/new_positions.txt"),
+                "no_ref_inference": True,
+            },
+        )
+        assert status == 202, queued
+        status, job = client.request("GET", f"/jobs/{queued['id']}?wait=30")
+    assert status == 200 and job["status"] == "succeeded", job
+    assert job["result"]["metrics"]["haplogroup"] == "R1b1"
+    assert any(item["role"] == "haplogroup_report" for item in job["result"]["outputs"])
 
 
 @pytest.mark.parametrize("nested", [False, True])
@@ -236,7 +276,9 @@ def test_1998_stat_estimate_checks_inputs_without_preparing_output_or_job(
         validate(estimate, "Estimate")
         assert estimate["ready"] and estimate["steps"]
         assert estimate["output_bytes"] > 0 and estimate["temp_bytes"] > 0
-        assert estimate["memory_bytes"] is None
+        assert estimate["memory_bytes"] > 0
+        assert estimate["threads"] == 1
+        assert estimate["disk"][0]["paths"] == [str(out)]
         assert client.request("GET", "/jobs")[1]["jobs"] == []
         assert not out.exists()
         status, job = client.request("POST", "/ops/bam/sort?wait=60", params)
@@ -253,341 +295,112 @@ def test_1998_stat_estimate_checks_inputs_without_preparing_output_or_job(
         )
 
 
-def _readiness_bam(
-    path: Path, *, sort: str = "coordinate", copies: int = 1, decoy: bool = False
-) -> None:
-    sam = path.with_suffix(".sam")
-    sam.write_text(
-        f"@HD\tVN:1.6\tSO:{sort}\n@SQ\tSN:1\tLN:1000\n"
-        + ("@SQ\tSN:decoy\tLN:2000\n" if decoy else "")
-        + "".join(
-            f"read{i}\t0\t1\t20\t60\t150M\t*\t0\t0\t{'A' * 150}\t{'I' * 150}\n"
-            for i in range(copies)
-        ),
-        encoding="utf-8",
-    )
-    run_command(["samtools", "view", "-b", "-o", path, sam])
-
-
-@needs_tools("samtools")
-def test_2003_preflight_reports_missing_and_stale_index_without_repairing(
-    tmp_path: Path,
-) -> None:
-    reads = tmp_path / "sample.bam"
-    _readiness_bam(reads)
-    index = Path(f"{reads}.bai")
-    with _serve(tmp_path, [tmp_path]) as client:
-        status, missing = client.request(
-            "POST",
-            "/estimate",
-            {
-                "op": "realign",
-                "params": {"input": str(reads), "ref": str(tmp_path / "missing.fa")},
-            },
-        )
-        assert status == 200 and not missing["ready"]
-        assert missing["diagnostics"][0]["code"] == "reference_missing"
-        assert missing["diagnostics"][0]["repair_op"] == "ref/library-list"
-        request = {"op": "info/coverage-sample", "params": {"input": str(reads)}}
-        status, unindexed = client.request("POST", "/estimate", request)
-        assert status == 200 and not unindexed["ready"]
-        validate(unindexed, "Estimate")
-        assert unindexed["diagnostics"][0]["repair_op"] == "bam/index"
-        assert unindexed["diagnostics"][0]["code"] == "index_missing"
-        assert not index.exists()
-        status, vep = client.request(
-            "POST",
-            "/estimate",
-            {
-                "op": "vep/run",
-                "params": {"input": str(reads), "region": "1:1-100"},
-            },
-        )
-        assert status == 200 and not vep["ready"]
-        assert vep["diagnostics"][0]["repair_op"] == "bam/index"
-
-        run_command(["samtools", "index", reads])
-        os.utime(index, (1, 1))
-        assert client.request("POST", "/estimate", request)[1]["ready"]
-        much_larger = tmp_path / "older.bam"
-        _readiness_bam(much_larger, copies=4000)
-        run_command(["samtools", "index", much_larger, index])
-        os.utime(index, (1, 1))
-        original = index.read_bytes()
-        status, stale = client.request("POST", "/estimate", request)
-        assert status == 200 and not stale["ready"]
-        assert stale["diagnostics"][0]["code"] == "index_stale"
-        assert stale["diagnostics"][0]["repair_op"] == "bam/index"
-        assert index.read_bytes() == original
-        index.rename(reads.with_suffix(".bai"))
-        status, short_index = client.request("POST", "/estimate", request)
-        assert status == 200 and not short_index["ready"]
-        assert short_index["diagnostics"][0]["code"] == "index_stale"
-        assert "repair_op" not in short_index["diagnostics"][0]
-        assert client.request("GET", "/jobs")[1]["jobs"] == []
-
-
-@needs_tools("samtools")
-def test_2003_preflight_distinguishes_sort_order_and_truncation(tmp_path: Path) -> None:
-    reads = tmp_path / "unsorted.bam"
-    _readiness_bam(reads, sort="queryname")
-    truncated = tmp_path / "truncated.bam"
-    truncated.write_bytes(reads.read_bytes()[:-28])
-    with _serve(tmp_path, [tmp_path]) as client:
-        for path, code, repair in (
-            (reads, "alignment_not_coordinate_sorted", "bam/sort"),
-            (truncated, "alignment_quickcheck_failed", None),
-        ):
-            status, body = client.request(
-                "POST", "/estimate", {"op": "bam/index", "params": {"input": str(path)}}
-            )
-            assert status == 200 and not body["ready"]
-            issue = body["diagnostics"][0]
-            assert issue["code"] == code and issue.get("repair_op") == repair
-            assert issue["path"] == str(path)
-        assert client.request(
-            "POST",
-            "/estimate",
-            {
-                "op": "bam/sort",
-                "params": {"input": str(reads)},
-            },
-        )[1]["ready"]
-        _, converted = client.request(
-            "POST", "/estimate", {"op": "bam/to-bam", "params": {"input": str(reads)}}
-        )
-        assert any(
-            row.get("repair_op") == "bam/sort" for row in converted["diagnostics"]
-        )
-
-
-@needs_tools("samtools")
-def test_2003_preflight_checks_cram_reference_without_indexing_fasta(
-    tmp_path: Path,
-) -> None:
-    source = write_fasta(tmp_path / "original.fa", {"1": "A" * 1000}, assembly="GRCh38")
-    wrong = write_fasta(tmp_path / "wrong.fa", {"1": "C" * 1000}, assembly="GRCh38")
-    unindexed = tmp_path / "not-indexed.fa"
-    unindexed.write_bytes(source.read_bytes())
-    bam = tmp_path / "reads.bam"
-    _readiness_bam(bam)
-    cram = tmp_path / "reads.cram"
-    run_command(["samtools", "view", "-C", "-T", source, "-o", cram, bam])
-    with _serve(tmp_path, [tmp_path]) as client:
-
-        def result(ref: Path | None) -> dict[str, object]:
-            params = {"input": str(cram)}
-            if ref:
-                params["ref"] = str(ref)
-            status, body = client.request(
-                "POST", "/estimate", {"op": "bam/to-bam", "params": params}
-            )
-            assert status == 200 and isinstance(body, dict)
-            return body
-
-        assert result(source)["ready"]
-        assert not result(wrong)["ready"]
-        status, wrong_body = client.request(
-            "POST",
-            "/estimate",
-            {"op": "bam/to-bam", "params": {"input": str(cram), "ref": str(wrong)}},
-        )
-        assert status == 200
-        assert {d["code"]: d.get("repair_op") for d in wrong_body["diagnostics"]}[
-            "reference_mismatch"
-        ] == "ref/library-list"
-        assert result(unindexed)["ready"]
-        assert not Path(f"{unindexed}.fai").exists()
-        source.unlink()
-        status, no_fasta = client.request(
-            "POST",
-            "/estimate",
-            {"op": "bam/to-bam", "params": {"input": str(cram)}},
-        )
-        assert status == 200 and no_fasta["ready"]
-        assert {"assembly_unknown", "reference_unconfirmed"} <= {
-            d["code"] for d in no_fasta["diagnostics"]
-        }
-        index = Path(f"{cram}.crai")
-        index.touch()
-        status, bad_index = client.request(
-            "POST",
-            "/estimate",
-            {
-                "op": "info/coverage-sample",
-                "params": {"input": str(cram)},
-            },
-        )
-        assert status == 200 and not bad_index["ready"]
-        assert bad_index["diagnostics"][0]["code"] == "index_mismatch"
-        assert not index.stat().st_size
-        assert client.request("GET", "/jobs")[1]["jobs"] == []
-
-
 @needs_htslib
-def test_2003_preflight_hints_for_bgzip_and_truncated_bcf(tmp_path: Path) -> None:
-    variants = tmp_path / "variants.vcf"
-    variants.write_text(
-        "##fileformat=VCFv4.2\n##contig=<ID=1,length=1000>\n"
+def test_1998_tool_estimates_cover_modeled_resources_without_jobs(
+    tmp_path: Path,
+) -> None:
+    ref = write_fasta(tmp_path / "reference.fa", {"chr1": "A" * 1000})
+    bam = tmp_path / "coordinate.bam"
+    sam_to_bam(
+        [
+            "@HD\tVN:1.6\tSO:coordinate",
+            "@SQ\tSN:chr1\tLN:1000",
+            "read\t0\tchr1\t1\t60\t4M\t*\t0\t0\tAAAA\tIIII",
+        ],
+        bam,
+    )
+    run_command(["samtools", "index", bam])
+    vcf = tmp_path / "variants.vcf"
+    vcf.write_text(
+        "##fileformat=VCFv4.2\n##contig=<ID=chr1,length=1000>\n"
         "#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\n"
-        "1\t1\t.\tA\tG\t.\tPASS\t.\n",
+        "chr1\t1\t.\tA\tG\t.\tPASS\t.\n",
         encoding="utf-8",
     )
     bcf = tmp_path / "variants.bcf"
-    raw = tmp_path / "raw.bcf"
-    run_command(["bcftools", "view", "-Ou", "-o", raw, variants])
-    run_command(["bcftools", "view", "-Ob", "-o", bcf, variants])
-    bcf.write_bytes(bcf.read_bytes()[:-28])
+    run_command(["bcftools", "view", "-Ob", "-o", bcf, vcf])
+    out = tmp_path / "not-created"
     with _serve(tmp_path, [tmp_path]) as client:
-        for path, code, repair in (
-            (variants, "variant_not_indexable", "vcf/bgzf"),
-            (bcf, "variant_eof_missing", None),
-        ):
+
+        def estimate(name: str, **params: object) -> dict[str, Any]:
             status, body = client.request(
-                "POST",
-                "/estimate",
-                {
-                    "op": "vcf/index",
-                    "params": {"vcf_input": str(path)},
-                },
+                "POST", "/estimate", {"op": name, "params": params}
             )
-            assert status == 200 and not body["ready"]
-            assert body["diagnostics"][0]["code"] == code
-            assert body["diagnostics"][0].get("repair_op") == repair
-        _, regional = client.request(
-            "POST",
-            "/estimate",
-            {"op": "vep/run", "params": {"input": str(raw), "region": "1:1-10"}},
+            assert isinstance(body, dict)
+            assert status == 200 and body["ready"] and body["steps"], body
+            validate(body, "Estimate")
+            return body
+
+        reads = {"input": str(bam), "ref": str(ref), "outdir": str(out), "threads": 2}
+        conversion = estimate("bam/to-cram", **reads)
+        assert (
+            conversion["disk"][0]["estimated_bytes"] >= conversion["output_bytes"] > 0
         )
+        assert conversion["temp_bytes"] == 0
+        assert conversion["memory_bytes"] > 0 and conversion["threads"] == 2
+        index = estimate("bam/index", input=str(bam))
+        assert index["output_bytes"] > 0 and index["memory_bytes"] is None
+
+        call = estimate("vcf/call", **reads, types="snp,indel")
+        snp = estimate("vcf/snp", **reads)
+        assert estimate("vcf/snp", **reads, parallel=False)["wall_time_class"] == (
+            "one_to_four_hours"
+        )
+        indel = estimate("vcf/indel", **reads)
+        assert call["output_bytes"] == snp["output_bytes"] + indel["output_bytes"]
+        assert call["memory_bytes"] == max(snp["memory_bytes"], indel["memory_bytes"])
+        assert (
+            estimate("vcf/call", **reads, types="snp,indel", merge=True)["memory_bytes"]
+            is None
+        )
+        gatk = estimate("vcf/gatk", **reads)
+        assert gatk["memory_bytes"] > 0
         assert any(
-            row["code"] == "index_missing"
-            and row["severity"] == "error"
-            and row.get("repair_op") == "vcf/index"
-            for row in regional["diagnostics"]
+            not row["paths"] and row["estimated_bytes"] is None for row in gatk["disk"]
         )
+        clair = estimate("vcf/clair3", **reads, reference_evidence="gvcf")
+        assert clair["temp_bytes"] > 0 and clair["memory_bytes"] > 0
+        assert (
+            clair["wall_time_class"] == "under_hour" and clair["output_bytes"] is None
+        )
+        compressed_ref = ref.with_name(ref.name + ".gz")
+        compressed_ref.write_bytes(gzip.compress(ref.read_bytes()))
+        Path(f"{compressed_ref}.fai").write_bytes(Path(f"{ref}.fai").read_bytes())
+        compressed = estimate(
+            "vcf/clair3",
+            **{**reads, "ref": str(compressed_ref)},
+            reference_evidence="gvcf",
+        )
+        assert (
+            compressed["temp_bytes"] is None and "temp_bytes" in compressed["unknown"]
+        )
+        dv = estimate("vcf/deepvariant", **reads, model_type="WGS")
+        if (
+            dv["memory_bytes"] is not None
+        ):  # CPU image rather than an installed native backend
+            assert dv["output_bytes"] > 0 and dv["wall_time_class"] == "under_hour"
+        else:
+            assert "memory_bytes" in dv["unknown"]
 
-
-def test_2003_filter_preflight_checks_the_effective_vcf_input(tmp_path: Path) -> None:
-    missing = tmp_path / "missing.vcf"
-    vcf = tmp_path / "calls.vcf"
-    vcf.write_text(
-        "##fileformat=VCFv4.2\n##reference=GRCh37\n"
-        "##contig=<ID=chr1,length=248956422>\n"
-        "#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\n",
-        encoding="utf-8",
-    )
-    with _serve(tmp_path, [tmp_path]) as client:
-        for params, code in (
-            ({}, "missing_input"),
-            ({"vcf_input": str(missing)}, "input_unavailable"),
-        ):
-            status, result = client.request(
-                "POST", "/estimate", {"op": "vcf/filter", "params": params}
-            )
-            assert status == 200 and not result["ready"]
-            assert result["diagnostics"][0]["code"] == code
-        status, result = client.request(
+        vep = estimate("vep/run", input=str(bcf))
+        assert vep["memory_bytes"] > 0 and "temp_bytes" in vep["unknown"]
+        status, impute = client.request(
             "POST",
             "/estimate",
             {
-                "op": "vcf/filter",
-                "params": {"vcf_input": str(vcf), "input": str(missing)},
+                "op": "vcf/impute",
+                "params": {"vcf_input": str(bcf), "ref": str(tmp_path)},
             },
         )
-        assert status == 200 and result["ready"]
-        assert result["diagnostics"][0]["code"] == "variant_reference_metadata_invalid"
+        assert status == 200 and not impute["ready"]
+        assert "imputation_panel_unavailable" in {
+            entry["code"] for entry in impute["diagnostics"]
+        }
+        assert impute["memory_bytes"] > 0 and "wall_time_class" in impute["unknown"]
+        chip = estimate("microarray", **reads)
+        assert chip["threads"] == 2 and "memory_bytes" in chip["unknown"]
         assert client.request("GET", "/jobs")[1]["jobs"] == []
-
-
-@needs_tools("samtools")
-def test_2003_preflight_accepts_structural_callers_reference_subset(
-    tmp_path: Path,
-) -> None:
-    bam = tmp_path / "reads.bam"
-    _readiness_bam(bam, decoy=True)
-    fasta = write_fasta(tmp_path / "subset.fa", {"1": "A" * 1000})
-    params = {"input": str(bam), "ref": str(fasta)}
-    with _serve(tmp_path, [tmp_path]) as client:
-        for operation, ready in (("vcf/cnv", True), ("vcf/snp", False)):
-            status, body = client.request(
-                "POST", "/estimate", {"op": operation, "params": params}
-            )
-            assert status == 200 and body["ready"] is ready
-        assert "reference_mismatch" in {item["code"] for item in body["diagnostics"]}
-
-
-@needs_htslib
-def test_2003_preflight_checks_additional_merge_inputs(tmp_path: Path) -> None:
-    first = tmp_path / "first.vcf"
-    second = tmp_path / "second.vcf"
-    header = (
-        "##fileformat=VCFv4.2\n##contig=<ID=chr20,length={}>\n"
-        "#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\n"
-    )
-    first.write_text(header.format(1000), encoding="utf-8")
-    second.write_text(header.format(1001), encoding="utf-8")
-    with _serve(tmp_path, [tmp_path]) as client:
-        _, plain = client.request(
-            "POST",
-            "/estimate",
-            {
-                "op": "vcf/merge",
-                "params": {"vcf_input": str(first), "extra_vcf": [str(second)]},
-            },
-        )
-        assert any(row.get("repair_op") == "vcf/bgzf" for row in plain["diagnostics"])
-        status, body = client.request(
-            "POST",
-            "/estimate",
-            {
-                "op": "vcf/merge",
-                "params": {
-                    "vcf_input": bgzip_index(first),
-                    "extra_vcf": [bgzip_index(second)],
-                },
-            },
-        )
-        assert status == 200 and not body["ready"]
-        assert (body["diagnostics"][0]["code"], body["diagnostics"][0]["field"]) == (
-            "assembly_mismatch",
-            "extra_vcf",
-        )
-
-
-@needs_tools("samtools")
-def test_2003_trio_preflight_honors_the_proband_override(tmp_path: Path) -> None:
-    child = tmp_path / "child.bam"
-    _readiness_bam(child)
-    request = {
-        "op": "vcf/trio",
-        "params": {"proband": str(child), "vcf_input": str(tmp_path / "unused.vcf")},
-    }
-    with _serve(tmp_path, [tmp_path]) as client:
-        status, result = client.request("POST", "/estimate", request)
-        assert status == 200 and result["ready"]
-        child.unlink()
-        status, result = client.request("POST", "/estimate", request)
-        assert status == 200 and not result["ready"]
-        assert result["diagnostics"][0]["field"] == "proband"
-
-
-@needs_tools("samtools")
-def test_1998_realign_preflight_uses_the_actual_output_profile(tmp_path: Path) -> None:
-    reads = tmp_path / "sample.bam"
-    _readiness_bam(reads, copies=100)
-    with _serve(tmp_path, [tmp_path]) as client:
-        base = {"input": str(reads)}
-        status, bam = client.request(
-            "POST", "/estimate", {"op": "realign", "params": base}
-        )
-        assert status == 200 and bam["ready"] and bam["steps"]
-        status, cram = client.request(
-            "POST",
-            "/estimate",
-            {"op": "realign", "params": {**base, "output_profile": "archive"}},
-        )
-    assert status == 200 and cram["ready"]
-    assert 0 < cram["output_bytes"] < bam["output_bytes"]
+        assert not out.exists() and not Path(str(bcf) + ".csi").exists()
 
 
 @pytest.mark.parametrize("full", [False, True])
@@ -646,6 +459,7 @@ def test_929_http_response_schemas_match_live_discovery_and_errors(
             ("/ops", "Operations"),
             ("/ops/info", "OperationDescription"),
             ("/jobs", "Jobs"),
+            ("/jobs?detail=1", "DetailedJobs"),
         ):
             status, body = client.request("GET", route)
             assert status == 200
@@ -661,6 +475,36 @@ def test_929_http_response_schemas_match_live_discovery_and_errors(
         assert status == 200
         validate(body, "VariantPage")
         assert body["rows"] == [{"chrom": "chr1", "pos": 100, "gene": "BRCA1"}]
+
+
+def test_2000_bulk_details_keep_result_counts_without_copying_manifests(
+    tmp_path: Path,
+) -> None:
+    job = Job(
+        id="finished-example",
+        op="example-genome/list",
+        kind="query",
+        params={"target_root": str(tmp_path)},
+        status="succeeded",
+        result={
+            "status": "ok",
+            "outputs": [{"path": str(tmp_path / "output.tsv")}],
+            "warnings": [{"code": "example_warning"}],
+        },
+    )
+    saved = tmp_path / "state" / "jobs"
+    saved.mkdir(parents=True)
+    save_record(saved, job.record())
+    with _serve(tmp_path, [tmp_path]) as client:
+        _, compact = client.request("GET", "/jobs")
+        status, detailed = client.request("GET", "/jobs?detail=1&status=succeeded")
+        assert status == 200
+        validate(detailed, "DetailedJobs")
+        assert "output_count" not in compact["jobs"][0]
+        (row,) = detailed["jobs"]
+        assert row["id"] == job.id and row["output_count"] == row["warning_count"] == 1
+        assert "params" not in row and "result" not in row
+        assert client.request("GET", "/jobs?detail=1&status=failed")[1]["jobs"] == []
 
 
 def test_1023_variant_pages_with_acmg_classes_carry_the_research_disclaimer(

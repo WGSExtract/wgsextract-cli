@@ -20,28 +20,40 @@ from typing import Any
 from urllib.parse import SplitResult, parse_qs, urlsplit
 
 from wgsextract_cli import __version__
-from wgsextract_cli.api._specs._server_bam import REMOVE
 
-from . import preflight
+from . import job_api, preflight
 from .http_limits import LimitedHandler, LimitedHTTPServer
-from .http_request import body_length, check_http_singletons, require_json
+from .http_request import (
+    body_length,
+    check_request,
+    decode_body,
+    read_json_body,
+    read_request_body,
+    require_empty_body,
+    require_json,
+)
 from .job_logs import read_job_log
 from .job_record import JobSnapshot
+from .job_rerun_plan import describe_rerun
 from .jobs import JobManager
-from .library_http import BROWSE_PATH, LIBRARY_ROUTES, REGISTER_PATH, library_paths
+from .library_http import (
+    BROWSE_PATH,
+    LIBRARY_JSON_ROUTES,
+    LIBRARY_ROUTES,
+    library_paths,
+)
+from .library_suggest_http import ComparisonSlot
 from .listener import (
     advertised_listener_url,
-    check_headers,
     exact_headers,
     local_hosts,
     parse_listener,
 )
 from .operations import PathGuard, RequestError, find, operations, params_from_json
 from .queries import QUERIES
-from .transport import Health, Index, Jobs, OperationDescription, Operations
+from .transport import Health, Index, Operations
 from .transport import Job as JobView
 
-BODY_TIMEOUT_SECONDS = 10.0
 MAX_WAIT_SECONDS = 600.0
 SSE_KEEPALIVE_SECONDS = 15.0
 INTERNAL_ERROR = "Internal server error."
@@ -78,6 +90,7 @@ class Server(LimitedHTTPServer):
         self.library_registry = LibraryRegistry(
             manager.directory.parent / "library.json"
         )
+        self.comparison_slot = ComparisonSlot()
         self.allowed_hosts = exact_headers(tuple(allowed_hosts), origins=False)
         self.allowed_origins = exact_headers(tuple(allowed_origins), origins=True)
         self.viewer_files = viewer_files
@@ -116,6 +129,10 @@ class Server(LimitedHTTPServer):
             return
         super().handle_error(request, client_address)
 
+    def server_close(self) -> None:
+        self.comparison_slot.close()
+        super().server_close()
+
     @property
     def url(self) -> str:
         return self.public_url or self.bind_url
@@ -139,8 +156,7 @@ def job_view(job: JobSnapshot, query: dict[str, list[str]]) -> JobView:
     return job.view(full=_flag(query, "full"))
 
 
-def _flag(query: dict[str, list[str]], name: str) -> bool:
-    return query.get(name, ["0"])[-1].lower() in ("1", "true", "yes")
+_flag = job_api.flag
 
 
 def _wait(query: dict[str, list[str]]) -> float:
@@ -219,39 +235,7 @@ class Handler(LimitedHandler):
         self._send_json(error.status, error.to_dict(), **headers)
 
     def _check_request(self, path: str, *, preflight: bool = False) -> None:
-        check_http_singletons(self.headers)
-        viewer = path == "/v1/viewer-file"
-        check_headers(
-            self.headers.get,
-            self.server.hosts,
-            None
-            if preflight or (path == "/v1/health" and self.server.loopback)
-            else self.server.token,
-            "server.json",
-            self.server.allowed_origins if viewer or not self.server.loopback else None,
-        )
-        if self.command != "POST":
-            self._require_empty_body()
-
-    def _require_empty_body(self) -> None:
-        if body_length(self.headers, required=False):
-            raise RequestError(400, "bad_length", "This route does not accept a body.")
-
-    def _read_body(self) -> bytes:
-        length = body_length(self.headers)
-        raw = self.read_body(length, timeout=BODY_TIMEOUT_SECONDS) if length else b""
-        if len(raw) != length:
-            raise RequestError(400, "bad_length", "Incomplete request body.")
-        return raw
-
-    def _decode_body(self, raw: bytes) -> object:
-        if not raw:
-            return {}
-        require_json(self.headers)
-        try:
-            return json.loads(raw)
-        except (ValueError, RecursionError) as e:
-            raise RequestError(400, "bad_json", f"Invalid JSON: {e}") from None
+        check_request(self, path, preflight=preflight)
 
     def _request_url(self) -> SplitResult:
         try:
@@ -265,14 +249,10 @@ class Handler(LimitedHandler):
             self._check_request(path)
             for method, pattern, route in ROUTES:
                 if method == self.command and pattern.fullmatch(path):
-                    accepts_body = (
-                        route in (Handler.run_op, Handler.estimate)
-                        or path == REGISTER_PATH
-                    )
-                    if accepts_body and body_length(self.headers):
+                    if route is Handler.rerun_job:
+                        require_empty_body(self.headers)
+                    elif method == "POST" and body_length(self.headers):
                         require_json(self.headers)
-                    elif route is Handler.rerun_job:
-                        self._require_empty_body()
                     return super().handle_expect_100()
             raise RequestError(404, "not_found", "No matching route.")
         except RequestError as error:
@@ -285,7 +265,8 @@ class Handler(LimitedHandler):
                 url = self._request_url()
                 query = parse_qs(
                     url.query,
-                    keep_blank_values=url.path in (BROWSE_PATH, REGISTER_PATH),
+                    keep_blank_values=url.path == BROWSE_PATH
+                    or url.path in LIBRARY_JSON_ROUTES,
                 )
                 self._check_request(url.path)
                 for route_method, pattern, route in ROUTES:
@@ -366,18 +347,13 @@ class Handler(LimitedHandler):
 
     def describe_op(self, match: re.Match[str], query: dict[str, list[str]]) -> None:
         op = find(match["op"])
-        self._send_json(
-            200,
-            OperationDescription(
-                **op.describe(), command=op.command, params=op.schema()
-            ),
-        )
+        self._send_json(200, op.describe_http(self.server.guard.allow_destructive))
 
     def system(self, match: re.Match[str], query: dict[str, list[str]]) -> None:
         self._send_json(200, preflight.capabilities())
 
     def estimate(self, match: re.Match[str], query: dict[str, list[str]]) -> None:
-        body = self._decode_body(self._read_body())
+        body = read_json_body(self)
         self._send_json(
             200,
             preflight.estimate(
@@ -390,13 +366,13 @@ class Handler(LimitedHandler):
     def run_op(self, match: re.Match[str], query: dict[str, list[str]]) -> None:
         # Closing with unread POST data can reset the connection before the
         # client receives the conflict. Read the body without validating JSON yet.
-        raw = self._read_body()
+        raw = read_request_body(self)
         job_id = self.headers.get("X-WGSE-Job-ID")
         if job_id is not None:
             self.server.manager.check_job_id(job_id)
         op = find(match["op"])
         wait = _wait(query)
-        params = params_from_json(op, self._decode_body(raw))
+        params = params_from_json(op, decode_body(raw, self.headers))
         params = self.server.guard.check(params)
         card = _flag(query, "card") if "card" in query else None
         with self.server.wait_slot(needed=bool(wait)):
@@ -417,8 +393,7 @@ class Handler(LimitedHandler):
         return job
 
     def list_jobs(self, match: re.Match[str], query: dict[str, list[str]]) -> None:
-        status = query.get("status", [None])[-1]
-        self._send_json(200, Jobs(jobs=self.server.manager.summaries(status)))
+        self._send_json(200, job_api.list_jobs(self.server.manager, query))
 
     def get_job(self, match: re.Match[str], query: dict[str, list[str]]) -> None:
         job = self._job(match)
@@ -434,18 +409,14 @@ class Handler(LimitedHandler):
         self._send_json(200 if job.done else 202, job_view(job, query))
 
     def rerun_job(self, match: re.Match[str], query: dict[str, list[str]]) -> None:
-        self._require_empty_body()
-        job = self._job(match)
-        if job.op == REMOVE:
-            raise RequestError(
-                409,
-                "confirmation_required",
-                "Submit source removal with a fresh confirmation.",
-            )
-        op = find(job.op)
-        params = self.server.guard.check(params_from_json(op, job.params))
-        new = self.server.manager.submit(op, op.request_values(params), card=job.card)
+        require_empty_body(self.headers)
+        new = job_api.rerun(
+            self.server.manager, self.server.guard, self._job(match), query
+        )
         self._send_json(202, job_view(new, query))
+
+    def rerun_plan(self, match: re.Match[str], query: dict[str, list[str]]) -> None:
+        self._send_json(200, describe_rerun(self._job(match), self.server.guard))
 
     def job_log(self, match: re.Match[str], query: dict[str, list[str]]) -> None:
         job = self._job(match)
@@ -522,6 +493,7 @@ ROUTES: list[tuple[str, re.Pattern[str], Route]] = [
         ("GET", f"/v1/jobs/{_ID}", Handler.get_job),
         ("DELETE", f"/v1/jobs/{_ID}", Handler.cancel_job),
         ("POST", f"/v1/jobs/{_ID}/rerun", Handler.rerun_job),
+        ("GET", f"/v1/jobs/{_ID}/rerun", Handler.rerun_plan),
         ("GET", f"/v1/jobs/{_ID}/log", Handler.job_log),
         ("GET", f"/v1/jobs/{_ID}/events", Handler.job_events),
         ("GET", "/v1/(?P<route>manifest|variants|report)", Handler.lookup),
@@ -658,11 +630,12 @@ def openapi_document(
             "/v1/jobs": {
                 "get": {
                     "operationId": "list_jobs",
-                    "summary": "List jobs (id, op, status, times)",
+                    "summary": "List jobs; detail=1 adds progress and result summary",
                     "parameters": [
-                        {"name": "status", "in": "query", "schema": {"type": "string"}}
+                        {"name": "status", "in": "query", "schema": {"type": "string"}},
+                        job_api.DETAIL,
                     ],
-                    "responses": {"200": _response("The jobs", "Jobs")},
+                    "responses": {"200": job_api.LIST_RESPONSE},
                 }
             },
             "/v1/jobs/{id}": {
@@ -689,15 +662,31 @@ def openapi_document(
             },
             "/v1/jobs/{id}/rerun": {
                 "parameters": [_JOB_ID],
+                "get": {
+                    "operationId": "rerun_plan",
+                    "summary": "Describe a guarded public download or offline rerun",
+                    "responses": {
+                        "200": job_api.PLAN_RESPONSE,
+                        **_errors(401, 403, 404, 409),
+                    },
+                },
                 "post": {
                     "operationId": "rerun_job",
                     "summary": "Run a job's params again; long workflows resume "
                     "from their completed steps",
                     "description": "Send an empty request body.",
-                    "parameters": [_FULL],
+                    "parameters": [
+                        _FULL,
+                        job_api.RESUME,
+                        job_api.OFFLINE,
+                        job_api.DOWNLOAD,
+                        job_api.LARGE_DOWNLOAD,
+                        job_api.DOWNLOAD_PLAN,
+                        job_api.NETWORK,
+                    ],
                     "responses": {
                         "202": _response("The new job", "Job"),
-                        **_errors(400, 401, 403, 404, 413),
+                        **_errors(400, 401, 403, 404, 409, 413),
                     },
                 },
             },

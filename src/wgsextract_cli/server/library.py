@@ -14,6 +14,7 @@ from wgsextract_cli.core.sample_state import WorkspaceState
 from wgsextract_cli.core.sample_workspace import SampleWorkspace
 from wgsextract_cli.core.sample_workspace_format import WORKSPACE_FILE, read_workspace
 
+from .disk_reservations import DiskAmount, VolumeKey, VolumeLookup
 from .operations import PathGuard
 from .transport import Library, LibraryDisk, LibraryDisks, LibraryFile, LibraryPerson
 
@@ -88,7 +89,7 @@ def _linked(info: os.stat_result) -> bool:
 
 
 def _workspace(
-    folder: Path, guard: PathGuard
+    folder: Path, guard: PathGuard, *, read_facts: bool
 ) -> tuple[SampleWorkspace, WorkspaceState] | None:
     workspace = SampleWorkspace(folder)
     if not guard.allows(workspace.path):
@@ -101,7 +102,7 @@ def _workspace(
         return None
     doc = (
         read_workspace(workspace.path)
-        if info.st_size <= MAX_WORKSPACE_BYTES
+        if read_facts and info.st_size <= MAX_WORKSPACE_BYTES
         else WorkspaceState({})
     )
     return workspace, doc
@@ -126,7 +127,15 @@ def _add_facts(
         file["sex"] = sex.value
 
 
-def list_library(guard: PathGuard) -> Library:
+def list_library(
+    guard: PathGuard,
+    *,
+    vcf_paths: dict[str, Path] | None = None,
+    preview_allowed: Callable[[Path], bool] | None = None,
+    preview_exclude: Path | None = None,
+) -> Library:
+    preview = vcf_paths is not None
+    entry_limit = 1_000 if preview else MAX_ENTRIES
     people: dict[Path, LibraryPerson] = {}
     seen: set[Path] = set()
     pending: list[tuple[Path, int, tuple[SampleWorkspace, WorkspaceState] | None]] = [
@@ -135,23 +144,31 @@ def list_library(guard: PathGuard) -> Library:
     ]
     entries = files = 0
     truncated = False
-    while pending and entries < MAX_ENTRIES and files < MAX_FILES:
+    while pending and entries < entry_limit and files < MAX_FILES:
         folder, depth, inherited = pending.pop()
+        if preview_exclude is not None and folder.is_relative_to(preview_exclude):
+            continue
+        if preview_allowed is not None and not preview_allowed(folder):
+            truncated = True
+            continue
         if folder in seen or not guard.allows(folder):
             continue
         seen.add(folder)
-        workspace = _workspace(folder, guard) or inherited
+        workspace = _workspace(folder, guard, read_facts=not preview) or inherited
         person_folder = workspace[0].folder if workspace else folder
         try:
             with os.scandir(folder) as listing:
                 for entry in listing:
                     entries += 1
-                    if entries > MAX_ENTRIES or files >= MAX_FILES:
+                    if entries > entry_limit or files >= MAX_FILES:
                         truncated = True
                         break
                     if not _visible(entry.name) or entry.name == WORKSPACE_FILE:
                         continue
                     path = folder / entry.name
+                    if preview_allowed is not None and not preview_allowed(path):
+                        truncated = True
+                        continue
                     try:
                         if entry.is_symlink() or (
                             os.name == "nt"
@@ -168,6 +185,8 @@ def list_library(guard: PathGuard) -> Library:
                             path
                         ):
                             continue
+                        if preview and not path.name.lower().endswith(_SUFFIXES[3][1]):
+                            continue
                         info = entry.stat(follow_symlinks=False)
                         if _linked(info) or not stat.S_ISREG(info.st_mode):
                             continue
@@ -181,9 +200,14 @@ def list_library(guard: PathGuard) -> Library:
                             size_bytes=info.st_size,
                             status="ready",
                         )
-                        if workspace:
+                        if vcf_paths is not None:
+                            if kind != "VCF":
+                                continue
+                            vcf_paths[file["id"]] = path
+                        elif workspace:
                             _add_facts(file, path, *workspace)
                     except OSError:
+                        truncated |= preview
                         continue
                     if person_folder not in people:
                         people[person_folder] = LibraryPerson(
@@ -192,6 +216,7 @@ def list_library(guard: PathGuard) -> Library:
                     people[person_folder]["files"].append(file)
                     files += 1
         except OSError:
+            truncated |= preview
             continue
     for person in people.values():
         person["files"].sort(key=lambda file: (file["name"].casefold(), file["id"]))
@@ -202,22 +227,33 @@ def list_library(guard: PathGuard) -> Library:
     )
 
 
-def list_disks(guard: PathGuard) -> LibraryDisks:
+def list_disks(
+    guard: PathGuard, reservations: dict[VolumeKey, DiskAmount], unspecified: DiskAmount
+) -> LibraryDisks:
     disks: list[LibraryDisk] = []
+    seen: set[VolumeKey] = set()
+    volumes = VolumeLookup()
     for root in guard.roots:
         if not guard.allows(root):
+            continue
+        device = volumes.of(root)
+        if device is None or device in seen:
             continue
         try:
             usage = shutil.disk_usage(root)
         except OSError:
             continue
+        seen.add(device)
+        amount = reservations.get(device, DiskAmount()) + unspecified
         disks.append(
             LibraryDisk(
                 id=_id(root),
                 name=str(root),
                 free_bytes=usage.free,
                 total_bytes=usage.total,
-                reserved_bytes=0,
+                reserved_bytes=amount.total,
+                known_reserved_bytes=amount.known,
+                unestimated_jobs=amount.unknown_jobs,
             )
         )
     return LibraryDisks(disks=disks)

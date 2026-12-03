@@ -1,0 +1,181 @@
+<script lang="ts">
+  import { untrack } from "svelte";
+  import type { Person } from "../library.ts";
+  import { text } from "../strings.ts";
+  import {
+    acceptsAlignment, alignmentKind, conversionChoices, convertRequest, outputParent,
+    validPath, validPercent, type Conversion,
+  } from "./convert.ts";
+  import ConvertRun from "./ConvertRun.svelte";
+  import ConversionVerification from "./ConversionVerification.svelte";
+  import { runKey, type ConvertSubmission, type JobStatus } from "./convert-jobs.ts";
+  import { isWholeAlignmentConversion, keepFollowUpVisible, type FollowUp } from "./verification.ts";
+  import { verificationText } from "./verification-copy.ts";
+  import "./guided.css";
+
+  let { person, submissions, trackConversion, followUps }: {
+    person?: Person; submissions: Map<string, ConvertSubmission>;
+    trackConversion: (key: string, id: string, status?: JobStatus) => void;
+    followUps: Map<string, FollowUp>;
+  } = $props();
+  const fieldId = $props.id();
+  const sourceFiles = $derived((person?.files ?? []).filter((file) =>
+    file.status === "ready" && file.path && validPath(file.path) && acceptsAlignment(file.path)));
+  let source = $state("");
+  const assignedFile = $derived(sourceFiles.find((file) => file.path === source));
+  const input = $derived(person ? assignedFile?.path ?? "" : source);
+  const kind = $derived(alignmentKind(input));
+
+  let selected = $state<Conversion>();
+  const choices = $derived(conversionChoices(input));
+  const choice = $derived(choices.find((item) => item.op === selected) ?? choices[0]);
+  let referenceOverride = $state<{ input: string; path: string }>();
+  const reference = $derived(referenceOverride?.input === input ? referenceOverride.path : "");
+  let outdir = $state("");
+  let version = $state("");
+  let percent = $state<number | undefined>(10);
+  let threadsText = $state("");
+  const threads = $derived(threadsText === "" ? undefined : /^\d+$/.test(threadsText) ? Number(threadsText) : NaN);
+  const params = $derived(convertRequest({ input, op: choice?.op, reference, outdir, version, percent, threads }));
+  const heading = $derived(person && kind ? `Convert ${person.name}’s ${kind}` : text.convert);
+  const outputHint = $derived(validPath(input) ? outputParent(input) : "");
+  const submission = $derived(choice && submissions.get(runKey(input, choice.op)));
+  const completedId = $derived(submission?.state === "submitted" && submission.status === "succeeded" ? submission.id : undefined);
+  const followUpLocked = $derived(Boolean(completedId && keepFollowUpVisible(completedId, followUps)));
+
+  $effect(() => {
+    const first = sourceFiles[0]?.path;
+    if (first && !untrack(() => source)) source = first;
+  });
+</script>
+
+<article class="guided convert">
+  <header>
+    {#if person}<a class="back" href={`#person/${encodeURIComponent(person.id)}`}>{person.name}</a>{/if}
+    <h1>{heading}</h1>
+    <p>Make a new file from your reads in another format, or keep a subset in a separate file. Converting does not move the original.</p>
+  </header>
+
+  <section class="convert-source" aria-label="Source file">
+    {#if person && !sourceFiles.length}
+      <p>There’s no ready BAM or CRAM assigned to this person.</p>
+    {:else if person}
+      <label class="convert-path">From
+        <select value={input} onchange={(event) => {
+          source = event.currentTarget.value;
+          referenceOverride = undefined;
+        }}>
+          {#if !assignedFile}<option value="" disabled>Choose an assigned file</option>{/if}
+          {#each sourceFiles as file (file.id)}
+            <option value={file.path}>{file.tag} · {file.name}</option>
+          {/each}
+        </select>
+      </label>
+      {#if assignedFile?.build || assignedFile?.ref}
+        <p class="guided-note">{[assignedFile.build, assignedFile.ref].filter(Boolean).join(" · ")}</p>
+      {/if}
+    {:else}
+      <label class="convert-path">From
+        <input type="text" bind:value={source} placeholder="/path/to/sample.bam" spellcheck="false" autocomplete="off"
+          aria-describedby={`${fieldId}-source-hint`} aria-invalid={Boolean(input && (!kind || !validPath(input)))}
+          oninput={() => { referenceOverride = undefined; }}>
+      </label>
+      <p class="guided-note" id={`${fieldId}-source-hint`}>Enter the absolute path to a local BAM or CRAM.</p>
+    {/if}
+    {#if person}<a class="back" href="#convert">Use a different file</a>{/if}
+  </section>
+
+  {#if choice && validPath(input)}
+    <fieldset>
+      <legend>Convert to</legend>
+      <div class="sheet guided-choices">
+        {#each choices as item (item.op)}
+          <label class="guided-choice">
+            <input type="radio" name="conversion" value={item.op} checked={item.op === choice.op} onchange={() => { selected = item.op; }}>
+            <strong>{item.label}</strong><small>{item.detail}</small>
+          </label>
+        {/each}
+      </div>
+    </fieldset>
+
+    {#if choice.op === "extract/bam-subset"}
+      <div class="convert-subset">
+        <label>Reads to keep (%)
+          <input type="number" min="0.01" max="99.99" step="any" bind:value={percent}
+            aria-describedby={`${fieldId}-percent-hint`} aria-invalid={!validPercent(percent)}>
+        </label>
+        <small id={`${fieldId}-percent-hint`}>Enter 0.01 to 99.99. The number of reads kept will vary.</small>
+      </div>
+    {/if}
+
+    <details class="guided-more">
+      <summary>What changes when you convert?</summary>
+      <p>CRAM stores aligned reads more compactly and requires the exact reference to open. FASTQ keeps sequence and quality, not map positions or read groups. It writes matched mates and a separate file for unpaired reads; reads marked as paired whose mate is missing are left out.</p>
+      <p>Unaligned BAM keeps read groups but removes alignments. Converting doesn’t change the genome build. To move to another build, realign instead.</p>
+    </details>
+
+    <section aria-labelledby={`${fieldId}-original`}>
+      <h2 id={`${fieldId}-original`}>The original {kind} afterwards</h2>
+      <div class="sheet convert-original">
+        <strong>{verificationText.keep}</strong>
+        <p>{verificationText.ineligible[choice.op] ?? verificationText.keepBoth}</p>
+      </div>
+    </section>
+
+    <details class="guided-more">
+      <summary>More options</summary>
+      <div class="guided-fields">
+        <label>Reference
+          <input type="text" value={reference} placeholder="Use the server’s reference"
+            spellcheck="false" aria-invalid={Boolean(reference && !validPath(reference))}
+            oninput={(event) => { referenceOverride = { input, path: event.currentTarget.value }; }}>
+        </label>
+        <p class="guided-note">An absolute path to the exact reference FASTA or its library folder. Nothing is downloaded by this task.</p>
+        {#if choice.op === "bam/to-cram"}
+          <label>CRAM version <select bind:value={version}>
+            <option value="">Use server default</option><option>2.1</option><option>3.0</option><option>3.1</option>
+          </select></label>
+        {/if}
+        <label>Threads
+          <input type="text" inputmode="numeric" bind:value={threadsText} placeholder="Server default"
+            aria-invalid={threads !== undefined && (!Number.isSafeInteger(threads) || threads < 1)}>
+        </label>
+        <label>Save under
+          <input type="text" bind:value={outdir} placeholder={outputHint} spellcheck="false"
+            aria-invalid={Boolean(outdir && !validPath(outdir))}>
+        </label>
+        <p class="guided-note">Each run gets its own folder under this absolute path. Leave blank for WGSEv6 beside the source.</p>
+      </div>
+    </details>
+  {/if}
+
+  {#if choice && validPath(input)}
+    <div class="guided-action">
+      <div><strong>{choice.label}</strong><br><small>Converting keeps the original.</small></div>
+      {#key JSON.stringify([input, choice.op])}
+        <ConvertRun {input} op={choice.op} {params} {submissions} {trackConversion} {followUpLocked} />
+      {/key}
+    </div>
+    {#if completedId && isWholeAlignmentConversion(choice.op)}
+      {#key completedId}
+        <ConversionVerification conversionId={completedId} {followUps} />
+      {/key}
+    {/if}
+  {/if}
+</article>
+
+<style>
+  .convert { display: grid; gap: 14px; }
+  header p { margin: 6px 0 0; }
+  .convert-source { border-top: 1px solid var(--c-border); padding-top: 10px; }
+  .convert-source p { margin-block: 4px; }
+  .convert-source .back { margin: 6px 0 0; }
+  .convert-path, .convert-subset label { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 14px; }
+  .convert-subset small { display: block; margin-top: 4px; }
+  .guided-choice { min-height: 43px; }
+  .convert-original { padding: 8px 12px; }
+  .convert-original p { margin: 2px 0 0; font-size: 13px; }
+  .guided-fields input[type="text"] { flex-grow: 0.6; }
+  .guided-fields p { margin: 0 0 6px; }
+  .convert input[aria-invalid="true"] { border-color: var(--c-warn-border); }
+</style>

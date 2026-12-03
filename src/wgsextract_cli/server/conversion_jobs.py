@@ -10,7 +10,7 @@ from wgsextract_cli.api._specs._server_bam import REMOVE, VERIFY
 from wgsextract_cli.core.conversion_evidence import CONVERSION_OPS
 
 from .job_record import Job
-from .operations import RequestError
+from .operations import REFERENCE_REMOVAL, RequestError
 
 
 class ConversionJobs:
@@ -20,10 +20,10 @@ class ConversionJobs:
 
     def reserve(self, job: Job, *, busy: bool) -> None:
         """Called under the job manager lock, including for queries."""
-        removal = job.op == REMOVE
+        removal = job.op in (REMOVE, REFERENCE_REMOVAL)
         if self._removal or (removal and busy):
             raise RequestError(
-                409, "in_use", "Source removal requires an idle job server."
+                409, "in_use", "Guarded removal requires an idle job server."
             )
         if removal:
             self._removal = job.id

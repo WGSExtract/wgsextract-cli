@@ -27,27 +27,22 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Literal, TextIO, cast
 
-from wgsextract_cli.api._params import with_config_defaults
 from wgsextract_cli.api._specs._server_bam import REMOVE
 from wgsextract_cli.core.file_lock import exclusive_lock
 from wgsextract_cli.core.utils import WGSExtractError
 from wgsextract_cli.core.workspace_activity import WorkspaceLease, hold_workspace
 
+from . import job_paths
 from .conversion_jobs import ConversionJobs
+from .disk_reservations import ReservationLedger, estimate_job_disk
 from .job_admission import job_admission
-from .job_history import JobHistory
-from .job_paths import require_output_folder, write_folders
+from .job_history import JobHistory, Listing, merge_listings
 from .job_record import FINISHED, Job, JobSnapshot, read_record, save_record
 from .job_record import job_timestamp as _now
 from .job_record import write_private_json as write_private_json
-from .operations import (
-    Operation,
-    RequestError,
-    expand_paths,
-    params_from_json,
-)
+from .operations import REFERENCE_REMOVAL, Operation, RequestError, find
 from .shutdown import ServerShutdown, WorkspaceCleanup
-from .transport import JobError, JobEvent, JobProgress, JobSummary, Status
+from .transport import JobDetail, JobError, JobEvent, JobProgress, JobSummary, Status
 from .worker_process import discard_worker, release_worker, spawn_worker, stop_worker
 
 MAX_FINISHED_JOBS = 128
@@ -69,8 +64,8 @@ class _Worker:
 class JobManager:
     """Starts, tracks and cancels jobs. Thread-safe.
 
-    Queries start at once; at most ``max_jobs`` other jobs run at a time and
-    the rest wait in order. Jobs writing to the same folder run one at a time,
+    Queries start at once; analysis and downloads have independent limits.
+    Jobs writing to the same folder run one at a time across lanes,
     since commands save fixed file names there. One manager owns a job folder
     at a time (an exclusive lock), so no two servers share their jobs.
     """
@@ -81,6 +76,7 @@ class JobManager:
         *,
         config_path: Path | None,
         max_jobs: int = 1,
+        max_downloads: int = 3,
         debug: bool = False,
         default_outdir: str | None = None,
         allowed: Iterable[str | os.PathLike[str]] | None = None,
@@ -96,6 +92,7 @@ class JobManager:
         self.default_outdir = default_outdir
         self.config_path = config_path
         self.max_jobs = max(1, max_jobs)
+        self.max_downloads = max(1, max_downloads)
         self.debug = debug
         self.card = card  # each job's result card; None: as config.toml says
         self.network = network
@@ -116,6 +113,7 @@ class JobManager:
         self._launchers: set[str] = set()
         # Folders each queued or running job writes in, for _pump.
         self._writes: dict[str, frozenset[str]] = {}
+        self.disk_reservations = ReservationLedger()
         self._workspace_leases: dict[str, WorkspaceLease] = {}
         self._finishing: set[str] = set()
         self._cancelling: set[str] = set()
@@ -187,19 +185,21 @@ class JobManager:
                     self._lock.notify_all()
 
     def summaries(self, status: str | None = None) -> list[JobSummary]:
+        return self._list(status, Job.summary, self._history.summaries)
+
+    def details(self, status: str | None = None) -> list[JobDetail]:
+        return self._list(status, Job.detail, self._history.details)
+
+    def _list(
+        self,
+        status: str | None,
+        project: Callable[[Job], Listing],
+        history: Callable[[str | None], list[Listing]],
+    ) -> list[Listing]:
         with self._lock:
-            jobs = {job.id: job.summary() for job in self._jobs.values()}
-        if status is None or status in FINISHED:
-            # Only terminal summaries reach SQLite. They may be newer than
-            # the memory snapshot, so prefer them where the two overlap.
-            indexed = {job["id"]: job for job in self._history.summaries(status)}
-            jobs = indexed | {
-                job_id: job for job_id, job in jobs.items() if job_id not in indexed
-            }
-        return sorted(
-            (job for job in jobs.values() if status is None or job["status"] == status),
-            key=lambda job: job["created"],
-        )
+            jobs = [project(job) for job in self._jobs.values()]
+        saved = history(status) if status is None or status in FINISHED else []
+        return merge_listings(jobs, saved, status)
 
     def wait(self, job_id: str, timeout: float) -> JobSnapshot | None:
         """The job once finished, or as it is after ``timeout`` seconds."""
@@ -244,13 +244,7 @@ class JobManager:
 
     def check_job_id(self, job_id: str) -> None:
         """Reject invalid IDs and existing jobs before validating a submission."""
-        if not re.fullmatch(
-            r"[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}",
-            job_id,
-        ):
-            raise RequestError(
-                400, "invalid_job_id", "Job ID must be a lowercase UUIDv4."
-            )
+        job_paths.require_uuid4(job_id)
         with self._lock:
             self._check_memory_id(job_id)
         self._check_saved_id(job_id)
@@ -270,6 +264,8 @@ class JobManager:
         *,
         card: bool | None = None,
         job_id: str | None = None,
+        rerun_of: str | None = None,
+        approved_download_plan: str | None = None,
     ) -> JobSnapshot:
         try:
             workspace = hold_workspace()
@@ -277,7 +273,13 @@ class JobManager:
             raise RequestError(409, "workspace_busy", str(error)) from error
         with workspace.cleanup:
             return self._submit(
-                op, params, card=card, job_id=job_id, workspace=workspace
+                op,
+                params,
+                card=card,
+                job_id=job_id,
+                workspace=workspace,
+                rerun_of=rerun_of,
+                approved_download_plan=approved_download_plan,
             )
 
     def _submit(
@@ -288,32 +290,32 @@ class JobManager:
         card: bool | None,
         job_id: str | None,
         workspace: WorkspaceLease,
+        rerun_of: str | None,
+        approved_download_plan: str | None,
     ) -> JobSnapshot:
         if job_id is not None:
             self.check_job_id(job_id)
-        effective = op.request_values(
-            with_config_defaults(params_from_json(op, params))
-        )
-        from wgsextract_cli.core.network_options import NETWORK_MODES
-
-        if self.network is not None:
-            requested = effective.get("network") or self.network
-            effective["network"] = max(self.network, requested, key=NETWORK_MODES.index)
-        if self.allow_large_download:
-            effective["allow_large_download"] = True
-        if self.default_outdir and "outdir" in effective and not params.get("outdir"):
-            effective["outdir"] = self.default_outdir
         job = Job(
             id=job_id
             or time.strftime("%Y%m%d-%H%M%S-", time.gmtime()) + secrets.token_hex(3),
             op=op.name,
             kind=op.kind,
             # Locks and workers see the folders the path checks approved.
-            params=expand_paths(op, effective),
+            params=job_paths.submission_values(
+                op,
+                params,
+                allowed=self.allowed,
+                network=self.network,
+                allow_large_download=self.allow_large_download,
+                rerun=rerun_of is not None,
+                default_outdir=self.default_outdir,
+            ),
             card=card,
+            rerun_of=rerun_of,
+            approved_download_plan=approved_download_plan,
         )
-        require_output_folder(op, job.params, self.default_outdir)
-        folders = write_folders(op, job.params, self.default_outdir)
+        job_paths.require_output_folder(op, job.params, self.default_outdir)
+        folders = job_paths.write_folders(op, job.params, self.default_outdir)
         with self._lock:
             self._check_memory_id(job.id)
             self._conversions.reserve(
@@ -322,7 +324,9 @@ class JobManager:
             self._submitting.add(job.id)
         try:
             self._conversions.prepare(job, self._get)
-            workspace.cleanup.enter_context(job_admission(exclusive=job.op == REMOVE))
+            workspace.cleanup.enter_context(
+                job_admission(exclusive=job.op in (REMOVE, REFERENCE_REMOVAL))
+            )
             self._check_saved_id(job.id)
             with self._lock:
                 self._lock.wait_for(
@@ -506,17 +510,20 @@ class JobManager:
 
     def _pump(self) -> None:
         active = [self._jobs[i] for i in self._active if self._jobs[i].kind != "query"]
+        counts = Counter(job.is_download for job in active)
+        limits = {False: self.max_jobs, True: self.max_downloads}
         busy = set().union(*(self._writes.get(job.id, ()) for job in active))
         for job_id in list(self._queue):
-            if len(active) >= self.max_jobs or self._shutdown.requested.is_set():
+            if self._shutdown.requested.is_set():
                 break
             job = self._jobs[job_id]
+            lane = job.is_download
             folders = self._writes.get(job_id, frozenset())
-            if folders & busy:
+            if counts[lane] >= limits[lane] or job_paths.folders_overlap(folders, busy):
                 continue
             self._queue.remove(job_id)
             if self._start(job):
-                active.append(job)
+                counts[lane] += 1
                 busy |= folders
 
     def _start(self, job: Job) -> bool:
@@ -525,6 +532,8 @@ class JobManager:
         self._launchers.add(job.id)
         job.status = "running"
         job.started = _now()
+        if job.kind == "job":
+            self.disk_reservations.start(job.id)
         self._event(job, "status", status="running")
         try:
             threading.Thread(
@@ -542,19 +551,9 @@ class JobManager:
 
     def _launch(self, job: Job, record: dict[str, Any], workspace: str) -> None:
         """Own a worker from launch through reaping, without holding the job lock."""
-        request = {
-            "op": job.op,
-            "workspace_lease": workspace,
-            "params": job.params,
-            "conversion_evidence": job.conversion_evidence,
-            "config": str(self.config_path) if self.config_path else None,
-            "debug": self.debug,
-            "allowed": self.allowed,
-            # A server that saves nothing (read-only MCP) writes no card, whatever a job asks.
-            "card": False
-            if self.card is False
-            else (job.card if job.card is not None else self.card),
-        }
+        request = job.worker_request(
+            workspace, self.config_path, self.debug, self.allowed, self.card
+        )
         log: TextIO | None = None
         worker: _Worker | None = None
         started = False
@@ -566,6 +565,12 @@ class JobManager:
             with self._lock:
                 if self._shutdown.requested.is_set() or job.id in self._cancelling:
                     return
+                folders = self._writes[job.id]
+            if job.kind == "job":
+                budget = estimate_job_disk(
+                    find(job.op), job.params, self.default_outdir, folders
+                )
+                self.disk_reservations.publish(job.id, budget)
             log = open(self.log_path(job.id), "a", encoding="utf-8", newline="\n")  # noqa: SIM115
             phase = "start a worker"
             worker = _Worker(
@@ -769,6 +774,7 @@ class JobManager:
                 "message": error,
             }
         self._writes.pop(job.id, None)
+        self.disk_reservations.finish(job.id)
         self._unsaved[job.id] = None
         # One writer retries old failures when another job finishes.
         self._save_requested = True

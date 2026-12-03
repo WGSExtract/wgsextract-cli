@@ -60,7 +60,7 @@ def _run(request: dict[str, Any], control_in: TextIO, out: TextIO) -> int:
     from wgsextract_cli.core.config import settings
     from wgsextract_cli.core.keep_awake import keep_awake
 
-    from .operations import find, params_from_json
+    from .operations import PathGuard, find, params_from_json
 
     configure_logging(debug=bool(request.get("debug")))
     lock = threading.Lock()
@@ -115,6 +115,16 @@ def _run(request: dict[str, Any], control_in: TextIO, out: TextIO) -> int:
         )
 
     allowed = request.get("allowed")
+    origins = None
+    if approved := request.get("approved_download_plan"):
+        from .job_rerun_plan import public_download_plan
+
+        plan = public_download_plan(params, PathGuard(allowed or ()))
+        if plan["plan"] != approved:
+            raise ValueError(
+                "The public download changed before it started; review it again."
+            )
+        origins = frozenset(plan["origins"])
     scope = nullcontext() if allowed is None else read_scope.limited_to_folders(allowed)
     with (
         scope,
@@ -123,6 +133,7 @@ def _run(request: dict[str, Any], control_in: TextIO, out: TextIO) -> int:
             result_card=request.get("card"),
             server_job=True,
             conversion_evidence=request.get("conversion_evidence"),
+            public_http_origins=origins,
         ),
     ):
         boundary("start", 0.0)

@@ -25,6 +25,7 @@ from wgsextract_cli.api._params import (
     with_config_defaults,
 )
 from wgsextract_cli.api._runtime import READ_ONLY_COMMANDS
+from wgsextract_cli.api._specs._server_bam import REMOVE
 from wgsextract_cli.commands._certification import (
     Certification,
     command_certification,
@@ -36,12 +37,13 @@ from wgsextract_cli.core.remote_input import is_url
 from wgsextract_cli.core.results import CommandResult
 from wgsextract_cli.core.utils import UsageError
 
-from .transport import Error, Kind, OperationSummary
+from .transport import Error, Kind, OperationDescription, OperationSummary
 
 # Quick reads that describe a sample or the reference library; everything else
 # makes new files, takes longer or changes what is recorded about a sample, so
 # MCP offers it only with --allow-jobs.
 QUERIES = READ_ONLY_COMMANDS
+REFERENCE_REMOVAL = "ref/library-delete"
 
 
 # What follows the contig of an interval (chr1:1-100, X:1,000-): a drive
@@ -170,6 +172,17 @@ class Operation:
         if self.may_delete:
             out["destructive"] = True
         return out
+
+    def describe_http(self, allow_destructive: bool) -> OperationDescription:
+        description = OperationDescription(
+            **self.describe(),
+            command=self.command,
+            params=self.schema(),
+            destructive_allowed=allow_destructive,
+        )
+        if self.name != REMOVE:
+            description.pop("destructive_allowed")
+        return description
 
 
 def _group_modules() -> list[ModuleType]:
@@ -348,10 +361,12 @@ class PathGuard(FolderScope):
         roots: Iterable[str | os.PathLike[str]],
         *,
         allow_destructive: bool = False,
+        allow_reference_removal: bool = False,
         pathmod: Any = os.path,
     ) -> None:
         super().__init__(roots, pathmod=pathmod)
         self.allow_destructive = allow_destructive
+        self.allow_reference_removal = allow_reference_removal
 
     def check_path(self, name: str, value: str | os.PathLike[str]) -> None:
         text = os.fspath(value)
@@ -372,13 +387,33 @@ class PathGuard(FolderScope):
             )
 
     def check(self, params: Params) -> Params:
-        if params.deletes_data() and not self.allow_destructive:
+        if params.deletes_data() and not (
+            self.allow_destructive
+            or (
+                self.allow_reference_removal
+                and params.COMMAND.replace(" ", "/") == REFERENCE_REMOVAL
+            )
+        ):
             raise RequestError(
                 403,
                 "destructive",
                 f"{params.COMMAND} would delete data; the server does that only "
                 "when started with serve --allow-destructive.",
             )
+        if (
+            params.COMMAND.replace(" ", "/") == REFERENCE_REMOVAL
+            and not self.allow_destructive
+            and not getattr(params, "expected", None)
+        ):
+            raise RequestError(
+                400,
+                "usage",
+                "Confirm the current catalog entry with its removal token.",
+            )
+        return self.check_locations(params)
+
+    def check_locations(self, params: Params) -> Params:
+        """Check effective paths after the caller has authorized the operation."""
         self._check_paths(params)
         params = with_config_defaults(params, only={"outdir"})
         self._check_paths(params)

@@ -67,7 +67,9 @@ class RefGtexParams(_InLibrary, Params):
         from wgsextract_cli.core import gtex_data
 
         filled = with_config_defaults(self, only={"ref"})
-        yield from gtex_data.guarded_paths(filled.ref, filled.pairs)
+        yield from gtex_data.guarded_paths(
+            filled.ref, filled.pairs, download=self.download
+        )
 
 
 @dataclass(frozen=True, kw_only=True)

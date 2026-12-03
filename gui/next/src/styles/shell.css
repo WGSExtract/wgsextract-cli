@@ -157,7 +157,8 @@ progress[value] { appearance: none; border: 0; border-radius: var(--r-pill); bac
 progress[value]::-webkit-progress-bar { border-radius: var(--r-pill); background: var(--c-surface-3); }
 progress[value]::-webkit-progress-value { border-radius: var(--r-pill); background: var(--v2-helix); }
 progress[value]::-moz-progress-bar { border-radius: var(--r-pill); background: var(--v2-helix); }
-.disk-note { max-width: none; font-size: 12px; color: var(--c-text-3); font-variant-numeric: tabular-nums; }
+.disk-note { max-width: none; font-size: 12px; color: var(--c-text-2); font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
+ul.disk-note { padding: 0; list-style: none; }
 .settings { margin-top: 16px; }
 
 @media (max-width: 740px) {

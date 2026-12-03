@@ -15,8 +15,17 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
+from .download_jobs import is_download
 from .transport import Job as JobView
-from .transport import JobError, JobEvent, JobProgress, JobSummary, Kind, Status
+from .transport import (
+    JobDetail,
+    JobError,
+    JobEvent,
+    JobProgress,
+    JobSummary,
+    Kind,
+    Status,
+)
 
 FINISHED = frozenset({"succeeded", "failed", "cancelled", "interrupted"})
 RECORD_SCHEMA = "wgsextract.job/1"
@@ -43,12 +52,14 @@ class Job:
     progress: JobProgress | None = None
     result: dict[str, Any] | None = None
     cancel_requested: str | None = None
+    rerun_of: str | None = None
     card: bool | None = (
         None  # its result card, as the request asked; None: the server's default
     )
     server_pid: int = field(default_factory=os.getpid)
     conversion_signature: str | None = None
     conversion_evidence: dict[str, Any] | None = field(default=None, repr=False)
+    approved_download_plan: str | None = field(default=None, repr=False)
     events: deque[JobEvent] = field(
         default_factory=lambda: deque(maxlen=MAX_JOB_EVENTS), repr=False
     )
@@ -57,12 +68,41 @@ class Job:
     def done(self) -> bool:
         return self.status in FINISHED
 
+    @property
+    def is_download(self) -> bool:
+        return is_download(self.op, self.params)
+
+    def worker_request(
+        self,
+        workspace: str,
+        config: Path | None,
+        debug: bool,
+        allowed: list[str] | None,
+        card: bool | None,
+    ) -> dict[str, Any]:
+        return {
+            "op": self.op,
+            "workspace_lease": workspace,
+            "params": self.params,
+            "conversion_evidence": self.conversion_evidence,
+            "approved_download_plan": self.approved_download_plan,
+            "config": str(config) if config else None,
+            "debug": debug,
+            "allowed": allowed,
+            # A read-only MCP server writes no card, whatever the job asks.
+            "card": False
+            if card is False
+            else self.card
+            if self.card is not None
+            else card,
+        }
+
     def record(self) -> dict[str, Any]:
         """What is saved: everything but the event history."""
         data = {
             k: v
             for k, v in vars(self).items()
-            if k not in {"events", "conversion_evidence"}
+            if k not in {"events", "conversion_evidence", "approved_download_plan"}
         }
         if self.conversion_signature is None:
             data.pop("conversion_signature", None)
@@ -77,6 +117,8 @@ class Job:
         }
         if self.finished is not None:
             data["finished"] = self.finished
+        if self.is_download:
+            data["lane"] = "download"
         return data
 
     def view(self, *, full: bool = False) -> JobView:
@@ -91,6 +133,8 @@ class Job:
         }
         if full:
             data["params"] = self.params
+        if self.is_download:
+            data["lane"] = "download"
         if self.started is not None:
             data["started"] = self.started
         if self.finished is not None:
@@ -109,10 +153,45 @@ class Job:
             data["cancel_requested"] = self.cancel_requested
         if self.result is not None:
             data["result"] = self.result
+        if self.rerun_of is not None:
+            data["rerun_of"] = self.rerun_of
         return data if full else _compact_view(data)
+
+    def detail(self) -> JobDetail:
+        result = self.result or {}
+        outputs, warnings = result.get("outputs"), result.get("warnings")
+        data: JobDetail = {
+            "id": self.id,
+            "op": self.op,
+            "kind": self.kind,
+            "status": self.status,
+            "created": self.created,
+            "supports_step_resume": supports_step_resume(self.params),
+            "output_count": len(outputs) if isinstance(outputs, list) else 0,
+            "warning_count": len(warnings) if isinstance(warnings, list) else 0,
+        }
+        if self.is_download:
+            data["lane"] = "download"
+        if self.started is not None:
+            data["started"] = self.started
+        if self.finished is not None:
+            data["finished"] = self.finished
+        if self.cancel_requested is not None:
+            data["cancel_requested"] = self.cancel_requested
+        if self.rerun_of is not None:
+            data["rerun_of"] = self.rerun_of
+        if self.progress is not None:
+            data["progress"] = deepcopy(self.progress)
+        if self.error is not None:
+            data["error"] = deepcopy(self.error)
+        return data
 
     def snapshot(self) -> JobSnapshot:
         return JobSnapshot(deepcopy(self.view(full=True)), self.card)
+
+
+def supports_step_resume(params: Mapping[str, object]) -> bool:
+    return {"restart", "force_steps"} <= params.keys() and not params.get("dry_run")
 
 
 @dataclass(frozen=True)
@@ -135,8 +214,16 @@ class JobSnapshot:
         return self._data["status"]
 
     @property
+    def started(self) -> str | None:
+        return self._data.get("started")
+
+    @property
     def done(self) -> bool:
         return self.status in FINISHED
+
+    @property
+    def is_download(self) -> bool:
+        return self._data.get("lane") == "download"
 
     @property
     def params(self) -> dict[str, Any]:
@@ -183,7 +270,7 @@ def read_record(path: Path) -> Job | None:
     try:
         data = json.loads(path.read_text(encoding="utf-8"))
         data.pop("schema", None)
-        job = Job(**data)
+        job = Job(**data, rerun_of=_rerun_origin(path))
         if job.id != path.stem:
             raise ValueError("Job record ID does not match its filename.")
         return job
@@ -194,10 +281,24 @@ def read_record(path: Path) -> Job | None:
         return None
 
 
+def _rerun_origin(path: Path) -> str | None:
+    # Older servers read the job document strictly but ignore sidecars.
+    with contextlib.suppress(OSError, ValueError):
+        body = json.loads(path.with_suffix(".rerun").read_text(encoding="utf-8"))
+        if isinstance(body, dict) and isinstance(origin := body.get("id"), str):
+            return origin
+    return None
+
+
 def save_record(directory: Path, record: Mapping[str, Any]) -> None:
     path = directory / f"{record['id']}.json"
+    data = dict(record)
+    if origin := data.pop("rerun_of", None):
+        write_private_json(path.with_suffix(".rerun"), {"id": origin})
+    else:
+        path.with_suffix(".rerun").unlink(missing_ok=True)
     staged = path.with_suffix(".json.tmp")
-    staged.write_text(json.dumps(record, indent=1), encoding="utf-8", newline="\n")
+    staged.write_text(json.dumps(data, indent=1), encoding="utf-8", newline="\n")
     os.replace(staged, path)
 
 

@@ -28,6 +28,53 @@
         "error"
       ]
     },
+    "OfflineRerun": {
+      "type": "object",
+      "properties": {
+        "kind": {
+          "const": "offline"
+        }
+      },
+      "required": [
+        "kind"
+      ]
+    },
+    "DownloadRerun": {
+      "type": "object",
+      "properties": {
+        "kind": {
+          "const": "public-download"
+        },
+        "plan": {
+          "type": "string"
+        },
+        "origins": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "files": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "folders": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        }
+      },
+      "required": [
+        "kind",
+        "plan",
+        "origins",
+        "files",
+        "folders"
+      ]
+    },
     "Capabilities": {
       "type": "object",
       "properties": {
@@ -125,6 +172,49 @@
         "message"
       ]
     },
+    "DiskEstimate": {
+      "type": "object",
+      "properties": {
+        "paths": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "estimated_bytes": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "available_bytes": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "components": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "integer"
+          }
+        }
+      },
+      "required": [
+        "paths",
+        "estimated_bytes",
+        "available_bytes",
+        "components"
+      ]
+    },
     "Estimate": {
       "type": "object",
       "properties": {
@@ -188,6 +278,57 @@
           "items": {
             "type": "string"
           }
+        },
+        "disk": {
+          "anyOf": [
+            {
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/DiskEstimate"
+              }
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "threads": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "wall_time_class": {
+          "anyOf": [
+            {
+              "enum": [
+                "under_hour",
+                "one_to_four_hours",
+                "over_four_hours"
+              ]
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "unknown": {
+          "type": "array",
+          "items": {
+            "enum": [
+              "disk",
+              "memory_bytes",
+              "output_bytes",
+              "temp_bytes",
+              "download_bytes",
+              "threads",
+              "wall_time_class"
+            ]
+          }
         }
       },
       "required": [
@@ -198,7 +339,11 @@
         "output_bytes",
         "temp_bytes",
         "download_bytes",
-        "uncertainty"
+        "uncertainty",
+        "disk",
+        "threads",
+        "wall_time_class",
+        "unknown"
       ]
     },
     "Health": {
@@ -322,6 +467,19 @@
           "type": "integer"
         },
         "reserved_bytes": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "known_reserved_bytes": {
+          "type": "integer"
+        },
+        "unestimated_jobs": {
           "type": "integer"
         }
       },
@@ -330,7 +488,9 @@
         "name",
         "free_bytes",
         "total_bytes",
-        "reserved_bytes"
+        "reserved_bytes",
+        "known_reserved_bytes",
+        "unestimated_jobs"
       ]
     },
     "LibraryDisks": {
@@ -415,6 +575,85 @@
       "required": [
         "person_id",
         "file_id"
+      ]
+    },
+    "LibrarySuggestionEvidence": {
+      "type": "object",
+      "properties": {
+        "person_id": {
+          "type": "string"
+        },
+        "confidence": {
+          "const": "strong_similarity"
+        },
+        "shared_sites": {
+          "type": "integer"
+        },
+        "chromosomes": {
+          "type": "integer"
+        },
+        "relatedness": {
+          "type": "number"
+        },
+        "opposing_genotypes": {
+          "type": "integer"
+        }
+      },
+      "required": [
+        "person_id",
+        "confidence",
+        "shared_sites",
+        "chromosomes",
+        "relatedness",
+        "opposing_genotypes"
+      ]
+    },
+    "LibrarySuggestion": {
+      "type": "object",
+      "properties": {
+        "status": {
+          "enum": [
+            "match",
+            "ambiguous",
+            "no_match",
+            "insufficient_data"
+          ]
+        },
+        "reason": {
+          "anyOf": [
+            {
+              "enum": [
+                "unsupported_format",
+                "panel_unavailable",
+                "size_limit",
+                "time_limit",
+                "cancelled"
+              ]
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "compared": {
+          "type": "integer"
+        },
+        "matches": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/LibrarySuggestionEvidence"
+          }
+        },
+        "incomplete": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "status",
+        "reason",
+        "compared",
+        "matches",
+        "incomplete"
       ]
     },
     "Index": {
@@ -526,6 +765,9 @@
         "params": {
           "type": "object",
           "additionalProperties": {}
+        },
+        "destructive_allowed": {
+          "type": "boolean"
         }
       },
       "required": [
@@ -577,6 +819,9 @@
         "finished": {
           "type": "string",
           "format": "date-time"
+        },
+        "lane": {
+          "const": "download"
         }
       },
       "required": [
@@ -744,6 +989,94 @@
         }
       }
     },
+    "JobDetail": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "op": {
+          "type": "string"
+        },
+        "status": {
+          "enum": [
+            "queued",
+            "running",
+            "succeeded",
+            "failed",
+            "cancelled",
+            "interrupted"
+          ]
+        },
+        "created": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "kind": {
+          "enum": [
+            "query",
+            "job"
+          ]
+        },
+        "supports_step_resume": {
+          "type": "boolean"
+        },
+        "output_count": {
+          "type": "integer"
+        },
+        "warning_count": {
+          "type": "integer"
+        },
+        "lane": {
+          "const": "download"
+        },
+        "started": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "finished": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "cancel_requested": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "progress": {
+          "$ref": "#/$defs/JobProgress"
+        },
+        "error": {
+          "$ref": "#/$defs/JobError"
+        },
+        "rerun_of": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "id",
+        "op",
+        "status",
+        "created",
+        "kind",
+        "supports_step_resume",
+        "output_count",
+        "warning_count"
+      ]
+    },
+    "DetailedJobs": {
+      "type": "object",
+      "properties": {
+        "jobs": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/JobDetail"
+          }
+        }
+      },
+      "required": [
+        "jobs"
+      ]
+    },
     "Job": {
       "type": "object",
       "properties": {
@@ -773,6 +1106,9 @@
             "job"
           ]
         },
+        "lane": {
+          "const": "download"
+        },
         "started": {
           "type": "string",
           "format": "date-time"
@@ -801,6 +1137,9 @@
         "params": {
           "type": "object",
           "additionalProperties": {}
+        },
+        "rerun_of": {
+          "type": "string"
         }
       },
       "required": [

@@ -19,6 +19,7 @@ from typing import Any, cast
 from urllib.error import HTTPError, URLError
 from urllib.parse import urlsplit
 from urllib.request import (
+    BaseHandler,
     HTTPDefaultErrorHandler,
     HTTPErrorProcessor,
     HTTPHandler,
@@ -31,6 +32,7 @@ from urllib.request import (
 
 from wgsextract_cli.core.download_progress import CancelEvent, DownloadCancelled
 from wgsextract_cli.core.execution_context import context_thread, current
+from wgsextract_cli.core.network_policy import NetworkRestricted
 from wgsextract_cli.core.runtime import is_windows_host
 
 _POLL = 0.1
@@ -217,10 +219,34 @@ class _RedirectPolicy(HTTPRedirectHandler):
         return redirected
 
 
+class _PublicDownloadPolicy(BaseHandler):
+    def http_request(self, request: Request) -> Request:
+        parts = urlsplit(request.full_url)
+        if (
+            f"{parts.scheme}://{parts.netloc.lower()}"
+            not in (current().public_http_origins or ())
+            or request.get_method() not in {"GET", "HEAD"}
+            or request.data is not None
+            or any(
+                request.has_header(key)
+                for key in ("Authorization", "Proxy-authorization", "Cookie")
+            )
+        ):
+            raise NetworkRestricted(
+                "This request is outside the approved public download."
+            )
+        return request
+
+    https_request = http_request
+
+
 def _opener(
     http: HTTPHandler, https: HTTPSHandler, *, allow_cross_origin: bool = True
 ) -> OpenerDirector:
     opener = OpenerDirector()
+    scoped = current().public_http_origins is not None
+    if scoped:
+        opener.add_handler(_PublicDownloadPolicy())
     for handler in (
         ProxyHandler(),
         http,
