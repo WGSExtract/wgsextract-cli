@@ -32,10 +32,10 @@ from wgsextract_cli.core.file_lock import exclusive_lock
 from wgsextract_cli.core.utils import WGSExtractError
 from wgsextract_cli.core.workspace_activity import WorkspaceLease, hold_workspace
 
+from . import job_paths
 from .conversion_jobs import ConversionJobs
 from .job_admission import job_admission
 from .job_history import JobHistory, Listing, merge_listings
-from .job_paths import require_output_folder, submission_values, write_folders
 from .job_record import FINISHED, Job, JobSnapshot, read_record, save_record
 from .job_record import job_timestamp as _now
 from .job_record import write_private_json as write_private_json
@@ -302,7 +302,7 @@ class JobManager:
             op=op.name,
             kind=op.kind,
             # Locks and workers see the folders the path checks approved.
-            params=submission_values(
+            params=job_paths.submission_values(
                 op,
                 params,
                 allowed=self.allowed,
@@ -314,8 +314,8 @@ class JobManager:
             card=card,
             rerun_of=rerun_of,
         )
-        require_output_folder(op, job.params, self.default_outdir)
-        folders = write_folders(op, job.params, self.default_outdir)
+        job_paths.require_output_folder(op, job.params, self.default_outdir)
+        folders = job_paths.write_folders(op, job.params, self.default_outdir)
         with self._lock:
             self._check_memory_id(job.id)
             self._conversions.reserve(
@@ -517,7 +517,7 @@ class JobManager:
             job = self._jobs[job_id]
             lane = job.is_download
             folders = self._writes.get(job_id, frozenset())
-            if counts[lane] >= limits[lane] or folders & busy:
+            if counts[lane] >= limits[lane] or job_paths.folders_overlap(folders, busy):
                 continue
             self._queue.remove(job_id)
             if self._start(job):
