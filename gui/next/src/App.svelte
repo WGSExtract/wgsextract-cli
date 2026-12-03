@@ -9,12 +9,12 @@
   import Desktop from "./settings/Desktop.svelte";
   import Setup from "./settings/Setup.svelte";
   import Tools from "./settings/Tools.svelte";
-  import { desktop, type DesktopSettings } from "./settings/api.ts";
+  import { desktop, desktopToken, runSetup, type DesktopSettings } from "./settings/api.ts";
   import { settingsText } from "./settings/strings.ts";
   import "./settings/utility.css";
 
   type Theme = "system" | "light" | "dark";
-  const demo = import.meta.env.DEV;
+  const demo = import.meta.env.DEV && !desktopToken();
   const systemTheme = matchMedia("(prefers-color-scheme: dark)");
   let theme: Theme = $state("system");
   let systemDark = $state(systemTheme.matches);
@@ -26,6 +26,9 @@
   let loadState: "loading" | "error" | "ready" = $state("loading");
   let desktopSettings = $state<DesktopSettings>();
   let desktopError = $state(false);
+  let installing = $state(false);
+  let installError = $state(false);
+  let installStep = $state("");
   let updateError = $state(false);
   let main: HTMLElement;
   const watchers = new SvelteMap<string, () => void>();
@@ -67,6 +70,19 @@
 
   function patchDesktop(patch: Partial<DesktopSettings>) {
     if (desktopSettings) desktopSettings = { ...desktopSettings, ...patch };
+  }
+
+  async function install() {
+    if (!desktopSettings || installing) return;
+    installing = true;
+    installError = false;
+    installStep = "";
+    try { await runSetup(desktopSettings, (label) => { installStep = label; }, scope.signal); }
+    catch { if (!scope.signal.aborted) installError = true; }
+    finally {
+      if (!scope.signal.aborted) await loadDesktop();
+      installing = false;
+    }
   }
 
   async function load(showLoading = true) {
@@ -141,9 +157,11 @@
         <a href="#install">{settingsText.tools}</a>
       {:else if desktopSettings}
         {#if route === "setup"}
-          <Setup settings={desktopSettings} changed={patchDesktop} refresh={loadDesktop} />
+            <Setup settings={desktopSettings} changed={patchDesktop} {install} busy={installing} error={installError} step={installStep} />
         {:else}
-          <Desktop settings={desktopSettings} changed={patchDesktop} />
+            {#key JSON.stringify([desktopSettings.path, desktopSettings.target])}
+              <Desktop settings={desktopSettings} changed={patchDesktop} {installing} />
+            {/key}
         {/if}
       {:else if desktopError}
         <p role="alert">{settingsText.loadError}</p><button type="button" onclick={() => loadDesktop()}>{text.retry}</button>
@@ -164,7 +182,8 @@
         {/if}
       </div>
       {#if !demo}
-        <p>{text.installed}</p><a class="primary classic" href="/classic/">{text.classic}</a>
+        <p>{text.installed}</p>
+        {#if installing}<p>{settingsText.classicAfterSetup}</p>{:else}<a class="primary classic" href="/classic/">{text.classic}</a>{/if}
       {:else if loadState === "loading"}
         <p role="status">{text.loading}</p>
       {:else if loadState === "error"}

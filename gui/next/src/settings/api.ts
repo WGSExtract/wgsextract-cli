@@ -7,6 +7,7 @@ export type Network = {
 };
 export type DesktopSettings = {
   path: string;
+  target: string;
   values: { output_directory: string; temp_directory: string; keep_awake: boolean };
   workspace: string;
   bundleWorkspace: string;
@@ -19,12 +20,15 @@ export type DesktopSettings = {
   network: Network;
 };
 
-function headers(revision?: string) {
-  const token = (window as Window & { __GFC_API_TOKEN__?: string }).__GFC_API_TOKEN__
+export function desktopToken() {
+  return (window as Window & { __GFC_API_TOKEN__?: string }).__GFC_API_TOKEN__
     ?? document.querySelector<HTMLMetaElement>('meta[name="gfc-api-token"]')?.content ?? "";
+}
+
+function headers(revision?: string) {
   return {
     "content-type": "application/json",
-    "x-gfc-token": token,
+    "x-gfc-token": desktopToken(),
     ...(revision !== undefined ? { "x-wgse-workspace-revision": revision } : {}),
   };
 }

@@ -47,6 +47,7 @@ export const settingsText = {
   next: "Next",
   classic: "Classic",
   editClassic: "Move workspaces and manage all CLI settings in Classic",
+  classicAfterSetup: "You can open Classic after setup finishes.",
   save: "Save settings",
   saved: "Settings saved.",
   saveError: "Couldn’t save settings. Reload the page and try again.",

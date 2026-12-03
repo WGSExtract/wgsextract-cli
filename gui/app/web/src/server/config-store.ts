@@ -122,7 +122,9 @@ export function configSettingBindings(manifest: BundleManifest, fieldID: string)
         .map((setting) => ({ control, setting })));
 }
 export async function loadConfig(control: ControlSpec, requestedPath: string | undefined, bundleRoot: string) {
-    const filePath = configPath(control, requestedPath, bundleRoot);
+    return loadConfigAtPath(control, configPath(control, requestedPath, bundleRoot));
+}
+export async function loadConfigAtPath(control: ControlSpec, filePath: string) {
     const warnings: string[] = [];
     let values: Record<string, unknown> = {};
     try {
@@ -144,10 +146,16 @@ export async function loadConfig(control: ControlSpec, requestedPath: string | u
     };
 }
 export async function saveConfig(control: ControlSpec, requestedPath: string | undefined, values: Readonly<Record<string, unknown>>, bundleRoot: string) {
-    return withWorkspaceUse(() => saveConfigNow(control, requestedPath, values, bundleRoot));
+    return withWorkspaceUse(() => saveConfigAtPath(control, configPath(control, requestedPath, bundleRoot), values, bundleRoot));
 }
-async function saveConfigNow(control: ControlSpec, requestedPath: string | undefined, values: Readonly<Record<string, unknown>>, bundleRoot: string) {
-    const filePath = configPath(control, requestedPath, bundleRoot);
+/** The caller must resolve and check the target under the workspace guard. */
+export async function saveConfigAtPath(
+    control: ControlSpec,
+    filePath: string,
+    values: Readonly<Record<string, unknown>>,
+    bundleRoot: string,
+    checkTarget?: (target: string) => Promise<void>,
+) {
     const byKey: Record<string, unknown> = {};
     for (const setting of control.settings ?? []) {
         const key = settingKey(setting);
@@ -164,6 +172,7 @@ async function saveConfigNow(control: ControlSpec, requestedPath: string | undef
     // The CLI and other windows save this file too, including settings the editor doesn't show: merge into
     // what is there now, under the lock they all take.
     await withSettingsFileLock(filePath, async (target) => {
+        await checkTarget?.(target);
         const existing = await readOptionalFlatToml(target) ?? {};
         // Remove former names only when the editor owns their canonical setting.
         if (Object.hasOwn(byKey, "mygenomes_library")) {

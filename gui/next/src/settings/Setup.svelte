@@ -1,31 +1,18 @@
 <script lang="ts">
-  import { onDestroy } from "svelte";
   import Logo from "../logo.svg";
-  import { runSetup, type DesktopSettings } from "./api.ts";
+  import type { DesktopSettings } from "./api.ts";
   import Network from "./Network.svelte";
   import { settingsText as t } from "./strings.ts";
-  let { settings, changed, refresh }: {
-    settings: DesktopSettings; changed: (patch: Partial<DesktopSettings>) => void; refresh: () => Promise<void>;
+  let { settings, changed, install, busy, error, step }: {
+    settings: DesktopSettings;
+    changed: (patch: Partial<DesktopSettings>) => void;
+    install: () => Promise<void>;
+    busy: boolean;
+    error: boolean;
+    step: string;
   } = $props();
-  const controller = new AbortController();
-  onDestroy(() => controller.abort());
-  let busy = $state(false);
-  let error = $state(false);
-  let step = $state("");
   const status: Record<string, string> = { ok: t.completed, warning: t.warnings, failed: t.failed, running: t.running };
   const canDownload = $derived(settings.network.consent !== "pending" && settings.network.mode !== "off");
-
-  async function install() {
-    busy = true;
-    error = false;
-    step = "";
-    try { await runSetup(settings, (label) => { step = label; }, controller.signal); }
-    catch { if (!controller.signal.aborted) error = true; }
-    finally {
-      if (!controller.signal.aborted) await refresh();
-      busy = false;
-    }
-  }
 </script>
 
 <div class="utility-page">

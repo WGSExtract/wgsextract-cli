@@ -2,32 +2,40 @@
   import { desktop, type DesktopSettings } from "./api.ts";
   import Network from "./Network.svelte";
   import { settingsText as t } from "./strings.ts";
-  let { settings, changed }: { settings: DesktopSettings; changed: (patch: Partial<DesktopSettings>) => void } = $props();
-  let output = $state("");
-  let temp = $state("");
-  let awake = $state(false);
+  let { settings, changed, installing }: {
+    settings: DesktopSettings; changed: (patch: Partial<DesktopSettings>) => void; installing: boolean;
+  } = $props();
   let saving = $state(false);
   let saved = $state(false);
   let error = $state(false);
   let uiBusy = $state(false);
   let uiError = $state(false);
-  const savedValues = $derived(settings.values);
-
-  $effect(() => {
-    output = savedValues.output_directory;
-    temp = savedValues.temp_directory;
-    awake = savedValues.keep_awake;
+  const savedOutput = $derived(settings.values.output_directory);
+  const savedTemp = $derived(settings.values.temp_directory);
+  const savedAwake = $derived(settings.values.keep_awake);
+  let output = $derived(savedOutput);
+  let temp = $derived(savedTemp);
+  let awake = $derived(savedAwake);
+  const patch = $derived({
+    ...(output !== savedOutput && { output_directory: output }),
+    ...(temp !== savedTemp && { temp_directory: temp }),
+    ...(awake !== savedAwake && { keep_awake: awake }),
   });
+  const dirty = $derived(Object.keys(patch).length > 0);
 
   async function save(event: SubmitEvent) {
     event.preventDefault();
+    if (!dirty || saving) return;
     saving = true;
     saved = error = false;
-    const values = { output_directory: output.trim(), temp_directory: temp.trim(), keep_awake: awake };
-    const patch = Object.fromEntries(Object.entries(values).filter(([key, value]) => value !== settings.values[key as keyof typeof values]));
     try {
-      if (Object.keys(patch).length) await desktop("next/settings/save", { path: settings.path, values: patch }, undefined, settings.workspaceRevision);
-      changed({ values });
+      const { values: persisted } = await desktop<Pick<DesktopSettings, "values">>(
+        "next/settings/save", { path: settings.path, target: settings.target, values: patch }, undefined, settings.workspaceRevision,
+      );
+      changed({ values: persisted });
+      output = persisted.output_directory;
+      temp = persisted.temp_directory;
+      awake = persisted.keep_awake;
       saved = true;
     } catch { error = true; }
     finally { saving = false; }
@@ -56,7 +64,7 @@
           <input id="desktop-output" bind:value={output} disabled={saving}></label>
         <label class="utility-field" for="desktop-temp"><span>{t.temp}<small>{t.tempHelp}</small></span>
           <input id="desktop-temp" bind:value={temp} disabled={saving}></label>
-        <a href="/classic/">{t.editClassic}</a>
+        {#if installing}<p>{t.classicAfterSetup}</p>{:else}<a href="/classic/">{t.editClassic}</a>{/if}
       </div>
     </section>
     <section class="utility-section" aria-labelledby="jobs-title">
@@ -67,8 +75,8 @@
       </div>
     </section>
     <div class="utility-actions">
-      <button class="primary" type="submit" disabled={saving}>{t.save}</button>
-      {#if saved}<span role="status">{t.saved}</span>{/if}
+      <button class="primary" type="submit" disabled={saving || !dirty}>{t.save}</button>
+      {#if saved && !dirty}<span role="status">{t.saved}</span>{/if}
       {#if error}<span role="alert">{t.saveError}</span>{/if}
     </div>
   </form>

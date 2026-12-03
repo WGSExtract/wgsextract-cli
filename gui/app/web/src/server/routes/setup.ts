@@ -3,11 +3,11 @@ import { effectiveNetworkMode, networkAllowed } from "../../../../shared/network
 import type { LooseRecord, RunProcess } from "../../../../shared/types.js";
 import { saveBundleState } from "../bundle-state.js";
 import { isBootstrapLibrary } from "../cli-network-policy.js";
-import { HttpError } from "../errors.js";
+import { errorMessage, HttpError } from "../errors.js";
 import { streamNDJSON } from "../ndjson.js";
 import { acceptNetworkConsentForSetup, readNetworkSettings } from "../network-settings.js";
 import { wrapEmitWithEventLog } from "../setup-event-log.js";
-import { runSetup, runUninstall } from "../setup-runner.js";
+import { runSetup, runUninstall, type SetupCommandResult, type SetupEvent, type SetupSummary } from "../setup-runner.js";
 import { preferredLocales } from "./bundle.js";
 import type { PostRoutes, RequestHandlerContext } from "./context.js";
 import { readBody } from "./json.js";
@@ -62,9 +62,25 @@ async function handleStepStream(request: IncomingMessage, response: ServerRespon
             response,
             async (emit, signal) => {
                 const log = wrapEmitWithEventLog(emit);
-                const result = await runner(bundle.manifest, bundleRoot, runProcess,
-                    (event) => persist && event.type === "complete" ? undefined : log(event), bundle.labels ?? {}, signal);
-                if (persist) {
+                if (!persist) {
+                    await runner(bundle.manifest, bundleRoot, runProcess, log, bundle.labels ?? {}, signal);
+                    return;
+                }
+                const results: SetupCommandResult[] = [];
+                let started = false;
+                const forward = (event: SetupEvent) => {
+                    if (event.type === "step-start") started = true;
+                    if (event.type === "step-complete") results.push(event.result);
+                    if (event.type !== "complete") return log(event);
+                };
+                let result: SetupSummary;
+                try {
+                    result = await runner(bundle.manifest, bundleRoot, runProcess, forward, bundle.labels ?? {}, signal);
+                } catch (error) {
+                    if (!started || signal.aborted) throw error;
+                    result = { status: "failed", results, error: errorMessage(error) };
+                }
+                if (!signal.aborted) {
                     assertSetupRevision();
                     await saveBundleState({ setupRun: { ...result, completedAt: new Date().toISOString() } }, bundleRoot);
                     await log({ type: "complete", result });
