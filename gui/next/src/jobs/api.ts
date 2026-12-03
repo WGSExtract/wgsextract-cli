@@ -78,8 +78,10 @@ export function createJobsApi(demo: boolean, getToken: () => string) {
   const path = (id: string) => `/${encodeURIComponent(id)}`;
 
   async function send(suffix: string, method: string, signal?: AbortSignal, lastEventId?: number) {
+    const deadline = !signal && typeof AbortSignal.timeout === "function"
+      ? AbortSignal.timeout(20_000) : undefined;
     const response = await fetch(`${root}${suffix}`, {
-      method, signal: signal ?? AbortSignal.timeout(20_000), redirect: "error", cache: "no-store",
+      method, signal: signal ?? deadline, redirect: "error", cache: "no-store",
       headers: {
         ...(!demo ? { "x-gfc-token": getToken() } : {}),
         ...(method === "POST" ? { "content-type": "application/json" } : {}),
