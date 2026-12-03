@@ -36,6 +36,12 @@ class ScorePgsParams(DownloadParams):
         help="Catalog PGS ID; uncurated IDs carry a warning.",
         exclusive="selection",
     )
+    pgs_ids: tuple[str, ...] = param(
+        (),
+        help="Catalog PGS IDs to score together.",
+        metavar="PGS_ID",
+        exclusive="selection",
+    )
     trait: str | None = param(
         None, help="Curated trait (see docs/pgs.md).", exclusive="selection"
     )
@@ -85,6 +91,13 @@ class ScorePgsParams(DownloadParams):
             raise UsageError("--pgs-id must look like PGS000018.")
         if self.pgs_id and self.trait:
             raise UsageError("Choose --pgs-id or --trait, not both.")
+        if self.pgs_ids:
+            if self.pgs_id or self.trait:
+                raise UsageError("Use --pgs-ids without --pgs-id or --trait.")
+            if any(not re.fullmatch(r"PGS[0-9]{6}", pgs_id) for pgs_id in self.pgs_ids):
+                raise UsageError("Each --pgs-ids entry must look like PGS000018.")
+            if len(set(self.pgs_ids)) != len(self.pgs_ids):
+                raise UsageError("--pgs-ids must not contain duplicates.")
         if self.min_match is not None and (
             not math.isfinite(self.min_match) or not 0 <= self.min_match <= 1
         ):

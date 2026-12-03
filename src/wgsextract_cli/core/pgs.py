@@ -1,7 +1,7 @@
 """Local, additive, autosomal PGS sums; missing calls are never imputed.
 
-The on-disk genotype index bounds memory independently of the size of the
-VCF or scoring file. Catalog harmonization supplies coordinates, not proof
+Only scored loci and relevant overlaps are retained from the input.
+Catalog harmonization supplies coordinates, not proof
 of allele orientation; we do not guess strand flips or normalize indels.
 """
 
@@ -25,6 +25,7 @@ from http.client import HTTPException
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, TextIO
 
+from wgsextract_cli.core import pgs_sites
 from wgsextract_cli.core import reference_evidence as evidence
 from wgsextract_cli.core.atomic_output import atomic_output
 from wgsextract_cli.core.cancellable_http import http_response
@@ -40,8 +41,9 @@ if TYPE_CHECKING:
     from wgsextract_cli.core.pgs_reference import Accumulator
 
 # Reasons a variant's genotype was observed (the rest leave it missing).
-MATCHED = ("called", "confident_reference", "reference_block", "callable_reference")
+MATCHED = ("called", "confident_reference", "callable_reference")
 REFERENCE_ALTS = {".", *SYMBOLIC_REFERENCE_ALTS}
+AUTOSOMES = frozenset(str(n) for n in range(1, 23))
 DISCLAIMER = (
     "Research use only; not a diagnosis. A polygenic score is not absolute "
     "disease risk, and must not guide treatment or screening."
@@ -266,7 +268,7 @@ class ScoringFile:
                         f"{self.path.name}: non-finite weight at row {number}."
                     )
                 supported = (
-                    chrom in {str(n) for n in range(1, 23)}
+                    chrom in AUTOSOMES
                     and pos > 0
                     and effect in {"A", "C", "G", "T"}
                     and other in {"A", "C", "G", "T"}
@@ -295,6 +297,9 @@ class ScoringFile:
             "sha256": sha.hexdigest(),
             "scoring_file": str(self.path.resolve()),
         }
+
+    def sites(self) -> Iterator[tuple[str, int]]:
+        return ((v.chrom, v.pos) for v in self.variants() if v.supported)
 
 
 class IntervalIndex:
@@ -367,7 +372,6 @@ class EvidenceStates:
         self,
         gvcf: str,
         db: sqlite3.Connection,
-        positions: Iterable[tuple[str, int]],
         thresholds: Thresholds,
         reference: Reference | None = None,
         *,
@@ -389,17 +393,9 @@ class EvidenceStates:
             "CREATE TABLE evidence (chrom TEXT, pos INTEGER, state TEXT, "
             "PRIMARY KEY (chrom, pos)) WITHOUT ROWID"
         )
-        # Every scored position is kept, so describe() counts sites on
-        # contigs the gVCF lacks as not assessed; only the rest are read.
-        batch: list[tuple[str, int]] = []
-        for chrom, pos in positions:
-            batch.append((chrom, pos))
-            if len(batch) == 10000:
-                db.executemany(
-                    "INSERT OR IGNORE INTO evidence VALUES (?,?,NULL)", batch
-                )
-                batch.clear()
-        db.executemany("INSERT OR IGNORE INTO evidence VALUES (?,?,NULL)", batch)
+        db.execute(
+            "INSERT INTO evidence SELECT DISTINCT chrom,pos,NULL FROM score_sites"
+        )
         last = ("", 0)
         while chunk := db.execute(
             "SELECT chrom,pos FROM evidence WHERE (chrom,pos) > (?,?) "
@@ -419,6 +415,14 @@ class EvidenceStates:
             )
             checkpoint()
         db.commit()
+        self.site_states: dict[int, Counter[str]] = {}
+        for score_index, state, n in db.execute(
+            "SELECT score, state, count(*) FROM score_sites JOIN evidence USING (chrom, pos) "
+            "GROUP BY score, state"
+        ):
+            self.site_states.setdefault(score_index, Counter())[
+                state or evidence.State.NOT_ASSESSED.value
+            ] += n
 
     def state(self, chrom: str, pos: int) -> evidence.State:
         row = self.db.execute(
@@ -426,48 +430,54 @@ class EvidenceStates:
         ).fetchone()
         return evidence.State(row[0]) if row and row[0] else evidence.State.NOT_ASSESSED
 
-    def describe(self, origin: str) -> dict[str, Any]:
+    def describe(self, origin: str, score_index: int) -> dict[str, Any]:
         """Where the evidence came from, and the states of the scored sites."""
         provenance = self.provenance
-        counts: Counter[str] = Counter()
-        for state, n in self.db.execute(
-            "SELECT state, count(*) FROM evidence GROUP BY state"
-        ):
-            counts[state or evidence.State.NOT_ASSESSED.value] += n
         return {
             "file": self.path,
             "origin": origin,
             "engine": provenance.engine if provenance else None,
             "quality_model": self.quality_model,
-            "site_states": dict(counts),
+            "site_states": dict(self.site_states.get(score_index, {})),
         }
 
 
 class Genotypes:
     def __init__(
-        self, vcf: Path, database: Path, sample: str | None, build: str
+        self,
+        vcf: Path,
+        database: Path,
+        sample: str | None,
+        build: str,
+        scores: Iterable[ScoringFile],
     ) -> None:
         self.db = sqlite3.connect(database)
+        self._indexed = False
         try:
-            self._load(vcf, sample, build, database.parent)
+            self.db.execute("PRAGMA journal_mode=OFF")
+            self.db.execute("PRAGMA synchronous=OFF")
+            self._load(vcf, sample, build, database.parent, scores)
         except BaseException:
             self.db.close()
             raise
 
-    def _load(self, vcf: Path, sample: str | None, build: str, work: Path) -> None:
+    def _load(
+        self,
+        vcf: Path,
+        sample: str | None,
+        build: str,
+        work: Path,
+        scores: Iterable[ScoringFile],
+    ) -> None:
         from wgsextract_cli.core.vcf_samples import (
             header_samples,
             sample_file_args,
             vcf_sample_index,
         )
 
-        self.db.execute("PRAGMA journal_mode=OFF")
-        self.db.execute("PRAGMA synchronous=OFF")
         self.db.execute(
-            "CREATE TABLE calls (chrom TEXT, pos INTEGER, end INTEGER, ref TEXT, alt TEXT, gt TEXT, filter TEXT)"
+            "CREATE TABLE calls (chrom TEXT, pos INTEGER, ref TEXT, alt TEXT, gt TEXT, filter TEXT)"
         )
-        # Build incrementally, avoiding an external index sort in OS temp.
-        self.db.execute("CREATE INDEX locus ON calls(chrom,pos)")
         read = run_command(
             ["bcftools", "view", "-h", str(vcf)], capture_output=True, check=False
         )
@@ -480,15 +490,23 @@ class Genotypes:
         samples = header_samples(header)
         self.sample = samples[vcf_sample_index(samples, sample, path=vcf)]
         check_build(header_contig_lengths(header), build, "VCF")
-        self.has_blocks = False
+        positions = pgs_sites.load(self.db, (scoring.sites() for scoring in scores))
         # A gVCF of only single-base reference records (ALT ".") is known by
         # its header: WGS Extract's reference-evidence line or GATK's bands.
         self.is_gvcf = evidence.header_declares_gvcf(header)
+        blocked: dict[str, list[tuple[int, int]]] = {}
+        variants: dict[str, list[tuple[int, int]]] = {}
+        if self.is_gvcf and not positions:
+            self.blocked = self.spanning_variants = IntervalIndex({})
+            return
         command = [
             "bcftools",
             "query",
             "--allow-undef-tags",
             *sample_file_args(work, self.sample),
+            *pgs_sites.region_args(
+                vcf, work, positions, header, declared_gvcf=self.is_gvcf
+            ),
             "-f",
             "%CHROM\t%POS\t%INFO/END\t%REF\t%ALT\t[%GT\t%FT]\t%FILTER\n",
             str(vcf),
@@ -496,44 +514,48 @@ class Genotypes:
         with popen(command, stdout=subprocess.PIPE, text=True) as process:
             assert process.stdout is not None
             batch = []
-            for line in process.stdout:
-                chrom, pos, end, ref, alt, gt, sample_filter, filt = line.rstrip(
+            for n, line in enumerate(process.stdout):
+                if n % 10000 == 0:
+                    checkpoint()
+                chrom, raw_pos, end, ref, alt, gt, sample_filter, filt = line.rstrip(
                     "\n"
                 ).split("\t")
+                pos = int(raw_pos)
+                end_pos = max(int(end) if end != "." else pos, pos + len(ref) - 1)
+                if not self.is_gvcf and (
+                    (alt == "." and end_pos > pos)
+                    or (
+                        "<" in alt
+                        and any(a in SYMBOLIC_REFERENCE_ALTS for a in alt.split(","))
+                    )
+                ):
+                    self.is_gvcf = True
+                chrom = chrom.removeprefix("chr")
+                sites = positions.get(chrom)
+                if sites is None:
+                    continue
+                i = bisect.bisect_left(sites, pos)
+                if i == len(sites) or sites[i] > end_pos:
+                    continue
                 if sample_filter not in (".", "PASS"):
                     filt = sample_filter
-                end_pos = max(
-                    int(end) if end != "." else int(pos), int(pos) + len(ref) - 1
-                )
-                self.has_blocks |= end_pos > int(pos)
-                self.is_gvcf |= any(
-                    a in SYMBOLIC_REFERENCE_ALTS for a in alt.split(",")
-                ) or (alt == "." and end_pos > int(pos))
-                batch.append(
-                    (chrom.removeprefix("chr"), int(pos), end_pos, ref, alt, gt, filt)
-                )
+                if end_pos > pos:
+                    interval = (pos - 1, end_pos)
+                    if not (gt in ("0/0", "0|0") and filt in (".", "PASS")):
+                        blocked.setdefault(chrom, []).append(interval)
+                    if _carries_variant(alt, gt):
+                        variants.setdefault(chrom, []).append(interval)
+                if sites[i] == pos:
+                    batch.append((chrom, pos, ref, alt, gt, filt))
                 if len(batch) == 10000:
-                    self.db.executemany(
-                        "INSERT INTO calls VALUES (?,?,?,?,?,?,?)", batch
-                    )
+                    self.db.executemany("INSERT INTO calls VALUES (?,?,?,?,?,?)", batch)
                     batch.clear()
-                    checkpoint()
-            self.db.executemany("INSERT INTO calls VALUES (?,?,?,?,?,?,?)", batch)
+            self.db.executemany("INSERT INTO calls VALUES (?,?,?,?,?,?)", batch)
         if process.returncode:
             raise WGSExtractError(
                 f"bcftools query failed (exit {process.returncode}); no score was produced."
             )
         self.db.commit()
-        blocked: dict[str, list[tuple[int, int]]] = {}
-        variants: dict[str, list[tuple[int, int]]] = {}
-        for chrom, pos, end, alt, gt, filt in self.db.execute(
-            "SELECT chrom,pos,end,alt,gt,filter FROM calls WHERE end>pos"
-        ):
-            interval = (pos - 1, end)  # VCF inclusive to BED half-open.
-            if not (gt in ("0/0", "0|0") and filt in (".", "PASS")):
-                blocked.setdefault(chrom, []).append(interval)
-            if _carries_variant(alt, gt):
-                variants.setdefault(chrom, []).append(interval)
         self.blocked = IntervalIndex(blocked)
         # With reference evidence, only a called variant spanning a site
         # blocks it; the classifier judges reference, no-call and filtered
@@ -570,6 +592,9 @@ class Genotypes:
         blocking = self.blocked if states is None else self.spanning_variants
         if blocking.contains(chrom, pos):
             return None, "overlapping_nonreference"
+        if not self._indexed:
+            self.db.execute("CREATE INDEX locus ON calls(chrom,pos)")
+            self._indexed = True
         rows = self.db.execute(
             "SELECT ref,alt,gt,filter FROM calls WHERE chrom=? AND pos=?", (chrom, pos)
         ).fetchall()
@@ -611,19 +636,6 @@ class Genotypes:
         if states is not None:
             return self._evidence_reference(variant, states, reference, None)
         reason = "confident_reference" if confident is not None else ""
-        if not reason and self.has_blocks:
-            block = self.db.execute(
-                "SELECT end,alt,gt,filter FROM calls WHERE chrom=? AND pos<? ORDER BY pos DESC LIMIT 1",
-                (chrom, pos),
-            ).fetchone()
-            if (
-                block
-                and block[0] >= pos
-                and block[1] in ("<NON_REF>", "<*>")
-                and block[2] in ("0/0", "0|0")
-                and block[3] in (".", "PASS")
-            ):
-                reason = "reference_block"
         if reason and reference is not None:
             base = reference.base(chrom, pos)
             if base in {variant.effect, variant.other}:

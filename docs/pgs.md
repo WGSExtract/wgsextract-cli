@@ -52,6 +52,17 @@ licence and limitations before using a score. A height score in raw score
 units is **not** height in centimetres; a disease score is **not** disease
 probability.
 
+To score multiple Catalog IDs for the same sample and build, use
+`--pgs-ids PGS000018 PGS000020` instead of `--pgs-id`. The scorer loads calls
+for their combined sites once and writes each score's usual JSON and TSV.
+The batch result lists the individual results in `details.scores`, in the
+requested order. As with individual scores, fetching uncached Catalog files
+requires `--download`.
+
+Indexed inputs with a gVCF declaration and integer `INFO/END` use scoring
+regions. Other inputs are streamed to detect reference evidence and spanning
+records correctly; off-target calls are not stored.
+
 Your own additive scoring TSV (optionally gzipped) overrides Catalog selection:
 
 ```bash
