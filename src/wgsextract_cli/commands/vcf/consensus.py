@@ -7,7 +7,9 @@ from pathlib import Path
 
 from wgsextract_cli.api._runtime import checkpoint
 from wgsextract_cli.api.vcf_specs.files import VcfToFastaParams
+from wgsextract_cli.core.alignment.metadata import get_bam_header
 from wgsextract_cli.core.atomic_output import publish_output_set
+from wgsextract_cli.core.chromosomes import match_chromosome_name
 from wgsextract_cli.core.dependency_checks import (
     log_dependency_info,
     verify_dependencies,
@@ -15,7 +17,10 @@ from wgsextract_cli.core.dependency_checks import (
 from wgsextract_cli.core.messages import LOG_MESSAGES
 from wgsextract_cli.core.paths import absolute_path
 from wgsextract_cli.core.ref_library.assets import input_stem
-from wgsextract_cli.core.ref_library.resolver import ReferenceLibrary
+from wgsextract_cli.core.ref_library.resolver import (
+    ReferenceLibrary,
+    header_contig_lengths,
+)
 from wgsextract_cli.core.results import current_result, warn
 from wgsextract_cli.core.temp_directory import scratch_parent
 from wgsextract_cli.core.utils import (
@@ -26,10 +31,9 @@ from wgsextract_cli.core.utils import (
     run_pipeline,
 )
 from wgsextract_cli.core.variant_files import (
-    check_vcf_build,
+    check_header_build,
     chromosome_rename_mapping,
     ensure_vcf_prepared,
-    match_chromosome_name,
     vcf_index_chromosomes,
     verify_paths_exist,
 )
@@ -87,7 +91,7 @@ def _reference_region(region: str, lengths: dict[str, int]) -> str:
 
 def _prepare_vcf(
     vcf: str,
-    contigs: list[str],
+    lengths: dict[str, int],
     region: str | None,
     sample: str | None,
     gvcf: bool,
@@ -102,8 +106,32 @@ def _prepare_vcf(
     ``.``, the only form ``bcftools consensus`` accepts, and drops the unused
     symbolic allele from variant records.
     """
+    header = get_bam_header(vcf)
     vcf_contigs = vcf_index_chromosomes(vcf)
-    mapping = chromosome_rename_mapping(vcf_contigs, contigs)
+    declared = header_contig_lengths(header)
+    contigs = list(lengths)
+    mapping = chromosome_rename_mapping(
+        vcf_contigs,
+        contigs,
+        source_lengths=declared,
+        target_lengths=lengths,
+    )
+    renames = dict(mapping)
+    declared_only = {
+        chrom: alias
+        for chrom in declared.keys() - set(vcf_contigs)
+        if (alias := match_chromosome_name(chrom, lengths))
+    }
+    check_header_build(header, lengths, "--ref", renames=renames | declared_only)
+    sources: dict[str, str] = {}
+    for chrom in vcf_contigs:
+        target = renames.get(chrom, chrom)
+        if target in lengths:
+            if target in sources:
+                raise WGSExtractError(
+                    f"VCF contig aliases {sources[target]} and {chrom} both map to {target}."
+                )
+            sources[target] = chrom
 
     view = ["bcftools", "view", "--threads", threads]
     if region:
@@ -115,10 +143,12 @@ def _prepare_vcf(
         contig, start, end = (
             (region, 1, None) if region in contigs else region_coordinates(region)
         )
-        vcf_contig = match_chromosome_name(contig, vcf_contigs) or contig
+        vcf_contig = sources.get(contig, contig)
         view += ["--regions", format_region(vcf_contig, start, end, brace_contigs=True)]
     else:
-        shared = [c for c in vcf_contigs if match_chromosome_name(c, contigs)]
+        shared = [
+            chrom for chrom in vcf_contigs if renames.get(chrom, chrom) in lengths
+        ]
         if not shared:
             raise WGSExtractError("None of the VCF's contigs are in the reference.")
         if len(shared) < len(vcf_contigs):
@@ -341,8 +371,6 @@ def run_to_fasta(params: VcfToFastaParams) -> None:
         )
 
     lengths = _reference_lengths(ref)
-    check_vcf_build(input_vcf, lengths, "--ref")
-    contigs = list(lengths)
     region = _reference_region(params.region, lengths) if params.region else None
     include = None if params.include_filtered else _PASSING
     consensus_cmd = ["bcftools", "consensus", *HAPLOTYPE_OPTIONS[params.haplotype]]
@@ -373,7 +401,7 @@ def run_to_fasta(params: VcfToFastaParams) -> None:
             ) as w:
                 vcf = _prepare_vcf(
                     input_vcf,
-                    contigs,
+                    lengths,
                     region,
                     sample if len(samples) > 1 else None,
                     gvcf,

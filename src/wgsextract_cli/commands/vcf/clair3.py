@@ -17,7 +17,11 @@ from wgsextract_cli.core.alignment.cram_staging import (
     stage_cram30,
     staging_bytes,
 )
-from wgsextract_cli.core.alignment.metadata import get_bam_header
+from wgsextract_cli.core.alignment.metadata import (
+    get_bam_header,
+    read_group_samples,
+    read_groups,
+)
 from wgsextract_cli.core.alignment.samtools_commands import alignment_index
 from wgsextract_cli.core.command_messages.vcf import LOG_MESSAGES
 from wgsextract_cli.core.config import settings
@@ -67,7 +71,6 @@ from wgsextract_cli.core.space_free_paths import (
 )
 from wgsextract_cli.core.temp_directory import move_file, scratch_directory
 from wgsextract_cli.core.tool_catalog import clair3_host_supported
-from wgsextract_cli.core.ultima import read_groups
 from wgsextract_cli.core.utils import UsageError, WGSExtractError, run_command
 from wgsextract_cli.core.vcf_output import publish_called_vcf
 
@@ -285,7 +288,7 @@ def needs_cram30_staging(version: tuple[int, ...] | None) -> bool:
 
 def sample_name(header: str, reads: str) -> str:
     """The reads' @RG SM (Clair3 would otherwise write "SAMPLE")."""
-    samples = {group["SM"] for group in read_groups(header) if group.get("SM")}
+    samples = set(read_group_samples(header))
     if len(samples) > 1:
         raise WGSExtractError(
             f"The read groups name several samples ({', '.join(sorted(samples))}); "

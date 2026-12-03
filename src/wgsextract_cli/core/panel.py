@@ -17,6 +17,7 @@ from importlib import resources
 from pathlib import Path
 
 from wgsextract_cli.core.builds import build_from_chr1_length
+from wgsextract_cli.core.chromosomes import match_chromosome_name
 from wgsextract_cli.core.panel_presets import PRESETS, preset_genes
 from wgsextract_cli.core.utils import UsageError
 
@@ -228,9 +229,7 @@ def reference_contigs(
     names: dict[str, str] = {}
     differ: list[str] = []
     for chrom, length in notes.contigs.items():
-        bare = chrom.removeprefix("chr")
-        options = ["chrM", "MT", "chrMT", "M"] if bare == "M" else [chrom, bare]
-        match = next((n for n in options if n in fai_lengths), None)
+        match = match_chromosome_name(chrom, fai_lengths)
         if match is None:
             continue
         names[chrom] = match

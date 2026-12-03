@@ -32,13 +32,14 @@ from wgsextract_cli.api._cli import cli_handler
 from wgsextract_cli.api.vcf_specs.files import VcfImputeParams
 from wgsextract_cli.core import imputation_panel
 from wgsextract_cli.core.alignment.memory import available_memory
-from wgsextract_cli.core.alignment.metadata import get_bam_header
+from wgsextract_cli.core.alignment.metadata import get_bam_header, read_group_samples
 from wgsextract_cli.core.alignment.samtools_commands import (
     alignment_index,
     parse_memory,
 )
 from wgsextract_cli.core.artifact_facts import index_paths
 from wgsextract_cli.core.atomic_output import safe_output
+from wgsextract_cli.core.chromosomes import has_chr_prefix, strip_chr_prefix
 from wgsextract_cli.core.dependency_checks import (
     log_dependency_info,
     verify_dependencies,
@@ -61,7 +62,6 @@ from wgsextract_cli.core.resource_estimates import (
 )
 from wgsextract_cli.core.results import Scalar, current_result, warn
 from wgsextract_cli.core.temp_directory import scratch_parent
-from wgsextract_cli.core.ultima import read_groups
 from wgsextract_cli.core.utils import (
     ToolExecutionError,
     UsageError,
@@ -135,7 +135,7 @@ def _check_contigs(
 
 
 def _reads_sample(header: str, reads: str) -> str:
-    names = {g["SM"] for g in read_groups(header) if g.get("SM")}
+    names = set(read_group_samples(header))
     if len(names) > 1:
         raise UsageError(
             f"The reads hold several samples ({', '.join(sorted(names))}); "
@@ -343,7 +343,7 @@ def _beagle(
     lengths = sequence_lengths(header)
     names = set(re.findall(r"^##contig=<ID=([^,>]+)", header, re.MULTILINE))
     for panel in panels:
-        for name in (panel.chrom, panel.chrom.removeprefix("chr")):
+        for name in (panel.chrom, strip_chr_prefix(panel.chrom)):
             if name in names and name not in lengths:
                 raise UsageError(
                     f"{vcf} declares {name} without a length; cannot verify GRCh38. "
@@ -351,7 +351,7 @@ def _beagle(
                     "`bcftools reheader --fai GRCh38.fa.fai` before imputing."
                 )
     rename = None
-    if not any(c.startswith("chr") for c in names):
+    if not any(has_chr_prefix(c) for c in names):
         # Chip VCFs often name contigs 1, 2...; the panel's are chr1, chr2...
         rename = work / "rename.txt"
         rename.write_text("".join(f"{c}\tchr{c}\n" for c in lengths), newline="\n")
@@ -365,7 +365,7 @@ def _beagle(
     heap = int(amount * (1024 if unit == "G" else 1) * int(threads))
     parts = []
     for panel in panels:
-        bare = panel.chrom.removeprefix("chr") if rename else panel.chrom
+        bare = strip_chr_prefix(panel.chrom) if rename else panel.chrom
         gt = work / f"{panel.chrom}.gt.vcf.gz"
         observed = 'GT="mis"'
         if re.search(r"^##INFO=<ID=IMP,", header, re.MULTILINE):

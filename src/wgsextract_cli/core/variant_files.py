@@ -7,11 +7,20 @@ import shutil
 import stat
 import subprocess
 import tempfile
-from collections.abc import Callable, Iterable, Mapping, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from os import fspath
 from pathlib import Path
 
 from wgsextract_cli.core.alignment.metadata import get_bam_header as get_bam_header
+from wgsextract_cli.core.chromosomes import (
+    chromosome_aliases as chromosome_aliases,
+)
+from wgsextract_cli.core.chromosomes import (
+    chromosome_rename_mapping as chromosome_rename_mapping,
+)
+from wgsextract_cli.core.chromosomes import (
+    match_chromosome_name as match_chromosome_name,
+)
 from wgsextract_cli.core.file_lock import build_lock
 from wgsextract_cli.core.messages import LOG_MESSAGES
 from wgsextract_cli.core.paths import (
@@ -368,33 +377,6 @@ def ensure_vcf_prepared(
     return str(gz_path)
 
 
-def chromosome_aliases(chrom: str) -> tuple[str, ...]:
-    """Alias chr prefixes for every contig, including random, unplaced and ALT."""
-    if not chrom:
-        return ()
-
-    if chrom.startswith("chr"):
-        bare = chrom[3:]
-    else:
-        bare = chrom
-
-    aliases: tuple[str, ...]
-    if bare.upper() in {"M", "MT"}:
-        aliases = ("chrM", "chrMT", "MT", "M")
-    elif chrom.startswith("chr"):
-        aliases = (chrom, bare)
-    else:
-        aliases = (chrom, f"chr{chrom}")
-
-    return tuple(dict.fromkeys(aliases))
-
-
-def match_chromosome_name(target: str, available: Iterable[str]) -> str | None:
-    """Return the alias of ``target`` (e.g. MT -> chrM) present in ``available``."""
-    names = set(available)
-    return next((alias for alias in chromosome_aliases(target) if alias in names), None)
-
-
 def check_vcf_build(
     vcf_path: PathInput, lengths: Mapping[str, int], against: str
 ) -> None:
@@ -402,14 +384,26 @@ def check_vcf_build(
     check_header_build(get_bam_header(vcf_path), lengths, against)
 
 
-def check_header_build(header: str, lengths: Mapping[str, int], against: str) -> None:
+def check_header_build(
+    header: str,
+    lengths: Mapping[str, int],
+    against: str,
+    *,
+    renames: Mapping[str, str] | None = None,
+) -> None:
     """Fail when a VCF header's ##contig lengths show a build other than
     ``against``'s."""
-    contigs = list(lengths)
+    declared = header_contig_lengths(header)
+
+    def target(name: str) -> str | None:
+        if renames is None:
+            return match_chromosome_name(name, lengths)
+        return name if name in lengths else renames.get(name)
+
     mismatched = [
         f"{name} ({length:,} vs {lengths[other]:,})"
-        for name, length in header_contig_lengths(header).items()
-        if (other := match_chromosome_name(name, contigs)) and lengths[other] != length
+        for name, length in declared.items()
+        if (other := target(name)) and lengths[other] != length
     ]
     if mismatched:
         raise WGSExtractError(
@@ -418,28 +412,6 @@ def check_header_build(header: str, lengths: Mapping[str, int], against: str) ->
             + ", ".join(mismatched[:5])
             + (f" and {len(mismatched) - 5} more" if len(mismatched) > 5 else "")
         )
-
-
-def chromosome_rename_mapping(
-    source_chroms: Sequence[str], target_chroms: Sequence[str]
-) -> list[tuple[str, str]]:
-    """Build bcftools --rename-chrs mappings from source names to target names."""
-    targets = {chrom for chrom in target_chroms if chrom}
-    target_by_alias: dict[str, str] = {}
-    for target in target_chroms:
-        if not target:
-            continue
-        for alias in chromosome_aliases(target):
-            target_by_alias.setdefault(alias, target)
-
-    mapping: list[tuple[str, str]] = []
-    for source in source_chroms:
-        if not source or source in targets:
-            continue
-        matched_target = target_by_alias.get(source)
-        if matched_target and matched_target != source:
-            mapping.append((source, matched_target))
-    return mapping
 
 
 def vcf_index_chromosomes(vcf_path: PathInput) -> list[str]:

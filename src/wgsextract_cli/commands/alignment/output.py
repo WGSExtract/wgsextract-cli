@@ -15,6 +15,7 @@ from wgsextract_cli.core.alignment.fastq import (
     discarded_read_count,
     warn_discarded_reads,
 )
+from wgsextract_cli.core.alignment.metadata import read_group_fields
 from wgsextract_cli.core.alignment.profiles import output_profile_options
 from wgsextract_cli.core.alignment.publication import (
     refuse_output_aliases,
@@ -232,7 +233,7 @@ def _ensure_read_group_sample(path: str, sample: str, ref: str) -> None:
     lines = header.splitlines()
     fixed = [
         line + f"\tSM:{sample}"
-        if line.startswith("@RG") and "\tSM:" not in line
+        if (fields := read_group_fields(line)) is not None and "SM" not in dict(fields)
         else line
         for line in lines
     ]

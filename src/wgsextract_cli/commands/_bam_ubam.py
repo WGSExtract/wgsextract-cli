@@ -12,6 +12,7 @@ from pathlib import Path
 from wgsextract_cli.api._cli import cli_handler
 from wgsextract_cli.api._specs.bam import BamToUbamParams
 from wgsextract_cli.core import ultima
+from wgsextract_cli.core.alignment.metadata import read_groups
 from wgsextract_cli.core.alignment.publication import (
     guard_alignment_output,
     staged_alignment_output,
@@ -173,7 +174,7 @@ def _bam_stages(
     else:
         stages = [reset + ref_opt + ["-O", "BAM,level=0", "-o", "-", input_path]]
 
-    if any(line.startswith("@RG") for line in header.splitlines()):
+    if read_groups(header):
         if params.sample or params.platform:
             logging.warning(
                 "Input already has read groups; --sample/--platform are ignored."

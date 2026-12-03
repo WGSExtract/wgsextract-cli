@@ -11,6 +11,7 @@ from wgsextract_cli.core.builds import (
     canonical_build,
     display_build,
 )
+from wgsextract_cli.core.chromosomes import strip_chr_prefix
 from wgsextract_cli.core.utils import UsageError, WGSExtractError
 
 
@@ -38,7 +39,7 @@ class Reference:
         for line in index.read_text().splitlines():
             fields = line.split("\t")
             length, offset, bases, width = map(int, fields[1:5])
-            self.entries[fields[0].removeprefix("chr")] = (length, offset, bases, width)
+            self.entries[strip_chr_prefix(fields[0])] = (length, offset, bases, width)
         if build is not None:
             check_build(
                 {name: entry[0] for name, entry in self.entries.items()},

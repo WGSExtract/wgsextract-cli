@@ -8,7 +8,13 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from wgsextract_cli.core import reference_evidence as evidence
-from wgsextract_cli.core.alignment.metadata import get_bam_header
+from wgsextract_cli.core.alignment.metadata import (
+    get_bam_header,
+    read_group_samples,
+)
+from wgsextract_cli.core.alignment.metadata import (
+    read_groups as parse_read_groups,
+)
 from wgsextract_cli.core.alignment.samtools_commands import alignment_index
 from wgsextract_cli.core.calling_reference import validate_calling_reference
 from wgsextract_cli.core.paths import absolute_path
@@ -80,12 +86,7 @@ class AlignmentPileup:
                     f"Alignment reference mismatch at {name}: BAM/CRAM length "
                     f"{length}, PharmCAT FASTA length {pgx_lengths[target]}."
                 )
-        groups = [
-            dict(field.split(":", 1) for field in line.split("\t")[1:] if ":" in field)
-            for line in header.splitlines()
-            if line.startswith("@RG\t")
-        ]
-        samples = {group["SM"] for group in groups if group.get("SM")}
+        samples = set(read_group_samples(header))
         from wgsextract_cli.core.vcf_samples import list_samples
 
         vcf_samples = list_samples(vcf)
@@ -104,7 +105,7 @@ class AlignmentPileup:
             )
         read_groups = tuple(
             group["ID"]
-            for group in groups
+            for group in parse_read_groups(header)
             if group.get("SM") == sample and group.get("ID")
         )
         if samples and not read_groups:

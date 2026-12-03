@@ -5,6 +5,7 @@ import gzip
 from dataclasses import asdict, dataclass
 from pathlib import Path
 
+from wgsextract_cli.core.chromosomes import strip_chr_prefix
 from wgsextract_cli.core.microarray.templates import (
     get_template_format,
     vendor_chrom,
@@ -90,7 +91,7 @@ def read_chip_export(path: Path, format_name: str) -> dict[str, ChipCall]:
                 continue
             if len(row) != columns or not row[2].isdigit():
                 raise ValueError(f"Invalid chip row at line {number}")
-            chrom = vendor_chrom(row[1].removeprefix("chr").upper())
+            chrom = vendor_chrom(strip_chr_prefix(row[1]).upper())
             if chrom == "M":
                 chrom = "MT"
             if chrom not in {*map(str, range(23)), "X", "Y", "MT"}:

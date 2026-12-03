@@ -4,6 +4,7 @@ import gzip
 import zlib
 from pathlib import Path
 
+from wgsextract_cli.core.chromosomes import MITOCHONDRIAL_ALIASES
 from wgsextract_cli.core.ref_library.resolver import header_contig_lengths
 from wgsextract_cli.core.result_warnings import (
     RESOURCE_REF_MISMATCH_EXCLUDED,
@@ -22,7 +23,6 @@ _BUILD_SAMPLE_ROWS = 1000
 _BUILD_SAMPLE_BLOCKS = 64
 # Every block htslib and bgzip write starts with this gzip header.
 _BGZF_HEADER = b"\x1f\x8b\x08\x04\x00\x00\x00\x00\x00\xff\x06\x00BC\x02\x00"
-_MITO = {"M", "MT", "chrM", "chrMT"}
 
 
 def reference_lengths(reference: str) -> dict[str, int]:
@@ -46,7 +46,11 @@ def check_contig_lengths(
         alias = match_chromosome_name(contig, lengths)
         expected = lengths.get(alias or "")
         if expected is not None and expected != length:
-            if is_resource and alias in _MITO and {length, expected} == {16569, 16571}:
+            if (
+                is_resource
+                and alias in MITOCHONDRIAL_ALIASES
+                and {length, expected} == {16569, 16571}
+            ):
                 incompatible_mito.add(contig)
                 continue
             raise WGSExtractError(
@@ -121,7 +125,7 @@ def check_table_build(
         name = names[row[chrom]]
         if (
             not name
-            or name in _MITO  # hg19's chrM is another sequence
+            or name in MITOCHONDRIAL_ALIASES  # hg19's chrM is another sequence
             or not row[pos].isdigit()
             or len(row[ref]) != 1
             or len(row[alt]) != 1

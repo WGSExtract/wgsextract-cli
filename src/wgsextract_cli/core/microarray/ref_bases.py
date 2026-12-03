@@ -27,6 +27,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from wgsextract_cli.core.builds import CHR1_LENGTH_BUILDS, canonical_build
+from wgsextract_cli.core.chromosomes import strip_chr_prefix
 from wgsextract_cli.core.dependencies import get_tool_path
 from wgsextract_cli.core.ref_library.assets import (
     FASTA_EXTENSIONS,
@@ -266,7 +267,7 @@ def _parse_fai_contigs(fai_path: Path) -> dict[str, tuple[str, int]]:
                 length = int(parts[1])
             except ValueError:
                 continue
-            norm = raw_name.removeprefix("chr")
+            norm = strip_chr_prefix(raw_name)
             if norm == "M":
                 norm = "MT"
             if norm in _PRIMARY_SET and norm not in mapping:

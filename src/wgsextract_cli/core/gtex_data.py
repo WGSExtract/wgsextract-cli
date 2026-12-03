@@ -16,6 +16,7 @@ from tempfile import TemporaryDirectory
 
 from wgsextract_cli.core import gtex_pairs, read_scope, resource_releases
 from wgsextract_cli.core.atomic_output import publish_output_set
+from wgsextract_cli.core.chromosomes import has_chr_prefix
 from wgsextract_cli.core.download_progress import CancelEvent
 from wgsextract_cli.core.paths import sqlite_readonly_uri
 from wgsextract_cli.core.ref_library.assets import resolve_reference_library
@@ -207,7 +208,7 @@ def parse_variant(variant: str) -> tuple[str, int, str, str]:
     pos = int(pos_text)
     if not (
         build == "b38"
-        and chrom.startswith("chr")
+        and has_chr_prefix(chrom)
         and pos > 0
         and SEQUENCE.fullmatch(ref)
         and SEQUENCE.fullmatch(alt)

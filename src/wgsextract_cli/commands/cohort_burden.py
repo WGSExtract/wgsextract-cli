@@ -16,6 +16,7 @@ from wgsextract_cli.commands.cohort_counts import chromosome_sites
 from wgsextract_cli.commands.cohort_inputs import local_path, read_json
 from wgsextract_cli.core.atomic_output import publish_output_set
 from wgsextract_cli.core.builds import canonical_build
+from wgsextract_cli.core.chromosomes import strip_chr_prefix
 from wgsextract_cli.core.dependency_checks import verify_dependencies
 from wgsextract_cli.core.results import current_result, human_output, warn
 from wgsextract_cli.core.utils import UsageError
@@ -153,7 +154,7 @@ def _write_genotypes(
     chromosomes = sorted(
         (int(number), number, chrom, scan.lengths[chrom])
         for chrom in scan.scope
-        if (number := chrom.removeprefix("chr")) in spec.variants
+        if (number := strip_chr_prefix(chrom)) in spec.variants
     )
     for _, number, _, length in chromosomes:
         vcf.write(f"##contig=<ID={number},length={length}>\n")

@@ -19,6 +19,7 @@ from pathlib import Path
 from typing import IO
 
 from wgsextract_cli.core.alignment.samtools_commands import alignment_index
+from wgsextract_cli.core.chromosomes import MITOCHONDRIAL_ALIASES, match_chromosome_name
 from wgsextract_cli.core.results import Scalar, current_result, human_output, warn
 from wgsextract_cli.core.table_writer import Column, Value, table_path, write_table
 from wgsextract_cli.core.temp_directory import scratch_parent
@@ -27,7 +28,6 @@ from wgsextract_cli.core.utils import UsageError, WGSExtractError, popen
 from .render import _cram_reference_opts, region_file_tag
 
 DEPTHS = (10, 20, 30)
-MITOCHONDRIA = frozenset({"chrM", "MT", "chrMT", "M"})
 
 
 @dataclass
@@ -70,13 +70,6 @@ def _nth(histogram: Mapping[int, int], rank: int) -> int:
     raise AssertionError("rank beyond the histogram")
 
 
-def _contig_aliases(name: str) -> list[str]:
-    bare = name[3:] if name.lower().startswith("chr") else name
-    if bare.upper() in ("M", "MT"):
-        return ["chrM", "MT", "chrMT", "M"]
-    return [f"chr{bare}", bare]
-
-
 def read_bed(
     path: Path, lengths: Mapping[str, int], *, option: str = "--by"
 ) -> list[BedTarget]:
@@ -102,12 +95,11 @@ def read_bed(
             ) from None
         if not 0 <= start < end:
             raise UsageError(f"{option} {path} line {number}: start must be below end.")
-        contig = chrom
-        if contig not in lengths:
-            contig = next((a for a in _contig_aliases(chrom) if a in lengths), "")
-            if not contig:
-                unknown.add(chrom)
-                continue
+        contig = match_chromosome_name(chrom, lengths)
+        if contig is None:
+            unknown.add(chrom)
+            continue
+        if contig != chrom:
             renamed[chrom] = contig
         if end > lengths[contig]:
             raise UsageError(
@@ -403,7 +395,9 @@ def run_target_coverage(
         on_sums = {c: sum(d * n for d, n in h.items()) for c, h in on_depths.items()}
         # The mitochondrial contig is left out of off-target: its copy
         # number isn't the nuclear genome's.
-        nuclear = {c: span for c, span in assessed.items() if c not in MITOCHONDRIA}
+        nuclear = {
+            c: span for c, span in assessed.items() if c not in MITOCHONDRIAL_ALIASES
+        }
         targeted = dict.fromkeys(nuclear, 0)
         for chrom, start, end in merged:
             if chrom in targeted:

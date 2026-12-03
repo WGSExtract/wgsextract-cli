@@ -11,6 +11,7 @@ from typing import TYPE_CHECKING
 
 from wgsextract_cli.core.alignment.samtools_commands import alignment_index
 from wgsextract_cli.core.builds import build_from_chr1_length
+from wgsextract_cli.core.chromosomes import chromosome_name, match_chromosome_name
 from wgsextract_cli.core.dependency_checks import verify_dependencies
 from wgsextract_cli.core.paths import absolute_path, expand_path
 from wgsextract_cli.core.pixi_tools import pixi_env_tool
@@ -75,7 +76,8 @@ class Alignment:
         return self.reference
 
     def contig(self, chrom: str) -> str:
-        return f"chr{chrom}" if self.chr_prefix else chrom
+        preferred = chromosome_name(chrom, prefixed=self.chr_prefix)
+        return match_chromosome_name(preferred, self.lengths) or preferred
 
     def alt_contigs(self, chrom: str) -> list[str]:
         """GRCh38 ALT contigs of a chromosome (e.g. chr22_KI270879v1_alt)."""

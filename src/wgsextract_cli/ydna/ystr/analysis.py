@@ -11,12 +11,12 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 from wgsextract_cli.core.builds import build_from_chr1_length
+from wgsextract_cli.core.chromosomes import chromosome_aliases, match_chromosome_name
 from wgsextract_cli.core.utils import UsageError, WGSExtractError, run_command
 
 from .counter import TractReads, collect
 from .panel import Marker, Tract, markers, provenance, tracts
 
-Y_NAMES = ("chrY", "Y")
 Y_LENGTH_BUILDS = {59373566: "hg19", 57227415: "hg38", 62460029: "t2t"}
 # Unmapped, secondary, QC-fail, duplicate and supplementary reads.
 EXCLUDE_FLAGS = "0xF04"
@@ -299,15 +299,14 @@ def header_lengths(path: Path) -> dict[str, int]:
 
 def y_contig(lengths: dict[str, int], path: Path) -> str:
     """The Y chromosome's name in the alignment header."""
-    for name in Y_NAMES:
-        if name in lengths:
-            return name
+    if name := match_chromosome_name("chrY", lengths):
+        return name
     raise WGSExtractError(f"{path} has no Y chromosome (chrY or Y).")
 
 
 def header_build(lengths: dict[str, int]) -> str | None:
     """The build from the chrY length, else chr1's (for Y-only extracts)."""
-    for name in Y_NAMES:
+    for name in chromosome_aliases("chrY"):
         if name in lengths and lengths[name] in Y_LENGTH_BUILDS:
             return Y_LENGTH_BUILDS[lengths[name]]
     return build_from_chr1_length(lengths)

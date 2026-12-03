@@ -6,6 +6,7 @@ import re
 from collections.abc import Iterable, Iterator, Mapping
 from typing import NamedTuple
 
+from wgsextract_cli.core.chromosomes import chromosome_name
 from wgsextract_cli.core.microarray.identity import MicroarrayIdentity
 from wgsextract_cli.core.microarray.quality import MicroarrayQuality
 from wgsextract_cli.core.microarray.site_map import SiteMap, SiteProjection
@@ -27,8 +28,7 @@ class ProjectedCall(NamedTuple):
 
 
 def canonical_chromosome(chrom: str) -> str:
-    suffix = chrom.removeprefix("chr")
-    return "chrM" if suffix in {"M", "MT"} else f"chr{suffix}"
+    return chromosome_name(chrom, prefixed=True)
 
 
 def _record_call(

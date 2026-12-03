@@ -8,6 +8,7 @@ from wgsextract_cli.core.builds import (
     build_from_path,
     display_build,
 )
+from wgsextract_cli.core.chromosomes import MITOCHONDRIAL_ALIASES
 from wgsextract_cli.core.constants import (
     MODEL_TAGS_BY_CODE,
     REFERENCE_MODELS,
@@ -74,7 +75,7 @@ def _naming(lengths: dict[str, int]) -> str:
 
 
 def _mito(header: str, lengths: dict[str, int], reference: str | None) -> str:
-    for name in ("chrM", "MT", "chrMT", "M"):
+    for name in MITOCHONDRIAL_ALIASES:
         if name in lengths:
             if lengths[name] != 16569:
                 return ""

@@ -13,11 +13,57 @@ from tests.htslib_helpers import (
     write_fasta,
 )
 from tests.test_microarray_vendor_formats import _templates
+from wgsextract_cli.api._specs.lineage import YPrivateParams
+from wgsextract_cli.commands import lineage
+from wgsextract_cli.commands._lineage.yprivate import run_y_private
+from wgsextract_cli.commands.genotyping import target_cnv
+from wgsextract_cli.commands.genotyping.common import Alignment
+from wgsextract_cli.commands.qc import contamination
 from wgsextract_cli.core import sample_ploidy
+from wgsextract_cli.core.alignment.metadata import get_bam_header
+from wgsextract_cli.core.artifact_facts import header_samples
 from wgsextract_cli.core.sample_workspace import SampleWorkspace
-from wgsextract_cli.core.utils import run_command
+from wgsextract_cli.core.utils import WGSExtractError, run_command
 
 pytestmark = needs_htslib
+
+
+@pytest.mark.parametrize("second_sample", ["sample:A", "sample:B"])
+def test_1925_sample_consumers_agree_on_the_same_bam_header(tmp_path, second_sample):
+    rows = [
+        "@HD\tVN:1.6\tSO:coordinate",
+        "@SQ\tSN:chrY\tLN:1000",
+        "@RG\tID:one\tPL:ILLUMINA\tDS:SM:decoy\tSM:sample:A",
+        f"@RG\tID:two\tSM:{second_sample}\tPL:ILLUMINA",
+        "@CO\tSM:decoy",
+    ]
+    bam = sam_to_bam(rows, tmp_path / "reads.bam")
+    header = get_bam_header(bam)
+    samples = sorted({"sample:A", second_sample})
+    assert sample_ploidy.alignment_samples(bam) == samples
+    assert header_samples(header, "bam") == samples
+    aln = Alignment(
+        bam, {"chrY": 1000}, "hg38", True, None, "reads", str(tmp_path), "1"
+    )
+    if len(samples) == 1:
+        lineage._require_one_sample(header)
+        contamination._require_one_sample(bam, None)
+        assert target_cnv._check_reads(aln) == samples[0]
+    else:
+        for check in (
+            lambda: lineage._require_one_sample(header),
+            lambda: contamination._require_one_sample(bam, None),
+            lambda: run_y_private(YPrivateParams(input=Path(bam), outdir=tmp_path)),
+        ):
+            with pytest.raises(WGSExtractError, match="sample:A, sample:B"):
+                check()
+        assert target_cnv._check_reads(aln) is None
+
+
+def test_1925_terminal_crlf_sample_tag_is_not_a_second_sample():
+    lineage._require_one_sample(
+        "@RG\tID:one\tSM:sample:A\r\n@RG\tID:two\tSM:sample:A\tPL:ILLUMINA\r\n"
+    )
 
 
 def _snp_bam(folder: Path, *contigs: str) -> tuple[str, str]:

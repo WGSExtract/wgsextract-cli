@@ -24,6 +24,8 @@ from typing import TextIO
 
 from pyliftover import LiftOver
 
+from wgsextract_cli.core.chromosomes import chromosome_name, strip_chr_prefix
+from wgsextract_cli.core.chromosomes import vendor_chrom as vendor_chrom
 from wgsextract_cli.core.microarray.coordinates import (
     LiftoverCounts,
     project_coordinates,
@@ -64,7 +66,7 @@ def chr_to_int(chrom: str | int) -> int:
     M/MT -> 23, X -> 24, Y -> 25.
     Ported from WGS Extract v4 program/aconv.py chrconv().
     """
-    c = str(chrom).upper().replace("CHR", "")
+    c = strip_chr_prefix(str(chrom).upper(), ignore_case=True)
     if c == "M" or c == "MT":
         return 23
     if c == "X":
@@ -77,9 +79,6 @@ def chr_to_int(chrom: str | int) -> int:
         return 99  # Unknown
 
 
-# AncestryDNA numbers chrX 23, chrY 24, the X pseudoautosomal region 25 and
-# chrMT 26; FTDNA names the pseudoautosomal region XY (at its chrX positions).
-_VENDOR_CHROMS = {"23": "X", "24": "Y", "25": "X", "26": "MT", "XY": "X"}
 # GRCh37's chrX pseudoautosomal regions, diploid in men too.
 _X_PARS_GRCH37 = ((60001, 2699520), (154931044, 155260560))
 _PACKAGED_TEMPLATES = (
@@ -87,24 +86,12 @@ _PACKAGED_TEMPLATES = (
 )
 
 
-def vendor_chrom(chrom: str) -> str:
-    """A template's chromosome as the kit names it (X, Y, MT, 1-22)."""
-    return _VENDOR_CHROMS.get(chrom, chrom)
-
-
 def _chrom_for_liftover(chrom: str) -> str:
-    chrom = vendor_chrom(chrom)
-    if chrom in {"M", "MT", "chrM", "chrMT"}:
-        return "chrM"
-    if chrom.startswith("chr"):
-        return chrom
-    return f"chr{chrom}"
+    return chromosome_name(vendor_chrom(chrom), prefixed=True)
 
 
 def _chrom_from_liftover(chrom: str) -> str:
-    if chrom in {"chrM", "chrMT", "M", "MT"}:
-        return "MT"
-    return chrom.removeprefix("chr")
+    return chromosome_name(chrom, prefixed=False)
 
 
 def _iter_template_search_dirs(
@@ -609,7 +596,7 @@ def tally_genotypes(genotypes: Iterable[str]) -> GenotypeTally:
 
 
 def is_autosome(chrom: str) -> bool:
-    key = chrom.removeprefix("chr")
+    key = strip_chr_prefix(chrom)
     return key.isdigit() and 1 <= int(key) <= 22
 
 
