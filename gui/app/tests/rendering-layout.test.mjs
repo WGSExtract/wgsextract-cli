@@ -586,15 +586,20 @@ test("checkboxMatrix serializes overlapping bulk updates and keeps installed fix
   assert.match(rows[0], /<button[^>]*data-action-id="run-fixed"[\s\S]*?disabled>/);
   assert.match(rows[1], /data-check-group="types_missing"[^>]*disabled/);
 
-  // Overlapping bulk updates (Select All immediately followed by Deselect All) persist in click order.
+  // Overlapping bulk updates (Select All immediately followed by Deselect All) persist strictly in click order.
   const originalFetch = globalThis.fetch;
   const savedBodies = [];
+  let markFirstStarted;
   let releaseFirst;
+  const firstStarted = new Promise((resolve) => { markFirstStarted = resolve; });
   const firstHold = new Promise((resolve) => { releaseFirst = resolve; });
   globalThis.fetch = async (_url, init) => {
     const body = JSON.parse(init.body);
     savedBodies.push(body.state.checkedOptions);
-    if (savedBodies.length === 1) await firstHold;
+    if (savedBodies.length === 1) {
+      markFirstStarted();
+      await firstHold;
+    }
     return new Response("{}", { status: 200, headers: { "Content-Type": "application/json" } });
   };
   try {
@@ -602,16 +607,21 @@ test("checkboxMatrix serializes overlapping bulk updates and keeps installed fix
       { control: fixedRow, selectedIDs: new Set(["snp", "indel"]) },
       { control: missingRow, selectedIDs: new Set(["snp"]) },
     ]);
+    await firstStarted;
     const second = checkedOptionGroupsChanged([
       { control: fixedRow, selectedIDs: new Set() },
       { control: missingRow, selectedIDs: new Set() },
     ]);
+    await Promise.resolve();
+    assert.equal(savedBodies.length, 1);
     releaseFirst();
     await Promise.all([first, second]);
   } finally {
     globalThis.fetch = originalFetch;
   }
   assert.equal(savedBodies.length, 2);
+  assert.deepEqual(savedBodies[0].types_fixed, ["indel", "snp"]);
+  assert.deepEqual(savedBodies[0].types_missing, ["snp"]);
   assert.deepEqual(savedBodies[1].types_fixed, []);
   assert.deepEqual(savedBodies[1].types_missing, []);
 

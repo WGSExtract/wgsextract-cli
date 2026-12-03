@@ -385,8 +385,12 @@ print("samtools 1.21")
         assert _same_path(get_tool_path("granite"), granite)
 
     assert get_tool_path("granite") is None
-    by_name = {row["name"]: row for row in results["mandatory"]}
-    assert [(name, by_name[name]["version"]) for name in ("samtools", "granite")] == [
+    requested = [
+        (row["name"], row["version"])
+        for row in results["mandatory"]
+        if row["name"] not in {"WGSExtract-cli", "Python Runtime"}
+    ]
+    assert requested == [
         ("samtools", "samtools 1.21"),
         ("granite", "granite (0.5.0)"),
     ]
