@@ -402,6 +402,8 @@ def run_unsort(params: BamUnsortParams) -> None:
 
 
 def run_to_cram(params: BamToCramParams) -> None:
+    from wgsextract_cli.core.execution_context import current
+
     input_path, base, region = _setup(params)
     threads, _, outdir, cram_opt, resolved_ref = base
 
@@ -429,6 +431,11 @@ def run_to_cram(params: BamToCramParams) -> None:
     encoder = samtools_cram_executable(
         params.mimalloc, version=params.cram_version, reference=resolved_ref
     )
+    preserve_tags = (
+        ["--output-fmt-option", "store_md=1", "--output-fmt-option", "store_nm=1"]
+        if current().server_job
+        else []
+    )
     try:
         with staged_alignment_output(out_file) as staged:
             region_options, regions = samtools_region_args(region)
@@ -439,6 +446,7 @@ def run_to_cram(params: BamToCramParams) -> None:
                     "-Ch",
                     "--output-fmt-option",
                     f"version={params.cram_version}",
+                    *preserve_tags,
                     *cram_opt,
                     "-@",
                     threads,

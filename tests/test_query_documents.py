@@ -42,6 +42,7 @@ assert_type(page, VariantPage)
         cwd=ROOT,
         capture_output=True,
         text=True,
+        encoding="utf-8",
         check=False,
     )
     assert checked.returncode == 0, checked.stdout + checked.stderr

@@ -19,14 +19,14 @@ CHECKER = Path(__file__).resolve().parents[1] / "scripts/check_python_size.py"
 def baseline(root, ceilings):
     file = root / "scripts/python_size_baseline.json"
     file.parent.mkdir(parents=True, exist_ok=True)
-    file.write_text(json.dumps({"version": 1, "files": ceilings}))
+    file.write_text(json.dumps({"version": 1, "files": ceilings}), encoding="utf-8")
     return file
 
 
 def module(root, name, lines):
     file = root / name
     file.parent.mkdir(parents=True, exist_ok=True)
-    file.write_text("pass\n" * lines)
+    file.write_text("pass\n" * lines, encoding="utf-8")
     return file
 
 
@@ -35,6 +35,7 @@ def check(root, *args):
         [sys.executable, str(CHECKER), "--root", str(root), *args],
         capture_output=True,
         text=True,
+        encoding="utf-8",
     )
 
 
@@ -46,7 +47,7 @@ def test_826_size_guard_rejects_new_megafiles_and_existing_growth(tmp_path):
     module(tmp_path, "src/existing.py", 920)
     assert check(tmp_path).returncode == 0
 
-    file.write_text(file.read_text() + "pass\n")
+    file.write_text(file.read_text(encoding="utf-8") + "pass\n", encoding="utf-8")
     result = check(tmp_path)
     assert result.returncode == 1
     assert "tests/new.py" in result.stdout
@@ -71,7 +72,9 @@ def test_826_refresh_lowers_budgets_and_removes_finished_or_deleted_outliers(tmp
     assert "unrelated ceilings" in stale.stdout
     result = check(tmp_path, "--refresh")
     assert result.returncode == 0, result.stdout
-    assert json.loads(file.read_text())["files"] == {"src/reduced.py": 850}
+    assert json.loads(file.read_text(encoding="utf-8"))["files"] == {
+        "src/reduced.py": 850
+    }
 
     module(tmp_path, "src/reduced.py", 851)
     assert check(tmp_path).returncode == 1
@@ -129,7 +132,7 @@ def test_826_size_scan_excludes_gui_and_scratch_and_counts_last_lines(tmp_path, 
 def test_826_malformed_size_baselines_fail_instead_of_disabling_the_guard(
     tmp_path, content
 ):
-    baseline(tmp_path, {}).write_text(content)
+    baseline(tmp_path, {}).write_text(content, encoding="utf-8")
     result = check(tmp_path)
     assert result.returncode == 2
     assert "python_size_invalid_baseline" in result.stderr

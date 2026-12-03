@@ -13,9 +13,11 @@ from scripts.installlab import app_contract, gui_oracle
 
 # Corruptions of a passing run's evidence, each of which the oracle must catch.
 MUTATIONS: dict[str, Callable[[Path], object]] = {
-    "wrong-nonce": lambda r: (r / "nonce").write_text("0" * 32),
+    "wrong-nonce": lambda r: (r / "nonce").write_text("0" * 32, encoding="utf-8"),
     "missing-step": lambda r: (r / "evidence" / "uninstall.rc").unlink(),
-    "failed-step": lambda r: (r / "workload" / "evidence" / "snp.rc").write_text("1"),
+    "failed-step": lambda r: (r / "workload" / "evidence" / "snp.rc").write_text(
+        "1", encoding="utf-8"
+    ),
     "wrong-haplogroup": lambda r: _rewrite(
         r / "workload" / "mt_haplo" / "haplogrep_results.txt", "H16a1", "H1"
     ),
@@ -32,18 +34,20 @@ MUTATIONS: dict[str, Callable[[Path], object]] = {
     ),
     "silent-y-failure": lambda r: (
         r / "workload" / "evidence" / "y_haplo.log"
-    ).write_text(""),
+    ).write_text("", encoding="utf-8"),
 }
 
 
 def _json_edit(path: Path, edit: Callable[[Any], None]) -> None:
-    data = json.loads(path.read_text())
+    data = json.loads(path.read_text(encoding="utf-8"))
     edit(data)
-    path.write_text(json.dumps(data))
+    path.write_text(json.dumps(data), encoding="utf-8")
 
 
 def _fail_action(report: Any) -> None:
-    action = json.loads(app_contract.plan_path.read_text())["steps"][0]["id"]
+    action = json.loads(app_contract.plan_path.read_text(encoding="utf-8"))["steps"][0][
+        "id"
+    ]
     for step in report["steps"]:
         if step.get("id") == action:
             step["status"] = "failed"
@@ -52,14 +56,16 @@ def _fail_action(report: Any) -> None:
 def _flip_signature(r: Path, step: str, app: gui_oracle.AppPlatform) -> None:
     """The opposite of what the signature check saw: a local build accepted, or
     a signed release refused (CI tests releases); either must fail the run."""
-    signed = json.loads((r / "lab-run.json").read_text())["signed"]
-    (r / "evidence" / f"{step}.rc").write_text("1" if signed else "0")
+    signed = json.loads((r / "lab-run.json").read_text(encoding="utf-8"))["signed"]
+    (r / "evidence" / f"{step}.rc").write_text("1" if signed else "0", encoding="utf-8")
     text = app.unsigned_text if signed else app.signed_text
-    (r / "evidence" / f"{step}.log").write_text(text + "\n")
+    (r / "evidence" / f"{step}.log").write_text(text + "\n", encoding="utf-8")
 
 
 def _gui_platform(results: Path) -> gui_oracle.AppPlatform:
-    return gui_oracle.app_platform(json.loads((results / "lab-run.json").read_text()))
+    return gui_oracle.app_platform(
+        json.loads((results / "lab-run.json").read_text(encoding="utf-8"))
+    )
 
 
 def _preferences_left(r: Path, saved: dict[str, object] | None) -> None:
@@ -101,9 +107,11 @@ GUI_MUTATIONS: dict[str, Callable[[Path], object]] = {
     ),
     "signature-flipped": lambda r: _flip_signature(r, "gatekeeper", gui_oracle.MACOS),
     "gatekeeper-off": lambda r: (r / "gatekeeper-status.txt").write_text(
-        "assessments disabled\n"
+        "assessments disabled\n", encoding="utf-8"
     ),
-    "no-window": lambda r: (r / _gui_platform(r).window_file).write_text(""),
+    "no-window": lambda r: (r / _gui_platform(r).window_file).write_text(
+        "", encoding="utf-8"
+    ),
     "preferences-kept": lambda r: _preferences_left(r, {"NSWindow Frame main": "x"}),
     "preferences-unsaved": lambda r: _preferences_left(r, None),
     # The #448 race: a later step started while the app was still running setup.
@@ -148,7 +156,7 @@ WINDOWS_GUI_MUTATIONS: dict[str, Callable[[Path], object]] = {
         f"proc\t{_WIN_HOME}/AppData/Local/WGSExtract/node/node.exe",
     ),
     "signature-flipped": lambda r: _flip_signature(r, "signature", gui_oracle.WINDOWS),
-    "no-window": lambda r: (r / "app-stdout.txt").write_text(""),
+    "no-window": lambda r: (r / "app-stdout.txt").write_text("", encoding="utf-8"),
 }
 # The Linux app: the same, plus what removing a package can leave behind.
 LINUX_GUI_MUTATIONS: dict[str, Callable[[Path], object]] = {
@@ -164,19 +172,19 @@ LINUX_GUI_MUTATIONS: dict[str, Callable[[Path], object]] = {
         r / "inventory-after_uninstall.txt",
         "file\t/usr/share/applications/WGSExtract.desktop",
     ),
-    "no-window": lambda r: (r / "app-stdout.txt").write_text(""),
+    "no-window": lambda r: (r / "app-stdout.txt").write_text("", encoding="utf-8"),
 }
 
 
 def _step_beside_setup(timeline: Path) -> None:
-    rows = timeline.read_text().splitlines()
+    rows = timeline.read_text(encoding="utf-8").splitlines()
     ms = next(r.split("\t")[0] for r in rows if "\tapp-launched " in r)
     _append(timeline, f"{int(ms) + 1}\tstep-start uninstall")
 
 
 def _planted(results: Path) -> dict[str, str]:
     """Paths the mutations plant, in the form the run's own machine records."""
-    meta = json.loads((results / "lab-run.json").read_text())
+    meta = json.loads((results / "lab-run.json").read_text(encoding="utf-8"))
     target = meta["target"]
     if target.startswith("windows"):
         return {
@@ -203,11 +211,13 @@ def _planted(results: Path) -> dict[str, str]:
 
 
 def _rewrite(path: Path, old: str, new: str) -> None:
-    path.write_text(path.read_text().replace(old, new))
+    path.write_text(
+        path.read_text(encoding="utf-8").replace(old, new), encoding="utf-8"
+    )
 
 
 def _append(path: Path, line: str) -> None:
-    path.write_text(path.read_text() + line + "\n")
+    path.write_text(path.read_text(encoding="utf-8") + line + "\n", encoding="utf-8")
 
 
 def copy_mutation_evidence(source: Path, destination: Path) -> None:

@@ -84,7 +84,8 @@ def _fixture_project(path: Path, env: dict[str, str]) -> None:
     (path / "pixi.toml").write_text(
         f'[workspace]\nname = "installer-fixture"\nchannels = []\n'
         f'platforms = ["{os_name}-{arch}"]\nrequires-pixi = ">=0.82.0"\n'
-        '[tasks]\nwgsextract = "echo fixture"\n'
+        '[tasks]\nwgsextract = "echo fixture"\n',
+        encoding="utf-8",
     )
     subprocess.run([pixi, "lock"], cwd=path, env=env, check=True, timeout=30)
     for name in (
@@ -164,7 +165,9 @@ def test_1753_standalone_verifies_latest_release_without_a_flag(
             "mismatch": "0" * 64,
             "malformed": "not a checksum",
         }[checksum]
-        archive.with_name(f"{archive.name}.sha256").write_text(f"{content}\n")
+        archive.with_name(f"{archive.name}.sha256").write_text(
+            f"{content}\n", encoding="utf-8"
+        )
 
     with _serve(releases) as repo:
         result = subprocess.run(
@@ -173,11 +176,14 @@ def test_1753_standalone_verifies_latest_release_without_a_flag(
             env={**env, "WGSEXTRACT_REPO_URL": repo},
             capture_output=True,
             text=True,
+            encoding="utf-8",
             timeout=90,
         )
     if checksum in {"match", "explicit"}:
         assert result.returncode == 0, result.stdout + result.stderr
-        assert manifest.read_text() == (project / "pixi.toml").read_text()
+        assert manifest.read_text(encoding="utf-8") == (
+            project / "pixi.toml"
+        ).read_text(encoding="utf-8")
     else:
         assert result.returncode != 0, result.stdout
         assert (
@@ -212,7 +218,12 @@ def test_1753_windows_retry_rejects_replaced_files_after_a_kill(tmp_path: Path) 
     published = install / "00-published.txt"
     log = tmp_path / "interrupted-installer.log"
     with subprocess.Popen(
-        command, env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True
+        command,
+        env=env,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.STDOUT,
+        text=True,
+        encoding="utf-8",
     ) as process:
         ready = threading.Event()
         publisher = None
@@ -220,7 +231,7 @@ def test_1753_windows_retry_rejects_replaced_files_after_a_kill(tmp_path: Path) 
         def read_to_first_publish() -> None:
             nonlocal publisher
             assert process.stdout is not None
-            with log.open("w") as output:
+            with log.open("w", encoding="utf-8") as output:
                 for line in process.stdout:
                     output.write(line)
                     if match := re.fullmatch(
@@ -236,9 +247,9 @@ def test_1753_windows_retry_rejects_replaced_files_after_a_kill(tmp_path: Path) 
         reader.start()
         try:
             assert ready.wait(90)
-            assert published.exists(), log.read_text()
-            assert publisher is not None, log.read_text()
-            assert process.poll() is None, log.read_text()
+            assert published.exists(), log.read_text(encoding="utf-8")
+            assert publisher is not None, log.read_text(encoding="utf-8")
+            assert process.poll() is None, log.read_text(encoding="utf-8")
         finally:
             if publisher is not None and process.poll() is None:
                 os.kill(publisher, signal.SIGTERM)
@@ -248,7 +259,7 @@ def test_1753_windows_retry_rejects_replaced_files_after_a_kill(tmp_path: Path) 
                 process.kill()
                 process.wait(timeout=15)
             reader.join(15)
-    assert not (install / "pixi.toml").exists(), log.read_text()
+    assert not (install / "pixi.toml").exists(), log.read_text(encoding="utf-8")
     archive.unlink()
 
     def retry(expected: str = digest) -> subprocess.CompletedProcess[str]:
@@ -257,6 +268,7 @@ def test_1753_windows_retry_rejects_replaced_files_after_a_kill(tmp_path: Path) 
             env=env,
             capture_output=True,
             text=True,
+            encoding="utf-8",
             timeout=90,
         )
 
@@ -266,20 +278,20 @@ def test_1753_windows_retry_rejects_replaced_files_after_a_kill(tmp_path: Path) 
     assert not (install / "pixi.toml").exists()
 
     child = install / "00-directory" / "child.txt"
-    child.write_text("user-edited content")
+    child.write_text("user-edited content", encoding="utf-8")
     changed = retry()
     assert changed.returncode != 0, changed.stdout
     assert "was changed" in changed.stderr
-    assert child.read_text() == "user-edited content"
-    child.write_text("from verified source")
+    assert child.read_text(encoding="utf-8") == "user-edited content"
+    child.write_text("from verified source", encoding="utf-8")
 
     saved = tmp_path / "original published file"
     published.rename(saved)
-    published.write_text("unrelated replacement")
+    published.write_text("unrelated replacement", encoding="utf-8")
     conflict = retry()
     assert conflict.returncode != 0, conflict.stdout
     assert "was replaced" in conflict.stderr
-    assert published.read_text() == "unrelated replacement"
+    assert published.read_text(encoding="utf-8") == "unrelated replacement"
     assert not (install / "pixi.toml").exists()
 
     published.rename(tmp_path / "saved unrelated replacement")

@@ -11,14 +11,39 @@ from wgsextract_cli.core.download_progress import (
     copy_response_to_file,
     require_http_url,
 )
+from wgsextract_cli.core.execution_context import bound
+
+
+@pytest.mark.parametrize("resource_size", [150, None])
+def test_2001_resumed_transfer_reports_bytes_and_does_not_guess_total(
+    resource_size,
+):
+    events = []
+    response = FakeDownloadResponse(
+        b"x" * 100, 100, content_range=f"bytes 50-149/{resource_size or '*'}"
+    )
+    with bound(progress=events.append):
+        copy_response_to_file(
+            response, io.BytesIO(), initial_size=50, resource_size=resource_size
+        )
+    assert events[0].bytes_done == 50 and events[0].eta_s is None
+    assert events[-1].bytes_done == 150
+    if resource_size is None:
+        assert events[-1].bytes_total is events[-1].fraction is events[-1].eta_s is None
+    else:
+        assert events[-1].bytes_total == 150 and events[-1].fraction == 1
 
 
 class FakeDownloadResponse:
-    def __init__(self, payload: bytes, content_length: int | None) -> None:
+    def __init__(
+        self, payload: bytes, content_length: int | None, *, content_range: str = ""
+    ) -> None:
         self._payload = io.BytesIO(payload)
         self._headers = {}
         if content_length is not None:
             self._headers["Content-Length"] = str(content_length)
+        if content_range:
+            self._headers["Content-Range"] = content_range
 
     def read(self, size: int = -1) -> bytes:
         return self._payload.read(size)

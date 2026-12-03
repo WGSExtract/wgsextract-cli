@@ -42,12 +42,13 @@ def test_preprocess_vcf_chr_prefix_keeps_mito_header_and_records_consistent(tmp_
         "#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\n"
         "1\t10\trs1\tA\tG\t.\tPASS\t.\n"
         "MT\t20\trsMT\tC\tT\t.\tPASS\t.\n"
-        "chrMT\t30\trsChrMT\tG\tA\t.\tPASS\t.\n"
+        "chrMT\t30\trsChrMT\tG\tA\t.\tPASS\t.\n",
+        encoding="utf-8",
     )
 
     preprocess_vcf_chr_prefix(str(input_vcf), str(output_vcf))
 
-    assert output_vcf.read_text().splitlines() == [
+    assert output_vcf.read_text(encoding="utf-8").splitlines() == [
         "##fileformat=VCFv4.2",
         "##contig=<ID=chr1,length=1000>",
         "##contig=<ID=chrM,length=16569>",
@@ -61,7 +62,7 @@ def test_preprocess_vcf_chr_prefix_keeps_mito_header_and_records_consistent(tmp_
 def test_preprocess_vcf_chr_prefix_reads_gzip_input(tmp_path):
     input_vcf = tmp_path / "input.vcf.gz"
     output_vcf = tmp_path / "output.vcf"
-    with gzip.open(input_vcf, "wt") as f:
+    with gzip.open(input_vcf, "wt", encoding="utf-8") as f:
         f.write(
             "##contig=<ID=M,length=16569>\n"
             "#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\n"
@@ -70,7 +71,7 @@ def test_preprocess_vcf_chr_prefix_reads_gzip_input(tmp_path):
 
     preprocess_vcf_chr_prefix(str(input_vcf), str(output_vcf))
 
-    assert output_vcf.read_text().splitlines() == [
+    assert output_vcf.read_text(encoding="utf-8").splitlines() == [
         "##contig=<ID=chrM,length=16569>",
         "#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO",
         "chrM\t20\trsM\tC\tT\t.\tPASS\t.",
@@ -101,7 +102,7 @@ def _cache_tarball(path: Path, chroms=("1", "MT"), version="116_GRCh38") -> byte
     src = path.parent / "tar_src"
     version_dir = src / "homo_sapiens" / version
     version_dir.mkdir(parents=True)
-    (version_dir / "info.txt").write_text("species\thomo_sapiens\n")
+    (version_dir / "info.txt").write_text("species\thomo_sapiens\n", encoding="utf-8")
     for chrom in chroms:
         (version_dir / chrom).mkdir()
         (version_dir / chrom / "1-1000000.gz").write_bytes(b"x")
@@ -305,7 +306,7 @@ def test_download_defaults_to_the_configured_fasta_library(tmp_path, ensembl):
 
     genomes = tmp_path / "lib" / "genomes"
     genomes.mkdir(parents=True)
-    (genomes / "hg38.fa").write_text(">chr1\nA\n")
+    (genomes / "hg38.fa").write_text(">chr1\nA\n", encoding="utf-8")
     settings["reference_fasta"] = str(genomes / "hg38.fa")
 
     api.vep.download(VepDownloadParams())
@@ -417,7 +418,7 @@ def _version_dir(
     version_dir = cache / species / version
     version_dir.mkdir(parents=True)
     if info:
-        (version_dir / "info.txt").write_text("")
+        (version_dir / "info.txt").write_text("", encoding="utf-8")
     for chrom in chroms:
         (version_dir / chrom).mkdir()
     return version_dir

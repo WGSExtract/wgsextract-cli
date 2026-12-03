@@ -43,6 +43,207 @@
         "version"
       ]
     },
+    "LibraryFile": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "name": {
+          "type": "string"
+        },
+        "kind": {
+          "enum": [
+            "BAM",
+            "CRAM",
+            "VCF",
+            "gVCF",
+            "FASTQ",
+            "RAW"
+          ]
+        },
+        "size_bytes": {
+          "type": "integer"
+        },
+        "status": {
+          "const": "ready"
+        },
+        "build": {
+          "type": "string"
+        },
+        "depth": {
+          "type": "number"
+        },
+        "sex": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "id",
+        "name",
+        "kind",
+        "size_bytes",
+        "status"
+      ]
+    },
+    "LibraryPerson": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "name": {
+          "type": "string"
+        },
+        "files": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/LibraryFile"
+          }
+        }
+      },
+      "required": [
+        "id",
+        "name",
+        "files"
+      ]
+    },
+    "Library": {
+      "type": "object",
+      "properties": {
+        "people": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/LibraryPerson"
+          }
+        },
+        "unassigned": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/LibraryFile"
+          }
+        },
+        "truncated": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "people",
+        "unassigned",
+        "truncated"
+      ]
+    },
+    "LibraryDisk": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "name": {
+          "type": "string"
+        },
+        "free_bytes": {
+          "type": "integer"
+        },
+        "total_bytes": {
+          "type": "integer"
+        },
+        "reserved_bytes": {
+          "type": "integer"
+        }
+      },
+      "required": [
+        "id",
+        "name",
+        "free_bytes",
+        "total_bytes",
+        "reserved_bytes"
+      ]
+    },
+    "LibraryDisks": {
+      "type": "object",
+      "properties": {
+        "disks": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/LibraryDisk"
+          }
+        }
+      },
+      "required": [
+        "disks"
+      ]
+    },
+    "BrowseEntry": {
+      "type": "object",
+      "properties": {
+        "root": {
+          "type": "string"
+        },
+        "path": {
+          "type": "string"
+        },
+        "name": {
+          "type": "string"
+        },
+        "kind": {
+          "anyOf": [
+            {
+              "enum": [
+                "BAM",
+                "CRAM",
+                "VCF",
+                "gVCF",
+                "FASTQ",
+                "RAW"
+              ]
+            },
+            {
+              "const": "directory"
+            }
+          ]
+        }
+      },
+      "required": [
+        "root",
+        "path",
+        "name",
+        "kind"
+      ]
+    },
+    "LibraryBrowse": {
+      "type": "object",
+      "properties": {
+        "entries": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/BrowseEntry"
+          }
+        },
+        "truncated": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "entries",
+        "truncated"
+      ]
+    },
+    "LibraryRegistration": {
+      "type": "object",
+      "properties": {
+        "person_id": {
+          "type": "string"
+        },
+        "file_id": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "person_id",
+        "file_id"
+      ]
+    },
     "Index": {
       "type": "object",
       "properties": {
@@ -237,6 +438,33 @@
         },
         "fraction": {
           "type": "number"
+        },
+        "fraction_scope": {
+          "enum": [
+            "job",
+            "step"
+          ]
+        },
+        "step": {
+          "type": "string"
+        },
+        "step_status": {
+          "enum": [
+            "planned",
+            "running",
+            "skipped",
+            "succeeded",
+            "failed"
+          ]
+        },
+        "bytes_done": {
+          "type": "integer"
+        },
+        "bytes_total": {
+          "type": "integer"
+        },
+        "eta_s": {
+          "type": "number"
         }
       }
     },
@@ -250,6 +478,33 @@
           "type": "string"
         },
         "fraction": {
+          "type": "number"
+        },
+        "fraction_scope": {
+          "enum": [
+            "job",
+            "step"
+          ]
+        },
+        "step": {
+          "type": "string"
+        },
+        "step_status": {
+          "enum": [
+            "planned",
+            "running",
+            "skipped",
+            "succeeded",
+            "failed"
+          ]
+        },
+        "bytes_done": {
+          "type": "integer"
+        },
+        "bytes_total": {
+          "type": "integer"
+        },
+        "eta_s": {
           "type": "number"
         },
         "seq": {

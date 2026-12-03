@@ -183,7 +183,7 @@ print(json.dumps({'event': 'result', 'result': {'status': 'ok'}}))
         job = manager.submit(find("qc/fake-data"), _outdir(tmp_path, "shared"))
         done = manager.wait(job.id, 10)
         assert done is not None and done.status == "succeeded"
-        pid = int(child_pid.read_text())
+        pid = int(child_pid.read_text(encoding="utf-8"))
         try:
             child = psutil.Process(pid)
         except psutil.NoSuchProcess:
@@ -237,7 +237,7 @@ else:
         done = manager.wait(queued.id, 20)
         assert done is not None and done.status == "succeeded", manager.log_path(
             queued.id
-        ).read_text()
+        ).read_text(encoding="utf-8")
     finally:
         move.unlink(missing_ok=True)
         manager.shutdown()
@@ -389,7 +389,7 @@ def test_1735_blocked_workspace_release_does_not_block_job_records_or_worker_sto
         replace(source, dest, *args, **kwargs)
         if (
             dest == later_record
-            and json.loads(dest.read_text())["status"] == "succeeded"
+            and json.loads(dest.read_text(encoding="utf-8"))["status"] == "succeeded"
         ):
             persisted.set()
 

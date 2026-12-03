@@ -56,6 +56,7 @@ class ExecutionContext:
     result_card: bool | None = None  # None: config.toml's result_card
     compression_threads: int | str | None = None  # None inherits config
     server_job: bool = False
+    conversion_evidence: Mapping[str, Any] | None = None
 
 
 _EMPTY = ExecutionContext()  # frozen, so a safe shared default

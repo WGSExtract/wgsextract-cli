@@ -206,6 +206,7 @@ def test_1444_burden_keeps_dosage_masks_and_verified_ancestry_in_sync(
         ],
         capture_output=True,
         text=True,
+        encoding="utf-8",
         check=False,
     )
     assert proc.returncode == 0, proc.stderr

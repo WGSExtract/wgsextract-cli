@@ -181,12 +181,16 @@ def _glimpse_tool(
     """Run a GLIMPSE2 tool whose report goes to ``log``, not the terminal
     (chunks run side by side); a failure quotes the log's end."""
     try:
-        with open(log if report_to_log else os.devnull, "w", newline="\n") as report:
+        with open(
+            log if report_to_log else os.devnull, "w", encoding="utf-8", newline="\n"
+        ) as report:
             run_command(cmd, stdout=report)
     except ToolExecutionError as e:
         tail = ""
         if log.is_file():
-            lines = log.read_text(errors="replace").strip().splitlines()
+            lines = (
+                log.read_text(encoding="utf-8", errors="replace").strip().splitlines()
+            )
             errors = [i for i, line in enumerate(lines) if line.startswith("ERROR")]
             tail = "\n".join(lines[errors[-1] :] if errors else lines[-10:])
         raise WGSExtractError(
@@ -246,7 +250,9 @@ def _glimpse(
     def ligate(panel: imputation_panel.ChromosomePanel) -> None:
         phased = [work / f"{panel.chrom}.{i}.bcf" for i in range(len(panel.chunks))]
         listing = work / f"{panel.chrom}.chunks.txt"
-        listing.write_text("".join(f"{path}\n" for path in phased), newline="\n")
+        listing.write_text(
+            "".join(f"{path}\n" for path in phased), encoding="utf-8", newline="\n"
+        )
         ligated = work / f"{panel.chrom}.bcf"
         # GLIMPSE2_ligate has no --log: its report goes there instead.
         _glimpse_tool(
@@ -354,7 +360,9 @@ def _beagle(
     if not any(has_chr_prefix(c) for c in names):
         # Chip VCFs often name contigs 1, 2...; the panel's are chr1, chr2...
         rename = work / "rename.txt"
-        rename.write_text("".join(f"{c}\tchr{c}\n" for c in lengths), newline="\n")
+        rename.write_text(
+            "".join(f"{c}\tchr{c}\n" for c in lengths), encoding="utf-8", newline="\n"
+        )
         lengths = {f"chr{c}": n for c, n in lengths.items()}
     _check_contigs(lengths, panels, vcf)
     try:
@@ -397,7 +405,9 @@ def _beagle(
         contig = work / f"{panel.chrom}.contig.txt"
         length = _panel_length(panel.panel, panel.chrom)
         contig.write_text(
-            f"##contig=<ID={panel.chrom},length={length}>\n", newline="\n"
+            f"##contig=<ID={panel.chrom},length={length}>\n",
+            encoding="utf-8",
+            newline="\n",
         )
         imputed = Path(f"{out}.vcf.gz")
         ensure_vcf_indexed(imputed)
@@ -439,13 +449,17 @@ def _label(
     """Concatenate the chromosomes, mark imputed records INFO/IMP, and FILTER
     the low-confidence ones."""
     header = work / "header.txt"
-    header.write_text(_header_lines(tool, version, params), newline="\n")
+    header.write_text(
+        _header_lines(tool, version, params), encoding="utf-8", newline="\n"
+    )
     concat = ["bcftools", "concat", "-Ou", *map(str, parts)]
     if tool == "GLIMPSE2":
         # Every GLIMPSE2 genotype is imputed: mark each chromosome's records.
         ranges = work / "imp.tsv"
         ranges.write_text(
-            "".join(f"{p.stem}\t1\t536870911\t1\n" for p in parts), newline="\n"
+            "".join(f"{p.stem}\t1\t536870911\t1\n" for p in parts),
+            encoding="utf-8",
+            newline="\n",
         )
         run_command(["bgzip", "-f", ranges])
         run_command(["tabix", "-f", "-s1", "-b2", "-e3", f"{ranges}.gz"])
@@ -454,8 +468,8 @@ def _label(
         score = "INFO"
     else:
         # Beagle marks imputed markers IMP itself; the chip's own are not.
-        lines = header.read_text().splitlines(keepends=True)[1:]
-        header.write_text("".join(lines), newline="\n")
+        lines = header.read_text(encoding="utf-8").splitlines(keepends=True)[1:]
+        header.write_text("".join(lines), encoding="utf-8", newline="\n")
         annotate = ["bcftools", "annotate", "-h", str(header), "-Ou"]
         score = "DR2"
     criteria = [f"MAX(FMT/GP)<{params.gp_threshold:g}"]
@@ -475,7 +489,9 @@ def _label(
 
 def _summary(vcf: str) -> dict[str, Scalar]:
     imputed = low = nonref = 0
-    with tempfile.TemporaryFile(mode="w+t", dir=Path(vcf).parent) as rows:
+    with tempfile.TemporaryFile(
+        encoding="utf-8", mode="w+t", dir=Path(vcf).parent
+    ) as rows:
         run_command(
             ["bcftools", "query", "-i", "INFO/IMP=1", "-f", "%FILTER\t[%GT]\n", vcf],
             stdout=rows,

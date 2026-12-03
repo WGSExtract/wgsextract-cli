@@ -62,7 +62,7 @@ def _model(path: Path, length: int = LENGTH) -> Path:
                 f"{gene}\tNM_{gene}.1\tMANE Select\t+\t{number}\t{len(exons)}\tchr7"
                 f"\t{start}\t{end}\t{cds_start}\t{cds_end}\t{limits}"
             )
-    path.write_text("\n".join(lines) + "\n")
+    path.write_text("\n".join(lines) + "\n", encoding="utf-8")
     return path
 
 
@@ -116,7 +116,7 @@ def sample(tmp_path_factory: pytest.TempPathFactory) -> Path:
             ref=ref, outdir=folder, threads=1,
         )
     )  # fmt: skip
-    (folder / "genes.tsv").write_text("gene\n" + "\n".join(GENES) + "\n")
+    (folder / "genes.tsv").write_text("gene\n" + "\n".join(GENES) + "\n", encoding="utf-8")  # fmt: skip
     _model(folder / "exons.tsv")
     return folder
 
@@ -162,7 +162,7 @@ def test_1177_an_unread_exon_keeps_a_gene_with_reads_over_90_percent_of_its_body
     assert _body_read_fraction(sample / "S.bam", "chr7:1001-3800") >= 0.9
     result = _callability(sample)
     assert result.exit_code == 0
-    genes = {g["gene"]: g for g in json.loads((sample / "exon_callability.json").read_text())["genes"]}  # fmt: skip
+    genes = {g["gene"]: g for g in json.loads((sample / "exon_callability.json").read_text(encoding="utf-8"))["genes"]}  # fmt: skip
     genea = genes["GENEA"]
     assert genea["state"] == "partial"
     assert genea["not_callable"] == {"not_readable": [3]}
@@ -201,7 +201,7 @@ def test_1177_each_evidence_state_is_a_distinct_exon_status_with_its_denominator
     assert int(paralog["readable_bases"]) == 4649 - 4599 + 1
     partial = exons[("GENEB", 3)]
     assert 0 < int(partial["readable_bases"]) < int(partial["bases"])
-    document = json.loads((sample / "exon_callability.json").read_text())
+    document = json.loads((sample / "exon_callability.json").read_text(encoding="utf-8"))  # fmt: skip
     states = {g["gene"]: (g["state"], g["reasons"]) for g in document["genes"]}
     assert states["GENEB"][0] == "partial"
     assert states["GENEC"] == ("not_run", ["no_exon_model"])
@@ -212,7 +212,7 @@ def test_1177_each_evidence_state_is_a_distinct_exon_status_with_its_denominator
 @needs_htslib
 def test_1177_records_model_reference_evidence_and_thresholds(sample: Path) -> None:
     result = _callability(sample, flank=5, confidence_depth=(15.0, 20.0))
-    document = json.loads((sample / "exon_callability.json").read_text())
+    document = json.loads((sample / "exon_callability.json").read_text(encoding="utf-8"))  # fmt: skip
     assert document["exon_model"]["name"] == "exons.tsv"
     assert len(document["exon_model"]["sha256"]) == 64
     assert document["reference"]["contigs_checked"] == ["chr7"]
@@ -296,14 +296,15 @@ def test_1177_an_exon_model_missing_an_exon_is_refused(
     """PR #1357 review: a model without GENEA's unread exon 3 would make
     GENEA callable."""
     model = _model(tmp_path / "exons.tsv")
-    lines = model.read_text().splitlines()
+    lines = model.read_text(encoding="utf-8").splitlines()
     model.write_text(
         "\n".join(
             line
             for line in lines
             if not line.startswith("GENEA\tNM_GENEA.1\tMANE Select\t+\t3\t")
         )
-        + "\n"
+        + "\n",
+        encoding="utf-8",
     )
     result = api.vcf.callability(
         api.VcfCallabilityParams(
@@ -364,7 +365,7 @@ def test_1357_invalid_cds_bounds_do_not_hide_unread_exon(
     sample: Path, tmp_path: Path, bounds: tuple[str, str], message: str
 ) -> None:
     model = _model(tmp_path / "invalid-bounds.tsv")
-    lines = model.read_text().splitlines()
+    lines = model.read_text(encoding="utf-8").splitlines()
     for i, line in enumerate(lines):
         if line.startswith("GENEA\t") and "\t3\t4\t" in line:
             row = line.split("\t")
@@ -501,7 +502,7 @@ def test_1177_low_genotype_quality_blocks_are_not_read(tmp_path: Path) -> None:
 
 def _genes(folder: Path) -> Path:
     path = folder / "genes.tsv"
-    path.write_text("gene\n" + "\n".join(GENES) + "\n")
+    path.write_text("gene\n" + "\n".join(GENES) + "\n", encoding="utf-8")
     return path
 
 
@@ -518,7 +519,7 @@ def _report(
             main()
         except SystemExit as error:
             code = int(error.code or 0)
-    report = json.loads((outdir / "S_personal_report.json").read_text())
+    report = json.loads((outdir / "S_personal_report.json").read_text(encoding="utf-8"))
     return code, out.getvalue(), report
 
 
@@ -551,8 +552,8 @@ def test_1177_report_separates_not_reported_not_readable_and_not_run(
     assert section["evidence"] == "bcftools.g.vcf.gz"
     assert section["sources"][0]["command"] == "vcf callability"
     assert "does not rule out disease" in section["note"]
-    markdown = (tmp_path / "S_personal_report.md").read_text()
-    html = (tmp_path / "S_personal_report.html").read_text()
+    markdown = (tmp_path / "S_personal_report.md").read_text(encoding="utf-8")
+    html = (tmp_path / "S_personal_report.html").read_text(encoding="utf-8")
     for text in ("not reported", "not readable", "not run"):
         assert f"**{text}**" in markdown and f"<b>{text}</b>" in html
 
@@ -581,16 +582,15 @@ def test_1177_report_renders_a_callability_document_without_thresholds(
     another version) crashed the HTML and Markdown rendering."""
     folder = _copy_with_callability(sample, tmp_path)
     path = folder / "exon_callability.json"
-    document = json.loads(path.read_text())
+    document = json.loads(path.read_text(encoding="utf-8"))
     del document["thresholds"]["min_depth"], document["thresholds"]["min_gq"]
-    path.write_text(json.dumps(document))
+    path.write_text(json.dumps(document), encoding="utf-8")
     code, _, report = _report(folder, tmp_path / "report")
     assert code == 0
     assert report["sections"]["exon_callability"]["status"] == "ok"
-    assert (
-        "outside known short-read limitations"
-        in (tmp_path / "report" / "S_personal_report.md").read_text()
-    )
+    assert "outside known short-read limitations" in (
+        tmp_path / "report" / "S_personal_report.md"
+    ).read_text(encoding="utf-8")
 
 
 @needs_htslib
@@ -692,7 +692,7 @@ def test_1177_genes_outside_the_reports_own_list_are_not_run(
     folder = _copy_with_callability(sample, tmp_path)
     other = tmp_path / "other" / "genes.tsv"
     other.parent.mkdir()
-    other.write_text("gene\nGENEA\nGENEB\n")
+    other.write_text("gene\nGENEA\nGENEB\n", encoding="utf-8")
     _, _, report = _report(folder, tmp_path / "report", "--workspace", str(folder),
                            "--gene-list", str(other))  # fmt: skip
     section = report["sections"]["exon_callability"]
@@ -756,7 +756,7 @@ def test_1177_a_grch37_gvcf_is_assessed_with_the_hg19_model(tmp_path: Path) -> N
     result = api.vcf.callability(
         api.VcfCallabilityParams(vcf_input=Path(bgzip_index(gvcf)), outdir=tmp_path)
     )
-    document = json.loads((tmp_path / "exon_callability.json").read_text())
+    document = json.loads((tmp_path / "exon_callability.json").read_text(encoding="utf-8"))  # fmt: skip
     assert document["build"] == "hg19"
     assert document["exon_model"]["transcripts"] == "RefSeq Select"
     assert "1" in document["reference"]["contigs_checked"]
@@ -794,7 +794,7 @@ def test_1285_pms2_names_specialist_but_remains_unreadable(tmp_path: Path) -> No
     assert exon["readable_bases"] == "0"
     assert exon["specialist"] == "typing paraphase --genes pms2"
     assert rows["PMS2", 6]["specialist"] == ""
-    gene = json.loads((tmp_path / "exon_callability.json").read_text())["genes"][0]
+    gene = json.loads((tmp_path / "exon_callability.json").read_text(encoding="utf-8"))["genes"][0]  # fmt: skip
     assert gene["specialist"] == exon["specialist"]
     assert gene["state"] == "not_readable"
     assert 15 in gene["not_callable"]["specialist_required"]

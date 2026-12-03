@@ -67,6 +67,24 @@ installed. Otherwise use the `vep download` command named in the error or
 install the matching cache in [Reference Data](../gui/docs/reference-data.md).
 See [VEP engines and caches](vep-engines.md).
 
+## Conversion verification
+
+### `conversion_changed`
+
+A file in the conversion or verification record was changed, moved or could
+no longer be read. The record cannot authorize source removal. Keep the
+original and run a new conversion before trying again.
+
+### `conversion_mismatch`
+
+The server could not show that the converted file preserves the original
+alignment. Keep the original and inspect the verification job's log.
+
+### `source_removal_failed`
+
+The server could not safely move the source. If the job reports a recovery
+path, the moved file is still there; check that path before retrying.
+
 ## FASTQ archives
 
 See [FASTQ archives](fastq-archive.md) for supported formats and examples.

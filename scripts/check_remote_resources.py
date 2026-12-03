@@ -55,7 +55,7 @@ if "gnomad_af" in module:
         result.setdefault(af.GNOMAD_V4_URL.format(contig=contig), {})
 manifest = root / "src/wgsextract_cli/assets/resource_mirrors.json"
 if manifest.exists():
-    for entry in json.loads(manifest.read_text())["resources"]:
+    for entry in json.loads(manifest.read_text(encoding="utf-8"))["resources"]:
         result.setdefault(entry["upstream_url"], {})
         if entry["redistributable"]:
             for part in entry["parts"]:
@@ -68,6 +68,7 @@ print(json.dumps(result))
                 [sys.executable, "-c", source, str(root)],
                 cwd=root,
                 text=True,
+                encoding="utf-8",
             )
         )
     )
@@ -104,6 +105,7 @@ def github_assets(owner: str, repo: str, tag: str) -> dict[str, dict[str, Any]]:
     release_id = subprocess.check_output(
         ["gh", "api", f"repos/{owner}/{repo}/releases/tags/{tag}", "--jq", ".id"],
         text=True,
+        encoding="utf-8",
     ).strip()
     pages = json.loads(
         subprocess.check_output(
@@ -115,6 +117,7 @@ def github_assets(owner: str, repo: str, tag: str) -> dict[str, dict[str, Any]]:
                 f"repos/{owner}/{repo}/releases/{release_id}/assets?per_page=100",
             ],
             text=True,
+            encoding="utf-8",
         )
     )
     return {asset["name"]: asset for page in pages for asset in page}
@@ -248,6 +251,7 @@ def main(argv: list[str] | None = None) -> int:
             ["git", "diff", "--name-only", "--no-renames", f"{base_sha}...HEAD"],
             cwd=ROOT,
             text=True,
+            encoding="utf-8",
         ).splitlines()
         targets = live_test_targets(paths)
         if not targets:

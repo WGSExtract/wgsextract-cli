@@ -60,7 +60,7 @@ def _smells(
 def _repo(tmp_path: Path) -> Path:
     tests = tmp_path / "tests"
     tests.mkdir()
-    (tests / "test_x.py").write_text(OLD)
+    (tests / "test_x.py").write_text(OLD, encoding="utf-8")
     _git(tmp_path, "init", "-q")
     _git(tmp_path, "config", "diff.mnemonicPrefix", "true")
     _git(tmp_path, "config", "user.name", "t")
@@ -77,18 +77,21 @@ def _commit(root: Path, message: str) -> None:
 def test_1554_blocking_gate_only_checks_pr_test_changes(tmp_path: Path) -> None:
     tests = _repo(tmp_path)
     edited = tests / "test_edited.py"
-    edited.write_text(OLD)
+    edited.write_text(OLD, encoding="utf-8")
     _commit(tmp_path, "another legacy test")
     _git(tmp_path, "switch", "-qc", "upstream")
-    (tests / "test_x.py").write_text(OLD.replace("_old_private", "public_helper"))
+    (tests / "test_x.py").write_text(
+        OLD.replace("_old_private", "public_helper"), encoding="utf-8"
+    )
     _commit(tmp_path, "upstream fixes legacy test")
     _git(tmp_path, "switch", "-qc", "pr-head", "upstream^")
     edited.write_text(
         OLD
         + "\n\ndef test_detected_tool(tool):\n"
-        + '    assert tool in ["samtools", "bcftools"]\n'
+        + '    assert tool in ["samtools", "bcftools"]\n',
+        encoding="utf-8",
     )
-    (tmp_path / "not_a_test.py").write_text(OLD)
+    (tmp_path / "not_a_test.py").write_text(OLD, encoding="utf-8")
     _commit(tmp_path, "clean PR changes")
 
     flags = ("--github", "--check")
@@ -96,8 +99,10 @@ def test_1554_blocking_gate_only_checks_pr_test_changes(tmp_path: Path) -> None:
     assert clean.returncode == 0
     assert "TS001" not in clean.stdout
 
-    edited.write_text(OLD.replace('"public_helper"', '"_introduced_private"'))
-    (tests / "test_new.py").write_text(OLD)
+    edited.write_text(
+        OLD.replace('"public_helper"', '"_introduced_private"'), encoding="utf-8"
+    )
+    (tests / "test_new.py").write_text(OLD, encoding="utf-8")
     _commit(tmp_path, "PR introduces two findings")
     _git(tmp_path, "switch", "upstream")
     _git(tmp_path, "merge", "--no-ff", "--no-edit", "pr-head")
@@ -131,15 +136,16 @@ def test_1554_removed_contract_exposes_only_its_surviving_assert(
     signature = "def test_command(cmd):\n"
     legacy = '    assert cmd == ["samtools", "view", "x.bam"]\n'
     argv = signature + contract_assert + legacy
-    (tests / "test_argv.py").write_text(argv)
-    (tests / "test_deleted.py").write_text(argv)
+    (tests / "test_argv.py").write_text(argv, encoding="utf-8")
+    (tests / "test_deleted.py").write_text(argv, encoding="utf-8")
     _commit(tmp_path, "legacy argv assertions")
     (tests / "test_argv.py").write_text(
         "".join(
             line for line in argv.splitlines(keepends=True) if "# contract:" not in line
-        )
+        ),
+        encoding="utf-8",
     )
-    (tests / "test_deleted.py").write_text(signature + legacy)
+    (tests / "test_deleted.py").write_text(signature + legacy, encoding="utf-8")
 
     blocked = _smells(tmp_path, flags=("--check",))
 
@@ -152,7 +158,7 @@ def test_1554_removed_contract_exposes_only_its_surviving_assert(
 def test_reports_only_added_private_patches_and_argv_asserts(tmp_path: Path) -> None:
     tests = _repo(tmp_path)
     edited = OLD.replace('"public_helper"', '"_renamed_private"') + NEW
-    (tests / "test_x.py").write_text(edited)
+    (tests / "test_x.py").write_text(edited, encoding="utf-8")
 
     result = _smells(tmp_path)
 
@@ -173,8 +179,8 @@ def test_new_untracked_files_are_checked_and_broken_ones_skipped(
     tmp_path: Path,
 ) -> None:
     tests = _repo(tmp_path)
-    (tests / "test_new.py").write_text(OLD)
-    (tests / "test_broken.py").write_text("def test_(:\n")
+    (tests / "test_new.py").write_text(OLD, encoding="utf-8")
+    (tests / "test_broken.py").write_text("def test_(:\n", encoding="utf-8")
 
     result = _smells(tmp_path)
 
@@ -188,13 +194,15 @@ def test_1709_nested_tests_check_extended_tool_argv(tmp_path: Path) -> None:
     nested = _repo(tmp_path) / "nested" / "callers"
     nested.mkdir(parents=True)
     tracked = nested / "test_tracked.py"
-    tracked.write_text("def test_caller(cmd):\n    assert cmd\n")
+    tracked.write_text("def test_caller(cmd):\n    assert cmd\n", encoding="utf-8")
     _commit(tmp_path, "add nested test")
     tracked.write_text(
-        'def test_caller(cmd):\n    assert cmd == ["vep-rs", "--help"]\n'
+        'def test_caller(cmd):\n    assert cmd == ["vep-rs", "--help"]\n',
+        encoding="utf-8",
     )
     (nested / "test_untracked.py").write_text(
-        'def test_caller(cmd):\n    assert cmd == ["/bin/bwa-mem3", "mem"]\n'
+        'def test_caller(cmd):\n    assert cmd == ["/bin/bwa-mem3", "mem"]\n',
+        encoding="utf-8",
     )
 
     result = _smells(tmp_path, flags=("--check",))
@@ -206,11 +214,11 @@ def test_1709_nested_tests_check_extended_tool_argv(tmp_path: Path) -> None:
 
 def test_non_ascii_test_paths_keep_their_own_findings(tmp_path: Path) -> None:
     tests = _repo(tmp_path)
-    (tests / "test_é.py").write_text(OLD)
+    (tests / "test_é.py").write_text(OLD, encoding="utf-8")
     _git(tmp_path, "add", ".")
     _git(tmp_path, *("-c", "user.name=t", "-c", "user.email=t@t", "commit", "-qm", "é"))
-    (tests / "test_é.py").write_text(OLD + NEW)
-    (tests / "test_ü_new.py").write_text(OLD)
+    (tests / "test_é.py").write_text(OLD + NEW, encoding="utf-8")
+    (tests / "test_ü_new.py").write_text(OLD, encoding="utf-8")
 
     result = _smells(tmp_path)
 
@@ -229,7 +237,7 @@ def test_non_ascii_test_paths_keep_their_own_findings(tmp_path: Path) -> None:
 )
 def test_a_non_utf8_test_path_is_still_checked(tmp_path: Path) -> None:
     tests = _repo(tmp_path)
-    (tests / os.fsdecode(b"test_\xff.py")).write_text(OLD)
+    (tests / os.fsdecode(b"test_\xff.py")).write_text(OLD, encoding="utf-8")
 
     result = _smells(tmp_path)
 

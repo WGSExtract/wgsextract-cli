@@ -57,7 +57,7 @@ class TestMicroarrayTranslation(unittest.TestCase):
         # rs3094315: hg38=817186 -> hg19=752566
         # rs12124819: hg38=841166 -> hg19=776546
         input_txt = os.path.join(self.test_dir, "input_hg38.txt")
-        with open(input_txt, "w") as f:
+        with open(input_txt, "w", encoding="utf-8") as f:
             f.write("rs3094315\t1\t817186\tAG\n")
             f.write("rs12124819\t1\t841166\tAA\n")
             f.write("mt_test\tMT\t100\tCC\n")
@@ -68,7 +68,7 @@ class TestMicroarrayTranslation(unittest.TestCase):
         liftover_hg38_to_hg19(input_txt, output_txt, self.chain_file)
 
         # Verify results
-        with open(output_txt) as f:
+        with open(output_txt, encoding="utf-8") as f:
             lines = [line.strip().split("\t") for line in f if not line.startswith("#")]
 
         results = {line[0]: line for line in lines}
@@ -111,7 +111,7 @@ class TestMicroarrayTranslation(unittest.TestCase):
 
         # Create a mock hg19 CombinedKit.txt (what liftover produces)
         input_hg19 = os.path.join(self.test_dir, "kit_hg19.txt")
-        with open(input_hg19, "w") as f:
+        with open(input_hg19, "w", encoding="utf-8") as f:
             f.write("rs3094315\t1\t752566\tAG\n")
             f.write("rs3131972\t1\t752721\tGG\n")
 
@@ -126,7 +126,9 @@ class TestMicroarrayTranslation(unittest.TestCase):
         sample_templates = Path(self.test_dir) / "raw_file_templates"
         sample_body = sample_templates / "body" / "23andMe_V3.txt"
         sample_body.parent.mkdir(parents=True)
-        sample_body.write_text("".join("\t".join(row) + "\n" for row in rows.values()))
+        sample_body.write_text(
+            "".join("\t".join(row) + "\n" for row in rows.values()), encoding="utf-8"
+        )
 
         out_23andme = os.path.join(self.test_dir, "23andme_v3.txt")
 
@@ -136,7 +138,7 @@ class TestMicroarrayTranslation(unittest.TestCase):
         )
 
         # Verify content
-        with open(out_23andme) as f:
+        with open(out_23andme, encoding="utf-8") as f:
             lines = f.readlines()
 
         data = [line.strip().split("\t") for line in lines if not line.startswith("#")]
@@ -164,15 +166,27 @@ class TestMicroarrayTranslation(unittest.TestCase):
         os.makedirs(os.path.join(templates_root, "head"), exist_ok=True)
         os.makedirs(os.path.join(templates_root, "body"), exist_ok=True)
 
-        with open(os.path.join(templates_root, "head", "23andMe_V5.txt"), "w") as f:
+        with open(
+            os.path.join(templates_root, "head", "23andMe_V5.txt"),
+            "w",
+            encoding="utf-8",
+        ) as f:
             f.write("# rsid\tchromosome\tposition\tgenotype\n")
-        with open(os.path.join(templates_root, "body", "23andMe_V5_1.txt"), "w") as f:
+        with open(
+            os.path.join(templates_root, "body", "23andMe_V5_1.txt"),
+            "w",
+            encoding="utf-8",
+        ) as f:
             f.write("rs3094315\t1\t752566\n")
-        with open(os.path.join(templates_root, "body", "23andMe_V5_2.txt"), "w") as f:
+        with open(
+            os.path.join(templates_root, "body", "23andMe_V5_2.txt"),
+            "w",
+            encoding="utf-8",
+        ) as f:
             f.write("rs3131972\t1\t752721\n")
 
         input_hg19 = os.path.join(self.test_dir, "kit_hg19.txt")
-        with open(input_hg19, "w") as f:
+        with open(input_hg19, "w", encoding="utf-8") as f:
             f.write("rs3094315\t1\t752566\tAG\n")
             f.write("rs3131972\t1\t752721\tGG\n")
 
@@ -185,7 +199,7 @@ class TestMicroarrayTranslation(unittest.TestCase):
             genomes_dir,
         )
 
-        with open(out_23andme) as f:
+        with open(out_23andme, encoding="utf-8") as f:
             lines = [line.strip() for line in f if not line.startswith("#")]
 
         self.assertEqual(len(lines), 2)
@@ -195,7 +209,7 @@ class TestMicroarrayTranslation(unittest.TestCase):
     def test_vendor_formatting_errors_when_templates_are_missing(self) -> None:
         """When templates_dir is empty/None or missing, fail without output."""
         input_hg19 = os.path.join(self.test_dir, "kit_hg19.txt")
-        with open(input_hg19, "w") as f:
+        with open(input_hg19, "w", encoding="utf-8") as f:
             f.write("rs3094315\t1\t752566\tAG\n")
 
         for i, templates_dir in enumerate(
@@ -220,7 +234,7 @@ class TestMicroarrayTranslation(unittest.TestCase):
         os.makedirs(os.path.join(templates_root, "body"), exist_ok=True)
 
         input_hg19 = os.path.join(self.test_dir, "kit_hg19.txt")
-        with open(input_hg19, "w") as f:
+        with open(input_hg19, "w", encoding="utf-8") as f:
             f.write("rs3094315\t1\t752566\tAG\n")
 
         out_path = os.path.join(self.test_dir, "out_missing_body.txt")
@@ -238,15 +252,25 @@ class TestMicroarrayTranslation(unittest.TestCase):
         os.makedirs(os.path.join(complete_root, "head"), exist_ok=True)
         os.makedirs(os.path.join(complete_root, "body"), exist_ok=True)
 
-        with open(os.path.join(complete_root, "head", "23andMe_V5.txt"), "w") as f:
+        with open(
+            os.path.join(complete_root, "head", "23andMe_V5.txt"), "w", encoding="utf-8"
+        ) as f:
             f.write("# rsid\tchromosome\tposition\tgenotype\n")
-        with open(os.path.join(complete_root, "body", "23andMe_V5_1.txt"), "w") as f:
+        with open(
+            os.path.join(complete_root, "body", "23andMe_V5_1.txt"),
+            "w",
+            encoding="utf-8",
+        ) as f:
             f.write("rs3094315\t1\t752566\n")
-        with open(os.path.join(complete_root, "body", "23andMe_V5_2.txt"), "w") as f:
+        with open(
+            os.path.join(complete_root, "body", "23andMe_V5_2.txt"),
+            "w",
+            encoding="utf-8",
+        ) as f:
             f.write("rs3131972\t1\t752721\n")
 
         input_hg19 = os.path.join(self.test_dir, "kit_hg19.txt")
-        with open(input_hg19, "w") as f:
+        with open(input_hg19, "w", encoding="utf-8") as f:
             f.write("rs3094315\t1\t752566\tAG\n")
             f.write("rs3131972\t1\t752721\tGG\n")
 
@@ -258,7 +282,7 @@ class TestMicroarrayTranslation(unittest.TestCase):
             [os.path.dirname(partial_root), os.path.dirname(complete_root)],
         )
 
-        with open(out_path) as f:
+        with open(out_path, encoding="utf-8") as f:
             lines = [line.strip() for line in f if not line.startswith("#")]
 
         self.assertEqual(
@@ -276,22 +300,28 @@ class TestMicroarrayTranslation(unittest.TestCase):
         os.makedirs(os.path.join(root, "head"))
         os.makedirs(os.path.join(root, "body"))
         with open(
-            os.path.join(root, "head", "FTDNA_V1_Affy.csv"), "w", newline=""
+            os.path.join(root, "head", "FTDNA_V1_Affy.csv"),
+            "w",
+            encoding="utf-8",
+            newline="",
         ) as f:
             f.write("RSID,CHROMOSOME,POSITION,RESULT\r\n")
         with open(
-            os.path.join(root, "body", "FTDNA_V1_Affy.csv"), "w", newline=""
+            os.path.join(root, "body", "FTDNA_V1_Affy.csv"),
+            "w",
+            encoding="utf-8",
+            newline="",
         ) as f:
             f.write("rs3094315,1,742429,\r\nrs12184325,1,743968,\r\n")
 
         kit = os.path.join(self.test_dir, "kit_hg19.txt")
-        with open(kit, "w") as f:
+        with open(kit, "w", encoding="utf-8") as f:
             f.write("rs3094315\t1\t752566\tAG\n")
             f.write("rs_other\t1\t743968\tTT\n")  # V1's position, other SNP
 
         out_path = os.path.join(self.test_dir, "ftdna_v1.csv")
         convert_to_vendor_format("FTDNA_V1_Affy", kit, out_path, self.test_dir)
-        with open(out_path, newline="") as f:
+        with open(out_path, encoding="utf-8", newline="") as f:
             self.assertEqual(
                 f.read(),
                 "RSID,CHROMOSOME,POSITION,RESULT\r\n"

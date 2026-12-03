@@ -31,7 +31,7 @@ def test_to_fasta_from_a_bam_calls_its_gvcf_first(tmp_path: Path) -> None:
     assert dfna.name == "s.dfna.gz"
     text = gzip.decompress(dfna.read_bytes()).decode()
     sequence = "".join(text.split(">chr1", 1)[1].splitlines()[1:]).split(">")[0]
-    ref = "".join(Path(sample.ref).read_text().splitlines()[1:])
+    ref = "".join(Path(sample.ref).read_text(encoding="utf-8").splitlines()[1:])
     for _chrom, pos, ref_base, alt, _gt in sample.calls:
         assert ref[int(pos) - 1] == ref_base
         assert sequence[int(pos) - 1] == alt  # homozygous ALT

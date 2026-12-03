@@ -176,7 +176,7 @@ def _target(
 ) -> str:
     plain = directory / "native-targets.tab"
     count = 0
-    with plain.open("w", newline="\n") as destination:
+    with plain.open("w", encoding="utf-8", newline="\n") as destination:
         destination.write("##wgsextract_chm13_site_map=1\n#CHROM\tPOS\tID\n")
         for site in catalogue.mapping.native_sites():
             if not _selected(site, regions):
@@ -238,6 +238,7 @@ def _extract_vcf(
             for alias in chromosome_aliases(chrom)
             if alias != actual
         ),
+        encoding="utf-8",
         newline="\n",
     )
     run_pipeline(
@@ -470,12 +471,14 @@ def run_chm13(
     counts: Counter[str] = Counter()
     ref_counts: Counter[str] = Counter()
     with contextlib.ExitStack() as stack:
-        destination = stack.enter_context(combined.open("w", newline="\n"))
+        destination = stack.enter_context(
+            combined.open("w", encoding="utf-8", newline="\n")
+        )
         destination.write("# RSID\tCHROM\tPOS\tRESULT\n")
         reasons = (
             stack.enter_context(
                 combined.with_name(combined.stem + "_reasons.tsv").open(
-                    "w", newline="\n"
+                    "w", encoding="utf-8", newline="\n"
                 )
             )
             if quality.call_reasons
@@ -582,6 +585,7 @@ def run_chm13(
             sort_keys=True,
         )
         + "\n",
+        encoding="utf-8",
         newline="\n",
     )
     logging.info("CHM13 CombinedKit: %s; diagnostics: %s", combined, report)

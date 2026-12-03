@@ -93,7 +93,7 @@ def _same_path(a: str | None, b: str) -> bool:
 
 
 def _runs(log: Path) -> int:
-    return len(log.read_text().splitlines()) if log.exists() else 0
+    return len(log.read_text(encoding="utf-8").splitlines()) if log.exists() else 0
 
 
 def _logging_runs(log: Path) -> str:

@@ -181,6 +181,7 @@ def build_truth(
             check=True,
             capture_output=True,
             text=True,
+            encoding="utf-8",
         ).stdout
         rows = []
         for line in query.splitlines():

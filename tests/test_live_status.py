@@ -105,7 +105,7 @@ def _pty_terminal() -> Iterator[tuple[io.TextIOWrapper, int, bytearray]]:
         target=lambda: [received.extend(c) for c in iter(lambda: _read(main), b"")]
     )
     reader.start()
-    terminal = open(side, "w", buffering=1, closefd=False)  # noqa: SIM115
+    terminal = open(side, "w", encoding="utf-8", buffering=1, closefd=False)  # noqa: SIM115
     saved = [os.dup(fd) for fd in (1, 2)]
     saved_streams = sys.stdout, sys.stderr
     try:

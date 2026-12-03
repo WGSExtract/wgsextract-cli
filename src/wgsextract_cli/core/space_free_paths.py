@@ -109,7 +109,7 @@ def restore_vcf_paths(vcf: str, real_paths: Mapping[str, str], work: str) -> str
     if restored == header:
         return vcf
     header_file = Path(work, "restored_header.vcf")
-    header_file.write_text(restored, newline="\n")
+    header_file.write_text(restored, encoding="utf-8", newline="\n")
     named = str(Path(work, f"restored{''.join(Path(vcf).suffixes[-2:])}"))
     run_command(["bcftools", "reheader", "-h", str(header_file), "-o", named, vcf])
     return named
@@ -125,7 +125,7 @@ def restore_cram_paths(cram: str, real_paths: Mapping[str, str], work: str) -> N
     if restored == header:
         return
     header_file = Path(work, "restored_header.sam")
-    header_file.write_text(restored, newline="\n")
+    header_file.write_text(restored, encoding="utf-8", newline="\n")
     fixed = str(header_file)
     if run_command(["samtools", "reheader", "-i", fixed, cram], check=False).returncode:
         copy = str(Path(work, "restored.cram"))

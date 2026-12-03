@@ -68,7 +68,7 @@ def _build_index(directory: str) -> None:
                 f"Building the T1K HLA index failed: {(e.stderr or '').strip()[-500:]}"
             ) from e
         release = "unknown"
-        with open(str(Path(work, "hla.dat"))) as f:
+        with open(str(Path(work, "hla.dat")), encoding="utf-8") as f:
             for line in f:
                 if "IPD-IMGT/HLA Release Version" in line:
                     release = line.rsplit(" ", 1)[-1].strip()
@@ -76,7 +76,9 @@ def _build_index(directory: str) -> None:
         index = str(Path(work, "index"))
         Path(index).mkdir(parents=True)
         shutil.move(str(Path(work, INDEX_FASTA)), index)
-        with open(str(Path(index, RELEASE_FILE)), "w", newline="\n") as f:
+        with open(
+            str(Path(index, RELEASE_FILE)), "w", encoding="utf-8", newline="\n"
+        ) as f:
             f.write(f"IPD-IMGT/HLA {release}\n")
         if Path(directory).exists():  # an incomplete index being rebuilt
             shutil.rmtree(directory)
@@ -110,7 +112,7 @@ def _index_release(index: str) -> str | None:
     if not may_follow(release):
         return None
     try:
-        with release.open() as f:
+        with release.open(encoding="utf-8") as f:
             return f.read().strip()
     except OSError:
         return None

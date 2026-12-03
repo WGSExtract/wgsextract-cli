@@ -151,7 +151,7 @@ def test_1195_tool_cache_reset_clears_activation(
     directory.mkdir()
     (directory / "samtools").symlink_to(real)
     state = tmp_path / "state.json"
-    state.write_text(json.dumps({"mode": "valid"}))
+    state.write_text(json.dumps({"mode": "valid"}), encoding="utf-8")
     _fixture_executable(directory, "samtools-mimalloc.exe", real, "valid", state)
     monkeypatch.setenv("PATH", f"{directory}{os.pathsep}{os.environ.get('PATH', '')}")
     monkeypatch.setattr(platform, "system", lambda: "Windows")
@@ -159,7 +159,7 @@ def test_1195_tool_cache_reset_clears_activation(
     clear_tool_caches()
     allocator, body = _convert(genome, tmp_path / "first", "auto")
     assert allocator == "mimalloc"
-    state.write_text(json.dumps({"mode": "missing_stats"}))
+    state.write_text(json.dumps({"mode": "missing_stats"}), encoding="utf-8")
     clear_tool_caches()
     allocator, changed_body = _convert(genome, tmp_path / "reset", "auto")
     assert allocator == "system" and changed_body == body

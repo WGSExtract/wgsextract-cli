@@ -24,7 +24,7 @@ from wgsextract_cli.main import main
 def _config(text: str) -> Path:
     path = config.get_config_path()
     path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(text)
+    path.write_text(text, encoding="utf-8")
     config.reload_settings()
     return path
 
@@ -159,7 +159,7 @@ def test_config_command_offers_to_bootstrap_a_default_config(
     assert path.exists() is created
     assert message in capsys.readouterr().out
     if created:
-        assert path.read_text() == parser.DEFAULT_CONFIG
+        assert path.read_text(encoding="utf-8") == parser.DEFAULT_CONFIG
 
 
 def test_config_bootstrap_survives_a_closed_stdin(monkeypatch, capsys, tmp_path):
@@ -219,7 +219,7 @@ def test_1230_config_bootstrap_keeps_a_config_saved_while_it_prompted(
     path = tmp_path / "config.toml"
 
     def answer(prompt):
-        path.write_text('reference_library = "/ref"\n')
+        path.write_text('reference_library = "/ref"\n', encoding="utf-8")
         return "y"
 
     monkeypatch.setattr("builtins.input", answer)
@@ -227,7 +227,7 @@ def test_1230_config_bootstrap_keeps_a_config_saved_while_it_prompted(
 
     parser.bootstrap_default_config(path)
 
-    assert path.read_text() == 'reference_library = "/ref"\n'
+    assert path.read_text(encoding="utf-8") == 'reference_library = "/ref"\n'
     assert "created meanwhile" in capsys.readouterr().out
 
 
@@ -261,7 +261,7 @@ def genome(tmp_path, monkeypatch):
     folder = library / "ken"
     (folder / "calls").mkdir(parents=True)
     for name in ("ken.bam", "calls/ken.vcf.gz", "ken_R1.fastq.gz", "ken_R2.fastq.gz"):
-        (folder / name).write_text("x")
+        (folder / name).write_text("x", encoding="utf-8")
     settings["genome_library"] = str(library)
     return folder
 

@@ -3,7 +3,10 @@
 import csv
 import gzip
 import json
+import os
 import sqlite3
+import subprocess
+import sys
 from contextlib import closing
 from pathlib import Path
 from urllib.parse import unquote
@@ -57,7 +60,8 @@ def vcf(
         + "\n"
     )
     path.write_text(
-        header + "".join(chrom + "\t" + "\t".join(r.split()) + "\n" for r in rows)
+        header + "".join(chrom + "\t" + "\t".join(r.split()) + "\n" for r in rows),
+        encoding="utf-8",
     )
     return path
 
@@ -75,14 +79,14 @@ def annotate(folder: Path, sample: Path, resource: Path, ref: Path) -> Path:
 
 
 def records(path: Path) -> list[list[str]]:
-    with gzip.open(path, "rt") as stream:
+    with gzip.open(path, "rt", encoding="utf-8") as stream:
         return [
             line.rstrip().split("\t") for line in stream if not line.startswith("#")
         ]
 
 
 def table(path: Path) -> list[dict[str, str]]:
-    with path.open() as stream:
+    with path.open(encoding="utf-8") as stream:
         return list(
             csv.DictReader((s for s in stream if not s.startswith("#")), delimiter="\t")
         )
@@ -90,7 +94,7 @@ def table(path: Path) -> list[dict[str, str]]:
 
 def report(folder: Path) -> dict:
     genes = folder / "genes.tsv"
-    genes.write_text("gene\tinheritance\tdisease\nMUTYH\tAR\tMAP\n")
+    genes.write_text("gene\tinheritance\tdisease\nMUTYH\tAR\tMAP\n", encoding="utf-8")
     return personal_report.build_report(folder, gene_list=str(genes))
 
 
@@ -277,6 +281,49 @@ def test_issue_1243_upper_case_compressed_vcfs_are_annotated(tmp_path):
     assert found[:5] == ["1", "2", "sample", "CA", "C"]
 
 
+@pytest.mark.parametrize("compressed", [False, True])
+def test_1926_matching_preserves_utf8_annotations(
+    tmp_path: Path, compressed: bool
+) -> None:
+    ref = write_fasta(tmp_path / "ref.fa", {"chr1": SEQ})
+    sample = vcf(
+        tmp_path / "sample.vcf",
+        ["2 sample C T 99 PASS NOTE=café GT 0/1"],
+        chrom="chr1",
+        info_headers=('##INFO=<ID=NOTE,Number=1,Type=String,Description="Note">',),
+    )
+    if compressed:
+        sample = Path(bgzip_index(sample))
+    work = tmp_path / "work"
+    work.mkdir()
+    script = """
+import sys
+from wgsextract_cli.commands.vcf.matching import normalized_inputs
+
+sample, ref, work = sys.argv[1:]
+normalized_inputs(sample, "unused.tsv", ref, work, clinical=False)
+"""
+    run = subprocess.run(
+        [
+            sys.executable,
+            "-X",
+            "utf8=0",
+            "-c",
+            script,
+            str(sample),
+            str(ref),
+            str(work),
+        ],
+        env=dict(os.environ, LC_ALL="C", PYTHONCOERCECLOCALE="0"),
+        capture_output=True,
+        encoding="utf-8",
+        timeout=30,
+    )
+    assert run.returncode == 0, run.stderr
+    (record,) = records(work / "query.vcf.gz")
+    assert "NOTE=café" in record[7].split(";")
+
+
 def test_1251_cold_clinvar_build_does_not_leave_a_text_resource(tmp_path: Path) -> None:
     ref = write_fasta(tmp_path / "ref.fa", {"chr1": SEQ})
     plain = vcf(
@@ -385,14 +432,16 @@ def test_1900_clinvar_and_report_keep_the_selected_participants_mnv(tmp_path):
         )
     )  # fmt: skip
     genes = out / "genes.tsv"
-    genes.write_text("gene\tinheritance\tdisease\nMUTYH\tAR\tMAP\n")
+    genes.write_text("gene\tinheritance\tdisease\nMUTYH\tAR\tMAP\n", encoding="utf-8")
     for name in ("CHILD", "MOTHER"):
         section = personal_report.build_report(
             out, input_file=sample, gene_list=genes, sample=name
         )["sections"]["clinvar"]
         assert section["status"] == "ok"
         assert bool(section["findings"]) == (name == "CHILD")
-    (tmp_path / "genome-config.toml").write_text('vcf_sample = "MOTHER"\n')
+    (tmp_path / "genome-config.toml").write_text(
+        'vcf_sample = "MOTHER"\n', encoding="utf-8"
+    )
     singleton = vcf(
         tmp_path / "child.vcf",
         ["11 . C A 99 PASS . GT 0/1"],
@@ -409,7 +458,8 @@ def test_1900_clinvar_and_report_keep_the_selected_participants_mnv(tmp_path):
     config = tmp_path / "config.toml"
     config.write_text(
         state_directory_setting(tmp_path)
-        + f"clinvar_vcf_path = {json.dumps(bgzip_index(resource))}\n"
+        + f"clinvar_vcf_path = {json.dumps(bgzip_index(resource))}\n",
+        encoding="utf-8",
     )
     complete = tmp_path / "complete"
     args = [
@@ -424,7 +474,7 @@ def test_1900_clinvar_and_report_keep_the_selected_participants_mnv(tmp_path):
     code, stdout, stderr = run_cli(args)
     assert code == 0, stdout + stderr
     manifest = json.loads(
-        (complete / "manifests" / "analyze.manifest.json").read_text()
+        (complete / "manifests" / "analyze.manifest.json").read_text(encoding="utf-8")
     )
     assert manifest["metrics"]["steps_run"] == 0
 
@@ -455,7 +505,7 @@ def test_841_review_stars_and_conflicts_survive_table_and_report(tmp_path):
     ] == [("VCVunsupported", "0", "high"), ("VCVexpert", "3", "high")]
     (conflict,) = table(out / "clinvar_conflicts.confidence.tsv")
     assert conflict["CLNSIGCONF"] == "Likely_pathogenic_(2)|Uncertain_significance_(1)"
-    with gzip.open(out / "clinvar_annotated.vcf.gz", "rt") as stream:
+    with gzip.open(out / "clinvar_annotated.vcf.gz", "rt", encoding="utf-8") as stream:
         lines = list(stream)
     header = variant_table.parse_header(s for s in lines if s.startswith("#"))
     rows = [
@@ -502,8 +552,8 @@ def test_836_incompatible_reference_fails_without_a_partial_annotation(tmp_path,
     )
     if bad == "build":
         resource.write_text(
-            resource.read_text().replace(f"length={len(SEQ)}", "length=249250621")
-        )
+            resource.read_text(encoding='utf-8').replace(f"length={len(SEQ)}", "length=249250621"), encoding="utf-8"
+        )  # fmt: skip
     with pytest.raises(WGSExtractError, match="mismatch|annotation failed"):
         annotate(tmp_path / "out", sample, resource, ref)
     assert not (tmp_path / "out" / "clinvar_annotated.vcf.gz").exists()
@@ -619,15 +669,18 @@ def test_836_unavailable_resource_alt_contigs_do_not_block_primary_findings(tmp_
         resource=True,
     )
     resource.write_text(
-        resource.read_text().replace(
+        resource.read_text(encoding="utf-8").replace(
             "#CHROM", "##contig=<ID=NT_113889.1,length=100>\n#CHROM"
         )
-        + "NT_113889.1\t10\tVCValt\tA\tG\t.\tPASS\tCLNSIG=Pathogenic;CLNDN=MAP\tGT\t0/1\n"
+        + "NT_113889.1\t10\tVCValt\tA\tG\t.\tPASS\tCLNSIG=Pathogenic;CLNDN=MAP\tGT\t0/1\n",
+        encoding="utf-8",
     )
     out = tmp_path / "out"
     result = annotate(out, sample, resource, ref)
     assert len(records(result)) == 1
-    document = json.loads(next(out.glob("manifests/*.manifest.json")).read_text())
+    document = json.loads(
+        next(out.glob("manifests/*.manifest.json")).read_text(encoding="utf-8")
+    )
     (warning,) = [
         w
         for w in document["warnings"]
@@ -725,8 +778,8 @@ def test_836_shared_normalization_preserves_cadd_snv_and_indel_scores(tmp_path):
     )
     snvs, indels = tmp_path / "snv.tsv", tmp_path / "indel.tsv"
     header = "#Chrom\tPos\tRef\tAlt\tRawScore\tPHRED\n"
-    snvs.write_text(header + "1\t11\tC\tA\t0.8\t30\n")
-    indels.write_text(header + "1\t5\tAA\tA\t0.9\t40\n")
+    snvs.write_text(header + "1\t11\tC\tA\t0.8\t30\n", encoding="utf-8")
+    indels.write_text(header + "1\t5\tAA\tA\t0.9\t40\n", encoding="utf-8")
     out = tmp_path / "out"
     result = cadd(
         VcfCaddParams(

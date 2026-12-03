@@ -42,6 +42,7 @@ def git(root: Path, *args: str) -> str:
             *args,
         ],
         text=True,
+        encoding="utf-8",
     ).strip()
 
 

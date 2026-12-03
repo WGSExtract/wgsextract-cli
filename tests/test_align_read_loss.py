@@ -52,7 +52,10 @@ def test_unequal_mates_and_truncated_reads_preserve_previous_alignment(
     original_index = index.read_bytes()
     if damage.startswith("short") or damage == "unequal_bgz":
         mate = r1 if damage == "short_r1" else r2
-        mate.write_text("\n".join(mate.read_text().splitlines()[:-4]) + "\n")
+        mate.write_text(
+            "\n".join(mate.read_text(encoding="utf-8").splitlines()[:-4]) + "\n",
+            encoding="utf-8",
+        )
         if damage == "unequal_bgz":
             compressed = r1.with_suffix(".data")
             compressed.write_bytes(gzip.compress(r1.read_bytes()))
@@ -62,10 +65,12 @@ def test_unequal_mates_and_truncated_reads_preserve_previous_alignment(
             r2 = compressed
         message = "read count mismatch"
     elif damage == "names":
-        r2.write_text(r2.read_text().replace("@p2", "@other"))
+        r2.write_text(
+            r2.read_text(encoding="utf-8").replace("@p2", "@other"), encoding="utf-8"
+        )
         message = "read name mismatch"
     elif damage == "fastq":
-        r2.write_text(r2.read_text()[:-20])
+        r2.write_text(r2.read_text(encoding="utf-8")[:-20], encoding="utf-8")
         message = "truncated FASTQ"
     else:
         compressed = r2.with_suffix(".fq.gz")
@@ -87,20 +92,21 @@ def test_matched_and_single_end_reads_have_exact_primary_accounting(
     ref, r1, r2, seq = reads
     # A chimeric read produces supplementary records; they are not extra reads.
     chimera = seq[2000:2400] + seq[6000:6400]
-    with r1.open("a") as out:
+    with r1.open("a", encoding="utf-8") as out:
         out.write(f"@chimera/1\n{chimera}\n+\n{'I' * len(chimera)}\n")
     if paired:
-        with r2.open("a") as out:
+        with r2.open("a", encoding="utf-8") as out:
             out.write(f"@chimera/2\n{seq[2500:2600]}\n+\n{'I' * 100}\n")
     if wrapped:
         for path in (r1, r2):
-            lines = path.read_text().splitlines()
+            lines = path.read_text(encoding="utf-8").splitlines()
             path.write_text(
                 "\n".join(
                     "\n".join((line[:40], line[40:])) if index % 4 in (1, 3) else line
                     for index, line in enumerate(lines)
                 )
-                + "\n"
+                + "\n",
+                encoding="utf-8",
             )
     result = _align(tmp_path, ref, r1, r2 if paired else None)
     bam = next(output.path for output in result.outputs if output.role == "alignment")
@@ -130,7 +136,8 @@ def test_primary_count_gate_ignores_secondary_records_and_preserves_output(
         + "".join(
             f"p0\t{flag}\tchr1\t101\t60\t100M\t*\t0\t0\t{seq[100:200]}\t{'I' * 100}\n"
             for flag in (0, 256, 2048)
-        )
+        ),
+        encoding="utf-8",
     )
     bam = tmp_path / "mapped.bam"
     with atomic_output_mode(True):
@@ -177,7 +184,7 @@ def test_home_directory_read_paths_survive_validation(
 
 def test_missing_reference_is_reported_before_malformed_fastq(tmp_path, reads):
     _, r1, r2, _ = reads
-    r1.write_text("invalid FASTQ")
+    r1.write_text("invalid FASTQ", encoding="utf-8")
     with pytest.raises(api.CommandFailed) as error:
         _align(tmp_path, tmp_path / "missing.fa", r1, r2)
     assert "FASTQ" not in str(error.value)

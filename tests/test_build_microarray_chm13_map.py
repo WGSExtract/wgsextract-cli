@@ -25,7 +25,8 @@ def test_indexed_reference_windows_cross_boundaries_and_verify_actual_sequence(
     sequences["chr1"] = "ACGT" * 250001
     fasta = tmp_path / "input.fa"
     fasta.write_text(
-        "".join(f">{chrom}\n{sequence}\n" for chrom, sequence in sequences.items())
+        "".join(f">{chrom}\n{sequence}\n" for chrom, sequence in sequences.items()),
+        encoding="utf-8",
     )
     subprocess.run(["samtools", "faidx", str(fasta)], check=True)
     dictionary = tmp_path / "input.dict"
@@ -34,7 +35,8 @@ def test_indexed_reference_windows_cross_boundaries_and_verify_actual_sequence(
             f"@SQ\tSN:{chrom}\tLN:{len(sequence)}\t"
             f"M5:{hashlib.md5(sequence.encode()).hexdigest()}\n"
             for chrom, sequence in sequences.items()
-        )
+        ),
+        encoding="utf-8",
     )
     reference = builder.ReferenceSequences(fasta, dictionary)
     sequence = reference.indexed_sequence("chr1")
@@ -43,7 +45,9 @@ def test_indexed_reference_windows_cross_boundaries_and_verify_actual_sequence(
         assert sequence[index] == sequences["chr1"][index]
     with pytest.raises(IndexError):
         _ = sequence[len(sequence)]
-    fasta.write_text(fasta.read_text().replace("ACGT", "TCGT", 1))
+    fasta.write_text(
+        fasta.read_text(encoding="utf-8").replace("ACGT", "TCGT", 1), encoding="utf-8"
+    )
     changed = builder.ReferenceSequences(fasta, dictionary)
     with pytest.raises(ValueError, match="sequence/dictionary mismatch"):
         changed.indexed_sequence("chr1")
@@ -65,7 +69,7 @@ def test_full_union_includes_aadr_numeric_and_sex_chromosome_sites(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     template = tmp_path / "markers.txt"
-    template.write_text("marker-only fixture\n")
+    template.write_text("marker-only fixture\n", encoding="utf-8")
     monkeypatch.setattr(builder, "_FORMATS", ["Test", "TestY"])
     monkeypatch.setattr(builder, "_resolve_templates_roots", lambda roots: roots)
     monkeypatch.setattr(
@@ -212,7 +216,7 @@ def test_compact_writer_is_reproducible_and_preserves_static_no_calls(
     # Git stores the asset byte-for-byte, so a Windows build must not write CRLF.
     assert b"\r" not in first.read_bytes()
     assert b"\r" not in Path(f"{first}.sha256").read_bytes()
-    filename = json.loads(first.read_text())["file"]
+    filename = json.loads(first.read_text(encoding="utf-8"))["file"]
     assert (first.parent / filename).read_bytes() == (
         second.parent / filename
     ).read_bytes()
@@ -353,6 +357,8 @@ def test_grch38_crosscheck_never_overrides_direct_mapping(
         "eligible_sites": 1,
     }
     assert [site.target_pos for site in sites] == [101, 102]
-    with gzip.open(tmp_path / "validation-grch38-reciprocal.tsv.gz", "rt") as source:
+    with gzip.open(
+        tmp_path / "validation-grch38-reciprocal.tsv.gz", "rt", encoding="utf-8"
+    ) as source:
         lines = source.read().splitlines()
     assert lines[1:] == ["chr1\t1\tchr1\t11\t0\tchr1\t101\t0"]

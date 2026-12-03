@@ -171,7 +171,9 @@ def test_a_relative_outdir_keeps_the_examples_of_a_skipped_make_examples(
     rerun(dv, out="sub/../../out")
     assert dv.deepvariant.stages() == ["call_variants", "postprocess_variants"]
     assert visible(dv.out) == ["deepvariant.vcf.gz", "deepvariant.vcf.gz.tbi"]
-    steps = json.loads((dv.out / "deepvariant.vcf.gz.steps.json").read_text())["steps"]
+    steps = json.loads(
+        (dv.out / "deepvariant.vcf.gz.steps.json").read_text(encoding="utf-8")
+    )["steps"]
     called = [Path(o["path"]).name for o in steps["call_variants"]["outputs"]]
     assert called and not [name for name in called if "make_examples" in name]
 
@@ -232,7 +234,9 @@ def test_truncated_or_changed_stage_outputs_and_inputs_are_redone(dv):
     with pytest.raises(WGSExtractError):
         call(dv)
     outputs = dv.out / deepvariant.WORK_DIRECTORY / "call_variants_output.tfrecord.gz"
-    outputs.write_text(outputs.read_text()[:-2])  # Truncated.
+    outputs.write_text(
+        outputs.read_text(encoding="utf-8")[:-2], encoding="utf-8"
+    )  # Truncated.
     dv.deepvariant.clear()
     with pytest.raises(WGSExtractError):
         call(dv)
@@ -247,7 +251,7 @@ def test_truncated_or_changed_stage_outputs_and_inputs_are_redone(dv):
     rerun(dv)
     assert dv.deepvariant.stages() == STAGES
 
-    (dv.out / "deepvariant.vcf.gz").write_text("edited")
+    (dv.out / "deepvariant.vcf.gz").write_text("edited", encoding="utf-8")
     rerun(dv)
     # The intermediates were removed after use, so every stage reruns.
     assert dv.deepvariant.stages() == STAGES
@@ -255,7 +259,7 @@ def test_truncated_or_changed_stage_outputs_and_inputs_are_redone(dv):
 
 def test_a_resume_keeps_shards_and_reruns_for_changed_regions_or_images(dv):
     bed = dv.tmp / "targets.bed"
-    bed.write_text("chr1\t0\t2000\n")
+    bed.write_text("chr1\t0\t2000\n", encoding="utf-8")
     dv.deepvariant.fail("call_variants")
     with pytest.raises(WGSExtractError):
         call(dv, "-r", str(bed))
@@ -267,7 +271,7 @@ def test_a_resume_keeps_shards_and_reruns_for_changed_regions_or_images(dv):
     assert dv.deepvariant.stages() == ["call_variants"]
     assert dv_flags(dv)["num_shards"] == "4"
 
-    bed.write_text("chr1\t0\t2500\n")
+    bed.write_text("chr1\t0\t2500\n", encoding="utf-8")
     dv.deepvariant.clear()
     with pytest.raises(WGSExtractError):
         call(dv, "-r", str(bed))

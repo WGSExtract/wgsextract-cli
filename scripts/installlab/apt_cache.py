@@ -55,7 +55,7 @@ def staged_cache(
     cache = cache_path(cache_root, profile, arch)
     cache.mkdir(parents=True, exist_ok=True)
     with (
-        (cache / ".install.lock").open("a") as lock,
+        (cache / ".install.lock").open("a", encoding="utf-8") as lock,
         tempfile.TemporaryDirectory(prefix="stage-", dir=cache_root) as stage,
     ):
         fcntl.flock(lock, fcntl.LOCK_EX)
@@ -145,7 +145,7 @@ def run_with_apt(
             guest = subprocess.check_output(
                 [docker, "run", "--rm", "-d", "--platform", f"linux/{arch}", *mounts,
                  *docker_args, UBUNTU_IMAGE, "sleep", "infinity"],
-                text=True,
+                text=True, encoding="utf-8",
             ).strip()  # fmt: skip
             subprocess.run([docker, "exec", guest, "bash", "-ec", apt], check=True)
         subprocess.run([docker, "exec", guest, *command], check=True)

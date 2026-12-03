@@ -212,7 +212,9 @@ def main() -> None:
         summary = write_subset(
             connection, template_ids([TEMPLATES, *args.templates]), args.output
         )
-    (args.work_dir / "summary.json").write_text(json.dumps(summary, indent=2) + "\n")
+    (args.work_dir / "summary.json").write_text(
+        json.dumps(summary, indent=2) + "\n", encoding="utf-8"
+    )
     print(json.dumps(summary, indent=2))
 
 

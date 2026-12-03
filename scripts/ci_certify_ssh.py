@@ -153,7 +153,7 @@ threading.Thread(target=listen, daemon=True).start()
 observed = {}
 
 def posix_processes():
-    rows = subprocess.check_output(["ps", "-axo", "pid=,ppid=,pgid=,stat=,lstart="], text=True)
+    rows = subprocess.check_output(["ps", "-axo", "pid=,ppid=,pgid=,stat=,lstart="], encoding="utf-8")
     return {int(pid): (int(parent), int(group), state, started)
             for pid, parent, group, state, started in
             (row.split(maxsplit=4) for row in rows.splitlines())}
@@ -211,7 +211,7 @@ try:
     child = subprocess.Popen(
         [sys.executable, "-I", "-X", "utf8", "-u", "-c",
          "import sys; exec(sys.stdin.readline())"],
-        stdin=subprocess.PIPE, text=True, start_new_session=(job is None))
+        stdin=subprocess.PIPE, encoding="utf-8", start_new_session=(job is None))
     if job is not None:
         job.assign(child.pid)
         assigned = True
@@ -349,7 +349,11 @@ def probe_remote(host: RemoteHost) -> None:
     command = ssh_command(host)
     environment = ssh_environment()
     options = subprocess.check_output(
-        [*command[:-2], "-G", host.alias], env=environment, text=True, timeout=15
+        [*command[:-2], "-G", host.alias],
+        env=environment,
+        text=True,
+        encoding="utf-8",
+        timeout=15,
     )
     for line in options.splitlines():
         name, _, value = line.partition(" ")
@@ -371,6 +375,7 @@ def probe_remote(host: RemoteHost) -> None:
         stdout=subprocess.PIPE,
         stderr=subprocess.STDOUT,
         text=True,
+        encoding="utf-8",
         timeout=20,
         check=False,
     )
@@ -454,6 +459,7 @@ def stream_remote(host: RemoteHost, script: str, log: Path) -> tuple[int, str]:
                     env=ssh_environment(),
                     input=program_line(CANCEL) + run_id + "\n",
                     text=True,
+                    encoding="utf-8",
                     timeout=60,
                 )
                 if acknowledgement.strip() != "stopped":

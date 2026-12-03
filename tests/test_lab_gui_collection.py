@@ -60,7 +60,7 @@ def test_1677_1688_gui_actions_use_the_installed_runtime_and_stage_ploidy_in_bot
     env.pop("LAB_CLI_ARCHIVE_URL", None)
     env.pop("LAB_ARCHIVE_URL", None)
     if windows:
-        text = (GUEST / "windows/gui-scenario.ps1").read_text()
+        text = (GUEST / "windows/gui-scenario.ps1").read_text(encoding="utf-8")
         start = text.index("# everything a click would start is.")
         launch = text[start : text.index("# The oracle reads outputs", start)]
         script = guest / "windows/run-actions.ps1"
@@ -77,7 +77,7 @@ def test_1677_1688_gui_actions_use_the_installed_runtime_and_stage_ploidy_in_bot
         )
         command = [shell, "-NoProfile", "-File", str(script)]
     else:
-        text = (GUEST / f"gui-{platform}.sh").read_text()
+        text = (GUEST / f"gui-{platform}.sh").read_text(encoding="utf-8")
         start = text.index("app_actions() {")
         launch = text[start : text.index("    rc=$?", start)]
         helpers = ""
@@ -116,7 +116,12 @@ def test_1677_1688_gui_actions_use_the_installed_runtime_and_stage_ploidy_in_bot
             )
             lane_env[archive_var] = "https://example.invalid/tree-archive"
         result = subprocess.run(
-            command, env=lane_env, capture_output=True, text=True, timeout=timeout
+            command,
+            env=lane_env,
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            timeout=timeout,
         )
         assert result.returncode == 0, f"{lane} {layout}: {result.stderr}"
         assert json.loads(result.stdout) == [
@@ -151,9 +156,9 @@ def test_801_gui_collects_info_from_released_and_tree_plan_locations(
     origin = (bundle if workspace == "bundle" else users) / folder / "sample"
     origin.mkdir(parents=True)
     info = origin / "HG00096.hg19-mini.bam.wgse_info.json"
-    info.write_text('{"sample": "HG00096", "coverage": 30}')
+    info.write_text('{"sample": "HG00096", "coverage": 30}', encoding="utf-8")
     if platform == "windows":
-        text = (GUEST / "windows" / "gui-scenario.ps1").read_text()
+        text = (GUEST / "windows" / "gui-scenario.ps1").read_text(encoding="utf-8")
         start = 'if (Test-Path -LiteralPath (Join-Path $Workspace "lab-output")) {'
         collector = (
             start + text.split(start, 1)[1].split('Save-Snapshot "after_install"', 1)[0]
@@ -174,7 +179,7 @@ def test_801_gui_collects_info_from_released_and_tree_plan_locations(
         ]
         env = os.environ.copy()
     else:
-        text = (GUEST / f"gui-{platform}.sh").read_text()
+        text = (GUEST / f"gui-{platform}.sh").read_text(encoding="utf-8")
         start = '    if [ -d "$WORKSPACE/lab-output" ]; then'
         collector = start + text.split(start, 1)[1].split("    return $rc", 1)[0]
         command = [shell, "-c", collector]
@@ -188,4 +193,4 @@ def test_801_gui_collects_info_from_released_and_tree_plan_locations(
     # metrics are the evidence that the judge requires.
     subprocess.run(command, env=env, capture_output=True, check=False)
     collected = results / "workload" / "info" / info.name
-    assert collected.read_text() == info.read_text()
+    assert collected.read_text(encoding="utf-8") == info.read_text(encoding="utf-8")

@@ -50,14 +50,14 @@ def test_info_recognizes_ont_read_groups_without_uuid():
 def test_fastq_detection_and_cache_invalidation(tmp_path, compressed):
     path = tmp_path / ("reads.fq.gz" if compressed else "reads.fq")
     opener = gzip.open if compressed else open
-    with opener(path, "wt") as handle:
+    with opener(path, "wt", encoding="utf-8") as handle:
         handle.write(f"@{UUID} runid=abc\nACGT\n+\nIIII\n")
     assert sequencing.input_platform(path) == "ont"
     args = AlignJob(platform=align.resolve_platform(None, str(path)))
     assert align.select_aligner(args) == "minimap2"
     assert align._minimap2_preset(args) == "map-ont"
     assert align.resolve_platform("illumina", str(path)) == "illumina"
-    with opener(path, "wt") as handle:
+    with opener(path, "wt", encoding="utf-8") as handle:
         handle.write("@renamed\nACGT\n+\nIIII\n")
     assert sequencing.input_platform(path) is None
 
@@ -99,7 +99,9 @@ def test_other_platforms_keep_illumina_alignment_defaults(
     reads = tmp_path / f"reads{suffix}"
     mate = genome[1200:1300].translate(str.maketrans("ACGT", "TGCA"))[::-1]
     if suffix == ".fq":
-        reads.write_text(f"@{qname}\n{genome[1000:1100]}\n+\n{'I' * 100}\n")
+        reads.write_text(
+            f"@{qname}\n{genome[1000:1100]}\n+\n{'I' * 100}\n", encoding="utf-8"
+        )
         expected = [["chr1", "1001"]]
     else:
         lines = [*([header] if header else []), _onto(genome, qname)]
@@ -110,7 +112,7 @@ def test_other_platforms_keep_illumina_alignment_defaults(
             sam_to_bam([*lines[:-1], "\t".join(first), "\t".join(second)], reads)
             expected = [["chr1", "1001"], ["chr1", "1201"]]
         else:
-            reads.write_text("".join(f"{line}\n" for line in lines))
+            reads.write_text("".join(f"{line}\n" for line in lines), encoding="utf-8")
     assert sequencing.input_platform(reads) == detected
     assert align.resolve_platform(None, str(reads)) == "illumina"
     if suffix == ".sam":
@@ -389,7 +391,8 @@ def test_ont_modification_tags_survive_alignment_and_sort(
                 f"@{UUID[:-1]}{i} runid=abc ch=5\tMM:Z:C+m,0,1;"
                 f"\tML:B:C,255,128\tMN:i:2000\n{seq}\n+\n{'I' * len(seq)}\n"
                 for i, seq in enumerate(seqs)
-            )
+            ),
+            encoding="utf-8",
         )
         reads = str(path)
     elif source_kind.startswith("cram"):
