@@ -16,6 +16,7 @@ const { values } = parseArgs({
     api: { type: "string", default: "mock" },
     "server-json": { type: "string" },
     "review-password-file": { type: "string" },
+    "library-edits": { type: "boolean" },
   },
 });
 const port = Number(values.port);
@@ -26,6 +27,10 @@ if (!["mock", "real"].includes(values.api)) throw new Error("--api must be mock 
 const real = values.api === "real" ? await connectRealApi(values, root) : null;
 if (!real && (values["server-json"] || values["review-password-file"])) {
   throw new Error("Discovery and review credentials require --api real");
+}
+if (values["library-edits"] &&
+    (!real || !["127.0.0.1", "::1"].includes(values.host))) {
+  throw new Error("--library-edits requires a loopback real preview");
 }
 
 let mock;
@@ -51,8 +56,15 @@ try {
           if (real && !real.authorize(request, response)) return;
           if (!request.url?.startsWith("/v1/")) return next();
           const route = request.url.split("?")[0];
-          if (request.method === "GET" && /^\/v1\/(?:library|disks|jobs\/[A-Za-z0-9-]+\/events)$/.test(route) &&
-              !request.headers.authorization && !request.headers.cookie && !request.headers["x-gfc-token"]) return next();
+          const knownRead = request.method === "GET" &&
+            /^\/v1\/(?:library|disks|jobs\/[A-Za-z0-9-]+\/events)$/.test(route);
+          const editing = values["library-edits"] && (
+            (request.method === "GET" && route === "/v1/browse") ||
+            (request.method === "POST" && /^\/v1\/library\/(?:register|suggest)$/.test(route) &&
+              request.headers["content-type"] === "application/json")
+          );
+          if ((knownRead || editing) && !request.headers.authorization &&
+              !request.headers.cookie && !request.headers["x-gfc-token"]) return next();
           response.writeHead(404);
           response.end();
         });

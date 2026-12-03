@@ -33,10 +33,7 @@ if TYPE_CHECKING:
 MCP_TRANSPORTS = ("stdio", "http")
 
 
-def allowed_roots(extra: Iterable[str]) -> list[Path]:
-    """The folders requests may use: ``extra`` and server_allowed_paths, which
-    must exist, and the configured data folders that do (one not created or
-    mounted yet doesn't stop the server)."""
+def _explicit_roots(extra: Iterable[str]) -> list[Path]:
     configured = settings.get("server_allowed_paths") or []
     if isinstance(configured, str):
         configured = [configured]
@@ -44,6 +41,12 @@ def allowed_roots(extra: Iterable[str]) -> list[Path]:
     for root in roots:
         if not root.is_dir():
             raise UsageError(f"Allowed folder {root} doesn't exist.")
+    return roots
+
+
+def allowed_roots(extra: Iterable[str]) -> list[Path]:
+    """The folders requests may use, including configured data folders."""
+    roots = _explicit_roots(extra)
     configured_roots = {
         "mygenomes_library": configured_mygenomes_library(),
         "reference_library": settings.get("reference_library"),
@@ -185,6 +188,7 @@ def _run(args: argparse.Namespace) -> None:
                 port,
                 discovery,
                 ready_json=args.ready_json,
+                browse_guard=PathGuard(_explicit_roots(args.allow)),
                 listen=args.listen or configured.server.listen,
                 explicit_port=args.port is not None,
                 public_url=args.public_url
@@ -278,6 +282,7 @@ def _serve_http(
     discovery: Path,
     *,
     ready_json: bool,
+    browse_guard: PathGuard,
     listen: str = "127.0.0.1",
     explicit_port: bool = False,
     public_url: str | None = None,
@@ -306,6 +311,7 @@ def _serve_http(
             token,
             manager,
             guard,
+            browse_guard=browse_guard,
             listen=listener.address,
             allowed_hosts=exact_headers(options.allowed_hosts, origins=False),
             allowed_origins=exact_headers(options.allowed_origins, origins=True),

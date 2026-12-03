@@ -17,7 +17,7 @@ import sys
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from http import HTTPStatus
-from threading import BoundedSemaphore
+from threading import BoundedSemaphore, Lock
 from typing import Any
 from urllib.parse import SplitResult, parse_qs, urlsplit
 
@@ -48,6 +48,7 @@ class Server(LimitedHTTPServer):
         manager: JobManager,
         guard: PathGuard,
         *,
+        browse_guard: PathGuard | None = None,
         listen: str = "127.0.0.1",
         allowed_hosts: frozenset[str] = frozenset(),
         allowed_origins: frozenset[str] = frozenset(),
@@ -64,6 +65,11 @@ class Server(LimitedHTTPServer):
         if not listener.loopback and not allowed_hosts:
             raise ValueError("Non-loopback listening requires server.allowed_hosts.")
         self.loopback = listener.loopback
+        self.browse_guard = browse_guard if browse_guard is not None else guard
+        from .library_registry import LibraryRegistry
+
+        self.library_registry = LibraryRegistry(manager.directory.parent / "library.json")
+        self.library_suggestion = Lock()
         self.allowed_hosts = exact_headers(tuple(allowed_hosts), origins=False)
         self.allowed_origins = exact_headers(tuple(allowed_origins), origins=True)
         self.viewer_files = viewer_files
@@ -344,14 +350,43 @@ class Handler(LimitedHandler):
         self._send_json(200, Health(ok=True, version=__version__))
 
     def library(self, match: re.Match[str], query: dict[str, list[str]]) -> None:
-        from .library import list_library
-
-        self._send_json(200, list_library(self.server.guard))
+        self._send_json(
+            200,
+            self.server.library_registry.snapshot(self.server.guard, self.server.browse_guard),
+        )
 
     def disks(self, match: re.Match[str], query: dict[str, list[str]]) -> None:
         from .library import list_disks
 
         self._send_json(200, list_disks(self.server.guard))
+
+    def browse(self, match: re.Match[str], query: dict[str, list[str]]) -> None:
+        from .library_browse import browse
+
+        root, path = query.get("root", [""]), query.get("path", [""])
+        if len(root) != 1 or len(path) != 1 or set(query) - {"root", "path"}:
+            raise RequestError(400, "usage", "Expected one root and one relative path.")
+        self._send_json(200, browse(self.server.browse_guard, root[0], path[0]))
+
+    def register_genome(self, match: re.Match[str], query: dict[str, list[str]]) -> None:
+        data = self._decode_body(self._read_body())
+        result = self.server.library_registry.register(data, self.server.guard, self.server.browse_guard)
+        self._send_json(200, result)
+
+    def suggest_person(self, match: re.Match[str], query: dict[str, list[str]]) -> None:
+        from .library_suggest import suggest
+
+        data = self._decode_body(self._read_body())
+        with self.server.wait_slot():
+            if not self.server.library_suggestion.acquire(blocking=False):
+                raise RequestError(503, "busy", "Another match check is running.")
+            try:
+                result = suggest(
+                    data, self.server.library_registry, self.server.guard, self.server.browse_guard
+                )
+            finally:
+                self.server.library_suggestion.release()
+        self._send_json(200, result)
 
     def index(self, match: re.Match[str], query: dict[str, list[str]]) -> None:
         self._send_json(
@@ -510,7 +545,10 @@ ROUTES: list[tuple[str, re.Pattern[str], Route]] = [
     for method, pattern, route in (
         ("GET", "/v1/health", Handler.health),
         ("GET", "/v1/library", Handler.library),
+        ("POST", "/v1/library/register", Handler.register_genome),
+        ("POST", "/v1/library/suggest", Handler.suggest_person),
         ("GET", "/v1/disks", Handler.disks),
+        ("GET", "/v1/browse", Handler.browse),
         ("GET", "/v1/viewer-file", Handler.viewer_file),
         ("HEAD", "/v1/viewer-file", Handler.viewer_file),
         ("GET", "/v1/?", Handler.index),
@@ -669,6 +707,74 @@ def openapi_document(
         }
     paths.update(
         {
+            "/v1/browse": {
+                "get": {
+                    "operationId": "browse_library",
+                    "summary": "Browse allowed roots and their genome files",
+                    "parameters": [
+                        {"name": key, "in": "query", "schema": {"type": "string"}}
+                        for key in ("root", "path")
+                    ],
+                    "responses": {
+                        "200": _response("Directories and genome files", "LibraryBrowse"),
+                        **_errors(400, 401, 403, 404),
+                    },
+                    "/v1/library/register": {
+                        "post": {
+                            "operationId": "register_genome",
+                            "summary": "Assign an existing genome file without copying or moving it",
+                            "requestBody": {
+                                "required": True,
+                                "content": {
+                                    "application/json": {
+                                        "schema": {
+                                            "type": "object",
+                                            "properties": {
+                                                key: {"type": "string"}
+                                                for key in ("root", "path", "person_id", "name")
+                                            },
+                                            "/v1/library/suggest": {
+                                                "post": {
+                                                    "operationId": "suggest_person",
+                                                    "summary": "Check for local same-person evidence without assigning anything",
+                                                    "requestBody": {
+                                                        "required": True,
+                                                        "content": {
+                                                            "application/json": {
+                                                                "schema": {
+                                                                    "type": "object",
+                                                                    "properties": {
+                                                                        key: {"type": "string"} for key in ("root", "path")
+                                                                    },
+                                                                    "required": ["root", "path"],
+                                                                    "additionalProperties": False,
+                                                                }
+                                                            },
+                                                        },
+                                                    },
+                                                    "responses": {
+                                                        "200": _response("Evidence summary", "LibrarySuggestion"),
+                                                        **_errors(400, 401, 403, 404, 503),
+                                                    },
+                                                },
+                                            },
+                                            "required": ["root", "path"],
+                                            "oneOf": [
+                                                {"required": ["person_id"]}, {"required": ["name"]},
+                                            ],
+                                            "additionalProperties": False,
+                                        }
+                                    },
+                                },
+                            },
+                            "responses": {
+                                "200": _response("The saved association", "LibraryRegistration"),
+                                **_errors(400, 401, 403, 404, 409),
+                            },
+                        },
+                    },
+                }
+            },
             "/v1/jobs": {
                 "get": {
                     "operationId": "list_jobs",

@@ -118,7 +118,7 @@ def _add_facts(
         file["sex"] = sex.value
 
 
-def list_library(guard: PathGuard) -> Library:
+def list_library(guard: PathGuard, *, locations: dict[str, Path] | None = None) -> Library:
     people: dict[Path, LibraryPerson] = {}
     seen: set[Path] = set()
     pending: list[tuple[Path, int, tuple[SampleWorkspace, WorkspaceState] | None]] = [
@@ -182,6 +182,8 @@ def list_library(guard: PathGuard) -> Library:
                             id=_id(person_folder), name=person_folder.name, files=[]
                         )
                     people[person_folder]["files"].append(file)
+                    if locations is not None:
+                        locations[file["id"]] = path
                     files += 1
         except OSError:
             continue
