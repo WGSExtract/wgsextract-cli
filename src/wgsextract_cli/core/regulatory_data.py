@@ -66,17 +66,24 @@ def marker(path: Path) -> Path:
     return path.with_suffix(path.suffix + ".json")
 
 
-def resource_paths(table: PurePath) -> Iterator[tuple[str, Path]]:
+def resource_paths(
+    table: PurePath, *, download: bool = False
+) -> Iterator[tuple[str, Path]]:
+    from wgsextract_cli.core.ref_library.download_resume import partial_paths
+
     for path in (
         table.parent,
         table,
         table.with_suffix(table.suffix + ".tbi"),
         table.with_suffix(table.suffix + ".json"),
+        *(partial_paths(table) if download else ()),
     ):
         yield "ref", Path(str(path))
 
 
-def guarded_paths(ref: Path | None) -> Iterator[tuple[str, Path]]:
+def guarded_paths(
+    ref: Path | None, *, download: bool = False
+) -> Iterator[tuple[str, Path]]:
     from wgsextract_cli.core.ref_library.resolver import library_roots
 
     if ref is not None:
@@ -86,9 +93,9 @@ def guarded_paths(ref: Path | None) -> Iterator[tuple[str, Path]]:
         if not ref.is_absolute() and windows.drive:
             # Keep drive and separator semantics when the guard uses a
             # different path flavour from the host.
-            yield from resource_paths(windows / "downloads" / _TABLE)
+            yield from resource_paths(windows / "downloads" / _TABLE, download=download)
             return
-    yield from resource_paths(path(library_roots(ref).root))
+    yield from resource_paths(path(library_roots(ref).root), download=download)
 
 
 def _allowed(table: Path) -> bool:
@@ -235,7 +242,10 @@ def install(
     cancel: CancelEvent | None = None,
 ) -> None:
     """Validate a sorted SCREEN BED and publish its BGZF, index and provenance."""
-    if not _allowed(table):
+    if not all(
+        read_scope.may_follow(file)
+        for _, file in resource_paths(table, download=source is None)
+    ):
         raise WGSExtractError(
             f"SCREEN track is outside the allowed reference folders: {table}"
         )
@@ -252,6 +262,8 @@ def install(
                 expected_sha256=SHA256,
                 resolve_release_digest=False,
                 use_mirrors=False,
+                manifest_for=source,
+                stage_for=table,
             ):
                 raise WGSExtractError(
                     f"Could not download and verify {LABEL} (SHA-256). "

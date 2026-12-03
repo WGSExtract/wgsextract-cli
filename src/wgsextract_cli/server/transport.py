@@ -207,6 +207,7 @@ class JobSummaryRequired(TypedDict):
 
 class JobSummary(JobSummaryRequired, total=False):
     finished: Timestamp
+    lane: Literal["download"]
 
 
 class Jobs(TypedDict):
@@ -253,6 +254,7 @@ class JobDetailRequired(JobRequired):
 
 
 class JobDetail(JobDetailRequired, total=False):
+    lane: Literal["download"]
     started: Timestamp
     finished: Timestamp
     cancel_requested: Timestamp
@@ -266,6 +268,7 @@ class DetailedJobs(TypedDict):
 
 
 class Job(JobRequired, total=False):
+    lane: Literal["download"]
     started: Timestamp
     finished: Timestamp
     exit_code: int

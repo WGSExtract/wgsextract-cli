@@ -286,6 +286,17 @@ def test_1662_ref_gtex_needs_explicit_download(
     assert not server.requests
 
 
+def test_2002_gtex_install_reuses_a_partial_from_the_same_source(tmp_path, gtex_bundle):
+    server, name = gtex_bundle
+    table = gtex_data.path(str(tmp_path))
+    server.etags = True
+    kept = server.files[name][:2048]
+    server.leave_partial(server.url_for(name), table, kept)
+    result = api.ref.gtex(api.RefGtexParams(ref=tmp_path, download=True))
+    assert result.status == "ok" and table.is_file()
+    assert f"bytes={len(kept)}-" in server.gets()
+
+
 @pytest.mark.parametrize("mode", ["standalone", "chain", "scoped-screen-chain"])
 def test_1662_exact_alt_retains_tissue_gene_set_and_effect(
     tmp_path, sample, gtex_bundle, mode

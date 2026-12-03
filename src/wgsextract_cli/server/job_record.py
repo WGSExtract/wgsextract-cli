@@ -15,6 +15,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
+from .download_jobs import is_download
 from .transport import Job as JobView
 from .transport import (
     JobDetail,
@@ -66,6 +67,10 @@ class Job:
     def done(self) -> bool:
         return self.status in FINISHED
 
+    @property
+    def is_download(self) -> bool:
+        return is_download(self.op, self.params)
+
     def record(self) -> dict[str, Any]:
         """What is saved: everything but the event history."""
         data = {
@@ -86,6 +91,8 @@ class Job:
         }
         if self.finished is not None:
             data["finished"] = self.finished
+        if self.is_download:
+            data["lane"] = "download"
         return data
 
     def view(self, *, full: bool = False) -> JobView:
@@ -100,6 +107,8 @@ class Job:
         }
         if full:
             data["params"] = self.params
+        if self.is_download:
+            data["lane"] = "download"
         if self.started is not None:
             data["started"] = self.started
         if self.finished is not None:
@@ -135,6 +144,8 @@ class Job:
             "output_count": len(outputs) if isinstance(outputs, list) else 0,
             "warning_count": len(warnings) if isinstance(warnings, list) else 0,
         }
+        if self.is_download:
+            data["lane"] = "download"
         if self.started is not None:
             data["started"] = self.started
         if self.finished is not None:
@@ -179,6 +190,10 @@ class JobSnapshot:
     @property
     def done(self) -> bool:
         return self.status in FINISHED
+
+    @property
+    def is_download(self) -> bool:
+        return self._data.get("lane") == "download"
 
     @property
     def params(self) -> dict[str, Any]:

@@ -28,3 +28,16 @@ test("A replayed measured step advances the bar, but a job boundary does not (#2
   assert.equal(fraction({ stage: "start", fraction: 0 }), undefined);
   assert.equal(fraction({ step: "index" }), undefined);
 });
+
+test("Downloads stay separate from analysis regardless of status (#2002)", () => {
+  const jobs: Job[] = [
+    { id: "local", op: "ref/index", status: "running", created: "2026-01-01" },
+    { id: "paused", op: "ref/library", lane: "download", status: "cancelled", created: "2026-01-01" },
+    { id: "fetch", op: "ref/library", lane: "download", status: "running", created: "2026-01-02" },
+    { id: "missing", op: "ref/clinvar", lane: "download", status: "failed", created: "2026-01-03" },
+  ];
+  const groups = groupJobs(jobs);
+  assert.deepEqual(groups.running.map((job) => job.id), ["local"]);
+  assert.deepEqual(groups.downloads.map((job) => job.id), ["fetch", "missing", "paused"]);
+  assert.deepEqual([...groups.queued, ...groups.history, ...groups.attention], []);
+});

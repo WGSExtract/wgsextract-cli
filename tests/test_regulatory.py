@@ -251,6 +251,21 @@ def test_1624_screen_tracks_only_changed_allele_bases(
     assert ("TC", "CA-TF|PLS") in at_11
 
 
+def test_2002_screen_install_reuses_a_partial_from_the_same_source(
+    tmp_path, monkeypatch
+):
+    table = regulatory_data.path(str(tmp_path))
+    with serving(BED) as source:
+        source.etags = True
+        monkeypatch.setattr(regulatory_data, "URL", source.url)
+        monkeypatch.setattr(regulatory_data, "SHA256", hashlib.sha256(BED).hexdigest())
+        kept = BED[:40]
+        source.leave_partial(source.url, table, kept)
+        result = api.ref.regulatory(RefRegulatoryParams(ref=tmp_path, download=True))
+        assert result.status == "ok" and table.is_file()
+        assert f"bytes={len(kept)}-" in source.gets()
+
+
 def test_1624_missing_screen_requires_download_and_is_reused_offline(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
