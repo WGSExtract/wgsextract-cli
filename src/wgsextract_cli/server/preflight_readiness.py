@@ -1,0 +1,668 @@
+"""Job-free, bounded checks of local genomic inputs and their sidecars."""
+
+from __future__ import annotations
+
+import subprocess
+from collections.abc import Mapping
+from itertools import islice
+from pathlib import Path
+from typing import Any, Literal
+
+from wgsextract_cli.api._params import Params, with_config_defaults
+from wgsextract_cli.api.vcf_specs.calling import VcfCallParams, call_types
+from wgsextract_cli.core import read_scope
+from wgsextract_cli.core.alignment.cram_header import read_cram_header
+from wgsextract_cli.core.alignment.splice import BGZF_EOF
+from wgsextract_cli.core.artifact_facts import (
+    IndexProbeLimit,
+    assembly_of,
+    header_lengths,
+    index_state,
+    read_header,
+)
+from wgsextract_cli.core.bgzf import is_bgzf
+from wgsextract_cli.core.builds import build_from_path
+from wgsextract_cli.core.calling_reference import alignment_reference_problems
+from wgsextract_cli.core.dependencies import get_tool_path
+from wgsextract_cli.core.readiness.data import SUBSET_REFERENCE_COMMANDS
+from wgsextract_cli.core.ref_library.assets import (
+    header_sequences,
+    is_fasta_path,
+    read_fai_lengths,
+    reference_dict_path,
+    reference_genomes_dir,
+    resolve_reference_library,
+)
+from wgsextract_cli.core.ref_library.lookup import restricted_hts_env
+from wgsextract_cli.core.tool_commands import _tool_command_parts
+from wgsextract_cli.core.utils import UsageError, WGSExtractError
+from wgsextract_cli.core.variant_files import is_vcf_path, match_chromosome_name
+from wgsextract_cli.core.vcf_headers import AssemblyEvidence
+
+from .operations import PathGuard
+from .transport import Diagnostic, ReadinessRepair
+
+_CALLERS = frozenset(
+    f"vcf/{name}"
+    for name in (
+        "call",
+        "snp",
+        "indel",
+        "gatk",
+        "deepvariant",
+        "clair3",
+        "freebayes",
+        "sv",
+        "cnv",
+    )
+)
+_INDEX_IF_REGION = _CALLERS | {"bam/sort", "bam/to-cram", "bam/to-bam", "vep/run"}
+_ALIGNMENT_INDEX = frozenset(
+    {"info/coverage-sample", "extract/custom", "vcf/clair3", "vcf/impute"}
+)
+_VARIANT_INDEX = frozenset({"vcf/annotate", "vcf/merge", "vep/run"})
+_COORDINATE = _ALIGNMENT_INDEX | _CALLERS | {"bam/index", "microarray", "vep/run"}
+_REFERENCE = _CALLERS | {
+    "bam/to-bam",
+    "bam/to-cram",
+    "microarray",
+    "vcf/annotate",
+    "vcf/impute",
+    "vep/run",
+}
+_SAME_BUILD = frozenset({"vcf/merge", "vcf/trio", "vcf/annotate"})
+_REFERENCE_FIELDS = frozenset({"ref", "input_ref"})
+_MAX_INDEX_BYTES = 8 << 20
+_MAX_REFERENCE_METADATA = 8 << 20
+_MAX_ARTIFACTS = 12
+
+
+def diagnostic(
+    code: str,
+    field: str,
+    message: str,
+    *,
+    severity: Literal["error", "warning"] = "warning",
+    path: Path | None = None,
+    repair: ReadinessRepair | None = None,
+) -> Diagnostic:
+    value: Diagnostic = {
+        "code": code,
+        "field": field,
+        "severity": severity,
+        "message": message,
+    }
+    if path is not None:
+        value["path"] = str(path)
+    if repair is not None:
+        value["repair_op"] = repair
+    return value
+
+
+def check_inputs(
+    name: str,
+    params: Params,
+    values: Mapping[str, Any],
+    checked: Mapping[str, list[Path]],
+    guard: PathGuard,
+) -> list[Diagnostic]:
+    result: list[Diagnostic] = []
+    selected = with_config_defaults(params, only=_REFERENCE_FIELDS)
+    seen: set[Path] = set()
+    builds: set[str] = set()
+    merge_lengths: dict[str, int] = {}
+    with read_scope.limited_to(guard.allows):
+        for field, paths in checked.items():
+            if field in _REFERENCE_FIELDS:
+                continue
+            for path in paths:
+                kind = _kind(path)
+                if kind is None or path in seen or not path.is_file():
+                    continue
+                if len(seen) == _MAX_ARTIFACTS:
+                    result.append(
+                        diagnostic(
+                            "input_checks_limited",
+                            field,
+                            "Not all files could be checked in one preflight.",
+                        )
+                    )
+                    return result
+                seen.add(path)
+                rows, build, lengths = _check_one(
+                    name, field, path, kind, selected, values, guard
+                )
+                result.extend(rows)
+                contig_conflict = name == "vcf/merge" and any(
+                    merge_lengths.get(contig, length) != length
+                    for contig, length in lengths.items()
+                )
+                build_conflict = bool(
+                    build and name in _SAME_BUILD and builds and build not in builds
+                )
+                if contig_conflict or build_conflict:
+                    result.append(
+                        diagnostic(
+                            "assembly_mismatch",
+                            field,
+                            "Input files declare incompatible reference builds or contig lengths.",
+                            path=path,
+                            severity="warning" if name == "vcf/annotate" else "error",
+                        )
+                    )
+                if build and name in _SAME_BUILD:
+                    builds.add(build)
+                if name == "vcf/merge":
+                    merge_lengths.update(lengths)
+    return result
+
+
+def _kind(path: Path) -> str | None:
+    suffix = path.suffix.casefold()
+    if suffix in {".bam", ".cram", ".bcf"}:
+        return suffix[1:]
+    return "vcf" if is_vcf_path(path) else None
+
+
+def _check_one(
+    name: str,
+    field: str,
+    path: Path,
+    kind: str,
+    params: Params,
+    values: Mapping[str, Any],
+    guard: PathGuard,
+) -> tuple[list[Diagnostic], str | None, dict[str, int]]:
+    rows: list[Diagnostic] = []
+    alignment = kind in {"bam", "cram"}
+    header = read_cram_header(path) if kind == "cram" else read_header(path, kind)
+    if alignment:
+        valid = _quickcheck(path) if guard.allows(path) else None
+        if valid is False:
+            return (
+                [
+                    diagnostic(
+                        "alignment_quickcheck_failed",
+                        field,
+                        "Could not read the alignment header or end marker. Check the original file or replace this copy.",
+                        path=path,
+                        severity="error",
+                    )
+                ],
+                None,
+                {},
+            )
+        if valid is None:
+            rows.append(
+                diagnostic(
+                    "alignment_quickcheck_unavailable",
+                    field,
+                    "The local samtools quickcheck could not finish.",
+                    path=path,
+                )
+            )
+        if header is None:
+            rows.append(
+                diagnostic(
+                    "alignment_header_unavailable",
+                    field,
+                    "Alignment metadata could not be inspected.",
+                    path=path,
+                )
+            )
+            return rows, None, {}
+    elif not header or not (
+        header.startswith("##fileformat=VCF") and "\n#CHROM\t" in header
+    ):
+        return (
+            [
+                diagnostic(
+                    "variant_header_unreadable",
+                    field,
+                    "The VCF or BCF header could not be read.",
+                    path=path,
+                    severity="error",
+                )
+            ],
+            None,
+            {},
+        )
+    elif _missing_bgzf_eof(path):
+        return (
+            [
+                diagnostic(
+                    "variant_eof_missing",
+                    field,
+                    "The BGZF end marker is missing. Check the original file or replace this copy.",
+                    path=path,
+                    severity="error",
+                )
+            ],
+            None,
+            {},
+        )
+
+    lengths = header_lengths(header)
+    if alignment:
+        build = assembly_of(lengths)
+        if (
+            name == "bam/to-bam"
+            and lengths
+            and _sort_order(header) in {"unsorted", "queryname"}
+        ):
+            rows.append(
+                diagnostic(
+                    "alignment_not_coordinate_sorted",
+                    field,
+                    "Sort mapped reads before converting to an indexed BAM. Unmapped reads can be converted as they are.",
+                    path=path,
+                    repair="bam/sort",
+                )
+            )
+        elif name in _COORDINATE:
+            sort = _sort_order(header)
+            if not lengths or sort in {"unsorted", "queryname"}:
+                rows.append(
+                    diagnostic(
+                        "alignment_not_coordinate_sorted",
+                        field,
+                        "This operation needs an alignment in coordinate order.",
+                        path=path,
+                        severity="error",
+                        repair="bam/sort" if lengths else None,
+                    )
+                )
+            elif sort != "coordinate":
+                rows.append(
+                    diagnostic(
+                        "alignment_sort_order_unknown",
+                        field,
+                        "The alignment header does not declare coordinate order.",
+                        path=path,
+                    )
+                )
+    else:
+        try:
+            build = AssemblyEvidence.from_vcf(header, field).build
+        except (UsageError, ValueError):
+            problem = diagnostic(
+                "variant_reference_metadata_invalid",
+                field,
+                "The header has invalid or conflicting reference metadata.",
+                path=path,
+                severity="error" if name == "vcf/trio" else "warning",
+            )
+            if name == "vcf/trio":
+                return [problem], None, lengths
+            rows.append(problem)
+            build = assembly_of(lengths)
+
+    cannot_index = any(row["code"] == "alignment_not_coordinate_sorted" for row in rows)
+    if not cannot_index:
+        rows.extend(_index_diagnostics(name, field, path, kind, header, values))
+    needs_reference = name in _REFERENCE and (
+        alignment or name in {"vcf/annotate", "vcf/impute", "vep/run"}
+    )
+    if needs_reference or (kind == "cram" and name != "bam/index"):
+        rows.extend(
+            _reference_diagnostics(
+                name,
+                field,
+                path,
+                kind,
+                header,
+                lengths,
+                build,
+                params,
+                guard,
+            )
+        )
+    return rows, build, lengths
+
+
+def _sort_order(header: str) -> str | None:
+    return next(
+        (
+            tag.removeprefix("SO:")
+            for line in header.splitlines()
+            if line.startswith("@HD\t")
+            for tag in line.split("\t")[1:]
+            if tag.startswith("SO:")
+        ),
+        None,
+    )
+
+
+def _quickcheck(path: Path) -> bool | None:
+    samtools = get_tool_path("samtools")
+    if not samtools or "##idx##" in str(path):
+        return None
+    try:
+        command = [*_tool_command_parts(samtools), "quickcheck", "-u", "--", str(path)]
+        probe = subprocess.run(
+            command,
+            check=False,
+            stdin=subprocess.DEVNULL,
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+            env=restricted_hts_env(command, None),
+            timeout=5,
+        )
+    except (OSError, subprocess.SubprocessError, ValueError):
+        return None
+    return probe.returncode == 0
+
+
+def _missing_bgzf_eof(path: Path) -> bool:
+    try:
+        if not is_bgzf(str(path)):
+            return False
+        with path.open("rb") as stream:
+            if stream.seek(0, 2) < len(BGZF_EOF):
+                return True
+            stream.seek(-len(BGZF_EOF), 2)
+            return stream.read(len(BGZF_EOF)) != BGZF_EOF
+    except (OSError, WGSExtractError):
+        return False
+
+
+def _index_diagnostics(
+    name: str,
+    field: str,
+    path: Path,
+    kind: str,
+    header: str,
+    values: Mapping[str, Any],
+) -> list[Diagnostic]:
+    if name in {"bam/index", "bam/unindex", "vcf/unindex", "vcf/bgzf"}:
+        return []
+    alignment = kind in {"bam", "cram"}
+    if kind == "vcf":
+        try:
+            indexable = is_bgzf(str(path))
+        except WGSExtractError:
+            return []
+        if not indexable:
+            return (
+                [
+                    diagnostic(
+                        "variant_not_indexable",
+                        field,
+                        "Compress this VCF as BGZF before indexing.",
+                        path=path,
+                        severity="error",
+                        repair="vcf/bgzf",
+                    )
+                ]
+                if name in {"vcf/index", "vcf/merge"}
+                else []
+            )
+    if name == "vcf/index":
+        return []
+    needed = alignment and (
+        name in _ALIGNMENT_INDEX
+        or (
+            name in _INDEX_IF_REGION
+            and bool(values.get("region") or values.get("gene"))
+        )
+    )
+    needed |= kind == "bcf" and name == "vep/run" and bool(values.get("region"))
+    try:
+        index = index_state(path, kind, header, max_bytes=_MAX_INDEX_BYTES)
+    except IndexProbeLimit:
+        return [
+            diagnostic(
+                "index_check_limited",
+                field,
+                "The index exceeds the preflight inspection limit.",
+                path=path,
+            )
+        ]
+    if index is None or index.state == "ready":
+        return []
+    if index.state == "missing" and not (needed or name in _VARIANT_INDEX):
+        return []
+    code = {
+        "missing": "index_missing",
+        "stale": "index_stale",
+        "mismatched": "index_mismatch",
+    }[index.state]
+    messages = {
+        "index_missing": "No usable index was found alongside the file.",
+        "index_stale": "The index points at data the input no longer contains.",
+        "index_mismatch": "The index could not be read or does not match the input.",
+    }
+    repair: ReadinessRepair | None = "bam/index" if alignment else "vcf/index"
+    if index.path is not None and not index.path.startswith(f"{path}."):
+        # A short sidecar name can belong to a second alignment or variant file.
+        repair = None
+    return [
+        diagnostic(
+            code,
+            field,
+            messages[code],
+            path=path,
+            repair=repair,
+            severity="error"
+            if needed or (alignment and name in _CALLERS)
+            else "warning",
+        )
+    ]
+
+
+def _reference_diagnostics(
+    name: str,
+    field: str,
+    path: Path,
+    kind: str,
+    header: str,
+    lengths: dict[str, int],
+    build: str | None,
+    params: Params,
+    guard: PathGuard,
+) -> list[Diagnostic]:
+    alignment = kind in {"bam", "cram"}
+    requested = (
+        "hg38"
+        if name == "vcf/impute"
+        else build_from_path(getattr(params, "vep_assembly", None) or "")
+    )
+    if build and requested and build != requested:
+        return [
+            diagnostic(
+                "assembly_mismatch",
+                field,
+                "The input and the requested operation use different builds.",
+                path=path,
+                severity="warning" if name == "vep/run" and not alignment else "error",
+            )
+        ]
+    rows = []
+    if build is None and name in _REFERENCE:
+        rows.append(
+            diagnostic(
+                "assembly_unknown",
+                field,
+                "The input header does not identify a reference build.",
+                path=path,
+            )
+        )
+
+    specified = getattr(params, "input_ref" if name == "realign" else "ref", None)
+    if (
+        (kind == "bam" and name == "bam/to-bam")
+        or (name == "realign" and kind != "cram")
+        or (not alignment and name in {"vcf/annotate", "vep/run", "vcf/impute"})
+    ):
+        return rows
+    sequences = header_sequences(header) if alignment else []
+    reference, reference_lengths, dictionary = _local_reference(
+        specified, path, lengths, sequences, guard
+    )
+    if reference is None:
+        if (
+            kind == "cram"
+            or name in _CALLERS | {"bam/to-cram", "microarray"}
+            or (alignment and name == "vep/run")
+        ):
+            message = (
+                "No matching local FASTA was confirmed. CRAM may need the FASTA used to encode it."
+                if kind == "cram"
+                else "No matching local FASTA was confirmed."
+            )
+            rows.append(
+                diagnostic(
+                    "reference_unconfirmed",
+                    field,
+                    message,
+                    path=path,
+                    repair="ref/library-list",
+                )
+            )
+        return rows
+    if not reference_lengths:
+        rows.append(
+            diagnostic(
+                "reference_metadata_unavailable",
+                field,
+                "The FASTA's local index or sequence dictionary could not be checked.",
+                path=path,
+            )
+        )
+        return rows
+    subset = name.replace("/", " ") in SUBSET_REFERENCE_COMMANDS or (
+        isinstance(params, VcfCallParams)
+        and set(call_types(params.types)) <= {"sv", "cnv"}
+    )
+    reference_build = assembly_of(reference_lengths)
+    if reference_build and (
+        (build and build != reference_build)
+        or (requested and requested != reference_build)
+    ):
+        rows.append(
+            diagnostic(
+                "assembly_mismatch",
+                field,
+                "The input or requested assembly does not match the FASTA build.",
+                path=path,
+                severity="error",
+                repair="ref/library-list",
+            )
+        )
+    elif lengths and _reference_incompatible(
+        sequences,
+        lengths,
+        reference_lengths,
+        dictionary,
+        allow_subset=subset,
+    ):
+        rows.append(
+            diagnostic(
+                "reference_mismatch",
+                field,
+                "The selected FASTA does not match the input's contig names, lengths or reported checksums.",
+                path=path,
+                severity="error",
+                repair="ref/library-list",
+            )
+        )
+    return rows
+
+
+def _reference_incompatible(
+    sequences: list[dict[str, str]],
+    lengths: dict[str, int],
+    reference_lengths: dict[str, int],
+    dictionary: list[dict[str, str]],
+    *,
+    allow_subset: bool = False,
+) -> bool:
+    if sequences:
+        if allow_subset and not lengths.keys() & reference_lengths.keys():
+            return True
+        try:
+            return bool(
+                alignment_reference_problems(
+                    sequences,
+                    reference_lengths,
+                    dictionary,
+                    allow_reference_subset=allow_subset,
+                )
+            )
+        except (KeyError, ValueError):
+            return False
+    names = list(reference_lengths)
+    return any(
+        (other := match_chromosome_name(name, names)) is not None
+        and reference_lengths[other] != length
+        for name, length in lengths.items()
+    )
+
+
+def _local_reference(
+    specified: Path | None,
+    input_path: Path,
+    lengths: dict[str, int],
+    sequences: list[dict[str, str]],
+    guard: PathGuard,
+) -> tuple[Path | None, dict[str, int], list[dict[str, str]]]:
+    """Use only readable local metadata, never a CRAM UR, remote cache or faidx."""
+    if specified is not None:
+        if not guard.allows(specified):
+            return None, {}, []
+        if specified.is_file():
+            return specified, *_reference_metadata(specified, guard)
+    if not lengths:
+        return None, {}, []
+    library = specified or Path(resolve_reference_library())
+    parents = (input_path.parent, library, Path(reference_genomes_dir(library)))
+    for folder in dict.fromkeys(parents):
+        if not guard.allows(folder) or not folder.is_dir():
+            continue
+        try:
+            for candidate in islice(folder.iterdir(), 256):
+                if (
+                    not is_fasta_path(candidate)
+                    or not guard.allows(candidate)
+                    or not candidate.is_file()
+                ):
+                    continue
+                known, dictionary = _reference_metadata(candidate, guard)
+                if known == lengths and not _reference_incompatible(
+                    sequences, lengths, known, dictionary
+                ):
+                    return candidate, known, dictionary
+        except OSError:
+            continue
+    return None, {}, []
+
+
+def _reference_metadata(
+    reference: Path, guard: PathGuard
+) -> tuple[dict[str, int], list[dict[str, str]]]:
+    fai = Path(f"{reference}.fai")
+    dictionary = Path(reference_dict_path(reference))
+    sequences = []
+    if _inspectable(dictionary, guard):
+        try:
+            with dictionary.open(encoding="utf-8") as stream:
+                sequences = header_sequences(stream.read(_MAX_REFERENCE_METADATA))
+        except (OSError, UnicodeError):
+            pass
+    lengths = read_fai_lengths(reference) if _inspectable(fai, guard) else {}
+    return lengths or {
+        row["SN"]: int(row["LN"])
+        for row in sequences
+        if "SN" in row and row.get("LN", "").isdigit()
+    }, sequences
+
+
+def _inspectable(path: Path, guard: PathGuard) -> bool:
+    try:
+        return (
+            guard.allows(path)
+            and path.is_file()
+            and path.stat().st_size <= _MAX_REFERENCE_METADATA
+        )
+    except OSError:
+        return False

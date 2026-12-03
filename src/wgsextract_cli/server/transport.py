@@ -49,8 +49,13 @@ class DiagnosticRequired(TypedDict):
     message: str
 
 
+FailedJobRepair = Literal["bam/index", "ref/library-list"]
+ReadinessRepair = FailedJobRepair | Literal["bam/sort", "vcf/index", "vcf/bgzf"]
+
+
 class Diagnostic(DiagnosticRequired, total=False):
-    repair_op: str
+    repair_op: ReadinessRepair
+    path: str
 
 
 class DiskEstimate(TypedDict):
@@ -258,7 +263,7 @@ class JobError(TypedDict, total=False):
     kind: str
     message: str
     code: str | None
-    repair_op: Literal["bam/index", "ref/library-list"]
+    repair_op: FailedJobRepair
 
 
 class JobDetailRequired(JobRequired):
