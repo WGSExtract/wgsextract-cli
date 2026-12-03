@@ -6,6 +6,8 @@
   import GenomeTable from "./GenomeTable.svelte";
   import { diskSize, readLibrary, watchJob, type Disk, type GenomeFile, type JobUpdate, type Person } from "./library.ts";
   import { text } from "./strings.ts";
+  import DesktopAccess from "./routes/access/DesktopAccess.svelte";
+  import { accessText } from "./routes/access/text.ts";
 
   type Theme = "system" | "light" | "dark";
   const demo = import.meta.env.DEV;
@@ -25,6 +27,7 @@
   const scope = new AbortController();
   const selection = $derived(people.find((person) => route === `person/${encodeURIComponent(person.id)}`));
   const settings = $derived(route === "settings");
+  const access = $derived(route === "viewer" || route === "phone" ? route : null);
   const files = $derived(people.flatMap((person) => person.files).concat(unassigned));
   const needsFix = $derived(files.filter((file) => file.status === "needs_fix").length);
 
@@ -42,7 +45,7 @@
 
   $effect(() => {
     document.documentElement.dataset.theme = theme === "system" ? (systemDark ? "dark" : "light") : theme;
-    document.title = `${settings ? text.settings : selection?.name ?? text.library} · ${text.title}`;
+    document.title = `${settings ? text.settings : access ? accessText[access].title : selection?.name ?? text.library} · ${text.title}`;
   });
 
   async function load(showLoading = true) {
@@ -112,7 +115,7 @@
 
 <a class="skip" href="#main" onclick={(event) => { event.preventDefault(); main.focus(); }}>{text.skip}</a>
 <div class="app">
-  <Sidebar {people} selection={selection?.id ?? null} {settings} />
+  <Sidebar {people} selection={selection?.id ?? null} {settings} {access} />
   <header class="top">
     <span><Monitor size={16} aria-hidden="true" />{demo ? text.preview : text.local}</span>
     <label>{text.theme}
@@ -133,6 +136,8 @@
       {:else}
         <p>{text.demoSettings}</p>
       {/if}
+    {:else if access}
+      <DesktopAccess page={access} {demo} />
     {:else}
       <div class="heading">
         <div>
