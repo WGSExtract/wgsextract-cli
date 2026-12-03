@@ -44,6 +44,7 @@ from wgsextract_cli.core.alignment.memory import (
     estimate_mapping_memory as estimate_mapping_memory,
 )
 from wgsextract_cli.core.alignment.metadata import get_bam_header as get_bam_header
+from wgsextract_cli.core.alignment.metadata import read_groups
 from wgsextract_cli.core.alignment.profiles import (
     validate_output_profile as validate_output_profile,
 )
@@ -311,7 +312,7 @@ def _resolve_input_platform(job: RealignJob) -> list[str] | None:
     input_cram_opt = None
     if not job.platform and not job.r1 and job.input.lower().endswith(".cram"):
         header = get_bam_header(job.input, job.input_ref)
-        if not any(group.get("PL") for group in ultima.read_groups(header)):
+        if not any(group.get("PL") for group in read_groups(header)):
             input_cram_opt = _input_cram_reference(job)
             input_ref = input_cram_opt[1]
     detected = None

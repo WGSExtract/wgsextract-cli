@@ -6,6 +6,7 @@ from wgsextract_cli.core.benchmark_models import (
     _default_heavy_region,
     _read_fai,
 )
+from wgsextract_cli.core.chromosomes import chromosome_name
 from wgsextract_cli.core.utils import WGSExtractError, run_command
 from wgsextract_cli.core.variant_files import chromosome_aliases
 
@@ -90,7 +91,7 @@ def _trio_benchmark_region(ref_path: Path) -> str | None:
         return None
     contigs = _read_fai(fai_path)
     for chrom, length in contigs:
-        if chrom.upper().replace("CHR", "") in {"M", "MT"}:
+        if chromosome_name(chrom.upper(), prefixed=False, ignore_case=True) == "MT":
             return f"{chrom}:1-{length}"
     return _default_heavy_region(ref_path)
 

@@ -19,6 +19,7 @@ import subprocess
 import tempfile
 from pathlib import Path
 
+from wgsextract_cli.core.chromosomes import strip_chr_prefix
 from wgsextract_cli.core.execution_context import ContextThreadPoolExecutor
 from wgsextract_cli.core.paths import append_suffix
 from wgsextract_cli.core.temp_directory import scratch_parent
@@ -89,9 +90,7 @@ def trio_contig_lengths(alignment: str, region: str | None = None) -> dict[str, 
         return {name: length for name, length in lengths.items() if name in selected}
     wanted = {str(n) for n in range(1, 23)} | {"X"}
     return {
-        name: size
-        for name, size in lengths.items()
-        if name.removeprefix("chr") in wanted
+        name: size for name, size in lengths.items() if strip_chr_prefix(name) in wanted
     }
 
 

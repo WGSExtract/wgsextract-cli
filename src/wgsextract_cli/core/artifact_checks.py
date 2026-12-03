@@ -69,14 +69,12 @@ def require_consumable(
         if kind in ("bam", "cram"):
             reads_samples.update(found.samples)
         if same_sample and selected_samples and kind == "cram":
-            from wgsextract_cli.core.alignment.metadata import get_bam_header
-            from wgsextract_cli.core.ultima import read_groups
-
-            reads_samples.update(
-                group["SM"]
-                for group in read_groups(get_bam_header(path, reference))
-                if group.get("SM")
+            from wgsextract_cli.core.alignment.metadata import (
+                get_bam_header,
+                read_group_samples,
             )
+
+            reads_samples.update(read_group_samples(get_bam_header(path, reference)))
         index = found.index
         if index is None or index.state == "ready":
             continue

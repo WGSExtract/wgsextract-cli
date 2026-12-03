@@ -29,6 +29,7 @@ from wgsextract_cli.core import pgs_sites
 from wgsextract_cli.core import reference_evidence as evidence
 from wgsextract_cli.core.atomic_output import atomic_output
 from wgsextract_cli.core.cancellable_http import http_response
+from wgsextract_cli.core.chromosomes import strip_chr_prefix
 from wgsextract_cli.core.download_progress import redact_urls
 from wgsextract_cli.core.operation_signals import checkpoint
 from wgsextract_cli.core.pgs_inputs import Reference as Reference
@@ -251,7 +252,7 @@ class ScoringFile:
                 if number % 10000 == 0:
                     checkpoint()
                 try:
-                    chrom = row[self.chrom_column].removeprefix("chr")
+                    chrom = strip_chr_prefix(row[self.chrom_column])
                     position = row[self.pos_column]
                     pos = int(position) if position and position != "NA" else 0
                     weight = float(row["effect_weight"])
@@ -340,7 +341,7 @@ class ConfidentBed(IntervalIndex):
                     raise UsageError(
                         f"Invalid confident BED interval: {line.strip()}"
                     ) from exc
-                intervals.setdefault(fields[0].removeprefix("chr"), []).append(
+                intervals.setdefault(strip_chr_prefix(fields[0]), []).append(
                     (start, end)
                 )
         super().__init__(intervals)
@@ -388,7 +389,7 @@ class EvidenceStates:
         check_build(source.lengths, build, "Reference evidence gVCF")
         self.quality_model = source.quality_model
         self.provenance = source.provenance
-        names = {name.removeprefix("chr"): name for name in source.lengths}
+        names = {strip_chr_prefix(name): name for name in source.lengths}
         db.execute(
             "CREATE TABLE evidence (chrom TEXT, pos INTEGER, state TEXT, "
             "PRIMARY KEY (chrom, pos)) WITHOUT ROWID"
@@ -409,7 +410,7 @@ class EvidenceStates:
             db.executemany(
                 "UPDATE evidence SET state=? WHERE chrom=? AND pos BETWEEN ? AND ?",
                 (
-                    (s.state.value, s.contig.removeprefix("chr"), s.start, s.end)
+                    (s.state.value, strip_chr_prefix(s.contig), s.start, s.end)
                     for s in spans
                 ),
             )
@@ -530,7 +531,7 @@ class Genotypes:
                     )
                 ):
                     self.is_gvcf = True
-                chrom = chrom.removeprefix("chr")
+                chrom = strip_chr_prefix(chrom)
                 sites = positions.get(chrom)
                 if sites is None:
                     continue

@@ -78,6 +78,20 @@ benchmark inputs and outputs out of Photos libraries and Spotlight-indexed
 folders. Check volume indexing with `mdutil -s /` and thermal pressure with
 `pmset -g therm` before timing; wait for indexing and throttling to settle.
 
+### Coordinate liftover dependency
+
+The CLI pins `pyliftover==0.4.1` for local microarray and chrY point
+projections. CrossMap 0.7.4 agreed on individual placements in a synthetic
+forward/reverse chain comparison, including block edges and gaps. It did not
+preserve the hit order for overlapping chains (it does not report chain
+scores), and returned `None` for both an unknown contig and a known contig in
+a gap. The chrY mapper uses that distinction to accept a chain whose first
+block starts after base 1, and inspects chain headers to validate the build
+lengths. The bcftools liftover plugin transforms VCF records against
+reference FASTAs; it is not a drop-in for raw chip or chrY point lookups.
+Keep the pin until a replacement preserves those behaviors and passes the
+microarray and chrY output regressions.
+
 ### Long-run benchmark drivers
 
 Use `scripts.longrun.LongRun` from a driver in `scratch/`. It needs Python

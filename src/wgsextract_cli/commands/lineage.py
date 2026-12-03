@@ -10,6 +10,7 @@ from typing import Any
 from wgsextract_cli.api._cli import cli_handler
 from wgsextract_cli.api._specs.lineage import MtHaplogroupParams
 from wgsextract_cli.cli.registration.lineage import register as register
+from wgsextract_cli.core.alignment.metadata import read_group_samples
 from wgsextract_cli.core.command_messages.lineage import LOG_MESSAGES, SYSTEM_MESSAGES
 from wgsextract_cli.core.dependencies import get_tool_path
 from wgsextract_cli.core.dependency_checks import (
@@ -153,7 +154,7 @@ def _record_banner_version(
 
 def _require_one_sample(header: str) -> None:
     """haplocheck pools an alignment's reads, so they must be one sample's."""
-    samples = set(re.findall(r"^@RG\t(?:.*\t)?SM:([^\t\n]+)", header, re.MULTILINE))
+    samples = read_group_samples(header)
     if len(samples) > 1:
         raise WGSExtractError(
             "--contamination needs a single-sample alignment; this one has read "

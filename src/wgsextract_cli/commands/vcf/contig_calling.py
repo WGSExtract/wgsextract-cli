@@ -46,7 +46,7 @@ from typing import IO
 from wgsextract_cli.core import stop
 from wgsextract_cli.core._interruptible_pipe import interruptible_pipe
 from wgsextract_cli.core.alignment.cram_counts import open_crai
-from wgsextract_cli.core.alignment.metadata import get_bam_header
+from wgsextract_cli.core.alignment.metadata import get_bam_header, read_groups
 from wgsextract_cli.core.alignment.samtools_commands import alignment_index
 from wgsextract_cli.core.execution_context import (
     ContextThreadPoolExecutor,
@@ -190,12 +190,10 @@ def _single_sample(alignment: str) -> bool:
     bands, which group columns by their shallowest sample, list every deep
     column."""
     samples = set()
-    for line in get_bam_header(alignment).splitlines():
-        if line.startswith("@RG\t"):
-            tags = dict(field.split(":", 1) for field in line.split("\t")[1:])
-            if "SM" not in tags:
-                return False
-            samples.add(tags["SM"])
+    for tags in read_groups(get_bam_header(alignment)):
+        if "SM" not in tags:
+            return False
+        samples.add(tags["SM"])
     return len(samples) <= 1
 
 

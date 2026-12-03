@@ -19,6 +19,7 @@ from wgsextract_cli.api._specs.bam import (
 )
 from wgsextract_cli.cli.registration.bam import register as register
 from wgsextract_cli.commands._messages.bam import LOG_MESSAGES
+from wgsextract_cli.core.alignment.metadata import read_group_records
 from wgsextract_cli.core.alignment.publication import (
     alignment_format,
     guard_alignment_output,
@@ -552,13 +553,12 @@ def run_unalign(params: BamUnalignParams) -> None:
 
 def _read_groups(header: str) -> dict[str, str]:
     """@RG lines keyed by ID."""
-    groups = {}
-    for line in header.splitlines():
-        if line.startswith("@RG"):
-            for field in line.split("\t")[1:]:
-                if field.startswith("ID:"):
-                    groups[field[3:]] = line
-    return groups
+    return {
+        value: line
+        for line, fields in read_group_records(header)
+        for tag, value in fields
+        if tag == "ID"
+    }
 
 
 cmd_sort = cli_handler(BamSortParams, run_sort)

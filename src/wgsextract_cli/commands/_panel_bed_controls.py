@@ -7,6 +7,7 @@ from itertools import pairwise
 from random import Random
 
 from wgsextract_cli.commands.genotyping.target_cnv_data import AUTOSOMES, bundled_mask
+from wgsextract_cli.core.chromosomes import strip_chr_prefix
 from wgsextract_cli.core.panel import Annotations, Locus
 from wgsextract_cli.core.utils import UsageError
 
@@ -48,9 +49,7 @@ def select_controls(
             and gene.biotype == "protein_coding"
             and gene.cds_bp
             and (notes.build != "hg38" or gene.cds_basis == "mane_select")
-            and not mask.overlaps(
-                locus.chrom.removeprefix("chr"), locus.start, locus.end
-            )
+            and not mask.overlaps(strip_chr_prefix(locus.chrom), locus.start, locus.end)
         ):
             candidates.append(locus)
 

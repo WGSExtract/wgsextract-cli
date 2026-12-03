@@ -5,6 +5,7 @@ from collections.abc import Mapping, Sequence
 from typing import Annotated, Any, TypedDict
 from urllib.parse import unquote
 
+from wgsextract_cli.core.chromosomes import strip_chr_prefix
 from wgsextract_cli.core.output_schema import Constraints
 
 IDENTITY = "WGSE_CLINVAR_ID"
@@ -95,7 +96,7 @@ def nonredundant_calls(calls: Sequence[dict[str, Any]]) -> list[dict[str, Any]]:
 
     def key(call: Mapping[str, Any]) -> tuple[str, str, str, str]:
         return (
-            str(call.get("chrom")).removeprefix("chr"),
+            strip_chr_prefix(str(call.get("chrom"))),
             str(call.get("pos")),
             str(call.get("ref")),
             str(call.get("alt")),

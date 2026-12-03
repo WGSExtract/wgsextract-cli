@@ -10,6 +10,7 @@ from typing import Any
 
 from wgsextract_cli.api.vcf_specs.files import VcfInfoParams
 from wgsextract_cli.core import sample_workspace
+from wgsextract_cli.core.chromosomes import strip_chr_prefix
 from wgsextract_cli.core.dependencies import get_tool_path
 from wgsextract_cli.core.dependency_checks import (
     log_dependency_info,
@@ -144,7 +145,7 @@ def _content_summary(chroms: list[str]) -> str:
         return "Unknown"
     canonical = []
     for c in chroms:
-        clean = c[3:] if c.lower().startswith("chr") else c
+        clean = strip_chr_prefix(c, ignore_case=True)
         clean = "M" if clean.upper() in ("M", "MT") else clean.upper()
         canonical.append(clean)
     present = set(canonical)

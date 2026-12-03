@@ -21,6 +21,7 @@ from pathlib import Path
 from typing import Any
 
 from wgsextract_cli.core import resource_releases
+from wgsextract_cli.core.chromosomes import chromosome_name
 from wgsextract_cli.core.file_lock import build_lock
 from wgsextract_cli.core.network_policy import DownloadRequired, NetworkRestricted
 from wgsextract_cli.core.ref_library.assets import resolve_reference_library
@@ -113,8 +114,7 @@ class GeneList:
 
 def chrom_key(name: str) -> str:
     """A contig name without 'chr', with chrM as MT, to compare builds' styles."""
-    bare = name[3:] if name.lower().startswith("chr") else name
-    return "MT" if bare.upper() in ("M", "MT") else bare.upper()
+    return chromosome_name(name.upper(), prefixed=False, ignore_case=True)
 
 
 def builtin_ids() -> tuple[str, ...]:

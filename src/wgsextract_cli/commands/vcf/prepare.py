@@ -326,12 +326,11 @@ def run_prepare(params: VcfPrepareParams) -> None:
         header = run_command(
             ["bcftools", "view", "-h", "--no-version", input_vcf], capture_output=True
         ).stdout
-        if ref is not None:
-            check_header_build(header, ref.lengths, "--ref")
         logging.info("Reading %s...", input_vcf)
         scan = scan_records(input_vcf, work, check_case=params.normalize)
         plan = plan_header(header, scan, ref.lengths if ref else None)
         if ref is not None:
+            check_header_build(header, ref.lengths, "--ref", renames=dict(plan.renames))
             refuse_records_beyond_reference(scan, plan, ref.lengths)
         index = input_index_status(input_vcf, compression, scan.records)
         sort = sort_reason(scan, plan)

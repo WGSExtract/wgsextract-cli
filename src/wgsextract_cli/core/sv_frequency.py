@@ -32,6 +32,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 from wgsextract_cli.core.builds import canonical_build
+from wgsextract_cli.core.chromosomes import match_chromosome_name
 from wgsextract_cli.core.paths import PathInput
 from wgsextract_cli.core.table_writer import Column
 from wgsextract_cli.core.utils import WGSExtractError, popen, run_command
@@ -182,12 +183,7 @@ class SitesTable:
 
     def contig_name(self, chrom: str) -> str | None:
         """The table's name for chrom (chr1 or 1; chrM or MT)."""
-        bare = chrom[3:] if chrom.lower().startswith("chr") else chrom
-        bare = {"M": "MT", "m": "MT"}.get(bare, bare)
-        for name in (chrom, bare, f"chr{bare}", "chrM" if bare == "MT" else ""):
-            if name and name in self.contigs:
-                return name
-        return None
+        return match_chromosome_name(chrom, self.contigs)
 
     def covers(self, chrom: str) -> bool:
         return self.contig_name(chrom) is not None

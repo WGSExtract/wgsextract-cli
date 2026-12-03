@@ -18,6 +18,8 @@ import sys
 from collections.abc import Callable
 from pathlib import Path
 
+from precheck import check_npm_dependencies
+
 REPO_ROOT = Path(__file__).resolve().parents[1]
 APP_DIR = "app"
 TAURI_MANIFEST = f"{APP_DIR}/web/packagers/tauri/Cargo.toml"
@@ -203,6 +205,11 @@ def resolve(action: str, target: str | None) -> list[Command]:
 
 
 def execute(command: Command) -> int:
+    if command[0] == "npm":
+        dependencies = check_npm_dependencies(REPO_ROOT)
+        if not dependencies.passed:
+            print(f"FAIL {dependencies.label} - {dependencies.detail}", file=sys.stderr)
+            return 1
     executable = shutil.which(command[0]) or command[0]
     env = None
     if command[0] == "cargo":

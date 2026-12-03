@@ -22,6 +22,7 @@ from typing import NamedTuple
 
 from pyliftover import LiftOver
 
+from wgsextract_cli.core.chromosomes import chromosome_name
 from wgsextract_cli.core.microarray.coordinates import Placement
 from wgsextract_cli.core.microarray.raw_liftover_chains import (
     BUILD_NAMES,
@@ -190,7 +191,7 @@ class _Lifter:
 
 
 def _ucsc_chrom(norm_chrom: str) -> str:
-    return "chrM" if norm_chrom == "MT" else f"chr{norm_chrom}"
+    return chromosome_name(norm_chrom, prefixed=True)
 
 
 def _split(line: str, delimiter: str) -> tuple[list[str], bool]:

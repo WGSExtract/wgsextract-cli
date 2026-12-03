@@ -17,6 +17,7 @@ from importlib import resources
 from pathlib import Path
 
 from wgsextract_cli.core.builds import canonical_build
+from wgsextract_cli.core.chromosomes import strip_chr_prefix
 from wgsextract_cli.core.errors import CodedError
 from wgsextract_cli.core.panel import load_annotations
 from wgsextract_cli.core.utils import WGSExtractError
@@ -59,7 +60,7 @@ class RegionSet:
 
 
 def bare(chrom: str) -> str:
-    return chrom[3:] if chrom.lower().startswith("chr") else chrom
+    return strip_chr_prefix(chrom, ignore_case=True)
 
 
 @cache

@@ -20,6 +20,7 @@ from wgsextract_cli.commands.info.metrics import (
     sample_sex_evidence,
 )
 from wgsextract_cli.commands.info.targets import BedTarget, read_bed, target_depths
+from wgsextract_cli.core.alignment.metadata import read_group_records
 from wgsextract_cli.core.alignment.sequencing import read_group_platforms
 from wgsextract_cli.core.panel import load_annotations
 from wgsextract_cli.core.panel_cnv import CALLER_CONTRACT, expected_coverage_bin, gc_bin
@@ -128,9 +129,8 @@ def _check_reads(aln: Alignment) -> str | None:
         if is_long_read_library(sample.avg_len, header, sample.first_qname):
             raise UsageError("typing target-cnv needs short-read WGS, not long reads.")
     groups = [
-        [field[3:] for field in line.split("\t")[1:] if field.startswith("SM:")]
-        for line in header.splitlines()
-        if line.startswith("@RG\t")
+        [value for tag, value in fields if tag == "SM"]
+        for _, fields in read_group_records(header)
     ]
     if not groups or any(len(names) != 1 for names in groups):
         return None
