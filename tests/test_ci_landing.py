@@ -476,12 +476,10 @@ def test_876_active_run_cannot_pass_with_a_failed_or_timed_out_dependency(
             Path(__file__).parent / "fixtures/ci_failures/cancelled_draft_gate.json"
         ).read_text()
     )
-    needs = {
-        job["name"]: {"result": "success"}
-        for job in fixture["jobs"]
-        if job["name"] != "required"
+    results = {
+        job["name"]: "success" for job in fixture["jobs"] if job["name"] != "required"
     }
-    needs["gitleaks / gitleaks"]["result"] = dependency_result
+    results["gitleaks / gitleaks"] = dependency_result
     result = subprocess.run(
         [
             "bash",
@@ -490,7 +488,7 @@ def test_876_active_run_cannot_pass_with_a_failed_or_timed_out_dependency(
         ],
         env={
             **os.environ,
-            "NEEDS": json.dumps(needs),
+            "NEEDS_RESULTS": json.dumps(results),
             "ROUTED": "true",
             "EVENT_NAME": "merge_group",
             "QUEUE_RUNNERS": "[]",

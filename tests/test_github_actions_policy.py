@@ -776,3 +776,18 @@ def test_1545_area_required_cannot_release_dependent_runner_jobs() -> None:
     source = (WORKFLOWS / "pr_ci.yml").read_text()
     needs = re.findall(r"^    needs:\s*([^\n]*(?:\n      [^\n]*)*)", source, re.M)
     assert all(not re.search(r"(?<![\w-])required(?![\w-])", entry) for entry in needs)
+
+
+def test_2007_required_gate_reads_every_needed_result_without_job_outputs() -> None:
+    job = (WORKFLOWS / "pr_ci.yml").read_text().split("\n  required:\n", 1)[1]
+    job = job.split("\n  ", 1)[0] if re.match(r"\S", job) else job
+    needs = re.search(r"^\s+needs: \[(.*)\]$", job, re.M)
+    assert needs is not None
+    needed = [name.strip() for name in needs[1].split(",")]
+    # contract: whole `needs` (with every job output) overflowed the env limit (#2007)
+    assert "toJSON(needs)" not in job
+    results = dict(
+        re.findall(r'"([\w-]+)": "\$\{\{ needs\.([\w-]+)\.result \}\}"', job)
+    )
+    assert sorted(results) == sorted(needed)
+    assert all(key == value for key, value in results.items())

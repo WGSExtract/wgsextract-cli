@@ -82,7 +82,9 @@ def test_802_queue_required_summary_accepts_its_small_matrix_but_not_missing_rou
         ],
         env={
             **os.environ,
-            "NEEDS": json.dumps(needs),
+            "NEEDS_RESULTS": json.dumps(
+                {job: need["result"] for job, need in needs.items()}
+            ),
             "ROUTED": routed,
             "EVENT_NAME": "merge_group",
             "QUEUE_RUNNERS": "[]",
@@ -112,7 +114,9 @@ def test_1045_queue_required_rejects_failed_or_skipped_routed_smoke(
         ],
         env={
             **os.environ,
-            "NEEDS": json.dumps(needs),
+            "NEEDS_RESULTS": json.dumps(
+                {job: need["result"] for job, need in needs.items()}
+            ),
             "ROUTED": "true",
             "EVENT_NAME": "merge_group",
             "QUEUE_RUNNERS": '["ubuntu-latest","windows-latest"]',
@@ -161,7 +165,9 @@ def test_949_required_consumes_area_verdict_for_windows_failure_or_certified_ski
         ],
         env={
             **os.environ,
-            "NEEDS": json.dumps(needs),
+            "NEEDS_RESULTS": json.dumps(
+                {job: need["result"] for job, need in needs.items()}
+            ),
             "ROUTED": "true",
             "EVENT_NAME": "pull_request",
         },
@@ -183,11 +189,8 @@ def test_949_pr_required_rejects_a_skipped_area_gate() -> None:
         ],
         env={
             **os.environ,
-            "NEEDS": json.dumps(
-                {
-                    "changes": {"result": "success"},
-                    "ready-gate": {"result": "skipped"},
-                }
+            "NEEDS_RESULTS": json.dumps(
+                {"changes": "success", "ready-gate": "skipped"}
             ),
             "ROUTED": "true",
             "EVENT_NAME": "pull_request",
