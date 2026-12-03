@@ -14,11 +14,7 @@ from pathlib import Path
 from wgsextract_cli.api._cli import cli_handler
 from wgsextract_cli.api.vcf_specs.calling import VcfDeepvariantParams
 from wgsextract_cli.core import native_deepvariant
-from wgsextract_cli.core.alignment.cram_staging import (
-    cram_version,
-    needs_cram30,
-    stage_cram30,
-)
+from wgsextract_cli.core.alignment.cram_staging import cram_version
 from wgsextract_cli.core.command_messages.vcf import LOG_MESSAGES
 from wgsextract_cli.core.config import settings as settings
 from wgsextract_cli.core.containers import (
@@ -160,7 +156,7 @@ from .deepvariant_pipeline.stages import (
 from .deepvariant_pipeline.stages import (
     WORK_DIRECTORY as WORK_DIRECTORY,
 )
-from .deepvariant_pipeline.stages import _calling_region
+from .deepvariant_pipeline.stages import _calling_region, compatibility_staging
 from .deepvariant_pipeline.stages import (
     _checkpoint_files as _checkpoint_files,
 )
@@ -189,15 +185,6 @@ from .deepvariant_pipeline.stages import (
     _stage_files as _stage_files,
 )
 from .reference_evidence import caller_provenance, record_gvcf
-
-# Gate/remove this workaround when supported DV images ship htslib >=1.19
-# (htscodecs >=1.5.2); a host-samtools decode cannot detect their SSE4 bug.
-_CRAM31_BUG = (
-    "DeepVariant's x86-64 images (htslib 1.18 / htscodecs 1.5.1) have an SSE4 "
-    "rANS decoder bug that can fail on valid CRAM 3.1 blocks; staging applies "
-    "to every image."
-)
-
 
 # Parabricks DeepVariant: its --mode per model type (WGS and WES are short reads).
 _PARABRICKS_MODES = {
@@ -496,6 +483,8 @@ def run_deepvariant(params: VcfDeepvariantParams) -> None:
                 'or Parabricks; deepvariant_native = "off" runs Parabricks instead.'
             )
         elif model != "ULTIMA":
+            if params.direct_cram31:
+                raise UsageError("--direct-cram31 is not supported by Parabricks.")
             _deepvariant_parabricks(params, model, caller)
             return
         else:
@@ -627,8 +616,10 @@ def run_deepvariant(params: VcfDeepvariantParams) -> None:
                 absolute_path(Path(outdir, ".deepvariant.policy", "par.bed")),
                 par_intervals,
             )
-    # wgse-deepvariant's htslib (1.25, ARM) decodes CRAM 3.1 correctly.
-    staged_reads = not native and needs_cram30(input_file)
+    staging = compatibility_staging(
+        params, input_file, ref, work / "reads", threads, region, native=bool(native)
+    )
+    staged_reads = staging is not None
     reads = str(work / "reads" / "reads.cram") if staged_reads else input_file
     region_files = [
         p for p in region_items(region or "", commas=False) if is_region_file(p)
@@ -772,15 +763,11 @@ def run_deepvariant(params: VcfDeepvariantParams) -> None:
                     "model_type": model_type,
                     "shards": shards,
                     **({"cram_reference": "local-md5"} if launcher.cram_reference else {}),
+                    **({"reads_mode": "direct-cram31"} if params.direct_cram31 else {}),
                 },
                 region=region,
                 jobs=int(threads),
-                staging=(
-                    (lambda: stage_cram30(
-                        input_file, ref, str(work / "reads"), threads, region,
-                        tool="DeepVariant", why=_CRAM31_BUG,
-                    )) if staged_reads else None
-                ),
+                staging=staging,
                 out_vcf=out_vcf,
                 evidence=evidence,
                 provenance=provenance,
