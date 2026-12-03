@@ -197,11 +197,22 @@ typed parameter and path checks, including destructive permission. It does
 not start a job, create output folders, or download anything. The response
 includes `ready`, `diagnostics` (`code`, `field`, `severity`, `message`, and
 an optional `repair_op` to open, not execute), `steps`, and separate
-`output_bytes`, `temp_bytes`, `memory_bytes`, `download_bytes`, and
-`uncertainty`. Unavailable estimates are `null`; zero means no demand. The
-sort, align and realign estimates use input size, not a read scan. Alignment
-estimates omit memory, reference indexes, and read preparation until the
-engine and full inputs have been resolved. A successful preflight is not a
+`output_bytes`, `temp_bytes`, peak `memory_bytes`, `download_bytes`, `threads`,
+and `wall_time_class` (`under_hour`, `one_to_four_hours`, `over_four_hours`).
+`disk` groups modeled demand by filesystem: each row lists its `paths`,
+`estimated_bytes`, `available_bytes`, and byte counts in `components`. A
+partial row can have components but no total. `unknown` names the dimensions
+that are not estimated, and `uncertainty` explains assumptions and omissions.
+Unavailable numbers are `null`; zero means no modeled demand.
+
+Preflight reuses the CLI's read-only size, RAM and duration models. For
+alignment conversion and variant calling it uses input size and available
+local reference metadata, not a read scan. Model coverage depends on the
+operation: for example, BAM/CRAM indexing has a size bound but targeted
+microarray calling and VCF indexing don't, VEP on a VCF has a RAM estimate, and GLIMPSE2 needs local panel
+metadata. Mixed callers, automatic runtime selection and alignment or
+reference staging can leave part of the footprint unknown. The thread count
+is the resolved setting, not a count of busy cores. A successful preflight is not a
 reservation, integrity check, or substitute for validation by the operation.
 Warnings such as an unconfirmed alignment index or possible disk shortfall
 do not by themselves block it.
