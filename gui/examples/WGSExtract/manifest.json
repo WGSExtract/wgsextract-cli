@@ -168,6 +168,7 @@
   "pages": [
     "info-bam.json",
     "extract.json",
+    "dna-test-files.json",
     "fastq.json",
     "extract-fastq.json",
     "vcf.json",

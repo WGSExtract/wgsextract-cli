@@ -53,6 +53,7 @@
         "id": { "type": "string", "minLength": 1 },
         "title": { "type": "string" },
         "subtitle": { "type": "string" },
+        "pageLink": { "type": "string", "minLength": 1, "description": "Render this section as a single navigation button labeled by its title. The value is a page id in this bundle." },
         "subsection": { "type": "boolean", "default": false, "description": "Render as a continuation of the section above it, under a smaller heading." },
         "collapsible": { "oneOf": [{ "type": "boolean" }, { "const": "open" }], "default": true, "description": "true: Advanced mode initially collapses a titled section unless it contains filled inputs. false: always open (for the Inputs other sections need). open: collapsible in Advanced, initially open. The app remembers explicit Advanced choices." },
         "iconName": { "type": "string" },
@@ -90,6 +91,11 @@
           "description": "A heading displays its label as a subheading among the controls and stores no input. A hidden control shows nothing but keeps a value that actions set (setFields), such as the selected My Genomes entry."
         },
         "value": { "type": "string" },
+        "visibleWhen": {
+          "type": "array",
+          "items": { "$ref": "#/$defs/actionCondition" },
+          "description": "Show this control only when every condition matches. Hiding it does not clear its saved value."
+        },
         "pathType": {
           "type": "string",
           "enum": ["file", "directory", "bundle"],
@@ -575,6 +581,7 @@
         "executable": { "type": "string", "minLength": 1 },
         "arguments": {
           "type": "array",
+          "description": "Arguments with placeholders. {{selectedPath.<dropdown-id>}} uses the selected path field (the first file for multi-path fields). Append .pathExtension for its extension or .for.<path-field-id>.<value-field-id> for a value used only with the named path selection.",
           "items": { "type": "string" },
           "default": []
         },

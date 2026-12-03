@@ -9,7 +9,7 @@ the first step that didn't.
 | Command | Steps | Journal |
 |---|---|---|
 | `realign` | `extract` (BAM/CRAM to FASTQ), `align` (map, mark duplicates, sort), `index` | `<output>.steps.json`, e.g. `sample_aligned.bam.steps.json` |
-| `vcf deepvariant` | `stage_reads` (CRAM 3.1 inputs only), `make_examples`, `call_variants`, `postprocess_variants` | `deepvariant.vcf.gz.steps.json` |
+| `vcf deepvariant` | `stage_reads` (compatibility mode only), `make_examples`, `call_variants`, `postprocess_variants` | `deepvariant.vcf.gz.steps.json` |
 | `analyze comprehensive` | `info`, `mt-haplogroup`, `y-haplogroup`, `snp`, `indel`, then `annotate:<vcf>` and `discovery:<vcf>` for each VCF | `analyze.steps.json` in the output folder (each batch sample's own folder) |
 | `vcf chain-annotate` | Optional `select`, each annotation in order (e.g. `clinvar:1`), and `trim` if needed | `chain_annotate.steps.json` in the output folder |
 
@@ -58,6 +58,12 @@ journal records each file's `digest` (`algorithm` and `strength`).
 
 Settings that don't change a step's output, such as threads and memory, are
 left out of its key. You can therefore resume with a different `--threads`.
+
+Switching `vcf deepvariant` between staged CRAM 3.0 and `--direct-cram31`
+invalidates `make_examples` and all later steps. A compatibility copy left
+by an interrupted run can still be reused when switching back to staged
+mode. In direct mode, `--force-step make_examples` rereads the original
+alignment; `--force-step stage_reads` requires staged mode.
 
 `vcf chain-annotate` keeps intermediate VCFs on failure and removes them
 after success unless you pass `--keep-intermediates`. Rerun after a failure

@@ -452,6 +452,11 @@ class VcfDeepvariantParams(_CallerParams):
         "Use 256 to lower TensorFlow peak RAM without changing models or precision; "
         "--threads controls make_examples shards, not this batch.",
     )
+    direct_cram31: bool = param(
+        False,
+        help="Experimental: skip staging. Unsafe with default x86-64 images.",
+        action="store_true",
+    )
     gpu: bool = param(
         False,
         help="NVIDIA GPU (x86-64 Linux): WGS/ONT via wgse-deepvariant if set up, "

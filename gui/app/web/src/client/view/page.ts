@@ -1,4 +1,4 @@
-import { applyDataSourcePayload, isSectionVisible, withoutDisabledOptions } from "../../../../shared/rendering.js";
+import { applyDataSourcePayload, conditionMatches, isSectionVisible, withoutDisabledOptions } from "../../../../shared/rendering.js";
 import type { BundlePage, ManifestLocation, PageSection, ValueMap } from "../../../../shared/types.js";
 import { visibleActions, visibleControls, visibleSections } from "../../../../shared/ui-mode.js";
 import type { ActionInvocations } from "../action-invocations.js";
@@ -112,6 +112,9 @@ export function renderSection(section: PageSection, page: BundlePage, invocation
     if (!isSectionVisible(section, context)) {
         return "";
     }
+    if (section.pageLink) {
+        return `<section class="card"><button type="button" class="doc-link" data-page-id="${escapeAttribute(section.pageLink)}">${escapeHTML(section.title)}</button></section>`;
+    }
     const collapsible = isSectionCollapsible(section);
     const expanded = isSectionExpanded(page, section, subsectionControls);
     const titleID = `section-${section.id}`;
@@ -128,7 +131,8 @@ export function renderSection(section: PageSection, page: BundlePage, invocation
     const sectionClass = `card${section.subsection === true ? " subsection" : ""}${expanded ? "" : " collapsed"}`;
     const labelledBy = title ? ` aria-labelledby="${escapeAttribute(titleID)}"` : "";
     if (!expanded) return `<section class="${sectionClass}"${labelledBy}>${header}${hiddenSectionBody(section)}</section>`;
-    const controls = visibleControls(section, state.uiMode);
+    const controls = visibleControls(section, state.uiMode)
+        .filter((control) => (control.visibleWhen ?? []).every((condition) => conditionMatches(condition, context)));
     // Actions a checkbox matrix shows in its rows aren't repeated below it.
     const claims = matrixClaims(section.controls ?? []);
     const matrixActions = claims.actions;

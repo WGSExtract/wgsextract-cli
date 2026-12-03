@@ -81,6 +81,7 @@ export interface ControlSpec {
     label?: string;
     value?: StateValue;
     multiple?: boolean;
+    visibleWhen?: ConditionSpec[];
     pathDisplay?: "absolute";
     pathDisplaySource?: string;
     options?: ControlOption[];
@@ -202,6 +203,8 @@ export interface JobServerSpec {
 export interface PageSection {
     id?: string;
     title?: string;
+    /** A one-line navigation section. Its title is the button label. */
+    pageLink?: string;
     controls?: ControlSpec[];
     actions?: ActionSpec[];
     dataSource?: LooseRecord;

@@ -40,8 +40,16 @@ export function validateManifest(manifest: BundleManifest): void {
     validateSelection(manifest);
     validateSetupSteps(manifest.setup?.steps, "setup.steps");
     validateSetupSteps(manifest.uninstall?.steps, "uninstall.steps");
+    const pageIDs = new Set(manifest.pages.map((page) => page.id));
     for (const page of manifest.pages) {
         validatePage(page);
+        for (const section of page.sections ?? []) {
+            if (section.pageLink == null) continue;
+            requireNonEmpty(section.title, `${page.id}.${section.id}.title`);
+            if (!pageIDs.has(section.pageLink)) {
+                throw new BundleValidationError(`Unknown page link: ${page.id}.${section.id} → ${section.pageLink}`);
+            }
+        }
     }
 }
 

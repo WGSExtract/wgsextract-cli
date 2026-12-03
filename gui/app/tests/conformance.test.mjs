@@ -308,12 +308,12 @@ test("WGSExtract exposes My Genomes and reference genome library controls in Typ
     ["bam_path", "chip_file", "fastq_r1", "fastq_r2", "vcf_path"]);
   const pageOrder = bundle.manifest.pages.map((page) => page.id);
   assert.equal(pageOrder.indexOf("datasets") + 1, pageOrder.indexOf("library"), "Datasets sits just above Reference Data");
-  // Owner's reorganization: one sidebar group per file type (as the CLI has fastq, bam and vcf), each with its Info and
-  // Extract & Transform pages, then Explore (Gene Region BED, Workflows last).
-  assert.deepEqual(pageOrder.slice(0, pageOrder.indexOf("datasets")), ["info-bam", "extract", "fastq", "extract-fastq", "vcf", "extract-vcf", "raw", "extract-raw", "workflows"]);
-  const fileTypePages = bundle.manifest.pages.slice(0, pageOrder.indexOf("workflows"));
-  assert.deepEqual(fileTypePages.map((page) => [page.sidebarGroup, page.title]), [
+  // File-type pairs and task pages come before Explore.
+  assert.deepEqual(pageOrder.slice(0, pageOrder.indexOf("datasets")), ["info-bam", "extract", "dna-test-files", "fastq", "extract-fastq", "vcf", "extract-vcf", "raw", "extract-raw", "workflows"]);
+  const taskAndFilePages = bundle.manifest.pages.slice(0, pageOrder.indexOf("workflows"));
+  assert.deepEqual(taskAndFilePages.map((page) => [page.sidebarGroup, page.title]), [
     ["BAM / CRAM", "Analyze & Report"], ["BAM / CRAM", "Extract & Transform"],
+    ["Tasks", "DNA-test files"],
     ["FASTQ", "Analyze & Report"], ["FASTQ", "Extract & Transform"],
     ["VCF / gVCF", "Analyze & Report"], ["VCF / gVCF", "Extract & Transform"],
     ["RAW", "Analyze & Report"], ["RAW", "Extract & Transform"],
@@ -438,22 +438,21 @@ test("WGSExtract exposes My Genomes and reference genome library controls in Typ
   const outputDirectory = settings.settings.find((setting) => setting.id === "out_dir");
   assert.equal(outputDirectory.placeholder, "{{inputs}}/WGSEv6");
   const microarrayAction = bundle.manifest.pages
-    .find((page) => page.id === "extract")
+    .find((page) => page.id === "dna-test-files")
     .sections.find((section) => section.id === "microarray-formats")
     .actions.find((action) => action.id === "microarray-generate");
   assert.equal(microarrayAction.command.executable, "{{bundleRoot}}/scripts/run-wgsextract.sh");
-  assert.deepEqual(microarrayAction.command.arguments.slice(0, 3), ["microarray", "--input", "{{bam_path}}"]);
   // Reference genome is automatically resolved from the BAM/CRAM header, so Microarray has no ref_fasta selector or --ref flag.
   assert.equal(microarrayAction.command.optionalArguments.some((args) => args.includes("--ref")), false);
   const microarrayRefControl = bundle.manifest.pages
-    .find((page) => page.id === "extract")
+    .find((page) => page.id === "dna-test-files")
     .sections.filter((section) => section.id.startsWith("microarray-"))
     .flatMap((section) => section.controls ?? [])
     .find((control) => control.id === "ref_fasta");
   assert.equal(microarrayRefControl, undefined);
   assert.equal(
     conditionMatches(microarrayAction.disabledWhen[0], {
-      fieldValues: { bam_path: "sample.cram.crai" },
+      fieldValues: { microarray_input_source: "bam_path", bam_path: "sample.cram.crai" },
       checkedOptions: {},
       configValues: {},
       rowValues: {},
@@ -463,7 +462,7 @@ test("WGSExtract exposes My Genomes and reference genome library controls in Typ
   );
   assert.equal(
     conditionMatches(microarrayAction.disabledWhen[0], {
-      fieldValues: { bam_path: "sample.cram" },
+      fieldValues: { microarray_input_source: "bam_path", bam_path: "sample.cram" },
       checkedOptions: {},
       configValues: {},
       rowValues: {},
@@ -594,11 +593,17 @@ test("WGSExtract exposes My Genomes and reference genome library controls in Typ
   assert.equal(multilineTextCmd, "curl --data 'line1\nline2'");
 });
 
-test("WGSExtract Microarray page exposes CombinedKit v5 and all #1107 consumer formats", async (t) => {
+test("WGSExtract DNA-test files links to RAW tools and owns the #1107 consumer formats (#1984)", async (t) => {
   const copy = await exampleBundleCopy(t);
   const bundle = await loadLocalizedBundle("en", repoRoot, copy, copy);
-  // Generate Microarray Target Formats moved to Extract: BAM/CRAM in the owner's reorganization.
-  const microarray = bundle.manifest.pages.find((page) => page.id === "extract");
+  const extract = bundle.manifest.pages.find((page) => page.id === "extract");
+  const microarray = bundle.manifest.pages.find((page) => page.id === "dna-test-files");
+  assert.equal(microarray.title, "DNA-test files");
+  assert.ok(extract.sections.some((section) => section.pageLink === microarray.id));
+  assert.ok(microarray.sections.some((section) => section.pageLink === "extract-raw"));
+  for (const id of ["microarray-formats", "microarray-refinements"]) {
+    assert.deepEqual(bundle.manifest.pages.filter((page) => page.sections.some((section) => section.id === id)).map((page) => page.id), [microarray.id]);
+  }
   const formats = microarray.sections
     .flatMap((section) => section.controls ?? [])
     .find((control) => control.id === "microarray_formats");

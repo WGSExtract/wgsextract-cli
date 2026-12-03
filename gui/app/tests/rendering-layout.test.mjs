@@ -33,7 +33,7 @@ test("every WGSExtract page and titled section has a platform-mode icon", () => 
   const missing = [];
   for (const file of readdirSync(new URL("pages/", bundle))) {
     const page = parseJsonWithComments(readFileSync(new URL(`pages/${file}`, bundle), "utf8"));
-    for (const item of [page, ...(page.sections ?? []).filter((section) => section.title)]) {
+    for (const item of [page, ...(page.sections ?? []).filter((section) => section.title && !section.pageLink)]) {
       if (!wgse[item.iconName] && !bootstrap[item.iconName]) {
         missing.push(`${page.id}/${item.id}`);
       }
@@ -100,19 +100,45 @@ test("#1974: Basic names goals, Advanced names tools, and Haplogroup Analysis ha
   const table = parseTomlStrings(readFileSync(new URL("strings/strings.en.toml", root), "utf8"));
   const manifest = localizeManifest(await loadManifestFromRoot(fileURLToPath(root)), table);
   const haplogroups = manifest.pages.find(({ id }) => id === "info-bam").sections.find(({ id }) => id === "haplogroup-analysis");
-  const microarray = manifest.pages.find(({ id }) => id === "extract").sections.find(({ id }) => id === "microarray-formats");
+  const microarray = manifest.pages.find(({ id }) => id === "dna-test-files").sections.find(({ id }) => id === "microarray-formats");
   for (const [mode, y, mt, dnaFiles] of [
     ["basic", "Find Y haplogroup", "Find mtDNA haplogroup", "Make files for DNA-testing sites (GEDmatch, MyHeritage, FTDNA…)"],
     ["advanced", "Run Yleaf", "Run Mito Haplogrep", "Generate Microarray Target Formats"],
   ]) {
     const ancestry = renderActions(visibleActions(haplogroups.actions, mode), {}, { pageID: "info-bam", sectionID: haplogroups.id });
-    const formats = renderActions(visibleActions(microarray.actions, mode), {}, { pageID: "extract", sectionID: microarray.id });
+    const formats = renderActions(visibleActions(microarray.actions, mode), {}, { pageID: "dna-test-files", sectionID: microarray.id });
     assert.match(ancestry, /class="action-button primary[^"]*" data-action-id="run-yleaf"/);
     assert.match(ancestry, /class="action-button secondary[^"]*" data-action-id="run-haplogrep"/);
     assert.ok(ancestry.includes(`<span>${y}</span>`));
     assert.ok(ancestry.includes(`<span>${mt}</span>`));
     assert.ok(formats.includes(`<span>${dnaFiles}</span>`));
   }
+});
+
+test("#1984 DNA-test files shows only the chosen input and keeps the output override in Advanced", async () => {
+  const { state, renderSection } = await clientView();
+  const root = new URL("../../examples/WGSExtract/", import.meta.url);
+  state.manifest = await loadManifestFromRoot(fileURLToPath(root));
+  const page = state.manifest.pages.find(({ id }) => id === "dna-test-files");
+  const inputs = page.sections.find(({ id }) => id === "inputs");
+
+  state.uiMode = "basic";
+  state.fieldValues = { microarray_input_source: "bam_path", bam_path: "/data/sample.bam", vcf_path: "/data/sample.vcf" };
+  const bamInputs = renderSection(inputs, page);
+  assert.match(bamInputs, /value="\/data\/sample\.bam"/);
+  assert.doesNotMatch(bamInputs, /data-field-id="(?:vcf_path|out_dir)"/);
+
+  state.fieldValues.microarray_input_source = "vcf_path";
+  const vcfInputs = renderSection(inputs, page);
+  assert.match(vcfInputs, /value="\/data\/sample\.vcf"/);
+  assert.doesNotMatch(vcfInputs, /data-field-id="(?:bam_path|out_dir)"/);
+
+  state.uiMode = "advanced";
+  assert.match(renderSection(inputs, page), /data-field-id="out_dir"/);
+  const refinements = page.sections.find(({ id }) => id === "microarray-refinements");
+  assert.match(renderSection(refinements, page), /data-field-id="microarray_sample"/);
+  state.fieldValues.microarray_input_source = "bam_path";
+  assert.doesNotMatch(renderSection(refinements, page), /data-field-id="microarray_sample"/);
 });
 
 test("#1974: the primary Example Datasets button follows the requested download", async () => {

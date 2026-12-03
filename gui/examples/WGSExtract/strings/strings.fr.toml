@@ -77,7 +77,14 @@
 "actions.info-bam.realign-commands.realign.title" = "Réaligner"  # i18n-source-hash:39f654b7
 "actions.info-bam.realign-commands.realign.tooltip" = "Réaligne le BAM/CRAM chargé sur la référence sélectionnée. Réutilise les FASTQ extraits si disponibles, sinon les extrait à la demande. L'espace disque est vérifié en amont."  # i18n-source-hash:433a9b5e
 "pages.extract.title" = "Extraire & transformer"  # i18n-source-hash:6201136f
-"pages.extract.summary" = "BAM et CRAM sont des fichiers compressés contenant des séquences d’ADN alignées sur un génome de référence. Utilisez cette page pour les extraire ou les transformer : trier, indexer ou convertir, prendre l’ADN mitochondrial, les lectures du chromosome Y ou non alignées, des sous-ensembles aléatoires ou des régions personnalisées, réaligner sur une autre référence, appeler des variants ou générer des fichiers RAW de puces."  # i18n-source-hash:ba3af7b6
+"pages.extract.summary" = "BAM et CRAM sont des fichiers compressés contenant des séquences d’ADN alignées sur un génome de référence. Utilisez cette page pour les extraire ou les transformer : trier, indexer ou convertir, prendre l’ADN mitochondrial, les lectures du chromosome Y ou non alignées, des sous-ensembles aléatoires ou des régions personnalisées, réaligner sur une autre référence ou appeler des variants."  # i18n-source-hash:dde3b52d
+"pages.dna-test-files.title" = "Fichiers de tests ADN"  # i18n-source-hash:2033cd51
+"sidebar.groups.tasks" = "Tâches"  # i18n-source-hash:090ec5f5
+"pages.dna-test-files.summary" = "Créez des fichiers pour des sites de tests ADN comme GEDmatch, MyHeritage et FamilyTreeDNA. Choisissez un fichier BAM, CRAM ou VCF."  # i18n-source-hash:e7cb8427
+"sections.extract.dna-test-files-link.title" = "Créer des fichiers de tests ADN à partir de BAM, CRAM ou VCF"  # i18n-source-hash:02cfb183
+"sections.dna-test-files.raw-tools-link.title" = "Vous avez déjà un fichier RAW de test ADN ? Ouvrir les outils RAW"  # i18n-source-hash:f596dfb4
+"controls.dna-test-files.source.label" = "Type de fichier d’entrée"  # i18n-source-hash:bb3503fe
+"controls.dna-test-files.vcf_path.tooltip" = "Choisissez un fichier VCF. Si plusieurs fichiers VCF sont sélectionnés, seul le premier est utilisé."  # i18n-source-hash:0fdbd777
 "sections.extract.extract-inputs.title" = "Sous-ensemble BAM/CRAM"  # i18n-source-hash:52112dd7
 "controls.extract.extract-inputs.bam_path.label" = "BAM/CRAM"  # i18n-ignore i18n-source-hash:9516dd2d
 "controls.extract.extract-inputs.bam_path.tooltip" = "Fichier BAM ou CRAM d’entrée."  # i18n-source-hash:1165be08
@@ -668,7 +675,7 @@
 "controls.fastq.post-v063.multiqc-file.label" = "Existing FastQC report file"  # i18n-ignore; TODO: translate
 "controls.fastq.post-v063.multiqc-directory.label" = "Existing FastQC report directory"  # i18n-ignore; TODO: translate
 "actions.fastq.post-v063.multiqc-directory.title" = "Aggregate report directory"  # i18n-ignore; TODO: translate
-"sections.microarray.post-v063.aadr-2m.subtitle" = "Formats cibles de fichiers de données brutes de génotype pouvant être extraits d’un fichier BAM/CRAM. La plupart sont, par définition, en Build 37. Certains anciens utilisaient le Build 36 et quelques-uns sont en Build 38. Ce n’est pas indiqué dans les fichiers."  # i18n-source-hash:5e7d6a50
+"sections.microarray.post-v063.aadr-2m.subtitle" = "La plupart des formats RAW utilisent le Build 37. Certains formats anciens utilisent le Build 36 et quelques-uns le Build 38. Les fichiers ne précisent pas la version utilisée."  # i18n-source-hash:da1fedda
 "options.vcf.v066.auto.title" = "Automatique (détecter d’après les lectures)"  # i18n-source-hash:00db55a1
 "options.vcf.v066.config-default.title" = "Utiliser la valeur de configuration"  # i18n-source-hash:53ab9256
 "controls.vcf.v066.deepvariant-model.label" = "DeepVariant : modèle"  # i18n-source-hash:0bf25351
