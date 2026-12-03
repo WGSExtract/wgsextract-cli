@@ -3,7 +3,8 @@
 - **My Genomes** is now the first page in the sidebar and lists your library:
   one row per person tested, with sample ID, sex, build, file count, size and
   which kinds of results they have (FASTQ, BAM/CRAM, VCF, RAW, FASTA), then
-  **Microarray Singlets**.
+  **Microarray Singlets**
+  ([#2047, My Genomes library page](https://github.com/WGSExtract/wgsextract-cli/pull/2047)).
 - **Select** on an entry shows its name above **Basic / Advanced** and fills
   the BAM/CRAM, VCF, FASTQ and RAW file fields of every page with its default
   files. **×** clears the selection.
