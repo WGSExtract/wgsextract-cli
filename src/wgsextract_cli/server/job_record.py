@@ -152,7 +152,7 @@ def _repair_hint(op: str, error: JobError) -> JobError:
     if op not in {"vcf/snp", "vcf/indel"}:
         return error
     match error.get("code"):
-        case "index_missing" | "index_stale" | "index_mismatch":
+        case "index_missing":
             return {**error, "repair_op": "bam/index"}
         case "reference_missing":
             return {**error, "repair_op": "ref/library-list"}

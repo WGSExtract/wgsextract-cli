@@ -176,7 +176,7 @@ only with `full=1`, to keep responses short.
 
 Some failed variant jobs additionally provide `error.repair_op` in the job
 response. It names an operation to offer, not one to run automatically:
-`bam/index` for an unusable alignment index, or `ref/library-list` when the
+`bam/index` for a missing alignment index, or `ref/library-list` when the
 caller cannot find a local FASTA. The result manifest is unchanged. Use
 `error.code` to identify the problem without parsing `error.message`.
 

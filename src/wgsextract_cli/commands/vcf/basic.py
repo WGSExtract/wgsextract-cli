@@ -36,8 +36,8 @@ from wgsextract_cli.core.genotype_qc import region_targets, warn_low_depth
 from wgsextract_cli.core.messages import LOG_MESSAGES as SHARED_LOG_MESSAGES
 from wgsextract_cli.core.mimalloc import bcftools_environment
 from wgsextract_cli.core.output_checks import vcf_record_count, warn_if_no_variants
-from wgsextract_cli.core.paths import absolute_path
-from wgsextract_cli.core.ref_library.assets import read_fai_lengths
+from wgsextract_cli.core.paths import absolute_path, expand_path
+from wgsextract_cli.core.ref_library.assets import is_fasta_path, read_fai_lengths
 from wgsextract_cli.core.reference_resolver import ReferenceLibrary
 from wgsextract_cli.core.region_selection import Intervals, normalized_regions
 from wgsextract_cli.core.resource_estimates import (
@@ -140,6 +140,9 @@ def caller_setup(
     and warn about alignment problems and low depth."""
     if not input_file:
         raise UsageError(SHARED_LOG_MESSAGES["input_required"])
+
+    if ref and is_fasta_path(ref) and not Path(expand_path(ref)).exists():
+        raise _reference_missing(f"Reference FASTA not found: {ref}")
 
     logging.debug(f"Input file: {str(absolute_path(input_file))}")
     thread_count = get_resource_threads(threads, stage="calling")
