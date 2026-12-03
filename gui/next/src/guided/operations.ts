@@ -28,7 +28,9 @@ export class RequestError extends Error {
 }
 
 export async function request(path: string, init?: RequestInit): Promise<unknown> {
-  const response = await fetch(path, { ...init, headers: headers(), redirect: "error", cache: "no-store" });
+  const requestHeaders = new Headers(init?.headers);
+  for (const [name, value] of Object.entries(headers())) requestHeaders.set(name, value);
+  const response = await fetch(path, { ...init, headers: requestHeaders, redirect: "error", cache: "no-store" });
   const value: unknown = await response.json().catch(() => undefined);
   if (!response.ok) {
     const body = value as { error?: { code?: string } } | undefined;
@@ -38,6 +40,7 @@ export async function request(path: string, init?: RequestInit): Promise<unknown
 }
 
 export async function offersOperation(op: string, signal: AbortSignal): Promise<boolean> {
+  if (import.meta.env.DEV && !headers()["x-gfc-token"] && !__WGSE_MOCK_GUIDED__) return false;
   try {
     const value = await request(`/v1/ops/${op}`, { signal }) as { op?: string; params?: { properties?: unknown } } | undefined;
     if (value?.op === op && value.params?.properties) return true;
@@ -48,8 +51,12 @@ export async function offersOperation(op: string, signal: AbortSignal): Promise<
   }
 }
 
-export async function startOperation(op: string, params: Parameters): Promise<string> {
-  const value = await request(`/v1/ops/${op}`, { method: "POST", body: JSON.stringify(params) });
+export async function startOperation(op: string, params: Parameters, jobId?: string): Promise<string> {
+  const value = await request(`/v1/ops/${op}`, {
+    method: "POST", body: JSON.stringify(params),
+    headers: jobId ? { "X-WGSE-Job-ID": jobId } : undefined,
+    signal: jobId ? AbortSignal.timeout(30_000) : undefined,
+  });
   if (!value || typeof value !== "object" || !("id" in value) || typeof value.id !== "string" || !value.id) {
     throw new Error("Missing job ID");
   }
