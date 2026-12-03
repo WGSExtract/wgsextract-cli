@@ -163,6 +163,7 @@ def phase1(work: Path, scores: Path, samples: list[str]) -> None:
                     Path(tmp) / f"{s}.{pgs_id}.db",
                     None,
                     "GRCh38",
+                    (scoring,),
                 )
                 acc = reference.accumulator(pgs_id)
                 pgs.score(scoring, genotypes, calibration=acc)
