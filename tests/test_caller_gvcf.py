@@ -4,6 +4,7 @@ fixture alignments, samtools and bcftools; only the callers are faked."""
 import gzip
 import os
 import random
+import shutil
 import stat
 import sys
 from collections import Counter
@@ -12,6 +13,7 @@ from types import SimpleNamespace
 
 import pytest
 
+from tests.fake_tool_launchers import expose_tool_fakes, python_tool
 from tests.htslib_helpers import (
     bgzip_index,
     needs_htslib,
@@ -32,6 +34,7 @@ from wgsextract_cli import api
 from wgsextract_cli.api.vcf import VcfClair3Params, VcfGatkParams
 from wgsextract_cli.commands.vcf.caller_ploidy import PloidyInterval
 from wgsextract_cli.commands.vcf.reference_evidence import clip_gvcf, publish_gvcf
+from wgsextract_cli.core.dependencies import clear_tool_caches
 from wgsextract_cli.core.reference_evidence import (
     INDEX_ROLE,
     ROLE,
@@ -328,6 +331,56 @@ def test_partitioned_gvcf_is_cut_at_the_par_edge_and_records_excluded_bases_863(
     ]
 
 
+@pytest.mark.parametrize(
+    ("stage", "evidence"), [("concat", True), ("sort", True), ("sort", False)]
+)
+def test_1125_failed_partition_pipeline_preserves_previous_indexed_calls(
+    sample, gatk, monkeypatch, stage, evidence
+):
+    run_wgsextract("sample", "set", "--input", str(sample.bam), "--sex", "Male")
+    out = sample.root / "calls"
+    params = VcfGatkParams(
+        input=sample.bam, ref=sample.ref, outdir=out, threads=1,
+        region="chr20:500-1500,chrX:9000-11000",
+        reference_evidence="gvcf" if evidence else "none",
+    )  # fmt: skip
+    api.vcf.gatk(params)
+    names = ["gatk.vcf.gz"]
+    if evidence:
+        names.append("gatk.g.vcf.gz")
+    old = {out / (name + suffix): (out / (name + suffix)).read_bytes()
+           for name in names for suffix in ("", ".tbi")}  # fmt: skip
+
+    bcftools = shutil.which("bcftools")
+    bindir = sample.root / "failed-gather-bin"
+    python_tool(
+        bindir, "bcftools",
+        "import os, subprocess, sys\n"
+        "args = sys.argv[1:]\n"
+        f"if args[0] == {stage!r} and (\n"
+        "    any(a.endswith('bounded.g.vcf.gz') for a in args) if args[0] == 'concat'\n"
+        f"    else '-T' in args and '.ploidy_' in args[args.index('-T') + 1] and ('-Ou' in args) == {evidence!r}\n"
+        "):\n"
+        f"    subprocess.run([{bcftools!r}, *args], check=True)\n"
+        "    sys.exit('controlled gather failure after writing')\n"
+        f"os.execv({bcftools!r}, [{bcftools!r}, *args])\n",
+    )  # fmt: skip
+    expose_tool_fakes(monkeypatch, bindir, "bcftools")
+    clear_tool_caches()
+    result = api.vcf.gatk(params, check=False)
+
+    assert result.status == "failed"
+    assert "controlled gather failure" in str(result.error)
+    for path, data in old.items():
+        assert path.read_bytes() == data
+    for name in names:
+        indexed = run_command(
+            ["bcftools", "view", "-H", "-r", "chrX:10000", out / name],
+            capture_output=True,
+        ).stdout
+        assert indexed.startswith("chrX\t10000\t")
+
+
 @pytest.mark.parametrize(("gpu", "factor"), [(False, 2.4), (True, 4.3)])
 def test_clair3_gvcf_cost_is_measured_and_reported_to_gpu_runs_863(
     sample, request, gpu, factor
@@ -493,7 +546,14 @@ def test_a_deletion_starting_before_a_partition_covers_its_bases_1009(
 
     ensure_vcf_indexed(str(gathered))
 
-    assert [f[1] for f in records(gathered)].count("99") == 1
+    linear = records(gathered)
+    assert [f[1] for f in linear] == ["99", "102"]
+    for pos, expected in ((101, linear[0]), (200, linear[1])):
+        indexed = run_command(
+            ["bcftools", "view", "-H", "-r", f"chr20:{pos}", gathered],
+            capture_output=True,
+        ).stdout
+        assert indexed.strip().split("\t") == expected
     assert state(gathered, "chr20", 100) is State.VARIANT
     assert state(gathered, "chr20", 101) is State.VARIANT
     assert state(gathered, "chr20", 200) is State.CALLABLE_REFERENCE

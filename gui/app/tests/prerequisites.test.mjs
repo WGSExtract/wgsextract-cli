@@ -133,12 +133,12 @@ test("WGSExtract's Microarray omits --ref so the CLI always resolves the referen
   const actions = bundle.manifest.pages.flatMap((page) => page.sections ?? []).flatMap((section) => section.actions ?? []);
   const generate = actions.find((action) => action.id === "microarray-generate");
   const { calls, runProcess } = fakeProcesses({ current: [] });
-  const fields = { bam_path: cram, microarray_formats: "23andme_v5" };
+  const fields = { bam_path: cram, microarray_input_source: "bam_path", microarray_formats: "23andme_v5" };
 
   await missingPrerequisites(bundle.manifest, generate, { ...context, fieldValues: { ...fields, ref_fasta: "/ref/hs37d5.fa.gz" }, bundleRootPath: workspace }, workspace, runProcess);
 
   const [checked] = calls.map((call) => call.slice(1));
-  assert.equal(checked.includes("--ref"), false);
+  assert.deepEqual(checked, ["ref", "needs", "--report-json", "--", "microarray", "--input", cram, "--formats", "23andme_v5"]);
 });
 
 /**

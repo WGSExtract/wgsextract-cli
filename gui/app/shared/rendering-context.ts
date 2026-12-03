@@ -160,7 +160,24 @@ function rawContextValue(context: CommandContext, placeholder: string): StateVal
         context.configValues?.[placeholder]);
 }
 
+export function selectedPathField(context: CommandContext, selector: string): string | undefined {
+    const field = String(context.fieldValues?.[selector] ?? "");
+    return /^[\w-]+$/.test(field) ? field : undefined;
+}
+
 export function contextValue(context: CommandContext, placeholder: string): StateValue {
+    if (placeholder.startsWith("selectedPath.")) {
+        const [, selector, property, option, valueField, extra] = placeholder.split(".");
+        const field = selector && selectedPathField(context, selector);
+        if (field && property == null) return contextValue(context, field);
+        if (field && property === "pathExtension" && option == null) {
+            return computedFileStateValue(context, `${field}.${property}`);
+        }
+        if (field && property === "for" && field === option && valueField && extra == null) {
+            return rawContextValue(context, valueField);
+        }
+        return undefined;
+    }
     if (placeholder === "setupReady") {
         return context.setupReady ? "true" : "false";
     }

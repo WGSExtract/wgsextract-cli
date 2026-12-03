@@ -141,6 +141,10 @@
   text-align: inherit;
 }
 
+.doc-link[data-page-id] {
+  color: color-mix(in srgb, var(--accent) 78%, var(--text));
+}
+
 .terminal-log .doc-link {
   color: inherit;
 }
