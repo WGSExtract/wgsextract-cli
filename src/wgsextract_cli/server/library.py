@@ -6,6 +6,7 @@ import os
 import shutil
 import stat
 import sys
+from collections.abc import Callable
 from pathlib import Path
 from typing import Literal
 
@@ -32,7 +33,8 @@ _SUFFIXES: tuple[tuple[FileKind, tuple[str, ...]], ...] = (
 
 
 def _id(path: Path) -> str:
-    return hashlib.sha256(os.fsencode(os.path.normcase(path))).hexdigest()
+    # Distinct filesystem entries can differ only by case, even on NTFS.
+    return hashlib.sha256(os.fsencode(path)).hexdigest()
 
 
 def _visible(name: str) -> bool:
@@ -45,7 +47,14 @@ def _visible(name: str) -> bool:
     )
 
 
-def _kind(path: Path) -> FileKind | None:
+def _read_head(path: Path) -> bytes:
+    with path.open("rb") as stream:
+        return stream.read(4096)
+
+
+def _kind(
+    path: Path, read_head: Callable[[Path], bytes] = _read_head
+) -> FileKind | None:
     name = path.name.lower()
     for kind, suffixes in _SUFFIXES:
         if name.endswith(suffixes):
@@ -60,8 +69,7 @@ def _kind(path: Path) -> FileKind | None:
             )
             else None
         )
-    with path.open("rb") as stream:
-        head = stream.read(4096).lower()
+    head = read_head(path).lower()
     if any(vendor in head for vendor in (b"23andme", b"ancestrydna", b"myheritage")):
         return "RAW"
     for line in head.splitlines():

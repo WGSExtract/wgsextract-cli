@@ -28,10 +28,13 @@ class Health(TypedDict):
     version: str
 
 
+GenomeKind = Literal["BAM", "CRAM", "VCF", "gVCF", "FASTQ", "RAW"]
+
+
 class LibraryFileRequired(TypedDict):
     id: str
     name: str
-    kind: Literal["BAM", "CRAM", "VCF", "gVCF", "FASTQ", "RAW"]
+    kind: GenomeKind
     size_bytes: int
     status: Literal["ready"]
 
@@ -64,6 +67,23 @@ class LibraryDisk(TypedDict):
 
 class LibraryDisks(TypedDict):
     disks: list[LibraryDisk]
+
+
+class BrowseEntry(TypedDict):
+    root: str
+    path: str
+    name: str
+    kind: GenomeKind | Literal["directory"]
+
+
+class LibraryBrowse(TypedDict):
+    entries: list[BrowseEntry]
+    truncated: bool
+
+
+class LibraryRegistration(TypedDict):
+    person_id: str
+    file_id: str
 
 
 class Index(TypedDict):
