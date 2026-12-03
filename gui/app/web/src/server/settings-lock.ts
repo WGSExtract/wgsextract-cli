@@ -54,7 +54,7 @@ export async function withSettingsFileLock<T>(filePath: string, action: (target:
 }
 
 /** Like Python's non-strict Path.resolve(): follows links, a dangling one too, as far as the path exists. */
-async function realPathAllowingMissing(filePath: string, links = 0): Promise<string> {
+export async function realPathAllowingMissing(filePath: string, links = 0): Promise<string> {
     try {
         return await realpath(filePath);
     }

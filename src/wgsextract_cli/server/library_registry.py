@@ -14,6 +14,7 @@ from .operations import PathGuard, RequestError
 from .transport import Library, LibraryFile, LibraryPerson, LibraryRegistration
 
 MAX_ASSIGNMENTS = 2_000
+_PREVIEW_REGISTRY_LIMIT = 4 << 20
 
 
 class Assignment(TypedDict):
@@ -50,6 +51,20 @@ class LibraryRegistry:
         except FileNotFoundError:
             return {}
         return data
+
+    def preview_assignments(self) -> dict[str, Assignment]:
+        # The comparison worker shares the atomically published registry, not
+        # the HTTP process's lock. Never read unbounded local state.
+        try:
+            with self.path.open("rb") as stream:
+                raw = stream.read(_PREVIEW_REGISTRY_LIMIT + 1)
+            if len(raw) <= _PREVIEW_REGISTRY_LIMIT:
+                data = json.loads(raw)
+                if isinstance(data, dict):
+                    return cast("dict[str, Assignment]", data)
+        except (OSError, ValueError, RecursionError):
+            pass
+        return {}
 
     def snapshot(self, guard: PathGuard, browse_guard: PathGuard) -> Library:
         scanned = list_library(guard)

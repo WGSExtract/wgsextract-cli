@@ -1,9 +1,12 @@
 """Verify conversions and preserve their sources unless removal is confirmed (#2005)."""
 
+import gzip
 import hashlib
 import os
+import subprocess
 from contextlib import ExitStack
 from pathlib import Path
+from uuid import uuid4
 
 import pytest
 
@@ -13,10 +16,93 @@ from tests.server_data import slow_coverage as slow_coverage
 from tests.server_helpers import _serve
 from wgsextract_cli.api import CancelToken
 from wgsextract_cli.api._server_bam import RemoveSourceParams, remove_source
+from wgsextract_cli.core.dependencies import get_tool_path
 from wgsextract_cli.core.execution_context import bound
 from wgsextract_cli.core.utils import run_command
 
-pytestmark = needs_htslib
+pytestmark = [needs_htslib, pytest.mark.shared_fake_data]
+
+
+def test_1992_guided_convert_runs_offline_without_replacing_its_source(
+    tmp_path: Path,
+) -> None:
+    ref = write_fasta(tmp_path / "reference.fa", {"chr1": "A" * 200})
+    bam = sam_to_bam(
+        [
+            "@HD\tVN:1.6\tSO:coordinate",
+            "@SQ\tSN:chr1\tLN:200",
+            "@RG\tID:run1\tSM:fixture\tPL:ILLUMINA",
+            *(
+                f"pair{number}\t{flag}\tchr1\t{pos}\t60\t5M\t=\t{mate}\t{span}"
+                "\tAAAAA\tIIIII\tRG:Z:run1"
+                for number in range(40)
+                for flag, pos, mate, span in ((99, 11, 51, 45), (147, 51, 11, -45))
+            ),
+            "single\t0\tchr1\t101\t60\t5M\t*\t0\t0\tAAAAA\tIIIII\tRG:Z:run1",
+        ],
+        tmp_path / "fixture.bam",
+    )
+    original = Path(bam).read_bytes()
+    samtools = get_tool_path("samtools")
+    assert samtools is not None
+    with _serve(tmp_path, [tmp_path]) as client:
+
+        def convert(
+            op: str, source: str = bam, **options: str | float
+        ) -> dict[str, Path]:
+            status, schema = client.request("GET", f"/ops/{op}")
+            assert status == 200 and schema["kind"] == "job", schema
+            job_id = str(uuid4())
+            outdir = tmp_path / "WGSEv6" / f"convert-{job_id}"
+            status, queued = client.request(
+                "POST",
+                f"/ops/{op}",
+                {
+                    "input": source,
+                    "ref": str(ref),
+                    "outdir": str(outdir),
+                    "network": "off",
+                    "threads": 1,
+                    **(
+                        {"se": str(outdir / "unpaired.fastq.gz")}
+                        if op == "bam/unalign"
+                        else {}
+                    ),
+                    **options,
+                },
+                headers={"X-WGSE-Job-ID": job_id},
+            )
+            assert status == 202 and queued["id"] == job_id, queued
+            status, job = client.request("GET", f"/jobs/{job_id}?wait=30")
+            assert status == 200 and job["status"] == "succeeded", job
+            return {
+                item["role"]: Path(item["path"]) for item in job["result"]["outputs"]
+            }
+
+        cram = convert("bam/to-cram", cram_version="3.0")["alignment"]
+        cram_bytes = cram.read_bytes()
+        round_trip = convert("bam/to-bam", str(cram))["alignment"]
+        sorted_bam = convert("bam/sort")["sorted_alignment"]
+        subset = convert("extract/bam-subset", str(cram), fraction=0.5)["subset_bam"]
+        fastqs = convert("bam/unalign")
+        unaligned = convert("bam/to-ubam", str(cram))["unaligned_bam"]
+        status, denied = client.request(
+            "POST",
+            "/ops/bam/to-cram",
+            {"input": bam, "outdir": str(tmp_path.parent / "outside")},
+        )
+        assert status == 403 and denied["error"]["code"] == "path_not_allowed", denied
+
+    def count(path: Path, *flags: str) -> int:
+        return int(subprocess.check_output([samtools, "view", "-c", *flags, str(path)]))
+
+    assert count(round_trip) == count(sorted_bam) == 81
+    assert 0 < count(subset) < 81
+    assert count(unaligned, "-f", "4") == 81
+    assert all(fastqs[role].is_file() for role in ("fastq_r1", "fastq_r2"))
+    assert gzip.decompress(fastqs["fastq_single"].read_bytes()).startswith(b"@single\n")
+    assert Path(bam).read_bytes() == original
+    assert cram.read_bytes() == cram_bytes
 
 
 @pytest.fixture
@@ -64,6 +150,44 @@ def _convert(client, source, ref, op="bam/to-cram", **options):
 
 def _verify(client, conversion):
     return _job(client, "bam/verify-conversion", conversion_job_id=conversion["id"])
+
+
+@pytest.mark.parametrize("enabled", [False, True])
+def test_guided_convert_reads_effective_move_opt_in_from_the_real_server(
+    tmp_path, alignment, enabled
+):
+    bam, ref = alignment
+    with _serve(tmp_path, [tmp_path], allow_destructive=enabled) as client:
+        conversion = _convert(client, bam, ref)
+        verification = _verify(client, conversion)
+        status, job = client.request("GET", f"/jobs/{verification['id']}")
+        assert status == 200 and job["op"] == "bam/verify-conversion"
+        receipt = job["result"]["details"]["verification"]
+        assert receipt["conversion_job_id"] == conversion["id"]
+        assert receipt["removable"] is True
+        assert receipt["reference"] == str(ref)
+        assert receipt["records"] == 3
+        assert Path(receipt["index"]["path"]).is_file()
+        endpoint = "/ops/bam/remove-source"
+        status, capability = client.request("GET", endpoint)
+        assert status == 200 and capability["destructive_allowed"] is enabled
+        status, outcome = client.request(
+            "POST",
+            f"{endpoint}?wait=60",
+            {"verification_job_id": verification["id"], "confirmed": True},
+        )
+        if enabled:
+            assert status == 200 and outcome["status"] == "succeeded"
+            recovery = Path(outcome["result"]["details"]["removal"]["recovery_path"])
+            assert recovery.parent.parent == bam.parent
+            assert not bam.exists()
+            recovery.rename(bam)
+        else:
+            assert status == 403 and outcome["error"]["code"] == "destructive"
+        assert (
+            hashlib.sha256(bam.read_bytes()).hexdigest()
+            == receipt["source"][0]["sha256"]
+        )
 
 
 def test_2005_verified_roundtrip_preserves_read_groups_and_moves_only_confirmed_source(

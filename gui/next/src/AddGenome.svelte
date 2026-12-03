@@ -2,6 +2,7 @@
   import { onMount, tick } from "svelte";
   import { ChevronLeft, File, Folder, Plus } from "@lucide/svelte";
   import { browse, register, type BrowseEntry, type FolderListing } from "./library-edit.ts";
+  import PersonSuggestions from "./PersonSuggestions.svelte";
   import type { Person } from "./library.ts";
   import { text } from "./strings.ts";
 
@@ -83,12 +84,12 @@
     <p><span class="tag">{selected.kind}</span></p>
     <form onsubmit={save}>
       <label>{text.whoseFile}
-        <select bind:value={personId} disabled={saving} aria-describedby="match-unavailable">
+        <select bind:value={personId} disabled={saving}>
           <option value="">{text.newPerson}</option>
           {#each people as person (person.id)}<option value={person.id}>{person.name}</option>{/each}
         </select>
       </label>
-      <p class="hint" id="match-unavailable">{text.matchUnavailable}</p>
+      <PersonSuggestions file={selected} {people} {saving} choosePerson={(id) => { personId = id; }} />
       {#if !personId}<label>{text.personName}<input bind:value={name} maxlength="120" required disabled={saving} /></label>{/if}
       {#if error}<p role="alert">{error}</p>{/if}
       <button class="primary" type="submit" disabled={saving || (!personId && !name.trim())}>
@@ -141,7 +142,6 @@
   button.back:not(:disabled):hover { text-decoration: underline; }
   form, label { display: grid; gap: .5rem; justify-items: start; }
   form { gap: 1rem; }
-  .hint { margin: 0; font-size: 13px; }
   select, input { max-inline-size: min(100%, 22rem); min-block-size: var(--v2-h); }
   input { padding: 4px 8px; background: var(--c-surface); color: var(--c-text); border: 1px solid var(--c-border-strong); border-radius: var(--r-sm); font: inherit; }
   .primary:not(:disabled):hover { background: var(--v2-act-hover); }

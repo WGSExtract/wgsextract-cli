@@ -21,8 +21,10 @@ const { values } = parseArgs({ options: {
     genes: { type: "boolean", default: false },
     cytobands: { type: "boolean", default: false },
     memory: { type: "boolean", default: false },
+    next: { type: "boolean", default: false },
 } });
 if (!values.out) throw new Error("Usage: node scripts/verify-viewer-offline.mjs --out REPO/out/verification [--cli-root PATH] [--chromium PATH]");
+if (values.next && values.memory) throw new Error("--next is only supported by the library verifier.");
 const output = path.resolve(values.out);
 assert.ok(output.startsWith(`${path.join(root, "out")}${path.sep}`), "Evidence and fixtures must stay under this checkout's out/.");
 await mkdir(output, { recursive: true });
@@ -82,6 +84,7 @@ try {
         "--large-bam", fixtures.large, "--vcf", fixtures.vcf, "--out", output,
         ...(!values["read-only"] ? ["--config", config] : []),
         "--reference-name", "reference.fa", "--locus", "1:200-400", "--next-locus", "1:240-300",
+        ...(values.next ? ["--next"] : []),
         ...(!values.genes && !values.cytobands ? ["--tracks", "--track-regressions"] : []),
         ...(values.genes ? ["--gene-map", path.join(output, "reference/ref/genes_hg38.tsv")] : []),
         ...(values.cytobands ? ["--cytobands", path.join(output, "reference/ref/cytobands_hg38.tsv")] : []),

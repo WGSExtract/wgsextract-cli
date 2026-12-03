@@ -39,7 +39,7 @@ from .job_history import JobHistory, Listing, merge_listings
 from .job_record import FINISHED, Job, JobSnapshot, read_record, save_record
 from .job_record import job_timestamp as _now
 from .job_record import write_private_json as write_private_json
-from .operations import Operation, RequestError
+from .operations import REFERENCE_REMOVAL, Operation, RequestError
 from .shutdown import ServerShutdown, WorkspaceCleanup
 from .transport import JobDetail, JobError, JobEvent, JobProgress, JobSummary, Status
 from .worker_process import discard_worker, release_worker, spawn_worker, stop_worker
@@ -242,13 +242,7 @@ class JobManager:
 
     def check_job_id(self, job_id: str) -> None:
         """Reject invalid IDs and existing jobs before validating a submission."""
-        if not re.fullmatch(
-            r"[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}",
-            job_id,
-        ):
-            raise RequestError(
-                400, "invalid_job_id", "Job ID must be a lowercase UUIDv4."
-            )
+        job_paths.require_uuid4(job_id)
         with self._lock:
             self._check_memory_id(job_id)
         self._check_saved_id(job_id)
@@ -324,7 +318,9 @@ class JobManager:
             self._submitting.add(job.id)
         try:
             self._conversions.prepare(job, self._get)
-            workspace.cleanup.enter_context(job_admission(exclusive=job.op == REMOVE))
+            workspace.cleanup.enter_context(
+                job_admission(exclusive=job.op in (REMOVE, REFERENCE_REMOVAL))
+            )
             self._check_saved_id(job.id)
             with self._lock:
                 self._lock.wait_for(

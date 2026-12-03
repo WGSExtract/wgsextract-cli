@@ -1,0 +1,237 @@
+"""Local, job-free readiness checks and bounded resource estimates."""
+
+from __future__ import annotations
+
+import os
+import platform
+import shutil
+import stat
+import subprocess
+from functools import cache
+from pathlib import Path
+from typing import Any
+
+from wgsextract_cli.api._params import param_fields
+from wgsextract_cli.core.alignment.memory import total_memory
+from wgsextract_cli.core.alignment.samtools_commands import alignment_index_candidates
+from wgsextract_cli.core.utils import UsageError, WGSExtractError
+
+from .job_paths import output_folder, require_output_folder
+from .operations import PathGuard, RequestError, expand_paths, find, params_from_json
+from .preflight_resources import plan_resources
+from .transport import Capabilities, Diagnostic, Estimate
+
+# These are inputs in the named operations, not outputs or installation targets.
+_INPUTS = frozenset(
+    {
+        "input",
+        "inputs",
+        "r1",
+        "r2",
+        "ref",
+        "input_ref",
+        "vcf_input",
+        "vcf_inputs",
+        "proband",
+        "mother",
+        "father",
+    }
+)
+_ALIGNMENT_INDEX_OPS = frozenset(
+    {"info/coverage-sample", "extract/custom", "vcf/snp", "vcf/indel"}
+)
+
+
+def openapi_path(success: dict[str, Any], errors: dict[str, Any]) -> dict[str, Any]:
+    return {
+        "post": {
+            "operationId": "estimate_operation",
+            "summary": "Check operation inputs and estimate resources without starting a job",
+            "requestBody": {
+                "required": True,
+                "content": {
+                    "application/json": {
+                        "schema": {
+                            "type": "object",
+                            "properties": {
+                                "op": {"type": "string"},
+                                "params": {"type": "object"},
+                            },
+                            "required": ["op", "params"],
+                            "additionalProperties": False,
+                        }
+                    }
+                },
+            },
+            "responses": {"200": success, **errors},
+        }
+    }
+
+
+@cache
+def capabilities() -> Capabilities:
+    try:
+        memory = total_memory()
+    except (OSError, ValueError):
+        memory = None
+    process_cpu_count = getattr(os, "process_cpu_count", os.cpu_count)
+    return {
+        "architecture": platform.machine() or None,
+        "logical_cpus": process_cpu_count(),
+        "memory_bytes": memory,
+        "gpu": _gpu(),
+    }
+
+
+def _gpu() -> str | None:
+    smi = shutil.which("nvidia-smi")
+    if smi:
+        try:
+            result = subprocess.run(
+                [smi, "--query-gpu=index", "--format=csv,noheader"],
+                check=True,
+                capture_output=True,
+                text=True,
+                errors="replace",
+                timeout=2,
+            )
+        except (OSError, subprocess.SubprocessError):
+            return None
+        if any(line.strip().isdigit() for line in result.stdout.splitlines()):
+            return "NVIDIA"
+    return None
+
+
+def estimate(
+    payload: object, guard: PathGuard, *, default_outdir: str | None
+) -> Estimate:
+    if not isinstance(payload, dict) or set(payload) != {"op", "params"}:
+        raise RequestError(400, "usage", "Expected an object with 'op' and 'params'.")
+    name = payload["op"]
+    if not isinstance(name, str) or name != name.strip("/"):
+        raise RequestError(400, "usage", "'op' must be an operation ID.")
+    op = find(name)
+    params = guard.check(params_from_json(op, payload["params"]))
+    values = expand_paths(op, op.request_values(params))
+    require_output_folder(op, values, default_outdir)
+    params = params_from_json(op, values)
+    try:
+        params.preflight()
+    except UsageError as error:
+        raise RequestError(400, "usage", str(error)) from None
+    diagnostics: list[Diagnostic] = []
+    checked: dict[str, list[Path]] = {}
+    skipped: set[str] = set()
+    if params.VCF_INPUT_OVERRIDES_INPUT:
+        if values.get("proband"):
+            skipped.update(("input", "vcf_input"))
+        elif values.get("vcf_input"):
+            skipped.add("input")
+        elif not values.get("input"):
+            diagnostics.append(
+                _diagnostic("missing_input", "vcf_input", "Choose an input VCF.")
+            )
+    for field in param_fields(type(params)):
+        if field.name not in _INPUTS or not field.spec.path or field.name in skipped:
+            continue
+        value = getattr(params, field.name)
+        paths = value if isinstance(value, tuple) else (value,)
+        for path in paths:
+            if not isinstance(path, Path):
+                continue
+            try:
+                mode = path.stat().st_mode
+            except OSError:
+                code = (
+                    "missing_reference"
+                    if field.name in {"ref", "input_ref"}
+                    else "input_unavailable"
+                )
+                diagnostics.append(
+                    _diagnostic(
+                        code, field.name, "Choose an existing, accessible path."
+                    )
+                )
+                continue
+            if (stat.S_ISDIR(mode) and field.spec.path != "file") or (
+                stat.S_ISREG(mode) and field.spec.path != "directory"
+            ):
+                checked.setdefault(field.name, []).append(path)
+            else:
+                diagnostics.append(
+                    _diagnostic(
+                        "wrong_input_type",
+                        field.name,
+                        "Choose a regular file or the requested folder type.",
+                    )
+                )
+    result: Estimate = {
+        "ready": not diagnostics,
+        "diagnostics": diagnostics,
+        "steps": [],
+        "memory_bytes": None,
+        "output_bytes": None,
+        "temp_bytes": None,
+        "download_bytes": None,
+        "disk": None,
+        "threads": None,
+        "wall_time_class": None,
+        "unknown": [],
+        "uncertainty": [
+            "Unreported values are unknown. This check does not run the operation."
+        ],
+    }
+    inputs = checked.get("input", [])
+    if inputs and name in _ALIGNMENT_INDEX_OPS:
+        path = inputs[0]
+        if path.suffix.lower() in {".bam", ".cram"} and not any(
+            guard.refusal(str(candidate)) is None and candidate.is_file()
+            for candidate in alignment_index_candidates(path)
+        ):
+            diagnostics.append(
+                {
+                    **_diagnostic(
+                        "alignment_index_not_found",
+                        "input",
+                        "No readable alignment index was found alongside the file.",
+                    ),
+                    "severity": "warning",
+                    "repair_op": "bam/index",
+                }
+            )
+    if result["ready"]:
+        try:
+            plan_resources(
+                result,
+                name,
+                checked,
+                params,
+                values,
+                output_folder(op, values, default_outdir),
+                guard,
+            )
+        except UsageError as error:
+            raise RequestError(400, "usage", str(error)) from None
+        except (OSError, ValueError, OverflowError, WGSExtractError):
+            result["uncertainty"].append(
+                "Local planning metadata could not be resolved."
+            )
+    for dimension in (
+        "disk",
+        "memory_bytes",
+        "output_bytes",
+        "temp_bytes",
+        "download_bytes",
+        "threads",
+        "wall_time_class",
+    ):
+        if result[dimension] is None or (
+            dimension == "disk"
+            and any(row["estimated_bytes"] is None for row in result["disk"] or ())
+        ):
+            result["unknown"].append(dimension)
+    return result
+
+
+def _diagnostic(code: str, field: str, message: str) -> Diagnostic:
+    return {"code": code, "field": field, "message": message, "severity": "error"}

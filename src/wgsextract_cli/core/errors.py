@@ -24,6 +24,7 @@ ErrorCode = Literal[
     "manifest_unreadable",
     "panel_invalid",
     "reference_mismatch",
+    "reference_missing",
     "roh_af_build_mismatch",
     "roh_af_build_unknown",
     "roh_af_index_failed",

@@ -7,11 +7,9 @@ HTTP/JSON API or the [Model Context Protocol](https://modelcontextprotocol.io)
 
 Both are generated from the [typed Python API](https://wgsextract.github.io/wgsextract-cli/api.html): the same `*Params`
 fields, defaults, config.toml settings, result manifests and error kinds as
-the CLI. So an operation joins the server as soon as its command moves onto
-the API. Today they are `info`, `info calculate-coverage`,
-`info coverage-sample`, `info chip`, `vcf snp`, `vcf indel`, the three
-`lineage` commands, `microarray`, `report`, [`lookup`](lookup.md) and
-`sample show`/`set`/`unset`.
+the CLI. Commands on the typed API can be served unless they are explicitly
+excluded. Use `GET /v1/ops` for the connected server's operation list and
+`GET /v1/ops/{op}` for its parameter schema.
 
 ```console
 $ wgsextract serve --allow ~/wgs
@@ -83,7 +81,10 @@ you start yourself:
   `bam_remove_source` and `ref_library_delete` are offered only then, and their tools carry
   `destructiveHint`.
   Regenerating a command's own outputs (`restart`, `force_*`) isn't
-  deleting in this sense.
+  deleting in this sense. For loopback HTTP only, the narrower
+  `server.allow_reference_removal = true` also allows `ref/library-delete`
+  without enabling any other deletion. This setting does not opt in for
+  MCP or a non-loopback listener.
 - Parameters that name programs to run, such as `haplogrep_path`, or that
   hide paths inside other text, such as `indel_manifest`, can't be set by a
   request. They come from config.toml as usual.
@@ -127,6 +128,19 @@ Responses are compact JSON, except viewer file bytes. Errors are
 A failed analysis is not an HTTP error. Its job finishes with status
 `failed` and the manifest's `error`.
 
+The installed Next desktop interface reaches these routes on the app's own
+loopback origin. It authenticates to the app with its per-launch desktop
+credential (`X-GFC-Token`); the app puts the CLI bearer on a separate server-side
+request. This bridge only forwards catalog and schema reads, system/library
+reads and guarded registration, preflight, typed operation submissions,
+manifest and job reads (including events and logs), and job cancellation.
+Operation submissions set `network: "off"` even when the desktop has permitted
+network use elsewhere. Server path guards and destructive opt-ins still apply.
+The bridge does not expose rerun, which would replay a saved job's network
+parameters, or viewer files, which have their own sessions. The separate
+owner-data review preview remains read-only. Routes the installed CLI does not
+implement still return its normal 404.
+
 | Request | Does |
 | --- | --- |
 | `GET /v1/health` | `{"ok": true, "version": ...}`; needs no token |
@@ -138,6 +152,8 @@ A failed analysis is not an HTTP error. Its job finishes with status
 | `GET /v1/disks` | Free, total and job-reserved bytes for each allowed folder's filesystem |
 | `GET /v1/ops` | Operations: `op`, `kind` (`query` or `job`), `destructive` when a request may delete data, and a one-line summary |
 | `GET /v1/ops/{op}` | One operation and the JSON Schema of its parameters |
+| `GET /v1/system` | Local compute capabilities |
+| `POST /v1/estimate` | Check typed inputs and estimate resources without submitting a job |
 | `POST /v1/ops/{op}?wait=S&card=1` | Start the operation as a job; the body is its parameters. `card` asks for its result card (or not), overriding `serve --card` and `result_card` |
 | `GET /v1/jobs?status=&detail=1` | Jobs, newest last; `detail=1` adds lightweight job details |
 | `GET /v1/jobs/{id}?wait=S&full=1` | A job; with `wait`, block up to S seconds (≤600) for it to finish |
@@ -162,6 +178,45 @@ curl -N -H "Authorization: Bearer $TOKEN" "$URL/jobs/20260105-100425-986af7/even
 curl -H "Authorization: Bearer $TOKEN" "$URL/jobs/20260105-100425-986af7?wait=600"
 ```
 
+### Form metadata and preflight
+
+The parameter schema may include an ordered `x-ui-groups` list (group `id`,
+fallback `label` and `label-key`) and field annotations `x-ui-group`,
+`x-ui-advanced`, `x-ui-order`, `x-ui-label`, `x-ui-help`, and the corresponding
+`x-ui-label-key` and `x-ui-help-key`. These are hints, not validation rules.
+Clients can ignore them; put required fields in Essentials and others in
+Options when an annotation or group is unknown.
+
+With the same bearer token, `GET /v1/system` returns `architecture`,
+`logical_cpus`, `memory_bytes` (capacity visible to the server), and `gpu`
+(`NVIDIA` if a working local probe finds a device). Unavailable readings
+are `null`. No serial numbers, device names, or hostnames are returned.
+
+`POST /v1/estimate` accepts `{"op": "bam/sort", "params": {…}}` with the same
+typed parameter and path checks, including destructive permission. It does
+not start a job, create output folders, or download anything. The response
+includes `ready`, `diagnostics` (`code`, `field`, `severity`, `message`, and
+an optional `repair_op` to open, not execute), `steps`, and separate
+`output_bytes`, `temp_bytes`, peak `memory_bytes`, `download_bytes`, `threads`,
+and `wall_time_class` (`under_hour`, `one_to_four_hours`, `over_four_hours`).
+`disk` groups modeled demand by filesystem: each row lists its `paths`,
+`estimated_bytes`, `available_bytes`, and byte counts in `components`. A
+partial row can have components but no total. `unknown` names the dimensions
+that are not estimated, and `uncertainty` explains assumptions and omissions.
+Unavailable numbers are `null`; zero means no modeled demand.
+
+Preflight reuses the CLI's read-only size, RAM and duration models. For
+alignment conversion and variant calling it uses input size and available
+local reference metadata, not a read scan. Model coverage depends on the
+operation: for example, BAM/CRAM indexing has a size bound but targeted
+microarray calling and VCF indexing don't, VEP on a VCF has a RAM estimate, and GLIMPSE2 needs local panel
+metadata. Mixed callers, automatic runtime selection and alignment or
+reference staging can leave part of the footprint unknown. The thread count
+is the resolved setting, not a count of busy cores. A successful preflight is not a
+reservation, integrity check, or substitute for validation by the operation.
+Warnings such as an unconfirmed alignment index or possible disk shortfall
+do not by themselves block it.
+
 A submission can include `X-WGSE-Job-ID` with a client-generated lowercase
 UUIDv4. The HTTP server advertises this as `"client_job_ids": true` in its
 discovery file and `--ready-json` output. If the reply is lost, look up the
@@ -171,12 +226,52 @@ exists, without decoding the JSON or starting a second job.
 A lookup that does not find the job is not proof that a submission still in
 flight was rejected.
 
+### Reference inventory and removal
+
+Run `POST /v1/ops/ref/status` with `{"inventory_only":true,"network":"off"}` to get the current
+library and local assets in `result.details`. `genomes` includes the FASTA,
+BGZF, dictionary and aligner index flags and marks the configured FASTA and
+any active aligner index build.
+`annotations` distinguishes missing resources from files that exist but
+still need an index. Then call `POST /v1/ops/ref/library-list`, passing
+`details.referenceLibrary.path` as `ref` and leaving `remote_sizes` off, to
+get catalog entries with `installed`, `unindexed`, `incomplete` or `missing`
+status. An installed compressed FASTA has both `.fai` and `.gzi`. Local
+sizes include aligner indexes, not just FASTA bytes. These checks do not
+open FASTAs, download data or verify checksums.
+If the library is not available, `{"catalog_only":true}` lists the shipped
+catalog without checking a local path. Those entries have `unknown` status
+and no removal token. `ref/status` still reports a separately configured
+genome folder when that folder is accessible.
+
+The HTTP discovery record advertises `"reference_removal": true` only when
+the listener allows `ref/library-delete`. On a local desktop, set
+`allow_reference_removal = true` in the `[server]` section of `config.toml`
+and restart the app to opt in. Send the catalog `genome` code, explicit
+library `ref`, and the selected entry's `removal_token` as `expected` to
+`POST /v1/ops/ref/library-delete` only after confirming the user wants to
+delete the FASTA, indexes and any partial download. The narrower opt-in
+requires this token. If the file, genomes folder or active library changed, refresh the
+inventory and ask for confirmation again.
+The server refuses removals while any job is being submitted, queued or
+running, and admits no other jobs until removal finishes. Removal also
+refuses the configured `reference_fasta`, a dictionary it shares or an
+active index build. This does not track references used by files outside the server's jobs,
+so removing a reference can make their CRAMs unreadable until it is
+reinstalled. Annotation and non-catalog FASTA removal are not offered here.
+
 `POST` answers 200 if the job has finished by the end of `wait`, otherwise
 202. A job record holds `status` (`queued`, `running`, `succeeded`,
 `failed`, `cancelled` or `interrupted`), the latest `progress`, the
 `exit_code` and `error`, and the operation's result manifest as `result`.
 The manifest's `provenance` (tool versions and the full parameters) appears
 only with `full=1`, to keep responses short.
+
+Some failed variant jobs additionally provide `error.repair_op` in the job
+response. It names an operation to offer, not one to run automatically:
+`bam/index` for a missing alignment index, or `ref/library-list` when the
+caller cannot find a local FASTA. The result manifest is unchanged. Use
+`error.code` to identify the problem without parsing `error.message`.
 
 Operation submissions require `Content-Length` (use `0` for an empty body).
 Requests using `Transfer-Encoding` are rejected with 400. The server closes
@@ -270,6 +365,33 @@ to automatic grouping and must be assigned again.
 Assignments are saved privately under the server's state directory, not
 beside the genome. Registering does not move, copy, index or upload any
 genome files. It does not infer a person's identity.
+
+On loopback only, `POST /v1/library/suggest` accepts `root` and `path` from
+the browser listing and a client-generated lowercase UUIDv4 as `id`. The
+request never registers a file. `DELETE /v1/library/suggest?id=<id>` cancels
+that comparison, including if the cancellation arrives before its submission.
+Only one comparison runs at a time, with a 12-second deadline and no network
+access. It examines up to 1,000 library entries and compares up to six other
+files. It only opens small single-sample VCFs (plain or gzip, at most 4 MiB on
+disk and 8 MiB uncompressed) on local storage, using already installed, verified Somalier panels
+from the configured reference library. It does not install a missing panel or
+write anything beside a genome. Pair summary statistics, not genotypes, are
+cached privately in the server's state directory against both file fingerprints
+and the panel version.
+
+The answer has `status`, `reason`, `compared`, `matches` and `incomplete`.
+`match` and `ambiguous` return ranked people from eligible files along with
+jointly callable sites, autosomes represented, opposite homozygous genotypes
+and a Somalier relatedness score. The comparison requires at least 500 shared
+sites across five autosomes, diploid calls with depth ≥8 and genotype
+quality ≥20, and callable reference genotypes in both files. Calls can be
+unfiltered (`.`) or `PASS`; `RefCall` counts only for explicit `0/0`. A score of 0.75
+or higher signals strong genetic similarity, not a probability of identity:
+identical twins may be indistinguishable and close relatives may be similar.
+`no_match` describes only the eligible files compared; `insufficient_data`
+means the server couldn't make that judgment. `incomplete` flags skipped files
+or a limit, even if a suggestion was possible. Review the evidence and choose
+the person before sending a separate registration request.
 
 `GET /v1/disks` returns `disks`, with `id`, `name` (the allowed path),
 `free_bytes`, `total_bytes`, and `reserved_bytes` (currently zero). Multiple
@@ -438,7 +560,11 @@ no original contig MD5s cannot prove it used the FASTA that now encodes the
 CRAM, even if its sequence names and lengths match, so keep that BAM.
 
 Only present removal after successful verification, and confirm the exact
-source path with the user first. Then send
+source path with the user first. `GET /v1/ops/bam/remove-source` reports
+`destructive_allowed` for the current server session; a client should only
+offer the move when it is `true`. This is not authorization for a later
+request: the server checks its opt-in and the receipt again on submission.
+Then send
 `POST /v1/ops/bam/remove-source` with
 `{"verification_job_id":"<verification job ID>","confirmed":true}`.
 The server must have been started with `--allow-destructive`. It refuses the
@@ -667,6 +793,7 @@ running ones and removes the job records, as on stdio.
 | `server.public_url` | `--public-url ORIGIN` | unset; required for non-loopback |
 | `server.max_connections` | | 32 |
 | `server.header_timeout_seconds` | | 10 seconds, headers and keep-alive idle only |
+| `server.allow_reference_removal` | | `false`; opt in to catalog reference removal on loopback HTTP |
 | `server.allowed_hosts` | | none; required for non-loopback |
 | `server.allowed_origins` | | none; exact app-origin CORS for viewer files |
 | `server.viewer_files` | | false |

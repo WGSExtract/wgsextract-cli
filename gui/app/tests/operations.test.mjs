@@ -62,6 +62,20 @@ test("Settings toggles display native and form-encoded boolean values correctly"
   }
 });
 
+test("#1992: saving a Classic preference does not erase Next's completed setup", async (t) => {
+  resetState();
+  const { persistBundleState } = await import("../dist/web/src/client/operations-state.js");
+  const persisted = { setupRun: { status: "ok", results: [] } };
+  t.mock.method(globalThis, "fetch", async (_url, { body }) => {
+    Object.assign(persisted, JSON.parse(body).state);
+    return Response.json(persisted);
+  });
+  state.colorTheme = "dark";
+  await persistBundleState();
+  assert.equal(persisted.colorTheme, "dark");
+  assert.equal(persisted.setupRun?.status, "ok");
+});
+
 test("#1975 collapsing during an Expand all save leaves the section collapsed after reload", async (t) => {
   resetState();
   const { persistSectionExpansion } = await import("../dist/web/src/client/operations-state.js");

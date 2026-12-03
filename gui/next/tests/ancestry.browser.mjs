@@ -1,0 +1,73 @@
+import assert from "node:assert/strict";
+import { existsSync } from "node:fs";
+import { mkdir } from "node:fs/promises";
+import { fileURLToPath } from "node:url";
+import { chromium } from "playwright";
+import test from "node:test";
+import { startPreview } from "./preview.mjs";
+
+const output = fileURLToPath(new URL("../../../out/w5/", import.meta.url));
+
+async function capture(page, name) {
+  for (const theme of ["light", "dark"]) {
+    await page.getByLabel("Color theme").selectOption(theme);
+    await page.waitForFunction((theme) => document.documentElement.dataset.theme === theme, theme);
+    await page.screenshot({ path: `${output}/${name}-${theme}.png`, animations: "disabled" });
+  }
+}
+
+test("guided ancestry estimates a kit without claiming a haplogroup", { timeout: 45_000 }, async (t) => {
+  const url = await startPreview(t, ["--mock-speed", "3600", "--mock-guided"]);
+  const systemChromium = "/usr/bin/chromium";
+  const executablePath = !existsSync(chromium.executablePath()) && existsSync(systemChromium) ? systemChromium : undefined;
+  const browser = await chromium.launch({ executablePath });
+  t.after(() => browser.close());
+  const page = await browser.newPage({ viewport: { width: 1440, height: 900 }, colorScheme: "light" });
+  const outbound = [];
+  page.on("request", (request) => { if (!request.url().startsWith(`${url}/`)) outbound.push(request.url()); });
+
+  await page.goto(`${url}/next/#ancestry`);
+  const source = page.getByLabel("Made from");
+  await source.fill("/data/fixture.txt");
+  await page.getByText("From a kit, so less exact than from a genome").waitFor();
+  assert.equal(await page.getByRole("button", { name: /Find .*haplogroup/ }).count(), 0);
+  const [submitted] = await Promise.all([
+    page.waitForResponse((response) =>
+      response.url() === `${url}/v1/ops/qc/ancestry` && response.request().method() === "POST", { timeout: 10_000 }),
+    page.getByRole("button", { name: "Estimate ancestry proportions" }).click(),
+  ]);
+  assert.equal(submitted.ok(), true, await submitted.text());
+  assert.equal(submitted.request().postDataJSON().download, false);
+  assert.match(submitted.request().postDataJSON().outdir, /^\/data\/WGSEv6\/ancestry-[a-f0-9-]+$/);
+  await page.getByRole("link", { name: "View job" }).waitFor();
+  await page.getByRole("cell", { name: "70%–90%" }).waitFor();
+  await page.getByRole("cell", { name: "Not reported" }).waitFor();
+  await page.getByText("Synthetic preview result").waitFor();
+  assert.equal(await page.getByRole("button", { name: "Regional" }).count(), 0);
+  await mkdir(output, { recursive: true });
+  await capture(page, "ancestry-alex");
+
+  await source.fill("/data/fixture.bcf");
+  await page.getByRole("button", { name: "Find Y-DNA haplogroup" }).waitFor();
+  assert.equal(await page.getByRole("button", { name: "Find mtDNA haplogroup" }).count(), 0);
+  await source.fill("/data/fixture.cram");
+  await page.getByRole("button", { name: "Find mtDNA haplogroup" }).waitFor();
+  assert.equal(await page.getByRole("table").count(), 0);
+  await page.getByRole("button", { name: "Estimate ancestry proportions" }).click();
+  await page.getByRole("button", { name: "Regional" }).click();
+  await page.getByRole("rowheader", { name: "component c", exact: false }).waitFor();
+  await capture(page, "ancestry");
+
+  const library = await (await fetch(`${url}/v1/library`)).json();
+  const assigned = library.people.find((person) => person.files.some((file) => file.status === "ready" && file.tag === "BAM" && file.path.startsWith("/")));
+  await page.goto(`${url}/next/#ancestry/${encodeURIComponent(assigned.id)}`);
+  await page.getByRole("heading", { name: `Ancestry and lineage for ${assigned.name}` }).waitFor();
+  assert.equal(await page.getByRole("textbox", { name: "Local file path" }).count(), 0);
+  assert.equal(await page.getByRole("combobox", { name: "Made from" }).locator('option[value=""]').count(), 0);
+  await page.getByRole("link", { name: "Use a different file" }).click();
+  await page.getByRole("heading", { name: "Ancestry and lineage", exact: true }).waitFor();
+  await page.goto(`${url}/next/#ancestry/not-in-library`);
+  await page.getByText("This person isn’t available in the library.").waitFor();
+  assert.equal(await source.count(), 0);
+  assert.deepEqual(outbound, []);
+});
