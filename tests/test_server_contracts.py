@@ -18,7 +18,7 @@ from scripts.server_transport_typescript import (
 from tests.server_helpers import Mcp, _serve
 from wgsextract_cli.core.output_schema import Constraints
 from wgsextract_cli.server.http_api import openapi_document
-from wgsextract_cli.server.job_record import Job
+from wgsextract_cli.server.job_record import Job, save_record
 
 ROOT = Path(__file__).resolve().parents[1]
 SCHEMAS = ROOT / "src/wgsextract_cli/assets/schemas"
@@ -222,7 +222,7 @@ def test_2000_bulk_details_keep_result_counts_without_copying_manifests(
     )
     saved = tmp_path / "state" / "jobs"
     saved.mkdir(parents=True)
-    (saved / f"{job.id}.json").write_text(json.dumps(job.record()), encoding="utf-8")
+    save_record(saved, job.record())
     with _serve(tmp_path, [tmp_path]) as client:
         _, compact = client.request("GET", "/jobs")
         status, detailed = client.request("GET", "/jobs?detail=1&status=succeeded")

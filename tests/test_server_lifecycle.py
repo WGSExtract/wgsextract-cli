@@ -33,6 +33,7 @@ from tests.server_helpers import work as work
 
 # The loadgroup scheduler recognizes this import for shared fake_30x fixtures.
 from tests.smoke_utils import get_cli_command
+from tests.test_realign import _old_alignment, _write_realign_reference
 from wgsextract_cli.core.last_run import state_directory
 from wgsextract_cli.core.workspace_activity import desktop_data_dir
 from wgsextract_cli.server.job_record import Job, save_record
@@ -169,10 +170,11 @@ def test_2000_offline_rerun_checks_current_guards_and_preserves_original(
 
 
 @needs_tools("bwa", "samtools")
-def test_2000_resume_reuses_outputs_of_an_interrupted_realign(
-    tmp_path, work, fake_data
-):
-    bam, ref = fake_data
+def test_2000_resume_reuses_outputs_of_an_interrupted_realign(tmp_path, work):
+    data = tmp_path / "synthetic"
+    data.mkdir()
+    genome, ref = _write_realign_reference(data)
+    bam, _ = _old_alignment(data, genome, pairs=12)
     params = {
         "input": str(bam),
         "ref": str(ref),
@@ -184,7 +186,7 @@ def test_2000_resume_reuses_outputs_of_an_interrupted_realign(
         "no_preflight": True,
         "native_aligners": "off",
     }
-    with _serve(tmp_path, [work, FAKE_DIR]) as client:
+    with _serve(tmp_path, [work, data]) as client:
         status, first = client.request("POST", "/ops/realign?wait=30", params)
         assert status == 200 and first["status"] == "succeeded", _job_logs(tmp_path)
     alignment = next(work.glob("*_aligned.bam"))
@@ -197,7 +199,7 @@ def test_2000_resume_reuses_outputs_of_an_interrupted_realign(
         status="running",
     )
     save_record(tmp_path / "state" / "jobs", interrupted.record())
-    with _serve(tmp_path, [work, FAKE_DIR]) as client:
+    with _serve(tmp_path, [work, data]) as client:
         _, listing = client.request("GET", "/jobs?detail=1&status=interrupted")
         (row,) = listing["jobs"]
         assert row["id"] == interrupted.id and row["supports_step_resume"]
