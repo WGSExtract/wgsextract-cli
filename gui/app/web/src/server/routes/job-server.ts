@@ -1,0 +1,104 @@
+import type { IncomingMessage, ServerResponse } from "node:http";
+import { pipeline } from "node:stream/promises";
+import { HttpError } from "../errors.js";
+import { readJSONBody } from "../http.js";
+import { openJobServerResponse, type JobServerAddress } from "../job-server-client.js";
+import { isNumericLoopback } from "../local-job-server-url.js";
+import { hasLoopbackRequestHost } from "../request-guard.js";
+import { requestObject } from "../request-bodies.js";
+import type { RequestHandlerContext } from "./context.js";
+import { withCurrentWorkspace } from "./workspace.js";
+
+const operation = /^\/v1\/ops\/[a-z0-9-]+(?:\/[a-z0-9-]+)*$/;
+const job = /^\/v1\/jobs\/[A-Za-z0-9-]+$/;
+const eventStream = /^\/v1\/jobs\/[A-Za-z0-9-]+\/events$/;
+const reads = new Set([
+    "/v1/ops", "/v1/system", "/v1/library", "/v1/disks", "/v1/browse", "/v1/jobs", "/v1/manifest",
+]);
+const posts = new Set(["/v1/estimate", "/v1/library/register"]);
+const responseTypes = new Set(["application/json", "text/event-stream", "text/plain"]);
+
+function isAllowed(method: string, pathname: string) {
+    if (method === "GET") return reads.has(pathname) || operation.test(pathname) || job.test(pathname)
+        || eventStream.test(pathname) || /^\/v1\/jobs\/[A-Za-z0-9-]+\/log$/.test(pathname);
+    if (method === "POST") return posts.has(pathname) || operation.test(pathname);
+    // Rerun is intentionally not exposed: it replays a job's old network settings.
+    return method === "DELETE" && job.test(pathname);
+}
+
+function isLoopback(address: string | undefined) {
+    return address !== undefined && isNumericLoopback(address.replace(/^::ffff:/i, ""));
+}
+
+export async function serveJobServerBridge(
+    request: IncomingMessage, response: ServerResponse, url: URL, context: RequestHandlerContext,
+) {
+    if (!hasLoopbackRequestHost(request) || !isLoopback(request.socket.remoteAddress) || !isLoopback(request.socket.localAddress)) {
+        throw new HttpError(403, "The desktop job bridge is only available on loopback.", "bad_host");
+    }
+    const method = request.method ?? "";
+    if (context.manifest.id !== "wgs-extract" || request.url?.split("?", 1)[0] !== url.pathname || !isAllowed(method, url.pathname)) {
+        throw new HttpError(404, "No matching desktop job route.", "not_found");
+    }
+    if (method !== "POST" && (Number(request.headers["content-length"] ?? 0) !== 0 || request.headers["transfer-encoding"])) {
+        throw new HttpError(400, "This route does not accept a request body.", "bad_length");
+    }
+
+    const jobServer = context.jobServer;
+    if (!jobServer || context.setupContextChanging) throw unavailable();
+    const controller = new AbortController();
+    const disconnect = () => controller.abort();
+    response.once("close", disconnect);
+    try {
+        const parameters = method === "POST" ? requestObject(await readJSONBody(request, context.maxBodyBytes, preserveJSONNumber)) : undefined;
+        // Desktop Next has no consent flow for API downloads or sample transfers. This
+        // transport stays offline even if Classic is allowed to run network-backed jobs.
+        const body = parameters && JSON.stringify(operation.test(url.pathname) ? { ...parameters, network: "off" } : parameters);
+        if (controller.signal.aborted) return;
+        await withCurrentWorkspace(context, async () => {
+            if (context.jobServer !== jobServer || context.setupContextChanging) throw unavailable();
+            const address = await jobServer.address().catch(() => undefined);
+            if (controller.signal.aborted) return;
+            if (!address || context.jobServer !== jobServer || context.setupContextChanging) throw unavailable();
+            await forward(request, response, method, url, address, body, controller.signal);
+        }, request);
+    } finally {
+        response.removeListener("close", disconnect);
+    }
+}
+
+async function forward(
+    request: IncomingMessage, response: ServerResponse, method: string, url: URL,
+    address: JobServerAddress, body: string | undefined, signal: AbortSignal,
+) {
+    const headers: Record<string, string> = {};
+    const id = request.headers["x-wgse-job-id"];
+    if (method === "POST" && operation.test(url.pathname) && typeof id === "string") headers["x-wgse-job-id"] = id;
+    const lastEventID = request.headers["last-event-id"];
+    if (eventStream.test(url.pathname) && typeof lastEventID === "string") headers["last-event-id"] = lastEventID;
+    const upstream = await openJobServerResponse(address, method, `${url.pathname}${url.search}`, headers, body, signal)
+        .catch(() => { throw unavailable(502); });
+    const status = upstream.statusCode ?? 502;
+    const contentType = upstream.headers["content-type"]?.split(";", 1)[0]?.trim().toLowerCase();
+    if ((status >= 300 && status < 400) || !contentType || !responseTypes.has(contentType)) {
+        upstream.destroy();
+        throw unavailable(502);
+    }
+    // Never pass through headers such as Set-Cookie, Location, CORS or credentials.
+    response.writeHead(status, { "content-type": contentType, "cache-control": "no-store" });
+    response.flushHeaders();
+    await pipeline(upstream, response, { signal });
+}
+
+function unavailable(status = 503) {
+    return new HttpError(status, "The local WGS Extract job server is unavailable.", "job_server_unavailable");
+}
+
+function preserveJSONNumber(_key: string, value: unknown, context?: { source?: string }) {
+    // CLI integer parameters can exceed JavaScript's safe integer range.
+    if (typeof value !== "number") return value;
+    if (context?.source === undefined || !("rawJSON" in JSON) || typeof JSON.rawJSON !== "function") {
+        throw new Error("This runtime cannot forward JSON numbers losslessly.");
+    }
+    return JSON.rawJSON(context.source);
+}

@@ -5,7 +5,8 @@ JSON page bundle. The [v2 mockups](https://github.com/WGSExtract/wgsextract-cli/
 set the visual and interaction direction: Library is Home, files belong to
 people, work appears next to the file it affects, and status is communicated in
 words as well as color. Classic remains the default. The installed preview
-does not yet connect to real samples; its Library links back to Classic.
+uses the local job server; individual screens still depend on the routes
+available in the installed CLI.
 
 ## Framework decision
 
@@ -32,17 +33,14 @@ another runtime or state library.
   same-origin `/api/next/jobs` bridge. It does not use the mock proxy in a
   packaged build. Neither the Next components nor their data adapter consume page
   definitions, arbitrary scripts, or classic result-card HTML.
-- **Phase 1:** make the desktop host own a CLI server session using the same
+- **Phase 1:** the desktop host owns a CLI server session using the same
   installed runtime, selected workspace/config and process lifecycle as
   Classic. Reuse the existing
-  [`JobServer`](../app/web/src/server/job-server.ts) supervisor/transport
-  where applicable so the two frontends don’t compete for the same server
-  state. Launch `wgsextract --parent-pid PID serve --ready-json` on loopback.
-  If attaching to an owned existing session, use its private
-  `<state>/server/server.json` discovery record and check ownership, live PID,
-  numeric loopback URL and authenticated API/version before reuse. Don’t trust
-  hostnames, follow redirects, or connect to a stale or unrelated server.
-  A conflict on the state directory must surface as a recoverable error.
+  [`JobServer`](../app/web/src/server/job-server.ts) supervisor so the
+  two frontends don’t compete for the same server state. The supervisor
+  starts `wgsextract --parent-pid PID serve --ready-json` on loopback and
+  reads its ready line. It does not attach to an external server's discovery
+  file. A conflict on the state directory surfaces as an unavailable server.
 - **Credential handoff:** the host keeps the CLI bearer in memory and attaches
   it to requests through an allowlisted same-origin bridge. The webview gets
   the address of that bridge and the existing per-launch shell credential,
@@ -52,6 +50,9 @@ another runtime or state library.
   origins or relax loopback CORS. All API access follows
   [the server contract](../../docs/server.md); server path guards remain
   authoritative and the host does not enable destructive operations by default.
+  Next uses [`desktopFetch`](src/desktop-api.ts) and
+  [`watchServerEvents`](src/server-events.ts) to carry the shell credential
+  in a header in desktop builds. The Vite preview has no desktop credential.
 - **Transport:** separate catalog/schema queries, library snapshots, job
   state, and lazy result/manifest queries. Key state by operation, person/file
   or job ID. Use `GET /v1/ops[/{op}]` to discover a command,
