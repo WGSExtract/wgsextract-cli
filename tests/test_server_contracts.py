@@ -1,6 +1,7 @@
 """Generated response contracts must describe actual server responses (#929)."""
 
 import json
+import os
 import subprocess
 import sys
 from pathlib import Path
@@ -15,9 +16,16 @@ from scripts.server_transport_typescript import (
     result_typescript,
     typescript_records,
 )
-from tests.htslib_helpers import needs_htslib, needs_tools, sam_to_bam, snp_sample
+from tests.htslib_helpers import (
+    needs_htslib,
+    needs_tools,
+    sam_to_bam,
+    snp_sample,
+    write_fasta,
+)
 from tests.server_helpers import Mcp, _serve
 from wgsextract_cli.core.output_schema import Constraints
+from wgsextract_cli.core.utils import run_command
 from wgsextract_cli.server.http_api import openapi_document
 from wgsextract_cli.server.job_record import Job
 
@@ -244,11 +252,29 @@ def test_1998_stat_estimate_checks_inputs_without_preparing_output_or_job(
         )
 
 
-def test_2003_preflight_reports_stable_reference_and_index_diagnostics(
+def _readiness_bam(
+    path: Path, *, sort: str = "coordinate", copies: int = 1, decoy: bool = False
+) -> None:
+    sam = path.with_suffix(".sam")
+    sam.write_text(
+        f"@HD\tVN:1.6\tSO:{sort}\n@SQ\tSN:1\tLN:1000\n"
+        + ("@SQ\tSN:decoy\tLN:2000\n" if decoy else "")
+        + "".join(
+            f"read{i}\t0\t1\t20\t60\t150M\t*\t0\t0\t{'A' * 150}\t{'I' * 150}\n"
+            for i in range(copies)
+        ),
+        encoding="utf-8",
+    )
+    run_command(["samtools", "view", "-b", "-o", path, sam])
+
+
+@needs_tools("samtools")
+def test_2003_preflight_reports_missing_and_stale_index_without_repairing(
     tmp_path: Path,
 ) -> None:
     reads = tmp_path / "sample.bam"
-    reads.touch()
+    _readiness_bam(reads)
+    index = Path(f"{reads}.bai")
     with _serve(tmp_path, [tmp_path]) as client:
         status, missing = client.request(
             "POST",
@@ -259,21 +285,177 @@ def test_2003_preflight_reports_stable_reference_and_index_diagnostics(
             },
         )
         assert status == 200 and not missing["ready"]
-        assert missing["diagnostics"][0]["code"] == "missing_reference"
-        status, unindexed = client.request(
+        assert missing["diagnostics"][0]["code"] == "reference_missing"
+        assert missing["diagnostics"][0]["repair_op"] == "ref/library-list"
+        request = {"op": "info/coverage-sample", "params": {"input": str(reads)}}
+        status, unindexed = client.request("POST", "/estimate", request)
+        assert status == 200 and not unindexed["ready"]
+        validate(unindexed, "Estimate")
+        assert unindexed["diagnostics"][0]["repair_op"] == "bam/index"
+        assert unindexed["diagnostics"][0]["code"] == "index_missing"
+        assert not index.exists()
+        status, vep = client.request(
             "POST",
             "/estimate",
-            {"op": "info/coverage-sample", "params": {"input": str(reads)}},
+            {
+                "op": "vep/run",
+                "params": {"input": str(reads), "region": "1:1-100"},
+            },
+        )
+        assert status == 200 and not vep["ready"]
+        assert vep["diagnostics"][0]["repair_op"] == "bam/index"
+
+        run_command(["samtools", "index", reads])
+        os.utime(index, (1, 1))
+        assert client.request("POST", "/estimate", request)[1]["ready"]
+        much_larger = tmp_path / "older.bam"
+        _readiness_bam(much_larger, copies=4000)
+        run_command(["samtools", "index", much_larger, index])
+        os.utime(index, (1, 1))
+        original = index.read_bytes()
+        status, stale = client.request("POST", "/estimate", request)
+        assert status == 200 and not stale["ready"]
+        assert stale["diagnostics"][0]["code"] == "index_stale"
+        assert stale["diagnostics"][0]["repair_op"] == "bam/index"
+        assert index.read_bytes() == original
+        index.rename(reads.with_suffix(".bai"))
+        status, short_index = client.request("POST", "/estimate", request)
+        assert status == 200 and not short_index["ready"]
+        assert short_index["diagnostics"][0]["code"] == "index_stale"
+        assert "repair_op" not in short_index["diagnostics"][0]
+        assert client.request("GET", "/jobs")[1]["jobs"] == []
+
+
+@needs_tools("samtools")
+def test_2003_preflight_distinguishes_sort_order_and_truncation(tmp_path: Path) -> None:
+    reads = tmp_path / "unsorted.bam"
+    _readiness_bam(reads, sort="queryname")
+    truncated = tmp_path / "truncated.bam"
+    truncated.write_bytes(reads.read_bytes()[:-28])
+    with _serve(tmp_path, [tmp_path]) as client:
+        for path, code, repair in (
+            (reads, "alignment_not_coordinate_sorted", "bam/sort"),
+            (truncated, "alignment_quickcheck_failed", None),
+        ):
+            status, body = client.request(
+                "POST", "/estimate", {"op": "bam/index", "params": {"input": str(path)}}
+            )
+            assert status == 200 and not body["ready"]
+            issue = body["diagnostics"][0]
+            assert issue["code"] == code and issue.get("repair_op") == repair
+            assert issue["path"] == str(path)
+        assert client.request(
+            "POST",
+            "/estimate",
+            {
+                "op": "bam/sort",
+                "params": {"input": str(reads)},
+            },
+        )[1]["ready"]
+
+
+@needs_tools("samtools")
+def test_2003_preflight_checks_cram_reference_without_indexing_fasta(
+    tmp_path: Path,
+) -> None:
+    source = write_fasta(tmp_path / "original.fa", {"1": "A" * 1000}, assembly="GRCh38")
+    wrong = write_fasta(tmp_path / "wrong.fa", {"1": "C" * 1000}, assembly="GRCh38")
+    unindexed = tmp_path / "not-indexed.fa"
+    unindexed.write_bytes(source.read_bytes())
+    bam = tmp_path / "reads.bam"
+    _readiness_bam(bam)
+    cram = tmp_path / "reads.cram"
+    run_command(["samtools", "view", "-C", "-T", source, "-o", cram, bam])
+    with _serve(tmp_path, [tmp_path]) as client:
+
+        def result(ref: Path | None) -> dict[str, object]:
+            params = {"input": str(cram)}
+            if ref:
+                params["ref"] = str(ref)
+            status, body = client.request(
+                "POST", "/estimate", {"op": "bam/to-bam", "params": params}
+            )
+            assert status == 200 and isinstance(body, dict)
+            return body
+
+        assert result(source)["ready"]
+        assert not result(wrong)["ready"]
+        status, wrong_body = client.request(
+            "POST",
+            "/estimate",
+            {"op": "bam/to-bam", "params": {"input": str(cram), "ref": str(wrong)}},
         )
         assert status == 200
-        assert unindexed["diagnostics"][0]["repair_op"] == "bam/index"
-        assert unindexed["diagnostics"][0]["code"] == "alignment_index_not_found"
+        assert {d["code"]: d.get("repair_op") for d in wrong_body["diagnostics"]}[
+            "reference_mismatch"
+        ] == "ref/library-list"
+        assert result(unindexed)["ready"]
+        assert not Path(f"{unindexed}.fai").exists()
+        source.unlink()
+        status, no_fasta = client.request(
+            "POST",
+            "/estimate",
+            {"op": "bam/to-bam", "params": {"input": str(cram)}},
+        )
+        assert status == 200 and no_fasta["ready"]
+        assert {"assembly_unknown", "reference_unconfirmed"} <= {
+            d["code"] for d in no_fasta["diagnostics"]
+        }
+        index = Path(f"{cram}.crai")
+        index.touch()
+        status, bad_index = client.request(
+            "POST",
+            "/estimate",
+            {
+                "op": "info/coverage-sample",
+                "params": {"input": str(cram)},
+            },
+        )
+        assert status == 200 and not bad_index["ready"]
+        assert bad_index["diagnostics"][0]["code"] == "index_mismatch"
+        assert not index.stat().st_size
+        assert client.request("GET", "/jobs")[1]["jobs"] == []
+
+
+@needs_htslib
+def test_2003_preflight_hints_for_bgzip_and_truncated_bcf(tmp_path: Path) -> None:
+    variants = tmp_path / "variants.vcf"
+    variants.write_text(
+        "##fileformat=VCFv4.2\n##contig=<ID=1,length=1000>\n"
+        "#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\n"
+        "1\t1\t.\tA\tG\t.\tPASS\t.\n",
+        encoding="utf-8",
+    )
+    bcf = tmp_path / "variants.bcf"
+    run_command(["bcftools", "view", "-Ob", "-o", bcf, variants])
+    bcf.write_bytes(bcf.read_bytes()[:-28])
+    with _serve(tmp_path, [tmp_path]) as client:
+        for path, code, repair in (
+            (variants, "variant_not_indexable", "vcf/bgzf"),
+            (bcf, "variant_eof_missing", None),
+        ):
+            status, body = client.request(
+                "POST",
+                "/estimate",
+                {
+                    "op": "vcf/index",
+                    "params": {"vcf_input": str(path)},
+                },
+            )
+            assert status == 200 and not body["ready"]
+            assert body["diagnostics"][0]["code"] == code
+            assert body["diagnostics"][0].get("repair_op") == repair
 
 
 def test_2003_filter_preflight_checks_the_effective_vcf_input(tmp_path: Path) -> None:
     missing = tmp_path / "missing.vcf"
     vcf = tmp_path / "calls.vcf"
-    vcf.write_text("##fileformat=VCFv4.2\n", encoding="utf-8")
+    vcf.write_text(
+        "##fileformat=VCFv4.2\n##reference=GRCh37\n"
+        "##contig=<ID=chr1,length=248956422>\n"
+        "#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\n",
+        encoding="utf-8",
+    )
     with _serve(tmp_path, [tmp_path]) as client:
         for params, code in (
             ({}, "missing_input"),
@@ -293,12 +475,56 @@ def test_2003_filter_preflight_checks_the_effective_vcf_input(tmp_path: Path) ->
             },
         )
         assert status == 200 and result["ready"]
+        assert result["diagnostics"][0]["code"] == "variant_reference_metadata_invalid"
         assert client.request("GET", "/jobs")[1]["jobs"] == []
 
 
+@needs_tools("samtools")
+def test_2003_preflight_accepts_structural_callers_reference_subset(
+    tmp_path: Path,
+) -> None:
+    bam = tmp_path / "reads.bam"
+    _readiness_bam(bam, decoy=True)
+    fasta = write_fasta(tmp_path / "subset.fa", {"1": "A" * 1000})
+    params = {"input": str(bam), "ref": str(fasta)}
+    with _serve(tmp_path, [tmp_path]) as client:
+        for operation, ready in (("vcf/cnv", True), ("vcf/snp", False)):
+            status, body = client.request(
+                "POST", "/estimate", {"op": operation, "params": params}
+            )
+            assert status == 200 and body["ready"] is ready
+        assert "reference_mismatch" in {item["code"] for item in body["diagnostics"]}
+
+
+def test_2003_preflight_checks_additional_merge_inputs(tmp_path: Path) -> None:
+    first = tmp_path / "first.vcf"
+    second = tmp_path / "second.vcf"
+    header = (
+        "##fileformat=VCFv4.2\n##contig=<ID=chr1,length={}>\n"
+        "#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\n"
+    )
+    first.write_text(header.format(248956422), encoding="utf-8")
+    second.write_text(header.format(249250621), encoding="utf-8")
+    with _serve(tmp_path, [tmp_path]) as client:
+        status, body = client.request(
+            "POST",
+            "/estimate",
+            {
+                "op": "vcf/merge",
+                "params": {"vcf_input": str(first), "extra_vcf": [str(second)]},
+            },
+        )
+        assert status == 200 and not body["ready"]
+        assert (body["diagnostics"][0]["code"], body["diagnostics"][0]["field"]) == (
+            "assembly_mismatch",
+            "extra_vcf",
+        )
+
+
+@needs_tools("samtools")
 def test_2003_trio_preflight_honors_the_proband_override(tmp_path: Path) -> None:
     child = tmp_path / "child.bam"
-    child.touch()
+    _readiness_bam(child)
     request = {
         "op": "vcf/trio",
         "params": {"proband": str(child), "vcf_input": str(tmp_path / "unused.vcf")},
@@ -312,9 +538,10 @@ def test_2003_trio_preflight_honors_the_proband_override(tmp_path: Path) -> None
         assert result["diagnostics"][0]["field"] == "proband"
 
 
+@needs_tools("samtools")
 def test_1998_realign_preflight_uses_the_actual_output_profile(tmp_path: Path) -> None:
     reads = tmp_path / "sample.bam"
-    reads.write_bytes(b"stat-only planning input\n" * 1000)
+    _readiness_bam(reads, copies=100)
     with _serve(tmp_path, [tmp_path]) as client:
         base = {"input": str(reads)}
         status, bam = client.request(

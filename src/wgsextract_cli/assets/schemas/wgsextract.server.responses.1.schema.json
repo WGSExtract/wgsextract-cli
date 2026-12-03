@@ -98,6 +98,23 @@
           "type": "string"
         },
         "repair_op": {
+          "anyOf": [
+            {
+              "enum": [
+                "bam/index",
+                "ref/library-list"
+              ]
+            },
+            {
+              "enum": [
+                "bam/sort",
+                "vcf/index",
+                "vcf/bgzf"
+              ]
+            }
+          ]
+        },
+        "path": {
           "type": "string"
         }
       },
