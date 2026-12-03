@@ -1,3 +1,5 @@
+import type { GenomeFile, Person } from "./library.ts";
+
 export interface Location {
   root: string;
   path: string;
@@ -6,6 +8,7 @@ export interface Location {
 export interface BrowseEntry extends Location {
   name: string;
   kind: string;
+  file_version?: string;
 }
 
 export interface FolderListing {
@@ -30,12 +33,25 @@ export interface LibrarySuggestion {
   incomplete: boolean;
 }
 
+export type LibraryAction =
+  | { kind: "person"; person: Person }
+  | { kind: "file"; file: GenomeFile; listed: boolean };
+
+export class LibraryError extends Error {
+  constructor(readonly code?: string) {
+    super(code ?? "library_request_failed");
+  }
+}
+
 async function request<T>(path: string, signal: AbortSignal, data?: object): Promise<T> {
   const response = await fetch(path, {
     redirect: "error", signal,
     ...(data ? { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(data) } : {}),
   });
-  if (!response.ok) throw new Error(`Library request returned ${response.status}`);
+  if (!response.ok) {
+    const body: { error?: { code?: string } } | null = await response.json().catch(() => null);
+    throw new LibraryError(body?.error?.code);
+  }
   return response.json();
 }
 
@@ -44,8 +60,20 @@ export function browse(location: Location | undefined, signal: AbortSignal) {
   return request<FolderListing>(`/v1/browse${query}`, signal);
 }
 
-export function register({ root, path }: Location, person: { person_id: string } | { name: string }, signal: AbortSignal) {
-  return request<{ person_id: string }>("/v1/library/register", signal, { root, path, ...person });
+export function register({ root, path, file_version }: BrowseEntry, person: { person_id: string } | { name: string }, version: string, signal: AbortSignal) {
+  return request<{ person_id: string }>("/v1/library/register", signal, { root, path, file_version, ...person, version });
+}
+
+export function savePerson(id: string, name: string, note: string, version: string, signal: AbortSignal) {
+  return request<{ version: string }>(`/v1/library/people/${encodeURIComponent(id)}`, signal, { name, note, version });
+}
+
+export function removePerson(id: string, version: string, signal: AbortSignal) {
+  return request<{ version: string }>(`/v1/library/people/${encodeURIComponent(id)}/remove`, signal, { confirmed: true, version });
+}
+
+export function changeVisibility(id: string, listed: boolean, version: string, signal: AbortSignal) {
+  return request<{ version: string }>(`/v1/library/files/${encodeURIComponent(id)}/visibility`, signal, { confirmed: true, listed, version });
 }
 
 export function suggest({ root, path }: Location, id: string, signal: AbortSignal) {

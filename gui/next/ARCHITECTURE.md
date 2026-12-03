@@ -211,10 +211,15 @@ By default, only Library, disk inventory and job list, status, log and event GET
 are proxied. The CLI bearer stays in the Node process; the browser never receives it. Restart Vite after
 the CLI server restarts. The packaged preview is unchanged.
 
-To test Add files on your own computer, start the CLI with `--allow DIR` for
+To test library edits on your own computer, start the CLI with `--allow DIR` for
 the folders you want to browse, and add `--library-edits` to the loopback
-Vite command above. This also proxies the guarded browser and same-origin
-registration. Select a person yourself; this preview doesn't infer a match.
+Vite command above. Keep the CLI state directory outside those folders.
+The opt-in proxies guarded browsing, same-origin registration, person editing
+and removal, and the visibility/restore controls. Removing someone unassigns
+their files; unlisting a file hides it until restored. Neither affects the
+genome files or results. LAN review doesn't proxy these edits or the hidden
+inventory. The opt-in local comparison can suggest a person, but you still
+have to choose one and confirm Add file.
 The CLI stores the association in its local server state and leaves the
 original file in place. The opt-in is refused on non-loopback hosts.
 

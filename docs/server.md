@@ -122,7 +122,7 @@ Responses are compact JSON, except viewer file bytes. Errors are
 | 401 | Missing or wrong token |
 | 403 | A path outside the allowed folders (`path_not_allowed`), a request that deletes data (`destructive`), or a bad Host or Origin |
 | 404 | Unknown operation or job |
-| 409 | Cancelling a finished job, rerunning active work, unsupported resume, unavailable conversion or verification receipt, or `in_use` during guarded removal |
+| 409 | Cancelling a finished job, rerunning active work, unsupported resume, unavailable conversion or verification receipt, `in_use` during guarded removal, or a stale library edit (`library_changed`) |
 | 411 | Missing `Content-Length` on an operation submission |
 
 A failed analysis is not an HTTP error. Its job finishes with status
@@ -153,6 +153,9 @@ Routes the installed CLI does not implement still return its normal 404.
 | `GET /v1/library` | Read-only inventory of people and genome files in allowed folders |
 | `GET /v1/browse?root=&path=` | Browse explicit allowed roots or one directory within a root |
 | `POST /v1/library/register` | Associate an existing genome file with a person |
+| `POST /v1/library/people/{id}` | Rename a person or edit their note |
+| `POST /v1/library/people/{id}/remove` | Remove a person and unassign their files |
+| `POST /v1/library/files/{id}/visibility` | Unlist or restore an existing file |
 | `GET /v1/disks` | Free, total and job-reserved bytes for each allowed folder's filesystem |
 | `GET /v1/ops` | Operations: `op`, `kind` (`query` or `job`), `destructive` when a request may delete data, and a one-line summary |
 | `GET /v1/ops/{op}` | One operation and the JSON Schema of its parameters |
@@ -344,9 +347,9 @@ the next server replaces it on startup.
 
 ### Library and disk inventory
 
-`GET /v1/library` returns `people`, `unassigned` (empty for this scan), and
-`truncated`. A person has `id`, `name`, and `files`. By default the containing
-folder is the sample; an enclosing folder with `wgsextract.sample.toml` groups
+`GET /v1/library` returns `people`, `unassigned`, `unlisted`, `truncated` and
+an opaque `version`. A person has `id`, `name`, `files` and an optional `note`.
+By default the containing folder is the sample; an enclosing folder with `wgsextract.sample.toml` groups
 its descendants, until another workspace is found. IDs are opaque and stable
 while the folder or file stays at the same path.
 
@@ -369,21 +372,51 @@ by `--allow` or `server_allowed_paths`; implicit reference, output and
 My Genomes folders aren't included. Pass a folder entry's `root` and `path`
 as query parameters to browse it. A response contains `entries` (`root`,
 root-relative `path`, display `name`, and `kind`) and `truncated`. Each entry
-is a directory or a supported genome file. The server lists a single folder
+is a directory or a supported genome file. File entries also include an opaque
+`file_version` for registration, based on file metadata and up to 12 KiB of
+sampled bytes. No file contents are returned. The server lists a single folder
 at a time, skips hidden and temporary entries, and does not follow symlinks
 or junctions. It examines up to 2,000 entries per request. Absolute paths
 aren't needed or accepted.
 
-To register an existing file, send its `root` and `path` from the directory
-listing with exactly one of `person_id` (from `GET /v1/library`) or `name`
-(to create a person). The response contains `person_id` and `file_id`.
+To register an existing file, send its `root`, `path` and `file_version` from
+the directory listing with a library `version` and exactly one of `person_id`
+(from `GET /v1/library`) or `name` (to create a new person). The response contains
+`person_id` and `file_id`.
 The assignment overrides the automatic folder grouping for that file.
+If the selected file changed since browsing, choose it again (409 `file_changed`).
 The server checks the file size, modification time and sampled bytes before
 reusing an assignment. A replacement with a different fingerprint reverts
 to automatic grouping and must be assigned again.
-Assignments are saved privately under the server's state directory, not
-beside the genome. Registering does not move, copy, index or upload any
-genome files. It does not infer a person's identity.
+Registering does not move, copy, index or upload any genome files. It does
+not infer a person's identity.
+
+Library edits require a token on a loopback listener. The server's state
+directory must be outside the allowed genome folders. Every edit, including
+registration, takes the `version` from the inventory the user reviewed. If
+another client has made an edit or the scan has changed, the server refuses
+the request (409 `library_changed`). Refresh the inventory and review the
+change again; don't resubmit with a new version automatically. An exact
+retry of the latest successful registration can recover its receipt
+without making another edit.
+
+- To rename a person or change their note, send `{version, name, note}` to
+  their edit route. Use an empty string to clear a note.
+- To remove a person, send `{version, confirmed: true}` to their removal
+  route. Their files become unassigned, and the same folder group doesn't
+  recreate the person automatically. No genome files or results are deleted.
+- To unlist a file, send `{version, confirmed: true, listed: false}` to its
+  visibility route. This hides the file's location, including on later scans,
+  without altering the file or its association. To see the hidden entries on
+  the local server, request `GET /v1/library?include_unlisted=1`; otherwise
+  `unlisted` is empty. This local view adds the filesystem `location` so you
+  can distinguish files with the same name. Send `listed: true` to restore an
+  entry. A replaced file doesn't inherit the previous manual assignment, and
+  restoring a file doesn't change future automatic grouping.
+
+Person and visibility edits return the resulting `{version}`, which can also
+be used for an immediate undo of unlisting. These operations only write the
+server's private registry, not the genome folders, and make no network calls.
 
 `GET /v1/disks` returns one entry per filesystem containing an allowed
 folder. `id` and `name` use the first allowed path on that filesystem.

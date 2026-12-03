@@ -7,6 +7,7 @@ import json
 import os
 import sys
 import zlib
+from collections.abc import Callable
 from dataclasses import astuple
 from pathlib import Path
 from typing import BinaryIO, TypedDict
@@ -16,8 +17,8 @@ from wgsextract_cli.core.folder_scope import is_network_path
 from wgsextract_cli.core.ref_library.assets import default_reference_library
 from wgsextract_cli.core.storage_placement import StorageInspector
 
-from .library import _id, list_library
-from .library_browse import GenomeSelection, opened_genome
+from .library import _id, scan_library
+from .library_browse import GenomeSelection, canonical_library_scope, opened_genome
 from .library_fingerprint import (
     MAX_FILE_BYTES,
     Evidence,
@@ -27,11 +28,13 @@ from .library_fingerprint import (
     fingerprint,
     load_panels,
 )
-from .library_registry import LibraryRegistry
+from .library_registry import Assignment, LibraryRegistry
 from .operations import PathGuard, RequestError
 from .transport import LibrarySuggestion, LibrarySuggestionEvidence
 
 MAX_COMPARISONS = 6
+MAX_CANDIDATES = 2 * MAX_COMPARISONS
+MAX_LEGACY_ALIASES = 8
 MAX_CACHE_ENTRIES = 128
 MAX_CACHE_BYTES = 64 << 10
 _CACHE_VERSION = "2"
@@ -128,6 +131,53 @@ def _guard(approved: list[str]) -> PathGuard:
     return guard
 
 
+def _assigned_person(
+    assignment: Assignment | None,
+    candidate: GenomeSelection,
+    browse: PathGuard,
+    canonical_browse: PathGuard,
+    local: Callable[[Path], bool],
+) -> str | None:
+    if (
+        not isinstance(assignment, dict)
+        or assignment.get("fingerprint") != candidate.fingerprint
+    ):
+        return None
+    owner = assignment.get("person")
+    if not isinstance(owner, str):
+        return None
+    if absolute := assignment.get("location"):
+        if absolute == str(candidate.path) and _location(
+            canonical_browse, candidate.path
+        ):
+            return owner
+    elif assignment.get("root") and assignment.get("path"):
+        with opened_genome(
+            browse, assignment["root"], assignment["path"], allowed_storage=local
+        ) as (registered, _):
+            if (
+                registered.path.parts == candidate.path.parts
+                and registered.fingerprint == candidate.fingerprint
+            ):
+                return owner
+    return None
+
+
+def _legacy_assignments(
+    assignments: dict[str, Assignment], browse: PathGuard
+) -> dict[str, list[Assignment]]:
+    roots = {_id(root): root for root in browse.roots}
+    aliases: dict[str, list[Assignment]] = {}
+    for assignment in assignments.values():
+        if not isinstance(assignment, dict) or assignment.get("location"):
+            continue
+        root_id, relative = assignment.get("root"), assignment.get("path")
+        if isinstance(root_id, str) and isinstance(relative, str) and root_id in roots:
+            path = str(roots[root_id] / relative).casefold()
+            aliases.setdefault(path, []).append(assignment)
+    return aliases
+
+
 def _compare(
     request: ComparisonRequest, result: LibrarySuggestion
 ) -> EvidenceCache | None:
@@ -137,12 +187,20 @@ def _compare(
         return not is_network_path(str(path)) and storage.classify(path) is None
 
     roots = [root for root in request["library_roots"] if local(Path(root))]
-    guard = _guard(roots)
+    guard = canonical_library_scope(_guard(roots))
     browse = _guard([root for root in request["browse_roots"] if local(Path(root))])
+    canonical_browse = canonical_library_scope(browse)
     registry = LibraryRegistry(Path(request["registry_path"]))
+    records = registry.preview_registry() if local(registry.path) else None
+    if records is None:
+        result["incomplete"] = True
+        return None
     with opened_genome(
         browse, request["root"], request["path"], allowed_storage=local
     ) as (source, stream):
+        if records.is_hidden(_id(source.path)):
+            result["incomplete"] = True
+            return None
         if source.kind != "VCF":
             result["reason"] = "unsupported_format"
             return None
@@ -165,39 +223,49 @@ def _compare(
         except (InsufficientData, EOFError, OSError, zlib.error):
             return None
 
-        paths: dict[str, Path] = {}
-        listed = list_library(
+        listed = scan_library(
             guard,
-            vcf_paths=paths,
+            preview=True,
             preview_allowed=local,
             preview_exclude=reference / "somalier",
         )
         candidates = sorted(
-            (index, person["id"], item["id"], paths[item["id"]], item["size_bytes"])
-            for person in listed["people"]
+            (
+                index,
+                person["id"],
+                item["id"],
+                listed.locations[item["id"]],
+                item["size_bytes"],
+            )
+            for person in listed.people
             for index, item in enumerate(person["files"])
-            if paths[item["id"]] != source.path
+            if listed.locations[item["id"]] != source.path
+            and not records.is_hidden(item["id"])
         )
         eligible = [
             candidate for candidate in candidates if candidate[4] <= MAX_FILE_BYTES
         ]
         result["incomplete"] = (
-            listed["truncated"]
+            listed.truncated
             or len(eligible) != len(candidates)
             or len(eligible) > MAX_COMPARISONS
             or len(roots) != len(request["library_roots"])
         )
-        state = registry.path.with_name("library-suggestion-cache.json")
+        state_dir = canonical_library_scope(PathGuard([registry.path.parent])).roots[0]
+        state = state_dir / "library-suggestion-cache.json"
         cache = EvidenceCache(
             state
             if local(state)
-            and not any(state.is_relative_to(root) for root in guard.roots)
+            and not guard.allows(state_dir)
+            and not canonical_browse.allows(state_dir)
             else None
         )
-        assignments = registry.preview_assignments() if local(registry.path) else {}
         panel_version = ":".join(item["sha256"] for item in request["panels"])
         matches: dict[str, LibrarySuggestionEvidence] = {}
-        for _, person, file_id, path, _ in eligible[:MAX_COMPARISONS]:
+        aliases = _legacy_assignments(records.assignments, browse)
+        for _, person, file_id, path, _ in eligible[:MAX_CANDIDATES]:
+            if result["compared"] >= MAX_COMPARISONS:
+                break
             location = _location(guard, path)
             if location is None:
                 result["incomplete"] = True
@@ -214,6 +282,36 @@ def _compare(
                         or candidate.info.st_size > MAX_FILE_BYTES
                     ):
                         raise InsufficientData
+                    try:
+                        exact = records.assignments.get(file_id)
+                        assigned = _assigned_person(
+                            exact, candidate, browse, canonical_browse, local
+                        )
+                        if not assigned:
+                            alternatives = aliases.get(
+                                str(candidate.path).casefold(), []
+                            )
+                            if len(alternatives) > MAX_LEGACY_ALIASES:
+                                raise InsufficientData
+                            for alternative in alternatives:
+                                if alternative is exact:
+                                    continue
+                                assigned = _assigned_person(
+                                    alternative,
+                                    candidate,
+                                    browse,
+                                    canonical_browse,
+                                    local,
+                                )
+                                if assigned:
+                                    break
+                    except (OSError, RequestError):
+                        result["incomplete"] = True
+                    else:
+                        if assigned:
+                            person = assigned
+                    if records.people.get(person, {}).get("removed"):
+                        continue
                     key = _key(source, candidate, panel_version)
                     cached = cache.get(key)
                     evidence = cached or compare(
@@ -227,28 +325,6 @@ def _compare(
             if cached is None:
                 cache.put(key, evidence)
             result["compared"] += 1
-            if isinstance(assignment := assignments.get(file_id), dict):
-                assigned_root = assignment.get("root")
-                assigned_path = assignment.get("path")
-                owner = assignment.get("person")
-                if (
-                    isinstance(assigned_root, str)
-                    and isinstance(assigned_path, str)
-                    and isinstance(owner, str)
-                ):
-                    try:
-                        with opened_genome(
-                            browse, assigned_root, assigned_path, allowed_storage=local
-                        ) as (registered, _):
-                            if (
-                                registered.path == candidate.path
-                                and registered.fingerprint
-                                == candidate.fingerprint
-                                == assignment.get("fingerprint")
-                            ):
-                                person = owner
-                    except (OSError, RequestError):
-                        result["incomplete"] = True
             if evidence.similar:
                 match: LibrarySuggestionEvidence = {
                     "person_id": person,

@@ -7,6 +7,7 @@ import shutil
 import stat
 import sys
 from collections.abc import Callable
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Literal
 
@@ -16,7 +17,7 @@ from wgsextract_cli.core.sample_workspace_format import WORKSPACE_FILE, read_wor
 
 from .disk_reservations import DiskAmount, VolumeKey, VolumeLookup
 from .operations import PathGuard
-from .transport import Library, LibraryDisk, LibraryDisks, LibraryFile, LibraryPerson
+from .transport import LibraryDisk, LibraryDisks, LibraryFile, LibraryPerson
 
 FileKind = Literal["BAM", "CRAM", "VCF", "gVCF", "FASTQ", "RAW"]
 MAX_DEPTH = 8
@@ -127,17 +128,30 @@ def _add_facts(
         file["sex"] = sex.value
 
 
-def list_library(
+@dataclass
+class LibraryScan:
+    people: list[LibraryPerson]
+    stamps: dict[str, tuple[int, ...]]
+    locations: dict[str, Path]
+    truncated: bool
+
+
+def file_stamp(info: os.stat_result) -> tuple[int, ...]:
+    return (info.st_dev, info.st_ino, info.st_size, info.st_mtime_ns, info.st_ctime_ns)
+
+
+def scan_library(
     guard: PathGuard,
     *,
-    vcf_paths: dict[str, Path] | None = None,
+    preview: bool = False,
     preview_allowed: Callable[[Path], bool] | None = None,
     preview_exclude: Path | None = None,
-) -> Library:
-    preview = vcf_paths is not None
+) -> LibraryScan:
     entry_limit = 1_000 if preview else MAX_ENTRIES
-    people: dict[Path, LibraryPerson] = {}
-    seen: set[Path] = set()
+    people: dict[str, LibraryPerson] = {}
+    stamps: dict[str, tuple[int, ...]] = {}
+    locations: dict[str, Path] = {}
+    seen: set[str] = set()
     pending: list[tuple[Path, int, tuple[SampleWorkspace, WorkspaceState] | None]] = [
         (root, 0, None)
         for root in sorted(guard.roots, key=lambda p: len(p.parts), reverse=True)
@@ -151,11 +165,13 @@ def list_library(
         if preview_allowed is not None and not preview_allowed(folder):
             truncated = True
             continue
-        if folder in seen or not guard.allows(folder):
+        folder_id = _id(folder)
+        if folder_id in seen or not guard.allows(folder):
             continue
-        seen.add(folder)
+        seen.add(folder_id)
         workspace = _workspace(folder, guard, read_facts=not preview) or inherited
         person_folder = workspace[0].folder if workspace else folder
+        person_id = _id(person_folder) if workspace else folder_id
         try:
             with os.scandir(folder) as listing:
                 for entry in listing:
@@ -187,7 +203,12 @@ def list_library(
                             continue
                         if preview and not path.name.lower().endswith(_SUFFIXES[3][1]):
                             continue
-                        info = entry.stat(follow_symlinks=False)
+                        # Windows DirEntry.stat omits inode and device numbers.
+                        info = (
+                            path.lstat()
+                            if os.name == "nt"
+                            else entry.stat(follow_symlinks=False)
+                        )
                         if _linked(info) or not stat.S_ISREG(info.st_mode):
                             continue
                         kind = _kind(path)
@@ -200,29 +221,31 @@ def list_library(
                             size_bytes=info.st_size,
                             status="ready",
                         )
-                        if vcf_paths is not None:
+                        if preview:
                             if kind != "VCF":
                                 continue
-                            vcf_paths[file["id"]] = path
                         elif workspace:
                             _add_facts(file, path, *workspace)
                     except OSError:
                         truncated |= preview
                         continue
-                    if person_folder not in people:
-                        people[person_folder] = LibraryPerson(
-                            id=_id(person_folder), name=person_folder.name, files=[]
+                    if person_id not in people:
+                        people[person_id] = LibraryPerson(
+                            id=person_id, name=person_folder.name, files=[]
                         )
-                    people[person_folder]["files"].append(file)
+                    people[person_id]["files"].append(file)
+                    stamps[file["id"]] = file_stamp(info)
+                    locations[file["id"]] = path
                     files += 1
         except OSError:
             truncated |= preview
             continue
     for person in people.values():
         person["files"].sort(key=lambda file: (file["name"].casefold(), file["id"]))
-    return Library(
-        people=sorted(people.values(), key=lambda p: (p["name"].casefold(), p["id"])),
-        unassigned=[],
+    return LibraryScan(
+        people=list(people.values()),
+        stamps=stamps,
+        locations=locations,
         truncated=truncated or bool(pending),
     )
 
