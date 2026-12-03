@@ -1,44 +1,16 @@
 import assert from "node:assert/strict";
 import { Buffer } from "node:buffer";
-import { spawn } from "node:child_process";
 import { randomBytes } from "node:crypto";
 import { once } from "node:events";
 import { existsSync } from "node:fs";
 import { mkdir, rm, writeFile } from "node:fs/promises";
 import { createServer as createHttpServer } from "node:http";
-import { createServer } from "node:net";
 import { fileURLToPath } from "node:url";
 import { chromium } from "playwright";
 import test from "node:test";
+import { startPreview } from "./preview.mjs";
 
-const root = fileURLToPath(new URL("..", import.meta.url));
 const output = fileURLToPath(new URL("../../../out/next-home/", import.meta.url));
-
-async function startPreview(t, args = ["--mock-speed", "10"], credentials = {}) {
-  const socket = createServer();
-  socket.listen(0, "127.0.0.1");
-  await once(socket, "listening");
-  const { port } = socket.address();
-  await new Promise((resolve, reject) => socket.close((error) => error ? reject(error) : resolve()));
-
-  const url = `http://127.0.0.1:${port}`;
-  const child = spawn(process.execPath, ["scripts/dev.mjs", "--port", String(port), ...args], { cwd: root });
-  const closed = once(child, "close");
-  let logs = "";
-  child.stderr.on("data", (chunk) => { logs += chunk; });
-  child.stdout.on("data", (chunk) => { logs += chunk; });
-  t.after(async () => {
-    child.kill();
-    await closed;
-  });
-  for (let attempt = 0; attempt < 100; attempt++) {
-    if (child.exitCode !== null) throw new Error(logs);
-    const ready = await fetch(`${url}/v1/library`, { headers: credentials }).catch(() => null);
-    if (ready?.ok) return url;
-    await new Promise((resolve) => setTimeout(resolve, 100));
-  }
-  throw new Error(`Preview did not start:\n${logs}`);
-}
 
 test("Real preview authorizes LAN review without exposing the CLI bearer or mutating jobs", { timeout: 45_000 }, async (t) => {
   const token = randomBytes(32).toString("hex");

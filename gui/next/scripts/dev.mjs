@@ -79,9 +79,16 @@ try {
   throw error;
 }
 
-for (const signal of ["SIGINT", "SIGTERM"]) {
-  process.once(signal, () => {
-    closeMock();
-    void vite.close();
-  });
+let stopping = false;
+function shutdown() {
+  if (stopping) return;
+  stopping = true;
+  closeMock();
+  void vite.close();
+}
+for (const signal of ["SIGINT", "SIGTERM"]) process.once(signal, shutdown);
+// A test that started this preview over IPC owns it: exit when that runner goes away, even if it was killed (#2011).
+if (process.channel) {
+  process.channel.unref();
+  process.once("disconnect", shutdown);
 }
