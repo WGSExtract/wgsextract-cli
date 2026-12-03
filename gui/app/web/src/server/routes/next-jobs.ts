@@ -2,9 +2,32 @@ import type { IncomingMessage, ServerResponse } from "node:http";
 import { Readable } from "node:stream";
 import { pipeline } from "node:stream/promises";
 import { HttpError } from "../errors.js";
+import type { JobServer } from "../job-server.js";
 import { localJobServerURL } from "../local-job-server-url.js";
 import type { RequestHandlerContext } from "./context.js";
 import { withCurrentWorkspace } from "./workspace.js";
+
+const snapshotRequests = new WeakMap<JobServer, Promise<void>>();
+
+async function oneAtATime(server: JobServer, send: () => Promise<void>) {
+    const request = (snapshotRequests.get(server) ?? Promise.resolve()).then(send);
+    const settled = request.catch(() => undefined);
+    snapshotRequests.set(server, settled);
+    try {
+        await request;
+    } finally {
+        if (snapshotRequests.get(server) === settled) snapshotRequests.delete(server);
+    }
+}
+
+async function forwardResponse(upstream: Response, response: ServerResponse) {
+    response.writeHead(upstream.status, {
+        "content-type": upstream.headers.get("content-type") ?? "application/json",
+        "cache-control": "no-store",
+    });
+    if (upstream.body) await pipeline(Readable.fromWeb(upstream.body), response);
+    else response.end();
+}
 
 /** The renderer receives job data, never the CLI's bearer or a generic proxy. */
 export async function serveNextJobs(
@@ -54,16 +77,19 @@ export async function serveNextJobs(
             if (action === "events" && typeof after === "string" && /^\d{1,15}$/.test(after)) {
                 headers["last-event-id"] = after;
             }
-            const signal = action === "events" ? controller.signal
-                : AbortSignal.any([controller.signal, AbortSignal.timeout(15_000)]);
-            return fetch(`${base}${path}?${query}`, { method, headers, signal, redirect: "error" });
+            const send = () => {
+                const signal = action === "events" ? controller.signal
+                    : AbortSignal.any([controller.signal, AbortSignal.timeout(15_000)]);
+                return fetch(`${base}${path}?${query}`, { method, headers, signal, redirect: "error" });
+            };
+            if (!address.concurrentJobEvents) {
+                // A server with one socket must finish each snapshot before Stop can use it.
+                await oneAtATime(jobServer, async () => forwardResponse(await send(), response));
+                return undefined;
+            }
+            return send();
         }, request);
-        response.writeHead(upstream.status, {
-            "content-type": upstream.headers.get("content-type") ?? "application/json",
-            "cache-control": "no-store",
-        });
-        if (upstream.body) await pipeline(Readable.fromWeb(upstream.body), response);
-        else response.end();
+        if (upstream) await forwardResponse(upstream, response);
     } finally {
         response.off("close", abort);
     }

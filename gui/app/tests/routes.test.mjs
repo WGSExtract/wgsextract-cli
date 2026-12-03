@@ -144,12 +144,28 @@ function apiFetch(baseURL, route, { body, headers = {}, method } = {}) {
 
 test("#2000: Next Jobs requires the shell token and only forwards offline reruns", async (t) => {
   const cliToken = "example-cli-token";
+  const slowList = Promise.withResolvers();
+  let delayListing = false;
+  let listing = false;
   const upstream = createServer((request, response) => {
     const url = new URL(request.url, "http://localhost");
     if (request.headers.authorization !== `Bearer ${cliToken}`) {
       response.writeHead(401).end();
     } else if (request.method === "GET" && url.pathname === "/v1/jobs" && url.searchParams.get("detail") === "1") {
-      response.writeHead(200, { "content-type": "application/json" }).end('{"jobs":[]}');
+      const finish = () => {
+        listing = false;
+        response.writeHead(200, { "content-type": "application/json" }).end('{"jobs":[]}');
+      };
+      if (delayListing) {
+        listing = true;
+        slowList.resolve();
+        setTimeout(finish, 100);
+      } else {
+        finish();
+      }
+    } else if (request.method === "DELETE" && url.pathname === "/v1/jobs/running") {
+      if (listing) request.socket.destroy();
+      else response.writeHead(202).end();
     } else if (request.method === "POST" && url.pathname === "/v1/jobs/stopped/rerun"
       && url.searchParams.get("offline") === "1" && url.searchParams.get("resume") === "1") {
       response.writeHead(202, { "content-type": "application/json" }).end('{"id":"resumed","status":"queued"}');
@@ -194,6 +210,12 @@ test("#2000: Next Jobs requires the shell token and only forwards offline reruns
   const resumed = await rerun();
   assert.equal(resumed.status, 202);
   assert.deepEqual(await resumed.json(), { id: "resumed", status: "queued" });
+
+  delayListing = true;
+  const snapshot = apiFetch(baseURL, "/api/next/jobs");
+  await slowList.promise;
+  assert.equal((await apiFetch(baseURL, "/api/next/jobs/running", { method: "DELETE" })).status, 202);
+  assert.equal((await snapshot).status, 200);
 });
 
 test("#1993: Classic is the default and UI preference survives requests without changing consent", async (t) => {
