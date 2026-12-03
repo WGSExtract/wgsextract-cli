@@ -101,14 +101,10 @@ def test_2002_running_transfers_do_not_fill_analysis_slots(tmp_path, reference_a
                 queued = submit("third", separate)
                 assert same["status"] == queued["status"] == "queued"
 
-                _, delete = client.request(
+                status, delete = client.request(
                     "POST", "/ops/ref/library-delete", {"genome": "first"}
                 )
-                assert delete["status"] == "queued"
-                assert (
-                    client.request("DELETE", f"/jobs/{delete['id']}")[1]["status"]
-                    == "cancelled"
-                )
+                assert (status, delete["error"]["code"]) == (409, "in_use")
 
                 _, shared = client.request(
                     "POST",

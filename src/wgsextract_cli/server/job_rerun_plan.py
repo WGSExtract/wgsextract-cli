@@ -14,7 +14,13 @@ from wgsextract_cli.core.resource_mirrors import mirror_for
 from wgsextract_cli.core.utils import WGSExtractError
 
 from .job_record import JobSnapshot
-from .operations import REFERENCE_REMOVAL, PathGuard, RequestError, find, params_from_json
+from .operations import (
+    REFERENCE_REMOVAL,
+    PathGuard,
+    RequestError,
+    find,
+    params_from_json,
+)
 from .transport import DownloadRerun, OfflineRerun
 
 

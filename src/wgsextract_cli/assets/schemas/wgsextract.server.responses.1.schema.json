@@ -28,6 +28,53 @@
         "error"
       ]
     },
+    "OfflineRerun": {
+      "type": "object",
+      "properties": {
+        "kind": {
+          "const": "offline"
+        }
+      },
+      "required": [
+        "kind"
+      ]
+    },
+    "DownloadRerun": {
+      "type": "object",
+      "properties": {
+        "kind": {
+          "const": "public-download"
+        },
+        "plan": {
+          "type": "string"
+        },
+        "origins": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "files": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "folders": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        }
+      },
+      "required": [
+        "kind",
+        "plan",
+        "origins",
+        "files",
+        "folders"
+      ]
+    },
     "Capabilities": {
       "type": "object",
       "properties": {
@@ -737,6 +784,9 @@
         "finished": {
           "type": "string",
           "format": "date-time"
+        },
+        "lane": {
+          "const": "download"
         }
       },
       "required": [
@@ -942,6 +992,9 @@
         "warning_count": {
           "type": "integer"
         },
+        "lane": {
+          "const": "download"
+        },
         "started": {
           "type": "string",
           "format": "date-time"
@@ -1017,6 +1070,9 @@
             "query",
             "job"
           ]
+        },
+        "lane": {
+          "const": "download"
         },
         "started": {
           "type": "string",
