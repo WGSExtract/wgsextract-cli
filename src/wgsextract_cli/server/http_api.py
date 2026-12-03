@@ -38,8 +38,9 @@ from .job_rerun_plan import describe_rerun
 from .jobs import JobManager
 from .library_http import (
     BROWSE_PATH,
-    LIBRARY_JSON_ROUTES,
+    LIBRARY_PATH,
     LIBRARY_ROUTES,
+    MUTATION_PREFIX,
     library_paths,
 )
 from .library_suggest_http import ComparisonSlot
@@ -265,8 +266,8 @@ class Handler(LimitedHandler):
                 url = self._request_url()
                 query = parse_qs(
                     url.query,
-                    keep_blank_values=url.path == BROWSE_PATH
-                    or url.path in LIBRARY_JSON_ROUTES,
+                    keep_blank_values=url.path in (BROWSE_PATH, LIBRARY_PATH)
+                    or url.path.startswith(MUTATION_PREFIX),
                 )
                 self._check_request(url.path)
                 for route_method, pattern, route in ROUTES:

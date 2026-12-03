@@ -16,12 +16,29 @@ from typing import BinaryIO
 
 from wgsextract_cli.core.folder_scope import is_network_path
 
-from .library import _id, _kind, _linked, _visible
+from .library import _id, _kind, _linked, _visible, file_stamp
 from .operations import PathGuard, RequestError
 from .transport import BrowseEntry, GenomeKind, LibraryBrowse
 
 if sys.platform == "win32":
     from ._viewer_windows import open_windows_viewer, windows_directory
+
+
+def _apple_path(descriptor: int) -> Path:
+    if sys.platform == "win32":
+        raise OSError("Apple path lookup requires macOS.")
+    import fcntl
+
+    # F_GETPATH reports the names on disk, including on case-insensitive APFS.
+    command = getattr(fcntl, "F_GETPATH", None)
+    if not isinstance(command, int):
+        raise OSError("Open library path lookup is unavailable.")
+    data = fcntl.fcntl(descriptor, command, bytes(1024))
+    path = Path(os.fsdecode(data.split(b"\0", 1)[0]))
+    if not path.is_absolute():
+        raise OSError("Could not identify the open library path.")
+    return path
+
 
 MAX_BROWSE_ENTRIES = 2_000
 MAX_PATH_DEPTH = 24
@@ -33,11 +50,12 @@ _SAMPLE = 4096
 
 @dataclass(frozen=True)
 class GenomeSelection:
+    root: Path
     path: Path
     kind: GenomeKind
     info: os.stat_result
-
     fingerprint: str
+    file_version: str
 
 
 def _denied() -> RequestError:
@@ -66,13 +84,19 @@ def _valid_part(part: str) -> bool:
 
 
 def _selection(
-    guard: PathGuard, root_id: str, relative: str
+    guard: PathGuard, root_id: str, relative: str, *, durable: bool = False
 ) -> tuple[Path, tuple[str, ...]]:
     root = next((path for path in guard.roots if _id(path) == root_id), None)
-    if root is None or is_network_path(str(root)) or len(relative) > MAX_PATH_LENGTH:
+    if (
+        root is None
+        or is_network_path(str(root))
+        or (not durable and len(relative) > MAX_PATH_LENGTH)
+    ):
         raise _denied()
     parts = tuple(relative.split("/")) if relative else ()
-    if len(parts) > MAX_PATH_DEPTH or any(not _valid_part(part) for part in parts):
+    if (not durable and len(parts) > MAX_PATH_DEPTH) or any(
+        not _valid_part(part) for part in parts
+    ):
         raise _denied()
     return root, parts
 
@@ -113,6 +137,24 @@ def _directory(root: Path, parts: tuple[str, ...]) -> Iterator[int | Path]:
         raise _denied() from None
     except ValueError:
         raise _denied() from None
+
+
+def canonical_library_scope(guard: PathGuard) -> PathGuard:
+    if sys.platform != "darwin":
+        return guard
+    roots: list[Path] = []
+    for root in guard.roots:
+        try:
+            with _directory(root, ()) as directory:
+                assert isinstance(directory, int)
+                actual = _apple_path(directory)
+                if os.path.samestat(root.stat(), actual.stat()):
+                    roots.append(actual)
+                else:
+                    roots.append(root)
+        except (OSError, RequestError):
+            roots.append(root)
+    return PathGuard(roots) if tuple(roots) != guard.roots else guard
 
 
 def _entry_info(directory: int | Path, name: str) -> os.stat_result:
@@ -183,6 +225,14 @@ def _file_kind(
     return _kind(Path(parts[-1]), read_head)
 
 
+def _file_version(
+    root: Path, parts: tuple[str, ...], info: os.stat_result, fingerprint: str
+) -> str:
+    digest = hashlib.sha256(os.fsencode(root.joinpath(*parts)))
+    digest.update(f":{file_stamp(info)}:{fingerprint}".encode())
+    return digest.hexdigest()
+
+
 @contextmanager
 def opened_genome(
     guard: PathGuard,
@@ -190,8 +240,9 @@ def opened_genome(
     relative: str,
     *,
     allowed_storage: Callable[[Path], bool] | None = None,
+    durable: bool = False,
 ) -> Iterator[tuple[GenomeSelection, BinaryIO]]:
-    root, parts = _selection(guard, root_id, relative)
+    root, parts = _selection(guard, root_id, relative, durable=durable)
     if not parts:
         raise RequestError(400, "usage", "Choose a supported genome file.")
     if allowed_storage is not None and not allowed_storage(root.joinpath(*parts)):
@@ -204,17 +255,38 @@ def opened_genome(
         if kind is not None:
             with _open_file(directory, root, parts, info) as stream:
                 fingerprint = _fingerprint(stream, info)
+                path = root.joinpath(*parts)
+                if sys.platform == "win32":
+                    # The pinned file supplies the real spelling, not a caller's
+                    # case or short-name alias. Case-distinct entries stay distinct.
+                    path = path.resolve(strict=True)
+                    if not guard.allows(path) or not _same_file(info, path.lstat()):
+                        raise _changed()
+                elif sys.platform == "darwin":
+                    supplied = path
+                    path = _apple_path(stream.fileno())
+                    if not _same_file(info, path.lstat()) or not _same_file(
+                        info, supplied.lstat()
+                    ):
+                        raise _changed()
                 stream.seek(0)
-                yield (
-                    GenomeSelection(root.joinpath(*parts), kind, info, fingerprint),
-                    stream,
+                selected = GenomeSelection(
+                    root,
+                    path,
+                    kind,
+                    info,
+                    fingerprint,
+                    _file_version(root, parts, info, fingerprint),
                 )
+                yield selected, stream
             return
     raise RequestError(400, "usage", "Choose a supported genome file.")
 
 
-def genome_selection(guard: PathGuard, root_id: str, relative: str) -> GenomeSelection:
-    with opened_genome(guard, root_id, relative) as (selection, _):
+def genome_selection(
+    guard: PathGuard, root_id: str, relative: str, *, durable: bool = False
+) -> GenomeSelection:
+    with opened_genome(guard, root_id, relative, durable=durable) as (selection, _):
         return selection
 
 
@@ -274,12 +346,22 @@ def browse(guard: PathGuard, root_id: str, relative: str) -> LibraryBrowse:
                     )
                     continue
                 kind = _file_kind(directory, root, child, info)
+                if kind:
+                    with _open_file(directory, root, child, info) as stream:
+                        fingerprint = _fingerprint(stream, info)
+                    entries.append(
+                        {
+                            "root": root_id,
+                            "path": path,
+                            "name": item.name,
+                            "kind": kind,
+                            "file_version": _file_version(
+                                root, child, info, fingerprint
+                            ),
+                        }
+                    )
             except (OSError, ValueError, RequestError):
                 continue
-            if kind:
-                entries.append(
-                    {"root": root_id, "path": path, "name": item.name, "kind": kind}
-                )
     entries.sort(
         key=lambda entry: (entry["kind"] != "directory", entry["name"].casefold())
     )

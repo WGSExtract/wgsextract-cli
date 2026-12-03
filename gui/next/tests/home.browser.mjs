@@ -13,6 +13,11 @@ import { startPreview } from "./preview.mjs";
 const output = fileURLToPath(new URL("../../../out/next-home/", import.meta.url));
 const editOutput = fileURLToPath(new URL("../../../out/w1/", import.meta.url));
 const suggestionsOutput = fileURLToPath(new URL("../../../out/w1b/", import.meta.url));
+const reviewOutput = fileURLToPath(new URL("../../../out/w1c/", import.meta.url));
+const personId = "a".repeat(32);
+const fileId = "b".repeat(64);
+const personPage = `/next/#person/${personId}`;
+const fixtureLocation = "/fixture/sample/fixture.cram";
 
 test("#1998: tool preflight does not start a job and blocks Start until a successful check", { timeout: 45_000 }, async (t) => {
   const url = await startPreview(t, ["--mock-tool-jobs"]);
@@ -91,11 +96,16 @@ async function openBrowser(t) {
 async function realFixture(t) {
   const token = randomBytes(32).toString("hex");
   const password = randomBytes(32).toString("hex");
-  const people = [{ id: "p1", name: "Example Sample", files: [
-    { id: "f1", name: "fixture.cram", kind: "CRAM", size_bytes: 2e9, status: "ready" },
+  const people = [{ id: personId, name: "Example Sample", files: [
+    { id: fileId, name: "fixture.cram", kind: "CRAM", size_bytes: 2e9, status: "ready" },
   ] }];
+  const unassigned = [];
+  const unlisted = [];
+  let generation = 1;
+  const version = () => String(generation).padStart(64, "0");
   const directory = { root: "root1", path: "", name: "Fixture folder", kind: "directory" };
-  const candidate = { ...directory, path: "new.vcf", name: "new.vcf", kind: "VCF" };
+  const candidate = { ...directory, path: "new.vcf", name: "new.vcf", kind: "VCF", file_version: "d".repeat(64) };
+  const withLocation = (file) => ({ ...file, location: file.id === fileId ? fixtureLocation : `/fixture/sample/${file.name}` });
   const disk = { id: "d1", name: "Fixture disk", free_bytes: 3e9, reserved_bytes: 1e9, known_reserved_bytes: 1e9 };
   const fake = createHttpServer(async (request, response) => {
     if (request.headers.authorization !== `Bearer ${token}`) {
@@ -108,21 +118,44 @@ async function realFixture(t) {
     }
     let body = {
       "/v1/": { name: "wgsextract", version: "fixture" },
-      "/v1/library": { people, unassigned: [], truncated: false },
+      "/v1/library": { people, unassigned, unlisted: [], version: version(), truncated: false },
+      "/v1/library?include_unlisted=1": {
+        people: people.map((person) => ({ ...person, files: person.files.map(withLocation) })),
+        unassigned: unassigned.map(withLocation), unlisted: unlisted.map(withLocation), version: version(), truncated: false,
+      },
       "/v1/disks": { disks: [disk] },
       "/v1/browse": { entries: [directory], truncated: false },
       "/v1/browse?root=root1&path=": { entries: [candidate], truncated: false },
     }[request.url];
-    if (request.method === "POST" && request.url === "/v1/library/register") {
+    if (request.method === "POST" && request.url !== "/v1/library/suggest") {
       let payload = "";
       for await (const chunk of request) payload += chunk;
-      const { root, path, person_id: personId } = JSON.parse(payload);
-      if (root !== candidate.root || path !== candidate.path || personId !== people[0].id) {
+      const data = JSON.parse(payload);
+      if (data.version !== version()) {
+        response.writeHead(409, { "Content-Type": "application/json" }).end('{"error":{"code":"library_changed"}}');
+        return;
+      }
+      generation++;
+      body = { version: version() };
+      if (request.url === "/v1/library/register") {
+        if (data.root !== candidate.root || data.path !== candidate.path || data.file_version !== candidate.file_version || data.person_id !== personId) {
+          response.writeHead(400).end();
+          return;
+        }
+        people[0].files.push({ id: "c".repeat(64), name: candidate.name, kind: candidate.kind, size_bytes: 123, status: "ready" });
+        body = { person_id: personId };
+      } else if (request.url === `/v1/library/people/${personId}`) {
+        Object.assign(people[0], { name: data.name, note: data.note });
+      } else if (data.confirmed && request.url === `/v1/library/people/${personId}/remove`) {
+        unassigned.push(...people.pop().files);
+      } else if (data.confirmed && request.url === `/v1/library/files/${fileId}/visibility`) {
+        const from = data.listed ? unlisted : (people[0]?.files ?? unassigned);
+        const to = data.listed ? (people[0]?.files ?? unassigned) : unlisted;
+        to.push(from.pop());
+      } else {
         response.writeHead(400).end();
         return;
       }
-      people[0].files.push({ id: "f2", name: candidate.name, kind: candidate.kind, size_bytes: 123, status: "ready" });
-      body = { person_id: personId, file_id: "f2" };
     }
     if (request.method === "POST" && request.url === "/v1/library/suggest") {
       let payload = "";
@@ -174,7 +207,9 @@ test("Real preview authorizes LAN review without exposing the CLI bearer or muta
     headers: { ...credentials, origin: "http://untrusted.invalid" },
   })).status, 403);
   for (const [path, method] of [
-    ["library", "POST"], ["library/register", "POST"], ["library/suggest", "POST"], ["browse", "GET"], ["ops", "GET"], ["jobs/example", "DELETE"],
+    ["library", "POST"], ["library/register", "POST"], ["library/suggest", "POST"], ["library?include_unlisted=1", "GET"],
+    [`library/people/${personId}`, "POST"], [`library/people/${personId}/remove`, "POST"],
+    [`library/files/${fileId}/visibility`, "POST"], ["browse", "GET"], ["ops", "GET"], ["jobs/example", "DELETE"],
   ]) {
     assert.equal((await fetch(`${url}/v1/${path}`, { method, headers: credentials })).status, 404);
   }
@@ -193,7 +228,11 @@ test("Real preview authorizes LAN review without exposing the CLI bearer or muta
   disk.free_bytes = 2e9;
   disk.reserved_bytes = null;
   await page.getByText("2 GB free on Fixture disk · 1 GB budgeted, with other estimates unavailable", { exact: true }).waitFor();
+  await page.goto(`${url}${personPage}`);
+  await page.getByRole("heading", { name: "Example Sample" }).waitFor();
+  assert.equal(await page.getByRole("button", { name: "Rename, notes, remove" }).count(), 0);
   people.length = 0;
+  await page.goto(`${url}/next/`);
   await page.reload();
   await page.getByText("No genome files yet").waitFor();
   await page.getByRole("list", { name: "Disk space" }).getByText("1 GB budgeted", { exact: false }).waitFor();
@@ -212,7 +251,7 @@ test("Add files browses behind the loopback opt-in and returns to the selected p
 
   const browser = await openBrowser(t);
   const page = await browser.newPage({ viewport: { width: 1440, height: 900 }, colorScheme: "light" });
-  await page.goto(`${url}/next/#person/p1`);
+  await page.goto(`${url}${personPage}`);
   await page.getByRole("heading", { name: "Example Sample" }).waitFor();
   await page.route("**/v1/browse", (route) => route.abort(), { times: 1 });
   await page.getByRole("link", { name: "Add files" }).click();
@@ -221,7 +260,7 @@ test("Add files browses behind the loopback opt-in and returns to the selected p
   await page.getByRole("button", { name: "Fixture folder" }).click();
   await page.getByRole("button", { name: "new.vcf" }).click();
   await page.waitForFunction(() => document.activeElement?.textContent === "new.vcf");
-  assert.equal(await page.getByLabel("Whose is it?").inputValue(), "p1");
+  assert.equal(await page.getByLabel("Whose is it?").inputValue(), personId);
   await page.getByLabel("Whose is it?").selectOption("");
   await page.route("**/v1/library/suggest", async (route) => {
     await route.abort().catch(() => {});
@@ -251,7 +290,7 @@ test("Add files browses behind the loopback opt-in and returns to the selected p
   assert.equal(await page.getByLabel("Whose is it?").inputValue(), "");
   const choice = page.getByRole("button", { name: "Choose Example Sample" });
   await choice.click();
-  assert.equal(await page.getByLabel("Whose is it?").inputValue(), "p1");
+  assert.equal(await page.getByLabel("Whose is it?").inputValue(), personId);
   await page.getByText("Select Add file to confirm.", { exact: false }).waitFor();
   await mkdir(editOutput, { recursive: true });
   await page.screenshot({ path: `${editOutput}/add-light.png`, animations: "disabled" });
@@ -266,6 +305,91 @@ test("Add files browses behind the loopback opt-in and returns to the selected p
   await page.getByRole("button", { name: "Add file", exact: true }).click();
   await page.getByRole("heading", { name: "Example Sample" }).waitFor();
   await page.getByRole("table").getByText("new.vcf", { exact: true }).waitFor();
+});
+
+test("Person edits use the version opened, and removing needs confirmation (#1994)", { timeout: 45_000 }, async (t) => {
+  const { discovery } = await realFixture(t);
+  const url = await startPreview(t, ["--api", "real", "--server-json", discovery, "--library-edits"]);
+  const browser = await openBrowser(t);
+  const page = await browser.newPage({ viewport: { width: 1440, height: 900 }, colorScheme: "light" });
+  const second = await browser.newPage();
+  await page.goto(`${url}${personPage}`);
+  await second.goto(`${url}${personPage}`);
+  const edit = (tab) => tab.getByRole("button", { name: "Rename, notes, remove" }).click();
+  const dialog = page.getByRole("dialog");
+  await edit(page);
+  await dialog.getByLabel("Name", { exact: true }).fill("Stale name");
+  await edit(second);
+  await second.getByRole("dialog").getByLabel("Name", { exact: true }).fill("Current name");
+  await second.getByRole("dialog").getByLabel("Note").fill("Synthetic note");
+  await second.getByRole("button", { name: "Done" }).click();
+  await second.getByRole("heading", { name: "Current name" }).waitFor();
+
+  await dialog.getByRole("button", { name: "Done" }).click();
+  await dialog.getByRole("alert").waitFor();
+  assert.match(await dialog.getByRole("alert").textContent(), /library changed/i);
+  await dialog.getByRole("button", { name: "Refresh library" }).click();
+  await page.getByRole("heading", { name: "Current name" }).waitFor();
+  await edit(page);
+  assert.equal(await dialog.getByLabel("Note").inputValue(), "Synthetic note");
+  await mkdir(reviewOutput, { recursive: true });
+  await page.screenshot({ path: `${reviewOutput}/person-edit-light.png`, animations: "disabled" });
+
+  await dialog.getByRole("button", { name: "Remove from library…" }).click();
+  await dialog.getByRole("heading", { name: "Remove this person from the library?" }).waitFor();
+  await page.keyboard.press("Escape");
+  await page.getByRole("heading", { name: "Current name" }).waitFor();
+  await page.getByRole("table").getByText("fixture.cram").waitFor();
+  await page.getByLabel("Color theme").selectOption("dark");
+  await page.waitForFunction(() => document.documentElement.dataset.theme === "dark");
+  await edit(page);
+  await dialog.getByRole("button", { name: "Remove from library…" }).click();
+  await page.screenshot({ path: `${reviewOutput}/person-remove-dark.png`, animations: "disabled" });
+  await dialog.getByRole("button", { name: "Remove person", exact: true }).click();
+  await page.getByRole("heading", { name: "Library", exact: true }).waitFor();
+  await page.getByRole("table").getByText("Not assigned").waitFor();
+  await page.getByRole("table").getByText("fixture.cram").waitFor();
+  assert.equal(await page.getByRole("navigation").getByRole("link", { name: "Current name" }).count(), 0);
+});
+
+test("Unlisting can be cancelled, undone, or reversed from Unlisted files (#1994)", { timeout: 45_000 }, async (t) => {
+  const { discovery } = await realFixture(t);
+  const url = await startPreview(t, ["--api", "real", "--server-json", discovery, "--library-edits"]);
+  const browser = await openBrowser(t);
+  const page = await browser.newPage({ viewport: { width: 390, height: 844 } });
+  await page.goto(`${url}/next/`);
+  const row = page.getByRole("table").getByText("fixture.cram");
+  const openUnlist = () => page.getByRole("button", { name: `Unlist fixture.cram (${fixtureLocation})` }).click();
+  const dialog = page.getByRole("dialog");
+  await openUnlist();
+  await dialog.getByText(fixtureLocation, { exact: true }).waitFor();
+  assert.equal(await page.evaluate(() => document.documentElement.scrollWidth), 390);
+  await dialog.getByRole("button", { name: "Cancel" }).click();
+  await row.waitFor();
+  for (const undo of [true, false]) {
+    await openUnlist();
+    await dialog.getByRole("button", { name: "Unlist file", exact: true }).click();
+    await row.waitFor({ state: "hidden" });
+    if (undo) {
+      await page.getByRole("button", { name: "Undo", exact: true }).click();
+      await row.waitFor();
+    }
+  }
+  const second = await browser.newPage();
+  await second.goto(`${url}${personPage}`);
+  await second.getByRole("button", { name: "Rename, notes, remove" }).click();
+  await second.getByRole("dialog").getByLabel("Note").fill("An edit from another tab");
+  await second.getByRole("button", { name: "Done" }).click();
+  await second.getByRole("dialog").waitFor({ state: "hidden" });
+  await page.getByRole("button", { name: "Undo", exact: true }).click();
+  await page.getByRole("alert").waitFor();
+  await row.waitFor({ state: "hidden" });
+  await page.reload();
+  await page.getByText("Unlisted files (1)").click();
+  await page.getByRole("button", { name: `Restore fixture.cram (${fixtureLocation})` }).click();
+  await dialog.getByText(fixtureLocation, { exact: true }).waitFor();
+  await dialog.getByRole("button", { name: "Restore file", exact: true }).click();
+  await row.waitFor();
 });
 
 test("Home shows the v2 library, updates measured progress, and renders both themes", { timeout: 45_000 }, async (t) => {

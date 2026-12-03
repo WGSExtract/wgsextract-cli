@@ -394,6 +394,9 @@
         },
         "sex": {
           "type": "string"
+        },
+        "location": {
+          "type": "string"
         }
       },
       "required": [
@@ -418,6 +421,9 @@
           "items": {
             "$ref": "#/$defs/LibraryFile"
           }
+        },
+        "note": {
+          "type": "string"
         }
       },
       "required": [
@@ -441,14 +447,26 @@
             "$ref": "#/$defs/LibraryFile"
           }
         },
+        "unlisted": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/LibraryFile"
+          }
+        },
         "truncated": {
           "type": "boolean"
+        },
+        "version": {
+          "type": "string",
+          "pattern": "^[a-f0-9]{64}$"
         }
       },
       "required": [
         "people",
         "unassigned",
-        "truncated"
+        "unlisted",
+        "truncated",
+        "version"
       ]
     },
     "LibraryDisk": {
@@ -535,6 +553,10 @@
               "const": "directory"
             }
           ]
+        },
+        "file_version": {
+          "type": "string",
+          "pattern": "^[a-f0-9]{64}$"
         }
       },
       "required": [
@@ -655,6 +677,79 @@
         "matches",
         "incomplete"
       ]
+    },
+    "LibraryRevision": {
+      "type": "object",
+      "properties": {
+        "version": {
+          "type": "string",
+          "pattern": "^[a-f0-9]{64}$"
+        }
+      },
+      "required": [
+        "version"
+      ]
+    },
+    "LibraryPersonUpdate": {
+      "type": "object",
+      "properties": {
+        "version": {
+          "type": "string",
+          "pattern": "^[a-f0-9]{64}$"
+        },
+        "name": {
+          "type": "string",
+          "pattern": "^.{1,120}$"
+        },
+        "note": {
+          "type": "string",
+          "pattern": "^.{0,500}$"
+        }
+      },
+      "required": [
+        "version",
+        "name",
+        "note"
+      ],
+      "additionalProperties": false
+    },
+    "LibraryConfirmation": {
+      "type": "object",
+      "properties": {
+        "version": {
+          "type": "string",
+          "pattern": "^[a-f0-9]{64}$"
+        },
+        "confirmed": {
+          "const": true
+        }
+      },
+      "required": [
+        "version",
+        "confirmed"
+      ],
+      "additionalProperties": false
+    },
+    "LibraryVisibility": {
+      "type": "object",
+      "properties": {
+        "version": {
+          "type": "string",
+          "pattern": "^[a-f0-9]{64}$"
+        },
+        "confirmed": {
+          "const": true
+        },
+        "listed": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "version",
+        "confirmed",
+        "listed"
+      ],
+      "additionalProperties": false
     },
     "Index": {
       "type": "object",

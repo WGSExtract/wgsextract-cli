@@ -12,6 +12,8 @@ from wgsextract_cli.core.output_schema import Constraints
 Kind = Literal["query", "job"]
 Status = Literal["queued", "running", "succeeded", "failed", "cancelled", "interrupted"]
 Timestamp = Annotated[str, Constraints(format="date-time")]
+LIBRARY_VERSION_PATTERN = "^[a-f0-9]{64}$"
+LibraryVersion = Annotated[str, Constraints(pattern=LIBRARY_VERSION_PATTERN)]
 
 
 class ErrorDetail(TypedDict):
@@ -112,18 +114,25 @@ class LibraryFile(LibraryFileRequired, total=False):
     build: str
     depth: float
     sex: str
+    location: str
 
 
-class LibraryPerson(TypedDict):
+class LibraryPersonRequired(TypedDict):
     id: str
     name: str
     files: list[LibraryFile]
 
 
+class LibraryPerson(LibraryPersonRequired, total=False):
+    note: str
+
+
 class Library(TypedDict):
     people: list[LibraryPerson]
     unassigned: list[LibraryFile]
+    unlisted: list[LibraryFile]
     truncated: bool
+    version: LibraryVersion
 
 
 class LibraryDisk(TypedDict):
@@ -140,11 +149,15 @@ class LibraryDisks(TypedDict):
     disks: list[LibraryDisk]
 
 
-class BrowseEntry(TypedDict):
+class BrowseEntryRequired(TypedDict):
     root: str
     path: str
     name: str
     kind: GenomeKind | Literal["directory"]
+
+
+class BrowseEntry(BrowseEntryRequired, total=False):
+    file_version: LibraryVersion
 
 
 class LibraryBrowse(TypedDict):
@@ -181,6 +194,23 @@ class LibrarySuggestion(TypedDict):
     compared: int
     matches: list[LibrarySuggestionEvidence]
     incomplete: bool
+
+
+class LibraryRevision(TypedDict):
+    version: LibraryVersion
+
+
+class LibraryPersonUpdate(LibraryRevision):
+    name: Annotated[str, Constraints(pattern="^.{1,120}$")]
+    note: Annotated[str, Constraints(pattern="^.{0,500}$")]
+
+
+class LibraryConfirmation(LibraryRevision):
+    confirmed: Literal[True]
+
+
+class LibraryVisibility(LibraryConfirmation):
+    listed: bool
 
 
 class Index(TypedDict):

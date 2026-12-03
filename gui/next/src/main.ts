@@ -4,6 +4,7 @@ import "./styles/base-tokens.css";
 import "./styles/v2-tokens.css";
 import "./styles/shell.css";
 import "./jobs/jobs.css";
+import "./styles/library-actions.css";
 
 const target = document.querySelector("#app");
 if (!target) throw new Error("Missing app root");

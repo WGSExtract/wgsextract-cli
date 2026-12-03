@@ -12,6 +12,7 @@ export interface GenomeFile {
   size_gb: number;
   status: "ready" | "needs_fix" | "being_made";
   job?: string;
+  location?: string;
 }
 
 export interface Person {
@@ -25,6 +26,8 @@ export interface Person {
 export interface Library {
   people: Person[];
   unassigned: GenomeFile[];
+  unlisted: GenomeFile[];
+  version?: string;
 }
 
 export interface Disk {
@@ -37,7 +40,12 @@ export interface Disk {
 
 type RealFile = Omit<GenomeFile, "tag" | "size_gb"> & { kind: string; size_bytes: number; sex?: string };
 type WireFile = GenomeFile | RealFile;
-type WireLibrary = { people: (Omit<Person, "files"> & { files: WireFile[] })[]; unassigned: WireFile[] };
+type WireLibrary = {
+  people: (Omit<Person, "files"> & { files: WireFile[] })[];
+  unassigned: WireFile[];
+  unlisted?: WireFile[];
+  version?: string;
+};
 type WireDisk = Pick<Disk, "id" | "name"> & (
   { free_gb: number; held_gb?: number } |
   { free_bytes: number; reserved_bytes?: number | null; known_reserved_bytes?: number }
@@ -52,8 +60,8 @@ async function json<T>(response: Response): Promise<T> {
   return response.json();
 }
 
-export async function readLibrary(signal: AbortSignal) {
-  const libraryResponse = await desktopFetch("/v1/library", { signal });
+export async function readLibrary(signal: AbortSignal, includeUnlisted = false) {
+  const libraryResponse = await desktopFetch(includeUnlisted ? "/v1/library?include_unlisted=1" : "/v1/library", { signal });
   if (libraryResponse.status === 404) {
     await libraryResponse.body?.cancel();
     return null;
@@ -63,6 +71,8 @@ export async function readLibrary(signal: AbortSignal) {
     people: library.people.filter((person) => !person.removed)
       .map((person) => ({ ...person, files: person.files.map(displayFile) })),
     unassigned: library.unassigned.map(displayFile),
+    unlisted: (library.unlisted ?? []).map(displayFile),
+    version: library.version,
     disks: await readDisks(signal, true),
   } satisfies Library & { disks: Disk[] };
 }

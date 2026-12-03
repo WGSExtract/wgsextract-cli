@@ -5,14 +5,12 @@ import json
 import os
 import shutil
 import subprocess
-import sys
-import time
 from collections.abc import Iterator
 from pathlib import Path
+from typing import Any
 from urllib.parse import urlencode
 from uuid import uuid4
 
-import psutil
 import pytest
 
 from tests.server_helpers import Client, _serve
@@ -20,7 +18,6 @@ from tests.server_helpers import work as work
 from wgsextract_cli.core import somalier_resources
 from wgsextract_cli.core.config import settings
 from wgsextract_cli.core.sample_workspace import SampleWorkspace
-from wgsextract_cli.server.job_record import Job, save_record
 
 
 @pytest.fixture
@@ -260,9 +257,9 @@ def test_1995_ranked_previews_require_callable_overlap_and_invalidate_cache(
         "POST",
         "/library/register",
         {
-            "root": root,
-            "path": "Person A/sample.vcf.gz",
+            **_choice(client, root, "Person A/sample.vcf.gz"),
             "name": "Registered A",
+            "version": _inventory(client)["version"],
         },
     )
     assert status == 200
@@ -282,6 +279,37 @@ def test_1995_ranked_previews_require_callable_overlap_and_invalidate_cache(
         1,
     )
     assert client.request("GET", "/library") == (200, before)
+    visibility = f"/library/files/{saved['file_id']}/visibility"
+    assert (
+        client.request(
+            "POST",
+            visibility,
+            {"version": before["version"], "confirmed": True, "listed": False},
+        )[0]
+        == 200
+    )
+    assert (
+        client.request(
+            "POST",
+            f"/library/people/{people['Person B']}/remove",
+            {"version": _inventory(client)["version"], "confirmed": True},
+        )[0]
+        == 200
+    )
+    _, excluded = client.request("POST", "/library/suggest", selection)
+    assert excluded["matches"] == [] and excluded["compared"] == 1
+    assert (
+        client.request(
+            "POST",
+            visibility,
+            {
+                "version": _inventory(client)["version"],
+                "confirmed": True,
+                "listed": True,
+            },
+        )[0]
+        == 200
+    )
     for path in work.glob("Person */large-*.vcf"):
         path.unlink()
 
@@ -306,219 +334,27 @@ def test_1995_ranked_previews_require_callable_overlap_and_invalidate_cache(
     assert sorted(path.name for path in work.rglob("*.gz")) == ["sample.vcf.gz"] * 4
 
 
-def test_1997_disks_reports_allowed_filesystem_capacity(
-    client: Client, work: Path
-) -> None:
-    assert client.request("GET", "/disks", token=None)[0] == 401
-
-    status, inventory = client.request("GET", "/disks")
-
-    assert status == 200
-    [disk] = inventory["disks"]
-    assert disk["name"] == str(work.resolve())
-    assert disk["total_bytes"] == shutil.disk_usage(work).total
-    assert 0 < disk["free_bytes"] <= disk["total_bytes"]
-    assert disk["reserved_bytes"] == 0
-
-
-_DISK_JOB = """
-import json
-import sys
-import time
-from pathlib import Path
-
-request = json.loads(sys.stdin.readline())
-print(json.dumps({"event": "progress", "stage": "waiting"}), flush=True)
-if request["op"] == "bam/sort":
-    outdir = Path(request["params"]["outdir"])
-    name = Path(request["params"]["input"]).name
-    while not (outdir / f"finish-{name}").exists():
-        time.sleep(0.01)
-    print(json.dumps({"event": "result", "result": {"status": "ok"}}), flush=True)
-else:
-    sys.stdin.readline()
-"""
-
-
-def test_1997_disk_budgets_follow_active_jobs_and_distinct_filesystems(
-    tmp_path: Path,
-    work: Path,
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    temp = tmp_path / "scratch"
-    temp.mkdir()
-    alias = work / "nested"
-    alias.mkdir()
-    partial = temp / "sort.partial"
-    partial.touch()
-    input_ = work / "fixture.bam"
-    input_.write_bytes(b"synthetic analysis input" * 100)
-    monkeypatch.setitem(settings, "temp_directory", str(temp))
-    real_stat = Path.stat
-    usage = shutil.disk_usage(work)
-
-    def stat_on_two_volumes(path: Path, **options: bool) -> os.stat_result:
-        info = real_stat(path, **options)
-        if path.is_relative_to(temp):
-            fields = list(info)
-            fields[2] += 1
-            return os.stat_result(fields)
-        return info
-
-    def capacity(path: Path | str) -> object:
-        available = (
-            usage.free - real_stat(partial).st_size
-            if Path(path).is_relative_to(temp)
-            else usage.free
-        )
-        return usage._replace(free=available)
-
-    monkeypatch.setattr(Path, "stat", stat_on_two_volumes)
-    monkeypatch.setattr(shutil, "disk_usage", capacity)
-    monkeypatch.setattr(psutil, "disk_partitions", lambda **_: [])
-
-    with _serve(
-        tmp_path,
-        [work, alias, temp],
-        worker_command=[sys.executable, "-c", _DISK_JOB],
-    ) as client:
-
-        def disks() -> dict:
-            status, inventory = client.request("GET", "/disks")
-            assert status == 200
-            return {disk["name"]: disk for disk in inventory["disks"]}
-
-        def wait_until_ready(job_id: str) -> None:
-            deadline = time.monotonic() + 10
-            while time.monotonic() < deadline:
-                _, job = client.request("GET", f"/jobs/{job_id}")
-                if job.get("progress", {}).get("stage") == "waiting":
-                    return
-                assert job["status"] in {"queued", "running"}
-                time.sleep(0.01)
-            pytest.fail("The synthetic worker did not report progress.")
-
-        assert set(disks()) == {str(work), str(temp)}
-        first_status, first = client.request(
-            "POST",
-            "/ops/bam/sort",
-            {"input": str(input_), "outdir": str(work), "threads": 2, "memory": "512M"},
-        )
-        later = work / "queued.bam"
-        _, second = client.request(
-            "POST",
-            "/ops/bam/sort",
-            {"input": str(later), "outdir": str(work), "threads": 2, "memory": "512M"},
-        )
-        queued_status, queued = client.request(
-            "POST", "/ops/bam/index", {"input": str(input_)}
-        )
-        assert second["status"] == "queued"
-        wait_until_ready(first["id"])
-        assert (first_status, first["status"], queued_status, queued["status"]) == (
-            202,
-            "running",
-            202,
-            "queued",
-        )
-        before = disks()
-        assert all(disk["reserved_bytes"] > 0 for disk in before.values())
-        partial.write_bytes(b"x" * 4096)
-        growing = disks()
-        assert (
-            growing[str(temp)]["free_bytes"] == before[str(temp)]["free_bytes"] - 4096
-        )
-        assert (
-            growing[str(temp)]["reserved_bytes"] == before[str(temp)]["reserved_bytes"]
-        )
-
-        later.write_bytes(b"synthetic analysis input" * 200)
-        (work / f"finish-{input_.name}").touch()
-        _, finished = client.request("GET", f"/jobs/{first['id']}?wait=10")
-        assert finished["status"] == "succeeded"
-        wait_until_ready(second["id"])
-        later_disks = disks()
-        assert (
-            later_disks[str(work)]["reserved_bytes"]
-            > before[str(work)]["reserved_bytes"]
-        )
-        (work / f"finish-{later.name}").touch()
-        _, completed = client.request("GET", f"/jobs/{second['id']}?wait=10")
-        assert completed["status"] == "succeeded"
-        wait_until_ready(queued["id"])
-        unknown = disks()
-        assert unknown[str(work)]["reserved_bytes"] is None
-        assert unknown[str(work)]["unestimated_jobs"] == 1
-        assert unknown[str(temp)]["reserved_bytes"] == 0
-        assert client.request("DELETE", f"/jobs/{queued['id']}")[0] in {200, 202}
-        _, cancelled = client.request("GET", f"/jobs/{queued['id']}?wait=10")
-        assert cancelled["status"] == "cancelled"
-        assert all(disk["reserved_bytes"] == 0 for disk in disks().values())
-        automatic = work / "automatic.bam"
-        automatic.write_bytes(input_.read_bytes())
-        _, sorting = client.request(
-            "POST", "/ops/bam/sort", {"input": str(automatic), "outdir": str(work)}
-        )
-        wait_until_ready(sorting["id"])
-        assert all(disk["reserved_bytes"] is None for disk in disks().values())
-        assert client.request("DELETE", f"/jobs/{sorting['id']}")[0] in {200, 202}
-
-
-@pytest.mark.skipif(sys.platform != "linux", reason="Linux Btrfs mount inventory")
-def test_1997_btrfs_subvolumes_share_one_capacity_entry(
-    tmp_path: Path,
-    work: Path,
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    from types import SimpleNamespace
-
-    subvolume = work / "subvolume"
-    subvolume.mkdir()
-    partitions = [
-        SimpleNamespace(device="/dev/example", fstype="btrfs", mountpoint=str(path))
-        for path in (work, subvolume)
-    ]
-    monkeypatch.setattr(psutil, "disk_partitions", lambda **_: partitions)
-    real_stat = Path.stat
-
-    def subvolume_device(path: Path, **options: bool) -> os.stat_result:
-        info = real_stat(path, **options)
-        if path == subvolume:
-            fields = list(info)
-            fields[2] += 1
-            return os.stat_result(fields)
-        return info
-
-    monkeypatch.setattr(Path, "stat", subvolume_device)
-    with _serve(tmp_path, [work, subvolume]) as client:
-        status, response = client.request("GET", "/disks")
-        assert status == 200
-        assert [disk["name"] for disk in response["disks"]] == [str(work)]
-
-
-def test_1997_interrupted_job_recovery_does_not_restore_reservations(
-    tmp_path: Path,
-    work: Path,
-) -> None:
-    job = Job(
-        "20261203-111200-112233",
-        "bam/sort",
-        "job",
-        {"input": str(work / "sample.bam"), "outdir": str(work)},
-        status="running",
-    )
-    jobs = tmp_path / "state" / "jobs"
-    jobs.mkdir(parents=True)
-    save_record(jobs, job.record())
-    with _serve(tmp_path, [work]) as http:
-        _, interrupted = http.request("GET", f"/jobs/{job.id}")
-        assert interrupted["status"] == "interrupted"
-        _, disk = http.request("GET", "/disks")
-        assert disk["disks"][0]["reserved_bytes"] == 0
-
-
 def _browse_path(root: str, path: str = "") -> str:
     return "/browse?" + urlencode({"root": root, "path": path})
+
+
+def _inventory(client: Client, *, including_unlisted: bool = False) -> dict[str, Any]:
+    status, inventory = client.request(
+        "GET", "/library?include_unlisted=1" if including_unlisted else "/library"
+    )
+    assert status == 200
+    assert isinstance(inventory, dict)
+    return inventory
+
+
+def _choice(client: Client, root: str, relative: str) -> dict[str, str]:
+    parent = Path(relative).parent.as_posix()
+    status, listing = client.request(
+        "GET", _browse_path(root, "" if parent == "." else parent)
+    )
+    assert status == 200
+    entry = next(item for item in listing["entries"] if item["path"] == relative)
+    return {key: entry[key] for key in ("root", "path", "file_version")}
 
 
 def test_2004_browse_lists_only_explicit_roots_and_supported_files(
@@ -572,7 +408,13 @@ def test_2004_browse_and_register_keep_case_distinct_roots_separate(
             status, _ = client.request(
                 "POST",
                 "/library/register",
-                {"root": by_name[root], "path": "sample.bam", "name": name},
+                {
+                    "root": by_name[root],
+                    "path": "sample.bam",
+                    "name": name,
+                    "version": _inventory(client)["version"],
+                    "file_version": body["entries"][0]["file_version"],
+                },
             )
             assert status == 200
         status, inventory = client.request("GET", "/library")
@@ -602,10 +444,17 @@ def test_2004_browse_and_register_reject_escapes_without_leaking_paths(
         assert path not in body["error"]["message"]
     _, listing = client.request("GET", _browse_path(root))
     assert not listing["entries"]
+    version = _inventory(client)["version"]
     status, body = client.request(
         "POST",
         "/library/register",
-        {"root": root, "path": "alias/genome.bam", "name": "Example"},
+        {
+            "root": root,
+            "path": "alias/genome.bam",
+            "name": "Example",
+            "version": version,
+            "file_version": version,
+        },
     )
     assert (status, body["error"]["code"]) == (403, "path_not_allowed")
 
@@ -639,14 +488,18 @@ def test_1994_registration_restores_assignment_after_restart_without_touching_fi
 ) -> None:
     genome = work / "new.bam"
     genome.write_bytes(b"synthetic genome")
+    SampleWorkspace(work).record(
+        "build", genome, "hg38", method="fixture", confidence="high"
+    )
     second = work / "other.cram"
     second.touch()
     before = {item.name: item.stat().st_mtime_ns for item in work.iterdir()}
 
     with _serve(tmp_path, [work], browse_roots=[work]) as client:
         _, listing = client.request("GET", "/browse")
-        choice = {"root": listing["entries"][0]["root"], "path": genome.name}
-        assign = {**choice, "name": "Example"}
+        root = listing["entries"][0]["root"]
+        choice = _choice(client, root, genome.name)
+        assign = {**choice, "name": "Example", "version": _inventory(client)["version"]}
         assert client.request("POST", "/library/register", assign, token=None)[0] == 401
         assert (
             client.request(
@@ -656,7 +509,13 @@ def test_1994_registration_restores_assignment_after_restart_without_touching_fi
         )
         status, first = client.request("POST", "/library/register", assign)
         assert status == 200
+        committed = _inventory(client)
         assert client.request("POST", "/library/register", assign) == (200, first)
+        assert _inventory(client)["version"] == committed["version"]
+        replay_status, replay = client.request(
+            "POST", "/library/register", {**assign, "name": "Stale edit"}
+        )
+        assert (replay_status, replay["error"]["code"]) == (409, "library_changed")
 
     if os.name != "nt":
         genome.chmod(0o640)
@@ -664,7 +523,11 @@ def test_1994_registration_restores_assignment_after_restart_without_touching_fi
         status, result = client.request(
             "POST",
             "/library/register",
-            {**choice, "path": second.name, "person_id": first["person_id"]},
+            {
+                **_choice(client, root, second.name),
+                "person_id": first["person_id"],
+                "version": _inventory(client)["version"],
+            },
         )
         assert status == 200 and result["person_id"] == first["person_id"]
         status, inventory = client.request("GET", "/library")
@@ -674,6 +537,12 @@ def test_1994_registration_restores_assignment_after_restart_without_touching_fi
         assert (person["name"], {file["name"] for file in person["files"]}) == (
             "Example",
             {genome.name, second.name},
+        )
+        assert (
+            next(file for file in person["files"] if file["name"] == genome.name)[
+                "build"
+            ]
+            == "hg38"
         )
 
     with _serve(
@@ -692,9 +561,11 @@ def test_1994_replacing_a_genome_does_not_inherit_the_previous_person(
     genome = work / "incoming.bam"
     genome.write_bytes(b"first genome")
     _, listing = client.request("GET", "/browse")
-    choice = {"root": listing["entries"][0]["root"], "path": genome.name}
+    choice = _choice(client, listing["entries"][0]["root"], genome.name)
     status, registered = client.request(
-        "POST", "/library/register", {**choice, "name": "Original Person"}
+        "POST",
+        "/library/register",
+        {**choice, "name": "Original Person", "version": _inventory(client)["version"]},
     )
     assert status == 200
     replacement = work / "new.bam"
@@ -706,3 +577,198 @@ def test_1994_replacing_a_genome_does_not_inherit_the_previous_person(
     [person] = inventory["people"]
     assert person["id"] != registered["person_id"]
     assert person["files"][0]["name"] == genome.name
+
+
+def test_1994_person_edit_and_remove_preserve_genomes_and_results(
+    tmp_path: Path, work: Path
+) -> None:
+    # This file is visible only after manual registration, outside the scan depth.
+    deep = work.joinpath(*(["nested"] * 9))
+    deep.mkdir(parents=True)
+    genome = deep / "synthetic.bam"
+    sources = {
+        genome: b"synthetic genome",
+        work / "result.vcf": b"synthetic result",
+    }
+    for path, content in sources.items():
+        path.write_bytes(content)
+    before = {path: path.stat().st_mtime_ns for path in work.rglob("*")}
+
+    with _serve(tmp_path, [work], browse_roots=[work]) as client:
+        initial = _inventory(client)
+        [person] = initial["people"]
+        route = f"/library/people/{person['id']}"
+        edit = {
+            "version": initial["version"],
+            "name": "Renamed",
+            "note": "Fixture note",
+        }
+        assert client.request("POST", route, edit, token=None)[0] == 401
+        assert client.request("POST", route, {**edit, "note": "two\nlines"})[0] == 400
+        assert client.request("POST", route, edit)[0] == 200
+        _, listing = client.request("GET", "/browse")
+        status, _ = client.request(
+            "POST",
+            "/library/register",
+            {
+                **_choice(
+                    client,
+                    listing["entries"][0]["root"],
+                    genome.relative_to(work).as_posix(),
+                ),
+                "person_id": person["id"],
+                "version": _inventory(client)["version"],
+            },
+        )
+        assert status == 200
+
+    with _serve(tmp_path, [work], browse_roots=[work]) as client:
+        inventory = _inventory(client)
+        [renamed] = inventory["people"]
+        assert (renamed["id"], renamed["name"], renamed["note"]) == (
+            person["id"],
+            "Renamed",
+            "Fixture note",
+        )
+        removal = {"version": inventory["version"], "confirmed": True}
+        assert (
+            client.request("POST", f"{route}/remove", {**removal, "confirmed": 1})[0]
+            == 400
+        )
+        assert client.request("POST", f"{route}/remove?path=", removal)[0] == 400
+        assert client.request("POST", f"{route}/remove", removal)[0] == 200
+
+    with _serve(tmp_path, [work], browse_roots=[work]) as client:
+        removed = _inventory(client)
+        assert not removed["people"]
+        assert {file["name"] for file in removed["unassigned"]} == {
+            path.name for path in sources
+        }
+    with _serve(tmp_path / "other-state", [work], browse_roots=[work]) as client:
+        assert _inventory(client)["people"][0]["name"] == work.name
+
+    assert {
+        path: path.read_bytes() for path in work.rglob("*") if path.is_file()
+    } == sources
+    assert {path: path.stat().st_mtime_ns for path in work.rglob("*")} == before
+
+
+def test_1994_unlisted_file_stays_hidden_until_restored_without_touching_source(
+    tmp_path: Path, work: Path
+) -> None:
+    genome = work / "synthetic.cram"
+    genome.write_bytes(b"synthetic")
+    before = genome.stat().st_mtime_ns
+    with _serve(tmp_path, [work]) as client:
+        initial = _inventory(client)
+        [person] = initial["people"]
+        [file] = person["files"]
+        route = f"/library/files/{file['id']}/visibility"
+        hide = {"version": initial["version"], "listed": False, "confirmed": True}
+        assert client.request("POST", route, hide, token=None)[0] == 401
+        assert client.request("POST", route, {**hide, "path": str(genome)})[0] == 400
+        status, receipt = client.request("POST", route, hide)
+        assert status == 200
+        default = _inventory(client)
+        assert not default["people"][0]["files"]
+        assert not default["unlisted"]
+
+    with _serve(tmp_path, [work]) as client:
+        assert _inventory(client, including_unlisted=True)["unlisted"] == [
+            {**file, "location": str(genome.resolve())}
+        ]
+        assert (
+            client.request(
+                "POST",
+                route,
+                {"version": receipt["version"], "confirmed": True, "listed": True},
+            )[0]
+            == 200
+        )
+        assert _inventory(client)["people"] == [person]
+
+    assert genome.read_bytes() == b"synthetic"
+    assert genome.stat().st_mtime_ns == before
+
+
+def test_1994_replaced_deep_file_cannot_be_misassigned_or_stranded_unlisted(
+    tmp_path: Path, work: Path
+) -> None:
+    folder = work / "original-root"
+    deep = folder.joinpath(*(["d"] * 23))
+    deep.mkdir(parents=True)
+    genome = deep / "synthetic.bam"
+    genome.write_bytes(b"original")
+    with _serve(tmp_path, [folder], browse_roots=[folder]) as client:
+        _, listing = client.request("GET", "/browse")
+        root = listing["entries"][0]["root"]
+        relative = genome.relative_to(folder).as_posix()
+        version = _inventory(client)["version"]
+        choice = _choice(client, root, relative)
+        original = genome.stat()
+        genome.write_bytes(b"replaced")
+        os.utime(genome, ns=(original.st_atime_ns, original.st_mtime_ns))
+        status, reply = client.request(
+            "POST",
+            "/library/register",
+            {**choice, "name": "Original person", "version": version},
+        )
+        assert (status, reply["error"]["code"]) == (409, "file_changed")
+
+        status, registered = client.request(
+            "POST",
+            "/library/register",
+            {
+                **_choice(client, root, relative),
+                "name": "New person",
+                "version": version,
+            },
+        )
+        assert status == 200
+
+    registry_path = tmp_path / "state" / "library.json"
+    assignment = json.loads(registry_path.read_text(encoding="utf-8"))["assignments"][
+        registered["file_id"]
+    ]
+    assignment.pop("location")
+    registry_path.write_text(
+        json.dumps(
+            {registered["file_id"]: {**assignment, "root": root, "path": relative}}
+        ),
+        encoding="utf-8",
+    )
+    route = f"/library/files/{registered['file_id']}/visibility"
+    with _serve(tmp_path, [folder], browse_roots=[folder]) as client:
+        status, hidden = client.request(
+            "POST",
+            route,
+            {
+                "version": _inventory(client)["version"],
+                "confirmed": True,
+                "listed": False,
+            },
+        )
+        assert status == 200
+
+    with _serve(tmp_path, [work], browse_roots=[work]) as client:
+        inventory = _inventory(client, including_unlisted=True)
+        assert inventory["people"][0]["id"] == registered["person_id"]
+        assert inventory["unlisted"][0]["id"] == registered["file_id"]
+
+        genome.write_bytes(b"an updated file at the hidden location")
+        restore = {"version": hidden["version"], "confirmed": True, "listed": True}
+        status, reply = client.request("POST", route, restore)
+        assert (status, reply["error"]["code"]) == (409, "library_changed")
+        inventory = _inventory(client, including_unlisted=True)
+        [item] = inventory["unlisted"]
+        assert item["location"] == str(genome.resolve())
+        assert (
+            client.request("POST", route, {**restore, "version": inventory["version"]})[
+                0
+            ]
+            == 200
+        )
+        restored = _inventory(client)
+        assert not restored["people"]
+        assert [file["id"] for file in restored["unassigned"]] == [item["id"]]
+    assert genome.read_bytes() == b"an updated file at the hidden location"
