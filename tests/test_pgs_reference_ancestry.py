@@ -110,6 +110,9 @@ def test_1928_batch_matches_individual_scores(
         for f in batch["outputs"]
         if f["role"] in {"pgs", "pgs_table"}
     } == files
+    singleton_batch = api.score.pgs(replace(params, pgs_ids=ids[:1]))
+    assert singleton_batch.metrics["scores_total"] == 1
+    assert singleton_batch.details == {"scores": [singles[0].details]}
 
 
 @needs_htslib

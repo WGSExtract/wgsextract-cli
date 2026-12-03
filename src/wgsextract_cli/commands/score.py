@@ -107,7 +107,7 @@ def run_pgs(params: ScorePgsParams) -> None:
                 data, params, calibration, reference_problem, projection, outdir
             )
             results.append(data)
-    if len(results) > 1:
+    if params.pgs_ids and params.scoring_file is None:
         result.details = {"scores": results}
         result.add_metrics(scores_total=len(results))
     else:
