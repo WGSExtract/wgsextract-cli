@@ -10,7 +10,9 @@
   import { guidedRoute } from "./guided/operations.ts";
   import JobResult from "./jobs/JobResult.svelte";
   import JobsPage from "./jobs/JobsPage.svelte";
+  import StatesPage from "./jobs/StatesPage.svelte";
   import { active, createJobsApi } from "./jobs/api.ts";
+  import { statesText } from "./jobs/states.ts";
   import { createJobsStore } from "./jobs/store.svelte.ts";
   import { jobsText } from "./jobs/text.ts";
   import { diskSize, readLibrary, watchJob, type Disk, type GenomeFile, type JobUpdate, type Person } from "./library.ts";
@@ -43,7 +45,8 @@
   const files = $derived(people.flatMap((person) => person.files).concat(unassigned));
   const needsFix = $derived(files.filter((file) => file.status === "needs_fix").length);
   const jobId = $derived(/^jobs\/([A-Za-z0-9-]+)$/.exec(route)?.[1]);
-  const jobsRoute = $derived(route === "jobs" || jobId !== undefined);
+  const statesRoute = $derived(route === "states");
+  const jobsRoute = $derived(route === "jobs" || jobId !== undefined || statesRoute);
   const jobsApi = createJobsApi(demo, localToken);
   const jobs = createJobsStore(jobsApi);
   const activeJobs = $derived(jobs.disconnected ? 0 : [...jobs.jobs.values()].filter(active).length);
@@ -67,7 +70,7 @@
 
   $effect(() => {
     document.documentElement.dataset.theme = theme === "system" ? (systemDark ? "dark" : "light") : theme;
-    document.title = `${guided ? text.dnaTest : settings ? text.settings : jobsRoute ? text.jobs : adding ? text.add : selection?.name ?? text.library} · ${text.title}`;
+    document.title = `${guided ? text.dnaTest : settings ? text.settings : statesRoute ? statesText.title : jobsRoute ? text.jobs : adding ? text.add : selection?.name ?? text.library} · ${text.title}`;
   });
 
   $effect(() => {
@@ -164,6 +167,8 @@
     {#if updateError}<p role="alert">{text.updateFailed}</p>{/if}
     {#if jobId}
       <JobResult id={jobId} api={jobsApi} />
+    {:else if statesRoute}
+      <StatesPage store={jobs} synthetic={demo && !__WGSE_REAL_PREVIEW__} />
     {:else if jobsRoute}
       <JobsPage store={jobs} api={jobsApi} {demo} />
     {:else if guided}

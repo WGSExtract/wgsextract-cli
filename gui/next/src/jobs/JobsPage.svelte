@@ -4,6 +4,7 @@
   import { groupJobs, JobRequestError, type Job, type JobsApi } from "./api.ts";
   import { time } from "./format.ts";
   import JobCard from "./JobCard.svelte";
+  import { statesText } from "./states.ts";
   import type { JobsStore } from "./store.svelte.ts";
   import { jobsText as text } from "./text.ts";
 
@@ -67,6 +68,7 @@
       <h1>{text.jobs}</h1>
       <p>{text.intro} {text.stopHelp}</p>
     </div>
+    <a class="job-button" href="#states">{statesText.link}</a>
   </header>
   {#if store.loading}
     <p role="status">{text.loading}</p>

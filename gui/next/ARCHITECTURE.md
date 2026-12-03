@@ -79,6 +79,10 @@ consent from an earlier session. Jobs labelled `lane: "download"` by the CLI
 appear under Downloads, with bytes, ETA when available and Stop. Resuming a
 download requires fresh permission through its original tool or the server API;
 the Jobs bridge never authorizes a transfer.
+The States sheet under Jobs uses the same server snapshot to show loading,
+empty, disconnected and saved states. It shows the latest real record per
+status and links to the existing result view. A refusal before submission
+doesn't create a job, and library, viewer and phone state aren't mocked there.
 Opening Jobs or a result can start the local CLI server. Background polling
 only uses an already-running session. The renderer falls back to snapshots
 when the CLI cannot serve a long-lived stream without blocking controls.
