@@ -142,6 +142,29 @@ function apiFetch(baseURL, route, { body, headers = {}, method } = {}) {
   });
 }
 
+test("#1993: Classic is the default and UI preference survives requests without changing consent", async (t) => {
+  const manifest = { ...testManifest(), id: "wgs-extract" };
+  const { baseURL, tempRoot, context } = await withTestServer(t, { manifest });
+  assert.equal((await apiFetch(baseURL, "/api/ui-preference", { body: { ui: "next" } })).status, 404);
+  const nextRoot = path.join(tempRoot, "next");
+  await mkdir(nextRoot);
+  await writeFile(path.join(nextRoot, "index.html"), '<meta name="gfc-api-token" content="">\nNew UI preview');
+  const launch = () => fetch(baseURL, { redirect: "manual" });
+  assert.equal((await launch()).status, 200);
+  assert.equal((await apiFetch(baseURL, "/api/ui-preference", { body: { ui: "next" }, headers: { "x-gfc-token": "" } })).status, 401);
+  assert.equal((await apiFetch(baseURL, "/api/ui-preference", { body: { ui: "unknown" } })).status, 400);
+  assert.equal((await apiFetch(baseURL, "/api/ui-preference", { body: { ui: "next" } })).status, 200);
+  assert.equal((await launch()).headers.get("location"), "/next/");
+  assert.match(await (await fetch(baseURL)).text(), /New UI preview/);
+  assert.equal((await fetch(`${baseURL}/classic/`)).status, 200);
+
+  context.uiOverride = "classic";
+  assert.equal((await launch()).status, 200);
+  const saved = JSON.parse(await readFile(appSettingsPath(), "utf8"));
+  assert.equal(saved.ui, "next", "A launch override never overwrites the saved setting");
+  assert.equal(saved.networkConsent, "deferred");
+});
+
 test("#1113: gene.iobio hand-off needs fresh consent and passes only gene and build to the browser", async (t) => {
   const launched = [];
   const { baseURL } = await withTestServer(t, { openBrowser: async (url) => { launched.push(url); } });

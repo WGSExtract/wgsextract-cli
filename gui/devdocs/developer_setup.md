@@ -23,7 +23,8 @@ powershell -ExecutionPolicy Bypass -File .\make.ps1 setup
 - Installs missing **user-level** uv, Node.js (22+; bootstraps 24.15.0), and
   Rust/Cargo (minimal stable toolchain). uv supplies Python 3.11+ when needed.
   Node archives are verified against the publisher's SHA-256 checksums.
-- Runs `uv sync --locked` and `npm --prefix app ci`; does not rewrite lockfiles.
+- Runs `uv sync --locked` and installs the locked npm dependencies in `app/`
+  and `next/`; does not rewrite lockfiles.
 - Checks tool versions and locked Cargo metadata, compiles TypeScript, starts the
   real GitHelper server on an ephemeral loopback port, verifies HTTP 200, and
   stops it. Smoke children use a private app-support container under
@@ -60,7 +61,7 @@ one branch never spills into another. From the repository root (not `gui/`), run
 reuses the per-user toolchains and does not reinstall them. What each worktree does
 repeat:
 
-- `npm ci` into its own `app/node_modules`, from npm's shared download cache.
+- `npm ci` into its own `app/node_modules` and `next/node_modules`, from npm's shared download cache.
 - The first `make build-tauri` or `make tauri`, which compiles the Rust shell and
   its several hundred crates into that worktree's `target/` directory.
 

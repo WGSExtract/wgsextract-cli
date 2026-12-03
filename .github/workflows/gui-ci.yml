@@ -89,18 +89,22 @@ jobs:
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ~/.cache/ms-playwright
-          key: viewer-chromium-${{ runner.os }}-${{ hashFiles('gui/app/package-lock.json') }}
+          key: gui-chromium-${{ runner.os }}-${{ hashFiles('gui/app/package-lock.json', 'gui/next/package-lock.json') }}
 
       - name: Install Chromium and Linux browser libraries
         working-directory: gui/app
         run: npx playwright install --with-deps chromium
+
+      - name: Install Chromium for the new UI
+        working-directory: gui/next
+        run: npx playwright install chromium
 
       - name: Seed Chromium cache from main
         if: github.ref == 'refs/heads/main' && steps.chromium-cache.outputs.cache-hit != 'true'
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ~/.cache/ms-playwright
-          key: viewer-chromium-${{ runner.os }}-${{ hashFiles('gui/app/package-lock.json') }}
+          key: gui-chromium-${{ runner.os }}-${{ hashFiles('gui/app/package-lock.json', 'gui/next/package-lock.json') }}
 
       - name: Install GUI Python lint tools
         run: python3 -m pip install --group './pyproject.toml:lint'
@@ -114,6 +118,9 @@ jobs:
       - name: Require the offline viewer memory regression
         working-directory: .
         run: node gui/app/scripts/verify-viewer-offline.mjs --memory --out out/viewer-memory-ci
+
+      - name: Test the new UI against the mock server
+        run: npm --prefix next run test:browser
 
   test:
     if: ${{ github.event.pull_request.draft != true }}

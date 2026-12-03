@@ -1,9 +1,11 @@
 import { saveBundleState } from "../bundle-state.js";
 import { loadConfig, saveConfig } from "../config-store.js";
+import { HttpError } from "../errors.js";
 import { findConfigEditorControl } from "../manifest-lookup.js";
 import { saveNetworkSettings } from "../network-settings.js";
 import { configPath } from "../paths.js";
 import { optionalString, parseBundleStatePatch, requestObject, requiredString } from "../request-bodies.js";
+import { canUseNextUI, parseAppUI, saveAppUI } from "../ui-preference.js";
 import type { PostRoutes, RequestHandlerContext } from "./context.js";
 import { jsonRoute } from "./json.js";
 
@@ -18,6 +20,11 @@ export function settingsRoutes(context: RequestHandlerContext): PostRoutes {
             return saveConfig(control, optionalString(body, "path"), requestObject(body.values ?? {}, "values"), context.bundleRoot);
         }),
         "/api/network-settings": jsonRoute(context, saveNetworkSettings),
+        "/api/ui-preference": jsonRoute(context, async (body) => {
+            const ui = parseAppUI(body.ui);
+            if (!await canUseNextUI(context)) throw new HttpError(404, "New UI not available");
+            return saveAppUI(ui);
+        }),
         "/api/state/save": jsonRoute(context, async (body) => {
             const patch = parseBundleStatePatch(body.state);
             for (const [controlID, requestedPath] of Object.entries(patch.configFilePaths ?? {})) {

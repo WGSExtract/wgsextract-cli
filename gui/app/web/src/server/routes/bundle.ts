@@ -7,6 +7,7 @@ import { json } from "../http.js";
 import { readNetworkSettings } from "../network-settings.js";
 import { pickPath } from "../path-picker.js";
 import { requiredString } from "../request-bodies.js";
+import { canUseNextUI, savedAppUI } from "../ui-preference.js";
 import { usersWorkspaceFor, usersWorkspaceLocationInfo } from "../users-workspace.js";
 import type { PostRoutes, RequestHandlerContext } from "./context.js";
 import { jsonRoute } from "./json.js";
@@ -62,6 +63,7 @@ export async function serveBundleInfo(url: URL, request: IncomingMessage, respon
         const body = {
             ...withAutoRunSetup(withAppVersion(loaded, context.appVersion, context.appVersionDev)),
             networkSettings: await readNetworkSettings(),
+            ...(await canUseNextUI(context) ? { uiPreference: await savedAppUI() } : {}),
             workspaceLocation: await usersWorkspaceLocationInfo(context.manifest, usersWorkspaceFor(context.bundleRoot)),
             workspaceMoveRevision: before,
             setupRevision,

@@ -59,12 +59,43 @@ fn gfc_report_rendered(clock: tauri::State<'_, StartupClock>, page_ms: f64) {
     print_metric(clock.started_at, "webAppRendered");
 }
 
+fn launch_ui(
+    mut args: impl Iterator<Item = std::ffi::OsString>,
+) -> Result<Option<&'static str>, &'static str> {
+    let mut ui = None;
+    while let Some(argument) = args.next() {
+        if argument == "--" {
+            break;
+        }
+        if argument == "--ui" {
+            if ui.is_some() {
+                return Err("Specify --ui at most once.");
+            }
+            ui = Some(
+                match args.next().as_deref().and_then(std::ffi::OsStr::to_str) {
+                    Some("classic") => "classic",
+                    Some("next") => "next",
+                    _ => return Err("--ui must be followed by 'classic' or 'next'."),
+                },
+            );
+        }
+    }
+    Ok(ui)
+}
+
 fn main() {
     #[cfg(target_os = "macos")]
     if env::args_os().nth(1).as_deref() == Some(std::ffi::OsStr::new("--network-cost")) {
         network_cost::print_snapshot();
         return;
     }
+    let ui_override = match launch_ui(env::args_os().skip(1)) {
+        Ok(ui) => ui,
+        Err(error) => {
+            eprintln!("{error}");
+            std::process::exit(2);
+        }
+    };
 
     // signal-hook only wakes a listener in the signal handler; Tauri and the
     // backend are touched from normal threads, never from signal context.
@@ -123,6 +154,7 @@ fn main() {
                 application_name: &application_name,
                 application_version: &application_version,
                 api_token: &api_token,
+                ui_override,
             })?;
             println!("node_pid={node_pid}");
             print_metric(started_at, "nodeProcessStarted");

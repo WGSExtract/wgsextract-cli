@@ -5,6 +5,7 @@ import type { DynamicActions } from "../manifest-lookup.js";
 import type { EmitEvent } from "../ndjson.js";
 import type { NativePickerEndpoint } from "../path-picker.js";
 import type { WorkspaceMoveTarget } from "../workspace-move.js";
+import type { AppUI } from "../ui-preference.js";
 
 interface LocalizedBundle {
     manifest: BundleManifest;
@@ -13,6 +14,7 @@ interface LocalizedBundle {
 }
 
 export interface RequestHandlerContext {
+    uiOverride?: AppUI;
     addDevReloadClient: (response: ServerResponse) => void;
     openBrowser?: (url: URL) => Promise<void>;
     apiToken: string;

@@ -6,8 +6,14 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { PassThrough } from "node:stream";
 import test from "node:test";
-import { bundleArgument, openWhenReady, supervise, waitForLine, watchBundle } from "../scripts/dev.mjs";
+import { bundleArgument, openWhenReady, supervise, uiArgument, waitForLine, watchBundle } from "../scripts/dev.mjs";
 const { formatServerUrl } = await import("../dist/web/src/server/http.js");
+
+test("#1993: preview flag forwards only the remaining development options", () => {
+  assert.deepEqual(uiArgument(["--open", "--ui", "next", "--port", "8791"]), { ui: "next", args: ["--open", "--port", "8791"] });
+  assert.throws(() => uiArgument(["--ui", "other"]));
+  assert.throws(() => uiArgument(["--ui", "next", "--ui", "classic"]));
+});
 
 test("waitForLine resolves on match and keeps subsequent logs flowing", { timeout: 5000 }, async () => {
   const output = new PassThrough();

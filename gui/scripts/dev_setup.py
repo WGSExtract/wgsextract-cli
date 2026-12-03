@@ -78,7 +78,11 @@ def sccache_config() -> Path:
         return Path(appdata) / "Mozilla" / "sccache" / "config" / "config"
     if sys.platform == "darwin":
         return (
-            Path.home() / "Library" / "Application Support" / "Mozilla.sccache" / "config"
+            Path.home()
+            / "Library"
+            / "Application Support"
+            / "Mozilla.sccache"
+            / "config"
         )
     xdg = os.environ.get("XDG_CONFIG_HOME") or str(Path.home() / ".config")
     return Path(xdg) / "sccache" / "config"
@@ -327,7 +331,9 @@ def smoke(command: list[str] | None = None) -> None:
                 port = urllib.parse.urlsplit(smoke_url).port
                 deadline = time.monotonic() + 5
                 while time.monotonic() < deadline:
-                    connection = http.client.HTTPConnection("127.0.0.1", port, timeout=1)
+                    connection = http.client.HTTPConnection(
+                        "127.0.0.1", port, timeout=1
+                    )
                     try:
                         try:
                             connection.connect()
@@ -371,6 +377,7 @@ def main() -> int:
     for instruction in missing:
         print(f"Manual prerequisite (setup never elevates): {instruction}", flush=True)
     run("npm", "--prefix", "app", "ci")
+    run("npm", "--prefix", "next", "ci", "--ignore-scripts")
     run(
         "cargo",
         "metadata",
