@@ -1,6 +1,10 @@
 import assert from "node:assert/strict";
+import { Buffer } from "node:buffer";
+import { randomBytes } from "node:crypto";
+import { once } from "node:events";
 import { existsSync } from "node:fs";
-import { mkdir } from "node:fs/promises";
+import { mkdir, unlink, writeFile } from "node:fs/promises";
+import { createServer } from "node:http";
 import { fileURLToPath } from "node:url";
 import { chromium } from "playwright";
 import test from "node:test";
@@ -47,6 +51,7 @@ test("guided Convert submits a subset in a separate folder and only shows the jo
   await percent.fill("100");
   assert.equal(await run.isDisabled(), true);
   await percent.fill("25");
+  await page.getByText(/A subset leaves reads out by design/).waitFor();
   assert.equal(await page.getByRole("button", { name: /delete|trash|remove/i }).count(), 0);
   const endpoint = `${url}/v1/ops/extract/bam-subset`;
   await page.route(endpoint, async (route) => {
@@ -118,6 +123,12 @@ test("the read-only preview reports unavailable conversion and never uses an una
   await page.getByRole("textbox", { name: "From", exact: true }).fill("/data/fixture.bam");
   await page.getByText(/This conversion isn’t available/).waitFor();
   assert.equal(await page.getByRole("button", { name: "Convert", exact: true }).isDisabled(), true);
+  for (const route of ["bam/verify-conversion", "bam/remove-source"]) {
+    const response = await fetch(`${url}/v1/ops/${route}`, {
+      method: "POST", headers: { "content-type": "application/json", origin: url }, body: "{}",
+    });
+    assert.equal(response.status, 404);
+  }
   await page.setViewportSize({ width: 390, height: 900 });
   assert.equal(await page.evaluate(() => document.documentElement.scrollWidth), 390);
 });
@@ -147,4 +158,203 @@ test("Library refreshes when a conversion finishes after leaving the form", { ti
 
 test("guided mock submissions cannot be enabled on the real API preview", { timeout: 10_000 }, async (t) => {
   await assert.rejects(startPreview(t, ["--mock-guided", "--api", "real"]), /requires a loopback mock preview/);
+});
+
+test("the protected real review preview never proxies conversion follow-ups", {
+  timeout: 15_000,
+  skip: !existsSync(new URL("../scripts/real-api.mjs", import.meta.url)) && "The protected real preview is not present on this branch",
+}, async (t) => {
+  const password = randomBytes(32).toString("hex");
+  const token = randomBytes(16).toString("hex");
+  const headers = { authorization: `Basic ${Buffer.from(`review:${password}`).toString("base64")}` };
+  const upstream = createServer((request, response) => {
+    if (request.headers.authorization !== `Bearer ${token}`) return response.writeHead(401).end();
+    response.writeHead(200, { "content-type": "application/json" })
+      .end(JSON.stringify({ name: "wgsextract", version: "fixture" }));
+  });
+  upstream.listen(0, "127.0.0.1");
+  t.after(() => { upstream.closeAllConnections(); upstream.close(); });
+  await once(upstream, "listening");
+  const directory = new URL("../../../out/w5d/", import.meta.url);
+  const discovery = new URL(`review-discovery-${process.pid}.json`, directory);
+  const credentials = new URL(`review-password-${process.pid}`, directory);
+  await mkdir(directory, { recursive: true });
+  await writeFile(discovery, JSON.stringify({
+    url: `http://127.0.0.1:${upstream.address().port}/v1`, token, pid: process.pid,
+  }), { mode: 0o600, flag: "wx" });
+  t.after(() => unlink(discovery));
+  await writeFile(credentials, password, { mode: 0o600, flag: "wx" });
+  t.after(() => unlink(credentials));
+  const url = await startPreview(t, [
+    "--api", "real", "--server-json", fileURLToPath(discovery), "--review-password-file", fileURLToPath(credentials),
+  ], headers);
+  for (const route of ["bam/verify-conversion", "bam/remove-source"]) {
+    const operation = `${url}/v1/ops/${route}`;
+    assert.equal((await fetch(operation, { headers })).status, 404);
+    const response = await fetch(operation, {
+      method: "POST", headers: { ...headers, "content-type": "application/json", origin: url }, body: "{}",
+    });
+    assert.equal(response.status, 404);
+  }
+});
+
+async function conversionFollowUps(t, options = {}) {
+  const url = await startPreview(t, ["--mock-guided"]);
+  const page = await openPage(t);
+  const source = "/data/fixture.bam";
+  let converted = false;
+  let verifyFinished = false;
+  let conversionId;
+  let verificationId;
+  let removeId;
+  let moveAttempts = 0;
+  let refusal;
+  let hiddenJob = false;
+  const recovery = "/data/.wgse-removed-1234567890abcdef/fixture.bam";
+  const file = (path) => ({ path, sha256: "1".repeat(64) });
+  const verify = "bam/verify-conversion";
+  const remove = "bam/remove-source";
+  await page.route(`${url}/v1/ops/bam/to-cram`, (route) => {
+    if (route.request().method() === "POST") conversionId = route.request().headers()["x-wgse-job-id"];
+    return route.continue();
+  });
+  await page.route(`${url}/v1/ops/${verify}`, (route) => {
+    const request = route.request();
+    if (request.method() === "GET") return route.fulfill({ json: { op: verify, params: {} } });
+    assert.deepEqual(request.postDataJSON(), { conversion_job_id: conversionId });
+    verificationId = request.headers()["x-wgse-job-id"];
+    return route.fulfill({ status: 202, json: { id: verificationId } });
+  });
+  await page.route(`${url}/v1/ops/${remove}`, (route) => {
+    const request = route.request();
+    if (request.method() === "GET") {
+      return route.fulfill({ json: { op: remove, params: {}, destructive_allowed: options.allowed !== false } });
+    }
+    moveAttempts += 1;
+    assert.deepEqual(request.postDataJSON(), { verification_job_id: verificationId, confirmed: true });
+    if (refusal) {
+      return route.fulfill({ status: refusal === "destructive" ? 403 : refusal === "busy" ? 503 : 409, json: { error: { code: refusal } } });
+    }
+    removeId = request.headers()["x-wgse-job-id"];
+    if (options.lostMove) {
+      hiddenJob = true;
+      return route.abort();
+    }
+    return route.fulfill({ status: 202, json: { id: removeId } });
+  });
+  await page.route(`${url}/v1/jobs/*`, (route) => {
+    const id = route.request().url().split("/").at(-1);
+    if (id === verificationId) {
+      if (!verifyFinished) return route.fulfill({ json: { id, op: verify, status: "running", progress: { stage: "verify_records" } } });
+      return route.fulfill({ json: { id, op: verify, status: "succeeded", result: { details: { verification: {
+        conversion_job_id: conversionId, status: "equivalent", removable: true, ineligible: null,
+        source: [file(source)], outputs: [file("/data/converted.cram")], index: file("/data/converted.cram.crai"),
+        reference: "/data/reference.fa", records: 2, flag_counts: { 0: 1, 4: 1 },
+      } } } } });
+    }
+    if (id === removeId) {
+      if (hiddenJob) return route.fulfill({ status: 404, json: { error: { code: "unknown_job" } } });
+      return route.fulfill({ json: { id, op: remove, status: "succeeded", result: { details: { removal: {
+        verification_job_id: verificationId, source: file(source), recovery_path: recovery,
+      } } } } });
+    }
+    return route.fulfill({ json: { id, status: converted ? "succeeded" : "running" } });
+  });
+  await page.route(`${url}/v1/jobs/*/log?tail=50`, (route) =>
+    route.fulfill({ contentType: "text/plain", body: `Moved original to ${recovery}` }));
+  await page.goto(`${url}/next/#convert`);
+  await page.getByRole("textbox", { name: "From", exact: true }).fill(source);
+  await page.getByRole("button", { name: "Convert", exact: true }).click();
+  await page.getByText(/^Running · /).waitFor();
+  const verifyButton = page.getByRole("button", { name: "Verify conversion", exact: true });
+  assert.equal(await verifyButton.count(), 0);
+  converted = true;
+  await verifyButton.click();
+  await page.getByText("Comparing every alignment record…").waitFor();
+  assert.equal(await page.getByRole("progressbar", { name: "Conversion verification progress" }).getAttribute("value"), null);
+  const moveButton = page.getByRole("button", { name: "Move original to the recoverable folder", exact: true });
+  assert.equal(await moveButton.count(), 0);
+  verifyFinished = true;
+  await page.getByText("The files passed verification.").waitFor();
+  const dialog = page.getByRole("dialog");
+  return {
+    page, dialog, moveButton, verificationId: () => verificationId, recovery, setRefusal: (code) => { refusal = code; },
+    moveAttempts: () => moveAttempts, revealJob: () => { hiddenJob = false; }, confirm: async () => {
+      await moveButton.click();
+      await dialog.getByRole("button", { name: "Move original", exact: true }).click();
+    },
+  };
+}
+
+test("guided Convert shows evidence, confirms explicitly, and handles overlapping jobs and stale receipts", { timeout: 45_000 }, async (t) => {
+  const flow = await conversionFollowUps(t);
+  const { page, dialog, moveButton } = flow;
+  for (const label of ["File identity", "Reference MD5", "Record counts", "Index"]) {
+    await page.getByText(label, { exact: true }).waitFor();
+  }
+  await moveButton.click();
+  await dialog.getByText("/data/fixture.bam", { exact: true }).waitFor();
+  await dialog.getByText("/data/.wgse-removed-*/fixture.bam", { exact: true }).waitFor();
+  await dialog.getByText(/Don’t overwrite an existing file/).waitFor();
+  const cancel = dialog.getByRole("button", { name: "Cancel" });
+  assert.equal(await cancel.evaluate((button) => button === document.activeElement), true);
+  await mkdir(new URL("../../../out/w5d/", import.meta.url), { recursive: true });
+  for (const theme of ["light", "dark"]) {
+    await cancel.click();
+    await page.getByLabel("Color theme").selectOption(theme);
+    await moveButton.click();
+    await page.screenshot({ path: fileURLToPath(new URL(`../../../out/w5d/confirm-${theme}.png`, import.meta.url)), animations: "disabled" });
+  }
+  await cancel.click();
+  assert.equal(flow.moveAttempts(), 0);
+  await page.setViewportSize({ width: 390, height: 900 });
+  await moveButton.click();
+  assert.equal(await page.evaluate(() => document.documentElement.scrollWidth), 390);
+  await page.keyboard.press("Escape");
+  assert.equal(flow.moveAttempts(), 0);
+
+  flow.setRefusal("in_use");
+  await flow.confirm();
+  await page.getByText(/Another job is using the server/).waitFor();
+  flow.setRefusal("verification_required");
+  await flow.confirm();
+  await page.getByText(/This verification receipt is no longer current/).waitFor();
+  assert.equal(await moveButton.count(), 0);
+  const old = flow.verificationId();
+  await page.getByRole("button", { name: "Verify again", exact: true }).click();
+  flow.setRefusal(undefined);
+  await flow.confirm();
+  assert.notEqual(flow.verificationId(), old);
+  await page.getByText(flow.recovery, { exact: true }).waitFor();
+  await page.getByRole("link", { name: "View move job" }).click();
+  await page.reload();
+  await page.getByText(flow.recovery, { exact: true }).waitFor();
+  await page.getByRole("button", { name: "Read move job log" }).click();
+  await page.getByText(`Moved original to ${flow.recovery}`, { exact: true }).waitFor();
+});
+
+test("guided Convert hides moves when opt-in is off and handles a server refusal at confirmation", { timeout: 45_000 }, async (t) => {
+  const disabled = await conversionFollowUps(t, { allowed: false });
+  await disabled.page.getByText(/wgsextract serve --allow-destructive/).waitFor();
+  assert.equal(await disabled.moveButton.count(), 0);
+  const race = await conversionFollowUps(t);
+  race.setRefusal("busy");
+  await race.confirm();
+  await race.page.getByText(/did not start the request/).waitFor();
+  assert.equal(await race.moveButton.count(), 1);
+  race.setRefusal("destructive");
+  await race.confirm();
+  await race.page.getByText(/wgsextract serve --allow-destructive/).waitFor();
+  assert.equal(await race.moveButton.count(), 0);
+});
+
+test("a lost response to a guided move is reconciled, never submitted again", { timeout: 45_000 }, async (t) => {
+  const flow = await conversionFollowUps(t, { lostMove: true });
+  await flow.confirm();
+  await flow.page.getByText(/Don’t submit another move/).waitFor();
+  assert.equal(await flow.moveButton.count(), 0);
+  flow.revealJob();
+  await flow.page.getByRole("button", { name: "Check status" }).click();
+  await flow.page.getByText(flow.recovery, { exact: true }).waitFor();
+  assert.equal(flow.moveAttempts(), 1);
 });

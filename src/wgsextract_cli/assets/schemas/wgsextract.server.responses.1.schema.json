@@ -733,6 +733,9 @@
         "params": {
           "type": "object",
           "additionalProperties": {}
+        },
+        "destructive_allowed": {
+          "type": "boolean"
         }
       },
       "required": [

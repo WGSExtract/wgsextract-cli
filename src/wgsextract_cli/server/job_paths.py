@@ -25,14 +25,6 @@ from .operations import (
 INPUT_NAMES = ("proband", "vcf_input", "input", "inputs", "r1")
 
 
-def require_uuid4(job_id: str) -> None:
-    if not re.fullmatch(
-        r"[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}",
-        job_id,
-    ):
-        raise RequestError(400, "invalid_job_id", "Job ID must be a lowercase UUIDv4.")
-
-
 def submission_values(
     op: Operation,
     params: Mapping[str, Any],
@@ -58,6 +50,14 @@ def submission_values(
     if default_outdir and "outdir" in values and not params.get("outdir"):
         values["outdir"] = default_outdir
     return expand_paths(op, values)
+
+
+def require_uuid4(job_id: str) -> None:
+    if not re.fullmatch(
+        r"[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}",
+        job_id,
+    ):
+        raise RequestError(400, "invalid_job_id", "Job ID must be a lowercase UUIDv4.")
 
 
 def folder_key(folder: str) -> str:
