@@ -358,6 +358,10 @@ test("#1992: desktop Next authenticates catalog and job routes and refuses other
   for (const [method, route, body] of [
     ["POST", "/v1/library", {}],
     ["DELETE", "/v1/library/register"],
+    ["PATCH", `/v1/library/people/${"a".repeat(32)}`, {}],
+    ["POST", "/v1/library/people/example", {}],
+    ["POST", `/v1/library/files/${"a".repeat(64)}/remove`, {}],
+    ["GET", "/v1/library/suggest"],
     ["GET", "/v1/jobs/job-1/rerun"],
     ["POST", "/v1/jobs/job-1/retry", {}],
     ["POST", "/v1/ops/vcf/snp/../../library/register", {}],
@@ -372,7 +376,7 @@ test("#1992: desktop Next authenticates catalog and job routes and refuses other
   }
   assert.equal(upstreamRequests.length, 0);
 
-  const routes = ["/v1/ops", "/v1/ops/vcf/snp", "/v1/system", "/v1/library", "/v1/disks",
+  const routes = ["/v1/ops", "/v1/ops/vcf/snp", "/v1/system", "/v1/library", "/v1/library?include_unlisted=1", "/v1/disks",
     "/v1/browse?root=demo&path=with+spaces", "/v1/jobs?detail=1", "/v1/jobs/job-1", "/v1/jobs/job-1/log?tail=25"];
   for (const route of routes) {
     const result = await apiFetch(baseURL, route, { headers: { authorization: "Bearer not-the-cli-token", cookie: "browser=value" } });
@@ -388,6 +392,38 @@ test("#1992: desktop Next authenticates catalog and job routes and refuses other
     assert.equal(headers["x-gfc-token"], undefined);
     assert.equal(headers.cookie, undefined);
   }
+});
+
+test("#1992: authenticated library edits forward confirmation and keep the CLI's stale response", async (t) => {
+  const person = `/v1/library/people/${"a".repeat(32)}`;
+  const visibility = `/v1/library/files/${"b".repeat(64)}/visibility`;
+  const version = "c".repeat(64);
+  const { baseURL } = await bridgeServer(t, async (request, response) => {
+    let payload = "";
+    for await (const chunk of request) payload += chunk;
+    const body = payload ? JSON.parse(payload) : undefined;
+    const stale = request.url === visibility && body?.version !== version;
+    response.writeHead(stale ? 409 : 200, { "content-type": "application/json" });
+    response.end(JSON.stringify(stale ? { error: { code: "library_changed" } } : { body }));
+  });
+  const edits = [
+    [person, { version, name: "Example", note: "" }],
+    [`${person}/remove`, { version, confirmed: true }],
+    [visibility, { version, confirmed: true, listed: false }],
+    ["/v1/library/suggest", { root: "root", path: "example.vcf", id: "example" }],
+  ];
+  assert.equal((await fetch(`${baseURL}${person}`, {
+    method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(edits[0][1]),
+  })).status, 401);
+  for (const [route, body] of edits) {
+    const result = await apiFetch(baseURL, route, { body });
+    assert.equal(result.status, 200);
+    assert.deepEqual((await result.json()).body, body);
+  }
+  const stale = await apiFetch(baseURL, visibility, { body: { ...edits[2][1], version: "older" } });
+  assert.equal(stale.status, 409);
+  assert.equal((await stale.json()).error.code, "library_changed");
+  assert.equal((await apiFetch(baseURL, "/v1/library/suggest?id=example", { method: "DELETE" })).status, 200);
 });
 
 test("#1992: Next submissions stay offline before consent and keep CLI path and destructive decisions", async (t) => {
