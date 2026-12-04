@@ -4,9 +4,11 @@ import json
 import sqlite3
 from collections.abc import Sequence
 from pathlib import Path
+from urllib.parse import parse_qs, urlsplit
 
 import pytest
 
+from scripts import agent_workflow_usage
 from scripts.agent_workflow_usage import main
 
 
@@ -100,3 +102,86 @@ def test_765_rejects_duplicate_sessions_and_does_not_report_unmetered_aiu(
         main(["summarize", "--merges", "2", str(path), str(path)])
     assert failed.value.code == 2
     assert "overlapping sessions" in capsys.readouterr().err
+
+
+@pytest.mark.parametrize(
+    ("start_suffix", "end_suffix", "expected"),
+    [("", "", 2), (".500", ".500", 3)],
+)
+def test_765_default_denominator_counts_all_merges_in_the_pacific_window(
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+    monkeypatch: pytest.MonkeyPatch,
+    start_suffix: str,
+    end_suffix: str,
+    expected: int,
+) -> None:
+    db = tmp_path / "host.db"
+    begin = f"2026-03-02T00:00:00{start_suffix}-08:00"
+    end = f"2026-03-09T00:00:00{end_suffix}-07:00"
+    usage_at = "2026-03-02T08:01:00Z"
+    store(
+        db,
+        [("a", "WGSExtract/wgsextract-cli", None, usage_at)],
+        [("a", usage_at, "user", None, 90, 10, 6_000_000_000)],
+    )
+    assert main(["collect", "--store", str(db), "--start", begin, "--end", end]) == 0
+    collection = tmp_path / "host.json"
+    collection.write_text(capsys.readouterr().out, encoding="utf-8")
+
+    def search(path: str) -> bytes:
+        terms = parse_qs(urlsplit(path).query)["q"][0].split()
+        lo, hi = next(term for term in terms if term.startswith("merged:"))[7:].split(
+            ".."
+        )
+        # A feature-branch merge must count just like a merge to main.
+        activity = [
+            ("2026-03-02T07:59:59Z", "main"),
+            ("2026-03-02T08:00:00Z", "main"),
+            ("2026-03-09T06:59:59Z", "feature"),
+            ("2026-03-09T07:00:00Z", "main"),
+            ("2026-03-09T07:00:00Z", "feature"),
+        ]
+        count = sum(
+            lo <= at <= hi
+            and {"repo:WGSExtract/wgsextract-cli", "is:pr", "is:merged"}.issubset(terms)
+            and (
+                not any(term.startswith("base:") for term in terms)
+                or f"base:{base}" in terms
+            )
+            for at, base in activity
+        )
+        return json.dumps({"total_count": count, "incomplete_results": False}).encode()
+
+    monkeypatch.setattr(agent_workflow_usage, "gh_api_bytes", search)
+    assert main(["summarize", str(collection)]) == 0
+    result = json.loads(capsys.readouterr().out)
+    assert result["repo_merges"] == expected
+    assert result["roles"]["all"]["aiu_per_merge"] == 6 / expected
+
+
+def test_765_incomplete_merge_search_does_not_report_partial_cost(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    db = tmp_path / "host.db"
+    begin, end = "2026-03-02T08:00:00Z", "2026-03-09T07:00:00Z"
+    store(db, [], [])
+    assert main(["collect", "--store", str(db), "--start", begin, "--end", end]) == 0
+    collection = tmp_path / "host.json"
+    collection.write_text(capsys.readouterr().out, encoding="utf-8")
+
+    def incomplete(_: str) -> bytes:
+        return b'{"total_count": 1, "incomplete_results": true}'
+
+    monkeypatch.setattr(agent_workflow_usage, "gh_api_bytes", incomplete)
+    with pytest.raises(SystemExit) as failed:
+        main(["summarize", str(collection)])
+    assert failed.value.code == 2
+    assert "complete merge count" in capsys.readouterr().err
+
+    def unexpected(_: str) -> bytes:
+        pytest.fail("--merges should not use the network")
+
+    monkeypatch.setattr(agent_workflow_usage, "gh_api_bytes", unexpected)
+    assert main(["summarize", "--merges", "0", str(collection)]) == 0
+    assert json.loads(capsys.readouterr().out)["repo_merges"] == 0

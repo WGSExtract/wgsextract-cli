@@ -13,9 +13,13 @@ from contextlib import closing
 from datetime import datetime, timedelta, timezone
 from pathlib import Path, PurePosixPath
 from typing import TypedDict
+from urllib.parse import urlencode
+
+from scripts.ci_github import GhApiError, gh_api_bytes, gh_api_object
 
 ROLES = ("all", "root", "subagent")
-REPOSITORIES = {"wgsextract/wgsextract-cli", "theontho/wgsextract-cli"}
+REPOSITORY = "WGSExtract/wgsextract-cli"
+REPOSITORIES = {REPOSITORY.casefold(), "theontho/wgsextract-cli"}
 
 
 class Accounting(TypedDict):
@@ -116,10 +120,43 @@ def _quantile(histogram: Counter[int], fraction: float) -> int | None:
     return None
 
 
-def summarize(hosts: Sequence[Collection], merges: int) -> dict[str, object]:
+def repository_merges(start: datetime, end: datetime) -> int:
+    if end <= start:
+        raise ValueError("end must be later than start")
+
+    def ceil_second(at: datetime) -> datetime:
+        return at.replace(microsecond=0) + timedelta(seconds=bool(at.microsecond))
+
+    # GitHub's timestamp range includes both endpoints at whole-second precision.
+    first = ceil_second(start.astimezone(timezone.utc))
+    last = ceil_second(end.astimezone(timezone.utc)) - timedelta(seconds=1)
+    if first > last:
+        return 0
+    bounds = "..".join(at.isoformat().replace("+00:00", "Z") for at in (first, last))
+    query = urlencode(
+        {"q": f"repo:{REPOSITORY} is:pr is:merged merged:{bounds}", "per_page": 1}
+    )
+    response = gh_api_object(gh_api_bytes, f"search/issues?{query}")
+    count = response.get("total_count")
+    if (
+        response.get("incomplete_results") is not False
+        or type(count) is not int
+        or count < 0
+    ):
+        raise ValueError(
+            "GitHub did not return a complete merge count; retry or pass --merges"
+        )
+    return count
+
+
+def summarize(
+    hosts: Sequence[Collection], merges: int | None = None
+) -> dict[str, object]:
     """Pool identical windows against a shared repository-wide merge denominator."""
-    if not hosts or merges < 0:
-        raise ValueError("supply at least one collection and a nonnegative merge count")
+    if not hosts or (merges is not None and merges < 0):
+        raise ValueError(
+            "supply at least one collection and a nonnegative merge override"
+        )
     start, end = hosts[0]["start_utc"], hosts[0]["end_utc_exclusive"]
     seen: set[str] = set()
     for host in hosts:
@@ -130,6 +167,9 @@ def summarize(hosts: Sequence[Collection], merges: int) -> dict[str, object]:
                 "overlapping sessions across collections; refusing to double count"
             )
         seen.update(host["session_hashes"])
+
+    if merges is None:
+        merges = repository_merges(_timestamp(start), _timestamp(end))
 
     roles = {}
     for role in ROLES:
@@ -183,10 +223,13 @@ def main(argv: Sequence[str] | None = None) -> int:
         "--end", required=True, help="exclusive timestamp with UTC offset"
     )
     summary = commands.add_parser(
-        "summarize", help="pool metadata from one or more hosts"
+        "summarize",
+        help="pool host metadata and fetch the merge count from GitHub by default",
     )
     summary.add_argument(
-        "--merges", type=int, required=True, help="all repo merges in this exact window"
+        "--merges",
+        type=int,
+        help="override the all-repository merge count without accessing GitHub",
     )
     summary.add_argument("collections", type=Path, nargs="+")
     args = parser.parse_args(argv)
@@ -202,7 +245,7 @@ def main(argv: Sequence[str] | None = None) -> int:
                 args.merges,
             )
         )
-    except (OSError, sqlite3.Error, ValueError) as exc:
+    except (OSError, sqlite3.Error, GhApiError, ValueError) as exc:
         parser.exit(2, f"{parser.prog}: {exc}\n")
     print(json.dumps(result, indent=2))
     return 0

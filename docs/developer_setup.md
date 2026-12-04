@@ -645,27 +645,86 @@ Keep each change small and state how you'll verify it. Most problems show up whe
 ### Measure agent workflow cost
 
 Run the collector on each host for the same half-open interval. Use local-week
-boundaries with explicit UTC offsets and keep the output in the ignored `out/`
-directory:
+boundaries with the UTC offset at each endpoint (which can differ across a
+daylight-saving change). Keep the output in the ignored `out/` directory:
 
 ```sh
 mkdir -p out/efficiency
 python -m scripts.agent_workflow_usage collect \
   --start 2026-11-16T00:00:00-08:00 --end 2026-11-23T00:00:00-08:00 \
   > out/efficiency/host-a.json
-python -m scripts.agent_workflow_usage summarize --merges 219 \
+python -m scripts.agent_workflow_usage summarize \
   out/efficiency/host-a.json out/efficiency/host-b.json
 ```
 
-Provide the number of **all** repository PRs merged in that exact interval,
-including PRs from other hosts or people. Use the same denominator when
-reporting one host. The collector reads retained Copilot CLI SQLite accounting
-only, not prompts or transcripts. Tokens include cached prompt plus output;
-root and subagent are role proxies, not verified job titles. Record missing
-hosts or days rather than treating missing records as zero activity. Use
-`pr-coord --project wgsextract-cli report` for workflow, review and polling
-metrics; its weekly windows are UTC, so don't use an unadjusted report as a
-Pacific-week denominator.
+`summarize` uses `gh` to ask GitHub for **all** repository PRs merged in the
+collections' window, including PRs by other people and merges to feature
+branches. It sends only the repository and time bounds. To summarize offline,
+pass `--merges` with a previously verified count for those exact bounds.
+`collect` is always offline and reads retained Copilot CLI SQLite accounting,
+not prompts or transcripts. Tokens include cached prompt plus output; root
+and subagent are role proxies. Record missing hosts or days rather than
+treating missing records as zero activity.
+
+#### Operational metrics for the same Pacific week
+
+The usage script measures AIU, tokens, and prompt sizes only. The normal
+`pr-coord --project wgsextract-cli report` uses UTC weeks. To get the
+coordinator's operational metrics on the same Pacific bounds, call its
+collectors directly from a configured installation (using `pr-coord`'s
+Python). Run once on the controller with `mode=github` for review-round and
+superseded-workflow metrics, and on each measured host with `mode=polling` for
+local foreground polling tool-hours. Only the GitHub mode makes API requests.
+
+```sh
+mkdir -p out/efficiency
+mode=github
+start=2026-11-16T00:00:00-08:00
+end=2026-11-23T00:00:00-08:00
+python - "$mode" "$start" "$end" > "out/efficiency/pacific-$mode.json" <<'PY'
+import json
+import shutil
+import sys
+from datetime import datetime
+from pathlib import Path
+
+mode, start, end = sys.argv[1:]
+lo, hi = (int(datetime.fromisoformat(bound).timestamp()) for bound in (start, end))
+tool = shutil.which("pr-coord")
+if tool is None:
+    raise SystemExit("pr-coord is not installed")
+sys.path.insert(0, str(Path(tool).resolve().parent))
+from efficiency_github import GitHub
+from efficiency_local import certification, sessions
+from runtime import Project
+
+project = Project("wgsextract-cli", required=True)
+if mode == "github":
+    markers = set(project.get("certification", "busy_markers", [])) | {
+        "No available certification host", " is held by ",
+    }
+    certs, _, _ = certification(project.data / "logs", lo, hi, markers)
+    metrics = GitHub(project).collect(lo, hi, certs)
+    keys = ("merged_prs", "review_rounds_p50", "review_rounds_p90", "superseded_hosted_runs")
+    notes = []
+elif mode == "polling":
+    metrics, notes = sessions(project, lo, hi)
+    keys = ("polling_hours",)
+else:
+    raise SystemExit("use github or polling")
+print(json.dumps({"metrics": {key: metrics.get(key) for key in keys}, "notes": notes}))
+PY
+```
+
+Use the same `start` and exclusive `end` as the usage collections. The polling
+collector reads retained local tool execution events and clips completed spans
+to the interval. Keep the checkout and any repository aliases configured on
+each host. Save each host's result separately and sum the observed tool-hours
+(they can overlap); report missing traces as missing. For the per-100-merge
+rates, multiply the polling hours and the superseded hosted-run count by 100
+and divide each by the all-repository merge count from `summarize` (leave the
+rates unavailable if no PRs merged). Review percentiles include merged PRs
+with no Copilot review.
 
 ## Retire stale agent worktrees
 
