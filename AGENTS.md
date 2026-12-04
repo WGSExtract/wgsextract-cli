@@ -4,7 +4,7 @@ In general, test and run the code you write.  You are not done if all you do is 
 
 You have a large budget and a lot of time to do things correctly.  Favor 'the best practice' or 'correct' way over trying to achieve a solution quickly.  This does not mean doing something in an overly verbose way is "correct", conciseness is it's own virtue.
 
-When outputting test run results, logs, or stdout captures, **always** put them in a gitignored `out/` or `tmp/` directory (or a subdirectory within them). Never output these files to the repository root.  Make scratch or temp scripts in the `scratch/` dir.
+Use `out/` for local validation evidence and `scratch/` for one-off scripts.
 
 Do not add new environment-variable configuration. Put persistent configuration in config.toml settings, and use command-line parameters for run-specific overrides.
 Keep workstation names, private addresses and machine-specific paths in local configuration, not in the repository. Use neutral examples and describe benchmark hardware without naming individual hosts.
