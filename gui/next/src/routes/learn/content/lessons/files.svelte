@@ -1,5 +1,7 @@
 <script lang="ts">
   import ExternalLink from "../../ExternalLink.svelte";
+  import SectionHeading from "../../SectionHeading.svelte";
+  import TermLink from "../../TermLink.svelte";
 </script>
 
 <figure data-diagram="file-journey" class="v2-diagram">
@@ -92,33 +94,33 @@
     <figcaption>Original reads hold the full evidence if you reanalyse later; keep them when storage allows.</figcaption>
   </figure>
   <section class="v2-section" id="fastq" tabindex="-1">
-    <h2>FASTQ: unplaced reads straight from the sequencer</h2>
-    <p><a class="v2-term" href="#learn/glossary/fastq">FASTQ</a> (FASTA with Quality scores) holds raw DNA (deoxyribonucleic acid) reads before chromosome positions are assigned, storing each read’s name, bases and per-base quality string. Paired-end runs arrive as compressed R1 and R2 files (~30–100 GB total at 30×, such as the unassigned 2 × 38.5 GB pair in the library).</p>
+    <SectionHeading anchor="fastq" title="FASTQ: unplaced reads straight from the sequencer" />
+    <p><a class="v2-term" href="#learn/glossary/fastq">FASTQ</a> (FASTA with Quality scores) holds raw DNA (deoxyribonucleic acid) reads before chromosome positions are assigned, storing each read’s name, bases and per-base quality string. Paired-end runs arrive as compressed R1 and R2 files (~30–100 GB total at 30×; a fictional set might contain two 38.5 GB files).</p>
   </section>
   <section class="v2-section" id="alignment" tabindex="-1">
-    <h2>Alignment: placing every read on a reference map</h2>
+    <SectionHeading anchor="alignment" title="Alignment: placing every read on a reference map" />
     <p><a class="v2-term" href="#learn/glossary/align">Alignment</a> maps reads onto a reference genome using Burrows-Wheeler Aligner tools (bwa, bwa-mem2 or bwa-mem3) for short reads or minimap2 for long reads. Realigning Gordon’s 38× genome onto GRCh38 (build 38) takes hours and heavy scratch space, and reads inside near-identical repeats still keep low mapping confidence.</p>
   </section>
   <section class="v2-section" id="bam" tabindex="-1">
-    <h2>BAM &amp; CRAM: aligned reads ready to inspect</h2>
+    <SectionHeading anchor="bam" title="BAM & CRAM: aligned reads ready to inspect" />
     <p><a class="v2-term" href="#learn/glossary/bam">BAM</a> (Binary Alignment Map) stores every read with its chromosome coordinate and qualities, taking 60–100 GB at 30–38× (71.2 GB for Alex; 92.4 GB for Gordon). <a class="v2-term" href="#learn/glossary/cram">CRAM</a> (Compressed Reference-oriented Alignment Map) shrinks the same alignments to 16.8 GB on Reginald’s 31× genome by storing differences against the reference, so decoding a CRAM later requires that exact reference file.</p>
     <p>Converting BAM to CRAM is lossless unless you turn on quality binning, which permanently coarsens per-base quality scores. Verify and back up a new CRAM before deleting a source BAM.</p>
   </section>
   <section class="v2-section" id="calling" tabindex="-1">
-    <h2>Variant calling: inferring genotypes from stacked reads</h2>
+    <SectionHeading anchor="calling" title="Variant calling: inferring genotypes from stacked reads" />
     <p><a class="v2-term" href="#learn/glossary/calling">Variant callers</a> (bcftools, Genome Analysis Toolkit / GATK, DeepVariant) weigh stacked reads to infer alleles, using models matched to your sequencing platform and the copy count of X, Y and mtDNA (mitochondrial DNA). Standard callers target single-base changes and short indels; structural changes and repeat expansions need specialized callers.</p>
   </section>
   <section class="v2-section" id="vcf" tabindex="-1">
-    <h2>VCF &amp; gVCF: compact variant tables</h2>
+    <SectionHeading anchor="vcf" title="VCF & gVCF: compact variant tables" />
     <p><a class="v2-term" href="#learn/glossary/vcf">VCF</a> (Variant Call Format) drops the reads and stores only coordinates, genotypes and quality scores. Helen’s 4.9 million DeepVariant calls fit in 148 MB, at the cost of no longer having reads to realign onto newer builds. A genomic VCF (<a class="v2-term" href="#learn/glossary/gvcf">gVCF</a>) adds confidence blocks across non-variant stretches.</p>
     <p><strong>Treat any position missing from a variant-only VCF as unknown, never as reference (0/0).</strong> That site may match the reference, lack read coverage or have failed filtering. <a class="v2-link" href="#learn/variants/missing">See Helen’s example in the next lesson</a>.</p>
   </section>
   <section class="v2-section" id="indexes" tabindex="-1">
-    <h2>Sidecar index files</h2>
+    <SectionHeading anchor="indexes" title="Sidecar index files" />
     <p>An <a class="v2-term" href="#learn/glossary/index">index</a> (<code>.bai</code>/<code>.csi</code> for BAM, <code>.crai</code> for CRAM, <code>.tbi</code>/<code>.csi</code> for compressed VCF, <code>.fai</code> for FASTA) maps coordinates to file offsets so tools can jump straight to a gene without scanning the whole file. Keep each index beside its data file (Alex’s BAM is waiting on a missing index) and rebuild it if the file changes. Multi-gigabyte aligner indexes live separately in the reference library.</p>
   </section>
   <section class="v2-section" id="reference" tabindex="-1">
-    <h2>What to archive</h2>
+    <SectionHeading anchor="reference" title="What to archive" />
     <ul>
       <li>Your BAM, CRAM or FASTQ if storage allows, since newer callers and lineage updates go back to the reads.</li>
       <li>The exact <a class="v2-term" href="#learn/glossary/fasta">FASTA</a> (FAST-All) bundle name and checksum (~3 GB uncompressed) needed to decode any CRAM.</li>
@@ -127,17 +129,17 @@
     <p>Sorting or realigning a 70–90 GB genome also needs generous temporary space on an SSD (solid-state drive) while the job runs.</p>
   </section>
   <section class="v2-section" id="kits" tabindex="-1">
-    <h2>Exporting consumer DNA-test files</h2>
+    <SectionHeading anchor="kits" title="Exporting consumer DNA-test files" />
     <p>A consumer <a class="v2-term" href="#learn/glossary/kit">DNA-test file</a> (~25 MB) lists genotypes at ~600,000 fixed chip markers. WGS Extract can export compatible 23andMe, AncestryDNA, MyHeritage and FamilyTreeDNA files from sequencing data, leaving uncovered sites blank. Conversion only goes one way: you cannot reconstruct whole-genome reads from a chip file. Before uploading an export to a matching site, read <a class="v2-link" href="#learn/privacy/sharing">Privacy &amp; sharing</a>, since upload rules vary by service.</p>
   </section>
   <section class="v2-section" id="computing" tabindex="-1">
-    <h2>Hardware and software dependencies</h2>
+    <SectionHeading anchor="computing" title="Hardware and software dependencies" />
     <p>Heavy runs lean on <a class="v2-term" href="#learn/glossary/cpu">CPU</a> (central processing unit) threads, fast disk and 16–32+ GB of <a class="v2-term" href="#learn/glossary/ram">RAM</a> (random-access memory). A <a class="v2-term" href="#learn/glossary/gpu">GPU</a> (graphics processing unit) helps only tools built for it. The default Windows x86-64 Pixi environment includes wgse-bwa. It uses NVIDIA CUDA automatically if the driver, RAM and Windows commit checks pass; otherwise it runs on CPU. Use <code>--no-prefer-native-gpu</code> (or <code>prefer_native_gpu = false</code> in <code>config.toml</code>) to force CPU. Parabricks is a separate Linux/Docker option.</p>
     <p>WGS Extract checks for tools before starting. <a class="v2-link" href="/classic/">Open Classic</a> to see what’s installed and manage optional <a class="v2-term" href="#learn/glossary/pixi">Pixi environments</a>.</p>
   </section>
-  <aside class="v2-sheet v2-sheet__pad v2-section">
-    <h2>Try it</h2>
-    <p>Open <ExternalLink href="https://wgse.bio/wgsextract-cli/docs/fastq-archive.html">Convert</ExternalLink> to compare BAM and CRAM sizes or <ExternalLink href="https://wgse.bio/wgsextract-cli/docs/variants.html">Call variants</ExternalLink> to inspect caller inputs before choosing a file.</p>
+  <aside class="v2-sheet v2-sheet__pad v2-section" id="try-it" tabindex="-1">
+    <SectionHeading anchor="try-it" title="Try it" />
+    <p>Open <a class="v2-link" href="#convert">Convert</a> to see which formats you can make from a BAM or <TermLink term="cram" />, or open <a class="v2-link" href="#tools/call-variants">Variant calling</a> to inspect caller inputs.</p>
     <h2>Key terms</h2>
     <div class="v2-lesson__terms"><a class="v2-link" href="#learn/glossary/fastq">FASTQ</a><a class="v2-link" href="#learn/glossary/bam">BAM</a><a class="v2-link" href="#learn/glossary/cram">CRAM</a><a class="v2-link" href="#learn/glossary/vcf">VCF</a><a class="v2-link" href="#learn/glossary/index">Index</a></div>
     <h2>Further reading</h2>

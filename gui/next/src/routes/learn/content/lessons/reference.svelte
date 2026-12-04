@@ -1,13 +1,14 @@
 <script lang="ts">
   import ExternalLink from "../../ExternalLink.svelte";
+  import SectionHeading from "../../SectionHeading.svelte";
 </script>
 
 <section class="v2-section" id="reference" tabindex="-1">
-    <h2>A shared coordinate grid for human DNA</h2>
+    <SectionHeading anchor="reference" title="A shared coordinate grid for human DNA" />
     <p>A <a class="v2-term" href="#learn/glossary/reference">reference genome</a> stores standard chromosome sequences in a FASTA (FAST-All) file so labs and databases share one DNA (deoxyribonucleic acid) coordinate grid. Because it is stitched together from a small group of volunteer donors, reads from personal insertions or hyper-variable immune regions may have nowhere clean to map.</p>
   </section>
   <section class="v2-section" id="builds" tabindex="-1">
-    <h2>Major human assemblies: GRCh37, GRCh38 and T2T-CHM13</h2>
+    <SectionHeading anchor="builds" title="Major human assemblies: GRCh37, GRCh38 and T2T-CHM13" />
     <ul>
       <li><a class="v2-term" href="#learn/glossary/grch37">GRCh37</a> (Genome Reference Consortium human build 37, 2009) is used by consumer kits like Alex’s 23andMe file and older alignments like Gordon’s BAM (Binary Alignment Map). The University of California, Santa Cruz (UCSC) <code>hg19</code> build uses the same autosomal coordinates, but adds <code>chr</code> prefixes and uses a different mitochondrial sequence.</li>
       <li><a class="v2-term" href="#learn/glossary/grch38">GRCh38</a> (build 38, 2013) closed hundreds of gaps, added alternate versions of variable regions and backs current clinical tools; Reginald’s CRAM (Compressed Reference-oriented Alignment Map) and Helen’s VCF (Variant Call Format) both use GRCh38.</li>
@@ -16,7 +17,7 @@
     <p>Choose the assembly that matches the callers and databases you plan to use. Renaming chromosome <code>1</code> to <code>chr1</code> only changes contig names; it never converts coordinates between builds.</p>
   </section>
   <section class="v2-section" id="coordinates" tabindex="-1">
-    <h2>Coordinate shifts and 0-based vs 1-based files</h2>
+    <SectionHeading anchor="coordinates" title="Coordinate shifts and 0-based vs 1-based files" />
     <p>Closing gaps between GRCh37 and GRCh38 shifted millions of downstream coordinates, so comparing Gordon’s GRCh37 file directly against Reginald’s GRCh38 file by position number lands on different DNA.</p>
     <p>Formats also count differently inside one build: VCF starts at 1, whereas Browser Extensible Data (<a class="v2-term" href="#learn/glossary/bed">BED</a>) starts at 0 and stops before the end number (BED <code>0 100</code> equals VCF bases 1–100).</p>
     <figure data-diagram="reference-builds" class="v2-diagram">
@@ -84,17 +85,17 @@
   </figure>
   </section>
   <section class="v2-section" id="liftover" tabindex="-1">
-    <h2>Coordinate liftover versus realigning the reads</h2>
+    <SectionHeading anchor="liftover" title="Coordinate liftover versus realigning the reads" />
     <p><a class="v2-term" href="#learn/glossary/liftover">Liftover</a> translates VCF or chip coordinates between builds in minutes using a directional <a class="v2-term" href="#learn/glossary/chain">chain file</a>, but sites in reworked patches can fail to map or flip strands. Realigning the original reads (the job running on Gordon’s BAM) takes hours and places reads onto new sequence and decoys directly.</p>
   </section>
   <section class="v2-section" id="cram" tabindex="-1">
-    <h2>Why CRAM needs the exact reference bundle</h2>
+    <SectionHeading anchor="cram" title="Why CRAM needs the exact reference bundle" />
     <p><a class="v2-term" href="#learn/glossary/cram">CRAM</a> omits bases matching the reference and checks an MD5 (Message-Digest Algorithm 5) checksum per chromosome before decoding, halting immediately if handed the wrong FASTA.</p>
     <p>Several distinct bundles share the “GRCh38” name, including <a class="v2-term" href="#learn/glossary/hs38">hs38</a>, <code>hs38d1</code> (needed by Alex’s BAM) and <code>hs38DH</code>, just as GRCh37 pipelines use <a class="v2-term" href="#learn/glossary/hs37d5">hs37d5</a> (Gordon’s BAM). Each bundle adds its own <a class="v2-term" href="#learn/glossary/decoy">decoy</a> contigs to catch stray reads. Record the exact bundle name or checksum with any CRAM, and check the file header when a filename is vague.</p>
   </section>
-  <aside class="v2-sheet v2-sheet__pad v2-section">
-    <h2>Try it</h2>
-    <p>Browse <ExternalLink href="https://wgse.bio/wgsextract-cli/app/docs/reference-data.html">Reference data</ExternalLink> to compare <code>hs37d5</code>, <code>hs38</code> and <code>hs38d1</code>, or open <ExternalLink href="https://wgse.bio/wgsextract-cli/app/docs/advanced-analysis.html">Align reads</ExternalLink>.</p>
+  <aside class="v2-sheet v2-sheet__pad v2-section" id="try-it" tabindex="-1">
+    <SectionHeading anchor="try-it" title="Try it" />
+    <p>Browse <a class="v2-link" href="#references">Reference data</a> to compare <code>hs37d5</code>, <code>hs38</code> and <code>hs38d1</code>, or see what is needed to <a class="v2-link" href="#tools/align">align FASTQ reads</a>.</p>
     <h2>Key terms</h2>
     <div class="v2-lesson__terms"><a class="v2-link" href="#learn/glossary/build">Build</a><a class="v2-link" href="#learn/glossary/t2t">T2T</a><a class="v2-link" href="#learn/glossary/liftover">Liftover</a><a class="v2-link" href="#learn/glossary/chain">Chain file</a></div>
     <h2>Further reading</h2>

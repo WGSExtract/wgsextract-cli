@@ -1,59 +1,131 @@
+<script module lang="ts">
+  import { SvelteMap } from "svelte/reactivity";
+
+  const scrollPositions = new SvelteMap<string, number>();
+</script>
+
 <script lang="ts">
-  import { tick, type Component } from "svelte";
+  import { setContext, tick, untrack, type Component } from "svelte";
   import { ChevronLeft, ChevronRight } from "@lucide/svelte";
   import Index from "./Index.svelte";
   import Glossary from "./Glossary.svelte";
   import { lessons } from "./content/lessons.ts";
-  import { learnHref } from "./routes.ts";
+  import { learnHref, lessonPage } from "./routes.ts";
   import { text } from "./text.ts";
   import "./learn.css";
   import "./diagrams.css";
 
-  let { page, anchor }: { page: string; anchor?: string } = $props();
+  let { page, anchor, restoreScroll }: { page: string; anchor?: string; restoreScroll: boolean } = $props();
   const bodies = import.meta.glob<Component>("./content/lessons/*.svelte", { import: "default", eager: true });
   const index = $derived(lessons.findIndex((entry) => entry.id === page));
   const lesson = $derived(lessons[index]);
   const previous = $derived(lessons[index - 1]);
   const next = $derived(lessons[index + 1]);
   const Body = $derived(lesson && bodies[`./content/lessons/${lesson.id}.svelte`]);
+  setContext(lessonPage, () => page);
   let root: HTMLDivElement;
-  let clickedHash = "";
-  let first = true;
-  $effect(() => {
+  let glossaryQuery = $state("");
+
+  type Visit = { hash: string; id: string };
+  type ReadingPosition = { hash: string; href: string; entryId?: string; linkIndex: number; top?: number; glossaryQuery: string };
+
+  $effect.pre(() => {
     const id = targetFor(page, anchor);
-    const scroll = first || clickedHash === location.hash;
-    // Let the browser restore the previous reading position on Back or Forward.
-    first = false;
-    clickedHash = "";
+    const hash = location.hash;
+    const entry: { learnVisit?: Visit; learnPosition?: ReadingPosition } | null = history.state;
+    const { learnVisit: knownVisit, learnPosition: savedPosition, ...otherState } = entry ?? {};
+    const visit = knownVisit?.hash === hash ? knownVisit : { hash, id: crypto.getRandomValues(new Uint32Array(2)).join("-") };
+    const restoring = restoreScroll;
+    const position = restoring && savedPosition?.hash === hash ? savedPosition : undefined;
+    // Keep the link and search for future traversals, but use the departure offset only once.
+    if (visit !== knownVisit || (savedPosition && (!position || position.top !== undefined))) {
+      history.replaceState({
+        ...otherState, learnVisit: visit,
+        ...(position && { learnPosition: { ...position, top: undefined } }),
+      }, "");
+    }
+    const lastTop = restoring ? untrack(() => scrollPositions.get(visit.id)) ?? position?.top : undefined;
+    glossaryQuery = position?.glossaryQuery ?? "";
+    const rememberScroll = (event?: Event) => {
+      const currentVisit: Visit | undefined = history.state?.learnVisit;
+      // On popstate the URL has changed, but native scroll restoration has not run yet.
+      if (currentVisit?.id === visit.id || (event?.type === "popstate" && currentVisit?.hash === location.hash)) {
+        scrollPositions.set(visit.id, window.scrollY);
+      }
+    };
     let active = true;
     void tick().then(() => {
-      if (active) focusTarget(id, scroll);
+      if (!active) return;
+      if (position) {
+        const origin = linksTo(position.href, position.entryId)[position.linkIndex];
+        (origin ?? target(id))?.focus({ preventScroll: true });
+      } else {
+        focusTarget(id, !restoring);
+      }
+      // Native restoration may have been clamped by the outgoing page's height.
+      if (lastTop !== undefined) window.scrollTo(0, lastTop);
+      rememberScroll();
+      window.addEventListener("scroll", rememberScroll, { passive: true });
+      window.addEventListener("popstate", rememberScroll);
     });
-    return () => { active = false; };
+    return () => {
+      active = false;
+      window.removeEventListener("scroll", rememberScroll);
+      window.removeEventListener("popstate", rememberScroll);
+    };
   });
 
   function targetFor(page: string, anchor?: string) {
     return page === "glossary" ? (anchor ? `term-${anchor}` : "learn-glossary") : anchor;
   }
 
-  function focusTarget(id: string | undefined, scroll: boolean) {
-    const element = (id && root.querySelector<HTMLElement>(`#${CSS.escape(id)}`))
+  function target(id?: string) {
+    return (id && root.querySelector<HTMLElement>(`#${CSS.escape(id)}`))
+      || (page === "glossary" && root.querySelector<HTMLElement>("#learn-glossary"))
       || root.querySelector<HTMLElement>("h1");
+  }
+
+  function focusTarget(id: string | undefined, scroll = true) {
+    const element = target(id);
     element?.focus({ preventScroll: true });
     if (!scroll) return;
-    if (id && element?.id === id) element.scrollIntoView();
+    if (element?.id) element.scrollIntoView();
     else window.scrollTo(0, 0);
+  }
+
+  function linksTo(href: string, entryId?: string) {
+    const scope = entryId ? root.querySelector(`#${CSS.escape(entryId)}`) : root;
+    return Array.from(scope?.querySelectorAll<HTMLAnchorElement>("a[href]") ?? [])
+      .filter((link) => link.getAttribute("href") === href);
+  }
+
+  function updateGlossaryQuery(query: string) {
+    glossaryQuery = query;
+    const state = history.state;
+    const position: ReadingPosition | undefined = state?.learnPosition;
+    if (position?.hash === location.hash && position.glossaryQuery !== query) {
+      history.replaceState({ ...state, learnPosition: { ...position, glossaryQuery: query } }, "");
+    }
   }
 
   function handleLink(event: MouseEvent) {
     if (event.defaultPrevented || event.button || event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
-    const href = event.target instanceof Element ? event.target.closest("a")?.getAttribute("href") : null;
-    if (!href || !(href === "#learn" || href.startsWith("#learn/"))) return;
+    const link = event.target instanceof Element ? event.target.closest("a") : null;
+    const href = link?.getAttribute("href");
+    if (!link || !href?.startsWith("#")) return;
     if (href === location.hash) {
       event.preventDefault();
-      focusTarget(targetFor(page, anchor), true);
-    } else {
-      clickedHash = href;
+      focusTarget(targetFor(page, anchor));
+    } else if (root.contains(link)) {
+      // The article may no longer be mounted when native history restores scrolling.
+      const top = window.scrollY;
+      const entryId = link.closest("article[id]")?.id;
+      const position: ReadingPosition = {
+        hash: location.hash, href, entryId, linkIndex: linksTo(href, entryId).indexOf(link), top, glossaryQuery,
+      };
+      const visit: Visit | undefined = history.state?.learnVisit;
+      if (visit) scrollPositions.set(visit.id, top);
+      history.replaceState({ ...history.state, learnPosition: position }, "");
     }
   }
 </script>
@@ -63,7 +135,7 @@
 <div class="learn" bind:this={root}>
   {#if page === "index" || page === "glossary"}
     <Index />
-    <Glossary anchor={page === "glossary" ? anchor : undefined} />
+    <Glossary anchor={page === "glossary" ? anchor : undefined} bind:query={() => glossaryQuery, updateGlossaryQuery} />
     <nav class="v2-lesson__nav" aria-label={text.lessonNav}>
       <a class="v2-link" href="#library" rel="prev"><ChevronLeft size={14} aria-hidden="true" />Back to your library</a>
       <a class="v2-link" href={learnHref("dna")} rel="next">Start: DNA &amp; genomes<ChevronRight size={14} aria-hidden="true" /></a>
@@ -75,6 +147,7 @@
           <a class="v2-link v2-small" href={learnHref()}>{text.title}</a>
           <h1 tabindex="-1">{lesson.title}</h1>
           <p class="v2-head__sub">{lesson.intro}</p>
+          <p class="v2-small v2-muted">{text.exampleNote}</p>
         </div>
       </header>
       {#key page}
