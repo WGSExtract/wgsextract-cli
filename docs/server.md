@@ -204,7 +204,8 @@ resolved `library` directory) for compatible catalog reference transfers. A
 numeric install selector reports its resolved code here, while retries keep the
 original single-mirror selector. The server resolves this metadata once when
 admitting or recovering a job, and omits it if the saved path cannot be
-resolved within its allowed roots. Jobs listings use the cached metadata. Next
+resolved within its allowed roots. A new destination can be resolved from its
+nearest existing directory. Jobs listings use the cached metadata. Next
 matches those fields against the current inventory to resume a saved attempt
 with `rerun_of`; a partial file with no matching job uses the standalone
 catalog consent flow.

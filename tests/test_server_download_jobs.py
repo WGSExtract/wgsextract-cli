@@ -370,16 +370,19 @@ def test_2060_download_uses_config_edits_without_restarting_server(
 @pytest.mark.parametrize(
     ("selector", "use_fasta"),
     [("tiny", False), ("1", True)],
-    ids=["code-and-library", "index-and-fasta"],
+    ids=["code-and-new-library", "index-and-fasta"],
 )
 def test_2002_stopped_download_requires_new_consent_and_resumes_partial(
     tmp_path, reference_archive, monkeypatch, selector, use_fasta
 ):
-    ref = tmp_path
+    library = tmp_path if use_fasta else tmp_path / "new" / "library"
+    ref = library
     if use_fasta:
-        ref = tmp_path / "genomes" / "local.fa"
+        ref = library / "genomes" / "local.fa"
         ref.parent.mkdir()
         ref.write_text(">local\nACGT\n", encoding="utf-8")
+    else:
+        assert not library.exists()
     with serving() as source, serving() as mirror:
         entry = _genome(source, "tiny", data=reference_archive)
         catalog = [entry, _genome(mirror, "tiny", data=reference_archive)]
@@ -391,7 +394,7 @@ def test_2002_stopped_download_requires_new_consent_and_resumes_partial(
         started, release = _pause(source, path)
         with _serve(
             tmp_path,
-            [tmp_path],
+            [library],
             worker_command=_worker(catalog),
             allow_large_download=True,
         ) as client:
@@ -420,10 +423,10 @@ def test_2002_stopped_download_requires_new_consent_and_resumes_partial(
                     assert running["id"] == job["id"] and running["status"] == "running"
                     assert running["reference_download"] == {
                         "code": "tiny",
-                        "library": str(tmp_path),
+                        "library": str(library),
                     }
 
-                partial = tmp_path / "genomes" / "tiny.fa.gz.partial"
+                partial = library / "genomes" / "tiny.fa.gz.partial"
                 deadline = time.monotonic() + 5
                 while (
                     not partial.exists() or not partial.stat().st_size
@@ -445,7 +448,7 @@ def test_2002_stopped_download_requires_new_consent_and_resumes_partial(
             stopped = next(row for row in snapshot["jobs"] if row["id"] == job["id"])
             assert stopped["reference_download"] == {
                 "code": "tiny",
-                "library": str(tmp_path),
+                "library": str(library),
             }
 
             before = list(source.requests)
@@ -484,7 +487,7 @@ def test_2002_stopped_download_requires_new_consent_and_resumes_partial(
             assert completed["status"] == "succeeded"
             assert completed["params"]["install"] == selector
             assert completed["params"]["ref"] == str(ref)
-            assert (tmp_path / "genomes" / "tiny.fa.gz.fai").is_file()
+            assert (library / "genomes" / "tiny.fa.gz.fai").is_file()
             assert not partial.exists()
             assert f"bytes={kept}-" in source.gets()
             transfers = [
@@ -501,7 +504,9 @@ def test_2002_stopped_download_requires_new_consent_and_resumes_partial(
             assert transfers[-1]["eta_s"] == 0
 
 
-@pytest.mark.parametrize("reason", ["readable", "permissions", "outside-roots"])
+@pytest.mark.parametrize(
+    "reason", ["readable", "permissions", "outside-roots", "not-a-directory"]
+)
 def test_2067_saved_reference_restores_only_available_metadata_without_breaking_jobs(
     tmp_path: Path, reason: str
 ) -> None:
@@ -510,9 +515,12 @@ def test_2067_saved_reference_restores_only_available_metadata_without_breaking_
     parent = (
         tmp_path / "outside" if reason == "outside-roots" else allowed
     ) / "genomes"
-    parent.mkdir(parents=True)
     fasta = parent / "saved.fa"
-    fasta.write_text(">local\nACGT\n", encoding="utf-8")
+    if reason == "not-a-directory":
+        parent.write_text("not a directory\n", encoding="utf-8")
+    else:
+        parent.mkdir(parents=True)
+        fasta.write_text(">local\nACGT\n", encoding="utf-8")
     saved = Job(
         id="saved-reference",
         op="ref/library",
