@@ -44,7 +44,7 @@
   const recipe = $derived(recipeFor(op, slug));
   const dryRunAvailable = $derived(recipe?.dryRun && operation?.params.properties.dry_run
     && fieldType(operation.params.properties.dry_run) === "boolean");
-  const rows = $derived(operation ? resolveRows(operation.params, recipe).filter(({ name }) => name !== "dry_run" || !dryRunAvailable) : []);
+  const rows = $derived(operation ? resolveRows(operation.params, recipe, op).filter(({ name }) => name !== "dry_run" || !dryRunAvailable) : []);
   const busy = $derived(phase !== "idle" || Boolean(pending));
   const primary = $derived(operation ? primaryInputs(op, operation.params)
     .filter(({ name }) => op !== "vcf/trio" || name === "proband") : []);
@@ -83,7 +83,8 @@
   const showSource = $derived(hasSourceError || (sourceEditing ?? !source));
   const outdir = $derived(drafts.outdir || drafts.output);
   const output = $derived((recipe?.output ?? "Operation output") +
-    (drafts.reference_evidence === "gvcf" ? " · reference evidence (gVCF)" : ""));
+    (drafts.reference_evidence !== "gvcf" ? "" : op === "vcf/call"
+      ? " · SNPs and indels in a gVCF" : " · reference evidence (gVCF)"));
   const combined = $derived(op === scoresOp && slug === "scores");
   const scoreTracks = $derived(combined && typeof drafts.annotations === "string" ? drafts.annotations.split(",").filter(Boolean) : []);
   const offlineData = $derived(op !== "vcf/acmg" && (op.startsWith("vep/") || op.startsWith("vcf/") || ["align", "realign"].includes(op)));
@@ -398,7 +399,9 @@
         {#each essentials as field (field.name)}
           {#if field.name === "region" && regionChooser}
             <div class="region-row">
-              <div><strong id="tool-field-region-label">Region</strong><small id="tool-field-region-help">{field.presentation?.help ?? "Choose which part of the genome to use."}</small></div>
+              <div><strong id="tool-field-region-label">Region</strong><small id="tool-field-region-help">
+                {field.presentation?.help ?? field.schema["x-ui-help"] ?? field.schema.description ?? "Choose which part of the genome to use."}
+              </small></div>
               <RegionChoice id="tool-field-region" description="tool-field-region-help" region={drafts.region}
                 gene={regionGene ? drafts.gene ?? "" : undefined} mode={regionMode} {allowWhole} error={errors[regionMode === "gene" ? "gene" : "region"]}
                 choose={chooseRegion} disabled={busy} {update} />

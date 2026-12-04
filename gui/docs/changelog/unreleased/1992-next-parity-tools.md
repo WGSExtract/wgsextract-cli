@@ -7,3 +7,5 @@
 - Restricted scopes require an explicit region or gene, and switching scopes
   requires a fresh input check. A dry-run receipt no longer hides the real
   Start action.
+- Detailed Coverage switches between depth bands and BED targets without
+  sending both options together.

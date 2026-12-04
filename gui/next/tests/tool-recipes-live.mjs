@@ -5,6 +5,8 @@ import { catalog } from "../src/tools/catalog.ts";
 import { recipeFor, resolveRows, scoresOp } from "../src/tools/recipes.ts";
 import { fieldType } from "../src/tools/schema.ts";
 
+const caveat = /\b(?:can change|restrict(?:s|ed|ing)?|also writ(?:e|es|ing)|overrid(?:e|es|ing)|deprecated|ignored)\b/i;
+
 // Use the CLI interpreter, and optionally pass an isolated desktop URL to check its wire schema too.
 const cli = `
 import json
@@ -83,9 +85,11 @@ test("every Tools recipe uses the CLI’s schema, field types and accepted choic
         assert.ok(!names.has(name), `${op}.${name} is listed twice`);
         names.add(name);
       }
-      for (const { name, schema, presentation, advanced } of resolveRows(params, recipe)) {
-        if (advanced) continue;
+      for (const { name, schema, presentation, advanced } of resolveRows(params, recipe, op)) {
         const key = `${op}.${name}`;
+        if (presentation?.label && caveat.test(`${schema.description ?? ""} ${schema["x-ui-help"] ?? ""}`))
+          assert.ok(presentation.help?.trim(), `${key} needs recipe help that preserves the schema caveat`);
+        if (advanced) continue;
         assert.ok(presentation?.label, `${key} needs a main-row label`);
         if (presentation.control === "switch") assert.equal(fieldType(schema), "boolean", key);
         if (presentation.control === "segments") {

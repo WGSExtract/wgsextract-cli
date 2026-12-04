@@ -50,7 +50,7 @@ export function trioErrors(drafts: Record<string, Draft>): Record<string, string
   return errors;
 }
 
-export function resolveRows(schema: InputSchema, recipe?: Recipe) {
+export function resolveRows(schema: InputSchema, recipe?: Recipe, op?: string) {
   const all = groupedFields(schema).flatMap(({ fields }) => fields).filter(({ name }) => !offlineFields.has(name));
   const rows = new Map(recipe?.rows.map((entry) => typeof entry === "string" ? [entry, { name: entry }] : [entry.name, entry]));
   return [
@@ -60,7 +60,7 @@ export function resolveRows(schema: InputSchema, recipe?: Recipe) {
     const row = rows.get(field.name);
     const copy = row || field.required || (recipe && sourceNames.has(field.name))
       || recipe?.sourceRoles?.[field.name] || (recipe?.sourceRoles && /^(proband|mother|father)_sample$/.test(field.name))
-      ? withRecipeCopy(row ?? { name: field.name }) : undefined;
+      ? withRecipeCopy(row ?? { name: field.name }, op) : undefined;
     const type = fieldType(field.schema);
     const count = field.schema.enum?.filter((value) => typeof value === "string").length ?? 0;
     const control = row?.control ?? (row && type === "boolean" && typeof field.schema.default === "boolean" ? "switch"
@@ -98,7 +98,7 @@ export function listValue(field: Field, value?: Draft) {
 export function recipeErrors(op: string, slug: string, schema: InputSchema, drafts: Record<string, Draft>) {
   const errors: Record<string, string> = {};
   const recipe = recipeFor(op, slug);
-  for (const field of resolveRows(schema, recipe)) {
+  for (const field of resolveRows(schema, recipe, op)) {
     const control = field.presentation?.control;
     if (control !== "checklist" && control !== "ordered") continue;
     if ((field.required || field.name === "annotations" || Object.hasOwn(drafts, field.name))

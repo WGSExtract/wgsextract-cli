@@ -235,6 +235,39 @@ test("#2074: switching an exclusive option leaves other groups intact", { timeou
   await page.getByText(/Cleared Use calls only.*Assume reference/).waitFor();
 });
 
+test("#2089: choosing a coverage mode clears the other mode and preserves schema help", { timeout: 45_000 }, async (t) => {
+  const url = await startPreview(t);
+  const page = await (await openBrowser(t)).newPage();
+  await page.route("**/v1/ops/info/calculate-coverage", (route) => route.fulfill({ json: {
+    op: "info/calculate-coverage", params: {
+      "x-ui-input-alternatives": [[["with_bins"], ["bins"], ["by"]]],
+      required: ["input"],
+      properties: {
+        input: { type: "string", format: "path" },
+        with_bins: { type: "boolean", default: false },
+        by: { type: "string", format: "path" },
+        table_format: { type: "string", enum: ["tsv", "parquet"], description: "File format for saved coverage summaries." },
+      },
+    },
+  } }));
+  await page.route("**/v1/estimate", (route) => route.fulfill({ json: { ready: true, diagnostics: [], steps: [], uncertainty: [] } }));
+  await page.goto(`${url}/next/#tools/coverage`);
+  await page.getByText("File format for saved coverage summaries.").waitFor();
+  await page.getByRole("textbox", { name: "Input file" }).fill("/fixture/reads.bam");
+  const bands = page.getByRole("checkbox", { name: "Depth bands" });
+  const targets = page.getByRole("textbox", { name: "Target regions (BED)" });
+  await bands.check();
+  await targets.fill("/fixture/targets.bed");
+  assert.equal(await bands.isChecked(), false);
+  await bands.check();
+  assert.equal(await targets.inputValue(), "");
+  const request = page.waitForRequest((request) => request.url().endsWith("/v1/estimate") && request.method() === "POST");
+  await page.getByRole("button", { name: "Check inputs", exact: true }).click();
+  const { params } = (await request).postDataJSON();
+  assert.equal(params.with_bins, true);
+  assert.equal("by" in params, false);
+});
+
 test("#2089: a restricted region invalidates the previous check and cannot run empty", { timeout: 45_000 }, async (t) => {
   const url = await startPreview(t);
   const page = await (await openBrowser(t)).newPage();

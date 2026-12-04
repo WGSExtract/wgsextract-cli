@@ -47,6 +47,7 @@ const alignmentFormat = segments("format", "Output", [choice("BAM", "BAM"), choi
   "CRAM needs the exact reference to open again.");
 const tableFormat = segments("table_format", "Table format", [choice("tsv", "TSV"), choice("parquet", "Parquet")]);
 const region = field("region", "Region", "Leave blank for the whole input, or enter coordinates such as chr1:101–200.");
+const panelRegion = field("region", "Region", "Choose coordinates such as chr1:101-200. If you also use a panel, the region restricts which parts of it are included.");
 const ref = field("ref", "Reference", "Use a matching local FASTA or the reference library.");
 const targetReference = field("ref", "Target reference", "Choose an installed FASTA or browse an allowed folder.");
 const aligner = field("aligner", "Aligner", "Auto chooses a local aligner for the read type and reference.");
@@ -126,7 +127,10 @@ export const recipes: Readonly<Record<CatalogOperation, Recipe>> = {
       choice("snp", "SNPs", "Single-letter changes."), choice("indel", "Indels", "Small insertions and deletions."),
       choice("sv", "Structural variants", "Larger changes such as deletions or rearrangements."),
       choice("cnv", "Copy-number changes", "Gains and losses inferred from sequencing evidence."),
-    ] }, region, evidence, toggle("merge", "One merged VCF", "Combine selected variant types in one output.")],
+    ] }, region, segments("reference_evidence", "Small-variant output", [
+      choice("none", "Variant VCFs"), choice("gvcf", "gVCF for SNPs and indels"),
+    ], "A gVCF adds reference evidence and replaces the separate SNP and indel VCFs."),
+    toggle("merge", "One merged VCF", "Combine selected variant types in one output instead of writing a VCF for each type.")],
   },
   "vcf/deepvariant": {
     action: "Start DeepVariant", output: "Small-variant calls (VCF)", topic: "variants", dryRun: true,
@@ -159,7 +163,7 @@ export const recipes: Readonly<Record<CatalogOperation, Recipe>> = {
     rows: [{ ...tableFormat, label: "Format" },
       toggle("no_sqlite", "Only the table", "Skip building the SQLite index used by the in-app reader."),
       field("sample", "VCF sample", "Choose the exact column name when there is more than one sample."),
-      region, field("gene", "Gene")],
+      panelRegion, field("gene", "Gene")],
   },
   report: {
     action: "Make the report", output: "Personal report and evidence tables", topic: "health",
@@ -218,7 +222,7 @@ export const recipes: Readonly<Record<CatalogOperation, Recipe>> = {
     summary: "Add reported ClinVar classifications and supporting evidence to a copy of your VCF.",
     topic: "health", caveat: "Not a diagnosis. ClinVar entries can disagree or be out of date.",
   },
-  "vcf/cnv": recipe("Call copy-number changes", "Copy-number calls (VCF)", "Read depth gives evidence for extra or missing copies. The baseline and reference affect the calls.", region, field("ploidy", "Baseline copies"), field("map", "Mappability map")),
+  "vcf/cnv": recipe("Call copy-number changes", "Copy-number calls (VCF)", "Read depth gives evidence for extra or missing copies. The baseline and reference affect the calls.", region, field("ploidy", "Baseline copies")),
   "analyze/comprehensive": {
     ...recipe("Start sample analysis", "Sample analysis results", "A pipeline combines separate tools and their records. Consult each result’s method and warnings.", "vcf_inputs", "sample", "skip_calling"),
     title: "Sample analysis recipe", dryRun: true,
@@ -236,7 +240,8 @@ export const recipes: Readonly<Record<CatalogOperation, Recipe>> = {
   "info/coverage-sample": recipe("Estimate coverage", "Sampled coverage estimate", "Sampled windows give a quick estimate and can miss local gaps. Use detailed coverage for an interval-level view.", region, tableFormat),
   "info/calculate-coverage": {
     ...recipe("Calculate coverage", "Coverage table", "Depth counts reads supporting positions; breadth measures how much of a target is covered.",
-      "with_bins", region, "by", field("min_depth", "Depth threshold for targets", "Flag targets whose average coverage is below this many reads."), tableFormat),
+      "with_bins", field("region", "Region", "Use the whole alignment or enter a region that contains all your BED targets."),
+      "by", field("min_depth", "Depth threshold for targets", "Flag targets whose average coverage is below this many reads."), tableFormat),
     summary: "Measure how deeply and how evenly reads cover the genome or a set of targets.",
   },
   "raw/to-fasta": recipe("Encode diploid FASTA", "Diploid consensus FASTA", "The diploid encoding retains both alleles where represented. It is not a standard phased assembly.", "output", region, "sample", "uncalled", "compress"),
@@ -245,7 +250,7 @@ export const recipes: Readonly<Record<CatalogOperation, Recipe>> = {
   "bam/identify": recipe("Identify reference", "Reference identity evidence", "An exact reference match needs verified sequence evidence; a build label alone does not establish an alias."),
   "fastq/info": recipe("Inspect FASTQ", "FASTQ file facts", "Read counts and length summaries describe what is in the file, not alignment quality."),
   "vcf/info": recipe("Inspect VCF", "Variant file facts", "Samples and fields in the header describe the callset’s structure, not the validity of individual calls."),
-  "vcf/filter": recipe("Filter a copy", "Filtered VCF", "Keep variants by region, gene or expression without altering the input. A quality filter is not clinical evidence.", region, "gene", field("expr", "Include expression"), "exclude_near_gaps"),
+  "vcf/filter": recipe("Filter a copy", "Filtered VCF", "Keep variants by region, gene or expression without altering the input. A quality filter is not clinical evidence.", panelRegion, "gene", field("expr", "Include expression"), "exclude_near_gaps"),
   "vcf/freebayes": recipe("Call with FreeBayes", "Small-variant calls (VCF)", "FreeBayes infers variants from read-supported haplotypes. Different callers can disagree.", region, "qc_min_depth"),
   "vcf/gatk": recipe("Call with GATK", "Small-variant calls (VCF)", "HaplotypeCaller assembles candidate haplotypes from reads. Select a gVCF if downstream joint calling needs reference evidence.", region, evidence, "scatter", "gpu"),
   "info/gene": recipe("Look up gene", "Gene summary", "A gene page can summarize local coverage and calls. Missing information is not a negative finding.", "gene", "build", "sample", "export"),
@@ -270,8 +275,8 @@ export const recipes: Readonly<Record<CatalogOperation, Recipe>> = {
   "extract/mito-fasta": recipe("Make mitochondrial FASTA", "Mitochondrial FASTA", "A mitochondrial consensus represents usable base evidence; consult coverage for uncertain positions."),
   "extract/mito-vcf": recipe("Call mitochondrial variants", "Mitochondrial VCF", "Mitochondrial calls cover one genome compartment, not the rest of the chromosomes."),
   "extract/mt-bam": recipe("Extract mitochondrial reads", "Mitochondrial BAM", "This keeps mitochondrial alignments without making new calls."),
-  "qc/multiqc": recipe("Build quality report", "MultiQC HTML report", "MultiQC summarizes existing tool reports. It does not rerun checks on the original samples.", field("input", "Report folder"), "force"),
-  "qc/multiqc-metrics": recipe("Summarize quality metrics", "Combined metrics", "Read metrics from existing reports; missing tools mean missing metrics, not passing checks.", field("input", "Metrics folder")),
+  "qc/multiqc": recipe("Build quality report", "MultiQC HTML report", "MultiQC summarizes existing tool reports. It does not rerun checks on the original samples.", field("input", "Report, manifest or folder"), "force"),
+  "qc/multiqc-metrics": recipe("Summarize quality metrics", "Combined metrics", "Read metrics from existing reports; missing tools mean missing metrics, not passing checks.", field("input", "Result manifest or folder")),
   "panel/audit": recipe("Audit research panel", "Research panel audit", "The audit describes what the available evidence can assess. It is not clinical screening.", "panel", "gvcf", "build", "sample", "research_panel", tableFormat),
   "panel/bed": recipe("Build panel BED", "Gene-panel BED", "BED intervals depend on the selected reference build and any chosen padding.", "genes", "gene_file", "panel", "presets", "build", "pad_kb"),
   "pet-align": recipe("Align pet reads", "Dog or cat alignment", "Use the species-matched reference; human coordinates do not apply.", "species", "r1", "r2", alignmentFormat),
