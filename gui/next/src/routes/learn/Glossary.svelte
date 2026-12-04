@@ -14,8 +14,7 @@
     learn: string;
     link?: string;
   };
-  let { anchor }: { anchor?: string } = $props();
-  let query = $state("");
+  let { anchor, query = $bindable("") }: { anchor?: string; query?: string } = $props();
   const terms = Object.entries<Entry>(glossary)
     .sort(([, a], [, b]) => a.term.localeCompare(b.term, "en", { sensitivity: "base" }))
     .map(([id, entry]) => ({
@@ -24,10 +23,6 @@
     }));
   const letters = terms.filter(({ letter }, index) => !index || terms[index - 1].letter !== letter);
   const shown = $derived(terms.filter((term) => term.searchText.includes(query.trim().toLowerCase())));
-
-  $effect.pre(() => {
-    if (anchor) query = "";
-  });
 
   function source(href: string) {
     const { hostname } = new URL(href);
@@ -38,8 +33,11 @@
   }
 </script>
 
-<section class="v2-section v2-glossary" id="learn-glossary" tabindex="-1">
-  <h2>{text.glossary}</h2>
+<section class="v2-section v2-glossary" id="learn-glossary" tabindex="-1" aria-labelledby="glossary-title">
+  <div class="v2-section__head">
+    <h2 id="glossary-title">{text.glossary}</h2>
+    <a class="v2-link v2-small" href={learnHref()}>{text.backToLessons}</a>
+  </div>
   <p class="v2-muted">Search any acronym or term below; dotted-underlined words in the lessons open these same entries.</p>
   <input class="learn-search" type="search" bind:value={query} placeholder={text.searchExample}
     aria-label={text.search} aria-controls="learn-entries" />
@@ -56,8 +54,9 @@
   {/if}
   <div id="learn-entries">
     {#each shown as entry (entry.id)}
-      <article id={`term-${entry.id}`} tabindex="-1" class:target={entry.id === anchor}>
-        <h3><a class="v2-link" href={learnHref("glossary", entry.id)}>{entry.term}</a>{entry.full ? ` · ${entry.full}` : ""}</h3>
+      <article id={`term-${entry.id}`} tabindex="-1" class:target={entry.id === anchor}
+        aria-labelledby={`term-title-${entry.id}`}>
+        <h3 id={`term-title-${entry.id}`}><a class="v2-link" href={learnHref("glossary", entry.id)}>{entry.term}</a>{entry.full ? ` · ${entry.full}` : ""}</h3>
         <p>{entry.short}</p>
         <p>{entry.more}</p>
         <p class="v2-glossary__links v2-small">

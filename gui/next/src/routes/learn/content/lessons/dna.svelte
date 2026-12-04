@@ -1,10 +1,14 @@
+<script lang="ts">
+  import SectionHeading from "../../SectionHeading.svelte";
+</script>
+
 <section class="v2-section" id="dna" tabindex="-1">
-    <h2>Four letters arranged in pairs</h2>
+    <SectionHeading anchor="dna" title="Four letters arranged in pairs" />
     <p><a class="v2-term" href="#learn/glossary/dna">DNA</a> (deoxyribonucleic acid) stores inherited instructions using four chemical bases: A, C, G and T. Two chains twist together like a spiral ladder, with A pairing with T and C pairing with G on the opposite <a class="v2-term" href="#learn/glossary/strand">strand</a>.</p>
     <p>Each rung is one <a class="v2-term" href="#learn/glossary/bp">base pair (bp)</a>. When a lab reports a 150 bp read, it has read 150 positions along one strand, not 300 separate letters.</p>
   </section>
   <section class="v2-section" id="chromosomes" tabindex="-1">
-    <h2>Chromosomes and mitochondrial DNA</h2>
+    <SectionHeading anchor="chromosomes" title="Chromosomes and mitochondrial DNA" />
     <p>Nuclear DNA is packaged into <a class="v2-term" href="#learn/glossary/chromosome">chromosomes</a>. Most human cells carry two copies of chromosomes 1–22 (autosomes), one from each parent, plus sex chromosomes. XX and XY are the most common pairings, and other chromosome combinations and mosaic cell mixtures also occur naturally.</p>
     <p>In this fictional family, Reginald McDonald inherited half his autosomes and his Y chromosome from his father Gordon, and the other half plus his X chromosome from his mother Helen. Outside the nucleus, cell mitochondria carry a separate 16,569-base ring of mitochondrial DNA (<a class="v2-term" href="#learn/glossary/mtdna">mtDNA</a>) passed from Helen to Reginald through the egg cell.</p>
     <p>One set of nuclear chromosomes spans roughly 3.1 billion bases. A <a class="v2-term" href="#learn/glossary/genome">whole-genome</a> test reads across nearly all of them, leaving gaps mainly inside dense repeats.</p>
@@ -123,18 +127,18 @@
   </figure>
   </section>
   <section class="v2-section" id="genes" tabindex="-1">
-    <h2>Genes and non-coding DNA</h2>
+    <SectionHeading anchor="genes" title="Genes and non-coding DNA" />
     <p>A <a class="v2-term" href="#learn/glossary/gene">gene</a> is a stretch of DNA copied into RNA (ribonucleic acid), often as the template for building a protein. Protein-coding segments make up under 2% of human DNA.</p>
     <p>The remaining 98% includes regulatory switches that control when and where genes turn on, plus long stretches of repeated sequence. A change inside a gene can be harmless, and a change in a regulatory region outside a gene can still affect how that gene works.</p>
   </section>
   <section class="v2-section" id="variation" tabindex="-1">
-    <h2>Variants and alleles</h2>
+    <SectionHeading anchor="variation" title="Variants and alleles" />
     <p>Unrelated people match at about 99.9% of bases, leaving 4 to 5 million small differences per genome. Software spots them by comparing your reads against a <a class="v2-term" href="#learn/glossary/reference">reference genome</a>, a shared coordinate map built from volunteer donors.</p>
     <p>If you carry a G where that map has an A, software records a <a class="v2-term" href="#learn/glossary/variant">variant</a>; the alternative versions found at one site are alleles. Almost all of those millions of variants are ordinary human variation. Naming any single one takes four pieces of information: the reference <a class="v2-term" href="#learn/glossary/build">build</a>, chromosome, position and letter change.</p>
   </section>
-  <aside class="v2-sheet v2-sheet__pad v2-section">
-    <h2>Try it</h2>
-    <p>In the Library, check the build of an aligned genome. In the coverage results, compare depth across chromosomes.</p>
+  <aside class="v2-sheet v2-sheet__pad v2-section" id="try-it" tabindex="-1">
+    <SectionHeading anchor="try-it" title="Try it" />
+    <p><a class="v2-link" href="#add">Add files</a> to your library, then open <a class="v2-link" href="#tools/file-info">File info &amp; reference</a> to check an aligned file’s build.</p>
     <h2>Key terms</h2>
     <div class="v2-lesson__terms"><a class="v2-link" href="#learn/glossary/dna">DNA</a><a class="v2-link" href="#learn/glossary/chromosome">Chromosome</a><a class="v2-link" href="#learn/glossary/gene">Gene</a><a class="v2-link" href="#learn/glossary/variant">Variant</a></div>
   </aside>

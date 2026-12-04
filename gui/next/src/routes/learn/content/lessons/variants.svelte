@@ -1,9 +1,11 @@
 <script lang="ts">
   import ExternalLink from "../../ExternalLink.svelte";
+  import ExamplePanel from "../../ExamplePanel.svelte";
+  import SectionHeading from "../../SectionHeading.svelte";
 </script>
 
 <section class="v2-section" id="types" tabindex="-1">
-    <h2>From single-letter swaps to large rearrangements</h2>
+    <SectionHeading anchor="types" title="From single-letter swaps to large rearrangements" />
     <ul>
       <li>Single-nucleotide variants (<a class="v2-term" href="#learn/glossary/snv">SNVs</a>) swap one DNA (deoxyribonucleic acid) base for another (4.1 million in Helen’s VCF); common population SNVs are called single-nucleotide polymorphisms (<a class="v2-term" href="#learn/glossary/snp">SNPs</a>).</li>
       <li>Insertions and deletions (<a class="v2-term" href="#learn/glossary/indel">indels</a>) add or remove short stretches under ~50 bases (~800,000 in Helen’s file).</li>
@@ -14,7 +16,7 @@
     <p>Catalogued sites have a Reference SNP cluster identifier (<a class="v2-term" href="#learn/glossary/rsid">rsID</a>) such as <code>rs429358</code> from dbSNP (Single Nucleotide Polymorphism Database). An rsID only means the position has been catalogued: millions of harmless common variants have one, and rare personal changes often do not.</p>
   </section>
   <section class="v2-section" id="genotype" tabindex="-1">
-    <h2>Reading 0/0, 0/1 and 1/1 genotypes</h2>
+    <SectionHeading anchor="genotype" title="Reading 0/0, 0/1 and 1/1 genotypes" />
     <p>A <a class="v2-term" href="#learn/glossary/genotype">genotype</a> codes the reference allele as <code>0</code> and alternate alleles as <code>1</code>, <code>2</code> and so on. With reference A and alternate G on an autosome:</p>
     <ul>
       <li><code>0/0</code> = A/A, homozygous reference.</li>
@@ -81,7 +83,7 @@
   </figure>
   </section>
   <section class="v2-section" id="missing" tabindex="-1">
-    <h2>Why an unlisted site in a plain VCF stays unknown</h2>
+    <SectionHeading anchor="missing" title="Why an unlisted site in a plain VCF stays unknown" />
     <p>If position 100 is absent from Helen’s variant-only VCF, she might match the reference (<code>0/0</code>), have zero read coverage at that base or have had a noisy call filtered out. Without her BAM (Binary Alignment Map), CRAM (Compressed Reference-oriented Alignment Map) or a reference-block <a class="v2-term" href="#learn/glossary/gvcf">gVCF</a> (Genomic VCF), nothing in her 148 MB file tells a clean reference call apart from a blind spot.</p>
     <figure data-diagram="missing-not-reference" class="v2-diagram">
     <svg viewBox="0 0 360 410" width="360" height="410" class="" role="img" aria-labelledby="v2-diagram-8-title" aria-describedby="v2-diagram-8-desc" focusable="false">
@@ -116,19 +118,30 @@
   </figure>
   </section>
   <section class="v2-section" id="confidence" tabindex="-1">
-    <h2>Checking the reads behind a call</h2>
+    <SectionHeading anchor="confidence" title="Checking the reads behind a call" />
     <p>A <code>PASS</code> flag only means routine caller thresholds were met. Before trusting a surprising call, check its depth, mapping quality, genotype quality (GQ) and allele balance: genuine autosomal <code>0/1</code> calls usually split reads near 50/50, not 2 out of 35.</p>
     <p>Reads from repetitive DNA can misalign onto coordinates carrying serious <a class="v2-term" href="#learn/glossary/clinvar">ClinVar</a> (Clinical Variation database) entries, because ClinVar stars rate the published literature on a variant, not whether your reads landed in the right place. Similarly, an apparent <a class="v2-term" href="#learn/glossary/denovo">de novo</a> variant in Reginald that neither Gordon nor Helen shows is most often a missed parent call or repeat artifact, with rare parental mosaicism as another possibility. Research files are not clinical diagnoses, so confirm any medically concerning call with a clinician or genetic counsellor.</p>
-    <p>The <ExternalLink href="https://wgse.bio/wgsextract-cli/app/docs/genome-viewer.html">Genome viewer</ExternalLink> lays the reads out under the reference so you can check these by eye. The <ExternalLink href="https://wgse.bio/wgsextract-cli/docs/variant-confidence.html#inspect-the-reads">guide to inspecting reads</ExternalLink> explains how to examine strand bias, reads that could map to two places and possible new variants.</p>
+    <p>The <a class="v2-link" href="#viewer">Genome viewer</a> lays local reads out under the reference. The <ExternalLink href="https://wgse.bio/wgsextract-cli/docs/variant-confidence.html#inspect-the-reads">guide to inspecting reads</ExternalLink> explains these checks in more detail.</p>
+    <ExamplePanel id="read-support-example" title="Example: three patterns in aligned reads">
+      <p>These invented read patterns illustrate what to inspect. They are not thresholds or results from the viewer.</p>
+      <dl>
+        <dt>Only one strand</dt>
+        <dd>The alternate base appears in 2 of 35 reads, both on the same strand near the read ends. Look for strand bias or a sequencing error before trusting the call.</dd>
+        <dt>Two plausible placements</dt>
+        <dd>Alternate reads cluster in a repeat and have low mapping quality. The signal may come from a similar sequence elsewhere.</dd>
+        <dt>Possible new variant</dt>
+        <dd>The child has 16 alternate reads of 34 on both strands. Both parents have usable coverage and only reference reads. That supports a candidate, but it does not prove a new variant.</dd>
+      </dl>
+    </ExamplePanel>
   </section>
   <section class="v2-section" id="phasing" tabindex="-1">
-    <h2>Phasing and imputation</h2>
+    <SectionHeading anchor="phasing" title="Phasing and imputation" />
     <p><a class="v2-term" href="#learn/glossary/phasing">Phasing</a> links variants onto individual parental chromosomes, writing <code>0|1</code> inside phase blocks built from long reads or trio comparisons across Gordon, Helen and Reginald.</p>
     <p><a class="v2-term" href="#learn/glossary/imputation">Imputation</a> estimates untyped common markers on microarrays or low-pass runs from population reference panels. Because those genotypes are inferred statistically from shared haplotypes, imputation misses rare personal variants and can guess wrong at individual sites.</p>
   </section>
-  <aside class="v2-sheet v2-sheet__pad v2-section">
-    <h2>Try it</h2>
-    <p>Open <ExternalLink href="https://wgse.bio/wgsextract-cli/docs/variant-confidence.html">VCF quality</ExternalLink> and <ExternalLink href="https://wgse.bio/wgsextract-cli/docs/variant-table.html">Variant table</ExternalLink> to compare read-support fields against annotations.</p>
+  <aside class="v2-sheet v2-sheet__pad v2-section" id="try-it" tabindex="-1">
+    <SectionHeading anchor="try-it" title="Try it" />
+    <p>Open <a class="v2-link" href="#tools/vcf-quality">VCF quality</a> for call statistics, or <a class="v2-link" href="#tools/variant-table">Variant table</a> to inspect the fields your VCF contains.</p>
     <h2>Key terms</h2>
     <div class="v2-lesson__terms"><a class="v2-link" href="#learn/glossary/genotype">Genotype</a><a class="v2-link" href="#learn/glossary/ploidy">Ploidy</a><a class="v2-link" href="#learn/glossary/gq">GQ</a><a class="v2-link" href="#learn/glossary/sv">SV</a><a class="v2-link" href="#learn/glossary/imputation">Imputation</a></div>
   </aside>

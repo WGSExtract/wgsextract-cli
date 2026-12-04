@@ -1,9 +1,11 @@
 <script lang="ts">
   import ExternalLink from "../../ExternalLink.svelte";
+  import ExamplePanel from "../../ExamplePanel.svelte";
+  import SectionHeading from "../../SectionHeading.svelte";
 </script>
 
 <section class="v2-section" id="lineage" tabindex="-1">
-    <h2>Y-DNA and mtDNA haplogroups</h2>
+    <SectionHeading anchor="lineage" title="Y-DNA and mtDNA haplogroups" />
     <p>A <a class="v2-term" href="#learn/glossary/haplogroup">haplogroup</a> names a migration-tree branch defined by shared mutations. Y-chromosome DNA (<a class="v2-term" href="#learn/glossary/ydna">Y-DNA</a>) passes from father to son, so Reginald carries Gordon’s <code>J-ZS241</code>; Helen has no Y chromosome and would need a file from a male relative on her father’s side to read that line. Mitochondrial DNA (<a class="v2-term" href="#learn/glossary/mtdna">mtDNA</a>) passes from mother to child through the egg, so Reginald carries Helen’s <code>K1a1b1a</code> and Gordon’s <code>H1c</code> stops with Gordon.</p>
     <p>Ten generations back you have 1,024 ancestor slots, and Y-DNA and mtDNA trace just two of them. Surname projects also compare faster-mutating Y-chromosome short tandem repeats (<a class="v2-term" href="#learn/glossary/ystr">Y-STRs</a>), where short reads size long repeats less cleanly than dedicated panels. In mitochondria, cells can also carry a benign mixture of mtDNA sequences called <a class="v2-term" href="#learn/glossary/heteroplasmy">heteroplasmy</a>.</p>
     <figure data-diagram="inheritance-lines" class="v2-diagram">
@@ -98,21 +100,30 @@
   </figure>
   </section>
   <section class="v2-section" id="autosomal" tabindex="-1">
-    <h2>Autosomal ancestry percentages</h2>
+    <SectionHeading anchor="autosomal" title="Autosomal ancestry percentages" />
     <p><a class="v2-term" href="#learn/glossary/admixture">Ancestry proportions</a> compare shuffled markers across chromosomes 1–22 against <a class="v2-term" href="#learn/glossary/refpop">reference populations</a> from cohorts like the Human Genome Diversity Project (<a class="v2-term" href="#learn/glossary/hgdp">HGDP</a>) and <a class="v2-term" href="#learn/glossary/kg1000">1000 Genomes</a> (2,504–3,202 donors).</p>
     <p>Reginald’s 52% European / 38% Middle Eastern result shows which blend of modern reference samples best fits his markers; neighboring groups grade into each other and changing the reference panel shifts the numbers.</p>
   </section>
   <section class="v2-section" id="relatives" tabindex="-1">
-    <h2>Checking family ties across files on your disk</h2>
+    <SectionHeading anchor="relatives" title="Checking family ties across files on your disk" />
     <p><a class="v2-term" href="#learn/glossary/relatedness">Relatedness</a> and kinship tools measure shared DNA between files in your library, confirming that Gordon and Reginald share ~50% across every autosome or catching an accidental sample swap. Relationships that share ~25% on average (grandparent, aunt or uncle, half-sibling) still need family context to separate. Local checks compare only loaded files; uploading an export to an outside matching database is a separate choice that can uncover unexpected relatives.</p>
   </section>
   <section class="v2-section" id="limits" tabindex="-1">
-    <h2>Confidence ranges and reference gaps</h2>
+    <SectionHeading anchor="limits" title="Confidence ranges and reference gaps" />
     <p>A <a class="v2-term" href="#learn/glossary/interval">95% interval</a> measures how much a percentage shifts when chromosome blocks are resampled inside one model. It cannot flag ancestral groups missing from the reference panel altogether. Because these percentages measure marker similarity to modern donor cohorts, family records remain essential for tracing specific places and communities.</p>
+    <ExamplePanel id="reference-panel-example" title="Example: reading an ancestry interval">
+      <p>Fictional figures for one genome: a model assigns 52% to its European component, with a 95% resampling interval of 47–57%.</p>
+      <dl>
+        <dt>Within this panel</dt>
+        <dd>The range describes how the estimate varies when the model resamples the same genome in blocks. It does not measure ethnicity.</dd>
+        <dt>With a different panel</dt>
+        <dd>A panel with different donors might give 44%. The original range did not account for that change or for ancestry the first panel did not represent.</dd>
+      </dl>
+    </ExamplePanel>
   </section>
-  <aside class="v2-sheet v2-sheet__pad v2-section">
-    <h2>Try it</h2>
-    <p>Open <ExternalLink href="https://wgse.bio/wgsextract-cli/docs/ancestry.html">Ancestry &amp; lineage</ExternalLink>, then see how family files can be compared using <ExternalLink href="https://wgse.bio/wgsextract-cli/docs/ancestry.html">Relatedness</ExternalLink>.</p>
+  <aside class="v2-sheet v2-sheet__pad v2-section" id="try-it" tabindex="-1">
+    <SectionHeading anchor="try-it" title="Try it" />
+    <p>Choose your file in <a class="v2-link" href="#ancestry">Ancestry &amp; lineage</a>, or open <a class="v2-link" href="#tools/relatedness">Relatedness</a> to compare local files.</p>
     <h2>Key terms</h2>
     <div class="v2-lesson__terms"><a class="v2-link" href="#learn/glossary/haplogroup">Haplogroup</a><a class="v2-link" href="#learn/glossary/ydna">Y-DNA</a><a class="v2-link" href="#learn/glossary/mtdna">mtDNA</a><a class="v2-link" href="#learn/glossary/relatedness">Kinship</a></div>
     <h2>Further reading</h2>
