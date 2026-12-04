@@ -440,13 +440,10 @@
         <p role="status">{settingsText.loading}</p>
       {/if}
     {:else if adding && version}
-      {#if route.startsWith("add/file/") && !initialFile}
-        <h1>{text.choosePerson}</h1><p role="status">{text.addFileChanged}</p><a class="back" href="#library">{text.backToLibrary}</a>
-      {:else}
-        {#key route}
-          <AddGenome {people} {initialPerson} {initialFile} {version} {installed} refresh={() => load(false)} />
-        {/key}
-      {/if}
+      {#key route}
+        <AddGenome {people} {initialPerson} {initialFile} assignment={route.startsWith("add/file/")}
+          {version} {installed} refresh={() => load(false)} />
+      {/key}
     {:else}
       {#if !selection || loadState !== "ready"}
         <div class="heading library-heading">

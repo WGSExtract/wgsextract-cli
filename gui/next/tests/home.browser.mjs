@@ -93,7 +93,7 @@ async function openBrowser(t) {
   return browser;
 }
 
-async function realFixture(t, { withResult = false, batch = false, overlapping = false } = {}) {
+async function realFixture(t, { withResult = false, batch = false, overlapping = false, assignable = false } = {}) {
   const token = randomBytes(32).toString("hex");
   const password = randomBytes(32).toString("hex");
   const people = [{ id: personId, name: "Example Sample", files: [
@@ -127,6 +127,10 @@ async function realFixture(t, { withResult = false, batch = false, overlapping =
     { ...candidate, path: "more.vcf", name: "more.vcf", file_version: "e".repeat(64) },
     { ...candidate, path: "skip.fq", name: "skip.fq", kind: "FASTQ", file_version: "f".repeat(64) },
   ] : [candidate];
+  if (assignable) {
+    const { name, kind, ...selection } = candidate;
+    unassigned.push({ id: candidate.file_version, name, kind, size_bytes: 123, status: "ready", selection });
+  }
   const withLocation = (file) => ({ ...file, location: file.id === fileId ? fixtureLocation : `/fixture/sample/${file.name}` });
   const disk = { id: "d1", name: "Fixture disk", free_bytes: 3e9, reserved_bytes: 1e9, known_reserved_bytes: 1e9 };
   const fake = createHttpServer(async (request, response) => {
@@ -171,6 +175,8 @@ async function realFixture(t, { withResult = false, batch = false, overlapping =
         }
         if (!people.includes(person)) people.push(person);
         const id = selected.file_version;
+        const unassignedIndex = unassigned.findIndex((file) => file.id === id);
+        if (unassignedIndex >= 0) unassigned.splice(unassignedIndex, 1);
         person.files.push({ id, name: selected.name, kind: selected.kind, size_bytes: 123, status: "ready" });
         body = { person_id: person.id, file_id: id, version: version() };
       } else if (request.url === `/v1/library/people/${personId}`) {
@@ -398,6 +404,22 @@ test("#2051: Add counts overlapping roots once and does not offer gVCF compariso
   const gvcf = review.getByRole("listitem").filter({ hasText: "blocks.g.vcf" });
   await gvcf.getByText("Comparison is available for small single-sample VCFs", { exact: false }).waitFor();
   assert.equal(await gvcf.getByRole("button", { name: "Compare locally" }).count(), 0);
+});
+
+test("#1992: assigning a file keeps the saved receipt after the library refresh", { timeout: 45_000 }, async (t) => {
+  const { discovery } = await realFixture(t, { assignable: true });
+  const url = await startPreview(t, ["--api", "real", "--server-json", discovery, "--library-edits"]);
+  const browser = await openBrowser(t);
+  const page = await browser.newPage();
+  await page.goto(`${url}/next/`);
+  await page.getByRole("link", { name: "Choose a person", exact: true }).click();
+  await page.getByLabel("Whose is it?").selectOption(personId);
+  const inventory = page.waitForResponse((response) =>
+    response.url().endsWith("/v1/library?include_unlisted=1"));
+  await page.getByRole("button", { name: "Add file", exact: true }).click();
+  assert.deepEqual((await (await inventory).json()).unassigned, []);
+  await page.getByRole("link", { name: "Open Example Sample", exact: true }).click();
+  await page.getByRole("table").getByText("new.vcf", { exact: true }).waitFor();
 });
 
 test("#1992: library exposes readiness and person pages show only known results", { timeout: 45_000 }, async (t) => {
