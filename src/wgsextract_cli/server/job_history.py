@@ -5,19 +5,21 @@ import logging
 import os
 import sqlite3
 import threading
-from collections.abc import Collection, Iterable
+from collections.abc import Collection, Iterable, Mapping
 from contextlib import closing
 from pathlib import Path
 from typing import Any, Literal, TypeVar
 
 from wgsextract_cli.api._specs._server_bam import REMOVE
 
+from .guided_results import source_path
 from .job_record import Job, job_timestamp, read_record, save_record
 from .library_lineage import (
     AlignmentEvidence,
     AlignmentVerificationCache,
     LibraryIdentity,
     LibraryResult,
+    PathResolver,
     library_results,
     lineage_path_resolver,
 )
@@ -62,6 +64,10 @@ class JobHistory:
                 "person_safe INTEGER, alignments TEXT, "
                 "PRIMARY KEY (path, size, mtime, finished, job_id))"
             )
+            db.execute(
+                "CREATE TABLE guided_sources (path BLOB, finished TEXT, job_id TEXT, "
+                "PRIMARY KEY (path, finished, job_id))"
+            )
             for path in directory.glob("*.json"):
                 job = read_record(path)
                 if job is None:
@@ -87,8 +93,9 @@ class JobHistory:
         job.prepare_reference_identity(self._resolve)
         save_record(self.directory, job.record())
 
-    @staticmethod
-    def _index(db: sqlite3.Connection, job: Job, results: list[LibraryResult]) -> None:
+    def _index(
+        self, db: sqlite3.Connection, job: Job, results: list[LibraryResult]
+    ) -> None:
         db.execute(
             "INSERT OR REPLACE INTO jobs VALUES (?, ?, ?, ?)",
             (
@@ -115,6 +122,34 @@ class JobHistory:
                 for result in results
             ),
         )
+        if (source := source_path(job, self._resolve)) is not None:
+            db.execute(
+                "INSERT OR REPLACE INTO guided_sources VALUES (?, ?, ?)",
+                (os.fsencode(source), job.finished or "", job.id),
+            )
+
+    def guided_candidates(self, path: str) -> list[str]:
+        # A terminal event can reach the client before its durable index row.
+        with self._pending_lock:
+            pending = tuple(self._pending.values())
+        candidates = [
+            (job.finished or "", job.id)
+            for job in pending
+            if source_path(job, self._resolve) == path
+        ]
+        with self._lock, closing(sqlite3.connect(self.path)) as db:
+            candidates.extend(
+                db.execute(
+                    "SELECT finished, job_id FROM guided_sources WHERE path = ?",
+                    (os.fsencode(path),),
+                )
+            )
+        return [job_id for _, job_id in sorted(set(candidates), reverse=True)]
+
+    def matches_guided_alignment(
+        self, record: Mapping[str, object], resolve: PathResolver
+    ) -> bool:
+        return self._alignment_verification.matches_single_sample(record, resolve)
 
     def library_results(
         self, files: Collection[LibraryIdentity]

@@ -1,10 +1,12 @@
 <script lang="ts">
-  import type { Conversion, ConversionParameters } from "./convert.ts";
+  import { outputParent, type Conversion, type ConversionParameters } from "./convert.ts";
   import {
-    isActive, makeJobId, readConversionStatus, runKey, statusText, submitConversion,
+    conversionJobParams, isActive, makeJobId, readConversionStatus, runKey, statusText, submitConversion,
     type ConvertSubmission, type JobStatus,
   } from "./convert-jobs.ts";
   import { jobLink, offersOperation, RequestError } from "./operations.ts";
+  import Preflight from "./Preflight.svelte";
+  import { usePreflight } from "./preflight.svelte.ts";
 
   let { input, op, params, submissions, trackConversion, followUpLocked }: {
     input: string; op: Conversion; params?: ConversionParameters; submissions: Map<string, ConvertSubmission>;
@@ -22,6 +24,9 @@
   const jobStatus = $derived(submission?.state === "submitted" ? submission.status : undefined);
   const active = $derived(Boolean(jobId) && isActive(jobStatus));
   const locked = $derived(followUpLocked || active || submission?.state === "pending" || submission?.state === "uncertain");
+  let nextId = $state(makeJobId());
+  const preflight = usePreflight(() => op, () =>
+    available === "ready" && params && !locked ? conversionJobParams(op, params, nextId) : undefined);
 
   $effect(() => {
     const operation = op;
@@ -53,7 +58,11 @@
   }
 
   function start() {
-    if (params && available === "ready" && !locked) void submit(makeJobId(), params);
+    if (params && available === "ready" && !locked && preflight.ready) {
+      const id = nextId;
+      nextId = makeJobId();
+      void submit(id, params);
+    }
   }
 
   function retrySubmission() {
@@ -83,10 +92,15 @@
   }
 </script>
 
-<div class="convert-run">
-  <button class="primary" type="button" disabled={!params || locked || available !== "ready"} onclick={start}>
-    {submission?.state === "pending" ? "Starting…" : "Convert"}
-  </button>
+<div class="guided-action">
+  <div>
+    <strong>Converting keeps the original</strong>
+    {#if !locked}<Preflight check={preflight} destination={params?.outdir ?? outputParent(input)} />{/if}
+  </div>
+  <div class="convert-run">
+    <button class="primary" type="button" disabled={!params || locked || available !== "ready" || !preflight.ready} onclick={start}>
+      {submission?.state === "pending" ? "Starting…" : "Convert"}
+    </button>
   {#if jobId}
     <p role="status">{statusText(jobStatus)} · <a href={jobLink(jobId)}>View job</a></p>
   {/if}
@@ -119,6 +133,7 @@
       <p role="alert">The server rejected the conversion. Check the source file and options.</p>
     {/if}
   {/if}
+  </div>
 </div>
 
 <style>

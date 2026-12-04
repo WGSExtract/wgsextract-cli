@@ -2,7 +2,10 @@
   import { untrack } from "svelte";
   import { runFolder } from "./ancestry.ts";
   import { isTerminal, readJob, runKey, type AncestryRun } from "./ancestry-jobs.ts";
+  import { makeJobId } from "./convert-jobs.ts";
   import { jobLink, offersOperation, RequestError, startOperation, type Parameters } from "./operations.ts";
+  import Preflight from "./Preflight.svelte";
+  import { usePreflight } from "./preflight.svelte.ts";
 
   let { op, params, label, runs }: {
     op: string; params?: Parameters; label: string; runs: Map<string, AncestryRun>;
@@ -17,6 +20,11 @@
   const job = $derived(run?.state === "submitted" ? run.job : undefined);
   const terminal = $derived(isTerminal(job));
   const locked = $derived(run?.state === "pending" || run?.state === "uncertain" || (Boolean(id) && !terminal));
+  let nextId = $state(makeJobId());
+  const planned = $derived(typeof params?.input === "string"
+    ? { ...params, outdir: runFolder(params.input, nextId), network: "off" }
+    : undefined);
+  const preflight = usePreflight(() => op, () => operation === "ready" && !locked ? planned : undefined);
 
   $effect(() => {
     const name = op;
@@ -53,13 +61,15 @@
   });
 
   async function submit() {
-    if (!params || typeof params.input !== "string" || locked || operation !== "ready") return;
+    if (!planned || locked || operation !== "ready" || !preflight.ready) return;
     const requestKey = key;
-    const outdir = runFolder(params.input, crypto.randomUUID());
+    const jobId = nextId;
+    const values = planned;
+    nextId = makeJobId();
     runs.set(requestKey, { state: "pending" });
     try {
-      const jobId = await startOperation(op, { ...params, outdir });
-      runs.set(requestKey, { state: "submitted", id: jobId });
+      const id = await startOperation(op, values, jobId);
+      runs.set(requestKey, { state: "submitted", id });
     } catch (cause) {
       runs.set(requestKey, !(cause instanceof RequestError) || cause.status >= 500
         ? { state: "uncertain" }
@@ -69,7 +79,7 @@
 </script>
 
 <div class="guided-run">
-  <button class="primary" type="button" disabled={!params || locked || operation !== "ready"}
+  <button class="primary" type="button" disabled={!params || locked || operation !== "ready" || !preflight.ready}
     onclick={submit}>{run?.state === "pending" ? "Starting…" : terminal ? "Run again" : label}</button>
   {#if id}<a href={jobLink(id)}>View job</a>{/if}
   {#if job}<span role="status">{job.status}</span>{/if}
@@ -89,3 +99,4 @@
     <p role="alert">{run.pathNotAllowed ? "The input or output is outside the server’s allowed folders." : "The server rejected these settings. Check the source file and options."}</p>
   {/if}
 </div>
+{#if !locked}<Preflight check={preflight} />{/if}

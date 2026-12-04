@@ -3,7 +3,23 @@ export const isVcf = (path: string) => /\.vcf(?:\.(?:gz|bgz))?$/i.test(path.trim
 export function ancestrySource(path: string) {
   const value = path.trim();
   if (isVcf(value) || /\.(?:bam|cram|bcf)$/i.test(value)) return "genome";
-  if (/\.(?:(?:txt|csv|tsv)(?:\.gz)?|zip)$/i.test(value)) return "kit";
+  if (/\.(?:(?:txt|csv|tsv|raw)(?:\.gz)?|zip)$/i.test(value)) return "kit";
+}
+
+export function supportsLineage(path: string, line: "y" | "mt") {
+  return ancestrySource(path) === "genome" && !(line === "mt" && /\.bcf$/i.test(path.trim()));
+}
+
+export const lineageOptions = [
+  { key: "y", op: "lineage/y-haplogroup", title: "Paternal line", description: "Y-DNA, father to son", score: "qc_score" },
+  { key: "mt", op: "lineage/mt-haplogroup", title: "Maternal line", description: "mtDNA, mother to children", score: "haplogroup_quality" },
+] as const;
+
+export function reportedTree(details?: Record<string, unknown>) {
+  const tree = details?.tree;
+  if (!tree || typeof tree !== "object") return "";
+  const record = tree as Record<string, unknown>;
+  return [record.name, record.version].filter((value) => typeof value === "number" || typeof value === "string").join(" · ");
 }
 
 export function runFolder(input: string, id: string) {
