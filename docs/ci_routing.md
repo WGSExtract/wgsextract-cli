@@ -222,9 +222,10 @@ attribution. Release fragments use their separate validator.
 The squash default is **PR title and description**, not branch commit
 messages, so CI does not scan branch commits. Put any human co-author
 trailers that should appear in the squash in the PR body. Metadata edits
-do not restart the ready matrix: merge-group routing reads current metadata
-for the PR named in the queue head ref before the `required` verdict. Each
-metadata read is one API call, without an additional checkout or a
+do not restart the ready matrix. Merge-group routing checks the title and
+body stored in the queued squash commit, not later edits to the PR. Its API
+lookup supplies only the author's login and labels, with up to three
+attempts before failing closed. Neither path adds a checkout or allows a
 certificate bypass.
 
 ## Coverage

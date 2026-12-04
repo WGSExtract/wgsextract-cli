@@ -14,6 +14,7 @@ OID = re.compile(r"[0-9a-f]{40}")
 PR_REFERENCE = re.compile(
     r"(?im)^(?:\(AI\):[ \t]*)?(?:Fixes|Closes|Resolves|Refs|Part of)[ \t]+#[1-9][0-9]*\b"
 )
+AI_PREFIX = re.compile(r"^\s*\(AI\):\s*", re.I)
 QUEUE_REF = re.compile(r"(?:refs/heads/)?gh-readonly-queue/.+/pr-([1-9][0-9]*)-[^/\s]+")
 SCISSORS = " ------------------------ >8 ------------------------"
 COAUTHOR = re.compile(r"^[\s>*-]*co-authored-by:\s*(.*?)\s*<([^>]+)>\s*$", re.I)
@@ -58,6 +59,7 @@ def generated_with_ai(line: str) -> bool:
 def attribution(text: str, source: str) -> list[str]:
     errors = []
     for number, line in enumerate(text.splitlines(), start=1):
+        line = AI_PREFIX.sub("", line)
         coauthor = COAUTHOR.fullmatch(line)
         if coauthor and (
             # A human first name is not enough to identify an agent.
@@ -118,18 +120,32 @@ def pr_number(event: object) -> int:
     return number
 
 
+def queue_message(event: object, number: int) -> tuple[str, str]:
+    head = oid(event, "merge_group", "head_sha")
+    message = subprocess.check_output(
+        ["git", "log", "-1", "--format=%B", head, "--"], encoding="utf-8"
+    )
+    title, _, body = message.partition("\n")
+    suffix = f" (#{number})"
+    if not title.endswith(suffix):
+        raise ValueError(f"merge queue commit subject does not end with (#{number})")
+    return title.removesuffix(suffix), body.lstrip("\n")
+
+
 def pull_request(event: object, pr: object) -> list[str]:
-    if field(pr, "number") != pr_number(event):
+    number = pr_number(event)
+    if field(pr, "number") != number:
         raise ValueError("PR metadata does not match the requested PR")
     user = field(pr, "user")
     if user is None or string(user, "login").casefold() != AGENT_ACCOUNT:
         return []
-    if not is_merge_group(event) and oid(pr, "head", "sha") != oid(
-        event, "pull_request", "head", "sha"
-    ):
-        raise ValueError("PR head changed; run checks on the current head")
-    title = string(pr, "title")
-    body = "" if field(pr, "body") is None else string(pr, "body")
+    if is_merge_group(event):
+        title, body = queue_message(event, number)
+    else:
+        if oid(pr, "head", "sha") != oid(event, "pull_request", "head", "sha"):
+            raise ValueError("PR head changed; run checks on the current head")
+        title = string(pr, "title")
+        body = "" if field(pr, "body") is None else string(pr, "body")
     errors = attribution(title, "PR title") + attribution(body, "PR body")
     labels = field(pr, "labels")
     if not isinstance(labels, list):

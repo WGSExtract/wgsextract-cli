@@ -25,7 +25,7 @@ QUEUE_EVENT = {
         "Co-authored-by: Copilot <223556219+copilot@users.noreply.github.com>",
         "co-authored-by: Claude Code <noreply@anthropic.com>",
         "Co-authored-by: OpenAI Codex <codex@openai.com>",
-        "🤖 Generated with [Claude Code](https://claude.ai/code)",
+        "(AI): 🤖 Generated with [Claude Code](https://claude.ai/code)",
         "Copilot-Session: abc\nRun details: https://chatgpt.com/codex/tasks/example",
     ],
 )
@@ -136,19 +136,68 @@ def test_2068_human_label_skips_formatting_but_not_attribution(
     assert "sessions/example" not in errors
 
 
-def test_2068_queue_ref_checks_the_live_pr_body_after_edit(
-    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+@pytest.mark.parametrize(
+    ("title", "body", "error"),
+    [
+        ("Fix loading (#27)", "(AI): Fix loading.\n\nRefs #17", ""),
+        (
+            "Generated with Claude Code (#27)",
+            "(AI): Fix loading.\n\nRefs #17",
+            "PR title",
+        ),
+        (
+            "Fix loading (#27)",
+            "(AI): Generated with Claude Code\n\nRefs #17",
+            "PR body, line 1",
+        ),
+        ("Fix loading (#27)", "Fix loading.", "start with (AI):"),
+        (
+            "Fix loading (#28)",
+            "(AI): Fix loading.\n\nRefs #17",
+            "does not end with (#27)",
+        ),
+    ],
+)
+def test_2068_queue_validates_squash_text_immutable_after_enqueue(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    title: str,
+    body: str,
+    error: str,
 ) -> None:
-    assert run_pr(tmp_path, pr(body="(AI): Fix loading.\n\nRefs #17")) == 0
+    monkeypatch.chdir(tmp_path)
+    subprocess.run(["git", "init", "-q"], check=True)
+    subprocess.run(
+        [
+            "git",
+            "-c",
+            "user.name=CI",
+            "-c",
+            "user.email=ci@example.invalid",
+            "-c",
+            "commit.gpgsign=false",
+            "-c",
+            "core.hooksPath=unused-hooks",
+            "commit",
+            "-qm",
+            f"{title}\n\n{body}",
+            "--allow-empty",
+        ],
+        check=True,
+    )
+    head = subprocess.check_output(["git", "rev-parse", "HEAD"], text=True).strip()
+    queue = {"merge_group": {**QUEUE_EVENT["merge_group"], "head_sha": head}}
     event = tmp_path / "queue.json"
-    event.write_text(json.dumps(QUEUE_EVENT), encoding="utf-8")
+    event.write_text(json.dumps(queue), encoding="utf-8")
     assert main(["pr-number", str(event)]) == 0
     assert capsys.readouterr().out.strip() == "27"
-    changed = pr(
-        body="(AI): Fix loading.\n\nRefs #17\n\nGenerated with [Claude Code](https://claude.ai/code)"
+    live_body = (
+        "(AI): Fix loading.\n\nRefs #17" if error else "Generated with Claude Code"
     )
-    assert run_pr(tmp_path, changed, event=QUEUE_EVENT) == 1
-    assert "PR body" in capsys.readouterr().err
+    assert run_pr(tmp_path, pr(body=live_body), event=queue) == int(bool(error))
+    if error:
+        assert error in capsys.readouterr().err
 
 
 def test_2068_verbose_commit_ignores_scissors_and_git_comments(
