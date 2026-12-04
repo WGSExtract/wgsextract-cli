@@ -124,6 +124,7 @@ class LibraryFile(LibraryFileRequired, total=False):
     readiness: LibraryReadiness
     source_ids: list[str]
     result_ids: list[str]
+    job: str
 
 
 class LibraryPersonRequired(TypedDict):

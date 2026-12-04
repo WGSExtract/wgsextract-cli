@@ -3,7 +3,8 @@ import { Readable } from "node:stream";
 import { pipeline } from "node:stream/promises";
 import { HttpError } from "../errors.js";
 import type { JobServer } from "../job-server.js";
-import { localJobServerURL } from "../local-job-server-url.js";
+import { isNumericLoopback, localJobServerURL } from "../local-job-server-url.js";
+import { hasLoopbackRequestHost } from "../request-guard.js";
 import type { RequestHandlerContext } from "./context.js";
 import { withCurrentWorkspace } from "./workspace.js";
 
@@ -45,6 +46,11 @@ export async function serveNextJobs(
         (request.headers["content-length"] !== undefined && request.headers["content-length"] !== "0")) {
         throw new HttpError(400, "Job requests do not accept a body.");
     }
+    const fullJob = method === "GET" && match && !action && url.searchParams.get("full") === "1";
+    if (fullJob && (!hasLoopbackRequestHost(request) ||
+        ![request.socket.remoteAddress, request.socket.localAddress].every(
+            (address) => isNumericLoopback((address ?? "").replace(/^::ffff:/i, "")),
+        ))) throw new HttpError(403, "Job parameters are only available on loopback.", "bad_host");
 
     const jobServer = context.jobServer;
     if (!jobServer) throw new HttpError(503, "Job server unavailable");
@@ -64,6 +70,7 @@ export async function serveNextJobs(
 
             const query = new URLSearchParams();
             if (path === "/jobs") query.set("detail", "1");
+            if (fullJob) query.set("full", "1");
             if (action === "log") query.set("tail", "200");
             const headers: Record<string, string> = { authorization: `Bearer ${address.token}` };
             const after = request.headers["last-event-id"];

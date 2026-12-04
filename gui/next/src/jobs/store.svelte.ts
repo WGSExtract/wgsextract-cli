@@ -1,11 +1,15 @@
 import { SvelteMap, SvelteSet } from "svelte/reactivity";
 import { active, type Job, type JobsApi, type ProgressUpdate } from "./api.ts";
+import { rememberStep, type Step } from "./details.ts";
 
 export function createJobsStore(api: JobsApi) {
   const jobs = new SvelteMap<string, Job>();
   const updates = new SvelteMap<string, ProgressUpdate>();
   const streams = new SvelteMap<string, AbortController>();
   const last = new SvelteMap<string, number>();
+  const steps = new SvelteMap<string, readonly Step[]>();
+  const polledSteps = new SvelteMap<string, readonly Step[]>();
+  const unconfirmed = new SvelteMap<string, Set<string>>();
   const scope = new AbortController();
   let snapshot = $state.raw<readonly Job[]>([]);
   let loading = $state(true);
@@ -22,6 +26,9 @@ export function createJobsStore(api: JobsApi) {
       if (event.type === "progress") {
         if (event.progress.seq !== undefined) last.set(id, event.progress.seq);
         updates.set(id, event.progress);
+        const history = steps.get(id) ?? [];
+        const next = rememberStep(history, event.progress);
+        if (next !== history) steps.set(id, next);
       } else if (event.status !== "running" && event.status !== "queued") {
         const job = jobs.get(id);
         if (job && active(job) && event.status !== "cancelling") {
@@ -44,15 +51,18 @@ export function createJobsStore(api: JobsApi) {
   }
 
   function syncStreams() {
-    const wanted = new SvelteSet((tracking ? [...jobs.values()] : []).filter((job) => job.status === "running")
-      .sort((a, b) => Number(a.kind === "query") - Number(b.kind === "query"))
-      .slice(0, 3).map((job) => job.id));
+    const running = tracking && !disconnected ? [...jobs.values()].filter((job) => job.status === "running") : [];
+    const analysis = running.filter((job) => job.lane !== "download" && job.kind !== "query");
+    const downloads = running.filter((job) => job.lane === "download");
+    const queries = running.filter((job) => job.kind === "query" && job.lane !== "download");
+    // Give each work lane a stream before spending the remaining slots.
+    const wanted = new SvelteSet([analysis[0], downloads[0], ...analysis.slice(1), ...downloads.slice(1), ...queries]
+      .filter((job): job is Job => !!job).slice(0, 3).map((job) => job.id));
     for (const [id, stream] of streams) {
       if (!wanted.has(id)) {
         stream.abort();
         streams.delete(id);
         updates.delete(id);
-        last.delete(id);
       }
     }
     for (const id of wanted) if (!streams.has(id)) follow(id);
@@ -64,8 +74,22 @@ export function createJobsStore(api: JobsApi) {
         const listed = await api.list(scope.signal, connect);
         if (scope.signal.aborted) return;
         const current = new SvelteSet(listed.map((job) => job.id));
-        for (const id of jobs.keys()) if (!current.has(id)) jobs.delete(id);
-        for (const job of listed) jobs.set(job.id, job);
+        for (const id of jobs.keys()) {
+          if (!current.has(id)) {
+            jobs.delete(id);
+            steps.delete(id);
+            polledSteps.delete(id);
+          }
+        }
+        for (const job of listed) {
+          jobs.set(job.id, job);
+          const history = polledSteps.get(job.id) ?? [];
+          const next = rememberStep(history, job.progress);
+          if (next !== history) polledSteps.set(job.id, next);
+          if (!job.rerun_of) continue;
+          const known = unconfirmed.get(job.rerun_of);
+          if (known && !known.has(job.id)) unconfirmed.delete(job.rerun_of);
+        }
         snapshot = listed;
         for (const id of updates.keys()) if (jobs.get(id)?.status !== "running") updates.delete(id);
         for (const id of last.keys()) if (jobs.get(id)?.status !== "running") last.delete(id);
@@ -73,7 +97,10 @@ export function createJobsStore(api: JobsApi) {
         updated = Date.now();
         syncStreams();
       } catch {
-        if (!scope.signal.aborted) disconnected = true;
+        if (!scope.signal.aborted) {
+          disconnected = true;
+          syncStreams();
+        }
       } finally {
         loading = false;
         pending = undefined;
@@ -86,9 +113,27 @@ export function createJobsStore(api: JobsApi) {
     return pending ? pending.then(() => refresh(connect)) : refresh(connect);
   }
 
+  function rerunIds(id: string) {
+    return [...jobs.values()].filter((job) => job.rerun_of === id).map((job) => job.id);
+  }
+
   return {
     jobs,
+    rerunPending: (id: string) => unconfirmed.has(id),
+    rerunIds,
+    noteUnconfirmedRerun(id: string, previousAttempts: readonly string[]) {
+      if (rerunIds(id).every((attempt) => previousAttempts.includes(attempt))) {
+        unconfirmed.set(id, new SvelteSet(previousAttempts));
+      }
+    },
     progress: (job: Job) => updates.get(job.id) ?? job.progress,
+    steps: (job: Job) => {
+      const observed = steps.get(job.id) ?? [];
+      if (!observed.length) return polledSteps.get(job.id) ?? [];
+      const current = updates.get(job.id) ?? job.progress;
+      if (active(job) && !updates.has(job.id) && current?.step && observed.some(({ name }) => name === current.step)) return observed;
+      return rememberStep(observed, current);
+    },
     setTracking(value: boolean) {
       const entering = value && !tracking;
       tracking = value;

@@ -19,6 +19,7 @@ export interface Diagnostic {
   code?: string;
   kind?: string;
   message?: string;
+  repair_op?: string;
 }
 
 export interface Job {
@@ -31,6 +32,12 @@ export interface Job {
   started?: string;
   finished?: string;
   progress?: Progress;
+  queue?: {
+    position?: number;
+    reason?: string;
+    eta_s?: number;
+  };
+  params?: Record<string, unknown>;
   error?: Diagnostic;
   cancel_requested?: string;
   supports_step_resume?: boolean;
@@ -68,12 +75,9 @@ export function groupJobs(jobs: Job[]) {
   return {
     running: analysis.filter((job) => job.status === "running"),
     queued: analysis.filter((job) => job.status === "queued"),
-    downloads: [
-      ...downloads.filter(active),
-      ...downloads.filter((job) => !active(job)).reverse().slice(0, 50),
-    ],
-    attention: analysis.filter(needsAttention).reverse(),
-    history: analysis.filter((job) => !active(job) && !needsAttention(job)).reverse().slice(0, 50),
+    downloads: downloads.filter(active),
+    attention: ordered.filter(needsAttention).reverse(),
+    history: ordered.filter((job) => !active(job) && !needsAttention(job)).reverse().slice(0, 50),
   };
 }
 
@@ -95,10 +99,10 @@ export function createJobsApi(demo: boolean, getToken: () => string) {
   const path = (id: string) => `/${encodeURIComponent(id)}`;
 
   async function send(suffix: string, method: string, signal?: AbortSignal, lastEventId?: number) {
-    const deadline = !signal && typeof AbortSignal.timeout === "function"
-      ? AbortSignal.timeout(20_000) : undefined;
+    const deadline = suffix.endsWith("/events") ? undefined : AbortSignal.timeout(20_000);
     const response = await fetch(`${root}${suffix}`, {
-      method, signal: signal ?? deadline, redirect: "error", cache: "no-store",
+      method, signal: signal && deadline ? AbortSignal.any([signal, deadline]) : signal ?? deadline,
+      redirect: "error", cache: "no-store",
       headers: {
         ...(!demo ? { "x-gfc-token": getToken() } : {}),
         ...(method === "POST" ? { "content-type": "application/json" } : {}),
@@ -116,6 +120,9 @@ export function createJobsApi(demo: boolean, getToken: () => string) {
     },
     async get(id: string, signal: AbortSignal): Promise<Job> {
       return (await send(path(id) + (demo ? "" : "?connect=1"), "GET", signal)).json();
+    },
+    async parameters(id: string, signal: AbortSignal): Promise<Job> {
+      return (await send(`${path(id)}?full=1`, "GET", signal)).json();
     },
     async log(id: string, signal: AbortSignal) {
       return (await send(`${path(id)}/log`, "GET", signal)).text();

@@ -1,7 +1,9 @@
 <script lang="ts">
   import { tick } from "svelte";
   import { WifiOff } from "@lucide/svelte";
+  import type { Person } from "../library.ts";
   import { groupJobs, JobRequestError, type Job, type JobsApi } from "./api.ts";
+  import { jobPeople, jobTitle, recoveryLink } from "./details.ts";
   import type { DownloadConsent as Consent } from "./consent.ts";
   import DownloadConsent from "./DownloadConsent.svelte";
   import { time } from "./format.ts";
@@ -10,19 +12,22 @@
   import type { JobsStore } from "./store.svelte.ts";
   import { jobsText as text } from "./text.ts";
 
-  let { store, api, demo }: { store: JobsStore; api: JobsApi; demo: boolean } = $props();
+  let { store, api, people, demo }: { store: JobsStore; api: JobsApi; people: Person[]; demo: boolean } = $props();
   const listed = $derived([...store.jobs.values()]);
   const groups = $derived(groupJobs(listed));
+  const owners = $derived(jobPeople(people));
   const sections = $derived([
     { title: text.running, jobs: groups.running, empty: text.nothingRunning },
     { title: text.queued, jobs: groups.queued, empty: text.nothingQueued },
-    { title: text.downloads, jobs: groups.downloads, empty: text.noDownloads },
+    { title: text.downloads, jobs: groups.downloads, empty: text.noDownloads, note: text.downloadsHelp },
     { title: text.attention, jobs: groups.attention, empty: text.nothingStopped },
     { title: text.history, jobs: groups.history, empty: text.noHistory, note: text.historyHelp },
   ]);
   const statusOnly = $derived(!demo && listed.length > 0 && listed.every((job) => job.output_count === undefined));
   let message = $state("");
   let actionFailed = $state(false);
+  let actionCode = $state<string>();
+  const actionLink = $derived(recoveryLink(actionCode));
   let busy = $state(false);
   let target = $state<Job>();
   let download = $state<{ job: Job; details: Consent }>();
@@ -37,9 +42,11 @@
   }
 
   async function act(run: () => Promise<unknown>, success = "", job?: Job) {
-    if (busy) return;
+    if (busy || store.disconnected) return;
+    const previousAttempts = job ? store.rerunIds(job.id) : [];
     busy = true;
     actionFailed = false;
+    actionCode = undefined;
     message = "";
     try {
       if (demo) {
@@ -54,8 +61,13 @@
         return;
       }
       actionFailed = true;
-      message = error instanceof JobRequestError && error.code === "path_not_allowed" ? text.pathIssue
-        : error instanceof JobRequestError && error.code === "job_rerun_original_tool" ? text.downloadResumeHelp
+      actionCode = error instanceof JobRequestError ? error.code : undefined;
+      if (job && (!(error instanceof JobRequestError) || (error.status >= 500 &&
+        !["job_rerun_unsupported", "job_rerun_unavailable"].includes(error.code ?? "")))) {
+        store.noteUnconfirmedRerun(job.id, previousAttempts);
+      }
+      message = actionCode === "path_not_allowed" ? text.pathIssue
+        : actionCode === "job_rerun_original_tool" ? text.downloadResumeHelp
         : text.actionError;
     } finally {
       if (!demo && !download) await store.refresh();
@@ -74,6 +86,10 @@
     download = undefined;
     if (job) void act(() => api.rerun(job.id, true, approval), text.queuedNew, job);
   }
+
+  function titleFor(job: Job) {
+    return jobTitle(job, owners.get(job.id));
+  }
 </script>
 
 <div class="jobs-page">
@@ -82,7 +98,7 @@
       <h1>{text.jobs}</h1>
       <p>{text.intro} {text.stopHelp}</p>
     </div>
-    <a class="job-button" href="#states">{statesText.link}</a>
+    <a class="job-button review-states" href="#states">{statesText.link}</a>
   </header>
   {#if store.loading}
     <p role="status">{text.loading}</p>
@@ -100,7 +116,10 @@
       <p class="job-notice" role="status">{text.oldServer}</p>
     {/if}
     {#if message}
-      <p class="job-notice" role={actionFailed ? "alert" : "status"}>{message}</p>
+      <p class="job-notice" role={actionFailed ? "alert" : "status"}>
+        {message}
+        {#if actionLink}<a class="job-button" href={actionLink.href}>{actionLink.label}</a>{/if}
+      </p>
     {/if}
     {#if !store.disconnected || store.updated}
       {#if !listed.length}
@@ -116,9 +135,12 @@
             {#if section.jobs?.length}
               <div class="job-sheet">
                 {#each section.jobs as job (job.id)}
-                  <JobCard {job} progress={store.progress(job)} {api}
-                    locked={busy || store.disconnected} rerunLocked={busy || store.disconnected || statusOnly}
-                    stop={() => void askStop(job)} rerun={(resume) => void act(() => api.rerun(job.id, resume), text.queuedNew, job)} />
+                  <JobCard {job} title={titleFor(job)} progress={store.progress(job)} steps={store.steps(job)} {api} {demo}
+                    stale={store.disconnected} locked={busy || store.disconnected}
+                    rerunPending={store.rerunPending(job.id)}
+                    rerunLocked={busy || store.disconnected || statusOnly}
+                    refresh={() => void store.refresh()} stop={() => void askStop(job)}
+                    rerun={(resume) => void act(() => api.rerun(job.id, resume), text.queuedNew, job)} />
                 {/each}
               </div>
             {:else if section.empty}
@@ -132,14 +154,18 @@
 </div>
 
 <dialog class="job-dialog" aria-labelledby="job-stop-title" bind:this={confirmation} onclose={() => { target = undefined; }}>
-  <h2 id="job-stop-title">{text.stopTitle(target?.op ?? "")}</h2>
+  <h2 id="job-stop-title">{text.stopTitle(target ? titleFor(target) : "")}</h2>
   <p>{target?.lane === "download" ? text.stopDownloadCopy : text.stopCopy}</p>
   <div class="job-row job-dialog-actions">
     <button class="job-button" type="button" bind:this={keep} onclick={() => confirmation.close()}>{text.keepRunning}</button>
-    <button class="job-button job-confirm-stop" type="button" onclick={confirmStop}>{text.confirmStop}</button>
+    <button class="job-button job-confirm-stop" type="button" disabled={store.disconnected} onclick={confirmStop}>{text.confirmStop}</button>
   </div>
 </dialog>
 
 {#if download}
   <DownloadConsent consent={download.details} dismiss={() => { download = undefined; }} accept={confirmDownload} />
 {/if}
+
+<style>
+  .review-states { white-space: nowrap; }
+</style>

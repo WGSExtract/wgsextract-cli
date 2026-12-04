@@ -250,6 +250,23 @@ async function bridgeServer(t, upstreamHandler) {
   return { ...app, address };
 }
 
+test("#1992: Next only discloses saved parameters for an authenticated explicit job read", async (t) => {
+  const { baseURL } = await bridgeServer(t, (request, response) => {
+    const url = new URL(request.url, "http://localhost");
+    const full = url.searchParams.get("full") === "1";
+    const job = { id: "original", ...(full ? { params: { outdir: "/fixtures/old" } } : {}) };
+    response.writeHead(200, { "content-type": "application/json" })
+      .end(JSON.stringify(url.pathname === "/v1/jobs" ? { jobs: [job] } : job));
+  });
+  const path = "/api/next/jobs/original";
+  assert.equal((await fetch(`${baseURL}${path}?full=1`)).status, 401);
+  assert.deepEqual(await (await apiFetch(baseURL, path)).json(), { id: "original" });
+  assert.deepEqual(await (await apiFetch(baseURL, "/api/next/jobs?full=1")).json(), { jobs: [{ id: "original" }] });
+  const detail = await apiFetch(baseURL, `${path}?full=1`);
+  assert.equal(detail.status, 200);
+  assert.deepEqual((await detail.json()).params, { outdir: "/fixtures/old" });
+});
+
 test("#1992: desktop reruns cannot forward old network permissions", async (t) => {
   const { baseURL, address } = await bridgeServer(t, (request, response) => {
     const url = new URL(request.url, "http://localhost");

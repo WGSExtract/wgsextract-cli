@@ -375,8 +375,9 @@ check what a specific operation needs, including a usable reference or index.
 
 `source_ids` and `result_ids`, when present, identify related files in the
 same response. The server uses this workspace's successful job manifests,
-matching resolved local paths, sizes and modification times. It omits relationships
-to files absent from the response, including unlisted files unless explicitly
+matching resolved local paths, sizes and modification times. A result file's
+`job` identifies the latest matching successful attempt that made it. The
+server omits relationships to absent files, including unlisted files unless explicitly
 requested. The inventory does not run tools, scan whole genomes for readiness
 or lineage, create workspaces or indexes, or send file contents anywhere.
 RAW finds `.raw` files, text with a recognizable microarray header and common

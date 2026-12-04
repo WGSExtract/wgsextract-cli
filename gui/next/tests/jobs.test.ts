@@ -30,7 +30,7 @@ test("A replayed measured step advances the bar, but a job boundary does not (#2
   assert.equal(fraction({ step: "index" }), undefined);
 });
 
-test("Downloads stay separate from analysis regardless of status (#2002)", () => {
+test("Jobs separates active downloads while surfacing a failed download in Needs you", () => {
   const jobs: Job[] = [
     { id: "local", op: "ref/index", status: "running", created: "2026-01-01" },
     { id: "paused", op: "ref/library", lane: "download", status: "cancelled", created: "2026-01-01" },
@@ -39,8 +39,9 @@ test("Downloads stay separate from analysis regardless of status (#2002)", () =>
   ];
   const groups = groupJobs(jobs);
   assert.deepEqual(groups.running.map((job) => job.id), ["local"]);
-  assert.deepEqual(groups.downloads.map((job) => job.id), ["fetch", "missing", "paused"]);
-  assert.deepEqual([...groups.queued, ...groups.history, ...groups.attention], []);
+  assert.deepEqual(groups.downloads.map((job) => job.id), ["fetch"]);
+  assert.deepEqual(groups.attention.map((job) => job.id), ["missing"]);
+  assert.deepEqual(groups.history.map((job) => job.id), ["paused"]);
 });
 
 test("States chooses the most recent outcome, not the most recently submitted job", () => {
