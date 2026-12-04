@@ -1,3 +1,4 @@
+import { untrack } from "svelte";
 import { ApiError, estimate, type Estimate } from "../tools/api.ts";
 import { bytes } from "../jobs/format.ts";
 import type { Parameters } from "./operations.ts";
@@ -17,7 +18,8 @@ export function usePreflight(getOp: () => string, getParams: () => Parameters | 
   let revision = $state(0);
   const key = $derived(JSON.stringify([getOp(), getParams(), revision]));
   $effect(() => {
-    const op = getOp(), params = getParams(), currentKey = key;
+    const currentKey = key;
+    const [op, params] = untrack(() => [getOp(), getParams()] as const);
     if (!params) return;
     const controller = new AbortController();
     result = { key: currentKey, state: "checking" };

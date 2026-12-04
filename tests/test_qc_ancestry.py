@@ -312,6 +312,10 @@ def test_2066_saved_ancestry_does_not_follow_shared_vcf_between_people(
         assert historical["result"]["metrics"]["haplogroup"] == "H1"
         _, valid = client.request("GET", route(single))
         assert [job["id"] for job in valid["jobs"]] == ["bob-single"]
+        _, saved_result = client.request("GET", "/jobs/bob-single")
+        populations = saved_result["result"]["details"]["reference_populations"]
+        assert populations["ancestry_k7_component_1_of_7"] == ["Yoruba"]
+        assert populations["ancestry_k12_component_12_of_12"] == ["Yoruba"]
 
 
 @needs_htslib
