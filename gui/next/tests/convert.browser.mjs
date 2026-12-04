@@ -157,6 +157,40 @@ test("guided Convert submits a subset in a separate folder and only shows the jo
   assert.deepEqual(outbound, []);
 });
 
+test("a saved labelled uBAM conversion reopens from Convert and the person page", { timeout: 45_000 }, async (t) => {
+  const url = await startPreview(t);
+  const page = await openPage(t);
+  const input = "/data/Alice/reads.bam";
+  const summary = { id: "labelled-ubam", op: "bam/to-ubam", status: "succeeded", created: "2026-01-01" };
+  await page.addInitScript(() => { globalThis.__GFC_API_TOKEN__ = "fixture-shell-credential"; });
+  await page.route("**/v1/library?include_unlisted=1", (route) => route.fulfill({ json: {
+    people: [{ id: "alice", name: "Alice", files: [
+      { id: "reads", location: input, name: "reads.bam", kind: "BAM", size_bytes: 300, status: "ready" },
+    ] }], unassigned: [],
+  } }));
+  await page.route("**/api/next/jobs?*", (route) => route.fulfill({ json: { jobs: [summary] } }));
+  await page.route("**/v1/jobs?source=*", (route) => route.fulfill({ json: {
+    jobs: new URL(route.request().url()).searchParams.get("source") === input ? [summary] : [],
+  } }));
+  await page.route(`**/v1/jobs/${summary.id}`, (route) => route.fulfill({ json: {
+    ...summary, params: { input, sample: "Alice" },
+    result: { outputs: [{ path: "/data/Alice/WGSEv6/reads.unaligned.bam" }] },
+  } }));
+
+  await page.goto(`${url}/next/#convert/alice/reads`);
+  await page.reload();
+  await page.getByRole("radio", { name: /Unaligned BAM/ }).check();
+  const saved = page.getByRole("link", { name: "View saved result" });
+  await saved.waitFor();
+  assert.equal(await saved.getAttribute("href"), `#jobs/${summary.id}`);
+  assert.equal(await page.getByRole("button", { name: "Verify conversion" }).count(), 0);
+
+  await page.goto(`${url}/next/#person/alice`);
+  const row = page.getByRole("listitem").filter({ hasText: "Unaligned BAM conversion" });
+  await row.waitFor();
+  assert.equal(await row.getByRole("link", { name: "View result" }).getAttribute("href"), `#jobs/${summary.id}`);
+});
+
 test("the read-only preview reports unavailable conversion and never uses an unassigned file for a person", { timeout: 45_000 }, async (t) => {
   const url = await startPreview(t);
   const page = await openPage(t);

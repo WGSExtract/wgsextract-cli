@@ -182,6 +182,16 @@ class AlignmentVerificationCache:
                 self._entries[evidence] = (stamp, verified)
         return verified
 
+    def matches_single_sample(
+        self, record: Mapping[str, object], resolve: PathResolver
+    ) -> bool:
+        evidence: list[AlignmentEvidence] = []
+        return (
+            _single_sample(record, resolve, evidence)
+            and bool(evidence)
+            and self.matches(evidence[0], resolve)
+        )
+
 
 def _single_sample(
     record: Mapping[str, object],
@@ -213,7 +223,7 @@ def _single_sample(
     return single
 
 
-def _selects_sample(job: Job) -> bool:
+def selects_sample(job: Job) -> bool:
     if job.params.get("sample"):
         op = operations().get(job.op)
         if op is None or not any(
@@ -236,7 +246,7 @@ def library_results(job: Job, resolve: PathResolver) -> list[LibraryResult]:
         return []
     resolve = cache(resolve)
     input_alignments: list[AlignmentEvidence] = []
-    person_inputs = not _selects_sample(job) and all(
+    person_inputs = not selects_sample(job) and all(
         isinstance(record, dict) and _single_sample(record, resolve, input_alignments)
         for record in inputs
     )

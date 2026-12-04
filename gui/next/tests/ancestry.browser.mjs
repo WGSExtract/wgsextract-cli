@@ -8,6 +8,14 @@ import { startPreview } from "./preview.mjs";
 
 const output = fileURLToPath(new URL("../../../out/w5/", import.meta.url));
 
+async function openBrowser(t) {
+  const systemChromium = "/usr/bin/chromium";
+  const executablePath = !existsSync(chromium.executablePath()) && existsSync(systemChromium) ? systemChromium : undefined;
+  const browser = await chromium.launch({ executablePath });
+  t.after(() => browser.close());
+  return browser;
+}
+
 async function capture(page, name) {
   for (const theme of ["light", "dark"]) {
     await page.getByLabel("Color theme").selectOption(theme);
@@ -18,10 +26,7 @@ async function capture(page, name) {
 
 test("guided ancestry estimates a kit without claiming a haplogroup", { timeout: 45_000 }, async (t) => {
   const url = await startPreview(t, ["--mock-speed", "3600", "--mock-guided"]);
-  const systemChromium = "/usr/bin/chromium";
-  const executablePath = !existsSync(chromium.executablePath()) && existsSync(systemChromium) ? systemChromium : undefined;
-  const browser = await chromium.launch({ executablePath });
-  t.after(() => browser.close());
+  const browser = await openBrowser(t);
   const page = await browser.newPage({ viewport: { width: 1440, height: 900 }, colorScheme: "light" });
   const outbound = [];
   page.on("request", (request) => { if (!request.url().startsWith(`${url}/`)) outbound.push(request.url()); });
@@ -70,4 +75,36 @@ test("guided ancestry estimates a kit without claiming a haplogroup", { timeout:
   await page.getByText("This person isn’t available in the library.").waitFor();
   assert.equal(await source.count(), 0);
   assert.deepEqual(outbound, []);
+});
+
+test("a completed lineage job excluded by source lookup remains in Jobs", { timeout: 45_000 }, async (t) => {
+  const url = await startPreview(t);
+  const browser = await openBrowser(t);
+  const page = await browser.newPage();
+  const input = "/data/Alice/mixed.bam";
+  const op = "lineage/mt-haplogroup";
+  const id = "mixed-lineage";
+  await page.addInitScript(() => { globalThis.__GFC_API_TOKEN__ = "fixture-shell-credential"; });
+  await page.route("**/v1/library?include_unlisted=1", (route) => route.fulfill({ json: {
+    people: [{ id: "alice", name: "Alice", files: [
+      { id: "mixed", location: input, name: "mixed.bam", kind: "BAM", size_bytes: 300, status: "ready" },
+    ] }], unassigned: [],
+  } }));
+  await page.route("**/api/next/jobs?*", (route) => route.fulfill({ json: { jobs: [] } }));
+  await page.route("**/v1/jobs?source=*", (route) => route.fulfill({ json: { jobs: [] } }));
+  await page.route(`**/v1/ops/${op}`, (route) => route.fulfill({ json: route.request().method() === "GET"
+    ? { op, params: { properties: {} } } : { id } }));
+  await page.route("**/v1/estimate", (route) => route.fulfill({ json: { ready: true, diagnostics: [] } }));
+  await page.route(`**/v1/jobs/${id}`, (route) => route.fulfill({ json: {
+    id, op, status: "succeeded", result: { metrics: { haplogroup: "H1a1" } },
+  } }));
+
+  await page.goto(`${url}/next/#ancestry/alice/mixed`);
+  const maternal = page.getByRole("heading", { name: /Maternal line/ }).locator("..");
+  await maternal.getByText("No saved lineage result matches this source.").waitFor();
+  await maternal.getByRole("button", { name: "Find mtDNA haplogroup" }).click();
+  await maternal.getByText("succeeded", { exact: true }).waitFor();
+  await maternal.getByText("No saved lineage result matches this source.").waitFor();
+  assert.equal(await maternal.getByText("H1a1", { exact: true }).count(), 0);
+  assert.equal(await maternal.getByRole("link", { name: "View job" }).getAttribute("href"), `#jobs/${id}`);
 });

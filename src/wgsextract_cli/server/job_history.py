@@ -5,7 +5,7 @@ import logging
 import os
 import sqlite3
 import threading
-from collections.abc import Collection, Iterable
+from collections.abc import Collection, Iterable, Mapping
 from contextlib import closing
 from pathlib import Path
 from typing import Any, Literal, TypeVar
@@ -19,6 +19,7 @@ from .library_lineage import (
     AlignmentVerificationCache,
     LibraryIdentity,
     LibraryResult,
+    PathResolver,
     library_results,
     lineage_path_resolver,
 )
@@ -144,6 +145,11 @@ class JobHistory:
                 )
             )
         return [job_id for _, job_id in sorted(set(candidates), reverse=True)]
+
+    def matches_guided_alignment(
+        self, record: Mapping[str, object], resolve: PathResolver
+    ) -> bool:
+        return self._alignment_verification.matches_single_sample(record, resolve)
 
     def library_results(
         self, files: Collection[LibraryIdentity]

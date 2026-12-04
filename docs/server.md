@@ -359,7 +359,9 @@ conversion operation for that source. This query cannot be combined with
 folders and match the job's recorded file metadata and sampled fingerprints.
 Sample-selected jobs and results marked as multi-sample are not returned by
 this file-only lookup. VCF and BCF jobs are returned only if the result
-explicitly recorded a single-sample input.
+explicitly recorded a single-sample input. Ancestry and lineage reports from
+BAM or CRAM require a matching source with complete single-sample read groups.
+An output sample label does not count as selecting a sample from the source.
 It returns `{"jobs":[]}` when no result matches. The response is a job summary
 list: use `GET /v1/jobs/{id}` for metrics and output details. This is a history
 lookup, not an integrity proof or a receipt for moving a source.

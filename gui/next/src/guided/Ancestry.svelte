@@ -34,12 +34,16 @@
     return value;
   });
   const ancestryParams = $derived(params && source === "kit" && build ? { ...params, build } : params);
-  const history = useSavedResults(() => localPath(input) && source ? [input.trim()] : [], () => historyRevision, () => installed);
+  const ancestryRun = $derived(runs.get(runKey("qc/ancestry", ancestryParams)));
+  const completed = $derived([ancestryRun, ...lineageOptions.map((line) => runs.get(runKey(line.op, params)))]
+    .map((run) => run?.state === "submitted" && run.job?.status === "succeeded" ? run.id : "").join(","));
+  const history = useSavedResults(() => localPath(input) && source ? [input.trim()] : [],
+    () => `${historyRevision}:${completed}`, () => installed);
   const lookup = $derived(history.forSource(input.trim()));
   const genome = $derived(selectableFiles.find((file) => file.path && ancestrySource(file.path) === "genome"));
   const assignment = $derived(selectableFiles.find((file) => file.path === input));
   const saved = $derived(resultFor(lookup, "qc/ancestry"));
-  const metrics = $derived(runResult(runs.get(runKey("qc/ancestry", ancestryParams)))?.metrics ?? saved?.result?.metrics);
+  const metrics = $derived(installed ? saved?.result?.metrics : runResult(ancestryRun)?.metrics);
   const hasRegional = $derived(ancestryRows(metrics ?? {}, 12).length > 0);
   const rows = $derived(ancestryRows(metrics ?? {}, hasRegional ? level : 7));
   const sites = $derived(metrics?.ancestry_sites);
@@ -125,7 +129,7 @@
         {#each lineageOptions as line (line.key)}
           {@const supported = supportsLineage(input, line.key)}
           {@const savedLine = supported ? resultFor(lookup, line.op) : undefined}
-          {@const result = supported ? runResult(runs.get(runKey(line.op, params))) ?? savedLine?.result : undefined}
+          {@const result = !supported ? undefined : installed ? savedLine?.result : runResult(runs.get(runKey(line.op, params)))}
           {@const haplogroup = result?.metrics?.haplogroup}
           {@const score = result?.metrics?.[line.score]}
           {@const marker = result?.metrics?.haplogroup_marker}

@@ -1,16 +1,20 @@
 """Identify reusable guided results from saved job file records."""
 
 import os
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 
 from wgsextract_cli.core.result_files import FileRecord
 from wgsextract_cli.core.variant_files import is_vcf_path
 
 from .job_record import Job
-from .library_lineage import PathResolver
+from .library_lineage import PathResolver, selects_sample
 from .transport import Job as JobView
 
-GUIDED_OPERATIONS = frozenset(
+_REPORT_OPERATIONS = frozenset(
+    {"qc/ancestry", "lineage/y-haplogroup", "lineage/mt-haplogroup"}
+)
+_ALIGNMENT_KINDS = ("bam", "cram")
+GUIDED_OPERATIONS = _REPORT_OPERATIONS | frozenset(
     {
         "bam/to-cram",
         "bam/to-bam",
@@ -18,9 +22,6 @@ GUIDED_OPERATIONS = frozenset(
         "bam/unalign",
         "bam/to-ubam",
         "extract/bam-subset",
-        "qc/ancestry",
-        "lineage/y-haplogroup",
-        "lineage/mt-haplogroup",
     }
 )
 
@@ -31,7 +32,7 @@ def source_path(job: Job, resolve: PathResolver) -> str | None:
     metrics = job.result.get("metrics")
     multisample = metrics.get("vcf_multisample") if isinstance(metrics, dict) else None
     # A filesystem identity does not identify a sample within a shared VCF.
-    if job.params.get("sample") is not None or multisample is True:
+    if selects_sample(job) or multisample is True:
         return None
     if job.op in {"bam/to-cram", "bam/to-bam"} and any(
         job.params.get(field) for field in ("region", "gene")
@@ -62,15 +63,29 @@ def _record_path(record: Mapping[str, object], resolve: PathResolver) -> str | N
     return None
 
 
-def available(job: JobView, source: FileRecord, resolve: PathResolver) -> bool:
+def available(
+    job: JobView,
+    source: FileRecord,
+    resolve: PathResolver,
+    verify_alignment: Callable[[Mapping[str, object], PathResolver], bool],
+) -> bool:
     result = job.get("result") or {}
     inputs, outputs = result.get("inputs"), result.get("outputs")
     if not isinstance(inputs, list) or not isinstance(outputs, list):
         return False
+    is_report = job["op"] in _REPORT_OPERATIONS
     if not any(
         isinstance(record, dict)
         and _record_path(record, resolve) == source.path
         and _matches(record, source)
+        and (
+            not is_report
+            or (
+                source.kind not in _ALIGNMENT_KINDS
+                and record.get("kind") not in _ALIGNMENT_KINDS
+            )
+            or verify_alignment(record, resolve)
+        )
         for record in inputs
     ):
         return False

@@ -7,4 +7,5 @@
   recovery move keeps the original on the same disk; it is not Trash.
 - Results for samples in a shared VCF stay in Jobs rather than being attributed
   to a person from the file alone. Older VCF and BCF jobs without recorded
-  single-sample evidence also stay in Jobs.
+  single-sample evidence also stay in Jobs, as do ancestry and lineage results
+  from BAM or CRAM whose single-sample read groups cannot be verified.
