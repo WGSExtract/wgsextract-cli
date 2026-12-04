@@ -187,8 +187,8 @@
     {/if}
     {#if !active(job)}<ResultOutcome {job} sourceName={source?.name} {sourceFile} />{/if}
     <section class="job-section result-details" aria-label="Details">
-      {#if copySummary}<p>{copySummary}</p>
-      {:else if active(job) && progress?.stage === "working_copy" && workingCopyLabels}
+      {#if copySummary}<p>{copySummary}</p>{/if}
+      {#if active(job) && progress?.stage === "working_copy" && !progress.working_copy && workingCopyLabels}
         <p role="status">{workingCopyLabels.copying}</p>
       {/if}
       {#if store.steps(job).length && !active(job)}

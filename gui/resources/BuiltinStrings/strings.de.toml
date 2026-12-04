@@ -336,7 +336,10 @@
 "app.webUIFont.system" = "Aktuelle Priorität"  # i18n-source-hash:1ba70e38
 "app.workingCopy.always" = "Immer, wenn die Kopie auf eine separate SSD passt"  # i18n-source-hash:ec080696
 "app.workingCopy.auto" = "Automatisch"  # i18n-source-hash:c614ba7c
-"app.workingCopy.busy" = "Ein Auftrag verwendet jetzt eine Kopie. Kopien in Verwendung wurden nicht entfernt."  # i18n-source-hash:2c4578dc
+"app.workingCopy.confirmCountMany" = "%{count} Arbeitskopien · %{size}"  # i18n-source-hash:b898cea2
+"app.workingCopy.confirmCountOne" = "%{count} Arbeitskopie · %{size}"  # i18n-source-hash:fc6a838b
+"app.workingCopy.confirmHelp" = "Die Originaldateien bleiben unverändert. Wenn die Richtlinie es zulässt, werden Kopien bei Bedarf neu erstellt."  # i18n-source-hash:6839cdb2
+"app.workingCopy.confirmTitle" = "Arbeitskopien entfernen?"  # i18n-source-hash:00875900
 "app.workingCopy.copying" = "Arbeitskopie auf SSD wird vorbereitet…"  # i18n-source-hash:1aa6295d
 "app.workingCopy.empty" = "Keine Arbeitskopien in diesem Cache."  # i18n-source-hash:079efe86
 "app.workingCopy.expiry" = "Ungenutzte Kopien werden nach %{hours} Std. entfernt."  # i18n-source-hash:a0bf4635
@@ -351,6 +354,9 @@
 "app.workingCopy.inventory" = "Aktuelle Arbeitskopien"  # i18n-source-hash:0d5c2b75
 "app.workingCopy.inventoryHelp" = "Beim Entfernen einer Kopie bleibt die Originaldatei unverändert."  # i18n-source-hash:7027f9c4
 "app.workingCopy.jobUsage" = "Arbeitskopie auf SSD: %{size}, wird nach %{hours} Std. ohne Nutzung entfernt."  # i18n-source-hash:09f13acb
+"app.workingCopy.keep" = "Kopien behalten"  # i18n-source-hash:821d597d
+"app.workingCopy.keptMany" = "%{count} Kopien wurden nicht entfernt, da sie in Gebrauch sind."  # i18n-source-hash:cd411578
+"app.workingCopy.keptOne" = "%{count} Kopie wurde nicht entfernt, da sie in Gebrauch ist."  # i18n-source-hash:65491919
 "app.workingCopy.loading" = "Arbeitskopien werden gesucht…"  # i18n-source-hash:0530b44a
 "app.workingCopy.never" = "Nie"  # i18n-source-hash:80c3052d
 "app.workingCopy.policy" = "SSD-Arbeitskopien"  # i18n-source-hash:6369fb72

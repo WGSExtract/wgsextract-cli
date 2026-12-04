@@ -1022,7 +1022,9 @@ test("#2083: only the authenticated loopback working-copy routes reach the CLI",
       return response.end(JSON.stringify({ idle_hours: 24, copies: [{ id: copyID, in_use: true }] }));
     }
     if (request.method === "DELETE" && request.url === `${listRoute}/${copyID}`) {
-      return response.writeHead(409).end(JSON.stringify({ code: "working_copy_busy" }));
+      return response.writeHead(409).end(JSON.stringify({ error: {
+        code: "working_copy_busy", message: "Working copy is in use.",
+      } }));
     }
     return response.writeHead(418).end("{}");
   });
@@ -1037,7 +1039,7 @@ test("#2083: only the authenticated loopback working-copy routes reach the CLI",
   assert.equal((await (await apiFetch(baseURL, listRoute)).json()).copies[0].id, copyID);
   const deletion = await apiFetch(baseURL, `${listRoute}/${copyID}`, { method: "DELETE" });
   assert.equal(deletion.status, 409);
-  assert.equal((await deletion.json()).code, "working_copy_busy");
+  assert.equal((await deletion.json()).error.code, "working_copy_busy");
 });
 
 test("#2052: tool checks keep reports redacted and show friendly paths only in the local inventory", async (t) => {

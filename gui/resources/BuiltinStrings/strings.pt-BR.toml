@@ -336,7 +336,10 @@
 "app.webUIFont.system" = "Prioridade atual"  # i18n-source-hash:1ba70e38
 "app.workingCopy.always" = "Sempre, se a cópia couber em outro SSD"  # i18n-source-hash:ec080696
 "app.workingCopy.auto" = "Automático"  # i18n-source-hash:c614ba7c
-"app.workingCopy.busy" = "Uma tarefa passou a usar uma cópia. As cópias em uso foram mantidas."  # i18n-source-hash:2c4578dc
+"app.workingCopy.confirmCountMany" = "%{count} cópias de trabalho · %{size}"  # i18n-source-hash:b898cea2
+"app.workingCopy.confirmCountOne" = "%{count} cópia de trabalho · %{size}"  # i18n-source-hash:fc6a838b
+"app.workingCopy.confirmHelp" = "Os arquivos originais não são alterados. As cópias serão recriadas quando necessário, se suas configurações permitirem."  # i18n-source-hash:6839cdb2
+"app.workingCopy.confirmTitle" = "Remover cópias de trabalho?"  # i18n-source-hash:00875900
 "app.workingCopy.copying" = "Preparando uma cópia de trabalho no SSD…"  # i18n-source-hash:1aa6295d
 "app.workingCopy.empty" = "Não há cópias de trabalho neste cache."  # i18n-source-hash:079efe86
 "app.workingCopy.expiry" = "Cópias sem uso são removidas após %{hours} h."  # i18n-source-hash:a0bf4635
@@ -351,6 +354,9 @@
 "app.workingCopy.inventory" = "Cópias de trabalho atuais"  # i18n-source-hash:0d5c2b75
 "app.workingCopy.inventoryHelp" = "Remover uma cópia não altera o arquivo original."  # i18n-source-hash:7027f9c4
 "app.workingCopy.jobUsage" = "Cópia de trabalho no SSD: %{size}, removida após %{hours} h sem uso."  # i18n-source-hash:09f13acb
+"app.workingCopy.keep" = "Manter cópias"  # i18n-source-hash:821d597d
+"app.workingCopy.keptMany" = "%{count} cópias em uso foram mantidas."  # i18n-source-hash:cd411578
+"app.workingCopy.keptOne" = "%{count} cópia em uso foi mantida."  # i18n-source-hash:65491919
 "app.workingCopy.loading" = "Procurando cópias de trabalho…"  # i18n-source-hash:0530b44a
 "app.workingCopy.never" = "Nunca"  # i18n-source-hash:80c3052d
 "app.workingCopy.policy" = "Cópias de trabalho no SSD"  # i18n-source-hash:6369fb72

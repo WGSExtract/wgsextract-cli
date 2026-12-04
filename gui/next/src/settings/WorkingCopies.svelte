@@ -9,11 +9,21 @@
   } = $props();
   let inventory = $state<ReturnType<typeof copyInventory>>();
   let loading = $state(true);
-  let message = $state<"busy" | "removeFailed" | "removed">();
+  let outcome = $state<{ failed: boolean; kept: number }>();
+  let selection = $state<readonly WorkingCopy[]>();
   let controller: AbortController | undefined;
   let refreshButton: HTMLButtonElement;
+  let confirmation: HTMLDialogElement;
+  let keepButton: HTMLButtonElement;
+  let opener: HTMLButtonElement | undefined;
   const idle = $derived(inventory?.copies.filter((copy) => !copy.in_use) ?? []);
   const locked = $derived(disabled || loading || removing);
+  const countFormat = new Intl.NumberFormat();
+  const selectionSummary = $derived(selection
+    ? (selection.length === 1 ? labels.confirmCountOne : labels.confirmCountMany)
+        .replace("%{count}", countFormat.format(selection.length))
+        .replace("%{size}", bytes(selection.reduce((total, copy) => total + copy.bytes, 0)))
+    : "");
 
   $effect(() => {
     // Re-read after the settings are saved; an unsaved folder is never queried.
@@ -39,20 +49,38 @@
     finally { if (!signal.aborted) loading = false; }
   }
 
-  async function remove(copies: readonly WorkingCopy[], event: MouseEvent) {
+  async function confirmRemove(copies: readonly WorkingCopy[], event: MouseEvent) {
+    if (locked || selection || !copies.length) return;
+    opener = event.currentTarget instanceof HTMLButtonElement ? event.currentTarget : undefined;
+    selection = copies;
+    await tick();
+    confirmation.showModal();
+    keepButton.focus();
+  }
+
+  function closeConfirmation() {
+    confirmation.close();
+    selection = undefined;
+    if (!removing) opener?.focus();
+    opener = undefined;
+  }
+
+  async function remove() {
+    const copies = selection;
     const signal = controller?.signal;
-    if (locked || !copies.length || !signal || signal.aborted) return;
-    const focused = document.activeElement === event.currentTarget;
+    if (locked || !copies?.length || !signal || signal.aborted) return;
+    const trigger = opener;
     removing = true;
-    message = undefined;
-    let busy = false;
+    outcome = undefined;
+    closeConfirmation();
+    let kept = 0;
     let failed = false;
     try {
       for (const { id } of copies) {
         const response = await fetchCopies(`/v1/working-copies/${id}`, signal, "DELETE");
         if (response.status === 409) {
-          const error = await response.json().catch(() => undefined);
-          if (error?.code === "working_copy_busy") busy = true;
+          const problem = await response.json().catch(() => undefined) as { error?: { code?: string } } | undefined;
+          if (problem?.error?.code === "working_copy_busy") kept++;
           else { failed = true; break; }
         } else if (!response.ok && response.status !== 404) {
           failed = true;
@@ -62,11 +90,14 @@
     } catch { failed = true; }
     finally {
       if (!signal.aborted) {
-        message = failed ? "removeFailed" : busy ? "busy" : "removed";
+        outcome = { failed, kept };
         await load(signal);
         removing = false;
         await tick();
-        if (focused && document.activeElement === document.body) refreshButton?.focus();
+        if (document.activeElement === document.body || document.activeElement === trigger) {
+          if (trigger?.isConnected && !trigger.disabled) trigger.focus();
+          else refreshButton?.focus();
+        }
       } else removing = false;
     }
   }
@@ -77,16 +108,19 @@
     <h3 id="working-copies-title">{labels.inventory}</h3>
     <div class="utility-actions">
       <button bind:this={refreshButton} type="button" class="utility-button" disabled={loading || removing || disabled}
-        onclick={() => { message = undefined; void load(); }}>{labels.refresh}</button>
+        onclick={() => { outcome = undefined; void load(); }}>{labels.refresh}</button>
       <button type="button" class="utility-button" disabled={locked || !idle.length}
-        onclick={(event) => remove(idle, event)}>{labels.removeAll}</button>
+        onclick={(event) => confirmRemove(idle, event)}>{labels.removeAll}</button>
     </div>
   </div>
   <p class="utility-caption">{labels.inventoryHelp}
     {#if inventory}{idleText(labels.expiry, inventory.idleHours)}{/if}
   </p>
-  {#if message}
-    <p role={message === "removeFailed" ? "alert" : "status"}>{labels[message]}</p>
+  {#if outcome?.failed}<p role="alert">{labels.removeFailed}</p>{/if}
+  {#if outcome?.kept}
+    <p role="status">{(outcome.kept === 1 ? labels.keptOne : labels.keptMany).replace("%{count}", countFormat.format(outcome.kept))}</p>
+  {:else if outcome && !outcome.failed}
+    <p role="status">{labels.removed}</p>
   {/if}
   {#if loading && !inventory}
     <p role="status">{labels.loading}</p>
@@ -108,13 +142,28 @@
             </span>
             <button type="button" class="utility-button" disabled={locked || copy.in_use}
               aria-describedby={copy.in_use ? `copy-in-use-${copy.id}` : undefined}
-              onclick={(event) => remove([copy], event)}>{labels.remove}</button>
+              onclick={(event) => confirmRemove([copy], event)}>{labels.remove}</button>
           </div>
         </li>
       {/each}
     </ul>
   {/if}
 </div>
+
+<dialog class="library-dialog" bind:this={confirmation}
+  oncancel={(event) => { event.preventDefault(); closeConfirmation(); }}
+  aria-labelledby="copy-confirm-title" aria-describedby="copy-confirm-help">
+  <header><h2 id="copy-confirm-title">{labels.confirmTitle}</h2></header>
+  <div class="library-dialog-body" id="copy-confirm-help">
+    {#if selection?.length === 1}<p><strong><bdi>{selection[0].name}</bdi></strong></p>{/if}
+    <p>{selectionSummary}</p>
+    <p>{labels.confirmHelp}</p>
+  </div>
+  <footer>
+    <button class="quiet" type="button" bind:this={keepButton} onclick={closeConfirmation}>{labels.keep}</button>
+    <button class="primary danger-action" type="button" disabled={locked} onclick={remove}>{labels.remove}</button>
+  </footer>
+</dialog>
 
 <style>
   .working-copies { border-top: 1px solid var(--c-border); padding-top: 12px; }

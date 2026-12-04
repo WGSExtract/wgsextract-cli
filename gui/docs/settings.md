@@ -72,7 +72,8 @@ a detected slow drive, when the SSD has room for both the copy and the job.
 A size cap of zero stops new copies and evicts existing copies once they are idle.
 
 The list shows the source filename, size, last use, and current use status.
-**Remove now** and **Remove all idle** remove only idle copies, never the originals.
+**Remove now** and **Remove all idle** show the count and total size before you
+confirm. They skip copies that become busy and never remove originals.
 Changing the cache folder switches the list to that folder; remove any unwanted
 copies from the old cache before switching. Job details record the size and idle
 limit of the copies used by that job.

@@ -336,7 +336,10 @@
 "app.webUIFont.system" = "Priorité actuelle"  # i18n-source-hash:1ba70e38
 "app.workingCopy.always" = "Toujours, si la copie tient sur un SSD distinct"  # i18n-source-hash:ec080696
 "app.workingCopy.auto" = "Automatique"  # i18n-source-hash:c614ba7c
-"app.workingCopy.busy" = "Une tâche vient d’utiliser une copie. Les copies en cours d’utilisation ont été conservées."  # i18n-source-hash:2c4578dc
+"app.workingCopy.confirmCountMany" = "%{count} copies de travail · %{size}"  # i18n-source-hash:b898cea2
+"app.workingCopy.confirmCountOne" = "%{count} copie de travail · %{size}"  # i18n-source-hash:fc6a838b
+"app.workingCopy.confirmHelp" = "Les fichiers originaux ne sont pas modifiés. Les copies seront recréées au besoin si vos réglages le permettent."  # i18n-source-hash:6839cdb2
+"app.workingCopy.confirmTitle" = "Supprimer les copies de travail ?"  # i18n-source-hash:00875900
 "app.workingCopy.copying" = "Préparation d’une copie de travail sur SSD…"  # i18n-source-hash:1aa6295d
 "app.workingCopy.empty" = "Aucune copie de travail dans ce cache."  # i18n-source-hash:079efe86
 "app.workingCopy.expiry" = "Les copies inutilisées sont supprimées après %{hours} h."  # i18n-source-hash:a0bf4635
@@ -351,6 +354,9 @@
 "app.workingCopy.inventory" = "Copies de travail actuelles"  # i18n-source-hash:0d5c2b75
 "app.workingCopy.inventoryHelp" = "Supprimer une copie ne touche pas au fichier original."  # i18n-source-hash:7027f9c4
 "app.workingCopy.jobUsage" = "Copie de travail sur SSD : %{size}, supprimée après %{hours} h d’inactivité."  # i18n-source-hash:09f13acb
+"app.workingCopy.keep" = "Conserver les copies"  # i18n-source-hash:821d597d
+"app.workingCopy.keptMany" = "%{count} copies en cours d’utilisation ont été conservées."  # i18n-source-hash:cd411578
+"app.workingCopy.keptOne" = "%{count} copie en cours d’utilisation a été conservée."  # i18n-source-hash:65491919
 "app.workingCopy.loading" = "Recherche des copies de travail…"  # i18n-source-hash:0530b44a
 "app.workingCopy.never" = "Jamais"  # i18n-source-hash:80c3052d
 "app.workingCopy.policy" = "Copies de travail sur SSD"  # i18n-source-hash:6369fb72

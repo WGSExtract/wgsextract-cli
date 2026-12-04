@@ -23,7 +23,10 @@ test("#2083: Storage saves the cache policy and removes only idle working copies
     idleHours: "Remove after (idle hours)", inventory: "Current working copies", inventoryHelp: "Original files are not removed.",
     loading: "Checking for working copies…", unavailable: "Could not load working copies.", empty: "No working copies in this cache.",
     refresh: "Refresh copies", used: "Last used %{date}", inUse: "In use", idle: "Idle", inUseReason: "Can’t remove while a job is using it.",
-    remove: "Remove now", removeAll: "Remove all idle", busy: "A job started using a copy.",
+    remove: "Remove now", removeAll: "Remove all idle",
+    confirmTitle: "Remove working copies?", confirmHelp: "Originals are untouched. Copies will be recreated when needed if your policy allows it.",
+    confirmCountOne: "%{count} working copy · %{size}", confirmCountMany: "%{count} working copies · %{size}",
+    keep: "Keep copies", keptOne: "Kept %{count} copy in use.", keptMany: "Kept %{count} copies in use.",
     removed: "The selected idle copies are no longer listed.", expiry: "Unused copies expire after %{hours} h.",
   };
   const copyIDs = new Map([
@@ -41,14 +44,16 @@ test("#2083: Storage saves the cache policy and removes only idle working copies
     return route.fulfill({ json: { values } });
   });
   const removals = [];
+  let willBecomeBusy = true;
   await page.route("**/v1/working-copies**", (route) => {
     if (route.request().method() === "GET") return route.fulfill({ json: { idle_hours: values.working_copy_idle_hours, copies } });
     const id = new URL(route.request().url()).pathname.split("/").at(-1);
     removals.push(id);
     const index = copies.findIndex((copy) => copy.id === id);
-    if (id === copyIDs.get("recent.bam")) {
+    if (id === copyIDs.get("older.bam") && willBecomeBusy) {
+      willBecomeBusy = false;
       copies[index].in_use = true;
-      return route.fulfill({ status: 409, json: { code: "working_copy_busy" } });
+      return route.fulfill({ status: 409, json: { error: { code: "working_copy_busy", message: "Working copy is in use." } } });
     }
     copies.splice(index, 1);
     return route.fulfill({ json: { removed: true } });
@@ -75,15 +80,33 @@ test("#2083: Storage saves the cache policy and removes only idle working copies
   assert.equal(await page.getByLabel("SSD working copies", { exact: false }).inputValue(), "always");
   assert.equal(await page.getByLabel("Cache size cap (GiB)", { exact: false }).inputValue(), "8.5");
 
+  const dialog = page.getByRole("dialog", { name: "Remove working copies?" });
+  const confirm = dialog.getByRole("button", { name: "Remove now" });
   await remove("recent.bam").click();
-  await inventory.getByRole("status").filter({ hasText: "A job started using a copy." }).waitFor();
-  await row("recent.bam").getByText("Can’t remove while a job is using it.").waitFor();
-  await remove("older.bam").click();
-  await row("older.bam").waitFor({ state: "detached" });
+  await dialog.getByText("1 working copy · 3 GB").waitFor();
+  await dialog.getByText(/Originals are untouched\. Copies will be recreated when needed/).waitFor();
+  await page.keyboard.press("Escape");
+  await dialog.waitFor({ state: "hidden" });
+  assert.equal(removals.length, 0);
+
   await inventory.getByRole("button", { name: "Remove all idle" }).click();
+  await dialog.getByText("3 working copies · 6 GB").waitFor();
+  assert.equal(removals.length, 0);
+  await confirm.click();
+  await inventory.getByRole("status").filter({ hasText: "Kept 1 copy in use." }).waitFor();
+  await row("older.bam").getByText("Can’t remove while a job is using it.").waitFor();
+  await row("recent.bam").waitFor({ state: "detached" });
   await row("oldest.bam").waitFor({ state: "detached" });
   assert.deepEqual(removals, [...copyIDs.values()].slice(1));
   assert.equal(await inventory.getByRole("button", { name: "Remove all idle" }).isDisabled(), true);
+
+  copies.find(({ id }) => id === copyIDs.get("older.bam")).in_use = false;
+  await inventory.getByRole("button", { name: "Refresh copies" }).click();
+  await remove("older.bam").click();
+  await dialog.getByText("1 working copy · 2 GB").waitFor();
+  await confirm.click();
+  await row("older.bam").waitFor({ state: "detached" });
+  await row("active.cram").waitFor();
   await page.setViewportSize({ width: 420, height: 800 });
   await assertMainFits(page);
 });
