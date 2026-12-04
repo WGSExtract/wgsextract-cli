@@ -456,6 +456,12 @@
         },
         "note": {
           "type": "string"
+        },
+        "folder": {
+          "type": "string"
+        },
+        "location": {
+          "type": "string"
         }
       },
       "required": [

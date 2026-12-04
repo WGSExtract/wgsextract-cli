@@ -134,6 +134,8 @@ class LibraryPersonRequired(TypedDict):
 
 class LibraryPerson(LibraryPersonRequired, total=False):
     note: str
+    folder: str
+    location: str
 
 
 class Library(TypedDict):

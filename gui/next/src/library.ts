@@ -23,6 +23,8 @@ export interface Person {
   id: string;
   name: string;
   note?: string;
+  folder?: string;
+  location?: string;
   removed?: boolean;
   files: GenomeFile[];
 }
