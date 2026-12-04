@@ -19,7 +19,11 @@ for [#1158 (heap retention on repeated locus jumps)](https://github.com/WGSExtra
 Upstream detaches old ruler viewports without unsubscribing their browser and
 document listeners. The repair disposes those obsolete ruler sweepers, allowing
 their viewport/read/canvas graphs to be collected after pending reads finish.
-Review the patch when updating igv; it rejects a changed upstream removal method.
+It also applies `scripts/patch-igv-fasta.mjs` so reference lookups starting or
+ending in the final BGZF block read that block, over authenticated HTTP and
+through the local file picker. Without the fix, references with one data block
+return no bases, so the CRAM decoder fails even with a matching FASTA. Both
+patches reject unrecognized upstream code; review them when updating igv.
 The bundled build includes the CRAM decoder; no CDN, remote worker or WASM
 download is needed. It adds approximately 1.5 MB uncompressed; it loads only when
 the viewer opens, not on app startup. Builds enforce a 2 MB uncompressed limit.
@@ -27,4 +31,5 @@ the viewer opens, not on app startup. Builds enforce a 2 MB uncompressed limit.
 The host disables default genomes, query-string sessions, online search and
 context menus (which include BLAT). The viewer has a same-origin-only connection
 policy; WASM compilation is allowed only on its document. Samples and references
-are browser `File` objects, never URLs or upload bodies.
+selected manually are browser `File` objects. Scoped Library sessions use
+same-origin byte URLs with short-lived header credentials, not upload bodies.
