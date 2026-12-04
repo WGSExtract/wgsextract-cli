@@ -98,7 +98,7 @@ test("Jobs names known people and never infers queue position, timing or unrepor
   await downloads.getByText("Queue position 2 · Starts in about 30 sec").waitFor();
 });
 
-test("Alternate output rejects failed preflight and reuses the same ID after an uncertain submission", { timeout: 30_000 }, async (t) => {
+test("#2053: alternate output keeps its pending ID and destination across navigation", { timeout: 30_000 }, async (t) => {
   const { page, url } = await openBrowser(t);
   const original = {
     id: "original", op: "bam/sort", status: "failed", created: "2026-01-01", output_count: 0,
@@ -106,23 +106,22 @@ test("Alternate output rejects failed preflight and reuses the same ID after an 
   };
   await page.addInitScript(() => { globalThis.__GFC_API_TOKEN__ = "fixture-shell-credential"; });
   await page.route("**/api/next/jobs?*", (route) => route.fulfill({ json: { jobs: [original] } }));
-  await page.route("**/api/next/jobs/original?full=1", (route) => route.fulfill({ json: {
-    ...original, params: { input: "/fixtures/example.bam", outdir: "/fixtures/full", network: "full", allow_large_download: true },
-  } }));
-  const properties = Object.fromEntries(["input", "outdir", "network"].map((key) => [key, { type: "string" }]));
-  const ids = [];
-  await page.route("**/v1/ops/bam/sort", async (route) => {
+  const attempts = [];
+  const release = Promise.withResolvers();
+  t.after(() => release.resolve());
+  await page.route("**/v1/jobs/original/alternate-output", async (route) => {
     const request = route.request();
-    if (request.method() === "GET") return route.fulfill({ json: { kind: "job", params: { properties } } });
     const id = request.headers()["x-wgse-job-id"];
-    ids.push(id);
-    if (ids.length === 1) return route.abort();
-    assert.deepEqual(request.postDataJSON(), { input: "/fixtures/example.bam", outdir: "/fixtures/alternate", network: "off" });
+    attempts.push({ id, body: request.postDataJSON() });
+    if (attempts.length === 1) {
+      await release.promise;
+      return route.abort();
+    }
     return route.fulfill({ status: 202, json: { id } });
   });
-  await page.route("**/v1/jobs/*", (route) => route.fulfill({ status: 404, json: { error: { code: "unknown_job" } } }));
-  await page.route("**/v1/estimate", (route) => {
-    const rejected = route.request().postDataJSON().params.outdir === "/fixtures/still-full";
+  await page.route("**/api/next/jobs/*?connect=1", (route) => route.fulfill({ status: 404, json: { error: { code: "unknown_job" } } }));
+  await page.route("**/v1/jobs/original/alternate-output?check=1", (route) => {
+    const rejected = route.request().postDataJSON().outdir === "/fixtures/still-full";
     return route.fulfill({ json: {
       ready: true, diagnostics: rejected ? [{ code: "estimated_disk_shortfall", message: "The alternate disk is also full." }] : [],
     } });
@@ -138,12 +137,41 @@ test("Alternate output rejects failed preflight and reuses the same ID after an 
   await field.fill("/fixtures/alternate");
   await recovery.getByRole("button", { name: "Check folder" }).click();
   await recovery.getByRole("button", { name: "Start offline in this folder" }).click();
+  await recovery.getByText("Starting job…").waitFor();
+  await page.getByRole("link", { name: "Review states" }).click();
+  await recovery.waitFor({ state: "hidden" });
+  release.resolve();
+  await page.getByRole("navigation").getByRole("link", { name: /^Jobs/ }).click();
+  await recovery.getByRole("button", { name: "Resend with the same job ID" }).waitFor();
+  assert.equal(await recovery.getByLabel("Output folder").inputValue(), "/fixtures/alternate");
   await recovery.getByRole("button", { name: "Resend with the same job ID" }).click();
   const result = await recovery.getByRole("link", { name: "View new job" }).getAttribute("href");
-  assert.equal(ids.length, 2);
-  assert.ok(ids[0] && ids[0] !== original.id);
-  assert.equal(ids[0], ids[1]);
-  assert.equal(result, `#jobs/${ids[0]}`);
+  assert.equal(attempts.length, 2);
+  assert.ok(attempts[0].id && attempts[0].id !== original.id);
+  assert.deepEqual(attempts[0], attempts[1]);
+  assert.deepEqual(attempts[1].body, { outdir: "/fixtures/alternate" });
+  assert.equal(result, `#jobs/${attempts[0].id}`);
+});
+
+test("#2053: a pre-dispatch 503 leaves rerun retryable and Jobs surfaces the reported repair", { timeout: 30_000 }, async (t) => {
+  const { page, url } = await openBrowser(t);
+  await page.addInitScript(() => { globalThis.__GFC_API_TOKEN__ = "fixture-shell-credential"; });
+  await page.route("**/api/next/jobs?*", (route) => route.fulfill({ json: { jobs: [{
+    id: "failed", op: "vcf/snp", status: "failed", created: "2026-01-01", output_count: 0,
+    error: { code: "index_missing", repair_op: "bam/index" },
+  }] } }));
+  await page.route("**/v1/jobs/failed/rerun", (route) => route.fulfill({ status: 202, json: { id: "replacement" } }));
+  await page.route("**/v1/jobs/failed/rerun", (route) => route.fulfill({ status: 503,
+    json: { error: { code: "job_server_unavailable" } },
+  }), { times: 1 });
+  await page.goto(`${url}/next/#jobs`);
+  const card = page.getByRole("region", { name: "Needs you" });
+  assert.match(await card.getByRole("link", { name: "Open index repair tool" }).getAttribute("href"), /op=bam%2Findex/);
+  const rerun = card.getByRole("button", { name: "Run again offline" });
+  await rerun.click();
+  await page.getByRole("alert").getByText(/didn’t receive the request/).waitFor();
+  await rerun.click();
+  await page.getByText("The server accepted the new job.").waitFor();
 });
 
 async function verifyJobsWorkflow(page, url, mutations) {

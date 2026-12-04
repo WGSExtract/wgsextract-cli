@@ -169,6 +169,7 @@ Routes the installed CLI does not implement still return its normal 404.
 | `DELETE /v1/jobs/{id}` | Cancel a queued or running job |
 | `POST /v1/jobs/{id}/rerun?resume=1&offline=1` | Start a new job with the same parameters; optional resume and offline restrictions. To resume a download, use `resume=1&download=1` instead. No request body. |
 | `GET /v1/jobs/{id}/rerun` | Inspect an offline rerun or guarded public download plan without starting a job |
+| `POST /v1/jobs/{id}/alternate-output` | Check (`?check=1`) or submit an offline attempt with `{"outdir": "..."}`. Submission requires `X-WGSE-Job-ID`. |
 | `GET /v1/manifest?path=&full=1` | A result manifest (`*.manifest.json`); `provenance` only with `full=1` |
 | `GET /v1/variants?path=&gene=&rsid=&region=&clinvar=&min_confidence=&columns=&limit=&cursor=` | Rows of a `vcf table` output; see [Lookups](#lookups) |
 | `GET /v1/report?path=&section=` | A sample's personal report; see [Lookups](#lookups) |
@@ -564,6 +565,14 @@ curl -H "Authorization: ******" \
   the job record so older versions still read both attempts if you roll back.
   HTTP discovery also reports `concurrent_job_events`; use job snapshots
   rather than an event stream if only one connection is available.
+- **Alternate output.** A failed or interrupted Align, Realign, BAM sort or
+  microarray job with a saved output location can use `alternate-output`.
+  Choose an empty or new allowed folder. The server resolves aliases and
+  checks the destination again at
+  submission, keeps the saved parameters on the original job, and does not
+  copy transfer approval or forced-step options. Preflight starts no job;
+  submission uses a fresh UUIDv4 (`X-WGSE-Job-ID`). After an uncertain response,
+  look up that ID before explicitly resending it.
 
 - **Queries and jobs.** Quick queries (`info`, `info/chip`, `sample/show`,
   `ref/status`, `ref/library-list`) start at once. Analysis jobs and dedicated

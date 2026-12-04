@@ -1,4 +1,5 @@
 import { desktopFetch } from "../desktop-api.ts";
+import type { Estimate } from "../tools/api.ts";
 import { readDownloadConsent, type DownloadConsent } from "./consent.ts";
 
 export type JobStatus = "queued" | "running" | "succeeded" | "failed" | "cancelled" | "interrupted";
@@ -37,7 +38,6 @@ export interface Job {
     reason?: string;
     eta_s?: number;
   };
-  params?: Record<string, unknown>;
   error?: Diagnostic;
   cancel_requested?: string;
   supports_step_resume?: boolean;
@@ -86,17 +86,34 @@ export class JobRequestError extends Error {
   readonly code?: string;
   readonly consent?: DownloadConsent;
 
-  constructor(status: number, code?: string, consent?: DownloadConsent) {
-    super(`Job request failed: ${status}`);
+  constructor(status: number, code?: string, consent?: DownloadConsent, message?: string) {
+    super(message ?? `Job request failed: ${status}`);
     this.status = status;
     this.code = code;
     this.consent = consent;
   }
 }
 
+export function jobMayHaveStarted(error: unknown) {
+  if (!(error instanceof JobRequestError)) return true;
+  if (error.code === "job_id_in_use") return true;
+  if (error.status === 503 && ["job_server_unavailable", "busy", "stopping"].includes(error.code ?? "")) return false;
+  return error.status >= 500 && !["job_rerun_unsupported", "job_rerun_unavailable"].includes(error.code ?? "");
+}
+
 export function createJobsApi(demo: boolean, getToken: () => string) {
   const root = demo ? "/v1/jobs" : "/api/next/jobs";
   const path = (id: string) => `/${encodeURIComponent(id)}`;
+
+  async function alternate(id: string, outdir: string, signal: AbortSignal, jobId?: string) {
+    const response = await desktopFetch(`/v1/jobs${path(id)}/alternate-output${jobId ? "" : "?check=1"}`, {
+      method: "POST",
+      headers: { "content-type": "application/json", ...(jobId ? { "x-wgse-job-id": jobId } : {}) },
+      signal,
+      body: JSON.stringify({ outdir }),
+    });
+    return checked(response);
+  }
 
   async function send(suffix: string, method: string, signal?: AbortSignal, lastEventId?: number) {
     const deadline = suffix.endsWith("/events") ? undefined : AbortSignal.timeout(20_000);
@@ -121,8 +138,11 @@ export function createJobsApi(demo: boolean, getToken: () => string) {
     async get(id: string, signal: AbortSignal): Promise<Job> {
       return (await send(path(id) + (demo ? "" : "?connect=1"), "GET", signal)).json();
     },
-    async parameters(id: string, signal: AbortSignal): Promise<Job> {
-      return (await send(`${path(id)}?full=1`, "GET", signal)).json();
+    async checkAlternate(id: string, outdir: string, signal: AbortSignal): Promise<Estimate> {
+      return (await alternate(id, outdir, signal)).json();
+    },
+    async startAlternate(id: string, outdir: string, jobId: string): Promise<Job> {
+      return (await alternate(id, outdir, AbortSignal.timeout(20_000), jobId)).json();
     },
     async log(id: string, signal: AbortSignal) {
       return (await send(`${path(id)}/log`, "GET", signal)).text();
@@ -168,7 +188,7 @@ export function createJobsApi(demo: boolean, getToken: () => string) {
 async function checked(response: Response) {
   if (!response.ok) {
     const problem = await response.json().catch(() => undefined) as { error?: Diagnostic; consent?: unknown } | undefined;
-    throw new JobRequestError(response.status, problem?.error?.code, readDownloadConsent(problem?.consent));
+    throw new JobRequestError(response.status, problem?.error?.code, readDownloadConsent(problem?.consent), problem?.error?.message);
   }
   return response;
 }

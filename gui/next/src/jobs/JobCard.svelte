@@ -8,14 +8,16 @@
   import JobLog from "./JobLog.svelte";
   import { canRedirect } from "./recovery.ts";
   import StepTimeline from "./StepTimeline.svelte";
+  import type { JobsStore } from "./store.svelte.ts";
   import { jobsText as text, statusLabel } from "./text.ts";
 
-  let { job, title, progress, steps, api, locked, rerunLocked, rerunPending, stale, demo, stop, rerun, refresh }: {
+  let { job, title, progress, steps, api, store, locked, rerunLocked, rerunPending, stale, demo, stop, rerun, refresh }: {
     job: Job; title: string; progress?: Progress; steps: readonly Step[]; api: JobsApi;
-    locked: boolean; rerunLocked: boolean; rerunPending: boolean; stale: boolean; demo: boolean;
+    store: JobsStore; locked: boolean; rerunLocked: boolean; rerunPending: boolean; stale: boolean; demo: boolean;
     stop: () => void; rerun: (resume: boolean) => void; refresh: () => void;
   } = $props();
   let alternate = $state(false);
+  const alternateOpen = $derived(alternate || store.alternateAttempts.has(job.id));
   let choose = $state<HTMLButtonElement>();
   const running = $derived(job.status === "running");
   const value = $derived(fraction(progress));
@@ -99,8 +101,8 @@
       <a class="job-button" href={jobHref(job.id)}>{text.viewResult}</a>
       {#if recovery}<a class="job-button" href={recovery.href}>{recovery.label}</a>{/if}
       {#if !demo && canRedirect(job)}
-        <button type="button" class="job-button" bind:this={choose} aria-expanded={alternate}
-          disabled={locked || alternate || rerunPending} onclick={() => { alternate = true; }}>{text.alternate}</button>
+        <button type="button" class="job-button" bind:this={choose} aria-expanded={alternateOpen}
+          disabled={locked || alternateOpen || rerunPending} onclick={() => { alternate = true; }}>{text.alternate}</button>
       {/if}
       {#if rerunPending}
         <span class="job-muted">Waiting to confirm the new attempt. Check Jobs before starting another.</span>
@@ -110,14 +112,14 @@
         {/if}
       {:else if !["bam/remove-source", "ref/library-delete"].includes(job.op)}
         {#if canResume}
-          <button type="button" class="job-button" disabled={rerunLocked || alternate} onclick={() => rerun(true)}>{text.resume}</button>
+          <button type="button" class="job-button" disabled={rerunLocked || alternateOpen} onclick={() => rerun(true)}>{text.resume}</button>
         {/if}
-        <button type="button" class="job-button" disabled={rerunLocked || alternate} onclick={() => rerun(false)}>{text.startOver}</button>
+        <button type="button" class="job-button" disabled={rerunLocked || alternateOpen} onclick={() => rerun(false)}>{text.startOver}</button>
         {#if canResume}<span class="job-muted">{text.resumeHelp}</span>{/if}
       {/if}
     {/if}
   </div>
-  {#if alternate}
-    <AlternateOutput {job} {api} locked={locked || rerunPending} close={closeAlternate} submitted={refresh} />
+  {#if alternateOpen}
+    <AlternateOutput {job} {api} {store} locked={locked || rerunPending} close={closeAlternate} submitted={refresh} />
   {/if}
 </article>

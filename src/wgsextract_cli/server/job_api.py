@@ -91,6 +91,46 @@ def boolean_query(name: str, description: str) -> dict[str, Any]:
     }
 
 
+def alternate_output_path(
+    job_id: dict[str, Any],
+    preflight_response: dict[str, Any],
+    job_response: dict[str, Any],
+    errors: dict[str, Any],
+) -> dict[str, Any]:
+    return {
+        "parameters": [job_id],
+        "post": {
+            "operationId": "alternate_output",
+            "summary": "Check or submit an offline attempt with a different output folder",
+            "description": "Supply X-WGSE-Job-ID when starting a new attempt.",
+            "parameters": [
+                boolean_query(
+                    "check", "Check the folder and inputs without starting a job."
+                ),
+                {
+                    "name": "X-WGSE-Job-ID",
+                    "in": "header",
+                    "schema": {"type": "string", "format": "uuid"},
+                },
+            ],
+            "requestBody": {
+                "required": True,
+                "content": {
+                    "application/json": {
+                        "schema": {
+                            "type": "object",
+                            "properties": {"outdir": {"type": "string"}},
+                            "required": ["outdir"],
+                            "additionalProperties": False,
+                        }
+                    }
+                },
+            },
+            "responses": {"200": preflight_response, "202": job_response, **errors},
+        },
+    }
+
+
 DETAIL = boolean_query(
     "detail", "Include progress, error and output and warning counts."
 )

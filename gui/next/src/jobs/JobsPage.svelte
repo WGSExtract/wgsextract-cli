@@ -2,7 +2,7 @@
   import { tick } from "svelte";
   import { WifiOff } from "@lucide/svelte";
   import type { Person } from "../library.ts";
-  import { groupJobs, JobRequestError, type Job, type JobsApi } from "./api.ts";
+  import { groupJobs, jobMayHaveStarted, JobRequestError, type Job, type JobsApi } from "./api.ts";
   import { jobPeople, jobTitle, recoveryLink } from "./details.ts";
   import type { DownloadConsent as Consent } from "./consent.ts";
   import DownloadConsent from "./DownloadConsent.svelte";
@@ -62,12 +62,13 @@
       }
       actionFailed = true;
       actionCode = error instanceof JobRequestError ? error.code : undefined;
-      if (job && (!(error instanceof JobRequestError) || (error.status >= 500 &&
-        !["job_rerun_unsupported", "job_rerun_unavailable"].includes(error.code ?? "")))) {
+      if (job && jobMayHaveStarted(error)) {
         store.noteUnconfirmedRerun(job.id, previousAttempts);
       }
       message = actionCode === "path_not_allowed" ? text.pathIssue
         : actionCode === "job_rerun_original_tool" ? text.downloadResumeHelp
+        : error instanceof JobRequestError && error.status === 503 && actionCode === "job_server_unavailable"
+          ? text.actionUnavailable
         : text.actionError;
     } finally {
       if (!demo && !download) await store.refresh();
@@ -135,7 +136,7 @@
             {#if section.jobs?.length}
               <div class="job-sheet">
                 {#each section.jobs as job (job.id)}
-                  <JobCard {job} title={titleFor(job)} progress={store.progress(job)} steps={store.steps(job)} {api} {demo}
+                  <JobCard {job} title={titleFor(job)} progress={store.progress(job)} steps={store.steps(job)} {api} {demo} {store}
                     stale={store.disconnected} locked={busy || store.disconnected}
                     rerunPending={store.rerunPending(job.id)}
                     rerunLocked={busy || store.disconnected || statusOnly}

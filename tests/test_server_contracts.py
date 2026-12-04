@@ -154,6 +154,12 @@ def test_2003_failed_calls_report_allowlisted_repair_without_running_it(
         error = result["error"]
         validate(error, "JobError")
         assert (error["code"], error["repair_op"]) == (code, repair)
+        status, listing = client.request("GET", "/jobs?detail=1&status=failed")
+        assert status == 200
+        validate(listing, "DetailedJobs")
+        [failed] = listing["jobs"]
+        assert failed["id"] == job["id"]
+        assert failed["error"]["repair_op"] == repair
         assert result["result"]["error"]["code"] == code
         assert "repair_op" not in result["result"]["error"]
         assert client.request("GET", f"/ops/{repair}")[0] == 200

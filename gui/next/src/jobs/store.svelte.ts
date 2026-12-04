@@ -2,6 +2,13 @@ import { SvelteMap, SvelteSet } from "svelte/reactivity";
 import { active, type Job, type JobsApi, type ProgressUpdate } from "./api.ts";
 import { rememberStep, type Step } from "./details.ts";
 
+export interface AlternateAttempt {
+  id: string;
+  folder: string;
+  status: "sending" | "finding" | "pending" | "resend" | "accepted";
+  error?: string;
+}
+
 export function createJobsStore(api: JobsApi) {
   const jobs = new SvelteMap<string, Job>();
   const updates = new SvelteMap<string, ProgressUpdate>();
@@ -10,6 +17,7 @@ export function createJobsStore(api: JobsApi) {
   const steps = new SvelteMap<string, readonly Step[]>();
   const polledSteps = new SvelteMap<string, readonly Step[]>();
   const unconfirmed = new SvelteMap<string, Set<string>>();
+  const alternateAttempts = new SvelteMap<string, AlternateAttempt>();
   const scope = new AbortController();
   let snapshot = $state.raw<readonly Job[]>([]);
   let loading = $state(true);
@@ -119,6 +127,7 @@ export function createJobsStore(api: JobsApi) {
 
   return {
     jobs,
+    alternateAttempts,
     rerunPending: (id: string) => unconfirmed.has(id),
     rerunIds,
     noteUnconfirmedRerun(id: string, previousAttempts: readonly string[]) {

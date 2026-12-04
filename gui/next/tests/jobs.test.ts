@@ -1,7 +1,12 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { decodeEvent, fraction, groupJobs, type Job } from "../src/jobs/api.ts";
+import { decodeEvent, fraction, groupJobs, jobMayHaveStarted, JobRequestError, type Job } from "../src/jobs/api.ts";
 import { summarizeStates } from "../src/jobs/states.ts";
+
+test("#2053: a lost upstream response remains uncertain even with the unavailable code", () => {
+  assert.equal(jobMayHaveStarted(new JobRequestError(503, "job_server_unavailable")), false);
+  assert.equal(jobMayHaveStarted(new JobRequestError(502, "job_server_unavailable")), true);
+});
 
 test("Jobs keeps unexplained failures separate from attempts already rerun (#2000)", () => {
   const examples: Pick<Job, "id" | "status" | "rerun_of">[] = [
