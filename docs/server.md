@@ -200,8 +200,8 @@ network ceiling, checks the plan again before the worker runs, and restricts
 it to the disclosed origins. The desktop additionally
 requires a short-lived, single-use approval tied to current app settings.
 Detailed job listings include `reference_download` (catalog `code` and the
-saved `library`) for compatible catalog reference transfers. A numeric
-install selector reports its resolved code here, while retries keep the
+resolved `library` directory) for compatible catalog reference transfers. A
+numeric install selector reports its resolved code here, while retries keep the
 original single-mirror selector. Next
 matches those fields against the current inventory to resume a saved attempt
 with `rerun_of`; a partial file with no matching job uses the standalone

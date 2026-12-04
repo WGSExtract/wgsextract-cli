@@ -15,6 +15,8 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
+from wgsextract_cli.core.folder_scope import is_network_path
+from wgsextract_cli.core.ref_library.assets import reference_library_of
 from wgsextract_cli.core.utils import WGSExtractError
 
 from .download_jobs import is_download
@@ -179,10 +181,14 @@ class Job:
                 if (
                     isinstance(code, str)
                     and isinstance(library, str)
+                    and not is_network_path(library)
                     and not self.params.get("force")
                 ):
                     if code := _reference_download_code(code):
-                        data["reference_download"] = {"code": code, "library": library}
+                        data["reference_download"] = {
+                            "code": code,
+                            "library": reference_library_of(library),
+                        }
         if self.started is not None:
             data["started"] = self.started
         if self.finished is not None:

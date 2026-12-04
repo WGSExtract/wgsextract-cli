@@ -366,10 +366,19 @@ def test_2060_download_uses_config_edits_without_restarting_server(
 
 
 @needs_library_tools
-@pytest.mark.parametrize("selector", ["tiny", "1"])
+@pytest.mark.parametrize(
+    ("selector", "use_fasta"),
+    [("tiny", False), ("1", True)],
+    ids=["code-and-library", "index-and-fasta"],
+)
 def test_2002_stopped_download_requires_new_consent_and_resumes_partial(
-    tmp_path, reference_archive, monkeypatch, selector
+    tmp_path, reference_archive, monkeypatch, selector, use_fasta
 ):
+    ref = tmp_path
+    if use_fasta:
+        ref = tmp_path / "genomes" / "local.fa"
+        ref.parent.mkdir()
+        ref.write_text(">local\nACGT\n", encoding="utf-8")
     with serving() as source, serving() as mirror:
         entry = _genome(source, "tiny", data=reference_archive)
         catalog = [entry, _genome(mirror, "tiny", data=reference_archive)]
@@ -385,7 +394,7 @@ def test_2002_stopped_download_requires_new_consent_and_resumes_partial(
             worker_command=_worker(catalog),
             allow_large_download=True,
         ) as client:
-            body = {"install": selector, "ref": str(tmp_path), "network": "low"}
+            body = {"install": selector, "ref": str(ref), "network": "low"}
             try:
                 _, job = client.request("POST", "/ops/ref/library", body)
                 job_path = f"/jobs/{job['id']}"
@@ -450,6 +459,7 @@ def test_2002_stopped_download_requires_new_consent_and_resumes_partial(
             )
             assert completed["status"] == "succeeded"
             assert completed["params"]["install"] == selector
+            assert completed["params"]["ref"] == str(ref)
             assert (tmp_path / "genomes" / "tiny.fa.gz.fai").is_file()
             assert not partial.exists()
             assert f"bytes={kept}-" in source.gets()
