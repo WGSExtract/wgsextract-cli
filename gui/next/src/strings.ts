@@ -67,6 +67,8 @@ export const text = {
   jobDidNotFinish: "Job did not finish",
   doWithGenome: "Do with this genome",
   estimateDepth: "Estimate coverage",
+  librarySource: "Library source",
+  chooseSource: "Choose a file",
   quickTasks: "Quick tasks",
   alignmentSource: "Aligned sequencing reads",
   callsSource: "Variant calls, not sequencing reads",

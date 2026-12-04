@@ -2,11 +2,14 @@
   import { onMount } from "svelte";
   import { ArrowRight, Play } from "@lucide/svelte";
   import FieldControl from "./FieldControl.svelte";
+  import { localPath } from "../guided/operations.ts";
+  import type { Library } from "../library.ts";
+  import { text } from "../strings.ts";
   import { ApiError, describe, estimate, lookupJob, newJobId, start, system, type Capabilities, type Description, type Estimate } from "./api.ts";
   import { catalog } from "./catalog.ts";
   import { collectParams, groupedFields, type Draft, type Params } from "./schema.ts";
 
-  let { op }: { op: string } = $props();
+  let { op, library, person, file }: { op: string; library?: Library; person: string | null; file: string | null } = $props();
   let operation = $state<Description>();
   let hardware = $state<Capabilities>();
   let plan = $state<Estimate>();
@@ -19,6 +22,7 @@
   let pending = $state("");
   let canReplay = $state(false);
   let job = $state("");
+  let initialized = false;
   const controller = new AbortController();
   const localControls = new Set(["network", "allow_large_download", "download"]);
   const groups = $derived(operation ? groupedFields(operation.params)
@@ -26,6 +30,22 @@
     .filter((group) => group.fields.length) : []);
   const busy = $derived(phase !== "idle" || Boolean(pending));
   const jobLink = $derived(`#jobs/${encodeURIComponent(job)}`);
+  const sourceField = $derived(op === "align" ? "r1" : op === "info/coverage-sample" ? "input" : undefined);
+  const choices = $derived((person && sourceField && operation?.params.properties[sourceField]?.format === "path"
+    ? library?.people.find(({ id }) => id === person)?.files ?? [] : []).flatMap((candidate) => {
+    const path = candidate.location ?? candidate.path;
+    const fits = op === "align" ? candidate.tag === "FASTQ" : ["BAM", "CRAM"].includes(candidate.tag);
+    return fits && candidate.status !== "being_made" && path && localPath(path)
+      ? [{ id: candidate.id, name: candidate.name, path }] : [];
+  }));
+  const source = $derived(choices.find((choice) => sourceField && choice.path === drafts[sourceField]));
+
+  $effect(() => {
+    if (initialized || !library || !operation || !sourceField) return;
+    initialized = true;
+    const entry = file ? choices.find(({ id }) => id === file) : choices.length === 1 ? choices[0] : undefined;
+    if (entry && !Object.hasOwn(drafts, sourceField)) drafts[sourceField] = entry.path;
+  });
 
   async function load() {
     loadError = "";
@@ -157,6 +177,16 @@
   {/if}
   {#if operation.destructive}<p class="warning">Some options can remove existing files. The server requires separate permission for those actions.</p>{/if}
   <form onsubmit={preflight}>
+    {#if sourceField && choices.length > 1}
+      <label class="operation">{text.librarySource}
+        <select value={source?.id ?? ""} disabled={busy} onchange={(event) => {
+          if (sourceField) update(sourceField, choices.find(({ id }) => id === event.currentTarget.value)?.path ?? "");
+        }}>
+          <option value="">{text.chooseSource}</option>
+          {#each choices as choice (choice.id)}<option value={choice.id}>{choice.name}</option>{/each}
+        </select>
+      </label>
+    {/if}
     {#each groups as group (group.label)}
       <fieldset disabled={busy}>
         <legend>{group.label}</legend>

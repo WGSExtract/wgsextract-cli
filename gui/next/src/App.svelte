@@ -370,11 +370,11 @@
     {:else if jobId}
       <JobResult id={jobId} api={jobsApi} onConversionChanged={refreshAfterConversion} />
     {:else if statesRoute}
-      <StatesPage store={jobs} synthetic={demo && !__WGSE_REAL_PREVIEW__} />
+      <StatesPage store={jobs} {people} synthetic={demo && !__WGSE_REAL_PREVIEW__} />
     {:else if jobsRoute}
-      <JobsPage store={jobs} api={jobsApi} {demo} />
+      <JobsPage store={jobs} api={jobsApi} {people} {demo} />
     {:else if tools}
-      <ToolsPage {route} />
+      <ToolsPage {route} library={loadState === "ready" ? { people, unassigned, unlisted, version } : undefined} />
     {:else if guided}
       {#if guided.personId && !guidedPerson}
         <h1>{text.dnaTest}</h1>

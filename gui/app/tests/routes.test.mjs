@@ -250,6 +250,27 @@ async function bridgeServer(t, upstreamHandler) {
   return { ...app, address };
 }
 
+test("#2053: the desktop forwards only the authenticated alternate-output route and keeps its job ID", async (t) => {
+  const { baseURL } = await bridgeServer(t, async (request, response) => {
+    const url = new URL(request.url, "http://localhost");
+    const body = JSON.parse((await Array.fromAsync(request)).join(""));
+    assert.deepEqual(body, { outdir: "/fixtures/alternate" });
+    const preflight = url.search === "?check=1";
+    response.writeHead(preflight ? 200 : 202, { "content-type": "application/json" })
+      .end(JSON.stringify(preflight ? { ready: true } : { id: request.headers["x-wgse-job-id"] }));
+  });
+  const path = "/v1/jobs/original/alternate-output";
+  const body = { outdir: "/fixtures/alternate" };
+  assert.equal((await fetch(`${baseURL}${path}`, { method: "POST" })).status, 401);
+  assert.equal((await apiFetch(baseURL, path)).status, 404);
+  assert.equal((await apiFetch(baseURL, `${path}?network=full`, { body })).status, 400);
+  assert.deepEqual(await (await apiFetch(baseURL, `${path}?check=1`, { body })).json(), { ready: true });
+  const id = "33e44cbf-a797-4cca-9e05-04197e939ee5";
+  const accepted = await apiFetch(baseURL, path, { body, headers: { "x-wgse-job-id": id } });
+  assert.equal(accepted.status, 202);
+  assert.deepEqual(await accepted.json(), { id });
+});
+
 test("#1992: desktop reruns cannot forward old network permissions", async (t) => {
   const { baseURL, address } = await bridgeServer(t, (request, response) => {
     const url = new URL(request.url, "http://localhost");

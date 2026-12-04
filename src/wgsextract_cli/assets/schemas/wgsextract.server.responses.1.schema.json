@@ -471,6 +471,9 @@
         },
         "selection": {
           "$ref": "#/$defs/LibrarySelection"
+        },
+        "job": {
+          "type": "string"
         }
       },
       "required": [
