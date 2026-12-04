@@ -28,7 +28,9 @@ logic in shared TypeScript or the Node backend, not the Tauri shell.
   (or `just gui-lint` and `just gui-test` from the root). For UI changes,
   restart and verify with `make run BUNDLE=<path>` or `make tauri`.
 - After changing the Tauri shell or packaging, run `just gui-ci` from the
-  root and `make build-tauri` from `gui/` to verify the packaged artifact.
+  root and `make build-tauri` from `gui/` to verify the desktop build.
+  For packaging changes, also run `make package` from `gui/` to verify
+  installer artifacts.
 - Verify interactive and non-interactive behavior for scripts and CLIs.
 
 ## TypeScript Standards
