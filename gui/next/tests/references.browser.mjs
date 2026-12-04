@@ -1,19 +1,15 @@
 import assert from "node:assert/strict";
-import { existsSync } from "node:fs";
 import { mkdir } from "node:fs/promises";
 import { fileURLToPath } from "node:url";
-import { chromium } from "playwright";
 import test from "node:test";
+import { launchBrowser } from "./browser.mjs";
 import { startPreview } from "./preview.mjs";
 
 const output = fileURLToPath(new URL("../../../out/w4/", import.meta.url));
 
 test("#1999: reference inventory keeps removal behind opt-in and confirmation, and recovers after a conflict", { timeout: 45_000 }, async (t) => {
   const url = await startPreview(t);
-  const systemChromium = "/usr/bin/chromium";
-  const executablePath = !existsSync(chromium.executablePath()) && existsSync(systemChromium) ? systemChromium : undefined;
-  const browser = await chromium.launch({ executablePath });
-  t.after(() => browser.close());
+  const browser = await launchBrowser(t);
   const page = await browser.newPage({ viewport: { width: 1440, height: 900 }, colorScheme: "light" });
   await page.addInitScript(() => { globalThis.__GFC_API_TOKEN__ = "test-shell"; });
 
@@ -96,10 +92,7 @@ test("#1999: reference inventory keeps removal behind opt-in and confirmation, a
 
 test("#1993: reviewing a reference never starts a download until the user accepts", { timeout: 45_000 }, async (t) => {
   const url = await startPreview(t);
-  const systemChromium = "/usr/bin/chromium";
-  const executablePath = !existsSync(chromium.executablePath()) && existsSync(systemChromium) ? systemChromium : undefined;
-  const browser = await chromium.launch({ executablePath });
-  t.after(() => browser.close());
+  const browser = await launchBrowser(t);
   const page = await browser.newPage();
   await page.addInitScript(() => { globalThis.__GFC_API_TOKEN__ = "test-shell"; });
 
@@ -151,10 +144,7 @@ test("#1993: reviewing a reference never starts a download until the user accept
 
 test("#1993: fresh folders and known Library references lead to scoped download actions", { timeout: 45_000 }, async (t) => {
   const url = await startPreview(t);
-  const systemChromium = "/usr/bin/chromium";
-  const executablePath = !existsSync(chromium.executablePath()) && existsSync(systemChromium) ? systemChromium : undefined;
-  const browser = await chromium.launch({ executablePath });
-  t.after(() => browser.close());
+  const browser = await launchBrowser(t);
   const page = await browser.newPage();
   await page.addInitScript(() => { globalThis.__GFC_API_TOKEN__ = "test-shell"; });
 
@@ -217,10 +207,7 @@ test("#2060: resuming a reference from References links the interrupted attempt 
   timeout: 45_000,
 }, async (t) => {
   const url = await startPreview(t);
-  const systemChromium = "/usr/bin/chromium";
-  const executablePath = !existsSync(chromium.executablePath()) && existsSync(systemChromium) ? systemChromium : undefined;
-  const browser = await chromium.launch({ executablePath });
-  t.after(() => browser.close());
+  const browser = await launchBrowser(t);
   const page = await browser.newPage();
   await page.addInitScript(() => { globalThis.__GFC_API_TOKEN__ = "test-shell"; });
 

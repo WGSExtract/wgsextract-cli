@@ -1,20 +1,15 @@
 import assert from "node:assert/strict";
-import { existsSync } from "node:fs";
 import { mkdir } from "node:fs/promises";
 import { fileURLToPath } from "node:url";
-import { chromium } from "playwright";
 import test from "node:test";
+import { launchBrowser } from "./browser.mjs";
 import { startPreview } from "./preview.mjs";
 
 const output = fileURLToPath(new URL("../../../out/w2b-states/", import.meta.url));
 
 test("States shows loading, the latest saved outcomes, and a stale snapshot without inventing examples", { timeout: 55_000 }, async (t) => {
   const url = await startPreview(t);
-  const system = "/usr/bin/chromium";
-  const browser = await chromium.launch({
-    executablePath: !existsSync(chromium.executablePath()) && existsSync(system) ? system : undefined,
-  });
-  t.after(() => browser.close());
+  const browser = await launchBrowser(t);
   const page = await browser.newPage({ viewport: { width: 1440, height: 900 }, colorScheme: "light", locale: "en-US" });
   const saved = {
     id: "saved-fixture", op: "ref/count-ns", status: "succeeded",

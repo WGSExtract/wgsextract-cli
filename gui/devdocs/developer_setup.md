@@ -222,6 +222,24 @@ when `gui/` changes; CI (`.github/workflows/gui-*.yml`) runs lint and tests on
 every platform. Run `make build-tauri` after changing the Tauri shell or
 packaging. `make tauri` runs the desktop UI.
 
+### Next UI browser tests
+
+Run these from `gui/next/` after `npm ci`:
+
+```sh
+npx playwright install chromium
+npm run test:browser
+npx playwright install webkit
+npm run test:browser:webkit
+```
+
+Both npm scripts run the same tests serially against a local preview with
+synthetic data. If Linux browser libraries are missing, use a Playwright-supported
+host such as Ubuntu 24.04; on a hosted Ubuntu runner, provision WebKit with
+`npx playwright install --with-deps webkit`. Playwright WebKit can catch
+engine-specific UI issues, but it does not replace testing the packaged Tauri
+app in WebKitGTK or WKWebView.
+
 ## Make an AI-directed change
 
 Install and authenticate your preferred agent CLI using its official instructions.
