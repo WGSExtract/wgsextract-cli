@@ -10,10 +10,13 @@ from wgsextract_cli.core.dependency_checks import (
 )
 from wgsextract_cli.core.paths import absolute_path
 from wgsextract_cli.core.ref_library.assets import read_fai_lengths
-from wgsextract_cli.core.ref_library.resolver import ReferenceLibrary
 from wgsextract_cli.core.results import current_result, human_output, warn
 from wgsextract_cli.core.utils import WGSExtractError
-from wgsextract_cli.core.variant_files import calculate_bam_md5, verify_paths_exist
+from wgsextract_cli.core.variant_files import verify_paths_exist
+from wgsextract_cli.core.y_lineage_gate import (
+    check_y_lineage,
+    resolve_y_lineage_reference,
+)
 
 from .ydna import _yleaf_build
 
@@ -39,17 +42,17 @@ def run_y_str(params: YStrParams) -> None:
             "Y-STR calling needs reads: pass an indexed BAM or CRAM. "
             "Align FASTQ with `wgsextract align` first."
         )
+    lib = resolve_y_lineage_reference(params.input, params.ref)
+    check_y_lineage(
+        params.input, ref=lib.fasta, force=params.force, outdir=params.outdir
+    )
     verify_dependencies(["samtools"])
     log_dependency_info(["samtools"])
 
     outdir = absolute_path(str(params.outdir or Path(input_file).absolute().parent))
     ystr_outdir = Path(outdir, "ystr")
 
-    lib = ReferenceLibrary(
-        str(params.ref) if params.ref else None,
-        calculate_bam_md5(input_file, None),
-        input_path=input_file,
-    )
+    lib.verify_fasta()
     # The header's chrY length identifies the build without a reference library.
     build = _yleaf_build(
         params.build or lib.build or header_build(header_lengths(Path(input_file)))

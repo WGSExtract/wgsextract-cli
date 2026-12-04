@@ -43,7 +43,7 @@ from .utils import (
 )
 from .variant_index_paths import short_index_sibling
 
-VCF_SUFFIXES = (".vcf", ".vcf.gz", ".vcf.bgz")
+VCF_SUFFIXES = (".vcf", ".vcf.gz", ".vcf.bgz", ".gvcf", ".gvcf.gz", ".gvcf.bgz")
 
 
 def is_vcf_path(path: PathInput, *, bcf: bool = True) -> bool:

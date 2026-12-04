@@ -57,7 +57,9 @@ class FactSpec:
 FACTS: dict[str, FactSpec] = {
     spec.name: spec
     for spec in (
-        FactSpec("sex", "Declared sex or observed non-PAR depth evidence.", SEXES, 7),
+        # Quick inspection adds evidence sources without changing the existing
+        # alignment calls; keep the version-7 measurements and info caches.
+        FactSpec("sex", "Declared sex or observed sex-chromosome evidence.", SEXES, 7),
         FactSpec(
             "platform",
             "Sequencing platform, from read groups, read names or a bounded FASTQ sample.",

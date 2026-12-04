@@ -6,6 +6,7 @@ Targeted assays and atypical dosage should remain Unknown.
 
 import math
 import tempfile
+from collections.abc import Callable
 from pathlib import Path
 from typing import NamedTuple
 
@@ -44,6 +45,11 @@ def nonpar_interval(chrom: str, length: int) -> tuple[int, int] | None:
     return start + 1, _YQ12_START.get(length, end) if chrom == "Y" else end
 
 
+def same_sex_assembly(x_length: int, y_length: int) -> bool:
+    """Whether both lengths agree on one supported set of PAR boundaries."""
+    return (x_length, y_length) in _NONPAR
+
+
 def coverage_windows(
     start: int, end: int, count: int = 5, width: int = 10_000
 ) -> list[tuple[int, int]]:
@@ -65,7 +71,7 @@ def _sampling_intervals(
     if (
         "X" not in contigs
         or "Y" not in contigs
-        or (contigs["X"][1], contigs["Y"][1]) not in _NONPAR
+        or not same_sex_assembly(contigs["X"][1], contigs["Y"][1])
     ):
         return []
     intervals: list[tuple[str, str, tuple[int, int]]] = []
@@ -82,7 +88,11 @@ def _sampling_intervals(
 
 
 def sampled_depth(
-    alignment: str, contigs: dict[str, tuple[str, int]], *, reference: str | None = None
+    alignment: str,
+    contigs: dict[str, tuple[str, int]],
+    *,
+    reference: str | None = None,
+    output: Callable[[list[str]], str] | None = None,
 ) -> dict[str, tuple[float, float]]:
     """Mean depth and breadth in distributed windows, excluding low-quality,
     duplicate, secondary and supplementary alignments.
@@ -94,25 +104,27 @@ def sampled_depth(
     for chrom, name, interval in _sampling_intervals(contigs):
         depth = breadth = bases = 0.0
         for start, end in coverage_windows(*interval):
-            result = run_command(
-                [
-                    "samtools",
-                    "coverage",
-                    "-H",
-                    "-q",
-                    "20",
-                    "-Q",
-                    "20",
-                    "--ff",
-                    "UNMAP,SECONDARY,QCFAIL,DUP,SUPPLEMENTARY",
-                    "-r",
-                    f"{name}:{start}-{end}",
-                    *(["--reference", reference] if reference else []),
-                    alignment,
-                ],
-                capture_output=True,
+            command = [
+                "samtools",
+                "coverage",
+                "-H",
+                "-q",
+                "20",
+                "-Q",
+                "20",
+                "--ff",
+                "UNMAP,SECONDARY,QCFAIL,DUP,SUPPLEMENTARY",
+                "-r",
+                f"{name}:{start}-{end}",
+                *(["--reference", reference] if reference else []),
+                alignment,
+            ]
+            text = (
+                output(command)
+                if output
+                else run_command(command, capture_output=True).stdout
             )
-            for line in result.stdout.splitlines():
+            for line in text.splitlines():
                 row = line.split("\t")
                 if len(row) < 7:
                     continue
@@ -143,7 +155,11 @@ def _trimmed_mean(values: list[int]) -> float:
 
 
 def sampled_read_density(
-    alignment: str, contigs: dict[str, tuple[str, int]], *, reference: str | None = None
+    alignment: str,
+    contigs: dict[str, tuple[str, int]],
+    *,
+    reference: str | None = None,
+    output: Callable[[list[str]], str] | None = None,
 ) -> dict[str, ReadDensity]:
     """Read density over many distributed 50 kb windows, for depths too low for
     `sampled_depth`'s five 10 kb windows.
@@ -166,29 +182,31 @@ def sampled_read_density(
     with tempfile.TemporaryDirectory(prefix="wgse_sex_") as folder:
         bed_path = Path(folder, "windows.bed")
         bed_path.write_text(bed, encoding="utf-8", newline="\n")
-        result = run_command(
-            [
-                "samtools",
-                "bedcov",
-                "-c",
-                # Aligned bases only: deletions and skips would widen breadth
-                "-j",
-                "-d",
-                "1",
-                "-Q",
-                "20",
-                # bedcov already drops UNMAP,SECONDARY,QCFAIL,DUP reads
-                "-G",
-                "SUPPLEMENTARY",
-                *(["--reference", reference] if reference else []),
-                str(bed_path),
-                alignment,
-            ],
-            capture_output=True,
+        command = [
+            "samtools",
+            "bedcov",
+            "-c",
+            # Aligned bases only: deletions and skips would widen breadth
+            "-j",
+            "-d",
+            "1",
+            "-Q",
+            "20",
+            # bedcov already drops UNMAP,SECONDARY,QCFAIL,DUP reads
+            "-G",
+            "SUPPLEMENTARY",
+            *(["--reference", reference] if reference else []),
+            str(bed_path),
+            alignment,
+        ]
+        text = (
+            output(command)
+            if output
+            else run_command(command, capture_output=True).stdout
         )
     # Columns after the BED's four: summed depth, bases at depth >= 1, reads.
     windows: dict[str, list[tuple[int, int, int, int]]] = {}
-    for line in result.stdout.splitlines():
+    for line in text.splitlines():
         row = line.split("\t")
         if len(row) >= 7:
             width = int(row[2]) - int(row[1])
