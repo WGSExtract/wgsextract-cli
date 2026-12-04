@@ -362,6 +362,7 @@ class Handler(LimitedHandler):
                 body,
                 self.server.guard,
                 default_outdir=self.server.manager.default_outdir,
+                variant_verdicts=self.server.library_registry.variant_verdicts,
             ),
         )
 

@@ -10,10 +10,11 @@
   import JobProgress from "./routes/library/JobProgress.svelte";
   import { fileIssue, personHref, personJob } from "./routes/library/model.ts";
 
-  let { people, route, selection, settings, references, tools, jobsRoute, activeJobs, running, jobs, canAdd, learn, access, onSameRoute }:
+  let { people, route, selection, settings, references, tools, jobsRoute, activeJobs, running, jobs, canAdd, learn, access, onSameRoute, batchProgress }:
     { people: Person[]; route: string; selection: string | null; settings: boolean; references: boolean; tools: boolean;
       jobsRoute: boolean; activeJobs: number; running?: RailJob; jobs: ReadonlyMap<string, Job>; canAdd: boolean;
-      learn: boolean; access: DesktopAccessPage | null; onSameRoute?: () => void } = $props();
+      learn: boolean; access: DesktopAccessPage | null; onSameRoute?: () => void;
+      batchProgress?: { label: string; complete: number; total: number } } = $props();
 
   function reopen(event: MouseEvent & { currentTarget: HTMLAnchorElement }) {
     if (!onSameRoute || event.defaultPrevented || event.button !== 0 || event.altKey || event.ctrlKey ||
@@ -51,9 +52,21 @@
   <a class="nav" href="#viewer" aria-current={access === "viewer" ? "page" : undefined} onclick={reopen}><Eye size={17} aria-hidden="true" />{accessText.viewer.title}</a>
   <a class="nav" href="#references" aria-current={references ? "page" : undefined}><Database size={17} aria-hidden="true" />{text.references}</a>
   <div class="rail-bottom">
-    {#if running}<JobProgress {...running} side />{/if}
+    {#if batchProgress}
+      <a class="batch-live" href="#library">
+        <strong>{batchProgress.label}</strong>
+        <progress aria-label={batchProgress.label} max={batchProgress.total} value={batchProgress.complete}></progress>
+      </a>
+    {:else if running}<JobProgress {...running} side />{/if}
     <a class="nav" href="#learn" aria-current={learn ? "page" : undefined}><BookOpen size={17} aria-hidden="true" />{text.learn}</a>
     <a class="nav" href="#phone" aria-current={access === "phone" ? "page" : undefined}><Server size={17} aria-hidden="true" />{accessText.phone.title}</a>
     <a class="nav" href="#settings" aria-current={settings ? "page" : undefined}><Settings size={17} aria-hidden="true" />{text.settings}</a>
   </div>
 </nav>
+
+<style>
+  .batch-live { display: grid; gap: 6px; padding: 10px; margin-block-end: 6px; border: 1px solid var(--v2-side-line); border-radius: 9px; color: var(--v2-side-strong); text-decoration: none; font-size: 13px; }
+  .batch-live:hover { background: var(--v2-side-hover); text-decoration: underline; }
+  .batch-live progress { margin: 0; background: var(--v2-side-on); }
+  .batch-live progress::-webkit-progress-bar { background: var(--v2-side-on); }
+</style>

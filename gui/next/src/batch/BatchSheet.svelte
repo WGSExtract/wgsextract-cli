@@ -1,0 +1,67 @@
+<script lang="ts">
+  import { onMount } from "svelte";
+  import { text } from "../strings.ts";
+  import { eligibleItems, groupItems, type BatchPlan } from "./plan.ts";
+
+  let { plan, close, submit }: { plan: BatchPlan; close: () => void; submit: (consent: boolean) => void } = $props();
+  let dialog: HTMLDialogElement;
+  let cancel: HTMLButtonElement;
+  let consent = $state(false);
+  const quick = $derived(eligibleItems(plan));
+  const decisions = $derived(plan.items.filter(({ eligibility }) => eligibility.kind === "decision"));
+  const redundant = $derived(plan.items.filter(({ eligibility }) => eligibility.kind === "redundant"));
+  onMount(() => { dialog.showModal(); cancel.focus(); });
+</script>
+
+<dialog class="library-dialog batch-sheet" bind:this={dialog} onclose={close} aria-labelledby="batch-title" aria-describedby="batch-explanation">
+  <header><h2 id="batch-title">{plan.title}</h2></header>
+  <div class="library-dialog-body">
+    <p id="batch-explanation">{plan.explanation}</p>
+    {#snippet groups(items: BatchPlan["items"])}
+      {#each groupItems(items) as group (group.items[0].id)}
+        <div class="batch-group">
+          <strong>{group.name}</strong>
+          <ul>
+            {#each group.items as item (item.id)}
+              <li><span class="filename">{item.label}</span>
+                <span>{item.eligibility.kind === "eligible" ? item.eligibility.creates : item.eligibility.reason}</span></li>
+            {/each}
+          </ul>
+        </div>
+      {/each}
+    {/snippet}
+    {@render groups(quick)}
+    {#if decisions.length}
+      <details>
+        <summary>{decisions.length} {decisions.length === 1 ? "needs" : "need"} a decision</summary>
+        {@render groups(decisions)}
+      </details>
+    {/if}
+    {#if redundant.length}
+      <details>
+        <summary>Nothing to fix · {redundant.length} with ready source files</summary>
+        {@render groups(redundant)}
+      </details>
+    {/if}
+    {#if plan.consent}
+      <label class="batch-consent"><input type="checkbox" bind:checked={consent} />{plan.consent}</label>
+    {/if}
+  </div>
+  <footer>
+    <button class="ui-button" type="button" bind:this={cancel} onclick={() => dialog.close()}>{text.cancel}</button>
+    <button class="ui-button" data-kind="primary" type="button" disabled={!quick.length || (!!plan.consent && !consent)}
+      onclick={() => { submit(consent); dialog.close(); }}>Start {quick.length} {quick.length === 1 ? "job" : "jobs"}</button>
+  </footer>
+</dialog>
+
+<style>
+  .batch-sheet { max-block-size: min(80dvh, 640px); }
+  .library-dialog-body { max-block-size: min(55dvh, 440px); overflow-y: auto; }
+  .batch-group { border-block-start: 1px solid var(--c-border); padding-block-start: 8px; }
+  details > .batch-group { margin-block-start: 8px; }
+  ul { list-style: none; margin: 4px 0 0; padding: 0; }
+  li { display: grid; gap: 2px; padding-block: 4px; overflow-wrap: anywhere; }
+  li span + span { color: var(--c-text-2); }
+  summary { cursor: pointer; }
+  .library-dialog-body .batch-consent { display: flex; align-items: flex-start; }
+</style>

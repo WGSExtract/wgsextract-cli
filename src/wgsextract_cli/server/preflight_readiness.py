@@ -12,7 +12,6 @@ from wgsextract_cli.api._params import Params, with_config_defaults
 from wgsextract_cli.api.vcf_specs.calling import VcfCallParams, call_types
 from wgsextract_cli.core import read_scope
 from wgsextract_cli.core.alignment.cram_header import read_cram_header
-from wgsextract_cli.core.alignment.splice import BGZF_EOF
 from wgsextract_cli.core.artifact_facts import (
     IndexProbeLimit,
     assembly_of,
@@ -37,8 +36,11 @@ from wgsextract_cli.core.ref_library.lookup import restricted_hts_env
 from wgsextract_cli.core.tool_commands import _tool_command_parts
 from wgsextract_cli.core.utils import UsageError, WGSExtractError
 from wgsextract_cli.core.variant_files import is_vcf_path, match_chromosome_name
+from wgsextract_cli.core.variant_integrity import variant_end_problem
 from wgsextract_cli.core.vcf_headers import AssemblyEvidence
 
+from .index_access import index_access_problem
+from .library_variant_facts import VariantVerdicts
 from .operations import PathGuard
 from .transport import Diagnostic, ReadinessRepair
 
@@ -105,6 +107,7 @@ def check_inputs(
     values: Mapping[str, Any],
     checked: Mapping[str, list[Path]],
     guard: PathGuard,
+    variant_verdicts: VariantVerdicts | None = None,
 ) -> list[Diagnostic]:
     result: list[Diagnostic] = []
     selected = with_config_defaults(params, only=_REFERENCE_FIELDS)
@@ -130,7 +133,7 @@ def check_inputs(
                     return result
                 seen.add(path)
                 rows, build, lengths = _check_one(
-                    name, field, path, kind, selected, values, guard
+                    name, field, path, kind, selected, values, guard, variant_verdicts
                 )
                 result.extend(rows)
                 contig_conflict = name == "vcf/merge" and any(
@@ -161,7 +164,12 @@ def _kind(path: Path) -> str | None:
     suffix = path.suffix.casefold()
     if suffix in {".bam", ".cram", ".bcf"}:
         return suffix[1:]
-    return "vcf" if is_vcf_path(path) else None
+    return (
+        "vcf"
+        if is_vcf_path(path)
+        or path.name.casefold().endswith((".gvcf", ".gvcf.gz", ".gvcf.bgz"))
+        else None
+    )
 
 
 def _check_one(
@@ -172,6 +180,7 @@ def _check_one(
     params: Params,
     values: Mapping[str, Any],
     guard: PathGuard,
+    variant_verdicts: VariantVerdicts | None,
 ) -> tuple[list[Diagnostic], str | None, dict[str, int]]:
     rows: list[Diagnostic] = []
     alignment = kind in {"bam", "cram"}
@@ -227,13 +236,31 @@ def _check_one(
             None,
             {},
         )
-    elif _missing_bgzf_eof(path):
+    elif end_problem := (
+        variant_verdicts.check if variant_verdicts else variant_end_problem
+    )(path, vcf=kind != "bcf"):
         return (
             [
                 diagnostic(
-                    "variant_eof_missing",
+                    end_problem.code,
                     field,
-                    "The BGZF end marker is missing. Check the original file or replace this copy.",
+                    end_problem.message,
+                    path=path,
+                    severity="error",
+                )
+            ],
+            None,
+            {},
+        )
+    if name in {"bam/index", "vcf/index"} and (
+        blocker := index_access_problem(path, kind, guard)
+    ):
+        return (
+            [
+                diagnostic(
+                    "index_destination_unavailable",
+                    field,
+                    blocker,
                     path=path,
                     severity="error",
                 )
@@ -351,19 +378,6 @@ def _quickcheck(path: Path) -> bool | None:
     except (OSError, subprocess.SubprocessError, ValueError):
         return None
     return probe.returncode == 0
-
-
-def _missing_bgzf_eof(path: Path) -> bool:
-    try:
-        if not is_bgzf(str(path)):
-            return False
-        with path.open("rb") as stream:
-            if stream.seek(0, 2) < len(BGZF_EOF):
-                return True
-            stream.seek(-len(BGZF_EOF), 2)
-            return stream.read(len(BGZF_EOF)) != BGZF_EOF
-    except (OSError, WGSExtractError):
-        return False
 
 
 def _index_diagnostics(

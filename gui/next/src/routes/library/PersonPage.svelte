@@ -15,11 +15,12 @@
   import PersonResults from "./PersonResults.svelte";
   import PersonSources from "./PersonSources.svelte";
   import PersonTasks from "./PersonTasks.svelte";
+  import type { QuickFix } from "./repair-plan.ts";
 
-  let { person, inventory, jobs, api, unlist, review, edit, installed, historyRevision, openViewer }: {
+  let { person, inventory, jobs, api, unlist, review, edit, installed, historyRevision, openViewer, quickFix }: {
     person: Person; inventory: GenomeFile[]; jobs: ReadonlyMap<string, Job>; api?: JobsApi;
     unlist?: (file: GenomeFile) => void; review: (files: GenomeFile[]) => void; edit?: () => void; openViewer?: OpenViewer;
-    installed: boolean; historyRevision: string;
+    installed: boolean; historyRevision: string; quickFix?: QuickFix;
   } = $props();
   const outputs = $derived(derivedFiles(person, inventory).filter((file) => {
     const job = file.job ? jobs.get(file.job) : undefined;
@@ -70,13 +71,17 @@
       <p>{realignSource ? `${realignSource.name} remains in the Library. ` : ""}The new alignment will be available after the job finishes and its output is verified.</p></div>
     <JobProgress job={realign} />
   </aside>
-{:else if fixes.length}
+{/if}
+{#if fixes.length}
   <aside class="notice library-notice person-notice">
     <Wrench size={19} aria-hidden="true" />
     <div><strong>{text.reviewCount(fixes.length)}</strong>
       <span>{fixes.length === 1 ? `${fixes[0].name} · ${fileIssue(fixes[0])}` : text.reviewFixHelp}
         {#if kinds.has("RAW") && sources.some((file) => file.tag === "RAW")} · The DNA-test kit can still be used to estimate proportions.{/if}</span></div>
-    <button class="ui-button" type="button" data-kind="primary" data-size="small" onclick={() => review(fixes)}>{text.reviewFix}</button>
+    {#if quickFix && !quickFix.busy && quickFix.count(person.id)}
+      <button class="ui-button" type="button" data-kind="primary" data-size="small" onclick={(event) => quickFix?.open(event.currentTarget, person.id)}>{text.quickFix(quickFix.count(person.id))}</button>
+    {/if}
+    <button class="ui-button" type="button" data-size="small" onclick={() => review(fixes)}>{text.reviewFix}</button>
     {#if reference}<a class="ui-button" data-size="small" href={referenceHref(reference)}>{text.references}</a>{/if}
   </aside>
 {/if}

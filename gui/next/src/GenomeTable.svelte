@@ -10,12 +10,13 @@
   import { assignHref, buildReference, fileDepth, fileIssue, genomeGroups, personHref, referenceHref, referenceIssue } from "./routes/library/model.ts";
   import { text } from "./strings.ts";
   import { referenceText } from "./references/strings.ts";
+  import type { QuickFix } from "./routes/library/repair-plan.ts";
 
-  let { people, unassigned = [], inventory, progress, jobs, review, unlist, lineage }:
+  let { people, unassigned = [], inventory, progress, jobs, review, unlist, lineage, quickFix }:
     { people: Person[]; unassigned?: GenomeFile[]; inventory: GenomeFile[];
       progress: Record<string, JobUpdate>; jobs: ReadonlyMap<string, Job>;
       review: (files: GenomeFile[]) => void; unlist?: (file: GenomeFile) => void;
-      lineage?: (person: Person, line: "y" | "mt") => string | undefined } = $props();
+      lineage?: (person: Person, line: "y" | "mt") => string | undefined; quickFix?: QuickFix } = $props();
   const firstAssignable = $derived(unassigned.find((file) => file.selection));
 </script>
 
@@ -88,7 +89,7 @@
                   {#if maternal}<span>{text.maternal} <b class="lineage-mt">{maternal}</b></span>{/if}
                 </div>
               {/if}
-              <div class="person-action"><PersonAction {person} {inventory} {jobs} {review} canEdit={!!unlist} /></div>
+              <div class="person-action"><PersonAction {person} {inventory} {jobs} {review} {quickFix} canEdit={!!unlist} /></div>
             </div>
           </th></tr>
         {@render rows(person.files, person.name)}
