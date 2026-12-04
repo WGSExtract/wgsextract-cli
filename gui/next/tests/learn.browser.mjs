@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { launchBrowser } from "./browser.mjs";
+import { assertMainFits, launchBrowser } from "./browser.mjs";
 import { startPreview } from "./preview.mjs";
 
 test("Learn sections and glossary preserve reading position and never call public docs in preview", { timeout: 45_000 }, async (t) => {
@@ -99,7 +99,7 @@ test("Learn sections and glossary preserve reading position and never call publi
   await page.setViewportSize({ width: 390, height: 844 });
   await page.goto(`${url}/next/#learn/sequencing`);
   await page.getByRole("heading", { name: "How sequencing works" }).waitFor();
-  assert.equal(await page.evaluate(() => document.documentElement.scrollWidth > document.documentElement.clientWidth), false);
+  await assertMainFits(page);
   await page.goto(`${url}/next/#learn`);
   const aligned = page.getByRole("link", { name: "aligned", exact: true });
   await aligned.focus();
@@ -137,11 +137,14 @@ test("Learn sections and glossary preserve reading position and never call publi
 });
 
 async function scrollFurther(page) {
-  const main = page.getByRole("main");
-  const initialTop = await main.evaluate((element) => element.scrollTop);
-  await page.mouse.wheel(0, 420);
-  await page.waitForFunction((top) => document.querySelector("main").scrollTop > top + 300, initialTop);
-  return main.evaluate((element) => element.scrollTop);
+  const { before, after } = await page.getByRole("main").evaluate(async (main) => {
+    const before = main.scrollTop;
+    main.scrollTop += 420;
+    await new Promise((resolve) => globalThis.requestAnimationFrame(resolve));
+    return { before, after: main.scrollTop };
+  });
+  assert.ok(after > before + 300, "The lesson can scroll beyond its anchor");
+  return after;
 }
 
 async function waitForReadingPosition(page, top) {

@@ -134,7 +134,7 @@ button:disabled { cursor: not-allowed; }
 }
 .top-back:hover { background: var(--c-surface-2); color: var(--c-text); }
 .top-back svg { flex: none; }
-.top-back span, .host-name { display: block; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.top-back span, .computer-label { display: block; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
 .computer-status { flex: 0 1 auto; min-width: 0; font-size: var(--fs-xs); }
 .computer-status .status { display: flex; gap: 6px; padding: 4px 8px; color: var(--c-text-3); }
 select { padding: 4px 8px; background: var(--c-surface); color: var(--c-text); border: 1px solid var(--c-border-strong); border-radius: var(--r-sm); }
