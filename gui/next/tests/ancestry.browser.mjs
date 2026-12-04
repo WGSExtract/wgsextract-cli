@@ -158,3 +158,103 @@ test("#2091: a missing index blocks new tasks, not verified saved lineage", { ti
   await page.locator("main").getByText("alice", { exact: true }).waitFor();
   assert.equal(await page.locator("main").getByText("/private/alice", { exact: false }).count(), 0);
 });
+
+test("#2102: block the selected female source, preserve historic evidence, and honor Force", { timeout: 75_000 }, async (t) => {
+  const url = await startPreview(t);
+  const page = await (await launchBrowser(t)).newPage({ viewport: { width: 1400, height: 900 } });
+  page.setDefaultTimeout(20_000);
+  const female = { value: "Female", method: "chrX/chrY depth", confidence: "medium", declared: false };
+  const unknown = { value: "Unknown", method: "files disagree about sample sex", confidence: "low", declared: false };
+  const excluded = ["B", "G", "K-Y28299", "O-123", "R-1234", "Q-5678", "I-11111", "E-567891", "N-789101"];
+  const longCall = `BT*(x${excluded.join(",")})`;
+  const file = (id, evidence) => ({
+    id, location: `/data/${id}.bam`, name: `${id}.bam`, kind: "BAM", size_bytes: 300, status: "ready",
+    sex_evidence: evidence, observed_sex: evidence, y_sex_evidence: evidence,
+  });
+  await page.addInitScript(() => { globalThis.__GFC_API_TOKEN__ = "fixture-shell-credential"; });
+  await page.route("**/v1/library?include_unlisted=1", (route) => route.fulfill({ json: {
+    people: [
+      { id: "alice", name: "Alice", sex_evidence: female, files: [file("sample", female)] },
+      { id: "other", name: "Other", sex_evidence: unknown, files: [file("uncertain", unknown), file("discordant", female)] },
+    ], unassigned: [], version: "a".repeat(64),
+  } }));
+  const yOp = { op: "lineage/y-haplogroup", kind: "job", summary: "Find Y haplogroup" };
+  await page.route("**/v1/jobs?source=*", (route) => {
+    const source = new URL(route.request().url()).searchParams.get("source");
+    const id = source?.endsWith("/sample.bam") ? "old-y" : source?.endsWith("/uncertain.bam") ? "basal-y" : undefined;
+    return route.fulfill({ json: { jobs: id ? [{ id, op: yOp.op, status: "succeeded" }] : [] } });
+  });
+  await page.route(/\/v1\/jobs\/(?:old|basal)-y$/, (route) => route.fulfill({ json: {
+    id: new URL(route.request().url()).pathname.split("/").at(-1), op: yOp.op,
+    status: "succeeded", result: { metrics: { haplogroup: longCall, qc_score: 1 } },
+  } }));
+  await page.route("**/v1/ops", (route) => route.fulfill({ json: { ops: [
+    yOp, { op: "lineage/mt-haplogroup", kind: "job", summary: "Find mtDNA haplogroup" },
+    { op: "sample/set", kind: "query", summary: "Save sample facts" },
+  ] } }));
+  await page.route(/\/v1\/ops\/lineage\/(?:y|mt)-haplogroup$/, (route) => {
+    assert.equal(route.request().method(), "GET", "Inspecting eligibility must not submit a job");
+    return route.fulfill({ json: {
+      ...yOp, op: new URL(route.request().url()).pathname.replace("/v1/ops/", ""),
+      params: { properties: { input: { type: "string", format: "path" }, force: {
+        type: "boolean", "x-ui-label": "Force", "x-ui-advanced": true,
+      } }, required: ["input"] },
+    } });
+  });
+  const forced = Promise.withResolvers();
+  await page.route("**/v1/estimate", (route) => {
+    const params = route.request().postDataJSON().params;
+    if (params.force) forced.resolve(params);
+    return route.fulfill({ json: {
+      ready: true, diagnostics: params.force
+        ? [{ code: "y_sex_forced", severity: "warning", message: "Continuing because --force was set." }] : [],
+      steps: [], uncertainty: [], output_bytes: null, memory_bytes: null,
+    } });
+  });
+  await page.goto(`${url}/next/#person/alice`, { waitUntil: "domcontentloaded" });
+  await page.getByText("Female (from chrX/chrY depth)", { exact: false }).first().waitFor();
+  const history = page.getByRole("region", { name: "Ancestry and lineage results" });
+  await history.getByText(/Not meaningful: no Y chromosome detected/).waitFor();
+  assert.equal(await history.getByRole("link", { name: "View anyway" }).getAttribute("href"), "#jobs/old-y");
+  assert.equal(await page.getByText(longCall, { exact: true }).count(), 0);
+  await page.getByText("Sex evidence by file", { exact: true }).click();
+  await page.getByText(/sample\.bam: Female.*medium confidence/).waitFor();
+  const correction = page.getByRole("link", { name: "Correct sample sex" });
+  await correction.click();
+  await page.getByRole("heading", { name: "Sample facts", exact: true }).waitFor();
+  assert.equal(new URL(page.url()).hash.includes("op=sample%2Fset"), true);
+
+  await page.goto(`${url}/next/#ancestry/alice/sample`);
+  const lineage = page.getByRole("region", { name: "Lineage", exact: true });
+  await lineage.getByText(/not meaningful: no Y chromosome detected.*chrX\/chrY depth/i).waitFor();
+  await lineage.getByRole("link", { name: "View anyway" }).waitFor();
+  assert.equal(await lineage.getByRole("button", { name: "Find Y-DNA haplogroup" }).count(), 0);
+  await lineage.getByRole("button", { name: "Use mtDNA instead" }).click();
+  assert.equal(await lineage.getByRole("heading", { name: /Maternal line/ }).evaluate((heading) => heading === document.activeElement), true);
+  await lineage.getByRole("button", { name: "Find mtDNA haplogroup", disabled: false }).waitFor();
+  await page.getByText("Y-STR markers unavailable", { exact: true }).waitFor();
+  assert.equal(await page.getByRole("link", { name: /Y-STR markers/ }).count(), 0);
+  await mkdir(output, { recursive: true });
+  await capture(page, "2102-y-dna-unavailable");
+
+  await page.goto(`${url}/next/#tools/y-haplogroup?person=alice&file=sample`);
+  await page.getByText("Y-DNA analysis is unavailable", { exact: true }).waitFor();
+  assert.equal(await page.getByRole("button", { name: "Check inputs" }).isDisabled(), true);
+  await page.getByText("More options", { exact: true }).click();
+  await page.getByRole("combobox", { name: /Force/ }).selectOption("true");
+  assert.equal((await forced.promise).input, "/data/sample.bam");
+  await page.getByText("Continuing because --force was set.", { exact: true }).waitFor();
+  await page.getByRole("button", { name: "Find Y haplogroup", disabled: false }).waitFor();
+  await page.getByRole("combobox", { name: /Force/ }).selectOption("false");
+  await page.getByRole("link", { name: "Use mtDNA instead" }).click();
+  await page.getByRole("heading", { name: "mtDNA haplogroup", exact: true }).waitFor();
+
+  await page.goto(`${url}/next/#ancestry/other/uncertain`);
+  await lineage.getByText(`BT* (excluding ${excluded.length} subclades)`, { exact: true }).waitFor();
+  await lineage.getByText("Low confidence: basal call").waitFor();
+  await lineage.getByText("Excluded subclades", { exact: true }).click();
+  await lineage.getByText(excluded.join(", "), { exact: true }).waitFor();
+
+  await page.goto(`${url}/next/#tools/y-haplogroup?person=other&file=discordant`);
+  await page.getByText("Y-DNA analysis is unavailable", { exact: true }).waitFor();
+});

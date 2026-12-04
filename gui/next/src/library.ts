@@ -1,5 +1,6 @@
 import { desktopFetch } from "./desktop-api.ts";
 import { watchServerEvents } from "./server-events.ts";
+import type { SexEvidence } from "./sample-sex.ts";
 
 export interface GenomeFile {
   id: string;
@@ -11,6 +12,11 @@ export interface GenomeFile {
   depth?: number | null;
   depth_estimated?: boolean;
   sex?: string;
+  sex_evidence?: SexEvidence;
+  y_sex_evidence?: SexEvidence;
+  observed_sex?: SexEvidence;
+  sex_pending?: boolean;
+  sex_refreshing?: boolean;
   caller?: string;
   kit?: string;
   size_gb: number;
@@ -47,6 +53,7 @@ export interface Person {
   folder?: string;
   location?: string;
   removed?: boolean;
+  sex_evidence?: SexEvidence;
   files: GenomeFile[];
 }
 

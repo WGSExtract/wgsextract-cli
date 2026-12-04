@@ -6,11 +6,17 @@ from typing import NamedTuple
 from wgsextract_cli.core import read_scope
 from wgsextract_cli.core.artifact_facts import header_samples, read_header
 from wgsextract_cli.core.errors import CodedError
-from wgsextract_cli.core.quick_sex import MULTISAMPLE_REASON, combine_sex, file_sex
+from wgsextract_cli.core.quick_sex import (
+    MULTISAMPLE_REASON,
+    SexEvidence,
+    combine_sex,
+    file_sex,
+)
 from wgsextract_cli.core.ref_library.resolver import ReferenceLibrary
 from wgsextract_cli.core.results import warn
 from wgsextract_cli.core.sample_context import recording_paused
-from wgsextract_cli.core.sample_workspace import workspace_for
+from wgsextract_cli.core.sample_state import WorkspaceState
+from wgsextract_cli.core.sample_workspace import SampleWorkspace, workspace_for
 from wgsextract_cli.core.variant_files import calculate_bam_md5, is_vcf_path
 from wgsextract_cli.core.vcf_samples import vcf_sample_index
 
@@ -38,6 +44,34 @@ def resolve_y_lineage_reference(path: Path, ref: Path | None) -> ReferenceLibrar
             input_path=path,
             verify_download=False,
         )
+
+
+def workspace_y_evidence(
+    path: Path,
+    evidence: SexEvidence,
+    workspace: SampleWorkspace | None,
+    *,
+    doc: WorkspaceState | None = None,
+) -> SexEvidence:
+    """Combine only current, recorded corroboration within one genome workspace."""
+    if (
+        evidence.declared
+        or evidence.method == MULTISAMPLE_REASON
+        or not workspace
+        or not read_scope.may_follow(workspace.path)
+        or not workspace.is_genome_folder
+    ):
+        return evidence
+    others = (
+        SexEvidence.from_fact(effective)
+        for fact in workspace.detected_facts("sex", doc=doc)
+        if fact.file is not None
+        and fact.file != workspace.key(path)
+        and (
+            effective := workspace.fact("sex", workspace.file_path(fact.file), doc=doc)
+        )
+    )
+    return combine_sex([evidence, *others])
 
 
 def y_lineage_diagnostic(
@@ -79,22 +113,7 @@ def y_lineage_diagnostic(
         kind = "bcf" if path.suffix.casefold() == ".bcf" else "vcf"
         if header := read_header(path, kind):
             vcf_sample_index(header_samples(header, kind), sample, path=path)
-    if (
-        not evidence.declared
-        and evidence.method != MULTISAMPLE_REASON
-        and workspace
-        and read_scope.may_follow(workspace.path)
-        and workspace.is_genome_folder
-    ):
-        all_evidence = [evidence]
-        for fact in workspace.detected_facts("sex"):
-            if fact.file is None or fact.file == workspace.key(path):
-                continue
-            other, _ = file_sex(
-                workspace.file_path(fact.file), workspace=workspace, record=False
-            )
-            all_evidence.append(other)
-        evidence = combine_sex(all_evidence)
+    evidence = workspace_y_evidence(path, evidence, workspace)
     if not evidence.supported:
         return YLineageDiagnostic(
             "y_sex_unknown",

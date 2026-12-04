@@ -41,6 +41,7 @@ from wgsextract_cli.core.variant_files import is_vcf_path, match_chromosome_name
 from wgsextract_cli.core.variant_integrity import variant_end_problem
 from wgsextract_cli.core.vcf_headers import AssemblyEvidence
 from wgsextract_cli.core.vcf_repair import probe_vcf_header
+from wgsextract_cli.core.y_lineage_gate import Y_LINEAGE_COMMANDS, y_lineage_diagnostic
 
 from .index_access import index_access_problem
 from .library_variant_facts import VariantVerdicts
@@ -136,6 +137,42 @@ def check_inputs(
                     )
                     return result
                 seen.add(path)
+                if field == "input" and name.replace("/", " ") in Y_LINEAGE_COMMANDS:
+                    ref = getattr(selected, "ref", None)
+                    outdir = getattr(selected, "outdir", None)
+                    sample = values.get("sample")
+                    try:
+                        sex = y_lineage_diagnostic(
+                            path,
+                            ref=ref if isinstance(ref, Path) else None,
+                            outdir=outdir if isinstance(outdir, Path) else None,
+                            force=values.get("force") is True,
+                            sample=sample if isinstance(sample, str) else None,
+                            full_alignment=False,
+                        )
+                    except UsageError as error:
+                        result.append(
+                            diagnostic(
+                                "sample_mismatch",
+                                "sample",
+                                str(error),
+                                severity="error",
+                                path=path,
+                            )
+                        )
+                        continue
+                    if sex:
+                        result.append(
+                            diagnostic(
+                                sex.code,
+                                field,
+                                sex.message,
+                                path=path,
+                                severity="error" if sex.blocked else "warning",
+                            )
+                        )
+                        if sex.blocked:
+                            continue
                 rows, build, lengths = _check_one(
                     name, field, path, kind, selected, values, guard, variant_verdicts
                 )

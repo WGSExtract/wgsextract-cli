@@ -38,7 +38,8 @@
 .interval-range { position: absolute; top: 0; min-width: 1px; height: 100%; border-inline: 1px solid var(--c-text); }
 .interval-range::after { content: ""; position: absolute; inset: 50% 0 auto; border-top: 1px solid var(--c-text); }
 .ancestry-next { max-width: 640px; }
-.ancestry-next a { display: flex; padding: 8px 12px; align-items: center; justify-content: space-between; gap: 12px; text-decoration: none; }
+.ancestry-next > :is(a, .ancestry-unavailable) { display: flex; padding: 8px 12px; align-items: center; justify-content: space-between; gap: 12px; text-decoration: none; }
+.ancestry-unavailable { margin: 0; max-width: none; }
 .ancestry-next a:hover { background: var(--c-surface-2); }
-.ancestry-next a + a { border-top: 1px solid var(--c-border); }
+.ancestry-next > * + * { border-top: 1px solid var(--c-border); }
 .ancestry-next small { display: block; }

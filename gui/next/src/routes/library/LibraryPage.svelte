@@ -9,7 +9,9 @@
   import { ancestrySource, lineageOptions, supportsLineage } from "../../guided/ancestry.ts";
   import { useSavedResults, resultFor } from "../../guided/saved-results.svelte.ts";
   import type { Job } from "../../jobs/api.ts";
-  import { bytes } from "../../jobs/format.ts";
+  import { bytes, jobHref } from "../../jobs/format.ts";
+  import { historicYResultNotice } from "../../sample-sex.ts";
+  import type { LineageSummary } from "../../y-result.ts";
   import { diskSize, volumeName, type Disk, type GenomeFile, type JobUpdate, type Person } from "../../library.ts";
   import { text } from "../../strings.ts";
   import type { OpenViewer } from "../access/viewer.ts";
@@ -34,13 +36,18 @@
   )), () => historyRevision, () => installed);
   let details = $state(false);
 
-  function lineage(person: Person, line: "y" | "mt") {
+  function lineage(person: Person, line: "y" | "mt"): LineageSummary | undefined {
     const operation = lineageOptions.find(({ key }) => key === line)?.op;
     if (!operation) return;
     for (const { path, status } of person.files) {
       if (status !== "ready" || !path || !supportsLineage(path, line)) continue;
-      const value = resultFor(history.forSource(path), operation)?.result?.metrics?.haplogroup;
-      if (typeof value === "string" && value.trim()) return value;
+      const saved = resultFor(history.forSource(path), operation);
+      if (!saved) continue;
+      const metrics = saved.result?.metrics;
+      const notice = historicYResultNotice(operation, person, metrics);
+      if (notice) return { notice, href: jobHref(saved.id) };
+      const value = metrics?.haplogroup;
+      if (typeof value === "string" && value.trim()) return { value };
     }
   }
 
@@ -90,7 +97,7 @@
     <BatchAnalysisPicker {people} {jobs} {outputRoot} busy={batch.busy} reserved={batch.isReserved} confirm={confirmAnalysis} />
   {/if}
   {#if batch.outcomes.length}
-    <BatchOutcomes outcomes={batch.outcomes} succeeded={batch.succeeded}>
+    <BatchOutcomes outcomes={batch.outcomes} succeeded={batch.succeeded} {people}>
       {#snippet action(outcome)}
         {@const file = !outcome.item.resultHref && needsFix.find((file) => repairKey(file) === outcome.item.sourceKey)}
         {#if file && outcome.state === "failed"}

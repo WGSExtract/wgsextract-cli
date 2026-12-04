@@ -379,6 +379,15 @@ def detect_sex(
         return SexEvidence(method="local sex-chromosome evidence could not be read")
 
 
+def verified_single_sample_variant(path: Path) -> bool:
+    """Confirm a VCF/BCF's scope without requiring an index or scanning records."""
+    if not read_scope.may_follow(path) or not path.is_file():
+        return False
+    kind = "bcf" if path.suffix.casefold() == ".bcf" else "vcf"
+    header = read_header(path, kind)
+    return bool(header and len(header_samples(header, kind)) == 1)
+
+
 def file_sex(
     path: Path,
     *,
@@ -398,13 +407,10 @@ def file_sex(
     )
     evidence = None
     observed = None
-    if safe and is_vcf_path(path):
+    if safe and is_vcf_path(path) and not verified_single_sample_variant(path):
         # A folder describes one person, not every column of a cohort VCF.
         # The sample header is available without a variant index.
-        kind = "bcf" if path.suffix.casefold() == ".bcf" else "vcf"
-        header = read_header(path, kind) if path.is_file() else None
-        if not header or len(header_samples(header, kind)) != 1:
-            evidence = SexEvidence(method=MULTISAMPLE_REASON)
+        evidence = SexEvidence(method=MULTISAMPLE_REASON)
     if evidence is None and workspace and safe:
         observed = workspace.detected("sex", path)
     if observed and observed.value == "Unknown":

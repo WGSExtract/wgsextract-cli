@@ -360,7 +360,10 @@
     if (desktopSettings) desktopSettings = { ...desktopSettings, ...patch };
   }
 
+  let sexRefresh: ReturnType<typeof setTimeout> | undefined;
+
   async function load(showLoading = true) {
+    clearTimeout(sexRefresh);
     const requestId = ++loadId;
     const startedAt = Date.now();
     if (showLoading) loadState = "loading";
@@ -372,6 +375,10 @@
         return;
       }
       ({ people, unassigned, unlisted, version, disks } = library);
+      const sexWork = (file: GenomeFile) => file.sex_pending || file.sex_refreshing;
+      if (people.some(({ files }) => files.some(sexWork)) || unassigned.some(sexWork)) {
+        sexRefresh = setTimeout(() => { if (!scope.signal.aborted) void load(false); }, 3_000);
+      }
       libraryReadStartedAt = startedAt;
       disksStale = false;
       loadState = "ready";
@@ -494,6 +501,7 @@
     const diskTimer = setInterval(() => void refreshDisks(), 5_000);
     return () => {
       clearInterval(diskTimer);
+      clearTimeout(sexRefresh);
       scope.abort();
       jobs.dispose();
       for (const stop of watchers.values()) stop();

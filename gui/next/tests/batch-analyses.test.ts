@@ -11,6 +11,7 @@ const file = (name: string, extra: Partial<GenomeFile> = {}): GenomeFile => ({
   status: "ready", size_gb: 1, ...extra,
 });
 const person = (name: string, ...files: GenomeFile[]): Person => ({ id: name, name, files });
+const evidence = (value: string) => ({ value, method: "chrX/chrY depth", confidence: "medium", declared: false });
 function analysis(op: string) {
   const found = analyses.find((recipe) => recipe.op === op);
   assert.ok(found);
@@ -19,8 +20,10 @@ function analysis(op: string) {
 
 test("#1993: Y batches refuse female Library evidence and show the unknown-sex warning", () => {
   const people = [
-    person("Known female", file("best.bam", { readiness: { index: "present" } }), file("other.vcf", { sex: "Female" })),
-    person("Known male", file("male.bam", { sex: "Male", readiness: { index: "present" } })),
+    person("Known female", file("best.bam", { y_sex_evidence: evidence("Female"), readiness: { index: "present" } })),
+    person("Known male", file("male.bam", { y_sex_evidence: evidence("Male"), readiness: { index: "present" } })),
+    person("Disagreeing files", file("calls.vcf", { y_sex_evidence: evidence("Female") }),
+      file("usable.bam", { y_sex_evidence: evidence("Male"), readiness: { index: "present" } })),
     person("Unknown", file("unknown.cram", { readiness: { index: "present" } })),
   ];
   const rows = new Map(analysisPeople(analysis("lineage/y-haplogroup"), people).map((row) => [row.person.name, row]));
@@ -28,6 +31,7 @@ test("#1993: Y batches refuse female Library evidence and show the unknown-sex w
   assert.match(rows.get("Known female")?.reason ?? "", /female/);
   assert.ok(rows.get("Known male")?.source);
   assert.equal(rows.get("Known male")?.warning, undefined);
+  assert.equal(rows.get("Disagreeing files")?.source?.name, "usable.bam");
   assert.ok(rows.get("Unknown")?.source);
   assert.match(rows.get("Unknown")?.warning ?? "", /unknown/);
 });
@@ -100,7 +104,8 @@ test("#2110: a higher-ranked arrival doesn't invalidate the reviewed source, but
   assert.equal(analysisPeople(recipe, [changed])[0].source?.name, "a.bam");
   assert.equal(currentAnalysisSource(recipe, changed, item), true);
   assert.equal(currentAnalysisSource(recipe, { ...changed, files: [newcomer] }, item), false);
-  assert.equal(currentAnalysisSource(recipe, { ...changed, files: [{ ...newcomer, sex: "Female" }, original] }, item), false);
+  assert.equal(currentAnalysisSource(recipe, { ...changed, files: [{ ...newcomer, y_sex_evidence: evidence("Female") }, original] }, item), true);
+  assert.equal(currentAnalysisSource(recipe, { ...changed, files: [newcomer, { ...original, y_sex_evidence: evidence("Female") }] }, item), false);
   assert.equal(currentAnalysisSource(recipe, { ...changed, files: [{ ...original, generation: "replaced" }] }, item), false);
 });
 

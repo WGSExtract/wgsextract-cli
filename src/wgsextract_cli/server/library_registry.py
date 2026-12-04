@@ -18,6 +18,7 @@ from .library_active import SourceStamp
 from .library_browse import GenomeSelection, canonical_library_scope, genome_selection
 from .library_lineage import LibraryIdentity, LibraryResult, relate_library
 from .library_readiness import add_readiness, catalog_sizes
+from .library_sex import LibrarySexScreen, summarize_person_sex
 from .library_variant_facts import VariantVerdicts
 from .library_variant_sources import VariantHeader, relate_variant_sources
 from .library_vcf_copies import relate_vcf_copies
@@ -185,6 +186,10 @@ class LibraryRegistry:
         self.variant_verdicts = VariantVerdicts(
             path.with_name("library-variant-facts.json")
         )
+        self._sex = LibrarySexScreen(path.parent / "library-sex-facts")
+
+    def close(self) -> None:
+        self._sex.close()
 
     def _read(self) -> Registry:
         try:
@@ -303,6 +308,8 @@ class LibraryRegistry:
                 ref_root=ref_root,
                 sizes=sizes,
             )
+            if listed:
+                self._sex.add(file, path, stamp, guard, browse_scope)
             if variant and include_unlisted:
                 variant_headers[file["id"]] = variant
             if include_unlisted:
@@ -330,6 +337,8 @@ class LibraryRegistry:
                     path, resolved.stamps[file["id"]], browse_guard, roots
                 ):
                     file["selection"] = selection
+        for person in library["people"]:
+            summarize_person_sex(person)
         relate_library(identities, results(identities.keys()))
         for group in (
             library["unassigned"],

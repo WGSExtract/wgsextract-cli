@@ -13,6 +13,7 @@ from typing import Literal
 
 from wgsextract_cli.core.alignment.metrics import DEPTH_SAMPLED
 from wgsextract_cli.core.config import settings
+from wgsextract_cli.core.quick_sex import SexEvidence
 from wgsextract_cli.core.sample_state import WorkspaceState
 from wgsextract_cli.core.sample_workspace import SampleWorkspace
 from wgsextract_cli.core.sample_workspace_format import WORKSPACE_FILE, read_workspace
@@ -149,6 +150,21 @@ def _add_facts(
     sex = workspace.fact("sex", path, doc=doc)
     if sex and isinstance(sex.value, str):
         file["sex"] = sex.value
+        evidence = SexEvidence.from_fact(sex)
+        file["sex_evidence"] = {
+            "value": evidence.value,
+            "method": evidence.method,
+            "confidence": evidence.confidence,
+            "declared": evidence.declared,
+        }
+    if detected := workspace.detected("sex", path, doc=doc):
+        observed = SexEvidence.from_fact(detected)
+        file["observed_sex"] = {
+            "value": observed.value,
+            "method": observed.method,
+            "confidence": observed.confidence,
+            "declared": False,
+        }
 
 
 @dataclass

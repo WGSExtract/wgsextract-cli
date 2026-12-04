@@ -130,6 +130,13 @@ class LibrarySelection(TypedDict):
     file_version: str
 
 
+class LibrarySex(TypedDict):
+    value: str
+    method: str
+    confidence: Literal["high", "medium", "low"]
+    declared: bool
+
+
 class LibraryFile(LibraryFileRequired, total=False):
     generation: str
     build: str
@@ -137,6 +144,11 @@ class LibraryFile(LibraryFileRequired, total=False):
     depth: float
     depth_estimated: bool
     sex: str
+    sex_evidence: LibrarySex
+    y_sex_evidence: LibrarySex
+    observed_sex: LibrarySex
+    sex_pending: bool
+    sex_refreshing: bool
     caller: str
     kit: str
     location: str
@@ -163,6 +175,7 @@ class LibraryPerson(LibraryPersonRequired, total=False):
     relationship: str
     folder: str
     location: str
+    sex_evidence: LibrarySex
 
 
 class Library(TypedDict):
