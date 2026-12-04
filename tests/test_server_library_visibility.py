@@ -365,7 +365,8 @@ def test_1993_library_names_the_reference_only_for_a_unique_dictionary(
             "@HD\tVN:1.6\tSO:coordinate\n"
             + "".join(
                 f"@SQ\tSN:{chrom}\tLN:{size}\n" for chrom, size in contigs.items()
-            ),
+            )
+            + ("@CO\t" + "x" * (300 << 10) + "\n" if name == "known" else ""),
             encoding="utf-8",
         )
         run_command(["samtools", "view", "-b", "-o", sam.with_suffix(".bam"), sam])

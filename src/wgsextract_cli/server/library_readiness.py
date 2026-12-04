@@ -23,6 +23,9 @@ from .preflight_readiness import alignment_sort_order
 from .transport import LibraryFile, LibraryReadiness
 
 _HEADER_LIMIT = 256 << 10
+_ALIGNMENT_HEADER_LIMIT = (
+    2 << 20
+)  # Decoy-rich references can have thousands of @SQ lines.
 
 
 def _catalog_reference(signature: str) -> str | None:
@@ -53,9 +56,9 @@ def _header_facts(
             build = None
         return build, None, indexable, None
     header = (
-        read_cram_header(path, limit=_HEADER_LIMIT)
+        read_cram_header(path, limit=_ALIGNMENT_HEADER_LIMIT)
         if kind == "cram"
-        else read_header(path, kind, limit=_HEADER_LIMIT)
+        else read_header(path, kind, limit=_ALIGNMENT_HEADER_LIMIT)
     )
     if not header:
         return None, None, True, None
