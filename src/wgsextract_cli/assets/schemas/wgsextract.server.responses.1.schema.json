@@ -65,6 +65,16 @@
           "items": {
             "type": "string"
           }
+        },
+        "download_bytes": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ]
         }
       },
       "required": [
@@ -72,7 +82,8 @@
         "plan",
         "origins",
         "files",
-        "folders"
+        "folders",
+        "download_bytes"
       ]
     },
     "Capabilities": {
@@ -401,6 +412,9 @@
           "const": "ready"
         },
         "build": {
+          "type": "string"
+        },
+        "ref": {
           "type": "string"
         },
         "depth": {

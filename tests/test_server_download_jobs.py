@@ -1,19 +1,25 @@
 """Dedicated transfer slots (#2002), with real HTTP workers and public test data."""
 
 import gzip
+import json
 import random
+import subprocess
 import sys
 import threading
 import time
 from pathlib import Path
+from urllib.parse import urlsplit
+from uuid import uuid4
 
 import pytest
 
 from tests.http_server import RangeServer, serving
-from tests.server_helpers import _serve
+from tests.server_helpers import Client, _serve
+from tests.smoke_utils import get_cli_command
 from tests.test_ref_commands import _genome, needs_library_tools
 from wgsextract_cli.commands.ref import library_commands
 from wgsextract_cli.core.config import get_config_path, reload_settings
+from wgsextract_cli.core.ref_library.remote_sizes import CACHE_FILE
 
 
 def _worker(catalog: list[dict[str, str]]) -> list[str]:
@@ -155,6 +161,210 @@ def test_2002_running_transfers_do_not_fill_analysis_slots(tmp_path, reference_a
                 second_release.set()
 
 
+@pytest.mark.parametrize("library", ["implicit", "configured", "external"])
+def test_2060_fresh_workspace_can_review_an_example_before_mygenomes_exists(
+    tmp_path: Path, library: str
+) -> None:
+    config = get_config_path()
+    destination = (
+        config.parent / "mygenomes"
+        if library == "implicit"
+        else (tmp_path if library == "external" else config.parent) / "samples"
+    )
+    if library != "implicit":
+        with config.open("a", encoding="utf-8") as stream:
+            stream.write(f"\nmygenomes_library = {json.dumps(str(destination))}\n")
+    allowed = tmp_path / "allowed"
+    allowed.mkdir()
+    assert not destination.exists()
+    with subprocess.Popen(
+        [
+            *get_cli_command(),
+            "--config",
+            str(config),
+            "serve",
+            "--allow",
+            str(allowed),
+            "--port",
+            "0",
+            "--ready-json",
+        ],
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+        text=True,
+        encoding="utf-8",
+    ) as proc:
+        try:
+            assert proc.stdout is not None
+            ready = json.loads(proc.stdout.readline())
+            request = Client(ready["url"].removesuffix("/v1"))
+            status, plan = request.request(
+                "POST",
+                "/downloads",
+                {"kind": "example", "id": "phase3-chrmt-vcf"},
+                token=ready["token"],
+            )
+            if library == "external":
+                assert (status, plan["error"]["code"]) == (403, "path_not_allowed")
+            else:
+                assert status == 200, plan
+                assert plan["folders"] == [
+                    str(destination / "test-1000genomes" / "phase3-chrmt-vcf")
+                ]
+            assert not destination.exists()
+        finally:
+            proc.terminate()
+            proc.wait(timeout=15)
+
+
+@needs_library_tools
+def test_1993_first_download_is_reviewed_offline_and_cannot_change_selection(
+    tmp_path, reference_archive, monkeypatch
+):
+    input_library = tmp_path / "input-library" / "genomes"
+    input_library.mkdir(parents=True)
+    fasta = input_library / "input.fa"
+    fasta.write_text(">chr1\nACGT\n", encoding="utf-8")
+    genomes = tmp_path / "configured-genomes"
+    with serving() as source:
+        catalog = [
+            _genome(source, key, data=reference_archive) for key in ("first", "second")
+        ]
+        for entry in catalog:
+            entry.pop("md5")
+        monkeypatch.setattr(library_commands, "get_available_genomes", lambda: catalog)
+        with get_config_path().open("a", encoding="utf-8") as settings:
+            settings.write(
+                f'\nreference_library = "{tmp_path.as_posix()}"\n'
+                f'reference_genome_library = "{genomes.as_posix()}"\n'
+                f'reference_fasta = "{fasta.as_posix()}"\n'
+            )
+        reload_settings()
+        with _serve(tmp_path, [tmp_path], worker_command=_worker(catalog)) as client:
+            selector = {"kind": "reference", "id": "first"}
+            status, plan = client.request("POST", "/downloads", selector)
+            assert status == 200
+            url = urlsplit(source.url)
+            assert plan["origins"] == [f"{url.scheme}://{url.netloc}"]
+            assert plan["folders"] == [str(genomes)]
+            assert plan["files"] == ["first.fa.gz"]
+            assert plan["download_bytes"] is None
+            assert not client.request("GET", "/jobs")[1]["jobs"]
+            (tmp_path / CACHE_FILE).write_text(
+                json.dumps(
+                    {
+                        catalog[0]["url"]: {
+                            "bytes": len(reference_archive),
+                            "fetched_at": time.time(),
+                        }
+                    }
+                ),
+                encoding="utf-8",
+            )
+            status, plan = client.request("POST", "/downloads", selector)
+            assert status == 200 and plan["download_bytes"] == len(reference_archive)
+            headers = {"X-WGSE-Job-ID": str(uuid4())}
+            launch = {
+                **selector,
+                "plan": plan["plan"],
+                "network": "low",
+                "allow_large_download": True,
+            }
+            for override, expected in (
+                ({"url": catalog[0]["url"]}, (400, "usage")),
+                ({"network": "off"}, (400, "usage")),
+                ({"allow_large_download": False}, (403, "download_network_blocked")),
+                ({"id": "second"}, (409, "download_plan_changed")),
+            ):
+                status, error = client.request(
+                    "POST", "/downloads", {**launch, **override}, headers=headers
+                )
+                assert (status, error["error"]["code"]) == expected
+            assert not source.requests
+
+            status, job = client.request("POST", "/downloads", launch, headers=headers)
+            assert (status, job["id"], job["lane"]) == (
+                202,
+                headers["X-WGSE-Job-ID"],
+                "download",
+            )
+            status, duplicate = client.request(
+                "POST", "/downloads", launch, headers=headers
+            )
+            assert (status, duplicate["error"]["code"]) == (409, "job_id_in_use")
+            _, done = client.request("GET", f"/jobs/{job['id']}?wait=25")
+            assert done["status"] == "succeeded", done
+            assert (genomes / "first.fa.gz.fai").is_file()
+            assert not (genomes / "second.fa.gz").exists()
+            assert not (input_library / "first.fa.gz").exists()
+
+
+@needs_library_tools
+def test_2060_download_uses_config_edits_without_restarting_server(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    config = get_config_path()
+    initial = config.read_text(encoding="utf-8")
+    old, current, genomes = (
+        tmp_path / "old-library",
+        tmp_path / "new-library",
+        tmp_path / "new-genomes",
+    )
+    old.mkdir()
+    current.mkdir()
+
+    def configure(library: Path, genome_directory: Path) -> None:
+        config.write_text(
+            initial
+            + f'\nreference_library = "{library.as_posix()}"\n'
+            + f'reference_genome_library = "{genome_directory.as_posix()}"\n',
+            encoding="utf-8",
+        )
+
+    configure(old, old / "genomes")
+    reload_settings()
+    with serving() as source:
+        catalog = [_genome(source, "tiny")]
+        monkeypatch.setattr(library_commands, "get_available_genomes", lambda: catalog)
+        with _serve(tmp_path, [tmp_path], worker_command=_worker(catalog)) as client:
+            selector = {"kind": "reference", "id": "tiny"}
+            status, old_plan = client.request("POST", "/downloads", selector)
+            assert status == 200 and old_plan["folders"] == [str(old / "genomes")]
+
+            configure(current, genomes)
+            status, inventory = client.request(
+                "POST",
+                "/ops/ref/status?wait=25",
+                {"inventory_only": True, "network": "off"},
+            )
+            assert status == 200 and inventory["status"] == "succeeded", inventory
+            details = inventory["result"]["details"]
+            assert details["referenceLibrary"]["path"] == str(current)
+            assert details["referenceGenomeLibrary"]["path"] == str(genomes)
+
+            headers = {"X-WGSE-Job-ID": str(uuid4())}
+            launch = {**selector, "network": "full", "allow_large_download": False}
+            status, error = client.request(
+                "POST",
+                "/downloads",
+                {**launch, "plan": old_plan["plan"]},
+                headers=headers,
+            )
+            assert (status, error["error"]["code"]) == (409, "download_plan_changed")
+            status, plan = client.request("POST", "/downloads", selector)
+            assert status == 200 and plan["folders"] == [str(genomes)]
+            assert not source.requests
+
+            status, job = client.request(
+                "POST", "/downloads", {**launch, "plan": plan["plan"]}, headers=headers
+            )
+            assert status == 202, job
+            _, done = client.request("GET", f"/jobs/{job['id']}?wait=25")
+            assert done["status"] == "succeeded", done
+            assert (genomes / "tiny.fa.gz.fai").is_file()
+            assert not (old / "genomes").exists()
+
+
 @needs_library_tools
 def test_2002_stopped_download_requires_new_consent_and_resumes_partial(
     tmp_path, reference_archive, monkeypatch
@@ -183,12 +393,14 @@ def test_2002_stopped_download_requires_new_consent_and_resumes_partial(
                     not partial.exists() or not partial.stat().st_size
                 ) and time.monotonic() < deadline:
                     time.sleep(0.02)
-                assert 0 < (kept := partial.stat().st_size) < len(reference_archive)
+                assert 0 < partial.stat().st_size < len(reference_archive)
                 assert client.request("DELETE", job_path)[0] in (200, 202)
                 assert (
                     client.request("GET", f"{job_path}?wait=10")[1]["status"]
                     == "cancelled"
                 )
+                kept = partial.stat().st_size
+                assert 0 < kept < len(reference_archive)
             finally:
                 release.set()
             del source.body_pauses[path]

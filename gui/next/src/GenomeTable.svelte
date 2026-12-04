@@ -1,6 +1,7 @@
 <script lang="ts">
   import { diskSize, initials, type GenomeFile, type JobUpdate, type Person } from "./library.ts";
   import { text } from "./strings.ts";
+  import { referenceText } from "./references/strings.ts";
 
   let { people, unassigned, fileNames, progress, unlist }:
     { people: Person[]; unassigned: GenomeFile[]; progress: Record<string, JobUpdate>;
@@ -45,6 +46,9 @@
         {/if}
         {#if file.status === "being_made"}
           <progress aria-label={text.progress(file.name)} max="1" value={update?.fraction}></progress>
+        {/if}
+        {#if file.status === "needs_fix" && file.ref}
+          <a class="file-detail" href={`#references?genome=${encodeURIComponent(file.ref)}`}>{referenceText.manage}</a>
         {/if}
       </td>
       {#if unlist}
