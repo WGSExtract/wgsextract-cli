@@ -456,6 +456,12 @@
         "sex": {
           "type": "string"
         },
+        "caller": {
+          "type": "string"
+        },
+        "kit": {
+          "type": "string"
+        },
         "location": {
           "type": "string"
         },
@@ -487,6 +493,9 @@
           "$ref": "#/$defs/LibrarySelection"
         },
         "job": {
+          "type": "string"
+        },
+        "active_job": {
           "type": "string"
         }
       },

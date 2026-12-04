@@ -488,10 +488,23 @@ beneath the allowed roots, and unreadable entries. It reports `truncated` if it
 skips a deeper subtree or reaches its entry/file budget. Limits per request:
 eight directory levels below each root, 20,000 entries and 2,000 files.
 
-The local view includes a `selection` on an unassigned file if it can be
+The local view includes a `selection` on a listed file if it can be
 registered through an explicit browse root. It has the same root ID,
 root-relative path and file version as a browse result; pass them with the
-library version to register it. The default listing does not expose this selection.
+library version to register it. Intake also matches the selection's file version
+to the local inventory before using its build or readiness facts in review.
+The default listing does not expose this selection.
+
+The local view may also attach `active_job` to an unchanged alignment input
+of live realignment work. This is a link to the current job, not proof that
+an output exists. After restart or completion, only verified result/source
+relationships from the saved job history remain.
+
+The Library can report `caller` from recognized VCF header declarations and
+`kit` (vendor and declared chip, when present) plus a declared `build` from a
+plain or gzipped raw kit header. It reads a bounded prefix offline and caches
+the facts against the file stamp. It does not derive these labels from filenames
+or inspect raw-kit ZIP contents.
 
 `GET /v1/browse` without parameters returns the folders explicitly enabled
 by `--allow` or `server_allowed_paths`; implicit reference, output and

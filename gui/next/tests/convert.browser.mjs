@@ -94,7 +94,7 @@ test("guided Convert submits a subset in a separate folder and only shows the jo
   const library = await (await fetch(`${url}/v1/library`)).json();
   const person = library.people.find((person) => person.files.find((file) => file.tag === "BAM" && file.status === "ready"));
   await page.goto(`${url}/next/#person/${encodeURIComponent(person.id)}`);
-  await page.locator(`a[href="#convert/${encodeURIComponent(person.id)}"]`).click();
+  await page.getByRole("link", { name: "Convert", exact: true }).click();
   await page.getByRole("heading", { name: `Convert ${person.name}’s BAM` }).waitFor();
   await page.getByRole("region", { name: "Source file" }).getByText(person.files.find((file) => file.tag === "BAM").name, { exact: true }).waitFor();
   await page.getByRole("radio", { name: /^CRAM/ }).check();
@@ -214,10 +214,10 @@ test("a saved labelled uBAM conversion reopens from Convert and the person page"
   assert.equal(await page.getByRole("button", { name: "Verify conversion" }).count(), 0);
 
   await page.goto(`${url}/next/#person/alice`);
-  const row = page.getByRole("listitem").filter({ hasText: "Unaligned BAM conversion" });
+  const row = page.getByRole("row").filter({ hasText: "Unaligned BAM conversion" });
   await row.waitFor();
   assert.equal(await row.getByRole("link", { name: "View result" }).getAttribute("href"), `#jobs/${summary.id}`);
-  const sortedRow = page.getByRole("listitem").filter({ hasText: "Sorted BAM conversion" });
+  const sortedRow = page.getByRole("row").filter({ hasText: "Sorted BAM conversion" });
   await sortedRow.waitFor();
   assert.equal(await sortedRow.getByRole("link", { name: "View result" }).getAttribute("href"), `#jobs/${sorted.id}`);
 });
