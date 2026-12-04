@@ -1,13 +1,20 @@
 <script lang="ts">
-  import { onMount } from "svelte";
-  import { ArrowRight, Play } from "@lucide/svelte";
+  import { onMount, tick } from "svelte";
+  import { ArrowRight, ChevronRight, Play } from "@lucide/svelte";
   import FieldControl from "./FieldControl.svelte";
+  import Preflight from "./Preflight.svelte";
+  import JobReceipt from "./JobReceipt.svelte";
   import { ApiError, describe, estimate, lookupJob, newJobId, start, system, type Capabilities, type Description, type Estimate } from "./api.ts";
-  import { catalog } from "./catalog.ts";
+  import { pilotBasics, pilotCopy, readerHref } from "./catalog.ts";
+  import { compatibleFile, libraryChoices, primaryInputs, repairDraft, sourcePath } from "./context.ts";
+  import { bytes, duration } from "./estimates.ts";
+  import type { Library } from "../library.ts";
   import { collectParams, groupedFields, type Draft, type Params } from "./schema.ts";
   import { referenceText } from "../references/strings.ts";
 
-  let { op }: { op: string } = $props();
+  let { op, slug, library, person, file, repair }: {
+    op: string; slug: string; library?: Library; person: string | null; file: string | null; repair: string | null;
+  } = $props();
   let operation = $state<Description>();
   let hardware = $state<Capabilities>();
   let plan = $state<Estimate>();
@@ -20,17 +27,37 @@
   let pending = $state("");
   let canReplay = $state(false);
   let job = $state("");
+  let chosen = $state("");
+  let initialized = false;
+  let preflightPanel = $state<HTMLElement>();
   const controller = new AbortController();
   const localControls = new Set(["network", "allow_large_download", "download"]);
+  const basics = $derived(pilotBasics[op]);
   const groups = $derived(operation ? groupedFields(operation.params)
-    .map((group) => ({ ...group, fields: group.fields.filter((field) => !localControls.has(field.name)) }))
+    .map((group) => ({ ...group, fields: group.fields.filter((field) => !localControls.has(field.name))
+      .map((field) => basics && !field.required && !basics.includes(field.name) ? { ...field, advanced: true } : field) }))
     .filter((group) => group.fields.length) : []);
   const busy = $derived(phase !== "idle" || Boolean(pending));
-  const jobLink = $derived(`#jobs/${encodeURIComponent(job)}`);
+  const primary = $derived(operation ? primaryInputs(op, operation.params) : []);
+  const choices = $derived(libraryChoices(library, person).flatMap((entry) => {
+    const field = primary.find(({ name }) => compatibleFile(entry.file, op, name));
+    const path = sourcePath(entry.file);
+    return field && path ? [{ ...entry, field: field.name, path }] : [];
+  }));
+  const source = $derived(choices.find(({ file, field, path }) => file.id === chosen && drafts[field] === path));
+  const selectedPerson = $derived(library?.people.find(({ id }) => id === person));
+  const resultHref = $derived(readerHref(op, job));
+  const action = $derived(slug === "align" ? "Start aligning" : slug === "file-info" ? "Inspect file" : "Start");
+  const advanced = $derived(groups.flatMap(({ fields }) => fields.filter((field) => field.advanced)));
+  const explain = $derived(pilotCopy[slug]);
 
   async function load() {
     loadError = "";
-    try { operation = await describe(op, controller.signal); }
+    try {
+      operation = await describe(op, controller.signal);
+      const input = repairDraft(op, repair, operation.params);
+      if (input) drafts[input.name] = input.value;
+    }
     catch (error) {
       if (!controller.signal.aborted) loadError = readable(error, "Could not load this tool.");
     }
@@ -44,6 +71,24 @@
 
   function readable(error: unknown, fallback: string) {
     return error instanceof ApiError ? error.message : fallback;
+  }
+
+  $effect(() => {
+    if (initialized || !library || !operation || !primary.length) return;
+    initialized = true;
+    const entry = file ? choices.find(({ file: candidate }) => candidate.id === file)
+      : person && choices.length === 1 ? choices[0] : undefined;
+    if (entry && !primary.some(({ name }) => Object.hasOwn(drafts, name))) {
+      chosen = entry.file.id;
+      drafts[entry.field] = entry.path;
+    }
+  });
+
+  function chooseLibrary(id: string) {
+    const picked = choices.find(({ file }) => file.id === id);
+    if (source && source.field !== picked?.field) update(source.field, "");
+    if (picked) update(picked.field, picked.path);
+    chosen = id;
   }
 
   function update(name: string, value: Draft) {
@@ -67,12 +112,17 @@
     message = "";
     if (Object.keys(errors).length) {
       message = "Check the highlighted fields before continuing.";
+      await tick();
+      const firstInvalid = Object.keys(errors)[0];
+      document.getElementById(`tool-field-${firstInvalid}`)?.focus();
       return;
     }
     phase = "checking";
     try {
       plan = await estimate(op, validated.params, controller.signal);
       if (plan.ready) checked = validated.params;
+      await tick();
+      preflightPanel?.focus();
     } catch (error) {
       message = error instanceof ApiError && error.status === 404
         ? "This server does not offer preflight. Run this tool in Classic or update the server."
@@ -127,115 +177,102 @@
     } finally { phase = "idle"; }
   }
 
-  function repairLink(repair: string) {
-    const target = catalog.find(({ ops }) => ops.includes(repair));
-    return target ? `#tools/${target.slug}?op=${encodeURIComponent(repair)}` : null;
-  }
-
-  function bytes(value: number | null) {
-    if (value === null) return "Unknown";
-    if (!value) return "None";
-    const gib = 1024 ** 3;
-    const mib = 1024 ** 2;
-    const unit = value >= gib ? [gib, "GiB"] as const : value >= mib ? [mib, "MiB"] as const : [1, "B"] as const;
-    return `${new Intl.NumberFormat(undefined, { maximumFractionDigits: 1 }).format(value / unit[0])} ${unit[1]}`;
-  }
 </script>
 
 {#snippet control(field: (typeof groups)[number]["fields"][number])}
-  <FieldControl {field} value={drafts[field.name]} error={errors[field.name]} disabled={busy}
+  <FieldControl {field} {op} value={drafts[field.name]} error={errors[field.name]} disabled={busy}
     update={(value) => update(field.name, value)} />
 {/snippet}
 
 {#if loadError}
-  <p role="alert">{loadError}</p><button type="button" onclick={load}>Try again</button>
+  <p role="alert">{loadError}</p><button type="button" class="tool-button" onclick={load}>Try again</button>
 {:else if !operation}
   <p role="status">Loading tool options…</p>
 {:else}
-  <p class="summary">{operation.summary}</p>
+  <p class="summary">{explain?.summary ?? operation.summary}</p>
+  {#if explain}
+    <details class="tool-disclosure">
+      <summary><ChevronRight size={16} aria-hidden="true" /> What is this for?</summary>
+      <p>{explain.explanation}</p>
+    </details>
+  {/if}
   {#if operation.params.properties.download}
-    <p>{referenceText.toolOffline} <a href="#references">{referenceText.manage}</a></p>
+    <p class="offline">{referenceText.toolOffline} <a href="#references">{referenceText.manage}</a></p>
   {/if}
   {#if operation.destructive}<p class="warning">Some options can remove existing files. The server requires separate permission for those actions.</p>{/if}
-  <form onsubmit={preflight}>
-    {#each groups as group (group.label)}
-      <fieldset disabled={busy}>
-        <legend>{group.label}</legend>
-        <div class="fields">
-          {#each group.fields.filter((field) => !field.advanced) as field (field.name)}
-            {@render control(field)}
+  <form onsubmit={preflight} novalidate>
+    {#if primary.length && (choices.length || person || file)}
+      <div class="source">
+        <label for="tool-library-source">Library file {#if selectedPerson}<strong>for {selectedPerson.name}</strong>{/if}</label>
+        <select id="tool-library-source" class="tool-input" value={source?.file.id ?? ""} disabled={busy} onchange={(e) => chooseLibrary(e.currentTarget.value)}>
+          <option value="">Choose a file or browse below</option>
+          {#each choices as item (item.file.id)}
+            <option value={item.file.id}>{item.name} · {item.file.name} ({item.file.tag})</option>
           {/each}
-        </div>
-        {#if group.fields.some((field) => field.advanced)}
-          <details open={group.fields.some((field) => field.advanced && errors[field.name]) || undefined}>
-            <summary>Advanced options</summary>
-            <div class="fields">
-              {#each group.fields.filter((field) => field.advanced) as field (field.name)}
-                {@render control(field)}
-              {/each}
-            </div>
-          </details>
-        {/if}
-      </fieldset>
-    {/each}
-    <section class="plan" aria-label="Before you run">
-      <h3>Before you run</h3>
-      {#if hardware}
-        <p>{hardware.architecture ?? "Unknown architecture"} · {hardware.logical_cpus ?? "Unknown"} logical CPUs · {bytes(hardware.memory_bytes)} RAM · GPU: {hardware.gpu ?? "unknown"}</p>
-      {/if}
-      {#if plan}
-        <p role="status">{plan.ready ? "Preflight checks passed. The job still validates its inputs when it runs." : "Needs attention before this job can run."}</p>
-        {#if plan.diagnostics.length}
-          <ul>
-            {#each plan.diagnostics as diagnostic, index (index)}
-              {@const reference = diagnostic.repair_op === "ref/library-list"}
-              {@const link = reference ? "#references" : diagnostic.repair_op && repairLink(diagnostic.repair_op)}
-              <li>{diagnostic.message}{#if link} <a href={link}>{reference ? referenceText.manage : "Open repair tool"}</a>{/if}</li>
-            {/each}
-          </ul>
-        {/if}
-        {#if plan.steps.length}<ol>{#each plan.steps as step, index (index)}<li>{step}</li>{/each}</ol>{/if}
-        <dl>
-          <div><dt>Output space</dt><dd>{bytes(plan.output_bytes)}</dd></div>
-          <div><dt>Temporary space</dt><dd>{bytes(plan.temp_bytes)}</dd></div>
-          <div><dt>Memory</dt><dd>{bytes(plan.memory_bytes)}</dd></div>
-          <div><dt>Download</dt><dd>{bytes(plan.download_bytes)}</dd></div>
-        </dl>
-        {#if plan.uncertainty.length}
-          <ul>{#each plan.uncertainty as note, index (index)}<li>{note}</li>{/each}</ul>
-        {/if}
-      {:else}
-        <p>Check inputs and estimated resources without starting a job.</p>
-      {/if}
-      {#if message}<p role="alert">{message}</p>{/if}
+        </select>
+        {#if !choices.length}<small>No compatible Library files are available for this operation. Browse below.</small>
+        {:else if file && !choices.some((item) => item.file.id === file)}<small>The linked file is not available for this operation.</small>{/if}
+      </div>
+    {/if}
+    {#if groups.some(({ fields }) => fields.some((field) => !field.advanced))}
+      <div class="sheet settings">
+        {#each groups as group (group.label)}
+          {@const essentials = group.fields.filter((field) => !field.advanced)}
+          {#if essentials.length}
+            <fieldset disabled={busy}>
+              <legend>{group.label}</legend>
+              {#each essentials as field (field.name)}{@render control(field)}{/each}
+            </fieldset>
+          {/if}
+        {/each}
+      </div>
+    {/if}
+    {#if advanced.length}
+      <details class="tool-disclosure" open={advanced.some((field) => errors[field.name]) || undefined}>
+        <summary><ChevronRight size={16} aria-hidden="true" /> More options</summary>
+        <div class="sheet settings">{#each advanced as field (field.name)}{@render control(field)}{/each}</div>
+      </details>
+    {/if}
+    <div bind:this={preflightPanel} tabindex="-1">
+      <Preflight {plan} {hardware} {operation} />
+    </div>
+    <div class="actionbar">
+      <div>
+        <strong>{job ? "Submission recorded" : plan?.ready ? `${duration(plan)} · ${bytes(plan.memory_bytes)} peak RAM · ${bytes(plan.output_bytes)} output` : "Run on this computer"}</strong>
+        <span>{message || (plan?.ready ? "Estimates are not reservations." : plan ? "Review preflight before starting." : "Offline preflight required.")}</span>
+        {#if message}<span class="visually-hidden" role="alert">{message}</span>{/if}
+      </div>
       <div class="actions">
-        <button type="submit" disabled={busy}>{phase === "checking" ? "Checking…" : plan ? "Check again" : "Check inputs"}</button>
         {#if job}
-          <a class="primary" href={jobLink}>View job <ArrowRight size={16} aria-hidden="true" /></a>
+          {#if resultHref}
+            <a class="primary" href={resultHref}>Open tool result <ArrowRight size={16} aria-hidden="true" /></a>
+          {/if}
         {:else if pending}
-          <button type="button" disabled={phase !== "idle"} onclick={recover}>Find submitted job</button>
-          {#if canReplay}<button type="button" onclick={replay}>Resend with the same job ID</button>{/if}
+          <button class="tool-button" type="button" disabled={phase !== "idle"} onclick={recover}>Find submitted job</button>
+          {#if canReplay}<button class="tool-button" type="button" onclick={replay}>Resend with the same job ID</button>{/if}
         {:else}
-          <button class="primary" type="button" disabled={!checked || busy} onclick={run}><Play size={16} aria-hidden="true" />{phase === "starting" ? "Starting…" : "Start"}</button>
+          <button class="tool-button" type="submit" disabled={busy}>{phase === "checking" ? "Checking…" : plan ? "Check again" : "Check inputs"}</button>
+          <button class="primary" type="button" disabled={!checked || busy} onclick={run}><Play size={16} aria-hidden="true" />{phase === "starting" ? "Starting…" : action}</button>
         {/if}
       </div>
-    </section>
+    </div>
   </form>
+  {#if job}<JobReceipt id={job} {op} />{/if}
 {/if}
 
 <style>
-  .summary { margin: 0 0 14px; }
+  .summary { margin: 0 0 10px; }
   .warning { color: var(--c-warn); }
-  fieldset { margin: 0 0 15px; border: 1px solid var(--c-border); border-radius: var(--v2-r); padding: 12px 14px 14px; min-width: 0; }
-  legend { color: var(--c-text-3); font-size: 12px; font-weight: 650; letter-spacing: .04em; padding-inline: 5px; text-transform: uppercase; }
-  .fields { display: grid; gap: 14px; grid-template-columns: repeat(auto-fit, minmax(min(100%, 220px), 1fr)); }
-  details > summary { cursor: pointer; margin-top: 8px; color: var(--c-primary); }
-  details > .fields { margin-top: 12px; }
-  .plan { border-top: 1px solid var(--c-border); padding-top: 12px; }
-  h3 { margin: 0; }
+  .offline, .source small { font-size: 13px; color: var(--c-text-3); }
+  .source { display: grid; grid-template-columns: auto minmax(0, 1fr); align-items: center; gap: 6px 12px; margin: 14px 0; }
+  .source small { grid-column: 1 / -1; }
+  .settings { padding: 6px 16px; border-radius: var(--v2-r-lg); margin-top: 14px; }
+  fieldset { margin: 9px 0 0; border: 0; padding: 0; min-width: 0; }
+  fieldset + fieldset { border-top: 1px solid var(--c-border); }
+  .settings :global(.field + .field) { border-top: 1px solid var(--c-border); }
+  legend { color: var(--c-text-3); font-size: 12px; font-weight: 650; padding: 0 5px 0 0; }
+  .actionbar { position: sticky; z-index: 1; bottom: 0; background: var(--c-surface); border: 1px solid var(--c-border); border-radius: var(--v2-r) var(--v2-r) 0 0; display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 8px 12px; padding: 10px 12px; margin-top: 18px; }
+  .actionbar span { display: block; color: var(--c-text-3); font-size: 12px; }
   .actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
-  button:not(.primary) { background: var(--c-surface); color: var(--c-text); border: 1px solid var(--c-border-strong); min-height: var(--v2-h); border-radius: var(--v2-r); padding-inline: 10px; }
-  dl { display: grid; grid-template-columns: repeat(auto-fit, minmax(110px, 1fr)); gap: 8px; }
-  dd { margin: 3px 0 0; font-variant-numeric: tabular-nums; }
-  dt { color: var(--c-text-3); }
+  @media (max-width: 850px) { .source { grid-template-columns: minmax(0, 1fr); } }
 </style>

@@ -217,7 +217,10 @@ curl -H "Authorization: Bearer $TOKEN" "$URL/jobs/20260105-100425-986af7?wait=60
 The parameter schema may include an ordered `x-ui-groups` list (group `id`,
 fallback `label` and `label-key`) and field annotations `x-ui-group`,
 `x-ui-advanced`, `x-ui-order`, `x-ui-label`, `x-ui-help`, and the corresponding
-`x-ui-label-key` and `x-ui-help-key`. These are hints, not validation rules.
+`x-ui-label-key` and `x-ui-help-key`. A field with a declared path kind also
+includes `x-ui-path-kind` (`file`, `directory`, or `file_or_directory`), for
+choosing a file or folder picker. For path arrays the hint applies to each
+item. These annotations do not change validation.
 Clients can ignore them; put required fields in Essentials and others in
 Options when an annotation or group is unknown.
 

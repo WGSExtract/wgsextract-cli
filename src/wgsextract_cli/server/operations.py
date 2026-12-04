@@ -120,6 +120,11 @@ class Operation:
         schema["properties"] = {
             k: {
                 **v,
+                **(
+                    {"x-ui-path-kind": allowed[k].spec.path}
+                    if allowed[k].spec.path
+                    else {}
+                ),
                 **_ui_schema.field_annotations(
                     self.command,
                     k,

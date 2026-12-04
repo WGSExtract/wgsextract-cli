@@ -245,6 +245,20 @@ def test_2006_served_realign_schema_groups_fields_without_changing_validation(
     assert not validator.is_valid({"aligner": "auto"})
 
 
+def test_2062_served_schema_preserves_directory_inputs(tmp_path: Path) -> None:
+    with _serve(tmp_path, [tmp_path]) as client:
+        for op, field, kind in (
+            ("analyze/batch-gen", "directory", "directory"),
+            ("vcf/callability", "ref", "directory"),
+            ("align", "r1", "file"),
+        ):
+            status, payload = client.request("GET", f"/ops/{op}")
+            assert status == 200
+            prop = payload["params"]["properties"][field]
+            assert prop["format"] == "path"
+            assert prop["x-ui-path-kind"] == kind
+
+
 def test_1996_compute_capabilities_require_auth_and_only_expose_capabilities(
     tmp_path: Path,
 ) -> None:
