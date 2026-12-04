@@ -49,7 +49,7 @@ test("#1992: download consent lists recipients, can be cancelled, and respects O
   assert.equal(await dialog.getByRole("button", { name: "Allow and resume" }).count(), 0);
   await cancel.click();
   mode = "low";
-  await page.getByLabel("Color theme").selectOption("dark");
+  await page.emulateMedia({ colorScheme: "dark" });
   await resume.click();
   await dialog.waitFor();
   await page.screenshot({ path: `${captures}/download-consent-dark.png`, animations: "disabled" });

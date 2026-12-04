@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { mkdir } from "node:fs/promises";
 import { fileURLToPath } from "node:url";
 import test from "node:test";
-import { launchBrowser } from "./browser.mjs";
+import { assertMainFits, launchBrowser } from "./browser.mjs";
 import { startPreview } from "./preview.mjs";
 
 const output = fileURLToPath(new URL("../../../out/w2b-states/", import.meta.url));
@@ -52,10 +52,10 @@ test("States shows loading, the latest saved outcomes, and a stale snapshot with
   await page.getByRole("heading", { name: "Not recorded in Jobs" }).waitFor();
   await mkdir(output, { recursive: true });
   await page.screenshot({ path: `${output}/states-light.png`, animations: "disabled" });
-  await page.getByLabel("Color theme").selectOption("dark");
+  await page.emulateMedia({ colorScheme: "dark" });
   await page.screenshot({ path: `${output}/states-dark.png`, animations: "disabled" });
   await page.setViewportSize({ width: 390, height: 844 });
-  assert.equal(await page.evaluate(() => document.documentElement.scrollWidth), 390);
+  await assertMainFits(page);
 
   mode = "stale";
   await page.getByRole("button", { name: "Refresh states" }).click();

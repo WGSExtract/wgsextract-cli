@@ -1,13 +1,9 @@
-.utility-page { max-width: 740px; margin-inline: auto; overflow-wrap: anywhere; }
-.utility-page a:not(.primary) { color: var(--c-primary); }
-.utility-page h2 { font-size: 15px; margin: 0 0 8px; }
-.utility-section { margin: 22px 0; }
-.utility-sheet {
-  border: 1px solid var(--c-border);
-  border-radius: var(--v2-r);
-  background: var(--c-surface);
-}
-.utility-pad { padding: 14px 16px; }
+.utility-page { overflow-wrap: anywhere; }
+.utility-page a:not(.primary, .ui-button, .utility-button) { color: var(--c-primary); }
+.utility-page h2 { margin: 0 0 var(--section-heading-gap); }
+.desktop-settings .heading p { max-width: none; }
+.utility-section { margin-block: var(--section-gap); }
+.utility-pad { padding: 16px; }
 .utility-pad > :first-child { margin-top: 0; }
 .utility-pad > :last-child { margin-bottom: 0; }
 .utility-field {
@@ -16,14 +12,15 @@
   align-items: center;
   gap: 12px;
   min-height: 48px;
-  padding: 9px 0;
+  padding: 10px 0;
   border-bottom: 1px solid var(--c-border);
 }
 .utility-field:last-child { border-bottom: 0; }
+.desktop-settings .utility-field > span:first-child { font-weight: 650; }
 .utility-field + a { display: inline-block; margin-top: 10px; }
-.utility-field small { display: block; color: var(--c-text-2); }
+.utility-field small { display: block; color: var(--c-text-3); font-size: var(--fs-xs); font-weight: 400; }
 .utility-field small:empty { display: none; }
-.utility-field input:not([type="checkbox"]) {
+.utility-field input:not([type="checkbox"], [type="radio"]) {
   min-width: 0;
   padding: 6px 8px;
   background: var(--c-bg);
@@ -33,6 +30,7 @@
   font: inherit;
 }
 .utility-field input[type="checkbox"] { justify-self: start; accent-color: var(--c-primary); }
+.utility-field:has(> .ui-switch) { grid-template-columns: minmax(0, 1fr) auto; }
 .utility-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; }
 .utility-spread { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 8px; }
 .utility-spread > code { flex: 1 1 12rem; min-width: 0; }
@@ -59,15 +57,6 @@
   border-radius: var(--r-sm);
   font: inherit;
 }
-.utility-button {
-  min-height: var(--v2-h);
-  padding: 4px 12px;
-  color: var(--c-text);
-  background: var(--c-surface);
-  border: 1px solid var(--c-border-strong);
-  border-radius: var(--v2-r);
-}
-.utility-button:not(:disabled):hover { background: var(--c-surface-3); }
 .utility-list { list-style: none; padding: 0; margin: 0; }
 .utility-list li { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 8px; padding: 9px 16px; }
 .utility-list li + li { border-top: 1px solid var(--c-border); }

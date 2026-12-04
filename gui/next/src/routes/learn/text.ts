@@ -1,6 +1,5 @@
 export const text = {
   title: "Learn",
-  backToLearn: "Back to Learn",
   basics: "Genomics basics",
   glossary: "Glossary",
   backToLessons: "Back to the lessons",

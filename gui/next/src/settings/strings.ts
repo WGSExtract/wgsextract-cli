@@ -117,4 +117,5 @@ export const settingsText = {
   copiedReport: "Report copied.",
   copyFailed: "Couldn’t access the clipboard. Select and copy the report text instead.",
   about: "About",
+  computerName: "Computer name",
 };
