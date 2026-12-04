@@ -220,6 +220,54 @@ test("#2053: the Jobs timeline keeps later polled steps and ignores a slow stale
   ]);
 });
 
+test("Jobs reorders a snapshot-seeded step on replay and ignores repeated events on reconnect", { timeout: 30_000 }, async (t) => {
+  const { page, url } = await openBrowser(t);
+  const job = { id: "realign-replay", op: "realign", status: "running", created: "2026-01-01", output_count: 0 };
+  let progress = { step: "align", step_status: "running" };
+  let reconnect = false;
+  const replay = Promise.withResolvers();
+  t.after(() => replay.resolve());
+  const frame = (id, step, status) =>
+    `id: ${id}\nevent: progress\ndata: ${JSON.stringify({ step, step_status: status })}\n\n`;
+  const extractStarted = frame(3, "extract", "running");
+  const events = "**/v1/jobs/realign-replay/events";
+  await page.route("**/v1/jobs?detail=1", (route) => route.fulfill({ json: { jobs: [{ ...job, progress }] } }));
+  await page.route(events, (route) => {
+    if (!reconnect) return route.fulfill({ contentType: "text/event-stream", body: "" });
+    progress = { step: "index", step_status: "succeeded" };
+    return route.fulfill({
+      contentType: "text/event-stream",
+      body: extractStarted + frame(10, "index", "running") + frame(11, "index", "succeeded"),
+    });
+  });
+  await page.route(events, async (route) => {
+    await replay.promise;
+    progress = { step: "index", step_status: "running" };
+    return route.fulfill({
+      contentType: "text/event-stream",
+      body: extractStarted + frame(4, "extract", "succeeded") + frame(7, "align", "running") +
+        frame(8, "align", "succeeded") + frame(10, "index", "running"),
+    });
+  }, { times: 1 });
+  await page.goto(`${url}/next/#jobs`);
+  const steps = page.getByRole("list", { name: "Reported steps for Realign genome" }).getByRole("listitem");
+  await steps.filter({ hasText: "Align reads · Started" }).waitFor();
+  replay.resolve();
+  await steps.filter({ hasText: "Index alignment · Started" }).waitFor();
+  assert.deepEqual((await steps.allTextContents()).map((line) => line.trim()), [
+    "Extract reads · Done", "Align reads · Done", "Index alignment · Started",
+  ]);
+
+  await page.getByRole("link", { name: "Review states" }).click();
+  await steps.first().waitFor({ state: "hidden" });
+  reconnect = true;
+  await page.getByRole("navigation").getByRole("link", { name: /^Jobs/ }).click();
+  await steps.filter({ hasText: "Index alignment · Done" }).waitFor();
+  assert.deepEqual((await steps.allTextContents()).map((line) => line.trim()), [
+    "Extract reads · Done", "Align reads · Done", "Index alignment · Done",
+  ]);
+});
+
 test("#2053: a rejected resend permits another folder with the same ID and keeps the original in History", { timeout: 30_000 }, async (t) => {
   const { page, url } = await openBrowser(t);
   const original = {
@@ -322,6 +370,153 @@ test("#2053: a pre-dispatch 503 leaves rerun retryable and Jobs surfaces the rep
   await page.getByRole("alert").getByText(/didn’t receive the request/).waitFor();
   await rerun.click();
   await page.getByText("The server accepted the new job.").waitFor();
+});
+
+test("A rerun stays reserved across navigation until the accepted attempt is listed", { timeout: 30_000 }, async (t) => {
+  const { page, url } = await openBrowser(t);
+  await page.addInitScript(() => { globalThis.__GFC_API_TOKEN__ = "fixture-shell-credential"; });
+  const original = {
+    id: "interrupted", op: "realign", status: "interrupted", created: "2026-01-01",
+    supports_step_resume: true, output_count: 0,
+  };
+  let jobs = [original];
+  let attempts = 0;
+  let holdListing = false;
+  const sent = Promise.withResolvers();
+  const release = Promise.withResolvers();
+  const successSent = Promise.withResolvers();
+  const releaseSuccess = Promise.withResolvers();
+  const listingStarted = Promise.withResolvers();
+  const releaseListing = Promise.withResolvers();
+  t.after(() => { release.resolve(); releaseSuccess.resolve(); releaseListing.resolve(); });
+  await page.route("**/api/next/jobs?*", async (route) => {
+    const snapshot = jobs;
+    if (holdListing) {
+      listingStarted.resolve();
+      await releaseListing.promise;
+    }
+    return route.fulfill({ json: { jobs: snapshot } });
+  });
+  await page.route("**/api/next/jobs/interrupted?connect=1", (route) => route.fulfill({ json: original }));
+  await page.route("**/v1/jobs/interrupted/rerun", async (route) => {
+    attempts++;
+    if (attempts === 1) {
+      sent.resolve();
+      await release.promise;
+      return route.fulfill({ status: 503, json: { error: { code: "job_server_unavailable" } } });
+    }
+    successSent.resolve();
+    await releaseSuccess.promise;
+    const child = { ...original, id: "replacement", status: "queued", rerun_of: original.id };
+    jobs = [original, child];
+    holdListing = true;
+    return route.fulfill({ status: 202, json: child });
+  });
+  await page.goto(`${url}/next/#jobs`);
+  const card = page.getByRole("region", { name: "Needs you" });
+  const resume = card.getByRole("button", { name: "Resume offline" });
+  const back = page.getByRole("main").getByRole("link", { name: "Jobs", exact: true });
+  const resultRerun = page.getByRole("button", { name: "Run again offline" });
+  await resume.click();
+  await sent.promise;
+  await card.getByRole("link", { name: "View result" }).click();
+  await page.getByText("Sending rerun request…").waitFor();
+  assert.equal(await resultRerun.isDisabled(), true);
+  await back.click();
+  await card.getByText("Sending rerun request…").waitFor();
+  assert.equal(await resume.count(), 0);
+  assert.equal(await card.getByRole("button", { name: "Choose another output folder" }).isDisabled(), true);
+  assert.equal(attempts, 1);
+
+  release.resolve();
+  await resume.waitFor();
+  await card.getByRole("link", { name: "View result" }).click();
+  await resultRerun.click();
+  await successSent.promise;
+  await back.click();
+  await card.getByText("Sending rerun request…").waitFor();
+  releaseSuccess.resolve();
+  await listingStarted.promise;
+  await card.getByText("Rerun accepted. Waiting for the new job to appear in Jobs.").waitFor();
+  assert.equal(await resume.count(), 0);
+  assert.equal(await card.getByRole("button", { name: "Choose another output folder" }).isDisabled(), true);
+  assert.equal(attempts, 2);
+
+  releaseListing.resolve();
+  await page.getByRole("region", { name: "Queued", exact: true }).getByText("Realign genome", { exact: true }).waitFor();
+  await page.getByRole("region", { name: "History" }).getByRole("button", { name: "Resume offline" }).waitFor();
+});
+
+test("An uncertain rerun can be unlocked only after a fresh Jobs snapshot", { timeout: 30_000 }, async (t) => {
+  const { page, url } = await openBrowser(t);
+  await page.clock.install();
+  await page.addInitScript(() => { globalThis.__GFC_API_TOKEN__ = "fixture-shell-credential"; });
+  const original = {
+    id: "interrupted", op: "realign", status: "interrupted", created: "2026-01-01",
+    supports_step_resume: true, output_count: 0,
+  };
+  let jobs = [original];
+  let hold = "";
+  let attempts = 0;
+  const oldStarted = Promise.withResolvers();
+  const freshStarted = Promise.withResolvers();
+  const releaseOld = Promise.withResolvers();
+  const releaseFresh = Promise.withResolvers();
+  t.after(() => { releaseOld.resolve(); releaseFresh.resolve(); });
+  await page.route("**/api/next/jobs/interrupted?connect=1", (route) => route.fulfill({ json: original }));
+  await page.route("**/api/next/jobs?*", async (route) => {
+    const snapshot = jobs;
+    if (hold === "old") {
+      hold = "fresh";
+      oldStarted.resolve();
+      await releaseOld.promise;
+    } else if (hold === "fresh") {
+      hold = "";
+      freshStarted.resolve();
+      await releaseFresh.promise;
+    }
+    return route.fulfill({ json: { jobs: snapshot } });
+  });
+  await page.route("**/v1/jobs/interrupted/rerun", (route) => {
+    attempts++;
+    if (attempts === 1) return route.abort();
+    const child = { ...original, id: "replacement", status: "queued", rerun_of: original.id };
+    jobs = [original, child];
+    return route.fulfill({ status: 202, json: child });
+  });
+  await page.goto(`${url}/next/#jobs`);
+  const card = page.getByRole("region", { name: "Needs you" });
+  const resume = card.getByRole("button", { name: "Resume offline" });
+  const alternate = card.getByRole("button", { name: "Choose another output folder" });
+  const allow = card.getByRole("button", { name: "No new job appeared — allow retry" });
+  await resume.waitFor();
+  hold = "old";
+  await page.clock.fastForward(5000);
+  await oldStarted.promise;
+  await resume.click();
+  await card.getByText("Waiting for a fresh job list before enabling retry.").waitFor();
+  assert.equal(await alternate.isDisabled(), true);
+  releaseOld.resolve();
+  await freshStarted.promise;
+  assert.equal(await allow.count(), 0, "A request begun before the failed rerun cannot unlock it");
+  assert.equal(await resume.count(), 0);
+
+  releaseFresh.resolve();
+  await allow.waitFor();
+  assert.equal(await resume.count(), 0, "A fresh snapshot does not automatically unlock rerun");
+  await card.getByRole("link", { name: "View result" }).click();
+  const resultRerun = page.getByRole("button", { name: "Run again offline" });
+  await resultRerun.waitFor();
+  assert.equal(await resultRerun.isDisabled(), true);
+  await page.getByRole("button", { name: "No new job appeared — allow retry" }).click();
+  assert.equal(await resultRerun.isEnabled(), true);
+  await page.getByRole("main").getByRole("link", { name: "Jobs", exact: true }).click();
+  await resume.waitFor();
+  assert.equal(await alternate.isEnabled(), true);
+  assert.equal(attempts, 1, "Unlocking retry must not send another job");
+  await resume.click();
+  await page.getByText("The server accepted the new job.").waitFor();
+  assert.equal(attempts, 2);
 });
 
 async function verifyJobsWorkflow(page, url, mutations) {

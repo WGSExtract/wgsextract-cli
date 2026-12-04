@@ -1,6 +1,6 @@
 import type { Person } from "../library.ts";
 import { catalog } from "../tools/catalog.ts";
-import type { Job, Progress } from "./api.ts";
+import type { Job, Progress, ProgressUpdate } from "./api.ts";
 
 const taskNames = new Map<string, string>([
   ["align", "Align reads"],
@@ -38,15 +38,24 @@ export function jobPeople(people: readonly Person[]) {
 }
 
 export type Step = { name: string; status: NonNullable<Progress["step_status"]> };
-export type ObservedStep = Step & { revision: number };
+export type ObservedStep = Step & { revision: number; sequence?: number };
 
-export function rememberStep(steps: readonly ObservedStep[], progress: Progress | undefined, revision: number): readonly ObservedStep[] {
+export function rememberStep(steps: readonly ObservedStep[], progress: ProgressUpdate | undefined, revision: number): readonly ObservedStep[] {
   if (!progress?.step || !progress.step_status) return steps;
   const index = steps.findIndex(({ name }) => name === progress.step);
-  const step = { name: progress.step, status: progress.step_status, revision };
-  if (index < 0) return [...steps, step].slice(-50);
-  if (steps[index].revision >= revision) return steps;
-  return steps.map((previous, i) => i === index ? step : previous);
+  const previous = steps[index];
+  if (previous && previous.revision >= revision) return steps;
+  const sequence = previous?.sequence ?? progress.seq;
+  const step = { name: progress.step, status: progress.step_status, revision, sequence };
+  const next = index < 0 ? [...steps, step] : steps.map((entry, i) => i === index ? step : entry);
+  if (sequence === undefined || previous?.sequence !== undefined) return next.slice(-50);
+
+  // Replay can give a snapshot-seeded step its first sequence number later.
+  // Leave steps with no sequence in their observed slots.
+  const sequenced = next.flatMap((entry) => entry.sequence === undefined ? [] : [{ entry, sequence: entry.sequence }])
+    .sort((a, b) => a.sequence - b.sequence);
+  let slot = 0;
+  return next.map((entry) => entry.sequence === undefined ? entry : sequenced[slot++].entry).slice(-50);
 }
 
 export function numberReported(value?: number, minimum = 0): value is number {

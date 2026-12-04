@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { tick } from "svelte";
   import { active, jobMayHaveStarted, JobRequestError, type Job, type JobsApi } from "./api.ts";
   import { jobHref, time } from "./format.ts";
   import JobLog from "./JobLog.svelte";
@@ -26,9 +27,9 @@
   const newRun = $derived(exportRun ? `#dna-test${person ? `/${encodeURIComponent(person.id)}` : ""}`
     : job && toolHref(job.op));
   const personHref = $derived(person && `#person/${encodeURIComponent(person.id)}`);
-  const rerunPending = $derived(store.rerunPending(id));
-  const alternatePending = $derived(store.alternateBlocksRerun(id));
-  let busy = $state(false);
+  const rerunState = $derived(store.rerunState(id));
+  const alternatePending = $derived(store.alternateAttempts.has(id));
+  let rerunButton = $state<HTMLButtonElement>();
   let rerunError = $state("");
   let recovery = $state<ReturnType<typeof recoveryLink>>();
 
@@ -58,26 +59,36 @@
   });
 
   async function rerun() {
-    if (!job || active(job) || busy || rerunPending || alternatePending || demo) return;
+    if (!job || active(job) || alternatePending || demo) return;
     const target = job.id;
-    const attempts = store.rerunIds(target);
+    const reservation = store.reserveRerun(target);
+    if (!reservation) return;
     const signal = request?.signal;
-    busy = true;
     rerunError = "";
     recovery = undefined;
     try {
       const next = await api.rerun(target, false);
+      if (typeof next?.id !== "string" || !next.id || next.id === target) throw new Error("Missing rerun receipt");
+      reservation.markAccepted(next.id);
       if (!signal?.aborted) location.hash = jobHref(next.id);
     } catch (failure) {
-      if (jobMayHaveStarted(failure)) store.noteUnconfirmedRerun(target, attempts);
+      if (jobMayHaveStarted(failure)) reservation.markUncertain();
       const code = failure instanceof JobRequestError ? failure.code : undefined;
       recovery = recoveryLink(code);
       rerunError = code === "path_not_allowed" ? text.pathIssue :
         code === "job_rerun_original_tool" ? text.downloadResumeHelp : text.actionError;
     } finally {
+      reservation.release();
       await store.refresh();
-      busy = false;
     }
+  }
+
+  async function allowRerun() {
+    if (alternatePending || !store.allowRerun(id)) return;
+    rerunError = "";
+    recovery = undefined;
+    await tick();
+    rerunButton?.focus();
   }
 </script>
 
@@ -140,10 +151,19 @@
           </a>
         {/if}
         {#if !demo && job.kind !== "query" && job.op !== "ref/library-delete"}
-          <button type="button" class="job-button" disabled={busy || rerunPending || alternatePending} onclick={rerun}>{text.startOver}</button>
+          <button type="button" class="job-button" bind:this={rerunButton} disabled={!!rerunState || alternatePending}
+            onclick={rerun}>{text.startOver}</button>
         {/if}
       </div>
-      {#if rerunPending}<p role="status">Waiting to confirm the new run. Check <a href="#jobs">Jobs</a> before trying again.</p>
+      {#if rerunState === "sending"}<p role="status">{text.rerunSending}</p>
+      {:else if rerunState === "accepted"}<p role="status">{text.rerunAccepted}</p>
+      {:else if rerunState === "uncertain"}
+        {#if store.canAllowRerun(id)}
+          <div class="job-row">
+            <button type="button" class="job-button" disabled={alternatePending} onclick={allowRerun}>{text.allowRerun}</button>
+            <span class="job-muted">{text.allowRerunHelp}</span>
+          </div>
+        {:else}<p role="status">{text.rerunWaiting}</p>{/if}
       {:else if alternatePending}<p role="status">Check the alternate output attempt in <a href="#jobs">Jobs</a> before running again.</p>
       {:else if rerunError}<p role="alert">{rerunError} {#if recovery}<a href={recovery.href}>{recovery.label}</a>{/if}</p>{/if}
     {/if}
