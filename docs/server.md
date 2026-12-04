@@ -462,9 +462,16 @@ header declares. Missing facts are unknown or inapplicable. Use preflight to
 check what a specific operation needs, including a usable reference or index.
 `readiness.index_blocker` explains why an adjacent index cannot be made
 (for example, a read-only folder or a VCF that needs BGZF compression).
-`readiness.variant_problem` explains unusable VCF input. A missing BGZF end
-marker triggers a bounded local scan for the final VCF record; even if that
-record is complete, indexing is refused because the copy is not verified.
+`readiness.variant_problem` explains unusable VCF input. The Library only
+checks the BGZF terminator. `readiness.variant_check_pending` means that
+review or `/v1/estimate` can run a bounded local scan of the final VCF record.
+The server stores that verdict in its private Library state and reuses it
+only while the file stamp matches. The Library skips this check for hidden
+VCFs. Empty trailing contigs are evidence only when the final record
+stops more than both 1 Mb and 1% short of a known contig length. Even if the
+final record is complete, indexing is refused without the marker.
+Listed local Library rows include an opaque `generation` that changes when the
+file stamp changes, so clients can keep outcomes attached to the original copy.
 The authenticated local Library may report `readiness.possible_source_names`
 for a cut-off merge or concat whose header names Ready files with compatible
 sample columns in the same person's Library. These are possible inputs, not

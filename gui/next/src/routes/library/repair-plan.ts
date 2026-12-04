@@ -27,10 +27,12 @@ export function possibleSources(file: GenomeFile, person?: string) {
   if (names?.length) return text.possibleVariantSources(names.join(", "), person);
 }
 
+export const repairKey = (file: GenomeFile) => `${file.id}:${file.generation ?? file.selection?.file_version ?? ""}`;
+
 function repairItems(file: GenomeFile, failure?: string, person?: Person): BatchItem[] {
   const issue = fileIssue(file);
   if (!issue) return [];
-  const item = { id: file.id, label: file.name, person: person && { id: person.id, name: person.name } };
+  const item = { id: file.id, sourceKey: repairKey(file), label: file.name, person: person && { id: person.id, name: person.name } };
   const sources = possibleSources(file, person?.name);
   if (sources) return [{ ...item, eligibility: { kind: "redundant", reason: `${file.readiness?.variant_problem ?? ""} ${sources}`.trim() } }];
   const eligibility = failure ? { kind: "decision", reason: failure } as const : indexRepair(file);

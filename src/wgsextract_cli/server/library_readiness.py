@@ -22,12 +22,16 @@ from wgsextract_cli.core.ref_library.models import identify_reference
 from wgsextract_cli.core.ref_library.remote_sizes import CACHE_FILE, cached_sizes
 from wgsextract_cli.core.utils import UsageError, WGSExtractError
 from wgsextract_cli.core.variant_confidence_header import detect_caller
-from wgsextract_cli.core.variant_integrity import variant_end_problem
+from wgsextract_cli.core.variant_integrity import (
+    unverified_variant_end,
+    variant_end_stamp,
+)
 from wgsextract_cli.core.vcf_headers import AssemblyEvidence
 
 from .index_access import index_access_problem
 from .library import file_stamp
 from .library_catalog import CatalogMatch, catalog_readiness, match_catalog
+from .library_variant_facts import VariantVerdicts
 from .library_variant_sources import VariantHeader, variant_header
 from .operations import PathGuard
 from .preflight_readiness import alignment_sort_order
@@ -58,7 +62,6 @@ class HeaderFacts(NamedTuple):
     caller: str | None = None
     kit: str | None = None
     variant: VariantHeader | None = None
-    variant_problem: str | None = None
     index_blocker: str | None = None
 
 
@@ -105,13 +108,11 @@ def _header_facts(path: Path, kind: str, _stamp: tuple[int, ...]) -> HeaderFacts
         except WGSExtractError:
             return HeaderFacts(indexable=False)
         header = read_header(path, kind, limit=_HEADER_LIMIT)
-        problem = variant_end_problem(path) if indexable else None
         if not header or not (
             header.startswith("##fileformat=VCF") and "\n#CHROM\t" in header
         ):
             return HeaderFacts(
                 indexable=indexable,
-                variant_problem=problem.message if problem else None,
                 index_blocker="The Library couldn't verify this VCF's header.",
             )
         try:
@@ -129,7 +130,6 @@ def _header_facts(path: Path, kind: str, _stamp: tuple[int, ...]) -> HeaderFacts
             reference=reference,
             caller=_caller(header),
             variant=variant_header(header),
-            variant_problem=problem.message if problem else None,
         )
     header = (
         read_cram_header(path, limit=_ALIGNMENT_HEADER_LIMIT)
@@ -169,6 +169,7 @@ def add_readiness(
     guard: PathGuard,
     browse_scope: PathGuard,
     *,
+    variant_verdicts: VariantVerdicts,
     ref_root: str | None = None,
     sizes: Mapping[str, int] | None = None,
 ) -> VariantHeader | None:
@@ -194,8 +195,15 @@ def add_readiness(
                 blocker := index_access_problem(path, kind, guard)
             ):
                 readiness["index_blocker"] = blocker
-        if facts.variant_problem:
-            readiness["variant_problem"] = facts.variant_problem
+        if (
+            kind == "vcf"
+            and facts.indexable
+            and variant_end_stamp(path, known_bgzf=True) == stamp
+        ):
+            cached = variant_verdicts.get(path, stamp)
+            readiness["variant_problem"] = (cached or unverified_variant_end()).message
+            if cached is None:
+                readiness["variant_check_pending"] = True
             file["status"] = "needs_fix"
         elif facts.index_blocker:
             readiness.setdefault("index_blocker", facts.index_blocker)

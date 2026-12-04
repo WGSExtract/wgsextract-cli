@@ -24,7 +24,7 @@
   import FixReview from "./routes/library/FixReview.svelte";
   import LibraryPage from "./routes/library/LibraryPage.svelte";
   import PersonPage from "./routes/library/PersonPage.svelte";
-  import { repairPlan, type QuickFix } from "./routes/library/repair-plan.ts";
+  import { repairKey, repairPlan, type QuickFix } from "./routes/library/repair-plan.ts";
   import TopBar from "./components/TopBar.svelte";
   import StateLoading from "./components/StateLoading.svelte";
   import StateNotice from "./components/StateNotice.svelte";
@@ -178,20 +178,17 @@
   const jobsRoute = $derived(route === "jobs" || jobId !== undefined || statesRoute);
   const jobsApi = createJobsApi(demo, localToken);
   const jobs = createJobsStore(jobsApi);
-  const batch = createBatchRun(() => jobs.jobs, (id) => {
-    watchLibraryJob(id);
-    void jobs.refresh();
-  });
+  const batch = createBatchRun(() => jobs.jobs, () => { void jobs.refresh(); },
+    (item) => files.some((file) => repairKey(file) === item.sourceKey));
   const repairFailures = new SvelteMap<string, string>();
-  const repairKey = (file: GenomeFile) => `${file.id}:${file.selection?.file_version ?? ""}`;
   const repairFailure = (file: GenomeFile) => repairFailures.get(repairKey(file));
-  const libraryRepairs = $derived(repairPlan(orderedPeople, unassigned, repairFailure));
+  const libraryRepairs = $derived(repairPlan(orderedPeople, unassigned, (file) =>
+    batch.isReserved(file.id) ? "An earlier index submission is still being checked. See Batch results." : repairFailure(file)));
   $effect(() => {
     const outcomes = batch.outcomes;
     untrack(() => {
       for (const { item, state, reason } of outcomes) {
-        const file = files.find(({ id }) => id === item.id);
-        if (file && state === "failed" && reason) repairFailures.set(repairKey(file), reason);
+        if (state === "failed" && reason) repairFailures.set(item.sourceKey, reason);
       }
     });
   });
@@ -678,7 +675,7 @@
     </div>
     {#if fixes}<FixReview files={fixes} canEdit={installed && canEdit} close={() => { fixes = undefined; }} submitted={watchLibraryJob}
       unlist={canEdit ? unlist : undefined} owner={(id) => people.find((person) => person.files.some((file) => file.id === id))?.name}
-      failure={repairFailure} />{/if}
+      failure={repairFailure} reserved={batch.isReserved} checked={() => { void load(false); }} />{/if}
     {#if batchSheet}<BatchSheet plan={batchSheet} close={closeBatchSheet}
       submit={(consent) => { if (batchSheet) void batch.submit(batchSheet, consent); }} />{/if}
   </main>

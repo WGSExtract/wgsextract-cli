@@ -6,6 +6,7 @@ export type BatchEligibility =
 
 export interface BatchItem {
   id: string;
+  sourceKey: string;
   label: string;
   person?: { id: string; name: string };
   eligibility: BatchEligibility;

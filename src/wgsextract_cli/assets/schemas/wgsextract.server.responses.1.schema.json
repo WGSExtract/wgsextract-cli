@@ -387,6 +387,9 @@
         "variant_problem": {
           "type": "string"
         },
+        "variant_check_pending": {
+          "type": "boolean"
+        },
         "possible_source_names": {
           "type": "array",
           "items": {
@@ -455,6 +458,9 @@
             "ready",
             "needs_fix"
           ]
+        },
+        "generation": {
+          "type": "string"
         },
         "build": {
           "type": "string"

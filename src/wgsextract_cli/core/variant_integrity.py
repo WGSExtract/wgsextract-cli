@@ -15,6 +15,8 @@ from .utils import WGSExtractError
 _SCAN_BYTES = 1 << 30
 _LINE_BYTES = 4 << 20
 _CONTIG = re.compile(rb"##contig=<(?:[^>\n]*?,)?ID=([^,>\s]+)")
+_LENGTH = re.compile(rb"(?:<|,)length=(\d{1,16})[,>]", re.IGNORECASE)
+_END = re.compile(rb"(?:^|;)END=(\d{1,16})(?:;|$)")
 _RECOVERY = " Get a fresh copy from where it came from."
 _MISSING = "The BGZF end marker is missing."
 
@@ -24,7 +26,9 @@ class VariantProblem(NamedTuple):
     message: str
 
 
-def variant_end_problem(path: Path, *, vcf: bool = True) -> VariantProblem | None:
+def variant_end_stamp(
+    path: Path, *, known_bgzf: bool = False
+) -> tuple[int, ...] | None:
     try:
         stamp = file_generation(path)
         with path.open("rb") as stream:
@@ -32,19 +36,32 @@ def variant_end_problem(path: Path, *, vcf: bool = True) -> VariantProblem | Non
                 stream.seek(-len(BGZF_EOF), 2)
                 if stream.read(len(BGZF_EOF)) == BGZF_EOF:
                     return None
-        if not is_bgzf(str(path)):
-            return None
+        return stamp if known_bgzf or is_bgzf(str(path)) else None
     except (OSError, WGSExtractError):
         return None
+
+
+def unverified_variant_end(*, vcf: bool = True) -> VariantProblem:
+    return VariantProblem(
+        "variant_eof_missing",
+        _MISSING
+        + (" The file's completeness could not be verified." if vcf else "")
+        + _RECOVERY,
+    )
+
+
+def variant_end_problem(path: Path, *, vcf: bool = True) -> VariantProblem | None:
+    if (stamp := variant_end_stamp(path)) is None:
+        return None
     if not vcf:
-        return VariantProblem("variant_eof_missing", _MISSING + _RECOVERY)
-    return _diagnose_vcf(path, stamp)
+        return unverified_variant_end(vcf=False)
+    return diagnose_vcf_end(path, stamp)
 
 
 @lru_cache(maxsize=256)
-def _diagnose_vcf(path: Path, _stamp: tuple[int, ...]) -> VariantProblem:
+def diagnose_vcf_end(path: Path, stamp: tuple[int, ...]) -> VariantProblem:
     try:
-        detail = _scan_vcf(path) if _stamp[2] <= _SCAN_BYTES else None
+        detail = _scan_vcf(path) if stamp[2] <= _SCAN_BYTES else None
     except (EOFError, gzip.BadGzipFile, zlib.error):
         return VariantProblem(
             "variant_truncated",
@@ -53,17 +70,15 @@ def _diagnose_vcf(path: Path, _stamp: tuple[int, ...]) -> VariantProblem:
         )
     except OSError:
         detail = None
-    return detail or VariantProblem(
-        "variant_eof_missing",
-        _MISSING + " The file's completeness could not be verified." + _RECOVERY,
-    )
+    return detail or unverified_variant_end()
 
 
 def _scan_vcf(path: Path) -> VariantProblem | None:
-    contigs: dict[bytes, None] = {}
+    contigs: dict[bytes, int | None] = {}
     seen: set[bytes] = set()
     columns = 0
     last: tuple[bytes, int] | None = None
+    last_line = b""
     complete = True
     remaining = _SCAN_BYTES
     with gzip.open(path, "rb") as stream:
@@ -75,7 +90,8 @@ def _scan_vcf(path: Path) -> VariantProblem | None:
                 if _SCAN_BYTES - remaining > _LINE_BYTES:
                     return None
                 if match := _CONTIG.match(line):
-                    contigs[match[1]] = None
+                    length_match = _LENGTH.search(line)
+                    contigs[match[1]] = int(length_match[1]) if length_match else None
                 if line.startswith(b"#CHROM\t"):
                     columns = line.count(b"\t") + 1
                 continue
@@ -90,6 +106,7 @@ def _scan_vcf(path: Path) -> VariantProblem | None:
             )
             if complete:
                 last = contig, int(position)
+                last_line = line
                 if contig in contigs:
                     seen.add(contig)
     if not complete:
@@ -105,7 +122,14 @@ def _scan_vcf(path: Path) -> VariantProblem | None:
     declared = list(contigs)
     later = declared[declared.index(last[0]) + 1 :]
     missing = [contig for contig in later if contig not in seen]
-    if missing:
+    length = contigs[last[0]]
+    # Empty sex and decoy contigs are normal. Require both a substantial
+    # absolute gap and a substantial fraction of the last contig to be absent.
+    if (
+        missing
+        and length
+        and length - _record_end(last_line, last[1]) > max(1_000_000, length // 100)
+    ):
         names = ", ".join(_contig_name(contig) for contig in missing[:24])
         if len(missing) > 24:
             names += f", and {len(missing) - 24} more"
@@ -123,6 +147,16 @@ def _scan_vcf(path: Path) -> VariantProblem | None:
             + _RECOVERY,
         )
     return None
+
+
+def _record_end(line: bytes, pos: int) -> int:
+    fields = line.rstrip(b"\r\n").split(b"\t", 8)
+    end = _END.search(fields[7]) if len(fields) >= 8 else None
+    return (
+        max(pos + len(fields[3]) - 1, int(end[1]) if end else pos)
+        if len(fields) >= 4
+        else pos
+    )
 
 
 def _contig_name(value: bytes) -> str:

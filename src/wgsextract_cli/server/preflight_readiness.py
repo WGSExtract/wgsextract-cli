@@ -40,6 +40,7 @@ from wgsextract_cli.core.variant_integrity import variant_end_problem
 from wgsextract_cli.core.vcf_headers import AssemblyEvidence
 
 from .index_access import index_access_problem
+from .library_variant_facts import VariantVerdicts
 from .operations import PathGuard
 from .transport import Diagnostic, ReadinessRepair
 
@@ -106,6 +107,7 @@ def check_inputs(
     values: Mapping[str, Any],
     checked: Mapping[str, list[Path]],
     guard: PathGuard,
+    variant_verdicts: VariantVerdicts | None = None,
 ) -> list[Diagnostic]:
     result: list[Diagnostic] = []
     selected = with_config_defaults(params, only=_REFERENCE_FIELDS)
@@ -131,7 +133,7 @@ def check_inputs(
                     return result
                 seen.add(path)
                 rows, build, lengths = _check_one(
-                    name, field, path, kind, selected, values, guard
+                    name, field, path, kind, selected, values, guard, variant_verdicts
                 )
                 result.extend(rows)
                 contig_conflict = name == "vcf/merge" and any(
@@ -178,6 +180,7 @@ def _check_one(
     params: Params,
     values: Mapping[str, Any],
     guard: PathGuard,
+    variant_verdicts: VariantVerdicts | None,
 ) -> tuple[list[Diagnostic], str | None, dict[str, int]]:
     rows: list[Diagnostic] = []
     alignment = kind in {"bam", "cram"}
@@ -233,7 +236,9 @@ def _check_one(
             None,
             {},
         )
-    elif end_problem := variant_end_problem(path, vcf=kind != "bcf"):
+    elif end_problem := (
+        variant_verdicts.check if variant_verdicts else variant_end_problem
+    )(path, vcf=kind != "bcf"):
         return (
             [
                 diagnostic(

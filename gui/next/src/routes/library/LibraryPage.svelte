@@ -11,7 +11,7 @@
   import { text } from "../../strings.ts";
   import LibraryEmpty from "./LibraryEmpty.svelte";
   import { fileIssue, needsReferenceDownload } from "./model.ts";
-  import type { QuickFix } from "./repair-plan.ts";
+  import { repairKey, type QuickFix } from "./repair-plan.ts";
 
   let { people, unassigned, unlisted, files, jobs, progress, disks, disksStale, canAdd, review, unlist, restore, installed, historyRevision, quickFix, batch }: {
     people: Person[]; unassigned: GenomeFile[]; unlisted: GenomeFile[]; files: GenomeFile[];
@@ -76,9 +76,11 @@
   {#if batch.outcomes.length}
     <BatchOutcomes outcomes={batch.outcomes} succeeded={batch.succeeded}>
       {#snippet action(outcome)}
-        {@const file = needsFix.find(({ id }) => id === outcome.item.id)}
+        {@const file = needsFix.find((file) => repairKey(file) === outcome.item.sourceKey)}
         {#if file && outcome.state === "failed"}
           <button type="button" class="ui-button" data-size="small" onclick={() => review([file])}>{text.reviewFix}</button>
+        {:else if batch.canRetry(outcome.item)}
+          <button type="button" class="ui-button" data-size="small" onclick={() => batch.retry(outcome.item)}>Retry submission</button>
         {/if}
       {/snippet}
     </BatchOutcomes>

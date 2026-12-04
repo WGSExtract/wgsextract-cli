@@ -237,9 +237,9 @@ def test_2003_preflight_hints_for_bgzip_and_truncated_bcf(tmp_path: Path) -> Non
     ("tail", "code", "detail"),
     [
         (
-            "5\t1234567\t.\tA\tG\t.\tPASS\t.\tGT\t0/1\t1/1\n",
+            "5\t49600000\t.\tA\tG\t.\tPASS\t.\tGT\t0/1\t1/1\n",
             "variant_truncated",
-            "5:1,234,567",
+            "5:49,600,000",
         ),
         (
             "6\t2\t.\tA\tG\t.\tPASS\t.\tGT\t0/1\t1/1\n",
@@ -258,7 +258,7 @@ def test_1993_index_refuses_missing_bgzf_eof_and_explains_the_tail(
 ) -> None:
     source = tmp_path / "synthetic.vcf"
     source.write_text(
-        "##fileformat=VCFv4.2\n##contig=<ID=5,length=50000000>\n"
+        "##fileformat=VCFv4.2\n##contig=<ID=5,length=181538259>\n"
         "##contig=<ID=6,length=100>\n"
         '##FORMAT=<ID=GT,Number=1,Type=String,Description="Genotype">\n'
         "#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\tFORMAT\tONE\tTWO\n" + tail,
@@ -285,8 +285,46 @@ def test_1993_index_refuses_missing_bgzf_eof_and_explains_the_tail(
     assert compressed.read_bytes() == original
 
 
+@needs_tools("bgzip")
+@pytest.mark.parametrize(
+    ("length", "pos", "later", "info"),
+    [
+        (",length=156040895", 156030000, ["chrY", "chrM", "chrUn"], "."),
+        (",length=156040895", 156040895, [f"alt{i}" for i in range(300)], "."),
+        ("", 100, ["chrY", "chrM", "chrUn"], "."),
+        (",length=156040895", 100, ["chrY"], "END=156040895"),
+    ],
+    ids=["empty-chrY", "empty-decoys", "unknown-length", "reference-block"],
+)
+def test_2104_empty_later_contigs_are_not_alone_evidence_of_a_cut_off(
+    tmp_path: Path, length: str, pos: int, later: list[str], info: str
+) -> None:
+    source = tmp_path / "calls.vcf"
+    source.write_text(
+        f"##fileformat=VCFv4.2\n##contig=<ID=chrX{length}>\n"
+        + "".join(f"##contig=<ID={name},length=100>\n" for name in later)
+        + '##INFO=<ID=END,Number=1,Type=Integer,Description="End">\n'
+        "#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\n"
+        f"chrX\t{pos}\t.\tA\t<NON_REF>\t.\tPASS\t{info}\n",
+        encoding="utf-8",
+    )
+    run_command(["bgzip", "-k", source])
+    compressed = tmp_path / "calls.vcf.gz"
+    compressed.write_bytes(compressed.read_bytes()[:-28])
+    with _serve(tmp_path, [tmp_path]) as client:
+        status, preflight = client.request(
+            "POST",
+            "/estimate",
+            {"op": "vcf/index", "params": {"input": str(compressed)}},
+        )
+        assert status == 200 and not preflight["ready"]
+        [problem] = preflight["diagnostics"]
+        assert problem["code"] == "variant_eof_missing"
+        assert "completeness could not be verified" in problem["message"]
+
+
 @needs_htslib
-def test_1993_cut_off_merge_points_only_to_ready_sources_for_the_same_person(
+def test_2104_library_diagnoses_only_on_demand_and_remembers_the_file_stamp(
     tmp_path: Path,
 ) -> None:
     folder = tmp_path / "Sample"
@@ -295,7 +333,7 @@ def test_1993_cut_off_merge_points_only_to_ready_sources_for_the_same_person(
     for pos in (1, 2, 3):
         source = folder / f"source-{pos}.vcf"
         source.write_text(
-            "##fileformat=VCFv4.2\n##contig=<ID=5,length=100>\n##contig=<ID=6,length=100>\n"
+            "##fileformat=VCFv4.2\n##contig=<ID=5,length=50000000>\n##contig=<ID=6,length=100>\n"
             '##FORMAT=<ID=GT,Number=1,Type=String,Description="Genotype">\n'
             "#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\tFORMAT\tFIXTURE\n"
             f"5\t{pos}\t.\tA\tG\t.\tPASS\t.\tGT\t0/1\n"
@@ -314,18 +352,30 @@ def test_1993_cut_off_merge_points_only_to_ready_sources_for_the_same_person(
     with combined.open("wb") as stream:
         run_command(["bgzip", "-c", cut], stdout=stream)
     combined.write_bytes(combined.read_bytes()[:-28])
+    endpoint = "/library?include_unlisted=1"
     with _serve(tmp_path, [folder]) as client:
-        endpoint = "/library?include_unlisted=1"
         _, inventory = client.request("GET", endpoint)
         [person] = inventory["people"]
         files = {file["name"]: file for file in person["files"]}
         suspect = files[combined.name]
         assert suspect["status"] == "needs_fix"
-        assert "5:3" in suspect["readiness"]["variant_problem"]
+        assert suspect["readiness"]["variant_check_pending"]
+        assert "5:3" not in suspect["readiness"]["variant_problem"]
         assert suspect["readiness"]["possible_source_names"] == [
             file.name for file in inputs
         ]
+        _, preflight = client.request(
+            "POST", "/estimate", {"op": "vcf/index", "params": {"input": str(combined)}}
+        )
+        assert preflight["diagnostics"][0]["code"] == "variant_truncated"
 
+    with _serve(tmp_path, [folder]) as client:
+        _, inventory = client.request("GET", endpoint)
+        [person] = inventory["people"]
+        files = {file["name"]: file for file in person["files"]}
+        suspect = files[combined.name]
+        assert "5:3" in suspect["readiness"]["variant_problem"]
+        assert "variant_check_pending" not in suspect["readiness"]
         route = f"/library/files/{files[inputs[0].name]['id']}/visibility"
         assert (
             client.request(
@@ -339,6 +389,27 @@ def test_1993_cut_off_merge_points_only_to_ready_sources_for_the_same_person(
         [person] = inventory["people"]
         [suspect] = [file for file in person["files"] if file["name"] == combined.name]
         assert "possible_source_names" not in suspect["readiness"]
+        combined.write_bytes(combined.read_bytes())
+        _, inventory = client.request("GET", endpoint)
+        [person] = inventory["people"]
+        [replacement] = [
+            file for file in person["files"] if file["name"] == combined.name
+        ]
+        assert replacement["generation"] != suspect["generation"]
+        assert replacement["readiness"]["variant_check_pending"]
+        assert (
+            client.request(
+                "POST",
+                f"/library/files/{replacement['id']}/visibility",
+                {"version": inventory["version"], "confirmed": True, "listed": False},
+            )[0]
+            == 200
+        )
+        _, inventory = client.request("GET", endpoint)
+        [hidden] = [
+            file for file in inventory["unlisted"] if file["name"] == combined.name
+        ]
+        assert "readiness" not in hidden
 
 
 @needs_tools("samtools")
