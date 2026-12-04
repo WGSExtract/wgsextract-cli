@@ -1,6 +1,22 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { decodeEvent, fraction, groupJobs, jobMayHaveStarted, JobRequestError, type Job } from "../src/jobs/api.ts";
+import { copyInventory, copyUsageText } from "../src/working-copies.ts";
+
+test("#2083: working-copy names omit source folders on either desktop OS", () => {
+  const copies = ["/private/archive/a.cram", "D:\\private\\archive\\b.bam"].map((source) => ({
+    id: source.at(-1) ?? "", source, bytes: 42, last_used: 123, in_use: true,
+  }));
+  const inventory = copyInventory({ idle_hours: 0, copies });
+  assert.deepEqual(inventory.copies.map(({ name }) => name), ["a.cram", "b.bam"]);
+  assert.doesNotMatch(JSON.stringify(inventory), /private/);
+});
+
+test("#2083: job details distinguish immediate idle eviction from unreported copy use", () => {
+  const labels = { jobUsage: "Working copy on SSD: %{size}, removed after %{hours} h idle." };
+  assert.equal(copyUsageText(labels, undefined), undefined);
+  assert.match(copyUsageText(labels, { bytes: 2e9, idle_hours: 0 }) ?? "", /2\s+GB, removed after 0 h idle/);
+});
 
 test("#2053: a lost upstream response remains uncertain even with the unavailable code", () => {
   assert.equal(jobMayHaveStarted(new JobRequestError(503, "job_server_unavailable")), false);

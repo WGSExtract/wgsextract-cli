@@ -14,6 +14,32 @@ async function openBrowser(t) {
   return { page, url };
 }
 
+test("#2083: Jobs shows working-copy progress and the saved path-free size after reload", { timeout: 45_000 }, async (t) => {
+  const { page, url } = await openBrowser(t);
+  await page.addInitScript(() => { globalThis.__GFC_API_TOKEN__ = "test-shell"; });
+  await page.route("**/api/next/settings", (route) => route.fulfill({ json: {
+    network: { mode: "off", consent: "deferred" },
+    workingCopyLabels: {
+      copying: "Preparing a working copy on SSD…",
+      jobUsage: "Working copy on SSD: %{size}, removed after %{hours} h idle.",
+    },
+  } }));
+  let running = true;
+  await page.route("**/api/next/jobs/cache-job?connect=1", (route) => route.fulfill({ json: {
+    id: "cache-job", op: "vcf/snp", created: "2026-01-01",
+    ...(running ? { status: "running", progress: { stage: "working_copy", message: "/private/tmp/cache/sensitive.cram" } }
+      : { status: "succeeded", progress: { stage: "finish" }, working_copy: { bytes: 2e9, idle_hours: 6 } }),
+  } }));
+  await page.goto(`${url}/next/#jobs/cache-job`);
+  const details = page.getByRole("region", { name: "Details" });
+  await details.getByText("Preparing a working copy on SSD…").waitFor();
+  running = false;
+  await details.getByText("Working copy on SSD: 2 GB, removed after 6 h idle.").waitFor();
+  await page.reload();
+  await details.getByText("Working copy on SSD: 2 GB, removed after 6 h idle.").waitFor();
+  assert.doesNotMatch(await details.innerText(), /\/private\//);
+});
+
 test("#2009: the installed Library starts the CLI before the first passive Jobs snapshot", { timeout: 30_000 }, async (t) => {
   const { page, url } = await openBrowser(t);
   await page.addInitScript(() => { globalThis.__GFC_API_TOKEN__ = "test-shell"; });

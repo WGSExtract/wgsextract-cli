@@ -6,6 +6,88 @@ import { assertMainFits, launchBrowser } from "./browser.mjs";
 import { startPreview } from "./preview.mjs";
 const output = fileURLToPath(new URL("../../../out/p6-settings/browser/", import.meta.url));
 
+test("#2083: Storage saves the cache policy and removes only idle working copies", { timeout: 45_000 }, async (t) => {
+  const url = await startPreview(t);
+  const browser = await launchBrowser(t);
+  const page = await browser.newPage({ viewport: { width: 900, height: 800 }, locale: "en-US" });
+  await page.addInitScript(() => { globalThis.__GFC_API_TOKEN__ = "test-shell"; });
+  const config = "/fixture/config.toml";
+  const values = {
+    output_directory: "", temp_directory: "", keep_awake: false,
+    working_copies: "auto", working_copy_dir: "", working_copy_max_size: 250, working_copy_idle_hours: 24,
+  };
+  const workingCopyLabels = {
+    heading: "Storage", policy: "SSD working copies", policyHelp: "Auto copies only when the whole input is read in parallel or in multiple passes.",
+    auto: "Auto", always: "Always", never: "Never", folder: "Cache folder", folderDefault: "Default folder",
+    folderHelp: "Changing the folder does not remove existing copies.", sizeCap: "Cache size cap (GiB)", sizeHelp: "Set to 0 to prevent new copies.",
+    idleHours: "Remove after (idle hours)", inventory: "Current working copies", inventoryHelp: "Original files are not removed.",
+    loading: "Checking for working copies…", unavailable: "Could not load working copies.", empty: "No working copies in this cache.",
+    refresh: "Refresh copies", used: "Last used %{date}", inUse: "In use", idle: "Idle", inUseReason: "Can’t remove while a job is using it.",
+    remove: "Remove now", removeAll: "Remove all idle", busy: "A job started using a copy.",
+    removed: "The selected idle copies are no longer listed.", expiry: "Unused copies expire after %{hours} h.",
+  };
+  const copyIDs = new Map([
+    ["active.cram", "a".repeat(64)], ["recent.bam", "b".repeat(64)], ["older.bam", "c".repeat(64)], ["oldest.bam", "d".repeat(64)],
+  ]);
+  const copies = [...copyIDs].map(([name, id], i) => ({
+    id, source: `/private/archive/${name}`, bytes: (4 - i) * 1e9, last_used: 1796400000 - i, in_use: i === 0,
+  }));
+  await page.route("**/api/next/settings", (route) => route.fulfill({ json: {
+    ui: "next", workspace: "/fixture", bundleWorkspace: "/fixture/app", path: config, target: config,
+    network: { mode: "off", consent: "deferred", allowUpdateChecks: false }, values, workingCopyLabels,
+  } }));
+  await page.route("**/api/next/settings/save", (route) => {
+    Object.assign(values, route.request().postDataJSON().values);
+    return route.fulfill({ json: { values } });
+  });
+  const removals = [];
+  await page.route("**/v1/working-copies**", (route) => {
+    if (route.request().method() === "GET") return route.fulfill({ json: { idle_hours: values.working_copy_idle_hours, copies } });
+    const id = new URL(route.request().url()).pathname.split("/").at(-1);
+    removals.push(id);
+    const index = copies.findIndex((copy) => copy.id === id);
+    if (id === copyIDs.get("recent.bam")) {
+      copies[index].in_use = true;
+      return route.fulfill({ status: 409, json: { code: "working_copy_busy" } });
+    }
+    copies.splice(index, 1);
+    return route.fulfill({ json: { removed: true } });
+  });
+  await page.goto(`${url}/next/#settings`);
+  const inventory = page.getByRole("group", { name: "Current working copies" });
+  const row = (name) => inventory.getByRole("listitem").filter({ hasText: name });
+  const remove = (name) => row(name).getByRole("button", { name: "Remove now" });
+  await row("active.cram").getByText("Can’t remove while a job is using it.").waitFor();
+  assert.equal(await remove("active.cram").isDisabled(), true);
+  assert.match(await row("active.cram").innerText(), /4 GB · Last used/);
+  assert.doesNotMatch(await inventory.innerText(), /\/private\//);
+
+  await page.getByLabel("SSD working copies", { exact: false }).selectOption("always");
+  await page.getByLabel("Cache folder", { exact: false }).fill("~/ssd");
+  await page.getByLabel("Cache size cap (GiB)", { exact: false }).fill("8.5");
+  await page.getByLabel("Remove after (idle hours)", { exact: true }).fill("3.5");
+  assert.equal(await remove("recent.bam").isDisabled(), true);
+  await page.getByRole("button", { name: "Save settings" }).click();
+  await inventory.getByText("Unused copies expire after 3.5 h.", { exact: false }).waitFor();
+  await page.getByText("Settings saved.", { exact: true }).waitFor();
+  await page.reload();
+  assert.equal(await page.getByLabel("Cache folder", { exact: false }).inputValue(), "~/ssd");
+  assert.equal(await page.getByLabel("SSD working copies", { exact: false }).inputValue(), "always");
+  assert.equal(await page.getByLabel("Cache size cap (GiB)", { exact: false }).inputValue(), "8.5");
+
+  await remove("recent.bam").click();
+  await inventory.getByRole("status").filter({ hasText: "A job started using a copy." }).waitFor();
+  await row("recent.bam").getByText("Can’t remove while a job is using it.").waitFor();
+  await remove("older.bam").click();
+  await row("older.bam").waitFor({ state: "detached" });
+  await inventory.getByRole("button", { name: "Remove all idle" }).click();
+  await row("oldest.bam").waitFor({ state: "detached" });
+  assert.deepEqual(removals, [...copyIDs.values()].slice(1));
+  assert.equal(await inventory.getByRole("button", { name: "Remove all idle" }).isDisabled(), true);
+  await page.setViewportSize({ width: 420, height: 800 });
+  await assertMainFits(page);
+});
+
 test("#2101: Settings shows job history usage and saves a count and byte limit", { timeout: 45_000 }, async (t) => {
   const url = await startPreview(t);
   const browser = await launchBrowser(t);

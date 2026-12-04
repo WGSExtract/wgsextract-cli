@@ -589,6 +589,19 @@ with MonkeyPatch.context() as patch:
     )
     assert gvcf["metrics"]["ploidy_zero"] == f"{contig}:1300-1400"
     assert Path(gvcf["path"]).is_file()
+    # #2083: job storage keeps path-free usage after the last progress event and a restart.
+    expected_size = sum(path.stat().st_size for path in ssd.glob("*/**/data/*"))
+    assert expected_size > Path(sample.bam).stat().st_size
+    recovered = JobManager(tmp_path / "jobs", config_path=None, allowed=[archive, out])
+    try:
+        saved = recovered.get(job.id)
+        assert saved is not None
+        details = saved.view()
+        assert details["progress"]["stage"] == "finish"
+        assert details["working_copy"] == {"bytes": expected_size, "idle_hours": 24}
+        assert ".wgse-working-copies" not in json.dumps(details)
+    finally:
+        recovered.shutdown()
 
 
 @needs_htslib
@@ -868,6 +881,7 @@ patch.setattr(working_copies, "drive_speed", lambda path: "fast" if path.is_rela
                 **auth,
             )
             assert status == 200 and job["status"] == "succeeded", job
+            assert "working_copy" not in job
             assert not list(ssd.rglob(Path(reads).name))
             assert client.request(
                 "DELETE", f"/working-copies/{entry['id']}", **auth

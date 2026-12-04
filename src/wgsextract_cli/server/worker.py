@@ -77,6 +77,7 @@ def _run(request: dict[str, Any], control_in: TextIO, out: TextIO) -> int:
     op = find(request["op"])
     params = params_from_json(op, request["params"])
     journal_step: str | None = None
+    copied_bytes: dict[str, int] = {}
     progress_lock = threading.Lock()
 
     def progress(event: api.ProgressEvent) -> None:
@@ -90,6 +91,13 @@ def _run(request: dict[str, Any], control_in: TextIO, out: TextIO) -> int:
             data = {
                 key: value for key, value in asdict(event).items() if value is not None
             }
+            if event.working_copy is not None:
+                use = event.working_copy
+                copied_bytes[use.key] = use.bytes
+                data["working_copy"] = {
+                    "bytes": sum(copied_bytes.values()),
+                    "idle_hours": use.idle_hours,
+                }
             step = event.step or op.name
             if journal_step and event.step_status is None and event.stage != "download":
                 step = journal_step
