@@ -2,12 +2,14 @@
 
 import gzip
 import json
+import os
 import random
 import subprocess
 import sys
 import threading
 import time
 from pathlib import Path
+from types import SimpleNamespace
 from urllib.parse import urlsplit
 from uuid import uuid4
 
@@ -20,6 +22,7 @@ from tests.test_ref_commands import _genome, needs_library_tools
 from wgsextract_cli.commands.ref import library_commands
 from wgsextract_cli.core.config import get_config_path, reload_settings
 from wgsextract_cli.core.ref_library.remote_sizes import CACHE_FILE
+from wgsextract_cli.server import library_browse, library_lineage
 from wgsextract_cli.server.job_record import Job, save_record
 
 
@@ -370,16 +373,19 @@ def test_2060_download_uses_config_edits_without_restarting_server(
 @pytest.mark.parametrize(
     ("selector", "use_fasta"),
     [("tiny", False), ("1", True)],
-    ids=["code-and-library", "index-and-fasta"],
+    ids=["code-and-new-library", "index-and-fasta"],
 )
 def test_2002_stopped_download_requires_new_consent_and_resumes_partial(
     tmp_path, reference_archive, monkeypatch, selector, use_fasta
 ):
-    ref = tmp_path
+    library = tmp_path if use_fasta else tmp_path / "new" / "library"
+    ref = library
     if use_fasta:
-        ref = tmp_path / "genomes" / "local.fa"
+        ref = library / "genomes" / "local.fa"
         ref.parent.mkdir()
         ref.write_text(">local\nACGT\n", encoding="utf-8")
+    else:
+        assert not library.exists()
     with serving() as source, serving() as mirror:
         entry = _genome(source, "tiny", data=reference_archive)
         catalog = [entry, _genome(mirror, "tiny", data=reference_archive)]
@@ -391,7 +397,7 @@ def test_2002_stopped_download_requires_new_consent_and_resumes_partial(
         started, release = _pause(source, path)
         with _serve(
             tmp_path,
-            [tmp_path],
+            [library],
             worker_command=_worker(catalog),
             allow_large_download=True,
         ) as client:
@@ -420,10 +426,10 @@ def test_2002_stopped_download_requires_new_consent_and_resumes_partial(
                     assert running["id"] == job["id"] and running["status"] == "running"
                     assert running["reference_download"] == {
                         "code": "tiny",
-                        "library": str(tmp_path),
+                        "library": str(library),
                     }
 
-                partial = tmp_path / "genomes" / "tiny.fa.gz.partial"
+                partial = library / "genomes" / "tiny.fa.gz.partial"
                 deadline = time.monotonic() + 5
                 while (
                     not partial.exists() or not partial.stat().st_size
@@ -445,7 +451,7 @@ def test_2002_stopped_download_requires_new_consent_and_resumes_partial(
             stopped = next(row for row in snapshot["jobs"] if row["id"] == job["id"])
             assert stopped["reference_download"] == {
                 "code": "tiny",
-                "library": str(tmp_path),
+                "library": str(library),
             }
 
             before = list(source.requests)
@@ -484,7 +490,7 @@ def test_2002_stopped_download_requires_new_consent_and_resumes_partial(
             assert completed["status"] == "succeeded"
             assert completed["params"]["install"] == selector
             assert completed["params"]["ref"] == str(ref)
-            assert (tmp_path / "genomes" / "tiny.fa.gz.fai").is_file()
+            assert (library / "genomes" / "tiny.fa.gz.fai").is_file()
             assert not partial.exists()
             assert f"bytes={kept}-" in source.gets()
             transfers = [
@@ -501,7 +507,9 @@ def test_2002_stopped_download_requires_new_consent_and_resumes_partial(
             assert transfers[-1]["eta_s"] == 0
 
 
-@pytest.mark.parametrize("reason", ["readable", "permissions", "outside-roots"])
+@pytest.mark.parametrize(
+    "reason", ["readable", "permissions", "outside-roots", "not-a-directory"]
+)
 def test_2067_saved_reference_restores_only_available_metadata_without_breaking_jobs(
     tmp_path: Path, reason: str
 ) -> None:
@@ -510,9 +518,12 @@ def test_2067_saved_reference_restores_only_available_metadata_without_breaking_
     parent = (
         tmp_path / "outside" if reason == "outside-roots" else allowed
     ) / "genomes"
-    parent.mkdir(parents=True)
     fasta = parent / "saved.fa"
-    fasta.write_text(">local\nACGT\n", encoding="utf-8")
+    if reason == "not-a-directory":
+        parent.write_text("not a directory\n", encoding="utf-8")
+    else:
+        parent.mkdir(parents=True)
+        fasta.write_text(">local\nACGT\n", encoding="utf-8")
     saved = Job(
         id="saved-reference",
         op="ref/library",
@@ -550,6 +561,61 @@ def test_2067_saved_reference_restores_only_available_metadata_without_breaking_
     finally:
         if reason == "permissions":
             parent.chmod(0o700)
+
+
+@pytest.mark.skipif(
+    sys.platform != "linux", reason="simulates APFS case handling on Linux"
+)
+def test_2076_missing_reference_library_preserves_alias_spelling(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import fcntl
+
+    canonical = tmp_path / "Sample"
+    alias = tmp_path / "sAMpLe"
+    canonical.mkdir()
+    alias.mkdir()
+    ref = alias / "new" / "library"
+    canonical_info, alias_info = canonical.stat(), alias.stat()
+    same_stat = os.path.samestat
+    real_fcntl = fcntl.fcntl
+    getpath = -1
+
+    def case_insensitive_stat(left, right):
+        return same_stat(left, right) or (
+            same_stat(left, alias_info) and same_stat(right, canonical_info)
+        )
+
+    def apple_fcntl(fd, command, arg=0):
+        if command == getpath:
+            assert same_stat(os.fstat(fd), alias_info)
+            return os.fsencode(canonical) + b"\0"
+        return real_fcntl(fd, command, arg)
+
+    # realpath keeps the entered spelling; APFS identifies the open directory as Sample.
+    monkeypatch.setattr(os.path, "samestat", case_insensitive_stat)
+    monkeypatch.setattr(fcntl, "F_GETPATH", getpath, raising=False)
+    monkeypatch.setattr(fcntl, "fcntl", apple_fcntl)
+    for module in (library_lineage, library_browse):
+        monkeypatch.setattr(module, "sys", SimpleNamespace(platform="darwin"))
+
+    saved = Job(
+        id="alias-reference",
+        op="ref/library",
+        kind="job",
+        status="interrupted",
+        started="2026-01-01T00:00:00+00:00",
+        params={"install": "hs38", "ref": str(ref), "network": "low"},
+    )
+    records = tmp_path / "state" / "jobs"
+    records.mkdir(parents=True)
+    save_record(records, saved.record())
+    with _serve(tmp_path, [alias]) as client:
+        status, details = client.request("GET", "/jobs?detail=1")
+        assert status == 200
+        (job,) = details["jobs"]
+        assert job["reference_download"] == {"code": "hs38", "library": str(ref)}
+    assert not ref.exists()
 
 
 @needs_library_tools
