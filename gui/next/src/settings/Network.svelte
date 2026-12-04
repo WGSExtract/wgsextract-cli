@@ -1,7 +1,7 @@
 <script lang="ts">
   import { desktop, type Mode, type Network } from "./api.ts";
   import { settingsText as t } from "./strings.ts";
-  let { network, changed }: { network: Network; changed: (value: Network) => void } = $props();
+  let { network, changed, firstRun = false }: { network: Network; changed: (value: Network) => void; firstRun?: boolean } = $props();
   let busy = $state(false);
   let error = $state(false);
   async function save(change: Partial<Pick<Network, "consent" | "mode" | "allowUpdateChecks">>) {
@@ -45,8 +45,15 @@
         }}>
       </label>
     {/if}
-    <p><strong>{t.offline}</strong> {t.publicDownloads}</p>
-    <p>{t.sampleOptIn}</p>
+    {#if !firstRun}
+      <div class="network-summary">
+        <p><strong>{t.offline}</strong> {t.publicDownloads}</p>
+        <p>{t.sampleOptIn}</p>
+        <div class="utility-field"><span>{t.remoteViewer}<small>{t.remoteViewerHelp}</small></span>
+          <a href="/viewer?from=next">{t.openViewer}</a>
+        </div>
+      </div>
+    {/if}
     {#if error}<p role="alert">{t.networkError}</p>{/if}
   </div>
 </section>
