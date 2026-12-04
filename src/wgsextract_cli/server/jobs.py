@@ -337,7 +337,7 @@ class JobManager:
                 )
                 if self._shutdown.requested.is_set():
                     raise RequestError(503, "stopping", "The server is stopping.")
-            save_record(self.directory, job.record())
+            self.history.save_admitted(job)
             with self._lock:
                 self._jobs[job.id] = job
                 self._writes[job.id] = folders

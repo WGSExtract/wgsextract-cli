@@ -1158,6 +1158,21 @@
         }
       }
     },
+    "ReferenceDownload": {
+      "type": "object",
+      "properties": {
+        "code": {
+          "type": "string"
+        },
+        "library": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "code",
+        "library"
+      ]
+    },
     "JobDetail": {
       "type": "object",
       "properties": {
@@ -1219,6 +1234,9 @@
         },
         "rerun_of": {
           "type": "string"
+        },
+        "reference_download": {
+          "$ref": "#/$defs/ReferenceDownload"
         }
       },
       "required": [
