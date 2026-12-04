@@ -32,21 +32,22 @@
   $effect.pre(() => {
     const id = targetFor(page, anchor);
     const hash = location.hash;
-    const entry = history.state;
-    const knownVisit: Visit | undefined = entry?.learnVisit;
+    const entry: { learnVisit?: Visit; learnPosition?: ReadingPosition } | null = history.state;
+    const { learnVisit: knownVisit, learnPosition: savedPosition, ...otherState } = entry ?? {};
     const visit = knownVisit?.hash === hash ? knownVisit : { hash, id: crypto.getRandomValues(new Uint32Array(2)).join("-") };
-    if (visit !== knownVisit) history.replaceState({ ...entry, learnVisit: visit }, "");
-    const position: ReadingPosition | undefined = entry?.learnPosition;
     const restoring = restoreScroll;
+    const position = restoring && savedPosition?.hash === hash ? savedPosition : undefined;
+    // The departure snapshot applies once; further traversal uses the latest scroll position.
+    if (visit !== knownVisit || savedPosition) history.replaceState({ ...otherState, learnVisit: visit }, "");
     const lastTop = restoring ? untrack(() => scrollPositions.get(visit.id)) : undefined;
-    glossaryQuery = position?.hash === hash ? position.glossaryQuery : "";
+    glossaryQuery = position?.glossaryQuery ?? "";
     const rememberScroll = () => {
       if (history.state?.learnVisit?.id === visit.id) scrollPositions.set(visit.id, window.scrollY);
     };
     let active = true;
     void tick().then(() => {
       if (!active) return;
-      if (position?.hash === hash) {
+      if (position) {
         const origin = linksTo(position.href)[position.linkIndex];
         (origin ?? target(id))?.focus({ preventScroll: true });
         window.scrollTo(0, lastTop ?? position.top);

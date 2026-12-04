@@ -40,9 +40,16 @@ test("Learn sections and glossary preserve reading position and never call publi
   await page.waitForFunction(() => document.documentElement.scrollTop > 400);
   await variant.click();
   await page.waitForFunction(() => document.activeElement?.id === "term-variant");
+  await page.reload();
+  await page.waitForFunction(() => document.activeElement?.id === "term-variant");
   await page.goBack();
   await page.waitForFunction(() => document.activeElement?.textContent === "variant");
   await page.waitForFunction(() => document.documentElement.scrollTop > 400);
+  await page.evaluate(() => { document.documentElement.scrollTop = 0; });
+  await waitForReadingPosition(page, 0);
+  await page.reload();
+  await page.locator("h1:focus").filter({ hasText: "DNA & genomes" }).waitFor({ timeout: 3_000 });
+  await waitForReadingPosition(page, 0);
   await page.locator("#dna").getByRole("link", { name: "DNA", exact: true }).click();
   await page.waitForFunction(() => document.activeElement?.id === "term-dna");
   const glossary = page.getByRole("link", { name: "Glossary", exact: true });
@@ -65,6 +72,11 @@ test("Learn sections and glossary preserve reading position and never call publi
   await page.goForward();
   await page.waitForFunction(() => document.activeElement?.id === "bam");
   await waitForReadingPosition(page, filesTop);
+  await page.goBack();
+  await page.waitForFunction(() => document.activeElement?.id === "learn-glossary");
+  assert.equal(await search.inputValue(), "");
+  await page.goForward();
+  await page.waitForFunction(() => document.activeElement?.id === "bam");
   await page.reload();
   await page.waitForFunction(() => document.activeElement?.id === "bam");
   await page.route(`${url}/classic/`, (request) => request.fulfill({ contentType: "text/html", body: "<title>Classic</title>" }));
