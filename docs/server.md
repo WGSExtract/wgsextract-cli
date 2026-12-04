@@ -451,8 +451,9 @@ its descendants, until another workspace is found. IDs are opaque and stable
 while the folder or file stays at the same path.
 
 Each file has `id`, `name`, `kind` (`BAM`, `CRAM`, `VCF`, `gVCF`, `FASTQ`, or
-`RAW`), `size_bytes`, and `status` (`ready` means the file is listed, not that
-it passed format validation). Optional `build`, `depth` (mean coverage) and
+`RAW`), `size_bytes`, and `status`. `ready` means the file is listed, not that
+it passed format validation; `needs_fix` marks a known blocking problem.
+Optional `build`, `depth` (mean coverage) and
 `sex` come from an existing sample workspace; sampled coverage also has
 `depth_estimated: true`. A cached, bounded header read can identify the build
 and, when the sequence dictionary identifies one catalog FASTA, `ref`
@@ -470,6 +471,24 @@ alignments and BGZF variants, without validating the index. For alignments
 with a recognized sort order, `readiness.coordinate_sorted` reports what the
 header declares. Missing facts are unknown or inapplicable. Use preflight to
 check what a specific operation needs, including a usable reference or index.
+`readiness.index_blocker` explains why an adjacent index cannot be made
+(for example, a read-only folder or a VCF that needs BGZF compression).
+`readiness.variant_problem` explains unusable VCF input. The Library only
+checks the BGZF terminator. `readiness.variant_check_pending` means that
+review or `/v1/estimate` can run a bounded local scan of the final VCF record.
+The server stores that verdict in its private Library state and reuses it
+only while the file stamp and diagnostic rules match. The Library skips this
+check for hidden VCFs. Empty trailing contigs are evidence only when the
+final record stops more than both 1 Mb and 1% short of a known contig length
+and at least one of the empty contigs is a primary chromosome (1–22, X, or Y)
+or is declared longer than 1 Mb. Even if the final record is complete,
+indexing is refused without the marker.
+Listed local Library rows include an opaque `generation` that changes when the
+file stamp changes, so clients can keep outcomes attached to the original copy.
+The authenticated local Library may report `readiness.possible_source_names`
+for a cut-off merge or concat whose header names Ready files with compatible
+sample columns in the same person's Library. These are possible inputs, not
+proof of identical content. Header paths are never followed or returned.
 
 `source_ids` and `result_ids`, when present, identify related files in the
 same response. The server uses this workspace's successful job manifests,
@@ -489,8 +508,8 @@ from a bounded header after verifying the saved path, file metadata and
 fingerprint. For CRAMs this check is local to Library lineage; shared artifact
 facts remain unchanged. Library requests reuse that evidence for files still
 in the inventory while their file stamps match. The inventory
-does not run tools, scan whole genomes for readiness
-or lineage, create workspaces or indexes, or send file contents anywhere.
+does not run tools, scan intact genomes end to end for readiness or lineage,
+create workspaces or indexes, or send file contents anywhere.
 RAW finds `.raw` files, text with a recognizable microarray header and common
 vendor ZIP names.
 

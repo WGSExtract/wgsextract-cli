@@ -18,9 +18,14 @@ export interface GenomeFile {
   job?: string;
   active_job?: string;
   location?: string;
+  generation?: string;
   folder?: string;
   readiness?: {
     index?: "present" | "missing";
+    index_blocker?: string;
+    variant_problem?: string;
+    variant_check_pending?: boolean;
+    possible_source_names?: string[];
     coordinate_sorted?: boolean;
     catalog_reference?: "installed" | "missing" | "unindexed" | "incomplete";
     reference_download_bytes?: number;

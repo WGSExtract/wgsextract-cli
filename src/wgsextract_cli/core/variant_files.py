@@ -42,6 +42,7 @@ from .utils import (
     run_command,
 )
 from .variant_index_paths import short_index_sibling
+from .variant_integrity import variant_end_problem
 
 VCF_SUFFIXES = (".vcf", ".vcf.gz", ".vcf.bgz")
 
@@ -107,6 +108,8 @@ def ensure_vcf_indexed(vcf_path: PathInput) -> None:
     if vcf.suffix.lower() not in {".gz", ".bgz"}:
         # We can't index plain VCF easily with tabix
         return
+    if problem := variant_end_problem(vcf):
+        raise UsageError(problem.message)
 
     vcf_mtime = vcf.stat().st_mtime_ns
     indexes: list[tuple[int, Path]] = []

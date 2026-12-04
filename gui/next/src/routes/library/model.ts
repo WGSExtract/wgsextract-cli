@@ -35,12 +35,15 @@ export function needsReferenceDownload(file: GenomeFile) {
 }
 
 export function fileIssue(file: GenomeFile) {
+  if (file.readiness?.possible_source_names?.length) return text.readySourceFiles;
+  if (file.readiness?.variant_problem) return text.variantCannotUse;
   const index = file.readiness?.index === "missing";
   const reference = referenceIssue(file);
   if (file.readiness?.coordinate_sorted === false) return text.needsSorting;
   if (index && reference) return text.needsIndexReference;
   if (index) return text.needsIndex;
   if (reference) return text.needsReference;
+  if (file.readiness?.index_blocker) return text.needsFix;
   if (file.status === "needs_fix") return text.needsFix;
 }
 

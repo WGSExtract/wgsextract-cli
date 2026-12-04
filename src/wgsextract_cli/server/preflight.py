@@ -16,6 +16,7 @@ from wgsextract_cli.core.alignment.memory import total_memory
 from wgsextract_cli.core.utils import UsageError, WGSExtractError
 
 from .job_paths import output_folder, require_output_folder
+from .library_variant_facts import VariantVerdicts
 from .operations import PathGuard, RequestError, expand_paths, find, params_from_json
 from .preflight_readiness import check_inputs, diagnostic, has_relatedness_pair
 from .preflight_resources import plan_resources
@@ -102,7 +103,11 @@ def _gpu() -> str | None:
 
 
 def estimate(
-    payload: object, guard: PathGuard, *, default_outdir: str | None
+    payload: object,
+    guard: PathGuard,
+    *,
+    default_outdir: str | None,
+    variant_verdicts: VariantVerdicts | None = None,
 ) -> Estimate:
     if not isinstance(payload, dict) or set(payload) != {"op", "params"}:
         raise RequestError(400, "usage", "Expected an object with 'op' and 'params'.")
@@ -173,7 +178,9 @@ def estimate(
                         "Choose a regular file or the requested folder type.",
                     )
                 )
-    diagnostics.extend(check_inputs(name, params, values, checked, guard))
+    diagnostics.extend(
+        check_inputs(name, params, values, checked, guard, variant_verdicts)
+    )
     if (
         name == "qc/relate"
         and values.get("require_pair")

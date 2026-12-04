@@ -18,6 +18,8 @@ from .library_active import SourceStamp
 from .library_browse import GenomeSelection, canonical_library_scope, genome_selection
 from .library_lineage import LibraryIdentity, LibraryResult, relate_library
 from .library_readiness import add_readiness, catalog_sizes
+from .library_variant_facts import VariantVerdicts
+from .library_variant_sources import VariantHeader, relate_variant_sources
 from .operations import PathGuard, RequestError
 from .transport import (
     LIBRARY_VERSION_PATTERN,
@@ -179,6 +181,9 @@ class LibraryRegistry:
     def __init__(self, path: Path) -> None:
         self.path = path
         self.lock = threading.Lock()
+        self.variant_verdicts = VariantVerdicts(
+            path.with_name("library-variant-facts.json")
+        )
 
     def _read(self) -> Registry:
         try:
@@ -268,9 +273,11 @@ class LibraryRegistry:
                 if include_unlisted:
                     person["location"] = str(owner)
         identities: dict[LibraryIdentity, LibraryFile] = {}
+        variant_headers: dict[str, VariantHeader] = {}
         browse_scope = canonical_library_scope(browse_guard)
         ref_root = library_roots(None).root
         sizes = catalog_sizes(ref_root, guard)
+        hidden = {file["id"] for file in library["unlisted"]}
         for file in (
             *library["unlisted"],
             *library["unassigned"],
@@ -280,14 +287,32 @@ class LibraryRegistry:
             stamp = resolved.stamps[file["id"]]
             if identity := LibraryIdentity.from_stamp(path, stamp):
                 identities[identity] = file
-            add_readiness(
-                file, path, stamp, guard, browse_scope, ref_root=ref_root, sizes=sizes
-            )
             if include_unlisted:
                 file["location"] = str(path)
+            listed = file["id"] not in hidden
+            if not listed and file["kind"] in {"VCF", "gVCF"}:
+                continue
+            variant = add_readiness(
+                file,
+                path,
+                stamp,
+                guard,
+                browse_scope,
+                variant_verdicts=self.variant_verdicts,
+                ref_root=ref_root,
+                sizes=sizes,
+            )
+            if variant and include_unlisted:
+                variant_headers[file["id"]] = variant
+            if include_unlisted:
+                if listed:
+                    file["generation"] = hashlib.sha256(
+                        _encoded([file["id"], stamp])
+                    ).hexdigest()
                 if active_sources and (job := active_sources.get((path, stamp))):
                     file["active_job"] = job
         if include_unlisted:
+            relate_variant_sources(library["people"], variant_headers)
             roots = sorted(
                 (
                     (root, canonical_library_scope(PathGuard([root])).roots[0])

@@ -34,6 +34,7 @@ from wgsextract_cli.core.variant_files import (
     verify_paths_exist,
 )
 from wgsextract_cli.core.variant_index_paths import short_index_sibling
+from wgsextract_cli.core.variant_integrity import variant_end_problem
 from wgsextract_cli.core.vcf_input import is_gvcf
 
 from .basic import require_vcf_input, vcf_input_handler
@@ -83,6 +84,8 @@ def run_vcf_index(params: VcfIndexParams) -> None:
             f"{vcf.name} is {kind}, so it can't be indexed: 'wgsextract vcf "
             "bgzf' recompresses it as BGZF and indexes it."
         )
+    if problem := variant_end_problem(vcf, vcf=compression != "bcf"):
+        raise UsageError(problem.message)
     owned = _owned_index_files(vcf)
     # A tabix index can't hold a contig over 512 Mb; a CSI can, and is a
     # BCF's only kind.
