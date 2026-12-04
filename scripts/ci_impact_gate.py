@@ -104,7 +104,9 @@ def plan(
     if not fresh_observations(root, manifest):
         return fallback("legacy-stale-map")
     tests = lane_tests(root, diff.head)
-    candidates, reasons, unmatched = compute(root, diff, tests, evidence)
+    candidates, reasons, unmatched = compute(
+        root, diff, tests, evidence, symbol_only=True
+    )
     if any(
         reason.startswith("universal-")
         for rules in reasons.values()
@@ -168,7 +170,7 @@ def plan(
         importers = _static_drift_importers(root, unknown, tests)
         if importers is None:
             return fallback("legacy-unobserved-source-drift")
-        static, _, _ = compute(root, unknown, tests, evidence)
+        static, _, _ = compute(root, unknown, tests, evidence, symbol_only=True)
         extra.update(importers | set(static["symbol"]))
     return {
         "mode": "symbol",

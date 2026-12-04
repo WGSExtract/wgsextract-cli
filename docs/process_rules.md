@@ -1,6 +1,6 @@
 # Process rule ledger
 
-The owner approved these decisions on 2026-11-27. Dates and costs come from the
+The owner approved the initial decisions on 2026-11-27. Dates and costs come from the
 [process-rule audit (#1633)](https://github.com/WGSExtract/wgsextract-cli/issues/1633)
 and the [final-head certification research (#1632)](https://github.com/WGSExtract/wgsextract-cli/issues/1632).
 Costs are historical observations or proxies, not additive. “No incident found”
@@ -21,6 +21,7 @@ means none in the audited history. Introduction dates are in 2026.
 | Repeat failed runs or downloads unchanged | Bounded transient recovery Oct 19 `d2cfcfd51`, `10f00868e`; extra repeats were practice | [WSL delay (#84)](https://github.com/WGSExtract/wgsextract-cli/pull/84), [lost runner (#89)](https://github.com/WGSExtract/wgsextract-cli/pull/89); full-panel verification repeated three times | ~5 h on panel repeats; ~410 extra runner-hours across mixed causes in broad audit | **Narrow:** recover transient failures; after two identical failures, diagnose or change method | 2026-12-10 |
 | Blocking size and test-style gates | Nov 17 `8b156e477`; Nov 25 `af7102b25` | Test-volume audit supports cheaper, higher-signal tests, not blocking for style; the separate size ratchet hit 802/800 after a merge | One observed rejected merged tree; catches and friction from style gating not measured | **Narrow:** scope to new code; measure before expanding, prefer advisory when benefit is unmeasured | 2027-01-15 |
 | Automatic agent RAM ceilings; team size by measured headroom | Dec 3 (#2011) | [Runaway browser test (#2011)](https://github.com/WGSExtract/wgsextract-cli/issues/2011): 8 h OOM lock-up and a hard reset | None per command; agent CLIs start in a capped systemd slice | **Keep**; review ceiling kills and idle capacity | 2027-01-15 |
+| Linux PR selection receipts and hosted advisory comparisons | Approved Dec 3 ([CI consolidation #1929](https://github.com/WGSExtract/wgsextract-cli/issues/1929#issuecomment-7366471068)) | 215 receipts, 52 observed failures; advisory arms had no unique catches, legacy included all 52 | Shared reporting and line-map steps cost ~117 runner-min post-cutover; savings are lower because receipts stay | **Narrow:** one enforced receipt; retain legacy/fast fallback and nightly replay. Compare ready-to-`required` p90, never-assigned Mac jobs and confirmed selector misses; revert if coverage drops | 2026-12-17 or two weeks after rollout, whichever is later |
 | Trust, endorsement and no implicit networking | Nov 3 `f1bab8af5`; Nov 16 `1c5459158` | Untrusted instructions, silent reference fetch or sample disclosure are concrete risks even without an incident | Permission/opt-in check; no independent timing | **Keep:** routing may not weaken authority or consent | 2027-01-15 |
 
 New gates need an owner, an incident or concrete threat model, a measurable

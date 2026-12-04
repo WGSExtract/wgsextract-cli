@@ -453,33 +453,24 @@ def test_1464_ubuntu_dispatch_reaches_the_full_backstop_through_reusable_calls()
         )
 
 
-def test_1452_only_trusted_full_ubuntu_coverage_can_seed_the_line_cache() -> None:
+def test_1929_keeps_nightly_replay_without_hosted_advisory_arms() -> None:
     suite = (WORKFLOWS / "os_tests.yml").read_text(encoding="utf-8")
     steps = dict(
         re.findall(
             r"^      - name: ([^\n]+)\n(.*?)(?=^      - name: |\Z)", suite, re.M | re.S
         )
     )
-    export = steps["Export advisory Linux line observations"]
     for name in (
-        "Export advisory Linux line observations",
-        "Save main's advisory Linux line map",
-        "Archive the advisory Linux line map",
+        "Export Linux test observations",
+        "Attribute failed daily Linux tests",
     ):
         assert "steps.backstop.outputs.trusted == 'true'" in steps[name]
-        assert "continue-on-error: true" in steps[name]
-    assert "steps.impact-map.outcome == 'success'" in export
-    assert "--coverage-file out/.coverage" in export
-    assert "--line-map" not in steps["Run Tests"]
-    assert "--line-map" in steps["Compare shadow selection with regular Linux pytest"]
-    assert "--line-map" in steps["Publish one Linux selection receipt from every shard"]
     assert (
-        "overwrite: true"
-        in steps["Upload advisory Linux selection and outcome receipt"]
+        "steps.regular-pytest.outcome == 'failure'"
+        in steps["Attribute failed daily Linux tests"]
     )
-    assert suite.index("Upload Linux selector miss receipts") < suite.index(
-        "Score advisory Linux line recall"
-    )
+    assert "ci_impact_shadow" not in suite
+    assert "ci_impact_lines" not in suite
 
 
 def test_1045_move_import_collection_cannot_be_skipped_by_writer_certificates() -> None:
@@ -689,7 +680,7 @@ def test_910_pr_workflows_allocate_no_draft_runners_and_wake_on_readiness(
         )
 
 
-@pytest.mark.parametrize("job_name", ["workflow-smoke", "test", "selection-shadow"])
+@pytest.mark.parametrize("job_name", ["workflow-smoke", "test", "selection-receipt"])
 def test_910_shared_os_suite_skips_drafts_before_expanding_the_runner_matrix(
     job_name: str,
 ) -> None:

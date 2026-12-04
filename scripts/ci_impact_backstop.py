@@ -89,17 +89,23 @@ def first_bad(
 def verified_omission(
     receipt: dict[str, Any], tree: str, head: str, test: str, run: int
 ) -> bool:
-    return (
-        receipt.get("schema") == 1
-        and receipt.get("run_id") == run
+    effective = receipt.get("effective_selected")
+    if not (
+        receipt.get("run_id") == run
         and receipt.get("pr_head") == head
         and receipt.get("tested_git_tree") == tree
         and receipt.get("run_outcome") == "success"
         and receipt.get("gate_mode") == "symbol"
-        and test in receipt.get("actual_selected", ())
-        and test not in receipt.get("effective_selected", ())
-        and test in receipt.get("variants", {}).get("symbol", {}).get("omitted", ())
-    )
+        and isinstance(effective, list)
+        and test not in effective
+    ):
+        return False
+    if receipt.get("schema") == 1:
+        return test in receipt.get("actual_selected", ()) and test in receipt.get(
+            "variants", {}
+        ).get("symbol", {}).get("omitted", ())
+    legacy = receipt.get("legacy_selected")
+    return receipt.get("schema") == 2 and isinstance(legacy, list) and test in legacy
 
 
 def line_detection(
@@ -308,6 +314,8 @@ def matching_receipts(
             zipfile.BadZipFile,
         ):
             continue
+        if receipt.get("schema") == 2 and receipt.get("attempt") != run["run_attempt"]:
+            continue
         yield int(pr["number"]), tree, head, run, receipt
 
 
@@ -323,7 +331,7 @@ def attribution(
                 "test": test,
                 "pr_run": run_id,
                 "rule": "symbol-no-matching-edge",
-                "rule_reasons": receipt["rule_reasons"],
+                "rule_reasons": receipt.get("rule_reasons", {}),
             }
     return None
 
