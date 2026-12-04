@@ -1,95 +1,106 @@
 <script lang="ts">
-  import { diskSize, initials, type GenomeFile, type JobUpdate, type Person } from "./library.ts";
+  import { Ellipsis, User, Wrench } from "@lucide/svelte";
+  import type { Job } from "./jobs/api.ts";
+  import { bytes, percent } from "./jobs/format.ts";
+  import { initials, type GenomeFile, type JobUpdate, type Person } from "./library.ts";
+  import PersonAction from "./routes/library/PersonAction.svelte";
+  import { assignHref, buildName, fileIssue, personHref, referenceIssue } from "./routes/library/model.ts";
   import { text } from "./strings.ts";
 
-  let { people, unassigned, fileNames, progress, unlist }:
-    { people: Person[]; unassigned: GenomeFile[]; progress: Record<string, JobUpdate>;
-      fileNames: ReadonlyMap<string, string>;
-      unlist?: (file: GenomeFile) => void } = $props();
-
-  function relatedNames(ids: string[] | undefined) {
-    return (ids ?? []).flatMap((id) => {
-      const name = fileNames.get(id);
-      return name === undefined ? [] : [name];
-    }).join(", ");
-  }
+  let { people, unassigned = [], inventory, progress, jobs, review, unlist, sourcesOnly = false }:
+    { people: Person[]; unassigned?: GenomeFile[]; inventory: GenomeFile[];
+      progress: Record<string, JobUpdate>; jobs: ReadonlyMap<string, Job>;
+      review: (files: GenomeFile[]) => void; unlist?: (file: GenomeFile) => void; sourcesOnly?: boolean } = $props();
+  const firstAssignable = $derived(unassigned.find((file) => file.selection));
 </script>
 
 {#snippet rows(files: GenomeFile[])}
   {#each files as file (file.id)}
-    {@const update = file.job ? progress[file.job] : undefined}
-    {@const sources = relatedNames(file.source_ids)}
-    {@const results = relatedNames(file.result_ids)}
-    {@const index = file.readiness?.index}
-    {@const sorted = file.readiness?.coordinate_sorted}
-    <tr>
+    {@const fraction = file.job ? progress[file.job]?.fraction : undefined}
+    {@const issue = fileIssue(file)}
+    {@const reference = referenceIssue(file)}
+    {@const building = file.status === "being_made"}
+    {@const fastq = file.tag === "FASTQ"}
+    {@const unverified = ["BAM", "CRAM"].includes(file.tag) && file.readiness?.coordinate_sorted === undefined}
+    <tr class="genome-row">
       <td class="file">
-        <span class="tag">{file.tag}</span>
-        <span class="filename">{file.name}</span>
-        {#if file.folder}<small class="file-detail">{text.inFolder(file.folder)}</small>{/if}
-        {#if sources}<small class="file-detail">{text.derivedFrom(sources)}</small>{/if}
-        {#if results}<small class="file-detail">{text.derivedResults(results)}</small>{/if}
-      </td>
-      <td>{[file.build, file.ref].filter(Boolean).join(" · ") || "—"}</td>
-      <td class="num">{file.depth != null ? `${file.depth}×` : "—"}</td>
-      <td class="num">{diskSize(file.size_gb)}</td>
-      <td class="state-cell">
-        {#if file.status === "ready" && (index || sorted !== undefined)}
-          {#if index}<div>{index === "present" ? text.indexPresent : text.indexMissing}</div>{/if}
-          {#if sorted !== undefined}<small class="file-detail">{sorted ? text.coordinateSorted : text.notCoordinateSorted}</small>{/if}
-        {:else}
-          <div class="status">
-            <span class="pip" data-status={file.status}></span>
-            {file.status === "ready" ? text.ready : file.status === "needs_fix" ? text.needsFix : (update?.stage || text.beingMade)}
+        <div class="genome-file">
+          <span class="tag genome-tag">{file.tag === "RAW" ? "KIT" : file.tag}</span>
+          <div class="genome-name">
+            <span class="filename" title={file.name}>{file.name}</span>
+            {#if sourcesOnly && file.folder}<small>{text.inFolder(file.folder)}</small>{/if}
           </div>
-        {/if}
-        {#if file.status === "being_made"}
-          <progress aria-label={text.progress(file.name)} max="1" value={update?.fraction}></progress>
-        {/if}
+        </div>
+      </td>
+      <td>
+        {[buildName(file.build), file.reference ?? file.ref].filter(Boolean).join(" · ") || (fastq ? text.notAligned : "—")}
+        {#if reference}<span class="tag genome-tag ref-tag">{reference}</span>{/if}
+      </td>
+      <td class="num">{file.depth != null ? `${file.depth_estimated ? "≈ " : ""}${new Intl.NumberFormat(undefined, { maximumFractionDigits: 1 }).format(file.depth)}×` : "—"}</td>
+      <td class="num">{bytes(file.size_gb * 1e9)}</td>
+      <td class="state-cell">
+        <div class="status">
+          <span class="pip" data-status={building ? "being_made" : issue ? "needs_fix" : fastq || unverified ? "neutral" : "ready"}></span>
+          {building ? `${text.beingMade}${fraction === undefined ? "" : ` · ${percent(fraction)}`}` : issue ?? (fastq ? text.needsAligning : unverified ? text.checkBeforeUse : text.ready)}
+        </div>
+        {#if building}<progress aria-label={text.progress(file.name)} max="1" value={fraction}></progress>{/if}
       </td>
       {#if unlist}
-        <td class="num">
-          <button type="button" class="quiet" aria-label={text.unlistNamed(file.name, file.location)} onclick={() => unlist?.(file)}>{text.unlistFileFlow}</button>
+        <td class="overflow-cell">
+          <details class="file-overflow">
+            <summary aria-label={text.fileActions(file.name)}><Ellipsis size={15} aria-hidden="true" /></summary>
+            {#if issue}<button type="button" class="quiet" onclick={() => review([file])}>{text.reviewFix}</button>{/if}
+            {#if file.selection}<a href={assignHref(file.id)} class="quiet">{text.choosePerson}</a>{/if}
+            <button type="button" class="quiet" aria-label={text.unlistNamed(file.name, file.location)} onclick={(event) => {
+              const details = event.currentTarget.closest("details");
+              details?.querySelector("summary")?.focus();
+              if (details) details.open = false;
+              unlist?.(file);
+            }}>{text.unlistFileFlow}</button>
+          </details>
         </td>
       {/if}
     </tr>
   {/each}
 {/snippet}
 
-<!-- svelte-ignore a11y_no_noninteractive_tabindex (Keyboard users can scroll the table on narrow screens.) -->
-<div class="sheet" tabindex="0" role="region" aria-label={text.library}>
+<!-- svelte-ignore a11y_no_noninteractive_tabindex (Keyboard users can scroll on narrow screens.) -->
+<div class="sheet genome-sheet" tabindex="0" role="region" aria-label={sourcesOnly ? text.filesHeading : text.library}>
   <table>
     <thead><tr>
-      <th scope="col">{text.file}</th><th scope="col">{text.buildRef}</th>
+      <th scope="col" class="genome-file-title">{text.file}</th><th scope="col" class="build-col">{text.buildRef}</th>
       <th scope="col" class="num">{text.depth}</th><th scope="col" class="num">{text.size}</th><th scope="col">{text.state}</th>
-      {#if unlist}<th scope="col" class="num">{text.actions}</th>{/if}
+      {#if unlist}<th scope="col"><span class="visually-hidden">{text.actions}</span></th>{/if}
     </tr></thead>
     {#each people as person (person.id)}
       <tbody>
-        <tr><th colspan={unlist ? 6 : 5} scope="rowgroup">
-          <div class="person"><span class="avatar" aria-hidden="true">{initials(person.name)}</span>
-            <a href={`#person/${encodeURIComponent(person.id)}`}>{person.name}</a>
-            {#if person.note}<small>{person.note}</small>{/if}
-          </div>
-        </th></tr>
+        {#if !sourcesOnly}
+          <tr class="person-row"><th colspan={unlist ? 6 : 5} scope="rowgroup">
+            <div class="person">
+              <span class="avatar" aria-hidden="true">{initials(person.name)}</span>
+              <a href={personHref(person.id)}>{person.name}</a>
+              {#if person.relationship}<small>{person.relationship}</small>{/if}
+              <div class="person-action"><PersonAction {person} {inventory} {jobs} {review} canEdit={!!unlist} /></div>
+            </div>
+          </th></tr>
+        {/if}
         {@render rows(person.files)}
       </tbody>
     {/each}
     {#if unassigned.length}
       <tbody>
-        <tr><th colspan={unlist ? 6 : 5} scope="rowgroup">
-          <div class="person"><span class="avatar" aria-hidden="true">?</span>{text.unassigned}<small>{text.unassignedHelp}</small></div>
+        <tr class="person-row"><th colspan={unlist ? 6 : 5} scope="rowgroup">
+          <div class="person">
+            <span class="avatar" aria-hidden="true">?</span>{text.unassigned}<small>{text.unassignedHelp}</small>
+            {#if unlist && firstAssignable}
+              <div class="person-action"><a class="quiet next-action" href={assignHref(firstAssignable.id)}><User size={14} aria-hidden="true" />{text.choosePerson}</a></div>
+            {:else if unassigned.some(fileIssue)}
+              <div class="person-action"><button class="quiet next-action" type="button" onclick={() => review(unassigned.filter(fileIssue))}><Wrench size={14} aria-hidden="true" />{text.reviewFix}</button></div>
+            {/if}
+          </div>
         </th></tr>
         {@render rows(unassigned)}
       </tbody>
     {/if}
   </table>
 </div>
-
-<style>
-  .file-detail {
-    display: block;
-    color: var(--c-text-2);
-    overflow-wrap: anywhere;
-  }
-</style>

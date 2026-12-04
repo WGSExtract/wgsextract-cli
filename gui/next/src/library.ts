@@ -8,14 +8,23 @@ export interface GenomeFile {
   tag: string;
   build?: string | null;
   ref?: string | null;
+  reference?: string;
   depth?: number | null;
+  depth_estimated?: boolean;
   size_gb: number;
   status: "ready" | "needs_fix" | "being_made";
   job?: string;
   location?: string;
   folder?: string;
-  readiness?: { index?: "present" | "missing"; coordinate_sorted?: boolean };
+  readiness?: {
+    index?: "present" | "missing";
+    coordinate_sorted?: boolean;
+    catalog_reference?: "installed" | "missing" | "unindexed" | "incomplete";
+    reference_download_bytes?: number;
+  };
+  selection?: { root: string; path: string; file_version: string };
   source_ids?: string[];
+  sources_complete?: boolean;
   result_ids?: string[];
 }
 
@@ -23,6 +32,7 @@ export interface Person {
   id: string;
   name: string;
   note?: string;
+  relationship?: string;
   folder?: string;
   location?: string;
   removed?: boolean;
@@ -58,7 +68,9 @@ type WireDisk = Pick<Disk, "id" | "name"> & (
 );
 
 function displayFile(file: WireFile): GenomeFile {
-  return "size_bytes" in file ? { ...file, tag: file.kind, size_gb: file.size_bytes / 1e9 } : file;
+  return "size_bytes" in file
+    ? { ...file, path: file.location ?? file.path, tag: file.kind, size_gb: file.size_bytes / 1e9 }
+    : file;
 }
 
 async function json<T>(response: Response): Promise<T> {

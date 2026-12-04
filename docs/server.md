@@ -348,7 +348,8 @@ the next server replaces it on startup.
 ### Library and disk inventory
 
 `GET /v1/library` returns `people`, `unassigned`, `unlisted`, `truncated` and
-an opaque `version`. A person has `id`, `name`, `files` and an optional `note`. A person found from
+an opaque `version`. A person has `id`, `name`, `files`, an optional `note`
+and an optional user-entered `relationship`. A person found from
 a folder also has `folder`, its path from the allowed folder's name (for example
 `people/ladan`); the local view (`include_unlisted=1`) adds its full `location`.
 By default a file belongs to its nearest folder, up to the allowed folder, that
@@ -359,8 +360,10 @@ processing or provenance (for example `cram`, `vcf`, `microarray`, `vep_output`,
 that folder (`ken-mcdonald` becomes `Ken McDonald`; mixed-case names keep their
 case). Cache folders and long hexadecimal folder names are also skipped.
 When every candidate is a category folder, the containing folder is used as
-written, except that files under a cache or digest folder with no person
-ancestor remain unassigned. A file below the person folder has a `folder` field with that
+written, except that loose files at the root of a people library and files
+under tool output, cache or digest folders with no person ancestor remain
+unassigned. Reference-library layouts and DNA-test header templates are not
+scanned as personal genomes. A file below the person folder has a `folder` field with that
 subfolder path. An enclosing folder with `wgsextract.sample.toml` groups
 its descendants, until another workspace is found. IDs are opaque and stable
 while the folder or file stays at the same path.
@@ -368,8 +371,13 @@ while the folder or file stays at the same path.
 Each file has `id`, `name`, `kind` (`BAM`, `CRAM`, `VCF`, `gVCF`, `FASTQ`, or
 `RAW`), `size_bytes`, and `status` (`ready` means the file is listed, not that
 it passed format validation). Optional `build`, `depth` (mean coverage) and
-`sex` come from an existing sample workspace; a bounded header read can also
-identify the build. `readiness.index` reports `present` or `missing` for
+`sex` come from an existing sample workspace; sampled coverage also has
+`depth_estimated: true`. A cached, bounded header read can identify the build
+and, for a known full sequence dictionary, `reference` (the reference code).
+`readiness.catalog_reference` reports the status of the matching catalog
+copy and `reference_download_bytes` comes from the existing local size cache
+when known. These do not validate local alternatives or fetch size information.
+`readiness.index` reports `present` or `missing` for
 alignments and BGZF variants, without validating the index. For alignments
 with a recognized sort order, `readiness.coordinate_sorted` reports what the
 header declares. Missing facts are unknown or inapplicable. Use preflight to
@@ -379,7 +387,8 @@ check what a specific operation needs, including a usable reference or index.
 same response. The server uses this workspace's successful job manifests,
 matching resolved local paths, sizes and modification times. It omits relationships
 to files absent from the response, including unlisted files unless explicitly
-requested. The inventory does not run tools, scan whole genomes for readiness
+requested. `sources_complete` indicates that the recorded source identities
+were all matched in this view. The inventory does not run tools, scan whole genomes for readiness
 or lineage, create workspaces or indexes, or send file contents anywhere.
 RAW finds `.raw` files, text with a recognizable microarray header and common
 vendor ZIP names.
@@ -388,6 +397,11 @@ The scan ignores hidden and temporary entries, symbolic links and junctions
 beneath the allowed roots, and unreadable entries. It reports `truncated` if it
 skips a deeper subtree or reaches its entry/file budget. Limits per request:
 eight directory levels below each root, 20,000 entries and 2,000 files.
+
+The local view includes a `selection` on an unassigned file if it can be
+registered through an explicit browse root. It has the same root ID,
+root-relative path and file version as a browse result; pass them with the
+library version to register it. The default listing does not expose this selection.
 
 `GET /v1/browse` without parameters returns the folders explicitly enabled
 by `--allow` or `server_allowed_paths`; implicit reference, output and

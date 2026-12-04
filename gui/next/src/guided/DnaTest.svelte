@@ -2,6 +2,7 @@
   import { untrack } from "svelte";
   import { watchJob, type Person } from "../library.ts";
   import { text } from "../strings.ts";
+  import { fileIssue } from "../routes/library/model.ts";
   import SourceField from "./SourceField.svelte";
   import { acceptsDna, chips, destinations, dnaRequest, isVcf, type DnaExportOptions, type DnaSubmission } from "./dna-test.ts";
   import { jobLink, localPath, offersOperation, RequestError, startOperation } from "./operations.ts";
@@ -20,7 +21,8 @@
   let checking = $state(0);
   const title = $derived(person ? `DNA-test files for ${person.name}` : "DNA-test files");
   const selectableFiles = $derived(person?.files.filter((file) =>
-    file.status === "ready" && file.path && localPath(file.path) && acceptsDna(file.path)) ?? []);
+    file.status === "ready" && file.path && localPath(file.path) && acceptsDna(file.path))
+    .sort((a, b) => Number(Boolean(fileIssue(a))) - Number(Boolean(fileIssue(b)))) ?? []);
   const params = $derived(person && !selectableFiles.some((file) => file.path === input) ? undefined
     : dnaRequest({ input, ...options }));
   const submission = $derived(submissions.get(input.trim()));

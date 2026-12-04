@@ -264,6 +264,7 @@ def test_1994_library_links_job_result_to_current_visible_source(
         source, result = files[reads.name], files[calls.name]
         assert source["result_ids"] == [result["id"]]
         assert result["source_ids"] == [source["id"]]
+        assert result["sources_complete"] is True
         assert source["readiness"]["index"] == "present"
         assert result["readiness"]["index"] == "present"
 
@@ -284,6 +285,7 @@ def test_1994_library_links_job_result_to_current_visible_source(
         status, receipt = http.request("POST", route, hide)
         assert status == 200
         assert "source_ids" not in _library_files(http)[calls.name]
+        assert "sources_complete" not in _library_files(http)[calls.name]
         [unlisted] = _inventory(http, including_unlisted=True)["unlisted"]
         assert unlisted["result_ids"] == [result["id"]]
         assert {path: path.read_bytes() for path in original} == original
@@ -438,6 +440,52 @@ def test_1994_category_subfolders_are_not_people(client: Client, work: Path) -> 
     ladan = next(person for person in local if person["name"] == "Ladan")
     assert Path(ladan["location"]) == (people_root / "ladan").resolve()
     assert all("location" not in p for p in _inventory(client)["people"])
+
+
+def test_1992_reference_and_tool_folders_do_not_create_people(
+    tmp_path: Path, work: Path
+) -> None:
+    people = work / "people"
+    templates = (
+        "Reflib/microarray/raw_file_templates/head/23andMe_V5.txt",
+        "Head/Ancestry_V2.txt",
+    )
+    for relative in (
+        *templates,
+        "Pharmcat/2026/run-stem/tool.vcf",
+        "Morgan Head/reads.fastq",
+        "Headstone/calls.vcf",
+        "loose.fastq",
+    ):
+        path = people / relative
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text("# rsid\tchromosome\tposition\tgenotype\n", encoding="ascii")
+    (people / "Reflib/genomes").mkdir()
+    with _serve(tmp_path, [people], browse_roots=[people]) as http:
+        inventory = _inventory(http)
+        assert {person["name"] for person in inventory["people"]} == {
+            "Morgan Head",
+            "Headstone",
+        }
+        assert {file["name"] for file in inventory["unassigned"]} == {
+            "loose.fastq",
+            "tool.vcf",
+        }
+        assert all("selection" not in file for file in inventory["unassigned"])
+        local = _inventory(http, including_unlisted=True)
+        loose = next(
+            file for file in local["unassigned"] if file["name"] == "loose.fastq"
+        )
+        status, _ = http.request(
+            "POST",
+            "/library/register",
+            {**loose["selection"], "name": "Lee", "version": local["version"]},
+        )
+        assert status == 200
+        lee = next(
+            person for person in _inventory(http)["people"] if person["name"] == "Lee"
+        )
+        assert [file["name"] for file in lee["files"]] == ["loose.fastq"]
 
 
 def test_2009_cache_and_digest_folders_do_not_create_people(

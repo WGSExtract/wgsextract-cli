@@ -113,17 +113,29 @@ class LibraryFileRequired(TypedDict):
 class LibraryReadiness(TypedDict, total=False):
     index: Literal["present", "missing"]
     coordinate_sorted: bool
+    catalog_reference: Literal["installed", "unindexed", "incomplete", "missing"]
+    reference_download_bytes: int
+
+
+class LibrarySelection(TypedDict):
+    root: str
+    path: str
+    file_version: str
 
 
 class LibraryFile(LibraryFileRequired, total=False):
     build: str
+    reference: str
     depth: float
+    depth_estimated: bool
     sex: str
     location: str
     folder: str
     readiness: LibraryReadiness
     source_ids: list[str]
+    sources_complete: bool
     result_ids: list[str]
+    selection: LibrarySelection
 
 
 class LibraryPersonRequired(TypedDict):
@@ -134,6 +146,7 @@ class LibraryPersonRequired(TypedDict):
 
 class LibraryPerson(LibraryPersonRequired, total=False):
     note: str
+    relationship: str
     folder: str
     location: str
 
@@ -215,9 +228,13 @@ class LibraryRevision(TypedDict):
     version: LibraryVersion
 
 
-class LibraryPersonUpdate(LibraryRevision):
+class LibraryPersonUpdateRequired(LibraryRevision):
     name: Annotated[str, Constraints(pattern="^.{1,120}$")]
     note: Annotated[str, Constraints(pattern="^.{0,500}$")]
+
+
+class LibraryPersonUpdate(LibraryPersonUpdateRequired, total=False):
+    relationship: Annotated[str, Constraints(pattern="^.{0,60}$")]
 
 
 class LibraryConfirmation(LibraryRevision):

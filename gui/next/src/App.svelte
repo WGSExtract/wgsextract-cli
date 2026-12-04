@@ -1,10 +1,9 @@
 <script lang="ts">
   import { onMount, tick, untrack } from "svelte";
   import { SvelteMap, SvelteSet } from "svelte/reactivity";
-  import { Ellipsis, FolderOpen, Monitor, Plus, Wrench } from "@lucide/svelte";
+  import { Plus } from "@lucide/svelte";
   import Sidebar from "./Sidebar.svelte";
   import AddGenome from "./AddGenome.svelte";
-  import GenomeTable from "./GenomeTable.svelte";
   import Convert from "./guided/Convert.svelte";
   import { isActive, watchConversion, type ConvertSubmission, type JobStatus } from "./guided/convert-jobs.ts";
   import type { FollowUp } from "./guided/verification.ts";
@@ -17,14 +16,17 @@
   import { statesText } from "./jobs/states.ts";
   import { active, createJobsApi } from "./jobs/api.ts";
   import { createJobsStore } from "./jobs/store.svelte.ts";
-  import { jobsText } from "./jobs/text.ts";
+  import FixReview from "./routes/library/FixReview.svelte";
+  import LibraryPage from "./routes/library/LibraryPage.svelte";
+  import PersonPage from "./routes/library/PersonPage.svelte";
+  import Search from "./routes/library/Search.svelte";
   import ToolsPage from "./tools/ToolsPage.svelte";
   import DnaTest from "./guided/DnaTest.svelte";
   import type { DnaSubmission } from "./guided/dna-test.ts";
   import { guidedRoute } from "./guided/operations.ts";
   import LibraryDialog from "./LibraryDialog.svelte";
   import { changeVisibility, LibraryError, type LibraryAction } from "./library-edit.ts";
-  import { diskSize, readDisks, readLibrary, watchJob, type Disk, type GenomeFile, type JobUpdate, type Person } from "./library.ts";
+  import { readDisks, readLibrary, watchJob, type Disk, type GenomeFile, type JobUpdate, type Person } from "./library.ts";
   import { text } from "./strings.ts";
   import DesktopAccess from "./routes/access/DesktopAccess.svelte";
   import { accessText } from "./routes/access/text.ts";
@@ -53,6 +55,7 @@
   let version = $state<string>();
   let loadId = 0;
   let editor = $state<{ action: LibraryAction; version: string }>();
+  let fixes = $state<GenomeFile[]>();
   let feedback = $state("");
   let undo = $state<{ fileId: string; version: string }>();
   let undoBusy = $state(false);
@@ -65,7 +68,9 @@
   let desktopError = $state(false);
   let updateError = $state(false);
   let main: HTMLElement;
+  let libraryScroll = 0;
   const watchers = new SvelteMap<string, () => void>();
+  const repairWatchers = new SvelteMap<string, () => void>();
   const dnaSubmissions = new SvelteMap<string, DnaSubmission>();
   const dnaSources = new Map<string, string>();
   const scope = new AbortController();
@@ -82,9 +87,9 @@
   const canEdit = $derived.by(() => libraryEdits && loadState === "ready" && Boolean(version));
   const adding = $derived(libraryEdits && (route === "add" || route.startsWith("add/")));
   const initialPerson = $derived(people.find((person) => route === `add/${encodeURIComponent(person.id)}`)?.id);
+  const assignFile = $derived(unassigned.find((file) => route === `add/file/${encodeURIComponent(file.id)}`));
+  const initialFile = $derived(assignFile?.selection && { ...assignFile.selection, name: assignFile.name, kind: assignFile.tag });
   const files = $derived(people.flatMap((person) => person.files).concat(unassigned));
-  const fileNames = $derived(new Map(files.map((file) => [file.id, file.name])));
-  const needsFix = $derived(files.filter((file) => file.status === "needs_fix").length);
   const convert = $derived(/^convert(?:\/([^/]+))?$/.exec(route));
   const convertPerson = $derived(people.find((person) => encodeURIComponent(person.id) === convert?.[1]));
   const conversions = new SvelteMap<string, ConvertSubmission>();
@@ -126,7 +131,33 @@
   const jobsRoute = $derived(route === "jobs" || jobId !== undefined || statesRoute);
   const jobsApi = createJobsApi(demo, localToken);
   const jobs = createJobsStore(jobsApi);
-  const activeJobs = $derived(jobs.disconnected ? 0 : [...jobs.jobs.values()].filter(active).length);
+  const liveJobs = $derived([...jobs.jobs.values()].filter(active));
+  const activeJobs = $derived(jobs.disconnected ? 0 : liveJobs.length);
+  const runningJob = $derived(jobs.disconnected ? undefined : liveJobs.find((job) => job.status === "running"));
+  const previouslyActive = new SvelteSet<string>();
+
+  $effect(() => {
+    const listed = jobs.jobs;
+    for (const id of previouslyActive) {
+      const current = listed.get(id);
+      if (!current || active(current)) continue;
+      previouslyActive.delete(id);
+      if (current.status === "succeeded") untrack(() => refreshAfterConversion(id));
+    }
+    for (const job of liveJobs) previouslyActive.add(job.id);
+  });
+
+  function review(files: GenomeFile[]) {
+    fixes = files;
+  }
+
+  function watchRepair(id: string) {
+    if (repairWatchers.has(id)) return;
+    repairWatchers.set(id, watchJob(id, () => {}, (status) => {
+      repairWatchers.delete(id);
+      if (status === "succeeded") refreshAfterConversion(id);
+    }));
+  }
 
   function localToken() {
     return (window as Window & { __GFC_API_TOKEN__?: string }).__GFC_API_TOKEN__
@@ -266,22 +297,18 @@
     }
   }
 
-  function diskBudget(disk: Disk) {
-    if (disk.reserved_gb === null) {
-      return disk.known_reserved_gb > 0
-        ? text.diskSomeEstimated(diskSize(disk.known_reserved_gb))
-        : text.diskBudgetUnknown;
-    }
-    return disk.reserved_gb > 0 ? text.diskBudget(diskSize(disk.reserved_gb)) : "";
-  }
-
   onMount(() => {
     theme = readTheme();
     const changeTheme = () => { systemDark = systemTheme.matches; };
     const changeRoute = () => {
+      if (route === "library") libraryScroll = window.scrollY;
       dismissEditor();
+      fixes = undefined;
       route = location.hash.slice(1) || "library";
-      if (!learnLocation(route)) void tick().then(() => { main.focus({ preventScroll: true }); window.scrollTo(0, 0); });
+      if (!learnLocation(route)) void tick().then(() => {
+        main.focus({ preventScroll: true });
+        window.scrollTo(0, route === "library" ? libraryScroll : 0);
+      });
     };
     route = location.hash.slice(1) || "library";
     systemTheme.addEventListener("change", changeTheme);
@@ -308,6 +335,7 @@
       scope.abort();
       jobs.dispose();
       for (const stop of watchers.values()) stop();
+      for (const stop of repairWatchers.values()) stop();
       for (const stop of conversionWatchers.values()) stop();
       systemTheme.removeEventListener("change", changeTheme);
       window.removeEventListener("hashchange", changeRoute);
@@ -320,13 +348,12 @@
 
 <a class="skip" href="#main" onclick={(event) => { event.preventDefault(); main.focus(); }}>{text.skip}</a>
 <div class="app">
-  <Sidebar {people} selection={selection?.id ?? null} {settings} {references} {tools} {jobsRoute} {activeJobs} learn={!!learn} {access} />
+  <Sidebar {people} {route} selection={selection?.id ?? null} {settings} {references} {tools} {jobsRoute} {activeJobs}
+    running={runningJob} jobs={jobs.jobs} canAdd={canEdit} learn={!!learn} {access} />
   <header class="top">
-    <span><Monitor size={16} aria-hidden="true" />{demo && !__WGSE_REAL_PREVIEW__ ? text.preview : text.local}</span>
-    {#if activeJobs > 0}
-      <a class="job-strip" href="#jobs"><span class="job-dot" aria-hidden="true"></span>{jobsText.activeCount(activeJobs)}</a>
-    {/if}
-    <label>{text.theme}
+    <Search {people} canAdd={canEdit} />
+    <span class="computer-status"><span class="pip" data-status={loadState === "ready" ? "ready" : "neutral"} aria-hidden="true"></span>{demo && !__WGSE_REAL_PREVIEW__ ? text.preview : text.local}</span>
+    <label class="theme-select"><span class="visually-hidden">{text.theme}</span>
       <select value={theme} onchange={(event) => saveTheme(event.currentTarget.value as Theme)}>
         <option value="system">{text.system}</option><option value="light">{text.light}</option><option value="dark">{text.dark}</option>
       </select>
@@ -413,40 +440,29 @@
         <p role="status">{settingsText.loading}</p>
       {/if}
     {:else if adding && version}
-      {#key route}
-        <AddGenome {people} {initialPerson} {version} {installed} refresh={() => load(false)} />
-      {/key}
+      {#if route.startsWith("add/file/") && !initialFile}
+        <h1>{text.choosePerson}</h1><p role="status">{text.addFileChanged}</p><a class="back" href="#library">{text.backToLibrary}</a>
+      {:else}
+        {#key route}
+          <AddGenome {people} {initialPerson} {initialFile} {version} {installed} refresh={() => load(false)} />
+        {/key}
+      {/if}
     {:else}
-      <div class="heading">
-        <div>
-          {#if selection}<a class="back" href="#library">{text.allPeople}</a>{/if}
-          <h1>{selection?.name ?? text.library}</h1>
-          {#if selection?.folder}
-            <p class="person-folder"><FolderOpen size={14} aria-hidden="true" /><span class="visually-hidden">{text.personFolder}</span><code>{selection.location ?? selection.folder}</code></p>
-          {/if}
-          <a class="back" href={selection ? `#dna-test/${encodeURIComponent(selection.id)}` : "#dna-test"}>{text.dnaTest}</a>
-          {#if loadState === "ready"}
-            <p>{selection ? (selection.note ?? "") : `${text.counts(people.length, files.length)} ${text.libraryHelp}`}</p>
-          {/if}
-          {#if selection || !route.startsWith("person/")}
-            <a class="back" href={selection ? `#convert/${encodeURIComponent(selection.id)}` : "#convert"}>{text.convert}</a>
-          {/if}
-          <a class="back" href={selection ? `#ancestry/${encodeURIComponent(selection.id)}` : "#ancestry"}>{text.ancestry}</a>
-        </div>
-        {#if canEdit}
-          <div class="library-actions">
-            {#if selection}
-              {@const person = selection}
-              <button type="button" class="quiet" aria-label={text.editPerson} onclick={() => openEditor({ kind: "person", person })}>
-                <Ellipsis size={18} aria-hidden="true" />
-              </button>
+      {#if !selection || loadState !== "ready"}
+        <div class="heading library-heading">
+          <div>
+            <h1>{text.library}</h1>
+            {#if loadState === "ready" && !route.startsWith("person/")}
+              <p>{text.counts(people.length, files.length)} {text.libraryHelp}</p>
             {/if}
-            <a class="primary" href={selection ? `#add/${encodeURIComponent(selection.id)}` : "#add"}><Plus size={16} aria-hidden="true" />{text.add}</a>
           </div>
-        {:else if demo && loadState === "ready"}
-          <button class="primary" type="button" disabled title={text.addLater}><Plus size={16} aria-hidden="true" />{text.add}</button>
-        {/if}
-      </div>
+          {#if canEdit && !route.startsWith("person/")}
+            <a class="primary" href="#add"><Plus size={16} aria-hidden="true" />{text.add}</a>
+          {:else if demo && loadState === "ready" && !route.startsWith("person/")}
+            <button class="primary" type="button" disabled title={text.addLater}><Plus size={16} aria-hidden="true" />{text.add}</button>
+          {/if}
+        </div>
+      {/if}
       {#if feedback}
         <div class="library-feedback">
           <span role="status">{feedback}</span>
@@ -466,48 +482,19 @@
       {:else if route.startsWith("person/") && !selection}
         <p>{text.personUnavailable}</p><a class="back" href="#library">{text.allPeople}</a>
       {:else}
-        {#if needsFix && !selection}
-          <aside class="notice">
-            <Wrench size={17} aria-hidden="true" />
-            <div><strong>{text.reviewCount(needsFix)}</strong><span>{text.needsReview}</span></div>
-          </aside>
-        {/if}
-        {#if selection && !selection.files.length}
-          <p>{text.personNoFiles}</p>
-        {:else if !people.length && !files.length}
-          <p>{text.noLibrary}</p>
+        {#if selection}
+          {@const person = selection}
+          <PersonPage {person} inventory={files} jobs={jobs.jobs} {progress} {review} unlist={canEdit ? unlist : undefined}
+            edit={canEdit ? () => openEditor({ kind: "person", person }) : undefined} />
         {:else}
-          <GenomeTable people={selection ? [selection] : people} unassigned={selection ? [] : unassigned} {fileNames} {progress} unlist={canEdit ? unlist : undefined} />
-        {/if}
-        {#if canEdit && !selection && unlisted.length}
-          <details class="unlisted-files">
-            <summary>{text.unlistedFiles} ({unlisted.length})</summary>
-            <ul>
-              {#each unlisted as file (file.id)}
-                <li>
-                  <div>
-                    <span class="tag">{file.tag}</span> <span class="filename">{file.name}</span>
-                    {#if file.location}<div class="library-path">{file.location}</div>{/if}
-                  </div>
-                  <button type="button" class="quiet" aria-label={text.restoreNamed(file.name, file.location)}
-                    onclick={() => openEditor({ kind: "file", file, listed: true })}>{text.restoreFile}</button>
-                </li>
-              {/each}
-            </ul>
-          </details>
+          <LibraryPage {people} {unassigned} {unlisted} {files} jobs={jobs.jobs} {progress} {review} {disks} {disksStale}
+            unlist={canEdit ? unlist : undefined}
+            restore={canEdit ? (file) => openEditor({ kind: "file", file, listed: true }) : undefined} />
         {/if}
         {#if editor}
           <LibraryDialog {...editor} cancel={dismissEditor} reload={refreshLibrary} saved={edited} />
         {/if}
-      {/if}
-      {#if loadState === "ready" && route === "library" && disks.length}
-        <ul class="disk-note" aria-label={text.diskSpace}>
-          {#each disks as disk (disk.id)}
-            {@const budget = diskBudget(disk)}
-            <li>{text.freeOn(diskSize(disk.free_gb), disk.name)}{budget ? ` · ${budget}` : ""}</li>
-          {/each}
-        </ul>
-        {#if disksStale}<p class="disk-note">{text.diskEstimateStale}</p>{/if}
+        {#if fixes}<FixReview files={fixes} canEdit={installed && canEdit} close={() => { fixes = undefined; }} submitted={watchRepair} />{/if}
       {/if}
     {/if}
   </main>

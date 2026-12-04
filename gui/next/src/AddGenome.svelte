@@ -8,8 +8,9 @@
   import type { Library, Person } from "./library.ts";
   import { text } from "./strings.ts";
 
-  let { people, initialPerson, version, installed, refresh }: {
+  let { people, initialPerson, initialFile, version, installed, refresh }: {
     people: Person[]; initialPerson?: string; version: string; installed: boolean;
+    initialFile?: BrowseEntry;
     refresh: () => Promise<Library | undefined>;
   } = $props();
   type Choice = {
@@ -38,7 +39,13 @@
       !reselect && (personId ? people.some(({ id }) => id === personId) : Boolean(name.trim()))));
   const returnTo = $derived(initialPerson ? `#person/${encodeURIComponent(initialPerson)}` : "#library");
 
-  onMount(() => () => scope.abort());
+  onMount(() => {
+    if (initialFile) {
+      choose(initialFile);
+      void review();
+    }
+    return () => scope.abort();
+  });
 
   function choose(file: BrowseEntry, toggle = true) {
     const existing = choices.find((choice) => sameBrowseFile(choice.file, file));

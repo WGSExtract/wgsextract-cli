@@ -113,12 +113,17 @@ def _cancel_suggest(
 
 
 def _edit_fields(
-    http: Handler, query: dict[str, list[str]], *fields: str, confirm: bool = False
+    http: Handler,
+    query: dict[str, list[str]],
+    *fields: str,
+    confirm: bool = False,
+    optional: frozenset[str] = frozenset(),
 ) -> tuple[str, dict[str, Any]]:
     data = _read_mutation(http, query)
+    required = {"version", *fields}
     if (
         not isinstance(data, dict)
-        or data.keys() != {"version", *fields}
+        or not required <= data.keys() <= required | optional
         or not isinstance(version := data["version"], str)
         or not re.fullmatch(LIBRARY_VERSION_PATTERN, version)
     ):
@@ -131,7 +136,11 @@ def _edit_fields(
 def _edit_person(
     http: Handler, match: re.Match[str], query: dict[str, list[str]]
 ) -> None:
-    version, data = _edit_fields(http, query, "name", "note")
+    from .library_registry import PersonEdit
+
+    version, data = _edit_fields(
+        http, query, "name", "note", optional=frozenset({"relationship"})
+    )
     name, note = data["name"], data["note"]
     if (
         not isinstance(name, str)
@@ -145,11 +154,23 @@ def _edit_person(
         raise RequestError(
             400, "usage", "Enter a name and a single-line note (optional)."
         )
+    changes = PersonEdit(name=name.strip(), note=note.strip())
+    if "relationship" in data:
+        relationship = data["relationship"]
+        if (
+            not isinstance(relationship, str)
+            or len(relationship) > 60
+            or (relationship and not relationship.isprintable())
+        ):
+            raise RequestError(
+                400, "usage", "Enter a short, single-line relationship (optional)."
+            )
+        changes["relationship"] = relationship.strip()
     server = http.server
     result = server.library_registry.edit_person(
         match["id"],
         version,
-        {"name": name.strip(), "note": note.strip()},
+        changes,
         server.guard,
         server.browse_guard,
     )

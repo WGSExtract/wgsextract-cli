@@ -11,12 +11,21 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Literal
 
+from wgsextract_cli.core.alignment.metrics import DEPTH_SAMPLED
+from wgsextract_cli.core.config import settings
 from wgsextract_cli.core.sample_state import WorkspaceState
 from wgsextract_cli.core.sample_workspace import SampleWorkspace
 from wgsextract_cli.core.sample_workspace_format import WORKSPACE_FILE, read_workspace
 
 from .disk_reservations import DiskAmount, VolumeKey, VolumeLookup
-from .library_people import display_name, is_cache_or_digest, person_folder
+from .library_people import (
+    display_name,
+    is_people_container,
+    may_be_header_template,
+    person_folder,
+    reference_folder,
+    unowned_processing_folder,
+)
 from .operations import PathGuard
 from .transport import LibraryDisk, LibraryDisks, LibraryFile, LibraryPerson
 
@@ -84,6 +93,17 @@ def _kind(
     return None
 
 
+def _header_only(path: Path, size: int) -> bool:
+    if not may_be_header_template(path) or not 0 < size < 4096:
+        return False
+    for line in _read_head(path).splitlines():
+        if line.strip() and not line.lstrip().startswith(b"#"):
+            columns = line.replace(b'"', b"").replace(b",", b"\t").lower().split()
+            if not {b"rsid", b"chromosome", b"position"}.issubset(columns):
+                return False
+    return True
+
+
 def _linked(info: os.stat_result) -> bool:
     return stat.S_ISLNK(info.st_mode) or bool(
         getattr(info, "st_file_attributes", 0) & stat.FILE_ATTRIBUTE_REPARSE_POINT
@@ -124,6 +144,8 @@ def _add_facts(
     ):
         if 0 <= depth.value <= sys.float_info.max and math.isfinite(depth.value):
             file["depth"] = float(depth.value)
+            if depth.method == DEPTH_SAMPLED:
+                file["depth_estimated"] = True
     sex = workspace.fact("sex", path, doc=doc)
     if sex and isinstance(sex.value, str):
         file["sex"] = sex.value
@@ -165,6 +187,16 @@ def file_stamp(info: os.stat_result) -> tuple[int, ...]:
     return (info.st_dev, info.st_ino, info.st_size, info.st_mtime_ns, info.st_ctime_ns)
 
 
+def _reference_roots() -> tuple[Path, ...]:
+    roots: list[Path] = []
+    for key in ("reference_library", "reference_genome_library"):
+        if (value := settings.get(key)) and isinstance(value, str):
+            root = Path(value).expanduser()
+            if root.is_dir():
+                roots.append(root.resolve())
+    return tuple(roots)
+
+
 def scan_library(
     guard: PathGuard,
     *,
@@ -187,6 +219,7 @@ def scan_library(
     ]
     entries = files = 0
     truncated = False
+    reference_roots = _reference_roots()
     while pending and entries < entry_limit and files < MAX_FILES:
         folder, depth, inherited, root = pending.pop()
         if preview_exclude is not None and folder.is_relative_to(preview_exclude):
@@ -198,15 +231,22 @@ def scan_library(
         if folder_id in seen or not guard.allows(folder):
             continue
         seen.add(folder_id)
+        if any(
+            folder.is_relative_to(ref) for ref in reference_roots
+        ) or reference_folder(folder):
+            continue
         workspace = _workspace(folder, guard, read_facts=not preview) or inherited
         # A workspace can sit in a category folder (``Ken/cram/``); it still
         # supplies facts, but the person is found from it like any folder.
         start = workspace[0].folder if workspace else folder
         detected = person_folder(start, root)
         owner = detected or start
-        assign_owner = detected is not None or not any(
-            is_cache_or_digest(part)
-            for part in (root.name, *start.relative_to(root).parts)
+        assign_owner = detected is not None or (
+            not (start == root and is_people_container(root))
+            and not any(
+                unowned_processing_folder(part)
+                for part in (root.name, *folder.relative_to(root).parts)
+            )
         )
         # Only a recognised person folder gets a tidied name.
         owner_name = display_name(owner.name) if detected else owner.name
@@ -252,7 +292,9 @@ def scan_library(
                         if _linked(info) or not stat.S_ISREG(info.st_mode):
                             continue
                         kind = _kind(path)
-                        if kind is None:
+                        if kind is None or (
+                            kind == "RAW" and _header_only(path, info.st_size)
+                        ):
                             continue
                         file = LibraryFile(
                             id=_id(path),

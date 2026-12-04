@@ -16,6 +16,7 @@ import pytest
 from tests.server_helpers import Client, _serve
 from tests.server_helpers import work as work
 from wgsextract_cli.core import somalier_resources
+from wgsextract_cli.core.alignment.metrics import DEPTH_SAMPLED
 from wgsextract_cli.core.config import settings
 from wgsextract_cli.core.sample_workspace import SampleWorkspace
 
@@ -44,7 +45,7 @@ def test_1994_library_groups_workspace_files_and_ignores_stale_facts(
     workspace = SampleWorkspace(sample)
     workspace.record("build", alignment, "hg38", method="fixture", confidence="high")
     workspace.record(
-        "mean_coverage", alignment, 32.5, method="fixture", confidence="high"
+        "mean_coverage", alignment, 32.5, method=DEPTH_SAMPLED, confidence="high"
     )
     workspace.record("sex", alignment, "Female", method="fixture", confidence="high")
     before = {p: p.stat().st_mtime_ns for p in work.rglob("*")}
@@ -70,6 +71,7 @@ def test_1994_library_groups_workspace_files_and_ignores_stale_facts(
         32.5,
         "Female",
     )
+    assert cram["depth_estimated"] is True
     assert {p: p.stat().st_mtime_ns for p in work.rglob("*")} == before
 
     alignment.write_bytes(b"replacement")

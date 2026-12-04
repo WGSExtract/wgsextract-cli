@@ -372,8 +372,38 @@
         },
         "coordinate_sorted": {
           "type": "boolean"
+        },
+        "catalog_reference": {
+          "enum": [
+            "installed",
+            "unindexed",
+            "incomplete",
+            "missing"
+          ]
+        },
+        "reference_download_bytes": {
+          "type": "integer"
         }
       }
+    },
+    "LibrarySelection": {
+      "type": "object",
+      "properties": {
+        "root": {
+          "type": "string"
+        },
+        "path": {
+          "type": "string"
+        },
+        "file_version": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "root",
+        "path",
+        "file_version"
+      ]
     },
     "LibraryFile": {
       "type": "object",
@@ -403,8 +433,14 @@
         "build": {
           "type": "string"
         },
+        "reference": {
+          "type": "string"
+        },
         "depth": {
           "type": "number"
+        },
+        "depth_estimated": {
+          "type": "boolean"
         },
         "sex": {
           "type": "string"
@@ -424,11 +460,17 @@
             "type": "string"
           }
         },
+        "sources_complete": {
+          "type": "boolean"
+        },
         "result_ids": {
           "type": "array",
           "items": {
             "type": "string"
           }
+        },
+        "selection": {
+          "$ref": "#/$defs/LibrarySelection"
         }
       },
       "required": [
@@ -455,6 +497,9 @@
           }
         },
         "note": {
+          "type": "string"
+        },
+        "relationship": {
           "type": "string"
         },
         "folder": {
@@ -761,6 +806,10 @@
         "note": {
           "type": "string",
           "pattern": "^.{0,500}$"
+        },
+        "relationship": {
+          "type": "string",
+          "pattern": "^.{0,60}$"
         }
       },
       "required": [

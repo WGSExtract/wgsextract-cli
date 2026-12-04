@@ -79,6 +79,7 @@ class LibraryResult(NamedTuple):
     finished: str
     job_id: str
     sources: tuple[LibraryIdentity, ...]
+    complete_sources: bool
 
 
 def library_results(job: Job, resolve: PathResolver) -> list[LibraryResult]:
@@ -110,6 +111,9 @@ def library_results(job: Job, resolve: PathResolver) -> list[LibraryResult]:
             default_sources.add(identity)
             if record.get("kind") == "fastq":
                 reads.add(identity)
+    declared_reads = sum(
+        isinstance(record, dict) and record.get("kind") == "fastq" for record in inputs
+    )
     input_paths = {source.path for source in default_sources}
     for record in outputs:
         if (
@@ -124,12 +128,15 @@ def library_results(job: Job, resolve: PathResolver) -> list[LibraryResult]:
             if artifact.get("retained") is False:
                 continue
             edges = artifact.get("sources")
+            retained = [
+                edge
+                for edge in (edges if isinstance(edges, list) else [])
+                if isinstance(edge, dict) and edge.get("retained") is not False
+            ]
             sources = {
                 by_edge[key]
-                for edge in (edges if isinstance(edges, list) else [])
-                if isinstance(edge, dict)
-                and edge.get("retained") is not False
-                and isinstance(path := edge.get("path"), str)
+                for edge in retained
+                if isinstance(path := edge.get("path"), str)
                 and isinstance(digest := edge.get("fingerprint"), str)
                 and (canonical := resolve(path)) is not None
                 and (key := (canonical, digest)) in by_edge
@@ -137,14 +144,19 @@ def library_results(job: Job, resolve: PathResolver) -> list[LibraryResult]:
             # FASTQ inputs have file records, but aren't typed artifacts.
             if not edges:
                 sources = reads
+                complete = len(reads) == declared_reads
+            else:
+                complete = isinstance(edges, list) and len(sources) == len(retained)
         else:
             sources = default_sources
+            complete = len(sources) == len(inputs)
         results.append(
             LibraryResult(
                 output,
                 job.finished or "",
                 job.id,
                 tuple(sorted(s for s in sources if s.path != output.path)),
+                complete and all(source.path != output.path for source in sources),
             )
         )
     return results
@@ -168,6 +180,12 @@ def relate_library(
             if source is not None:
                 output.setdefault("source_ids", []).append(source["id"])
                 source.setdefault("result_ids", []).append(output["id"])
+        if (
+            result.complete_sources
+            and result.sources
+            and all(source in files for source in result.sources)
+        ):
+            output["sources_complete"] = True
     for file in files.values():
         if "source_ids" in file:
             file["source_ids"].sort()

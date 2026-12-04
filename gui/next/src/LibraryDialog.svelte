@@ -12,6 +12,7 @@
   let confirmTitle = $state<HTMLHeadingElement>();
   let name = $state("");
   let note = $state("");
+  let relationship = $state("");
   let removing = $state(false);
   let saving = $state(false);
   let stale = $state(false);
@@ -24,6 +25,7 @@
     if (action.kind === "person") {
       name = action.person.name;
       note = action.person.note ?? "";
+      relationship = action.person.relationship ?? "";
     }
     dialog.showModal();
     return () => scope.abort();
@@ -58,7 +60,7 @@
         dialog.close();
         saved(text.personRemoved, { removed: true });
       } else {
-        await savePerson(action.person.id, name.trim(), note.trim(), version, scope.signal);
+        await savePerson(action.person.id, name.trim(), note.trim(), relationship.trim(), version, scope.signal);
         dialog.close();
         saved(text.personSaved);
       }
@@ -82,6 +84,7 @@
           <p>{text.removePersonHelp(action.person.name)}</p>
         {:else}
           <label>{text.name}<input bind:value={name} maxlength="120" required disabled={saving || stale} /></label>
+          <label>{text.relationship}<input bind:value={relationship} maxlength="60" disabled={saving || stale} /></label>
           <label>{text.note}<input bind:value={note} maxlength="500" disabled={saving || stale} /></label>
           <p>{text.personEditHelp}</p>
         {/if}

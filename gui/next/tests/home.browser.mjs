@@ -103,12 +103,14 @@ async function realFixture(t, { withResult = false, batch = false, overlapping =
   if (withResult) {
     const resultId = "e".repeat(64);
     people[0].folder = "people/example-sample";
+    people[0].relationship = "son";
     Object.assign(people[0].files[0], {
-      readiness: { index: "present", coordinate_sorted: true }, build: "hg38", result_ids: [resultId], folder: "cram",
+      readiness: { index: "present", coordinate_sorted: true }, build: "hg38", reference: "hs38",
+      depth: 30, depth_estimated: true, result_ids: [resultId], folder: "cram",
     });
     unassigned.push({
       id: resultId, name: "calls.vcf.gz", kind: "VCF", size_bytes: 4096,
-      status: "ready", source_ids: [fileId], readiness: { index: "missing" },
+      status: "ready", source_ids: [fileId], sources_complete: true, readiness: { index: "missing" },
     });
   }
   const unlisted = [];
@@ -172,7 +174,7 @@ async function realFixture(t, { withResult = false, batch = false, overlapping =
         person.files.push({ id, name: selected.name, kind: selected.kind, size_bytes: 123, status: "ready" });
         body = { person_id: person.id, file_id: id, version: version() };
       } else if (request.url === `/v1/library/people/${personId}`) {
-        Object.assign(people[0], { name: data.name, note: data.note });
+        Object.assign(people[0], { name: data.name, note: data.note, relationship: data.relationship });
       } else if (data.confirmed && request.url === `/v1/library/people/${personId}/remove`) {
         unassigned.push(...people.pop().files);
       } else if (data.confirmed && request.url === `/v1/library/files/${fileId}/visibility`) {
@@ -281,7 +283,7 @@ test("Add files browses behind the loopback opt-in and returns to the selected p
   await page.goto(`${url}${personPage}`);
   await page.getByRole("heading", { name: "Example Sample" }).waitFor();
   await page.route("**/v1/browse", (route) => route.abort(), { times: 1 });
-  await page.getByRole("link", { name: "Add files" }).click();
+  await page.getByRole("link", { name: "Add a file for Example Sample" }).click();
   await page.getByRole("alert").waitFor();
   await page.getByRole("button", { name: "Try again" }).click();
   await page.getByRole("button", { name: "Fixture folder" }).click();
@@ -342,7 +344,7 @@ test("#1992: Add keeps saved files visible when the next registration is stale",
   const browser = await openBrowser(t);
   const page = await browser.newPage();
   await page.goto(`${url}/next/`);
-  await page.getByRole("link", { name: "Add files" }).click();
+  await page.locator("main").getByRole("link", { name: "Add files" }).click();
   await page.getByRole("button", { name: "Fixture folder" }).click();
   await page.getByRole("button", { name: "Select files in this folder" }).click();
   await page.getByRole("button", { name: "Review files" }).click();
@@ -376,7 +378,7 @@ test("#2051: Add counts overlapping roots once and does not offer gVCF compariso
   const page = await browser.newPage();
   await page.goto(`${url}/next/`);
   const button = (name) => page.getByRole("button", { name });
-  await page.getByRole("link", { name: "Add files" }).click();
+  await page.locator("main").getByRole("link", { name: "Add files" }).click();
   await button("Fixture folder").click();
   await button("Nested folder").click();
   await button("new.vcf").click();
@@ -398,28 +400,30 @@ test("#2051: Add counts overlapping roots once and does not offer gVCF compariso
   assert.equal(await gvcf.getByRole("button", { name: "Compare locally" }).count(), 0);
 });
 
-test("Library rows show results, sources, subfolders, readiness and the person folder (#1994)", { timeout: 45_000 }, async (t) => {
+test("#1992: library exposes readiness and person pages show only known results", { timeout: 45_000 }, async (t) => {
   const { discovery } = await realFixture(t, { withResult: true });
   const url = await startPreview(t, ["--api", "real", "--server-json", discovery]);
   const browser = await openBrowser(t);
   const page = await browser.newPage({ viewport: { width: 390, height: 844 } });
   await page.goto(`${url}/next/`);
-  const source = page.getByRole("row").filter({ hasText: "fixture.cram" }).filter({ hasText: "Results:" });
-  const result = page.getByRole("row").filter({ hasText: "Derived from:" });
-  await source.getByText("Results: calls.vcf.gz", { exact: true }).waitFor();
-  await source.getByText("Index present", { exact: true }).waitFor();
-  await source.getByText("Coordinate sort declared", { exact: true }).waitFor();
-  await source.getByText("hg38", { exact: true }).waitFor();
-  await source.getByText("In cram/", { exact: true }).waitFor();
-  await result.getByText("Derived from: fixture.cram", { exact: true }).waitFor();
-  await result.getByText("Index missing", { exact: true }).waitFor();
+  const source = page.getByRole("row").filter({ hasText: "fixture.cram" });
+  await source.getByText("GRCh38 · hs38", { exact: true }).waitFor();
+  await source.getByText("≈ 30×", { exact: true }).waitFor();
+  await page.getByText("1 file can’t be used yet", { exact: true }).waitFor();
+  await page.locator("aside").getByRole("button", { name: "Review fix" }).click();
+  await page.getByRole("dialog").getByText("Needs index", { exact: true }).waitFor();
+  await page.keyboard.press("Escape");
   assert.equal(await page.evaluate(() => document.documentElement.scrollWidth), 390);
   await page.setViewportSize({ width: 1440, height: 900 });
-  await page.getByRole("link", { name: "Example Sample" }).first().click();
+  await page.keyboard.press("Control+k");
+  await page.getByRole("searchbox").fill("son");
+  await page.keyboard.press("Enter");
   await page.getByRole("heading", { name: "Example Sample" }).waitFor();
   await page.getByText("people/example-sample", { exact: true }).waitFor();
-  await source.getByText("Results: calls.vcf.gz", { exact: true }).waitFor();
-  assert.equal(await result.count(), 0);
+  await source.getByText("In cram/", { exact: true }).waitFor();
+  await page.getByText("Derived from: fixture.cram", { exact: true }).waitFor();
+  assert.equal(await page.getByRole("table").getByText("calls.vcf.gz").count(), 0);
+  assert.equal(await page.getByRole("link", { name: "View result" }).count(), 0);
 });
 
 test("Person edits use the version opened, and removing needs confirmation (#1994)", { timeout: 45_000 }, async (t) => {
@@ -437,6 +441,7 @@ test("Person edits use the version opened, and removing needs confirmation (#199
   await edit(second);
   await second.getByRole("dialog").getByLabel("Name", { exact: true }).fill("Current name");
   await second.getByRole("dialog").getByLabel("Note").fill("Synthetic note");
+  await second.getByRole("dialog").getByLabel("Relationship (optional)").fill("cousin");
   await second.getByRole("button", { name: "Done" }).click();
   await second.getByRole("heading", { name: "Current name" }).waitFor();
 
@@ -447,6 +452,7 @@ test("Person edits use the version opened, and removing needs confirmation (#199
   await page.getByRole("heading", { name: "Current name" }).waitFor();
   await edit(page);
   assert.equal(await dialog.getByLabel("Note").inputValue(), "Synthetic note");
+  assert.equal(await dialog.getByLabel("Relationship (optional)").inputValue(), "cousin");
   await mkdir(reviewOutput, { recursive: true });
   await page.screenshot({ path: `${reviewOutput}/person-edit-light.png`, animations: "disabled" });
 
@@ -474,7 +480,10 @@ test("Unlisting can be cancelled, undone, or reversed from Unlisted files (#1994
   const page = await browser.newPage({ viewport: { width: 390, height: 844 } });
   await page.goto(`${url}/next/`);
   const row = page.getByRole("table").getByText("fixture.cram");
-  const openUnlist = () => page.getByRole("button", { name: `Unlist fixture.cram (${fixtureLocation})` }).click();
+  const openUnlist = async () => {
+    await page.getByLabel("Actions for fixture.cram").click();
+    await page.getByRole("button", { name: `Unlist fixture.cram (${fixtureLocation})` }).click();
+  };
   const dialog = page.getByRole("dialog");
   await openUnlist();
   await dialog.getByText(fixtureLocation, { exact: true }).waitFor();
@@ -529,10 +538,12 @@ test("Home shows the v2 library, updates measured progress, and renders both the
   assert.equal(await row.getByRole("cell").nth(3).textContent(),
     new Intl.NumberFormat("en", { style: "unit", unit: "gigabyte", maximumFractionDigits: 1 }).format(fixture.size_gb));
 
-  const progress = page.getByRole("progressbar");
-  await page.locator("progress[value]").waitFor();
+  const progress = page.getByRole("progressbar", { name: /^Progress for / });
+  const measured = 'table progress[aria-label^="Progress for "][value]';
+  await page.locator(measured).waitFor();
   const initial = Number(await progress.getAttribute("value"));
-  await page.waitForFunction((previous) => Number(document.querySelector("progress")?.value) > previous, initial);
+  await page.waitForFunction(({ previous, selector }) => Number(document.querySelector(selector)?.value) > previous,
+    { previous: initial, selector: measured });
 
   await mkdir(output, { recursive: true });
   await page.screenshot({ path: `${output}/home-light.png`, animations: "disabled" });
