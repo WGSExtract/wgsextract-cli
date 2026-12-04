@@ -716,12 +716,6 @@ def test_954_label_events_cannot_shadow_the_required_suite(action: str) -> None:
     )
 
 
-def test_2068_pr_description_edits_recheck_metadata() -> None:
-    assert "pr_ci.yml" in triggered_workflows(
-        ["AGENTS.md"], "pull_request", action="edited"
-    )
-
-
 def test_954_late_skipped_draft_cannot_satisfy_pending_ready_required() -> None:
     workflow = (WORKFLOWS / "pr_ci.yml").read_text(encoding="utf-8")
     required = workflow.split("\n  required:\n", 1)[1]

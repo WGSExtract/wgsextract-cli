@@ -210,19 +210,22 @@ after deployment.
 ### PR metadata
 
 The local `commit-msg` hook rejects AI credits and session links without
-rewriting messages or removing human co-authors. The `changes` job checks
-the current title, body, and every PR commit before routing, including after
-metadata edits on ready PRs. This required check cannot be certified away.
-The agent account (`theontho`) also needs a body starting `(AI):` and an
-issue reference on its own line: `Fixes #N` to close the issue, or `Refs #N`
-to link without closing it. An optional parenthesized description is allowed.
-Release-note fragments still use their separate validator.
+rewriting messages or removing human co-authors. In CI, the `changes` job
+checks only the title and body of PRs from the agent account (`theontho`).
+Collaborators and bots are exempt. Agent PR bodies start with `(AI):` and
+start a line with `Fixes #N`, `Closes #N`, `Resolves #N`, `Refs #N`, or
+`Part of #N`. The reference may follow `(AI):` on the first line and may
+have descriptive text after it. Only maintainers should apply
+`human-authored` to human-written PRs: it skips formatting checks, not
+attribution. Release fragments use their separate validator.
 
-The check uses one paginated metadata query (100 commits per page) and no
-additional checkout. The squash default uses **PR title and description**,
-not the list of commit messages. Put any human co-author trailers that should
-appear in the squash in the PR body. Merge-group validation separately checks
-the prepared queue commits for attribution, without revisiting base history.
+The squash default is **PR title and description**, not branch commit
+messages, so CI does not scan branch commits. Put any human co-author
+trailers that should appear in the squash in the PR body. Metadata edits
+do not restart the ready matrix: merge-group routing reads current metadata
+for the PR named in the queue head ref before the `required` verdict. Each
+metadata read is one API call, without an additional checkout or a
+certificate bypass.
 
 ## Coverage
 
