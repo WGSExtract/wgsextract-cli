@@ -9,10 +9,17 @@
   import JobProgress from "./routes/library/JobProgress.svelte";
   import { fileIssue, personHref, personJob } from "./routes/library/model.ts";
 
-  let { people, route, selection, settings, references, tools, jobsRoute, activeJobs, running, jobs, canAdd, learn, access }:
+  let { people, route, selection, settings, references, tools, jobsRoute, activeJobs, running, jobs, canAdd, learn, access, onSameRoute }:
     { people: Person[]; route: string; selection: string | null; settings: boolean; references: boolean; tools: boolean;
       jobsRoute: boolean; activeJobs: number; running?: Job; jobs: ReadonlyMap<string, Job>; canAdd: boolean;
-      learn: boolean; access: DesktopAccessPage | null } = $props();
+      learn: boolean; access: DesktopAccessPage | null; onSameRoute?: () => void } = $props();
+
+  function reopen(event: MouseEvent & { currentTarget: HTMLAnchorElement }) {
+    if (!onSameRoute || event.defaultPrevented || event.button !== 0 || event.altKey || event.ctrlKey ||
+      event.metaKey || event.shiftKey || event.currentTarget.hash !== location.hash) return;
+    event.preventDefault();
+    onSameRoute();
+  }
 </script>
 
 <nav class="sidebar" aria-label={text.title}>
@@ -21,7 +28,7 @@
   {#each people as person (person.id)}
     {@const runningForPerson = personJob(person, jobs) || person.files.some((file) => file.status === "being_made")}
     {@const attention = person.files.some(fileIssue)}
-    <a class="nav person-nav" href={personHref(person.id)} aria-current={selection === person.id ? "page" : undefined}>
+    <a class="nav person-nav" href={personHref(person.id)} aria-current={selection === person.id ? "page" : undefined} onclick={reopen}>
       <span class="avatar" aria-hidden="true">{initials(person.name)}</span>
       <span class="rail-person">{person.name}{#if person.relationship}<small>{` ${person.relationship}`}</small>{:else if person.files.length > 1}<small>{` ${text.fileCount(person.files.length)}`}</small>{/if}</span>
       {#if runningForPerson || attention}
@@ -37,7 +44,7 @@
     {#if activeJobs > 0}<span class="job-count">{jobsText.countInRail(activeJobs)}</span>{/if}
   </a>
   <a class="nav" href="#tools" aria-current={tools ? "page" : undefined}><SlidersHorizontal size={17} aria-hidden="true" />{text.allTools}</a>
-  <a class="nav" href="#viewer" aria-current={access === "viewer" ? "page" : undefined}><Eye size={17} aria-hidden="true" />{accessText.viewer.title}</a>
+  <a class="nav" href="#viewer" aria-current={access === "viewer" ? "page" : undefined} onclick={reopen}><Eye size={17} aria-hidden="true" />{accessText.viewer.title}</a>
   <a class="nav" href="#references" aria-current={references ? "page" : undefined}><Database size={17} aria-hidden="true" />{text.references}</a>
   <div class="rail-bottom">
     {#if running}<JobProgress job={running} side />{/if}
