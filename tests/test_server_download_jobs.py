@@ -20,6 +20,7 @@ from tests.test_ref_commands import _genome, needs_library_tools
 from wgsextract_cli.commands.ref import library_commands
 from wgsextract_cli.core.config import get_config_path, reload_settings
 from wgsextract_cli.core.ref_library.remote_sizes import CACHE_FILE
+from wgsextract_cli.server.job_record import Job, save_record
 
 
 def _worker(catalog: list[dict[str, str]]) -> list[str]:
@@ -366,27 +367,62 @@ def test_2060_download_uses_config_edits_without_restarting_server(
 
 
 @needs_library_tools
+@pytest.mark.parametrize(
+    ("selector", "use_fasta"),
+    [("tiny", False), ("1", True)],
+    ids=["code-and-library", "index-and-fasta"],
+)
 def test_2002_stopped_download_requires_new_consent_and_resumes_partial(
-    tmp_path, reference_archive, monkeypatch
+    tmp_path, reference_archive, monkeypatch, selector, use_fasta
 ):
-    with serving() as source:
+    ref = tmp_path
+    if use_fasta:
+        ref = tmp_path / "genomes" / "local.fa"
+        ref.parent.mkdir()
+        ref.write_text(">local\nACGT\n", encoding="utf-8")
+    with serving() as source, serving() as mirror:
         entry = _genome(source, "tiny", data=reference_archive)
-        entry.pop("md5")
-        monkeypatch.setattr(library_commands, "get_available_genomes", lambda: [entry])
+        catalog = [entry, _genome(mirror, "tiny", data=reference_archive)]
+        for genome in catalog:
+            genome.pop("md5")
+        monkeypatch.setattr(library_commands, "get_available_genomes", lambda: catalog)
         source.etags = True
         path = entry["description"]
         started, release = _pause(source, path)
         with _serve(
             tmp_path,
             [tmp_path],
-            worker_command=_worker([entry]),
+            worker_command=_worker(catalog),
             allow_large_download=True,
         ) as client:
-            body = {"install": "tiny", "ref": str(tmp_path), "network": "low"}
+            body = {"install": selector, "ref": str(ref), "network": "low"}
             try:
                 _, job = client.request("POST", "/ops/ref/library", body)
                 job_path = f"/jobs/{job['id']}"
                 assert started.wait(10)
+
+                def no_ref_probe(check):
+                    def probe(path, *args, **kwargs):
+                        if path == ref:
+                            raise AssertionError(
+                                "Listing probed the running reference job's path"
+                            )
+                        return check(path, *args, **kwargs)
+
+                    return probe
+
+                with monkeypatch.context() as fs:
+                    fs.setattr(Path, "is_file", no_ref_probe(Path.is_file))
+                    fs.setattr(Path, "stat", no_ref_probe(Path.stat))
+                    status, snapshot = client.request("GET", "/jobs?detail=1")
+                    assert status == 200
+                    (running,) = snapshot["jobs"]
+                    assert running["id"] == job["id"] and running["status"] == "running"
+                    assert running["reference_download"] == {
+                        "code": "tiny",
+                        "library": str(tmp_path),
+                    }
+
                 partial = tmp_path / "genomes" / "tiny.fa.gz.partial"
                 deadline = time.monotonic() + 5
                 while (
@@ -404,6 +440,13 @@ def test_2002_stopped_download_requires_new_consent_and_resumes_partial(
             finally:
                 release.set()
             del source.body_pauses[path]
+
+            _, snapshot = client.request("GET", "/jobs?detail=1")
+            stopped = next(row for row in snapshot["jobs"] if row["id"] == job["id"])
+            assert stopped["reference_download"] == {
+                "code": "tiny",
+                "library": str(tmp_path),
+            }
 
             before = list(source.requests)
             for query in ("", "?resume=1", "?resume=1&download=1&offline=1"):
@@ -425,14 +468,22 @@ def test_2002_stopped_download_requires_new_consent_and_resumes_partial(
             assert status == 200 and plan["kind"] == "public-download"
             assert plan["files"] == ["tiny.fa.gz"]
             assert plan["folders"] == [str(partial.parent)]
+            origins = {f"http://{urlsplit(source.url).netloc}"}
+            if selector == "tiny":
+                origins.add(f"http://{urlsplit(mirror.url).netloc}")
+            assert set(plan["origins"]) == origins
             assert source.requests == before
             approved = (
                 f"{resume}&network=low&plan={plan['plan']}&allow_large_download=1"
             )
             status, new_job = client.request("POST", approved)
             assert status == 202 and new_job["rerun_of"] == job["id"]
-            _, completed = client.request("GET", f"/jobs/{new_job['id']}?wait=20")
+            _, completed = client.request(
+                "GET", f"/jobs/{new_job['id']}?wait=20&full=1"
+            )
             assert completed["status"] == "succeeded"
+            assert completed["params"]["install"] == selector
+            assert completed["params"]["ref"] == str(ref)
             assert (tmp_path / "genomes" / "tiny.fa.gz.fai").is_file()
             assert not partial.exists()
             assert f"bytes={kept}-" in source.gets()
@@ -448,6 +499,57 @@ def test_2002_stopped_download_requires_new_consent_and_resumes_partial(
                 == len(reference_archive)
             )
             assert transfers[-1]["eta_s"] == 0
+
+
+@pytest.mark.parametrize("reason", ["readable", "permissions", "outside-roots"])
+def test_2067_saved_reference_restores_only_available_metadata_without_breaking_jobs(
+    tmp_path: Path, reason: str
+) -> None:
+    allowed = tmp_path / "allowed"
+    allowed.mkdir()
+    parent = (
+        tmp_path / "outside" if reason == "outside-roots" else allowed
+    ) / "genomes"
+    parent.mkdir(parents=True)
+    fasta = parent / "saved.fa"
+    fasta.write_text(">local\nACGT\n", encoding="utf-8")
+    saved = Job(
+        id="saved-reference",
+        op="ref/library",
+        kind="job",
+        status="interrupted",
+        started="2026-01-01T00:00:00+00:00",
+        params={"install": "hs38", "ref": str(fasta), "network": "low"},
+    )
+    records = tmp_path / "state" / "jobs"
+    records.mkdir(parents=True)
+    save_record(records, saved.record())
+    try:
+        if reason == "permissions":
+            parent.chmod(0)
+            try:
+                fasta.stat()
+            except PermissionError:
+                pass
+            else:
+                pytest.skip("chmod does not restrict this process")
+        with _serve(tmp_path, [allowed]) as client:
+            status, details = client.request("GET", "/jobs?detail=1")
+            assert status == 200
+            (job,) = details["jobs"]
+            assert job["id"] == saved.id and job["status"] == "interrupted"
+            if reason == "readable":
+                assert job["reference_download"] == {
+                    "code": "hs38",
+                    "library": str(allowed),
+                }
+            else:
+                assert "reference_download" not in job
+            status, full = client.request("GET", f"/jobs/{saved.id}?full=1")
+            assert status == 200 and full["params"]["ref"] == str(fasta)
+    finally:
+        if reason == "permissions":
+            parent.chmod(0o700)
 
 
 @needs_library_tools

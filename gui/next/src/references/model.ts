@@ -1,9 +1,17 @@
+import { active, type Job } from "../jobs/api.ts";
 import type { GenomeFile, Person } from "../library.ts";
 import type { CatalogGenome, LocalGenome } from "./api.ts";
 import { referenceText as t } from "./strings.ts";
 
 type Use = { file: GenomeFile; person: string | null };
 export type NeededReference = { file: string; row?: CatalogGenome; uses: Use[] };
+
+export function referenceAttempt(jobs: readonly Job[], library: string, code: string) {
+  const handled = new Set(jobs.map((job) => job.rerun_of));
+  return [...jobs].reverse().find((job) => job.reference_download?.library === library &&
+    job.reference_download.code.toUpperCase() === code.toUpperCase() && !handled.has(job.id) &&
+    (active(job) || job.status === "succeeded" || Boolean(job.started)));
+}
 
 export function referenceCatalog(rows: CatalogGenome[]) {
   const catalog = new Map<string, CatalogGenome>();

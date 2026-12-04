@@ -10,7 +10,11 @@ from pathlib import Path
 from typing import NamedTuple
 
 from wgsextract_cli.core.alignment.cram_header import read_cram_header
-from wgsextract_cli.core.artifact_facts import header_samples, read_header
+from wgsextract_cli.core.artifact_facts import (
+    alignment_samples_complete,
+    header_samples,
+    read_header,
+)
 from wgsextract_cli.core.result_files import fingerprint
 
 from .job_record import Job
@@ -127,7 +131,8 @@ def _verified_alignment_sample(
     )
     return bool(
         header
-        and len(header_samples(header, kind, require_complete=True)) == 1
+        and alignment_samples_complete(header)
+        and len(header_samples(header, kind)) == 1
         and file_stamp(path.lstat()) == stamp
     )
 
@@ -168,9 +173,9 @@ def _single_sample(
         and isinstance(samples[0], str)
         and bool(samples[0].strip())
     )
-    # Older BAM receipts could record one SM even when another read group had
-    # none. Without a completeness marker, verify their current headers.
-    if (kind == "bam" and single) or (kind == "cram" and not samples):
+    # Known names are useful to compatibility checks even when some read
+    # groups are unnamed. Verify completeness separately for attribution.
+    if (kind in {"bam", "cram"} and single) or (kind == "cram" and not samples):
         identity = _identity(record, resolve)
         digest = record.get("fingerprint")
         if identity is None or not isinstance(digest, str) or not digest:

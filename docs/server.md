@@ -199,6 +199,15 @@ still be within the listener's allowed roots. The server enforces its own
 network ceiling, checks the plan again before the worker runs, and restricts
 it to the disclosed origins. The desktop additionally
 requires a short-lived, single-use approval tied to current app settings.
+Detailed job listings include `reference_download` (catalog `code` and the
+resolved `library` directory) for compatible catalog reference transfers. A
+numeric install selector reports its resolved code here, while retries keep the
+original single-mirror selector. The server resolves this metadata once when
+admitting or recovering a job, and omits it if the saved path cannot be
+resolved within its allowed roots. Jobs listings use the cached metadata. Next
+matches those fields against the current inventory to resume a saved attempt
+with `rerun_of`; a partial file with no matching job uses the standalone
+catalog consent flow.
 
 Operation names are the CLI command with `/` between words: `info`,
 `info/chip`, `vcf/snp`, `lineage/mt-haplogroup`, `sample/show`. Parameters
@@ -220,7 +229,12 @@ fallback `label` and `label-key`) and field annotations `x-ui-group`,
 `x-ui-label-key` and `x-ui-help-key`. A field with a declared path kind also
 includes `x-ui-path-kind` (`file`, `directory`, or `file_or_directory`), for
 choosing a file or folder picker. For path arrays the hint applies to each
-item. These annotations do not change validation.
+item. `x-ui-input-alternatives` lists independent groups of mutually exclusive
+choices, including groups declared by the CLI parser. Each group is an array
+of choices, and each choice lists its main field first and any settings
+specific to that choice after it. Choosing a main field can clear fields
+from the other choices in the same group. These annotations do not change
+validation.
 Clients can ignore them; put required fields in Essentials and others in
 Options when an annotation or group is unknown.
 
@@ -443,11 +457,11 @@ It is `false` for sample-selected results or when a genomic input or output
 lacks evidence of a single sample. `align` and `realign` use `sample` to name
 the output read group, not select an input sample. Next withholds inferred
 result ownership without changing a file's folder grouping or explicit
-assignment. Saved BAM sample lists do not prove that every read group had an
-SM tag, and older CRAM jobs may lack sample metadata. In either case, the
-server can check the bounded header after verifying the saved path, file
-metadata and fingerprint. Library requests reuse that evidence only while
-the current file stamp matches. The inventory
+assignment. Saved alignment sample lists name known samples but do not prove
+every read group has an SM tag. The server checks completeness separately
+from a bounded header after verifying the saved path, file metadata and
+fingerprint. Library requests reuse that evidence only while the current file
+stamp matches. The inventory
 does not run tools, scan whole genomes for readiness
 or lineage, create workspaces or indexes, or send file contents anywhere.
 RAW finds `.raw` files, text with a recognizable microarray header and common

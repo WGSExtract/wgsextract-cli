@@ -137,23 +137,22 @@ def header_lengths(header: str) -> dict[str, int]:
     return header_contig_lengths(header)
 
 
-def header_samples(
-    header: str, kind: str, *, require_complete: bool = False
-) -> list[str]:
+def header_samples(header: str, kind: str) -> list[str]:
     if kind in ("bam", "cram"):
-        from wgsextract_cli.core.alignment.metadata import (
-            read_group_samples,
-            read_groups,
-        )
+        from wgsextract_cli.core.alignment.metadata import read_group_samples
 
-        if require_complete and any(
-            not group.get("SM", "").strip() for group in read_groups(header)
-        ):
-            return []
         return sorted(read_group_samples(header))
     from wgsextract_cli.core.vcf_samples import header_samples as vcf_header_samples
 
     return vcf_header_samples(header)
+
+
+def alignment_samples_complete(header: str) -> bool:
+    """Whether all read groups have an SM tag; independent of the known names."""
+    from wgsextract_cli.core.alignment.metadata import read_groups
+
+    groups = read_groups(header)
+    return bool(groups) and all(group.get("SM", "").strip() for group in groups)
 
 
 def alignment_samples(path: Path, *, require_complete: bool = True) -> list[str] | None:
@@ -434,8 +433,6 @@ def _read_facts(path: str, kind: str) -> FileFacts:
     return FileFacts(
         lengths,
         assembly_of(lengths) if lengths else None,
-        header_samples(header, kind, require_complete=kind in {"bam", "cram"})
-        if header
-        else [],
+        header_samples(header, kind) if header else [],
         index_state(path, kind, header),
     )

@@ -212,8 +212,9 @@ def _saved_library_result(
     save_record(directory, job.record())
 
 
-def test_2061_a_bam_with_an_unnamed_read_group_is_not_single_sample(
-    tmp_path: Path, work: Path
+@pytest.mark.parametrize("kind", ["bam", "cram"])
+def test_2061_an_alignment_with_an_unnamed_read_group_is_not_single_sample(
+    tmp_path: Path, work: Path, kind: str
 ) -> None:
     bam = sam_to_bam(
         [
@@ -225,24 +226,27 @@ def test_2061_a_bam_with_an_unnamed_read_group_is_not_single_sample(
         ],
         work / "mixed.bam",
     )
-    source = FileRecord.describe(bam, "input")
+    path = Path(bam)
+    if kind == "cram":
+        fasta = write_fasta(work / "reference.fa", {"chr1": "A" * 100})
+        path = work / "mixed.cram"
+        run_command(["samtools", "view", "-C", "-T", fasta, "-o", path, bam])
+    source = FileRecord.describe(path, "input")
     source.artifact = input_artifact(source)
-    assert source.artifact.samples == []
+    assert source.artifact.samples == ["Alice"]
 
     kit = work / "kit.raw"
     kit.write_text("rs1\t1\t1\tAA\n", encoding="ascii")
-    # Older manifests recorded the named group without noticing the unnamed one.
-    source.artifact.samples = ["Alice"]
     _saved_library_result(
         tmp_path,
         "microarray",
         source,
         FileRecord.describe(kit, "vendor_kit"),
-        input=bam,
+        input=str(path),
     )
     with _serve(tmp_path, [work]) as http:
         files = _library_files(http)
-        assert files[kit.name]["source_ids"] == [files["mixed.bam"]["id"]]
+        assert files[kit.name]["source_ids"] == [files[path.name]["id"]]
         assert files[kit.name]["person_sources_complete"] is False
 
 

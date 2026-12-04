@@ -169,6 +169,82 @@ test("#2062: auxiliary and reference pickers take a filename without offering un
   assert.equal(await page.getByRole("textbox", { name: "Read 1", exact: true }).inputValue(), `${folder.absolute}/reads.bam`);
 });
 
+test("#2062: selecting a Library VCF clears manually entered imputation reads before preflight", { timeout: 30_000 }, async (t) => {
+  const url = await startPreview(t);
+  const page = await (await openBrowser(t)).newPage();
+  const calls = "/fixture/calls.vcf";
+  await page.route("**/v1/library", (route) => route.fulfill({ json: {
+    people: [{ id: "sample", name: "Sample", files: [
+      { id: "calls", name: "calls.vcf", kind: "VCF", location: calls, size_bytes: 4096, status: "ready" },
+    ] }], unassigned: [],
+  } }));
+  await page.route("**/v1/ops/vcf/impute", (route) => route.fulfill({ json: {
+    op: "vcf/impute", params: {
+      "x-ui-input-alternatives": [[["input"], ["vcf_input", "sample"]]],
+      properties: {
+        input: { type: "string", format: "path", "x-ui-label": "Aligned reads" },
+        vcf_input: { type: "string", format: "path", "x-ui-label": "Genotype VCF" },
+        sample: { type: "string", "x-ui-label": "Sample name" },
+      },
+    },
+  } }));
+  await page.route("**/v1/estimate", (route) => {
+    const { params } = route.request().postDataJSON();
+    const ready = Boolean(params.input) !== Boolean(params.vcf_input);
+    return route.fulfill({ json: { ready, diagnostics: [], steps: [], uncertainty: [] } });
+  });
+  await page.goto(`${url}/next/#tools/impute`);
+  const readsInput = page.getByRole("textbox", { name: "Aligned reads" });
+  const vcfInput = page.getByRole("textbox", { name: "Genotype VCF" });
+  await readsInput.fill("/fixture/manual.bam");
+  await page.getByRole("combobox", { name: "Library file" }).selectOption("calls");
+  assert.equal(await readsInput.inputValue(), "");
+  assert.equal(await vcfInput.inputValue(), calls);
+  await page.getByText(/Cleared Aligned reads.*Genotype VCF/).waitFor();
+  await page.getByRole("button", { name: "Check inputs", exact: true }).click();
+  await page.getByText(/Preflight checks passed/).waitFor();
+
+  const sample = page.getByRole("textbox", { name: "Sample name" });
+  await sample.fill("Sample");
+  await readsInput.fill("/fixture/replacement.cram");
+  assert.equal(await vcfInput.inputValue(), "");
+  assert.equal(await sample.inputValue(), "");
+  await page.getByText(/Cleared .*Genotype VCF.*Sample name.*Aligned reads/).waitFor();
+  assert.ok(await page.getByRole("button", { name: "Start", exact: true }).isDisabled());
+});
+
+test("#2074: switching an exclusive option leaves other groups intact", { timeout: 30_000 }, async (t) => {
+  const url = await startPreview(t);
+  const page = await (await openBrowser(t)).newPage();
+  await page.route("**/v1/ops/lineage/y-haplogroup", (route) => route.fulfill({ json: {
+    op: "lineage/y-haplogroup", params: {
+      "x-ui-input-alternatives": [
+        [["tree"], ["tree_file"]],
+        [["no_ref_inference"], ["assume_reference"]],
+      ],
+      properties: {
+        tree: { type: "string", "x-ui-label": "Named tree" },
+        tree_file: { type: "string", format: "path", "x-ui-label": "Tree file" },
+        no_ref_inference: { type: "boolean", "x-ui-label": "Use calls only" },
+        assume_reference: { type: "boolean", "x-ui-label": "Assume reference" },
+      },
+    },
+  } }));
+  await page.goto(`${url}/next/#tools/y-haplogroup`);
+  const named = page.getByRole("textbox", { name: "Named tree" });
+  const tree = page.getByRole("textbox", { name: "Tree file" });
+  const callsOnly = page.getByRole("combobox", { name: "Use calls only" });
+  await named.fill("yfull");
+  await callsOnly.selectOption("true");
+  await tree.fill("/fixture/custom.json");
+  assert.equal(await named.inputValue(), "");
+  assert.equal(await callsOnly.inputValue(), "true");
+  await page.getByRole("combobox", { name: "Assume reference" }).selectOption("true");
+  assert.equal(await callsOnly.inputValue(), "");
+  assert.equal(await tree.inputValue(), "/fixture/custom.json");
+  await page.getByText(/Cleared Use calls only.*Assume reference/).waitFor();
+});
+
 async function realFixture(t, { withResult = false, batch = false, overlapping = false, assignable = false } = {}) {
   const token = randomBytes(32).toString("hex");
   const password = randomBytes(32).toString("hex");
