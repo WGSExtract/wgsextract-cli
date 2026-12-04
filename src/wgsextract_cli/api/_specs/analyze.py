@@ -51,7 +51,9 @@ class AnalyzeComprehensiveParams(Params):
         "the file name) to annotate instead of calling variants.",
         path="file",
     )
-    sample: str | None = param(None, help="Name in multi-sample VCF inputs.")
+    sample: str | None = param(
+        None, help="Name in multi-sample VCF inputs.", sample_role="input_selector"
+    )
     skip_calling: bool = param(
         False,
         help="Without --vcf-inputs, don't call variants from --input; run only "

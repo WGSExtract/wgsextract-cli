@@ -146,7 +146,9 @@ class PanelAuditParams(PanelCheckParams):
         path="file",
         metavar="VCF",
     )
-    sample: str | None = param(None, help="VCF sample name.")
+    sample: str | None = param(
+        None, help="VCF sample name.", sample_role="input_selector"
+    )
     research_panel: bool = param(
         False,
         help="Acknowledge research-only use, not diagnosis.",

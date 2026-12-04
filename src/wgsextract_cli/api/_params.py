@@ -23,6 +23,7 @@ from wgsextract_cli.core.utils import UsageError
 
 PathKind = Literal["file", "directory", "file_or_directory"]
 Action = Literal["store", "store_true", "append", "boolean_optional"]
+SampleRole = Literal["input_selector", "output_label"]
 
 _SPEC = "wgsextract_param"
 # ParamSpec.safe_value not given: the field's default saves nothing.
@@ -65,6 +66,8 @@ class ParamSpec:
     the option in that section of the command's help. ``hidden_flags`` are
     old spellings of the option the CLI still accepts but its help leaves out,
     and ``former_names`` old names of the field a server request may still use.
+    ``sample_role`` distinguishes a sample selector from a label written to
+    the output; Library lineage treats unclassified values as selectors.
     """
 
     help: str | None = None
@@ -94,6 +97,7 @@ class ParamSpec:
     hidden_flags: tuple[str, ...] = ()
     url: bool = False
     former_names: tuple[str, ...] = ()
+    sample_role: SampleRole | None = None
 
     @property
     def description(self) -> str:
@@ -131,6 +135,7 @@ def param(
     hidden_flags: tuple[str, ...] = (),
     url: bool = False,
     former_names: tuple[str, ...] = (),
+    sample_role: SampleRole | None = None,
 ) -> Any:
     """Declare a Params field; omit ``default`` for a required one.
 
@@ -167,6 +172,7 @@ def param(
         hidden_flags=hidden_flags,
         url=url,
         former_names=former_names,
+        sample_role=sample_role,
     )
     return dataclasses.field(default=default, metadata={_SPEC: spec})
 

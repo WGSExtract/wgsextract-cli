@@ -36,6 +36,17 @@ ROOT = Path(__file__).resolve().parents[1]
 SCHEMAS = ROOT / "src/wgsextract_cli/assets/schemas"
 
 
+def test_operations_declare_whether_sample_selects_input_or_labels_output() -> None:
+    unclassified = [
+        op.name
+        for op in operations().values()
+        for field in op.fields()
+        if field.name == "sample"
+        and field.spec.sample_role not in {"input_selector", "output_label"}
+    ]
+    assert not unclassified, f"Declare a sample_role for: {', '.join(unclassified)}"
+
+
 @needs_htslib
 def test_1992_guided_lineage_returns_the_y_haplogroup_in_the_job(
     tmp_path: Path,
