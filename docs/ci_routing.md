@@ -842,8 +842,9 @@ run on matching PRs and their existing schedule, not on pushes. See
 [Releasing](releasing.md) for the release checklist.
 
 Markdown-only main pushes therefore start the secret scan and conflict watch,
-plus Pages for site sources. See AGENTS.md, "Docs fast path", for the narrower
-direct-push permission: policy files and generated references still require PRs.
+plus Pages for site sources. See the [docs fast path](../AGENTS.md#docs-fast-path)
+for the narrower direct-push permission: policy files and generated references
+still require PRs.
 
 All standalone `pull_request` workflows exclude prose-only Markdown diffs
 through ordered path exclusions or exact non-Markdown includes (Developer
@@ -1091,8 +1092,8 @@ whose ref is gone.
 
 Agents enqueue with `gh pr merge PR --squash --auto --match-head-commit SHA` after
 every check, advisory ones included, is green, and don't update branches that
-are merely BEHIND (see AGENTS.md, "Babysitting a PR"). Wait for checks with a
-nonempty structured report rather than a fixed count:
+are merely BEHIND (see [Babysitting a PR](../AGENTS.md#babysitting-a-pr)).
+Wait for checks with a nonempty structured report rather than a fixed count:
 
 ```sh
 set -o pipefail
@@ -1128,8 +1129,8 @@ reviews/threads and mergeability separately; enqueue with
 The readiness gate runs only on PRs before enqueueing, not on merge-group
 commits. Queue runs need only the `required` set; their smaller matrix must not
 be rejected for omitting the PR-only gate or advisory jobs.
-The autopilot skill
-documents this rule too. This validator does not itself merge anything.
+See [Babysitting a PR](../AGENTS.md#babysitting-a-pr) for the enqueueing policy.
+This validator does not itself merge anything.
 
 Auto-merge never enqueues a PR that conflicts with its base, and GitHub
 doesn't say so (#1281; one such PR waited about three hours). After every main

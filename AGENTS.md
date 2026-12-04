@@ -1,78 +1,26 @@
-We do not want to manage installing dependencies for users, just validate that they are installed before running the feature. You can add library dependencies as part of the pyproject.toml / pixi.toml file.
-
-In general, test and run the code you write.  You are not done if all you do is edit code.  Make sure to test small test genome extraction versions and then full genome versions once the small extraction works. Issues often pop up in full genome runs that don't show up in small test data runs.
-
-You have a large budget and a lot of time to do things correctly.  Favor 'the best practice' or 'correct' way over trying to achieve a solution quickly.  This does not mean doing something in an overly verbose way is "correct", conciseness is it's own virtue.
+# WGS Extract development
 
 When outputting test run results, logs, or stdout captures, **always** put them in a gitignored `out/` or `tmp/` directory (or a subdirectory within them). Never output these files to the repository root.  Make scratch or temp scripts in the `scratch/` dir.
 
-Do not add new environment-variable configuration. Put persistent configuration in config.toml settings, and use command-line parameters for run-specific overrides.
-Keep workstation names, private addresses and machine-specific paths in local configuration, not in the repository. Use neutral examples and describe benchmark hardware without naming individual hosts.
+Use locked Pixi tools for CLI changes. Run a focused regression and applicable
+lint, type and test-smell checks. Qualify changed scientific pipelines with
+small inputs first, then realistic full data. See [developer setup](docs/developer_setup.md)
+and [desktop guidance](gui/AGENTS.md).
 
-## Network principles
+Keep CLI defaults offline and preserve compatibility for shipped data.
+Disclose the data and destination before separately opting in to sending
+sample-derived data. Keep desktop startup offline until first-launch consent.
+Use `config.toml` for persistent settings and flags for per-run overrides, not
+new environment settings. Validate external tools without installing them for
+users. Keep machine-specific details out of tracked files.
 
-Default CLI operations stay offline. Use explicit network commands or opt-ins that say what goes where; if public data is missing, name it and ask for `--download`.
-Sending sample-derived data always needs a separate opt-in that says what goes where.
-The GUI manages CLI opt-ins within the user's network settings and makes no outbound requests before first-launch consent.
-See [Network access in new features](docs/developer_setup.md#network-access-in-new-features).
-
-## Discover CLI commands
-
-Navigate index → command: `pixi run wgsextract help --all --json` gives a
-compact index (path, summary, tier, key flags). Pick a path, then read
-`pixi run wgsextract help <command> --json` for its full options, required
-arguments, examples and typed input schema before building an invocation.
-Only request `help --all --json --full` when the entire schema dump is needed.
-
-## The desktop app (`gui/`)
-
-`gui/` is the WGS Extract desktop app (formerly the gui-for-cli repository): TypeScript, Tauri and its own Python tooling, with its own [AGENTS.md](gui/AGENTS.md), which applies to work there. Root ruff, mypy and pytest skip `gui/`; check app changes with `just gui-ci` (or `just gui-test`, `just gui-lint`), which GUI CI (`.github/workflows/gui-*.yml`) runs for changes under `gui/`. The app and the CLI release together as one `vX.Y.Z`; see `docs/releasing.md`.
-
-## Python Formatting & Linting
-
-PR pytest selection is moving to explicit dependency rules in
-[`docs/ci_routing.md`](docs/ci_routing.md#decisive-test-selection-rollout).
-The current selector remains authoritative during shadow mode. Once enabled
-for a lane, the decisive selector reports unmatched inputs and runs the full
-lane only for named universal scopes. CI-only edits still run
-policy/routing/readiness tests, with one-OS smoke for changed matrix workflows.
-Ready PRs run affected tests and the fast fallback tier unless the exact head
-is certified for every routed layer. Merge groups run a bounded smoke gate on
-the merged tree. Main pushes run security and repository automation only;
-nightly and release candidates run the four full OS suites. Nightly refreshes
-the cache and reports red main and selector misses. A nightly regression takes
-priority over the normal issue queue: fix it forward using the red-main issue.
-Install Lab, package/benchmark smoke, and the other heavy
-checks in [Releasing](docs/releasing.md) run on demand and gate publication,
-not PRs. Keep merged-tree guards and certification intact. Add a selector
-regression for each confirmed miss.
+Fix red main before resuming the issue queue. Keep merged-tree guards and
+exact-head certification intact. Add a regression for each confirmed selector miss.
 
 Python modules over 800 physical lines get a review warning; split only where
 it gives the code a clearer boundary. The hard ceilings are 1,000 lines in
 `src/` and `scripts/`, and 1,200 in `tests/`, except for larger
 [legacy ratchets](docs/developer_setup.md#python-module-size-ratchet).
-
-- **Always** run `pixi run ruff check --fix {file_path}` and `pixi run ruff format {file_path}` after editing a Python file in this directory.
-- **Always** run `pixi run mypy {file_path}` (or `pixi run mypy src/wgsextract_cli`) to check for type errors before concluding a task.
-- Run these commands from the repository root. Dev tools (ruff, mypy, pytest, pre-commit) live in the `dev` Pixi environment; `pixi run <tool>` selects it automatically.
-
-## Writing tests
-
-Tests check behaviour, not implementation. The full rules are in "Write tests" in `docs/developer_setup.md`.
-
-- Extend the existing test module and fixtures; add a file only for a new feature area.
-- Use about five parametrized cases at most, unless the cases are the scientific contract.
-- Assert what a user can observe: output files and their content, exit codes, the result manifest, structured warnings, and documented CLI and API behaviour.
-- Run real samtools and bcftools on the fake genomes and fixtures.
-- Mock only true boundaries: network, containers, GPU, very slow tools, the OS or platform, and the clock.
-  - Never patch private `_helpers`.
-  - Never record what the command runner would have run.
-- Assert exact argv only for flags that are the scientific contract, with a `# contract: <why>` comment.
-- Check message codes or key facts, not whole prose.
-- Name the bug or issue in each regression test, and check the symptom the user saw.
-- Keep regressions in the PR fast tier only for security, data correctness, or code changed in the last ~30 days; otherwise use the nightly tier.
-- Don't restate constants, defaults or re-exports.
-- Run `pixi run test-smells --check` before committing test changes. PR lint blocks findings on new or changed test code; untouched code is grandfathered.
 
 ## Supervisor model and issue queue
 
@@ -172,7 +120,7 @@ Long-running work is driven by a supervisor agent that works through GitHub issu
 
 Auto-merge is now safe for area-selected checks because `required` includes the PR area gate; merge-group validation keeps its smaller matrix.
 
-"Babysit" a PR (or "babysit landing" it) means: shepherd it until it merges, using the `ci-pr-autopilot` skill (`.agents/skills/ci-pr-autopilot`).
+"Babysit" a PR (or "babysit landing" it) means: shepherd it until it merges, using the [`ci-pr-autopilot` skill](.agents/skills/ci-pr-autopilot/SKILL.md).
 
 For collaborator PRs, the limits above override the steps below.
 
