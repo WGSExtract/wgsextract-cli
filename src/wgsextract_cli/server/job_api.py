@@ -18,7 +18,23 @@ def flag(query: dict[str, list[str]], name: str) -> bool:
     return query.get(name, ["0"])[-1].lower() in ("1", "true", "yes")
 
 
-def list_jobs(manager: JobManager, query: dict[str, list[str]]) -> DetailedJobs | Jobs:
+def list_jobs(
+    manager: JobManager,
+    query: dict[str, list[str]],
+    *,
+    guard: PathGuard | None,
+    authenticated: bool,
+) -> DetailedJobs | Jobs:
+    if "source" in query:
+        if guard is None:
+            raise RequestError(
+                403, "bad_host", "Source results require a local server."
+            )
+        if not authenticated:
+            raise RequestError(
+                401, "unauthorized", "Source results require a server token."
+            )
+        return source_results(manager, guard, query)
     status = query.get("status", [None])[-1]
     if flag(query, "detail"):
         return DetailedJobs(jobs=manager.details(status))
@@ -230,3 +246,18 @@ LIST_RESPONSE = {
         }
     },
 }
+
+
+def list_contract(errors: dict[str, Any]) -> dict[str, Any]:
+    return {
+        "get": {
+            "operationId": "list_jobs",
+            "summary": "List jobs; detail=1 adds progress and result summary",
+            "parameters": [
+                {"name": "status", "in": "query", "schema": {"type": "string"}},
+                DETAIL,
+                SOURCE,
+            ],
+            "responses": {"200": LIST_RESPONSE, **errors},
+        }
+    }
