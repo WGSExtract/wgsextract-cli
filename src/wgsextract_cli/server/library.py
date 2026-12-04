@@ -16,7 +16,7 @@ from wgsextract_cli.core.sample_workspace import SampleWorkspace
 from wgsextract_cli.core.sample_workspace_format import WORKSPACE_FILE, read_workspace
 
 from .disk_reservations import DiskAmount, VolumeKey, VolumeLookup
-from .library_people import display_name, person_folder
+from .library_people import display_name, is_cache_or_digest, person_folder
 from .operations import PathGuard
 from .transport import LibraryDisk, LibraryDisks, LibraryFile, LibraryPerson
 
@@ -132,6 +132,7 @@ def _add_facts(
 @dataclass
 class LibraryScan:
     people: list[LibraryPerson]
+    unassigned: list[LibraryFile]
     stamps: dict[str, tuple[int, ...]]
     locations: dict[str, Path]
     truncated: bool
@@ -173,6 +174,7 @@ def scan_library(
 ) -> LibraryScan:
     entry_limit = 1_000 if preview else MAX_ENTRIES
     people: dict[str, LibraryPerson] = {}
+    unassigned: list[LibraryFile] = []
     stamps: dict[str, tuple[int, ...]] = {}
     locations: dict[str, Path] = {}
     person_folders: dict[str, tuple[Path, Path]] = {}
@@ -202,6 +204,10 @@ def scan_library(
         start = workspace[0].folder if workspace else folder
         detected = person_folder(start, root)
         owner = detected or start
+        assign_owner = detected is not None or not any(
+            is_cache_or_digest(part)
+            for part in (root.name, *start.relative_to(root).parts)
+        )
         # Only a recognised person folder gets a tidied name.
         owner_name = display_name(owner.name) if detected else owner.name
         person_id = _id(owner)
@@ -255,7 +261,7 @@ def scan_library(
                             size_bytes=info.st_size,
                             status="ready",
                         )
-                        if subfolder:
+                        if assign_owner and subfolder:
                             file["folder"] = subfolder
                         if preview:
                             if kind != "VCF":
@@ -265,12 +271,15 @@ def scan_library(
                     except OSError:
                         truncated |= preview
                         continue
-                    if person_id not in people:
-                        people[person_id] = LibraryPerson(
-                            id=person_id, name=owner_name, files=[]
-                        )
-                        person_folders[person_id] = (owner, root)
-                    people[person_id]["files"].append(file)
+                    if assign_owner:
+                        if person_id not in people:
+                            people[person_id] = LibraryPerson(
+                                id=person_id, name=owner_name, files=[]
+                            )
+                            person_folders[person_id] = (owner, root)
+                        people[person_id]["files"].append(file)
+                    else:
+                        unassigned.append(file)
                     stamps[file["id"]] = file_stamp(info)
                     locations[file["id"]] = path
                     files += 1
@@ -281,6 +290,7 @@ def scan_library(
         person["files"].sort(key=file_order)
     return LibraryScan(
         people=list(people.values()),
+        unassigned=unassigned,
         stamps=stamps,
         locations=locations,
         truncated=truncated or bool(pending),
