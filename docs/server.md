@@ -280,7 +280,9 @@ warnings describe uncertainty (for example, CRAM may embed its reference).
 An allowlisted `repair_op` identifies a form the client can open; preflight
 never runs it, creates sidecars, or follows a reference URI in a header.
 
-For `qc/relate`, a client can send `pedigree_records` instead of `ped`.
+For `qc/relate`, set `require_pair` to check for at least two samples, which
+can come from one joint VCF. Leave it omitted for single-sample QC.
+A client can send `pedigree_records` instead of `ped`.
 Each string is `INPUT,FATHER,MOTHER,SEX`: the first three columns refer to
 one-based positions in `inputs`, with `0` for an unknown parent. Sex uses
 PED codes (`0` unknown, `1` male, `2` female). Each referenced parent needs

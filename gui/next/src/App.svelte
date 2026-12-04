@@ -496,7 +496,7 @@
     {:else if jobsRoute}
       <JobsPage store={jobs} api={jobsApi} {people} inventory={files} {demo} />
     {:else if tools}
-      <ToolsPage {route} library={loadState === "ready" ? { people, unassigned, unlisted, version } : undefined}
+      <ToolsPage {route} {jobsApi} library={loadState === "ready" ? { people, unassigned, unlisted, version } : undefined}
         onSubmitted={watchLibraryJob} />
     {:else if guided}
       {#if guided.personId && !guidedPerson}

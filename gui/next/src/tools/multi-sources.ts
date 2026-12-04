@@ -14,6 +14,7 @@ interface SourceRule {
   folders?: boolean;
   indexedReads?: boolean;
   sortedReads?: boolean;
+  excludeGvcf?: boolean;
   anyFile?: boolean;
   guidance?: string;
 }
@@ -24,12 +25,13 @@ const variants = ["VCF", "GVCF", "BCF"];
 const rules: Readonly<Record<string, SourceRule | undefined>> = {
   "qc/relate": {
     field: "inputs", title: "Whose genomes?", accepts: "an indexed BAM or CRAM, a VCF, or a .somalier sketch",
-    formats: [...reads, ...variants, "SOMALIER"], minimum: 2, oneFilePerPerson: true, indexedReads: true,
-    guidance: "Choose at least two samples, or one sample and a .somalier sketch from an earlier run.",
+    formats: [...reads, "VCF", "BCF", "SOMALIER"], minimum: 2, oneFilePerPerson: true, indexedReads: true, excludeGvcf: true,
+    guidance: "Choose at least two samples. You can use a joint VCF or add a .somalier sketch from an earlier run.",
   },
   "bam/merge": {
     field: "inputs", title: "Read files to merge", accepts: "a coordinate-sorted BAM or CRAM",
-    formats: reads, minimum: 2, sortedReads: true, guidance: "Choose files aligned to the same reference.",
+    formats: reads, minimum: 2, sortedReads: true, onePerson: true,
+    guidance: "Choose reads from the same person, aligned to the same reference.",
   },
   "vcf/merge": {
     field: "extra_vcf", primary: "vcf_input", title: "Variant files to merge", accepts: "a VCF, gVCF or BCF",
@@ -69,11 +71,14 @@ export interface PickedSource {
 const alignment = /\.(?:bam|cram)$/i;
 const pathFormats: Record<string, RegExp> = {
   BAM: /\.bam$/i, CRAM: /\.cram$/i, VCF: /\.vcf(?:\.(?:gz|bgz))?$/i,
-  GVCF: /\.g\.vcf(?:\.(?:gz|bgz))?$/i, BCF: /\.bcf$/i, SOMALIER: /\.somalier$/i,
+  GVCF: /(?:\.g\.vcf|\.gvcf)(?:\.(?:gz|bgz))?$|\.g\.bcf$/i, BCF: /\.bcf$/i, SOMALIER: /\.somalier$/i,
 };
+
+export const isVariantInput = (path: string) => pathFormats.VCF.test(path) || pathFormats.BCF.test(path);
 
 export function acceptsPath(rule: SourceRule, path: string) {
   return localPath(path) && !/[\r\n]/.test(path)
+    && (!rule.excludeGvcf || !pathFormats.GVCF.test(path))
     && (rule.anyFile || rule.formats.some((format) => pathFormats[format]?.test(path)));
 }
 
@@ -81,6 +86,7 @@ function librarySource(rule: SourceRule, file: GenomeFile, person?: Person): Pic
   const path = file.location ?? file.path;
   if (!path || file.status === "being_made" || !acceptsPath(rule, path)
     || !rule.formats.length
+    || (rule.excludeGvcf && file.tag.toUpperCase() === "GVCF")
     || (rule.indexedReads && alignment.test(path) && file.readiness?.index === "missing")
     || (rule.sortedReads && file.readiness?.coordinate_sorted === false)) return;
   return { path, name: file.name, file, person };
@@ -126,13 +132,15 @@ export function addSources(rule: SourceRule, current: PickedSource[], more: Pick
 export function linkedSources(rule: SourceRule, library: Library, ids: string[] | undefined,
   personId: string | null, fileId: string | null) {
   const people = peopleFor(rule, library);
-  const eligible = [...people.flatMap(({ files }) => files), ...unassignedFor(rule, library)];
+  const scoped = people.find(({ person }) => person.id === personId)?.files ?? [];
+  const eligible = ids === undefined && personId ? scoped
+    : [...people.flatMap(({ files }) => files), ...unassignedFor(rule, library)];
   const linked = ids ?? (fileId ? [fileId] : []);
   const picks = addSources(rule, [], linked.flatMap((id) => eligible.find(({ file }) => file?.id === id) ?? []));
-  if (picks.length || ids !== undefined || !personId) return picks;
+  if (ids !== undefined || fileId) return picks;
   // Don't enable optional inputs unless the link identifies those files.
   if (!rule.minimum) return [];
-  return people.find(({ person }) => person.id === personId)?.files.slice(0, 1) ?? [];
+  return scoped.slice(0, 1);
 }
 
 export function syncSourcesUrl(selected: PickedSource[]) {

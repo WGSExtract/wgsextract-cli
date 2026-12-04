@@ -30,6 +30,43 @@ def _readiness_bam(
     run_command(["samtools", "view", "-b", "-o", path, sam])
 
 
+def test_1993_relatedness_preflight_counts_samples_in_a_joint_vcf(
+    tmp_path: Path,
+) -> None:
+    joint = tmp_path / "joint.vcf"
+    single = tmp_path / "single.vcf"
+    header = (
+        "##fileformat=VCFv4.2\n"
+        "##contig=<ID=1,length=1000>\n"
+        "#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\tFORMAT"
+    )
+    joint.write_text(header + "\tone\ttwo\n", encoding="utf-8")
+    single.write_text(header + "\tone\n", encoding="utf-8")
+    with _serve(tmp_path, [tmp_path]) as client:
+        for paths, required, ready in (
+            ([joint], True, True),
+            ([single], True, False),
+            ([single, single], True, False),
+            ([single], False, True),
+        ):
+            status, plan = client.request(
+                "POST",
+                "/estimate",
+                {
+                    "op": "qc/relate",
+                    "params": {
+                        "inputs": [str(path) for path in paths],
+                        "require_pair": required,
+                    },
+                },
+            )
+            assert status == 200 and plan["ready"] is ready
+            if not ready:
+                assert {row["code"] for row in plan["diagnostics"]} == {
+                    "relatedness_needs_pair"
+                }
+
+
 @needs_tools("samtools")
 def test_2003_preflight_reports_missing_and_stale_index_without_repairing(
     tmp_path: Path,

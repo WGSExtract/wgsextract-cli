@@ -5,9 +5,10 @@
   import { ApiError, browsePicker, type PickerEntry } from "./api.ts";
   import { readReferences } from "../references/api.ts";
 
-  let { label, buttonText, mode, disabled, reference = false, formats, choose }: {
+  let { label, buttonText, mode, disabled, reference = false, formats, matchesPath, choose }: {
     label: string; mode: "file" | "folder" | "file-or-folder" | "output"; disabled: boolean;
-    reference?: boolean; buttonText?: string; formats: readonly string[]; choose: (path: string) => void;
+    reference?: boolean; buttonText?: string; formats: readonly string[];
+    matchesPath?: (path: string) => boolean; choose: (path: string) => void;
   } = $props();
   let dialog: HTMLDialogElement;
   let active: AbortController | undefined;
@@ -24,8 +25,8 @@
   const selectFolder = $derived(mode === "folder" || mode === "file-or-folder");
   const enterName = $derived(mode === "output" || ((mode === "file" || mode === "file-or-folder")
     && (!browseFiles.length || browseFiles.length < formats.length)));
-  const entries = $derived((listing?.entries ?? []).filter(({ kind }) =>
-    kind === "directory" || browseFiles.includes(kind.toUpperCase())));
+  const entries = $derived((listing?.entries ?? []).filter(({ kind, absolute }) =>
+    kind === "directory" || (browseFiles.includes(kind.toUpperCase()) && (!matchesPath || matchesPath(absolute)))));
   const validName = $derived(Boolean(name.trim()) && name !== "." && name !== ".." && !/[\\/:*?"<>|\p{Cc}]/u.test(name));
 
   $effect(() => () => active?.abort());

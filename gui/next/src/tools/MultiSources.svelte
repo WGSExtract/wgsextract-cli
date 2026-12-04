@@ -138,7 +138,8 @@
   {/if}
   <footer>
     <PathPicker label={rule.folders ? "file or folder" : "input file"} buttonText={rule.folders ? "Add a file or folder…" : "Add a file…"}
-      mode={rule.folders ? "file-or-folder" : "file"} formats={rule.formats} {disabled} choose={add} />
+      mode={rule.folders ? "file-or-folder" : "file"} formats={rule.formats} matchesPath={(path) => acceptsPath(rule, path)}
+      {disabled} choose={add} />
     <span role="status">{selected.length} {selected.length === 1 ? "file" : "files"} selected</span>
   </footer>
   {#if selected.some(({ file }) => !file)}<p class="hint">Links restore Library files only. Add other files again after opening a link.</p>{/if}

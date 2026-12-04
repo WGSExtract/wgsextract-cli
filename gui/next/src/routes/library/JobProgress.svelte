@@ -1,24 +1,32 @@
 <script lang="ts">
+  import { onMount } from "svelte";
   import { fraction, type Job } from "../../jobs/api.ts";
   import { jobTitle, numberReported } from "../../jobs/details.ts";
-  import { duration, jobHref, percent } from "../../jobs/format.ts";
+  import { duration, elapsed, jobHref, percent } from "../../jobs/format.ts";
   import { jobsText } from "../../jobs/text.ts";
   import { text } from "../../strings.ts";
   let { job, person, side = false }: { job: Job; person?: string; side?: boolean } = $props();
   const progress = $derived(job.progress);
   const wholeJob = $derived(progress?.fraction_scope === "job");
   const value = $derived(progress?.fraction_scope === "step" ? undefined : fraction(progress));
+  let now = $state(Date.now());
+  onMount(() => {
+    const timer = setInterval(() => { now = Date.now(); }, 1000);
+    return () => clearInterval(timer);
+  });
   const status = $derived(progress?.stage === "download" && progress.message
-    ? text.downloading(progress.message) : value === undefined ? text.progressUnknown : percent(value));
+    ? text.downloading(progress.message) : value === undefined ? "" : percent(value));
   const eta = $derived(numberReported(progress?.eta_s)
-    ? jobsText.estimate(duration(progress.eta_s), wholeJob) : text.timeUnknown);
+    ? jobsText.estimate(duration(progress.eta_s), wholeJob) : "");
+  const timeRunning = $derived(elapsed(job.started, now));
+  const summary = $derived([status, timeRunning && `${timeRunning} elapsed`, eta].filter(Boolean).join(" · ") || text.running);
 </script>
 
 <a href={jobHref(job.id)} class="job-mini" class:rail-job={side}>
   <strong>{jobTitle(job, person)}</strong>
   {#if job.status === "running"}
     <progress aria-label={text.jobProgress} max="1" value={value}></progress>
-    <small>{status} · {eta}</small>
+    <small>{summary}</small>
   {:else}
     <small>{text.queued}</small>
   {/if}

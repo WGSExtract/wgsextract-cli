@@ -1,15 +1,14 @@
 <script lang="ts">
   import { onMount, tick } from "svelte";
-  import { ArrowRight, ChevronRight } from "@lucide/svelte";
+  import { ChevronRight } from "@lucide/svelte";
   import FieldControl from "./FieldControl.svelte";
   import Preflight from "./Preflight.svelte";
   import JobReceipt from "./JobReceipt.svelte";
   import { ApiError, describe, estimate, lookupJob, newJobId, start, system, type Capabilities, type Description, type Estimate } from "./api.ts";
-  import { readerHref } from "./catalog.ts";
-  import { compatibleFile, libraryChoices, primaryInputs, repairDraft, sourcePath } from "./context.ts";
-  import { bytes, duration } from "./estimates.ts";
+  import { compatibleFile, libraryChoices, primaryInputs, repairDraft, repairTarget, sourcePath } from "./context.ts";
+  import { estimateSummary } from "./estimates.ts";
   import type { Library } from "../library.ts";
-  import { collectParams, fieldType, incompatibleInputs, type Draft, type Params } from "./schema.ts";
+  import { collectParams, fieldType, groupedFields, incompatibleInputs, pathField, type Draft, type Params } from "./schema.ts";
   import { recipeErrors, recipeFor, regionErrors, resolveRows, scoresOp, trioErrors, type PresentedField, type RegionMode } from "./recipes.ts";
   import { referenceText } from "../references/strings.ts";
   import TrioSources from "./TrioSources.svelte";
@@ -17,11 +16,15 @@
   import ReferenceReadiness from "./ReferenceReadiness.svelte";
   import MultiSources from "./MultiSources.svelte";
   import LibraryPedigree from "./LibraryPedigree.svelte";
-  import { linkedSources, sourceRule, syncSourcesUrl, type PickedSource } from "./multi-sources.ts";
+  import { isVariantInput, linkedSources, sourceRule, syncSourcesUrl, type PickedSource } from "./multi-sources.ts";
   import { libraryPedigree } from "./pedigree.ts";
+  import { localPath } from "../guided/operations.ts";
+  import ToolRunStrip from "./ToolRunStrip.svelte";
+  import type { JobsApi } from "../jobs/api.ts";
 
-  let { op, slug, library, person, file, linkedFiles, repair, onSubmitted }: {
+  let { op, slug, library, jobsApi, person, file, linkedFiles, repair, onSubmitted }: {
     op: string; slug: string; library?: Library; person: string | null; file: string | null; repair: string | null;
+    jobsApi: JobsApi;
     linkedFiles?: string[];
     onSubmitted?: (id: string) => void;
   } = $props();
@@ -34,7 +37,12 @@
   let message = $state("");
   let inputNotice = $state("");
   let loadError = $state("");
-  let phase = $state<"idle" | "checking" | "starting" | "recovering">("idle");
+  let phase = $state<"idle" | "starting" | "recovering">("idle");
+  let checking = $state(false);
+  let attempted = $state(false);
+  let checkTimer: ReturnType<typeof setTimeout>;
+  let checkToken = 0;
+  let checkRequest: AbortController | undefined;
   let pending = $state("");
   let pendingParams = $state<Params>();
   let canReplay = $state(false);
@@ -54,16 +62,19 @@
   const recipe = $derived(recipeFor(op, slug));
   const multi = $derived(operation && sourceRule(op, operation.params));
   const familyOption = $derived(op === "qc/relate" && operation?.params.properties.pedigree_records);
+  const requirePair = $derived(op === "qc/relate" && operation?.params.properties.require_pair);
   const family = $derived(libraryPedigree(library?.people ?? [], multiSelected));
   const hiddenFields = $derived(new Set([
     ...(multi ? [multi.field, ...(multi.primary ? [multi.primary, "input"] : [])] : []),
     ...(familyOption ? ["pedigree_records", ...(useLibraryPed ? ["ped"] : [])] : []),
+    ...(requirePair ? ["require_pair"] : []),
   ]));
   const dryRunAvailable = $derived(recipe?.dryRun && operation?.params.properties.dry_run
     && fieldType(operation.params.properties.dry_run) === "boolean");
   const rows = $derived(operation ? resolveRows(operation.params, recipe, op)
     .filter(({ name }) => !hiddenFields.has(name) && (name !== "dry_run" || !dryRunAvailable)) : []);
   const busy = $derived(phase !== "idle" || Boolean(pending));
+  const inputsLocked = $derived(busy || Boolean(job));
   const primary = $derived(operation ? primaryInputs(op, operation.params)
     .filter(({ name }) => !hiddenFields.has(name) && (op !== "vcf/trio" || name === "proband")) : []);
   const trio = $derived(rows.filter(({ name }) => recipe?.sourceRoles && Object.hasOwn(recipe.sourceRoles, name)));
@@ -82,7 +93,6 @@
   const [source] = $derived(sources);
   const multipleSources = $derived(sources.filter((entry) => entry.array));
   const selectedPerson = $derived(library?.people.find(({ id }) => id === person));
-  const resultHref = $derived(readerHref(op, job));
   const action = $derived(recipe?.action ?? "Start");
   const regionChooser = $derived(rows.some((field) => field.name === "region" && !field.advanced && !field.required
     && fieldType(field.schema) === "string"));
@@ -112,6 +122,16 @@
   const mateChoices = $derived(op === "align" ? libraryChoices(library, source?.person || person)
     .filter((entry) => entry.person === (source?.person ?? entry.person) && entry.file.id !== source?.file.id
       && compatibleFile(entry.file, op, "r2")) : []);
+  const validation = $derived(operation && prepareCheck(operation));
+  const nonlocalDraft = $derived(validation?.paths.some((path) => !localPath(path)));
+  const yOnly = $derived(["lineage/y-str", "lineage/y-haplogroup", "extract/ydna-bam", "extract/ydna-vcf"].includes(op));
+  const blocked = $derived(yOnly && libraryChoices(library, null).some(({ file }) =>
+    file.sex?.toLowerCase() === "female" && validation?.paths.includes(sourcePath(file) ?? ""))
+    ? "This file’s recorded sex blocks this Y-DNA tool. Choose a different input." : "");
+  const blockingDiagnostic = $derived(plan?.diagnostics.find(({ severity }) => severity === "error"));
+  const fix = $derived(blockingDiagnostic && repairTarget(blockingDiagnostic, op));
+  const incomplete = $derived(validation && Object.values(validation.problems)[0]);
+  const estimates = $derived(plan && estimateSummary(plan));
 
   async function load() {
     loadError = "";
@@ -129,7 +149,7 @@
   onMount(() => {
     void load();
     void system(controller.signal).then((value) => { hardware = value; }).catch(() => {});
-    return () => controller.abort();
+    return () => { controller.abort(); cancelCheck(); };
   });
 
   function readable(error: unknown, fallback: string) {
@@ -227,10 +247,18 @@
   }
 
   function invalidateCheck() {
+    cancelCheck();
     checked = undefined;
     plan = undefined;
     message = "";
     job = "";
+  }
+
+  function cancelCheck() {
+    clearTimeout(checkTimer);
+    checkToken++;
+    checkRequest?.abort();
+    checking = false;
   }
 
   function chooseRegion(mode: RegionMode) {
@@ -273,49 +301,81 @@
     return values;
   }
 
-  async function preflight(event: SubmitEvent) {
-    event.preventDefault();
-    if (!operation || busy) return;
+  function prepareCheck(details: Description) {
     const values = activeDrafts();
-    const validated = collectParams(operation.params, values);
-    if (Object.hasOwn(operation.params.properties, "network")) validated.params.network = "off";
-    if (Object.hasOwn(operation.params.properties, "allow_large_download")) validated.params.allow_large_download = false;
-    if (Object.hasOwn(operation.params.properties, "download")) validated.params.download = false;
-    if (op === "vcf/acmg" && operation.params.properties.site_data?.enum?.includes("library")
+    const validated = collectParams(details.params, values);
+    const fields = groupedFields(details.params).flatMap(({ fields }) => fields).filter(pathField);
+    const paths = fields.flatMap(({ name }) => [validated.params[name]].flat().filter((value): value is string => typeof value === "string"));
+    if (Object.hasOwn(details.params.properties, "network")) validated.params.network = "off";
+    if (Object.hasOwn(details.params.properties, "allow_large_download")) validated.params.allow_large_download = false;
+    if (Object.hasOwn(details.params.properties, "download")) validated.params.download = false;
+    if (requirePair) validated.params.require_pair = true;
+    if (op === "vcf/acmg" && details.params.properties.site_data?.enum?.includes("library")
       && validated.params.site_data !== "auto") validated.params.site_data = "library";
-    errors = { ...validated.errors, ...recipeErrors(op, slug, operation.params, values),
+    const problems = { ...validated.errors, ...recipeErrors(op, slug, details.params, values),
       ...(regionChooser ? regionErrors(regionMode, values) : {}),
       ...(trio.length === 3 ? trioErrors(values) : {}) };
-    if (multi && multiSelected.length < multi.minimum) {
-      if (multi.primary) delete errors[multi.primary];
-      errors[multi.field] = op === "qc/relate" ? "Select at least two samples, or one sample and a .somalier sketch."
+    const jointVcf = requirePair && multiSelected.length === 1 && isVariantInput(multiSelected[0].path);
+    if (multi && multiSelected.length < multi.minimum && !jointVcf) {
+      if (multi.primary) delete problems[multi.primary];
+      problems[multi.field] = op === "qc/relate" ? "Select at least two samples, or one sample and a .somalier sketch."
         : multi.minimum === 1 ? "Select at least one file or folder." : "Select at least two files.";
     }
     if (op === "analyze/comprehensive" && multi && source?.person
       && multiSelected.some((entry) => entry.person && entry.person.id !== source.person)) {
-      errors[multi.field] = "Choose variant calls from the same person as the alignment.";
+      problems[multi.field] = "Choose variant calls from the same person as the alignment.";
     }
+    return { params: validated.params, problems, paths,
+      entered: Object.values(values).some((value) => typeof value === "boolean" || Boolean(value.trim())) };
+  }
+
+  $effect(() => {
+    const candidate = validation;
+    if (!candidate?.entered || Object.keys(candidate.problems).length || blocked || nonlocalDraft) return;
+    checkTimer = setTimeout(() => {
+      if (!busy && !job && !controller.signal.aborted) void checkInputs(candidate, false);
+    }, 400);
+    return () => clearTimeout(checkTimer);
+  });
+
+  async function preflight(event: SubmitEvent) {
+    event.preventDefault();
+    if (!validation || busy || blocked) return;
+    await checkInputs(validation, true);
+  }
+
+  async function checkInputs(candidate: ReturnType<typeof prepareCheck>, manual: boolean) {
+    cancelCheck();
+    errors = candidate.problems;
     plan = undefined;
     checked = undefined;
     message = "";
-    if (Object.keys(errors).length) {
+    if (Object.keys(candidate.problems).length) {
       message = "Check the highlighted fields before continuing.";
       await tick();
-      const firstInvalid = Object.keys(errors)[0];
+      const firstInvalid = Object.keys(candidate.problems)[0];
       document.getElementById(`tool-field-${firstInvalid}`)?.focus();
       return;
     }
-    phase = "checking";
+    const token = checkToken;
+    const request = checkRequest = new AbortController();
+    checking = true;
+    attempted = true;
     try {
-      plan = await estimate(op, validated.params, controller.signal);
-      if (plan.ready) checked = validated.params;
-      await tick();
-      preflightPanel?.focus();
+      const result = await estimate(op, candidate.params, request.signal);
+      if (token !== checkToken) return;
+      plan = result;
+      if (result.ready) checked = candidate.params;
+      if (manual) {
+        await tick();
+        if (token === checkToken) preflightPanel?.focus();
+      }
     } catch (error) {
+      if (token !== checkToken) return;
       message = error instanceof ApiError && error.status === 404
         ? "This server does not offer preflight. Run this tool in Classic or update the server."
         : readable(error, "Could not check these settings. Try again.");
-    } finally { phase = "idle"; }
+    } finally { if (token === checkToken) checking = false; }
   }
 
   async function recover() {
@@ -350,7 +410,7 @@
   }
 
   async function run(dryRun = false) {
-    if (!checked || busy || job) return;
+    if (!checked || busy || checking || blocked || job) return;
     const id = newJobId();
     const params = dryRun ? { ...checked, dry_run: true } : checked;
     phase = "starting";
@@ -377,10 +437,21 @@
     onSubmitted?.(id);
   }
 
+  function editInputs() {
+    invalidateCheck();
+    if (validation && !incomplete && !blocked) void checkInputs(validation, false);
+  }
+
+  function runAgain() {
+    if (!checked) return editInputs();
+    job = "";
+    void run();
+  }
+
 </script>
 
 {#snippet control(field: PresentedField)}
-  <FieldControl {field} {op} value={drafts[field.name]} error={errors[field.name]} disabled={busy}
+  <FieldControl {field} {op} value={drafts[field.name]} error={errors[field.name]} disabled={inputsLocked}
     update={(value) => update(field.name, value)} />
 {/snippet}
 
@@ -396,6 +467,7 @@
       <p>{recipe.lesson}{#if recipe.topic} <a href={`#learn/${recipe.topic}`}>Read the lesson</a>{/if}</p>
     </details>
   {/if}
+  {#if dryRunJob}{#key dryRunJob}<JobReceipt id={dryRunJob} {op} dryRun />{/key}{/if}
   <form onsubmit={preflight} novalidate>
     {#if sourceRows.length}
       <section class="source" aria-label="Source">
@@ -409,7 +481,7 @@
           {:else}
             <span>{selectedPerson ? `For ${selectedPerson.name}` : "Choose the source for this recipe"}</span>
           {/if}
-          <button bind:this={sourceToggle} type="button" class="ui-button" data-kind="quiet" data-size="small" disabled={busy || hasSourceError} aria-controls="tool-source-fields"
+          <button bind:this={sourceToggle} type="button" class="ui-button" data-kind="quiet" data-size="small" disabled={inputsLocked || hasSourceError} aria-controls="tool-source-fields"
             aria-expanded={showSource} onclick={() => sourceEditing = !showSource}>
             {showSource ? "Hide source options" : "Change"}
           </button>
@@ -426,7 +498,7 @@
           {#if choices.length}
             <div class="library-choose">
               <label for="tool-library-source">Library file</label>
-              <select id="tool-library-source" class="tool-input" value={source?.file.id ?? ""} disabled={busy}
+              <select id="tool-library-source" class="tool-input" value={source?.file.id ?? ""} disabled={inputsLocked}
                 onchange={(event) => chooseLibrary(event.currentTarget.value)}>
                 <option value="">Choose a file or browse below</option>
                 {#each choices as item (item.file.id)}
@@ -438,7 +510,7 @@
           {#if mateChoices.length}
             <div class="library-choose">
               <label for="tool-library-mate">Paired read</label>
-              <select id="tool-library-mate" class="tool-input" disabled={busy}
+              <select id="tool-library-mate" class="tool-input" disabled={inputsLocked}
                 value={mateChoices.find(({ file }) => sourcePath(file) === drafts.r2)?.file.id ?? ""}
                 onchange={(event) => {
                   const entry = mateChoices.find(({ file }) => file.id === event.currentTarget.value);
@@ -456,14 +528,14 @@
         {/if}
       </section>
     {:else if trio.length && recipe?.sourceRoles}
-      <TrioSources {library} fields={trio} roles={recipe.sourceRoles} {drafts} {errors} disabled={busy} {update} />
+      <TrioSources {library} fields={trio} roles={recipe.sourceRoles} {drafts} {errors} disabled={inputsLocked} {update} />
     {/if}
     {#if multi}
       <MultiSources rule={multi} {library} selected={multiSelected} error={errors[multi.field]} {linkedMissing}
-        disabled={busy} change={chooseMulti} />
+        disabled={inputsLocked} change={chooseMulti} />
     {/if}
     {#if familyOption}
-      <LibraryPedigree rows={family} enabled={useLibraryPed} disabled={busy} change={choosePedigree} />
+      <LibraryPedigree rows={family} enabled={useLibraryPed} disabled={inputsLocked} change={choosePedigree} />
     {/if}
     {#if inputNotice}<p class="notice" role="status">{inputNotice}</p>{/if}
     {#if op === "align" && source && !source.person}
@@ -498,7 +570,7 @@
               </small></div>
               <RegionChoice id="tool-field-region" description="tool-field-region-help" value={regionValue}
                 allowGene={regionGene} allowBed={Boolean(panelScope)} mode={regionMode} {allowWhole}
-                error={errors[regionMode === "gene" ? "gene" : "region"]} choose={chooseRegion} disabled={busy} update={editRegion} />
+                error={errors[regionMode === "gene" ? "gene" : "region"]} choose={chooseRegion} disabled={inputsLocked} update={editRegion} />
             </div>
             {#if panelScope && regionMode === "bed"}{@render control(panelScope)}{/if}
           {:else}
@@ -517,37 +589,38 @@
       </details>
     {/if}
     <div bind:this={preflightPanel} tabindex="-1">
-      <Preflight {plan} {hardware} {operation} />
+      <Preflight {plan} {hardware} {operation} {blockingDiagnostic} />
     </div>
-    <div class="sticky-actions actionbar">
-      <div>
-        <strong>{job ? "Submission recorded" : plan
-          ? `${duration(plan)} · ${bytes(plan.memory_bytes)} peak RAM · ${bytes(plan.output_bytes)} output`
-          : "Time and space: check inputs"}</strong>
-        <span>{output}{outdir && typeof outdir === "string" ? ` · ${outdir}` : ""}</span>
-        {#if message || plan}<span>{message || (plan?.ready ? "Estimates are not reservations." : "Review preflight before starting.")}</span>{/if}
-        {#if message}<span class="visually-hidden" role="alert">{message}</span>{/if}
-      </div>
-      <div class="actions">
-        {#if job}
-          {#if resultHref}
-            <a class="ui-button" data-kind="primary" href={resultHref}>Open tool result <ArrowRight size={16} aria-hidden="true" /></a>
+    <section class="sticky-actions actionbar" aria-label="Tool actions">
+      {#if job}
+        {#key job}<ToolRunStrip id={job} {op} {output} api={jobsApi} again={runAgain} edit={editInputs} />{/key}
+      {:else}
+        <div class="action-summary">
+          <strong role="status">{phase === "starting" ? "Starting…" : checking ? "Checking…"
+            : blocked || plan && !plan.ready || message && !incomplete ? "Blocked" : plan?.ready ? "Ready"
+            : incomplete ? "Incomplete" : "Ready to check"}</strong>
+          <span>{output}{outdir && typeof outdir === "string" ? ` · ${outdir}` : ""}</span>
+          {#if blocked || blockingDiagnostic?.message || incomplete || message || estimates}
+            <span>{blocked || blockingDiagnostic?.message || message || incomplete || estimates}</span>
           {/if}
-        {:else if pending}
+          {#if message}<span class="visually-hidden" role="alert">{message}</span>{/if}
+        </div>
+        <div class="actions">
+        {#if pending}
           <button class="ui-button" type="button" disabled={phase !== "idle"} onclick={recover}>Find submitted job</button>
           {#if canReplay}<button class="ui-button" type="button" onclick={replay}>Resend with the same job ID</button>{/if}
         {:else}
-          <button class="ui-button" type="submit" disabled={busy}>{phase === "checking" ? "Checking…" : plan ? "Check again" : "Check inputs"}</button>
+          {#if fix}<a class="ui-button" href={fix.href} onclick={fix.remember}>{fix.label}</a>{/if}
+          <button class="ui-button" type="submit" disabled={busy || checking || !!blocked}>{checking ? "Checking…" : attempted ? "Recheck" : "Check inputs"}</button>
           {#if dryRunAvailable}
-            <button class="ui-button" type="button" disabled={!checked || busy} onclick={() => run(true)}>Dry run</button>
+            <button class="ui-button" type="button" disabled={!checked || busy || checking || !!blocked} onclick={() => run(true)}>Dry run</button>
           {/if}
-          <button class="ui-button" data-kind="primary" type="button" disabled={!checked || busy} onclick={() => run()}>{phase === "starting" ? "Starting…" : action}</button>
+          <button class="ui-button" data-kind="primary" type="button" disabled={!checked || busy || checking || !!blocked} onclick={() => run()}>{phase === "starting" ? "Starting…" : action}</button>
         {/if}
-      </div>
-    </div>
+        </div>
+      {/if}
+    </section>
   </form>
-  {#if dryRunJob}{#key dryRunJob}<JobReceipt id={dryRunJob} {op} dryRun />{/key}{/if}
-  {#if job}<JobReceipt id={job} {op} />{/if}
 {/if}
 
 <style>
@@ -572,11 +645,13 @@
   .actionbar {
     justify-content: space-between;
     margin-block-start: var(--sp-4);
-    margin-inline-start: calc(-1 * (var(--page-outset) + var(--tool-sidebar-span, 0px)));
+    margin-inline: 0;
+    padding-inline: var(--sp-3);
+    box-shadow: none;
   }
-  .actionbar > div:first-child { flex: 1 1 230px; overflow-wrap: anywhere; }
+  .action-summary { flex: 1 1 210px; overflow-wrap: anywhere; }
   .actionbar strong { font-variant-numeric: tabular-nums; }
-  .actionbar span { display: block; color: var(--c-text-3); font-size: 13px; }
+  .action-summary span { display: block; color: var(--c-text-3); font-size: 13px; }
   .actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
   @media (max-width: 650px) { .library-choose, .region-row { grid-template-columns: minmax(0, 1fr); } }
 </style>

@@ -1,7 +1,7 @@
 import type { Person } from "../library.ts";
 import type { PickedSource } from "./multi-sources.ts";
 
-const childRole = /^(?:son|daughter|child|self|me|proband|index case)$/i;
+const selfRole = /^(?:self|me)$/i;
 const parentRoles = {
   father: /^(?:father|dad|paternal parent)(?: of (.+))?$/i,
   mother: /^(?:mother|mom|mum|maternal parent)(?: of (.+))?$/i,
@@ -10,7 +10,7 @@ const label = (person: Person) => person.relationship?.trim() ?? "";
 
 export function libraryPedigree(people: readonly Person[], selected: readonly PickedSource[]) {
   const active = people.filter(({ removed }) => !removed);
-  const bareChildren = active.filter((person) => childRole.test(label(person)));
+  const self = active.filter((person) => selfRole.test(label(person)));
   const position = (id: string) => selected.findIndex(({ person }) => person?.id === id) + 1;
   const parentOf = (child: Person, role: keyof typeof parentRoles) => {
     const matches = active.filter((person) => {
@@ -20,7 +20,7 @@ export function libraryPedigree(people: readonly Person[], selected: readonly Pi
       const target = match[1]?.toLowerCase();
       return target
         ? child.name.toLowerCase() === target && active.filter(({ name }) => name.toLowerCase() === target).length === 1
-        : bareChildren.length === 1 && bareChildren[0]?.id === child.id;
+        : self.length === 1 && self[0]?.id === child.id;
     });
     return matches.length === 1 ? position(matches[0].id) : 0;
   };

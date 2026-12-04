@@ -1,19 +1,28 @@
 <script lang="ts">
   import { AlertTriangle, ChevronRight } from "@lucide/svelte";
   import Status from "../components/Status.svelte";
-  import type { Capabilities, Description, Estimate } from "./api.ts";
+  import type { Capabilities, Description, Diagnostic, Estimate } from "./api.ts";
   import { repairTarget } from "./context.ts";
   import { bytes, duration } from "./estimates.ts";
 
-  let { plan, hardware, operation }: { plan?: Estimate; hardware?: Capabilities; operation: Description } = $props();
+  let { plan, hardware, operation, blockingDiagnostic }: {
+    plan?: Estimate; hardware?: Capabilities; operation: Description; blockingDiagnostic?: Diagnostic;
+  } = $props();
   const resources = $derived(plan ? [
-    ["Duration", duration(plan)],
-    ["CPU threads", plan.threads ?? "Unknown"],
-    ["Peak memory", bytes(plan.memory_bytes)],
-    ["Output space", bytes(plan.output_bytes)],
-    ["Temporary space", bytes(plan.temp_bytes)],
-    ["Download size", bytes(plan.download_bytes)],
-  ] : []);
+    ["Duration", plan.wall_time_class && duration(plan)],
+    ["CPU threads", plan.threads],
+    ["Peak memory", plan.memory_bytes != null && bytes(plan.memory_bytes)],
+    ["Output space", plan.output_bytes != null && bytes(plan.output_bytes)],
+    ["Temporary space", plan.temp_bytes != null && bytes(plan.temp_bytes)],
+    ["Download size", plan.download_bytes != null && bytes(plan.download_bytes)],
+  ].filter(([, value]) => value != null && value !== false) : []);
+  const disks = $derived(plan?.disk?.filter((row) =>
+    row.estimated_bytes !== null || row.available_bytes !== null || Object.keys(row.components).length) ?? []);
+  const notes = $derived(plan?.uncertainty.filter((note) => !note.startsWith("Unreported values are unknown")) ?? []);
+  const machine = $derived(hardware ? [
+    hardware.architecture, hardware.logical_cpus != null && `${hardware.logical_cpus} logical CPUs`,
+    hardware.memory_bytes != null && `${bytes(hardware.memory_bytes)} RAM`, hardware.gpu && `GPU: ${hardware.gpu}`,
+  ].filter(Boolean).join(" · ") : "");
   const evidence = $derived(operation.params["x-certification-evidence"]);
 </script>
 
@@ -21,35 +30,41 @@
   <h3>Before you run</h3>
   {#if plan}
     <div class="sheet sheet-pad budget">
-      <p role="status"><Status tone={plan.ready ? "ready" : "needs_fix"}>
-        {plan.ready ? "Preflight checks passed. The job still validates its inputs when it runs." : "Needs attention before this job can run."}
-      </Status></p>
-      <dl class="resources">
-        {#each resources as [label, value] (label)}<div><dt>{label}</dt><dd>{value}</dd></div>{/each}
-      </dl>
-      {#if plan.disk?.length}
-        <h4>Space by filesystem</h4>
-        <ul class="disk">
-          {#each plan.disk as row, index (index)}
-            <li>
-              <span class="paths">{row.paths.join(" · ") || "Path unknown"}</span>
-              <strong>{bytes(row.estimated_bytes)} needed · {bytes(row.available_bytes)} available</strong>
-              {#if Object.keys(row.components).length}
-                <small>{Object.entries(row.components).map(([key, value]) => `${key.replaceAll("_", " ")}: ${bytes(value)}`).join(" · ")}</small>
-              {/if}
-            </li>
-          {/each}
-        </ul>
-      {:else}<p>Filesystem budget: unknown.</p>{/if}
-      <h4>Planned steps</h4>
-      {#if plan.steps.length}
-        <ol>{#each plan.steps as step, index (index)}<li>{step}</li>{/each}</ol>
-      {:else}<p>No steps were estimated.</p>{/if}
-      {#if plan.uncertainty.length}
-        <ul class="notes">{#each plan.uncertainty as note, index (index)}<li>{note}</li>{/each}</ul>
+      {#if plan.ready}<p role="status"><Status tone="ready">Preflight checks passed.</Status></p>{/if}
+      {#if !resources.some(([label]) => label !== "CPU threads") && !disks.length}
+        <p>No time or space estimate for this tool.</p>
+      {/if}
+      {#if resources.length || disks.length || plan.steps.length || notes.length || machine}
+        <details class="tool-disclosure">
+          <summary><ChevronRight size={16} aria-hidden="true" /> Preflight details</summary>
+          {#if resources.length}<dl class="resources">
+            {#each resources as [label, value] (label)}<div><dt>{label}</dt><dd>{value}</dd></div>{/each}
+          </dl>{/if}
+          {#if disks.length}
+            <h4>Space by filesystem</h4>
+            <ul class="disk">
+              {#each disks as row, index (index)}
+                <li>
+                  {#if row.paths.length}<span class="paths">{row.paths.join(" · ")}</span>{/if}
+                  <strong>{[row.estimated_bytes != null && `${bytes(row.estimated_bytes)} needed`,
+                    row.available_bytes != null && `${bytes(row.available_bytes)} available`].filter(Boolean).join(" · ")}</strong>
+                  {#if Object.keys(row.components).length}
+                    <small>{Object.entries(row.components).map(([key, value]) => `${key.replaceAll("_", " ")}: ${bytes(value)}`).join(" · ")}</small>
+                  {/if}
+                </li>
+              {/each}
+            </ul>
+          {/if}
+          {#if plan.steps.length}
+            <h4>Planned steps</h4>
+            <ol>{#each plan.steps as step, index (index)}<li>{step}</li>{/each}</ol>
+          {/if}
+          {#if notes.length}<ul class="notes">{#each notes as note, index (index)}<li>{note}</li>{/each}</ul>{/if}
+          {#if machine}<p class="hardware">{machine}</p>{/if}
+        </details>
       {/if}
     </div>
-    {#each plan.diagnostics as diagnostic, index (index)}
+    {#each plan.diagnostics.filter((entry) => entry !== blockingDiagnostic) as diagnostic, index (index)}
       {@const repair = repairTarget(diagnostic, operation.op)}
       <div class="notice" class:problem={diagnostic.severity === "error"}>
         <AlertTriangle size={16} aria-hidden="true" />
@@ -60,10 +75,7 @@
       </div>
     {/each}
   {:else}
-    <p>Check inputs, space and compute needs before starting. The check is offline and does not create a job.</p>
-  {/if}
-  {#if hardware}
-    <p class="hardware">{hardware.architecture ?? "Unknown architecture"} · {hardware.logical_cpus ?? "Unknown"} logical CPUs · {bytes(hardware.memory_bytes)} RAM · GPU: {hardware.gpu ?? "unknown"}</p>
+    <p>WGS Extract checks complete inputs offline before you can start.</p>
   {/if}
 </section>
 <details class="tool-disclosure">

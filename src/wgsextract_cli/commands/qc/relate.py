@@ -716,6 +716,9 @@ def run_relate(params: RelateParams) -> None:
     verify_dependencies([SOMALIER, "samtools", "bcftools"])
     check_format(params.table_format)
     log_dependency_info([SOMALIER])
+    items = _read_inputs(paths)
+    if params.require_pair and sum(len(item.names) for item in items) < 2:
+        raise UsageError("Relatedness comparison needs at least two samples.")
     threads = int(get_resource_threads(params.threads))
     ped_rows = read_pedigree(ped) if ped else None
     outdir = (
@@ -745,7 +748,6 @@ def run_relate(params: RelateParams) -> None:
         result.add_input(path)
     result.add_input(sites, "sites")
     result.add_input(ped, "pedigree")
-    items = _read_inputs(paths)
     records = params.pedigree_records
     expected_pairs: set[frozenset[str]] = set()
     if records:

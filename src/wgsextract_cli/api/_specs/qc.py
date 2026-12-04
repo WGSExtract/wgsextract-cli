@@ -214,6 +214,11 @@ class RelateParams(Params):
         required_message="qc relate needs at least one input file.",
         doc="BAM, CRAM or VCF files, or .somalier sketches from an earlier run.",
     )
+    require_pair: bool = param(
+        False,
+        help="Require at least two samples, which may be in one joint VCF.",
+        action="store_true",
+    )
     ref: Path | None = ref_param()
     outdir: Path | None = outdir_param("the first input's folder")
     threads: int | None = threads_param()

@@ -8,10 +8,13 @@
   import { recipeFor, scoresOp } from "./recipes.ts";
   import { libraryChoices, sourceFormats } from "./context.ts";
   import type { Library } from "../library.ts";
+  import type { JobsApi } from "../jobs/api.ts";
   import { referenceText } from "../references/strings.ts";
   import "./tools.css";
 
-  let { route, library, onSubmitted }: { route: string; library?: Library; onSubmitted?: (id: string) => void } = $props();
+  let { route, library, jobsApi, onSubmitted }: {
+    route: string; library?: Library; jobsApi: JobsApi; onSubmitted?: (id: string) => void;
+  } = $props();
   const [initial] = catalog;
   let operations = $state<Operation[]>();
   let failure = $state(false);
@@ -133,7 +136,7 @@
           </label>
         {/if}
         {#key `${route}/${selected}`}
-          <ToolForm op={selected} slug={tool.slug} {library} {person} {file} linkedFiles={query.has("source") ? query.getAll("source").filter(Boolean) : undefined}
+          <ToolForm op={selected} slug={tool.slug} {library} {jobsApi} {person} {file} linkedFiles={query.has("source") ? query.getAll("source").filter(Boolean) : undefined}
             repair={query.get("repair")} {onSubmitted} />
         {/key}
       {/if}
@@ -148,7 +151,6 @@
   .catalog-layout {
     --tool-catalog-width: 214px;
     --tool-gap: clamp(20px, 3vw, 38px);
-    --tool-sidebar-span: calc(var(--tool-catalog-width) + var(--tool-gap));
     display: grid;
     grid-template-columns: var(--tool-catalog-width) minmax(0, 1fr);
     align-items: start;
@@ -173,7 +175,7 @@
   .operation { display: flex; gap: 8px; align-items: center; font-weight: 600; margin-bottom: 12px; }
   .operation select { min-width: 0; max-width: 100%; }
   @media (max-width: 850px) {
-    .catalog-layout { --tool-sidebar-span: 0px; grid-template-columns: minmax(0, 1fr); }
+    .catalog-layout { grid-template-columns: minmax(0, 1fr); }
     nav { position: static; }
     .catalog-toggle { display: flex; width: 100%; }
     .catalog-toggle span { margin-right: auto; }

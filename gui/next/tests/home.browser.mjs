@@ -4,7 +4,7 @@ import { randomBytes } from "node:crypto";
 import { once } from "node:events";
 import { mkdir, rm, writeFile } from "node:fs/promises";
 import { createServer as createHttpServer } from "node:http";
-import { fileURLToPath } from "node:url";
+import { URLSearchParams, fileURLToPath } from "node:url";
 import test from "node:test";
 import { assertMainFits, launchBrowser as openBrowser } from "./browser.mjs";
 import { startPreview } from "./preview.mjs";
@@ -117,12 +117,12 @@ test("#1998: tool preflight does not start a job and blocks Start until a succes
   catch (error) {
     throw new Error(await page.locator("article").ariaSnapshot(), { cause: error });
   }
-  await page.getByRole("button", { name: "Check inputs" }).click();
   await page.getByText("Reference unavailable.").waitFor();
   assert.equal(await page.getByRole("button", { name: "Start realign" }).isDisabled(), true);
   assert.equal(submissions.length, 0);
-  await page.getByRole("button", { name: "Check again" }).click();
+  await page.getByRole("button", { name: "Recheck" }).click();
   await page.getByText(/Preflight checks passed/).waitFor();
+  await page.getByText("Preflight details", { exact: true }).click();
   await page.getByText(/GPU: Metal/).waitFor();
   await page.getByRole("main").evaluate((main) => { main.scrollTop = 0; });
   await page.screenshot({ path: `${toolOutput}/tool-light.png`, animations: "disabled" });
@@ -135,7 +135,7 @@ test("#1998: tool preflight does not start a job and blocks Start until a succes
     await route.abort();
   }, { times: 1 });
   await page.getByRole("button", { name: "Start realign" }).click();
-  await page.getByRole("link", { name: "View job" }).click();
+  await page.getByRole("region", { name: "Tool actions" }).getByRole("link", { name: /View job|View result/ }).click();
   await page.getByRole("heading", { name: "Realign genome", exact: true }).waitFor();
   assert.equal(submissions.length, 1);
   assert.match(submissions[0], /^[a-f0-9-]{36}$/);
@@ -257,7 +257,6 @@ test("#2062: selecting a Library VCF clears manually entered imputation reads be
   assert.equal(await readsInput.inputValue(), "");
   assert.equal(await vcfInput.inputValue(), calls);
   await page.getByText(/Cleared Aligned reads.*Genotype VCF/).waitFor();
-  await page.getByRole("button", { name: "Check inputs", exact: true }).click();
   await page.getByText(/Preflight checks passed/).waitFor();
 
   const sample = page.getByRole("textbox", { name: "Sample name" });
@@ -330,10 +329,9 @@ test("#2089: choosing a coverage mode clears the other and limits schema help to
   await bands.check();
   await targets.fill("/fixture/targets.bed");
   assert.equal(await bands.isChecked(), false);
+  const request = page.waitForRequest((request) => request.url().endsWith("/v1/estimate") && request.postDataJSON().params.with_bins === true);
   await bands.check();
   assert.equal(await targets.inputValue(), "");
-  const request = page.waitForRequest((request) => request.url().endsWith("/v1/estimate") && request.method() === "POST");
-  await page.getByRole("button", { name: "Check inputs", exact: true }).click();
   const { params } = (await request).postDataJSON();
   assert.equal(params.with_bins, true);
   assert.equal("by" in params, false);
@@ -367,11 +365,10 @@ test("#2089: arrowing through region choices preserves each draft and sends only
   assert.equal(await input("Gene symbol").inputValue(), "BRCA1");
   await page.keyboard.press("ArrowRight");
   assert.equal(await input("Region coordinates").inputValue(), "chr22:1000-2000");
+  const request = page.waitForRequest((request) => request.url().endsWith("/v1/estimate") && request.postDataJSON().params.region === "chr22");
   await page.keyboard.press("ArrowLeft");
   await page.keyboard.press("ArrowLeft");
   assert.equal(await input("Chromosome names").inputValue(), "chr22");
-  const request = page.waitForRequest((request) => request.url().endsWith("/v1/estimate") && request.method() === "POST");
-  await page.getByRole("button", { name: "Check inputs", exact: true }).click();
   const { params } = (await request).postDataJSON();
   assert.equal(params.region, "chr22");
   assert.equal("gene" in params, false);
@@ -391,18 +388,16 @@ test("#2089: Whole genome omits the saved BED panel until the panel scope is sel
   await page.getByRole("textbox", { name: "Variant file" }).fill("/fixture/calls.vcf.gz");
   await page.getByText("BED panel", { exact: true }).click();
   const bed = page.getByRole("textbox", { name: "BED panel", exact: true });
-  await bed.fill("/fixture/targets.bed");
-  const check = async () => {
+  const check = async (edit) => {
     const request = page.waitForRequest((request) => request.url().endsWith("/v1/estimate") && request.method() === "POST");
-    await page.getByRole("button", { name: "Check inputs", exact: true }).click();
+    await edit();
     const { params } = (await request).postDataJSON();
     await page.getByText(/Preflight checks passed/).waitFor();
     return params;
   };
-  assert.equal((await check()).bed, "/fixture/targets.bed");
-  await page.getByText("Whole genome", { exact: true }).click();
+  assert.equal((await check(() => bed.fill("/fixture/targets.bed"))).bed, "/fixture/targets.bed");
+  const whole = await check(() => page.getByText("Whole genome", { exact: true }).click());
   assert.equal(await bed.count(), 0);
-  const whole = await check();
   assert.equal("bed" in whole || "region" in whole, false);
   await page.getByText("BED panel", { exact: true }).click();
   assert.equal(await bed.inputValue(), "/fixture/targets.bed");
@@ -444,17 +439,14 @@ test("#2089: a restricted region invalidates the previous check and cannot run e
   await page.route("**/v1/estimate", (route) => route.fulfill({ json: { ready: true, diagnostics: [], steps: [], uncertainty: [] } }));
   await page.goto(`${url}/next/#tools/deepvariant`);
   await page.getByRole("textbox", { name: "Input file" }).fill("/fixture/reads.bam");
-  await button("Check inputs").click();
   await page.getByText(/Preflight checks passed/).waitFor();
   assert.equal(await button("Start DeepVariant").isEnabled(), true);
   await page.getByRole("radio", { name: "Whole genome" }).focus();
   await page.keyboard.press("ArrowRight");
   assert.equal(await page.getByRole("radio", { name: "Chromosomes" }).isChecked(), true);
   assert.equal(await button("Start DeepVariant").isDisabled(), true);
-  await button("Check inputs").click();
   await page.getByText("Enter at least one chromosome.").waitFor();
   await page.getByRole("textbox", { name: "Chromosome names" }).fill("chr22");
-  await button("Check inputs").click();
   await page.getByText(/Preflight checks passed/).waitFor();
   await page.getByText("Type it", { exact: true }).click();
   assert.equal(await button("Start DeepVariant").isDisabled(), true);
@@ -463,7 +455,7 @@ test("#2089: a restricted region invalidates the previous check and cannot run e
   await page.getByText("A gene", { exact: true }).click();
   assert.equal(await page.getByRole("radio", { name: "Whole genome" }).count(), 0);
   await button("Check inputs").click();
-  await page.getByText("Enter a gene symbol.").waitFor();
+  await page.getByText("Enter a gene symbol.").first().waitFor();
 });
 
 test("#2089: GTEx stays last and a dry run still lets the user start the real chain", { timeout: 45_000 }, async (t) => {
@@ -487,7 +479,6 @@ test("#2089: GTEx stays last and a dry run still lets the user start the real ch
   await page.getByRole("checkbox", { name: /Export GTEx associations last/ }).check();
   await button("Move REVEL earlier").click();
   assert.equal(await page.getByRole("button", { name: /Move GTEx/ }).count(), 0);
-  await button("Check inputs").click();
   await page.getByText(/Preflight checks passed/).waitFor();
   const submission = () => page.waitForRequest((request) => request.url().endsWith(`/v1/ops/${op}`) && request.method() === "POST");
   const dryRun = submission();
@@ -496,11 +487,11 @@ test("#2089: GTEx stays last and a dry run still lets the user start the real ch
   assert.equal(dryParams.dry_run, true);
   assert.equal(dryParams.annotations, "revel,clinvar,gtex");
   await page.getByRole("link", { name: "View dry run" }).waitFor();
-  assert.equal(await button("Check again").isEnabled(), true);
+  assert.equal(await button("Recheck").isEnabled(), true);
   const realRun = submission();
   await button("Run chain").click();
   assert.notEqual((await realRun).postDataJSON().dry_run, true);
-  await page.getByRole("link", { name: "View job", exact: true }).waitFor();
+  await page.getByRole("region", { name: "Tool actions" }).getByRole("link", { name: "View result", exact: true }).waitFor();
 });
 
 test("#2089: a joint trio VCF keeps all three explicit roles and requires distinct sample names", { timeout: 45_000 }, async (t) => {
@@ -530,9 +521,8 @@ test("#2089: a joint trio VCF keeps all three explicit roles and requires distin
     await page.getByRole("textbox", { name: `${role}’s VCF sample` }).fill(name);
   await check.click();
   await page.getByText("Choose a different VCF sample for each role.").first().waitFor();
-  await page.getByRole("textbox", { name: "Father’s VCF sample" }).fill("adult-b");
   const request = page.waitForRequest((request) => request.url().endsWith("/v1/estimate") && request.method() === "POST");
-  await check.click();
+  await page.getByRole("textbox", { name: "Father’s VCF sample" }).fill("adult-b");
   const { params } = (await request).postDataJSON();
   assert.deepEqual([params.proband, params.mother, params.father], [vcf, vcf, vcf]);
   assert.deepEqual([params.proband_sample, params.mother_sample, params.father_sample], ["young", "adult-a", "adult-b"]);
@@ -996,15 +986,18 @@ test("#1992: person shortcuts prefill tools only from the scoped Library", { tim
   assert.equal(await page.getByRole("textbox", { name: "Alignment", exact: true }).inputValue(), fixtureLocation);
   await page.goto(`${url}/next/#ancestry/${personId}/${fileId}`);
   await page.getByRole("link", { name: /Relatedness/ }).click();
-  await changeSource.click();
-  const inputs = page.getByRole("textbox", { name: "Input files", exact: true });
-  assert.equal(await inputs.inputValue(), fixtureLocation);
-  await inputs.fill(`${fixtureLocation}\n/fixture/manual.bam`);
-  const picker = page.getByRole("combobox", { name: /^Library file/ });
-  await picker.selectOption(callsId);
-  assert.equal(await inputs.inputValue(), `${fixtureLocation}\n/fixture/manual.bam\n${callsPath}`);
+  const sample = page.getByRole("checkbox", { name: "Example Sample" });
+  const other = page.getByRole("checkbox", { name: "Another person" });
+  await page.getByText("1 file selected", { exact: true }).waitFor();
+  assert.equal(await sample.isChecked(), true);
+  assert.equal(await other.isChecked(), false);
+  const changeFile = page.getByRole("combobox", { name: "Change file for Example Sample" });
+  await changeFile.selectOption(callsId);
+  assert.deepEqual(new URLSearchParams(new URL(page.url()).hash.split("?")[1]).getAll("source"), [callsId]);
   await page.goto(`${url}/next/#tools/relatedness?person=${personId}&file=${foreignId}`);
-  assert.equal(await inputs.inputValue(), "");
+  await page.getByText("A linked file is not available for this operation. Review the selection.").waitFor();
+  await page.getByText("0 files selected", { exact: true }).waitFor();
+  assert.equal(await other.isChecked(), false);
 
   await page.goto(`${url}/next/#tools/relatedness?person=${personId}&file=${fileId}`);
   const releaseLibrary = Promise.withResolvers();
@@ -1013,14 +1006,22 @@ test("#1992: person shortcuts prefill tools only from the scoped Library", { tim
     await releaseLibrary.promise;
     await route.fulfill({ json: inventory });
   });
+  await page.route(/\/v1\/browse\?/, (route) => route.fulfill({ json: new URL(route.request().url()).searchParams.has("root")
+    ? { folder: "/fixture", entries: [{ root: "root", path: "edited-before-library.bam", name: "edited-before-library.bam", kind: "BAM", absolute: "/fixture/edited-before-library.bam" }] }
+    : { entries: [{ root: "root", path: "", name: "Allowed", kind: "directory", absolute: "/fixture" }] } }));
   await page.reload();
   try {
-    await inputs.fill("/fixture/edited-before-library.bam");
+    await page.getByRole("button", { name: "Add a file…" }).click();
+    const picker = page.getByRole("dialog", { name: "Choose input file" });
+    await picker.getByRole("button", { name: "Allowed", exact: true }).click();
+    await picker.getByRole("button", { name: "edited-before-library.bam" }).click();
   } finally {
     releaseLibrary.resolve();
   }
-  await picker.getByRole("option", { name: /calls\.vcf\.gz/ }).waitFor({ state: "attached" });
-  assert.equal(await inputs.inputValue(), "/fixture/edited-before-library.bam");
+  await sample.waitFor();
+  assert.equal(await sample.isChecked(), false);
+  await page.getByRole("button", { name: "Remove edited-before-library.bam" }).waitFor();
+  await page.getByText("1 file selected", { exact: true }).waitFor();
 });
 
 test("#1992: library exposes readiness and person pages show only known results", { timeout: 45_000 }, async (t) => {

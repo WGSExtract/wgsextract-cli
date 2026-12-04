@@ -29,6 +29,7 @@
         </tbody>
       </table>
     </div>
+    {#if rows.some(({ father, mother }) => father || mother)}<p>Parent links shown here are inferred from the Library’s relationship labels.</p>{/if}
     <p>Only these Library selections are included. Unrecorded or ambiguous details stay unknown.
       The job uses the sample IDs in the files and leaves files with multiple samples out of the pedigree.</p>
   {/if}
