@@ -1,0 +1,7 @@
+## Added
+
+- Next checks conversion and ancestry settings offline before a run and shows
+  the output size, temporary disk space and time estimates the CLI can provide.
+- Person, Convert and Ancestry pages find saved results for the current source
+  file. A DNA-test kit can show ancestry estimates, not haplogroups. A verified
+  recovery move keeps the original on the same disk; it is not Trash.

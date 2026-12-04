@@ -20,6 +20,38 @@ async function openPage(t) {
   return browser.newPage({ viewport: { width: 1440, height: 900 }, colorScheme: "light" });
 }
 
+test("conversion preflight rechecks the chosen format and destination before enabling the run", { timeout: 45_000 }, async (t) => {
+  const url = await startPreview(t, ["--mock-guided"]);
+  const page = await openPage(t);
+  const checks = [];
+  await page.route(`${url}/v1/estimate`, async (route) => {
+    const body = route.request().postDataJSON();
+    checks.push(body);
+    const blocked = body.params.outdir.startsWith("/elsewhere/");
+    await route.fulfill({ json: {
+      ready: !blocked,
+      diagnostics: blocked ? [{ code: "path_not_allowed", message: "Output is outside allowed folders" }] : [],
+      output_bytes: body.op === "bam/to-cram" ? 3500 : null,
+      temp_bytes: null,
+      wall_time_class: null,
+    } });
+  });
+  await page.goto(`${url}/next/#convert`);
+  await page.getByRole("textbox", { name: "From", exact: true }).fill("/data/fixture.bam");
+  await page.getByText("3.5 kB", { exact: true }).waitFor();
+  await page.getByRole("radio", { name: /Subset reads/ }).check();
+  await page.getByText("Unknown", { exact: true }).first().waitFor();
+  const convert = page.getByRole("button", { name: "Convert", exact: true });
+  await page.getByText("More options", { exact: true }).click();
+  await page.getByLabel("Save under").fill("/elsewhere");
+  assert.equal(await convert.isDisabled(), true);
+  await page.getByText("Output is outside allowed folders").waitFor();
+  assert.equal(await convert.isDisabled(), true);
+  assert.equal(checks[0].op, "bam/to-cram");
+  assert.equal(checks.at(-1).op, "extract/bam-subset");
+  assert.equal(checks.at(-1).params.network, "off");
+});
+
 test("guided Convert submits a subset in a separate folder and only shows the job beside the submitted task", { timeout: 45_000 }, async (t) => {
   const url = await startPreview(t, ["--mock-speed", "10", "--mock-guided"]);
   const page = await openPage(t);

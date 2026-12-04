@@ -31,10 +31,14 @@ export function makeJobId() {
 }
 
 export function submitConversion(op: string, params: ConversionParameters, id: string) {
+  return startOperation(op, conversionJobParams(op, params, id), id);
+}
+
+export function conversionJobParams(op: string, params: ConversionParameters, id: string) {
   const outdir = runFolder(params.outdir ?? outputParent(params.input), id);
-  return startOperation(op, {
+  return {
     ...params, outdir, ...(op === "bam/unalign" ? { se: childPath(outdir, "unpaired.fastq.gz") } : {}),
-  }, id);
+  };
 }
 
 export async function readConversionStatus(id: string, signal: AbortSignal): Promise<JobStatus> {

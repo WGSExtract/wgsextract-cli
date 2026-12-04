@@ -394,7 +394,21 @@ class Handler(LimitedHandler):
         return job
 
     def list_jobs(self, match: re.Match[str], query: dict[str, list[str]]) -> None:
-        self._send_json(200, job_api.list_jobs(self.server.manager, query))
+        server = self.server
+        if "source" in query:
+            if not server.loopback:
+                raise RequestError(
+                    403, "bad_host", "Source results require a local server."
+                )
+            if not server.token:
+                raise RequestError(
+                    401, "unauthorized", "Source results require a server token."
+                )
+            self._send_json(
+                200, job_api.source_results(server.manager, server.guard, query)
+            )
+            return
+        self._send_json(200, job_api.list_jobs(server.manager, query))
 
     def get_job(self, match: re.Match[str], query: dict[str, list[str]]) -> None:
         job = self._job(match)
@@ -635,8 +649,12 @@ def openapi_document(
                     "parameters": [
                         {"name": "status", "in": "query", "schema": {"type": "string"}},
                         job_api.DETAIL,
+                        job_api.SOURCE,
                     ],
-                    "responses": {"200": job_api.LIST_RESPONSE},
+                    "responses": {
+                        "200": job_api.LIST_RESPONSE,
+                        **_errors(400, 401, 403),
+                    },
                 }
             },
             "/v1/jobs/{id}": {

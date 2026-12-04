@@ -295,6 +295,15 @@ response. It names an operation to offer, not one to run automatically:
 caller cannot find a local FASTA. The result manifest is unchanged. Use
 `error.code` to identify the problem without parsing `error.message`.
 
+On an authenticated loopback listener, `GET /v1/jobs?source=<absolute path>`
+lists the latest available successful job per guided ancestry, lineage or
+conversion operation for that source. This query cannot be combined with
+`status` or `detail`. The source and retained outputs must be in allowed
+folders and match the job's recorded file metadata and sampled fingerprints.
+It returns `{"jobs":[]}` when no result matches. The response is a job summary
+list: use `GET /v1/jobs/{id}` for metrics and output details. This is a history
+lookup, not an integrity proof or a receipt for moving a source.
+
 Operation submissions require `Content-Length` (use `0` for an empty body).
 Requests using `Transfer-Encoding` are rejected with 400. The server closes
 the connection if it cannot read the complete request body within 10 seconds.

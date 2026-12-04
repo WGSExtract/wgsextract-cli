@@ -4,6 +4,8 @@ import type { GenomeFile, Person } from "../../library.ts";
 import { text } from "../../strings.ts";
 
 export const personHref = (id: string) => `#person/${encodeURIComponent(id)}`;
+export const guidedFileHref = (task: "convert" | "ancestry", person: string, file?: string) =>
+  `#${task}/${encodeURIComponent(person)}${file ? `/${encodeURIComponent(file)}` : ""}`;
 export const addHref = (id: string) => `#add/${encodeURIComponent(id)}`;
 export const assignHref = (id: string) => `#add/file/${encodeURIComponent(id)}`;
 export const jobFor = (file: GenomeFile, jobs: ReadonlyMap<string, Job>) =>

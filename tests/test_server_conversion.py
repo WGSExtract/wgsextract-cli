@@ -6,6 +6,7 @@ import os
 import subprocess
 from contextlib import ExitStack
 from pathlib import Path
+from urllib.parse import urlencode
 from uuid import uuid4
 
 import pytest
@@ -14,6 +15,7 @@ from tests.htslib_helpers import needs_htslib, sam_to_bam, write_fasta
 from tests.server_data import fake_data as fake_data
 from tests.server_data import slow_coverage as slow_coverage
 from tests.server_helpers import _serve
+from tests.server_helpers import work as work
 from wgsextract_cli.api import CancelToken
 from wgsextract_cli.api._server_bam import RemoveSourceParams, remove_source
 from wgsextract_cli.core.dependencies import get_tool_path
@@ -21,6 +23,64 @@ from wgsextract_cli.core.execution_context import bound
 from wgsextract_cli.core.utils import run_command
 
 pytestmark = [needs_htslib, pytest.mark.shared_fake_data]
+
+
+def test_1992_saved_conversion_matches_the_current_source_after_restart(
+    tmp_path: Path, work: Path
+) -> None:
+    ref = write_fasta(work / "reference.fa", {"chr1": "A" * 200})
+    people = work / "mygenomes"
+    alice = people / "Alice"
+    bob = people / "Bob"
+    alice.mkdir(parents=True)
+    bob.mkdir()
+    original = Path(
+        sam_to_bam(
+            [
+                "@HD\tVN:1.6\tSO:coordinate",
+                "@SQ\tSN:chr1\tLN:200",
+                "read\t0\tchr1\t11\t60\t5M\t*\t0\t0\tAAAAA\tIIIII",
+            ],
+            alice / "same.bam",
+        )
+    )
+    other = bob / original.name
+    other.write_bytes(original.read_bytes())
+
+    def route(source: Path) -> str:
+        return f"/jobs?{urlencode({'source': str(source)})}"
+
+    with _serve(tmp_path, [work]) as http:
+        status, queued = http.request(
+            "POST",
+            "/ops/bam/to-cram",
+            {
+                "input": str(original),
+                "ref": str(ref),
+                "outdir": str(alice / "WGSEv6" / "convert-run"),
+            },
+        )
+        assert status == 202
+        job_id = queued["id"]
+        _, result = http.request("GET", f"/jobs/{job_id}?wait=30")
+        assert result["status"] == "succeeded", result
+        output = Path(result["result"]["outputs"][0]["path"])
+        _, found = http.request("GET", route(original))
+        assert [job["id"] for job in found["jobs"]] == [job_id]
+        _, library = http.request("GET", "/library")
+        people_names = {person["name"] for person in library["people"]}
+        assert people_names == {"Alice", "Bob"}
+
+    with _serve(tmp_path, [work]) as http:
+        _, found = http.request("GET", route(original))
+        assert [job["id"] for job in found["jobs"]] == [job_id]
+        assert http.request("GET", route(other)) == (200, {"jobs": []})
+        assert http.request("GET", route(tmp_path / "outside.bam"))[0] == 403
+        output.rename(output.with_suffix(".missing"))
+        assert http.request("GET", route(original)) == (200, {"jobs": []})
+        output.with_suffix(".missing").rename(output)
+        original.write_bytes(b"replacement")
+        assert http.request("GET", route(original)) == (200, {"jobs": []})
 
 
 def test_1992_guided_convert_runs_offline_without_replacing_its_source(
