@@ -7,9 +7,11 @@
   import type { createBatchRun } from "../../batch/run.svelte.ts";
   import GenomeTable from "../../GenomeTable.svelte";
   import { ancestrySource, lineageOptions, supportsLineage } from "../../guided/ancestry.ts";
-  import { useSavedResults, resultFor } from "../../guided/saved-results.svelte.ts";
+  import { useSavedResults, type SavedResult } from "../../guided/saved-results.svelte.ts";
   import type { Job } from "../../jobs/api.ts";
-  import { bytes } from "../../jobs/format.ts";
+  import { bytes, jobHref } from "../../jobs/format.ts";
+  import { historicYResultNotice, yResultForceNote } from "../../sample-sex.ts";
+  import { preferredLineage, type LineageSummary } from "../../y-result.ts";
   import { diskSize, volumeName, type Disk, type GenomeFile, type JobUpdate, type Person } from "../../library.ts";
   import { text } from "../../strings.ts";
   import type { OpenViewer } from "../access/viewer.ts";
@@ -34,14 +36,24 @@
   )), () => historyRevision, () => installed);
   let details = $state(false);
 
-  function lineage(person: Person, line: "y" | "mt") {
+  function lineage(person: Person, line: "y" | "mt"): LineageSummary | undefined {
     const operation = lineageOptions.find(({ key }) => key === line)?.op;
     if (!operation) return;
-    for (const { path, status } of person.files) {
+    const candidates: { job: SavedResult; file: GenomeFile }[] = [];
+    let checking = false;
+    for (const file of person.files) {
+      const { path, status } = file;
       if (status !== "ready" || !path || !supportsLineage(path, line)) continue;
-      const value = resultFor(history.forSource(path), operation)?.result?.metrics?.haplogroup;
-      if (typeof value === "string" && value.trim()) return value;
+      const lookup = history.forSource(path);
+      if (lookup.state === "ready") candidates.push(...lookup.jobs.filter(({ op }) => op === operation).map((job) => ({ job, file })));
+      else if (lookup.state === "checking") checking = true;
     }
+    const saved = preferredLineage(candidates, person, checking);
+    if (!saved) return;
+    const notice = historicYResultNotice(saved.job, person, saved.file);
+    if (notice) return { notice, href: jobHref(saved.job.id) };
+    const value = saved.job.result?.metrics?.haplogroup;
+    if (typeof value === "string") return { value, note: yResultForceNote(saved.job) };
   }
 
   function diskBudget(disk: Disk) {
@@ -90,7 +102,7 @@
     <BatchAnalysisPicker {people} {jobs} {outputRoot} busy={batch.busy} reserved={batch.isReserved} confirm={confirmAnalysis} />
   {/if}
   {#if batch.outcomes.length}
-    <BatchOutcomes outcomes={batch.outcomes} succeeded={batch.succeeded}>
+    <BatchOutcomes outcomes={batch.outcomes} succeeded={batch.succeeded} {people}>
       {#snippet action(outcome)}
         {@const file = !outcome.item.resultHref && needsFix.find((file) => repairKey(file) === outcome.item.sourceKey)}
         {#if file && outcome.state === "failed"}

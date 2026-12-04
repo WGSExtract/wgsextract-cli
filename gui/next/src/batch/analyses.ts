@@ -3,6 +3,7 @@ import { acceptsDna, dnaRequest, defaultDnaOptions } from "../guided/dna-test.ts
 import { localPath } from "../guided/operations.ts";
 import { jobHref } from "../jobs/format.ts";
 import { orderPeople, type GenomeFile, type Person } from "../library.ts";
+import { yDnaEligibility } from "../sample-sex.ts";
 import { repairKey } from "../routes/library/repair-plan.ts";
 import { batchText as t } from "./strings.ts";
 import type { Estimate } from "../tools/api.ts";
@@ -15,7 +16,6 @@ interface Analysis {
   accepts: (file: GenomeFile, path: string) => boolean;
   needsIndex?: boolean;
   preferKnownBuild?: boolean;
-  yOnly?: boolean;
   localDataNote?: string;
   ancestryPanel?: boolean;
   needsFasta: (path: string) => boolean;
@@ -36,7 +36,7 @@ export const analyses: readonly Analysis[] = [
     needsIndex: true, ancestryPanel: true, needsFasta: isAlignment, params: offline, resultHref: jobHref },
   { op: "lineage/mt-haplogroup", title: t.mt, accepts: lineage("mt"), needsIndex: true,
     needsFasta: isAlignment, localDataNote: t.mtData, params: offline, resultHref: jobHref },
-  { op: "lineage/y-haplogroup", title: t.y, accepts: lineage("y"), needsIndex: true, yOnly: true,
+  { op: "lineage/y-haplogroup", title: t.y, accepts: lineage("y"), needsIndex: true,
     needsFasta: (path) => !/\.bam$/i.test(path), localDataNote: t.yData, params: offline, resultHref: jobHref },
   { op: "info/coverage-sample", title: t.coverage, accepts: alignment, needsIndex: true, preferKnownBuild: true,
     needsFasta: isCram, params: info, resultHref: jobHref },
@@ -46,19 +46,17 @@ export const analyses: readonly Analysis[] = [
     resultHref: jobHref },
 ];
 
-const female = (sex?: string) => /^(female|f|xx)$/i.test(sex?.trim() ?? "");
-const male = (sex?: string) => /^(male|m|xy)$/i.test(sex?.trim() ?? "");
-const ineligiblePerson = (analysis: Analysis, person: Person) => analysis.yOnly && person.files.some(({ sex }) => female(sex));
-
 function sourceProblem(analysis: Analysis, file: GenomeFile, path: string) {
   if (!localPath(path) || !analysis.accepts(file, path) || file.status === "being_made") return t.noCompatible;
+  const yBlocked = yDnaEligibility(analysis.op, file).blocked;
+  if (yBlocked) return yBlocked;
   if (file.readiness?.variant_problem) return file.readiness.variant_problem;
   if (analysis.needsIndex && isAlignment(path) && file.readiness?.index === "missing") return t.needsIndex;
 }
 
 export function currentAnalysisSource(analysis: Analysis, person: Person, item: BatchItem) {
   const input = item.eligibility.kind === "eligible" && item.eligibility.params.input;
-  return !person.removed && !ineligiblePerson(analysis, person) && typeof input === "string" &&
+  return !person.removed && typeof input === "string" &&
     person.files.some((file) => (file.location ?? file.path) === input && repairKey(file) === item.sourceKey &&
       !sourceProblem(analysis, file, input));
 }
@@ -70,9 +68,6 @@ function rank(file: GenomeFile, path: string) {
 export function analysisPeople(analysis: Analysis, people: Person[]) {
   return orderPeople(people.filter(({ removed }) => !removed)).map((person) => {
     let reason: string = person.files.length ? t.noCompatible : t.noFiles;
-    if (ineligiblePerson(analysis, person)) {
-      return { person, reason: t.yFemale };
-    }
     const compatible = person.files.flatMap((file) => {
       const path = file.location ?? file.path;
       if (!path) return [];
@@ -87,7 +82,7 @@ export function analysisPeople(analysis: Analysis, people: Person[]) {
       || (analysis.preferKnownBuild ? Number(!!b.file.build) - Number(!!a.file.build) : 0)
       || a.name.localeCompare(b.name) || a.file.id.localeCompare(b.file.id));
     const source = compatible[0];
-    return { person, source, reason, warning: source && analysis.yOnly && !male(source.file.sex) ? t.yUnknown : undefined };
+    return { person, source, reason, warning: source && yDnaEligibility(analysis.op, source.file).unknown ? t.yUnknown : undefined };
   });
 }
 

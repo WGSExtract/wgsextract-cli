@@ -2,15 +2,18 @@
   import { untrack, type Snippet } from "svelte";
   import { SvelteMap } from "svelte/reactivity";
   import { jobHref } from "../jobs/format.ts";
+  import type { Person } from "../library.ts";
+  import { historicYResultNotice, yResultForceNote, type YResultJob } from "../sample-sex.ts";
+  import YHaplogroup from "../components/YHaplogroup.svelte";
   import { resultHeadline } from "../jobs/result-headline.ts";
   import { lookupJob } from "../tools/api.ts";
   import type { BatchOutcome } from "./run.svelte.ts";
   import { batchText as t } from "./strings.ts";
 
-  let { outcomes, succeeded, action }: { outcomes: BatchOutcome[]; succeeded: number; action?: Snippet<[BatchOutcome]> } = $props();
+  let { outcomes, succeeded, people, action }: { outcomes: BatchOutcome[]; succeeded: number; people: Person[]; action?: Snippet<[BatchOutcome]> } = $props();
   const wording = { waiting: "Checking", queued: "Queued", running: "Running", succeeded: "Finished", failed: "Couldn't finish",
     uncertain: "Submission unconfirmed", cancelled: t.cancelled };
-  const headlines = new SvelteMap<string, string | undefined>();
+  const reports = new SvelteMap<string, { headline?: string; yCall?: string; job?: YResultJob }>();
   let expanded = $state(false);
   $effect(() => {
     if (!expanded) return;
@@ -19,12 +22,15 @@
     void (async () => {
       for (const { jobId, job } of finished) {
         if (controller.signal.aborted) return;
-        if (!jobId || untrack(() => headlines.has(jobId))) continue;
+        if (!jobId || untrack(() => reports.has(jobId))) continue;
         const headline = resultHeadline(job);
         const saved = headline ? undefined : await lookupJob(jobId,
           AbortSignal.any([controller.signal, AbortSignal.timeout(10_000)])).catch(() => undefined);
         if (!controller.signal.aborted && (headline || (saved?.id === jobId && saved.op === job?.op && saved.status === "succeeded"))) {
-          headlines.set(jobId, headline ?? resultHeadline(saved));
+          const result = headline ? job : saved;
+          const metrics = result?.result?.metrics;
+          const yCall = job?.op === "lineage/y-haplogroup" && typeof metrics?.haplogroup === "string" ? metrics.haplogroup : undefined;
+          reports.set(jobId, { headline: headline ?? resultHeadline(saved), yCall, job: result });
         }
       }
     })();
@@ -36,18 +42,27 @@
   <summary>Batch results · {succeeded} of {outcomes.length} finished</summary>
   <ul>
     {#each outcomes as outcome (outcome.item.id)}
+      {@const report = outcome.jobId ? reports.get(outcome.jobId) : undefined}
+      {@const person = people.find(({ id }) => id === outcome.item.person?.id)}
+      {@const job = report?.job ?? outcome.job}
+      {@const input = outcome.item.eligibility.kind === "eligible" ? outcome.item.eligibility.params.input : undefined}
+      {@const file = typeof input === "string" ? person?.files.find((entry) => (entry.location ?? entry.path) === input) : undefined}
+      {@const historic = outcome.state === "succeeded" && job && historicYResultNotice(job, person, file)}
       <li>
         <div>
           <strong class="filename">{outcome.item.label}</strong>
           <div>{outcome.item.person ? `${outcome.item.person.name} · ` : ""}{wording[outcome.state]}</div>
-          {#if outcome.state === "succeeded" && outcome.jobId && headlines.get(outcome.jobId)}
-            <div><bdi>{headlines.get(outcome.jobId)}</bdi></div>
+          {#if historic}
+            <div>{historic}</div>
+          {:else if outcome.state === "succeeded" && report}
+            {#if report.yCall}<YHaplogroup value={report.yCall} note={yResultForceNote(job)} />
+            {:else if report.headline}<div><bdi>{report.headline}</bdi></div>{/if}
           {/if}
           {#if outcome.reason}<div>{outcome.reason}</div>{/if}
         </div>
         {#if outcome.jobId}
           {@const result = outcome.state === "succeeded" && outcome.item.resultHref}
-          <a href={result ? result(outcome.jobId) : jobHref(outcome.jobId)}>{result ? t.viewResult : "View job"}</a>
+          <a href={result ? result(outcome.jobId) : jobHref(outcome.jobId)}>{historic ? "View anyway" : result ? t.viewResult : "View job"}</a>
         {/if}
         {@render action?.(outcome)}
       </li>

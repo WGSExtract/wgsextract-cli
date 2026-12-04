@@ -543,6 +543,17 @@ def test_929_job_projections_preserve_omission_and_extension_data(full: bool) ->
     validate(job.summary(), "JobSummary")
 
 
+def test_2102_compact_y_job_keeps_force_without_other_job_parameters() -> None:
+    job = Job(
+        "example", "lineage/y-haplogroup", "job", {"input": "sample.bam", "force": True}
+    )
+    for saved in (job, job.snapshot()):
+        compact = saved.view()
+        validate(compact, "Job")
+        assert compact["y_sex_override"] is True
+        assert "params" not in compact
+
+
 @pytest.mark.parametrize("field", ["kind", "message"])
 def test_989_job_error_known_fields_remain_strings(field: str) -> None:
     schema = json.loads(

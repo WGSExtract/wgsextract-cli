@@ -3,6 +3,9 @@
   import AncestryBar from "../../guided/AncestryBar.svelte";
   import type { SavedResult } from "../../guided/saved-results.svelte.ts";
   import type { GenomeFile, Person } from "../../library.ts";
+  import { historicYResultNotice, maternalTool, yDnaEligibility, yResultForceNote } from "../../sample-sex.ts";
+  import { preferredLineage } from "../../y-result.ts";
+  import YHaplogroup from "../../components/YHaplogroup.svelte";
   import { jobHref } from "../../jobs/format.ts";
   import { guidedFileHref, lineageEvidence } from "./model.ts";
 
@@ -14,6 +17,7 @@
   const proportions = $derived(results.find(({ job }) => job.op === "qc/ancestry"));
   const rows = $derived(ancestryRows(proportions?.job.result?.metrics ?? {}, 7));
   const lineageSource = $derived(sources.find((file) => file.path && supportsLineage(file.path, "y")));
+  const yBlocked = $derived(yDnaEligibility("lineage/y-haplogroup", lineageSource).blocked);
   const savedOnly = $derived(proportions && !sources.includes(proportions.file));
   const proportionsHref = $derived(savedOnly && proportions ? jobHref(proportions.job.id)
     : sources.length ? guidedFileHref("ancestry", person.id, (proportions?.file ?? sources[0]).id) : undefined);
@@ -29,20 +33,30 @@
   {:else}
     <dl class="sheet lineage">
       {#each lineageOptions as line (line.op)}
-        {@const entry = results.find(({ file, job }) => job.op === line.op && file.path && supportsLineage(file.path, line.key))}
+        {@const entry = preferredLineage(results.filter(({ file, job }) => job.op === line.op && file.path
+          && supportsLineage(file.path, line.key)), person, loading)}
         {@const haplogroup = entry?.job.result?.metrics?.haplogroup}
+        {@const historic = entry && historicYResultNotice(entry.job, person, entry.file)}
         <div>
           <dt><span class="line-dot" class:paternal={line.key === "y"}></span><strong>{line.title}</strong> {line.description}</dt>
-          {#if entry && typeof haplogroup === "string" && haplogroup}
+          {#if entry && historic}
+            <dd>{historic} <a href={jobHref(entry.job.id)}>View anyway</a></dd>
+          {:else if entry && typeof haplogroup === "string" && haplogroup}
             {@const evidence = [reportedTree(entry.job.result?.details), ...lineageEvidence(entry.job.result?.metrics, line.score)].filter(Boolean).join(" · ")}
-            <dd><strong class:lineage-y={line.key === "y"} class:lineage-mt={line.key === "mt"}>{haplogroup}</strong>
+            <dd>{#if line.key === "y"}<YHaplogroup value={haplogroup} note={yResultForceNote(entry.job)} />
+              {:else}<strong class="lineage-mt">{haplogroup}</strong>{/if}
               <small>From <a href={sources.includes(entry.file) ? guidedFileHref("ancestry", person.id, entry.file.id) : jobHref(entry.job.id)}>{entry.file.name}</a></small>
               {#if evidence}<small>{evidence}</small>{/if}
             </dd>
+          {:else if line.key === "y" && yBlocked}
+            <dd>Y-DNA analysis is unavailable.</dd>
           {:else if sources.some((file) => file.path && supportsLineage(file.path, line.key))}
             <dd>{loading ? "Looking for saved results…" : unavailable ? "No result confirmed." : "No saved result."}</dd>
           {:else}
             <dd>Needs a BAM, CRAM or VCF.</dd>
+          {/if}
+          {#if line.key === "y" && yBlocked}
+            <dd>{#if !historic}{yBlocked} {/if}{#if lineageSource}<a href={maternalTool(person.id, lineageSource.id)}>Use mtDNA instead</a>{/if}</dd>
           {/if}
         </div>
       {/each}

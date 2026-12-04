@@ -1,6 +1,25 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { ancestryRows, ancestrySource, reportedPopulations, reportedYMarkerCount, runFolder, supportsLineage } from "../src/guided/ancestry.ts";
+import type { GenomeFile, Person } from "../src/library.ts";
+import { historicYResultNotice, yResultForceNote } from "../src/sample-sex.ts";
+import { preferredLineage } from "../src/y-result.ts";
+
+test("#2102: archived lineage prefers an attributable result and distinguishes a forced run from a female source", () => {
+  const person: Person = { id: "fixture", name: "Fixture", files: [] };
+  const file: GenomeFile = { id: "reads", name: "reads.bam", tag: "BAM", size_gb: 1, status: "ready",
+    y_sex_evidence: { value: "Female", method: "chrX/chrY depth", confidence: "medium", declared: false },
+  };
+  const job = { op: "lineage/y-haplogroup", result: { metrics: { haplogroup: "R1b-L21" } } };
+  const questionable = { job, file };
+  const forced = { job: { ...job, params: { force: true } }, file };
+  assert.match(historicYResultNotice(job, person, file) ?? "", /Not meaningful/);
+  assert.equal(preferredLineage([questionable], person, true), undefined);
+  assert.equal(preferredLineage([questionable], person), questionable);
+  assert.equal(preferredLineage([questionable, forced], person), forced);
+  assert.equal(historicYResultNotice(forced.job, person, file), undefined);
+  assert.equal(yResultForceNote(forced.job), "Run with Force (sex check overridden)");
+});
 
 test("registered RAW kits are selectable without offering haplogroups", () => {
   const kit = "/data/DNA-test.RAW.gz";

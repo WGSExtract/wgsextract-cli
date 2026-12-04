@@ -19,6 +19,7 @@ from typing import TYPE_CHECKING, Any
 from wgsextract_cli.core.paths import absolute_path
 from wgsextract_cli.core.ref_library.assets import reference_library_of
 from wgsextract_cli.core.utils import WGSExtractError
+from wgsextract_cli.core.y_lineage_gate import Y_LINEAGE_COMMANDS
 
 from .download_jobs import is_download
 from .transport import Job as JobView
@@ -168,8 +169,7 @@ class Job:
             "status": self.status,
             "created": self.created,
         }
-        if full:
-            data["params"] = self.params
+        data["params"] = self.params
         if self.is_download:
             data["lane"] = "download"
         if self.started is not None:
@@ -368,7 +368,13 @@ def _repair_hint(op: str, error: JobError) -> JobError:
 
 def _compact_view(data: JobView) -> JobView:
     data = data.copy()
-    data.pop("params", None)
+    params = data.pop("params", None)
+    if (
+        data["op"].replace("/", " ") in Y_LINEAGE_COMMANDS
+        and params
+        and params.get("force") is True
+    ):
+        data["y_sex_override"] = True
     if "result" in data:
         data["result"] = {
             k: v

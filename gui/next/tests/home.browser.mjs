@@ -18,7 +18,7 @@ const fileId = "b".repeat(64);
 const personPage = `/next/#person/${personId}`;
 const fixtureLocation = "/fixture/sample/fixture.cram";
 
-test("#1993: Library batch analysis checks the best files, confirms once and links three outcomes", { timeout: 60_000 }, async (t) => {
+test("#2102: Library batch analysis shares Y eligibility, checks the best files, and links outcomes", { timeout: 60_000 }, async (t) => {
   const url = await startPreview(t);
   const browser = await openBrowser(t);
   const page = await browser.newPage({ viewport: { width: 1400, height: 900 } });
@@ -26,7 +26,8 @@ test("#1993: Library batch analysis checks the best files, confirms once and lin
   const op = "info/coverage-sample";
   const file = (id, kind, index = "present", sex) => ({
     id, name: `${id}.${kind.toLowerCase()}`, kind, location: `/fixture/${id}.${kind.toLowerCase()}`,
-    status: "ready", generation: "initial", readiness: { index }, sex, size_bytes: 400,
+    status: "ready", generation: "initial", readiness: { index }, size_bytes: 400,
+    ...(sex ? { y_sex_evidence: { value: sex, confidence: "high", method: "declared", declared: true } } : {}),
   });
   const people = [
     { id: "alex", name: "Alex", files: [file("alex", "BAM")] },
@@ -69,7 +70,7 @@ test("#1993: Library batch analysis checks the best files, confirms once and lin
   await page.getByRole("button", { name: "Run for several people…" }).click();
   await page.getByLabel("Analysis", { exact: true }).selectOption("lineage/y-haplogroup");
   assert.equal(await page.getByRole("checkbox", { name: "Helen" }).isDisabled(), true);
-  await page.getByText(/recorded as female/).waitFor();
+  await page.getByText(/No Y chromosome detected \(female, declared\)/).waitFor();
   await page.getByText(/Sex is unknown/).first().waitFor();
   await page.getByLabel("Analysis", { exact: true }).selectOption(op);
   const disabled = page.getByRole("checkbox", { name: "Helen" });

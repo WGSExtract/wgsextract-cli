@@ -437,6 +437,33 @@
         "file_version"
       ]
     },
+    "LibrarySex": {
+      "type": "object",
+      "properties": {
+        "value": {
+          "type": "string"
+        },
+        "method": {
+          "type": "string"
+        },
+        "confidence": {
+          "enum": [
+            "high",
+            "medium",
+            "low"
+          ]
+        },
+        "declared": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "value",
+        "method",
+        "confidence",
+        "declared"
+      ]
+    },
     "LibraryFile": {
       "type": "object",
       "properties": {
@@ -482,6 +509,21 @@
         },
         "sex": {
           "type": "string"
+        },
+        "sex_evidence": {
+          "$ref": "#/$defs/LibrarySex"
+        },
+        "y_sex_evidence": {
+          "$ref": "#/$defs/LibrarySex"
+        },
+        "observed_sex": {
+          "$ref": "#/$defs/LibrarySex"
+        },
+        "sex_pending": {
+          "type": "boolean"
+        },
+        "sex_refreshing": {
+          "type": "boolean"
         },
         "caller": {
           "type": "string"
@@ -563,6 +605,9 @@
         },
         "location": {
           "type": "string"
+        },
+        "sex_evidence": {
+          "$ref": "#/$defs/LibrarySex"
         }
       },
       "required": [
@@ -1435,6 +1480,9 @@
         "params": {
           "type": "object",
           "additionalProperties": {}
+        },
+        "y_sex_override": {
+          "const": true
         },
         "rerun_of": {
           "type": "string"

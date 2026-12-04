@@ -3,6 +3,7 @@ import type { Job } from "../jobs/api.ts";
 import { bytes, duration } from "../jobs/format.ts";
 import type { DownloadConsent } from "../jobs/consent.ts";
 import { downloadReference, type DownloadSelection } from "../references/api.ts";
+import { historicYResultNotice, yDnaOperations, type YResultJob } from "../sample-sex.ts";
 import { describe, estimate, newJobId, type Estimate } from "../tools/api.ts";
 import { analysisItem, analyses, analysisOutput, analysisTotals, currentResult, missingGenome, type AnalysisChoice } from "./analyses.ts";
 import { downloadDisclosure } from "./consent.ts";
@@ -109,15 +110,16 @@ export async function reviewAnalyses(analysis: Analysis, choices: AnalysisChoice
   if (!rerun) {
     const candidates = jobs.filter((job) => job.status === "succeeded" && job.op === analysis.op)
       .sort((a, b) => (b.finished ?? b.created).localeCompare(a.finished ?? a.created));
-    const remaining = new Map(selected.map(({ item, eligibility }) => [eligibility.params.input, item]));
+    const remaining = new Map(selected.map(({ item, choice, eligibility }) => [eligibility.params.input, { item, choice }]));
     for (const { id } of candidates) {
       signal.throwIfAborted();
       if (!remaining.size) break;
       try {
-        const job = await lookup<{ params?: { input?: string } }>(`/v1/jobs/${encodeURIComponent(id)}?full=1`, signal);
+        const job = await lookup<YResultJob & { params?: { input?: string } }>(`/v1/jobs/${encodeURIComponent(id)}?full=1`, signal);
         const input = job.params?.input;
-        const item = input && remaining.get(input);
-        if (!item) continue;
+        const chosen = input && remaining.get(input);
+        if (!chosen || historicYResultNotice(job, chosen.choice.person, chosen.choice.source?.file)) continue;
+        const { item } = chosen;
         const receipt = await lookup<Receipt>(`/api/next/jobs/${encodeURIComponent(id)}/current`, signal);
         if (currentResult(item, receipt, schema.params)) {
           existing.set(item.id, id);
@@ -158,7 +160,9 @@ export async function reviewAnalyses(analysis: Analysis, choices: AnalysisChoice
       transfers = (await Promise.all(needs.map(review))).filter((entry) => entry !== undefined);
     } catch (error) { return blocked(error instanceof BlockedDownload ? error.message : t.missingData); }
     return {
-      item: { ...item, eligibility: {
+      item: { ...item, warning: yDnaOperations.has(analysis.op)
+        ? check.diagnostics.find(({ code }) => code === "y_sex_unknown")?.message : item.warning,
+        eligibility: {
         ...eligibility, params, jobId, query: schema.kind === "query",
         prepare: transfers.length ? (control) => prepareDownloads(transfers, control) : undefined,
       } },

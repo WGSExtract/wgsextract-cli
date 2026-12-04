@@ -5,6 +5,7 @@
   import Preflight from "./Preflight.svelte";
   import JobReceipt from "./JobReceipt.svelte";
   import { ApiError, describe, estimate, lookupJob, newJobId, start, system, type Capabilities, type Description, type Estimate } from "./api.ts";
+  import { maternalTool, yDnaEligibility } from "../sample-sex.ts";
   import { compatibleFile, libraryChoices, primaryInputs, repairDraft, repairTarget, sourcePath } from "./context.ts";
   import { estimateSummary } from "./estimates.ts";
   import type { Library } from "../library.ts";
@@ -124,10 +125,9 @@
       && compatibleFile(entry.file, op, "r2")) : []);
   const validation = $derived(operation && prepareCheck(operation));
   const nonlocalDraft = $derived(validation?.paths.some((path) => !localPath(path)));
-  const yOnly = $derived(["lineage/y-str", "lineage/y-haplogroup", "extract/ydna-bam", "extract/ydna-vcf"].includes(op));
-  const blocked = $derived(yOnly && libraryChoices(library, null).some(({ file }) =>
-    file.sex?.toLowerCase() === "female" && validation?.paths.includes(sourcePath(file) ?? ""))
-    ? "This file’s recorded sex blocks this Y-DNA tool. Choose a different input." : "");
+  const ySource = $derived(libraryChoices(library, null).find(({ file }) => sourcePath(file) === validation?.params.input));
+  const eligibility = $derived(yDnaEligibility(op, ySource?.file, drafts.force === true));
+  const blocked = $derived(eligibility.blocked);
   const blockingDiagnostic = $derived(plan?.diagnostics.find(({ severity }) => severity === "error"));
   const fix = $derived(blockingDiagnostic && repairTarget(blockingDiagnostic, op));
   const incomplete = $derived(validation && Object.values(validation.problems)[0]);
@@ -589,11 +589,20 @@
       </details>
     {/if}
     <div bind:this={preflightPanel} tabindex="-1">
+      {#if blocked}
+        <aside class="notice" role="status">
+          <div><strong>Y-DNA analysis is unavailable</strong><p>{blocked}</p></div>
+          <a class="ui-button" data-size="small" href={maternalTool(ySource?.person, ySource?.file.id)}>Use mtDNA instead</a>
+        </aside>
+      {:else if eligibility.warning && !plan?.diagnostics.some(({ code }) => code === "y_sex_forced")}
+        <p role="status">{eligibility.warning}</p>
+      {/if}
       <Preflight {plan} {hardware} {operation} {blockingDiagnostic} />
     </div>
     <section class="sticky-actions actionbar" aria-label="Tool actions">
       {#if job}
-        {#key job}<ToolRunStrip id={job} {op} {output} api={jobsApi} again={runAgain} edit={editInputs} />{/key}
+        {#key job}<ToolRunStrip id={job} {op} {output} api={jobsApi} again={runAgain} edit={editInputs}
+          person={library?.people.find(({ id }) => id === ySource?.person)} file={ySource?.file} />{/key}
       {:else}
         <div class="action-summary">
           <strong role="status">{phase === "starting" ? "Starting…" : checking ? "Checking…"

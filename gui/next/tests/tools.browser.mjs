@@ -118,7 +118,8 @@ const ready = { ready: true, steps: [], diagnostics: [], uncertainty: [] };
 async function coverageFixture(page) {
   await page.route("**/v1/library", (route) => route.fulfill({ json: {
     people: [{ id: "example", name: "Example", files: [
-      { id: "reads", name: "reads.bam", kind: "BAM", location: "/allowed/reads.bam", sex: "Female", status: "ready", size_bytes: 4096 },
+      { id: "reads", name: "reads.bam", kind: "BAM", location: "/allowed/reads.bam", status: "ready", size_bytes: 4096,
+        y_sex_evidence: { value: "Female", method: "declared", confidence: "high", declared: true } },
     ] }], unassigned: [],
   } }));
   await page.route("**/v1/ops", (route) => route.fulfill({ json: { ops: [
@@ -191,7 +192,7 @@ test("#1993: a prefilled tool checks offline, debounces edits and ignores a stal
   assert.deepEqual(submissions, []);
   await strip.getByRole("button", { name: "Recheck" }).waitFor();
   await page.goto(`${url}/next/#tools/y-str?person=example&file=reads`);
-  await strip.getByText(/recorded sex blocks this Y-DNA tool/).waitFor();
+  await strip.getByText(/No Y chromosome detected/).waitFor();
   await page.clock.runFor(450);
   assert.equal(estimateCalls.length, 3);
 });

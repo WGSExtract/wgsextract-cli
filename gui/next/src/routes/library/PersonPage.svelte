@@ -13,6 +13,7 @@
   import { addHref, copyIds, derivedFiles, fileIssue, personJob, referenceHref, referenceIssue } from "./model.ts";
   import PersonAncestry from "./PersonAncestry.svelte";
   import PersonResults from "./PersonResults.svelte";
+  import PersonSex from "./PersonSex.svelte";
   import PersonSources from "./PersonSources.svelte";
   import PersonTasks from "./PersonTasks.svelte";
   import type { QuickFix } from "./repair-plan.ts";
@@ -62,6 +63,7 @@
     <h1>{person.name}</h1>
     <p>{[person.relationship, text.fileCount(files.length), ...sourceTypes].filter(Boolean).join(" · ")}</p>
     {#if person.note}<p>{person.note}</p>{/if}
+    <PersonSex {person} editable={Boolean(edit)} />
   </div>
   {#if edit}<button type="button" class="ui-button" data-kind="quiet" aria-label={text.editPerson} onclick={edit}><Ellipsis size={18} aria-hidden="true" /></button>{/if}
 </header>

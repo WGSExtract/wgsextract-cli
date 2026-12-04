@@ -1,4 +1,6 @@
 <script lang="ts">
+  import YHaplogroup from "./components/YHaplogroup.svelte";
+  import type { LineageSummary } from "./y-result.ts";
   import { User, Wrench } from "@lucide/svelte";
   import type { Job } from "./jobs/api.ts";
   import Status from "./components/Status.svelte";
@@ -18,7 +20,7 @@
     { people: Person[]; unassigned?: GenomeFile[]; inventory: GenomeFile[];
       progress: Record<string, JobUpdate>; jobs: ReadonlyMap<string, Job>;
       review: (files: GenomeFile[]) => void; unlist?: (file: GenomeFile) => void;
-      lineage?: (person: Person, line: "y" | "mt") => string | undefined; quickFix?: QuickFix; openViewer?: OpenViewer } = $props();
+      lineage?: (person: Person, line: "y" | "mt") => LineageSummary | undefined; quickFix?: QuickFix; openViewer?: OpenViewer } = $props();
   const firstAssignable = $derived(unassigned.find((file) => file.selection));
 </script>
 
@@ -91,8 +93,9 @@
               {#if person.relationship}<small>{person.relationship}</small>{/if}
               {#if paternal || maternal}
                 <div class="person-lineage">
-                  {#if paternal}<span>{text.paternal} <b class="lineage-y">{paternal}</b></span>{/if}
-                  {#if maternal}<span>{text.maternal} <b class="lineage-mt">{maternal}</b></span>{/if}
+                  {#if paternal?.notice}<span>{paternal.notice} <a href={paternal.href}>View anyway</a></span>
+                  {:else if paternal?.value}<div class="lineage-y">{text.paternal} <YHaplogroup value={paternal.value} note={paternal.note} /></div>{/if}
+                  {#if maternal?.value}<span>{text.maternal} <b class="lineage-mt">{maternal.value}</b></span>{/if}
                 </div>
               {/if}
               <div class="person-action"><PersonAction {person} {inventory} {jobs} {review} {quickFix} canEdit={!!unlist} /></div>

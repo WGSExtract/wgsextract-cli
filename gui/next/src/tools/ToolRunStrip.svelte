@@ -5,11 +5,15 @@
   import { resultHeadline } from "../jobs/result-headline.ts";
   import JobLog from "../jobs/JobLog.svelte";
   import Status from "../components/Status.svelte";
+  import YHaplogroup from "../components/YHaplogroup.svelte";
+  import type { GenomeFile, Person } from "../library.ts";
+  import { historicYResultNotice, yResultForceNote } from "../sample-sex.ts";
   import { lookupJob, type ToolJob } from "./api.ts";
   import { readerHref } from "./catalog.ts";
 
-  let { id, op, output, api, again, edit }: {
+  let { id, op, output, api, again, edit, person, file }: {
     id: string; op: string; output: string; api: JobsApi; again: () => void; edit: () => void;
+    person?: Person; file?: GenomeFile;
   } = $props();
   const scope = new AbortController();
   let current = $state<ToolJob>();
@@ -25,6 +29,9 @@
   const timeRunning = $derived(current && elapsed(current.started, current.finished ?? now));
   const measured = $derived(fraction(current?.progress));
   const summaryOutput = $derived(resultHeadline(current) ?? output);
+  const yCall = $derived(op === "lineage/y-haplogroup" ? current?.result?.metrics?.haplogroup : undefined);
+  const historic = $derived(current && historicYResultNotice(current, person, file));
+  const forceNote = $derived(yResultForceNote(current));
   const shortReason = $derived(current?.error?.message?.split(/\r?\n/)[0].slice(0, 180) || "");
   const stopped = $derived(current?.status === "cancelled");
   const interrupted = $derived(current?.status === "interrupted");
@@ -82,7 +89,9 @@
       <span>{output}</span>
     {:else if current.status === "succeeded"}
       <strong><Status tone="ready">Done</Status></strong>
-      <span>{summaryOutput}</span>
+      {#if historic}<span>{historic}</span>
+      {:else if typeof yCall === "string"}<YHaplogroup value={yCall} note={forceNote} />
+      {:else}<span>{summaryOutput}</span>{#if forceNote}<small>{forceNote}</small>{/if}{/if}
     {:else}
       <strong><Status tone={stopped ? "neutral" : "failed"}>{stopped ? "Stopped" : interrupted ? "Interrupted" : "Failed"}</Status></strong>
       <span>{shortReason || (stopped ? "The job was stopped." : "Open the log for details.")}</span>
@@ -107,7 +116,7 @@
   {:else if current.status === "succeeded"}
     <button class="ui-button" type="button" onclick={edit}>Edit inputs</button>
     <button class="ui-button" type="button" onclick={again}>Run again</button>
-    <a class="ui-button" data-kind="primary" href={readerHref(op, id) ?? jobHref(id)}>View result</a>
+    <a class="ui-button" data-kind="primary" href={readerHref(op, id) ?? jobHref(id)}>{historic ? "View anyway" : "View result"}</a>
   {:else}
     <button class="ui-button" type="button" onclick={edit}>Edit inputs</button>
     <button class="ui-button" type="button" onclick={() => { showLog = !showLog; }} aria-expanded={showLog}>{showLog ? "Hide log" : "View log"}</button>

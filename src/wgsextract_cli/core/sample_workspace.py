@@ -319,9 +319,11 @@ class SampleWorkspace:
                 return None
         return detected_fact(name, key, entry["fingerprint"], fact)
 
-    def detected_facts(self, name: str) -> list[Fact]:
+    def detected_facts(
+        self, name: str, *, doc: WorkspaceState | None = None
+    ) -> list[Fact]:
         """``name`` as detected from each file still as it was, newest first."""
-        doc = self._load()
+        doc = doc or self._load()
         found = [
             fact
             for key in doc.section("detected")
