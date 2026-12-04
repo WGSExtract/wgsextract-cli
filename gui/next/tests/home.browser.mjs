@@ -791,6 +791,64 @@ test("#2061: a sample-selected kit keeps its folder placement without inferred o
   }
 });
 
+async function openLibraryPerson(t, { people, unassigned = [], jobs }, id) {
+  const url = await startPreview(t);
+  const page = await (await openBrowser(t)).newPage();
+  await page.route("**/v1/library", (route) => route.fulfill({ json: { people, unassigned } }));
+  await page.route("**/v1/jobs?detail=1", (route) => route.fulfill({ json: { jobs } }));
+  await page.goto(`${url}/next/#person/${id}`);
+  return page;
+}
+
+test("#2091: reassigned kit and reads remain visible on their new owner’s person page", { timeout: 45_000 }, async (t) => {
+  const derived = { size_bytes: 4096, status: "ready", source_ids: ["original"], person_sources_complete: true };
+  const page = await openLibraryPerson(t, {
+    people: [
+      { id: "alice", name: "Alice", files: [{ id: "original", name: "alice.bam", kind: "BAM", size_bytes: 4096, status: "ready" }] },
+      { id: "bob", name: "Bob", files: [
+        { ...derived, id: "kit", name: "shared-kit.txt", kind: "RAW", job: "shared-export" },
+        { ...derived, id: "reads", name: "shared-reads.fastq.gz", kind: "FASTQ", job: "shared-reads" },
+      ] },
+    ],
+    jobs: [
+      { id: "shared-export", op: "microarray", status: "succeeded", created: "2026-01-01T10:00:00Z" },
+      { id: "shared-reads", op: "bam/unalign", status: "succeeded", created: "2026-01-01T10:00:00Z" },
+    ],
+  }, "bob");
+  await page.getByRole("listitem").getByText("shared-kit.txt", { exact: true }).waitFor();
+  await page.getByRole("listitem").getByText("shared-reads.fastq.gz", { exact: true }).waitFor();
+  await page.getByText("No results linked to these files yet.").waitFor();
+  await page.getByRole("navigation", { name: "WGS Extract" }).getByRole("link", { name: /^Alice\b/ }).click();
+  await page.getByRole("row").getByText("shared-kit.txt", { exact: true }).waitFor();
+});
+
+test("#2091: a reads-only person page links to an alignment saved elsewhere", { timeout: 45_000 }, async (t) => {
+  const page = await openLibraryPerson(t, {
+    people: [{ id: "alice", name: "Alice", files: [{ id: "reads", name: "reads.fastq.gz", kind: "FASTQ", size_bytes: 4096, status: "ready" }] }],
+    unassigned: [{ id: "alignment", name: "aligned.cram", kind: "CRAM", size_bytes: 4096, status: "ready",
+      source_ids: ["reads"], person_sources_complete: true, job: "align-reads" }],
+    jobs: [{ id: "align-reads", op: "align", status: "succeeded", created: "2026-01-01T10:00:00Z" }],
+  }, "alice");
+  await page.getByRole("listitem").getByText("reads.fastq.gz", { exact: true }).waitFor();
+  const alignment = page.getByRole("row").filter({ hasText: "aligned.cram" });
+  assert.equal(await alignment.getByRole("link", { name: "View result" }).getAttribute("href"), "#jobs/align-reads");
+});
+
+test("#2091: Estimate coverage points to the preferred realignment without a measurement", { timeout: 45_000 }, async (t) => {
+  const page = await openLibraryPerson(t, {
+    people: [{ id: "alice", name: "Alice", files: [
+      { id: "original", name: "original.bam", kind: "BAM", location: "/fixture/alice/original.bam",
+        size_bytes: 4096, status: "ready", depth: 30 },
+      { id: "aligned", name: "aligned.cram", kind: "CRAM", location: "/fixture/alice/aligned.cram",
+        size_bytes: 4096, status: "ready", source_ids: ["original"], person_sources_complete: true, job: "realign-reads" },
+    ] }],
+    jobs: [{ id: "realign-reads", op: "realign", status: "succeeded", created: "2026-01-01T10:00:00Z" }],
+  }, "alice");
+  await page.getByText("This verified realignment is the suggested input", { exact: false }).waitFor();
+  assert.equal(await page.getByRole("link", { name: "Estimate coverage" }).getAttribute("href"),
+    "#tools/coverage-sample?person=alice&file=aligned");
+});
+
 test("Person edits use the version opened, and removing needs confirmation (#1994)", { timeout: 45_000 }, async (t) => {
   const { discovery } = await realFixture(t);
   const url = await startPreview(t, ["--api", "real", "--server-json", discovery, "--library-edits"]);

@@ -13,13 +13,12 @@
   import ViewerButton from "../access/ViewerButton.svelte";
   import { libraryViewerEntry, viewerFormat, type OpenViewer } from "../access/viewer.ts";
   import { parentPath } from "./read-pairs.ts";
-  import { derivedFiles, lineageEvidence } from "./model.ts";
+  import { lineageEvidence } from "./model.ts";
 
-  let { person, inventory, jobs, saved, api, openViewer }: {
-    person: Person; inventory: GenomeFile[]; jobs: ReadonlyMap<string, Job>;
+  let { person, outputs, jobs, saved, api, openViewer }: {
+    person: Person; outputs: GenomeFile[]; jobs: ReadonlyMap<string, Job>;
     saved: { file: GenomeFile; job: SavedResult }[]; api?: JobsApi; openViewer?: OpenViewer;
   } = $props();
-  const outputs = $derived(derivedFiles(person, inventory).filter((file) => file.status === "ready"));
   function title(job: Pick<Job, "op">) {
     const format = conversions.find(({ op }) => job.op === op);
     return format ? `${format.label} conversion` : jobTitle(job);
@@ -50,7 +49,6 @@
     }
     for (const file of outputs) {
       const job = file.job ? jobs.get(file.job) : undefined;
-      if (job && job.status !== "succeeded") continue;
       const key = job?.id ?? file.id;
       const row = records.get(key) ?? { key, id: job?.id, title: job ? title(job) : file.tag, finished: job?.finished, files: new Set<string>(), sources: new Set<string>(), paths: new Set<string>() };
       row.files.add(file.name);
