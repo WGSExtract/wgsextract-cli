@@ -49,7 +49,7 @@
       <text x="18" y="378" class="dg-muted">HiFi: often 10–25 kb; ONT: tens of kb+</text>
       <text x="18" y="397" class="dg-muted">Schematic; lengths are not to scale.</text>
     </svg>
-    <figcaption>Paired-end reads leave the middle of each fragment unread. Long reads reach unique DNA on both sides of a repeat so it can be placed unambiguously.</figcaption>
+    <figcaption><strong>Illustration.</strong> Paired-end reads leave the middle of the fragment shown unread. Long reads can span a repeat and reach unique DNA on both sides.</figcaption>
   </figure>
   </section>
   <section class="v2-section" id="depth" tabindex="-1">
@@ -269,8 +269,9 @@
       <text x="324" y="414" class="dg-center dg-heading">→ evidence for heterozygous A/G</text>
       <text x="18" y="447" class="dg-muted">30× mean depth can still contain gaps.</text>
     </svg>
-    <figcaption>Half the reads here support G where the reference has A. Real calls also depend on base quality, mapping quality and other evidence.</figcaption>
+    <figcaption><strong>Illustration.</strong> Half the reads here support G where the reference has A. Real calls also depend on base quality, mapping quality and other evidence.</figcaption>
   </figure>
+    <p><strong>Try it:</strong> Open <a class="v2-link" href="#tools/coverage">Detailed Coverage</a> and choose an aligned file to check for low-depth regions.</p>
   </section>
   <section class="v2-section" id="quality" tabindex="-1">
     <SectionHeading anchor="quality" title="Base, mapping and genotype quality" />

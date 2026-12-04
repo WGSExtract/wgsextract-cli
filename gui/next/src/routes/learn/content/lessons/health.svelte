@@ -59,18 +59,22 @@
       <path d="M18 237 L702 237" class="dg-line"></path>
       <text x="18" y="268" class="dg-heading">Confirm clinically before acting</text>
     </svg>
-    <figcaption>Classification describes a variant in a clinical context. A qualified clinician can assess the evidence alongside your history before decisions about care.</figcaption>
+    <figcaption><strong>Illustration.</strong> Classification describes a variant in a clinical context. A qualified clinician can assess the evidence alongside your history before decisions about care.</figcaption>
   </figure>
-    <ExamplePanel id="review-stars-example" title="Example: review stars and read support">
-      <p>These are fictional records, not findings about a real person or variant.</p>
+    <ExamplePanel id="review-stars-example" title="Example: review stars and read support"
+      note="These records are fictional. Review stars describe how a classification was reviewed, not whether a variant is present in your reads."
+      disclosure="Compare review stars and evidence">
       <dl>
         <dt>Pathogenic · three stars · Condition A</dt>
         <dd>An expert panel reviewed the association with that condition. This does not confirm that your file contains the variant or that you have the condition.</dd>
         <dt>Conflicting classifications · one star · Condition B</dt>
         <dd>Submitters supplied criteria but disagreed. Check which condition and evidence each submission addressed before treating them as comparable.</dd>
         <dt>Alternate allele seen in 2 of 35 reads</dt>
-        <dd>This is a separate observation about how the variant was called. Check <a class="v2-link" href="#learn/variants/read-support-example">read support</a>; ClinVar stars cannot resolve a sequencing or mapping artifact.</dd>
+        <dd>This is evidence about how the variant was called. ClinVar stars cannot resolve a sequencing or mapping artifact.</dd>
       </dl>
+      {#snippet actions()}
+        <p>Compare the <a class="v2-link" href="#learn/variants/read-support-example">read support</a> examples before interpreting a call.</p>
+      {/snippet}
     </ExamplePanel>
   </section>
   <section class="v2-section" id="frequency" tabindex="-1">
@@ -97,7 +101,7 @@
   </section>
   <aside class="v2-sheet v2-sheet__pad v2-section" id="try-it" tabindex="-1">
     <SectionHeading anchor="try-it" title="Try it" />
-    <p>Open <a class="v2-link" href="#tools/clinvar">ClinVar</a> to annotate a VCF, or <a class="v2-link" href="#tools/report">Personal report</a> to see the inputs for a research report.</p>
+    <p>Open <a class="v2-link" href="#tools/annotate-vcf">Annotate a VCF</a> for a local file, or use <a class="v2-link" href="#tools/clinvar">ClinVar lookup</a> to check what public records are installed. <a class="v2-link" href="#tools/report">Personal report</a> shows the inputs for a research report.</p>
     <h2>Key terms</h2>
     <div class="v2-lesson__terms"><a class="v2-link" href="#learn/glossary/annotation">Annotation</a><a class="v2-link" href="#learn/glossary/vus">VUS</a><a class="v2-link" href="#learn/glossary/gnomad">gnomAD</a><a class="v2-link" href="#learn/glossary/acmg">ACMG</a><a class="v2-link" href="#learn/glossary/pgs">PGS</a></div>
     <h2>Further reading</h2>

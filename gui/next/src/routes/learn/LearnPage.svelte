@@ -9,6 +9,7 @@
   import { ChevronLeft, ChevronRight } from "@lucide/svelte";
   import Index from "./Index.svelte";
   import Glossary from "./Glossary.svelte";
+  import TermLink from "./TermLink.svelte";
   import { lessons } from "./content/lessons.ts";
   import { learnHref, lessonPage } from "./routes.ts";
   import { text } from "./text.ts";
@@ -135,20 +136,23 @@
 <div class="learn" bind:this={root}>
   {#if page === "index" || page === "glossary"}
     <Index />
-    <Glossary anchor={page === "glossary" ? anchor : undefined} bind:query={() => glossaryQuery, updateGlossaryQuery} />
+    <Glossary anchor={page === "glossary" ? anchor : undefined} showReturn={page === "glossary"}
+      bind:query={() => glossaryQuery, updateGlossaryQuery} />
     <nav class="v2-lesson__nav" aria-label={text.lessonNav}>
       <a class="v2-link" href="#library" rel="prev"><ChevronLeft size={14} aria-hidden="true" />Back to your library</a>
       <a class="v2-link" href={learnHref("dna")} rel="next">Start: DNA &amp; genomes<ChevronRight size={14} aria-hidden="true" /></a>
     </nav>
   {:else if lesson && Body}
-    <article>
+    <a class="learn-back" href={learnHref()} aria-label={text.backToLearn}>
+      <ChevronLeft size={16} aria-hidden="true" /><span>{text.title}</span>
+    </a>
+    <article class="learn-article">
       <header class="v2-head">
-        <div>
-          <a class="v2-link v2-small" href={learnHref()}>{text.title}</a>
+        <div class="v2-head__text">
           <h1 tabindex="-1">{lesson.title}</h1>
-          <p class="v2-head__sub">{lesson.intro}</p>
-          <p class="v2-small v2-muted">{text.exampleNote}</p>
+          <p class="v2-head__sub">{#each lesson.intro as part (part)}{#if typeof part === "string"}{part}{:else}<TermLink term={part[0]}>{part[1]}</TermLink>{/if}{/each}</p>
         </div>
+        <p class="learn-example-note v2-small v2-muted">{text.exampleNote}</p>
       </header>
       {#key page}
         <Body />

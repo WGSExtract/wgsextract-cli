@@ -30,6 +30,13 @@ test("Learn sections and glossary preserve reading position and never call publi
   await lessons.getByRole("link", { name: /DNA & genomes/ }).click();
   await page.getByRole("heading", { name: "DNA & genomes", exact: true }).waitFor();
   assert.equal(await page.getByRole("img", { name: "From a cell to DNA letters" }).count(), 1);
+  const backToLearn = page.getByRole("link", { name: "Back to Learn", exact: true });
+  await backToLearn.focus();
+  await page.keyboard.press("Enter");
+  await page.locator("h1:focus").filter({ hasText: "Understand your genome" }).waitFor();
+  await page.getByRole("heading", { name: "Glossary", exact: true }).waitFor();
+  await page.goBack();
+  await backToLearn.and(page.locator(":focus")).waitFor();
 
   const variant = page.locator("#variation").getByRole("link", { name: "variant", exact: true });
   await variant.scrollIntoViewIfNeeded();
@@ -123,12 +130,25 @@ test("Learn sections and glossary preserve reading position and never call publi
   await page.goForward();
   await page.waitForFunction(() => document.activeElement?.id === "review-stars-example");
   await waitForReadingPosition(page, readingTop);
+  const compareStars = page.getByText("Compare review stars and evidence", { exact: true });
+  const fictionalRecord = page.getByText("Pathogenic · three stars · Condition A", { exact: true });
+  await fictionalRecord.waitFor({ state: "hidden" });
+  await compareStars.focus();
+  await page.keyboard.press("Enter");
+  await fictionalRecord.waitFor();
   await page.getByRole("link", { name: "read support", exact: true }).click();
   await page.waitForFunction(() => document.activeElement?.id === "read-support-example");
+  await page.getByText("Compare read patterns", { exact: true }).click();
+  await page.getByText("Only one strand", { exact: true }).waitFor();
   await page.getByRole("link", { name: "Variant table", exact: true }).click();
   await page.getByRole("heading", { name: "Variant table", exact: true }).waitFor();
   await page.goBack();
   await page.waitForFunction(() => document.activeElement?.textContent === "Variant table");
+  const introVcf = page.locator("main header").getByRole("link", { name: "VCF", exact: true });
+  await introVcf.click();
+  await page.waitForFunction(() => document.activeElement?.id === "term-vcf");
+  await page.goBack();
+  await introVcf.and(page.locator(":focus")).waitFor();
 
   await page.goto(`${url}/next/#learn`);
   await page.getByRole("button", { name: "H600 Project wiki" }).click();
@@ -137,8 +157,12 @@ test("Learn sections and glossary preserve reading position and never call publi
 });
 
 async function scrollFurther(page) {
-  const initialTop = await page.evaluate(() => document.documentElement.scrollTop);
-  await page.mouse.wheel(0, 420);
+  const initialTop = await page.evaluate(() => {
+    const root = document.documentElement;
+    const top = root.scrollTop;
+    root.scrollTop += 420;
+    return top;
+  });
   await page.waitForFunction((top) => document.documentElement.scrollTop > top + 300, initialTop);
   return page.evaluate(() => document.documentElement.scrollTop);
 }
