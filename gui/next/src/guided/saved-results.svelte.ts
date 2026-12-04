@@ -1,9 +1,10 @@
 import { SvelteMap, SvelteSet } from "svelte/reactivity";
 import { request } from "./operations.ts";
 import { conversions } from "./convert.ts";
+import type { YResultJob } from "../sample-sex.ts";
 
 type Summary = { id: string; op: string; status: string };
-export type SavedResult = Summary & {
+export type SavedResult = Summary & YResultJob & {
   finished?: string;
   result?: {
     metrics?: Record<string, unknown>;

@@ -159,16 +159,17 @@ test("#2091: a missing index blocks new tasks, not verified saved lineage", { ti
   assert.equal(await page.locator("main").getByText("/private/alice", { exact: false }).count(), 0);
 });
 
-test("#2102: block the selected female source, preserve historic evidence, and honor Force", { timeout: 75_000 }, async (t) => {
+test("#2102: prefer attributable Y results and keep a forced call visible", { timeout: 90_000 }, async (t) => {
   const url = await startPreview(t);
   const page = await (await launchBrowser(t)).newPage({ viewport: { width: 1400, height: 900 } });
   page.setDefaultTimeout(20_000);
   const female = { value: "Female", method: "chrX/chrY depth", confidence: "medium", declared: false };
+  const male = { ...female, value: "Male" };
   const unknown = { value: "Unknown", method: "files disagree about sample sex", confidence: "low", declared: false };
   const excluded = ["B", "G", "K-Y28299", "O-123", "R-1234", "Q-5678", "I-11111", "E-567891", "N-789101"];
   const longCall = `BT*(x${excluded.join(",")})`;
-  const file = (id, evidence) => ({
-    id, location: `/data/${id}.bam`, name: `${id}.bam`, kind: "BAM", size_bytes: 300, status: "ready",
+  const file = (id, evidence, kind = "BAM") => ({
+    id, location: `/data/${id}.${kind.toLowerCase()}`, name: `${id}.${kind.toLowerCase()}`, kind, size_bytes: 300, status: "ready",
     sex_evidence: evidence, observed_sex: evidence, y_sex_evidence: evidence,
   });
   await page.addInitScript(() => { globalThis.__GFC_API_TOKEN__ = "fixture-shell-credential"; });
@@ -176,24 +177,42 @@ test("#2102: block the selected female source, preserve historic evidence, and h
     people: [
       { id: "alice", name: "Alice", sex_evidence: female, files: [file("sample", female)] },
       { id: "other", name: "Other", sex_evidence: unknown, files: [file("uncertain", unknown), file("discordant", female)] },
+      { id: "dad", name: "Dad", sex_evidence: male, files: [file("family", unknown, "VCF"), file("dad", male)] },
     ], unassigned: [], version: "a".repeat(64),
   } }));
   const yOp = { op: "lineage/y-haplogroup", kind: "job", summary: "Find Y haplogroup" };
+  let submittedForce = false;
+  const saved = new Map([
+    ["old-y", { path: "/data/sample.bam", haplogroup: longCall, finished: "2026-01-01" }],
+    ["basal-y", { path: "/data/uncertain.bam", haplogroup: longCall, finished: "2026-01-01" }],
+    ["family-y", { path: "/data/family.vcf", haplogroup: "R-M269", finished: "2026-01-02", multi: true }],
+    ["dad-y", { path: "/data/dad.bam", haplogroup: "R1b-L21", finished: "2026-01-01" }],
+  ]);
+  const jobRecord = (id, info) => ({
+    id, op: yOp.op, status: "succeeded", finished: info.finished,
+    ...(info.force ? { y_sex_override: true } : {}),
+    result: { metrics: { haplogroup: info.haplogroup, qc_score: 1, ...(info.multi ? { vcf_multisample: true } : {}) } },
+  });
   await page.route("**/v1/jobs?source=*", (route) => {
     const source = new URL(route.request().url()).searchParams.get("source");
-    const id = source?.endsWith("/sample.bam") ? "old-y" : source?.endsWith("/uncertain.bam") ? "basal-y" : undefined;
-    return route.fulfill({ json: { jobs: id ? [{ id, op: yOp.op, status: "succeeded" }] : [] } });
+    const jobs = [...saved].filter(([, info]) => info.path === source).map(([id, info]) => jobRecord(id, info));
+    return route.fulfill({ json: { jobs } });
   });
-  await page.route(/\/v1\/jobs\/(?:old|basal)-y$/, (route) => route.fulfill({ json: {
-    id: new URL(route.request().url()).pathname.split("/").at(-1), op: yOp.op,
-    status: "succeeded", result: { metrics: { haplogroup: longCall, qc_score: 1 } },
-  } }));
+  await page.route(/\/v1\/jobs\/(?:old|basal|family|dad|forced)-y$/, (route) => {
+    const id = new URL(route.request().url()).pathname.split("/").at(-1);
+    return route.fulfill({ json: jobRecord(id, saved.get(id)) });
+  });
   await page.route("**/v1/ops", (route) => route.fulfill({ json: { ops: [
     yOp, { op: "lineage/mt-haplogroup", kind: "job", summary: "Find mtDNA haplogroup" },
     { op: "sample/set", kind: "query", summary: "Save sample facts" },
   ] } }));
   await page.route(/\/v1\/ops\/lineage\/(?:y|mt)-haplogroup$/, (route) => {
-    assert.equal(route.request().method(), "GET", "Inspecting eligibility must not submit a job");
+    if (route.request().method() === "POST") {
+      assert.equal(route.request().postDataJSON().force, true);
+      submittedForce = true;
+      saved.set("forced-y", { path: "/data/sample.bam", haplogroup: "I-M253", finished: "2026-01-03", force: true });
+      return route.fulfill({ status: 202, json: { id: "forced-y" } });
+    }
     return route.fulfill({ json: {
       ...yOp, op: new URL(route.request().url()).pathname.replace("/v1/ops/", ""),
       params: { properties: { input: { type: "string", format: "path" }, force: {
@@ -244,10 +263,27 @@ test("#2102: block the selected female source, preserve historic evidence, and h
   await page.getByRole("combobox", { name: /Force/ }).selectOption("true");
   assert.equal((await forced.promise).input, "/data/sample.bam");
   await page.getByText("Continuing because --force was set.", { exact: true }).waitFor();
-  await page.getByRole("button", { name: "Find Y haplogroup", disabled: false }).waitFor();
-  await page.getByRole("combobox", { name: /Force/ }).selectOption("false");
-  await page.getByRole("link", { name: "Use mtDNA instead" }).click();
-  await page.getByRole("heading", { name: "mtDNA haplogroup", exact: true }).waitFor();
+  assert.equal(submittedForce, false);
+  await page.getByRole("button", { name: "Find Y haplogroup", disabled: false }).click();
+  const strip = page.getByRole("region", { name: "Tool actions" });
+  await strip.getByText("I-M253", { exact: true }).waitFor();
+  const forceNote = "Run with Force (sex check overridden)";
+  await strip.getByText(forceNote, { exact: true }).waitFor();
+  assert.equal(await strip.getByText(/Not meaningful/).count(), 0);
+
+  await page.goto(`${url}/next/#person/alice`);
+  await history.getByText("I-M253", { exact: true }).waitFor();
+  await history.getByText(forceNote, { exact: true }).waitFor();
+  await page.goto(`${url}/next/#person/dad`);
+  await history.getByText("R1b-L21", { exact: true }).waitFor();
+  assert.equal(await history.getByText(/Not attributed/).count(), 0);
+  await page.goto(`${url}/next/#library`);
+  const library = page.getByRole("region", { name: "Library", exact: true });
+  await library.getByText("R1b-L21", { exact: true }).waitFor();
+  await library.getByText("I-M253", { exact: true }).waitFor();
+  await library.getByText(forceNote, { exact: true }).waitFor();
+  assert.equal(await library.getByText(/Not attributed/).count(), 0);
+  await capture(page, "2102-y-dna-forced");
 
   await page.goto(`${url}/next/#ancestry/other/uncertain`);
   await lineage.getByText(`BT* (excluding ${excluded.length} subclades)`, { exact: true }).waitFor();

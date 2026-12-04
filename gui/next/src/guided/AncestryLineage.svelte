@@ -3,14 +3,15 @@
   import { runKey, runResult, type AncestryRun } from "./ancestry-jobs.ts";
   import GuidedRun from "./GuidedRun.svelte";
   import { jobLink, type Parameters } from "./operations.ts";
-  import { resultFor, type ResultLookup } from "./saved-results.svelte.ts";
+  import type { ResultLookup } from "./saved-results.svelte.ts";
   import YHaplogroup from "../components/YHaplogroup.svelte";
-  import type { Person } from "../library.ts";
-  import { historicYResultNotice } from "../sample-sex.ts";
+  import type { GenomeFile, Person } from "../library.ts";
+  import { historicYResultNotice, yResultForceNote } from "../sample-sex.ts";
+  import { preferredLineage } from "../y-result.ts";
 
-  let { input, installed, lookup, params, runs, yBlocked, person }: {
+  let { input, installed, lookup, params, runs, yBlocked, person, file }: {
     input: string; installed: boolean; lookup: ResultLookup;
-    params?: Parameters; runs: Map<string, AncestryRun>; yBlocked?: string; person?: Person;
+    params?: Parameters; runs: Map<string, AncestryRun>; yBlocked?: string; person?: Person; file?: GenomeFile;
   } = $props();
   const source = $derived(ancestrySource(input));
 </script>
@@ -27,10 +28,11 @@
       {#each lineageOptions as line (line.key)}
         {@const blocked = line.key === "y" ? yBlocked : undefined}
         {@const supported = supportsLineage(input, line.key)}
-        {@const saved = supported ? resultFor(lookup, line.op) : undefined}
+        {@const candidates = supported && lookup.state === "ready" ? lookup.jobs.filter(({ op }) => op === line.op) : []}
+        {@const saved = preferredLineage(candidates.map((job) => ({ job, file })), person)?.job ?? candidates[0]}
         {@const result = !supported ? undefined : installed ? saved?.result : runResult(runs.get(runKey(line.op, params)))}
         {@const haplogroup = result?.metrics?.haplogroup}
-        {@const historic = result && historicYResultNotice(line.op, person, result.metrics)}
+        {@const historic = result && historicYResultNotice(saved ?? { op: line.op, result }, person, file)}
         {@const score = result?.metrics?.[line.score]}
         {@const marker = result?.metrics?.haplogroup_marker}
         {@const tree = reportedTree(result?.details)}
@@ -40,7 +42,7 @@
           {#if historic}
             <p>{historic}</p>
           {:else if typeof haplogroup === "string" && haplogroup}
-            {#if line.key === "y"}<YHaplogroup value={haplogroup} />
+            {#if line.key === "y"}<YHaplogroup value={haplogroup} note={yResultForceNote(saved)} />
             {:else}<p class="guided-haplogroup"><bdi>{haplogroup}</bdi></p>{/if}
             {#if result?.metrics?.synthetic_preview === true}<p>Synthetic preview result</p>{/if}
             {#if typeof score === "number" || (typeof score === "string" && score)}

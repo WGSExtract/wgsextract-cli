@@ -6,14 +6,14 @@
   import JobLog from "../jobs/JobLog.svelte";
   import Status from "../components/Status.svelte";
   import YHaplogroup from "../components/YHaplogroup.svelte";
-  import type { Person } from "../library.ts";
-  import { historicYResultNotice } from "../sample-sex.ts";
+  import type { GenomeFile, Person } from "../library.ts";
+  import { historicYResultNotice, yResultForceNote } from "../sample-sex.ts";
   import { lookupJob, type ToolJob } from "./api.ts";
   import { readerHref } from "./catalog.ts";
 
-  let { id, op, output, api, again, edit, person }: {
+  let { id, op, output, api, again, edit, person, file }: {
     id: string; op: string; output: string; api: JobsApi; again: () => void; edit: () => void;
-    person?: Person;
+    person?: Person; file?: GenomeFile;
   } = $props();
   const scope = new AbortController();
   let current = $state<ToolJob>();
@@ -30,7 +30,8 @@
   const measured = $derived(fraction(current?.progress));
   const summaryOutput = $derived(resultHeadline(current) ?? output);
   const yCall = $derived(op === "lineage/y-haplogroup" ? current?.result?.metrics?.haplogroup : undefined);
-  const historic = $derived(historicYResultNotice(op, person, current?.result?.metrics));
+  const historic = $derived(current && historicYResultNotice(current, person, file));
+  const forceNote = $derived(yResultForceNote(current));
   const shortReason = $derived(current?.error?.message?.split(/\r?\n/)[0].slice(0, 180) || "");
   const stopped = $derived(current?.status === "cancelled");
   const interrupted = $derived(current?.status === "interrupted");
@@ -89,8 +90,8 @@
     {:else if current.status === "succeeded"}
       <strong><Status tone="ready">Done</Status></strong>
       {#if historic}<span>{historic}</span>
-      {:else if typeof yCall === "string"}<YHaplogroup value={yCall} />
-      {:else}<span>{summaryOutput}</span>{/if}
+      {:else if typeof yCall === "string"}<YHaplogroup value={yCall} note={forceNote} />
+      {:else}<span>{summaryOutput}</span>{#if forceNote}<small>{forceNote}</small>{/if}{/if}
     {:else}
       <strong><Status tone={stopped ? "neutral" : "failed"}>{stopped ? "Stopped" : interrupted ? "Interrupted" : "Failed"}</Status></strong>
       <span>{shortReason || (stopped ? "The job was stopped." : "Open the log for details.")}</span>

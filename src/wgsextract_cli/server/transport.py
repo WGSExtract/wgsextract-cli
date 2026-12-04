@@ -398,6 +398,7 @@ class Job(JobRequired, total=False):
     result: dict[str, object]
     cancel_requested: Timestamp
     params: dict[str, object]
+    y_sex_override: Literal[True]
     rerun_of: str
 
 

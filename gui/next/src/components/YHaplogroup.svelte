@@ -1,11 +1,12 @@
 <script lang="ts">
   import { yHaplogroupDisplay } from "../y-result.ts";
 
-  let { value }: { value: string } = $props();
+  let { value, note }: { value: string; note?: string } = $props();
   const call = $derived(yHaplogroupDisplay(value));
 </script>
 
 <strong><bdi>{call.label}</bdi></strong>
+{#if note}<small>{note}</small>{/if}
 {#if call.basal}<small>Low confidence: basal call</small>{/if}
 {#if call.exclusions}
   <details>

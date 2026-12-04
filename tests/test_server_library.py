@@ -8,6 +8,7 @@ import subprocess
 import time
 from collections.abc import Iterator
 from pathlib import Path
+from threading import Event
 from typing import Any
 from urllib.parse import urlencode
 from uuid import uuid4
@@ -22,6 +23,7 @@ from tests.yleaf_helpers import make_data
 from wgsextract_cli.core import somalier_resources
 from wgsextract_cli.core.alignment.metrics import DEPTH_SAMPLED
 from wgsextract_cli.core.config import settings
+from wgsextract_cli.core.quick_sex import file_sex
 from wgsextract_cli.core.sample_workspace import SampleWorkspace
 from wgsextract_cli.server import library_sex
 
@@ -112,6 +114,77 @@ def test_2102_rechecking_unknown_file_does_not_remove_supported_person_sex(
     assert thin["sex_refreshing"] and not thin.get("sex_pending")
     assert thin["sex_evidence"] == old["sex_evidence"]
     assert refreshed["sex_evidence"] == person["sex_evidence"]
+
+
+@needs_tools("samtools")
+def test_2102_nested_file_keeps_inherited_y_eligibility_without_index(
+    client: Client,
+    work: Path,
+) -> None:
+    nested = work / "reads"
+    nested.mkdir()
+    reads = Path(distributed_alignment(nested / "female.bam", x_depth=4, y_depth=0))
+    file_sex(reads, workspace=SampleWorkspace(work))
+    Path(f"{reads}.bai").unlink()
+    [person] = _inventory(client)["people"]
+    [file] = person["files"]
+    assert file["y_sex_evidence"]["value"] == "Female"
+    status, estimate = client.request(
+        "POST",
+        "/estimate",
+        {
+            "op": "lineage/y-haplogroup",
+            "params": {"input": str(reads), "outdir": str(work / "result")},
+        },
+    )
+    assert status == 200 and not estimate["ready"]
+    assert any(row["code"] == "no_y_chromosome" for row in estimate["diagnostics"])
+
+
+@needs_tools("samtools")
+def test_2102_first_screen_runs_before_expired_unknown_refreshes(
+    client: Client,
+    work: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    now = 100.0
+    monkeypatch.setattr(library_sex, "monotonic", lambda: now)
+    sample = Path(distributed_alignment(work / "a0.bam", narrow_x=True))
+    for i in range(1, 8):
+        copies = work / f"a{i}.bam"
+        shutil.copyfile(sample, copies)
+        shutil.copyfile(f"{sample}.bai", f"{copies}.bai")
+    release = Event()
+    real_detect = library_sex.detect_sex
+
+    def screen(path: Path, *, raw: bool = False) -> library_sex.SexEvidence:
+        if now > 400 and path.name.startswith("a"):
+            release.wait(timeout=10)
+        return real_detect(path, raw=raw)
+
+    monkeypatch.setattr(library_sex, "detect_sex", screen)
+    deadline = time.monotonic() + 8
+    while any(
+        file.get("sex_pending") for file in _inventory(client)["people"][0]["files"]
+    ):
+        assert time.monotonic() < deadline
+        time.sleep(0.05)
+
+    distributed_alignment(work / "new.bam", x_depth=4, y_depth=0)
+    now += 301
+    deadline = time.monotonic() + 5
+    try:
+        while True:
+            files = _inventory(client)["people"][0]["files"]
+            new = next(file for file in files if file["name"] == "new.bam")
+            if new.get("y_sex_evidence", {}).get("value") == "Female":
+                break
+            assert time.monotonic() < deadline, (
+                "Refreshes starved the first-time screen"
+            )
+            time.sleep(0.05)
+    finally:
+        release.set()
 
 
 def test_1994_library_groups_workspace_files_and_ignores_stale_facts(

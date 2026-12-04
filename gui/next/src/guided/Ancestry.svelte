@@ -127,7 +127,7 @@
   {/if}
 
   {#key input}
-    <AncestryLineage {input} {installed} {lookup} {params} {runs} {yBlocked} {person} />
+    <AncestryLineage {input} {installed} {lookup} {params} {runs} {yBlocked} {person} file={assignment} />
     <AncestryProportions kit={source === "kit"} {lookup} {saved} {metrics} details={result?.details} params={ancestryParams} {runs} />
   {/key}
   <details class="guided-more guided-section">

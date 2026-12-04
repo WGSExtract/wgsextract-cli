@@ -40,10 +40,19 @@ _HEADER = (
 )
 
 
-def read_workspace(path: Path) -> WorkspaceState:
+def read_workspace(path: Path, *, max_bytes: int | None = None) -> WorkspaceState:
     try:
         with open(path, "rb") as stream:
-            raw: dict[str, object] = tomllib.load(stream)
+            raw: dict[str, object]
+            if max_bytes is None:
+                raw = tomllib.load(stream)
+            else:
+                content = stream.read(max_bytes + 1)
+                if len(content) > max_bytes:
+                    return WorkspaceState(
+                        {}, True, False, "exceeds the workspace inspection limit"
+                    )
+                raw = tomllib.loads(content.decode("utf-8"))
     except FileNotFoundError:
         return WorkspaceState({"schema": SCHEMA_ID})
     except OSError as e:

@@ -89,6 +89,7 @@ export interface ToolJob {
   id: string;
   op: string;
   status: string;
+  y_sex_override?: boolean;
   started?: string;
   finished?: string;
   cancel_requested?: string;
@@ -96,7 +97,7 @@ export interface ToolJob {
   error?: { message?: string } | null;
   result?: {
     details?: Record<string, unknown>; metrics?: Record<string, unknown>;
-    provenance?: { elapsed_s?: number };
+    provenance?: { elapsed_s?: number; params?: Record<string, unknown> };
   } | null;
 }
 export const lookupJob = (id: string, signal?: AbortSignal) =>

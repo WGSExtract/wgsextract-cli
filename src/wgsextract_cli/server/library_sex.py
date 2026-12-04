@@ -4,6 +4,7 @@ from collections import OrderedDict
 from collections.abc import Callable
 from concurrent.futures import Future, ThreadPoolExecutor
 from contextvars import copy_context
+from dataclasses import dataclass, field
 from pathlib import Path
 from threading import Lock
 from time import monotonic
@@ -17,9 +18,14 @@ from wgsextract_cli.core.quick_sex import (
     detect_sex,
     verified_single_sample_variant,
 )
+from wgsextract_cli.core.sample_state import WorkspaceState
 from wgsextract_cli.core.sample_types import is_observed_sex
-from wgsextract_cli.core.sample_workspace import SampleWorkspace
-from wgsextract_cli.core.y_lineage_gate import workspace_y_evidence
+from wgsextract_cli.core.sample_workspace import SampleWorkspace, workspace_for
+from wgsextract_cli.core.y_lineage_gate import (
+    inherited_lineage_workspace,
+    recorded_y_evidence,
+    workspace_y_evidence,
+)
 
 from .library import MAX_FILES, _workspace, file_stamp
 from .operations import PathGuard
@@ -30,6 +36,15 @@ _PENDING_LIMIT = 8
 _CACHE_LIMIT = MAX_FILES * 2
 _RECHECK_AFTER = 300
 _Key = tuple[Path, tuple[int, ...], tuple[int, ...]]
+_Workspace = tuple[SampleWorkspace, WorkspaceState]
+_Task = tuple[str, _Key, str, Callable[[str], bool]]
+
+
+@dataclass
+class LibrarySexSnapshot:
+    workspaces: dict[Path, _Workspace | None] = field(default_factory=dict)
+    peers: dict[Path, dict[str, SexEvidence]] = field(default_factory=dict)
+    refreshes: list[_Task] = field(default_factory=list)
 
 
 def _wire(evidence: SexEvidence) -> LibrarySex:
@@ -77,6 +92,8 @@ class LibrarySexScreen:
         path: Path,
         stamp: tuple[int, ...],
         *scopes: PathGuard,
+        snapshot: LibrarySexSnapshot,
+        scanned_workspace: _Workspace | None,
     ) -> None:
         kind = _KINDS.get(file["kind"])
         if not kind:
@@ -89,14 +106,26 @@ class LibrarySexScreen:
             return
         # A registered file can bypass the directory scan. Apply the same
         # bounded workspace read, and pass that document to every fact lookup.
-        bounded = next(
-            (
-                found
-                for scope in scopes
-                if (found := _workspace(path.parent, scope, read_facts=True))
-            ),
-            None,
-        )
+        bounded: _Workspace | None
+        if path.parent not in snapshot.workspaces:
+            with read_scope.limited_to(allowed):
+                if scanned_workspace and scanned_workspace[0].folder == path.parent:
+                    bounded = scanned_workspace
+                else:
+                    bounded = next(
+                        (
+                            found
+                            for scope in scopes
+                            if (
+                                found := _workspace(path.parent, scope, read_facts=True)
+                            )
+                        ),
+                        None,
+                    )
+                    if not bounded and not workspace_for(path):
+                        bounded = scanned_workspace or inherited_lineage_workspace(path)
+                snapshot.workspaces[path.parent] = bounded
+        bounded = snapshot.workspaces[path.parent]
         workspace, doc = bounded if bounded else (None, None)
         with read_scope.limited_to(allowed):
             cohort = (
@@ -116,21 +145,34 @@ class LibrarySexScreen:
                     declaration = SexEvidence(value, "declared", "high", True)
                 if not cohort and (fact := workspace.detected("sex", path, doc=doc)):
                     observed = SexEvidence.from_fact(fact)
+                if (
+                    not cohort
+                    and workspace.is_genome_folder
+                    and workspace.folder not in snapshot.peers
+                ):
+                    snapshot.peers[workspace.folder] = recorded_y_evidence(
+                        workspace, doc
+                    )
 
         def publish(evidence: SexEvidence) -> None:
             if declaration:
                 file["sex_evidence"] = _wire(declaration)
+                file["sex"] = declaration.value
             prior = file.get("observed_sex")
-            if (
-                evidence.supported
-                or declaration
-                or not (prior and SexEvidence(**prior).supported)
-            ):
+            retained = SexEvidence(**prior) if prior else None
+            if evidence.supported or not (retained and retained.supported):
                 self._attach(file, evidence)
+                retained = evidence
             with read_scope.limited_to(allowed):
                 file["y_sex_evidence"] = _wire(
                     workspace_y_evidence(
-                        path, declaration or evidence, workspace, doc=doc
+                        path,
+                        declaration or retained or evidence,
+                        workspace,
+                        doc=doc,
+                        peers=snapshot.peers.get(workspace.folder)
+                        if workspace
+                        else None,
                     )
                 )
 
@@ -164,14 +206,12 @@ class LibrarySexScreen:
             )
             if cached:
                 self._cache.move_to_end(key)
-            if (
-                not current
-                and key not in self._pending
-                and len(self._pending) < _PENDING_LIMIT
-            ):
-                self._pending[key] = self._pool.submit(
-                    copy_context().run, self._inspect, file["id"], key, kind, allowed
-                )
+            if not current:
+                task = (file["id"], key, kind, allowed)
+                if cached:
+                    snapshot.refreshes.append(task)
+                else:
+                    self._submit(task)
         if cached or observed or declaration:
             publish(cached[1] if cached else observed or SexEvidence())
         else:
@@ -181,6 +221,23 @@ class LibrarySexScreen:
                 file["sex_pending"] = True
             else:
                 file["sex_refreshing"] = True
+
+    def finish(self, snapshot: LibrarySexSnapshot) -> None:
+        """Only spend spare capacity refreshing files already seen."""
+        with self._lock:
+            if self._closed:
+                return
+            for task in snapshot.refreshes:
+                if len(self._pending) >= _PENDING_LIMIT:
+                    break
+                self._submit(task)
+
+    def _submit(self, task: _Task) -> None:
+        file_id, key, kind, allowed = task
+        if key not in self._pending and len(self._pending) < _PENDING_LIMIT:
+            self._pending[key] = self._pool.submit(
+                copy_context().run, self._inspect, file_id, key, kind, allowed
+            )
 
     @staticmethod
     def _attach(file: LibraryFile, evidence: SexEvidence) -> None:

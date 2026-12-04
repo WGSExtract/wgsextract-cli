@@ -1,5 +1,6 @@
 """One eligibility rule for CLI, API and server Y-DNA operations."""
 
+import stat
 from pathlib import Path
 from typing import NamedTuple
 
@@ -17,12 +18,14 @@ from wgsextract_cli.core.results import warn
 from wgsextract_cli.core.sample_context import recording_paused
 from wgsextract_cli.core.sample_state import WorkspaceState
 from wgsextract_cli.core.sample_workspace import SampleWorkspace, workspace_for
+from wgsextract_cli.core.sample_workspace_format import read_workspace
 from wgsextract_cli.core.variant_files import calculate_bam_md5, is_vcf_path
 from wgsextract_cli.core.vcf_samples import vcf_sample_index
 
 Y_LINEAGE_COMMANDS = frozenset(
     {"lineage y-haplogroup", "lineage y-str", "lineage y-private"}
 )
+MAX_INHERITED_WORKSPACE_BYTES = 1 << 20
 
 
 class YLineageDiagnostic(NamedTuple):
@@ -46,12 +49,55 @@ def resolve_y_lineage_reference(path: Path, ref: Path | None) -> ReferenceLibrar
         )
 
 
+def inherited_lineage_workspace(
+    path: Path,
+) -> tuple[SampleWorkspace, WorkspaceState] | None:
+    """Find a bounded, allowed ancestor document for a nested input."""
+    for folder in path.absolute().parents[1:]:
+        if not read_scope.may_follow(folder):
+            break
+        workspace = SampleWorkspace(folder)
+        if not read_scope.may_follow(workspace.path):
+            continue
+        try:
+            info = workspace.path.lstat()
+        except OSError:
+            continue
+        if (
+            stat.S_ISREG(info.st_mode)
+            and not getattr(info, "st_file_attributes", 0)
+            & stat.FILE_ATTRIBUTE_REPARSE_POINT
+        ):
+            doc = (
+                read_workspace(workspace.path, max_bytes=MAX_INHERITED_WORKSPACE_BYTES)
+                if info.st_size <= MAX_INHERITED_WORKSPACE_BYTES
+                else WorkspaceState({})
+            )
+            return workspace, doc
+    return None
+
+
+def recorded_y_evidence(
+    workspace: SampleWorkspace, doc: WorkspaceState | None = None
+) -> dict[str, SexEvidence]:
+    """Validate recorded peer facts once; callers can reuse the result."""
+    return {
+        fact.file: SexEvidence.from_fact(effective)
+        for fact in workspace.detected_facts("sex", doc=doc)
+        if fact.file is not None
+        and (
+            effective := workspace.fact("sex", workspace.file_path(fact.file), doc=doc)
+        )
+    }
+
+
 def workspace_y_evidence(
     path: Path,
     evidence: SexEvidence,
     workspace: SampleWorkspace | None,
     *,
     doc: WorkspaceState | None = None,
+    peers: dict[str, SexEvidence] | None = None,
 ) -> SexEvidence:
     """Combine only current, recorded corroboration within one genome workspace."""
     if (
@@ -62,16 +108,11 @@ def workspace_y_evidence(
         or not workspace.is_genome_folder
     ):
         return evidence
-    others = (
-        SexEvidence.from_fact(effective)
-        for fact in workspace.detected_facts("sex", doc=doc)
-        if fact.file is not None
-        and fact.file != workspace.key(path)
-        and (
-            effective := workspace.fact("sex", workspace.file_path(fact.file), doc=doc)
-        )
+    facts = peers if peers is not None else recorded_y_evidence(workspace, doc)
+    key = workspace.key(path)
+    return combine_sex(
+        [evidence, *(fact for name, fact in facts.items() if name != key)]
     )
-    return combine_sex([evidence, *others])
 
 
 def y_lineage_diagnostic(
@@ -96,6 +137,9 @@ def y_lineage_diagnostic(
         fasta = resolve_y_lineage_reference(path, ref).fasta
         ref = Path(fasta) if fasta else None
     workspace = workspace_for(path)
+    doc = None
+    if not workspace and (inherited := inherited_lineage_workspace(path)):
+        workspace, doc = inherited
     evidence, _ = file_sex(
         path,
         ref=ref,
@@ -103,6 +147,7 @@ def y_lineage_diagnostic(
         record=record,
         outdir=outdir,
         full_alignment=full_alignment,
+        doc=doc,
     )
     if (
         evidence.declared
@@ -113,7 +158,7 @@ def y_lineage_diagnostic(
         kind = "bcf" if path.suffix.casefold() == ".bcf" else "vcf"
         if header := read_header(path, kind):
             vcf_sample_index(header_samples(header, kind), sample, path=path)
-    evidence = workspace_y_evidence(path, evidence, workspace)
+    evidence = workspace_y_evidence(path, evidence, workspace, doc=doc)
     if not evidence.supported:
         return YLineageDiagnostic(
             "y_sex_unknown",

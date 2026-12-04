@@ -124,7 +124,7 @@ def _workspace(
     if _linked(info) or not stat.S_ISREG(info.st_mode):
         return None
     doc = (
-        read_workspace(workspace.path)
+        read_workspace(workspace.path, max_bytes=MAX_WORKSPACE_BYTES)
         if read_facts and info.st_size <= MAX_WORKSPACE_BYTES
         else WorkspaceState({})
     )
@@ -176,6 +176,9 @@ class LibraryScan:
     truncated: bool
     # Each scanned person's folder and the allowed root it was found under.
     person_folders: dict[str, tuple[Path, Path]] = field(default_factory=dict)
+    workspaces: dict[str, tuple[SampleWorkspace, WorkspaceState]] = field(
+        default_factory=dict
+    )
 
 
 _KIND_ORDER: dict[str, int] = {
@@ -226,6 +229,7 @@ def scan_library(
     stamps: dict[str, tuple[int, ...]] = {}
     locations: dict[str, Path] = {}
     person_folders: dict[str, tuple[Path, Path]] = {}
+    workspaces: dict[str, tuple[SampleWorkspace, WorkspaceState]] = {}
     seen: set[str] = set()
     pending: list[
         tuple[Path, int, tuple[SampleWorkspace, WorkspaceState] | None, Path]
@@ -326,6 +330,7 @@ def scan_library(
                                 continue
                         elif workspace:
                             _add_facts(file, path, *workspace)
+                            workspaces[file["id"]] = workspace
                     except OSError:
                         truncated |= preview
                         continue
@@ -353,6 +358,7 @@ def scan_library(
         locations=locations,
         truncated=truncated or bool(pending),
         person_folders=person_folders,
+        workspaces=workspaces,
     )
 
 

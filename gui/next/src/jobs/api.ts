@@ -62,6 +62,7 @@ export interface Job {
   id: string;
   op: string;
   status: JobStatus;
+  y_sex_override?: boolean;
   kind?: "job" | "query";
   lane?: "download";
   created: string;

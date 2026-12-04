@@ -1481,6 +1481,9 @@
           "type": "object",
           "additionalProperties": {}
         },
+        "y_sex_override": {
+          "const": true
+        },
         "rerun_of": {
           "type": "string"
         }

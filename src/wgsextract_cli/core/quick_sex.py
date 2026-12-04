@@ -33,6 +33,7 @@ from wgsextract_cli.core.process_registry import run_captured
 from wgsextract_cli.core.ref_library.assets import read_fai_lengths
 from wgsextract_cli.core.ref_library.lookup import restricted_hts_env
 from wgsextract_cli.core.sample_facts import Fact
+from wgsextract_cli.core.sample_state import WorkspaceState
 from wgsextract_cli.core.sample_types import Confidence, is_observed_sex
 from wgsextract_cli.core.sample_workspace import SampleWorkspace, workspace_for
 from wgsextract_cli.core.sex_inference import (
@@ -397,6 +398,7 @@ def file_sex(
     record: bool = True,
     outdir: Path | None = None,
     full_alignment: bool = False,
+    doc: WorkspaceState | None = None,
 ) -> tuple[SexEvidence, SexEvidence | None]:
     """Effective and observed evidence; a declaration does not hide a detection."""
     workspace = workspace or workspace_for(path)
@@ -412,7 +414,7 @@ def file_sex(
         # The sample header is available without a variant index.
         evidence = SexEvidence(method=MULTISAMPLE_REASON)
     if evidence is None and workspace and safe:
-        observed = workspace.detected("sex", path)
+        observed = workspace.detected("sex", path, doc=doc)
     if observed and observed.value == "Unknown":
         observed = None
     if observed:
@@ -445,9 +447,9 @@ def file_sex(
         )
     if workspace and safe:
         overrides = (
-            workspace.file_overrides(path)
+            workspace.file_overrides(path, doc)
             if evidence.method == MULTISAMPLE_REASON
-            else workspace.overrides(path)
+            else workspace.overrides(path, doc)
         )
         if (declared := overrides.get("sex")) is not None:
             return SexEvidence(declared, "declared", "high", True), evidence

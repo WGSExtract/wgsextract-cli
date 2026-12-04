@@ -3,7 +3,8 @@
   import AncestryBar from "../../guided/AncestryBar.svelte";
   import type { SavedResult } from "../../guided/saved-results.svelte.ts";
   import type { GenomeFile, Person } from "../../library.ts";
-  import { historicYResultNotice, maternalTool, yDnaEligibility } from "../../sample-sex.ts";
+  import { historicYResultNotice, maternalTool, yDnaEligibility, yResultForceNote } from "../../sample-sex.ts";
+  import { preferredLineage } from "../../y-result.ts";
   import YHaplogroup from "../../components/YHaplogroup.svelte";
   import { jobHref } from "../../jobs/format.ts";
   import { guidedFileHref, lineageEvidence } from "./model.ts";
@@ -32,16 +33,17 @@
   {:else}
     <dl class="sheet lineage">
       {#each lineageOptions as line (line.op)}
-        {@const entry = results.find(({ file, job }) => job.op === line.op && file.path && supportsLineage(file.path, line.key))}
+        {@const entry = preferredLineage(results.filter(({ file, job }) => job.op === line.op && file.path
+          && supportsLineage(file.path, line.key)), person, loading)}
         {@const haplogroup = entry?.job.result?.metrics?.haplogroup}
-        {@const historic = entry && historicYResultNotice(line.op, person, entry.job.result?.metrics)}
+        {@const historic = entry && historicYResultNotice(entry.job, person, entry.file)}
         <div>
           <dt><span class="line-dot" class:paternal={line.key === "y"}></span><strong>{line.title}</strong> {line.description}</dt>
           {#if entry && historic}
             <dd>{historic} <a href={jobHref(entry.job.id)}>View anyway</a></dd>
           {:else if entry && typeof haplogroup === "string" && haplogroup}
             {@const evidence = [reportedTree(entry.job.result?.details), ...lineageEvidence(entry.job.result?.metrics, line.score)].filter(Boolean).join(" · ")}
-            <dd>{#if line.key === "y"}<YHaplogroup value={haplogroup} />
+            <dd>{#if line.key === "y"}<YHaplogroup value={haplogroup} note={yResultForceNote(entry.job)} />
               {:else}<strong class="lineage-mt">{haplogroup}</strong>{/if}
               <small>From <a href={sources.includes(entry.file) ? guidedFileHref("ancestry", person.id, entry.file.id) : jobHref(entry.job.id)}>{entry.file.name}</a></small>
               {#if evidence}<small>{evidence}</small>{/if}

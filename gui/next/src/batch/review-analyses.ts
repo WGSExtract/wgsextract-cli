@@ -3,7 +3,7 @@ import type { Job } from "../jobs/api.ts";
 import { bytes, duration } from "../jobs/format.ts";
 import type { DownloadConsent } from "../jobs/consent.ts";
 import { downloadReference, type DownloadSelection } from "../references/api.ts";
-import { historicYResultNotice, yDnaOperations } from "../sample-sex.ts";
+import { historicYResultNotice, yDnaOperations, type YResultJob } from "../sample-sex.ts";
 import { describe, estimate, newJobId, type Estimate } from "../tools/api.ts";
 import { analysisItem, analyses, analysisOutput, analysisTotals, currentResult, missingGenome, type AnalysisChoice } from "./analyses.ts";
 import { downloadDisclosure } from "./consent.ts";
@@ -110,15 +110,15 @@ export async function reviewAnalyses(analysis: Analysis, choices: AnalysisChoice
   if (!rerun) {
     const candidates = jobs.filter((job) => job.status === "succeeded" && job.op === analysis.op)
       .sort((a, b) => (b.finished ?? b.created).localeCompare(a.finished ?? a.created));
-    const remaining = new Map(selected.map(({ item, choice, eligibility }) => [eligibility.params.input, { item, person: choice.person }]));
+    const remaining = new Map(selected.map(({ item, choice, eligibility }) => [eligibility.params.input, { item, choice }]));
     for (const { id } of candidates) {
       signal.throwIfAborted();
       if (!remaining.size) break;
       try {
-        const job = await lookup<{ params?: { input?: string }; result?: { metrics?: Record<string, unknown> } }>(`/v1/jobs/${encodeURIComponent(id)}?full=1`, signal);
+        const job = await lookup<YResultJob & { params?: { input?: string } }>(`/v1/jobs/${encodeURIComponent(id)}?full=1`, signal);
         const input = job.params?.input;
         const chosen = input && remaining.get(input);
-        if (!chosen || historicYResultNotice(analysis.op, chosen.person, job.result?.metrics)) continue;
+        if (!chosen || historicYResultNotice(job, chosen.choice.person, chosen.choice.source?.file)) continue;
         const { item } = chosen;
         const receipt = await lookup<Receipt>(`/api/next/jobs/${encodeURIComponent(id)}/current`, signal);
         if (currentResult(item, receipt, schema.params)) {

@@ -602,7 +602,7 @@
     <section class="sticky-actions actionbar" aria-label="Tool actions">
       {#if job}
         {#key job}<ToolRunStrip id={job} {op} {output} api={jobsApi} again={runAgain} edit={editInputs}
-          person={library?.people.find(({ id }) => id === ySource?.person)} />{/key}
+          person={library?.people.find(({ id }) => id === ySource?.person)} file={ySource?.file} />{/key}
       {:else}
         <div class="action-summary">
           <strong role="status">{phase === "starting" ? "Starting…" : checking ? "Checking…"

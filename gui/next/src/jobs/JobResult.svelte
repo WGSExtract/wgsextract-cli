@@ -1,6 +1,6 @@
 <script lang="ts">
   import YHaplogroup from "../components/YHaplogroup.svelte";
-  import { historicYResultNotice } from "../sample-sex.ts";
+  import { historicYResultNotice, yResultForceNote } from "../sample-sex.ts";
   import { tick } from "svelte";
   import StateEmpty from "../components/StateEmpty.svelte";
   import StateLoading from "../components/StateLoading.svelte";
@@ -156,11 +156,11 @@
       <StateNotice kind="info" title="Results appear here when the job finishes." />
     {:else if job.result}
       {#if job.status === "succeeded" && job.op === "lineage/y-haplogroup" && typeof job.result.metrics?.haplogroup === "string"}
-        {@const historic = historicYResultNotice(job.op, person, job.result.metrics)}
+        {@const historic = historicYResultNotice(job, person, sourceFile)}
         <section class="job-section" aria-label="Saved Y haplogroup">
           <h2>Saved Y haplogroup</h2>
           {#if historic}<p>{historic}</p>{/if}
-          <YHaplogroup value={job.result.metrics.haplogroup} />
+          <YHaplogroup value={job.result.metrics.haplogroup} note={yResultForceNote(job)} />
         </section>
       {/if}
       {#if savedReader}<p><a class="job-button" href={savedReader}>Open saved tool result</a></p>{/if}
