@@ -46,6 +46,10 @@
   const history = useSavedResults(() => validPath(input) && kind ? [input] : [], () => historyRevision, () => installed);
   const lookup = $derived(history.forSource(input));
   const saved = $derived(choice && resultFor(lookup, choice.op));
+  const otherFormats = $derived(choices.flatMap((format) => {
+    const result = resultFor(lookup, format.op);
+    return result && format.op !== choice?.op ? [{ result, label: format.label }] : [];
+  }));
   const completedId = $derived(submission
     ? submission.state === "submitted" && submission.status === "succeeded" ? submission.id : undefined
     : saved?.id);
@@ -81,6 +85,8 @@
         <select value={input} onchange={(event) => {
           source = event.currentTarget.value;
           referenceOverride = undefined;
+          const file = sourceFiles.find((item) => item.path === source);
+          if (file) location.hash = `convert/${encodeURIComponent(person.id)}/${encodeURIComponent(file.id)}`;
         }}>
           {#if !assignedFile}<option value="" disabled>Choose an assigned file</option>{/if}
           {#each sourceFiles as file (file.id)}
@@ -182,6 +188,10 @@
         {#if installed}<button class="guided-button" type="button" onclick={history.retry}>Check saved conversions again</button>{/if}
       {:else}
         <p>No saved {choice.label} conversion matches this source.</p>
+      {/if}
+      {#if otherFormats.length}
+        <p>Other saved formats</p>
+        <ul>{#each otherFormats as { result, label } (result.id)}<li><a href={jobLink(result.id)}>{label} result</a></li>{/each}</ul>
       {/if}
     </section>
   {/if}

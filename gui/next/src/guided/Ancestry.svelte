@@ -53,6 +53,12 @@
     level = 7;
   }
 
+  function chooseInput(path: string) {
+    setInput(path);
+    const file = selectableFiles.find((item) => item.path === path);
+    if (person && file) location.hash = `ancestry/${encodeURIComponent(person.id)}/${encodeURIComponent(file.id)}`;
+  }
+
   $effect(() => {
     const files = selectableFiles;
     untrack(() => {
@@ -75,7 +81,7 @@
     <p>Find direct paternal and maternal lines, and see how the genome compares with reference populations.</p>
   </header>
   <section class="guided-section" aria-label="Source file">
-    <SourceField {person} bind:input={() => input, setInput} {accepts} assignedOnly={Boolean(person)}
+    <SourceField {person} bind:input={() => input, chooseInput} {accepts} assignedOnly={Boolean(person)}
       hint="Absolute path to a BAM, CRAM, VCF or DNA-test file" />
     {#if person}
       {#if !selectableFiles.length}<p>No ready genome or DNA-test file is assigned to this person.</p>{/if}
@@ -102,7 +108,7 @@
     <aside class="notice"><div><strong>From a kit, so less exact than from a genome</strong>
       <span>A kit reads fewer sites. This guide estimates proportions from a kit, not paternal or maternal haplogroups.</span>
       {#if genome?.path}
-        <button type="button" class="guided-button" onclick={() => setInput(genome?.path ?? "")}>Use {genome.tag} for lineage</button>
+        <button type="button" class="guided-button" onclick={() => chooseInput(genome?.path ?? "")}>Use {genome.tag} for lineage</button>
       {/if}
     </div></aside>
   {/if}
