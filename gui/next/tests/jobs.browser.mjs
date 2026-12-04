@@ -310,6 +310,71 @@ test("#2053: a pre-dispatch 503 leaves rerun retryable and Jobs surfaces the rep
   await page.getByText("The server accepted the new job.").waitFor();
 });
 
+test("An uncertain rerun can be unlocked only after a fresh Jobs snapshot", { timeout: 30_000 }, async (t) => {
+  const { page, url } = await openBrowser(t);
+  await page.clock.install();
+  await page.addInitScript(() => { globalThis.__GFC_API_TOKEN__ = "fixture-shell-credential"; });
+  const original = {
+    id: "interrupted", op: "realign", status: "interrupted", created: "2026-01-01",
+    supports_step_resume: true, output_count: 0,
+  };
+  let jobs = [original];
+  let hold = "";
+  let attempts = 0;
+  const oldStarted = Promise.withResolvers();
+  const freshStarted = Promise.withResolvers();
+  const releaseOld = Promise.withResolvers();
+  const releaseFresh = Promise.withResolvers();
+  t.after(() => { releaseOld.resolve(); releaseFresh.resolve(); });
+  await page.route("**/api/next/jobs?*", async (route) => {
+    const snapshot = jobs;
+    if (hold === "old") {
+      hold = "fresh";
+      oldStarted.resolve();
+      await releaseOld.promise;
+    } else if (hold === "fresh") {
+      hold = "";
+      freshStarted.resolve();
+      await releaseFresh.promise;
+    }
+    return route.fulfill({ json: { jobs: snapshot } });
+  });
+  await page.route("**/v1/jobs/interrupted/rerun", (route) => {
+    attempts++;
+    if (attempts === 1) return route.abort();
+    const child = { ...original, id: "replacement", status: "queued", rerun_of: original.id };
+    jobs = [original, child];
+    return route.fulfill({ status: 202, json: child });
+  });
+  await page.goto(`${url}/next/#jobs`);
+  const card = page.getByRole("region", { name: "Needs you" });
+  const resume = card.getByRole("button", { name: "Resume offline" });
+  const alternate = card.getByRole("button", { name: "Choose another output folder" });
+  const allow = card.getByRole("button", { name: "No new job appeared — allow retry" });
+  await resume.waitFor();
+  hold = "old";
+  await page.clock.fastForward(5000);
+  await oldStarted.promise;
+  await resume.click();
+  await card.getByText("Waiting for a fresh job list before enabling retry.").waitFor();
+  assert.equal(await alternate.isDisabled(), true);
+  releaseOld.resolve();
+  await freshStarted.promise;
+  assert.equal(await allow.count(), 0, "A request begun before the failed rerun cannot unlock it");
+  assert.equal(await resume.count(), 0);
+
+  releaseFresh.resolve();
+  await allow.waitFor();
+  assert.equal(await resume.count(), 0, "A fresh snapshot does not automatically unlock rerun");
+  await allow.click();
+  await resume.waitFor();
+  assert.equal(await alternate.isEnabled(), true);
+  assert.equal(attempts, 1, "Unlocking retry must not send another job");
+  await resume.click();
+  await page.getByText("The server accepted the new job.").waitFor();
+  assert.equal(attempts, 2);
+});
+
 async function verifyJobsWorkflow(page, url, mutations) {
   const downloads = page.getByRole("region", { name: "Downloads", exact: true });
   await downloads.getByText("512 byte of 1 kB transferred", { exact: false }).waitFor();

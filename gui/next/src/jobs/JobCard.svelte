@@ -21,6 +21,7 @@
   const alternateOpen = $derived(alternate || (!!alternateAttempt && !alternateAttempt.collapsed));
   const alternateStarted = $derived(alternateOpen || !!alternateAttempt);
   let choose = $state<HTMLButtonElement>();
+  let rerunAction = $state<HTMLButtonElement>();
   const running = $derived(job.status === "running");
   const value = $derived(fraction(progress));
   const canResume = $derived(job.status === "interrupted" && job.supports_step_resume);
@@ -36,6 +37,13 @@
     alternate = false;
     await tick();
     choose?.focus();
+  }
+
+  async function allowRerun() {
+    if (!locked && store.allowRerun(job.id)) {
+      await tick();
+      rerunAction?.focus();
+    }
   }
 </script>
 
@@ -109,16 +117,21 @@
         </button>
       {/if}
       {#if rerunPending}
-        <span class="job-muted">Waiting to confirm the new attempt. Check Jobs before starting another.</span>
+        {#if store.canAllowRerun(job.id)}
+          <button type="button" class="job-button" disabled={locked} onclick={allowRerun}>{text.allowRerun}</button>
+          <span class="job-muted">{text.allowRerunHelp}</span>
+        {:else}
+          <span class="job-muted" role="status">{text.rerunWaiting}</span>
+        {/if}
       {:else if download}
         {#if job.status !== "succeeded" && job.started}
-          <button type="button" class="job-button" disabled={rerunLocked} onclick={() => rerun(true)}>{text.resumeDownload}</button>
+          <button type="button" class="job-button" bind:this={rerunAction} disabled={rerunLocked} onclick={() => rerun(true)}>{text.resumeDownload}</button>
         {/if}
       {:else if !["bam/remove-source", "ref/library-delete"].includes(job.op)}
         {#if canResume}
           <button type="button" class="job-button" disabled={rerunLocked || alternateStarted} onclick={() => rerun(true)}>{text.resume}</button>
         {/if}
-        <button type="button" class="job-button" disabled={rerunLocked || alternateStarted} onclick={() => rerun(false)}>{text.startOver}</button>
+        <button type="button" class="job-button" bind:this={rerunAction} disabled={rerunLocked || alternateStarted} onclick={() => rerun(false)}>{text.startOver}</button>
         {#if canResume}<span class="job-muted">{text.resumeHelp}</span>{/if}
       {/if}
     {/if}

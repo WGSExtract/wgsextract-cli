@@ -11,19 +11,25 @@ export interface AlternateAttempt {
   collapsed?: boolean;
 }
 
+interface UnconfirmedRerun {
+  known: ReadonlySet<string>;
+  after: number;
+}
+
 export function createJobsStore(api: JobsApi) {
   const jobs = new SvelteMap<string, Job>();
   const updates = new SvelteMap<string, ProgressUpdate>();
   const streams = new SvelteMap<string, AbortController>();
   const last = new SvelteMap<string, number>();
   const steps = new SvelteMap<string, readonly ObservedStep[]>();
-  const unconfirmed = new SvelteMap<string, Set<string>>();
+  const unconfirmed = new SvelteMap<string, UnconfirmedRerun>();
   const alternateAttempts = new SvelteMap<string, AlternateAttempt>();
   const scope = new AbortController();
   let snapshot = $state.raw<readonly Job[]>([]);
   let loading = $state(true);
   let disconnected = $state(false);
   let updated = $state<number>();
+  let snapshotRevision = $state(0);
   let pending: Promise<void> | undefined;
   let timer: ReturnType<typeof setInterval> | undefined;
   let tracking = false;
@@ -105,10 +111,11 @@ export function createJobsStore(api: JobsApi) {
           jobs.set(job.id, job);
           recordStep(job.id, job.progress, observedAt);
           if (!job.rerun_of) continue;
-          const known = unconfirmed.get(job.rerun_of);
-          if (known && !known.has(job.id)) unconfirmed.delete(job.rerun_of);
+          const uncertain = unconfirmed.get(job.rerun_of);
+          if (uncertain && !uncertain.known.has(job.id)) unconfirmed.delete(job.rerun_of);
         }
         snapshot = listed;
+        snapshotRevision = observedAt;
         for (const id of updates.keys()) if (jobs.get(id)?.status !== "running") updates.delete(id);
         for (const id of last.keys()) if (jobs.get(id)?.status !== "running") last.delete(id);
         disconnected = false;
@@ -135,15 +142,24 @@ export function createJobsStore(api: JobsApi) {
     return [...jobs.values()].filter((job) => job.rerun_of === id).map((job) => job.id);
   }
 
+  function canAllowRerun(id: string) {
+    const uncertain = unconfirmed.get(id);
+    return !!uncertain && !disconnected && typeof jobs.get(id)?.output_count === "number" && snapshotRevision > uncertain.after;
+  }
+
   return {
     jobs,
     alternateAttempts,
     rerunPending: (id: string) => unconfirmed.has(id),
+    canAllowRerun,
     rerunIds,
     noteUnconfirmedRerun(id: string, previousAttempts: readonly string[]) {
       if (rerunIds(id).every((attempt) => previousAttempts.includes(attempt))) {
-        unconfirmed.set(id, new SvelteSet(previousAttempts));
+        unconfirmed.set(id, { known: new SvelteSet(previousAttempts), after: revision });
       }
+    },
+    allowRerun(id: string) {
+      return canAllowRerun(id) && unconfirmed.delete(id);
     },
     progress: (job: Job) => updates.get(job.id) ?? job.progress,
     steps: (job: Job) => steps.get(job.id) ?? [],
