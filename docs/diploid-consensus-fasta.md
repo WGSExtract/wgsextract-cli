@@ -30,7 +30,7 @@ gvcf` writes it), then converts that, in one run.
 wgsextract raw to-fasta --input sample.cram --ref hs38.fa.gz
 ```
 
-In the desktop app (Advanced mode), **Tasks: Generate dFASTA** makes a .dfna
+In the desktop app, **Tasks: Generate dFASTA** makes a .dfna
 from a BAM/CRAM or a gVCF: choose the input type, then the file. **RAW: Extract
 & Transform** turns a .dfna back into a gVCF, under **dFASTA to gVCF**.
 

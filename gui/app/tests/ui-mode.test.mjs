@@ -182,8 +182,8 @@ test("WGS Extract starts Basic with the common pages and keeps the expert ones f
     visibleSections(manifest.pages.find((page) => page.id === "extract-raw"), "basic").map((s) => s.id),
     ["raw-merge"],
   );
-  // Diploid consensus FASTA stays an Advanced task: its own Generate dFASTA page, and dFASTA to gVCF on RAW.
-  assert.ok(!basicPages.includes("dfasta"));
+  // Generate dFASTA is a Basic task (its region and quality options stay Advanced); dFASTA to gVCF on RAW is Advanced.
+  assert.ok(basicPages.includes("dfasta"));
   assert.ok(visiblePages(manifest, "advanced").some((page) => page.id === "dfasta"));
   const extractRaw = manifest.pages.find((p) => p.id === "extract-raw");
   assert.ok(!visibleSections(extractRaw, "basic").some((s) => s.id === "diploid-fasta"));
@@ -199,7 +199,8 @@ test("WGS Extract starts Basic with the common pages and keeps the expert ones f
 test("the CLI features added for Advanced mode stay out of Basic", () => {
   const manifest = wgsExtractManifest();
   // Analyze: RAW's chip identification and detailed info were promoted to Basic by the owner's reorganization, To Unaligned BAM
-  // joined Realign/Unalign BAM/CRAM in Basic, and the owner put Change RAW File Build above Merge in Basic's Extract: RAW.
+  // joined Realign/Unalign BAM/CRAM in Basic, the owner put Change RAW File Build above Merge in Basic's Extract: RAW, and
+  // Generate dFASTA became its own Basic task.
   const promoted = new Set([
     "raw/chip_file",
     "raw/info-chip",
@@ -217,6 +218,7 @@ test("the CLI features added for Advanced mode stay out of Basic", () => {
     "extract-raw/raw_merge_output",
     "extract-raw/microarray-merge",
     "extract/bam-to-ubam",
+    "dfasta/generate-dfna",
   ]);
   const leaks = [];
   for (const page of visiblePages(manifest, "basic")) {

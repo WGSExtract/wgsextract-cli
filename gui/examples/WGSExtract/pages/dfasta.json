@@ -3,7 +3,6 @@
   "title": "pages.dfasta.title",
   "summary": "pages.dfasta.summary",
   "sidebarGroup": "sidebar.groups.tasks",
-  "advancedOnly": true,
   "iconName": "fasta",
   "textIcon": "🧬",
   "sections": [

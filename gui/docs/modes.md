@@ -22,7 +22,7 @@ The sidebar includes both file-type groups and task pages:
   that file's page, or pick a different file. If you have multiple VCFs
   selected, only the first is used. **RAW: Extract & Transform** is still
   where you work with existing DNA-test RAW files.
-- **Generate dFASTA** (Advanced) makes a diploid consensus FASTA (.dfna) from a
+- **Generate dFASTA** makes a diploid consensus FASTA (.dfna) from a
   BAM/CRAM or gVCF; choose the input type the same way. **RAW: Extract &
   Transform** turns a .dfna back into a gVCF.
 - **Explore:** **Genome viewer** and **Gene page**, then, in Advanced mode,
