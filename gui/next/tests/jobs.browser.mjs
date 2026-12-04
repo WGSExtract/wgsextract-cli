@@ -18,6 +18,22 @@ async function openBrowser(t) {
   return { page, url };
 }
 
+test("#2009: the installed Library starts the CLI before the first passive Jobs snapshot", { timeout: 30_000 }, async (t) => {
+  const { page, url } = await openBrowser(t);
+  await page.addInitScript(() => { globalThis.__GFC_API_TOKEN__ = "test-shell"; });
+  let listening = false;
+  await page.route(`${url}/v1/library`, async (route) => {
+    const response = await route.fetch();
+    listening = true;
+    await route.fulfill({ response });
+  });
+  await page.route(`${url}/api/next/jobs?detail=1`, (route) =>
+    listening ? route.fulfill({ json: { jobs: [] } }) : route.fulfill({ status: 503 }));
+  const snapshot = page.waitForResponse(`${url}/api/next/jobs?detail=1`);
+  await page.goto(`${url}/next/`);
+  assert.equal((await snapshot).status(), 200);
+});
+
 test("Jobs renders live mock progress, confirmation, reconnect and saved results", { timeout: 55_000 }, async (t) => {
   const { page, url } = await openBrowser(t);
   const mutations = [];

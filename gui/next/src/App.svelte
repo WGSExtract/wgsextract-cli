@@ -296,7 +296,6 @@
 
   onMount(() => {
     theme = readTheme();
-    jobs.start();
     const changeTheme = () => { systemDark = systemTheme.matches; };
     const changeRoute = () => {
       dismissEditor();
@@ -317,7 +316,10 @@
     const aboutEvent = "wgsextract-gui-show-about";
     const showAbout = () => { aboutOpen = true; };
     window.addEventListener(aboutEvent, showAbout);
-    void load();
+    // The Library starts the CLI. Passive Jobs snapshots must not race that startup.
+    void load().finally(() => {
+      if (!scope.signal.aborted) jobs.start();
+    });
     if (!demo) void loadDesktop(true);
     const diskTimer = setInterval(() => void refreshDisks(), 5_000);
     return () => {

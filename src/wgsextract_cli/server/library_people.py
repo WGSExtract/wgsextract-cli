@@ -44,11 +44,24 @@ _CATEGORY_PATTERN = re.compile(
     re.VERBOSE,
 )
 _SEPARATORS = re.compile(r"[\s._-]+")
+_CACHE_OR_DIGEST = re.compile(r"[0-9a-f]{24,}|(?:.*_)?caches?|pycache")
+
+
+def _folder_key(name: str) -> str:
+    return _SEPARATORS.sub("_", name.casefold()).strip("_")
+
+
+def is_cache_or_digest(name: str) -> bool:
+    return bool(_CACHE_OR_DIGEST.fullmatch(_folder_key(name)))
 
 
 def is_category(name: str) -> bool:
-    key = _SEPARATORS.sub("_", name.casefold()).strip("_")
-    return not key or key in _CATEGORY or bool(_CATEGORY_PATTERN.search(key))
+    key = _folder_key(name)
+    return (
+        not key
+        or key in _CATEGORY
+        or bool(_CATEGORY_PATTERN.search(key) or _CACHE_OR_DIGEST.fullmatch(key))
+    )
 
 
 def person_folder(folder: Path, root: Path) -> Path | None:
