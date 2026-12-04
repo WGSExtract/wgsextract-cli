@@ -67,7 +67,7 @@ test("Jobs names known people and never infers queue position, timing or unrepor
     people: [
       { id: "ada", name: "Ada", files: [{ id: "input", name: "example.bam", status: "ready" }] },
       { id: "other", name: "Output folder", files: [
-        { id: "output", name: "aligned.bam", status: "ready", job: "running", source_ids: ["input"] },
+        { id: "output", name: "aligned.bam", status: "ready", job: "running", source_ids: ["input"], person_sources_complete: true },
       ] },
     ],
     unassigned: [],
@@ -157,10 +157,12 @@ test("#2062: report section disclaimers and advisories precede their findings", 
 test("#1992: a saved export reloads with its person, recorded formats and scoped reveal", { timeout: 30_000 }, async (t) => {
   const { page, url } = await openBrowser(t);
   const source = "/data/Ada/example.vcf.gz";
+  let personSafe = true;
   await page.addInitScript(() => { globalThis.__GFC_API_TOKEN__ = "fixture-shell-credential"; });
   await page.route("**/v1/library?include_unlisted=1", (route) => route.fulfill({ json: {
     people: [{ id: "ada", name: "Ada", files: [{ id: "source", location: source, name: "example.vcf.gz", kind: "VCF", size_bytes: 300, status: "ready" }] }],
-    unassigned: [],
+    unassigned: [{ id: "kit", name: "kit.zip", kind: "RAW", size_bytes: 20, status: "ready",
+      job: "saved-export", source_ids: ["source"], sources_complete: true, person_sources_complete: personSafe }],
   } }));
   const job = {
     id: "saved-export", op: "microarray", status: "succeeded", created: "2026-01-01",
@@ -209,6 +211,12 @@ test("#1992: a saved export reloads with its person, recorded formats and scoped
   await page.getByRole("heading", { name: "DNA-test files are ready", exact: true }).waitFor();
   assert.equal(await page.getByRole("link", { name: "Back to Ada" }).count(), 0);
   assert.equal(await page.getByRole("link", { name: "Make files for another site" }).getAttribute("href"), "#dna-test");
+  verified = source;
+  personSafe = false;
+  await page.reload();
+  await page.getByText("Moved or deleted").waitFor();
+  await page.getByRole("heading", { name: "DNA-test files are ready", exact: true }).waitFor();
+  assert.equal(await page.getByRole("link", { name: "Back to Ada" }).count(), 0);
   assert.deepEqual(outbound, []);
 });
 

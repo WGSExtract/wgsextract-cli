@@ -22,9 +22,11 @@ export function jobOwners(people: readonly Person[], includeProvisional = true) 
   const files = new Map(people.flatMap((person) => person.files.map(({ id }) => [id, person] as const)));
   const owners = new Map<string, Person | undefined>();
   for (const person of people) {
-    for (const { job, status, source_ids } of person.files) {
-      if (!job) continue;
-      const source = source_ids?.length ? files.get(source_ids[0]) : includeProvisional && status === "being_made" ? person : undefined;
+    for (const { job, status, source_ids, person_sources_complete } of person.files) {
+      if (!job || person_sources_complete === false) continue;
+      const source = source_ids?.length
+        ? person_sources_complete ? files.get(source_ids[0]) : undefined
+        : includeProvisional && status === "being_made" ? person : undefined;
       if (!source || source_ids?.some((id) => files.get(id)?.id !== source.id)) continue;
       if (!owners.has(job)) owners.set(job, source);
       else if (owners.get(job)?.id !== source.id) owners.set(job, undefined);

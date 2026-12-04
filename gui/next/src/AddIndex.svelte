@@ -3,7 +3,7 @@
   import type { GenomeFile } from "./library.ts";
   import { text } from "./strings.ts";
 
-  let { file }: { file: GenomeFile } = $props();
+  let { file, onSubmitted }: { file: GenomeFile; onSubmitted?: (id: string) => void } = $props();
   let dialog = $state<HTMLDialogElement>();
   let busy = $state(false);
   let job = $state("");
@@ -44,6 +44,7 @@
         uncertain = found?.op !== op;
         job = id;
       }
+      if (!uncertain) onSubmitted?.(job);
       dialog?.close();
     } catch { problem = text.indexStartFailed; }
     finally { busy = false; }

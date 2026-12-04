@@ -147,6 +147,14 @@ def header_samples(header: str, kind: str) -> list[str]:
     return vcf_header_samples(header)
 
 
+def alignment_samples_complete(header: str) -> bool:
+    """Whether all read groups have an SM tag; independent of the known names."""
+    from wgsextract_cli.core.alignment.metadata import read_groups
+
+    groups = read_groups(header)
+    return bool(groups) and all(group.get("SM", "").strip() for group in groups)
+
+
 def alignment_samples(path: Path, *, require_complete: bool = True) -> list[str] | None:
     """Read alignment SMs offline. Whole-file evidence needs every group named."""
     from wgsextract_cli.core.alignment.metadata import read_groups

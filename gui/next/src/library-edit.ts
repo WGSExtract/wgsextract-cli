@@ -73,8 +73,8 @@ export function register({ root, path, file_version }: BrowseEntry, person: { pe
   return request<Registration>("/v1/library/register", signal, { root, path, file_version, ...person, version });
 }
 
-export function savePerson(id: string, name: string, note: string, version: string, signal: AbortSignal) {
-  return request<{ version: string }>(`/v1/library/people/${encodeURIComponent(id)}`, signal, { name, note, version });
+export function savePerson(id: string, name: string, note: string, relationship: string, version: string, signal: AbortSignal) {
+  return request<{ version: string }>(`/v1/library/people/${encodeURIComponent(id)}`, signal, { name, note, relationship, version });
 }
 
 export function removePerson(id: string, version: string, signal: AbortSignal) {

@@ -1,14 +1,25 @@
 """Project successful job manifests onto the current, visible Library files."""
 
 import os
+import stat
 import sys
-from collections.abc import Callable, Iterable, Mapping
+from collections.abc import Callable, Collection, Iterable, Mapping
 from datetime import datetime, timezone
 from functools import cache
 from pathlib import Path
+from threading import Lock
 from typing import NamedTuple
 
+from wgsextract_cli.core.alignment.cram_header import read_cram_header
+from wgsextract_cli.core.artifact_facts import (
+    alignment_samples_complete,
+    header_samples,
+    read_header,
+)
+from wgsextract_cli.core.result_files import fingerprint
+
 from .job_record import Job
+from .library import file_stamp
 from .library_browse import canonical_library_scope
 from .operations import PathGuard
 from .transport import LibraryFile
@@ -78,11 +89,138 @@ def _identity(
     return None
 
 
+class AlignmentEvidence(NamedTuple):
+    identity: LibraryIdentity
+    digest: str
+    kind: str
+
+
 class LibraryResult(NamedTuple):
     output: LibraryIdentity
     finished: str
     job_id: str
     sources: tuple[LibraryIdentity, ...]
+    complete_sources: bool
+    person_safe: bool
+    alignments: tuple[AlignmentEvidence, ...]
+
+    def with_verified_person_sources(
+        self,
+        visible: Collection[LibraryIdentity],
+        resolve: PathResolver,
+        verification: "AlignmentVerificationCache",
+    ) -> "LibraryResult":
+        if self.person_safe and not all(
+            evidence.identity in visible and verification.matches(evidence, resolve)
+            for evidence in self.alignments
+        ):
+            return self._replace(person_safe=False)
+        return self
+
+
+_GENOTYPE_KINDS = {"bam", "cram", "vcf", "bcf"}
+_SAVED_ALIGNMENT_HEADER_LIMIT = 2 << 20
+
+
+def _verified_alignment_sample(
+    path: Path, stamp: tuple[int, ...], digest: str, kind: str
+) -> bool:
+    if fingerprint(path) != digest or file_stamp(path.lstat()) != stamp:
+        return False
+    header = (
+        read_cram_header(path, limit=_SAVED_ALIGNMENT_HEADER_LIMIT)
+        if kind == "cram"
+        else read_header(path, kind, limit=_SAVED_ALIGNMENT_HEADER_LIMIT)
+    )
+    return bool(
+        header
+        and alignment_samples_complete(header)
+        and len(header_samples(header, kind)) == 1
+        and file_stamp(path.lstat()) == stamp
+    )
+
+
+class AlignmentVerificationCache:
+    """Keep verification for the current inventory, including large libraries."""
+
+    def __init__(self) -> None:
+        self._lock = Lock()
+        self._visible: set[LibraryIdentity] = set()
+        self._entries: dict[AlignmentEvidence, tuple[tuple[int, ...], bool]] = {}
+
+    def retain(self, visible: Collection[LibraryIdentity]) -> None:
+        with self._lock:
+            self._visible = set(visible)
+            self._entries = {
+                evidence: value
+                for evidence, value in self._entries.items()
+                if evidence.identity in self._visible
+            }
+
+    def matches(self, evidence: AlignmentEvidence, resolve: PathResolver) -> bool:
+        identity, digest, kind = evidence
+        if resolve(identity.path, None) != identity.path:
+            return False
+        path = Path(identity.path)
+        try:
+            info = path.lstat()
+            stamp = file_stamp(info)
+            if (
+                not stat.S_ISREG(info.st_mode)
+                or LibraryIdentity.from_stamp(path, stamp) != identity
+            ):
+                return False
+            with self._lock:
+                cached = self._entries.get(evidence)
+            if cached and cached[0] == stamp:
+                return cached[1]
+            verified = _verified_alignment_sample(path, stamp, digest, kind)
+        except OSError:
+            return False
+        with self._lock:
+            if identity in self._visible:
+                self._entries[evidence] = (stamp, verified)
+        return verified
+
+
+def _single_sample(
+    record: Mapping[str, object],
+    resolve: PathResolver,
+    alignments: list[AlignmentEvidence],
+) -> bool:
+    kind = record.get("kind")
+    if not isinstance(kind, str):
+        return False
+    if kind not in _GENOTYPE_KINDS:
+        return True
+    artifact = record.get("artifact")
+    samples = artifact.get("samples") if isinstance(artifact, dict) else None
+    single = (
+        isinstance(samples, list)
+        and len(samples) == 1
+        and isinstance(samples[0], str)
+        and bool(samples[0].strip())
+    )
+    # Known names are useful to compatibility checks even when some read
+    # groups are unnamed. Verify completeness separately for attribution.
+    if (kind in {"bam", "cram"} and single) or (kind == "cram" and not samples):
+        identity = _identity(record, resolve)
+        digest = record.get("fingerprint")
+        if identity is None or not isinstance(digest, str) or not digest:
+            return False
+        alignments.append(AlignmentEvidence(identity, digest, kind))
+        return True
+    return single
+
+
+def _selects_sample(job: Job) -> bool:
+    # For these commands --sample only labels the output read group.
+    if job.op not in {"align", "realign"} and job.params.get("sample"):
+        return True
+    return any(
+        job.params.get(name)
+        for name in ("samples", "proband_sample", "mother_sample", "father_sample")
+    )
 
 
 def library_results(job: Job, resolve: PathResolver) -> list[LibraryResult]:
@@ -93,6 +231,11 @@ def library_results(job: Job, resolve: PathResolver) -> list[LibraryResult]:
     if not isinstance(inputs, list) or not isinstance(outputs, list):
         return []
     resolve = cache(resolve)
+    input_alignments: list[AlignmentEvidence] = []
+    person_inputs = not _selects_sample(job) and all(
+        isinstance(record, dict) and _single_sample(record, resolve, input_alignments)
+        for record in inputs
+    )
     # Artifact sources name individual inputs or sibling outputs. Join those
     # edges back to the file records for their recorded size and timestamp.
     by_edge: dict[tuple[str, str], LibraryIdentity] = {}
@@ -114,6 +257,9 @@ def library_results(job: Job, resolve: PathResolver) -> list[LibraryResult]:
             default_sources.add(identity)
             if record.get("kind") == "fastq":
                 reads.add(identity)
+    declared_reads = sum(
+        isinstance(record, dict) and record.get("kind") == "fastq" for record in inputs
+    )
     input_paths = {source.path for source in default_sources}
     for record in outputs:
         if (
@@ -128,12 +274,15 @@ def library_results(job: Job, resolve: PathResolver) -> list[LibraryResult]:
             if artifact.get("retained") is False:
                 continue
             edges = artifact.get("sources")
+            retained = [
+                edge
+                for edge in (edges if isinstance(edges, list) else [])
+                if isinstance(edge, dict) and edge.get("retained") is not False
+            ]
             sources = {
                 by_edge[key]
-                for edge in (edges if isinstance(edges, list) else [])
-                if isinstance(edge, dict)
-                and edge.get("retained") is not False
-                and isinstance(path := edge.get("path"), str)
+                for edge in retained
+                if isinstance(path := edge.get("path"), str)
                 and isinstance(digest := edge.get("fingerprint"), str)
                 and (canonical := resolve(path, None)) is not None
                 and (key := (canonical, digest)) in by_edge
@@ -141,14 +290,23 @@ def library_results(job: Job, resolve: PathResolver) -> list[LibraryResult]:
             # FASTQ inputs have file records, but aren't typed artifacts.
             if not edges:
                 sources = reads
+                complete = len(reads) == declared_reads
+            else:
+                complete = isinstance(edges, list) and len(sources) == len(retained)
         else:
             sources = default_sources
+            complete = len(sources) == len(inputs)
+        alignments = input_alignments.copy()
+        person_safe = person_inputs and _single_sample(record, resolve, alignments)
         results.append(
             LibraryResult(
                 output,
                 job.finished or "",
                 job.id,
                 tuple(sorted(s for s in sources if s.path != output.path)),
+                complete and all(source.path != output.path for source in sources),
+                person_safe,
+                tuple(alignments) if person_safe else (),
             )
         )
     return results
@@ -168,11 +326,21 @@ def relate_library(
     for identity, result in latest.items():
         output = files[identity]
         output["job"] = result.job_id
+        if not result.person_safe:
+            output["person_sources_complete"] = False
         for source_identity in result.sources:
             source = files.get(source_identity)
             if source is not None:
                 output.setdefault("source_ids", []).append(source["id"])
                 source.setdefault("result_ids", []).append(output["id"])
+        if (
+            result.complete_sources
+            and result.sources
+            and all(source in files for source in result.sources)
+        ):
+            output["sources_complete"] = True
+            if result.person_safe:
+                output["person_sources_complete"] = True
     for file in files.values():
         if "source_ids" in file:
             file["source_ids"].sort()

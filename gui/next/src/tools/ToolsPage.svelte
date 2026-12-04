@@ -6,15 +6,13 @@
   import { readOperations, type Operation } from "./api.ts";
   import { catalog, groupOrder, linksInGroup, operationLabels } from "./catalog.ts";
   import { libraryChoices, sourceFormats } from "./context.ts";
-  import { readLibrary, type Library } from "../library.ts";
-  import { desktopToken } from "../settings/api.ts";
+  import type { Library } from "../library.ts";
   import { referenceText } from "../references/strings.ts";
   import "./tools.css";
 
-  let { route }: { route: string } = $props();
+  let { route, library, onSubmitted }: { route: string; library?: Library; onSubmitted?: (id: string) => void } = $props();
   const [initial] = catalog;
   let operations = $state<Operation[]>();
-  let library = $state<Library>();
   let failure = $state(false);
   let search = $state("");
   let expanded = $state(false);
@@ -44,8 +42,6 @@
 
   onMount(() => {
     void load();
-    // The local inventory includes locations; the preview's redacted inventory does not.
-    void readLibrary(scope.signal, !!desktopToken()).then((value) => { if (value) library = value; }).catch(() => {});
     return () => scope.abort();
   });
 
@@ -133,7 +129,7 @@
             </select>
           </label>
         {/if}
-        {#key `${route}/${selected}`}<ToolForm op={selected} slug={tool.slug} {library} {person} {file} repair={query.get("repair")} />{/key}
+        {#key `${route}/${selected}`}<ToolForm op={selected} slug={tool.slug} {library} {person} {file} repair={query.get("repair")} {onSubmitted} />{/key}
       {/if}
     {:else}
       <h2>Tool not found</h2>

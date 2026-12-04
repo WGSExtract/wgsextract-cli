@@ -11,11 +11,11 @@
   import { jobsText as text, statusLabel } from "./text.ts";
   import ConvertJob from "../guided/ConvertJob.svelte";
   import { moveOp, verifyOp } from "../guided/verification.ts";
-  import type { Person } from "../library.ts";
+  import type { GenomeFile, Person } from "../library.ts";
   import { readerHref } from "../tools/catalog.ts";
 
-  let { id, api, store, people, demo, onConversionChanged, onNewExport }: {
-    id: string; api: JobsApi; store: JobsStore; people: Person[]; demo: boolean;
+  let { id, api, store, people, inventory, demo, onConversionChanged, onNewExport }: {
+    id: string; api: JobsApi; store: JobsStore; people: Person[]; inventory: GenomeFile[]; demo: boolean;
     onConversionChanged: (id: string) => void; onNewExport: (job: Job, source?: string, person?: Person) => void;
   } = $props();
   let job = $state<Job>();
@@ -23,7 +23,7 @@
   let request: AbortController | undefined;
   const diagnostic = $derived(job?.result?.error ?? job?.error);
   let source = $state<string>();
-  const person = $derived(job ? resultPerson(job, people, source) : undefined);
+  const person = $derived(job ? resultPerson(job, people, inventory, source) : undefined);
   const exportRun = $derived(job?.op === "microarray");
   const newRun = $derived(exportRun ? `#dna-test${person ? `/${encodeURIComponent(person.id)}` : ""}`
     : job && toolHref(job.op));
