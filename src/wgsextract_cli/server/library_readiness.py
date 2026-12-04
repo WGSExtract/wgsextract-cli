@@ -1,9 +1,11 @@
 """Cheap, offline readiness facts, not a substitute for operation preflight."""
 
+import re
 import stat
 from collections.abc import Mapping
 from functools import lru_cache
 from pathlib import Path
+from typing import NamedTuple
 
 from wgsextract_cli.core import read_scope
 from wgsextract_cli.core.alignment.cram_header import read_cram_header
@@ -14,10 +16,12 @@ from wgsextract_cli.core.artifact_facts import (
     read_header,
 )
 from wgsextract_cli.core.bgzf import is_bgzf
+from wgsextract_cli.core.microarray.revisions import raw_header_identity
 from wgsextract_cli.core.ref_library.assets import sequence_signature
 from wgsextract_cli.core.ref_library.models import identify_reference
 from wgsextract_cli.core.ref_library.remote_sizes import CACHE_FILE, cached_sizes
 from wgsextract_cli.core.utils import UsageError, WGSExtractError
+from wgsextract_cli.core.variant_confidence_header import detect_caller
 from wgsextract_cli.core.vcf_headers import AssemblyEvidence
 
 from .library import file_stamp
@@ -30,6 +34,43 @@ _HEADER_LIMIT = 256 << 10
 _ALIGNMENT_HEADER_LIMIT = (
     2 << 20
 )  # Decoy-rich references can have thousands of @SQ lines.
+_CALLER_NAMES = {
+    "deepvariant": "DeepVariant",
+    "mutect2": "Mutect2",
+    "dragen": "DRAGEN",
+    "clair3": "Clair3",
+    "gatk": "GATK",
+    "freebayes": "FreeBayes",
+    "strelka": "Strelka",
+    "bcftools": "bcftools",
+}
+
+
+class HeaderFacts(NamedTuple):
+    build: str | None = None
+    sorted: bool | None = None
+    indexable: bool = True
+    reference: str | None = None
+    catalog: CatalogMatch | None = None
+    caller: str | None = None
+    kit: str | None = None
+
+
+def _caller(header: str) -> str | None:
+    caller = detect_caller(header.splitlines())
+    if caller == "unknown" and re.search(
+        r'^##source="?DeepVariant(?=["\s-]|$)', header, re.I | re.M
+    ):
+        caller = "deepvariant"
+    if caller == "deepvariant" and (
+        version := re.search(
+            r'^##DeepVariant_version="?v?([0-9]{1,4}(?:\.[0-9]{1,4}){0,3})"?\s*$',
+            header,
+            re.I | re.M,
+        )
+    ):
+        return f"DeepVariant {version[1]}"
+    return _CALLER_NAMES.get(caller)
 
 
 def catalog_sizes(root: str | None, scope: PathGuard) -> dict[str, int]:
@@ -45,19 +86,23 @@ def catalog_sizes(root: str | None, scope: PathGuard) -> dict[str, int]:
 
 
 @lru_cache(maxsize=4096)
-def _header_facts(
-    path: Path, kind: str, _stamp: tuple[int, ...]
-) -> tuple[str | None, bool | None, bool, str | None, CatalogMatch | None]:
+def _header_facts(path: Path, kind: str, _stamp: tuple[int, ...]) -> HeaderFacts:
+    if kind == "raw":
+        if not (header := read_header(path, kind, limit=_HEADER_LIMIT)):
+            return HeaderFacts(indexable=False)
+        vendor, chip, build = raw_header_identity(header)
+        kit = f"{vendor} {chip}" if vendor and chip and len(chip) <= 32 else vendor
+        return HeaderFacts(build=build, indexable=False, kit=kit)
     if kind == "vcf":
         try:
             indexable = is_bgzf(str(path))
         except WGSExtractError:
-            return None, None, False, None, None
+            return HeaderFacts(indexable=False)
         header = read_header(path, kind, limit=_HEADER_LIMIT)
         if not header or not (
             header.startswith("##fileformat=VCF") and "\n#CHROM\t" in header
         ):
-            return None, None, indexable, None, None
+            return HeaderFacts(indexable=indexable)
         try:
             build = AssemblyEvidence.from_vcf(header, "input").build
         except (UsageError, ValueError):
@@ -67,14 +112,19 @@ def _header_facts(
         except ValueError:
             catalog = None
         reference = catalog.named.code if catalog and catalog.named else None
-        return build, None, indexable, reference, None
+        return HeaderFacts(
+            build=build,
+            indexable=indexable,
+            reference=reference,
+            caller=_caller(header),
+        )
     header = (
         read_cram_header(path, limit=_ALIGNMENT_HEADER_LIMIT)
         if kind == "cram"
         else read_header(path, kind, limit=_ALIGNMENT_HEADER_LIMIT)
     )
     if not header:
-        return None, None, True, None, None
+        return HeaderFacts()
     order = alignment_sort_order(header)
     sorted_in_header = (
         True
@@ -96,7 +146,7 @@ def _header_facts(
     except ValueError:
         build = reference = None
         catalog = None
-    return build, sorted_in_header, True, reference, catalog
+    return HeaderFacts(build, sorted_in_header, True, reference, catalog)
 
 
 def add_readiness(
@@ -110,36 +160,39 @@ def add_readiness(
     kind = file["kind"].lower()
     if kind == "gvcf":
         kind = "vcf"
-    if kind not in {"bam", "cram", "vcf"}:
+    if kind not in {"bam", "cram", "vcf", "raw"}:
         return
     allowed = [scope for scope in scopes if scope.allows(path)]
     try:
         if not allowed or file_stamp(path.lstat()) != stamp:
             return
-        build, coordinate_sorted, indexable, reference, catalog = _header_facts(
-            path, kind, stamp
-        )
+        facts = _header_facts(path, kind, stamp)
+        reference = facts.reference
         readiness = LibraryReadiness()
-        if indexable:
+        if facts.indexable:
             with read_scope.limited_to(
                 lambda p: any(scope.allows(p) for scope in allowed)
             ):
                 readiness["index"] = "present" if index_paths(path, kind) else "missing"
-        if catalog and ref_root:
+        if facts.catalog and ref_root:
             with read_scope.limited_to(
                 lambda p: any(scope.allows(p) for scope in scopes)
             ):
-                reference, catalog_facts = catalog_readiness(catalog, ref_root, sizes)
+                reference, catalog_facts = catalog_readiness(
+                    facts.catalog, ref_root, sizes
+                )
             readiness.update(catalog_facts)
         if reference is not None:
             file["ref"] = reference
-        if coordinate_sorted is not None:
-            readiness["coordinate_sorted"] = coordinate_sorted
+        if facts.sorted is not None:
+            readiness["coordinate_sorted"] = facts.sorted
         if readiness:
             file["readiness"] = readiness
-        if build is not None:
-            file.setdefault("build", build)
-        if reference is not None:
-            file["ref"] = reference
+        if facts.build is not None:
+            file.setdefault("build", facts.build)
+        if facts.caller is not None:
+            file["caller"] = facts.caller
+        if facts.kit is not None:
+            file["kit"] = facts.kit
     except OSError:
         return

@@ -89,7 +89,7 @@ def _packed_record(
         )
 
 
-def _vcf_header(path: Path, limit: int) -> str | None:
+def _text_header(path: Path, limit: int) -> str | None:
     with path.open("rb") as file:
         gzipped = file.read(2) == b"\x1f\x8b"
         file.seek(0)
@@ -116,7 +116,7 @@ def _header_lines(stream: io.TextIOWrapper, limit: int) -> str | None:
 def read_header(
     path: str | os.PathLike[str], kind: str, *, limit: int = _HEADER_LIMIT
 ) -> str | None:
-    """The SAM-style header of a BAM or BCF, or a VCF's header lines; None
+    """The header of a BAM, BCF, VCF or a plain/gzipped raw kit; None
     when it can't be read here (CRAM, a stream, a damaged file)."""
     file = Path(path)
     try:
@@ -124,8 +124,8 @@ def read_header(
             return _packed_record(file, b"BAM\x01", limit=limit)
         if kind == "bcf":
             return _packed_record(file, b"BCF\x02\x02", limit=limit, allow_raw=True)
-        if kind == "vcf":
-            return _vcf_header(file, limit)
+        if kind in {"vcf", "raw"}:
+            return _text_header(file, limit)
     except (OSError, EOFError, ValueError, struct.error, zlib.error):
         logging.debug(f"Unreadable header in {file}", exc_info=True)
     return None

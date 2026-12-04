@@ -74,8 +74,11 @@ test("DNA-test restores a non-first library source and submitted formats after n
   const job = await response.json();
   const jobLink = page.getByRole("link", { name: /View (job|result)/ });
   assert.equal(await jobLink.getAttribute("href"), `#jobs/${job.id}`);
-  await page.getByRole("link", { name: person.name, exact: true }).filter({ visible: true }).last().click();
-  await page.getByRole("link", { name: "DNA-test files", exact: true }).click();
+  await page.getByRole("banner").getByRole("link", { name: person.name, exact: true }).click();
+  await page.getByRole("heading", { name: person.name, exact: true }).waitFor();
+  const exportLink = page.getByRole("main").getByRole("link", { name: /^(DNA-test files|Make another export)$/ });
+  assert.equal(await exportLink.count(), 1, await page.locator("main").innerText());
+  await exportLink.click();
   assert.equal(await jobLink.getAttribute("href"), `#jobs/${job.id}`);
   assert.equal(await source.inputValue(), path);
   assert.deepEqual(await preview.locator("li").allTextContents(), ["23andMe · v5"]);
@@ -105,7 +108,7 @@ test("DNA-test can start a new export after a failed manual submission, but not 
   await job.waitFor();
   assert.equal(await restart.count(), 0);
   await page.getByRole("link", { name: "Library", exact: true }).click();
-  await page.getByRole("link", { name: "DNA-test files", exact: true }).click();
+  await page.goBack();
   await job.waitFor();
   assert.equal(await input.inputValue(), "/data/manual.vcf.bgz");
   release();

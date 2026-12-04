@@ -13,7 +13,7 @@ const taskNames = new Map<string, string>([
 ]);
 const toolFor = (op: string) => catalog.find(({ ops }) => ops.includes(op));
 
-export function jobTitle(job: Job, person?: string) {
+export function jobTitle(job: Pick<Job, "op" | "reference_download">, person?: string) {
   if (job.op === "realign" && person) return `Realign ${person}`;
   if (job.op === "microarray" && person) return `DNA-test files for ${person}`;
   if (job.reference_download) {
@@ -28,8 +28,17 @@ export function jobOwners(people: readonly Person[], includeProvisional = true, 
   const files = new Map(people.flatMap((person) => person.files.map(({ id }) => [id, person] as const)));
   const owners = new Map<string, Person | undefined>();
   const outputs = new Map(inventory.map((file) => [file.id, file]));
+
+  function rememberOwner(job: string, person: Person) {
+    if (!owners.has(job)) owners.set(job, person);
+    else if (owners.get(job)?.id !== person.id) owners.set(job, undefined);
+  }
+
   for (const person of people) {
-    for (const file of person.files) outputs.set(file.id, file);
+    for (const file of person.files) {
+      outputs.set(file.id, file);
+      if (includeProvisional && file.active_job) rememberOwner(file.active_job, person);
+    }
   }
   for (const { id, job, status, source_ids, person_sources_complete } of outputs.values()) {
     if (!job || person_sources_complete === false) continue;
@@ -37,8 +46,7 @@ export function jobOwners(people: readonly Person[], includeProvisional = true, 
       ? person_sources_complete ? files.get(source_ids[0]) : undefined
       : includeProvisional && status === "being_made" ? files.get(id) : undefined;
     if (!source || source_ids?.some((sourceId) => files.get(sourceId)?.id !== source.id)) continue;
-    if (!owners.has(job)) owners.set(job, source);
-    else if (owners.get(job)?.id !== source.id) owners.set(job, undefined);
+    rememberOwner(job, source);
   }
   return owners;
 }

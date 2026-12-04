@@ -113,7 +113,7 @@ test("#2064: Viewer and person pages offer View for compressed VCFs only", { tim
       assert.equal(await page.getByRole("button", { name: `Open ${name} in genome viewer`, exact: true }).count(), 0);
     }
   }
-  const row = page.getByRole("listitem").filter({ hasText: "CRAM conversion" });
+  const row = page.getByRole("row").filter({ hasText: "CRAM conversion" });
   await row.getByRole("button", { name: "Open converted.cram in genome viewer" }).waitFor();
 });
 

@@ -80,6 +80,19 @@ class Job:
     def done(self) -> bool:
         return self.status in FINISHED
 
+    def events_after(self, after: int) -> list[JobEvent]:
+        if self.done and not self.events:
+            # The record persists, but its sequence history does not.
+            return [
+                {
+                    "seq": max(0, after) + 1,
+                    "type": "status",
+                    "time": self.finished or self.created,
+                    "status": self.status,
+                }
+            ]
+        return [event.copy() for event in self.events if event["seq"] > after]
+
     @property
     def is_download(self) -> bool:
         return is_download(self.op, self.params)

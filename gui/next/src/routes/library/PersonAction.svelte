@@ -18,13 +18,13 @@
 </script>
 
 {#if running}
-  <JobProgress job={running} />
+  <JobProgress job={running} person={person.name} />
 {:else if dna}
-  <a class="quiet next-action ready-action" href={jobHref(dna.id)}>{text.dnaReady} <ChevronRight size={14} aria-hidden="true" /></a>
+  <a class="ui-button" data-kind="quiet" data-size="small" href={jobHref(dna.id)}>{text.dnaReady} <ChevronRight size={14} aria-hidden="true" /></a>
 {:else if fixes.length}
-  <button type="button" class="quiet next-action" onclick={() => review(fixes)}><Wrench size={14} aria-hidden="true" />{text.fixCount(fixes.length)}</button>
+  <button type="button" class="ui-button" data-size="small" onclick={() => review(fixes)}><Wrench size={14} aria-hidden="true" />{text.fixCount(fixes.length)}</button>
 {:else if showDna && person.files.some(canMakeDna)}
-  <a class="quiet next-action" href={`#dna-test/${encodeURIComponent(person.id)}`}><Table2 size={14} aria-hidden="true" />{text.makeDna}</a>
+  <a class="ui-button" data-size="small" href={`#dna-test/${encodeURIComponent(person.id)}`}><Table2 size={14} aria-hidden="true" />{text.makeDna}</a>
 {:else if canEdit && !person.files.length}
-  <a class="quiet next-action" href={addHref(person.id)}><Plus size={14} aria-hidden="true" />{text.add}</a>
+  <a class="ui-button" data-size="small" href={addHref(person.id)}><Plus size={14} aria-hidden="true" />{text.add}</a>
 {/if}

@@ -41,6 +41,7 @@ def _library(http: Handler, match: re.Match[str], query: dict[str, list[str]]) -
         server.browse_guard,
         include_unlisted=bool(query),
         results=server.manager.history.library_results,
+        active_sources=server.manager.active_library_sources() if query else None,
     )
     http._send_json(200, library)
 

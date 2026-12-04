@@ -181,6 +181,12 @@ def _first(cues: Sequence[tuple[str, re.Pattern[str]]], text: str) -> str | None
     return next((name for name, pattern in cues if pattern.search(text)), None)
 
 
+def raw_header_identity(text: str) -> tuple[str | None, str | None, str | None]:
+    """Vendor, chip and build declared in the text, without matching data rows."""
+    chip = next((m.group(1) for p in _CHIP_CUES if (m := p.search(text))), None)
+    return _first(_VENDOR_CUES, text), chip, _first(_BUILD_CUES, text)
+
+
 def decode_text(data: bytes) -> str:
     """Raw-data text: UTF-8 (optionally with BOM) or, as some re-saved files are, UTF-16."""
     if data[:2] in (b"\xff\xfe", b"\xfe\xff"):
@@ -251,11 +257,11 @@ def parse_raw_export(stream: TextIO, name: str) -> RawExport:
                 f"{name}: marker row {number} is not ID, chromosome, position, ..."
             )
     text = "\n".join(header)
-    chip = next((m.group(1) for p in _CHIP_CUES if (m := p.search(text))), None)
+    vendor, chip, build = raw_header_identity(text)
     return RawExport(
-        vendor=_first(_VENDOR_CUES, text),
+        vendor=vendor,
         declared_chip=chip,
-        declared_build=_first(_BUILD_CUES, text),
+        declared_build=build,
         export_month=_header_month(text),
         layout=("tsv" if delimiter == "\t" else "csv") + str(len(fields[0])),
         fingerprint=fingerprint(

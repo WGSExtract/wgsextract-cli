@@ -26,14 +26,14 @@
   import StateNotice from "./components/StateNotice.svelte";
   import ThemeControl from "./components/ThemeControl.svelte";
   import { activeWork } from "./jobs/rail.ts";
-  import { personHref } from "./routes/library/model.ts";
+  import { genomeGroups, personHref } from "./routes/library/model.ts";
   import ToolsPage from "./tools/ToolsPage.svelte";
   import DnaTest from "./guided/DnaTest.svelte";
   import { acceptsDna, dnaSourcePath, type DnaSubmission } from "./guided/dna-test.ts";
   import { guidedRoute, localPath } from "./guided/operations.ts";
   import LibraryDialog from "./LibraryDialog.svelte";
   import { changeVisibility, LibraryError, type LibraryAction } from "./library-edit.ts";
-  import { readDisks, readLibrary, watchJob, type Disk, type GenomeFile, type JobUpdate, type Person } from "./library.ts";
+  import { orderPeople, readDisks, readLibrary, watchJob, type Disk, type GenomeFile, type JobUpdate, type Person } from "./library.ts";
   import { text } from "./strings.ts";
   import DesktopAccess from "./routes/access/DesktopAccess.svelte";
   import ViewerView from "./routes/access/ViewerView.svelte";
@@ -100,6 +100,7 @@
   }
   const scope = new AbortController();
   const selection = $derived(people.find((person) => route === `person/${encodeURIComponent(person.id)}`));
+  const orderedPeople = $derived(orderPeople(people));
   const access = $derived(route === "viewer" || route === "phone" ? route : null);
   const learn = $derived(learnLocation(route));
   const learning = $derived(learn !== null);
@@ -116,7 +117,8 @@
   const adding = $derived(libraryEdits && (route === "add" || route.startsWith("add/")));
   const initialPerson = $derived(people.find((person) => route === `add/${encodeURIComponent(person.id)}`)?.id);
   const assignFile = $derived(unassigned.find((file) => route === `add/file/${encodeURIComponent(file.id)}`));
-  const initialFile = $derived(assignFile?.selection && { ...assignFile.selection, name: assignFile.name, kind: assignFile.tag });
+  const initialFiles = $derived(assignFile ? (genomeGroups(unassigned).find(({ files }) => files.includes(assignFile))?.files ?? [])
+    .flatMap((file) => file.selection ? [{ ...file.selection, name: file.name, kind: file.tag }] : []) : []);
   const files = $derived(people.flatMap((person) => person.files).concat(unassigned));
   const convert = $derived(/^convert(?:\/([^/]+)(?:\/([^/]+))?)?$/.exec(route));
   const convertPerson = $derived(people.find((person) => encodeURIComponent(person.id) === convert?.[1]));
@@ -190,8 +192,17 @@
   const referenceRevision = $derived(jobs.snapshot.filter((job) => job.status === "succeeded" &&
     ["ref/library", "ref/index", "ref/verify", "ref/library-delete"].includes(job.op)).map((job) => job.id).sort().join(","));
   const referenceDownloadsActive = $derived(jobs.snapshot.some((job) => job.op === "ref/library" && active(job)));
+  const activeRealigns = $derived(jobs.disconnected ? "" : jobs.snapshot.filter((job) => job.op === "realign" && active(job))
+    .map(({ id, status }) => `${id}:${status}`).sort().join(","));
   const listedSuccesses = new SvelteSet<string>();
   let sawJobSnapshot = false;
+  let observedRealigns = "";
+
+  $effect(() => {
+    if (!installed || loadState !== "ready" || activeRealigns === observedRealigns) return;
+    observedRealigns = activeRealigns;
+    if (activeRealigns) untrack(() => { void load(false); });
+  });
 
   $effect(() => {
     if (jobs.updated === undefined) return;
@@ -452,7 +463,7 @@
 <a class="skip" href="#main" onclick={(event) => { event.preventDefault(); main.focus(); }}>{text.skip}</a>
 <div class="app" class:app-setup={bareSetup}>
   {#if !bareSetup}
-    <Sidebar {people} route={viewerEntry ? "viewer" : route} selection={viewerEntry ? null : selection?.id ?? null} {settings} {references} {tools} jobsRoute={!viewerEntry && jobsRoute} activeJobs={rail.count}
+    <Sidebar people={orderedPeople} route={viewerEntry ? "viewer" : route} selection={viewerEntry ? null : selection?.id ?? null} {settings} {references} {tools} jobsRoute={!viewerEntry && jobsRoute} activeJobs={rail.count}
       running={rail.running && { ...rail.running, job: { ...rail.running.job, progress: jobs.progress(rail.running.job) } }}
       jobs={jobs.jobs} canAdd={canEdit} learn={!!learn} access={viewerEntry ? "viewer" : access}
       onSameRoute={viewerEntry ? returnFromViewer : undefined} />
@@ -567,7 +578,7 @@
       {/if}
     {:else if adding && version}
       {#key route}
-        <AddGenome {people} {initialPerson} {initialFile} assignment={route.startsWith("add/file/")}
+        <AddGenome people={orderedPeople} {initialPerson} {initialFiles} inventory={files} assignment={route.startsWith("add/file/")}
           {version} {installed} refresh={() => load(false)} />
       {/key}
     {:else}
@@ -611,11 +622,12 @@
       {:else}
         {#if selection}
           {@const person = selection}
-          <PersonPage {person} inventory={files} jobs={jobs.jobs} {progress} {review} unlist={canEdit ? unlist : undefined}
+          <PersonPage {person} inventory={files} jobs={jobs.jobs} api={installed ? jobsApi : undefined} {review} unlist={canEdit ? unlist : undefined}
             edit={canEdit ? () => openEditor({ kind: "person", person }) : undefined}
             {installed} {historyRevision} openViewer={installed ? openViewer : undefined} />
         {:else}
-          <LibraryPage {people} {unassigned} {unlisted} {files} jobs={jobs.jobs} {progress} {review} {disks} {disksStale} canAdd={canEdit}
+          <LibraryPage people={orderedPeople} {unassigned} {unlisted} {files} jobs={jobs.jobs} {progress} {review} {disks} {disksStale} {installed} {historyRevision}
+            canAdd={canEdit}
             unlist={canEdit ? unlist : undefined}
             restore={canEdit ? (file) => openEditor({ kind: "file", file, listed: true }) : undefined} />
         {/if}
