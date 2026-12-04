@@ -76,7 +76,11 @@ export async function saveNetworkSettings(body: Record<string, unknown>) {
             if (!consent) throw new HttpError(409, "Choose your network preferences first.");
             recordedChoice = true;
             // OK allows update checks; Not now turns them off.
-            return { ...currentFormat(previous, consent === "accepted"), networkConsent: consent };
+            return {
+                ...currentFormat(previous, consent === "accepted"),
+                networkConsent: consent,
+                ...(mode !== undefined ? { networkMode: mode } : {}),
+            };
         }
         if (consent) return null; // A stale dialog in another window cannot replace the saved choice.
         return {
