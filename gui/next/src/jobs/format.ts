@@ -21,7 +21,9 @@ export function bytes(value: number) {
 }
 
 function unitValue(value: number, unit: string) {
-  return new Intl.NumberFormat(undefined, { style: "unit", unit, maximumFractionDigits: 1 }).format(value);
+  return new Intl.NumberFormat(undefined, {
+    style: "unit", unit, unitDisplay: unit === "byte" ? "long" : "short", maximumFractionDigits: 1,
+  }).format(value);
 }
 
 export function jobHref(id: string) {

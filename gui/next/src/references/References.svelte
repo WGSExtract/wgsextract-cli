@@ -58,12 +58,10 @@
   const estimates = $derived(transferSizes(inventory?.listing.genomes ?? []));
   const canDownload = $derived(inventory?.downloadsAvailable && inventory.status.referenceLibrary.exists &&
     inventory.status.referenceGenomeLibrary.available && (inventory.folders?.state ?? "ready") === "ready");
-  const disk = $derived(inventory?.folders?.disk === "/" ? t.systemDisk : inventory?.folders?.disk);
   const genomesOnDisk = $derived(inventory?.status.referenceGenomeLibrary.exists ?? inventory?.folders?.state === "ready");
   const installedBytes = $derived(inventory?.status.genomes.every(({ sizeBytes }) => sizeBytes != null)
     ? inventory.status.genomes.reduce((sum, { sizeBytes }) => sum + (sizeBytes ?? 0), 0) : undefined);
-  const storage = $derived(installedBytes == null ? t.installedUnknownSize(disk)
-    : disk ? t.installedSize(referenceSize(installedBytes), disk) : t.installedSizeUnknownDisk(referenceSize(installedBytes)));
+  const storage = $derived(installedBytes == null ? t.installedUnknownSize : t.installedSize(referenceSize(installedBytes)));
   const unsupportedSources = $derived(new Set(inventory?.listing.genomes
     .filter((row) => row.url && !/^https?:\/\//i.test(row.url)).map((row) => row.code.toUpperCase())));
   const annotations = $derived(Object.entries(inventory?.status.annotations ?? {}).map(([resource, builds]) => ({
@@ -259,10 +257,11 @@
     if (!selected?.removal_token || !inventory || removing) return;
     removing = true;
     const { code } = selected;
+    const name = namedReference(selected);
     confirmDialog.close();
     try {
       await removeReference(inventory.status.referenceLibrary.path, code, selected.removal_token, controller.signal);
-      removalStatus = t.removed(code);
+      removalStatus = t.removed(name);
     } catch (error) {
       if (!controller.signal.aborted) {
         removalError = error instanceof ReferenceRequestError && error.status === 409 ? t.inUse : t.removeFailed;
@@ -282,7 +281,7 @@
       <a class="utility-button" href="#jobs" title={t.partialActive}>{t.jobs}</a>
     {:else}
       <button class="utility-button" type="button" disabled={reviewing || loadError}
-        aria-label={t.downloadFor(label, row.code)} onclick={() => reviewGenome(row, partial)}>{label}</button>
+        aria-label={t.downloadFor(label, namedReference(row))} onclick={() => reviewGenome(row, partial)}>{label}</button>
     {/if}
   {:else if inventory?.downloadsAvailable && !transferSupported(row)}
     <small>{t.nonHttp}</small>
@@ -296,7 +295,7 @@
     <div class="sheet-row-main">
       <strong>{row.name}</strong>
       {#each row.builds as item (item.build)}
-        <small>{item.build}{#if !shared} · {t.status[item.state]}{/if}</small>
+        <small>{item.build}{shared ? "" : ` · ${t.status[item.state]}`}</small>
       {/each}
     </div>
     {#if shared}<Status tone={state === "installed" ? "ready" : state === "unindexed" ? "needs_fix" : "neutral"}>{t.status[state]}</Status>{/if}
@@ -437,8 +436,9 @@
                 {@const indexed = installed?.faiIndex && (!/\.(?:gz|bgz)$/i.test(file) || installed.gziIndex)}
                 {@const state = installed ? (indexed ? "installed" : "unindexed") : row?.status ?? "unindexed"}
                 {@const size = installed?.sizeBytes ?? row?.size_bytes}
+                {@const name = namedReference(row) || file}
                 <tr>
-                  <th scope="row">{row?.code ?? file}</th>
+                  <th scope="row">{name}</th>
                   <td>{referenceBuild(row) || t.custom}</td>
                   <td><Status tone={state === "installed" ? "ready" : "needs_fix"}>{t.status[state]}</Status>
                     {#if installed?.configured}<small>{t.configured}</small>{/if}</td>
@@ -447,15 +447,15 @@
                   <td><div class="ref-actions">
                     {#if installed && !installed.indexing}
                       {#if indexed}<button class="utility-button" type="button" disabled={working || loadError}
-                        onclick={() => check(file, "verify")}>{t.verify(row?.code ?? file)}</button>{/if}
+                        onclick={() => check(file, "verify")}>{t.verify(name)}</button>{/if}
                       <button class="utility-button" type="button" disabled={working || loadError}
-                        onclick={() => check(file, "index")}>{t.index(row?.code ?? file)}</button>
+                        onclick={() => check(file, "index")}>{t.index(name)}</button>
                     {/if}
                     {#if row?.status === "incomplete" && !installed && !neededFiles.has(file)}
                       {@render downloadAction(row, true)}
                     {/if}
                     {#if inventory.removalAllowed && row?.removal_token && !installed?.configured && !installed?.indexing}
-                      <button type="button" class="utility-button" disabled={loading || removing || loadError} onclick={() => confirm(row)}>{t.remove(row.code)}</button>
+                      <button type="button" class="utility-button" disabled={loading || removing || loadError} onclick={() => confirm(row)}>{t.remove(name)}</button>
                     {/if}
                     </div>
                   </td>
@@ -492,11 +492,11 @@
 
 <dialog bind:this={confirmDialog} aria-labelledby="remove-reference-title">
   {#if selected}
-    <h2 id="remove-reference-title">{t.confirm(selected.code)}</h2>
+    <h2 id="remove-reference-title">{t.confirm(namedReference(selected))}</h2>
     <p>{t.impact}</p>
     <div class="dialog-actions">
       <button type="button" class="utility-button" onclick={() => confirmDialog.close()}>{t.keep}</button>
-      <button type="button" class="utility-button danger" disabled={removing} onclick={remove}>{t.remove(selected.code)}</button>
+      <button type="button" class="utility-button danger" disabled={removing} onclick={remove}>{t.remove(namedReference(selected))}</button>
     </div>
   {/if}
 </dialog>

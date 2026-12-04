@@ -18,6 +18,53 @@ const fileId = "b".repeat(64);
 const personPage = `/next/#person/${personId}`;
 const fixtureLocation = "/fixture/sample/fixture.cram";
 
+test("#1993: hash navigation and the skip link focus the landmark without outlining the whole page", { timeout: 25_000 }, async (t) => {
+  const url = await startPreview(t);
+  const browser = await openBrowser(t);
+  const page = await browser.newPage();
+  await page.goto(`${url}/next/`);
+  const main = page.getByRole("main");
+  await page.getByRole("link", { name: "All tools", exact: true }).click();
+  await main.and(page.locator(":focus")).waitFor();
+  assert.equal(await main.evaluate((element) => globalThis.getComputedStyle(element).outlineStyle), "none");
+
+  const skip = page.getByRole("link", { name: "Skip to content" });
+  await skip.focus();
+  await page.keyboard.press("Enter");
+  await main.and(page.locator(":focus")).waitFor();
+  assert.equal(await main.evaluate((element) => globalThis.getComputedStyle(element).outlineStyle), "none");
+  await page.keyboard.press("Tab");
+  const control = main.locator(":focus-visible");
+  await control.waitFor();
+  assert.notEqual(await control.evaluate((element) => globalThis.getComputedStyle(element).outlineStyle), "none");
+});
+
+test("#1993: narrow Library rows keep the distinguishing end of long filenames visible", async (t) => {
+  const url = await startPreview(t);
+  const browser = await openBrowser(t);
+  const page = await browser.newPage({ viewport: { width: 1024, height: 768 } });
+  const suffix = "_read2.sorted.bam";
+  const name = "synthetic_patient_001_sequencing_batch_002_analysis_rerun_003" + suffix;
+  await page.route("**/v1/library*", (route) => route.fulfill({ json: {
+    people: [{ id: "a", name: "Sample A", files: [{ id: "f", name, kind: "BAM", status: "ready", size_bytes: 100 }] }],
+    unassigned: [],
+  } }));
+  await page.goto(`${url}/next/`);
+  const filename = page.getByText(name, { exact: true });
+  await filename.waitFor();
+  assert.equal(await filename.getAttribute("title"), name);
+  const suffixVisible = await filename.evaluate((element, length) => {
+    const text = element.firstChild;
+    const range = document.createRange();
+    range.setStart(text, text.length - length);
+    range.setEnd(text, text.length);
+    const cell = element.closest("td").getBoundingClientRect();
+    return [...range.getClientRects()].every((rect) => rect.right <= cell.right && rect.bottom <= cell.bottom);
+  }, suffix.length);
+  assert.ok(suffixVisible, "The filename suffix should not be clipped beyond its cell");
+  await assertMainFits(page);
+});
+
 test("#1998: tool preflight does not start a job and blocks Start until a successful check", { timeout: 45_000 }, async (t) => {
   const url = await startPreview(t, ["--mock-tool-jobs"]);
   const description = await fetch(`${url}/v1/ops/realign`);

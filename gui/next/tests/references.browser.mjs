@@ -18,11 +18,11 @@ test("#1999: reference inventory keeps removal behind opt-in and confirmation, a
     referenceLibrary: { path: library, exists: true },
     referenceGenomeLibrary: { available: true },
     genomes: [{ name: "hs38.fa.gz", configured: true, faiIndex: true, gziIndex: true, dictionary: true }],
-    annotations: { clinvar: { hg38: { file: "clinvar_hg38.vcf.gz", installed: false } } },
+    annotations: { clinvar: { hg38: { file: "clinvar_hg38.vcf.gz", installed: false }, hg19: { installed: false } } },
     vepCache: { versions: [] },
   };
   const token = "1".repeat(64);
-  const partial = { code: "hs37d5", file: "hs37d5.fa.gz", build: "GRCh37", status: "incomplete", size_bytes: 300_000_000, removal_token: token };
+  const partial = { code: "GRCh37-", file: "fixture-primary.fa.gz", build: "GRCh37", status: "incomplete", size_bytes: 300_000_000, removal_token: token };
   const missing = { code: "hs38d1", file: "hs38d1.fa.gz", build: "GRCh38", status: "missing", size_bytes: 0 };
   const listing = {
     genomes: [
@@ -39,7 +39,7 @@ test("#1999: reference inventory keeps removal behind opt-in and confirmation, a
     return route.fulfill({ json: { status, listing, removalAllowed } });
   });
   await page.route("**/api/next/references/remove", (route) => {
-    assert.deepEqual(route.request().postDataJSON(), { library, genome: "hs37d5", expected: token, confirmed: true });
+    assert.deepEqual(route.request().postDataJSON(), { library, genome: "GRCh37-", expected: token, confirmed: true });
     if (++attempts === 1) return route.fulfill({ status: 409 });
     partial.status = "missing";
     return route.fulfill({ json: { bytes_freed: partial.size_bytes } });
@@ -62,13 +62,16 @@ test("#1999: reference inventory keeps removal behind opt-in and confirmation, a
   assert.equal(await page.getByRole("row", { name: /hs38d1 .*Unknown/ }).count(), 1);
   const genome = page.getByRole("row", { name: /^hs38 GRCh38/ });
   assert.match(await genome.innerText(), /BGZF \(\.gzi\)/);
-  assert.match(await page.getByRole("listitem").filter({ hasText: "ClinVar" }).innerText(), /Needs index/);
+  const clinvar = page.getByRole("listitem").filter({ hasText: "ClinVar" });
+  await clinvar.getByText("GRCh38 · Needs index", { exact: true }).waitFor();
+  await clinvar.getByText("GRCh37 · Not installed", { exact: true }).waitFor();
   assert.equal(await page.getByRole("button", { name: /^Remove/ }).count(), 0);
 
   removalAllowed = true;
   await refresh.click();
-  const remove = page.getByRole("button", { name: "Remove hs37d5" });
+  const remove = page.getByRole("button", { name: "Remove GRCh37 primary assembly" });
   await remove.waitFor();
+  await page.getByRole("rowheader", { name: "GRCh37 primary assembly", exact: true }).waitFor();
   assert.equal(await page.getByRole("button", { name: "Remove hs38", exact: true }).count(), 0);
   await mkdir(output, { recursive: true });
   await page.screenshot({ path: `${output}/references-light.png` });
@@ -76,16 +79,16 @@ test("#1999: reference inventory keeps removal behind opt-in and confirmation, a
   await page.screenshot({ path: `${output}/references-dark.png` });
 
   await remove.click();
-  const confirm = page.getByRole("dialog", { name: "Remove hs37d5?" });
+  const confirm = page.getByRole("dialog", { name: "Remove GRCh37 primary assembly?" });
   await confirm.getByRole("button", { name: "Keep it" }).click();
   assert.equal(attempts, 0);
   await remove.click();
-  await confirm.getByRole("button", { name: "Remove hs37d5" }).click();
+  await confirm.getByRole("button", { name: "Remove GRCh37 primary assembly" }).click();
   await page.getByText(/The server refused removal/).waitFor();
   await remove.click();
-  await confirm.getByRole("button", { name: "Remove hs37d5" }).click();
-  await page.getByText("hs37d5 removed.").waitFor();
-  await page.getByRole("table", { name: "Other reference genomes" }).getByRole("row", { name: /hs37d5 .*Unknown/ }).waitFor();
+  await confirm.getByRole("button", { name: "Remove GRCh37 primary assembly" }).click();
+  await page.getByText("GRCh37 primary assembly removed.").waitFor();
+  await page.getByRole("table", { name: "Other reference genomes" }).getByRole("row", { name: /GRCh37 primary assembly .*Unknown/ }).waitFor();
 
   status.referenceLibrary.exists = false;
   status.genomes[0].gziIndex = false;
@@ -103,7 +106,7 @@ test("#1993: reviewing a reference never starts a download until the user accept
   await page.addInitScript(() => { globalThis.__GFC_API_TOKEN__ = "test-shell"; });
 
   const library = "/fixtures/reference";
-  const row = { code: "tiny", file: "tiny.fa.gz", build: "GRCh38", status: "missing", size_bytes: 0 };
+  const row = { code: "GRCh38-", file: "tiny.fa.gz", build: "GRCh38", status: "missing", size_bytes: 0 };
   const ftp = { ...row, code: "ftp-ref", file: "ftp.fa.gz", url: "ftp://public.example/ftp.fa.gz" };
   await page.route("**/api/next/references", (route) => route.fulfill({ json: {
     status: {
@@ -116,7 +119,7 @@ test("#1993: reviewing a reference never starts a download until the user accept
   const approvals = [];
   await page.route("**/api/next/references/download", (route) => {
     const body = route.request().postDataJSON();
-    assert.equal(body.id, "tiny");
+    assert.equal(body.id, "GRCh38-");
     if (body.approval) {
       approvals.push(body.approval);
       return route.fulfill({ json: { job: { id: "request-job" } } });
@@ -126,9 +129,9 @@ test("#1993: reviewing a reference never starts a download until the user accept
       origins: ["https://public.example"], folders: [library], files: ["tiny.fa.gz"], downloadBytes: null,
     } } });
   });
-  await page.goto(`${url}/next/#references?genome=tiny`);
-  const review = page.getByRole("button", { name: "Download… for tiny" });
-  const dialog = page.getByRole("dialog", { name: "Download tiny?" });
+  await page.goto(`${url}/next/#references?genome=GRCh38-`);
+  const review = page.getByRole("button", { name: "Download… for GRCh38 primary assembly" });
+  const dialog = page.getByRole("dialog", { name: "Download GRCh38 primary assembly?" });
   const allow = dialog.getByRole("button", { name: "Allow and download" });
   await page.getByText("This download source isn’t supported in Next.").waitFor();
   assert.equal(await page.getByRole("button", { name: /Download.*for ftp-ref/ }).count(), 0);
@@ -163,13 +166,17 @@ test("#1993: known references offer scoped downloads and build-only gVCFs stay v
       { id: "r", name: "Reginald", files: [genome("first.bam", "hs38")] },
       { id: "h", name: "Helen", files: [genome("second.bam", "hs38")] },
       { id: "g", name: "Gordon", files: [genome("gordon.bam", "hs37d5")] },
+      { id: "s", name: "Sam", files: [genome("single.bam", "hs38-single")] },
       { id: "a", name: "Alex", files: [genome("Nebula BAM", "hs38d1"), { ...genome("build-only.g.vcf.gz", undefined), kind: "gVCF" }] },
     ], unassigned: [],
   } }));
   await page.route("**/api/next/references", (route) => route.fulfill({ json: {
     status: {
       referenceLibrary: { path: library, exists: state === "ready" }, referenceGenomeLibrary: { available: state === "ready" },
-      genomes: state === "ready" ? [{ name: "hs38.fa.gz", sizeBytes: 3_100_000_000, faiIndex: true, gziIndex: true }] : [],
+      genomes: state === "ready" ? [
+        { name: "hs38.fa.gz", sizeBytes: 3_100_000_000, faiIndex: true, gziIndex: true },
+        { name: "hs38-single", sizeBytes: 900_000_000, faiIndex: true },
+      ] : [],
       annotations: {}, vepCache: { versions: [] },
     },
     listing: { genomes: [
@@ -178,7 +185,7 @@ test("#1993: known references offer scoped downloads and build-only gVCFs stay v
       { code: "hs38d1", file: "hs38d1.fa.gz", build: "hg38", status: "missing", remote_bytes: 1_000_000_000 },
       { code: "hg19", file: "hg19.fa.gz", build: "hg19", status: "missing" },
     ] }, downloadsAvailable: true, removalAllowed: false,
-    folders: { state, canCreate: state === "setup", missing: state === "ready" ? [] : folders, disk: "Fixture Disk" },
+    folders: { state, canCreate: state === "setup", missing: state === "ready" ? [] : folders, disk: "fixture-mount" },
   } }));
   await page.route("**/api/next/references/folders/create", (route) => {
     assert.deepEqual(route.request().postDataJSON(), { confirmed: true, expected: folders });
@@ -192,7 +199,10 @@ test("#1993: known references offer scoped downloads and build-only gVCFs stay v
   await create.click();
 
   const needed = page.getByRole("region", { name: "Reference genomes your files need" });
-  await needed.getByText(/Used by Reginald and Helen/).waitFor();
+  const groupedUse = needed.getByText("Used by Reginald and Helen · 3.1 GB", { exact: true });
+  await groupedUse.click();
+  await needed.getByText("first.bam · Reginald", { exact: true }).waitFor();
+  await needed.getByText("Used by Sam · single.bam · 900 MB", { exact: true }).waitFor();
   await needed.getByText("Needed by Alex · Nebula BAM").waitFor();
   const buildOnly = needed.getByRole("listitem").filter({ hasText: "build-only.g.vcf.gz" });
   await buildOnly.getByText("Exact reference not verified").waitFor();
@@ -201,7 +211,9 @@ test("#1993: known references offer scoped downloads and build-only gVCFs stay v
   await needed.getByText("Partial download", { exact: true }).waitFor();
   await needed.getByRole("button", { name: "Resume… for hs37d5" }).waitFor();
   await needed.getByRole("button", { name: "Download 1 GB for hs38d1" }).waitFor();
-  await page.getByText(/3.1 GB of reference genomes installed on Fixture Disk/).waitFor();
+  const intro = page.getByText(/4 GB of reference genomes installed\./);
+  await intro.waitFor();
+  assert.doesNotMatch(await intro.innerText(), /fixture-mount/);
   const other = page.getByRole("table", { name: "Other reference genomes" });
   await other.getByRole("row", { name: /hg19 .*Early Dante|hg19 .*early Dante/ }).getByText("Unknown").waitFor();
   assert.equal(await other.getByText("hs38d1", { exact: true }).count(), 0);
