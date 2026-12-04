@@ -5,7 +5,7 @@ on:
   pull_request:
     # converted_to_draft enters concurrency to cancel ready work; all jobs skip.
     # Labels must not create skipped suites that shadow the passing required check.
-    types: [opened, synchronize, reopened, ready_for_review, converted_to_draft]
+    types: [opened, synchronize, reopened, edited, ready_for_review, converted_to_draft]
   # The merge queue retests only the required set below against the latest main.
   merge_group:
 
@@ -27,6 +27,7 @@ jobs:
     permissions:
       actions: read
       contents: read
+      pull-requests: read
       statuses: read
     outputs:
       cli: ${{ steps.diff.outputs.cli }}
@@ -88,6 +89,37 @@ jobs:
         with:
           fetch-depth: 0
           persist-credentials: false
+      - name: Read current PR metadata and commit messages
+        if: github.event_name == 'pull_request'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+        run: |
+          mkdir -p out/pr-metadata
+          cat > out/pr-metadata/query.graphql <<'GRAPHQL'
+          query($owner: String!, $repo: String!, $number: Int!, $endCursor: String) {
+            repository(owner: $owner, name: $repo) {
+              pullRequest(number: $number) {
+                number headRefOid title body author { login }
+                commits(first: 100, after: $endCursor) {
+                  totalCount
+                  pageInfo { hasNextPage endCursor }
+                  nodes { commit { oid message } }
+                }
+              }
+            }
+          }
+          GRAPHQL
+          gh api graphql --paginate --slurp \
+            -f owner="${GITHUB_REPOSITORY%/*}" -f repo="${GITHUB_REPOSITORY#*/}" \
+            -F number="$PR_NUMBER" -F query=@out/pr-metadata/query.graphql \
+            > out/pr-metadata/pages.json
+      - name: Require clean PR metadata
+        if: github.event_name == 'pull_request'
+        run: python3 -m scripts.ci_pr_metadata pull-request "$GITHUB_EVENT_PATH" out/pr-metadata/pages.json
+      - name: Check merge queue commit messages
+        if: github.event_name == 'merge_group'
+        run: python3 -m scripts.ci_pr_metadata merge-group "$GITHUB_EVENT_PATH"
       - name: Route the complete PR diff
         id: diff
         env:

@@ -207,6 +207,23 @@ does not promise to make those builds faster. The overall 40% weekly reduction
 depends on the proportion of docs/site/native PR pushes and must be measured
 after deployment.
 
+### PR metadata
+
+The local `commit-msg` hook rejects AI credits and session links without
+rewriting messages or removing human co-authors. The `changes` job checks
+the current title, body, and every PR commit before routing, including after
+metadata edits on ready PRs. This required check cannot be certified away.
+The agent account (`theontho`) also needs a body starting `(AI):` and an
+issue reference on its own line: `Fixes #N` to close the issue, or `Refs #N`
+to link without closing it. An optional parenthesized description is allowed.
+Release-note fragments still use their separate validator.
+
+The check uses one paginated metadata query (100 commits per page) and no
+additional checkout. The squash default uses **PR title and description**,
+not the list of commit messages. Put any human co-author trailers that should
+appear in the squash in the PR body. Merge-group validation separately checks
+the prepared queue commits for attribution, without revisiting base history.
+
 ## Coverage
 
 ### Cheap optional-tool integrations (#1199)
