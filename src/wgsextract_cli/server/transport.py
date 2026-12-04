@@ -35,6 +35,7 @@ class DownloadRerun(TypedDict):
     origins: list[str]
     files: list[str]
     folders: list[str]
+    download_bytes: int | None
 
 
 class Capabilities(TypedDict):
@@ -125,7 +126,7 @@ class LibrarySelection(TypedDict):
 
 class LibraryFile(LibraryFileRequired, total=False):
     build: str
-    reference: str
+    ref: str
     depth: float
     depth_estimated: bool
     sex: str
@@ -134,6 +135,7 @@ class LibraryFile(LibraryFileRequired, total=False):
     readiness: LibraryReadiness
     source_ids: list[str]
     sources_complete: bool
+    person_sources_complete: bool
     result_ids: list[str]
     selection: LibrarySelection
     job: str
@@ -335,6 +337,11 @@ class JobDetailRequired(JobRequired):
     warning_count: int
 
 
+class ReferenceDownload(TypedDict):
+    code: str
+    library: str
+
+
 class JobDetail(JobDetailRequired, total=False):
     lane: Literal["download"]
     started: Timestamp
@@ -343,6 +350,7 @@ class JobDetail(JobDetailRequired, total=False):
     progress: JobProgress
     error: JobError
     rerun_of: str
+    reference_download: ReferenceDownload
 
 
 class DetailedJobs(TypedDict):

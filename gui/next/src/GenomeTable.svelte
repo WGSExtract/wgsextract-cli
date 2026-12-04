@@ -7,14 +7,16 @@
   import PersonAction from "./routes/library/PersonAction.svelte";
   import ViewerButton from "./routes/access/ViewerButton.svelte";
   import { libraryViewerEntry, viewerFormat, type OpenViewer } from "./routes/access/viewer.ts";
-  import { assignHref, buildName, fileIssue, personHref, referenceIssue } from "./routes/library/model.ts";
+  import { assignHref, buildName, fileIssue, personHref, referenceHref, referenceIssue } from "./routes/library/model.ts";
   import { text } from "./strings.ts";
+  import { referenceText } from "./references/strings.ts";
 
   let { people, unassigned = [], inventory, progress, jobs, review, unlist, sourcesOnly = false, openViewer }:
     { people: Person[]; unassigned?: GenomeFile[]; inventory: GenomeFile[];
       progress: Record<string, JobUpdate>; jobs: ReadonlyMap<string, Job>;
       review: (files: GenomeFile[]) => void; unlist?: (file: GenomeFile) => void; sourcesOnly?: boolean; openViewer?: OpenViewer } = $props();
   const firstAssignable = $derived(unassigned.find((file) => file.selection));
+  const columns = $derived(5 + Number(!!unlist) + Number(!!openViewer));
 </script>
 
 {#snippet rows(files: GenomeFile[], person?: string)}
@@ -36,7 +38,7 @@
         </div>
       </td>
       <td>
-        {[buildName(file.build), file.reference ?? file.ref].filter(Boolean).join(" · ") || (fastq ? text.notAligned : "—")}
+        {[buildName(file.build), file.ref].filter(Boolean).join(" · ") || (fastq ? text.notAligned : "—")}
         {#if reference}<span class="tag genome-tag ref-tag">{reference}</span>{/if}
       </td>
       <td class="num">{file.depth != null ? `${file.depth_estimated ? "≈ " : ""}${new Intl.NumberFormat(undefined, { maximumFractionDigits: 1 }).format(file.depth)}×` : "—"}</td>
@@ -47,6 +49,9 @@
           {building ? `${text.beingMade}${fraction === undefined ? "" : ` · ${percent(fraction)}`}` : issue ?? (fastq ? text.needsAligning : unverified ? text.checkBeforeUse : text.ready)}
         </div>
         {#if building}<progress aria-label={text.progress(file.name)} max="1" value={fraction}></progress>{/if}
+        {#if reference && file.ref}
+          <a href={referenceHref(file.ref)}>{referenceText.manage}</a>
+        {/if}
       </td>
       {#if openViewer}
         <td>{#if !building && viewerFormat(file.name)}<ViewerButton entry={libraryViewerEntry(file, person)} open={openViewer} />{/if}</td>
@@ -83,7 +88,7 @@
     {#each people as person (person.id)}
       <tbody>
         {#if !sourcesOnly}
-          <tr class="person-row"><th colspan={unlist ? 6 : 5} scope="rowgroup">
+          <tr class="person-row"><th colspan={columns} scope="rowgroup">
             <div class="person">
               <span class="avatar" aria-hidden="true">{initials(person.name)}</span>
               <a href={personHref(person.id)}>{person.name}</a>
@@ -97,7 +102,7 @@
     {/each}
     {#if unassigned.length}
       <tbody>
-        <tr class="person-row"><th colspan={unlist ? 6 : 5} scope="rowgroup">
+        <tr class="person-row"><th colspan={columns} scope="rowgroup">
           <div class="person">
             <span class="avatar" aria-hidden="true">?</span>{text.unassigned}<small>{text.unassignedHelp}</small>
             {#if unlist && firstAssignable}

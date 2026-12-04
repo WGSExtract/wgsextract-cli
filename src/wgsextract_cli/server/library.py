@@ -242,7 +242,7 @@ def scan_library(
         detected = person_folder(start, root)
         owner = detected or start
         assign_owner = detected is not None or (
-            not (start == root and is_people_container(root))
+            not is_people_container(start)
             and not any(
                 unowned_processing_folder(part)
                 for part in (root.name, *folder.relative_to(root).parts)

@@ -145,6 +145,15 @@ attempt. The bridge does not send sample-derived data or expose viewer files,
 which have their own sessions. The separate review preview remains read-only.
 Routes the installed CLI does not implement still return its normal 404.
 
+For a first-time catalog transfer in Next, the desktop host uses the guarded
+`POST /v1/downloads` contract. The generic `/v1/ops/*` desktop bridge stays
+offline; the browser cannot pass a source URL or request a network mode.
+Missing reference folders can be created from Next if the CLI has allowed
+their exact paths and the folders are inside the active users workspace.
+The CLI also allows the missing My Genomes folder inside that workspace so
+an approved example download can create it. Next does not create missing
+external locations or replace config values.
+
 | Request | Does |
 | --- | --- |
 | `GET /v1/health` | `{"ok": true, "version": ...}`; needs no token |
@@ -169,11 +178,37 @@ Routes the installed CLI does not implement still return its normal 404.
 | `DELETE /v1/jobs/{id}` | Cancel a queued or running job |
 | `POST /v1/jobs/{id}/rerun?resume=1&offline=1` | Start a new job with the same parameters; optional resume and offline restrictions. To resume a download, use `resume=1&download=1` instead. No request body. |
 | `GET /v1/jobs/{id}/rerun` | Inspect an offline rerun or guarded public download plan without starting a job |
+| `POST /v1/downloads` | Review a single catalog reference or public example offline, or start the reviewed transfer |
 | `POST /v1/jobs/{id}/alternate-output` | Check (`?check=1`) or submit an offline attempt with `{"outdir": "..."}`. Submission requires `X-WGSE-Job-ID`. |
 | `GET /v1/manifest?path=&full=1` | A result manifest (`*.manifest.json`); `provenance` only with `full=1` |
 | `GET /v1/variants?path=&gene=&rsid=&region=&clinvar=&min_confidence=&columns=&limit=&cursor=` | Rows of a `vcf table` output; see [Lookups](#lookups) |
 | `GET /v1/report?path=&section=` | A sample's personal report; see [Lookups](#lookups) |
-| `GET` / `HEAD /v1/viewer-file?path=` | Read a guarded file or byte range, only with `server.viewer_files = true` |
+| `GET` / `HEAD` `/v1/viewer-file?path=` | Read a guarded file or byte range, only with `server.viewer_files = true` |
+
+Review a download with `{"kind":"reference","id":"hs38"}` or with
+`kind: "example"` and an ID from `example-genome/list`. The review reports
+possible source origins, files, destination folders, and a cached byte estimate
+or `null`. It sends no requests to those sources. To start, send the same
+selection with the returned `plan`, `network: "low"` or `"full"`,
+`allow_large_download: true` when in Low mode, and a new UUIDv4 in
+`X-WGSE-Job-ID`. Neither custom URLs nor destinations can be supplied.
+Catalog references go to the active inventory's reference library, not the
+library of a separately configured input FASTA. Review and launch both read
+the current config. If the destination changed, review the new plan; it must
+still be within the listener's allowed roots. The server enforces its own
+network ceiling, checks the plan again before the worker runs, and restricts
+it to the disclosed origins. The desktop additionally
+requires a short-lived, single-use approval tied to current app settings.
+Detailed job listings include `reference_download` (catalog `code` and the
+resolved `library` directory) for compatible catalog reference transfers. A
+numeric install selector reports its resolved code here, while retries keep the
+original single-mirror selector. The server resolves this metadata once when
+admitting or recovering a job, and omits it if the saved path cannot be
+resolved within its allowed roots. A new destination can be resolved from its
+nearest existing directory. Jobs listings use the cached metadata. Next
+matches those fields against the current inventory to resume a saved attempt
+with `rerun_of`; a partial file with no matching job uses the standalone
+catalog consent flow.
 
 Operation names are the CLI command with `/` between words: `info`,
 `info/chip`, `vcf/snp`, `lineage/mt-haplogroup`, `sample/show`. Parameters
@@ -192,7 +227,15 @@ curl -H "Authorization: Bearer $TOKEN" "$URL/jobs/20260105-100425-986af7?wait=60
 The parameter schema may include an ordered `x-ui-groups` list (group `id`,
 fallback `label` and `label-key`) and field annotations `x-ui-group`,
 `x-ui-advanced`, `x-ui-order`, `x-ui-label`, `x-ui-help`, and the corresponding
-`x-ui-label-key` and `x-ui-help-key`. These are hints, not validation rules.
+`x-ui-label-key` and `x-ui-help-key`. A field with a declared path kind also
+includes `x-ui-path-kind` (`file`, `directory`, or `file_or_directory`), for
+choosing a file or folder picker. For path arrays the hint applies to each
+item. `x-ui-input-alternatives` lists independent groups of mutually exclusive
+choices, including groups declared by the CLI parser. Each group is an array
+of choices, and each choice lists its main field first and any settings
+specific to that choice after it. Choosing a main field can clear fields
+from the other choices in the same group. These annotations do not change
+validation.
 Clients can ignore them; put required fields in Essentials and others in
 Options when an annotation or group is unknown.
 
@@ -267,6 +310,11 @@ catalog without checking a local path. Those entries have `unknown` status
 and no removal token. `ref/status` still reports a separately configured
 genome folder when that folder is accessible.
 
+The Library includes an optional `ref` catalog code for a BAM or CRAM when
+its locally read sequence dictionary identifies one catalog FASTA. The field
+is absent for ambiguous or build-only evidence. Next uses it to list the
+references known to be needed by Library files, without guessing from a build.
+
 The HTTP discovery record advertises `"reference_removal": true` only when
 the listener allows `ref/library-delete`. On a local desktop, set
 `allow_reference_removal = true` in the `[server]` section of `config.toml`
@@ -289,6 +337,14 @@ reinstalled. Annotation and non-catalog FASTA removal are not offered here.
 `exit_code` and `error`, and the operation's result manifest as `result`.
 The manifest's `provenance` (tool versions and the full parameters) appears
 only with `full=1`, to keep responses short.
+
+The installed Next UI reads saved job outputs through its authenticated desktop
+host. Reveal accepts a job ID and opaque output receipt, not a path; the host
+checks the current job snapshot, recorded canonical path and allowed folders
+again before asking the operating system to show the file. A DNA-test result
+names its Library person only after the recorded source still matches in path,
+size and modification time. The result screen requests full provenance only
+when its details are opened. Export guidance is local text, not an upload.
 
 Some failed variant jobs additionally provide `error.repair_op` in the job
 response. It names an operation to offer, not one to run automatically:
@@ -361,9 +417,9 @@ processing or provenance (for example `cram`, `vcf`, `microarray`, `vep_output`,
 that folder (`ken-mcdonald` becomes `Ken McDonald`; mixed-case names keep their
 case). Cache folders and long hexadecimal folder names are also skipped.
 When every candidate is a category folder, the containing folder is used as
-written, except that loose files at the root of a people library and files
-under tool output, cache or digest folders with no person ancestor remain
-unassigned. Reference-library layouts and DNA-test header templates are not
+written, except that files without a person ancestor remain unassigned when
+they sit directly in a people container or inside a tool output, cache or
+digest folder. Reference-library layouts and DNA-test header templates are not
 scanned as personal genomes. A file below the person folder has a `folder` field with that
 subfolder path. An enclosing folder with `wgsextract.sample.toml` groups
 its descendants, until another workspace is found. IDs are opaque and stable
@@ -374,10 +430,16 @@ Each file has `id`, `name`, `kind` (`BAM`, `CRAM`, `VCF`, `gVCF`, `FASTQ`, or
 it passed format validation). Optional `build`, `depth` (mean coverage) and
 `sex` come from an existing sample workspace; sampled coverage also has
 `depth_estimated: true`. A cached, bounded header read can identify the build
-and, for a known full sequence dictionary, `reference` (the reference code).
-`readiness.catalog_reference` reports the status of the matching catalog
-copy and `reference_download_bytes` comes from the existing local size cache
-when known. These do not validate local alternatives or fetch size information.
+and, when the sequence dictionary identifies one catalog FASTA, `ref`
+(the reference code). If several FASTAs share the same sequence names and
+lengths, a header URI or complete checksums compared with local dictionaries
+can identify the copy. `readiness.catalog_reference` reports the status of the
+identified copy. If the match is ambiguous, it reports `installed` only when
+at least one copy not ruled out by checksum evidence is installed and
+otherwise stays unknown.
+`reference_download_bytes` comes from the existing local size cache
+for an identified copy. These facts do not validate local alternatives or
+fetch size information.
 `readiness.index` reports `present` or `missing` for
 alignments and BGZF variants, without validating the index. For alignments
 with a recognized sort order, `readiness.coordinate_sorted` reports what the
@@ -390,7 +452,19 @@ matching resolved local paths, sizes and modification times. A result file's
 `job` identifies the latest matching successful attempt that made it. The
 server omits relationships to absent files, including unlisted files unless explicitly
 requested. `sources_complete` indicates that the recorded source identities
-were all matched in this view. The inventory does not run tools, scan whole genomes for readiness
+were all matched in this view. It does not prove sample identity.
+`person_sources_complete` marks complete lineage eligible for a person page.
+It is `false` for sample-selected results or when a genomic input or output
+lacks evidence of a single sample. `align` and `realign` use `sample` to name
+the output read group, not select an input sample. Next withholds inferred
+result ownership without changing a file's folder grouping or explicit
+assignment. Saved alignment sample lists name known samples but do not prove
+every read group has an SM tag. The server checks completeness separately
+from a bounded header after verifying the saved path, file metadata and
+fingerprint. For CRAMs this check is local to Library lineage; shared artifact
+facts remain unchanged. Library requests reuse that evidence for files still
+in the inventory while their file stamps match. The inventory
+does not run tools, scan whole genomes for readiness
 or lineage, create workspaces or indexes, or send file contents anywhere.
 RAW finds `.raw` files, text with a recognizable microarray header and common
 vendor ZIP names.

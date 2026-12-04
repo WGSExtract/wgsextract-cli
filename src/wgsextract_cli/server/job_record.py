@@ -6,6 +6,7 @@ import contextlib
 import json
 import logging
 import os
+import stat
 import tempfile
 from collections import deque
 from collections.abc import Mapping
@@ -13,7 +14,11 @@ from copy import deepcopy
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Any
+from typing import TYPE_CHECKING, Any
+
+from wgsextract_cli.core.paths import absolute_path
+from wgsextract_cli.core.ref_library.assets import reference_library_of
+from wgsextract_cli.core.utils import WGSExtractError
 
 from .download_jobs import is_download
 from .transport import Job as JobView
@@ -24,8 +29,12 @@ from .transport import (
     JobProgress,
     JobSummary,
     Kind,
+    ReferenceDownload,
     Status,
 )
+
+if TYPE_CHECKING:
+    from .library_lineage import PathResolver
 
 FINISHED = frozenset({"succeeded", "failed", "cancelled", "interrupted"})
 RECORD_SCHEMA = "wgsextract.job/1"
@@ -60,6 +69,9 @@ class Job:
     conversion_signature: str | None = None
     conversion_evidence: dict[str, Any] | None = field(default=None, repr=False)
     approved_download_plan: str | None = field(default=None, repr=False)
+    _reference_identity: ReferenceDownload | None = field(
+        default=None, init=False, repr=False
+    )
     events: deque[JobEvent] = field(
         default_factory=lambda: deque(maxlen=MAX_JOB_EVENTS), repr=False
     )
@@ -98,11 +110,17 @@ class Job:
         }
 
     def record(self) -> dict[str, Any]:
-        """What is saved: everything but the event history."""
+        """What is saved: everything but the event history and transient state."""
         data = {
             k: v
             for k, v in vars(self).items()
-            if k not in {"events", "conversion_evidence", "approved_download_plan"}
+            if k
+            not in {
+                "events",
+                "conversion_evidence",
+                "approved_download_plan",
+                "_reference_identity",
+            }
         }
         if self.conversion_signature is None:
             data.pop("conversion_signature", None)
@@ -157,6 +175,11 @@ class Job:
             data["rerun_of"] = self.rerun_of
         return data if full else _compact_view(data)
 
+    def prepare_reference_identity(self, resolve: PathResolver) -> None:
+        """Resolve guarded identity before publishing or indexing this record."""
+        if self.op == "ref/library" and self.is_download:
+            self._reference_identity = _reference_download(self.params, resolve)
+
     def detail(self) -> JobDetail:
         result = self.result or {}
         outputs, warnings = result.get("outputs"), result.get("warnings")
@@ -172,6 +195,8 @@ class Job:
         }
         if self.is_download:
             data["lane"] = "download"
+            if self._reference_identity is not None:
+                data["reference_download"] = self._reference_identity.copy()
         if self.started is not None:
             data["started"] = self.started
         if self.finished is not None:
@@ -196,6 +221,70 @@ class Job:
 
 def supports_step_resume(params: Mapping[str, object]) -> bool:
     return {"restart", "force_steps"} <= params.keys() and not params.get("dry_run")
+
+
+def _reference_download(
+    params: Mapping[str, object], resolve: PathResolver
+) -> ReferenceDownload | None:
+    selector, ref = params.get("install"), params.get("ref")
+    if (
+        not isinstance(selector, str)
+        or not isinstance(ref, str)
+        or params.get("network") == "off"
+        or params.get("force")
+    ):
+        return None
+    try:
+        resolved = resolve(ref, None)
+        if resolved is None:
+            return None
+        expected = None
+        try:
+            # Path.is_file() suppresses stat errors on newer Python versions.
+            Path(resolved).stat()
+        except FileNotFoundError:
+            # Use the entered spelling for the realpath comparison on APFS.
+            library = str(absolute_path(ref))
+            destination = _missing_directory_target(Path(library))
+            if destination is None:
+                return None
+            expected = str(destination)
+        else:
+            library = reference_library_of(ref)
+        if resolve(library, expected) is not None and (
+            code := _reference_download_code(selector)
+        ):
+            return {"code": code, "library": library}
+    except (OSError, ValueError):
+        # An inaccessible saved input must not make Jobs unreadable.
+        return None
+    return None
+
+
+def _missing_directory_target(path: Path) -> Path | None:
+    """Project a missing destination from its nearest existing directory."""
+    for parent in path.parents:
+        try:
+            ancestor = Path(os.path.realpath(parent, strict=True))
+            mode = ancestor.stat().st_mode
+        except FileNotFoundError:
+            continue
+        if stat.S_ISDIR(mode):
+            return ancestor / path.relative_to(parent)
+        return None
+    return None
+
+
+def _reference_download_code(selector: str) -> str | None:
+    if not selector.isdigit():
+        return selector
+    from wgsextract_cli.commands.ref.library_commands import library_mirrors
+
+    # Resolve only the display identity; retry must keep the numeric mirror selector.
+    try:
+        return library_mirrors(selector)[0]["code"]
+    except (ValueError, WGSExtractError):
+        return None
 
 
 @dataclass(frozen=True)

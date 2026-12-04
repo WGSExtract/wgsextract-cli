@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import { EventEmitter, once } from "node:events";
-import { cp, mkdir, mkdtemp, readFile, rename, rm, symlink, unlink, writeFile } from "node:fs/promises";
+import { cp, mkdir, mkdtemp, readFile, realpath, rename, rm, symlink, unlink, utimes, writeFile } from "node:fs/promises";
 import { createServer, request as httpRequest } from "node:http";
 import { connect } from "node:net";
 import { tmpdir } from "node:os";
@@ -209,6 +209,95 @@ test("#2000: passive Next Jobs reads require a token and serialize Stop with sna
   assert.equal((await snapshot).status, 200);
 });
 
+test("#1992: Next reveals only current files in a saved job's allowed output receipt", async (t) => {
+  const outputs = [];
+  const inputs = [];
+  const cliToken = "example-cli-result-token";
+  let allowed = [];
+  let saved = true;
+  const upstream = createServer((request, response) => {
+    const url = new URL(request.url, "http://localhost");
+    const result = { inputs, outputs, ...(url.searchParams.get("full") === "1" ? { provenance: { version: "fixture-version" } } : {}) };
+    const id = /^\/v1\/jobs\/(export|another)$/.exec(url.pathname)?.[1];
+    const data = url.pathname === "/v1" ? { allowed_paths: allowed } : saved && id
+      ? { id, op: "microarray", status: "succeeded", result } : undefined;
+    if (request.headers.authorization !== `Bearer ${cliToken}`) return response.writeHead(401).end();
+    response.writeHead(data ? 200 : 404, { "content-type": "application/json" }).end(JSON.stringify(data ?? {}));
+  });
+  t.after(() => {
+    upstream.closeAllConnections();
+    return new Promise((resolve) => upstream.close(resolve));
+  });
+  await new Promise((resolve) => upstream.listen(0, "127.0.0.1", resolve));
+  const address = { url: `http://127.0.0.1:${upstream.address().port}/v1`, token: cliToken, concurrentJobEvents: false };
+  const { baseURL, tempRoot, calls } = await withTestServer(t, {
+    manifest: { ...testManifest(), id: "wgs-extract" },
+    jobServer: { activeAddress: () => address },
+  });
+  const root = path.join(await realpath(tempRoot), "allowed");
+  const valid = path.join(root, "export.txt");
+  const outside = path.join(tempRoot, "secret.txt");
+  const notSaved = path.join(root, "not-saved.txt");
+  const source = path.join(root, "source.vcf");
+  const alias = path.join(tempRoot, "alias");
+  await mkdir(root);
+  await symlink(root, alias, process.platform === "win32" ? "junction" : "dir");
+  await writeFile(valid, "kit");
+  await writeFile(outside, "not an allowed output");
+  await writeFile(notSaved, "created after the job ran");
+  await writeFile(source, "data");
+  const savedTime = new Date("2026-01-01T10:00:00Z");
+  await utimes(source, savedTime, savedTime);
+  allowed = [root];
+  inputs.push({ path: source, role: "input", exists: true, size_bytes: 4, mtime: savedTime.toISOString() });
+  outputs.push({ path: "https://example.invalid/export.txt" },
+    { path: path.join(alias, "export.txt"), canonical_path: valid, role: "combined_kit", exists: true, size_bytes: 3 },
+    { path: outside }, { path: notSaved, exists: false });
+
+  const endpoint = "/api/next/jobs/export/outputs";
+  assert.equal((await fetch(`${baseURL}${endpoint}`)).status, 401);
+  const { files, source: verified } = await (await apiFetch(baseURL, endpoint)).json();
+  assert.deepEqual(files.map(({ name, state, outputIndex }) => [name, state, outputIndex]),
+    [["export.txt", "available", 1], ["secret.txt", "denied", 2], ["not-saved.txt", "not_saved", 3]]);
+  assert.equal(JSON.stringify(files).includes(root), false);
+  assert.equal(verified, source);
+  await writeFile(source, "swap");
+  await utimes(source, new Date("2026-01-01T10:00:01Z"), new Date("2026-01-01T10:00:01Z"));
+  assert.equal((await (await apiFetch(baseURL, endpoint)).json()).source, undefined);
+  const show = (receipt, job = "export") => apiFetch(baseURL, `/api/next/jobs/${job}/outputs/${receipt}/reveal`, {
+    method: "POST", headers: { "content-type": "application/json" },
+  });
+  assert.equal((await show(files[0].receipt, "another")).status, 409);
+  assert.equal((await show(files[1].receipt)).status, 403);
+  assert.equal((await show(files[2].receipt)).status, 404);
+  assert.equal((await apiFetch(baseURL, "/api/result/open", { body: { path: valid, reveal: true } })).status, 403);
+  assert.equal(calls.runProcess.length, 0);
+  assert.equal((await show(files[0].receipt)).status, 200);
+  assert.equal(calls.runProcess.length, 1);
+  allowed = [];
+  assert.equal((await show(files[0].receipt)).status, 403);
+  allowed = [root];
+  assert.equal((await apiFetch(baseURL, `${endpoint}?path=${encodeURIComponent(outside)}`)).status, 400);
+  assert.deepEqual(await (await apiFetch(baseURL, "/api/next/jobs/export/provenance")).json(),
+    { provenance: { version: "fixture-version" } });
+
+  await writeFile(valid, "different contents");
+  assert.equal((await show(files[0].receipt)).status, 409);
+  await unlink(valid);
+  assert.equal((await show(files[0].receipt)).status, 404);
+  if (process.platform !== "win32") {
+    const other = path.join(root, "different");
+    await mkdir(other);
+    await writeFile(path.join(other, "export.txt"), "kit");
+    await unlink(alias);
+    await symlink(other, alias, "dir");
+    assert.equal((await show(files[0].receipt)).status, 403);
+  }
+  saved = false;
+  assert.equal((await show(files[0].receipt)).status, 404);
+  assert.equal(calls.runProcess.length, 1);
+});
+
 test("#1993: Classic is the default and UI preference survives requests without changing consent", async (t) => {
   const manifest = { ...testManifest(), id: "wgs-extract" };
   const { baseURL, tempRoot, context } = await withTestServer(t, { manifest });
@@ -249,6 +338,90 @@ async function bridgeServer(t, upstreamHandler) {
   }, { fresh: true });
   return { ...app, address };
 }
+
+test("#1992: the Tools folder picker only resolves entries from the CLI's explicit allowed roots", async (t) => {
+  const allowed = path.resolve("fixtures", "allowed");
+  const root = createHash("sha256").update(allowed).digest("hex");
+  const { baseURL } = await bridgeServer(t, (request, response) => {
+    const url = new URL(request.url, "http://localhost");
+    const body = url.pathname === "/v1" ? { allowed_paths: [allowed] } : {
+      entries: [
+        { root, path: "sub/read.fq", name: "read.fq", kind: "FASTQ" },
+        { root, path: "../outside.fq", name: "outside.fq", kind: "FASTQ" },
+        { root: "unknown", path: "other.fq", name: "other.fq", kind: "FASTQ" },
+      ], truncated: false,
+    };
+    response.writeHead(200, { "content-type": "application/json" }).end(JSON.stringify(body));
+  });
+  const query = new URLSearchParams({ picker: "1", root, path: "sub" });
+  const result = await apiFetch(baseURL, `/v1/browse?${query}`);
+  assert.equal(result.status, 200);
+  const listing = await result.json();
+  assert.equal(listing.folder, path.join(allowed, "sub"));
+  assert.deepEqual(listing.entries.map(({ absolute }) => absolute), [path.join(allowed, "sub", "read.fq")]);
+});
+
+test("#1992: tool readers reject naked paths, the wrong job, and a changed saved artifact", async (t) => {
+  const temp = await mkdtemp(path.join(tmpdir(), "tool-reader-"));
+  t.after(() => rm(temp, { recursive: true, force: true }));
+  const root = await realpath(temp);
+  const artifact = path.join(root, "fixture_variants.tsv");
+  const fixture = "chrom\tpos\nchr1\t2\n";
+  await writeFile(artifact, fixture);
+  const { baseURL } = await bridgeServer(t, (request, response) => {
+    const url = new URL(request.url, "http://localhost");
+    const id = url.pathname.split("/").at(-1);
+    const body = url.pathname === "/v1" ? { allowed_paths: [root] } : url.pathname === "/v1/variants" ? {
+      rows: [{ chrom: "chr1", pos: 2 }],
+    } : {
+      id, op: id === "other" ? "info" : "vcf/table", status: "succeeded",
+      result: { outputs: [{ path: artifact, exists: true, role: "variant_table", size_bytes: fixture.length }] },
+    };
+    response.writeHead(200, { "content-type": "application/json" }).end(JSON.stringify(body));
+  });
+  const reader = "/v1/jobs/example/variants";
+  assert.equal((await apiFetch(baseURL, `/v1/variants?${new URLSearchParams({ path: artifact })}`)).status, 404);
+  assert.equal((await apiFetch(baseURL, `${reader}?path=arbitrary`)).status, 400);
+  assert.equal((await apiFetch(baseURL, "/v1/jobs/other/variants")).status, 404);
+  assert.deepEqual(await (await apiFetch(baseURL, reader)).json(), { rows: [{ chrom: "chr1", pos: 2 }] });
+  await writeFile(artifact, "changed");
+  assert.equal((await apiFetch(baseURL, reader)).status, 409);
+});
+
+test("#2062: a tool reader follows the recorded output-directory link only while its target matches", async (t) => {
+  const temp = await mkdtemp(path.join(tmpdir(), "tool-reader-link-"));
+  t.after(() => rm(temp, { recursive: true, force: true }));
+  const root = await realpath(temp);
+  const saved = path.join(root, "saved");
+  const replacement = path.join(root, "replacement");
+  const alias = path.join(root, "chosen");
+  const name = "fixture_personal_report.json";
+  const canonical = path.join(saved, name);
+  const bytes = "{}";
+  await mkdir(saved);
+  await mkdir(replacement);
+  await writeFile(canonical, bytes);
+  await writeFile(path.join(replacement, name), bytes);
+  const linkType = process.platform === "win32" ? "junction" : "dir";
+  await symlink(saved, alias, linkType);
+  const { baseURL } = await bridgeServer(t, (request, response) => {
+    const url = new URL(request.url, "http://localhost");
+    const body = url.pathname === "/v1" ? { allowed_paths: [root] } : url.pathname === "/v1/report" ? {
+      sample: { name: url.searchParams.get("path") === canonical ? "Original sample" : "Unexpected file" },
+    } : {
+      id: "saved-report", op: "report", status: "succeeded", result: { outputs: [{
+        path: path.join(alias, name), canonical_path: canonical, exists: true,
+        role: "report_json", size_bytes: bytes.length,
+      }] },
+    };
+    response.writeHead(200, { "content-type": "application/json" }).end(JSON.stringify(body));
+  });
+  const reader = "/v1/jobs/saved-report/report";
+  assert.deepEqual(await (await apiFetch(baseURL, reader)).json(), { sample: { name: "Original sample" } });
+  await unlink(alias);
+  await symlink(replacement, alias, linkType);
+  assert.equal((await apiFetch(baseURL, reader)).status, 403);
+});
 
 test("#2053: the desktop forwards only the authenticated alternate-output route and keeps its job ID", async (t) => {
   const { baseURL } = await bridgeServer(t, async (request, response) => {

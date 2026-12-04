@@ -42,8 +42,9 @@
   }
 
   async function act(run: () => Promise<unknown>, success = "", job?: Job) {
-    if (busy || store.disconnected) return;
-    const previousAttempts = job ? store.rerunIds(job.id) : [];
+    if (busy || store.disconnected || (job && store.alternateAttempts.has(job.id))) return;
+    const reservation = job && !demo ? store.reserveRerun(job.id) : undefined;
+    if (job && !demo && !reservation) return;
     busy = true;
     actionFailed = false;
     actionCode = undefined;
@@ -53,7 +54,12 @@
         message = text.actionDemo;
         return;
       }
-      await run();
+      const result = await run();
+      if (reservation) {
+        if (!result || typeof result !== "object" || !("id" in result) || typeof result.id !== "string" ||
+            !result.id || result.id === job?.id) throw new Error("Missing rerun receipt");
+        reservation.markAccepted(result.id);
+      }
       message = success;
     } catch (error) {
       if (job && error instanceof JobRequestError && error.consent) {
@@ -62,15 +68,14 @@
       }
       actionFailed = true;
       actionCode = error instanceof JobRequestError ? error.code : undefined;
-      if (job && jobMayHaveStarted(error)) {
-        store.noteUnconfirmedRerun(job.id, previousAttempts);
-      }
+      if (reservation && jobMayHaveStarted(error)) reservation.markUncertain();
       message = actionCode === "path_not_allowed" ? text.pathIssue
         : actionCode === "job_rerun_original_tool" ? text.downloadResumeHelp
         : error instanceof JobRequestError && error.status === 503 && actionCode === "job_server_unavailable"
           ? text.actionUnavailable
         : text.actionError;
     } finally {
+      reservation?.release();
       if (!demo && !download) await store.refresh();
       busy = false;
     }
@@ -138,7 +143,6 @@
                 {#each section.jobs as job (job.id)}
                   <JobCard {job} title={titleFor(job)} progress={store.progress(job)} steps={store.steps(job)} {api} {demo} {store}
                     stale={store.disconnected} locked={busy || store.disconnected}
-                    rerunPending={store.rerunPending(job.id)}
                     rerunLocked={busy || store.disconnected || statusOnly}
                     refresh={() => void store.refresh()} stop={() => void askStop(job)}
                     rerun={(resume) => void act(() => api.rerun(job.id, resume), text.queuedNew, job)} />

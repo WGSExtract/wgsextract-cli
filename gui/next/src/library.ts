@@ -8,7 +8,6 @@ export interface GenomeFile {
   tag: string;
   build?: string | null;
   ref?: string | null;
-  reference?: string;
   depth?: number | null;
   depth_estimated?: boolean;
   size_gb: number;
@@ -25,6 +24,7 @@ export interface GenomeFile {
   selection?: { root: string; path: string; file_version: string };
   source_ids?: string[];
   sources_complete?: boolean;
+  person_sources_complete?: boolean;
   result_ids?: string[];
 }
 

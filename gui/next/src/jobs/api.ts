@@ -4,6 +4,35 @@ import { readDownloadConsent, type DownloadConsent } from "./consent.ts";
 
 export type JobStatus = "queued" | "running" | "succeeded" | "failed" | "cancelled" | "interrupted";
 
+export interface JobOutput {
+  path: string;
+  kind?: string;
+  role?: string;
+  size_bytes?: number;
+  label?: string;
+  metrics?: { format?: string };
+}
+
+export interface SavedOutput {
+  receipt?: string;
+  outputIndex?: number;
+  name: string;
+  kind?: string;
+  role?: string;
+  size_bytes?: number;
+  label?: string;
+  format?: string;
+  state?: "available" | "missing" | "changed" | "denied" | "not_saved";
+}
+
+export interface JobProvenance {
+  version?: string;
+  elapsed_s?: number;
+  tools?: Record<string, string>;
+  reference?: { path?: string; build?: string };
+  params?: Record<string, unknown>;
+}
+
 export interface Progress {
   stage?: string;
   step?: string;
@@ -44,8 +73,9 @@ export interface Job {
   warning_count?: number;
   output_count?: number;
   rerun_of?: string;
+  reference_download?: { code: string; library: string };
   result?: {
-    outputs?: { path: string; kind?: string; size_bytes?: number; label?: string }[];
+    outputs?: JobOutput[];
     warnings?: Diagnostic[];
     error?: Diagnostic;
     metrics?: Record<string, unknown>;
@@ -137,6 +167,20 @@ export function createJobsApi(demo: boolean, getToken: () => string) {
     },
     async get(id: string, signal: AbortSignal): Promise<Job> {
       return (await send(path(id) + (demo ? "" : "?connect=1"), "GET", signal)).json();
+    },
+    async outputs(id: string, signal: AbortSignal): Promise<{ files: SavedOutput[]; source?: string }> {
+      return (await send(`${path(id)}/outputs`, "GET", signal)).json();
+    },
+    async provenance(id: string, signal: AbortSignal): Promise<JobProvenance | null> {
+      if (demo) {
+        const data = await (await send(`${path(id)}?full=1`, "GET", signal)).json();
+        return data.result?.provenance ?? null;
+      }
+      const data = await (await send(`${path(id)}/provenance`, "GET", signal)).json();
+      return data.provenance;
+    },
+    async reveal(id: string, receipt: string, signal: AbortSignal): Promise<void> {
+      await send(`${path(id)}/outputs/${encodeURIComponent(receipt)}/reveal`, "POST", signal);
     },
     async checkAlternate(id: string, outdir: string, signal: AbortSignal): Promise<Estimate> {
       return (await alternate(id, outdir, signal)).json();

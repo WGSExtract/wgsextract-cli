@@ -30,6 +30,7 @@ from wgsextract_cli.core.output_schema import Constraints
 from wgsextract_cli.core.utils import run_command
 from wgsextract_cli.server.http_api import openapi_document
 from wgsextract_cli.server.job_record import Job, save_record
+from wgsextract_cli.server.operations import operations
 
 ROOT = Path(__file__).resolve().parents[1]
 SCHEMAS = ROOT / "src/wgsextract_cli/assets/schemas"
@@ -243,6 +244,59 @@ def test_2006_served_realign_schema_groups_fields_without_changing_validation(
     assert validator.is_valid({"input": "/example/a.bam"})
     assert not validator.is_valid({"input": "/example/a.bam", "aligner": "unknown"})
     assert not validator.is_valid({"aligner": "auto"})
+
+
+def test_2062_served_schema_preserves_directory_inputs(tmp_path: Path) -> None:
+    with _serve(tmp_path, [tmp_path]) as client:
+        for op, field, kind in (
+            ("analyze/batch-gen", "directory", "directory"),
+            ("vcf/callability", "ref", "directory"),
+            ("align", "r1", "file"),
+        ):
+            status, payload = client.request("GET", f"/ops/{op}")
+            assert status == 200
+            prop = payload["params"]["properties"][field]
+            assert prop["format"] == "path"
+            assert prop["x-ui-path-kind"] == kind
+
+
+def test_2062_served_schema_identifies_exclusive_sources_not_companion_inputs(
+    tmp_path: Path,
+) -> None:
+    with _serve(tmp_path, [tmp_path]) as client:
+        for op, choices in (
+            ("vcf/impute", [[["input"], ["vcf_input", "sample"]]]),
+            ("bam/to-ubam", [[["input"], ["r1", "r2"]]]),
+            ("vcf/phase", None),
+        ):
+            status, payload = client.request("GET", f"/ops/{op}")
+            assert status == 200
+            assert payload["params"].get("x-ui-input-alternatives") == choices
+
+
+def test_2074_served_schemas_advertise_every_declared_exclusive_group(
+    tmp_path: Path,
+) -> None:
+    with _serve(tmp_path, [tmp_path]) as client:
+        for name, operation in operations().items():
+            fields = operation.fields()
+            keys = {field.spec.exclusive for field in fields if field.spec.exclusive}
+            groups = {
+                frozenset(
+                    (field.name,) for field in fields if field.spec.exclusive == key
+                )
+                for key in keys
+            }
+            expected = {group for group in groups if len(group) > 1}
+            if not expected:
+                continue
+            status, payload = client.request("GET", f"/ops/{name}")
+            assert status == 200
+            actual = {
+                frozenset(map(tuple, choices))
+                for choices in payload["params"].get("x-ui-input-alternatives", [])
+            }
+            assert expected <= actual, name
 
 
 def test_1996_compute_capabilities_require_auth_and_only_expose_capabilities(

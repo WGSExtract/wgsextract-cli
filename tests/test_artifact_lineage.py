@@ -559,6 +559,37 @@ def test_1182_vcf_call_outputs_share_one_manifest_but_keep_their_producer(
 
 
 @needs_htslib
+def test_2061_unnamed_read_group_does_not_hide_a_known_sample_mismatch(
+    tmp_path: Path,
+) -> None:
+    bam = sam_to_bam(
+        [
+            "@SQ\tSN:chr1\tLN:3000",
+            "@RG\tID:named\tSM:Alice",
+            "@RG\tID:unnamed\tPL:ILLUMINA",
+            "a\t0\tchr1\t1\t60\t4M\t*\t0\t0\tAAAA\tIIII\tRG:Z:named",
+            "b\t0\tchr1\t2\t60\t4M\t*\t0\t0\tAAAA\tIIII\tRG:Z:unnamed",
+        ],
+        tmp_path / "mixed.bam",
+    )
+    joint = tmp_path / "joint.vcf"
+    joint.write_text(
+        "##fileformat=VCFv4.2\n##contig=<ID=chr1,length=3000>\n"
+        '##FORMAT=<ID=GT,Number=1,Type=String,Description="Genotype">\n'
+        "#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\tFORMAT\tAlice\tBob\n"
+        "chr1\t5\t.\tA\tG\t.\tPASS\t.\tGT\t0/0\t0/1\n",
+        encoding="ascii",
+    )
+    vcf = bgzip_index(joint)
+    code, stdout, _ = run_cli([
+        "--json", "analyze", "comprehensive", "--dry-run", "--input", bam,
+        "--vcf-inputs", vcf, "--sample", "Bob", "--outdir", str(tmp_path / "out"),
+    ])  # fmt: skip
+    assert code == 1, stdout
+    assert _error_code(stdout) == "sample_mismatch"
+
+
+@needs_htslib
 def test_1182_bcf_contigs_declared_without_length_keep_their_index(
     tmp_path: Path,
 ) -> None:

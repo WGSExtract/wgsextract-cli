@@ -120,6 +120,11 @@ class Operation:
         schema["properties"] = {
             k: {
                 **v,
+                **(
+                    {"x-ui-path-kind": allowed[k].spec.path}
+                    if allowed[k].spec.path
+                    else {}
+                ),
                 **_ui_schema.field_annotations(
                     self.command,
                     k,
@@ -132,6 +137,22 @@ class Operation:
             if k in allowed
         }
         schema["x-ui-groups"] = _ui_schema.groups(schema["properties"])
+        exclusive_groups: dict[str, list[list[str]]] = {}
+        for field in allowed.values():
+            if group := field.spec.exclusive:
+                exclusive_groups.setdefault(group, []).append([field.name])
+        manual_group = [
+            [name for name in choice if name in allowed]
+            for choice in self.params.UI_INPUT_ALTERNATIVES
+            if choice[0] in allowed
+        ]
+        groups = [
+            group
+            for group in [*exclusive_groups.values(), manual_group]
+            if len(group) > 1
+        ]
+        if groups:
+            schema["x-ui-input-alternatives"] = groups
         schema["required"] = [k for k in schema["required"] if k in allowed]
         return schema
 

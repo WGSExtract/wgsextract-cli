@@ -56,6 +56,7 @@ export async function guardedRerun(
 
 type Plan = { kind: "offline" } | {
     kind: "public-download"; plan: string; origins: string[]; files: string[]; folders: string[];
+    downloadBytes: number | null;
 };
 
 function reply(response: ServerResponse, plan: Extract<Plan, { kind: "public-download" }>,
@@ -67,7 +68,7 @@ function reply(response: ServerResponse, plan: Extract<Plan, { kind: "public-dow
             code: blocked ? "job_network_blocked" : "job_network_consent_required",
             message: blocked ? "Current network settings do not allow this transfer." : "Review the public download before continuing.",
         },
-        consent: { mode, approval, origins: plan.origins, files: plan.files, folders: plan.folders },
+        consent: { mode, approval, origins: plan.origins, files: plan.files, folders: plan.folders, downloadBytes: plan.downloadBytes },
     }, blocked ? 403 : 409);
 }
 
@@ -94,7 +95,9 @@ async function readPlan(address: JobServerAddress, path: string, signal: AbortSi
             if (plan.kind === "public-download" && "plan" in plan && typeof plan.plan === "string" &&
                 /^[a-f0-9]{64}$/.test(plan.plan) && "origins" in plan && list(plan.origins) &&
                 "files" in plan && list(plan.files) && "folders" in plan && list(plan.folders)) {
-                return { kind: plan.kind, plan: plan.plan, origins: plan.origins, files: plan.files, folders: plan.folders };
+                const bytes = "download_bytes" in plan && typeof plan.download_bytes === "number" && plan.download_bytes > 0
+                    ? plan.download_bytes : null;
+                return { kind: plan.kind, plan: plan.plan, origins: plan.origins, files: plan.files, folders: plan.folders, downloadBytes: bytes };
             }
         }
         throw badPlan();
