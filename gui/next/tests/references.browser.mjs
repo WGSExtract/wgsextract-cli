@@ -148,7 +148,7 @@ test("#1993: reviewing a reference never starts a download until the user accept
   assert.deepEqual(approvals, ["new-ticket"]);
 });
 
-test("#1993: fresh folders and known Library references lead to scoped download actions", { timeout: 45_000 }, async (t) => {
+test("#1993: known references offer scoped downloads and build-only gVCFs stay visible", { timeout: 45_000 }, async (t) => {
   const url = await startPreview(t);
   const browser = await launchBrowser(t);
   const page = await browser.newPage();
@@ -163,7 +163,7 @@ test("#1993: fresh folders and known Library references lead to scoped download 
       { id: "r", name: "Reginald", files: [genome("first.bam", "hs38")] },
       { id: "h", name: "Helen", files: [genome("second.bam", "hs38")] },
       { id: "g", name: "Gordon", files: [genome("gordon.bam", "hs37d5")] },
-      { id: "a", name: "Alex", files: [genome("Nebula BAM", "hs38d1"), genome("build-only.bam", undefined)] },
+      { id: "a", name: "Alex", files: [genome("Nebula BAM", "hs38d1"), { ...genome("build-only.g.vcf.gz", undefined), kind: "gVCF" }] },
     ], unassigned: [],
   } }));
   await page.route("**/api/next/references", (route) => route.fulfill({ json: {
@@ -194,7 +194,7 @@ test("#1993: fresh folders and known Library references lead to scoped download 
   const needed = page.getByRole("region", { name: "Reference genomes your files need" });
   await needed.getByText(/Used by Reginald and Helen/).waitFor();
   await needed.getByText("Needed by Alex · Nebula BAM").waitFor();
-  const buildOnly = needed.getByRole("listitem").filter({ hasText: "build-only.bam" });
+  const buildOnly = needed.getByRole("listitem").filter({ hasText: "build-only.g.vcf.gz" });
   await buildOnly.getByText("Exact reference not verified").waitFor();
   assert.match(await buildOnly.innerText(), /Alex.*GRCh38/s);
   assert.equal(await buildOnly.getByRole("button").count(), 0);

@@ -5,9 +5,11 @@ import { followJob, getJob, startJob } from "./job-server-client.js";
 import { nextLocalPath } from "./next-local-path.js";
 
 type ToolStatus = "installed" | "missing" | "blocked" | "unavailable";
+type ToolLicense = { name: string; terms: string; url: string };
 type Tool = {
     name: string; group: "mandatory" | "optional"; status: ToolStatus; version?: string;
     location?: string; note?: string; environment?: string; canInstall?: boolean; canUninstall?: boolean;
+    licenseAcceptanceRequired?: boolean; license?: ToolLicense;
 };
 
 function record(value: unknown): Record<string, unknown> {
@@ -24,6 +26,14 @@ function version(value: unknown): string | undefined {
     return value.split("\n", 1)[0]?.match(/(?:^|[\s(v"'])(\d{1,4}(?:\.\d{1,8}){1,3})(?=$|[\s+()_"'-])/i)?.[1];
 }
 
+function toolLicense(value: unknown): ToolLicense | undefined {
+    const { name, terms, url } = record(value);
+    if (typeof name !== "string" || !name.trim() || typeof terms !== "string" || !terms.trim() || typeof url !== "string") return;
+    const page = URL.parse(url);
+    if (page?.protocol !== "https:" || page.username || page.password) return;
+    return { name, terms, url };
+}
+
 function tool(value: unknown, diagnostics: boolean, fallback?: Tool["group"]): Tool[] {
     const row = record(value);
     const toolName = name(row.name);
@@ -38,9 +48,11 @@ function tool(value: unknown, diagnostics: boolean, fallback?: Tool["group"]): T
     const location = typeof row.path === "string" && path.isAbsolute(row.path) ? nextLocalPath(row.path) : undefined;
     const note = typeof row.note === "string" ? row.note : undefined;
     const environment = typeof row.environment === "string" && /^[\w-]+$/.test(row.environment) ? row.environment : undefined;
+    const license = toolLicense(row.license);
     return [{
         ...base, ...(location && { location }), ...(note && { note }), ...(environment && { environment }),
         canInstall: row.can_install === true, canUninstall: row.can_uninstall === true,
+        ...(row.license_acceptance_required === true && { licenseAcceptanceRequired: true }), ...(license && { license }),
     }];
 }
 

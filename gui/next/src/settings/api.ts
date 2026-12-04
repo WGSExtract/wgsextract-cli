@@ -106,6 +106,8 @@ export type Tool = {
   environment?: string;
   canInstall?: boolean;
   canUninstall?: boolean;
+  licenseAcceptanceRequired?: boolean;
+  license?: { name: string; terms: string; url: string };
 };
 export type Inventory = { status: "ok"; cliVersion?: string; tools: Tool[] } |
   { status: "runtime_unavailable" | "check_rejected" | "check_failed" | "check_timed_out" };

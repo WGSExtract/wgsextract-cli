@@ -122,6 +122,9 @@ test("first-run Next setup stays offline and job settings require Save", { timeo
         { name: "samtools", group: "mandatory", status: "installed", version: "1.21", ...(diagnostics && { location: "~/bin/samtools" }) },
         { name: "bcftools", group: "mandatory", status: "blocked" },
         { name: "vep", group: "optional", status: "missing", environment: "vep", canInstall: true },
+        { name: "dorado", group: "optional", status: "missing", environment: "jartools", canInstall: true,
+          licenseAcceptanceRequired: true, license: { name: "Example Public License", terms: "Research use only", url: "https://example.org/license" } },
+        { name: "other-tool", group: "optional", status: "missing", environment: "jartools", canInstall: true, licenseAcceptanceRequired: true },
         { name: "optional-tool", group: "optional", status: "unavailable", note: "Not built for this architecture." },
       ] } });
     }
@@ -173,10 +176,20 @@ test("first-run Next setup stays offline and job settings require Save", { timeo
   assert.match(await samtools.innerText(), /Installed.*1\.21/s);
   await samtools.getByText("1.21", { exact: true }).click();
   await samtools.getByText("~/bin/samtools", { exact: true }).waitFor();
-  await inventory.getByText("Missing", { exact: true }).waitFor();
+  await inventory.getByRole("row", { name: /^vep/ }).getByText("Missing", { exact: true }).waitFor();
   await inventory.getByText("Unavailable on this platform", { exact: true }).waitFor();
   await page.getByRole("heading", { name: "Environment lifecycle" }).waitFor();
   await page.getByText("wgsextract deps install vep", { exact: true }).waitFor();
+  const licensed = page.getByText("wgsextract deps install dorado --accept-license", { exact: true });
+  assert.equal(await licensed.isVisible(), false);
+  await page.getByText("Review license for dorado", { exact: true }).click();
+  await licensed.waitFor();
+  await page.getByText("Example Public License", { exact: true }).waitFor();
+  await page.getByText("https://example.org/license", { exact: true }).waitFor();
+  assert.equal(await page.getByText("wgsextract deps install dorado", { exact: true }).count(), 0);
+  await page.getByText("Review license for other-tool", { exact: true }).click();
+  await page.getByText(/did not report the license details/).waitFor();
+  assert.equal(await page.getByText(/wgsextract deps install other-tool/).count(), 0);
   assert.equal(await page.getByRole("button", { name: "Install", exact: true }).count(), 0);
   await page.getByText("Found, but failed to run", { exact: true }).waitFor();
   await page.screenshot({ path: `${output}/install-dark.png` });

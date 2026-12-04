@@ -13,7 +13,7 @@ export function unmatchedReferences(people: Person[], unassigned: GenomeFile[], 
   const owners = people.map(({ id, name, files }) => ({ id, name, files }));
   for (const owner of [...owners, { id: null, name: null, files: unassigned }]) {
     for (const file of owner.files) {
-      if (matched.has(file.id) || !["bam", "cram", "vcf", "bcf"].includes(file.tag.toLowerCase())) continue;
+      if (matched.has(file.id) || !["bam", "cram", "vcf", "gvcf", "bcf"].includes(file.tag.toLowerCase())) continue;
       const build = file.build && !/^(?:unknown|none)$/i.test(file.build) ? file.build : "";
       const reference = file.ref && !/^(?:unknown|none)$/i.test(file.ref) ? file.ref : undefined;
       const key = JSON.stringify([owner.id, owner.id ? null : file.id, build, reference]);

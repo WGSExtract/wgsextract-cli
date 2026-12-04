@@ -75,7 +75,21 @@
             <li class="sheet-row">
               <strong class="sheet-row-main">{name}</strong>
               <div>
-                {#if actions.install}<span>{t.environmentInstall}: <code>wgsextract deps install {actions.install}</code></span>{/if}
+                {#if actions.install?.licenseAcceptanceRequired}
+                  {@const tool = actions.install}
+                  <details class="tool-license">
+                    <summary>{t.reviewToolLicense(tool.name)}</summary>
+                    {#if tool.license}
+                      <p><strong>{tool.license.name}</strong>: {tool.license.terms}</p>
+                      <p>{t.readToolLicense} <code>{tool.license.url}</code></p>
+                      <p>{t.installAfterAcceptance} <code>wgsextract deps install {tool.name} --accept-license</code></p>
+                    {:else}
+                      <p>{t.toolLicenseUnavailable}</p>
+                    {/if}
+                  </details>
+                {:else if actions.install}
+                  <span>{t.environmentInstall}: <code>wgsextract deps install {actions.install.name}</code></span>
+                {/if}
                 {#if actions.remove}<span>{t.environmentUninstall}: <code>wgsextract deps uninstall {actions.remove}</code></span>{/if}
               </div>
             </li>
@@ -102,4 +116,5 @@
   table small, table code { color: var(--c-text-2); font-weight: 400; }
   table code { font-size: var(--fs-xs); }
   summary { cursor: pointer; }
+  .tool-license p { margin: 4px 0 0; font-size: var(--fs-sm); }
 </style>

@@ -910,6 +910,9 @@ test("#2052: tool checks keep reports redacted and show friendly paths only in t
           { name: "java17", group: "optional", version: 'openjdk version "17.0.10"', path: "/private/java" },
           { name: "bcftools", group: "mandatory", version: "Error: secret-probe-token", path: "/private/bcftools" },
           { name: "vep", group: "optional", status: "unavailable", note: "Not built for this architecture", environment: "vep" },
+          { name: "dorado", group: "optional", status: "missing", environment: "jartools", can_install: true,
+            license_acceptance_required: true,
+            license: { name: "Example Public License", terms: "Research use only", url: "https://example.org/license" } },
         ] },
       },
     }));
@@ -925,12 +928,15 @@ test("#2052: tool checks keep reports redacted and show friendly paths only in t
   assert.equal(inventory.tools.find((item) => item.name === "samtools").version, "1.21");
   assert.equal(inventory.tools.find((item) => item.name === "java17").version, "17.0.10");
   assert.equal(inventory.tools.find((item) => item.name === "bcftools").status, "blocked");
-  assert.doesNotMatch(response, /private|secret-probe-token/);
+  assert.doesNotMatch(response, /private|secret-probe-token|Example Public License/);
   assert.equal(inventory.tools.find((item) => item.name === "samtools").location, undefined);
   const localResponse = await (await apiFetch(baseURL, "/api/next/tools", { body: { diagnostics: true } })).text();
   const local = JSON.parse(localResponse);
   assert.match(local.tools.find((item) => item.name === "samtools").location, /^(~|%USERPROFILE%)\/bin\/samtools$/);
   assert.equal(local.tools.find((item) => item.name === "vep").note, "Not built for this architecture");
+  const dorado = local.tools.find((item) => item.name === "dorado");
+  assert.equal(dorado.licenseAcceptanceRequired, true);
+  assert.deepEqual(dorado.license, { name: "Example Public License", terms: "Research use only", url: "https://example.org/license" });
   assert.doesNotMatch(localResponse, /secret-probe-token|\/private\/probe/);
   context.jobServer = undefined;
   assert.equal((await (await check()).json()).status, "runtime_unavailable");
