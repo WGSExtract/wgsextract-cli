@@ -47,6 +47,11 @@ checks in [Releasing](docs/releasing.md) run on demand and gate publication,
 not PRs. Keep merged-tree guards and certification intact. Add a selector
 regression for each confirmed miss.
 
+Python modules over 800 physical lines get a review warning; split only where
+it gives the code a clearer boundary. The hard ceilings are 1,000 lines in
+`src/` and `scripts/`, and 1,200 in `tests/`, except for larger
+[legacy ratchets](docs/developer_setup.md#python-module-size-ratchet).
+
 - **Always** run `pixi run ruff check --fix {file_path}` and `pixi run ruff format {file_path}` after editing a Python file in this directory.
 - **Always** run `pixi run mypy {file_path}` (or `pixi run mypy src/wgsextract_cli`) to check for type errors before concluding a task.
 - Run these commands from the repository root. Dev tools (ruff, mypy, pytest, pre-commit) live in the `dev` Pixi environment; `pixi run <tool>` selects it automatically.

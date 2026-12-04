@@ -645,7 +645,9 @@ or read a changed path/glob recorded by `test_inputs`. Declare source-tree
 scanners in `STRUCTURAL_TEST_INPUTS` so an unimported Python file still
 selects its import-layer and text-newline checks. Both the current and
 decisive selectors use these declarations. The Python-size check runs
-separately in lint; its pytest module tests the checker on fixture trees.
+separately in lint: it reports review warnings and fails on hard-ceiling
+violations on the checked-out tree. Its pytest module tests the checker on
+fixture trees. See the [module size policy](developer_setup.md#python-module-size-ratchet).
 
 Changes to conftest, helpers, shared fixtures, the dependency manifests/lockfile,
 deleted modules and unknown paths trigger broad fallback. The server-specific `tests/server_helpers.py`,

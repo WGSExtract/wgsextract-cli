@@ -496,16 +496,18 @@ other runner-consumed declarations in a shared module, not a dispatch facade.
 ### Python module size ratchet
 
 `pixi run lint` checks Python files under `src/`, `tests/` and `scripts/`.
-New modules must stay at or below 800 physical lines. The desktop app (`gui/`)
-keeps its own policy; generated run outputs, scratch work and environments are
-not scanned.
+More than 800 physical lines triggers a non-blocking `python_size_warning`.
+Review whether the module still has one clear responsibility rather than
+splitting it just to silence the warning. The default hard ceiling is 1,000
+lines for `src/` and `scripts/`, and 1,200 for `tests/`. The desktop app
+(`gui/`) keeps its own policy; generated run outputs, scratch work and
+environments are not scanned.
 
-Existing oversized files have fixed, reviewable ceilings in
-`scripts/python_size_baseline.json`; exceeding one fails with
-`python_size_exceeded`. Split responsibilities rather than add or raise an
-exemption. The initial ceilings include the bounded positive growth already
-present in pinned, open pre-policy PRs, so introducing the guard does not break
-those in-flight changes.
+Larger legacy files retain their per-file ceilings in
+`scripts/python_size_baseline.json`. Exceeding the applicable hard ceiling fails
+with `python_size_exceeded`. Split responsibilities rather than add or raise a
+baseline entry. The remaining entries preserve any headroom already reserved
+for pinned, open pre-policy PRs.
 
 After shortening, splitting or deleting an outlier, run
 `pixi run python scripts/check_python_size.py --refresh` and commit the reduced
@@ -514,13 +516,16 @@ a new megafile or increase a budget, and refuses to write while a new/growing
 module violates its ceiling. Removed files require their obsolete entries to be
 removed (`python_size_stale_baseline`); remove only that entry if other budgets
 still reserve in-flight work. Global refresh also removes exemptions for files
-reduced to 800 lines or less.
+at or below their scope's default hard ceiling.
 Wait for reserved pre-policy versions to land before globally refreshing their
 budgets; individual ceilings may be edited downward in the meantime.
 
-The same guard runs in pre-commit, PR/main lint and exact-head generic
-certification. It uses no network, extra dependencies or environment settings.
-For a separate checkout, use the run-specific `--root`/`--baseline` arguments.
+The same guard runs in pre-commit, PR, merge-group and nightly lint, and
+exact-head generic certification. Before enqueueing, check the prospective
+merged tree for warnings and files close to their hard ceiling; the merge
+group enforces the hard ceilings on the actual merged tree. The checker uses
+no network, extra dependencies or environment settings. To scan a separate
+checkout, use the run-specific `--root`/`--baseline` arguments.
 
 ## Network access in new features
 
