@@ -42,7 +42,7 @@
   }
 
   async function act(run: () => Promise<unknown>, success = "", job?: Job) {
-    if (busy || store.disconnected) return;
+    if (busy || store.disconnected || (job && store.alternateAttempts.has(job.id))) return;
     const reservation = job && !demo ? store.reserveRerun(job.id) : undefined;
     if (job && !demo && !reservation) return;
     busy = true;

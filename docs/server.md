@@ -200,7 +200,9 @@ network ceiling, checks the plan again before the worker runs, and restricts
 it to the disclosed origins. The desktop additionally
 requires a short-lived, single-use approval tied to current app settings.
 Detailed job listings include `reference_download` (catalog `code` and the
-saved `library`) for compatible catalog reference transfers. Next
+saved `library`) for compatible catalog reference transfers. A numeric
+install selector reports its resolved code here, while retries keep the
+original single-mirror selector. Next
 matches those fields against the current inventory to resume a saved attempt
 with `rerun_of`; a partial file with no matching job uses the standalone
 catalog consent flow.
@@ -324,6 +326,14 @@ reinstalled. Annotation and non-catalog FASTA removal are not offered here.
 `exit_code` and `error`, and the operation's result manifest as `result`.
 The manifest's `provenance` (tool versions and the full parameters) appears
 only with `full=1`, to keep responses short.
+
+The installed Next UI reads saved job outputs through its authenticated desktop
+host. Reveal accepts a job ID and opaque output receipt, not a path; the host
+checks the current job snapshot, recorded canonical path and allowed folders
+again before asking the operating system to show the file. A DNA-test result
+names its Library person only after the recorded source still matches in path,
+size and modification time. The result screen requests full provenance only
+when its details are opened. Export guidance is local text, not an upload.
 
 Some failed variant jobs additionally provide `error.repair_op` in the job
 response. It names an operation to offer, not one to run automatically:

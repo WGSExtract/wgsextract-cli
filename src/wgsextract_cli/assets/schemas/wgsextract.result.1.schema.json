@@ -237,6 +237,17 @@
             }
           ],
           "description": "What a BAM, CRAM, VCF or BCF is and where it came from; absent for other files."
+        },
+        "canonical_path": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Resolved local path when the file was recorded."
         }
       },
       "required": [

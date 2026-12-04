@@ -366,23 +366,26 @@ def test_2060_download_uses_config_edits_without_restarting_server(
 
 
 @needs_library_tools
+@pytest.mark.parametrize("selector", ["tiny", "1"])
 def test_2002_stopped_download_requires_new_consent_and_resumes_partial(
-    tmp_path, reference_archive, monkeypatch
+    tmp_path, reference_archive, monkeypatch, selector
 ):
-    with serving() as source:
+    with serving() as source, serving() as mirror:
         entry = _genome(source, "tiny", data=reference_archive)
-        entry.pop("md5")
-        monkeypatch.setattr(library_commands, "get_available_genomes", lambda: [entry])
+        catalog = [entry, _genome(mirror, "tiny", data=reference_archive)]
+        for genome in catalog:
+            genome.pop("md5")
+        monkeypatch.setattr(library_commands, "get_available_genomes", lambda: catalog)
         source.etags = True
         path = entry["description"]
         started, release = _pause(source, path)
         with _serve(
             tmp_path,
             [tmp_path],
-            worker_command=_worker([entry]),
+            worker_command=_worker(catalog),
             allow_large_download=True,
         ) as client:
-            body = {"install": "tiny", "ref": str(tmp_path), "network": "low"}
+            body = {"install": selector, "ref": str(tmp_path), "network": "low"}
             try:
                 _, job = client.request("POST", "/ops/ref/library", body)
                 job_path = f"/jobs/{job['id']}"
@@ -432,14 +435,21 @@ def test_2002_stopped_download_requires_new_consent_and_resumes_partial(
             assert status == 200 and plan["kind"] == "public-download"
             assert plan["files"] == ["tiny.fa.gz"]
             assert plan["folders"] == [str(partial.parent)]
+            origins = {f"http://{urlsplit(source.url).netloc}"}
+            if selector == "tiny":
+                origins.add(f"http://{urlsplit(mirror.url).netloc}")
+            assert set(plan["origins"]) == origins
             assert source.requests == before
             approved = (
                 f"{resume}&network=low&plan={plan['plan']}&allow_large_download=1"
             )
             status, new_job = client.request("POST", approved)
             assert status == 202 and new_job["rerun_of"] == job["id"]
-            _, completed = client.request("GET", f"/jobs/{new_job['id']}?wait=20")
+            _, completed = client.request(
+                "GET", f"/jobs/{new_job['id']}?wait=20&full=1"
+            )
             assert completed["status"] == "succeeded"
+            assert completed["params"]["install"] == selector
             assert (tmp_path / "genomes" / "tiny.fa.gz.fai").is_file()
             assert not partial.exists()
             assert f"bytes={kept}-" in source.gets()

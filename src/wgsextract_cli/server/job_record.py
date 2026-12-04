@@ -15,6 +15,8 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
+from wgsextract_cli.core.utils import WGSExtractError
+
 from .download_jobs import is_download
 from .transport import Job as JobView
 from .transport import (
@@ -179,7 +181,8 @@ class Job:
                     and isinstance(library, str)
                     and not self.params.get("force")
                 ):
-                    data["reference_download"] = {"code": code, "library": library}
+                    if code := _reference_download_code(code):
+                        data["reference_download"] = {"code": code, "library": library}
         if self.started is not None:
             data["started"] = self.started
         if self.finished is not None:
@@ -204,6 +207,18 @@ class Job:
 
 def supports_step_resume(params: Mapping[str, object]) -> bool:
     return {"restart", "force_steps"} <= params.keys() and not params.get("dry_run")
+
+
+def _reference_download_code(selector: str) -> str | None:
+    if not selector.isdigit():
+        return selector
+    from wgsextract_cli.commands.ref.library_commands import library_mirrors
+
+    # Resolve only the display identity; retry must keep the numeric mirror selector.
+    try:
+        return library_mirrors(selector)[0]["code"]
+    except (ValueError, WGSExtractError):
+        return None
 
 
 @dataclass(frozen=True)

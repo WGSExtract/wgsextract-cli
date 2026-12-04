@@ -235,6 +235,9 @@ test("#2060: resuming a reference from References links the interrupted attempt 
     ...parent, id: "other-library", created: "2026-01-02",
     reference_download: { code: "tiny", library: "/fixtures/elsewhere" },
     error: { message: "Unrelated reference interruption" },
+  }, {
+    ...parent, id: "queued-cancellation", created: "2026-01-03", status: "cancelled",
+    started: undefined, error: undefined,
   }];
   const row = { code: "tiny", file: "tiny.fa.gz", build: "GRCh38", status: "incomplete", size_bytes: 12 };
   await page.route("**/api/next/references", (route) => route.fulfill({ json: {

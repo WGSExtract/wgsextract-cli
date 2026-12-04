@@ -5,6 +5,7 @@ import { HttpError } from "../errors.js";
 import type { JobServer } from "../job-server.js";
 import { localJobServerURL } from "../local-job-server-url.js";
 import type { RequestHandlerContext } from "./context.js";
+import { assertLocalResultRequest, nextResultRoute, serveNextJobResult } from "./next-job-results.js";
 import { withCurrentWorkspace } from "./workspace.js";
 
 const snapshotRequests = new WeakMap<JobServer, Promise<void>>();
@@ -35,12 +36,17 @@ export async function serveNextJobs(
 ) {
     const path = url.pathname.slice("/api/next".length);
     const match = /^\/jobs\/[A-Za-z0-9-]+(?:\/(events|log))?$/.exec(path);
-    const method = request.method;
+    const method = request.method ?? "";
     const action = match?.[1];
+    const result = nextResultRoute(path, method);
     if (context.manifest.id !== "wgs-extract" || !(
         (method === "GET" && (path === "/jobs" || match)) ||
-        (method === "DELETE" && match && !action)
+        (method === "DELETE" && match && !action) || result
     )) throw new HttpError(404, "Not found");
+    if (result) {
+        assertLocalResultRequest(request);
+        if (url.search) throw new HttpError(400, "Job result routes do not accept query parameters.");
+    }
     if (request.headers["transfer-encoding"] ||
         (request.headers["content-length"] !== undefined && request.headers["content-length"] !== "0")) {
         throw new HttpError(400, "Job requests do not accept a body.");
@@ -54,6 +60,7 @@ export async function serveNextJobs(
     if (response.destroyed) abort();
     try {
         const upstream = await withCurrentWorkspace(context, async () => {
+            if (context.setupContextChanging || context.jobServer !== jobServer) throw new HttpError(503, "Job server unavailable");
             const connect = method === "GET" && !action && url.searchParams.get("connect") === "1";
             const address = connect ? await jobServer.address() : jobServer.activeAddress();
             const base = address && localJobServerURL(address.url);
@@ -66,6 +73,14 @@ export async function serveNextJobs(
             if (path === "/jobs") query.set("detail", "1");
             if (action === "log") query.set("tail", "200");
             const headers: Record<string, string> = { authorization: `Bearer ${address.token}` };
+            if (result) {
+                const signal = AbortSignal.any([controller.signal, AbortSignal.timeout(15_000)]);
+                const read = (suffix: string) => fetch(`${base}${suffix}`, { headers, signal, redirect: "error" });
+                const serve = () => serveNextJobResult(result, response, context, read, signal);
+                if (address.concurrentJobEvents) await serve();
+                else await oneAtATime(jobServer, serve);
+                return undefined;
+            }
             const after = request.headers["last-event-id"];
             if (action === "events" && typeof after === "string" && /^\d{1,15}$/.test(after)) {
                 headers["last-event-id"] = after;

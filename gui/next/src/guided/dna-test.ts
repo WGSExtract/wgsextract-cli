@@ -1,4 +1,4 @@
-import type { TerminalJobStatus } from "../library.ts";
+import type { GenomeFile, TerminalJobStatus } from "../library.ts";
 import { localPath, type Parameters } from "./operations.ts";
 
 export const destinations = [
@@ -31,13 +31,15 @@ export interface DnaOptions {
 }
 
 export type DnaExportOptions = Omit<DnaOptions, "input">;
+export type DnaAttempt = { id: string; params: Parameters; options: DnaExportOptions };
 export type DnaSubmission = { options: DnaExportOptions } & (
-  | { state: "pending" | "uncertain" }
+  | ({ state: "pending" | "uncertain" | "checking" | "resend" } & DnaAttempt)
   | { state: "submitted"; id: string; terminal?: TerminalJobStatus }
   | { state: "rejected"; pathNotAllowed: boolean });
 
 export const isVcf = (path: string) => /\.(?:vcf(?:\.(?:gz|bgz))?|bcf)$/i.test(path.trim());
 export const acceptsDna = (path: string) => isVcf(path) || /\.(?:bam|cram)$/i.test(path.trim());
+export const dnaSourcePath = (file: GenomeFile) => file.location ?? file.path;
 
 export function dnaRequest(options: DnaOptions): Parameters | undefined {
   const { input, selected, chip, strand, quality, depth, reasons, sample, reference } = options;
