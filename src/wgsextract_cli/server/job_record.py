@@ -13,9 +13,8 @@ from copy import deepcopy
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
-from wgsextract_cli.core.folder_scope import is_network_path
 from wgsextract_cli.core.ref_library.assets import reference_library_of
 from wgsextract_cli.core.utils import WGSExtractError
 
@@ -28,8 +27,12 @@ from .transport import (
     JobProgress,
     JobSummary,
     Kind,
+    ReferenceDownload,
     Status,
 )
+
+if TYPE_CHECKING:
+    from .library_lineage import PathResolver
 
 FINISHED = frozenset({"succeeded", "failed", "cancelled", "interrupted"})
 RECORD_SCHEMA = "wgsextract.job/1"
@@ -161,7 +164,7 @@ class Job:
             data["rerun_of"] = self.rerun_of
         return data if full else _compact_view(data)
 
-    def detail(self) -> JobDetail:
+    def detail(self, resolve: PathResolver) -> JobDetail:
         result = self.result or {}
         outputs, warnings = result.get("outputs"), result.get("warnings")
         data: JobDetail = {
@@ -176,19 +179,10 @@ class Job:
         }
         if self.is_download:
             data["lane"] = "download"
-            if self.op == "ref/library" and self.params.get("network") != "off":
-                code, library = self.params.get("install"), self.params.get("ref")
-                if (
-                    isinstance(code, str)
-                    and isinstance(library, str)
-                    and not is_network_path(library)
-                    and not self.params.get("force")
-                ):
-                    if code := _reference_download_code(code):
-                        data["reference_download"] = {
-                            "code": code,
-                            "library": reference_library_of(library),
-                        }
+            if self.op == "ref/library" and (
+                reference := _reference_download(self.params, resolve)
+            ):
+                data["reference_download"] = reference
         if self.started is not None:
             data["started"] = self.started
         if self.finished is not None:
@@ -213,6 +207,34 @@ class Job:
 
 def supports_step_resume(params: Mapping[str, object]) -> bool:
     return {"restart", "force_steps"} <= params.keys() and not params.get("dry_run")
+
+
+def _reference_download(
+    params: Mapping[str, object], resolve: PathResolver
+) -> ReferenceDownload | None:
+    selector, ref = params.get("install"), params.get("ref")
+    if (
+        not isinstance(selector, str)
+        or not isinstance(ref, str)
+        or params.get("network") == "off"
+        or params.get("force")
+    ):
+        return None
+    try:
+        resolved = resolve(ref, None)
+        if resolved is None:
+            return None
+        # Path.is_file() suppresses stat errors on newer Python versions.
+        Path(resolved).stat()
+        library = reference_library_of(ref)
+        if resolve(library, None) is not None and (
+            code := _reference_download_code(selector)
+        ):
+            return {"code": code, "library": library}
+    except (OSError, ValueError):
+        # An inaccessible saved input must not make Jobs unreadable.
+        return None
+    return None
 
 
 def _reference_download_code(selector: str) -> str | None:

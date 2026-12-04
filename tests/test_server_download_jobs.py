@@ -20,6 +20,7 @@ from tests.test_ref_commands import _genome, needs_library_tools
 from wgsextract_cli.commands.ref import library_commands
 from wgsextract_cli.core.config import get_config_path, reload_settings
 from wgsextract_cli.core.ref_library.remote_sizes import CACHE_FILE
+from wgsextract_cli.server.job_record import Job, save_record
 
 
 def _worker(catalog: list[dict[str, str]]) -> list[str]:
@@ -475,6 +476,49 @@ def test_2002_stopped_download_requires_new_consent_and_resumes_partial(
                 == len(reference_archive)
             )
             assert transfers[-1]["eta_s"] == 0
+
+
+@pytest.mark.parametrize("reason", ["permissions", "outside-roots"])
+def test_2067_saved_reference_with_unavailable_metadata_does_not_break_jobs(
+    tmp_path: Path, reason: str
+) -> None:
+    allowed = tmp_path / "allowed"
+    allowed.mkdir()
+    parent = (allowed if reason == "permissions" else tmp_path / "outside") / "genomes"
+    parent.mkdir(parents=True)
+    fasta = parent / "saved.fa"
+    fasta.write_text(">local\nACGT\n", encoding="utf-8")
+    saved = Job(
+        id="saved-reference",
+        op="ref/library",
+        kind="job",
+        status="interrupted",
+        started="2026-01-01T00:00:00+00:00",
+        params={"install": "hs38", "ref": str(fasta), "network": "low"},
+    )
+    records = tmp_path / "state" / "jobs"
+    records.mkdir(parents=True)
+    save_record(records, saved.record())
+    try:
+        if reason == "permissions":
+            parent.chmod(0)
+            try:
+                fasta.stat()
+            except PermissionError:
+                pass
+            else:
+                pytest.skip("chmod does not restrict this process")
+        with _serve(tmp_path, [allowed]) as client:
+            status, details = client.request("GET", "/jobs?detail=1")
+            assert status == 200
+            (job,) = details["jobs"]
+            assert job["id"] == saved.id and job["status"] == "interrupted"
+            assert "reference_download" not in job
+            status, full = client.request("GET", f"/jobs/{saved.id}?full=1")
+            assert status == 200 and full["params"]["ref"] == str(fasta)
+    finally:
+        if reason == "permissions":
+            parent.chmod(0o700)
 
 
 @needs_library_tools

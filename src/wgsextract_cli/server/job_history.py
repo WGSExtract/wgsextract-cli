@@ -77,11 +77,20 @@ class JobHistory:
                     save_record(directory, job.record())
                 self._index(db, job, library_results(job, self._resolve))
 
-    @staticmethod
-    def _index(db: sqlite3.Connection, job: Job, results: list[LibraryResult]) -> None:
+    def detail(self, job: Job) -> JobDetail:
+        return job.detail(self._resolve)
+
+    def _index(
+        self, db: sqlite3.Connection, job: Job, results: list[LibraryResult]
+    ) -> None:
         db.execute(
             "INSERT OR REPLACE INTO jobs VALUES (?, ?, ?, ?)",
-            (job.id, job.status, json.dumps(job.summary()), json.dumps(job.detail())),
+            (
+                job.id,
+                job.status,
+                json.dumps(job.summary()),
+                json.dumps(self.detail(job)),
+            ),
         )
         db.executemany(
             "INSERT OR REPLACE INTO library_outputs VALUES (?, ?, ?, ?, ?, ?)",
