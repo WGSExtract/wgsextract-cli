@@ -812,6 +812,36 @@ test("#2061: Review fix shows a size only when the reference needs a download", 
   }
 });
 
+test("#2061: a job that finishes before the first Jobs snapshot refreshes the Library", { timeout: 45_000 }, async (t) => {
+  const url = await startPreview(t);
+  const browser = await openBrowser(t);
+  const page = await browser.newPage();
+  await page.clock.setFixedTime(new Date("2026-01-01T10:00:00.500Z"));
+  const complete = Promise.withResolvers();
+  t.after(() => complete.resolve());
+  let libraryReads = 0;
+  await page.route("**/v1/library", (route) => route.fulfill({ json: {
+    people: [{ id: personId, name: "Example Sample", files: [{
+      id: fileId, name: "fixture.bam", kind: "BAM", size_bytes: 4096, status: "ready",
+      readiness: { index: ++libraryReads === 1 ? "missing" : "present", coordinate_sorted: true },
+    }] }],
+    unassigned: [],
+  } }));
+  await page.route("**/v1/jobs?detail=1", async (route) => {
+    await complete.promise;
+    await route.fulfill({ json: { jobs: [{
+      id: "index-job", op: "bam/index", status: "succeeded", created: "2026-01-01T09:59:59Z",
+      finished: "2026-01-01T10:00:00Z",
+    }] } });
+  });
+  await page.goto(`${url}/next/`);
+  const row = page.getByRole("row").filter({ hasText: "fixture.bam" });
+  await row.getByText("Needs index", { exact: true }).waitFor();
+  complete.resolve();
+  await row.getByText("Ready", { exact: true }).waitFor();
+  assert.equal(libraryReads, 2);
+});
+
 test("#2061: a job first listed as succeeded refreshes Library readiness", { timeout: 45_000 }, async (t) => {
   const url = await startPreview(t);
   const browser = await openBrowser(t);

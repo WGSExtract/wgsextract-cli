@@ -461,8 +461,8 @@ assignment. Saved alignment sample lists name known samples but do not prove
 every read group has an SM tag. The server checks completeness separately
 from a bounded header after verifying the saved path, file metadata and
 fingerprint. For CRAMs this check is local to Library lineage; shared artifact
-facts remain unchanged. Library requests reuse that evidence only while the
-current file stamp matches. The inventory
+facts remain unchanged. Library requests reuse that evidence for files still
+in the inventory while their file stamps match. The inventory
 does not run tools, scan whole genomes for readiness
 or lineage, create workspaces or indexes, or send file contents anywhere.
 RAW finds `.raw` files, text with a recognizable microarray header and common

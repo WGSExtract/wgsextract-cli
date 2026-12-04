@@ -5,8 +5,9 @@ import stat
 import sys
 from collections.abc import Callable, Collection, Iterable, Mapping
 from datetime import datetime, timezone
-from functools import cache, lru_cache
+from functools import cache
 from pathlib import Path
+from threading import Lock
 from typing import NamedTuple
 
 from wgsextract_cli.core.alignment.cram_header import read_cram_header
@@ -104,10 +105,13 @@ class LibraryResult(NamedTuple):
     alignments: tuple[AlignmentEvidence, ...]
 
     def with_verified_person_sources(
-        self, visible: Collection[LibraryIdentity], resolve: PathResolver
+        self,
+        visible: Collection[LibraryIdentity],
+        resolve: PathResolver,
+        verification: "AlignmentVerificationCache",
     ) -> "LibraryResult":
         if self.person_safe and not all(
-            evidence.identity in visible and _saved_alignment_sample(evidence, resolve)
+            evidence.identity in visible and verification.matches(evidence, resolve)
             for evidence in self.alignments
         ):
             return self._replace(person_safe=False)
@@ -118,7 +122,6 @@ _GENOTYPE_KINDS = {"bam", "cram", "vcf", "bcf"}
 _SAVED_ALIGNMENT_HEADER_LIMIT = 2 << 20
 
 
-@lru_cache(maxsize=256)
 def _verified_alignment_sample(
     path: Path, stamp: tuple[int, ...], digest: str, kind: str
 ) -> bool:
@@ -137,22 +140,47 @@ def _verified_alignment_sample(
     )
 
 
-def _saved_alignment_sample(evidence: AlignmentEvidence, resolve: PathResolver) -> bool:
-    identity, digest, kind = evidence
-    if resolve(identity.path, None) != identity.path:
-        return False
-    path = Path(identity.path)
-    try:
-        info = path.lstat()
-        stamp = file_stamp(info)
-        if (
-            not stat.S_ISREG(info.st_mode)
-            or LibraryIdentity.from_stamp(path, stamp) != identity
-        ):
+class AlignmentVerificationCache:
+    """Keep verification for the current inventory, including large libraries."""
+
+    def __init__(self) -> None:
+        self._lock = Lock()
+        self._visible: set[LibraryIdentity] = set()
+        self._entries: dict[AlignmentEvidence, tuple[tuple[int, ...], bool]] = {}
+
+    def retain(self, visible: Collection[LibraryIdentity]) -> None:
+        with self._lock:
+            self._visible = set(visible)
+            self._entries = {
+                evidence: value
+                for evidence, value in self._entries.items()
+                if evidence.identity in self._visible
+            }
+
+    def matches(self, evidence: AlignmentEvidence, resolve: PathResolver) -> bool:
+        identity, digest, kind = evidence
+        if resolve(identity.path, None) != identity.path:
             return False
-        return _verified_alignment_sample(path, stamp, digest, kind)
-    except OSError:
-        return False
+        path = Path(identity.path)
+        try:
+            info = path.lstat()
+            stamp = file_stamp(info)
+            if (
+                not stat.S_ISREG(info.st_mode)
+                or LibraryIdentity.from_stamp(path, stamp) != identity
+            ):
+                return False
+            with self._lock:
+                cached = self._entries.get(evidence)
+            if cached and cached[0] == stamp:
+                return cached[1]
+            verified = _verified_alignment_sample(path, stamp, digest, kind)
+        except OSError:
+            return False
+        with self._lock:
+            if identity in self._visible:
+                self._entries[evidence] = (stamp, verified)
+        return verified
 
 
 def _single_sample(

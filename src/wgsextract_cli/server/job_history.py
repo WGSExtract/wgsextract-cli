@@ -15,6 +15,7 @@ from wgsextract_cli.api._specs._server_bam import REMOVE
 from .job_record import Job, job_timestamp, read_record, save_record
 from .library_lineage import (
     AlignmentEvidence,
+    AlignmentVerificationCache,
     LibraryIdentity,
     LibraryResult,
     library_results,
@@ -46,6 +47,7 @@ class JobHistory:
         self._pending_lock = threading.Lock()
         self._pending: dict[str, Job] = {}
         self._resolve = lineage_path_resolver(allowed)
+        self._alignment_verification = AlignmentVerificationCache()
         # The manager holds the folder's exclusive lock during recovery.
         self.path.unlink(missing_ok=True)
         with closing(sqlite3.connect(self.path)) as db, db:
@@ -117,6 +119,7 @@ class JobHistory:
     def library_results(
         self, files: Collection[LibraryIdentity]
     ) -> list[LibraryResult]:
+        self._alignment_verification.retain(files)
         if not files:
             return []
         # Snapshot before reading SQLite so a racing save is in one view or both.
@@ -158,7 +161,9 @@ class JobHistory:
                         )
                     )
         return [
-            result.with_verified_person_sources(files, self._resolve)
+            result.with_verified_person_sources(
+                files, self._resolve, self._alignment_verification
+            )
             for result in results
         ]
 

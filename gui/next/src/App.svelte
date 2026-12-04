@@ -56,6 +56,7 @@
   let unlisted: GenomeFile[] = $state([]);
   let version = $state<string>();
   let loadId = 0;
+  let libraryReadStartedAt: number | undefined;
   let editor = $state<{ action: LibraryAction; version: string }>();
   let fixes = $state<GenomeFile[]>();
   let feedback = $state("");
@@ -163,12 +164,16 @@
 
   $effect(() => {
     if (jobs.updated === undefined) return;
-    const succeeded = [...jobs.jobs.values()].filter((job) => job.status === "succeeded").map(({ id }) => id);
+    const succeeded = [...jobs.jobs.values()].filter((job) => job.status === "succeeded");
     untrack(() => {
-      const newSuccesses = succeeded.filter((id) => !listedSuccesses.has(id));
-      for (const id of newSuccesses) listedSuccesses.add(id);
-      // Initial history is not a completion notification.
-      refreshLibraryForJobs(sawJobSnapshot ? newSuccesses : newSuccesses.filter((id) => libraryJobWatchers.has(id)));
+      const newSuccesses = succeeded.filter(({ id }) => !listedSuccesses.has(id));
+      for (const { id } of newSuccesses) listedSuccesses.add(id);
+      // The server timestamps completions to the second. Include the read's
+      // second so a completion in that same second isn't lost at startup.
+      const cutoff = libraryReadStartedAt === undefined ? undefined : Math.floor(libraryReadStartedAt / 1000) * 1000;
+      const needsRefresh = sawJobSnapshot ? newSuccesses : newSuccesses.filter(({ id, finished }) =>
+        libraryJobWatchers.has(id) || (cutoff !== undefined && finished && Date.parse(finished) >= cutoff));
+      refreshLibraryForJobs(needsRefresh.map(({ id }) => id));
       sawJobSnapshot = true;
     });
   });
@@ -238,6 +243,7 @@
 
   async function load(showLoading = true) {
     const requestId = ++loadId;
+    const startedAt = Date.now();
     if (showLoading) loadState = "loading";
     try {
       const library = await readLibrary(scope.signal, libraryEdits);
@@ -247,6 +253,7 @@
         return;
       }
       ({ people, unassigned, unlisted, version, disks } = library);
+      libraryReadStartedAt = startedAt;
       disksStale = false;
       loadState = "ready";
       const jobs = new Set(library.people.flatMap((person) => person.files).concat(library.unassigned)
