@@ -313,7 +313,7 @@ test("WGSExtract exposes My Genomes and reference genome library controls in Typ
   const taskAndFilePages = bundle.manifest.pages.slice(0, pageOrder.indexOf("workflows"));
   assert.deepEqual(taskAndFilePages.map((page) => [page.sidebarGroup, page.title]), [
     ["BAM / CRAM", "Analyze & Report"], ["BAM / CRAM", "Extract & Transform"],
-    ["Tasks", "DNA-test files"],
+    ["Tasks", "Generate Microarray files"],
     ["FASTQ", "Analyze & Report"], ["FASTQ", "Extract & Transform"],
     ["VCF / gVCF", "Analyze & Report"], ["VCF / gVCF", "Extract & Transform"],
     ["RAW", "Analyze & Report"], ["RAW", "Extract & Transform"],
@@ -598,9 +598,10 @@ test("WGSExtract DNA-test files links to RAW tools and owns the #1107 consumer f
   const bundle = await loadLocalizedBundle("en", repoRoot, copy, copy);
   const extract = bundle.manifest.pages.find((page) => page.id === "extract");
   const microarray = bundle.manifest.pages.find((page) => page.id === "dna-test-files");
-  assert.equal(microarray.title, "DNA-test files");
+  assert.equal(microarray.title, "Generate Microarray files");
   assert.ok(extract.sections.some((section) => section.pageLink === microarray.id));
-  assert.ok(microarray.sections.some((section) => section.pageLink === "extract-raw"));
+  // Owner request: a RAW file already in hand opens RAW: Analyze & Report, not Extract & Transform.
+  assert.ok(microarray.sections.some((section) => section.pageLink === "raw"));
   for (const id of ["microarray-formats", "microarray-refinements"]) {
     assert.deepEqual(bundle.manifest.pages.filter((page) => page.sections.some((section) => section.id === id)).map((page) => page.id), [microarray.id]);
   }

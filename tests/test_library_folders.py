@@ -14,8 +14,32 @@ from wgsextract_cli.core.ref_library.assets import (
 from wgsextract_cli.core.ref_library.resolver import library_roots
 
 
-def test_without_the_setting_genomes_stay_inside_the_library(tmp_path):
+def test_without_the_setting_a_workspace_keeps_genomes_beside_reference(tmp_path):
     settings.pop("reference_genome_library", None)
+    reference = tmp_path / "reference"
+    reference.mkdir()
+    # Beside the reference data, not inside it, so each is sized and moved on its own.
+    assert reference_genomes_dir(reference) == str(tmp_path / "genomes")
+    assert library_of_genomes_dir(tmp_path / "genomes") == str(reference)
+    # An empty genomes/ left inside (as older setups made) does not pull them back in.
+    (reference / "genomes").mkdir()
+    assert reference_genomes_dir(reference) == str(tmp_path / "genomes")
+
+
+def test_a_reference_library_with_genomes_inside_keeps_them_there(tmp_path):
+    settings.pop("reference_genome_library", None)
+    reference = tmp_path / "reference"
+    nested = reference / "genomes"
+    nested.mkdir(parents=True)
+    (nested / "hs38.fa.gz").write_bytes(b"")
+    # The WGSE v4 layout: genomes already installed there stay where they are.
+    assert reference_genomes_dir(reference) == str(nested)
+    assert library_of_genomes_dir(nested) == str(reference)
+
+
+def test_any_other_library_keeps_genomes_inside_it(tmp_path):
+    settings.pop("reference_genome_library", None)
+    # Two such libraries side by side must not share one genomes folder.
     assert reference_genomes_dir(tmp_path / "lib") == str(tmp_path / "lib" / "genomes")
     assert library_of_genomes_dir(tmp_path / "lib" / "genomes") == str(tmp_path / "lib")
 

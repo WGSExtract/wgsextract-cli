@@ -35,6 +35,8 @@ from .transport import (
 )
 
 if TYPE_CHECKING:
+    from wgsextract_cli.core.working_copies import WorkingCopyOverrides
+
     from .job_queue import AnalysisBatch
     from .library_lineage import PathResolver
 
@@ -108,6 +110,8 @@ class Job:
         debug: bool,
         allowed: list[str] | None,
         card: bool | None,
+        *,
+        working_copy_overrides: WorkingCopyOverrides,
     ) -> dict[str, Any]:
         return {
             "op": self.op,
@@ -116,6 +120,7 @@ class Job:
             "conversion_evidence": self.conversion_evidence,
             "approved_download_plan": self.approved_download_plan,
             "config": str(config) if config else None,
+            "working_copy_overrides": working_copy_overrides,
             "debug": debug,
             "allowed": allowed,
             # A read-only MCP server writes no card, whatever the job asks.

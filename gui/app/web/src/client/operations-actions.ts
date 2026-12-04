@@ -27,7 +27,7 @@ const latestNoticeRuns = new Map<string, NoticeRun>();
 type ActionStreamEvent =
     | { type: "stop-available" }
     | { type: "submission-pending"; jobID: string | null }
-    | { type: "start"; command: string; jobID?: string }
+    | { type: "start"; command: string; jobID?: string; historyJobID?: string }
     | { type: "output"; text?: string }
     | { type: "complete"; result: { exitCode: number | null; command: string; stderr?: string; resultDocument?: ResultDocument | null; historyCardID?: string; lastResultDocumentPaths?: LastResultDocumentPaths } }
     | { type: "status-unknown"; jobID: string | null }
@@ -251,6 +251,7 @@ function applyActionEvent(event: ActionStreamEvent, action: ActionSpec, context:
         case "start":
             delete tab.pendingJobID;
             if (event.jobID !== undefined) tab.serverJobID = event.jobID;
+            if (event.historyJobID) tab.historyJobID = event.historyJobID;
             tab.command = event.command;
             tab.body = [
                 `$ ${event.command}`,

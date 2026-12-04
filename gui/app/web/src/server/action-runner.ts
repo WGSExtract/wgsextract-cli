@@ -26,7 +26,7 @@ export type ActionRunResult = ProcessResult & {
 
 export type ActionEvent =
     | { type: "submission-pending"; jobID: string | null }
-    | { type: "start"; command: string; startedAt: string; jobID?: string }
+    | { type: "start"; command: string; startedAt: string; jobID?: string; historyJobID?: string }
     | { type: "output"; stream: "stdout" | "stderr"; text: string }
     | { type: "complete"; result: ActionRunResult };
 

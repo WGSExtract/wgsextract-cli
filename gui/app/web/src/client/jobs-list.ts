@@ -1,3 +1,4 @@
+import { api } from "./api.js";
 import { escapeAttribute, escapeHTML } from "./dom.js";
 import { renderStopJob } from "./job-controls.js";
 import { formatLabel } from "./model.js";
@@ -8,11 +9,38 @@ import type { TerminalEntry } from "../../../shared/types.js";
 
 type JobRow = TerminalEntry | JobSummary;
 
+/** A Jobs list row's key in `state.checkedJobs`: this session's jobs and Run history entries apart. */
+function jobKey(job: JobRow): string {
+    return `${"body" in job ? "live" : "saved"}:${job.id}`;
+}
+
+/** A running (or queued) job can't be deleted from the list; it is stopped first. */
+function deletable(job: JobRow): boolean {
+    return job.kind !== "command";
+}
+
+/** The keys of the rows Delete can remove, this session's and Run history's. */
+function deletableKeys(): string[] {
+    return [...state.jobHistory, ...state.savedJobHistory].filter(deletable).map(jobKey);
+}
+
 export function renderJobsList(main: TerminalEntry | undefined): string {
     const labels = state.labels;
-    const live = renderJobsTable(state.jobHistory);
-    const history = renderJobsTable(state.savedJobHistory, labels.jobsHistoryLabel ?? "Run history");
-    const list = live + history || `<p class="jobs-empty">${escapeHTML(labels.jobsEmptyLabel ?? "")}</p>`;
+    const keys = deletableKeys();
+    const checked = keys.filter((key) => state.checkedJobs.has(key));
+    const selectAllLabel = escapeAttribute(labels.jobsSelectAllLabel ?? "Check all the jobs listed");
+    // One box heads the list (the first table's checkbox column) and checks or unchecks every row.
+    const selectAll = `<input type="checkbox" data-jobs-select-all aria-label="${selectAllLabel}" title="${selectAllLabel}"
+        ${keys.length && checked.length === keys.length ? "checked" : ""} ${keys.length ? "" : "disabled"}>`;
+    const live = renderJobsTable(state.jobHistory, undefined, selectAll);
+    const history = renderJobsTable(state.savedJobHistory, labels.jobsHistoryLabel ?? "Run history", state.jobHistory.length ? "" : selectAll);
+    const deleteTooltip = checked.length ? labels.jobsDeleteTooltip ?? "" : labels.jobsDeleteDisabledLabel ?? "";
+    const actions = keys.length
+        ? `<div class="jobs-actions"><span data-tooltip="${escapeAttribute(deleteTooltip)}">
+            <button type="button" class="secondary-button" data-jobs-delete ${checked.length ? "" : "disabled"}>${escapeHTML(labels.jobsDeleteActionLabel ?? "Delete")}</button>
+          </span></div>`
+        : "";
+    const list = live + history ? live + history + actions : `<p class="jobs-empty">${escapeHTML(labels.jobsEmptyLabel ?? "")}</p>`;
     const messages = main?.body
         ? `<section class="jobs-messages" aria-label="${escapeAttribute(labels.jobsMessagesLabel ?? "Messages")}">
         <h3>${escapeHTML(labels.jobsMessagesLabel ?? "Messages")}</h3>
@@ -29,36 +57,77 @@ export function jobsListText(main: TerminalEntry | undefined): string {
     return [...rows(state.jobHistory), ...history, main?.body ?? ""].filter(Boolean).join("\n");
 }
 
-function renderJobsTable(jobs: JobRow[], caption?: string): string {
+function renderJobsTable(jobs: JobRow[], caption?: string, selectAll = ""): string {
     if (!jobs.length) return "";
     const labels = state.labels;
+    // The Actions column (Stop job…) shows only while a row has an action.
+    const actions = !caption && jobs.some((job) => "body" in job && renderStopJob(job));
     return `<table class="jobs-table">
       ${caption ? `<caption class="jobs-history-heading">${escapeHTML(caption)}</caption>` : ""}
       <thead><tr>
+        <th scope="col" class="jobs-check">${selectAll}</th>
         <th scope="col">${escapeHTML(labels.jobsColumnJobLabel ?? "Job")}</th>
         <th scope="col">${escapeHTML(labels.jobsColumnStatusLabel ?? "Status")}</th>
         <th scope="col">${escapeHTML(labels.jobsColumnStartedLabel ?? "Started")}</th>
         <th scope="col">${escapeHTML(labels.jobsColumnFileLabel ?? "File")}</th>
-        ${caption ? "" : `<th scope="col">${escapeHTML(labels.jobsColumnActionsLabel ?? "Actions")}</th>`}
+        ${actions ? `<th scope="col">${escapeHTML(labels.jobsColumnActionsLabel ?? "Actions")}</th>` : ""}
       </tr></thead>
-      <tbody>${[...jobs].reverse().map(renderJobRow).join("")}</tbody>
+      <tbody>${[...jobs].reverse().map((job) => renderJobRow(job, actions)).join("")}</tbody>
     </table>`;
 }
 
-function renderJobRow(job: JobRow): string {
+function renderJobRow(job: JobRow, actions: boolean): string {
     const started = job.startedAt == null ? "" : `<time datetime="${escapeAttribute(new Date(job.startedAt).toISOString())}">${escapeHTML(formatStartedAt(job.startedAt))}</time>`;
     const file = job.primaryFile ?? "";
     const title = renderTerminalTabLabel(job);
     const jobTitle = "body" in job
         ? `<button type="button" class="terminal-tab-wrap jobs-tab ${escapeAttribute(job.kind)}" data-job-open="${escapeAttribute(job.id)}">${title}</button>`
         : `<span class="jobs-history-job">${title}</span>`;
+    const key = jobKey(job);
+    const check = `<input type="checkbox" data-job-check="${escapeAttribute(key)}" aria-label="${escapeAttribute(job.title)}"
+        ${state.checkedJobs.has(key) ? "checked" : ""} ${deletable(job) ? "" : "disabled"}>`;
     return `<tr class="jobs-row ${escapeAttribute(job.kind)}">
+      <td class="jobs-check">${check}</td>
       <td>${jobTitle}</td>
       <td class="jobs-status">${renderJobStatus(job)}</td>
       <td class="jobs-started">${started}</td>
       <td class="jobs-file" ${file ? `title="${escapeAttribute(file)}"` : ""}>${escapeHTML(fileName(file))}</td>
-      ${"body" in job ? `<td>${renderStopJob(job)}</td>` : ""}
+      ${actions ? `<td>${"body" in job ? renderStopJob(job) : ""}</td>` : ""}
     </tr>`;
+}
+
+/** The select-all box: checks every row Delete can remove, or none. */
+export function setAllJobsChecked(checked: boolean) {
+    state.checkedJobs = new Set(checked ? deletableKeys() : []);
+}
+
+export function setJobChecked(key: string, checked: boolean) {
+    const next = new Set(state.checkedJobs);
+    checked ? next.add(key) : next.delete(key);
+    state.checkedJobs = next;
+}
+
+/**
+ * Delete: takes the checked jobs off the list, this session's (and their tabs) and Run history's, the saved
+ * entry of a run from this session too. Output files and result cards on disk are left as they are.
+ */
+export async function deleteCheckedJobs() {
+    const checked = state.checkedJobs;
+    const live = state.jobHistory.filter((job) => deletable(job) && checked.has(jobKey(job)));
+    const liveIDs = new Set(live.map((job) => job.id));
+    const savedIDs = [
+        ...state.savedJobHistory.filter((job) => checked.has(jobKey(job))).map((job) => job.id),
+        ...live.flatMap((job) => job.historyJobID ? [job.historyJobID] : []),
+    ];
+    const active = state.terminalEntries[state.activeTerminalIndex];
+    state.jobHistory = state.jobHistory.filter((job) => !liveIDs.has(job.id));
+    state.terminalEntries = state.terminalEntries.filter((entry) => !liveIDs.has(entry.id));
+    state.activeTerminalIndex = Math.max(0, state.terminalEntries.findIndex((entry) => entry === active));
+    state.savedJobHistory = state.savedJobHistory.filter((job) => !savedIDs.includes(job.id));
+    state.checkedJobs = new Set();
+    if (savedIDs.length) {
+        await api("/api/state/save", { method: "POST", body: { state: { removedJobIDs: savedIDs } } });
+    }
 }
 
 function renderJobStatus(job: JobRow): string {

@@ -28,8 +28,17 @@ class Volumes:
                 fields[2] = result.st_dev + 1 + list(self.free).index(volume)
             if size is not None:
                 fields[6] = size
-            extra = ("st_atime", "st_mtime", "st_ctime", "st_mtime_ns")
-            return os.stat_result(fields, {k: getattr(result, k) for k in extra})
+            extra = (
+                "st_atime",
+                "st_mtime",
+                "st_ctime",
+                "st_mtime_ns",
+                "st_file_attributes",
+                "st_reparse_tag",
+            )
+            return os.stat_result(
+                fields, {k: getattr(result, k) for k in extra if hasattr(result, k)}
+            )
 
         def disk_usage(path):
             volume = self._volume(path)

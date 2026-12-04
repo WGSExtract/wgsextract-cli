@@ -1,5 +1,6 @@
 import { delegateControls, requiredDataset } from "./delegated-controls.js";
 import { requestStopJob } from "./job-controls.js";
+import { deleteCheckedJobs, setAllJobsChecked, setJobChecked } from "./jobs-list.js";
 import { scheduleRender } from "./rerender.js";
 import { state } from "./state.js";
 import { activeTerminalCopyText, closeTerminalTab, openJob } from "./terminal.js";
@@ -23,6 +24,20 @@ export function bindTerminalEvents(root: HTMLElement) {
             scheduleRender();
         },
         "[data-job-stop]": (button) => requestStopJob(requiredDataset(button, "jobStop")),
+        "input[data-job-check]": (input) => {
+            if (!(input instanceof HTMLInputElement)) return;
+            setJobChecked(requiredDataset(input, "jobCheck"), input.checked);
+            scheduleRender();
+        },
+        "input[data-jobs-select-all]": (input) => {
+            if (!(input instanceof HTMLInputElement)) return;
+            setAllJobsChecked(input.checked);
+            scheduleRender();
+        },
+        "[data-jobs-delete]": async () => {
+            await deleteCheckedJobs();
+            scheduleRender();
+        },
         "[data-terminal-copy]": async () => {
             await copyText(activeTerminalCopyText());
             state.terminalCopyFeedback = true;

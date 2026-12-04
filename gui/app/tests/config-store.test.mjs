@@ -434,6 +434,17 @@ test("the GUI mode starts as Basic on a new install and restarts in the last mod
   assert.equal((await loadBundleState(bundleRoot)).uiMode, "basic");
 });
 
+test("Delete in the Jobs list takes the named runs out of the saved Run history", async (t) => {
+  const bundleRoot = await tempDirectory(t);
+  const job = (id) => ({ id, title: id, kind: "success", startedAt: 1, finishedAt: 2, warningCount: 0 });
+  await saveBundleState({ finishedJob: job("a") }, bundleRoot);
+  await saveBundleState({ finishedJob: job("b") }, bundleRoot);
+  await saveBundleState({ finishedJob: job("c") }, bundleRoot);
+
+  await saveBundleState({ removedJobIDs: ["a", "c", "unknown"] }, bundleRoot);
+  assert.deepEqual((await loadBundleState(bundleRoot)).jobHistory.map((saved) => saved.id), ["b"]);
+});
+
 test("an unknown GUI mode in state.json falls back to Basic", async (t) => {
   const bundleRoot = await tempDirectory(t);
   await writeFile(path.join(bundleRoot, "state.json"), '{"uiMode": "expert"}');

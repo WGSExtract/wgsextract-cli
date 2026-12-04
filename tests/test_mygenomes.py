@@ -231,6 +231,71 @@ def test_add_and_remove_never_delete_lab_files(tmp_path, library):
     assert bam.exists() and extra.exists()
 
 
+def test_set_marks_files_lab_or_generated(tmp_path, library):
+    lab = tmp_path / "lab"
+    bam = _data(lab / "KL11223.bam", 200)
+    (made,) = _mg(library, "add", str(lab))["changed"]
+    entry_id = made["id"]
+    folder = library / entry_id
+    # A file in the entry's folder is listed without being catalogued.
+    note = _data(folder / "KL11223_notes.txt")
+
+    def origins() -> dict[str, str]:
+        shown = _mg(library, "show", entry_id)["file_list"]
+        return {Path(f["path"]).name: f["origin"] for f in shown}
+
+    _mg(library, "set", entry_id, "--generated", str(bam), "--lab", str(note))
+    assert origins() == {"KL11223.bam": "generated", "KL11223_notes.txt": "lab"}
+    _mg(library, "set", entry_id, "--lab", str(bam))
+    assert origins()["KL11223.bam"] == "lab"
+    assert bam.exists() and note.exists(), "marking never moves or deletes a file"
+
+    code, _ = _cli(
+        "--json", "mygenomes", "set", entry_id, "--lab", str(bam),
+        "--generated", str(bam), "--mygenomes-library", str(library),
+    )  # fmt: skip
+    assert code != 0, "a file is lab or generated, not both"
+    stranger = _data(tmp_path / "elsewhere" / "other.bam")
+    code, _ = _cli(
+        "--json", "mygenomes", "set", entry_id, "--lab", str(stranger),
+        "--mygenomes-library", str(library),
+    )  # fmt: skip
+    assert code != 0, "only the entry's own files are marked"
+
+
+def test_microarray_singlets_files_change_in_their_testers_entries(tmp_path, library):
+    micro = tmp_path / "micro"
+    ann = _raw(micro / "23andMe_Ann_Smith.txt")
+    bob = _raw(micro / "AncestryDNA_Bob_Jones.txt", "AncestryDNA")
+    _mg(library, "add", str(micro))
+
+    def rows() -> dict[str, dict[str, Any]]:
+        shown = _mg(library, "show", "Microarray Singlets")["file_list"]
+        return {Path(r["path"]).name: r for r in shown}
+
+    assert {r["tester"] for r in rows().values()} == {"Ann Smith", "Bob Jones"}
+    # One command for files of two testers, as the files table's buttons send it.
+    _mg(library, "set", "Microarray Singlets", "--generated", str(ann), str(bob))
+    assert {r["origin"] for r in rows().values()} == {"generated"}
+
+    _mg(
+        library, "remove", "Microarray Singlets", "--file", str(ann), "--file", str(bob)
+    )
+    assert rows() == {}
+    code, _ = _cli(
+        "--json", "mygenomes", "remove", "Microarray Singlets", "--file",
+        "--mygenomes-library", str(library),
+    )  # fmt: skip
+    assert code != 0, "a --file with no files never removes anything"
+    assert ann.exists() and bob.exists(), "removing never deletes a lab's file"
+
+    code, _ = _cli(
+        "--json", "mygenomes", "set", "Microarray Singlets", "--name", "X",
+        "--mygenomes-library", str(library),
+    )  # fmt: skip
+    assert code != 0, "the singlets have no name to change"
+
+
 def test_rescanning_proposes_additions_to_the_existing_entry(tmp_path, library):
     lab = tmp_path / "lab"
     _data(lab / "GH13579.bam", 200)
@@ -248,12 +313,16 @@ def test_add_only_the_proposals_picked_from_a_scan(tmp_path, library):
     lab = tmp_path / "lab"
     _data(lab / "JK11223.bam", 200)
     _data(lab / "LM44556.bam", 200)
+    _data(lab / "NP77889.bam", 200)
     keys = [p["key"] for p in _mg(library, "scan", str(lab))["entries"]]
-    assert sorted(keys) == ["jk11223", "lm44556"]
+    assert sorted(keys) == ["jk11223", "lm44556", "np77889"]
     changed = _mg(library, "add", str(lab), "--only", "lm44556")["changed"]
     assert [c["name"] for c in changed] == ["LM44556"]
     (row,) = _mg(library, "list")["entries"]
     assert (row["name"], row["outputs"]) == ("LM44556", 0)
+    # The app's Add Selected passes the checked proposals after one --only.
+    changed = _mg(library, "add", str(lab), "--only", "jk11223", "np77889")["changed"]
+    assert sorted(c["name"] for c in changed) == ["JK11223", "NP77889"]
 
 
 @pytest.fixture
@@ -322,3 +391,76 @@ def test_every_finished_run_reports_to_the_library(library, entry_with_lab_bam):
     _record_in_library(result)
     (shown,) = _mg(library, "show", folder.name)["file_list"]
     assert shown["stats"] == {"depth": 12.0, "sequencer": "Illumina"}
+
+
+def _contig_vcf(path: Path, contigs: str, reference: str = "") -> Path:
+    path.write_text(
+        "##fileformat=VCFv4.2\n"
+        + contigs
+        + reference
+        + "#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\tFORMAT\tAB12345\n",
+        encoding="utf-8",
+    )
+    return path
+
+
+def _fasta(path: Path, length: int, records: int = 1) -> Path:
+    body = "".join(
+        f">chrM{i}\n"
+        + "\n".join(["A" * 70] * (length // 70))
+        + "\n"
+        + "A" * (length % 70)
+        + "\n"
+        for i in range(records)
+    )
+    path.write_text(body, encoding="utf-8")
+    return path
+
+
+def test_y_only_and_mtdna_files_have_a_build(tmp_path):
+    """Owner request: a Y-only VCF has no chr1 to tell its build by, but its
+    chrY's length does; the mitochondrion is rCRS (hg38) or Yoruba (hg19), and
+    an mtDNA FASTA tells which by its sequence's length."""
+    from wgsextract_cli.core.mygenomes.facts import file_facts
+
+    def build(path: Path, role: str) -> str | None:
+        return file_facts(path, role).get("build")  # type: ignore[arg-type]
+
+    y = "##contig=<ID=chrY,length={}>\n"
+    assert (
+        build(_contig_vcf(tmp_path / "a_chrY.vcf", y.format(57227415)), "vcf") == "hg38"
+    )
+    assert (
+        build(_contig_vcf(tmp_path / "b_chrY.vcf", y.format(59373566)), "vcf") == "hg19"
+    )
+    assert (
+        build(_contig_vcf(tmp_path / "c_chrY.vcf", y.format(62460029)), "vcf") == "t2t"
+    )
+    mt = "##contig=<ID={},length={}>\n"
+    assert (
+        build(_contig_vcf(tmp_path / "d.vcf", mt.format("chrM", 16569)), "vcf")
+        == "hg38"
+    )
+    assert (
+        build(_contig_vcf(tmp_path / "e.vcf", mt.format("chrM", 16571)), "vcf")
+        == "hg19"
+    )
+    assert (
+        build(_contig_vcf(tmp_path / "f.vcf", mt.format("MT", 16569)), "vcf") == "hg38"
+    )
+    # chr1 still decides a whole-genome file, whatever its mitochondrion.
+    whole = "##contig=<ID=chr1,length=249250621>\n" + mt.format("chrM", 16569)
+    assert build(_contig_vcf(tmp_path / "g.vcf", whole), "vcf") == "hg19"
+    # Contigs without lengths: the reference line can still say.
+    named = _contig_vcf(
+        tmp_path / "h.vcf",
+        "##contig=<ID=chrY>\n",
+        "##reference=file:///refs/hs38DH.fa.gz\n",
+    )
+    assert build(named, "vcf") == "hg38"
+    assert build(_contig_vcf(tmp_path / "i.vcf", "##contig=<ID=chrY>\n"), "vcf") is None
+
+    assert build(_fasta(tmp_path / "rcrs_mtdna.fasta", 16569), "fasta") == "hg38"
+    assert build(_fasta(tmp_path / "yoruba_mtdna.fa", 16571), "fasta") == "hg19"
+    assert build(_fasta(tmp_path / "other.fa", 16000), "fasta") is None
+    assert build(_fasta(tmp_path / "two.fa", 16569, records=2), "fasta") is None

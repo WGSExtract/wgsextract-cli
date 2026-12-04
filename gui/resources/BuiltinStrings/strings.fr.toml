@@ -113,10 +113,14 @@
 "app.jobs.column.job" = "Tâche"  # i18n-source-hash:30c8cb83
 "app.jobs.column.started" = "Démarrée"  # i18n-source-hash:faa9e7e7
 "app.jobs.column.status" = "État"  # i18n-source-hash:bae7d5be
+"app.jobs.delete.action" = "Supprimer"  # i18n-source-hash:f6fdbe48
+"app.jobs.delete.disabled" = "Cochez d’abord des tâches dans la liste."  # i18n-source-hash:caabd364
+"app.jobs.delete.tooltip" = "Retirer les tâches cochées de la liste. Leurs fichiers de sortie sont conservés."  # i18n-source-hash:f365c452
 "app.jobs.empty" = "Aucune tâche à afficher pour le moment."  # i18n-source-hash:93beeadb
 "app.jobs.history" = "Historique des tâches"  # i18n-source-hash:476489cf
 "app.jobs.history.cardUnavailable" = "La carte de résultat de cette tâche n’est plus disponible."  # i18n-source-hash:0504c857
 "app.jobs.messages" = "Messages"  # i18n-ignore
+"app.jobs.selectAll.label" = "Cocher toutes les tâches listées"  # i18n-source-hash:5cd6e490
 "app.jobs.status.cancelled" = "Annulée"  # i18n-source-hash:a1bf92ef
 "app.jobs.status.failed" = "Échouée"  # i18n-source-hash:09fef5d8
 "app.jobs.status.queued" = "En attente"  # i18n-source-hash:6a599877
@@ -137,6 +141,7 @@
 "app.library.empty" = "Aucun élément de bibliothèque n’est défini."  # i18n-source-hash:e9b707e7
 "app.library.filter.label" = "Filtrer par mot-clé"  # i18n-source-hash:f4fd5788
 "app.library.noMatches" = "Aucun élément ne correspond au filtre."  # i18n-source-hash:05e491f0
+"app.library.selectAll.label" = "Cocher toutes les lignes affichées"  # i18n-source-hash:95ca5002
 "app.library.sort.columnTooltip" = "Trier selon cette colonne. Cliquez à nouveau pour inverser l’ordre."  # i18n-source-hash:d7da290a
 "app.library.sort.default.title" = "Tri par défaut"  # i18n-source-hash:720bbded
 "app.library.sort.default.tooltip" = "Annuler le tri par colonne et afficher les lignes dans leur ordre d’origine."  # i18n-source-hash:9251e8b0

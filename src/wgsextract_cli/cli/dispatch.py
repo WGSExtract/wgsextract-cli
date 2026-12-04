@@ -397,6 +397,7 @@ def _run_command(
 
 def _run_handler(args: argparse.Namespace) -> None:
     from wgsextract_cli.core.atomic_output import atomic_output_mode
+    from wgsextract_cli.core.working_copies import working_copy_options
 
     with (
         # The parser already applied config. Don't let --threads auto re-read it.
@@ -406,6 +407,12 @@ def _run_handler(args: argparse.Namespace) -> None:
         keep_awake(
             bool(getattr(args, "keep_awake", False))
             and getattr(args, "command", None) not in READ_ONLY_COMMANDS
+        ),
+        working_copy_options(
+            working_copies=getattr(args, "working_copies", None),
+            working_copy_dir=getattr(args, "working_copy_dir", None),
+            working_copy_max_size=getattr(args, "working_copy_max_size", None),
+            working_copy_idle_hours=getattr(args, "working_copy_idle_hours", None),
         ),
     ):
         from wgsextract_cli.core.temp_directory import run_temporary_directory

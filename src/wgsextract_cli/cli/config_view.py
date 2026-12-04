@@ -29,10 +29,15 @@ def configuration_rows(values: Mapping[str, Any]) -> list[tuple[str, object, obj
         DEV_TABLE,
         SERVER_SETTINGS,
         SETTINGS,
+        STORAGE_SETTINGS,
     )
 
     rows = [(key, item.default, values.get(key)) for key, item in SETTINGS.items()]
-    for table, schema in ((DEV_TABLE, DEV_SETTINGS), ("server", SERVER_SETTINGS)):
+    for table, schema in (
+        (DEV_TABLE, DEV_SETTINGS),
+        ("server", SERVER_SETTINGS),
+        ("storage", STORAGE_SETTINGS),
+    ):
         stored = values.get(table)
         entries = stored if isinstance(stored, Mapping) else {}
         rows.extend(

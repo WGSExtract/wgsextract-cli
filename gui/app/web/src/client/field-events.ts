@@ -5,11 +5,19 @@ import { delegateControls, requiredDataset } from "./delegated-controls.js";
 import { invalidateAfterFieldChange } from "./list-cache.js";
 import { findControl } from "./model.js";
 import { checkedOptionGroupsChanged, checkedOptionsChanged, clearDataSourceCache, clearFileStateCache, configSettingChanged, fieldValueChanged, loadConfig, persistBundleState, saveConfig } from "./operations.js";
+import { setFieldValues } from "./field-selection.js";
 import { chooseLocalPath } from "./path-picker.js";
 import { scheduleRender } from "./rerender.js";
 import { state } from "./state.js";
 
 type FieldInput = HTMLInputElement | HTMLSelectElement;
+
+/** The values of a selectable list's rows shown: the keyword filter hides the others without a render. */
+function shownRowValues(table: Element | null): string[] {
+    return [...(table?.querySelectorAll<HTMLInputElement>("input[data-library-select]") ?? [])]
+        .filter((box) => !box.closest("tr")?.hidden)
+        .map((box) => box.value);
+}
 
 export function bindFieldEvents(root: HTMLElement) {
     delegateControls<"change", FieldInput>(root, "change", {
@@ -42,6 +50,22 @@ export function bindFieldEvents(root: HTMLElement) {
             }
             await checkedOptionsChanged(selected, control);
             clearFieldDataSourcesAndRender(groupID);
+        },
+        "input[data-library-select]": async (input) => {
+            if (!(input instanceof HTMLInputElement)) return;
+            const field = requiredDataset(input, "librarySelect");
+            const selected = new Set(splitPathList(state.fieldValues[field]));
+            input.checked ? selected.add(input.value) : selected.delete(input.value);
+            await setFieldValues({ [field]: [...selected].join("\n") });
+        },
+        "input[data-library-select-all]": async (input) => {
+            if (!(input instanceof HTMLInputElement)) return;
+            const field = requiredDataset(input, "librarySelectAll");
+            const selected = new Set(splitPathList(state.fieldValues[field]));
+            for (const value of shownRowValues(input.closest("table"))) {
+                input.checked ? selected.add(value) : selected.delete(value);
+            }
+            await setFieldValues({ [field]: [...selected].join("\n") });
         },
         "[data-config-path]": async (input) => {
             state.configFilePaths[requiredDataset(input, "configPath")] = input.value;

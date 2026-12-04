@@ -55,7 +55,7 @@ export function revealResultPath(filePath: string, runProcess: RunProcess, cwd: 
 }
 
 async function launchResultPath([opener, args]: [string, string[]], runProcess: RunProcess, cwd: string, filePath: string) {
-    const result = await runProcess(opener, args, { cwd, env: process.env });
+    const result = await runProcess(opener, args, { cwd, env: process.env, showWindow: true });
     // Explorer exits 1 even when it opened the file, so only other platforms' failures are reported.
     if (result.exitCode !== 0 && process.platform !== "win32") {
         throw new HttpError(500, result.stderr.trim() || `${opener} could not open ${filePath} (exit ${result.exitCode}).`);

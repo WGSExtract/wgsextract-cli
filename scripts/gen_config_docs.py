@@ -13,6 +13,7 @@ from wgsextract_cli.core.settings_schema import (
     MOVED_TO_DEV,
     SERVER_SETTINGS,
     SETTINGS,
+    STORAGE_SETTINGS,
     SettingField,
 )
 
@@ -127,6 +128,13 @@ def render(guide: Path) -> str:
         "[server mode](server.md#remote-http-access) for exposure and TLS requirements.",
         "",
         *table(SERVER_SETTINGS),
+        "",
+        "## The [storage] table",
+        "",
+        "SSD working copies for selected indexed and multi-pass operations. The "
+        "SSD working copies section above explains admission, reuse, and eviction.",
+        "",
+        *table(STORAGE_SETTINGS),
         "",
         f"## The [{DEV_TABLE}] table",
         "",

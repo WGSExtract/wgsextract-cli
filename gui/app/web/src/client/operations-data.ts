@@ -1,6 +1,6 @@
-import { checkedOptionsForContext } from "../../../shared/rendering.js";
+import { applyDataSourcePayload, checkedOptionsForContext, hydrateRows, splitPathList } from "../../../shared/rendering.js";
 import { api, ApiResponseError } from "./api.js";
-import { errorMessage } from "./model.js";
+import { controlWithID, errorMessage } from "./model.js";
 import { scheduleRender } from "./rerender.js";
 import { state } from "./state.js";
 import type { ActionReference, ActionSpec, CommandContext, DataSourceError, DataSourcePayload, FileStateResponse, ManifestLocation, PrecheckResult, StorageSummaryResponse } from "../../../shared/types.js";
@@ -124,6 +124,7 @@ export function ensureDataSource(key: string, source: ManifestLocation, context:
         }
         state.dataSourcePayloads.set(key, payload);
         selectDefaultDataSourceOption(key, payload);
+        keepListedSelection(key, payload);
         state.dataSourceErrors.delete(key);
     })
         .catch((error) => {
@@ -278,6 +279,29 @@ export function actionPrecheckKey(action: ActionSpec, context: CommandContext, r
         bundleRootPath: context.bundleRootPath,
     });
 }
+/** A selectable list's checked rows that are no longer listed (removed, or another entry's) are unchecked. */
+export function keepListedSelection(key: string, payload: DataSourcePayload) {
+    const control = key.startsWith("control:") ? controlWithID(key.slice("control:".length)) : undefined;
+    const selectable = control?.selectable;
+    if (!control || !selectable) {
+        return;
+    }
+    const values = hydrateRows(applyDataSourcePayload(control, payload)).map((row) => String(row.values?.[selectable.value] ?? ""));
+    // A removed row stays removed while the data source returns it, and leaves the removed list once it doesn't.
+    const removedField = selectable.removedField;
+    const removed = removedField ? splitPathList(state.fieldValues[removedField]) : [];
+    const keptRemoved = removed.filter((value) => values.includes(value));
+    if (removedField && keptRemoved.length !== removed.length) {
+        state.fieldValues[removedField] = keptRemoved.join("\n");
+    }
+    const listed = new Set(values.filter((value) => !keptRemoved.includes(value)));
+    const checked = splitPathList(state.fieldValues[selectable.field]);
+    const kept = checked.filter((value) => listed.has(value));
+    if (kept.length !== checked.length) {
+        state.fieldValues[selectable.field] = kept.join("\n");
+    }
+}
+
 export function selectDefaultDataSourceOption(key: string, payload: DataSourcePayload) {
     const options = payload.options;
     if (!options?.length) {

@@ -46,6 +46,10 @@ export interface ConfigFileSpec {
 
 export interface RowColumnSpec {
     id: string;
+    /** A row value shown in small text below the cell's own value (the file types under a sample ID, say). */
+    detail?: string;
+    /** A row value shown when the pointer rests on the cell's value (a build's full name over its short label). */
+    valueTooltip?: string;
     [key: string]: unknown;
 }
 
@@ -94,7 +98,20 @@ export interface ControlSpec {
     rowActions?: ActionSpec[];
     actions?: ActionSpec[];
     dataSource?: LooseRecord;
+    /** libraryList: a checkbox on each row; the checked rows' `value` values, one per line, fill the hidden `field`. */
+    selectable?: LibrarySelectionSpec;
     [key: string]: unknown;
+}
+
+/**
+ * A list whose rows are checked to act on together: the section's actions read the checked rows as
+ * `{{field.all}}` (an argument per row). Rows that leave the list leave the selection.
+ */
+export interface LibrarySelectionSpec {
+    field: string;
+    value: string;
+    /** A hidden control listing rows (by value) taken out of the list, such as proposals the user removed. */
+    removedField?: string;
 }
 
 export interface CommandSpec {
@@ -161,6 +178,10 @@ export interface ActionSpec {
     resultCard?: boolean;
     /** Output roles in order of preference: when the run ends, the first output it wrote with one of them opens in the system's default app. */
     openOutput?: string[];
+    /** A list's row action: `leading` shows it before the row's first column instead of in the actions column. */
+    placement?: "leading" | "trailing";
+    /** A section action: shown right after this control (the field it acts on) instead of below all the controls. */
+    afterControl?: string;
     [key: string]: unknown;
 }
 

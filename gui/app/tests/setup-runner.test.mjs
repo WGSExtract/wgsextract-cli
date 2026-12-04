@@ -313,6 +313,15 @@ test("WGSExtract Windows config bootstrap keeps the user's folders in the users 
     const upgraded = await bootstrap();
     assert.match(upgraded.contents, setting("mygenomes_library", path.join(users, "datasets")));
     assert.ok(existsSync(path.join(users, "datasets", "joe")));
+
+    // An older workspace whose genomes holds the user's own genomes: reference genomes still go
+    // beside the reference data, never inside it, where they would be sized as reference data.
+    await mkdir(path.join(users, "genomes", "joe"), { recursive: true });
+    await writeFile(path.join(users, "config.toml"), `mygenomes_library = "${tomlBasicStringValue(path.join(users, "genomes"))}"
+`);
+    const collided = await bootstrap();
+    assert.match(collided.contents, setting("mygenomes_library", path.join(users, "genomes")));
+    assert.match(collided.contents, setting("reference_genome_library", path.join(users, "reference-genomes")));
   } finally {
     await processManager.terminateAllProcesses();
     await rm(tempRoot, { force: true, recursive: true });
