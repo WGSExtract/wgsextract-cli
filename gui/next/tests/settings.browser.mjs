@@ -168,7 +168,7 @@ test("first-run Next setup stays offline and job settings require Save", { timeo
   await page.screenshot({ path: `${output}/setup-dark.png` });
   await page.getByRole("link", { name: "Tools on this computer" }).click();
   const inventory = page.getByRole("table", { name: "Mandatory and optional tools" });
-  const samtools = inventory.getByRole("row", { name: /^samtools/ });
+  const samtools = inventory.getByRole("row").filter({ has: page.getByRole("rowheader", { name: "samtools · Mandatory", exact: true }) });
   assert.match(await samtools.innerText(), /Installed.*1\.21/s);
   await samtools.getByText("1.21", { exact: true }).click();
   await samtools.getByText("~/bin/samtools", { exact: true }).waitFor();

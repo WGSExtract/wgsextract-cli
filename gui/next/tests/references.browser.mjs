@@ -54,6 +54,10 @@ test("#1999: reference inventory keeps removal behind opt-in and confirmation, a
   await refresh.click();
   await page.getByText("Checks and indexes", { exact: true }).click();
   await page.getByText("Configured default").waitFor();
+  const viewerData = page.getByRole("region", { name: "Offline viewer data" });
+  await viewerData.getByText("downloads/genes_hg38.tsv", { exact: true }).waitFor();
+  await viewerData.getByText("wgsextract ref cytobands --build hg38 --download", { exact: true }).waitFor();
+  assert.doesNotMatch(await viewerData.innerText(), /\/fixtures\/reference|Not installed/);
   assert.equal(await page.getByRole("row", { name: /hs38d1 .*Unknown/ }).count(), 1);
   const genome = page.getByRole("row", { name: /^hs38 GRCh38/ });
   assert.match(await genome.innerText(), /BGZF \(\.gzi\)/);

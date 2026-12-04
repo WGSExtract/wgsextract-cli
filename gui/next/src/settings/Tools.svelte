@@ -42,7 +42,7 @@
           <tbody>
           {#each [...inventory.tools.filter((tool) => tool.group === "mandatory"), ...inventory.tools.filter((tool) => tool.group === "optional")] as tool (tool.name)}
             <tr>
-              <th scope="row">{tool.name}{#if tool.group === "mandatory"}<small> · {t.mandatory}</small>{/if}</th>
+              <th scope="row"><span class="tool-name">{tool.name}</span>{#if tool.group === "mandatory"}<small>{` · ${t.mandatory}`}</small>{/if}</th>
               <td>{t.toolStatuses[tool.status]}</td>
               <td>
                 {#if tool.location || tool.note}
@@ -94,8 +94,10 @@
 </div>
 
 <style>
-  table th:first-child { width: 25%; }
+  table th:first-child { width: 30%; }
   table td:nth-child(3) { width: 32%; }
+  .tool-name { display: inline-block; max-width: 100%; }
+  th small { white-space: nowrap; }
   table :is(code, td small), li span { display: block; }
   table small, table code { color: var(--c-text-2); font-weight: 400; }
   table code { font-size: var(--fs-xs); }

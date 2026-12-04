@@ -467,6 +467,15 @@
       {#if inventory.status.referenceLibrary.exists}<p class="note">{inventory.removalAllowed ? t.removalEnabled : t.removalDisabled}</p>{/if}
     </details>
     {/if}
+    <section class="offline-viewer-data" aria-labelledby="offline-viewer-data">
+      <h2 id="offline-viewer-data">{t.offlineViewerData}</h2>
+      <p>{t.viewerDataIntro}</p>
+      <p><strong>{t.geneSpans}</strong> <code>downloads/genes_hg19.tsv</code> {t.or} <code>downloads/genes_hg38.tsv</code>.
+        {t.downloadWith} <code>wgsextract ref gene-map</code>.</p>
+      <p><strong>{t.cytobands}</strong> <code>downloads/cytobands_hg19.tsv</code> {t.or} <code>downloads/cytobands_hg38.tsv</code>.
+        {t.downloadWith} <code>wgsextract ref cytobands --build hg38 --download</code>. {t.cytobandBuild}</p>
+      <p>{t.viewerDataPrivacy}</p>
+    </section>
     <p class="note"><a href="#references/examples">{t.examplesLink}</a> · {t.offline}</p>
   {/if}
 {/if}
@@ -499,6 +508,7 @@
   .annotation-rows small, .catalog-use { color: var(--c-text-2); }
   .annotation-rows small { margin-inline-start: 8px; }
   .installed-references { margin-top: 10px; }
+  .offline-viewer-data p { margin: 0 0 8px; font-size: var(--fs-sm); overflow-wrap: anywhere; }
   summary { cursor: pointer; }
   .note { margin-block: 8px; }
   .note a { color: var(--c-primary); }
