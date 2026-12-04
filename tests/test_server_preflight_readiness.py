@@ -1,5 +1,7 @@
 """Local input-readiness diagnostics through the HTTP preflight API."""
 
+import hashlib
+import json
 import os
 from pathlib import Path
 
@@ -15,6 +17,7 @@ from tests.server_helpers import _serve
 from tests.test_server_contracts import validate
 from wgsextract_cli.api import vcf
 from wgsextract_cli.api.vcf_specs.files import VcfIndexParams
+from wgsextract_cli.core.paths import file_generation
 from wgsextract_cli.core.utils import run_command
 
 
@@ -321,6 +324,80 @@ def test_2104_empty_later_contigs_are_not_alone_evidence_of_a_cut_off(
         [problem] = preflight["diagnostics"]
         assert problem["code"] == "variant_eof_missing"
         assert "completeness could not be verified" in problem["message"]
+
+
+@needs_tools("bgzip")
+@pytest.mark.parametrize(
+    ("last", "pos", "extra", "code", "detail"),
+    [
+        (
+            "chrY",
+            26_600_000,
+            {},
+            "variant_eof_missing",
+            "completeness could not be verified",
+        ),
+        ("chr5", 49_600_000, {}, "variant_truncated", "chr6"),
+        (
+            "chrY",
+            26_600_000,
+            {"large_unplaced": 1_000_001},
+            "variant_truncated",
+            "large_unplaced",
+        ),
+    ],
+    ids=["male-tail-gap", "interrupted-merge", "large-unplaced-contig"],
+)
+def test_2104_trailing_grch38_contigs_must_be_substantial_to_suggest_a_cut_off(
+    tmp_path: Path, last: str, pos: int, extra: dict[str, int], code: str, detail: str
+) -> None:
+    contigs = {
+        "chr5": 181_538_259,
+        "chr6": 170_805_979,
+        "chrX": 156_040_895,
+        "chrY": 57_227_415,
+        "chrM": 16_569,
+        "chrUn_KI270442v1": 392_061,
+        **extra,
+    }
+    source = tmp_path / "synthetic.vcf"
+    source.write_text(
+        "##fileformat=VCFv4.2\n"
+        + "".join(
+            f"##contig=<ID={name},length={length}>\n"
+            for name, length in contigs.items()
+        )
+        + "#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\n"
+        + "".join(
+            f"{name}\t{pos if name == last else 10}\t.\tA\tG\t.\tPASS\t.\n"
+            for name in list(contigs)[: list(contigs).index(last) + 1]
+        ),
+        encoding="utf-8",
+    )
+    run_command(["bgzip", "-k", source])
+    compressed = tmp_path / "synthetic.vcf.gz"
+    compressed.write_bytes(compressed.read_bytes()[:-28])
+    # Simulate a verdict persisted by the previous rule for the same file.
+    legacy_key = hashlib.sha256(
+        os.fsencode(compressed.resolve())
+        + b":"
+        + repr(file_generation(compressed)).encode()
+    ).hexdigest()
+    state = tmp_path / "state"
+    state.mkdir()
+    (state / "library-variant-facts.json").write_text(
+        json.dumps({legacy_key: ["variant_truncated", "Old cut-off verdict"]}),
+        encoding="utf-8",
+    )
+    with _serve(tmp_path, [tmp_path]) as client:
+        status, preflight = client.request(
+            "POST",
+            "/estimate",
+            {"op": "vcf/index", "params": {"input": str(compressed)}},
+        )
+        assert status == 200 and not preflight["ready"]
+        [problem] = preflight["diagnostics"]
+        assert problem["code"] == code and detail in problem["message"]
 
 
 @needs_htslib

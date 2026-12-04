@@ -18,11 +18,12 @@ from wgsextract_cli.core.variant_integrity import (
 
 _LIMIT = 256
 _BYTES = 2 << 20
+_VERDICT_VERSION = b"vcf-end-v2\0"
 
 
 def _key(path: Path, stamp: tuple[int, ...]) -> str:
     return hashlib.sha256(
-        os.fsencode(path.resolve()) + b":" + repr(stamp).encode()
+        _VERDICT_VERSION + os.fsencode(path.resolve()) + b":" + repr(stamp).encode()
     ).hexdigest()
 
 

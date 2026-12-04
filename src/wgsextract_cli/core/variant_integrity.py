@@ -16,6 +16,7 @@ _SCAN_BYTES = 1 << 30
 _LINE_BYTES = 4 << 20
 _CONTIG = re.compile(rb"##contig=<(?:[^>\n]*?,)?ID=([^,>\s]+)")
 _LENGTH = re.compile(rb"(?:<|,)length=(\d{1,16})[,>]", re.IGNORECASE)
+_PRIMARY = re.compile(rb"(?:chr)?(?:[1-9]|1[0-9]|2[0-2]|[XY])", re.IGNORECASE)
 _END = re.compile(rb"(?:^|;)END=(\d{1,16})(?:;|$)")
 _RECOVERY = " Get a fresh copy from where it came from."
 _MISSING = "The BGZF end marker is missing."
@@ -123,12 +124,14 @@ def _scan_vcf(path: Path) -> VariantProblem | None:
     later = declared[declared.index(last[0]) + 1 :]
     missing = [contig for contig in later if contig not in seen]
     length = contigs[last[0]]
-    # Empty sex and decoy contigs are normal. Require both a substantial
-    # absolute gap and a substantial fraction of the last contig to be absent.
+    # A masked tail plus empty mitochondrial or small unplaced contigs is normal.
     if (
-        missing
-        and length
+        length
         and length - _record_end(last_line, last[1]) > max(1_000_000, length // 100)
+        and any(
+            _PRIMARY.fullmatch(contig) or (contigs[contig] or 0) > 1_000_000
+            for contig in missing
+        )
     ):
         names = ", ".join(_contig_name(contig) for contig in missing[:24])
         if len(missing) > 24:
