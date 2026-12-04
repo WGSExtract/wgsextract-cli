@@ -13,7 +13,7 @@ const taskNames = new Map<string, string>([
 ]);
 const toolFor = (op: string) => catalog.find(({ ops }) => ops.includes(op));
 
-export function jobTitle(job: Job, person?: string) {
+export function jobTitle(job: Pick<Job, "op">, person?: string) {
   const task = taskNames.get(job.op) ?? toolFor(job.op)?.label ?? job.op;
   return person ? `${task} for ${person}` : task;
 }
@@ -22,7 +22,11 @@ export function jobOwners(people: readonly Person[], includeProvisional = true) 
   const files = new Map(people.flatMap((person) => person.files.map(({ id }) => [id, person] as const)));
   const owners = new Map<string, Person | undefined>();
   for (const person of people) {
-    for (const { job, status, source_ids, person_sources_complete } of person.files) {
+    for (const { job, active_job, status, source_ids, person_sources_complete } of person.files) {
+      if (includeProvisional && active_job) {
+        if (!owners.has(active_job)) owners.set(active_job, person);
+        else if (owners.get(active_job)?.id !== person.id) owners.set(active_job, undefined);
+      }
       if (!job || person_sources_complete === false) continue;
       const source = source_ids?.length
         ? person_sources_complete ? files.get(source_ids[0]) : undefined

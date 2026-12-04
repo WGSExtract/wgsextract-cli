@@ -2,6 +2,7 @@ import { active, type Job } from "../../jobs/api.ts";
 import { acceptsDna } from "../../guided/dna-test.ts";
 import type { GenomeFile, Person } from "../../library.ts";
 import { text } from "../../strings.ts";
+import { parentPath, readGroups } from "./read-pairs.ts";
 
 export const personHref = (id: string) => `#person/${encodeURIComponent(id)}`;
 export const guidedFileHref = (task: "convert" | "ancestry", person: string, file?: string) =>
@@ -9,8 +10,16 @@ export const guidedFileHref = (task: "convert" | "ancestry", person: string, fil
 export const addHref = (id: string) => `#add/${encodeURIComponent(id)}`;
 export const assignHref = (id: string) => `#add/file/${encodeURIComponent(id)}`;
 export const referenceHref = (code: string) => `#references?genome=${encodeURIComponent(code)}`;
+export function toolFileHref(slug: string, person: Person, candidates: GenomeFile[]) {
+  const query = new URLSearchParams({ person: person.id });
+  if (candidates.length === 1) query.set("file", candidates[0].id);
+  return `#tools/${slug}?${query}`;
+}
 export const jobFor = (file: GenomeFile, jobs: ReadonlyMap<string, Job>) =>
   file.job && file.person_sources_complete !== false ? jobs.get(file.job) : undefined;
+
+export const genomeGroups = (files: GenomeFile[]) => readGroups(files, (file) =>
+  file.tag === "FASTQ" && file.path ? parentPath(file.path) : undefined);
 
 export function referenceIssue(file: GenomeFile) {
   switch (file.readiness?.catalog_reference) {
@@ -49,9 +58,14 @@ export function canMakeDna(file: GenomeFile) {
 
 export function personJob(person: Person, jobs: ReadonlyMap<string, Job>) {
   for (const file of person.files) {
-    const job = jobFor(file, jobs);
+    const job = (file.active_job ? jobs.get(file.active_job) : undefined) ?? jobFor(file, jobs);
     if (job && active(job)) return job;
   }
+}
+
+export function buildReference(file: GenomeFile) {
+  const build = buildName(file.build);
+  return [build, file.ref !== build ? file.ref : undefined].filter(Boolean).join(" · ");
 }
 
 export function derivedFiles(person: Person, inventory: GenomeFile[]) {

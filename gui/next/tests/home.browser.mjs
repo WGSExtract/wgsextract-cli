@@ -233,7 +233,7 @@ test("#2074: switching an exclusive option leaves other groups intact", { timeou
   await page.getByText(/Cleared Use calls only.*Assume reference/).waitFor();
 });
 
-async function realFixture(t, { withResult = false, batch = false, overlapping = false, assignable = false } = {}) {
+async function realFixture(t, { withResult = false, batch = false, overlapping = false, assignable = false, paired = false } = {}) {
   const token = randomBytes(32).toString("hex");
   const password = randomBytes(32).toString("hex");
   const people = [{ id: personId, name: "Example Sample", files: [
@@ -266,15 +266,20 @@ async function realFixture(t, { withResult = false, batch = false, overlapping =
   const nestedRoot = { ...nested, path: "", root: "root2" };
   const blockCalls = { ...candidate, root: nestedRoot.root, path: "blocks.g.vcf", name: "blocks.g.vcf", kind: "gVCF",
     file_version: "9".repeat(64) };
+  const mates = paired ? ["1", "2"].map((side) => {
+    const name = `reads_R${side}_001.fastq.gz`;
+    return { ...directory, name, path: name, kind: "FASTQ", file_version: side.repeat(64) };
+  }) : [];
   const files = batch ? [
     candidate,
     { ...candidate, path: "more.vcf", name: "more.vcf", file_version: "e".repeat(64) },
     { ...candidate, path: "skip.fq", name: "skip.fq", kind: "FASTQ", file_version: "f".repeat(64) },
-  ] : [candidate];
-  if (assignable) {
+  ] : [candidate, ...mates];
+  if (assignable || paired) {
     people.push({ id: "c".repeat(32), name: "Bob", files: [] });
-    const { name, kind, ...selection } = candidate;
-    unassigned.push({ id: candidate.file_version, name, kind, size_bytes: 123, status: "ready", selection, person_sources_complete: false });
+    for (const { name, kind, ...selection } of paired ? mates : [candidate]) {
+      unassigned.push({ id: selection.file_version, name, kind, size_bytes: 123, status: "ready", selection, person_sources_complete: false });
+    }
   }
   const withLocation = (file) => ({ ...file, location: file.id === fileId ? fixtureLocation : `/fixture/sample/${file.name}` });
   const disk = { id: "d1", name: "Fixture disk", free_bytes: 3e9, reserved_bytes: 1e9, known_reserved_bytes: 1e9 };
@@ -436,12 +441,13 @@ test("Add files browses behind the loopback opt-in and returns to the selected p
   await page.getByRole("heading", { name: "Example Sample" }).waitFor();
   await page.route("**/v1/browse", (route) => route.abort(), { times: 1 });
   await page.getByRole("link", { name: "Add a file for Example Sample" }).click();
+  await page.getByRole("button", { name: "Choose files", exact: true }).click();
   await page.getByRole("alert").waitFor();
   await page.getByRole("button", { name: "Try again" }).click();
   await page.getByRole("button", { name: "Fixture folder" }).click();
   await page.getByRole("button", { name: "new.vcf" }).click();
   await page.getByRole("button", { name: "Review files" }).click();
-  await page.waitForFunction(() => document.activeElement?.textContent === "Review files");
+  await page.waitForFunction(() => document.activeElement?.textContent === "Found 1 item");
   assert.equal(await page.getByLabel("Whose is it?").inputValue(), personId);
   await page.getByLabel("Whose is it?").selectOption("");
   await page.route("**/v1/library/suggest", async (route) => {
@@ -487,7 +493,7 @@ test("Add files browses behind the loopback opt-in and returns to the selected p
   await page.getByRole("button", { name: "Add file", exact: true }).click();
   await page.getByRole("link", { name: "Open Example Sample" }).click();
   await page.getByRole("heading", { name: "Example Sample" }).waitFor();
-  await page.getByRole("table").getByText("new.vcf", { exact: true }).waitFor();
+  await page.locator("main").getByText("new.vcf", { exact: true }).waitFor();
 });
 
 test("#1992: Add keeps saved files visible when the next registration is stale", { timeout: 45_000 }, async (t) => {
@@ -497,6 +503,7 @@ test("#1992: Add keeps saved files visible when the next registration is stale",
   const page = await browser.newPage();
   await page.goto(`${url}/next/`);
   await page.locator("main").getByRole("link", { name: "Add files" }).click();
+  await page.getByRole("button", { name: "Choose a folder", exact: true }).click();
   await page.getByRole("button", { name: "Fixture folder" }).click();
   await page.getByRole("button", { name: "Select files in this folder" }).click();
   await page.getByRole("button", { name: "Review files" }).click();
@@ -531,6 +538,7 @@ test("#2051: Add counts overlapping roots once and does not offer gVCF compariso
   await page.goto(`${url}/next/`);
   const button = (name) => page.getByRole("button", { name });
   await page.locator("main").getByRole("link", { name: "Add files" }).click();
+  await button("Choose files").click();
   await button("Fixture folder").click();
   await button("Nested folder").click();
   await button("new.vcf").click();
@@ -565,10 +573,34 @@ test("#2061: a flagged file assigned to Bob keeps its receipt and placement afte
   await page.getByRole("button", { name: "Add file", exact: true }).click();
   assert.deepEqual((await (await inventory).json()).unassigned, []);
   await page.getByRole("link", { name: "Open Bob", exact: true }).click();
-  await page.getByRole("table").getByText("new.vcf", { exact: true }).waitFor();
+  await page.locator("main").getByText("new.vcf", { exact: true }).waitFor();
   await page.reload();
   await page.getByRole("heading", { name: "Bob", exact: true }).waitFor();
-  await page.getByRole("table").getByText("new.vcf", { exact: true }).waitFor();
+  await page.locator("main").getByText("new.vcf", { exact: true }).waitFor();
+});
+
+test("#1992: a FASTQ pair is reviewed once and registers both files", { timeout: 45_000 }, async (t) => {
+  const { discovery, disk } = await realFixture(t, { paired: true });
+  disk.name = "/private/review/genomes";
+  const url = await startPreview(t, ["--api", "real", "--server-json", discovery, "--library-edits"]);
+  const page = await (await openBrowser(t)).newPage();
+  await page.goto(`${url}/next/`);
+  const pairName = "reads_R1/R2_001.fastq.gz";
+  await page.getByText(pairName, { exact: true }).waitFor();
+  await page.getByText(/free on genomes/).waitFor();
+  assert.equal(await page.getByRole("list", { name: "Disk space" }).getByText(/\/private\//).count(), 0);
+  await page.getByRole("link", { name: "Choose a person", exact: true }).click();
+  await page.getByRole("button", { name: "Choose files", exact: true }).waitFor();
+  const review = page.getByRole("region", { name: "Review files" });
+  await review.getByText(pairName, { exact: true }).waitFor();
+  await review.getByLabel("Whose is it?").selectOption({ label: "Bob" });
+  const updated = page.waitForResponse((response) =>
+    response.url().endsWith("/v1/library?include_unlisted=1"));
+  await page.getByRole("button", { name: "Add 2 files", exact: true }).click();
+  const inventory = await (await updated).json();
+  assert.deepEqual(inventory.people.find(({ name }) => name === "Bob").files.map(({ name }) => name).sort(),
+    ["reads_R1_001.fastq.gz", "reads_R2_001.fastq.gz"]);
+  assert.deepEqual(inventory.unassigned, []);
 });
 
 test("#1992: person shortcuts prefill tools only from the scoped Library", { timeout: 45_000 }, async (t) => {
@@ -672,16 +704,17 @@ test("#1992: library exposes readiness and person pages show only known results"
   await page.getByRole("searchbox").fill("son");
   await page.keyboard.press("Enter");
   await page.getByRole("heading", { name: "Example Sample" }).waitFor();
-  await page.getByText("people/example-sample", { exact: true }).waitFor();
-  await source.getByText("In cram/", { exact: true }).waitFor();
-  await page.getByRole("listitem").filter({ hasText: "dna-test.txt" })
+  await page.getByText("Aligned sequencing reads", { exact: true }).waitFor();
+  const sourceCard = page.getByRole("listitem").filter({ hasText: "fixture.cram" });
+  await sourceCard.getByText("GRCh38 · hs38", { exact: true }).waitFor();
+  await page.getByRole("row").filter({ hasText: "dna-test.txt" })
     .getByText("Derived from: fixture.cram", { exact: true }).waitFor();
-  assert.equal(await page.getByRole("table").getByText("calls.vcf.gz").count(), 0);
+  assert.equal(await page.getByRole("listitem").getByText("calls.vcf.gz", { exact: true }).count(), 0);
   const result = page.getByRole("link", { name: "View result" });
   assert.equal(await result.getAttribute("href"), "#jobs/export-fixture");
   assert.equal(await page.getByRole("link", { name: "DNA-test files ready" }).getAttribute("href"), "#jobs/export-fixture");
-  assert.equal(await page.getByRole("columnheader").getByRole("link", { name: "reference" }).getAttribute("href"), "#learn/glossary/reference");
-  await source.getByRole("link", { name: "CRAM", exact: true }).click();
+  assert.equal(await sourceCard.getByRole("link", { name: "reference" }).getAttribute("href"), "#learn/glossary/reference");
+  await sourceCard.getByRole("link", { name: "CRAM", exact: true }).click();
   await page.getByRole("heading", { name: "Glossary", exact: true }).waitFor();
   assert.equal(new URL(page.url()).hash, "#learn/glossary/cram");
   await page.goBack();
@@ -713,7 +746,7 @@ test("#2061: a sample-selected kit keeps its folder placement without inferred o
   for (const name of ["Alice", "Bob"]) {
     await navigation.getByRole("link", { name: new RegExp(`^${name}\\b`) }).click();
     await page.getByRole("heading", { name, exact: true }).waitFor();
-    if (name === "Alice") await page.getByRole("table").getByText(kit, { exact: true }).waitFor();
+    if (name === "Alice") await page.locator("main").getByText(kit, { exact: true }).waitFor();
     else assert.equal(await page.locator("main").getByText(kit, { exact: true }).count(), 0);
     await page.getByText("No results linked to these files yet.").waitFor();
     assert.equal(await page.getByRole("link", { name: "DNA-test files ready" }).count(), 0);
@@ -755,7 +788,7 @@ test("Person edits use the version opened, and removing needs confirmation (#199
   await dialog.getByRole("heading", { name: "Remove this person from the library?" }).waitFor();
   await page.keyboard.press("Escape");
   await page.getByRole("heading", { name: "Current name" }).waitFor();
-  await page.getByRole("table").getByText("fixture.cram").waitFor();
+  await page.locator("main").getByText("fixture.cram", { exact: true }).waitFor();
   await page.emulateMedia({ colorScheme: "dark" });
   await page.waitForFunction(() => document.documentElement.dataset.theme === "dark");
   await edit(page);

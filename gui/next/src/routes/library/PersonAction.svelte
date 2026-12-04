@@ -18,7 +18,7 @@
 </script>
 
 {#if running}
-  <JobProgress job={running} />
+  <JobProgress job={running} person={person.name} />
 {:else if dna}
   <a class="quiet next-action ready-action" href={jobHref(dna.id)}>{text.dnaReady} <ChevronRight size={14} aria-hidden="true" /></a>
 {:else if fixes.length}

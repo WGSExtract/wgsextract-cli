@@ -4,15 +4,15 @@
   import { browse, sameBrowseFile, type BrowseEntry, type FolderListing } from "./library-edit.ts";
   import { text } from "./strings.ts";
 
-  let { signal, trail, selected, limit, navigate, choose, chooseAll, review }: {
+  let { signal, trail, selected, limit, navigate, choose, chooseAll, review, heading = $bindable(), folderMode, locked }: {
     signal: AbortSignal; trail: BrowseEntry[]; selected: BrowseEntry[]; limit: number;
     navigate: (next: BrowseEntry[]) => void; choose: (entry: BrowseEntry) => void;
     chooseAll: (entries: BrowseEntry[]) => void; review: () => void;
+    heading?: HTMLElement; folderMode: boolean; locked: boolean;
   } = $props();
   let listing = $state<FolderListing>();
   let pending = $state(true);
   let error = $state(false);
-  let heading: HTMLElement;
   let attempted: BrowseEntry[] = [];
   const selectable = $derived((listing?.entries ?? []).filter((entry) => entry.file_version));
   const alreadySelected = (entry: BrowseEntry) => selected.some((file) => sameBrowseFile(file, entry));
@@ -26,7 +26,7 @@
       navigate(next);
       if (focus) {
         await tick();
-        if (!signal.aborted) heading.focus();
+        if (!signal.aborted) heading?.focus();
       }
     } catch {
       if (!signal.aborted) error = true;
@@ -39,7 +39,7 @@
 <section class="pane" aria-labelledby="browse-genomes" aria-busy={pending}>
   <h2 id="browse-genomes" tabindex="-1" bind:this={heading}>{trail.at(-1)?.name ?? text.allowedFolders}</h2>
   {#if trail.length}
-    <button class="back" type="button" onclick={() => open(trail.slice(0, -1))} disabled={pending}>
+    <button class="back" type="button" onclick={() => open(trail.slice(0, -1))} disabled={pending || locked}>
       <ChevronLeft size={16} aria-hidden="true" />{text.parentFolder}
     </button>
   {/if}
@@ -47,17 +47,18 @@
   {#if error}
     <p role="alert">{text.browseFailed}</p><button class="quiet" type="button" onclick={() => open(attempted)}>{text.retry}</button>
   {/if}
+  {#if folderMode && trail.length}<p>{text.addSelected(selected.length, limit)}</p>{/if}
   {#if listing?.entries.length}
     <ul class="entries">
       {#each listing.entries as entry (`${entry.root}/${entry.path}`)}
         <li>
           {#if entry.kind === "directory"}
-            <button type="button" disabled={pending} onclick={() => open([...trail, entry])}>
+            <button type="button" disabled={pending || locked} onclick={() => open([...trail, entry])}>
               <Folder size={17} aria-hidden="true" /><span>{entry.name}</span>
             </button>
           {:else}
             {@const checked = alreadySelected(entry)}
-            <button type="button" aria-pressed={checked} disabled={pending || !entry.file_version || (!checked && selected.length >= limit)}
+            <button type="button" aria-pressed={checked} disabled={pending || locked || !entry.file_version || (!checked && selected.length >= limit)}
               onclick={() => choose(entry)}>
               {#if checked}<Check size={17} aria-hidden="true" />{:else}<File size={17} aria-hidden="true" />{/if}
               <span>{entry.name}</span><small>{entry.kind}</small>
@@ -68,19 +69,18 @@
     </ul>
   {:else if !pending && !error}<p>{trail.length ? text.noBrowseEntries : text.noBrowseRoots}</p>{/if}
   {#if listing?.truncated}<p role="status">{text.browseTruncated}</p>{/if}
-  <p role="status">{text.addSelected(selected.length, limit)}</p>
+  {#if !folderMode || !trail.length}<p role="status">{text.addSelected(selected.length, limit)}</p>{/if}
   <div class="library-actions">
-    {#if selectable.length > 1}
-      <button class="quiet" type="button" disabled={pending || selected.length >= limit || selectable.every(alreadySelected)}
+    {#if selectable.length > (folderMode ? 0 : 1)}
+      <button class="quiet" type="button" disabled={pending || locked || selected.length >= limit || selectable.every(alreadySelected)}
         onclick={() => chooseAll(selectable)}>{text.selectFolderFiles}</button>
     {/if}
-    <button class="primary" type="button" disabled={!selected.length || pending} onclick={review}>{text.reviewFiles}</button>
+    <button class="primary" type="button" disabled={!selected.length || pending || locked} onclick={review}>{text.reviewFiles}</button>
   </div>
 </section>
 
 <style>
-  .pane { max-inline-size: 45rem; }
-  h2 { font-size: 1.125rem; overflow-wrap: anywhere; }
+  h2 { margin: 0 0 var(--section-heading-gap); overflow-wrap: anywhere; }
   .entries { list-style: none; padding: 0; border-block: 1px solid var(--c-border); max-block-size: 44vh; overflow: auto; }
   .entries li + li { border-top: 1px solid var(--c-border); }
   .entries button, button.back { display: flex; align-items: center; gap: .5rem; border: none; background: transparent; }

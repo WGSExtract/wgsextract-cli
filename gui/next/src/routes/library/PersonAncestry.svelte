@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { ancestryRows, lineageOptions, percent, supportsLineage } from "../../guided/ancestry.ts";
+  import { ancestryRows, lineageOptions, percent, reportedTree, supportsLineage } from "../../guided/ancestry.ts";
   import AncestryBar from "../../guided/AncestryBar.svelte";
   import type { SavedResult } from "../../guided/saved-results.svelte.ts";
   import type { GenomeFile, Person } from "../../library.ts";
@@ -14,6 +14,10 @@
   const rows = $derived(ancestryRows(proportions?.job.result?.metrics ?? {}, 7));
   const lineageSource = $derived(sources.find((file) => file.path && supportsLineage(file.path, "y")));
   const proportionsHref = $derived(guidedFileHref("ancestry", person.id, (proportions?.file ?? sources[0])?.id));
+  const confidence = (results: SavedResult["result"], score: string) => {
+    const value = results?.metrics?.[score];
+    return typeof value === "number" && Number.isFinite(value) ? `Reported quality: ${value}` : "";
+  };
 </script>
 
 <section class="summary" aria-label="Ancestry and lineage results">
@@ -22,16 +26,20 @@
     {#if lineageSource}<a href={guidedFileHref("ancestry", person.id, lineageSource.id)}>Lineage details</a>{/if}
   </div>
   {#if !lineageSource}
-    <p class="sheet empty">No compatible sequencing file for lineage. A DNA-test kit can estimate proportions, not haplogroups.</p>
+    <p class="sheet empty">No sequencing file is ready for lineage. A DNA-test kit can estimate proportions, not haplogroups.</p>
   {:else}
     <dl class="sheet lineage">
       {#each lineageOptions as line (line.op)}
         {@const entry = results.find(({ file, job }) => job.op === line.op && file.path && supportsLineage(file.path, line.key))}
         {@const haplogroup = entry?.job.result?.metrics?.haplogroup}
         <div>
-          <dt>{line.title}</dt>
+          <dt><span class="line-dot" class:paternal={line.key === "y"}></span><strong>{line.title}</strong> {line.description}</dt>
           {#if entry && typeof haplogroup === "string" && haplogroup}
-            <dd><strong>{haplogroup}</strong> <a href={guidedFileHref("ancestry", person.id, entry.file.id)}>{entry.file.name}</a></dd>
+            {@const evidence = [reportedTree(entry.job.result?.details), confidence(entry.job.result, line.score)].filter(Boolean).join(" · ")}
+            <dd><strong class:lineage-y={line.key === "y"} class:lineage-mt={line.key === "mt"}>{haplogroup}</strong>
+              <small>From <a href={guidedFileHref("ancestry", person.id, entry.file.id)}>{entry.file.name}</a></small>
+              {#if evidence}<small>{evidence}</small>{/if}
+            </dd>
           {:else if sources.some((file) => file.path && supportsLineage(file.path, line.key))}
             <dd>{loading ? "Looking for saved results…" : unavailable ? "No result confirmed." : "No saved result."}</dd>
           {:else}
@@ -47,13 +55,15 @@
   </div>
   <div class="sheet empty">
     {#if proportions && rows.length}
-      <AncestryBar {rows} />
+      <div class="proportions">
+        <AncestryBar rows={rows.filter(({ share }) => share > 0)} />
+      </div>
       <ul class="shares" aria-label="Largest reported components">
-        {#each rows.slice(0, 4) as row (row.label)}
-          <li><strong>{percent.format(row.share)}</strong> {row.label}</li>
+        {#each rows.filter(({ share }) => share > 0).slice(0, 4) as row (row.label)}
+          <li>{row.label} <strong>{percent.format(row.share)}</strong></li>
         {/each}
       </ul>
-      <small>From {proportions.file.name} · reference populations, not ethnicity</small>
+      <small><strong>Not an ethnicity.</strong> These are shares of reference populations. From {proportions.file.name}.</small>
     {:else}
       <p>{loading ? "Looking for saved results…" : unavailable ? "No result confirmed." : "No saved ancestry result."}</p>
     {/if}
@@ -62,14 +72,25 @@
 </section>
 
 <style>
-  .summary-head { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: baseline; gap: 8px; margin: 20px 0 8px; }
-  h2 { margin: 0; font-size: 16px; }
+  .summary-head { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: baseline; gap: 8px; margin: var(--section-gap) 0 var(--section-heading-gap); }
+  h2 { margin: 0; }
   a { color: var(--c-primary); font-size: 13px; overflow-wrap: anywhere; }
-  .empty, .lineage { padding: 10px 14px; margin: 0; }
+  .empty, .lineage { padding: 14px 16px; margin: 0; max-width: none; }
   .empty p, dd { margin: 0; }
   .lineage { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 200px), 1fr)); gap: 10px 16px; }
-  dt { color: var(--c-text-2); font-size: 13px; }
-  dd strong { font-size: 18px; margin-inline-end: 6px; }
+  dt { display: flex; align-items: baseline; flex-wrap: wrap; gap: 0 7px; color: var(--c-text-2); font-size: 13px; }
+  dt strong { color: var(--c-text); font-size: 14px; }
+  .line-dot { inline-size: 10px; block-size: 10px; border-radius: 2px; background: var(--v2-magenta); }
+  .line-dot.paternal { background: var(--v2-cyan); }
+  dd { margin-block-start: 5px; }
+  dd strong { display: block; font: 700 24px/1.2 var(--font-mono); margin-block: 4px; }
+  dd small { display: block; color: var(--c-text-2); }
   .shares { display: flex; flex-wrap: wrap; gap: 4px 16px; margin: 0 0 4px; padding: 0; list-style: none; }
   .shares li { text-transform: capitalize; }
+  .proportions :global(.ancestry-chart) { --c-primary: var(--v2-s1); --c-info: var(--v2-s2); --c-accent: var(--v2-s3); --c-warn: var(--v2-s4); }
+  .proportions :global(.ancestry-chart span) { height: 18px; }
+  .shares li::before { content: ""; display: inline-block; vertical-align: baseline; width: 9px; height: 9px; margin-inline-end: 6px; border-radius: 2px; background: var(--v2-s1); }
+  .shares li:nth-child(2)::before { background: var(--v2-s2); }
+  .shares li:nth-child(3)::before { background: var(--v2-s3); }
+  .shares li:nth-child(4)::before { background: var(--v2-s4); }
 </style>

@@ -13,6 +13,7 @@ export interface GenomeFile {
   size_gb: number;
   status: "ready" | "needs_fix" | "being_made";
   job?: string;
+  active_job?: string;
   location?: string;
   folder?: string;
   readiness?: {
@@ -151,6 +152,27 @@ export function watchJob(id: string, update: (progress: JobUpdate) => void, fini
 
 export function initials(name: string) {
   return name.trim().split(/\s+/).slice(0, 2).map((part) => Array.from(part)[0] ?? "").join("").toLocaleUpperCase();
+}
+
+const familyRoles = [
+  /^(self|me|proband|index case)$/,
+  /^(son|daughter|child)( of .+)?$/,
+  /^(father|dad|paternal parent)( of .+)?$/,
+  /^(mother|mom|mum|maternal parent)( of .+)?$/,
+  /^(parent|brother|sister|sibling|partner|spouse|husband|wife)( of .+)?$/,
+  /^(grand(?:father|mother|parent|son|daughter|child)|aunt|uncle|cousin)( of .+)?$/,
+];
+
+export function orderPeople(people: Person[]) {
+  const rank = ({ relationship }: Person) => familyRoles.findIndex((role) => role.test(relationship?.trim().toLowerCase() ?? ""));
+  return people.map((person) => ({ person, rank: rank(person) })).sort((a, b) =>
+    (a.rank < 0 ? familyRoles.length : a.rank) - (b.rank < 0 ? familyRoles.length : b.rank)
+    || a.person.name.localeCompare(b.person.name)).map(({ person }) => person);
+}
+
+export function volumeName(label: string) {
+  const basename = label.split(/[/\\]+/).filter(Boolean).at(-1) ?? "";
+  return Array.from(basename).filter((char) => char.charCodeAt(0) >= 32).join("").trim();
 }
 
 export function diskSize(gb: number) {
