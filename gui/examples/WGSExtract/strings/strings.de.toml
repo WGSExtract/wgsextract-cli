@@ -352,7 +352,7 @@
 "sections.mygenomes.entry.title" = "Dateien des Eintrags"  # i18n-source-hash:e499951c
 "sections.mygenomes.entry.summary" = "Zuerst die Originaldateien des Labors, dann was WGS Extract daraus erstellt hat. Standarddateien sind die, die Auswählen einträgt."  # i18n-source-hash:8bb34992
 "controls.mygenomes.mygenomes_entry_files.label" = "Dateien"  # i18n-source-hash:6ce6c512
-"controls.mygenomes.mygenomes_entry_files.tooltip" = "Für diesen Eintrag katalogisierte Dateien. Beim Entfernen wird eine Datei nur nicht mehr aufgeführt; nichts wird gelöscht."  # i18n-source-hash:df100c2f
+"controls.mygenomes.mygenomes_entry_files.tooltip" = "Für diesen Eintrag katalogisierte Dateien. Beim Entfernen wird eine Datei nur nicht mehr aufgeführt; nichts wird gelöscht. Als Stichwort eignet sich ein beliebiger Teil eines Namens, eine Dateiendung oder ein Tag wie \"fehlt\"."  # i18n-source-hash:db543e3f
 "columns.mygenomes.files.name.title" = "Datei"  # i18n-source-hash:2c3cafa4
 "columns.mygenomes.files.tester.title" = "Getestete Person"  # i18n-source-hash:9264a677
 "columns.mygenomes.files.kind.title" = "Art"  # i18n-source-hash:e00ac23f
