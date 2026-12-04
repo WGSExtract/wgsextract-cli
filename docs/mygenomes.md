@@ -145,10 +145,11 @@ each row has these buttons:
 - **Remove** removes the entry's catalog (**Remove and delete outputs**
   when its folder holds outputs).
 
-Selecting an entry also lists its files below the table, as `mygenomes show`
-does, with the depth and reads `info` measured. Above the files, **Add File**
-adds one, and **Save Details** changes the entry's name, sex and first test
-date. In the list, **Use by default** makes a file the one `--genome` uses. Check files by the box at the left of each (the box in the
+Selecting an entry opens **Library Entry Content** below the table. There,
+**Update** changes the entry's name, sex and first test date, and **Add File**
+adds a file. Under **Current File Entries in Library Entry** the entry's files
+are listed as `mygenomes show` does, with the depth and reads `info`
+measured. In the list, **Use by default** makes a file the one `--genome` uses. Check files by the box at the left of each (the box in the
 heading checks all the files shown) and act on them with the buttons below
 the list: **Remove** stops listing them, nothing is deleted; **Mark
 Generated** and **Mark Lab** say whether they are the lab's originals; and

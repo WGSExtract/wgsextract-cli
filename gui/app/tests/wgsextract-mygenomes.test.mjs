@@ -164,14 +164,16 @@ test("checked entry files are removed or marked together by the buttons below th
     }
 });
 
-test("the entry's details start the Entry Files pane, each button beside the fields it saves", () => {
-    // Owner request: no separate Entry Details pane; its fields come first in Entry Files, above the list.
+test("the entry's details start the Library Entry Content pane, each button beside the fields it saves", () => {
+    // Owner request: no separate Entry Details pane; name, sex and first tested with Update, then Add a File
+    // with Add File, then a heading over the entry's current files.
     assert.equal(page.sections.some((found) => found.id === "mygenomes-entry-details"), false);
     const entry = page.sections.find((found) => found.id === "mygenomes-entry");
     assert.deepEqual(entry.controls.map((found) => found.id),
-        ["mygenomes_add_file", "mygenomes_set_name", "mygenomes_set_sex", "mygenomes_set_first_tested", "mygenomes_entry_files"]);
+        ["mygenomes_set_name", "mygenomes_set_sex", "mygenomes_set_first_tested", "mygenomes_add_file", "mygenomes_entry_files_heading", "mygenomes_entry_files"]);
     assert.deepEqual(entry.actions.filter((action) => action.afterControl).map((action) => [action.id, action.afterControl]),
-        [["mygenomes-add-file", "mygenomes_add_file"], ["mygenomes-save-entry", "mygenomes_set_first_tested"]]);
+        [["mygenomes-save-entry", "mygenomes_set_first_tested"], ["mygenomes-add-file", "mygenomes_add_file"]]);
+    assert.equal(entry.controls.find((found) => found.id === "mygenomes_entry_files_heading").kind, "heading");
     // The Microarray Singlets have no details to change: the fields and their buttons hide there.
     const singlets = { fieldValues: { mygenomes_view: "Microarray Singlets" }, checkedOptions: {}, configValues: {}, rowValues: {} };
     const genome = { ...singlets, fieldValues: { mygenomes_view: "AB12345" } };

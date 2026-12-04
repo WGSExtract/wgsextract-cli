@@ -345,8 +345,9 @@
 "actions.mygenomes.mygenomes-remove-entry-outputs.confirm.cancelButtonTitle" = "Annuler"  # i18n-source-hash:77dfd213
 "actions.mygenomes.mygenomes-remove-entry-outputs.title" = "Retirer et supprimer les sorties"  # i18n-source-hash:9aca67a6
 "actions.mygenomes.mygenomes-remove-entry-outputs.tooltip" = "Retirer cette entrée et supprimer les fichiers créés pour elle par WGS Extract. Ses fichiers de laboratoire ne sont pas supprimés."  # i18n-source-hash:1c5d6ce2
-"sections.mygenomes.entry.title" = "Fichiers de l’entrée"  # i18n-source-hash:e499951c
+"sections.mygenomes.entry.title" = "Contenu de l’entrée de bibliothèque"  # i18n-source-hash:a940fd81
 "sections.mygenomes.entry.summary" = "D’abord les fichiers originaux du laboratoire, puis ce que WGS Extract en a tiré. Les fichiers par défaut sont ceux que Sélectionner renseigne."  # i18n-source-hash:8bb34992
+"controls.mygenomes.mygenomes_entry_files_heading.label" = "Fichiers actuels de l’entrée de bibliothèque"  # i18n-source-hash:68c69b55
 "controls.mygenomes.mygenomes_entry_files.label" = "Fichiers"  # i18n-source-hash:6ce6c512
 "controls.mygenomes.mygenomes_entry_files.tooltip" = "Fichiers catalogués pour cette entrée. En retirer un ne fait que cesser de le lister ; rien n’est supprimé. Comme mot-clé, utilisez une partie d’un nom, une extension de fichier ou une étiquette comme \"manquant\"."  # i18n-source-hash:db543e3f
 "columns.mygenomes.files.name.title" = "Fichier"  # i18n-source-hash:2c3cafa4
@@ -383,7 +384,7 @@
 "controls.mygenomes.mygenomes_set_first_tested.tooltip" = "Quand la personne a été testée pour la première fois."  # i18n-source-hash:9a3d7fc4
 "actions.mygenomes.mygenomes-add-file.title" = "Ajouter le fichier"  # i18n-source-hash:d68f65a0
 "actions.mygenomes.mygenomes-add-file.tooltip" = "Ajouter le fichier choisi à cette entrée."  # i18n-source-hash:ec7dad73
-"actions.mygenomes.mygenomes-save-entry.title" = "Enregistrer les détails"  # i18n-source-hash:1685b22c
+"actions.mygenomes.mygenomes-save-entry.title" = "Mettre à jour"  # i18n-source-hash:fb91e24f
 "actions.mygenomes.mygenomes-save-entry.tooltip" = "Enregistrer le nouveau nom, le sexe et la date du premier test."  # i18n-source-hash:f0211cc5
 "actions.mygenomes.mygenomes-close-entry.title" = "Fermer"  # i18n-source-hash:bbfa773e
 "actions.mygenomes.mygenomes-close-entry.tooltip" = "Masquer les fichiers de cette entrée."  # i18n-source-hash:4366f28d

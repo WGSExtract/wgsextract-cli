@@ -345,8 +345,9 @@
 "actions.mygenomes.mygenomes-remove-entry-outputs.confirm.cancelButtonTitle" = "Abbrechen"  # i18n-source-hash:77dfd213
 "actions.mygenomes.mygenomes-remove-entry-outputs.title" = "Entfernen und Ausgaben löschen"  # i18n-source-hash:9aca67a6
 "actions.mygenomes.mygenomes-remove-entry-outputs.tooltip" = "Diesen Eintrag entfernen und die Dateien löschen, die WGS Extract dafür erstellt hat. Seine Labordateien werden nicht gelöscht."  # i18n-source-hash:1c5d6ce2
-"sections.mygenomes.entry.title" = "Dateien des Eintrags"  # i18n-source-hash:e499951c
+"sections.mygenomes.entry.title" = "Inhalt des Bibliothekseintrags"  # i18n-source-hash:a940fd81
 "sections.mygenomes.entry.summary" = "Zuerst die Originaldateien des Labors, dann was WGS Extract daraus erstellt hat. Standarddateien sind die, die Auswählen einträgt."  # i18n-source-hash:8bb34992
+"controls.mygenomes.mygenomes_entry_files_heading.label" = "Aktuelle Dateien im Bibliothekseintrag"  # i18n-source-hash:68c69b55
 "controls.mygenomes.mygenomes_entry_files.label" = "Dateien"  # i18n-source-hash:6ce6c512
 "controls.mygenomes.mygenomes_entry_files.tooltip" = "Für diesen Eintrag katalogisierte Dateien. Beim Entfernen wird eine Datei nur nicht mehr aufgeführt; nichts wird gelöscht. Als Stichwort eignet sich ein beliebiger Teil eines Namens, eine Dateiendung oder ein Tag wie \"fehlt\"."  # i18n-source-hash:db543e3f
 "columns.mygenomes.files.name.title" = "Datei"  # i18n-source-hash:2c3cafa4
@@ -383,7 +384,7 @@
 "controls.mygenomes.mygenomes_set_first_tested.tooltip" = "Wann die Person erstmals getestet wurde."  # i18n-source-hash:9a3d7fc4
 "actions.mygenomes.mygenomes-add-file.title" = "Datei hinzufügen"  # i18n-source-hash:d68f65a0
 "actions.mygenomes.mygenomes-add-file.tooltip" = "Die gewählte Datei zu diesem Eintrag hinzufügen."  # i18n-source-hash:ec7dad73
-"actions.mygenomes.mygenomes-save-entry.title" = "Angaben speichern"  # i18n-source-hash:1685b22c
+"actions.mygenomes.mygenomes-save-entry.title" = "Aktualisieren"  # i18n-source-hash:fb91e24f
 "actions.mygenomes.mygenomes-save-entry.tooltip" = "Den neuen Namen, das Geschlecht und das Datum des ersten Tests speichern."  # i18n-source-hash:f0211cc5
 "actions.mygenomes.mygenomes-close-entry.title" = "Schließen"  # i18n-source-hash:bbfa773e
 "actions.mygenomes.mygenomes-close-entry.tooltip" = "Die Dateien dieses Eintrags ausblenden."  # i18n-source-hash:4366f28d

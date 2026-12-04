@@ -1,13 +1,14 @@
 ## Changed
 
 - My Genomes lists each entry's file types under its sample ID, with Select
-  before the name. Entry Files and Proposed Entries have a checkbox on each
+  before the name. Entry files and proposed entries have a checkbox on each
   row and buttons below the list: Remove, Mark Generated, Mark Lab and Close
   for files; Add Selected, Select All, Deselect All and Remove from Proposed
   for proposals ([#2111](https://github.com/WGSExtract/wgsextract-cli/pull/2111)).
 - My Genomes shows builds as 37, 38, T1, T2 or T3 with the full name on
-  hover, file kinds as BAM, CRAM, SAM or Report, and the entry details at the
-  top of Entry Files. Add Results is now Add Library Entry ([#2111](https://github.com/WGSExtract/wgsextract-cli/pull/2111)).
+  hover, and file kinds as BAM, CRAM, SAM or Report. Entry Files is now
+  Library Entry Content, starting with the entry's details (Update saves
+  them) and Add a File. Add Results is now Add Library Entry ([#2111](https://github.com/WGSExtract/wgsextract-cli/pull/2111)).
 - The My Genomes Files tooltip explains that the keyword filter matches part
   of a name, a file extension, or a tag such as "missing" ([#2111](https://github.com/WGSExtract/wgsextract-cli/pull/2111)).
 

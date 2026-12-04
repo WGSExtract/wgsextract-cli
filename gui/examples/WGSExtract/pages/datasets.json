@@ -246,19 +246,6 @@
       ],
       "controls": [
         {
-          "id": "mygenomes_add_file",
-          "label": "controls.mygenomes.mygenomes_add_file.label",
-          "kind": "path",
-          "pathType": "file",
-          "tooltip": "controls.mygenomes.mygenomes_add_file.tooltip",
-          "visibleWhen": [
-            {
-              "placeholder": "mygenomes_view",
-              "notEquals": "Microarray Singlets"
-            }
-          ]
-        },
-        {
           "id": "mygenomes_set_name",
           "label": "controls.mygenomes.mygenomes_set_name.label",
           "kind": "text",
@@ -308,6 +295,24 @@
               "notEquals": "Microarray Singlets"
             }
           ]
+        },
+        {
+          "id": "mygenomes_add_file",
+          "label": "controls.mygenomes.mygenomes_add_file.label",
+          "kind": "path",
+          "pathType": "file",
+          "tooltip": "controls.mygenomes.mygenomes_add_file.tooltip",
+          "visibleWhen": [
+            {
+              "placeholder": "mygenomes_view",
+              "notEquals": "Microarray Singlets"
+            }
+          ]
+        },
+        {
+          "id": "mygenomes_entry_files_heading",
+          "label": "controls.mygenomes.mygenomes_entry_files_heading.label",
+          "kind": "heading"
         },
         {
           "id": "mygenomes_entry_files",
@@ -448,34 +453,6 @@
       ],
       "actions": [
         {
-          "id": "mygenomes-add-file",
-          "title": "actions.mygenomes.mygenomes-add-file.title",
-          "tooltip": "actions.mygenomes.mygenomes-add-file.tooltip",
-          "command": {
-            "executable": "{{bundleRoot}}/scripts/run-wgsextract.sh",
-            "arguments": [
-              "mygenomes",
-              "add",
-              "{{mygenomes_add_file}}",
-              "--entry",
-              "{{mygenomes_view}}"
-            ],
-            "optionalArguments": [
-              [
-                "--mygenomes-library",
-                "{{mygenomes_library}}"
-              ]
-            ]
-          },
-          "afterControl": "mygenomes_add_file",
-          "visibleWhen": [
-            {
-              "placeholder": "mygenomes_view",
-              "notEquals": "Microarray Singlets"
-            }
-          ]
-        },
-        {
           "id": "mygenomes-save-entry",
           "title": "actions.mygenomes.mygenomes-save-entry.title",
           "tooltip": "actions.mygenomes.mygenomes-save-entry.tooltip",
@@ -507,6 +484,34 @@
             ]
           },
           "afterControl": "mygenomes_set_first_tested",
+          "visibleWhen": [
+            {
+              "placeholder": "mygenomes_view",
+              "notEquals": "Microarray Singlets"
+            }
+          ]
+        },
+        {
+          "id": "mygenomes-add-file",
+          "title": "actions.mygenomes.mygenomes-add-file.title",
+          "tooltip": "actions.mygenomes.mygenomes-add-file.tooltip",
+          "command": {
+            "executable": "{{bundleRoot}}/scripts/run-wgsextract.sh",
+            "arguments": [
+              "mygenomes",
+              "add",
+              "{{mygenomes_add_file}}",
+              "--entry",
+              "{{mygenomes_view}}"
+            ],
+            "optionalArguments": [
+              [
+                "--mygenomes-library",
+                "{{mygenomes_library}}"
+              ]
+            ]
+          },
+          "afterControl": "mygenomes_add_file",
           "visibleWhen": [
             {
               "placeholder": "mygenomes_view",
