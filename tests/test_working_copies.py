@@ -441,12 +441,12 @@ def test_2116_linux_shared_pools_count_other_subvolumes(disks, monkeypatch, layo
             11, root_b, "btrfs", str(disk_b)
         )
     else:
-        second_pool = "other" if layout == "distinct-zfs" else "tank"
-        table = _mount_line(10, root_a, "zfs", "tank/a") + _mount_line(
-            11, root_b, "zfs", f"{second_pool}/b"
-        )
+        second_pool = "tank.guard" if layout == "distinct-zfs" else "tank"
+        table = _mount_line(10, root_a, "zfs", "tank/a")
         if layout == "malformed":
+            table += _mount_line(12, ssd / "scratch", "tmpfs", "")
             table += "not a mountinfo record\n"
+        table += _mount_line(11, root_b, "zfs", f"{second_pool}/b")
     fake_mountinfo(monkeypatch, table)
 
     def acquire(stack, base, source, output):
@@ -463,7 +463,7 @@ def test_2116_linux_shared_pools_count_other_subvolumes(disks, monkeypatch, layo
             )
 
     with ExitStack() as first, ExitStack() as second:
-        shared = layout in {"btrfs", "btrfs-source", "zfs"}
+        shared = layout != "distinct-zfs"
         assert acquire(
             first, root_a, data, root_b if shared else root_a
         ).is_relative_to(root_a)

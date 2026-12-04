@@ -309,7 +309,7 @@ class WorkingCopyCache:
         state = app_data_root() / "state" / "working-copy-reservations-v1"
         _private_directory(state)
         key = pools.key(self.root, info)
-        with locked_registry(state / key, self.root) as registry:
+        with locked_registry(state, key, self.root) as registry:
             active: set[Path] = set()
             claims = _Claims()
             # Always take the volume lock first, then at most one cache lock.

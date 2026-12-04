@@ -66,13 +66,15 @@ def linux_mounts() -> dict[PurePosixPath, tuple[str, str]]:
     mounts: dict[PurePosixPath, tuple[str, str]] = {}
     for line in mountinfo.splitlines():
         prefix, separator, suffix = line.partition(" - ")
-        fields, filesystem = prefix.split(), suffix.split()
+        fields = prefix.split()
+        # A mount source can be empty, so separators after " - " are positional.
+        filesystem = suffix.split(" ", 2)
         if not separator or len(fields) < 6 or len(filesystem) < 3:
-            return {}
+            continue
+        fstype, source, options = filesystem
         target = PurePosixPath(_unescape_mount_path(fields[4]))
-        if not target.is_absolute():
-            return {}
-        mounts[target] = filesystem[0], _unescape_mount_path(filesystem[1])
+        if target.is_absolute() and fstype and options:
+            mounts[target] = fstype, _unescape_mount_path(source)
     return mounts
 
 

@@ -106,6 +106,8 @@ class RootRegistry:
 
 
 @contextmanager
-def locked_registry(path: Path, root: Path) -> Iterator[RootRegistry]:
+def locked_registry(directory: Path, key: str, root: Path) -> Iterator[RootRegistry]:
+    # A pool named "tank.guard" must not collide with the guard for "tank".
+    path = directory / hashlib.sha256(key.encode()).hexdigest()
     with exclusive_lock(path, checkpoint=checkpoint):
         yield RootRegistry(path, root)
