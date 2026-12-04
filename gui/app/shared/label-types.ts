@@ -220,6 +220,7 @@ export interface Labels extends Partial<Record<LabelTextKey, string>> {
     desktopStrings?: StringMap;
     viewerTitle?: string;
     viewerStrings?: StringMap;
+    jobHistoryStrings?: StringMap;
     geneTitle?: string;
     geneStrings?: StringMap;
     libraryStatusLabels?: StringMap;

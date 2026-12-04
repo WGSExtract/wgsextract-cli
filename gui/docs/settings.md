@@ -63,6 +63,18 @@ chevron to open it):
 
 See [Privacy and network access](privacy.md).
 
+## Job history in the New UI
+
+Open **Settings → Jobs** to see how much space the CLI's saved job history
+uses in MiB. Set a minimum number of finished jobs to keep and a storage
+target in the same unit. The server applies these settings on its next
+start. Recent jobs and protected records can exceed the target. Pruning
+keeps output files, their result records, and interrupted jobs.
+
+The Classic shell's recent actions and terminal tabs are a separate,
+short list of local UI entries. Their limits don't delete CLI job history
+or apply to the New UI's Jobs page.
+
 ## Report an Issue
 
 Collapsed by default in both Basic and Advanced mode. Expand it when something

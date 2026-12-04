@@ -1,8 +1,8 @@
-import { maxSavedJobs, type JobSummary, type SavedResultCard } from "../../../shared/job-history.js";
+import { maxClassicRecentActions, type JobSummary, type SavedResultCard } from "../../../shared/job-history.js";
 import path from "node:path";
 
 export function normalizeJobHistory(value: unknown): JobSummary[] {
-    return Array.isArray(value) ? value.slice(-maxSavedJobs).flatMap(normalizeJob) : [];
+    return Array.isArray(value) ? value.slice(-maxClassicRecentActions).flatMap(normalizeJob) : [];
 }
 
 function normalizeJob(value: unknown): JobSummary[] {

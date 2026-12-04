@@ -47,3 +47,13 @@ test("Jobs separates active downloads while surfacing a failed download in Needs
   assert.deepEqual(groups.attention.map((job) => job.id), ["missing"]);
   assert.deepEqual(groups.history.map((job) => job.id), ["paused"]);
 });
+
+test("#2101: older retained job links are still available past the former 50-job cutoff", () => {
+  const jobs: Job[] = Array.from({ length: 60 }, (_, index) => ({
+    id: `job-${index}`, op: "bam/to-cram", status: "succeeded",
+    created: "2026-01-01", finished: new Date(Date.UTC(2026, 0, index + 1)).toISOString(),
+  }));
+  const { history } = groupJobs(jobs);
+  assert.equal(history.at(-1)?.id, "job-0");
+  assert.equal(history[0]?.id, "job-59");
+});

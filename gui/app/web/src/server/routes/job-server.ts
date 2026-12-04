@@ -19,7 +19,7 @@ const libraryPersonEdit = /^\/v1\/library\/people\/(?:[a-f0-9]{32}|[a-f0-9]{64})
 const libraryVisibility = /^\/v1\/library\/files\/[a-f0-9]{64}\/visibility$/;
 const librarySuggest = "/v1/library/suggest";
 const reads = new Set([
-    "/v1/ops", "/v1/system", "/v1/library", "/v1/disks", "/v1/browse", "/v1/jobs", "/v1/manifest",
+    "/v1/ops", "/v1/system", "/v1/library", "/v1/disks", "/v1/browse", "/v1/jobs", "/v1/manifest", "/v1/job-history",
 ]);
 const posts = new Set(["/v1/estimate", "/v1/jobs/analysis-batch", "/v1/library/register", librarySuggest]);
 const verifyConversion = "/v1/ops/bam/verify-conversion";
