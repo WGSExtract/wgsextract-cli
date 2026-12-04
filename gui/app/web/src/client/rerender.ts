@@ -11,8 +11,11 @@ export function setRender(render: () => void) {
 
 /** Keep the pressed DOM node in place until the browser can dispatch its click. */
 export function holdRendersDuringPresses(root: HTMLElement) {
-    root.addEventListener("pointerdown", (event) => {
-        if (event.isPrimary && event.button === 0) pressedPointers.add(event.pointerId);
+    window.addEventListener("pointerdown", (event) => {
+        if (!event.isPrimary || event.button !== 0) return;
+        if (event.composedPath().includes(root)) pressedPointers.add(event.pointerId);
+        pressedKeys.clear();
+        queueRender();
     }, true);
     const releasePointer = (event: PointerEvent) => {
         if (event.type !== "pointercancel" && (event.buttons & 1) !== 0) return;
@@ -24,13 +27,19 @@ export function holdRendersDuringPresses(root: HTMLElement) {
     window.addEventListener("pointermove", releasePointer, true);
 
     root.addEventListener("keydown", (event) => {
-        if (event.repeat || (event.key !== " " && event.key !== "Enter")) return;
+        if (event.repeat || event.metaKey || event.ctrlKey || event.altKey || (event.key !== " " && event.key !== "Enter")) return;
         if (event.target instanceof Element && event.target.closest(
             'button, input:is([type="button"], [type="submit"], [type="reset"], [type="radio"], [type="checkbox"]), [role="button"], [role="radio"], [role="checkbox"]',
         )) pressedKeys.add(event.code || event.key);
     }, true);
     window.addEventListener("keyup", (event) => {
-        if (pressedKeys.delete(event.code || event.key)) queueRender();
+        if (event.key === "Meta") {
+            // macOS may not deliver keyup for keys released while Command was held.
+            pressedKeys.clear();
+            queueRender();
+        } else if (pressedKeys.delete(event.code || event.key)) {
+            queueRender();
+        }
     }, true);
 
     const releaseAll = () => {
