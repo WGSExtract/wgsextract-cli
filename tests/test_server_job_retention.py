@@ -3,6 +3,7 @@
 import json
 import os
 import sqlite3
+import subprocess
 import sys
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
@@ -13,11 +14,365 @@ import pytest
 
 from tests.server_helpers import _serve
 from tests.server_helpers import work as work
+from wgsextract_cli.core.config import save_config, scoped_config, typed_settings
 from wgsextract_cli.core.file_lock import exclusive_lock
 from wgsextract_cli.core.utils import WGSExtractError
+from wgsextract_cli.core.workspace_activity import desktop_data_dir
 from wgsextract_cli.server import jobs
+from wgsextract_cli.server.job_history import JobHistoryPolicy
+from wgsextract_cli.server.job_record import Job, save_record
 from wgsextract_cli.server.jobs import JobManager
 from wgsextract_cli.server.operations import RequestError, find
+from wgsextract_cli.server.transport import Status
+
+
+def _saved_job(
+    directory: Path,
+    job_id: str,
+    order: int,
+    *,
+    status: Status = "failed",
+    result: dict[str, Any] | None = None,
+    op: str = "example-genome/list",
+    params: dict[str, Any] | None = None,
+    card: bool | None = None,
+    year: int = 2026,
+) -> None:
+    timestamp = f"{year}-01-01T00:00:{order:02}+00:00"
+    save_record(
+        directory,
+        Job(
+            id=job_id,
+            op=op,
+            kind="query",
+            params=params or {},
+            card=card,
+            status=status,
+            created=timestamp,
+            finished=timestamp if status not in {"queued", "running"} else None,
+            result=result,
+        ).record(),
+    )
+    (directory / f"{job_id}.log").write_bytes(b"synthetic log\n" * 8000)
+
+
+def test_2101_minimum_and_saved_result_survive_zero_byte_budget(tmp_path: Path) -> None:
+    directory = tmp_path / "jobs"
+    directory.mkdir()
+    output = tmp_path / "synthetic-output.txt"
+    output.write_text("test data", encoding="utf-8")
+    saved_result = {
+        "status": "ok",
+        "outputs": [{"path": str(output)}],
+        "details": {"verification": {"status": "equivalent", "removable": True}},
+    }
+    _saved_job(directory, "linked", 0, status="succeeded", result=saved_result)
+    _saved_job(directory, "unlinked", 1)
+    (directory / "unlinked.log").write_bytes(b"")
+    _saved_job(directory, "latest", 2)
+    _saved_job(directory, "resumable", 3, status="running")
+    manager = JobManager(
+        directory, config_path=None, history_policy=JobHistoryPolicy(1, 0)
+    )
+    try:
+        assert {item["id"]: item["status"] for item in manager.summaries()} == {
+            "linked": "succeeded",
+            "latest": "failed",
+            "resumable": "interrupted",
+        }
+        linked = manager.get("linked")
+        assert linked is not None and linked.view(full=True)["result"] == saved_result
+        assert output.read_text(encoding="utf-8") == "test data"
+        assert not manager.log_path("linked").exists()
+        assert not manager.log_path("unlinked").exists()
+        assert manager.get("unlinked") is None
+        assert manager.log_path("latest").is_file()
+        assert manager.log_path("resumable").is_file()
+        usage = manager.history_usage()
+        assert usage["jobs"] == 3 and usage["bytes"] > usage["max_bytes"]
+    finally:
+        manager.shutdown()
+
+
+def test_2101_real_worker_status_results_are_prunable_but_linked_reruns_survive(
+    tmp_path: Path,
+) -> None:
+    directory = tmp_path / "jobs"
+    manager = JobManager(directory, config_path=None, card=True)
+    listing = find("example-genome/list")
+    params = {"target_root": str(tmp_path)}
+    try:
+        old = [
+            manager.submit(listing, params, card=True),
+            manager.submit(listing, params),
+            manager.submit(
+                find("info"),
+                {"input": str(tmp_path / "missing.bam"), "outdir": str(tmp_path)},
+                card=False,
+            ),
+        ]
+        for job, status in zip(old, ("succeeded", "succeeded", "failed"), strict=True):
+            done = manager.wait(job.id, 15)
+            assert done is not None and done.status == status
+            assert "result" in done.view()
+        origin = manager.submit(listing, params)
+        retry = manager.submit(listing, params, rerun_of=origin.id)
+        for job in (origin, retry):
+            done = manager.wait(job.id, 15)
+            assert done is not None and done.status == "succeeded"
+    finally:
+        manager.shutdown()
+
+    restarted = JobManager(
+        directory, config_path=None, history_policy=JobHistoryPolicy(0, 0)
+    )
+    try:
+        assert {item["id"] for item in restarted.summaries()} == {origin.id, retry.id}
+        assert all(restarted.get(job.id) is None for job in old)
+    finally:
+        restarted.shutdown()
+
+
+def test_2101_download_resume_card_and_verification_survive_pruning(
+    tmp_path: Path,
+) -> None:
+    directory = tmp_path / "jobs"
+    directory.mkdir()
+    _saved_job(directory, "download-crashed", 0, op="example-genome/download")
+    _saved_job(directory, "download-cancelled", 1, op="ref/library", status="cancelled")
+    _saved_job(directory, "not-resumable", 2, op="ref/library", params={"force": True})
+    _saved_job(
+        directory,
+        "requested-card",
+        3,
+        status="succeeded",
+        result={"status": "ok", "outputs": []},
+        card=True,
+    )
+    _saved_job(
+        directory,
+        "verification",
+        4,
+        op="bam/verify-conversion",
+        status="succeeded",
+        result={"status": "ok", "details": {"verification": {"removable": True}}},
+    )
+    card = tmp_path / "saved-card.html"
+    card.write_text("<p>Synthetic result</p>", encoding="utf-8")
+    _saved_job(
+        directory,
+        "saved-card",
+        5,
+        result={
+            "status": "failed",
+            "outputs": [{"role": "result_card", "path": str(card)}],
+        },
+    )
+    manager = JobManager(
+        directory, config_path=None, history_policy=JobHistoryPolicy(0, 0)
+    )
+    try:
+        assert {item["id"] for item in manager.summaries()} == {
+            "download-crashed",
+            "download-cancelled",
+            "saved-card",
+            "verification",
+        }
+        assert card.read_text(encoding="utf-8") == "<p>Synthetic result</p>"
+        assert not list(directory.glob("*.log"))
+    finally:
+        manager.shutdown()
+
+
+def test_2103_pruning_retries_after_workspace_cleanup_without_another_job(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    activity = desktop_data_dir() / "workspace-activity"
+    activity.mkdir(parents=True)
+    directory = tmp_path / "jobs"
+    directory.mkdir()
+    # This candidate sorts after the live job. Its removal proves the sweep
+    # reached and deferred the blocked job before we release workspace cleanup.
+    _saved_job(directory, "younger", 0, year=2099)
+    baseline = JobManager(directory, config_path=None)
+    budget = baseline.history_usage()["bytes"] + 16 * 1024
+    baseline.shutdown()
+    job_id = "86f82f25-86e5-423f-acec-1c996d97e259"
+    cleanup, release, swept, retried = (Event() for _ in range(4))
+    unlink = Path.unlink
+
+    def watch_unlink(path: Path, *args: Any, **kwargs: Any) -> None:
+        if path.parent == activity and path.name.startswith("use-"):
+            cleanup.set()
+            assert release.wait(15)
+        unlink(path, *args, **kwargs)
+        if path == directory / "younger.log":
+            swept.set()
+        elif path == directory / f"{job_id}.log":
+            retried.set()
+
+    monkeypatch.setattr(Path, "unlink", watch_unlink)
+    manager = JobManager(
+        directory,
+        config_path=None,
+        history_policy=JobHistoryPolicy(0, budget),
+        worker_command=[
+            sys.executable,
+            "-c",
+            "import sys; sys.stdin.readline(); print('synthetic log\\n' * 20000)",
+        ],
+    )
+    try:
+        manager.submit(
+            find("example-genome/list"), {"target_root": str(tmp_path)}, job_id=job_id
+        )
+        assert cleanup.wait(10)
+        assert swept.wait(10)
+        assert manager.history_usage()["bytes"] > budget
+        assert manager.get(job_id) is not None
+        release.set()
+        assert retried.wait(10)
+        assert manager.history_usage()["jobs"] == 0
+        assert manager.get(job_id) is None
+    finally:
+        release.set()
+        manager.shutdown()
+
+
+def test_2103_failed_batch_keeps_published_output_links_but_not_scratch_outputs(
+    tmp_path: Path,
+) -> None:
+    directory = tmp_path / "jobs"
+    directory.mkdir()
+    published = tmp_path / "annotated.txt"
+    published.write_text("completed batch member", encoding="utf-8")
+    expected = {"path": str(published), "role": "vep_annotated", "exists": True}
+    _saved_job(
+        directory,
+        "failed-batch",
+        0,
+        op="vep/run",
+        result={"status": "failed", "outputs": [expected]},
+    )
+    _saved_job(
+        directory,
+        "no-published-outputs",
+        1,
+        op="vep/run",
+        result={
+            "status": "failed",
+            "outputs": [
+                {"path": str(tmp_path / "missing.txt"), "exists": False},
+                {
+                    "path": str(tmp_path / "scratch.txt"),
+                    "exists": True,
+                    "artifact": {"retained": False},
+                },
+            ],
+        },
+    )
+    manager = JobManager(
+        directory, config_path=None, history_policy=JobHistoryPolicy(0, 0)
+    )
+    try:
+        batch = manager.get("failed-batch")
+        assert batch is not None and batch.status == "failed"
+        assert batch.view()["result"]["outputs"] == [expected]
+        assert published.read_text(encoding="utf-8") == "completed batch member"
+        assert manager.get("no-published-outputs") is None
+    finally:
+        manager.shutdown()
+
+
+def test_2101_job_completion_prunes_oldest_only_until_under_budget(
+    tmp_path: Path,
+) -> None:
+    directory = tmp_path / "jobs"
+    directory.mkdir()
+    _saved_job(directory, "oldest", 0)
+    _saved_job(directory, "second", 1)
+    initial = JobManager(directory, config_path=None)
+    budget = initial.history_usage()["bytes"] + 16 * 1024
+    initial.shutdown()
+    manager = JobManager(
+        directory,
+        config_path=None,
+        history_policy=JobHistoryPolicy(0, budget),
+        worker_command=[
+            sys.executable,
+            "-c",
+            "import sys; sys.stdin.readline(); print('synthetic log\\n' * 8000)",
+        ],
+    )
+    try:
+        assert [item["id"] for item in manager.summaries()] == ["oldest", "second"]
+        newest = manager.submit(
+            find("example-genome/list"), {"target_root": str(tmp_path)}
+        )
+        finished = manager.wait(newest.id, 10)
+        assert finished is not None and finished.status == "failed"
+    finally:
+        manager.shutdown()
+    assert [item["id"] for item in manager.summaries()] == ["second", newest.id]
+    assert manager.get("oldest") is None
+    assert manager.history_usage()["bytes"] <= budget
+
+
+def test_2101_restart_recovers_crash_between_retiring_record_and_removing_summary(
+    tmp_path: Path,
+) -> None:
+    directory = tmp_path / "state" / "jobs"
+    directory.mkdir(parents=True)
+    _saved_job(directory, "retire", 0)
+    _saved_job(directory, "keep", 1)
+    crashed = subprocess.run(
+        [
+            sys.executable,
+            "-c",
+            "import os, sys\n"
+            "from pathlib import Path\n"
+            "from wgsextract_cli.server.job_history import JobHistoryPolicy\n"
+            "from wgsextract_cli.server.jobs import JobManager\n"
+            "replace = os.replace\n"
+            "def crash_after_retire(src, dst):\n"
+            "    replace(src, dst)\n"
+            "    if Path(dst).suffix == '.retired':\n"
+            "        os._exit(93)\n"
+            "os.replace = crash_after_retire\n"
+            "JobManager(Path(sys.argv[1]), config_path=None,"
+            " history_policy=JobHistoryPolicy(1, 0))\n",
+            str(directory),
+        ],
+        timeout=20,
+        check=False,
+    )
+    assert crashed.returncode == 93
+    with _serve(tmp_path, [tmp_path]) as client:
+        status, _ = client.request("GET", "/job-history", token=None)
+        assert status == 401
+        status, history = client.request("GET", "/job-history")
+        assert status == 200 and history["jobs"] == 1
+        assert history["bytes"] > (directory / "keep.log").stat().st_size
+        status, listing = client.request("GET", "/jobs")
+        assert status == 200 and [item["id"] for item in listing["jobs"]] == ["keep"]
+        assert client.request("GET", "/jobs/retire")[0] == 404
+        assert client.request("GET", "/jobs/keep/log")[0] == 200
+    assert not list(directory.glob("*.retired"))
+
+
+def test_2101_config_accepts_integer_history_policy_and_rejects_negative_limit(
+    tmp_path: Path,
+) -> None:
+    config = tmp_path / "config.toml"
+    config.write_text(
+        "server_job_history_min_jobs = 25\nserver_job_history_max_bytes = 8388608\n",
+        encoding="utf-8",
+    )
+    with scoped_config(config):
+        assert typed_settings().server_job_history_min_jobs == 25
+        assert typed_settings().server_job_history_max_bytes == 8388608
+        with pytest.raises(WGSExtractError, match="server_job_history_max_bytes"):
+            save_config({"server_job_history_max_bytes": -1})
 
 
 def test_1209_event_replay_keeps_recent_events_and_final_status(tmp_path):

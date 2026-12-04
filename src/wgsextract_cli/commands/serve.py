@@ -116,7 +116,9 @@ def run(args: argparse.Namespace) -> None:
 
 def _run(args: argparse.Namespace) -> None:
     from wgsextract_cli.core.last_run import state_directory
+    from wgsextract_cli.core.settings_schema import MAX_JOB_HISTORY_VALUE
     from wgsextract_cli.core.workspace_activity import bound_workspace_release
+    from wgsextract_cli.server.job_history import JobHistoryPolicy
     from wgsextract_cli.server.jobs import JobManager
 
     if args.openapi:
@@ -154,6 +156,28 @@ def _run(args: argparse.Namespace) -> None:
     max_downloads = _option_int(
         args.max_downloads, configured.server_max_downloads, "--max-downloads", 1
     )
+    if transport and (
+        args.job_history_min_jobs is not None or args.job_history_max_bytes is not None
+    ):
+        raise UsageError(
+            "Job history overrides are for the persistent HTTP/JSON API, not MCP."
+        )
+    history_policy = JobHistoryPolicy(
+        min_jobs=_option_int(
+            args.job_history_min_jobs,
+            configured.server_job_history_min_jobs,
+            "--job-history-min-jobs",
+            0,
+            MAX_JOB_HISTORY_VALUE,
+        ),
+        max_bytes=_option_int(
+            args.job_history_max_bytes,
+            configured.server_job_history_max_bytes,
+            "--job-history-max-bytes",
+            0,
+            MAX_JOB_HISTORY_VALUE,
+        ),
+    )
 
     from wgsextract_cli.server.operations import PathGuard
 
@@ -183,6 +207,7 @@ def _run(args: argparse.Namespace) -> None:
         config_path=get_config_path(),
         max_jobs=max_jobs,
         max_downloads=max_downloads,
+        history_policy=history_policy,
         debug=bool(getattr(args, "debug", False)),
         # A read-only MCP session saves nothing, whatever config.toml says.
         card=False

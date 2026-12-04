@@ -69,6 +69,18 @@ def register(
         help="Concurrent downloads (server_max_downloads).",
     )
     parser.add_argument(
+        "--job-history-min-jobs",
+        type=int,
+        metavar="COUNT",
+        help="Keep at least this many finished HTTP jobs with their logs (default: server_job_history_min_jobs, else 100).",
+    )
+    parser.add_argument(
+        "--job-history-max-bytes",
+        type=int,
+        metavar="BYTES",
+        help="Soft limit for saved HTTP job history (default: server_job_history_max_bytes, else 64 MiB).",
+    )
+    parser.add_argument(
         "--mcp",
         action="store_true",
         help="Serve MCP instead of HTTP/JSON.",

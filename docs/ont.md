@@ -176,7 +176,17 @@ mapping; WGS Extract does not install it.
 
 `info`, extraction and bcftools calling read all profiles. Older
 DeepVariant/Clair3 builds use the existing temporary compatible copy for
-CRAM 3.1 output. GATK 4.7 and newer read CRAM 3.1 directly; whole-file
+CRAM 3.1 output. Non-native `vcf deepvariant` stages CRAM 3.1 as CRAM 3.0 by
+default. Its experimental `--direct-cram31` flag skips that copy and uses the
+original indexed CRAM. Use it only with a caller build whose own decoder you
+have verified, including any auxiliary tags your input needs. A successful
+decode with host samtools does not verify DeepVariant's embedded decoder.
+The default x86-64 DeepVariant 1.10.0 and `gh1100-ultima` images have dropped
+`tp:B` tags on a valid CRAM 3.1 regression fixture.
+The flag is not for Parabricks or `wgse-deepvariant` (which already reads
+CRAM 3.1 directly). Rerun without the flag to restore staging.
+
+GATK 4.7 and newer read CRAM 3.1 directly; whole-file
 calling with an identified older GATK is refused before making a .dict. Use
 calling output, convert to BAM (`bam to-bam`), or specify `vcf gatk
 --region` for the existing regional BAM conversion.

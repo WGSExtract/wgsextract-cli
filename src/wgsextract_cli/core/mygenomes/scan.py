@@ -1,0 +1,448 @@
+"""Group the files of lab result folders into proposed library entries.
+
+A scan reads names and headers only and changes nothing; ``plan.apply``
+adds what the user confirms. Sequencing results (reads, alignments,
+variants, sequences) are grouped by the lab's sample ID, which every file of
+one test carries in its name: files sharing an ID are one test, and a file
+naming another file's ID as a second ID (a FASTQ named
+<order>_<sample>_<flowcell>_1.fq.gz) or as its header's sample joins it. IDs
+are lab-unique, so a test spread over several folders is still one entry;
+files with no ID join their folder's only test. Microarray raw data joins a
+sequencing entry whose ID it carries, else becomes a Microarray Singlet,
+grouped by the tester's name. What WGS Extract made joins the entry it was
+made from and is never a singlet."""
+
+from __future__ import annotations
+
+import os
+import re
+from collections import Counter, defaultdict
+from collections.abc import Iterable, Iterator
+from dataclasses import dataclass, field
+from pathlib import Path
+from typing import Any
+
+from wgsextract_cli.core.mygenomes.catalog import Entry, library_root, path_key
+from wgsextract_cli.core.mygenomes.facts import file_facts
+from wgsextract_cli.core.mygenomes.files import (
+    BOOKKEEPING,
+    MAIN_ROLES,
+    ROLES,
+    Origin,
+    Role,
+    classify,
+    generated_folder,
+    generated_origin,
+    is_hidden,
+    is_index,
+)
+from wgsextract_cli.core.mygenomes.naming import aliases, id_tokens, stem, tester_name
+
+PLAN_SCHEMA = "wgsextract.mygenomes-plan/1"
+
+
+@dataclass
+class Found:
+    """A file found by a scan."""
+
+    path: Path
+    role: Role
+    origin: Origin
+    archive: bool
+    ids: list[str]
+    facts: dict[str, Any]
+    size: int
+    catalogued_in: str = ""
+
+    @property
+    def _samples(self) -> list[str]:
+        """The ID-like parts of the sample names in the file's header."""
+        return [t for s in self.facts.get("samples", []) for t in id_tokens(str(s))]
+
+    @property
+    def keys(self) -> list[str]:
+        """The IDs that are this file's own: its name's first ID (with its
+        aliases) and its header's sample names."""
+        own = [self.ids[0], *aliases(self.ids[0])] if self.ids else []
+        return list(dict.fromkeys([*own, *self._samples]))
+
+    @property
+    def links(self) -> list[str]:
+        """IDs that tie this file to files whose own ID they are: every ID in
+        its name and its header's sample names."""
+        return list(dict.fromkeys([*self.ids, *self._samples]))
+
+    def to_json(self) -> dict[str, Any]:
+        shown: dict[str, Any] = {
+            "path": str(self.path),
+            "name": self.path.name,
+            "role": self.role,
+            "origin": self.origin,
+            "size": self.size,
+        }
+        if self.archive:
+            shown["archive"] = True
+        if self.facts:
+            shown["stats"] = self.facts
+        if self.catalogued_in:
+            shown["catalogued_in"] = self.catalogued_in
+        return shown
+
+
+@dataclass
+class Proposal:
+    """An entry or Microarray Singlet a scan proposes."""
+
+    kind: str
+    name: str
+    files: list[Found]
+    sample_id: str = ""
+    folder: str = ""
+    existing: str = ""
+    names: list[str] = field(default_factory=list)
+    key: str = ""
+
+    def to_json(self) -> dict[str, Any]:
+        files = sorted(
+            self.files,
+            key=lambda f: (f.origin != "lab", ROLES.index(f.role), f.path.name.lower()),
+        )
+        shown: dict[str, Any] = {
+            "key": self.key,
+            "kind": self.kind,
+            "name": self.name,
+            "sample_id": self.sample_id,
+            "folder": self.folder,
+            "include": True,
+            "files": [f.to_json() for f in files],
+        }
+        if self.existing:
+            shown["existing"] = self.existing
+        if self.names:
+            shown["other_names"] = self.names
+        return shown
+
+
+def _walk(paths: Iterable[Path], skip: Path) -> Iterator[Path]:
+    for path in paths:
+        if path.is_file():
+            yield from (p for p in sorted(path.parent.iterdir()) if p.is_file())
+            continue
+        for dirpath, dirnames, filenames in os.walk(path):
+            here = Path(dirpath)
+            dirnames[:] = sorted(
+                d
+                for d in dirnames
+                if not d.startswith(".")
+                and d != "$RECYCLE.BIN"
+                and d != "System Volume Information"
+                and path_key(here / d) != path_key(skip)
+            )
+            yield from (here / name for name in sorted(filenames))
+
+
+def _found(path: Path, library: Path, catalogued: dict[str, str]) -> Found | None:
+    if is_hidden(path) or is_index(path) or path.name in BOOKKEEPING:
+        return None
+    try:
+        size = path.stat().st_size
+    except OSError:
+        return None
+    role, archive = classify(path)
+    origin: Origin = "generated" if generated_origin(path, library) else "lab"
+    return Found(
+        path,
+        role,
+        origin,
+        archive,
+        id_tokens(path.name),
+        file_facts(path, role, archive),
+        size,
+        catalogued.get(path_key(path), ""),
+    )
+
+
+class _Groups:
+    """Union-find over found files."""
+
+    def __init__(self, files: list[Found]) -> None:
+        self.parent = list(range(len(files)))
+
+    def root(self, i: int) -> int:
+        while self.parent[i] != i:
+            self.parent[i] = self.parent[self.parent[i]]
+            i = self.parent[i]
+        return i
+
+    def join(self, a: int, b: int) -> None:
+        self.parent[self.root(a)] = self.root(b)
+
+
+def _home(path: Path) -> Path:
+    """The lab folder a file belongs to: an output folder's parent for files
+    WGS Extract wrote into wgse/ or WGSEv6/."""
+    folder = path.parent
+    while generated_folder(folder) and folder.parent != folder:
+        folder = folder.parent
+    return folder
+
+
+def _is_test(f: Found) -> bool:
+    return f.role in MAIN_ROLES and f.role != "microarray"
+
+
+def _cluster(files: list[Found]) -> dict[int, list[int]]:
+    """Sequencing files grouped into tests: by ID, then by folder."""
+    groups = _Groups(files)
+    owners: dict[str, list[int]] = defaultdict(list)
+    for i, f in enumerate(files):
+        for key in f.keys:
+            owners[key].append(i)
+    for i, f in enumerate(files):
+        for link in f.links:
+            for j in owners.get(link, ()):
+                groups.join(i, j)
+    # Only IDs in file names tell tests apart within a folder; files tied
+    # together by header sample names alone are still the folder's one test.
+    named = {groups.root(i) for i, f in enumerate(files) if f.ids}
+    by_home: dict[Path, list[int]] = defaultdict(list)
+    for i, f in enumerate(files):
+        by_home[_home(f.path)].append(i)
+    for members in by_home.values():
+        tests = {
+            groups.root(i)
+            for i in members
+            if _is_test(files[i]) and groups.root(i) in named
+        }
+        loose = [
+            i for i in members if _is_test(files[i]) and groups.root(i) not in named
+        ]
+        if len(tests) <= 1:  # one test (or none named): the folder is one test
+            for i in loose:
+                groups.join(i, next(iter(tests), loose[0]))
+            tests = {groups.root(i) for i in members if _is_test(files[i])}
+            if len(tests) == 1:  # and so are its other files that name no one
+                (test,) = tests
+                for i in members:
+                    if not files[i].links:
+                        groups.join(i, test)
+        else:  # several: unnamed files sharing a first name part are one test
+            by_stem: dict[str, int] = {}
+            for i in loose:
+                key = re.split(r"[._\s]", files[i].path.name, maxsplit=1)[0].casefold()
+                groups.join(i, by_stem.setdefault(key, i))
+        _attach_by_name(files, members, groups)
+    clusters: dict[int, list[int]] = defaultdict(list)
+    for i in range(len(files)):
+        clusters[groups.root(i)].append(i)
+    return {
+        root: members
+        for root, members in clusters.items()
+        if any(_is_test(files[i]) for i in members)
+    }
+
+
+def _attach_by_name(files: list[Found], members: list[int], groups: _Groups) -> None:
+    """Join an unnamed file to the test file whose name begins its own
+    (sample_WH.bam's sample_WH_idxstats.csv), the longest such name."""
+    stems = sorted(
+        (
+            (stem(files[i].path.name).casefold(), i)
+            for i in members
+            if _is_test(files[i])
+        ),
+        key=lambda pair: -len(pair[0]),
+    )
+    for i in members:
+        f = files[i]
+        if f.links or _is_test(f):
+            continue
+        name = stem(f.path.name).casefold()
+        match = next(
+            (j for s, j in stems if len(s) >= 4 and name.startswith(s) and i != j), None
+        )
+        if match is not None:
+            groups.join(i, match)
+
+
+def _sample_id(files: list[Found]) -> str:
+    """The lab's sample ID, in the case the lab wrote it."""
+    counts = Counter(
+        f.ids[0] for f in files if f.ids and f.origin == "lab" and f.role in MAIN_ROLES
+    ) or Counter(f.ids[0] for f in files if f.ids)
+    if not counts:
+        return ""
+    best = counts.most_common(1)[0][0]
+    for f in files:
+        for token in stem(f.path.name).replace(" ", "_").replace(".", "_").split("_"):
+            if token.casefold() == best:
+                return token
+    return best
+
+
+def _common_folder(files: list[Found]) -> str:
+    lab = [f for f in files if f.origin == "lab"] or files
+    return str(Counter(_home(f.path) for f in lab).most_common(1)[0][0])
+
+
+def _existing(files: list[Found], sample_id: str, known: list[Entry], kind: str) -> str:
+    catalogued = Counter(f.catalogued_in for f in files if f.catalogued_in)
+    if catalogued:
+        return catalogued.most_common(1)[0][0]
+    if sample_id:
+        for entry in known:
+            if (
+                entry.kind == kind
+                and entry.sample_id.casefold() == sample_id.casefold()
+            ):
+                return entry.id
+    return ""
+
+
+def scan(
+    paths: list[Path], known: list[Entry], library: Path | None = None
+) -> dict[str, Any]:
+    """Proposed entries and Microarray Singlets for the files under ``paths``
+    (a file stands for its folder, and only its own entry is proposed)."""
+    library = library or library_root()
+    catalogued = {path_key(f.path): e.id for e in known for f in e.files}
+    files = [
+        found
+        for path in dict.fromkeys(_walk(paths, library))
+        if (found := _found(path, library, catalogued))
+    ]
+    raw = [f for f in files if f.role == "microarray" and f.origin == "lab"]
+    sequencing = [
+        f for f in files if not (f.role == "microarray" and f.origin == "lab")
+    ]
+    clusters = _cluster(sequencing)
+    test_of: dict[str, int] = {}
+    for root, members in clusters.items():
+        for i in members:
+            for key in sequencing[i].keys:
+                test_of.setdefault(key, root)
+    singles: list[Found] = []
+    for f in raw:
+        test = next((test_of[i] for i in f.ids if i in test_of), None)
+        if test is None:
+            singles.append(f)
+        else:
+            clusters[test].append(len(sequencing))
+            sequencing.append(f)
+    proposals = []
+    for members in clusters.values():
+        group = [sequencing[i] for i in members]
+        sample_id = _sample_id(group)
+        proposals.append(
+            Proposal(
+                "genome",
+                sample_id or Path(_common_folder(group)).name,
+                group,
+                sample_id,
+                _common_folder(group),
+                _existing(group, sample_id, known, "genome"),
+            )
+        )
+    for name, group in _testers(singles).items():
+        others = sorted({_tester(f)[0] for f in group} - {name, ""})
+        proposals.append(
+            Proposal(
+                "microarray",
+                name,
+                group,
+                folder=_common_folder(group),
+                existing=_existing(group, "", known, "microarray")
+                or _singlet_named(name, known),
+                names=others,
+            )
+        )
+    _distinct_names(proposals)
+    focus = {path_key(p) for p in paths if p.is_file()}
+    if focus:
+        proposals = [
+            p for p in proposals if focus & {path_key(f.path) for f in p.files}
+        ]
+    proposals.sort(key=lambda p: (p.kind != "genome", p.folder.lower(), p.name.lower()))
+    _keys(proposals)
+    return {
+        "schema": PLAN_SCHEMA,
+        "scanned": [str(p) for p in paths],
+        "entries": [p.to_json() for p in proposals if p.kind == "genome"],
+        "singlets": [p.to_json() for p in proposals if p.kind == "microarray"],
+    }
+
+
+def _keys(proposals: list[Proposal]) -> None:
+    """A key per proposal, unique in the plan, that ``mygenomes add --only``
+    picks it by: its sample ID, else its name."""
+    seen: Counter[str] = Counter()
+    for p in proposals:
+        base = (p.sample_id or p.name).casefold()
+        seen[base] += 1
+        p.key = base if seen[base] == 1 else f"{base}#{seen[base]}"
+
+
+def _distinct_names(proposals: list[Proposal]) -> None:
+    """Entries named after their folder (no sample ID) and sharing a name are
+    named after their largest file instead."""
+    named = Counter(p.name for p in proposals if p.kind == "genome")
+    for p in proposals:
+        if p.kind == "genome" and not p.sample_id and named[p.name] > 1:
+            main = max((f for f in p.files if _is_test(f)), key=lambda f: f.size)
+            p.name = stem(main.path.name)
+
+
+def _tester(f: Found) -> tuple[str, str]:
+    """A raw-data file's tester (see ``tester_name``), leaving out the names
+    of the folders it is in; a file naming nobody is its folder's."""
+    folders = frozenset(
+        word.casefold()
+        for part in f.path.parent.parts
+        for word in re.split(r"[._\-\s]+", part)
+    )
+    display, key = tester_name(f.path.name, folders)
+    if key:
+        return display, key
+    return f.path.parent.name.replace("_", " "), path_key(f.path.parent)
+
+
+def _testers(files: list[Found]) -> dict[str, list[Found]]:
+    """Raw-data files by tester. In one folder, a name whose words are all in
+    exactly one other tester's name (Walter in Walter Smith) is that tester."""
+    by_key: dict[str, list[Found]] = defaultdict(list)
+    names: dict[str, str] = {}
+    folder_of: dict[str, set[Path]] = defaultdict(set)
+    for f in files:
+        display, key = _tester(f)
+        by_key[key].append(f)
+        names.setdefault(key, display)
+        folder_of[key].add(f.path.parent)
+    for key in sorted(by_key, key=len):
+        words = set(key.split())
+        wider = [
+            other
+            for other in by_key
+            if other != key
+            and words < set(other.split())
+            and folder_of[key] & folder_of[other]
+        ]
+        if len(wider) == 1:
+            by_key[wider[0]].extend(by_key.pop(key))
+    testers: dict[str, list[Found]] = {}
+    for key, group in by_key.items():
+        name = names[key]
+        while name in testers:
+            name += " "
+        testers[name] = group
+    return testers
+
+
+def _singlet_named(name: str, known: list[Entry]) -> str:
+    key = tester_name(name)[1] or name.casefold()
+    for entry in known:
+        if (
+            entry.kind == "microarray"
+            and (tester_name(entry.name)[1] or entry.name.casefold()) == key
+        ):
+            return entry.id
+    return ""

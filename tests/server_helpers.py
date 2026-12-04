@@ -17,6 +17,7 @@ import pytest
 from tests.smoke_utils import get_cli_command
 from wgsextract_cli.core.config import get_config_path, settings
 from wgsextract_cli.server.http_api import Server
+from wgsextract_cli.server.job_history import JobHistoryPolicy
 from wgsextract_cli.server.jobs import JobManager
 from wgsextract_cli.server.operations import PathGuard
 
@@ -86,6 +87,7 @@ def _serve(
     max_jobs: int = 1,
     *,
     max_downloads: int = 3,
+    history_policy: JobHistoryPolicy | None = None,
     worker_command: list[str] | None = None,
     allow_large_download: bool = False,
     allow_destructive: bool = False,
@@ -99,6 +101,7 @@ def _serve(
         config_path=get_config_path(),
         max_jobs=max_jobs,
         max_downloads=max_downloads,
+        history_policy=history_policy,
         worker_command=worker_command,
         default_outdir=settings.get("output_directory"),
         allow_large_download=allow_large_download,

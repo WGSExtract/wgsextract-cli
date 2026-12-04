@@ -56,6 +56,7 @@ COMMAND_MODULES = tuple(
         "vep",
         "analyze",
         "sample",
+        "mygenomes",
         "score",
         "sign",
         "genotyping",
@@ -141,6 +142,11 @@ COMMAND_TIERS: tuple[CommandTier, ...] = (
     CommandTier("deps", SETUP, "Check, install and remove the external tools."),
     CommandTier(
         "example-genome", SETUP, "Download public example genomes to practise on."
+    ),
+    CommandTier(
+        "mygenomes",
+        SETUP,
+        "Catalog each tester's lab results and outputs.",
     ),
     CommandTier(
         "sample",

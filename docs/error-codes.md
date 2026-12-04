@@ -71,6 +71,14 @@ batch are cancelled with the same code and reason.
 The VCF was called from a different sample's reads. Select the VCF made
 from this BAM or CRAM, or select the corresponding alignment.
 
+### `no_y_chromosome`
+
+The sample is declared female or has enough sex-chromosome evidence for a
+female call. Use mtDNA for maternal lineage. If you have evidence of a Y
+chromosome, `--force` allows an exceptional run without changing the saved
+sample fact. Use `wgsextract sample set --input FILE --sex VALUE` to correct a
+sample declaration.
+
 ### `vep_cache_missing`
 
 VEP can't find a complete local annotation cache for the selected engine,

@@ -1,0 +1,277 @@
+"""`mygenomes list|show|scan|import|add|remove|set`: the My Genomes library."""
+
+from __future__ import annotations
+
+import json
+from pathlib import Path
+from typing import Any
+
+from wgsextract_cli.api._specs.mygenomes import (
+    MyGenomesAddParams,
+    MyGenomesImportParams,
+    MyGenomesListParams,
+    MyGenomesRemoveParams,
+    MyGenomesScanParams,
+    MyGenomesSetParams,
+    MyGenomesShowParams,
+)
+from wgsextract_cli.cli.registration.mygenomes import register as register
+from wgsextract_cli.core.genome_library import fastq_mate
+from wgsextract_cli.core.mygenomes.catalog import (
+    SINGLETS_FOLDER,
+    Entry,
+    create_entry,
+    entry,
+)
+from wgsextract_cli.core.mygenomes.library import entries, entry_files, summary
+from wgsextract_cli.core.mygenomes.plan import (
+    add_files,
+    apply_plan,
+    catalog_file,
+    remove_entry,
+    remove_files,
+)
+from wgsextract_cli.core.mygenomes.scan import scan
+from wgsextract_cli.core.results import current_result, human_output
+from wgsextract_cli.core.sample_workspace import FACTS, SampleWorkspace
+from wgsextract_cli.core.utils import UsageError, WGSExtractError
+
+_ROLE_MARKS = (
+    ("fastq", "FASTQ"),
+    ("alignment", "BAM"),
+    ("vcf", "VCF"),
+    ("microarray", "RAW"),
+    ("fasta", "FASTA"),
+)
+
+
+def _size(value: float) -> str:
+    for unit in ("B", "KB", "MB", "GB"):
+        if value < 1000:
+            return f"{value:.0f} {unit}" if unit == "B" else f"{value:.1f} {unit}"
+        value /= 1000
+    return f"{value:.1f} TB"
+
+
+def run_list(params: MyGenomesListParams) -> None:
+    found = entries(params.library)
+    rows = [summary(e) for e in found if e.kind == "genome"]
+    singlets = [summary(e) for e in found if e.kind == "microarray"]
+    singlet_row = {
+        "id": SINGLETS_FOLDER,
+        "testers": len(singlets),
+        "files": sum(s["files"] for s in singlets),
+        "size": sum(s["size"] for s in singlets),
+    }
+    current_result().set_details(
+        {"library": str(params.library), "entries": rows, "singlets": singlet_row}
+    )
+    human_output(f"My Genomes library: {params.library}")
+    if not rows and not singlets:
+        human_output(
+            "  No entries yet; add some with 'wgsextract mygenomes add FOLDER'."
+        )
+    for row in rows:
+        marks = " ".join(label for role, label in _ROLE_MARKS if row["roles"][role])
+        facts = ", ".join(x for x in (row["sample_id"], row["sex"], row["build"]) if x)
+        human_output(
+            f"  {row['name']}{f' ({facts})' if facts else ''}: {row['files']} files, "
+            f"{_size(row['size'])}; {marks or 'no results yet'}"
+        )
+    if singlets:
+        human_output(
+            f"  {SINGLETS_FOLDER}: {singlet_row['testers']} testers, "
+            f"{singlet_row['files']} files"
+        )
+
+
+def _file_line(view: dict[str, Any]) -> str:
+    notes = [view["origin"], view["role"]]
+    if view["archive"]:
+        notes.append("zipped")
+    if not view["exists"]:
+        notes.append("missing")
+    return f"  {view['path']}  ({', '.join(notes)})"
+
+
+def run_show(params: MyGenomesShowParams) -> None:
+    if params.entry.strip("/") == SINGLETS_FOLDER:
+        _show_singlets(params)
+        return
+    found = entry(params.entry, params.library)
+    files = entry_files(found)
+    details = {**summary(found, files), "file_list": [v.to_json() for v in files]}
+    current_result().set_details(details)
+    human_output(f"{found.name} ({found.id}): {found.folder}")
+    for view in details["file_list"]:
+        human_output(_file_line(view))
+
+
+def _show_singlets(params: MyGenomesShowParams) -> None:
+    testers = [e for e in entries(params.library) if e.kind == "microarray"]
+    rows = []
+    for tester in testers:
+        for view in entry_files(tester):
+            rows.append({**view.to_json(), "entry": tester.id, "tester": tester.name})
+    current_result().set_details(
+        {
+            "id": SINGLETS_FOLDER,
+            "kind": "singlets",
+            "testers": [summary(t) for t in testers],
+            "file_list": rows,
+        }
+    )
+    human_output(f"{SINGLETS_FOLDER}: {len(testers)} testers")
+    for row in rows:
+        human_output(f"  {row['tester']}: {row['path']}")
+
+
+def run_scan(params: MyGenomesScanParams) -> None:
+    missing = [str(p) for p in params.paths if not p.exists()]
+    if missing:
+        raise WGSExtractError(f"Not found: {', '.join(missing)}")
+    plan = scan(list(params.paths), entries(params.library), params.library)
+    current_result().set_details(plan)
+    human_output(
+        f"{len(plan['entries'])} entries and {len(plan['singlets'])} Microarray "
+        "Singlets proposed (nothing added yet):"
+    )
+    for item in [*plan["entries"], *plan["singlets"]]:
+        into = f" -> add to {item['existing']}" if item.get("existing") else ""
+        human_output(
+            f"  {item['name']}: {len(item['files'])} files in {item['folder']}{into}"
+        )
+
+
+def _report_changes(done: list[dict[str, Any]]) -> None:
+    done = [item for item in done if item["created"] or item["added"]]
+    current_result().set_details({"changed": done})
+    for item in done:
+        verb = "Made" if item["created"] else "Updated"
+        count = len(item["added"])
+        human_output(
+            f"{verb} {item['id']}: {count} file{'' if count == 1 else 's'} added"
+        )
+    if not done:
+        human_output("Nothing new to add.")
+
+
+def run_import(params: MyGenomesImportParams) -> None:
+    try:
+        plan = json.loads(params.plan.read_text(encoding="utf-8"))
+    except (OSError, ValueError) as e:
+        raise UsageError(f"Can't read the plan {params.plan}: {e}") from None
+    if isinstance(plan, dict) and isinstance(plan.get("details"), dict):
+        plan = plan["details"]  # a whole 'scan --json' result
+    if not isinstance(plan, dict):
+        raise UsageError(f"{params.plan} is not a My Genomes plan.")
+    _report_changes(apply_plan(plan, params.library))
+
+
+def run_add(params: MyGenomesAddParams) -> None:
+    if params.entry is not None:
+        target = entry(params.entry, params.library)
+        files = [
+            catalog_file(p, params.library, role=params.role or "", user=True)
+            for p in params.paths
+        ]
+        added = add_files(target, files)
+        target.save()
+        _report_changes(
+            [
+                {
+                    "id": target.id,
+                    "name": target.name,
+                    "created": False,
+                    "added": [str(f.path) for f in added],
+                }
+            ]
+        )
+        return
+    if not params.paths:
+        made = create_entry(str(params.name), params.kind, params.library)  # type: ignore[arg-type]
+        _report_changes(
+            [{"id": made.id, "name": made.name, "created": True, "added": []}]
+        )
+        return
+    plan = scan(list(params.paths), entries(params.library), params.library)
+    proposals = [*plan["entries"], *plan["singlets"]]
+    if params.only:
+        unknown = set(params.only) - {p["key"] for p in proposals}
+        if unknown:
+            raise UsageError(
+                f"No proposal {', '.join(sorted(unknown))}; scan the PATHs again."
+            )
+        for p in proposals:
+            p["include"] = p["key"] in params.only
+        proposals = [p for p in proposals if p["include"]]
+    if params.name and len(proposals) == 1:
+        proposals[0]["name"] = params.name
+    _report_changes(apply_plan(plan, params.library))
+
+
+def run_remove(params: MyGenomesRemoveParams) -> None:
+    target = entry(params.entry, params.library)
+    if params.file:
+        removed = remove_files(target, [Path(p) for p in params.file])
+        target.save()
+        current_result().set_details(
+            {"id": target.id, "removed": [str(p) for p in removed]}
+        )
+        human_output(f"Removed {len(removed)} file(s) from {target.id}; none deleted.")
+        return
+    deleted = remove_entry(target, delete_outputs=params.delete_outputs)
+    current_result().set_details({"id": target.id, "deleted": deleted})
+    human_output(
+        f"Removed {target.id} from the library"
+        + (f" and deleted {len(deleted)} of its outputs." if deleted else ".")
+    )
+
+
+def _set_primary(target: Entry, path: Path) -> None:
+    f = target.find(path)
+    if f is None:
+        raise UsageError(f"{path} is not a file of {target.id}; add it first.")
+    if f.role == "alignment":
+        target.set_primary("alignment", f.path)
+    elif f.role == "vcf":
+        target.set_primary("vcf", f.path)
+    elif f.role == "fastq":
+        target.set_primary(
+            "fastq_r2" if fastq_mate(f.path) == 2 else "fastq_r1", f.path
+        )
+    else:
+        raise UsageError(f"{path.name} is {f.role}; choose an alignment, VCF or FASTQ.")
+
+
+def run_set(params: MyGenomesSetParams) -> None:
+    target = entry(params.entry, params.library)
+    if params.name is not None:
+        if not params.name.strip():
+            raise UsageError("--name can't be empty.")
+        target.name = params.name.strip()
+    if params.sample_id is not None:
+        target.sample_id = params.sample_id.strip()
+    if params.first_tested is not None:
+        target.first_tested = params.first_tested.strip()
+    for path in params.primary or ():
+        _set_primary(target, Path(path))
+    target.save()
+    if params.sex is not None:
+        sex = FACTS["sex"].normalize(params.sex)
+        SampleWorkspace(target.folder).set_overrides({"sex": sex})
+    details = summary(target)
+    current_result().set_details(details)
+    human_output(f"Updated {target.id}: {details['name']}")
+
+
+__all__ = [
+    "register",
+    "run_add",
+    "run_import",
+    "run_list",
+    "run_remove",
+    "run_scan",
+    "run_set",
+    "run_show",
+]

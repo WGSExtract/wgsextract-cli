@@ -36,9 +36,10 @@ from .platform_support import verify_platform_support
 
 # Commands that only report: they mustn't create the configured output folder
 # (it may be on a drive that isn't mounted), check inputs or need a temp dir.
-# `sample` only reads and edits the small workspace file.
+# `sample` only reads and edits the small workspace file; `mygenomes` only
+# its library's catalogs.
 READ_ONLY_COMMANDS = frozenset(
-    {"help", "config", "deps", "report-issue", "sample", "serve"}
+    {"help", "config", "deps", "report-issue", "sample", "mygenomes", "serve"}
 )
 
 
@@ -160,6 +161,7 @@ def dispatch_command(args: argparse.Namespace, explicit_dests: set[str]) -> None
         except OSError as e:
             logging.warning(f"Could not write the result manifest: {e}")
         remove_if_empty(getattr(args, "_created_outdir", None))
+        _record_in_library(result)
         record_last_run(result, log_tail=list(tail.lines), log_file=active_log_path())
         if result_file := getattr(args, "_result_file", None):
             try:
@@ -242,6 +244,17 @@ def _index_output(
         SampleWorkspace(genome_dir).record_output(
             manifest, result.command, result.status
         )
+
+
+def _record_in_library(result: CommandResult) -> None:
+    """Catalogue the run's outputs, and what it measured, in the My Genomes
+    entry its input belongs to."""
+    first = result.command.split()[:1]
+    if result.status != "ok" or not first or first[0] in READ_ONLY_COMMANDS:
+        return
+    from wgsextract_cli.core.mygenomes.outputs import record_result
+
+    record_result(result)
 
 
 def _run(

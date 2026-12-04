@@ -120,6 +120,11 @@ class ServerSettings:
     )
 
 
+DEFAULT_JOB_HISTORY_MIN_JOBS = 100
+DEFAULT_JOB_HISTORY_MAX_BYTES = 64 * 1024**2
+MAX_JOB_HISTORY_VALUE = 2**53 - 1
+
+
 @dataclass(frozen=True)
 class Settings:
     """Every config.toml setting, checked and with its default filled in."""
@@ -254,6 +259,18 @@ class Settings:
         3,
         "Dedicated downloads that `wgsextract serve` runs at once",
         minimum=1,
+    )
+    server_job_history_min_jobs: int = setting(
+        DEFAULT_JOB_HISTORY_MIN_JOBS,
+        "Keep at least this many finished HTTP server jobs with their logs",
+        minimum=0,
+        maximum=MAX_JOB_HISTORY_VALUE,
+    )
+    server_job_history_max_bytes: int = setting(
+        DEFAULT_JOB_HISTORY_MAX_BYTES,
+        "Soft byte limit for saved HTTP server job records, logs and their index",
+        minimum=0,
+        maximum=MAX_JOB_HISTORY_VALUE,
     )
     keep_awake: bool = setting(
         False, "Best-effort sleep inhibition while commands run (opt-in)"

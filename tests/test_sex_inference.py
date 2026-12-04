@@ -1,26 +1,404 @@
 """Regression for unnormalized ratios and unknown-sex-ploidy (issue 856)."""
 
 import json
+import subprocess
+from dataclasses import replace
 from pathlib import Path
 
 import jsonschema
 import pytest
 
-from tests.htslib_helpers import needs_htslib, run_wgsextract, vcf_calls
+from tests.htslib_helpers import (
+    bgzip_index,
+    needs_htslib,
+    reference_for_vcf,
+    run_wgsextract,
+    vcf_calls,
+    write_fasta,
+)
 from tests.sex_fixtures import distributed_alignment, low_pass_alignment
 from tests.test_sample_ploidy import _snp_bam
+from tests.yleaf_helpers import native_tables as native_tables
 from wgsextract_cli import api
+from wgsextract_cli.api.lineage import (
+    YHaplogroupParams,
+    YPrivateParams,
+    YStrParams,
+    y_haplogroup,
+    y_private,
+    y_str,
+)
 from wgsextract_cli.commands.info.metrics import (
     infer_sex_call,
     parse_idxstats,
     sample_sex,
     sample_sex_evidence,
 )
+from wgsextract_cli.core import read_scope
+from wgsextract_cli.core.alignment.info_cache import info_cache_path
+from wgsextract_cli.core.artifact_facts import header_lengths
+from wgsextract_cli.core.quick_sex import detect_sex, file_sex
 from wgsextract_cli.core.results import CommandResult, collecting
 from wgsextract_cli.core.sample_workspace import SampleWorkspace, load_schema, tomllib
 from wgsextract_cli.core.utils import WGSExtractError, run_command
+from wgsextract_cli.core.y_lineage_gate import y_lineage_diagnostic
 
 pytestmark = needs_htslib
+
+
+@pytest.mark.parametrize(("extension", "sex"), [("bam", "Female"), ("cram", "Male")])
+def test_2102_quick_alignment_sex_requires_an_index(
+    tmp_path: Path, extension: str, sex: str
+) -> None:
+    bam = Path(
+        distributed_alignment(
+            tmp_path / "sample.bam",
+            **({"x_depth": 4, "y_depth": 0} if sex == "Female" else {}),
+        )
+    )
+    path = bam
+    if extension == "cram":
+        path = bam.with_suffix(".cram")
+        run_command(
+            ["samtools", "view", "-C", "-O", "cram,no_ref", "-o", str(path), str(bam)]
+        )
+        run_command(["samtools", "index", str(path)])
+    workspace = SampleWorkspace(tmp_path)
+    evidence, _ = file_sex(path, workspace=workspace)
+    assert evidence.value == sex
+    assert evidence.method == "chrX/chrY depth"
+    detected = workspace.detected("sex", path)
+    assert detected is not None and detected.value == sex
+    index = Path(f"{path}.{('bai' if extension == 'bam' else 'crai')}")
+    index.unlink()
+    result = detect_sex(path)
+    assert result.value == "Unknown" and "no local index" in result.method
+    assert not index.exists()
+
+
+@pytest.mark.parametrize(
+    ("symbolic", "gt_x", "gt_y", "suffix", "expected"),
+    [
+        ("<NON_REF>", "1", "1", "gvcf.gz", "Male"),
+        ("<NON_REF>", "0/1", "./.", "gvcf.bgz", "Female"),
+        ("<*>", "0/1", "./.", "g.vcf.gz", "Female"),
+        ("<NON_REF>", "0/1", None, "gvcf.gz", "Unknown"),
+    ],
+)
+def test_2105_screen_uses_real_gvcf_alleles_but_not_absence_of_y_records(
+    tmp_path: Path,
+    symbolic: str,
+    gt_x: str,
+    gt_y: str | None,
+    suffix: str,
+    expected: str,
+) -> None:
+    plain = tmp_path / "sample.g.vcf"
+    plain.write_text(
+        "##fileformat=VCFv4.2\n##contig=<ID=chrX,length=156040895>\n"
+        "##contig=<ID=chrY,length=57227415>\n"
+        f'##ALT=<ID={symbolic[1:-1]},Description="Uncalled alternate alleles">\n'
+        '##INFO=<ID=END,Number=1,Type=Integer,Description="End position">\n'
+        '##FORMAT=<ID=GT,Number=1,Type=String,Description="Genotype">\n'
+        "#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\tFORMAT\tONE\n"
+        + "".join(
+            f"chrX\t{start + 1000 * i}\t.\tA\tG,{symbolic}\t60\tPASS\t.\tGT\t{gt_x}\n"
+            for start in (22_000_000, 60_000_000)
+            for i in range(24)
+        )
+        + "".join(
+            (
+                f"chrY\t{start - 400_000}\t.\tA\t{symbolic}\t.\tPASS\tEND={start + 180_000}\tGT\t./.\n"
+                if gt_y == "./."
+                else "".join(
+                    f"chrY\t{start + 1000 * i}\t.\tA\tG,{symbolic}\t60\tPASS\t.\tGT\t{gt_y}\n"
+                    for i in range(24)
+                )
+            )
+            for start in (5_900_000, 11_800_000)
+            if gt_y is not None
+        ),
+        encoding="utf-8",
+    )
+    evidence = detect_sex(Path(bgzip_index(plain, tmp_path / f"sample.{suffix}")))
+    assert evidence.value == expected
+
+
+@pytest.mark.parametrize(
+    ("block_width", "expected"),
+    [(50, "Male"), (100, "Male"), (50, "Female"), (100, "Female"), (100, "Unknown")],
+)
+def test_2105_dense_gvcf_blocks_do_not_hide_sex_chromosome_evidence(
+    tmp_path: Path,
+    block_width: int,
+    expected: str,
+) -> None:
+    male = expected == "Male"
+    symbolic = "<NON_REF>" if male else "<*>"
+    header = (
+        "##fileformat=VCFv4.2\n##contig=<ID=chrX,length=156040895>\n"
+        "##contig=<ID=chrY,length=57227415>\n"
+        f'##ALT=<ID={symbolic[1:-1]},Description="Uncalled alternate alleles">\n'
+        '##INFO=<ID=END,Number=1,Type=Integer,Description="End position">\n'
+        '##FORMAT=<ID=GT,Number=1,Type=String,Description="Genotype">\n'
+        "#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\tFORMAT\tONE\n"
+    )
+    plain = tmp_path / "dense.g.vcf"
+    with plain.open("w", encoding="utf-8") as handle:
+        handle.write(header)
+        for chrom, starts in (
+            ("chrX", (22_000_000, 60_000_000)),
+            ("chrY", (5_900_000, 11_800_000)),
+        ):
+            for start in starts:
+                # The informative variants follow hundreds of short reference
+                # blocks in each sampled window, as in a reference-confidence VCF.
+                for i, pos in enumerate(range(start, start + 60_000, block_width)):
+                    if 200 <= i < 224 and (male or chrom == "chrX"):
+                        gt = "1" if male else "0/1"
+                        handle.write(
+                            f"{chrom}\t{pos}\t.\tA\tG,{symbolic}\t60\tPASS\t.\tGT\t{gt}\n"
+                        )
+                    else:
+                        gt = "0" if male else "0/0" if chrom == "chrX" else "./."
+                        if expected == "Unknown" and chrom == "chrY" and i == 300:
+                            gt = "0"
+                        handle.write(
+                            f"{chrom}\t{pos}\t.\tA\t{symbolic}\t.\tPASS\t"
+                            f"END={pos + block_width - 1}\tGT\t{gt}\n"
+                        )
+    vcf = Path(bgzip_index(plain))
+    assert detect_sex(vcf).value == expected
+    if expected == "Female":
+        result = y_haplogroup(YHaplogroupParams(input=vcf), check=False)
+        assert result.error and result.error.code == "no_y_chromosome"
+
+
+@pytest.mark.parametrize(
+    ("gt_x", "gt_y", "expected"),
+    [
+        ("A", "A", "Male"),
+        ("AG", "--", "Female"),
+        ("AG", None, "Unknown"),
+        ("AA", "--", "Unknown"),
+    ],
+)
+def test_2102_raw_kit_sex_uses_nonpar_markers(
+    tmp_path: Path,
+    gt_x: str,
+    gt_y: str | None,
+    expected: str,
+) -> None:
+    kit = tmp_path / "kit.txt"
+    kit.write_text(
+        "# generated by 23andMe using build 37\n# rsid\tchromosome\tposition\tgenotype\n"
+        + "".join(f"rs{i}\tX\t{3_000_000 + i}\t{gt_x}\n" for i in range(60))
+        + "".join(
+            f"rs{i}\tY\t{3_000_000 + i}\t{gt_y}\n"
+            for i in range(60, 80)
+            if gt_y is not None
+        ),
+        encoding="utf-8",
+    )
+    assert detect_sex(kit, raw=True).value == expected
+
+
+def test_2102_y_haplogroup_refuses_a_female_bam_before_analysis(tmp_path: Path) -> None:
+    bam = Path(distributed_alignment(tmp_path / "female.bam", x_depth=4, y_depth=0))
+    out = tmp_path / "out"
+    result = y_haplogroup(YHaplogroupParams(input=bam, outdir=out), check=False)
+    assert result.exit_code == 1
+    assert result.error is not None and result.error.code == "no_y_chromosome"
+    assert "female, from chrX/chrY depth" in result.error.message
+    assert "use mtDNA instead" in result.error.message
+    assert not (out / "yleaf").exists()
+
+
+def test_2105_all_y_operations_check_low_pass_alignments(tmp_path: Path) -> None:
+    bam = Path(low_pass_alignment(tmp_path / "female", x_spacing=4000, y_spacing=0))
+    assert detect_sex(bam).value == "Unknown"
+    out = tmp_path / "out"
+    for result in (
+        y_haplogroup(YHaplogroupParams(input=bam, outdir=out), check=False),
+        y_private(YPrivateParams(input=bam, outdir=out), check=False),
+        y_str(YStrParams(input=bam, outdir=out), check=False),
+    ):
+        assert result.exit_code == 1
+        assert result.error and result.error.code == "no_y_chromosome"
+        assert "low-pass screening" in result.error.message
+
+
+def test_2105_timed_out_low_pass_measurement_stays_unknown(tmp_path: Path) -> None:
+    bam = low_pass_alignment(tmp_path / "female", x_spacing=4000, y_spacing=0)
+    stats, *_ = parse_idxstats(bam)
+
+    def clock_limited_output(command: list[str]) -> str:
+        if command[1] == "bedcov":
+            raise subprocess.TimeoutExpired(command, 0)
+        return run_command(command, capture_output=True).stdout
+
+    call = infer_sex_call(stats, alignment=bam, quick_output=clock_limited_output)
+    assert call.sex == "Unknown"
+    assert call.confidence == "low"
+
+
+def test_2105_y_screen_reuses_version_seven_info_in_the_command_outdir(
+    tmp_path: Path,
+) -> None:
+    bam = Path(distributed_alignment(tmp_path / "female.bam", x_depth=4, y_depth=0))
+    out = tmp_path / "existing-output"
+    api.info.info(api.InfoParams(input=bam, detailed=True, outdir=out))
+    cache = info_cache_path(bam, out)
+    record = json.loads(cache.read_text(encoding="utf-8"))
+    record["sex_inference_version"] = 7  # Evidence from before the quick screen.
+    cache.write_text(json.dumps(record), encoding="utf-8")
+    Path(f"{bam}.bai").unlink()
+    assert detect_sex(bam).value == "Unknown"
+    result = y_haplogroup(YHaplogroupParams(input=bam, outdir=out), check=False)
+    assert result.error and result.error.code == "no_y_chromosome"
+    assert not Path(f"{bam}.bai").exists()
+
+
+def test_2105_reference_dependent_cram_is_screened_with_the_library_fasta(
+    tmp_path: Path,
+) -> None:
+    inputs = tmp_path / "inputs"
+    inputs.mkdir()
+    bam = Path(distributed_alignment(inputs / "female.bam", x_depth=4, y_depth=0))
+    header = run_command(["samtools", "view", "-H", bam], capture_output=True).stdout
+    header_vcf = tmp_path / "reference.vcf"
+    header_vcf.write_text(
+        "##fileformat=VCFv4.2\n"
+        + "".join(
+            f"##contig=<ID={name},length={length}>\n"
+            for name, length in header_lengths(header).items()
+        )
+        + "#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\n",
+        encoding="utf-8",
+    )
+    original = reference_for_vcf(tmp_path / "original.fa.gz", header_vcf)
+    cram = inputs / "female.cram"
+    run_command(
+        [
+            "samtools",
+            "view",
+            "-C",
+            "-O",
+            "cram,embed_ref=0",
+            "-T",
+            original,
+            "-o",
+            cram,
+            bam,
+        ]
+    )
+    run_command(["samtools", "index", cram])
+    library = tmp_path / "library"
+    library.mkdir()
+    for suffix in ("", ".fai", ".gzi"):
+        (library / f"GRCh38.fa.gz{suffix}").write_bytes(
+            Path(f"{original}{suffix}").read_bytes()
+        )
+    incomplete = write_fasta(library / "incomplete.fa", {"chr1": "A"})
+    # The CRAM's historical UR points outside these folders after import.
+    with read_scope.limited_to_folders([inputs, library]):
+        assert detect_sex(cram).value == "Unknown"
+        assert detect_sex(cram, ref=incomplete).value == "Unknown"
+        diagnostic = y_lineage_diagnostic(cram, ref=library, force=False)
+        assert diagnostic and diagnostic.blocked
+        result = y_haplogroup(YHaplogroupParams(input=cram, ref=library), check=False)
+        assert (
+            result.error and result.error.code == diagnostic.code == "no_y_chromosome"
+        )
+        resolved = library / "GRCh38.fa.gz"
+        index = Path(f"{resolved}.fai")
+        index.unlink()
+        assert detect_sex(cram, ref=resolved).value == "Unknown"
+        assert not index.exists()
+
+
+@pytest.mark.parametrize("file_declared", [False, True])
+def test_2105_trio_y_gate_only_honors_the_files_own_declaration(
+    tmp_path: Path,
+    native_tables: Path,
+    file_declared: bool,
+) -> None:
+    folder = tmp_path / "mother"
+    folder.mkdir()
+    plain = folder / "trio.vcf"
+    plain.write_text(
+        "##fileformat=VCFv4.2\n##contig=<ID=chrY,length=57227415>\n"
+        '##FORMAT=<ID=GT,Number=1,Type=String,Description="Genotype">\n'
+        '##FORMAT=<ID=DP,Number=1,Type=Integer,Description="Depth">\n'
+        "#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\tFORMAT\tMOM\tDAD\tCHILD\n"
+        + "".join(
+            f"chrY\t{pos}\t.\tA\tG\t50\tPASS\t.\tGT:DP\t.:0\t{gt}:20\t.:0\n"
+            for pos, gt in ((100, 1), (110, 1), (120, 1), (130, 1), (140, 0), (150, 0))
+        ),
+        encoding="utf-8",
+    )
+    vcf = Path(bgzip_index(plain))
+    if file_declared:
+        run_wgsextract("sample", "set", "--input", str(vcf), "--sex", "Female")
+    (folder / "genome-config.toml").write_text("", encoding="utf-8")
+    run_wgsextract("sample", "set", "--workspace", str(folder), "--sex", "Female")
+    if not file_declared:
+        mother_bam = Path(
+            distributed_alignment(folder / "mother.bam", x_depth=4, y_depth=0)
+        )
+        _, mother_evidence = file_sex(mother_bam)
+        assert mother_evidence and mother_evidence.value == "Female"
+    assert detect_sex(vcf).value == "Unknown"
+    expected_code = "no_y_chromosome" if file_declared else "y_sex_unknown"
+    index = Path(f"{vcf}.tbi")
+    saved_index = index.rename(index.with_suffix(".saved"))
+    diagnostic = y_lineage_diagnostic(vcf, ref=None, force=False, sample="DAD")
+    assert diagnostic and diagnostic.code == expected_code
+    assert not index.exists()
+    saved_index.rename(index)
+
+    params = YHaplogroupParams(input=vcf, sample="DAD", no_ref_inference=True)
+    if file_declared:
+        blocked = y_haplogroup(params, check=False)
+        assert blocked.error and blocked.error.code == expected_code
+        params = replace(params, force=True)
+    result = y_haplogroup(params)
+    assert result.metrics["haplogroup"] == "R1b1"
+    expected_warning = "y_sex_forced" if file_declared else "y_sex_unknown"
+    assert expected_warning in {warning.code for warning in result.warnings}
+
+
+def test_2102_y_haplogroup_unknown_warns_and_force_respects_explicit_opt_in(
+    tmp_path: Path,
+    native_tables: Path,
+) -> None:
+    plain = tmp_path / "kit.vcf"
+    plain.write_text(
+        "##fileformat=VCFv4.2\n##contig=<ID=chrX,length=156040895>\n"
+        "##contig=<ID=chrY,length=57227415>\n"
+        '##FORMAT=<ID=GT,Number=1,Type=String,Description="Genotype">\n'
+        '##FORMAT=<ID=DP,Number=1,Type=Integer,Description="Depth">\n'
+        "#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\tFORMAT\tONE\n"
+        + "".join(
+            f"chrY\t{pos}\t.\tA\tG\t50\tPASS\t.\tGT:DP\t{gt}:20\n"
+            for pos, gt in ((100, 1), (110, 1), (120, 1), (130, 1), (140, 0), (150, 0))
+        ),
+        encoding="utf-8",
+    )
+    vcf = Path(bgzip_index(plain))
+    params = YHaplogroupParams(
+        input=vcf, no_ref_inference=True, outdir=tmp_path / "unknown"
+    )
+    unknown = y_haplogroup(params)
+    assert unknown.metrics["haplogroup"] == "R1b1"
+    assert "y_sex_unknown" in {warning.code for warning in unknown.warnings}
+    run_wgsextract("sample", "set", "--input", str(vcf), "--sex", "Female")
+    refused = y_haplogroup(params, check=False)
+    assert refused.error and refused.error.code == "no_y_chromosome"
+    assert "female, declared" in refused.error.message
+    forced = y_haplogroup(replace(params, force=True, outdir=tmp_path / "forced"))
+    assert forced.metrics["haplogroup"] == "R1b1"
+    assert "y_sex_forced" in {warning.code for warning in forced.warnings}
 
 
 @pytest.mark.parametrize("build", ["GRCh37", "GRCh38"])

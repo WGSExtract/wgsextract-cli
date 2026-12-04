@@ -11,17 +11,21 @@ import subprocess
 import sys
 import tempfile
 from collections.abc import Callable
+from functools import partial
 from pathlib import Path
 from typing import Any
 
-from wgsextract_cli.api.vcf_specs.calling import DEEPVARIANT_STEPS
+from wgsextract_cli.api.vcf_specs.calling import DEEPVARIANT_STEPS, VcfDeepvariantParams
 from wgsextract_cli.core import native_deepvariant
 from wgsextract_cli.core.alignment.cram_reference import (
     clear_cram_reference_caches,
     cram_reference_cache,
 )
 from wgsextract_cli.core.alignment.cram_staging import (
+    cram_version,
+    needs_cram30,
     region_intervals,
+    stage_cram30,
 )
 from wgsextract_cli.core.atomic_output import output_publication_scope
 from wgsextract_cli.core.containers import (
@@ -33,8 +37,9 @@ from wgsextract_cli.core.reference_evidence import POLICY_HEADER_KEY, Provenance
 from wgsextract_cli.core.resource_estimates import (
     PostprocessPlan,
 )
+from wgsextract_cli.core.results import warn
 from wgsextract_cli.core.steps import Decision, Step, StepJournal
-from wgsextract_cli.core.utils import WGSExtractError, run_command
+from wgsextract_cli.core.utils import UsageError, WGSExtractError, run_command
 from wgsextract_cli.core.variant_files import ensure_vcf_indexed
 from wgsextract_cli.core.vcf_output import publish_called_vcf
 
@@ -48,6 +53,49 @@ _OOM_ERROR = (
     "so the run was stopped rather than left waiting on the killed worker. "
     "Free memory (close other jobs) or lower --threads, then rerun."
 )
+
+
+def compatibility_staging(
+    params: VcfDeepvariantParams,
+    input_file: str,
+    ref: str,
+    directory: Path,
+    threads: str,
+    region: str | None,
+    *,
+    native: bool,
+) -> Callable[[], str] | None:
+    """Validate direct mode or provide the compatibility stage for these reads."""
+    if params.direct_cram31:
+        if "stage_reads" in (params.force_steps or ()):
+            raise UsageError(
+                "--direct-cram31 has no stage_reads step; force make_examples "
+                "to reread the original CRAM, or omit --direct-cram31 to stage it."
+            )
+        if native:
+            raise UsageError(
+                "wgse-deepvariant already reads CRAM 3.1 directly. "
+                'Omit --direct-cram31, or set deepvariant_native = "off" '
+                "to test a non-native caller."
+            )
+        if cram_version(input_file) != (3, 1):
+            raise UsageError("--direct-cram31 requires a CRAM 3.1 input.")
+        warn(
+            "deepvariant_direct_cram31",
+            "--direct-cram31 bypasses the CRAM 3.0 compatibility copy. "
+            "The default x86-64 DeepVariant 1.10.0 and gh1100-ultima images "
+            "can drop CRAM 3.1 auxiliary tags such as tp:B. Verify your "
+            "caller's own decoder or rerun without this flag to use staging.",
+        )
+        return None
+    if native or not needs_cram30(input_file):
+        return None
+    return partial(
+        stage_cram30, input_file, ref, str(directory), threads, region,
+        tool="DeepVariant",
+        why="DeepVariant's x86-64 images (htslib 1.18 / htscodecs 1.5.1) "
+        "have an SSE4 rANS decoder bug that can fail on valid CRAM 3.1 blocks",
+    )  # fmt: skip
 
 
 def _calling_region(

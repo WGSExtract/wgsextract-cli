@@ -1,0 +1,234 @@
+"""The library as a whole: its entries, each entry's files in display order,
+and the one-row summary of an entry shown in the library table."""
+
+from __future__ import annotations
+
+import os
+from collections.abc import Iterator
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Any
+
+from wgsextract_cli.core.genome_library import GENOME_CONFIG_NAME
+from wgsextract_cli.core.mygenomes.catalog import (
+    SINGLETS_FOLDER,
+    CatalogFile,
+    Entry,
+    library_root,
+    load_entry,
+    path_key,
+)
+from wgsextract_cli.core.mygenomes.files import (
+    BOOKKEEPING,
+    MAIN_ROLES,
+    ROLES,
+    Origin,
+    classify,
+    generated_origin,
+    indexes_of,
+    is_hidden,
+    is_index,
+)
+from wgsextract_cli.core.mygenomes.outputs import RECORD_FOLDERS
+from wgsextract_cli.core.sample_workspace import WORKSPACE_FILE, SampleWorkspace
+
+_MAX_DEPTH = 3
+
+
+def _has_data(folder: Path) -> bool:
+    """Whether an older --genome folder (no catalog yet) holds results itself."""
+    try:
+        return any(
+            p.is_file() and not is_hidden(p) and classify(p)[0] in MAIN_ROLES
+            for p in folder.iterdir()
+        )
+    except OSError:
+        return False
+
+
+def entries(root: Path | None = None) -> list[Entry]:
+    """Every entry: a folder with a catalog (or sample workspace), or an older
+    --genome folder holding results, at most three folders deep."""
+    root = root or library_root()
+    found: list[Entry] = []
+
+    def visit(folder: Path, depth: int) -> None:
+        try:
+            children = sorted(
+                p for p in folder.iterdir() if p.is_dir() and not is_hidden(p)
+            )
+        except OSError:
+            return
+        for child in children:
+            entry_id = child.relative_to(root).as_posix()
+            marked = (child / GENOME_CONFIG_NAME).is_file() or (
+                child / WORKSPACE_FILE
+            ).is_file()
+            if marked or (child.name != SINGLETS_FOLDER and _has_data(child)):
+                found.append(load_entry(child, entry_id))
+            elif depth < _MAX_DEPTH:
+                visit(child, depth + 1)
+
+    if root.is_dir():
+        visit(root, 1)
+    return found
+
+
+@dataclass
+class FileView:
+    """A file of an entry as listed: catalogued, or found in its folder."""
+
+    file: CatalogFile
+    exists: bool
+    in_folder: bool
+    indexes: list[Path]
+
+    def to_json(self) -> dict[str, Any]:
+        f = self.file
+        return {
+            "path": str(f.path),
+            "name": f.path.name,
+            "role": f.role,
+            "origin": f.origin,
+            "size": f.size,
+            "exists": self.exists,
+            "in_entry_folder": self.in_folder,
+            "user_added": f.user,
+            "archive": f.archive,
+            "indexes": [str(p) for p in self.indexes],
+            "stats": f.stats,
+        }
+
+
+def _folder_files(entry: Entry) -> Iterator[Path]:
+    for dirpath, dirnames, filenames in os.walk(entry.folder):
+        dirnames[:] = sorted(
+            d
+            for d in dirnames
+            if not d.startswith(".") and d.lower() not in RECORD_FOLDERS
+        )
+        if (
+            Path(dirpath) != entry.folder
+            and (Path(dirpath) / GENOME_CONFIG_NAME).is_file()
+        ):
+            dirnames[:] = []  # a nested entry's files are its own
+            continue
+        for name in sorted(filenames):
+            path = Path(dirpath) / name
+            if name not in BOOKKEEPING and not is_hidden(path):
+                yield path
+
+
+def entry_files(entry: Entry) -> list[FileView]:
+    """The entry's files: lab originals first, then what was made from them;
+    within each, reads, alignments, variants, raw data, sequences, others."""
+    views: dict[str, FileView] = {}
+    indexes: set[str] = set()
+    for f in entry.files:
+        exists = f.path.is_file()
+        if exists:
+            stat = f.path.stat()
+            f.size = stat.st_size
+        views[path_key(f.path)] = FileView(
+            f, exists, f.path.is_relative_to(entry.folder), []
+        )
+    for path in _folder_files(entry):
+        key = path_key(path)
+        if is_index(path):
+            indexes.add(key)
+        elif key not in views and not entry.is_excluded(path):
+            role, archive = classify(path)
+            # An entry the catalog made holds only outputs; an older --genome
+            # folder may hold the lab's files too.
+            origin: Origin = (
+                "generated" if entry.created or generated_origin(path) else "lab"
+            )
+            made = CatalogFile(
+                path, role, origin, size=path.stat().st_size, archive=archive
+            )
+            views[key] = FileView(made, True, True, [])
+    for view in views.values():
+        view.indexes = _indexes(view.file.path)
+    return sorted(
+        views.values(),
+        key=lambda v: (
+            v.file.origin != "lab",
+            ROLES.index(v.file.role),
+            v.file.path.name.lower(),
+        ),
+    )
+
+
+def _indexes(path: Path) -> list[Path]:
+    return indexes_of(path) if path.is_file() else []
+
+
+def summary(entry: Entry, files: list[FileView] | None = None) -> dict[str, Any]:
+    """The entry's row in the library table."""
+    files = entry_files(entry) if files is None else files
+    present = [v for v in files if v.exists]
+    roles = {role: any(v.file.role == role for v in present) for role in ROLES[:-1]}
+    size = sum(v.file.size or 0 for v in present) + sum(
+        p.stat().st_size for v in present for p in v.indexes
+    )
+    primary = entry.primary
+    return {
+        "id": entry.id,
+        "name": entry.name,
+        "kind": entry.kind,
+        "sample_id": entry.sample_id,
+        "folder": str(entry.folder),
+        "first_tested": entry.first_tested,
+        "sex": _fact(entry, "sex") or _measured(entry, present, "sex"),
+        "build": _build(entry, present),
+        "depth": _measured(entry, present, "depth"),
+        "files": len(present),
+        "missing": sum(not v.exists for v in files),
+        "size": size,
+        "roles": roles,
+        "primary": {key: str(path) for key, path in primary.items()},
+        "microarray": next(
+            (str(v.file.path) for v in present if v.file.role == "microarray"), ""
+        ),
+        "outputs": sum(v.in_folder and v.file.origin == "generated" for v in present),
+    }
+
+
+def _fact(entry: Entry, name: str) -> str:
+    workspace = SampleWorkspace(entry.folder)
+    if not workspace.path.is_file():
+        return ""
+    fact = workspace.fact(name, None)
+    if fact is None:
+        detected = workspace.detected_facts(name)
+        fact = detected[0] if detected else None
+    return str(fact.value) if fact is not None else ""
+
+
+def _measured(entry: Entry, files: list[FileView], key: str) -> str:
+    """A figure ``info`` measured for the entry's primary alignment, else for
+    any of its alignments."""
+    primary = {path_key(p) for p in entry.primary.values()}
+    ranked = sorted(
+        (v for v in files if v.file.stats.get(key) not in (None, "", "Unknown")),
+        key=lambda v: (path_key(v.file.path) not in primary, v.file.origin != "lab"),
+    )
+    return str(ranked[0].file.stats[key]) if ranked else ""
+
+
+def _build(entry: Entry, files: list[FileView]) -> str:
+    """The reference build of the entry's primary alignment (else of any lab
+    alignment or VCF), as recorded when it was catalogued or detected later."""
+    detected = _fact(entry, "build")
+    if detected:
+        return detected
+    primary = {path_key(p) for p in entry.primary.values()}
+    ranked = sorted(
+        (v for v in files if v.file.stats.get("build")),
+        key=lambda v: (
+            path_key(v.file.path) not in primary,
+            v.file.origin != "lab",
+            ROLES.index(v.file.role) if v.file.role in ROLES else 9,
+        ),
+    )
+    return str(ranked[0].file.stats["build"]) if ranked else ""

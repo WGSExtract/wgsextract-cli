@@ -36,7 +36,7 @@ from . import job_paths
 from .conversion_jobs import ConversionJobs
 from .disk_reservations import ReservationLedger, estimate_job_disk
 from .job_admission import job_admission
-from .job_history import JobHistory, Listing, merge_listings
+from .job_history import JobHistory, JobHistoryPolicy, Listing, merge_listings
 from .job_queue import AnalysisBatch, cancel_after_missing_data, publish_batch, pump
 from .job_record import FINISHED, Job, JobSnapshot, read_record, save_record
 from .job_record import job_timestamp as _now
@@ -44,7 +44,15 @@ from .job_record import write_private_json as write_private_json
 from .library_active import SourceStamp, preferred_active_sources, realign_source
 from .operations import REFERENCE_REMOVAL, Operation, RequestError, find
 from .shutdown import ServerShutdown, WorkspaceCleanup
-from .transport import JobDetail, JobError, JobEvent, JobProgress, JobSummary, Status
+from .transport import (
+    JobDetail,
+    JobError,
+    JobEvent,
+    JobHistoryUsage,
+    JobProgress,
+    JobSummary,
+    Status,
+)
 from .worker_process import discard_worker, release_worker, spawn_worker, stop_worker
 
 MAX_FINISHED_JOBS = 128
@@ -82,6 +90,7 @@ class JobManager:
         config_path: Path | None,
         max_jobs: int = 1,
         max_downloads: int = 3,
+        history_policy: JobHistoryPolicy | None = None,
         debug: bool = False,
         default_outdir: str | None = None,
         allowed: Iterable[str | os.PathLike[str]] | None = None,
@@ -128,6 +137,7 @@ class JobManager:
         # disk), in order: kept in memory and retried, never evicted.
         self._unsaved: dict[str, None] = {}
         self._save_requested = False
+        self._prune_blocked: set[str] = set()
         self._writer_closing = False
         self._ephemeral = ephemeral
         self._remove_discovery = remove_discovery
@@ -144,7 +154,12 @@ class JobManager:
             ) from None
         cleaner = None
         try:
-            self.history = JobHistory(directory, self.allowed or ())
+            self.history = JobHistory(
+                directory, self.allowed or (), history_policy or JobHistoryPolicy()
+            )
+            self._prune_requested = not ephemeral and self.history.prune(
+                self._release_history
+            )
             self._writer = threading.Thread(target=self._save_finished, daemon=True)
             self._writer.start()
             self._workspace_cleaner = cleaner = WorkspaceCleanup()
@@ -162,6 +177,9 @@ class JobManager:
         return self.directory / f"{job_id}.log"
 
     # Queries ---------------------------------------------------------------
+
+    def history_usage(self) -> JobHistoryUsage:
+        return self.history.usage()
 
     def get(self, job_id: str) -> JobSnapshot | None:
         job = self._get(job_id)
@@ -188,6 +206,7 @@ class JobManager:
                 self._record_readers[job_id] -= 1
                 if not self._record_readers[job_id]:
                     del self._record_readers[job_id]
+                    self._retry_history(job_id)
                     self._lock.notify_all()
 
     def summaries(self, status: str | None = None) -> list[JobSummary]:
@@ -317,6 +336,7 @@ class JobManager:
             rerun_of=rerun_of,
             approved_download_plan=approved_download_plan,
             batch=batch,
+            batch_member=batch is not None,
         )
         job_paths.require_output_folder(op, job.params, self.default_outdir)
         folders = job_paths.write_folders(op, job.params, self.default_outdir)
@@ -533,6 +553,7 @@ class JobManager:
         except RuntimeError as e:
             del self._active[job.id]
             self._launchers.remove(job.id)
+            self._retry_history(job.id)
             job.started = None
             self._finish(job, "failed", error=f"Could not start the job: {e}")
             return False
@@ -621,6 +642,7 @@ class JobManager:
                             self._complete(job, started, code, result, error)
                         finally:
                             self._launchers.remove(job.id)
+                            self._retry_history(job.id)
                             self._lock.notify_all()
 
     def _follow(
@@ -749,6 +771,7 @@ class JobManager:
             def cleanup_done() -> None:
                 with self._lock:
                     self._finishing.remove(job.id)
+                    self._retry_history(job.id)
                     self._lock.notify_all()
 
             self._workspace_cleaner.put(job.id, workspace.cleanup.close, cleanup_done)
@@ -776,16 +799,50 @@ class JobManager:
         while True:
             with self._lock:
                 self._lock.wait_for(
-                    lambda: self._save_requested or self._writer_closing
+                    lambda: (
+                        self._save_requested
+                        or self._prune_requested
+                        or self._writer_closing
+                    )
                 )
-                if not self._save_requested:
+                if self._writer_closing and not self._save_requested:
                     return
+                saving = self._save_requested
                 self._save_requested = False
-                batch = [self._jobs[job_id] for job_id in self._unsaved]
+                self._prune_requested = False
+                batch = (
+                    [self._jobs[job_id] for job_id in self._unsaved] if saving else []
+                )
             for job in batch:
                 if self.history.save(job):
                     with self._lock:
                         del self._unsaved[job.id]
+                        self._retry_history(job.id)
                         self._finished.append(job.id)
                         if len(self._finished) > MAX_FINISHED_JOBS:
                             del self._jobs[self._finished.popleft()]
+            if not self._ephemeral and self.history.prune(self._release_history):
+                with self._lock:
+                    self._prune_requested = True
+
+    def _retry_history(self, job_id: str) -> None:
+        # A release that races a sweep must leave its request set for the next pass.
+        if job_id in self._prune_blocked:
+            self._prune_blocked.remove(job_id)
+            self._prune_requested = True
+            self._lock.notify_all()
+
+    def _release_history(self, job_id: str, remove_record: bool) -> bool:
+        with self._lock:
+            if (
+                job_id in self._record_readers
+                or job_id in self._launchers
+                or job_id in self._finishing
+                or job_id in self._unsaved
+            ):
+                self._prune_blocked.add(job_id)
+                return False
+            if remove_record and job_id in self._finished:
+                self._finished.remove(job_id)
+                del self._jobs[job_id]
+            return True

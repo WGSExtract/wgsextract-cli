@@ -416,6 +416,11 @@ class Handler(LimitedHandler):
         )
         self._send_json(200, jobs)
 
+    def job_history_usage(
+        self, match: re.Match[str], query: dict[str, list[str]]
+    ) -> None:
+        self._send_json(200, self.server.manager.history_usage())
+
     def get_job(self, match: re.Match[str], query: dict[str, list[str]]) -> None:
         job = self._job(match)
         wait = _wait(query)
@@ -529,6 +534,7 @@ ROUTES: list[tuple[str, re.Pattern[str], Route]] = [
         ("POST", f"/v1/ops/{_OP}", Handler.run_op),
         ("GET", "/v1/jobs", Handler.list_jobs),
         ("POST", job_batch.PATH, job_batch.submit),
+        ("GET", "/v1/job-history", Handler.job_history_usage),
         ("GET", f"/v1/jobs/{_ID}", Handler.get_job),
         ("DELETE", f"/v1/jobs/{_ID}", Handler.cancel_job),
         ("POST", f"/v1/jobs/{_ID}/rerun", Handler.rerun_job),
@@ -663,6 +669,18 @@ def openapi_document(
     paths.update(
         {
             "/v1/jobs": job_api.list_contract(_errors(400, 401, 403)),
+            "/v1/job-history": {
+                "get": {
+                    "operationId": "job_history_usage",
+                    "summary": "Saved job history usage and effective retention policy",
+                    "responses": {
+                        "200": _response(
+                            "Job count, bytes and policy", "JobHistoryUsage"
+                        ),
+                        **_errors(401),
+                    },
+                }
+            },
             "/v1/jobs/{id}": {
                 "parameters": [_JOB_ID],
                 "get": {

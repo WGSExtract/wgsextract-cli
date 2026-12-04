@@ -10,7 +10,7 @@ import { captureKeyedScrollStates, captureScrollState, restoreKeyedScrollStates,
 import { runSetup } from "./operations-setup.js";
 import { waitForSectionSaves } from "./operations-state.js";
 import { runAction } from "./operations-actions.js";
-import { beginActionPrecheckRender, clearActionPrecheckCache, endActionPrecheckRender } from "./operations-data.js";
+import { beginActionPrecheckRender, clearActionPrecheckCache, clearStorageSummaryCache, endActionPrecheckRender } from "./operations-data.js";
 import { finishSplitterDrag, refreshSplitterSizes } from "./splitters.js";
 import { state } from "./state.js";
 import { displayedAppVersion } from "./view/app-version.js";
@@ -25,6 +25,7 @@ import { bindConfirmationFocus, renderConfirmationDialog } from "./view/confirma
 import { renderPage, renderPagePreview } from "./view/page.js";
 import { bindSetupPromptFocus, renderSetupGlobalStatusBar, renderSetupPromptDialog, setupHasNeverRun, setupNeedsAttention, setupPageID } from "./view/setup.js";
 import { renderBundleHeader, renderNavigation, renderUIModeSwitch } from "./view/shell.js";
+import { renderSelectionBadge } from "./view/selection-badge.js";
 import { renderAboutDialog } from "./view/about.js";
 import { revealPathInputEnds } from "./view/path-input.js";
 import type { BundleManifest, ManifestResponse } from "../../../shared/types.js";
@@ -93,6 +94,7 @@ async function bootstrap(locale?: string) {
         await waitForSectionSaves();
         const bundle = await api<ManifestResponse>(`/api/manifest${locale ? `?locale=${encodeURIComponent(locale)}` : ""}`);
         clearActionPrecheckCache();
+        clearStorageSummaryCache();
         setWorkspaceMoveRevision(bundle.workspaceMoveRevision);
         state.setupRevision = bundle.setupRevision ?? 0;
         state.manifest = bundle.manifest;
@@ -230,6 +232,7 @@ function render() {
         ? `<aside class="sidebar">
       <button type="button" class="sidebar-toggle sidebar-toggle-inside" data-sidebar-toggle title="${escapeAttribute(sidebarToggleTitle())}" aria-label="${escapeAttribute(sidebarToggleTitle())}">${renderIcon("sidebar.left", undefined, "◀")}</button>
       ${renderBundleHeader()}
+      ${renderSelectionBadge()}
       ${renderUIModeSwitch()}
       <nav class="page-nav" aria-label="${escapeAttribute(desktopText("desktop.pages"))}">${renderNavigation()}</nav>
     </aside>

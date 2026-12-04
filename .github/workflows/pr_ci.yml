@@ -27,6 +27,7 @@ jobs:
     permissions:
       actions: read
       contents: read
+      pull-requests: read
       statuses: read
     outputs:
       cli: ${{ steps.diff.outputs.cli }}
@@ -88,6 +89,48 @@ jobs:
         with:
           fetch-depth: 0
           persist-credentials: false
+      - name: Read PR metadata
+        id: pr-metadata
+        if: github.event_name == 'merge_group' || github.event.pull_request.user.login == 'theontho'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          mkdir -p out/pr-metadata
+          number=$(env -u GH_TOKEN python3 -m scripts.ci_pr_metadata pr-number "$GITHUB_EVENT_PATH")
+          endpoint="repos/$GITHUB_REPOSITORY/pulls/$number"
+          if [ "$GITHUB_EVENT_NAME" != merge_group ]; then
+            cat > out/pr-metadata/query.graphql <<'GRAPHQL'
+          query($owner: String!, $repo: String!, $number: Int!, $endCursor: String) {
+            repository(owner: $owner, name: $repo) {
+              pullRequest(number: $number) {
+                number headRefOid title body author { login }
+                labels(first: 100) { nodes { name } }
+                commits(first: 100, after: $endCursor) {
+                  totalCount
+                  pageInfo { hasNextPage endCursor }
+                  nodes { commit { oid message } }
+                }
+              }
+            }
+          }
+          GRAPHQL
+            gh api graphql --paginate --slurp \
+              -f owner="${GITHUB_REPOSITORY%/*}" -f repo="${GITHUB_REPOSITORY#*/}" \
+              -F number="$number" -F query=@out/pr-metadata/query.graphql \
+              > out/pr-metadata/pr.json
+          else
+            for delay in 0 1 2; do
+              if [ "$delay" -ne 0 ]; then sleep "$delay"; fi
+              if timeout 10s gh api "$endpoint" --jq '{number, user: (.user | if . == null then null else {login} end)}' > out/pr-metadata/pr.json; then
+                exit 0
+              fi
+            done
+            echo "::error::Could not read queued PR metadata after three attempts"
+            exit 1
+          fi
+      - name: Require clean PR metadata
+        if: steps.pr-metadata.outcome == 'success'
+        run: python3 -m scripts.ci_pr_metadata pull-request "$GITHUB_EVENT_PATH" out/pr-metadata/pr.json
       - name: Route the complete PR diff
         id: diff
         env:

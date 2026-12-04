@@ -5,6 +5,8 @@ from __future__ import annotations
 import json
 import os
 import subprocess
+import sys
+from pathlib import Path
 
 import pytest
 
@@ -15,6 +17,68 @@ from tests.test_ci_changes import (
 from tests.test_ci_changes import (
     workflow_shell as workflow_shell,
 )
+
+
+@LINUX_BASH
+@pytest.mark.parametrize("failures", [2, 3])
+def test_2068_queued_pr_metadata_retries_and_fails_closed(
+    tmp_path: Path, failures: int
+) -> None:
+    event = tmp_path / "event.json"
+    event.write_text(
+        json.dumps(
+            {
+                "merge_group": {
+                    "head_ref": "refs/heads/gh-readonly-queue/main/pr-27-test"
+                }
+            }
+        ),
+        encoding="utf-8",
+    )
+    remaining = tmp_path / "remaining"
+    remaining.write_text(str(failures), encoding="utf-8")
+    gh = tmp_path / "gh"
+    gh.write_text(
+        "#!/usr/bin/env python3\n"
+        "from pathlib import Path\n"
+        "import sys\n"
+        "remaining = Path('remaining')\n"
+        "failures = int(remaining.read_text())\n"
+        "if failures:\n"
+        "    remaining.write_text(str(failures - 1))\n"
+        "    sys.exit(1)\n"
+        'print(\'{"number":27,"user":{"login":"theontho"},"labels":[]}\')\n',
+        encoding="utf-8",
+    )
+    gh.chmod(0o755)
+    result = subprocess.run(
+        ["bash", "-ec", workflow_shell("Read PR metadata")],
+        cwd=tmp_path,
+        env=dict(
+            os.environ,
+            PATH=os.pathsep.join(
+                (str(tmp_path), str(Path(sys.executable).parent), os.environ["PATH"])
+            ),
+            PYTHONPATH=str(Path(__file__).resolve().parents[1]),
+            GITHUB_EVENT_NAME="merge_group",
+            GITHUB_EVENT_PATH=str(event),
+            GITHUB_REPOSITORY="example/repo",
+        ),
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+    )
+    if failures == 2:
+        assert result.returncode == 0, result.stderr
+        assert (
+            json.loads(
+                (tmp_path / "out/pr-metadata/pr.json").read_text(encoding="utf-8")
+            )["number"]
+            == 27
+        )
+    else:
+        assert result.returncode != 0
+        assert "after three attempts" in result.stdout
 
 
 @LINUX_BASH

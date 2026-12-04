@@ -16,7 +16,9 @@ if __package__ in {None, ""}:
 from scripts.ci_certifications import PLATFORMS, required_layers  # noqa: E402
 from scripts.ci_moves import select_moves  # noqa: E402
 from scripts.ci_optional_tools import routed_suites  # noqa: E402
+from scripts.ci_repository_paths import violations  # noqa: E402
 from scripts.ci_select_tests import (  # noqa: E402
+    CI_TESTS,
     SMOKE_TESTS,
     ci_path,
     ci_test_targets,
@@ -240,14 +242,20 @@ def main() -> None:
         [
             "git",
             "diff",
-            "--name-only",
+            "--name-status",
             "--no-renames",
             "-z",
             f"{args.base}...{args.head}",
             "--",
         ]
     )
-    paths = changed.decode().rstrip("\0").split("\0") if changed else []
+    fields = changed.decode().rstrip("\0").split("\0") if changed else []
+    entries = list(zip(fields[::2], fields[1::2], strict=True))
+    paths = [path for _, path in entries]
+    if problems := violations(
+        [path for status, path in entries if status != "D"], CI_TESTS
+    ):
+        parser.exit(1, "\n".join(problems) + "\n")
     selected = routes(paths, draft=args.draft)
     affected_tests = select_tests(paths)
     tests = affected_tests

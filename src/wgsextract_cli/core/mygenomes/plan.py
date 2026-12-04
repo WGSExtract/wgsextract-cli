@@ -1,0 +1,198 @@
+"""Change the library: apply a confirmed scan plan, add or remove files, and
+pick the files ``--genome`` uses. Lab files are only ever referenced; nothing
+here writes beside them, moves or deletes them."""
+
+from __future__ import annotations
+
+import shutil
+from pathlib import Path
+from typing import Any
+
+from wgsextract_cli.core.genome_library import fastq_pairs
+from wgsextract_cli.core.mygenomes.catalog import (
+    CatalogFile,
+    Entry,
+    create_entry,
+    entry,
+    now,
+    path_key,
+)
+from wgsextract_cli.core.mygenomes.facts import file_facts
+from wgsextract_cli.core.mygenomes.files import (
+    ROLES,
+    Role,
+    classify,
+    generated_origin,
+    is_index,
+)
+from wgsextract_cli.core.mygenomes.scan import PLAN_SCHEMA
+from wgsextract_cli.core.utils import UsageError, WGSExtractError
+
+# VCFs that hold only part of the calls: not the entry's main VCF.
+_PARTIAL_VCF = ("cnv", "sv", "indel", "chry", "chrm", "mtdna", "_y.", "_x.", "str")
+
+
+def catalog_file(
+    path: Path, library: Path, *, role: str = "", user: bool = False
+) -> CatalogFile:
+    """A file as catalogued now: its role, origin, size and quick facts."""
+    if not path.is_file():
+        raise WGSExtractError(f"Not a file: {path}")
+    if is_index(path):
+        raise UsageError(f"{path.name} is an index; add the file it indexes instead.")
+    found, archive = classify(path)
+    chosen: Role = next((r for r in ROLES if r == role), found)
+    stat = path.stat()
+    return CatalogFile(
+        path=path.absolute(),
+        role=chosen,
+        origin="generated" if generated_origin(path, library) else "lab",
+        size=stat.st_size,
+        mtime=int(stat.st_mtime),
+        added=now(),
+        user=user,
+        archive=archive,
+        stats=file_facts(path, chosen, archive),
+    )
+
+
+def add_files(target: Entry, files: list[CatalogFile]) -> list[CatalogFile]:
+    """Catalogue files for an entry (those it already has are skipped), and
+    pick its main files where none is chosen yet."""
+    added = []
+    for f in files:
+        if target.find(f.path) is None:
+            target.files.append(f)
+            added.append(f)
+        if f.path.is_relative_to(target.folder):
+            relative = f.path.relative_to(target.folder).as_posix()
+            target.excluded = [p for p in target.excluded if p != relative]
+    choose_primary(target)
+    return added
+
+
+def remove_files(target: Entry, paths: list[Path]) -> list[Path]:
+    """Take files out of an entry. A file inside the entry folder stays on
+    disk, listed as excluded; nothing is deleted."""
+    removed = []
+    for path in paths:
+        f = target.find(path)
+        if f is not None:
+            target.files.remove(f)
+        inside = path.absolute().is_relative_to(target.folder)
+        if inside:
+            target.excluded.append(
+                path.absolute().relative_to(target.folder).as_posix()
+            )
+        if f is not None or inside:
+            removed.append(path)
+        for key, chosen in target.primary.items():
+            if path_key(chosen) == path_key(path):
+                target.set_primary(key, None)
+    choose_primary(target)
+    return removed
+
+
+def _rank_size(f: CatalogFile) -> tuple[bool, bool, int]:
+    return (f.origin != "lab", f.archive, -(f.size or 0))
+
+
+def choose_primary(target: Entry) -> None:
+    """Pick the alignment, VCF and read set ``--genome`` uses, where unset or
+    gone: the lab's own, and of several the largest (the whole genome, not a
+    chrY or mtDNA extract); a VCF of only CNVs, SVs or indels is passed over."""
+    usable = [f for f in target.files if not f.archive and f.path.is_file()]
+    chosen = target.primary
+    if "alignment" not in chosen or not chosen["alignment"].is_file():
+        alignments = sorted(
+            (f for f in usable if f.role == "alignment"), key=_rank_size
+        )
+        target.set_primary("alignment", alignments[0].path if alignments else None)
+    if "vcf" not in chosen or not chosen["vcf"].is_file():
+        vcfs = sorted(
+            (f for f in usable if f.role == "vcf"),
+            key=lambda f: (
+                any(p in f.path.name.lower() for p in _PARTIAL_VCF),
+                *_rank_size(f),
+            ),
+        )
+        target.set_primary("vcf", vcfs[0].path if vcfs else None)
+    if "fastq_r1" not in chosen or not chosen["fastq_r1"].is_file():
+        reads = sorted((f for f in usable if f.role == "fastq"), key=_rank_size)
+        pairs = fastq_pairs([f.path for f in reads])
+        r1, r2 = pairs[0] if pairs else (None, None)
+        target.set_primary("fastq_r1", r1)
+        target.set_primary("fastq_r2", r2)
+
+
+def _plan_files(item: dict[str, Any], library: Path) -> list[CatalogFile]:
+    files = []
+    for listed in item.get("files", []):
+        if not isinstance(listed, dict) or listed.get("include") is False:
+            continue
+        path = Path(str(listed.get("path", ""))).expanduser()
+        if path.is_file():
+            files.append(catalog_file(path, library, role=str(listed.get("role", ""))))
+    return files
+
+
+def apply_plan(plan: dict[str, Any], library: Path) -> list[dict[str, Any]]:
+    """Add what a (possibly edited) scan plan proposes. Each entry or singlet
+    with ``include`` not false is added to ``existing`` (or ``merge_into``)
+    when given, else made as a new entry named ``name``."""
+    if plan.get("schema") != PLAN_SCHEMA:
+        raise UsageError(f"Not a My Genomes plan ({PLAN_SCHEMA}).")
+    done = []
+    for section, kind in (("entries", "genome"), ("singlets", "microarray")):
+        for item in plan.get(section, []):
+            if not isinstance(item, dict) or item.get("include") is False:
+                continue
+            files = _plan_files(item, library)
+            if not files:
+                continue
+            into = str(item.get("merge_into") or item.get("existing") or "")
+            if into:
+                target = entry(into, library)
+                created = False
+            else:
+                target = create_entry(
+                    str(item.get("name") or item.get("sample_id") or "Genome"),
+                    kind,  # type: ignore[arg-type]
+                    library,
+                    sample_id=str(item.get("sample_id") or ""),
+                )
+                created = True
+            added = add_files(target, files)
+            target.save()
+            done.append(
+                {
+                    "id": target.id,
+                    "name": target.name,
+                    "created": created,
+                    "added": [str(f.path) for f in added],
+                }
+            )
+    return done
+
+
+def remove_entry(target: Entry, *, delete_outputs: bool) -> list[str]:
+    """Remove an entry from the library. Its catalog goes; what WGS Extract
+    made in its folder is deleted only with ``delete_outputs``, and an entry
+    whose folder still holds outputs is kept otherwise."""
+    from wgsextract_cli.core.mygenomes.library import entry_files
+
+    inside = [v.file for v in entry_files(target) if v.in_folder]
+    lab = [f.path.name for f in inside if f.origin == "lab"]
+    if lab:
+        raise UsageError(
+            f"{target.folder} holds lab files ({', '.join(lab[:3])}); move them "
+            "out of the library before removing this entry."
+        )
+    outputs = [f.path for f in inside]
+    if outputs and not delete_outputs:
+        raise UsageError(
+            f"{target.folder} holds {len(outputs)} file(s) made for this entry. "
+            "Give --delete-outputs to delete them with the entry, or move them first."
+        )
+    shutil.rmtree(target.folder)
+    return [str(p) for p in outputs]

@@ -6,11 +6,89 @@ import { renderAppUpdateStepStatus } from "./setup-app-update.js";
 import { renderSetupNetworkControls } from "./setup-network.js";
 import { renderDisclosureHeader } from "./section-header.js";
 import { explicitSectionExpansion } from "../section-expansion.js";
-import { formatDurationMs } from "../../../../shared/rendering.js";
+import { configEditorControls, configValueKey, formatDurationMs, formatStorageBytes } from "../../../../shared/rendering.js";
+import { ensureStorageSummary } from "../operations.js";
 import { setupStepsForPlatform } from "../../../../shared/setup-platforms.js";
 import { isSetupStepKind, setupStepKindLabelKeys } from "../../../../shared/setup-step-kinds.js";
 import type { LocalizedOption, SetupRun, SetupStep, SetupStepResult } from "../../../../shared/types.js";
 import { effectiveNetworkMode } from "../../../../shared/network-settings.js";
+
+function renderSettingsStorageBody() {
+  const summary = state.storageSummary;
+  if (!summary) {
+    return `<p class="muted">${escapeHTML(state.loadingStorageSummary ? (state.labels.storageCalculatingLabel ?? "Calculating...") : "—")}</p>`;
+  }
+  const facts = [
+    [state.labels.storageTotalLabel ?? "Total", formatStorageBytes(summary.totalBytes), ""],
+    [state.labels.storageAppDataLabel ?? "GUI App Data", formatStorageBytes(summary.appData.bytes), summary.appData.path],
+    [state.labels.storageRuntimeLabel ?? "Pixi & CLI", formatStorageBytes(summary.runtime.bytes), summary.runtime.path],
+    [state.labels.storageWorkspaceLabel ?? "Users Workspace", formatStorageBytes(summary.workspace.bytes), summary.workspace.path],
+  ];
+  return `<dl class="library-facts">${facts.map(([label, value, folderPath]) => `<div${folderPath ? ` data-tooltip="${escapeAttribute(folderPath)}"` : ""}><dt>${escapeHTML(label)}</dt><dd>${escapeHTML(value)}</dd></div>`).join("")}</dl>`;
+}
+
+/** Updates only the storage summary card and folder size badges in place so focused controls on Settings are never detached. */
+export function syncStorageSummaryInDOM() {
+  if (typeof document === "undefined") return;
+  const body = document.querySelector<HTMLElement>("[data-storage-summary-body]");
+  if (body) {
+    body.innerHTML = renderSettingsStorageBody();
+  }
+  const wsBadge = document.querySelector<HTMLElement>("[data-workspace-storage-size]");
+  if (wsBadge) {
+    const bytes = state.storageSummary?.workspace?.bytes;
+    if (typeof bytes === "number") {
+      wsBadge.textContent = formatStorageBytes(bytes);
+      wsBadge.hidden = false;
+    } else {
+      wsBadge.textContent = "";
+      wsBadge.hidden = true;
+    }
+  }
+  for (const badge of document.querySelectorAll<HTMLElement>("[data-folder-storage-size]")) {
+    const key = badge.dataset.folderStorageSize ?? "";
+    const usage = key ? state.storageSummary?.folders?.[key] : undefined;
+    if (usage) {
+      badge.textContent = formatStorageBytes(usage.bytes);
+      badge.setAttribute("data-tooltip", usage.path);
+      badge.hidden = false;
+    } else {
+      badge.textContent = "";
+      badge.removeAttribute("data-tooltip");
+      badge.hidden = true;
+    }
+  }
+}
+
+export function renderSettingsStorageSection() {
+  ensureStorageSummary(storageSummaryCacheKey(), syncStorageSummaryInDOM);
+  const title = state.labels.storageSummaryTitle ?? "Storage Used";
+  return `
+    <section class="card storage-summary-card">
+      <header class="section-header">
+        <h3>${renderIconTitle(title, "internaldrive", undefined, "💽")}</h3>
+      </header>
+      <div data-storage-summary-body>${renderSettingsStorageBody()}</div>
+    </section>
+  `;
+}
+
+function storageSummaryCacheKey(): string {
+  const entries: [string, string][] = [];
+  for (const control of configEditorControls(state.manifest ?? {})) {
+    for (const setting of control.settings ?? []) {
+      if (setting.kind === "path" && setting.moveContents === true) {
+        const key = setting.key ?? setting.id;
+        const value = String(state.configValues[configValueKey(control, setting)] ?? setting.value ?? "").trim();
+        if (key && value) {
+          entries.push([key, value]);
+        }
+      }
+    }
+  }
+  entries.sort(([a], [b]) => a.localeCompare(b));
+  return JSON.stringify([state.usersWorkspacePath, entries]);
+}
 
 export function renderSetupStatusSection() {
   const steps = setupStepsForPlatform(state.manifest?.setup?.steps ?? []);

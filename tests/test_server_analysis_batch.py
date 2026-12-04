@@ -9,6 +9,7 @@ from tests.htslib_helpers import needs_htslib, sam_to_bam
 from tests.server_helpers import Client, _serve
 from wgsextract_cli.core.config import get_config_path, scoped_config
 from wgsextract_cli.core.utils import run_command
+from wgsextract_cli.server.job_history import JobHistoryPolicy
 
 _WORKER = """
 import json, sys
@@ -80,6 +81,17 @@ def test_2110_analysis_batch_waits_in_server_queue_and_cancels_only_its_pending_
             assert first["error"]["message"] in stopped["error"]["message"]
         _, other = reloaded.request("GET", f"/jobs/{unrelated['id']}?wait=10")
         assert other["status"] == "succeeded"
+
+    # Keep batch receipts addressable even when a restarted server prunes
+    # standalone jobs that did not publish an output.
+    with _serve(tmp_path, [tmp_path], history_policy=JobHistoryPolicy(0, 0)) as client:
+        for job_id, expected in zip(
+            ids, ("failed", "cancelled", "cancelled"), strict=True
+        ):
+            status, member = client.request("GET", f"/jobs/{job_id}")
+            assert status == 200 and member["status"] == expected
+            assert member["error"]["code"] == "public_data_missing"
+        assert client.request("GET", f"/jobs/{unrelated['id']}")[0] == 404
 
 
 def test_2110_analysis_batch_validates_all_input_paths_before_admission(

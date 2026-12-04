@@ -22,6 +22,7 @@ ErrorCode = Literal[
     "index_missing",
     "index_stale",
     "manifest_unreadable",
+    "no_y_chromosome",
     "panel_invalid",
     "public_data_missing",
     "reference_mismatch",

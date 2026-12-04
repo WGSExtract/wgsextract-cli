@@ -23,7 +23,9 @@ The script needs only git (and the Xcode Command Line Tools on macOS). It:
 1. Installs [Pixi](https://pixi.sh) for your user if it's missing. Pixi provides Python and every bioinformatics tool.
 2. Installs the `default` and `dev` Pixi environments exactly as locked in `pixi.lock`. The first run downloads a few GB.
 3. Installs [just](https://just.systems) with `pixi global install just` if it's missing.
-4. Installs the pre-commit hooks (ruff, shellcheck, gitleaks, whitespace).
+4. Installs the pre-commit checks (ruff, shellcheck, gitleaks, whitespace) and
+   the commit-message hook. In an existing checkout, rerun
+   `pixi run pre-commit install` to install both stages.
 5. Runs `wgsextract --version`, `wgsextract deps check` and the quick smoke tests.
 6. Lists anything else worth having: a git identity, the GitHub CLI (`gh`), and an AI coding agent.
 
@@ -496,16 +498,18 @@ other runner-consumed declarations in a shared module, not a dispatch facade.
 ### Python module size ratchet
 
 `pixi run lint` checks Python files under `src/`, `tests/` and `scripts/`.
-New modules must stay at or below 800 physical lines. The desktop app (`gui/`)
-keeps its own policy; generated run outputs, scratch work and environments are
-not scanned.
+More than 800 physical lines triggers a non-blocking `python_size_warning`.
+Review whether the module still has one clear responsibility rather than
+splitting it just to silence the warning. The default hard ceiling is 1,000
+lines for `src/` and `scripts/`, and 1,200 for `tests/`. The desktop app
+(`gui/`) keeps its own policy; generated run outputs, scratch work and
+environments are not scanned.
 
-Existing oversized files have fixed, reviewable ceilings in
-`scripts/python_size_baseline.json`; exceeding one fails with
-`python_size_exceeded`. Split responsibilities rather than add or raise an
-exemption. The initial ceilings include the bounded positive growth already
-present in pinned, open pre-policy PRs, so introducing the guard does not break
-those in-flight changes.
+Larger legacy files retain their per-file ceilings in
+`scripts/python_size_baseline.json`. Exceeding the applicable hard ceiling fails
+with `python_size_exceeded`. Split responsibilities rather than add or raise a
+baseline entry. The remaining entries preserve any headroom already reserved
+for pinned, open pre-policy PRs.
 
 After shortening, splitting or deleting an outlier, run
 `pixi run python scripts/check_python_size.py --refresh` and commit the reduced
@@ -514,13 +518,16 @@ a new megafile or increase a budget, and refuses to write while a new/growing
 module violates its ceiling. Removed files require their obsolete entries to be
 removed (`python_size_stale_baseline`); remove only that entry if other budgets
 still reserve in-flight work. Global refresh also removes exemptions for files
-reduced to 800 lines or less.
+at or below their scope's default hard ceiling.
 Wait for reserved pre-policy versions to land before globally refreshing their
 budgets; individual ceilings may be edited downward in the meantime.
 
-The same guard runs in pre-commit, PR/main lint and exact-head generic
-certification. It uses no network, extra dependencies or environment settings.
-For a separate checkout, use the run-specific `--root`/`--baseline` arguments.
+The same guard runs in pre-commit, PR, merge-group and nightly lint, and
+exact-head generic certification. Before enqueueing, check the prospective
+merged tree for warnings and files close to their hard ceiling; the merge
+group enforces the hard ceilings on the actual merged tree. The checker uses
+no network, extra dependencies or environment settings. To scan a separate
+checkout, use the run-specific `--root`/`--baseline` arguments.
 
 ## Network access in new features
 
@@ -623,7 +630,7 @@ tests never removes their checks from readiness or certification.
 
 ## Make a change with an AI agent
 
-The project is developed with AI coding agents. [AGENTS.md](../AGENTS.md) holds the rules they follow: test and run what they write, run ruff and mypy, keep outputs in `out/` or `tmp/`, keep defaults unchanged.
+Coding agents follow [AGENTS.md](../AGENTS.md).
 
 1. Install an agent, for example GitHub Copilot CLI (`npm install -g @github/copilot`), and start it in the repository: `copilot`.
 2. Pick an issue from the [good first issue](https://github.com/WGSExtract/wgsextract-cli/labels/good%20first%20issue) list and tell the agent the outcome, how to check it, and where to stop. For example:
@@ -633,9 +640,95 @@ The project is developed with AI coding agents. [AGENTS.md](../AGENTS.md) holds 
 3. Review what it did: read the diff (`/diff` in Copilot CLI, or `git diff`), and check that the tests would fail without the change. Run the command yourself on real data when you have it.
 4. Have it push and open the pull request, then watch CI (`gh pr checks --watch`). Paste failures or review comments back to the agent until it's green.
 
-   A job that fails with **Upstream package mirror unreachable** couldn't reach Ubuntu's package mirrors; that is an outage, not your change. Ubuntu packages come through `.github/actions/apt-install`, which tries several official mirrors, gives up within minutes, and installs from its cache when it has one. `rerun_lost_runners.yml` reruns such jobs up to twice, normally recording each request in the current week's pinned **CI flake ledger**. Audit outages are logged without blocking runner recovery. It also recovers lost runners, reports confirmed flaky tests as bugs, and blocks retries matching red main. See [CI failure observation and retries](ci_failures.md) for the policy and the audited landing-script command.
+   For hosted failures, see [CI failure observation and retries](ci_failures.md).
 
 Keep each change small and state how you'll verify it. Most problems show up when the result is checked against real data, not in review.
+
+### Measure agent workflow cost
+
+Run the collector on each host for the same half-open interval. Use local-week
+boundaries with the UTC offset at each endpoint (which can differ across a
+daylight-saving change). Keep the output in the ignored `out/` directory:
+
+```sh
+mkdir -p out/efficiency
+python -m scripts.agent_workflow_usage collect \
+  --start 2026-11-16T00:00:00-08:00 --end 2026-11-23T00:00:00-08:00 \
+  > out/efficiency/host-a.json
+python -m scripts.agent_workflow_usage summarize \
+  out/efficiency/host-a.json out/efficiency/host-b.json
+```
+
+`summarize` uses `gh` to ask GitHub for **all** repository PRs merged in the
+collections' window, including PRs by other people and merges to feature
+branches. It sends only the repository and time bounds. To summarize offline,
+pass `--merges` with a previously verified count for those exact bounds.
+`collect` is always offline and reads retained Copilot CLI SQLite accounting,
+not prompts or transcripts. Tokens include cached prompt plus output; root
+and subagent are role proxies. The token total sums the available counts.
+The token rate is `null` if any call in that role lacks a prompt or output
+count; the summary reports both missing counts. Record missing hosts or days
+rather than treating missing records as zero activity.
+
+#### Operational metrics for the same Pacific week
+
+The usage script measures AIU, tokens, and prompt sizes only. The normal
+`pr-coord --project wgsextract-cli report` uses UTC weeks. To get the
+coordinator's operational metrics on the same Pacific bounds, call its
+collectors directly from a configured installation (using `pr-coord`'s
+Python). Run once on the controller with `mode=github` for review-round and
+superseded-workflow metrics, and on each measured host with `mode=polling` for
+local foreground polling tool-hours. Only the GitHub mode makes API requests.
+
+```sh
+mkdir -p out/efficiency
+mode=github
+start=2026-11-16T00:00:00-08:00
+end=2026-11-23T00:00:00-08:00
+python - "$mode" "$start" "$end" > "out/efficiency/pacific-$mode.json" <<'PY'
+import json
+import shutil
+import sys
+from datetime import datetime
+from pathlib import Path
+
+mode, start, end = sys.argv[1:]
+lo, hi = (int(datetime.fromisoformat(bound).timestamp()) for bound in (start, end))
+tool = shutil.which("pr-coord")
+if tool is None:
+    raise SystemExit("pr-coord is not installed")
+sys.path.insert(0, str(Path(tool).resolve().parent))
+from efficiency_github import GitHub
+from efficiency_local import certification, sessions
+from runtime import Project
+
+project = Project("wgsextract-cli", required=True)
+if mode == "github":
+    markers = set(project.get("certification", "busy_markers", [])) | {
+        "No available certification host", " is held by ",
+    }
+    certs, _, _ = certification(project.data / "logs", lo, hi, markers)
+    metrics = GitHub(project).collect(lo, hi, certs)
+    keys = ("merged_prs", "review_rounds_p50", "review_rounds_p90", "superseded_hosted_runs")
+    notes = []
+elif mode == "polling":
+    metrics, notes = sessions(project, lo, hi)
+    keys = ("polling_hours",)
+else:
+    raise SystemExit("use github or polling")
+print(json.dumps({"metrics": {key: metrics.get(key) for key in keys}, "notes": notes}))
+PY
+```
+
+Use the same `start` and exclusive `end` as the usage collections. The polling
+collector reads retained local tool execution events and clips completed spans
+to the interval. Keep the checkout and any repository aliases configured on
+each host. Save each host's result separately and sum the observed tool-hours
+(they can overlap); report missing traces as missing. For the per-100-merge
+rates, multiply the polling hours and the superseded hosted-run count by 100
+and divide each by the all-repository merge count from `summarize` (leave the
+rates unavailable if no PRs merged). Review percentiles include merged PRs
+with no Copilot review.
 
 ## Retire stale agent worktrees
 

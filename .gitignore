@@ -13,6 +13,7 @@ reference/
 !src/wgsextract_cli/assets/reference/
 genomes/
 mygenomes/
+!src/wgsextract_cli/core/mygenomes/
 datasets/
 /state/
 .tmp_home/

@@ -4,7 +4,9 @@ A lab delivers primary files: a BAM or CRAM, FASTQs, VCFs or a raw microarray
 file, maybe with their indexes. The folder holding them is the lab's results
 and is treated as immutable: outputs go to a ``WGSEv6/`` folder inside it, so
 the original folder and its ``WGSEv6/`` together are the person's genome file
-set. An input already in a ``WGSEv6/`` folder (or the ``wgse/`` folder of
+set. An input that belongs to a My Genomes entry has its outputs written to
+the entry's folder instead (core/mygenomes/outputs.py). An input already in a
+``WGSEv6/`` folder (or the ``wgse/`` folder of
 releases up to v0.8.8) was made by this tool, and further outputs go beside it.
 
 Only an index that must sit beside its file (.bai, .crai, .tbi, ...) is ever
@@ -94,12 +96,18 @@ def primary_input(values: Iterable[object]) -> Path | None:
 
 
 def default_output_directory(values: Iterable[object]) -> Path | None:
-    """``WGSEv6/`` beside the primary input, or the input's own folder when it
-    already is an output folder (``WGSEv6/``, or an older ``wgse/``); None when
-    the command reads no primary file (it then keeps its own default)."""
+    """The folder of the My Genomes entry the primary input belongs to;
+    else ``WGSEv6/`` beside the primary input, or the input's own folder when
+    it already is an output folder (``WGSEv6/``, or an older ``wgse/``); None
+    when the command reads no primary file (it then keeps its own default)."""
     source = primary_input(values)
     if source is None:
         return None
+    from wgsextract_cli.core.mygenomes.outputs import entry_output_folder
+
+    entry_folder = entry_output_folder(source)
+    if entry_folder is not None:
+        return entry_folder
     folder = source.parent
     return folder if folder.name.lower() in _OUTPUT_FOLDERS else folder / OUTPUT_FOLDER
 

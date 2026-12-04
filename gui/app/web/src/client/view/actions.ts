@@ -50,6 +50,7 @@ export function renderActions(
   invocations: ActionInvocations = new Map(),
   unavailable?: string,
   hoistPrechecks = false,
+  hideInlineStatus = false,
 ) {
   const resolvedContext = contextWithFileState(context);
   // A checkbox-selecting action (Select all, Deselect all, Recommended) sits on the button line of the action before it.
@@ -104,7 +105,7 @@ export function renderActions(
       invocations.set(key, { action, reference, context: resolvedContext });
       const badge = state.manifest?.id === "wgs-extract" ? renderCertificationBadge(action, JSON.stringify(noticeKey), state.uiMode, state.labels.certificationStrings) : undefined;
       const status = disabledText ?? (isLoadingPrecheck ? state.labels.refreshingTitle : "");
-      const showStatus = disabledText && disabledText !== precheck?.message;
+      const showStatus = !hideInlineStatus && Boolean(disabledText) && disabledText !== precheck?.message;
       const statusID = status ? `action-status-${key}` : "";
       const badgeID = badge ? `action-certification-${key}` : "";
       const describedBy = [statusID, badgeID].filter(Boolean).join(" ");
