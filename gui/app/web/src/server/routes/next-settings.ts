@@ -1,11 +1,13 @@
-import { randomUUID } from "node:crypto";
+import path from "node:path";
+import { displayWorkspacePath, type WorkspaceRoots } from "../../../../shared/workspace-paths.js";
 import { loadBundleState } from "../bundle-state.js";
 import { bootstrapConfigFiles } from "../config-bootstrap.js";
 import { initialConfigFilePaths, loadConfigAtPath, saveConfigAtPath } from "../config-store.js";
 import { HttpError } from "../errors.js";
-import { followJob, getJob, startJob } from "../job-server-client.js";
 import { findConfigEditorControl } from "../manifest-lookup.js";
 import { readNetworkSettings } from "../network-settings.js";
+import { changeAllowedRoots, readAllowedRoots } from "../next-allowed-roots.js";
+import { checkNextTools } from "../next-tool-check.js";
 import { configPath } from "../paths.js";
 import { requestObject } from "../request-bodies.js";
 import { realPathAllowingMissing } from "../settings-lock.js";
@@ -15,16 +17,64 @@ import type { PostRoutes, RequestHandlerContext, RequestRoute } from "./context.
 import { jsonRoute } from "./json.js";
 import { withCurrentWorkspace } from "./workspace.js";
 
-const editable = ["output_directory", "temp_directory", "keep_awake"] as const;
+const editable = ["output_directory", "temp_directory", "keep_awake", "server_max_jobs"] as const;
 
-function desktopValues(values: Readonly<Record<string, unknown>>) {
-    return Object.fromEntries(editable.map((key) => [key, values[key]]));
+function desktopValues(values: Readonly<Record<string, unknown>>, roots: WorkspaceRoots) {
+    return Object.fromEntries(editable.filter((key) => Object.hasOwn(values, key)).map((key) => {
+        const value = values[key];
+        return [key, typeof value === "string" ? displayWorkspacePath(value, roots) : value];
+    }));
 }
 
 export function nextSettingsRoutes(context: RequestHandlerContext): PostRoutes {
+    const rootsNeedingRestart = new WeakSet<NonNullable<RequestHandlerContext["jobServer"]>>();
+
     function settingsControl() {
         if (context.manifest.id !== "wgs-extract") throw new HttpError(404, "Not found");
         return findConfigEditorControl(context.manifest, "wgs_settings");
+    }
+
+    function usesWorkspaceConfig(config: string) {
+        return config === path.join(usersWorkspaceFor(context.bundleRoot), "config.toml");
+    }
+
+    function workspaceRoots() {
+        return { users: usersWorkspaceFor(context.bundleRoot), bundle: context.bundleRoot };
+    }
+
+    function folderPermissions(roots: string[], server: NonNullable<RequestHandlerContext["jobServer"]>) {
+        const paths = workspaceRoots();
+        return {
+            allowedRoots: roots,
+            allowedRootLabels: roots.map((root) => displayWorkspacePath(root, paths)),
+            rootsRestartRequired: rootsNeedingRestart.has(server),
+        };
+    }
+
+    async function activePath() {
+        const control = settingsControl();
+        const state = await loadBundleState(context.bundleRoot);
+        return configPath(control, state.configFilePaths[control.id], context.bundleRoot);
+    }
+
+    function controlFor(config: string) {
+        const control = settingsControl();
+        // The bundle's CLI wrapper launches the scheduler with the users workspace config.
+        if (!context.jobServer || !usesWorkspaceConfig(config)) return control;
+        return { ...control, settings: [...control.settings ?? [], { id: "server_max_jobs", value: 1 }] };
+    }
+
+    async function checkedTarget(body: Readonly<Record<string, unknown>>) {
+        const path = await activePath();
+        const target = await realPathAllowingMissing(path);
+        const stale = () => new HttpError(409, "The active settings file has changed");
+        if (body.path !== path || body.target !== target) throw stale();
+        return {
+            path, target,
+            check: async (lockedTarget: string) => {
+                if (lockedTarget !== target || await activePath() !== path || await realPathAllowingMissing(path) !== target) throw stale();
+            },
+        };
     }
 
     function withSettingsReady(route: RequestRoute): RequestRoute {
@@ -50,16 +100,17 @@ export function nextSettingsRoutes(context: RequestHandlerContext): PostRoutes {
             const state = await loadBundleState(context.bundleRoot);
             const path = configPath(control, state.configFilePaths[control.id], context.bundleRoot);
             const target = await realPathAllowingMissing(path);
-            const config = await loadConfigAtPath(control, target);
+            const config = await loadConfigAtPath(controlFor(path), target);
+            const roots = workspaceRoots();
             return {
                 path,
                 target,
-                values: desktopValues(config.values),
-                workspace: usersWorkspaceFor(context.bundleRoot),
-                bundleWorkspace: context.bundleRoot,
-                setup: state.setupRun?.status ?? "not_run",
-                setupSizeGB: context.manifest.setup?.initialInstallSizeGB,
-                setupRevision: context.setupRevision ?? 0,
+                displayPath: displayWorkspacePath(path, roots),
+                values: desktopValues(config.values, roots),
+                workspace: roots.users,
+                bundleWorkspace: roots.bundle,
+                ...(context.jobServer && usesWorkspaceConfig(path)
+                    ? folderPermissions(await readAllowedRoots(target), context.jobServer) : {}),
                 workspaceRevision: context.workspaceMoveRevision,
                 appVersion: context.appVersion,
                 ui: await savedAppUI(),
@@ -68,39 +119,37 @@ export function nextSettingsRoutes(context: RequestHandlerContext): PostRoutes {
             };
         })),
         "/api/next/settings/save": withSettingsReady(jsonRoute(context, async (body) => {
-            const control = settingsControl();
             const values = requestObject(body.values, "values");
+            const { path, target, check } = await checkedTarget(body);
+            const nextControl = controlFor(path);
             if (Object.entries(values).some(([key, value]) => !editable.some((allowed) => allowed === key)
-                || (key === "keep_awake" ? typeof value !== "boolean" : typeof value !== "string"))) {
+                || !nextControl.settings?.some((setting) => (setting.key ?? setting.id) === key)
+                || !validValue(key, value))) {
                 throw new HttpError(400, "Invalid settings");
             }
-            const activePath = async () => {
-                const state = await loadBundleState(context.bundleRoot);
-                return configPath(control, state.configFilePaths[control.id], context.bundleRoot);
-            };
-            const path = await activePath();
-            const target = await realPathAllowingMissing(path);
-            const stale = () => new HttpError(409, "The active settings file has changed");
-            if (body.path !== path || body.target !== target) throw stale();
             if (Object.keys(values).length) {
-                await saveConfigAtPath(control, path, values, context.bundleRoot, async (lockedTarget) => {
-                    if (lockedTarget !== target || await activePath() !== path || await realPathAllowingMissing(path) !== target) throw stale();
-                });
+                await saveConfigAtPath(nextControl, path, values, context.bundleRoot, check);
             }
-            const config = await loadConfigAtPath(control, target);
-            return { values: desktopValues(config.values) };
+            const config = await loadConfigAtPath(nextControl, target);
+            return { values: desktopValues(config.values, workspaceRoots()) };
+        })),
+        "/api/next/settings/allowed-roots": withSettingsReady(jsonRoute(context, async (body) => {
+            const { path, check } = await checkedTarget(body);
+            const server = context.jobServer;
+            if (!server || !usesWorkspaceConfig(path)) throw new HttpError(409, "allowedRootsUnavailable");
+            const { roots, changed } = await changeAllowedRoots(path, body.expected, body.action, body.folder, check);
+            if (changed) rootsNeedingRestart.add(server);
+            return folderPermissions(roots, server);
         })),
         "/api/next/tools": jsonRoute(context, async () => {
             settingsControl();
-            const address = await context.jobServer?.address();
-            if (!address) throw new HttpError(503, "CLI runtime is unavailable");
-            const started = await startJob(address, address.clientJobIDs ? randomUUID() : null, "deps/list", { network: "off" });
-            if (started.kind !== "accepted") throw new HttpError(503, "Could not start the offline tool check");
-            const signal = AbortSignal.timeout(45_000);
-            await followJob(address, started.job.id, () => {}, signal);
-            const job = await getJob(address, started.job.id, signal);
-            if (job.status !== "succeeded") throw new HttpError(503, "The offline tool check did not finish");
-            return job.result;
+            return checkNextTools(context.jobServer);
         }),
     };
+}
+
+function validValue(key: string, value: unknown) {
+    if (key === "keep_awake") return typeof value === "boolean";
+    if (key === "server_max_jobs") return typeof value === "number" && Number.isSafeInteger(value) && value >= 1;
+    return typeof value === "string";
 }

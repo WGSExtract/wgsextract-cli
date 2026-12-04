@@ -73,7 +73,6 @@ export interface Job {
   output_count?: number;
   rerun_of?: string;
   result?: {
-    inputs?: { path: string; role?: string }[];
     outputs?: JobOutput[];
     warnings?: Diagnostic[];
     error?: Diagnostic;
@@ -167,7 +166,7 @@ export function createJobsApi(demo: boolean, getToken: () => string) {
     async get(id: string, signal: AbortSignal): Promise<Job> {
       return (await send(path(id) + (demo ? "" : "?connect=1"), "GET", signal)).json();
     },
-    async outputs(id: string, signal: AbortSignal): Promise<{ files: SavedOutput[] }> {
+    async outputs(id: string, signal: AbortSignal): Promise<{ files: SavedOutput[]; source?: string }> {
       return (await send(`${path(id)}/outputs`, "GET", signal)).json();
     },
     async provenance(id: string, signal: AbortSignal): Promise<JobProvenance | null> {

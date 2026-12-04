@@ -16,7 +16,6 @@
   import StatesPage from "./jobs/StatesPage.svelte";
   import { statesText } from "./jobs/states.ts";
   import { active, createJobsApi, type Job } from "./jobs/api.ts";
-  import { exportSource } from "./jobs/result-details.ts";
   import { createJobsStore } from "./jobs/store.svelte.ts";
   import { jobsText } from "./jobs/text.ts";
   import ToolsPage from "./tools/ToolsPage.svelte";
@@ -35,7 +34,7 @@
   import Desktop from "./settings/Desktop.svelte";
   import Setup from "./settings/Setup.svelte";
   import Tools from "./settings/Tools.svelte";
-  import { desktop, desktopToken, runSetup, type DesktopSettings, type Theme } from "./settings/api.ts";
+  import { desktop, desktopToken, type DesktopSettings, type Theme } from "./settings/api.ts";
   import { settingsText } from "./settings/strings.ts";
   import "./settings/utility.css";
 
@@ -64,17 +63,13 @@
   let loadState: "loading" | "error" | "unavailable" | "ready" = $state("loading");
   let desktopSettings = $state<DesktopSettings>();
   let desktopError = $state(false);
-  let installing = $state(false);
-  let installError = $state(false);
-  let installStep = $state("");
   let updateError = $state(false);
   let main: HTMLElement;
   const watchers = new SvelteMap<string, () => void>();
   const dnaSubmissions = new SvelteMap<string, DnaSubmission>();
   const dnaSources = new SvelteMap<string, string>();
 
-  function prepareNewExport(job: Job, person?: Person) {
-    const source = exportSource(job);
+  function prepareNewExport(job: Job, source?: string, person?: Person) {
     if (!source || !localPath(source) || !acceptsDna(source)) return;
     if (person && !person.files.some((file) => dnaSourcePath(file) === source && file.status === "ready")) return;
     dnaSources.set(person ? `dna-test/${encodeURIComponent(person.id)}` : "dna-test", source);
@@ -190,19 +185,6 @@
 
   function patchDesktop(patch: Partial<DesktopSettings>) {
     if (desktopSettings) desktopSettings = { ...desktopSettings, ...patch };
-  }
-
-  async function install() {
-    if (!desktopSettings || installing) return;
-    installing = true;
-    installError = false;
-    installStep = "";
-    try { await runSetup(desktopSettings, (label) => { installStep = label; }, scope.signal); }
-    catch { if (!scope.signal.aborted) installError = true; }
-    finally {
-      if (!scope.signal.aborted) await loadDesktop();
-      installing = false;
-    }
   }
 
   async function load(showLoading = true) {
@@ -432,10 +414,10 @@
         <a href="#install">{settingsText.tools}</a>
       {:else if desktopSettings}
         {#if route === "setup"}
-            <Setup settings={desktopSettings} changed={patchDesktop} {install} busy={installing} error={installError} step={installStep} />
+            <Setup settings={desktopSettings} changed={patchDesktop} />
         {:else}
             {#key JSON.stringify([desktopSettings.path, desktopSettings.target])}
-              <Desktop settings={desktopSettings} changed={patchDesktop} {installing} />
+              <Desktop settings={desktopSettings} changed={patchDesktop} />
             {/key}
         {/if}
       {:else if desktopError}
@@ -490,12 +472,10 @@
         <p role="status">{text.loading}</p>
       {:else if loadState === "unavailable"}
         <p>{text.installed}</p>
-        {#if installing}<p>{settingsText.classicAfterSetup}</p>
-        {:else if !demo}<a class="primary classic" href="/classic/">{text.classic}</a>{/if}
+        {#if !demo}<a class="primary classic" href="/classic/">{text.classic}</a>{/if}
       {:else if loadState === "error"}
         <p role="alert">{text.failed}</p><button type="button" onclick={() => load()}>{text.retry}</button>
-        {#if installing}<p>{settingsText.classicAfterSetup}</p>
-        {:else if !demo}<a class="primary classic" href="/classic/">{text.classic}</a>{/if}
+        {#if !demo}<a class="primary classic" href="/classic/">{text.classic}</a>{/if}
       {:else if route.startsWith("person/") && !selection}
         <p>{text.personUnavailable}</p><a class="back" href="#library">{text.allPeople}</a>
       {:else}

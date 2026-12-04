@@ -114,7 +114,8 @@ test("#1992: a saved export reloads with its person, recorded formats and scoped
   await page.route("**/api/next/jobs?*", (route) => route.fulfill({ json: { jobs: [job] } }));
   await page.route("**/api/next/jobs/saved-export?connect=1", (route) => route.fulfill({ json: job }));
   let state = "available";
-  await page.route("**/api/next/jobs/saved-export/outputs", (route) => route.fulfill({ json: { files: [
+  let verified = source;
+  await page.route("**/api/next/jobs/saved-export/outputs", (route) => route.fulfill({ json: { source: verified, files: [
     { name: "kit.zip", role: "combined_kit", receipt: "fixture-receipt", state },
     { name: "kit_MyHeritage.csv.gz", role: "vendor_kit", format: "MyHeritage_V2", state: "available" },
     { name: "not-a-kit_MyHeritage.txt", role: "diagnostics", state: "available" },
@@ -147,7 +148,76 @@ test("#1992: a saved export reloads with its person, recorded formats and scoped
   assert.equal(await instructions.getByRole("heading", { name: "GEDmatch" }).count(), 0);
   await page.getByRole("link", { name: "Make files for another site" }).click();
   assert.equal(await page.getByRole("combobox", { name: "Made from" }).inputValue(), source);
+  verified = undefined;
+  await page.goto(`${url}/next/#jobs/saved-export`);
+  await page.getByText("Moved or deleted").waitFor();
+  await page.getByRole("heading", { name: "DNA-test files are ready", exact: true }).waitFor();
+  assert.equal(await page.getByRole("link", { name: "Back to Ada" }).count(), 0);
+  assert.equal(await page.getByRole("link", { name: "Make files for another site" }).getAttribute("href"), "#dna-test");
   assert.deepEqual(outbound, []);
+});
+
+test("#2053: the Jobs timeline keeps later polled steps and ignores a slow stale snapshot", { timeout: 30_000 }, async (t) => {
+  const { page, url } = await openBrowser(t);
+  await page.clock.install();
+  const original = {
+    id: "realign-fixture", op: "realign", status: "running", created: "2026-01-01",
+    progress: { step: "extract", step_status: "running" }, output_count: 0,
+  };
+  let jobs = [original];
+  let holdNext = false;
+  const streamOpened = Promise.withResolvers();
+  const snapshotStarted = Promise.withResolvers();
+  const releaseSnapshot = Promise.withResolvers();
+  const releaseStream = Promise.withResolvers();
+  t.after(() => { releaseStream.resolve(); releaseSnapshot.resolve(); });
+  await page.route("**/v1/jobs?detail=1", async (route) => {
+    const snapshot = jobs;
+    if (holdNext) {
+      holdNext = false;
+      snapshotStarted.resolve();
+      await releaseSnapshot.promise;
+    }
+    return route.fulfill({ json: { jobs: snapshot } });
+  });
+  const events = "**/v1/jobs/realign-fixture/events";
+  await page.route(events, (route) => route.fulfill({ contentType: "text/event-stream", body: "" }));
+  await page.route(events, async (route) => {
+    streamOpened.resolve();
+    await releaseStream.promise;
+    return route.fulfill({
+      contentType: "text/event-stream",
+      body: 'id: 5\nevent: progress\ndata: {"step":"extract","step_status":"succeeded"}\n\n',
+    });
+  }, { times: 1 });
+  await page.goto(`${url}/next/#jobs`);
+  const timeline = page.getByRole("list", { name: "Reported steps for Realign genome" });
+  await timeline.getByText("· Started", { exact: true }).waitFor();
+  await streamOpened.promise;
+  jobs = [original, { id: "queued", op: "bam/sort", status: "queued", created: "2026-01-01" }];
+  holdNext = true;
+  await page.clock.fastForward(5000);
+  await snapshotStarted.promise;
+  releaseStream.resolve();
+  await timeline.getByText("· Done", { exact: true }).waitFor();
+  jobs = [{ ...original, progress: { step: "extract", step_status: "succeeded" } }];
+  releaseSnapshot.resolve();
+  await page.getByRole("region", { name: "Queued", exact: true }).getByText("Sort alignment", { exact: true }).waitFor();
+  assert.equal(await timeline.getByText("· Started", { exact: true }).count(), 0);
+
+  jobs = [{ ...original, progress: { step: "align", step_status: "succeeded" } }];
+  await page.getByRole("link", { name: "Review states" }).click();
+  await page.getByRole("region", { name: "Job list" }).getByText("1 job reported", { exact: true }).waitFor();
+  jobs = [{ ...original, status: "succeeded", progress: { step: "index", step_status: "succeeded" } }];
+  await page.getByRole("button", { name: "Refresh states" }).click();
+  await page.getByRole("region", { name: "Results", exact: true })
+    .getByRole("link", { name: "View result for Realign genome" }).waitFor();
+  await page.getByRole("navigation").getByRole("link", { name: /^Jobs/ }).click();
+  const completed = page.getByRole("region", { name: "History" }).getByRole("list", { name: "Reported steps for Realign genome" });
+  await completed.waitFor();
+  assert.deepEqual((await completed.getByRole("listitem").allTextContents()).map((line) => line.trim()), [
+    "Extract reads · Done", "Align reads · Done", "Index alignment · Done",
+  ]);
 });
 
 test("#2053: a rejected resend permits another folder with the same ID and keeps the original in History", { timeout: 30_000 }, async (t) => {
@@ -179,7 +249,8 @@ test("#2053: a rejected resend permits another folder with the same ID and keeps
     jobs = [original, replacement];
     return route.fulfill({ status: 202, json: replacement });
   });
-  await page.route("**/api/next/jobs/*?connect=1", (route) => route.fulfill({ status: 404, json: { error: { code: "unknown_job" } } }));
+  await page.route("**/api/next/jobs/*?connect=1", (route) => route.request().url().includes("/jobs/original?")
+    ? route.fulfill({ json: original }) : route.fulfill({ status: 404, json: { error: { code: "unknown_job" } } }));
   await page.route("**/v1/jobs/original/alternate-output?check=1", (route) => {
     const rejected = route.request().postDataJSON().outdir === "/fixtures/still-full";
     return route.fulfill({ json: {
@@ -198,7 +269,9 @@ test("#2053: a rejected resend permits another folder with the same ID and keeps
   await recovery.getByRole("button", { name: "Check folder" }).click();
   await recovery.getByRole("button", { name: "Start offline in this folder" }).click();
   await recovery.getByText("Starting job…").waitFor();
-  await page.getByRole("link", { name: "Review states" }).click();
+  await page.getByRole("link", { name: "View result" }).click();
+  await page.getByText(/Check the alternate output attempt/).waitFor();
+  assert.equal(await page.getByRole("button", { name: "Run again offline" }).isDisabled(), true);
   await recovery.waitFor({ state: "hidden" });
   release.resolve();
   await page.getByRole("navigation").getByRole("link", { name: /^Jobs/ }).click();

@@ -18,13 +18,13 @@ export function jobTitle(job: Job, person?: string) {
   return person ? `${task} for ${person}` : task;
 }
 
-export function jobOwners(people: readonly Person[]) {
+export function jobOwners(people: readonly Person[], includeProvisional = true) {
   const files = new Map(people.flatMap((person) => person.files.map(({ id }) => [id, person] as const)));
   const owners = new Map<string, Person | undefined>();
   for (const person of people) {
     for (const { job, status, source_ids } of person.files) {
       if (!job) continue;
-      const source = source_ids?.length ? files.get(source_ids[0]) : status === "being_made" ? person : undefined;
+      const source = source_ids?.length ? files.get(source_ids[0]) : includeProvisional && status === "being_made" ? person : undefined;
       if (!source || source_ids?.some((id) => files.get(id)?.id !== source.id)) continue;
       if (!owners.has(job)) owners.set(job, source);
       else if (owners.get(job)?.id !== source.id) owners.set(job, undefined);
@@ -38,13 +38,14 @@ export function jobPeople(people: readonly Person[]) {
 }
 
 export type Step = { name: string; status: NonNullable<Progress["step_status"]> };
+export type ObservedStep = Step & { revision: number };
 
-export function rememberStep(steps: readonly Step[], progress?: Progress): readonly Step[] {
+export function rememberStep(steps: readonly ObservedStep[], progress: Progress | undefined, revision: number): readonly ObservedStep[] {
   if (!progress?.step || !progress.step_status) return steps;
   const index = steps.findIndex(({ name }) => name === progress.step);
-  const step = { name: progress.step, status: progress.step_status };
+  const step = { name: progress.step, status: progress.step_status, revision };
   if (index < 0) return [...steps, step].slice(-50);
-  if (steps[index].status === step.status) return steps;
+  if (steps[index].revision >= revision) return steps;
   return steps.map((previous, i) => i === index ? step : previous);
 }
 

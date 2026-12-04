@@ -6,7 +6,9 @@
   import { listedFile, resultError } from "./result-details.ts";
   import { jobsText as text } from "./text.ts";
 
-  let { job, api, demo }: { job: Job; api: JobsApi; demo: boolean } = $props();
+  let { job, api, demo, source = $bindable() }: {
+    job: Job; api: JobsApi; demo: boolean; source?: string;
+  } = $props();
   const recorded = $derived((job.result?.outputs ?? []).map(listedFile));
   let checked = $state<SavedOutput[]>();
   const files = $derived(checked ?? recorded);
@@ -26,13 +28,16 @@
 
   $effect(() => {
     const target = job.id;
-    const hasFiles = recorded.length > 0;
-    if (revision < 0 || !hasFiles || demo) return;
+    if (revision < 0 || demo || (recorded.length === 0 && job.op !== "microarray")) return;
     const controller = scope = new AbortController();
     checked = undefined;
+    source = undefined;
     problem = "";
     void api.outputs(target, controller.signal).then((value) => {
-      if (!controller.signal.aborted) checked = value.files;
+      if (!controller.signal.aborted) {
+        checked = value.files;
+        source = value.source;
+      }
     }).catch((failure: unknown) => {
       if (!controller.signal.aborted) problem = resultError(failure instanceof JobRequestError ? failure.status : undefined);
     });

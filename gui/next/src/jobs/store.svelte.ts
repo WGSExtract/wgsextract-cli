@@ -1,6 +1,6 @@
 import { SvelteMap, SvelteSet } from "svelte/reactivity";
 import { active, type Job, type JobsApi, type ProgressUpdate } from "./api.ts";
-import { rememberStep, type Step } from "./details.ts";
+import { rememberStep, type ObservedStep } from "./details.ts";
 
 export interface AlternateAttempt {
   id: string;
@@ -16,8 +16,7 @@ export function createJobsStore(api: JobsApi) {
   const updates = new SvelteMap<string, ProgressUpdate>();
   const streams = new SvelteMap<string, AbortController>();
   const last = new SvelteMap<string, number>();
-  const steps = new SvelteMap<string, readonly Step[]>();
-  const polledSteps = new SvelteMap<string, readonly Step[]>();
+  const steps = new SvelteMap<string, readonly ObservedStep[]>();
   const unconfirmed = new SvelteMap<string, Set<string>>();
   const alternateAttempts = new SvelteMap<string, AlternateAttempt>();
   const scope = new AbortController();
@@ -28,17 +27,23 @@ export function createJobsStore(api: JobsApi) {
   let pending: Promise<void> | undefined;
   let timer: ReturnType<typeof setInterval> | undefined;
   let tracking = false;
+  let revision = 0;
+
+  function recordStep(id: string, progress: Job["progress"], observedAt: number) {
+    const history = steps.get(id) ?? [];
+    const next = rememberStep(history, progress, observedAt);
+    if (next !== history) steps.set(id, next);
+  }
 
   function follow(id: string) {
     const stream = new AbortController();
     streams.set(id, stream);
     void api.follow(id, stream.signal, (event) => {
+      if (stream.signal.aborted) return;
       if (event.type === "progress") {
         if (event.progress.seq !== undefined) last.set(id, event.progress.seq);
         updates.set(id, event.progress);
-        const history = steps.get(id) ?? [];
-        const next = rememberStep(history, event.progress);
-        if (next !== history) steps.set(id, next);
+        recordStep(id, event.progress, ++revision);
       } else if (event.status !== "running" && event.status !== "queued") {
         const job = jobs.get(id);
         if (job && active(job) && event.status !== "cancelling") {
@@ -80,6 +85,8 @@ export function createJobsStore(api: JobsApi) {
 
   function refresh(connect = false) {
     pending ??= (async () => {
+      // A slow snapshot can describe work that was superseded while it was in flight.
+      const observedAt = ++revision;
       try {
         const listed = await api.list(scope.signal, connect);
         if (scope.signal.aborted) return;
@@ -88,14 +95,11 @@ export function createJobsStore(api: JobsApi) {
           if (!current.has(id)) {
             jobs.delete(id);
             steps.delete(id);
-            polledSteps.delete(id);
           }
         }
         for (const job of listed) {
           jobs.set(job.id, job);
-          const history = polledSteps.get(job.id) ?? [];
-          const next = rememberStep(history, job.progress);
-          if (next !== history) polledSteps.set(job.id, next);
+          recordStep(job.id, job.progress, observedAt);
           if (!job.rerun_of) continue;
           const known = unconfirmed.get(job.rerun_of);
           if (known && !known.has(job.id)) unconfirmed.delete(job.rerun_of);
@@ -130,6 +134,7 @@ export function createJobsStore(api: JobsApi) {
   return {
     jobs,
     alternateAttempts,
+    alternateBlocksRerun: (id: string) => alternateAttempts.has(id),
     rerunPending: (id: string) => unconfirmed.has(id),
     rerunIds,
     noteUnconfirmedRerun(id: string, previousAttempts: readonly string[]) {
@@ -138,13 +143,7 @@ export function createJobsStore(api: JobsApi) {
       }
     },
     progress: (job: Job) => updates.get(job.id) ?? job.progress,
-    steps: (job: Job) => {
-      const observed = steps.get(job.id) ?? [];
-      if (!observed.length) return polledSteps.get(job.id) ?? [];
-      const current = updates.get(job.id) ?? job.progress;
-      if (active(job) && !updates.has(job.id) && current?.step && observed.some(({ name }) => name === current.step)) return observed;
-      return rememberStep(observed, current);
-    },
+    steps: (job: Job) => steps.get(job.id) ?? [],
     setTracking(value: boolean) {
       const entering = value && !tracking;
       tracking = value;
