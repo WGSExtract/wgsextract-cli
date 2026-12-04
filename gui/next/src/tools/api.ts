@@ -1,6 +1,7 @@
 import type { InputSchema, Params } from "./schema.ts";
 import { desktopFetch } from "../desktop-api.ts";
 import type { BrowseEntry, FolderListing, Location } from "../library-edit.ts";
+import type { Progress } from "../jobs/api.ts";
 
 export interface Operation {
   op: string;
@@ -85,8 +86,15 @@ export interface ToolJob {
   id: string;
   op: string;
   status: string;
+  started?: string;
+  finished?: string;
+  cancel_requested?: string;
+  progress?: Progress;
   error?: { message?: string } | null;
-  result?: { details?: Record<string, unknown>; metrics?: Record<string, unknown> } | null;
+  result?: {
+    details?: Record<string, unknown>; metrics?: Record<string, unknown>;
+    provenance?: { elapsed_s?: number };
+  } | null;
 }
 export const lookupJob = (id: string, signal?: AbortSignal) =>
   request<ToolJob>(`jobs/${encodeURIComponent(id)}`, signal);

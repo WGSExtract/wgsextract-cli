@@ -15,3 +15,11 @@ export function bytes(value?: number | null) {
   const power = value >= 1 ? Math.min(4, Math.floor(Math.log(value) / Math.log(1024))) : 0;
   return `${new Intl.NumberFormat(undefined, { maximumFractionDigits: 1 }).format(value / 1024 ** power)} ${["B", "KiB", "MiB", "GiB", "TiB"][power]}`;
 }
+
+export function estimateSummary(plan: Estimate) {
+  return [
+    plan.wall_time_class && duration(plan),
+    plan.memory_bytes != null && `${bytes(plan.memory_bytes)} peak RAM`,
+    plan.output_bytes != null && `${bytes(plan.output_bytes)} output`,
+  ].filter(Boolean).join(" · ");
+}

@@ -106,7 +106,7 @@ export function collectParams(schema: InputSchema, drafts: Record<string, Draft>
   for (const { fields } of groupedFields(schema)) for (const field of fields) {
     const { name, label, required, schema: property } = field;
     const value = Object.hasOwn(drafts, name) ? drafts[name] : undefined;
-    if (value === undefined || value === "") {
+    if (value === undefined || value === "" || (required && typeof value === "string" && !value.trim())) {
       if (required) errors[name] = `Enter ${label.toLowerCase()}.`;
       continue;
     }

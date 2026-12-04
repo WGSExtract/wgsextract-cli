@@ -16,6 +16,7 @@ from wgsextract_cli.core.artifact_facts import (
     IndexProbeLimit,
     assembly_of,
     header_lengths,
+    header_samples,
     index_state,
     read_header,
 )
@@ -33,6 +34,7 @@ from wgsextract_cli.core.ref_library.assets import (
     resolve_reference_library,
 )
 from wgsextract_cli.core.ref_library.lookup import restricted_hts_env
+from wgsextract_cli.core.reference_evidence_records import header_declares_gvcf
 from wgsextract_cli.core.tool_commands import _tool_command_parts
 from wgsextract_cli.core.utils import UsageError, WGSExtractError
 from wgsextract_cli.core.variant_files import is_vcf_path, match_chromosome_name
@@ -172,6 +174,38 @@ def _kind(path: Path) -> str | None:
     )
 
 
+def has_relatedness_pair(paths: list[Path], guard: PathGuard) -> bool:
+    from wgsextract_cli.commands.qc.relate import sketch_sample
+
+    count = 0
+    with read_scope.limited_to(guard.allows):
+        for path in islice(dict.fromkeys(paths), _MAX_ARTIFACTS):
+            if not guard.allows(path):
+                continue
+            kind = _kind(path)
+            if path.suffix.casefold() == ".somalier":
+                try:
+                    count += bool(sketch_sample(path))
+                except WGSExtractError:
+                    continue
+            elif kind:
+                header = (
+                    read_cram_header(path)
+                    if kind == "cram"
+                    else read_header(path, kind)
+                )
+                if not header:
+                    continue
+                samples = set(header_samples(header, kind))
+                if kind in {"bam", "cram"}:
+                    count += len(samples) <= 1
+                elif not header_declares_gvcf(header):
+                    count += len(samples)
+            if count >= 2:
+                return True
+    return False
+
+
 def _check_one(
     name: str,
     field: str,
@@ -261,6 +295,20 @@ def _check_one(
                     "index_destination_unavailable",
                     field,
                     blocker,
+                    path=path,
+                    severity="error",
+                )
+            ],
+            None,
+            {},
+        )
+    elif name == "qc/relate" and field == "inputs" and header_declares_gvcf(header):
+        return (
+            [
+                diagnostic(
+                    "relatedness_gvcf_unsupported",
+                    field,
+                    "Choose a variant VCF or BCF instead of a reference-confidence gVCF.",
                     path=path,
                     severity="error",
                 )

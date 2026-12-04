@@ -4,6 +4,7 @@ import test from "node:test";
 import { catalog } from "../src/tools/catalog.ts";
 import { recipeFor, resolveRows, scoresOp } from "../src/tools/recipes.ts";
 import { fieldType } from "../src/tools/schema.ts";
+import { sourceRule } from "../src/tools/multi-sources.ts";
 
 const caveat = /\b(?:can change|restrict(?:s|ed|ing)?|also writ(?:e|es|ing)|overrid(?:e|es|ing)|deprecated|ignored)\b/i;
 const cliHelp = /--[a-z]|\x60\x60|\bNone\s/i;
@@ -118,6 +119,10 @@ test("every Tools recipe uses the CLI’s schema, field types and accepted choic
       assert.ok(recipe, `${slug} / ${op} has no presentation recipe`);
       assert.ok(recipe.summary.trim(), `${op} has no plain-language summary`);
       const { params } = await describe(op);
+      for (const [name, field] of Object.entries(params.properties)) {
+        if (fieldType(field) === "array" && field.items?.format === "path")
+          assert.equal(sourceRule(op, params)?.field, name, `${op}.${name} needs a multi-source picker`);
+      }
       if (recipe.dryRun) assert.equal(params.properties.dry_run?.type, "boolean", `${op} dry run is unavailable`);
       for (const role of Object.keys(recipe.sourceRoles ?? {}))
         assert.equal(params.properties[role]?.format, "path", `${op}.${role} is not a supported role input`);
