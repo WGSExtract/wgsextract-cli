@@ -73,7 +73,7 @@ test("#1998: tool preflight does not start a job and blocks Start until a succes
   }, { times: 1 });
   await page.getByRole("button", { name: "Start" }).click();
   await page.getByRole("link", { name: "View job" }).click();
-  await page.getByRole("heading", { name: "realign", exact: true }).waitFor();
+  await page.getByRole("heading", { name: "Realign genome", exact: true }).waitFor();
   assert.equal(submissions.length, 1);
   assert.match(submissions[0], /^[a-f0-9-]{36}$/);
   assert.ok(page.url().endsWith(`/next/#jobs/${submissions[0]}`));
@@ -93,6 +93,158 @@ async function openBrowser(t) {
   return browser;
 }
 
+test("#2062: directory parameters use the allowed folder picker, even for reference data", { timeout: 30_000 }, async (t) => {
+  const url = await startPreview(t);
+  const browser = await openBrowser(t);
+  const page = await browser.newPage();
+  await page.route("**/v1/browse?*", (route) => {
+    const root = new URL(route.request().url()).searchParams.get("root");
+    const folder = { root: "fixture", path: "", name: "Allowed", kind: "directory", absolute: "/fixture/allowed" };
+    return route.fulfill({ json: root ? {
+      folder: folder.absolute, entries: [{ ...folder, kind: "BAM", name: "reads.bam", path: "reads.bam" }],
+    } : { entries: [folder] } });
+  });
+  for (const [slug, op, field, label] of [
+    ["batch-file", "analyze/batch-gen", "directory", "Directory"],
+    ["callability", "vcf/callability", "ref", "Reference library"],
+  ]) {
+    await page.route(`**/v1/ops/${op}`, (route) => route.fulfill({ json: { op, params: {
+      properties: { [field]: { type: "string", format: "path", "x-ui-label": label, "x-ui-path-kind": "directory" } },
+      required: [field],
+    } } }));
+    await page.goto(`${url}/next/#tools/${slug}`);
+    await page.getByRole("button", { name: `Browse for ${label}`, exact: true }).click();
+    const picker = page.getByRole("dialog");
+    assert.equal(await picker.getByRole("button", { name: "Installed references" }).count(), 0);
+    await picker.getByRole("button", { name: "Allowed", exact: true }).click();
+    await picker.getByRole("button", { name: "Use this folder" }).waitFor();
+    assert.equal(await picker.getByRole("button", { name: "reads.bam" }).count(), 0);
+    await picker.getByRole("button", { name: "Use this folder" }).click();
+    assert.equal(await page.getByRole("textbox", { name: label, exact: true }).inputValue(), "/fixture/allowed");
+  }
+});
+
+test("#2062: auxiliary and reference pickers take a filename without offering unrelated genomes", { timeout: 30_000 }, async (t) => {
+  const url = await startPreview(t);
+  const page = await (await openBrowser(t)).newPage();
+  const folder = { root: "fixture", path: "", name: "Allowed", kind: "directory", absolute: "/fixture/allowed" };
+  await page.route("**/v1/browse?*", (route) => route.fulfill({ json: new URL(route.request().url()).searchParams.has("root") ? {
+    folder: folder.absolute,
+    entries: [["reads.bam", "BAM"], ["reads.fq", "FASTQ"], ["calls.vcf", "VCF"]].map(([name, kind]) => ({
+      ...folder, path: name, name, kind, absolute: `${folder.absolute}/${name}`,
+    })),
+  } : { entries: [folder] } }));
+  await page.route("**/api/next/references", (route) => route.fulfill({ json: {
+    status: { genomes: [] }, listing: { genomes: [] },
+  } }));
+  for (const [slug, op, field, label, name] of [
+    ["variant-table", "vcf/table", "bed", "BED regions", "panel.bed"],
+    ["align", "align", "ref", "Reference", "custom.fa"],
+  ]) {
+    const pathField = (label) => ({ type: "string", format: "path", "x-ui-label": label, "x-ui-path-kind": "file" });
+    await page.route(`**/v1/ops/${op}`, (route) => route.fulfill({ json: { op, params: {
+      properties: { [field]: pathField(label), ...(field === "ref" ? { r1: pathField("Read 1") } : {}) },
+      required: [field],
+    } } }));
+    await page.goto(`${url}/next/#tools/${slug}`);
+    const picker = page.getByRole("dialog");
+    await page.getByRole("button", { name: `${field === "ref" ? "Choose" : "Browse for"} ${label}`, exact: true }).click();
+    if (field === "ref") await picker.getByRole("button", { name: "Allowed folders" }).click();
+    await picker.getByRole("button", { name: "Allowed", exact: true }).click();
+    const filename = picker.getByRole("textbox", { name: "File name" });
+    await filename.fill("../outside");
+    const useName = picker.getByRole("button", { name: "Use this file name" });
+    assert.equal(await useName.isDisabled(), true);
+    assert.equal(await picker.getByRole("button", { name: /^(reads|calls)\./ }).count(), 0);
+    await filename.fill(name);
+    await useName.click();
+    assert.equal(await page.getByRole("textbox", { name: label, exact: true }).inputValue(), `${folder.absolute}/${name}`);
+  }
+  await page.getByRole("button", { name: "Browse for Read 1" }).click();
+  const picker = page.getByRole("dialog");
+  await picker.getByRole("button", { name: "Allowed", exact: true }).click();
+  await picker.getByRole("button", { name: "reads.fq" }).waitFor();
+  assert.equal(await picker.getByRole("button", { name: "calls.vcf" }).count(), 0);
+  await picker.getByRole("button", { name: "reads.bam" }).click();
+  assert.equal(await page.getByRole("textbox", { name: "Read 1", exact: true }).inputValue(), `${folder.absolute}/reads.bam`);
+});
+
+test("#2062: selecting a Library VCF clears manually entered imputation reads before preflight", { timeout: 30_000 }, async (t) => {
+  const url = await startPreview(t);
+  const page = await (await openBrowser(t)).newPage();
+  const calls = "/fixture/calls.vcf";
+  await page.route("**/v1/library", (route) => route.fulfill({ json: {
+    people: [{ id: "sample", name: "Sample", files: [
+      { id: "calls", name: "calls.vcf", kind: "VCF", location: calls, size_bytes: 4096, status: "ready" },
+    ] }], unassigned: [],
+  } }));
+  await page.route("**/v1/ops/vcf/impute", (route) => route.fulfill({ json: {
+    op: "vcf/impute", params: {
+      "x-ui-input-alternatives": [[["input"], ["vcf_input", "sample"]]],
+      properties: {
+        input: { type: "string", format: "path", "x-ui-label": "Aligned reads" },
+        vcf_input: { type: "string", format: "path", "x-ui-label": "Genotype VCF" },
+        sample: { type: "string", "x-ui-label": "Sample name" },
+      },
+    },
+  } }));
+  await page.route("**/v1/estimate", (route) => {
+    const { params } = route.request().postDataJSON();
+    const ready = Boolean(params.input) !== Boolean(params.vcf_input);
+    return route.fulfill({ json: { ready, diagnostics: [], steps: [], uncertainty: [] } });
+  });
+  await page.goto(`${url}/next/#tools/impute`);
+  const readsInput = page.getByRole("textbox", { name: "Aligned reads" });
+  const vcfInput = page.getByRole("textbox", { name: "Genotype VCF" });
+  await readsInput.fill("/fixture/manual.bam");
+  await page.getByRole("combobox", { name: "Library file" }).selectOption("calls");
+  assert.equal(await readsInput.inputValue(), "");
+  assert.equal(await vcfInput.inputValue(), calls);
+  await page.getByText(/Cleared Aligned reads.*Genotype VCF/).waitFor();
+  await page.getByRole("button", { name: "Check inputs", exact: true }).click();
+  await page.getByText(/Preflight checks passed/).waitFor();
+
+  const sample = page.getByRole("textbox", { name: "Sample name" });
+  await sample.fill("Sample");
+  await readsInput.fill("/fixture/replacement.cram");
+  assert.equal(await vcfInput.inputValue(), "");
+  assert.equal(await sample.inputValue(), "");
+  await page.getByText(/Cleared .*Genotype VCF.*Sample name.*Aligned reads/).waitFor();
+  assert.ok(await page.getByRole("button", { name: "Start", exact: true }).isDisabled());
+});
+
+test("#2074: switching an exclusive option leaves other groups intact", { timeout: 30_000 }, async (t) => {
+  const url = await startPreview(t);
+  const page = await (await openBrowser(t)).newPage();
+  await page.route("**/v1/ops/lineage/y-haplogroup", (route) => route.fulfill({ json: {
+    op: "lineage/y-haplogroup", params: {
+      "x-ui-input-alternatives": [
+        [["tree"], ["tree_file"]],
+        [["no_ref_inference"], ["assume_reference"]],
+      ],
+      properties: {
+        tree: { type: "string", "x-ui-label": "Named tree" },
+        tree_file: { type: "string", format: "path", "x-ui-label": "Tree file" },
+        no_ref_inference: { type: "boolean", "x-ui-label": "Use calls only" },
+        assume_reference: { type: "boolean", "x-ui-label": "Assume reference" },
+      },
+    },
+  } }));
+  await page.goto(`${url}/next/#tools/y-haplogroup`);
+  const named = page.getByRole("textbox", { name: "Named tree" });
+  const tree = page.getByRole("textbox", { name: "Tree file" });
+  const callsOnly = page.getByRole("combobox", { name: "Use calls only" });
+  await named.fill("yfull");
+  await callsOnly.selectOption("true");
+  await tree.fill("/fixture/custom.json");
+  assert.equal(await named.inputValue(), "");
+  assert.equal(await callsOnly.inputValue(), "true");
+  await page.getByRole("combobox", { name: "Assume reference" }).selectOption("true");
+  assert.equal(await callsOnly.inputValue(), "");
+  assert.equal(await tree.inputValue(), "/fixture/custom.json");
+  await page.getByText(/Cleared Use calls only.*Assume reference/).waitFor();
+});
+
 async function realFixture(t, { withResult = false, batch = false, overlapping = false, assignable = false } = {}) {
   const token = randomBytes(32).toString("hex");
   const password = randomBytes(32).toString("hex");
@@ -105,15 +257,16 @@ async function realFixture(t, { withResult = false, batch = false, overlapping =
     people[0].folder = "people/example-sample";
     people[0].relationship = "son";
     Object.assign(people[0].files[0], {
-      readiness: { index: "present", coordinate_sorted: true }, build: "hg38", reference: "hs38",
+      readiness: { index: "present", coordinate_sorted: true }, build: "hg38", ref: "hs38",
       depth: 30, depth_estimated: true, result_ids: [resultId], folder: "cram",
     });
     unassigned.push({
       id: resultId, name: "calls.vcf.gz", kind: "VCF", size_bytes: 4096,
-      status: "ready", source_ids: [fileId], sources_complete: true, readiness: { index: "missing" },
+      status: "ready", source_ids: [fileId], sources_complete: true, person_sources_complete: true,
+      readiness: { index: "missing" },
     }, {
       id: "c".repeat(64), name: "dna-test.txt", kind: "RAW", size_bytes: 123,
-      status: "ready", source_ids: [fileId], sources_complete: true, job: "export-fixture",
+      status: "ready", source_ids: [fileId], sources_complete: true, person_sources_complete: true, job: "export-fixture",
     });
   }
   const unlisted = [];
@@ -131,8 +284,9 @@ async function realFixture(t, { withResult = false, batch = false, overlapping =
     { ...candidate, path: "skip.fq", name: "skip.fq", kind: "FASTQ", file_version: "f".repeat(64) },
   ] : [candidate];
   if (assignable) {
+    people.push({ id: "c".repeat(32), name: "Bob", files: [] });
     const { name, kind, ...selection } = candidate;
-    unassigned.push({ id: candidate.file_version, name, kind, size_bytes: 123, status: "ready", selection });
+    unassigned.push({ id: candidate.file_version, name, kind, size_bytes: 123, status: "ready", selection, person_sources_complete: false });
   }
   const withLocation = (file) => ({ ...file, location: file.id === fileId ? fixtureLocation : `/fixture/sample/${file.name}` });
   const disk = { id: "d1", name: "Fixture disk", free_bytes: 3e9, reserved_bytes: 1e9, known_reserved_bytes: 1e9 };
@@ -179,8 +333,9 @@ async function realFixture(t, { withResult = false, batch = false, overlapping =
         if (!people.includes(person)) people.push(person);
         const id = selected.file_version;
         const unassignedIndex = unassigned.findIndex((file) => file.id === id);
-        if (unassignedIndex >= 0) unassigned.splice(unassignedIndex, 1);
-        person.files.push({ id, name: selected.name, kind: selected.kind, size_bytes: 123, status: "ready" });
+        const assigned = unassignedIndex >= 0 ? unassigned.splice(unassignedIndex, 1)[0] : undefined;
+        person.files.push(assigned ? { ...assigned, selection: undefined }
+          : { id, name: selected.name, kind: selected.kind, size_bytes: 123, status: "ready" });
         body = { person_id: person.id, file_id: id, version: version() };
       } else if (request.url === `/v1/library/people/${personId}`) {
         Object.assign(people[0], { name: data.name, note: data.note, relationship: data.relationship });
@@ -409,19 +564,22 @@ test("#2051: Add counts overlapping roots once and does not offer gVCF compariso
   assert.equal(await gvcf.getByRole("button", { name: "Compare locally" }).count(), 0);
 });
 
-test("#1992: assigning a file keeps the saved receipt after the library refresh", { timeout: 45_000 }, async (t) => {
+test("#2061: a flagged file assigned to Bob keeps its receipt and placement after reload", { timeout: 45_000 }, async (t) => {
   const { discovery } = await realFixture(t, { assignable: true });
   const url = await startPreview(t, ["--api", "real", "--server-json", discovery, "--library-edits"]);
   const browser = await openBrowser(t);
   const page = await browser.newPage();
   await page.goto(`${url}/next/`);
   await page.getByRole("link", { name: "Choose a person", exact: true }).click();
-  await page.getByLabel("Whose is it?").selectOption(personId);
+  await page.getByLabel("Whose is it?").selectOption({ label: "Bob" });
   const inventory = page.waitForResponse((response) =>
     response.url().endsWith("/v1/library?include_unlisted=1"));
   await page.getByRole("button", { name: "Add file", exact: true }).click();
   assert.deepEqual((await (await inventory).json()).unassigned, []);
-  await page.getByRole("link", { name: "Open Example Sample", exact: true }).click();
+  await page.getByRole("link", { name: "Open Bob", exact: true }).click();
+  await page.getByRole("table").getByText("new.vcf", { exact: true }).waitFor();
+  await page.reload();
+  await page.getByRole("heading", { name: "Bob", exact: true }).waitFor();
   await page.getByRole("table").getByText("new.vcf", { exact: true }).waitFor();
 });
 
@@ -465,12 +623,13 @@ test("#1992: person shortcuts prefill tools only from the scoped Library", { tim
   const coverage = page.getByRole("link", { name: "Estimate coverage" });
   assert.equal(await coverage.getAttribute("href"), `#tools/coverage-sample?person=${personId}&file=${fileId}`);
   await coverage.click();
-  assert.equal(await page.getByLabel("Input file").inputValue(), fixtureLocation);
+  const input = page.getByRole("textbox", { name: "Input file", exact: true });
+  assert.equal(await input.inputValue(), fixtureLocation);
   await page.goto(`${url}/next/#tools/coverage-sample?person=${personId}&file=${foreignId}`);
-  assert.equal(await page.getByLabel("Input file").inputValue(), "");
+  assert.equal(await input.inputValue(), "");
   await page.goto(`${url}${personPage}`);
   await page.getByRole("link", { name: "Align reads" }).click();
-  assert.equal(await page.getByLabel("Read 1").inputValue(), readsPath);
+  assert.equal(await page.getByRole("textbox", { name: "Read 1", exact: true }).inputValue(), readsPath);
   await page.goto(`${url}/next/#ancestry/${personId}/${fileId}`);
   await page.getByRole("link", { name: /Y-STR markers/ }).click();
   assert.equal(await page.getByLabel("Alignment").inputValue(), fixtureLocation);
@@ -479,7 +638,8 @@ test("#1992: person shortcuts prefill tools only from the scoped Library", { tim
   const inputs = page.getByLabel("Input files");
   assert.equal(await inputs.inputValue(), fixtureLocation);
   await inputs.fill(`${fixtureLocation}\n/fixture/manual.bam`);
-  await page.getByLabel("Library source").selectOption(callsId);
+  const picker = page.getByRole("combobox", { name: /^Library file/ });
+  await picker.selectOption(callsId);
   assert.equal(await inputs.inputValue(), `${fixtureLocation}\n/fixture/manual.bam\n${callsPath}`);
   await page.goto(`${url}/next/#tools/relatedness?person=${personId}&file=${foreignId}`);
   assert.equal(await inputs.inputValue(), "");
@@ -497,7 +657,7 @@ test("#1992: person shortcuts prefill tools only from the scoped Library", { tim
   } finally {
     releaseLibrary.resolve();
   }
-  await page.getByLabel("Library source").waitFor();
+  await picker.getByRole("option", { name: /calls\.vcf\.gz/ }).waitFor({ state: "attached" });
   assert.equal(await inputs.inputValue(), "/fixture/edited-before-library.bam");
 });
 
@@ -537,6 +697,39 @@ test("#1992: library exposes readiness and person pages show only known results"
   assert.equal(new URL(page.url()).hash, "#learn/glossary/cram");
   await page.goBack();
   await page.getByRole("heading", { name: "Example Sample" }).waitFor();
+});
+
+test("#2061: a sample-selected kit keeps its folder placement without inferred ownership", { timeout: 45_000 }, async (t) => {
+  const url = await startPreview(t);
+  const browser = await openBrowser(t);
+  const page = await browser.newPage();
+  const kit = "shared_Bob_23andMe_V3.txt";
+  await page.route("**/v1/library", (route) => route.fulfill({ json: {
+    people: [
+      { id: "alice", name: "Alice", files: [
+        { id: "shared", name: "shared.vcf", kind: "VCF", size_bytes: 4096, status: "ready" },
+        { id: "bob-kit", name: kit, kind: "RAW", size_bytes: 4096, status: "ready",
+          job: "export-bob", source_ids: ["shared"], sources_complete: true, person_sources_complete: false },
+      ] },
+      { id: "bob", name: "Bob", files: [{ id: "bob-file", name: "bob.vcf", kind: "VCF", size_bytes: 4096, status: "ready" }] },
+    ], unassigned: [],
+  } }));
+  await page.route("**/v1/jobs?detail=1", (route) => route.fulfill({ json: { jobs: [
+    { id: "export-bob", op: "microarray", status: "succeeded", created: "2026-01-01T10:00:00Z" },
+  ] } }));
+  await page.goto(`${url}/next/`);
+  const alice = page.locator("tbody").filter({ hasText: "Alice" });
+  await alice.getByText(kit, { exact: true }).waitFor();
+  const navigation = page.getByRole("navigation", { name: "WGS Extract" });
+  for (const name of ["Alice", "Bob"]) {
+    await navigation.getByRole("link", { name: new RegExp(`^${name}\\b`) }).click();
+    await page.getByRole("heading", { name, exact: true }).waitFor();
+    if (name === "Alice") await page.getByRole("table").getByText(kit, { exact: true }).waitFor();
+    else assert.equal(await page.locator("main").getByText(kit, { exact: true }).count(), 0);
+    await page.getByText("No results linked to these files yet.").waitFor();
+    assert.equal(await page.getByRole("link", { name: "DNA-test files ready" }).count(), 0);
+    assert.equal(await page.getByRole("link", { name: "View result" }).count(), 0);
+  }
 });
 
 test("Person edits use the version opened, and removing needs confirmation (#1994)", { timeout: 45_000 }, async (t) => {
@@ -627,6 +820,88 @@ test("Unlisting can be cancelled, undone, or reversed from Unlisted files (#1994
   await dialog.getByText(fixtureLocation, { exact: true }).waitFor();
   await dialog.getByRole("button", { name: "Restore file", exact: true }).click();
   await row.waitFor();
+});
+
+test("#2061: Review fix shows a size only when the reference needs a download", { timeout: 45_000 }, async (t) => {
+  const url = await startPreview(t);
+  const browser = await openBrowser(t);
+  const page = await browser.newPage();
+  let catalogReference;
+  await page.route("**/v1/library", (route) => route.fulfill({ json: {
+    people: [{ id: personId, name: "Example Sample", files: [{
+      id: fileId, name: "fixture.bam", kind: "BAM", build: "hg38", ref: "hs38", size_bytes: 4096, status: "ready",
+      readiness: { index: "missing", coordinate_sorted: true, catalog_reference: catalogReference, reference_download_bytes: 1e9 },
+    }] }],
+    unassigned: [],
+  } }));
+  for (const [status, downloading] of [
+    ["installed", false], ["unindexed", false], ["missing", true], ["incomplete", true],
+  ]) {
+    catalogReference = status;
+    await page.goto(`${url}/next/`);
+    const review = page.getByRole("button", { name: downloading ? "Review fix · 1 GB" : "Review fix", exact: true });
+    await review.click();
+    const dialog = page.getByRole("dialog");
+    await dialog.waitFor();
+    assert.equal(await dialog.getByText(/^Listed download size:/).count(), downloading ? 1 : 0, status);
+    if (status !== "installed") {
+      assert.equal(await dialog.getByRole("link", { name: "Reference data" }).getAttribute("href"), "#references?genome=hs38");
+    }
+  }
+});
+
+test("#2061: a job that finishes before the first Jobs snapshot refreshes the Library", { timeout: 45_000 }, async (t) => {
+  const url = await startPreview(t);
+  const browser = await openBrowser(t);
+  const page = await browser.newPage();
+  await page.clock.setFixedTime(new Date("2026-01-01T10:00:00.500Z"));
+  const complete = Promise.withResolvers();
+  t.after(() => complete.resolve());
+  let libraryReads = 0;
+  await page.route("**/v1/library", (route) => route.fulfill({ json: {
+    people: [{ id: personId, name: "Example Sample", files: [{
+      id: fileId, name: "fixture.bam", kind: "BAM", size_bytes: 4096, status: "ready",
+      readiness: { index: ++libraryReads === 1 ? "missing" : "present", coordinate_sorted: true },
+    }] }],
+    unassigned: [],
+  } }));
+  await page.route("**/v1/jobs?detail=1", async (route) => {
+    await complete.promise;
+    await route.fulfill({ json: { jobs: [{
+      id: "index-job", op: "bam/index", status: "succeeded", created: "2026-01-01T09:59:59Z",
+      finished: "2026-01-01T10:00:00Z",
+    }] } });
+  });
+  await page.goto(`${url}/next/`);
+  const row = page.getByRole("row").filter({ hasText: "fixture.bam" });
+  await row.getByText("Needs index", { exact: true }).waitFor();
+  complete.resolve();
+  await row.getByText("Ready", { exact: true }).waitFor();
+  assert.equal(libraryReads, 2);
+});
+
+test("#2061: a job first listed as succeeded refreshes Library readiness", { timeout: 45_000 }, async (t) => {
+  const url = await startPreview(t);
+  const browser = await openBrowser(t);
+  const page = await browser.newPage();
+  let indexed = false;
+  await page.route("**/v1/library", (route) => route.fulfill({ json: {
+    people: [{ id: personId, name: "Example Sample", files: [{
+      id: fileId, name: "fixture.bam", kind: "BAM", size_bytes: 4096, status: "ready",
+      readiness: { index: indexed ? "present" : "missing", coordinate_sorted: true },
+    }] }],
+    unassigned: [],
+  } }));
+  await page.route("**/v1/jobs?detail=1", (route) => route.fulfill({ json: { jobs: indexed ? [{
+    id: "index-job", op: "bam/index", status: "succeeded", created: "2026-01-01T10:00:00Z",
+  }] : [] } }));
+  const firstSnapshot = page.waitForResponse((response) => response.url().endsWith("/v1/jobs?detail=1"));
+  await page.goto(`${url}/next/`);
+  const row = page.getByRole("row").filter({ hasText: "fixture.bam" });
+  await row.getByText("Needs index", { exact: true }).waitFor();
+  assert.deepEqual((await (await firstSnapshot).json()).jobs, []);
+  indexed = true;
+  await row.getByText("Ready", { exact: true }).waitFor();
 });
 
 test("#2061: the running-job card distinguishes a download step ETA from the job ETA", { timeout: 45_000 }, async (t) => {

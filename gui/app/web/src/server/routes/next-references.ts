@@ -1,11 +1,15 @@
 import { randomUUID } from "node:crypto";
+import path from "node:path";
 import type { LooseRecord } from "../../../../shared/types.js";
 import { HttpError } from "../errors.js";
 import { followJob, getJob, startJob, type JobServerAddress } from "../job-server-client.js";
+import { createReferenceFolders, referenceFolders } from "../reference-folders.js";
 import type { PostRoutes, RequestHandlerContext } from "./context.js";
 import { jsonRoute } from "./json.js";
+import { reviewReferenceDownload } from "./reference-download.js";
+import { withCurrentWorkspace } from "./workspace.js";
 
-type Operation = "ref/status" | "ref/library-list" | "ref/library-delete";
+type Operation = "ref/status" | "ref/library-list" | "ref/library-delete" | "example-genome/list";
 
 export function nextReferenceRoutes(context: RequestHandlerContext): PostRoutes {
     async function address() {
@@ -21,7 +25,45 @@ export function nextReferenceRoutes(context: RequestHandlerContext): PostRoutes 
             const status = await referenceJob(server, "ref/status", { inventory_only: true });
             const library = referenceLibrary(status);
             const listing = await referenceJob(server, "ref/library-list", library.available ? { ref: library.path } : { catalog_only: true });
-            return { status, listing, removalAllowed: library.available && server.referenceRemoval === true };
+            return { status, listing, removalAllowed: library.available && server.referenceRemoval === true,
+                downloadsAvailable: server.guardedPublicDownload === true, folders: await referenceFolders(context, status) };
+        }),
+        "/api/next/references/folders/create": async (request, response) => {
+            const route = jsonRoute(context, async (body) => {
+                if (body.confirmed !== true || !Array.isArray(body.expected) || Object.keys(body).length !== 2) {
+                    throw new HttpError(400, "Confirm creating the configured reference folders.");
+                }
+                const server = await address();
+                const status = await referenceJob(server, "ref/status", { inventory_only: true });
+                await createReferenceFolders(context, status, body.expected);
+                return { ok: true };
+            });
+            await withCurrentWorkspace(context, () => route(request, response), request);
+        },
+        "/api/next/references/examples": jsonRoute(context, async () => {
+            const server = await address();
+            return { ...await referenceJob(server, "example-genome/list"), downloadsAvailable: server.guardedPublicDownload === true };
+        }),
+        "/api/next/references/download": jsonRoute(context, async (body) =>
+            reviewReferenceDownload(await address(), body)),
+        "/api/next/references/check": jsonRoute(context, async (body) => {
+            if ((body.action !== "index" && body.action !== "verify") || typeof body.file !== "string" ||
+                Object.keys(body).some((key) => key !== "action" && key !== "file")) {
+                throw new HttpError(400, "Select a local reference to check.");
+            }
+            const server = await address();
+            const { genomes, referenceGenomeLibrary } = await referenceJob(server, "ref/status", { inventory_only: true });
+            if (!Array.isArray(genomes) || !referenceGenomeLibrary || typeof referenceGenomeLibrary !== "object" ||
+                !("path" in referenceGenomeLibrary) || typeof referenceGenomeLibrary.path !== "string" ||
+                !("available" in referenceGenomeLibrary) || referenceGenomeLibrary.available !== true ||
+                body.file !== path.basename(body.file) || !genomes.some((entry) => entry?.name === body.file && entry.indexing !== true)) {
+                throw new HttpError(409, "The reference is unavailable or already being indexed.");
+            }
+            const started = await startJob(server, server.clientJobIDs ? randomUUID() : null, `ref/${body.action}`, {
+                ref: path.join(referenceGenomeLibrary.path, body.file), network: "off",
+            });
+            if (started.kind !== "accepted") throw new HttpError(503, "The CLI did not accept the reference check.");
+            return { job: { id: started.job.id } };
         }),
         "/api/next/references/remove": jsonRoute(context, async (body) => {
             if (body.confirmed !== true || typeof body.genome !== "string" || !body.genome ||

@@ -4,12 +4,14 @@
   import { text } from "../strings.ts";
   import { fileIssue } from "../routes/library/model.ts";
   import SourceField from "./SourceField.svelte";
-  import { acceptsDna, chips, destinations, dnaRequest, isVcf, type DnaExportOptions, type DnaSubmission } from "./dna-test.ts";
+  import { JobRequestError, type JobsApi } from "../jobs/api.ts";
+  import { newJobId } from "../tools/api.ts";
+  import { acceptsDna, chips, destinations, dnaRequest, dnaSourcePath, isVcf, type DnaAttempt, type DnaExportOptions, type DnaSubmission } from "./dna-test.ts";
   import { jobLink, localPath, offersOperation, RequestError, startOperation } from "./operations.ts";
   import "./guided.css";
 
-  let { person, formKey, sources, submissions }: {
-    person?: Person; formKey: string; sources: Map<string, string>; submissions: Map<string, DnaSubmission>;
+  let { person, formKey, sources, submissions, api, demo }: {
+    person?: Person; formKey: string; sources: Map<string, string>; submissions: Map<string, DnaSubmission>; api: JobsApi; demo: boolean;
   } = $props();
   const initialInput = untrack(() => sources.get(formKey) ?? "");
   const defaults: DnaExportOptions = {
@@ -20,9 +22,11 @@
   let available = $state<"checking" | "ready" | "missing" | "error">("checking");
   let checking = $state(0);
   const title = $derived(person ? `DNA-test files for ${person.name}` : "DNA-test files");
-  const selectableFiles = $derived(person?.files.filter((file) =>
-    file.status === "ready" && file.path && localPath(file.path) && acceptsDna(file.path))
-    .sort((a, b) => Number(Boolean(fileIssue(a))) - Number(Boolean(fileIssue(b)))) ?? []);
+  const selectableFiles = $derived(person?.files.flatMap((file) => {
+    const path = dnaSourcePath(file);
+    return path && file.status === "ready" && localPath(path) && acceptsDna(path) ? [{ ...file, path }] : [];
+  }).sort((a, b) => Number(Boolean(fileIssue(a))) - Number(Boolean(fileIssue(b)))) ?? []);
+  const sourcePerson = $derived(person && { ...person, files: selectableFiles });
   const params = $derived(person && !selectableFiles.some((file) => file.path === input) ? undefined
     : dnaRequest({ input, ...options }));
   const submission = $derived(submissions.get(input.trim()));
@@ -69,19 +73,39 @@
     }
   });
 
-  async function run(event: SubmitEvent) {
+  function run(event: SubmitEvent) {
     event.preventDefault();
     if (available !== "ready" || !params || locked) return;
-    const source = input.trim();
-    const snapshot = $state.snapshot(options);
-    submissions.set(source, { state: "pending", options: snapshot });
+    void submit(input.trim(), { id: newJobId(), options: $state.snapshot(options), params });
+  }
+
+  async function submit(source: string, attempt: DnaAttempt, retry = false) {
+    submissions.set(source, { ...attempt, state: "pending" });
     try {
-      const id = await startOperation("microarray", params);
-      submissions.set(source, { state: "submitted", id, options: snapshot });
+      const id = await startOperation("microarray", attempt.params, demo ? undefined : attempt.id);
+      if (!demo && id !== attempt.id) throw new Error("Unexpected job ID");
+      submissions.set(source, { state: "submitted", id, options: attempt.options });
     } catch (cause) {
-      submissions.set(source, !(cause instanceof RequestError) || cause.status >= 500
-        ? { state: "uncertain", options: snapshot }
-        : { state: "rejected", pathNotAllowed: cause.code === "path_not_allowed", options: snapshot });
+      submissions.set(source, retry || !(cause instanceof RequestError) || cause.status >= 500 || cause.code === "job_id_in_use"
+        ? { ...attempt, state: "uncertain" }
+        : { state: "rejected", pathNotAllowed: cause.code === "path_not_allowed", options: attempt.options });
+    }
+  }
+
+  async function findSubmission() {
+    const attempt = submission;
+    if (attempt?.state !== "uncertain") return;
+    const source = input.trim();
+    submissions.set(source, { ...attempt, state: "checking" });
+    try {
+      const job = await api.get(attempt.id, AbortSignal.timeout(20_000));
+      if (job.id !== attempt.id || job.op !== "microarray") throw new Error("Unexpected job receipt");
+      const { status } = job;
+      submissions.set(source, { state: "submitted", id: job.id, options: attempt.options,
+        terminal: status === "queued" || status === "running" ? undefined : status });
+    } catch (failure) {
+      const missing = failure instanceof JobRequestError && failure.code === "unknown_job";
+      submissions.set(source, { ...attempt, state: missing ? "resend" : "uncertain" });
     }
   }
 </script>
@@ -117,7 +141,7 @@
 
     <fieldset>
       <legend>Source file</legend>
-      <SourceField {person} bind:input={() => input, setInput} accepts={acceptsDna} assignedOnly={Boolean(person)}
+      <SourceField person={sourcePerson} bind:input={() => input, setInput} accepts={acceptsDna} assignedOnly={Boolean(person)}
         hint="Absolute path to a BAM, CRAM or VCF" />
       {#if person}
         {#if !selectableFiles.length}<p>No ready genome file is assigned to this person.</p>{/if}
@@ -165,7 +189,16 @@
       <button type="button" onclick={() => { checking += 1; }}>Try again</button>
     {/if}
     {#if submission?.state === "uncertain"}
-      <p role="alert">Couldn’t confirm the submission. Check Jobs before starting another run. <a href="#jobs">Open Jobs</a></p>
+      <p role="alert">Couldn’t confirm the submission. Check for this run before starting another.</p>
+      {#if !demo}<button type="button" onclick={findSubmission}>Find submitted job</button>{/if}
+      <a href="#jobs">Open Jobs</a>
+    {:else if submission?.state === "checking"}
+      <p role="status">Looking for the submitted job…</p>
+    {:else if submission?.state === "resend"}
+      <p role="status">The server hasn’t recorded this run. You can resend it using the same job ID.</p>
+      <button type="button" onclick={() => {
+        if (submission?.state === "resend") void submit(input.trim(), submission, true);
+      }}>Resend export</button>
     {:else if submission?.state === "rejected"}
       <p role="alert">{submission.pathNotAllowed ? "The input or output is outside the server’s allowed folders." : "The server rejected these settings. Check the source file and options."}</p>
     {/if}
@@ -173,7 +206,7 @@
       <div><strong>{options.selected.length} {options.selected.length === 1 ? "format" : "formats"}</strong><br>
         <small>Nothing is uploaded to a DNA-testing site.</small></div>
       {#if submission?.state === "submitted"}
-        <a class="primary" href={jobLink(submission.id)}>View job</a>
+        <a class="primary" href={jobLink(submission.id)}>{submission.terminal === "succeeded" ? "View result" : "View job"}</a>
         {#if submission.terminal}
           <button type="button" onclick={() => submissions.delete(input.trim())}>Start a new export</button>
         {/if}

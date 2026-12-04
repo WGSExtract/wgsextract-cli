@@ -48,7 +48,7 @@ def source_results(
     if len(sources) != 1 or not sources[0] or set(query) != {"source"}:
         raise RequestError(400, "usage", "Expected one absolute source path.")
     resolve = lineage_path_resolver(map(os.fspath, guard.roots))
-    if (path := resolve(sources[0])) is None:
+    if (path := resolve(sources[0], None)) is None:
         raise RequestError(
             403, "path_not_allowed", "Source is outside allowed folders."
         )
@@ -200,6 +200,19 @@ SOURCE = {
     "schema": {"type": "string"},
     "description": "Absolute allowed source path. Return the latest compatible saved result per guided operation, without status or detail filters.",
 }
+MAX_WAIT_SECONDS = 600.0
+WAIT = {
+    "name": "wait",
+    "in": "query",
+    "description": "Wait up to this many seconds for the job to finish.",
+    "schema": {"type": "number", "minimum": 0, "maximum": MAX_WAIT_SECONDS},
+}
+FULL = boolean_query("full", "Include the params and the result's provenance.")
+CARD = boolean_query(
+    "card",
+    "Write this job's result card (<name>.card.html), or not; "
+    "without it, as `serve --card` or result_card says.",
+)
 RESUME = boolean_query(
     "resume", "Resume an interrupted workflow or an explicitly confirmed download."
 )

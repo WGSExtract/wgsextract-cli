@@ -67,7 +67,7 @@ test("Jobs names known people and never infers queue position, timing or unrepor
     people: [
       { id: "ada", name: "Ada", files: [{ id: "input", name: "example.bam", status: "ready" }] },
       { id: "other", name: "Output folder", files: [
-        { id: "output", name: "aligned.bam", status: "ready", job: "running", source_ids: ["input"] },
+        { id: "output", name: "aligned.bam", status: "ready", job: "running", source_ids: ["input"], person_sources_complete: true },
       ] },
     ],
     unassigned: [],
@@ -97,6 +97,127 @@ test("Jobs names known people and never infers queue position, timing or unrepor
   const downloads = page.getByRole("region", { name: "Downloads", exact: true });
   await downloads.getByText("Waiting for a download slot.").waitFor();
   await downloads.getByText("Queue position 2 · Starts in about 30 sec").waitFor();
+});
+
+test("#2062: a saved variant job opens its existing reader instead of starting a new run", { timeout: 30_000 }, async (t) => {
+  const { page, url } = await openBrowser(t);
+  const job = {
+    id: "saved-variants", op: "vcf/table", status: "succeeded", created: "2026-01-01",
+    result: { outputs: [{ path: "/fixture/reads_variants.sqlite", role: "variant_database" }] },
+  };
+  await page.route("**/v1/jobs/saved-variants", (route) => route.fulfill({ json: job }));
+  await page.route("**/v1/jobs/saved-variants/variants?*", (route) => route.fulfill({ json: {
+    rows: [{ chrom: "chr1", pos: 8, rsid: "rs2062" }],
+  } }));
+  await page.goto(`${url}/next/#jobs/saved-variants`);
+  assert.ok(!(await page.getByRole("link", { name: "Set up a new run" }).getAttribute("href")).includes("receipt="));
+  await page.getByRole("link", { name: "Open saved tool result" }).click();
+  await page.getByRole("cell", { name: "rs2062" }).waitFor();
+  await page.reload();
+  await page.getByRole("cell", { name: "rs2062" }).waitFor();
+});
+
+test("#2062: report section disclaimers and advisories precede their findings", { timeout: 30_000 }, async (t) => {
+  const { page, url } = await openBrowser(t);
+  const endpoint = "**/v1/jobs/health-report";
+  const reportDisclaimer = "Technical results are not a diagnosis.";
+  const sections = {
+    medication_review: { status: "completed", summary: "Medication review available.",
+      disclaimer: "Never start, stop, or change medication without professional review.", findings: ["Example medication result."] },
+    research_acmg: { status: "completed", summary: "Research classifications available.",
+      disclaimer: "Automated ACMG classifications are for research only.", findings: ["Example ACMG result."] },
+    mitochondrial: { status: "ok", summary: "Mitochondrial review available.", findings: ["Example mitochondrial result."],
+      advisory: "Confirm detected variants in an accredited clinical laboratory. Heteroplasmy can differ between tissues.",
+      warnings: [{ code: "newer_attempt_failed", message: "The newer analysis failed; these findings are from an earlier run." }] },
+  };
+  await page.route(endpoint, (route) => route.fulfill({ json: { id: "health-report", op: "report", status: "succeeded" } }));
+  await page.route(`${endpoint}/report?*`, (route) => {
+    const selected = new URL(route.request().url()).searchParams.get("section");
+    const summaries = Object.fromEntries(Object.entries(sections).map(([name, { status, summary }]) => [name, { status, summary }]));
+    return route.fulfill({ json: { disclaimer: reportDisclaimer, ...(selected ? sections[selected] : { sections: summaries }) } });
+  });
+  await page.goto(`${url}/next/#tools/report?op=report&receipt=health-report`);
+  const reader = page.getByRole("region", { name: "Read saved report" });
+  for (const [label, section, notices] of [
+    [/^Medication review/i, sections.medication_review, [sections.medication_review.disclaimer]],
+    [/^Research acmg/i, sections.research_acmg, [sections.research_acmg.disclaimer]],
+    [/^Mitochondrial/i, sections.mitochondrial, [sections.mitochondrial.advisory, sections.mitochondrial.warnings[0].message]],
+  ]) {
+    await reader.getByRole("button", { name: label }).click();
+    await reader.getByText(section.findings[0], { exact: true }).waitFor();
+    const contents = await reader.innerText();
+    assert.ok(contents.includes(reportDisclaimer));
+    for (const notice of notices) {
+      assert.equal(await reader.getByText(notice, { exact: true }).count(), 1);
+      assert.ok(contents.indexOf(notice) < contents.indexOf(section.findings[0]));
+    }
+  }
+});
+
+test("#1992: a saved export reloads with its person, recorded formats and scoped reveal", { timeout: 30_000 }, async (t) => {
+  const { page, url } = await openBrowser(t);
+  const source = "/data/Ada/example.vcf.gz";
+  let personSafe = true;
+  await page.addInitScript(() => { globalThis.__GFC_API_TOKEN__ = "fixture-shell-credential"; });
+  await page.route("**/v1/library?include_unlisted=1", (route) => route.fulfill({ json: {
+    people: [{ id: "ada", name: "Ada", files: [{ id: "source", location: source, name: "example.vcf.gz", kind: "VCF", size_bytes: 300, status: "ready" }] }],
+    unassigned: [{ id: "kit", name: "kit.zip", kind: "RAW", size_bytes: 20, status: "ready",
+      job: "saved-export", source_ids: ["source"], sources_complete: true, person_sources_complete: personSafe }],
+  } }));
+  const job = {
+    id: "saved-export", op: "microarray", status: "succeeded", created: "2026-01-01",
+    result: { inputs: [{ path: source, role: "input" }], outputs: [{ path: "/data/wgse/kit.zip", role: "combined_kit" }] },
+  };
+  await page.route("**/api/next/jobs?*", (route) => route.fulfill({ json: { jobs: [job] } }));
+  await page.route("**/api/next/jobs/saved-export?connect=1", (route) => route.fulfill({ json: job }));
+  let state = "available";
+  let verified = source;
+  await page.route("**/api/next/jobs/saved-export/outputs", (route) => route.fulfill({ json: { source: verified, files: [
+    { name: "kit.zip", role: "combined_kit", receipt: "fixture-receipt", state },
+    { name: "kit_MyHeritage.csv.gz", role: "vendor_kit", format: "MyHeritage_V2", state: "available" },
+    { name: "not-a-kit_MyHeritage.txt", role: "diagnostics", state: "available" },
+  ] } }));
+  await page.route("**/api/next/jobs/saved-export/outputs/fixture-receipt/reveal",
+    (route) => route.fulfill({ status: 409, json: { error: "This output receipt is stale." } }));
+  await page.route("**/api/next/jobs/saved-export/provenance",
+    (route) => route.fulfill({ json: { provenance: { tools: { bcftools: "fixture-version" } } } }));
+  const outbound = [];
+  page.on("request", (request) => { if (!request.url().startsWith(`${url}/`)) outbound.push(request.url()); });
+  await page.goto(`${url}/next/#jobs/saved-export`);
+  const heading = page.getByRole("heading", { name: "DNA-test files for Ada are ready" });
+  await heading.waitFor();
+  await page.reload();
+  await heading.waitFor();
+  const instructions = page.getByRole("region", { name: "What to do next" });
+  await instructions.getByRole("heading", { name: "GEDmatch" }).waitFor();
+  await instructions.getByRole("heading", { name: "MyHeritage format" }).waitFor();
+  assert.equal(await instructions.getByText("not-a-kit_MyHeritage.txt").count(), 0);
+  assert.equal(await page.getByText("fixture-version").count(), 0);
+  assert.equal(await page.getByRole("link", { name: "Back to Ada" }).getAttribute("href"), "#person/ada");
+  assert.ok(await page.locator("main a[href]").evaluateAll((links) => links.every((link) => link.getAttribute("href").startsWith("#"))));
+  await page.getByText("Run details and provenance").click();
+  await page.getByText("fixture-version").waitFor();
+  await page.getByRole("button", { name: "Show kit.zip in folder" }).click();
+  await page.getByText(/receipt changed/).waitFor();
+  state = "missing";
+  await page.getByRole("button", { name: "Refresh files" }).click();
+  await page.getByText("Moved or deleted").waitFor();
+  assert.equal(await instructions.getByRole("heading", { name: "GEDmatch" }).count(), 0);
+  await page.getByRole("link", { name: "Make files for another site" }).click();
+  assert.equal(await page.getByRole("combobox", { name: "Made from" }).inputValue(), source);
+  verified = undefined;
+  await page.goto(`${url}/next/#jobs/saved-export`);
+  await page.getByText("Moved or deleted").waitFor();
+  await page.getByRole("heading", { name: "DNA-test files are ready", exact: true }).waitFor();
+  assert.equal(await page.getByRole("link", { name: "Back to Ada" }).count(), 0);
+  assert.equal(await page.getByRole("link", { name: "Make files for another site" }).getAttribute("href"), "#dna-test");
+  verified = source;
+  personSafe = false;
+  await page.reload();
+  await page.getByText("Moved or deleted").waitFor();
+  await page.getByRole("heading", { name: "DNA-test files are ready", exact: true }).waitFor();
+  assert.equal(await page.getByRole("link", { name: "Back to Ada" }).count(), 0);
+  assert.deepEqual(outbound, []);
 });
 
 test("#2053: the Jobs timeline keeps later polled steps and ignores a slow stale snapshot", { timeout: 30_000 }, async (t) => {
@@ -239,7 +360,8 @@ test("#2053: a rejected resend permits another folder with the same ID and keeps
     jobs = [original, replacement];
     return route.fulfill({ status: 202, json: replacement });
   });
-  await page.route("**/api/next/jobs/*?connect=1", (route) => route.fulfill({ status: 404, json: { error: { code: "unknown_job" } } }));
+  await page.route("**/api/next/jobs/*?connect=1", (route) => route.request().url().includes("/jobs/original?")
+    ? route.fulfill({ json: original }) : route.fulfill({ status: 404, json: { error: { code: "unknown_job" } } }));
   await page.route("**/v1/jobs/original/alternate-output?check=1", (route) => {
     const rejected = route.request().postDataJSON().outdir === "/fixtures/still-full";
     return route.fulfill({ json: {
@@ -258,7 +380,9 @@ test("#2053: a rejected resend permits another folder with the same ID and keeps
   await recovery.getByRole("button", { name: "Check folder" }).click();
   await recovery.getByRole("button", { name: "Start offline in this folder" }).click();
   await recovery.getByText("Starting job…").waitFor();
-  await page.getByRole("link", { name: "Review states" }).click();
+  await page.getByRole("link", { name: "View result" }).click();
+  await page.getByText(/Check the alternate output attempt/).waitFor();
+  assert.equal(await page.getByRole("button", { name: "Run again offline" }).isDisabled(), true);
   await recovery.waitFor({ state: "hidden" });
   release.resolve();
   await page.getByRole("navigation").getByRole("link", { name: /^Jobs/ }).click();
@@ -355,9 +479,12 @@ test("A rerun stays reserved across navigation until the accepted attempt is lis
   const card = page.getByRole("region", { name: "Needs you" });
   const resume = card.getByRole("button", { name: "Resume offline" });
   const back = page.getByRole("main").getByRole("link", { name: "Jobs", exact: true });
+  const resultRerun = page.getByRole("button", { name: "Run again offline" });
   await resume.click();
   await sent.promise;
   await card.getByRole("link", { name: "View result" }).click();
+  await page.getByText("Sending rerun request…").waitFor();
+  assert.equal(await resultRerun.isDisabled(), true);
   await back.click();
   await card.getByText("Sending rerun request…").waitFor();
   assert.equal(await resume.count(), 0);
@@ -366,13 +493,13 @@ test("A rerun stays reserved across navigation until the accepted attempt is lis
 
   release.resolve();
   await resume.waitFor();
-  await resume.click();
-  await successSent.promise;
   await card.getByRole("link", { name: "View result" }).click();
-  await back.waitFor();
+  await resultRerun.click();
+  await successSent.promise;
+  await back.click();
+  await card.getByText("Sending rerun request…").waitFor();
   releaseSuccess.resolve();
   await listingStarted.promise;
-  await back.click();
   await card.getByText("Rerun accepted. Waiting for the new job to appear in Jobs.").waitFor();
   assert.equal(await resume.count(), 0);
   assert.equal(await card.getByRole("button", { name: "Choose another output folder" }).isDisabled(), true);
@@ -399,6 +526,7 @@ test("An uncertain rerun can be unlocked only after a fresh Jobs snapshot", { ti
   const releaseOld = Promise.withResolvers();
   const releaseFresh = Promise.withResolvers();
   t.after(() => { releaseOld.resolve(); releaseFresh.resolve(); });
+  await page.route("**/api/next/jobs/interrupted?connect=1", (route) => route.fulfill({ json: original }));
   await page.route("**/api/next/jobs?*", async (route) => {
     const snapshot = jobs;
     if (hold === "old") {
@@ -439,7 +567,13 @@ test("An uncertain rerun can be unlocked only after a fresh Jobs snapshot", { ti
   releaseFresh.resolve();
   await allow.waitFor();
   assert.equal(await resume.count(), 0, "A fresh snapshot does not automatically unlock rerun");
-  await allow.click();
+  await card.getByRole("link", { name: "View result" }).click();
+  const resultRerun = page.getByRole("button", { name: "Run again offline" });
+  await resultRerun.waitFor();
+  assert.equal(await resultRerun.isDisabled(), true);
+  await page.getByRole("button", { name: "No new job appeared — allow retry" }).click();
+  assert.equal(await resultRerun.isEnabled(), true);
+  await page.getByRole("main").getByRole("link", { name: "Jobs", exact: true }).click();
   await resume.waitFor();
   assert.equal(await alternate.isEnabled(), true);
   assert.equal(attempts, 1, "Unlocking retry must not send another job");

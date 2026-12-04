@@ -5,6 +5,7 @@ import subprocess
 import sys
 from pathlib import Path
 
+import pytest
 from jsonschema import Draft202012Validator
 
 from wgsextract_cli.core.result_schema import result_schema
@@ -25,6 +26,26 @@ def test_929_committed_result_schema_follows_actual_writer_models() -> None:
         cwd=ROOT,
         check=True,
     )
+
+
+def test_1992_saved_result_keeps_the_resolved_identity_of_an_aliased_file(
+    tmp_path: Path,
+) -> None:
+    actual = tmp_path / "actual"
+    actual.mkdir()
+    alias = tmp_path / "alias"
+    try:
+        alias.symlink_to(actual, target_is_directory=True)
+    except OSError:
+        pytest.skip("directory symlinks are unavailable")
+    (actual / "export.txt").write_text("real file\n", encoding="utf-8")
+    output = alias / "export.txt"
+    result = CommandResult(command="extract")
+    result.add_output(output, "output")
+    result.finalize(probe_tools=False)
+    [record] = json.loads(result.to_json())["outputs"]
+    assert record["path"] == str(output)
+    assert record["canonical_path"] == str((actual / output.name).resolve())
 
 
 def test_929_result_records_preserve_bounds_nulls_and_extension_policies(

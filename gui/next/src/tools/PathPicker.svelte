@@ -1,0 +1,178 @@
+<script lang="ts">
+  import { tick } from "svelte";
+  import { Folder, FolderOpen, File, ArrowLeft } from "@lucide/svelte";
+  import type { Location } from "../library-edit.ts";
+  import { ApiError, browsePicker, type PickerEntry } from "./api.ts";
+  import { readReferences } from "../references/api.ts";
+
+  let { label, mode, disabled, reference = false, formats, choose }: {
+    label: string; mode: "file" | "folder" | "file-or-folder" | "output"; disabled: boolean;
+    reference?: boolean; formats: readonly string[]; choose: (path: string) => void;
+  } = $props();
+  let dialog: HTMLDialogElement;
+  let active: AbortController | undefined;
+  let trail = $state<PickerEntry[]>([]);
+  let listing = $state<Awaited<ReturnType<typeof browsePicker>>>();
+  let refs = $state<Array<{ path: string; label: string }>>([]);
+  let panel = $state<"browse" | "references">("browse");
+  let pending = $state(false);
+  let error = $state("");
+  let name = $state("");
+  const browseKinds = ["BAM", "CRAM", "VCF", "GVCF", "FASTQ", "RAW"];
+  const browseFiles = $derived(!reference && (mode === "file" || mode === "file-or-folder")
+    ? formats.filter((format) => browseKinds.includes(format)) : []);
+  const selectFolder = $derived(mode === "folder" || mode === "file-or-folder");
+  const enterName = $derived(mode === "output" || ((mode === "file" || mode === "file-or-folder")
+    && (!browseFiles.length || browseFiles.length < formats.length)));
+  const entries = $derived((listing?.entries ?? []).filter(({ kind }) =>
+    kind === "directory" || browseFiles.includes(kind.toUpperCase())));
+  const validName = $derived(Boolean(name.trim()) && name !== "." && name !== ".." && !/[\\/:*?"<>|\p{Cc}]/u.test(name));
+
+  $effect(() => () => active?.abort());
+
+  function begin() {
+    active?.abort();
+    active = new AbortController();
+    pending = true;
+    error = "";
+    return active;
+  }
+
+  async function load(next: PickerEntry[]) {
+    const request = begin();
+    trail = next;
+    listing = undefined;
+    const target: Location | undefined = next.at(-1);
+    try { listing = await browsePicker(target, request.signal); }
+    catch (e) {
+      if (!request.signal.aborted) error = e instanceof ApiError && e.status === 403
+        ? "That folder is no longer allowed. Go back and choose another folder."
+        : "Could not browse this folder. Browsing requires the installed app and an allowed folder.";
+    } finally { if (!request.signal.aborted) pending = false; }
+  }
+
+  async function installed() {
+    const request = begin();
+    refs = [];
+    try {
+      const { status, listing } = await readReferences(request.signal);
+      const catalog = new Map(listing.genomes.map((item) => [item.file, item]));
+      refs = status.genomes.flatMap((item) => {
+        const path = "path" in item && typeof item.path === "string" ? item.path : undefined;
+        const build = catalog.get(item.name)?.build;
+        return path ? [{ path, label: `${item.name}${build ? ` · ${build}` : ""}${item.configured ? " · Default" : ""}` }] : [];
+      });
+    } catch { if (!request.signal.aborted) error = "Could not read the installed references."; }
+    finally { if (!request.signal.aborted) pending = false; }
+  }
+
+  function changePanel(next: typeof panel) {
+    panel = next;
+    if (next === "references") void installed();
+    else void load(trail);
+  }
+
+  function open() {
+    trail = [];
+    name = "";
+    dialog.showModal();
+    changePanel(reference ? "references" : "browse");
+  }
+
+  async function descend(entry: PickerEntry) {
+    await load([...trail, entry]);
+    await tick();
+    if (dialog.open) dialog.querySelector<HTMLButtonElement>(".parent")?.focus();
+  }
+
+  function dismiss() {
+    active?.abort();
+  }
+
+  function select(path: string) {
+    choose(path);
+    dialog.close();
+  }
+
+  function useFilename(folder: string) {
+    const separator = folder.includes("\\") && !folder.includes("/") ? "\\" : "/";
+    select(`${folder}${folder.endsWith(separator) ? "" : separator}${name}`);
+  }
+</script>
+
+<button type="button" class="tool-button" {disabled} onclick={open} aria-label={`${reference ? "Choose" : "Browse for"} ${label}`}>
+  <FolderOpen size={16} aria-hidden="true" />{reference ? "Choose" : "Browse"}
+</button>
+<dialog bind:this={dialog} onclose={dismiss} aria-label={`Choose ${label.toLowerCase()}`}>
+  <header><h3>Choose {label.toLowerCase()}</h3><button type="button" class="tool-button" onclick={() => dialog.close()}>Cancel</button></header>
+  {#if reference}
+    <div class="picker-tabs" aria-label="Reference source">
+      <button type="button" class="tool-button" aria-pressed={panel === "references"} onclick={() => changePanel("references")}>Installed references</button>
+      <button type="button" class="tool-button" aria-pressed={panel === "browse"} onclick={() => changePanel("browse")}>Allowed folders</button>
+    </div>
+  {/if}
+  {#if panel === "browse"}
+    <div class="location">
+      {#if trail.length}
+        <button type="button" class="tool-button parent" onclick={() => load(trail.slice(0, -1))}><ArrowLeft size={15} aria-hidden="true" /> Up</button>
+        <span>{trail.map(({ name }) => name).join(" / ")}</span>
+      {:else}
+        <strong>Allowed folders</strong>
+      {/if}
+    </div>
+  {/if}
+  {#if pending}<p role="status">Reading local {panel === "references" ? "references" : "folders"}…</p>
+  {:else if error}<p role="alert">{error}</p>
+  {:else if panel === "references"}
+    {#if refs.length}
+      <ul>{#each refs as ref (ref.path)}<li><button type="button" class="entry" onclick={() => select(ref.path)}>{ref.label}</button></li>{/each}</ul>
+    {:else}<p>No local references were reported. Browse an allowed folder or review <a href="#references" onclick={() => dialog.close()}>Reference data</a>.</p>{/if}
+  {:else}
+    {#if entries.length}
+      <ul>
+        {#each entries as entry (`${entry.root}/${entry.path}`)}
+          <li><button type="button" class="entry" onclick={() => entry.kind === "directory" ? descend(entry) : select(entry.absolute)}>
+            {#if entry.kind === "directory"}<Folder size={16} aria-hidden="true" />{:else}<File size={16} aria-hidden="true" />{/if}
+            {entry.name}
+          </button></li>
+        {/each}
+      </ul>
+    {:else if !trail.length}
+      <p>No folders have been allowed on this server.</p>
+    {:else if browseFiles.length}
+      <p>No compatible genome files were listed in this folder.</p>
+    {/if}
+    {#if listing?.truncated}<p>Only part of this folder was listed. Choose a narrower folder or enter the path.</p>{/if}
+    {#if listing?.folder && enterName}
+      {#if mode !== "output"}<p>Enter the file name in this folder. The browser only lists compatible genome files.</p>{/if}
+      <div class="destination">
+        <label>File name <input class="tool-input" bind:value={name} /></label>
+        <button type="button" class="primary" disabled={!validName}
+          onclick={() => listing?.folder && useFilename(listing.folder)}>Use this file name</button>
+      </div>
+    {/if}
+    {#if listing?.folder && selectFolder}
+      <div class="destination">
+        <button type="button" class={enterName ? "tool-button" : "primary"}
+          onclick={() => listing?.folder && select(listing.folder)}>Use this folder</button>
+      </div>
+    {/if}
+  {/if}
+</dialog>
+
+<style>
+  dialog { width: min(490px, calc(100vw - 28px)); max-height: 85dvh; padding: 18px; color: var(--c-text); background: var(--c-surface); border: 1px solid var(--c-border-strong); border-radius: var(--v2-r-lg); }
+  dialog::backdrop { background: rgb(17 26 46 / .48); }
+  header, .picker-tabs, .location, .destination { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; }
+  header { justify-content: space-between; margin-bottom: 12px; }
+  h3 { margin: 0; }
+  .picker-tabs, .location { margin-bottom: 10px; }
+  [aria-pressed="true"] { color: var(--c-primary-soft-text); background: var(--c-primary-soft); }
+  .location span { overflow-wrap: anywhere; }
+  ul { margin: 0; padding: 0; max-height: 43dvh; overflow: auto; list-style: none; }
+  li + li { border-top: 1px solid var(--c-border); }
+  .entry { display: flex; align-items: center; text-align: start; gap: 8px; width: 100%; padding: 8px; color: inherit; background: transparent; border: 0; overflow-wrap: anywhere; }
+  .entry:hover { background: var(--c-surface-2); }
+  .entry:focus-visible { outline-offset: -2px; }
+  .destination { justify-content: flex-end; margin-top: 12px; }
+</style>

@@ -4,8 +4,9 @@
   import type { Job } from "../../jobs/api.ts";
   import { bytes } from "../../jobs/format.ts";
   import { diskSize, type Disk, type GenomeFile, type JobUpdate, type Person } from "../../library.ts";
+  import { referenceText } from "../../references/strings.ts";
   import { text } from "../../strings.ts";
-  import { fileIssue } from "./model.ts";
+  import { fileIssue, needsReferenceDownload } from "./model.ts";
 
   let { people, unassigned, unlisted, files, jobs, progress, disks, disksStale, review, unlist, restore }: {
     people: Person[]; unassigned: GenomeFile[]; unlisted: GenomeFile[]; files: GenomeFile[];
@@ -13,7 +14,8 @@
     review: (files: GenomeFile[]) => void; unlist?: (file: GenomeFile) => void; restore?: (file: GenomeFile) => void;
   } = $props();
   const needsFix = $derived(files.filter(fileIssue));
-  const downloadSize = $derived(needsFix.length === 1 ? needsFix[0].readiness?.reference_download_bytes : undefined);
+  const singleFix = $derived(needsFix.length === 1 ? needsFix[0] : undefined);
+  const downloadSize = $derived(singleFix && needsReferenceDownload(singleFix) ? singleFix.readiness?.reference_download_bytes : undefined);
 
   function diskBudget(disk: Disk) {
     if (disk.reserved_gb === null) return disk.known_reserved_gb > 0
@@ -24,14 +26,14 @@
 </script>
 
 {#if !people.length && !files.length}
-  <p>{text.noLibrary}</p>
+  <p>{text.noLibrary} <a href="#references/examples">{referenceText.examplesLink}</a></p>
 {:else}
   {#if needsFix.length}
     <aside class="notice library-notice">
       <Wrench size={19} aria-hidden="true" />
       <div>
         <strong>{text.reviewCount(needsFix.length)}</strong>
-        <span>{needsFix.length === 1 ? `${needsFix[0].name} · ${fileIssue(needsFix[0])}` : text.reviewFixHelp}</span>
+        <span>{singleFix ? `${singleFix.name} · ${fileIssue(singleFix)}` : text.reviewFixHelp}</span>
       </div>
       <button type="button" class="quiet next-action" onclick={() => review(needsFix)}>
         {downloadSize ? `${text.reviewFix} · ${bytes(downloadSize)}` : text.reviewFix}

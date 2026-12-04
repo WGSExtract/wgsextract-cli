@@ -38,7 +38,7 @@ def source_path(job: Job, resolve: PathResolver) -> str | None:
     ):
         return None
     path = job.params.get("input")
-    return resolve(path) if isinstance(path, str) else None
+    return resolve(path, None) if isinstance(path, str) else None
 
 
 def _matches(record: Mapping[str, object], live: FileRecord) -> bool:
@@ -51,6 +51,13 @@ def _matches(record: Mapping[str, object], live: FileRecord) -> bool:
     )
 
 
+def _record_path(record: Mapping[str, object], resolve: PathResolver) -> str | None:
+    path, expected = record.get("path"), record.get("canonical_path")
+    if isinstance(path, str) and (expected is None or isinstance(expected, str)):
+        return resolve(path, expected)
+    return None
+
+
 def available(job: JobView, source: FileRecord, resolve: PathResolver) -> bool:
     result = job.get("result") or {}
     inputs, outputs = result.get("inputs"), result.get("outputs")
@@ -58,8 +65,7 @@ def available(job: JobView, source: FileRecord, resolve: PathResolver) -> bool:
         return False
     if not any(
         isinstance(record, dict)
-        and isinstance(path := record.get("path"), str)
-        and resolve(path) == source.path
+        and _record_path(record, resolve) == source.path
         and _matches(record, source)
         for record in inputs
     ):
@@ -71,8 +77,7 @@ def available(job: JobView, source: FileRecord, resolve: PathResolver) -> bool:
         artifact = record.get("artifact")
         if isinstance(artifact, dict) and artifact.get("retained") is False:
             continue
-        raw = record.get("path")
-        path = resolve(raw) if isinstance(raw, str) else None
+        path = _record_path(record, resolve)
         if path is None or os.path.normcase(path) == os.path.normcase(source.path):
             return False
         if not _matches(record, FileRecord.describe(path, "output")):

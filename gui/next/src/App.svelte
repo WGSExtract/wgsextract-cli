@@ -11,11 +11,12 @@
   import type { AncestryRun } from "./guided/ancestry-jobs.ts";
   import { resultRevision } from "./guided/saved-results.svelte.ts";
   import References from "./references/References.svelte";
+  import { referenceText } from "./references/strings.ts";
   import JobResult from "./jobs/JobResult.svelte";
   import JobsPage from "./jobs/JobsPage.svelte";
   import StatesPage from "./jobs/StatesPage.svelte";
   import { statesText } from "./jobs/states.ts";
-  import { active, createJobsApi } from "./jobs/api.ts";
+  import { active, createJobsApi, type Job } from "./jobs/api.ts";
   import { createJobsStore } from "./jobs/store.svelte.ts";
   import FixReview from "./routes/library/FixReview.svelte";
   import LibraryPage from "./routes/library/LibraryPage.svelte";
@@ -23,8 +24,8 @@
   import Search from "./routes/library/Search.svelte";
   import ToolsPage from "./tools/ToolsPage.svelte";
   import DnaTest from "./guided/DnaTest.svelte";
-  import type { DnaSubmission } from "./guided/dna-test.ts";
-  import { guidedRoute } from "./guided/operations.ts";
+  import { acceptsDna, dnaSourcePath, type DnaSubmission } from "./guided/dna-test.ts";
+  import { guidedRoute, localPath } from "./guided/operations.ts";
   import LibraryDialog from "./LibraryDialog.svelte";
   import { changeVisibility, LibraryError, type LibraryAction } from "./library-edit.ts";
   import { readDisks, readLibrary, watchJob, type Disk, type GenomeFile, type JobUpdate, type Person } from "./library.ts";
@@ -56,6 +57,7 @@
   let unlisted: GenomeFile[] = $state([]);
   let version = $state<string>();
   let loadId = 0;
+  let libraryReadStartedAt: number | undefined;
   let editor = $state<{ action: LibraryAction; version: string }>();
   let fixes = $state<GenomeFile[]>();
   let feedback = $state("");
@@ -72,16 +74,26 @@
   let main: HTMLElement;
   let libraryScroll = 0;
   const watchers = new SvelteMap<string, () => void>();
-  const repairWatchers = new SvelteMap<string, () => void>();
+  const libraryJobWatchers = new SvelteMap<string, () => void>();
   const dnaSubmissions = new SvelteMap<string, DnaSubmission>();
-  const dnaSources = new Map<string, string>();
+  const dnaSources = new SvelteMap<string, string>();
+
+  function prepareNewExport(job: Job, source?: string, person?: Person) {
+    if (!source || !localPath(source) || !acceptsDna(source)) return;
+    if (person && !person.files.some((file) => dnaSourcePath(file) === source && file.status === "ready")) return;
+    dnaSources.set(person ? `dna-test/${encodeURIComponent(person.id)}` : "dna-test", source);
+    const previous = dnaSubmissions.get(source);
+    if (previous?.state === "submitted" && previous.id === job.id && !active(job)) dnaSubmissions.delete(source);
+  }
   const scope = new AbortController();
   const selection = $derived(people.find((person) => route === `person/${encodeURIComponent(person.id)}`));
   const access = $derived(route === "viewer" || route === "phone" ? route : null);
   const learn = $derived(learnLocation(route));
   const learning = $derived(learn !== null);
   const learnModule = $derived(learning ? import("./routes/learn/LearnPage.svelte") : null);
-  const references = $derived(route === "references");
+  const examples = $derived(route === "references/examples");
+  const references = $derived(examples || route.split("?")[0] === "references");
+  const requestedReference = $derived(new URLSearchParams(route.split("?")[1]).get("genome"));
   const tools = $derived(route === "tools" || route.startsWith("tools/"));
   const guided = $derived(guidedRoute(route));
   const guidedPerson = $derived(people.find((person) => encodeURIComponent(person.id) === guided?.personId));
@@ -100,10 +112,19 @@
   const conversionWatchers = new SvelteMap<string, () => void>();
   const refreshedFor = new SvelteSet<string>();
 
+  function refreshLibraryForJobs(ids: string[]) {
+    if (scope.signal.aborted) return;
+    let changed = false;
+    for (const id of ids) {
+      if (refreshedFor.has(id)) continue;
+      refreshedFor.add(id);
+      changed = true;
+    }
+    if (changed) void load(false);
+  }
+
   function refreshAfterConversion(id: string) {
-    if (scope.signal.aborted || refreshedFor.has(id)) return;
-    refreshedFor.add(id);
-    void load(false);
+    refreshLibraryForJobs([id]);
   }
 
   function trackConversion(key: string, id: string, status?: JobStatus) {
@@ -139,27 +160,36 @@
   const liveJobs = $derived([...jobs.jobs.values()].filter(active));
   const activeJobs = $derived(jobs.disconnected ? 0 : liveJobs.length);
   const runningJob = $derived(jobs.disconnected ? undefined : liveJobs.find((job) => job.status === "running"));
-  const previouslyActive = new SvelteSet<string>();
+  const referenceRevision = $derived(jobs.snapshot.filter((job) => job.status === "succeeded" &&
+    ["ref/library", "ref/index", "ref/verify", "ref/library-delete"].includes(job.op)).map((job) => job.id).sort().join(","));
+  const referenceDownloadsActive = $derived(jobs.snapshot.some((job) => job.op === "ref/library" && active(job)));
+  const listedSuccesses = new SvelteSet<string>();
+  let sawJobSnapshot = false;
 
   $effect(() => {
-    const listed = jobs.jobs;
-    for (const id of previouslyActive) {
-      const current = listed.get(id);
-      if (!current || active(current)) continue;
-      previouslyActive.delete(id);
-      if (current.status === "succeeded") untrack(() => refreshAfterConversion(id));
-    }
-    for (const job of liveJobs) previouslyActive.add(job.id);
+    if (jobs.updated === undefined) return;
+    const succeeded = [...jobs.jobs.values()].filter((job) => job.status === "succeeded");
+    untrack(() => {
+      const newSuccesses = succeeded.filter(({ id }) => !listedSuccesses.has(id));
+      for (const { id } of newSuccesses) listedSuccesses.add(id);
+      // The server timestamps completions to the second. Include the read's
+      // second so a completion in that same second isn't lost at startup.
+      const cutoff = libraryReadStartedAt === undefined ? undefined : Math.floor(libraryReadStartedAt / 1000) * 1000;
+      const needsRefresh = sawJobSnapshot ? newSuccesses : newSuccesses.filter(({ id, finished }) =>
+        libraryJobWatchers.has(id) || (cutoff !== undefined && finished && Date.parse(finished) >= cutoff));
+      refreshLibraryForJobs(needsRefresh.map(({ id }) => id));
+      sawJobSnapshot = true;
+    });
   });
 
   function review(files: GenomeFile[]) {
     fixes = files;
   }
 
-  function watchRepair(id: string) {
-    if (repairWatchers.has(id)) return;
-    repairWatchers.set(id, watchJob(id, () => {}, (status) => {
-      repairWatchers.delete(id);
+  function watchLibraryJob(id: string) {
+    if (scope.signal.aborted || refreshedFor.has(id) || libraryJobWatchers.has(id)) return;
+    libraryJobWatchers.set(id, watchJob(id, () => {}, (status) => {
+      libraryJobWatchers.delete(id);
       if (status === "succeeded") refreshAfterConversion(id);
     }));
   }
@@ -188,7 +218,7 @@
   $effect(() => {
     document.documentElement.dataset.theme = theme === "system" ? (systemDark ? "dark" : "light") : theme;
     const title = route === "setup" ? settingsText.setup : route === "install" ? settingsText.tools :
-      settings ? text.settings : references ? text.references : statesRoute ? statesText.title : jobsRoute ? text.jobs : tools ? text.allTools :
+      settings ? text.settings : examples ? referenceText.examples : references ? text.references : statesRoute ? statesText.title : jobsRoute ? text.jobs : tools ? text.allTools :
         guided ? text.dnaTest : ancestry ? text.ancestry : learn ? text.learn :
           access ? accessText[access].title : convert ? text.convert : adding ? text.add : selection?.name ?? text.library;
     document.title = `${title} · ${text.title}`;
@@ -217,6 +247,7 @@
 
   async function load(showLoading = true) {
     const requestId = ++loadId;
+    const startedAt = Date.now();
     if (showLoading) loadState = "loading";
     try {
       const library = await readLibrary(scope.signal, libraryEdits);
@@ -226,6 +257,7 @@
         return;
       }
       ({ people, unassigned, unlisted, version, disks } = library);
+      libraryReadStartedAt = startedAt;
       disksStale = false;
       loadState = "ready";
       const jobs = new Set(library.people.flatMap((person) => person.files).concat(library.unassigned)
@@ -348,7 +380,7 @@
       scope.abort();
       jobs.dispose();
       for (const stop of watchers.values()) stop();
-      for (const stop of repairWatchers.values()) stop();
+      for (const stop of libraryJobWatchers.values()) stop();
       for (const stop of conversionWatchers.values()) stop();
       systemTheme.removeEventListener("change", changeTheme);
       window.removeEventListener("popstate", trackTraversal);
@@ -376,15 +408,22 @@
   <main id="main" tabindex="-1" bind:this={main}>
     {#if updateError}<p role="alert">{text.updateFailed}</p>{/if}
     {#if references}
-      <References {demo} />
+      {#key examples}
+        <References {demo} {examples} {people} {unassigned} downloadsActive={referenceDownloadsActive}
+          requested={requestedReference} revision={referenceRevision} store={jobs} {jobsApi} />
+      {/key}
     {:else if jobId}
-      <JobResult id={jobId} api={jobsApi} onConversionChanged={refreshAfterConversion} />
+      {#key jobId}
+        <JobResult id={jobId} api={jobsApi} store={jobs} {people} inventory={files} {demo}
+          onConversionChanged={refreshAfterConversion} onNewExport={prepareNewExport} />
+      {/key}
     {:else if statesRoute}
       <StatesPage store={jobs} {people} synthetic={demo && !__WGSE_REAL_PREVIEW__} />
     {:else if jobsRoute}
       <JobsPage store={jobs} api={jobsApi} {people} {demo} />
     {:else if tools}
-      <ToolsPage {route} library={loadState === "ready" ? { people, unassigned, unlisted, version } : undefined} />
+      <ToolsPage {route} library={loadState === "ready" ? { people, unassigned, unlisted, version } : undefined}
+        onSubmitted={watchLibraryJob} />
     {:else if guided}
       {#if guided.personId && !guidedPerson}
         <h1>{text.dnaTest}</h1>
@@ -395,7 +434,9 @@
           <a class="back" href="#dna-test">{text.useDifferentFile}</a>
         {/if}
       {:else}
-        {#key route}<DnaTest person={guidedPerson} formKey={route} sources={dnaSources} submissions={dnaSubmissions} />{/key}
+        {#key route}
+          <DnaTest person={guidedPerson} formKey={route} sources={dnaSources} submissions={dnaSubmissions} api={jobsApi} {demo} />
+        {/key}
       {/if}
     {:else if convert}
       {#if convert[1] && !convertPerson}
@@ -506,7 +547,7 @@
         {#if editor}
           <LibraryDialog {...editor} cancel={dismissEditor} reload={refreshLibrary} saved={edited} />
         {/if}
-        {#if fixes}<FixReview files={fixes} canEdit={installed && canEdit} close={() => { fixes = undefined; }} submitted={watchRepair} />{/if}
+        {#if fixes}<FixReview files={fixes} canEdit={installed && canEdit} close={() => { fixes = undefined; }} submitted={watchLibraryJob} />{/if}
       {/if}
     {/if}
   </main>

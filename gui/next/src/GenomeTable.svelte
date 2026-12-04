@@ -5,8 +5,9 @@
   import { initials, type GenomeFile, type JobUpdate, type Person } from "./library.ts";
   import TermLink from "./routes/learn/TermLink.svelte";
   import PersonAction from "./routes/library/PersonAction.svelte";
-  import { assignHref, buildName, fileIssue, personHref, referenceIssue } from "./routes/library/model.ts";
+  import { assignHref, buildName, fileIssue, personHref, referenceHref, referenceIssue } from "./routes/library/model.ts";
   import { text } from "./strings.ts";
+  import { referenceText } from "./references/strings.ts";
 
   let { people, unassigned = [], inventory, progress, jobs, review, unlist, sourcesOnly = false }:
     { people: Person[]; unassigned?: GenomeFile[]; inventory: GenomeFile[];
@@ -34,7 +35,7 @@
         </div>
       </td>
       <td>
-        {[buildName(file.build), file.reference ?? file.ref].filter(Boolean).join(" · ") || (fastq ? text.notAligned : "—")}
+        {[buildName(file.build), file.ref].filter(Boolean).join(" · ") || (fastq ? text.notAligned : "—")}
         {#if reference}<span class="tag genome-tag ref-tag">{reference}</span>{/if}
       </td>
       <td class="num">{file.depth != null ? `${file.depth_estimated ? "≈ " : ""}${new Intl.NumberFormat(undefined, { maximumFractionDigits: 1 }).format(file.depth)}×` : "—"}</td>
@@ -45,6 +46,9 @@
           {building ? `${text.beingMade}${fraction === undefined ? "" : ` · ${percent(fraction)}`}` : issue ?? (fastq ? text.needsAligning : unverified ? text.checkBeforeUse : text.ready)}
         </div>
         {#if building}<progress aria-label={text.progress(file.name)} max="1" value={fraction}></progress>{/if}
+        {#if reference && file.ref}
+          <a href={referenceHref(file.ref)}>{referenceText.manage}</a>
+        {/if}
       </td>
       {#if unlist}
         <td class="overflow-cell">

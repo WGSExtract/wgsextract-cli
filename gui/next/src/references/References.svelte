@@ -1,12 +1,24 @@
 <script lang="ts">
-  import { onMount, tick } from "svelte";
-  import { diskSize } from "../library.ts";
+  import { onMount, tick, untrack } from "svelte";
+  import DownloadConsent from "../jobs/DownloadConsent.svelte";
+  import { active, jobMayHaveStarted, JobRequestError, type Job, type JobsApi } from "../jobs/api.ts";
+  import type { DownloadConsent as Disclosure } from "../jobs/consent.ts";
+  import type { JobsStore } from "../jobs/store.svelte.ts";
+  import type { GenomeFile, Person } from "../library.ts";
+  import { desktop } from "../settings/api.ts";
   import { text } from "../strings.ts";
-  import { readReferences, ReferenceRequestError, removeReference, type CatalogGenome, type Inventory, type LocalGenome } from "./api.ts";
-  import { referenceText as t } from "./strings.ts";
+  import { checkReference, createReferenceFolders, downloadReference, readExamples, readReferences, ReferenceRequestError, removeReference,
+    type CatalogGenome, type DownloadSelection, type Example, type Inventory, type LocalGenome } from "./api.ts";
+  import NeededReferences from "./NeededReferences.svelte";
+  import { namedReference, referenceAttempt, referenceBuild, referenceCatalog, referenceUsage, transferSizes } from "./model.ts";
+  import { referenceSize, referenceText as t } from "./strings.ts";
 
-  let { demo }: { demo: boolean } = $props();
+  let { demo, examples, people, unassigned, downloadsActive, requested, revision, store, jobsApi }: {
+    demo: boolean; examples: boolean; people: Person[]; unassigned: GenomeFile[]; downloadsActive: boolean;
+    requested: string | null; revision: string; store: JobsStore; jobsApi: JobsApi;
+  } = $props();
   const controller = new AbortController();
+  let reloadQueued = false;
   let inventory = $state<Inventory>();
   let loading = $state(false);
   let loadError = $state(false);
@@ -14,14 +26,41 @@
   let removalError = $state("");
   let removing = $state(false);
   let selected = $state<CatalogGenome>();
+  let exampleCatalog = $state<{ examples: Example[]; downloadsAvailable: boolean }>();
+  let examplesError = $state(false);
+  let reviewing = $state(false);
+  let disclosure = $state<Disclosure>();
+  let transfer = $state<DownloadSelection>();
+  let retry = $state<Job>();
+  let working = $state(false);
+  let actionStatus = $state("");
+  let actionError = $state("");
+  let folderStatus = $state("");
+  let folderError = $state(false);
+  let creating = $state(false);
   let confirmDialog: HTMLDialogElement;
-  const byFile = $derived(new Map(inventory?.listing.genomes.map((row) => [row.file, row]) ?? []));
+  const byFile = $derived(referenceCatalog(inventory?.listing.genomes ?? []));
   const catalog = $derived([...byFile.values()]);
   const local = $derived(new Map(inventory?.status.genomes.map((row) => [row.name, row]) ?? []));
   const files = $derived([...new Set([
     ...local.keys(), ...catalog.filter((row) => row.status !== "missing" && row.status !== "unknown").map((row) => row.file),
   ])].sort((a, b) => Number(!!local.get(b)?.configured) - Number(!!local.get(a)?.configured) || a.localeCompare(b)));
-  const missing = $derived(catalog.filter((row) => !local.has(row.file) && (row.status === "missing" || row.status === "unknown")));
+  const needed = $derived(referenceUsage(people, unassigned, inventory?.listing.genomes ?? [], local));
+  const neededFiles = $derived(new Set(needed.map(({ file }) => file)));
+  const missing = $derived(catalog.filter((row) => !neededFiles.has(row.file) && !local.has(row.file) &&
+    (row.status === "missing" || row.status === "unknown"))
+    .sort((a, b) => Number(b.code === requested) - Number(a.code === requested)));
+  const estimates = $derived(transferSizes(inventory?.listing.genomes ?? []));
+  const canDownload = $derived(inventory?.downloadsAvailable && inventory.status.referenceLibrary.exists &&
+    inventory.status.referenceGenomeLibrary.available && (inventory.folders?.state ?? "ready") === "ready");
+  const disk = $derived(inventory?.folders?.disk === "/" ? t.systemDisk : inventory?.folders?.disk);
+  const genomesOnDisk = $derived(inventory?.status.referenceGenomeLibrary.exists ?? inventory?.folders?.state === "ready");
+  const installedBytes = $derived(inventory?.status.genomes.every(({ sizeBytes }) => sizeBytes != null)
+    ? inventory.status.genomes.reduce((sum, { sizeBytes }) => sum + (sizeBytes ?? 0), 0) : undefined);
+  const storage = $derived(installedBytes == null ? t.installedUnknownSize(disk)
+    : disk ? t.installedSize(referenceSize(installedBytes), disk) : t.installedSizeUnknownDisk(referenceSize(installedBytes)));
+  const unsupportedSources = $derived(new Set(inventory?.listing.genomes
+    .filter((row) => row.url && !/^https?:\/\//i.test(row.url)).map((row) => row.code.toUpperCase())));
   const annotations = $derived(Object.entries(inventory?.status.annotations ?? {}).flatMap(([resource, builds]) =>
     Object.entries(builds).map(([build, item]) => ({
       id: `${resource}-${build}`, name: t.labels[resource] ?? resource, build: t.buildLabel[build] ?? build,
@@ -30,17 +69,162 @@
   ));
 
   onMount(() => {
-    if (!demo) void load();
     return () => controller.abort();
   });
 
+  $effect(() => {
+    // Successful jobs drive a fresh local inventory, including Jobs resumes.
+    void revision;
+    if (!demo && !examples) untrack(() => void load());
+  });
+
+  $effect(() => {
+    if (examples && !demo) untrack(() => void loadExamples());
+  });
+
   async function load() {
-    if (loading) return;
+    if (loading) {
+      reloadQueued = true;
+      return;
+    }
     loading = true;
     loadError = false;
     try { inventory = await readReferences(controller.signal); }
     catch { if (!controller.signal.aborted) loadError = true; }
-    finally { loading = false; }
+    finally {
+      loading = false;
+      if (reloadQueued && !controller.signal.aborted) {
+        reloadQueued = false;
+        void load();
+      }
+    }
+  }
+
+  async function loadExamples() {
+    examplesError = false;
+    try { exampleCatalog = await readExamples(controller.signal); }
+    catch { if (!controller.signal.aborted) examplesError = true; }
+  }
+
+  function dismiss() {
+    if (reviewing) return;
+    disclosure = undefined;
+    transfer = undefined;
+    retry = undefined;
+  }
+
+  async function review(item: DownloadSelection, approval?: string, previous?: Job) {
+    if (reviewing) return;
+    const reservation = previous && !store.disconnected && !store.snapshot.some((job) => job.rerun_of === previous.id)
+      ? store.reserveRerun(previous.id) : undefined;
+    if (previous && !reservation) {
+      disclosure = undefined;
+      actionError = t.partialActive;
+      return;
+    }
+    reviewing = true;
+    actionStatus = actionError = "";
+    transfer = item;
+    retry = previous;
+    try {
+      if (previous && reservation) {
+        const job = await jobsApi.rerun(previous.id, true, approval);
+        if (!job.id || job.rerun_of !== previous.id) throw new Error("Missing resume receipt");
+        reservation.markAccepted(job.id);
+        disclosure = undefined;
+        actionStatus = t.started;
+        void store.refresh();
+        return;
+      }
+      const result = await downloadReference(item, approval, controller.signal);
+      if (result.kind === "review") {
+        disclosure = result.consent;
+      } else {
+        disclosure = undefined;
+        if (result.kind === "started") actionStatus = t.started;
+        else actionError = t.startUncertain;
+        void store.refresh();
+      }
+    } catch (error) {
+      if (previous && error instanceof JobRequestError && error.consent) {
+        disclosure = error.consent;
+        return;
+      }
+      disclosure = undefined;
+      const uncertain = approval && (previous ? jobMayHaveStarted(error)
+        : !(error instanceof ReferenceRequestError && error.status < 500));
+      if (uncertain) {
+        reservation?.markUncertain();
+        void store.refresh();
+      }
+      if (!controller.signal.aborted) {
+        actionError = uncertain ? t.startUncertain : approval ? t.startRefused : t.reviewFailed;
+      }
+    } finally {
+      reservation?.release();
+      reviewing = false;
+    }
+  }
+
+  async function reviewGenome(row: CatalogGenome, partial: boolean) {
+    const item = { kind: "reference" as const, id: row.code, label: namedReference(row) };
+    if (!partial) return review(item);
+    if (reviewing || !inventory) return;
+    const library = inventory.status.referenceLibrary.path;
+    reviewing = true;
+    actionStatus = actionError = "";
+    await store.refresh();
+    reviewing = false;
+    if (controller.signal.aborted) return;
+    if (store.disconnected) {
+      actionError = t.reviewFailed;
+      return;
+    }
+    const previous = referenceAttempt(store.snapshot, library, row.code);
+    if (previous && active(previous)) {
+      actionError = t.partialActive;
+      return;
+    }
+    if (previous?.status === "succeeded") {
+      await load();
+      if (controller.signal.aborted || loading || loadError || byFile.get(row.file)?.status !== "incomplete") return;
+    }
+    return review(item, undefined, previous?.started && previous.status !== "succeeded" ? previous : undefined);
+  }
+
+  function transferSupported(row: CatalogGenome) {
+    return !unsupportedSources.has(row.code.toUpperCase());
+  }
+
+  async function createFolders() {
+    if (!inventory?.folders?.canCreate || creating) return;
+    creating = true;
+    folderError = false;
+    folderStatus = "";
+    try {
+      await createReferenceFolders(inventory.folders.missing, controller.signal);
+      folderStatus = t.createdFolders;
+      await load();
+    } catch { if (!controller.signal.aborted) folderError = true; }
+    finally { creating = false; }
+  }
+
+  async function chooseFolder(event: MouseEvent) {
+    event.preventDefault();
+    await desktop("state/save", { state: { selectedPageID: "settings" } }, controller.signal).catch(() => undefined);
+    if (!controller.signal.aborted) location.assign("/classic/");
+  }
+
+  async function check(file: string, action: "verify" | "index") {
+    working = true;
+    actionStatus = actionError = "";
+    try {
+      await checkReference(file, action, controller.signal);
+      actionStatus = t.started;
+      void store.refresh();
+    } catch {
+      if (!controller.signal.aborted) actionError = t.checkFailed;
+    } finally { working = false; }
   }
 
   function indexes(row?: LocalGenome) {
@@ -76,15 +260,36 @@
   }
 </script>
 
+{#snippet downloadAction(row: CatalogGenome, partial: boolean)}
+  {@const bytes = estimates.get(row.code.toUpperCase())}
+  {@const label = partial ? t.resume : bytes ? t.downloadSize(referenceSize(bytes)) : t.download}
+  {#if canDownload && transferSupported(row)}
+    {#if partial && downloadsActive}
+      <a class="ref-button" href="#jobs" title={t.partialActive}>{t.jobs}</a>
+    {:else}
+      <button class="ref-button" type="button" disabled={reviewing || loadError}
+        aria-label={t.downloadFor(label, row.code)} onclick={() => reviewGenome(row, partial)}>{label}</button>
+    {/if}
+  {:else if inventory?.downloadsAvailable && !transferSupported(row)}
+    <small>{t.nonHttp}</small>
+  {/if}
+{/snippet}
+
 <div class="heading">
-  <div><h1>{text.references}</h1><p>{t.intro}</p></div>
-  {#if !demo}<button type="button" class="ref-button" disabled={loading || removing} onclick={load}>{t.refresh}</button>{/if}
+  <div><h1>{examples ? t.examples : text.references}</h1><p>{examples ? t.examplesIntro : t.intro}
+    {#if !examples && genomesOnDisk} {storage}{/if}</p></div>
+  {#if !demo && !examples}<button type="button" class="ref-button" disabled={loading || removing} onclick={load}>{t.refresh}</button>{/if}
 </div>
-<details class="sheet ref-basics">
+{#if examples}
+  <p class="note"><a href="#references">{t.backToReferences}</a> · {t.offline}</p>
+{:else}
+<details class="ref-basics">
   <summary>{t.basics}</summary>
   <p>{t.coordinateMap}</p>
   <p>{t.builds}</p>
 </details>
+  <p class="note"><a href="#references/examples">{t.examplesLink}</a> · {t.offline}</p>
+{/if}
 
 {#if demo}
   <p>{t.demo}</p>
@@ -94,10 +299,67 @@
   {#if removing}<p role="status">{t.removing}</p>{/if}
   {#if removalStatus}<p role="status">{removalStatus}</p>{/if}
   {#if removalError}<p role="alert">{removalError}</p>{/if}
-  {#if inventory}
-    {#if !inventory.status.referenceGenomeLibrary.available}<p class="notice">{t.disconnected}</p>{/if}
-    {#if inventory.status.referenceGenomeLibrary.available && !inventory.status.referenceLibrary.exists}
+  {#if actionStatus}<p role="status" class="note">{actionStatus} <a href="#jobs">{t.jobs}</a></p>{/if}
+  {#if actionError}<p role="alert" class="note">{actionError} <a href="#jobs">{t.jobs}</a></p>{/if}
+  {#if examples}
+    {#if examplesError}
+      <p role="alert" class="note">{t.examplesUnavailable}</p>
+      <button class="ref-button" type="button" onclick={loadExamples}>{t.refresh}</button>
+    {:else if exampleCatalog}
+      {#if !exampleCatalog.downloadsAvailable}<p class="note">{t.upgrade}</p>{/if}
+      <div class="sheet">
+        <table aria-label={t.examples}>
+          <thead><tr><th scope="col">{t.exampleName}</th><th scope="col">{t.dataType}</th><th scope="col">{t.action}</th></tr></thead>
+          <tbody>
+            {#each exampleCatalog.examples as row (row.id)}
+              <tr><th scope="row">{row.label}<small>{row.size} · {t.exampleFiles(row.files)}</small></th><td>{row.type}</td>
+                <td><button class="ref-button" type="button" disabled={!exampleCatalog.downloadsAvailable || reviewing}
+                  onclick={() => review({ kind: "example", id: row.id, label: row.label })}>{t.review(row.label)}</button></td></tr>
+            {/each}
+          </tbody>
+        </table>
+      </div>
+    {:else}<p role="status">{t.loadingExamples}</p>{/if}
+  {:else if inventory}
+    {#if folderStatus}<p role="status">{folderStatus}</p>{/if}
+    {#if folderError}<p role="alert">{t.folderError}</p>{/if}
+    {#if inventory.folders && inventory.folders.state !== "ready"}
+      <div class="sheet folder-notice">
+        <strong>{inventory.folders.state === "setup" ? t.notSetUp : t.disconnected}</strong>
+        {#if inventory.folders.canCreate}<p>{t.setupHelp}</p>{/if}
+        <ul>{#each inventory.folders.missingLabels ?? inventory.folders.missing as folder (folder)}<li><code>{folder}</code></li>{/each}</ul>
+        <div class="ref-actions">
+          {#if inventory.folders.canCreate}<button class="ref-button" type="button" disabled={creating || loading}
+            onclick={createFolders}>{t.createFolders}</button>{/if}
+          <a class="ref-button" href="/classic/" onclick={chooseFolder}>{t.chooseFolder}</a>
+        </div>
+      </div>
+    {:else if !inventory.status.referenceGenomeLibrary.available}
+      <p class="notice">{t.disconnected}</p>
+    {:else if !inventory.status.referenceLibrary.exists}
       <p class="notice">{t.annotationsDisconnected}</p>
+    {/if}
+    <NeededReferences {needed} {local} {downloadsActive} action={downloadAction} />
+    {#if missing.length}
+      <section aria-labelledby="reference-catalog">
+        <h2 id="reference-catalog">{t.catalog}</h2>
+        <div class="sheet">
+          <table aria-labelledby="reference-catalog">
+            <thead><tr><th scope="col">{t.catalogName}</th><th scope="col">{t.build}</th><th scope="col">{t.goodFor}</th>
+              <th scope="col" class="num">{t.downloadColumn}</th><th scope="col">{t.action}</th></tr></thead>
+            <tbody>
+              {#each missing as row (row.file)}
+                {@const bytes = estimates.get(row.code.toUpperCase())}
+                <tr><th scope="row">{namedReference(row)}</th><td>{referenceBuild(row) || "—"}</td>
+                  <td>{t.referenceUses[row.code] ?? t.noCatalogContext}</td>
+                  <td class="num">{bytes ? referenceSize(bytes) : t.sizeUnknown}</td>
+                  <td>{@render downloadAction(row, false)}</td></tr>
+              {/each}
+            </tbody>
+          </table>
+        </div>
+        {#if !inventory.downloadsAvailable}<p class="note">{t.upgrade}</p>{/if}
+      </section>
     {/if}
     {#if inventory.status.referenceGenomeLibrary.available}
     <section aria-labelledby="installed-references">
@@ -116,15 +378,25 @@
                 {@const size = installed?.sizeBytes ?? row?.size_bytes}
                 <tr>
                   <th scope="row">{row?.code ?? file}</th>
-                  <td>{row?.build || t.custom}</td>
+                  <td>{referenceBuild(row) || t.custom}</td>
                   <td><span class="status"><span class="pip" data-status={state === "installed" ? "ready" : "needs_fix"}></span>{t.status[state]}</span>
                     {#if installed?.configured}<small>{t.configured}</small>{/if}</td>
                   <td>{indexes(installed)}{#if installed?.indexing}<small>{t.indexing}</small>{/if}</td>
-                  <td class="num">{size ? diskSize(size / 1e9) : "—"}</td>
-                  <td>
+                  <td class="num">{size ? referenceSize(size) : "—"}</td>
+                  <td><div class="ref-actions">
+                    {#if installed && !installed.indexing}
+                      {#if indexed}<button class="ref-button" type="button" disabled={working || loadError}
+                        onclick={() => check(file, "verify")}>{t.verify(row?.code ?? file)}</button>{/if}
+                      <button class="ref-button" type="button" disabled={working || loadError}
+                        onclick={() => check(file, "index")}>{t.index(row?.code ?? file)}</button>
+                    {/if}
+                    {#if row?.status === "incomplete" && !installed && !neededFiles.has(file)}
+                      {@render downloadAction(row, true)}
+                    {/if}
                     {#if inventory.removalAllowed && row?.removal_token && !installed?.configured && !installed?.indexing}
                       <button type="button" class="ref-button" disabled={loading || removing || loadError} onclick={() => confirm(row)}>{t.remove(row.code)}</button>
                     {/if}
+                    </div>
                   </td>
                 </tr>
               {/each}
@@ -134,27 +406,12 @@
       {:else}
         <p>{t.empty}</p>
       {/if}
-      {#if !inventory.removalAllowed && inventory.status.referenceLibrary.exists}<p class="note">{t.removalDisabled}</p>{/if}
+      {#if inventory.status.referenceLibrary.exists}<p class="note">{inventory.removalAllowed ? t.removalEnabled : t.removalDisabled}</p>{/if}
     </section>
-    {/if}
-    {#if missing.length}
-      <section aria-labelledby="reference-catalog">
-        <h2 id="reference-catalog">{t.catalog}</h2>
-        <div class="sheet">
-          <table aria-labelledby="reference-catalog">
-            <thead><tr><th scope="col">{t.name}</th><th scope="col">{t.build}</th><th scope="col">{t.state}</th></tr></thead>
-            <tbody>
-              {#each missing as row (row.file)}
-                <tr><th scope="row">{row.code}{#if row.description}<small>{row.description}</small>{/if}</th><td>{row.build ?? ""}</td><td>{t.status[row.status]}</td></tr>
-              {/each}
-            </tbody>
-          </table>
-        </div>
-        {#if inventory.status.referenceGenomeLibrary.available}<p class="note">{t.download} <a href="/classic/">{t.classic}</a></p>{/if}
-      </section>
     {/if}
     {#if inventory.status.referenceLibrary.exists}<section aria-labelledby="reference-annotations">
       <h2 id="reference-annotations">{t.annotations}</h2>
+      <p class="note">{t.annotationNote} {t.annotationManage}</p>
       <div class="sheet">
         <table aria-labelledby="reference-annotations">
           <thead><tr><th scope="col">{t.name}</th><th scope="col">{t.build}</th><th scope="col">{t.state}</th></tr></thead>
@@ -167,9 +424,15 @@
           </tbody>
         </table>
       </div>
-      <p class="note">{t.annotationNote} {t.annotationManage}</p>
     </section>{/if}
   {/if}
+{/if}
+
+{#if disclosure && transfer}
+  {@const item = transfer}
+  <DownloadConsent consent={disclosure} title={retry ? undefined : t.reviewTitle(item.label)}
+    acceptLabel={retry ? undefined : t.startDownload} busy={reviewing} {dismiss}
+    accept={(approval) => void review(item, approval, retry)} />
 {/if}
 
 <dialog bind:this={confirmDialog} aria-labelledby="remove-reference-title">
@@ -188,15 +451,19 @@
   h2 { font-size: 15px; margin: 0 0 8px; }
   th, td { vertical-align: top; }
   th small, td small { display: block; color: var(--c-text-2); margin-top: 2px; font-weight: 400; }
-  .ref-basics { padding: 10px 12px; }
-  summary { cursor: pointer; font-weight: 600; }
+  .ref-basics { border-top: 1px solid var(--c-border); padding-block: 9px; color: var(--c-text-2); }
+  summary { cursor: pointer; }
   .note { margin-block: 8px; }
   .note a { color: var(--c-primary); }
   .ref-button { min-height: 32px; border: 1px solid var(--c-border-strong); border-radius: var(--v2-r); padding: 4px 10px;
     background: var(--c-surface); color: var(--c-text); cursor: pointer; }
   .ref-button:hover:not(:disabled) { background: var(--c-surface-2); }
+  a.ref-button { display: inline-flex; align-items: center; }
   .ref-button:disabled { color: var(--c-text-3); }
   .ref-button.danger { color: var(--c-danger); }
+  .ref-actions { display: flex; flex-wrap: wrap; gap: 4px; }
+  .folder-notice { padding: 12px; overflow-wrap: anywhere; }
+  .folder-notice p, .folder-notice ul { margin-block: 6px; }
   dialog { max-width: min(460px, calc(100vw - 32px)); padding: 18px; border: 1px solid var(--c-border-strong);
     border-radius: var(--v2-r-lg); background: var(--c-surface); color: var(--c-text); }
   dialog::backdrop { background: rgb(0 0 0 / 55%); }

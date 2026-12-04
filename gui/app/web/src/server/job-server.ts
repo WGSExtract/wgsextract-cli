@@ -163,6 +163,7 @@ function readyAddress(line: string): JobServerAddress | undefined {
                     ...("reference_removal" in value && value.reference_removal === true ? { referenceRemoval: true } : {}),
                     offlineJobRerun: "offline_job_rerun" in value && value.offline_job_rerun === true,
                     guardedJobRerun: "guarded_job_rerun" in value && value.guarded_job_rerun === true,
+                    guardedPublicDownload: "guarded_public_download" in value && value.guarded_public_download === true,
                     concurrentJobEvents: "concurrent_job_events" in value && value.concurrent_job_events === true,
                 };
             }
