@@ -27,13 +27,13 @@
             <strong>{namedReference(row) || file}</strong>
             {#if row}<span class="build">{referenceBuild(row)}</span>{/if}
             {#if uses.length === 1}
-              <p>{usedBy(uses, missing)}{#if size} · {referenceSize(size)}{/if}</p>
+              <p>{usedBy(uses, missing)}{size ? ` · ${referenceSize(size)}` : ""}</p>
             {:else}
               <details>
-                <summary>{usedBy(uses, missing)}{#if size} · {referenceSize(size)}{/if}</summary>
+                <summary>{usedBy(uses, missing)}{size ? ` · ${referenceSize(size)}` : ""}</summary>
                 <ul aria-label={t.showFiles}>
                   {#each uses as use (use.file.id)}
-                    <li>{use.file.name}{#if use.person} · {use.person}{/if}</li>
+                    <li>{use.file.name}{use.person ? ` · ${use.person}` : ""}</li>
                   {/each}
                 </ul>
               </details>
@@ -50,7 +50,7 @@
         <li class="sheet-row">
           <div class="sheet-row-main">
             <strong>{person ?? t.unassigned}</strong><span class="build">{t.buildLabel[build] ?? (build || t.unknownBuild)}</span>
-            <p>{uses.map(({ file }) => file.name).join(" · ")}{#if reference} · {t.reportedReference(reference)}{/if}</p>
+            <p>{uses.map(({ file }) => file.name).join(" · ")}{reference ? ` · ${t.reportedReference(reference)}` : ""}</p>
           </div>
           <div class="need-aside"><Status>{t.exactUnknown}</Status></div>
         </li>

@@ -33,9 +33,6 @@
 .genome-row { background: color-mix(in srgb, var(--c-bg) 65%, var(--c-surface)); color: var(--c-text-2); }
 .genome-row td:first-child { padding-inline-start: 62px; color: var(--c-text); }
 .genome-file { display: grid; grid-template-columns: 58px minmax(0, 1fr); align-items: baseline; gap: 8px; }
-.genome-name { overflow: hidden; min-inline-size: 0; }
-.genome-name .filename { display: block; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
-.genome-name small { color: var(--c-text-3); }
 .filename { font: var(--fs-xs) var(--font-mono); }
 .genome-tag { width: fit-content; }
 .ref-tag { display: table; background: var(--c-warn-soft); color: var(--c-warn); border-color: var(--c-warn-border); }
