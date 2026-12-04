@@ -13,6 +13,7 @@
   import { jobHref, time } from "./format.ts";
   import JobCard from "./JobCard.svelte";
   import JobIdentity from "./JobIdentity.svelte";
+  import { canResumeDownload } from "./recovery.ts";
   import QueueCard from "./QueueCard.svelte";
   import { statesText } from "./states.ts";
   import type { JobsStore } from "./store.svelte.ts";
@@ -198,7 +199,7 @@
                   {#if retry}<a class="job-button" href={jobHref(retry)}>View new job</a>{/if}
                   {#if job.finished}<time class="job-muted" datetime={job.finished}>{time(job.finished, true)}</time>{/if}
                   <a class="history-link" href={jobHref(job.id)} aria-label={`${text.viewResult}: ${titleFor(job)}`} title={text.viewResult}><ChevronRight size={17} aria-hidden="true" /></a>
-                  {#if job.status === "failed" || job.status === "interrupted"}
+                  {#if job.status === "failed" || job.status === "interrupted" || canResumeDownload(job)}
                     <details class="history-recovery" open={openedRecovery.has(job.id)} ontoggle={(event) => {
                       if (event.currentTarget.open) openedRecovery.add(job.id);
                       else openedRecovery.delete(job.id);

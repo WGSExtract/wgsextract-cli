@@ -8,7 +8,7 @@
   import { bytes, duration, jobHref, percent, time } from "./format.ts";
   import JobLog from "./JobLog.svelte";
   import JobIdentity from "./JobIdentity.svelte";
-  import { canRedirect } from "./recovery.ts";
+  import { canRedirect, canResumeDownload } from "./recovery.ts";
   import StepTimeline from "./StepTimeline.svelte";
   import type { JobsStore } from "./store.svelte.ts";
   import { jobsText as text, statusLabel } from "./text.ts";
@@ -94,7 +94,7 @@
     </div>
   {:else}
     <StateNotice inline kind={job.status === "interrupted" ? "interrupted" : "failed"}
-      title={job.error?.message ?? text.unknownDiagnostic}>
+      title={job.error?.message ?? (job.status === "cancelled" ? "The download stopped before it finished." : text.unknownDiagnostic)}>
       {#snippet description()}
         {#if job.error?.code}<code>{job.error.code}</code>{job.finished ? " · " : ""}{/if}
         {#if job.finished}<time datetime={job.finished}>{time(job.finished, true)}</time>{/if}
@@ -122,7 +122,7 @@
           <span class="job-muted" role="status">{text.rerunWaiting}</span>
         {/if}
       {:else if download}
-        {#if job.status !== "succeeded" && job.started}
+        {#if canResumeDownload(job)}
           <button type="button" class="job-button" bind:this={rerunAction} disabled={rerunLocked} onclick={() => rerun(true)}>{text.resumeDownload}</button>
         {/if}
       {:else if !["bam/remove-source", "ref/library-delete"].includes(job.op)}

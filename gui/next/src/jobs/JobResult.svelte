@@ -15,7 +15,6 @@
   import type { JobsStore } from "./store.svelte.ts";
   import { jobsText as text, statusLabel } from "./text.ts";
   import ConvertJob from "../guided/ConvertJob.svelte";
-  import { dnaSourcePath } from "../guided/dna-test.ts";
   import { moveOp, verifyOp } from "../guided/verification.ts";
   import type { GenomeFile, Person } from "../library.ts";
   import { readerHref } from "../tools/catalog.ts";
@@ -37,11 +36,13 @@
     : job && toolHref(job.op));
   const savedReader = $derived(!__WGSE_REAL_PREVIEW__ && job?.status === "succeeded" && job.result
     ? readerHref(job.op, job.id) : undefined);
-  const outputCount = $derived(job?.result?.outputs?.length ?? 0);
+  const kitCount = $derived(job?.result?.outputs?.filter(({ role }) => role === "combined_kit" || role === "vendor_kit").length ?? 0);
   const rerunState = $derived(store.rerunState(id));
   const alternatePending = $derived(store.alternateAttempts.has(id));
   let rerunButton = $state<HTMLButtonElement>();
   let rerunError = $state("");
+  let reusePending = $state(false);
+  let reuseFailed = $state(false);
   let recovery = $state<ReturnType<typeof recoveryLink>>();
 
   function load(target: string, reset = true) {
@@ -68,6 +69,25 @@
     const timer = setTimeout(() => load(id, false), 3000);
     return () => clearTimeout(timer);
   });
+
+  async function reuseSource(event: MouseEvent, href: string) {
+    if (!job || !source || !exportRun || event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+    event.preventDefault();
+    const signal = request?.signal;
+    if (!signal || signal.aborted || reusePending) return;
+    const savedJob = job;
+    reusePending = true;
+    reuseFailed = false;
+    try {
+      const { path } = await api.reuseSource(savedJob.id, source.receipt, signal);
+      if (!signal.aborted) {
+        onNewExport(savedJob, path, person);
+        location.hash = href;
+      }
+    } catch {
+      if (!signal.aborted) reuseFailed = true;
+    } finally { reusePending = false; }
+  }
 
   async function rerun() {
     if (!job || active(job) || alternatePending || demo) return;
@@ -111,8 +131,8 @@
     <div>
       <h1>{job ? resultTitle(job, person) : text.result}</h1>
       {#if job}
-        {#if exportRun && job.status === "succeeded" && outputCount}
-          <p>{outputCount === 1 ? "One DNA-test file saved locally." : `${outputCount} DNA-test files saved locally.`} See below which format each file uses and where it can be used.</p>
+        {#if exportRun && job.status === "succeeded" && kitCount}
+          <p>{kitCount === 1 ? "One DNA-test file saved locally." : `${kitCount} DNA-test files saved locally.`} See below which format each file uses and where it can be used.</p>
         {:else}
           <p>{statusLabel[job.status]}{job.finished ? ` · ${time(job.finished, true)}` : ""}</p>
         {/if}
@@ -166,9 +186,8 @@
     {#if !active(job) && job.lane !== "download" && job.op !== verifyOp}
       <div class="job-row result-actions">
         {#if newRun}
-          <a class="ui-button" href={newRun} onclick={() => {
-            if (job && exportRun) onNewExport(job, sourceFile && dnaSourcePath(sourceFile), person);
-          }}>
+          <a class="ui-button" href={newRun} aria-disabled={reusePending || undefined} aria-busy={reusePending || undefined}
+            onclick={(event) => reuseSource(event, newRun)}>
             {exportRun ? "Make files for another site" : "Set up a new run"}
           </a>
         {/if}
@@ -177,6 +196,11 @@
             onclick={rerun}>{text.startOver}</button>
         {/if}
       </div>
+      {#if reuseFailed}
+        <StateNotice kind="failed" title="Couldn’t reuse the saved input." announce="alert">
+          {#snippet actions()}<a class="job-button" href="#dna-test">Choose an input</a>{/snippet}
+        </StateNotice>
+      {/if}
       {#if rerunState === "sending"}<p role="status">{text.rerunSending}</p>
       {:else if rerunState === "accepted"}<p role="status">{text.rerunAccepted}</p>
       {:else if rerunState === "uncertain"}

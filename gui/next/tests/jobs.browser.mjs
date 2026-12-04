@@ -181,18 +181,24 @@ test("#2062: report section disclaimers and advisories precede their findings", 
 test("#1992: a saved export reloads with its person, recorded formats and scoped reveal", { timeout: 30_000 }, async (t) => {
   const { page, url } = await openBrowser(t);
   const source = "/data/Ada/example.vcf.gz";
-  const sourceReceipt = { id: "source", name: "example.vcf.gz" };
+  const sourceReceipt = { id: "source", name: "example.vcf.gz", receipt: "fixture-source-receipt" };
   const kitName = "example_CombinedKit.txt";
   let personSafe = true;
+  let listed = true;
   await page.addInitScript(() => { globalThis.__GFC_API_TOKEN__ = "fixture-shell-credential"; });
   await page.route("**/v1/library?include_unlisted=1", (route) => route.fulfill({ json: {
-    people: [{ id: "ada", name: "Ada", files: [{ id: "source", location: source, name: "example.vcf.gz", kind: "VCF", build: "hg38", size_bytes: 300, status: "ready" }] }],
+    people: listed ? [{ id: "ada", name: "Ada", files: [{ id: "source", location: source, name: "example.vcf.gz", kind: "VCF", build: "hg38", size_bytes: 300, status: "ready" }] }] : [],
     unassigned: [{ id: "kit", name: kitName, kind: "RAW", size_bytes: 20, status: "ready",
       job: "saved-export", source_ids: ["source"], sources_complete: true, person_sources_complete: personSafe }],
   } }));
   const job = {
     id: "saved-export", op: "microarray", status: "succeeded", created: "2026-01-01",
-    result: { inputs: [{ path: source, role: "input" }], outputs: [{ path: `/data/wgse/${kitName}`, role: "combined_kit" }] },
+    result: { inputs: [{ path: source, role: "input" }], outputs: [
+      { path: `/data/wgse/${kitName}`, role: "combined_kit" },
+      { path: "/data/wgse/kit_MyHeritage.csv.gz", role: "vendor_kit" },
+      { path: "/data/wgse/audit.json", role: "chm13_report" },
+      { path: "/data/wgse/intermediate.txt", role: "combined_kit_hg19" },
+    ] },
   };
   await page.route("**/api/next/jobs?*", (route) => route.fulfill({ json: { jobs: [job] } }));
   await page.route("**/api/next/jobs/saved-export?connect=1", (route) => route.fulfill({ json: job }));
@@ -206,6 +212,12 @@ test("#1992: a saved export reloads with its person, recorded formats and scoped
   ] } }));
   await page.route("**/api/next/jobs/saved-export/outputs/fixture-receipt/reveal",
     (route) => route.fulfill({ status: 409, json: { error: "This output receipt is stale." } }));
+  let reuseRequests = 0;
+  await page.route("**/api/next/jobs/saved-export/source/fixture-source-receipt/reuse", (route) => {
+    if (route.request().method() !== "POST") return route.fulfill({ status: 405 });
+    reuseRequests++;
+    return route.fulfill({ json: { path: source } });
+  });
   await page.route("**/api/next/jobs/saved-export/provenance",
     (route) => route.fulfill({ json: { provenance: { tools: { bcftools: "fixture-version" } } } }));
   const outbound = [];
@@ -215,6 +227,8 @@ test("#1992: a saved export reloads with its person, recorded formats and scoped
   await heading.waitFor();
   await page.reload();
   await heading.waitFor();
+  await page.getByText(/^2 DNA-test files saved locally/).waitFor();
+  assert.equal(reuseRequests, 0);
   const instructions = page.getByRole("region", { name: "What to do next" });
   await instructions.getByRole("heading", { name: "GEDmatch" }).waitFor();
   await instructions.getByRole("heading", { name: "MyHeritage format" }).waitFor();
@@ -236,6 +250,7 @@ test("#1992: a saved export reloads with its person, recorded formats and scoped
   assert.equal(await instructions.getByRole("heading", { name: "GEDmatch" }).count(), 0);
   await page.getByRole("link", { name: "Make files for another site" }).click();
   assert.equal(await page.getByRole("combobox", { name: "Made from" }).inputValue(), source);
+  assert.equal(reuseRequests, 1);
   verified = undefined;
   await page.goto(`${url}/next/#jobs/saved-export`);
   await page.getByText("Moved or deleted").waitFor();
@@ -248,6 +263,15 @@ test("#1992: a saved export reloads with its person, recorded formats and scoped
   await page.getByText("Moved or deleted").waitFor();
   await page.getByRole("heading", { name: "DNA-test files are ready", exact: true }).waitFor();
   assert.equal(await page.getByRole("link", { name: "Back to Ada" }).count(), 0);
+  listed = false;
+  await page.reload();
+  await page.getByText("Moved or deleted").waitFor();
+  const newExport = page.getByRole("link", { name: "Make files for another site" });
+  assert.equal(await newExport.getAttribute("href"), "#dna-test");
+  await newExport.click();
+  await page.waitForURL(/#dna-test$/);
+  assert.equal(await page.getByRole("textbox", { name: "Made from" }).inputValue(), source);
+  assert.equal(reuseRequests, 2);
   assert.deepEqual(outbound, []);
 });
 

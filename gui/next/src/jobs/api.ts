@@ -28,6 +28,7 @@ export interface SavedOutput {
 export interface SavedSource {
   id: string;
   name: string;
+  receipt: string;
 }
 
 export interface JobProvenance {
@@ -193,6 +194,9 @@ export function createJobsApi(demo: boolean, getToken: () => string) {
     },
     async reveal(id: string, receipt: string, signal: AbortSignal): Promise<void> {
       await send(`${path(id)}/outputs/${encodeURIComponent(receipt)}/reveal`, "POST", signal);
+    },
+    async reuseSource(id: string, receipt: string, signal: AbortSignal): Promise<{ path: string }> {
+      return (await send(`${path(id)}/source/${encodeURIComponent(receipt)}/reuse`, "POST", signal)).json();
     },
     async checkAlternate(id: string, outdir: string, signal: AbortSignal): Promise<Estimate> {
       return (await alternate(id, outdir, signal)).json();

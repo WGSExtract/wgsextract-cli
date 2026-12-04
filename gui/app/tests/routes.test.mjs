@@ -4,7 +4,7 @@ import { EventEmitter, once } from "node:events";
 import { cp, mkdir, mkdtemp, readFile, realpath, rename, rm, symlink, unlink, utimes, writeFile } from "node:fs/promises";
 import { createServer, request as httpRequest } from "node:http";
 import { connect } from "node:net";
-import { tmpdir } from "node:os";
+import { homedir, tmpdir } from "node:os";
 import path from "node:path";
 import test from "node:test";
 import { dataEnvironment } from "./workspace-fixture.mjs";
@@ -270,6 +270,18 @@ test("#1992: Next reveals only current files in a saved job's allowed output rec
   assert.equal(folderReceipt, undefined);
   assert.equal(verified.name, "source.vcf");
   assert.match(verified.id, /^[a-f0-9]{64}$/);
+  const reusePath = (receipt, job = "export") => `/api/next/jobs/${job}/source/${receipt}/reuse`;
+  const reuse = (receipt, job) => apiFetch(baseURL, reusePath(receipt, job), {
+    method: "POST", headers: { "content-type": "application/json" },
+  });
+  assert.equal((await fetch(`${baseURL}${reusePath(verified.receipt)}`, { method: "POST" })).status, 401);
+  assert.equal((await apiFetch(baseURL, reusePath(verified.receipt))).status, 404);
+  assert.deepEqual(await (await reuse(verified.receipt)).json(), { path: source });
+  assert.equal((await reuse(verified.receipt, "another")).status, 409);
+  assert.equal((await reuse(files[0].receipt)).status, 409);
+  allowed = [];
+  assert.equal((await reuse(verified.receipt)).status, 403);
+  allowed = [root];
   const sibling = path.join(root, "sibling.txt");
   await writeFile(sibling, "sibling");
   const otherFolder = path.join(root, "elsewhere");
@@ -297,6 +309,7 @@ test("#1992: Next reveals only current files in a saved job's allowed output rec
   await writeFile(source, "swap");
   await utimes(source, new Date("2026-01-01T10:00:01Z"), new Date("2026-01-01T10:00:01Z"));
   assert.equal((await listOutputs()).source, undefined);
+  assert.equal((await reuse(verified.receipt)).status, 409);
   const show = (receipt, job = "export") => apiFetch(baseURL, `/api/next/jobs/${job}/outputs/${receipt}/reveal`, {
     method: "POST", headers: { "content-type": "application/json" },
   });
@@ -881,6 +894,10 @@ test("#1992: Next setup cannot install dependencies and settings write only sele
   assert.equal((await saved.json()).values.keep_awake, true);
   assert.equal((await (await read()).json()).values.keep_awake, true);
   assert.match(await readFile(alternate, "utf8"), /threads = 8/);
+  const friendlyTemp = `${process.platform === "win32" ? "%USERPROFILE%" : "~"}/example-work`;
+  const paths = await save({ temp_directory: friendlyTemp }, refreshed);
+  assert.equal((await paths.json()).values.temp_directory, "{{bundleWorkspace}}/example-work");
+  assert.doesNotMatch(await readFile(alternate, "utf8"), /~\/|%USERPROFILE%/);
 
   await apiFetch(baseURL, "/api/network-settings", { body: { mode: "low" } });
   assert.equal((await apiFetch(baseURL, setup, { body: setupRequest })).status, 404);
@@ -921,7 +938,7 @@ test("#1992: Next folder edits preserve other settings and announce that permiss
   assert.equal((await read()).rootsRestartRequired, false);
 });
 
-test("#2052: Next tool diagnostics show quoted versions and failures without paths or raw probe text", async (t) => {
+test("#2052: tool checks keep reports redacted and show friendly paths only in the local inventory", async (t) => {
   const manifest = { ...testManifest(), id: "wgs-extract" };
   manifest.pages[0].sections[0].controls[1].id = "wgs_settings";
   const upstream = createServer((request, response) => {
@@ -935,9 +952,13 @@ test("#2052: Next tool diagnostics show quoted versions and failures without pat
         inputs: ["/private/probe"],
         details: { tools: [
           { name: "WGSExtract-cli", group: "mandatory", version: "wgsextract 0.12.0", path: "/private/wgsextract" },
-          { name: "samtools", group: "mandatory", version: "samtools 1.21 /private/probe", path: "/private/samtools" },
+          { name: "samtools", group: "mandatory", version: "samtools 1.21 /private/probe", path: path.join(homedir(), "bin", "samtools") },
           { name: "java17", group: "optional", version: 'openjdk version "17.0.10"', path: "/private/java" },
           { name: "bcftools", group: "mandatory", version: "Error: secret-probe-token", path: "/private/bcftools" },
+          { name: "vep", group: "optional", status: "unavailable", note: "Not built for this architecture", environment: "vep" },
+          { name: "dorado", group: "optional", status: "missing", environment: "jartools", can_install: true,
+            license_acceptance_required: true,
+            license: { name: "Example Public License", terms: "Research use only", url: "https://example.org/license" } },
         ] },
       },
     }));
@@ -953,7 +974,16 @@ test("#2052: Next tool diagnostics show quoted versions and failures without pat
   assert.equal(inventory.tools.find((item) => item.name === "samtools").version, "1.21");
   assert.equal(inventory.tools.find((item) => item.name === "java17").version, "17.0.10");
   assert.equal(inventory.tools.find((item) => item.name === "bcftools").status, "blocked");
-  assert.doesNotMatch(response, /private|secret-probe-token/);
+  assert.doesNotMatch(response, /private|secret-probe-token|Example Public License/);
+  assert.equal(inventory.tools.find((item) => item.name === "samtools").location, undefined);
+  const localResponse = await (await apiFetch(baseURL, "/api/next/tools", { body: { diagnostics: true } })).text();
+  const local = JSON.parse(localResponse);
+  assert.match(local.tools.find((item) => item.name === "samtools").location, /^(~|%USERPROFILE%)\/bin\/samtools$/);
+  assert.equal(local.tools.find((item) => item.name === "vep").note, "Not built for this architecture");
+  const dorado = local.tools.find((item) => item.name === "dorado");
+  assert.equal(dorado.licenseAcceptanceRequired, true);
+  assert.deepEqual(dorado.license, { name: "Example Public License", terms: "Research use only", url: "https://example.org/license" });
+  assert.doesNotMatch(localResponse, /secret-probe-token|\/private\/probe/);
   context.jobServer = undefined;
   assert.equal((await (await check()).json()).status, "runtime_unavailable");
 });

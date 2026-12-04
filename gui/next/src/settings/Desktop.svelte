@@ -73,28 +73,30 @@
 </script>
 
 <div class="utility-page desktop-settings">
-  <div class="heading"><div><h1>{t.settings}</h1><p>{t.settingsSub} <code title={settings.path}>{settings.displayPath ?? settings.path}</code></p></div></div>
+  <div class="heading"><div><h1>{t.settings}</h1><p>{t.settingsSub} {#if settings.displayPath}<code>{settings.displayPath}</code>{/if}</p></div></div>
   <form onsubmit={save}>
     <section class="utility-section" aria-labelledby="folders-title">
       <h2 id="folders-title">{t.folders}</h2>
       <div class="utility-sheet utility-pad">
-        <div class="utility-field"><span>{t.workspace}<small>{t.workspaceHelp}</small></span>
-          <WorkspaceMove workspace={settings.workspace} revision={settings.workspaceRevision} disabled={saving || dirty}
-            onPending={(pending) => { movePending = pending; }} />
-        </div>
-        <div class="utility-field"><span>{t.bundle}<small>{t.bundleHelp}</small></span>
-          <div class="workspace-action">
-            <button type="button" class="utility-button" disabled={opening} onclick={openBundle}>{t.openBundle}</button>
-            <code title={settings.bundleWorkspace}>{"{{bundleWorkspace}}"}</code>
-            {#if openError}<p role="alert">{t.openBundleError}</p>{/if}
+        <div class="storage-fields">
+          <div class="utility-field"><span>{t.workspace}<small>{t.workspaceHelp}</small></span>
+            <WorkspaceMove workspace={settings.workspace} workspaceLabel={settings.workspaceLabel}
+              freeBytes={settings.workspaceFreeBytes} revision={settings.workspaceRevision} disabled={saving || dirty}
+              onPending={(pending) => { movePending = pending; }} />
           </div>
+          <div class="utility-field"><span>{t.bundle}<small>{t.bundleHelp}</small></span>
+            <div class="workspace-action">
+              <button type="button" class="utility-button" disabled={opening} onclick={openBundle}>{t.openBundle}</button>
+              {#if openError}<p role="alert">{t.openBundleError}</p>{/if}
+            </div>
+          </div>
+          <fieldset class="utility-advanced" disabled={saving || movePending}>
+            <label class="utility-field" for="desktop-output"><span>{t.output}<small>{t.outputHelp}</small></span>
+              <input id="desktop-output" bind:value={output} placeholder="input-folder/wgse/"></label>
+            <label class="utility-field" for="desktop-temp"><span>{t.temp}<small>{t.tempHelp}</small></span>
+              <input id="desktop-temp" bind:value={temp} placeholder={t.defaultTemp}></label>
+          </fieldset>
         </div>
-        <fieldset class="utility-advanced" disabled={saving || movePending}>
-          <label class="utility-field" for="desktop-output"><span>{t.output}<small>{t.outputHelp}</small></span>
-            <input id="desktop-output" bind:value={output} placeholder="input-folder/wgse/"></label>
-          <label class="utility-field" for="desktop-temp"><span>{t.temp}<small>{t.tempHelp}</small></span>
-            <input id="desktop-temp" bind:value={temp} placeholder={t.defaultTemp}></label>
-        </fieldset>
         {#if settings.allowedRoots}
           <AllowedRoots {settings} {changed} disabled={saving || movePending} />
         {/if}
@@ -111,7 +113,7 @@
           <input class="ui-switch" id="desktop-awake" type="checkbox" bind:checked={awake} disabled={saving || movePending}></label>
       </div>
     </section>
-    <div class="utility-actions">
+    <div class="utility-actions settings-save">
       <button class="primary" type="submit" disabled={saving || movePending || !dirty}>{t.save}</button>
       {#if saved && !dirty}<span role="status">{t.saved} {t.restartSettings}</span>{/if}
       {#if error}<span role="alert">{t.saveError}</span>{/if}

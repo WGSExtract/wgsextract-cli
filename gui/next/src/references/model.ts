@@ -5,6 +5,25 @@ import { referenceText as t } from "./strings.ts";
 
 type Use = { file: GenomeFile; person: string | null };
 export type NeededReference = { file: string; row?: CatalogGenome; uses: Use[] };
+export type UnmatchedReference = { key: string; person: string | null; build: string; uses: Use[]; reference?: string };
+
+export function unmatchedReferences(people: Person[], unassigned: GenomeFile[], needed: NeededReference[]) {
+  const matched = new Set(needed.flatMap(({ uses }) => uses.map(({ file }) => file.id)));
+  const groups = new Map<string, UnmatchedReference>();
+  const owners = people.map(({ id, name, files }) => ({ id, name, files }));
+  for (const owner of [...owners, { id: null, name: null, files: unassigned }]) {
+    for (const file of owner.files) {
+      if (matched.has(file.id) || !["bam", "cram", "vcf", "gvcf", "bcf"].includes(file.tag.toLowerCase())) continue;
+      const build = file.build && !/^(?:unknown|none)$/i.test(file.build) ? file.build : "";
+      const reference = file.ref && !/^(?:unknown|none)$/i.test(file.ref) ? file.ref : undefined;
+      const key = JSON.stringify([owner.id, owner.id ? null : file.id, build, reference]);
+      const group = groups.get(key) ?? { key, person: owner.name, build, reference, uses: [] };
+      group.uses.push({ file, person: owner.name });
+      groups.set(key, group);
+    }
+  }
+  return [...groups.values()];
+}
 
 export function referenceAttempt(jobs: readonly Job[], library: string, code: string) {
   const handled = new Set(jobs.map((job) => job.rerun_of));

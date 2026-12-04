@@ -22,15 +22,15 @@ export type FileRecord = {
     metrics?: { format?: string };
 };
 type Result = { inputs?: FileRecord[]; outputs?: FileRecord[]; provenance?: unknown };
-type Action = "outputs" | "provenance";
-
 export function nextResultRoute(pathname: string, method: string | undefined) {
-    const match = /^\/jobs\/([A-Za-z0-9-]+)\/(outputs|provenance)(?:\/([A-Za-z0-9_-]{43})\/reveal)?$/.exec(pathname);
+    const match = /^\/jobs\/([A-Za-z0-9-]+)\/(outputs|provenance|source)(?:\/([A-Za-z0-9_-]{43})\/(reveal|reuse))?$/.exec(pathname);
     if (!match) return;
-    const [, id, action, receipt] = match;
+    const [, id, action, receipt, mutation] = match;
     if (!id) return;
-    if (receipt ? method !== "POST" || action !== "outputs" : method !== "GET") return;
-    return { id, action: action as Action, receipt };
+    if (method === "GET" && !receipt && (action === "outputs" || action === "provenance")) return { id, action };
+    if (method === "POST" && receipt && (
+        (action === "outputs" && mutation === "reveal") || (action === "source" && mutation === "reuse")
+    )) return { id, action, receipt };
 }
 
 export function assertLocalResultRequest(request: IncomingMessage) {
@@ -50,9 +50,9 @@ export function localAbsolute(file: unknown): file is string {
         !/^[/\\]{2}/.test(file) && (process.platform !== "win32" || /^[A-Za-z]:[\\/]/.test(file));
 }
 
-function receiptFor(context: RequestHandlerContext, job: string, output: FileRecord) {
+function receiptFor(context: RequestHandlerContext, job: string, output: FileRecord, kind: "output" | "source" = "output") {
     return createHmac("sha256", context.apiToken)
-        .update(JSON.stringify([job, output.path, output.canonical_path, output.exists, output.mtime, output.size_bytes]))
+        .update(JSON.stringify([kind, job, output.path, output.canonical_path, output.exists, output.mtime, output.size_bytes]))
         .digest("base64url");
 }
 
@@ -106,8 +106,13 @@ export async function serveNextJobResult(
         throw new HttpError(409, "This job is still running.");
     }
     const outputs = job.result.outputs ?? [];
-    const target = receipt && outputs.find((output) => localAbsolute(output.path) && receiptFor(context, id, output) === receipt);
-    if (receipt && !target) throw new HttpError(409, "This output receipt is stale. Refresh the result.");
+    const inputs = job.op === "microarray" ? job.result.inputs?.filter(({ role }) => role === "input") ?? [] : [];
+    const input = inputs.length === 1 ? inputs[0] : undefined;
+    const target = action === "source" ? input : receipt && outputs.find((output) =>
+        localAbsolute(output.path) && receiptFor(context, id, output) === receipt);
+    if (receipt && (!target || (action === "source" && receiptFor(context, id, target, "source") !== receipt))) {
+        throw new HttpError(409, "This file receipt is stale. Refresh the result.");
+    }
     const discovery = await read("");
     if (!discovery.ok) {
         await discovery.body?.cancel();
@@ -118,13 +123,14 @@ export async function serveNextJobResult(
     // Discovery supplies the CLI's canonical roots. Re-resolving a replaced root would widen its scope.
     const roots = allowed.filter(localAbsolute);
     if (target) {
-        const checked = await checkFile(target, roots);
+        const checked = await checkFile(target, roots, action === "source");
         const { state } = checked;
         if (state === "missing") throw new HttpError(404, "This file was moved or deleted.");
         if (state === "not_saved") throw new HttpError(404, "This job did not save this file.");
         if (state === "changed") throw new HttpError(409, "This file changed since the job ran.");
-        if (state !== "available") throw new HttpError(403, "This file cannot be revealed.");
+        if (state !== "available") throw new HttpError(403, "This file is not available in the allowed folders.");
         signal.throwIfAborted();
+        if (action === "source") return json(response, { path: checked.resolved });
         await revealResultPath(checked.resolved, context.runProcess, context.bundleRoot);
         return json(response, { ok: true });
     }
@@ -145,12 +151,12 @@ export async function serveNextJobResult(
         folders.every((candidate) => path.relative(folder, candidate) === "")
         ? files[0]?.receipt
         : undefined;
-    const inputs = job.op === "microarray" ? job.result.inputs?.filter(({ role }) => role === "input") ?? [] : [];
-    const source = inputs.length === 1 && inputs[0] ? await checkFile(inputs[0], roots, true) : undefined;
-    const verifiedSource = source?.state === "available" ? {
+    const source = input ? await checkFile(input, roots, true) : undefined;
+    const verifiedSource = input && source?.state === "available" ? {
         // Match the CLI Library file ID without returning its canonical path.
         id: createHash("sha256").update(source.resolved).digest("hex"),
         name: path.basename(source.resolved),
+        receipt: receiptFor(context, id, input, "source"),
     } : undefined;
     return json(response, { files, folderReceipt, source: verifiedSource });
 }
