@@ -72,6 +72,7 @@ export interface Job {
   warning_count?: number;
   output_count?: number;
   rerun_of?: string;
+  reference_download?: { code: string; library: string };
   result?: {
     outputs?: JobOutput[];
     warnings?: Diagnostic[];
