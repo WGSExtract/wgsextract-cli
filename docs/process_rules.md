@@ -33,12 +33,12 @@ gates until an owner approves a replacement.
 
 ### Agent instruction exposure
 
-The [agent-text audit (#2068)](https://github.com/WGSExtract/wgsextract-cli/issues/2068)
-compared full, domain-only and minimal default context in a blinded local CLI
-replay. Median scores were 4, 3 and 3 out of 10; the larger sets missed the
-pre-registered two-point threshold. Use brief default guidance and load
-[operating policy](agent_operations.md) only for the relevant work. This does
-not repeal access, privacy, compatibility, readiness or merge policy. The
-owner is theontho; review on 2027-01-15 with a workflow or GUI replay before
-extending the conclusion beyond local CLI work. Pre-registration SHA-256:
-`9eebfee4496816ad9284255054df3837e6ad1361f5e6692b862d6a0bfdb0fbdb`.
+In the second [agent-text audit (#2068)](https://github.com/WGSExtract/wgsextract-cli/issues/2068),
+full, domain-only and minimal context scored median 8/8/7 on local coding
+and 6/4/4 on simulated draft preparation (out of 10). At the pre-registered
+two-point threshold, **keep** the operational rules and the discoverable PR
+skill; **drop** duplicate default domain prose, not technical references or
+safety and compatibility requirements. The first Pixi replay could not
+discriminate. The second did not qualify fleet operations or GUI tasks. Owner:
+theontho. Review: 2027-01-15. Scored pre-registration SHA-256:
+`0ae3de4fd62644a772f2736148016090792ec67d341839975f923e305727c017`.
