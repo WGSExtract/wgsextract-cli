@@ -2,6 +2,7 @@
   import type { Snippet } from "svelte";
   import { jobHref } from "../jobs/format.ts";
   import type { BatchOutcome } from "./run.svelte.ts";
+  import { batchText as t } from "./strings.ts";
 
   let { outcomes, succeeded, action }: { outcomes: BatchOutcome[]; succeeded: number; action?: Snippet<[BatchOutcome]> } = $props();
   const wording = { waiting: "Checking", queued: "Queued", running: "Running", succeeded: "Finished", failed: "Couldn't finish", uncertain: "Submission unconfirmed" };
@@ -17,7 +18,10 @@
           <div>{outcome.item.person ? `${outcome.item.person.name} · ` : ""}{wording[outcome.state]}</div>
           {#if outcome.reason}<div>{outcome.reason}</div>{/if}
         </div>
-        {#if outcome.jobId}<a href={jobHref(outcome.jobId)}>View job</a>{/if}
+        {#if outcome.jobId}
+          {@const result = outcome.state === "succeeded" && outcome.item.resultHref}
+          <a href={result ? result(outcome.jobId) : jobHref(outcome.jobId)}>{result ? t.viewResult : "View job"}</a>
+        {/if}
         {@render action?.(outcome)}
       </li>
     {/each}

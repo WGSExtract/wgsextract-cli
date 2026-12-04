@@ -18,6 +18,147 @@ const fileId = "b".repeat(64);
 const personPage = `/next/#person/${personId}`;
 const fixtureLocation = "/fixture/sample/fixture.cram";
 
+test("#1993: Library batch analysis checks the best files, confirms once and links three outcomes", { timeout: 60_000 }, async (t) => {
+  const url = await startPreview(t);
+  const browser = await openBrowser(t);
+  const page = await browser.newPage({ viewport: { width: 1400, height: 900 } });
+  await page.addInitScript(() => { globalThis.__GFC_API_TOKEN__ = "test-shell"; });
+  const op = "info/coverage-sample";
+  const file = (id, kind, index = "present", sex) => ({
+    id, name: `${id}.${kind.toLowerCase()}`, kind, location: `/fixture/${id}.${kind.toLowerCase()}`,
+    status: "ready", generation: "initial", readiness: { index }, sex, size_bytes: 400,
+  });
+  const people = [
+    { id: "alex", name: "Alex", files: [file("alex", "BAM")] },
+    { id: "gordon", name: "Gordon", files: [file("alternate", "BAM", "missing"), file("gordon", "CRAM")] },
+    { id: "helen", name: "Helen", files: [file("helen", "VCF", "present", "Female")] },
+    { id: "reginald", name: "Reginald", files: [file("reginald", "CRAM")] },
+  ];
+  const jobs = [];
+  let finished = false;
+  await page.route(`${url}/v1/library?include_unlisted=1`, (route) => route.fulfill({ json: { version: "fixture", people, unassigned: [] } }));
+  await page.route(`${url}/api/next/jobs?detail=1`, (route) => route.fulfill({
+    json: { jobs: jobs.map((job) => ({ ...job, status: finished ? "succeeded" : "running" })) },
+  }));
+  await page.route(`${url}/v1/ops/${op}`, (route) => {
+    if (route.request().method() === "GET") return route.fulfill({ json: {
+      op, kind: "job", params: { properties: {
+        input: { type: "string", format: "path" }, outdir: { type: "string", format: "path" },
+      } },
+    } });
+    const id = route.request().headers()["x-wgse-job-id"];
+    jobs.push({ id, op, created: "2026-01-01", params: route.request().postDataJSON() });
+    return route.fulfill({ status: 202, json: { id } });
+  });
+  await page.route(`${url}/v1/estimate`, (route) => route.fulfill({
+    json: { ready: true, diagnostics: [], output_bytes: 10, temp_bytes: null, wall_time_class: "under_hour" },
+  }));
+  await page.route(`${url}/v1/jobs/*?full=1`, (route) => {
+    const job = jobs.find(({ id }) => new URL(route.request().url()).pathname.endsWith(`/${id}`));
+    return route.fulfill({ json: job ?? {} });
+  });
+  await page.route(`${url}/api/next/jobs/*/current`, (route) => {
+    const job = jobs.find(({ id }) => new URL(route.request().url()).pathname.endsWith(`/${id}/current`));
+    return route.fulfill({ json: { ...job, current: true } });
+  });
+  await page.goto(`${url}/next/`, { waitUntil: "domcontentloaded" });
+  await page.getByRole("button", { name: "Run for several people…" }).click();
+  await page.getByLabel("Analysis", { exact: true }).selectOption("lineage/y-haplogroup");
+  assert.equal(await page.getByRole("checkbox", { name: "Helen" }).isDisabled(), true);
+  await page.getByText(/recorded as female/).waitFor();
+  await page.getByText(/Sex is unknown/).first().waitFor();
+  await page.getByLabel("Analysis", { exact: true }).selectOption(op);
+  const disabled = page.getByRole("checkbox", { name: "Helen" });
+  assert.equal(await disabled.isDisabled(), true);
+  await page.getByText("No compatible file for this analysis.").waitFor();
+  for (const name of ["Alex", "Gordon", "Reginald"]) await page.getByRole("checkbox", { name }).check();
+  await page.getByRole("button", { name: "Review batch" }).click();
+  const confirm = page.getByRole("dialog", { name: /Review batch: Quick coverage/ });
+  await confirm.getByText("gordon.cram").waitFor();
+  await confirm.getByText("30 bytes").waitFor();
+  await confirm.getByText("3 unknown").first().waitFor();
+  assert.equal(jobs.length, 0);
+  await confirm.getByRole("button", { name: "Start 3 jobs" }).click();
+  await confirm.waitFor({ state: "hidden" });
+  await page.getByRole("link", { name: /Quick coverage estimate 1 of 3/ }).waitFor();
+  await page.getByText("Batch results · 0 of 3 finished").click();
+  await page.getByRole("link", { name: "View job", exact: true }).nth(2).waitFor();
+  finished = true;
+  await page.getByText("Batch results · 3 of 3 finished").waitFor();
+  const links = await page.getByRole("link", { name: "View result", exact: true }).evaluateAll((anchors) => anchors.map((a) => a.hash));
+  assert.deepEqual(links, jobs.map(({ id }) => `#jobs/${id}`));
+  assert.equal(jobs.length, 3);
+  // contract: operations with fixed filenames must never overwrite another person's batch output.
+  assert.equal(new Set(jobs.map(({ params }) => params.outdir)).size, 3);
+  await page.getByRole("button", { name: "Review batch" }).click();
+  await confirm.getByText("Skipped · 3 with current results").waitFor();
+  assert.equal(await confirm.getByRole("button", { name: "Start 0 jobs" }).isDisabled(), true);
+  await page.keyboard.press("Escape");
+  await page.getByRole("checkbox", { name: "Run again anyway" }).check();
+  await page.getByRole("button", { name: "Review batch" }).click();
+  await confirm.getByRole("button", { name: "Start 3 jobs" }).waitFor();
+  await assertMainFits(page);
+});
+
+test("#1993: a shared ancestry panel has one disclosed opt-in before any transfer or analysis", { timeout: 45_000 }, async (t) => {
+  const url = await startPreview(t);
+  const browser = await openBrowser(t);
+  const page = await browser.newPage();
+  await page.addInitScript(() => { globalThis.__GFC_API_TOKEN__ = "test-shell"; });
+  const op = "qc/ancestry";
+  const panel = "example-ancestry-panel.npz";
+  const origin = "https://public.example";
+  const jobs = [];
+  let downloads = 0;
+  await page.route(`${url}/v1/library?include_unlisted=1`, (route) => route.fulfill({ json: {
+    version: "fixture", unassigned: [],
+    people: ["Alex", "Gordon"].map((name) => ({ id: name, name, files: [{
+      id: `${name}-bam`, name: `${name}.bam`, kind: "BAM", location: `/fixture/${name}.bam`,
+      readiness: { index: "present" }, status: "ready", size_bytes: 4096,
+    }] })),
+  } }));
+  await page.route(`${url}/api/next/jobs?detail=1`, (route) => route.fulfill({ json: { jobs } }));
+  await page.route(`${url}/api/next/references/download`, (route) => {
+    const body = route.request().postDataJSON();
+    if (body.approval) {
+      downloads++;
+      return route.fulfill({ json: { job: { id: "panel-transfer" } } });
+    }
+    return route.fulfill({ json: {
+      consent: { files: [panel], origins: [origin], folders: ["/fixture/reference"], approval: "panel-ticket", mode: "full" },
+    } });
+  });
+  await page.route(`${url}/v1/jobs/panel-transfer`, (route) => route.fulfill({ json: { id: "panel-transfer", status: "succeeded" } }));
+  await page.route(`${url}/v1/estimate`, (route) => route.fulfill({ json: { ready: true, diagnostics: [] } }));
+  await page.route(`${url}/v1/ops/${op}`, (route) => {
+    if (route.request().method() === "GET") return route.fulfill({ json: {
+      op, kind: "job", params: { properties: {
+        input: { type: "string", format: "path" }, outdir: { type: "string", format: "path" },
+      } },
+    } });
+    const id = route.request().headers()["x-wgse-job-id"];
+    jobs.push({ id, op, created: "2026-01-01", status: "succeeded" });
+    return route.fulfill({ status: 202, json: { id } });
+  });
+  await page.goto(`${url}/next/`, { waitUntil: "domcontentloaded" });
+  await page.getByRole("button", { name: "Run for several people…" }).click();
+  await page.getByLabel("Analysis", { exact: true }).selectOption(op);
+  await page.getByRole("button", { name: "Select all", exact: true }).click();
+  await page.getByRole("button", { name: "Review batch" }).click();
+  const confirm = page.getByRole("dialog", { name: /Review batch: Ancestry/ });
+  const approval = confirm.getByRole("checkbox");
+  await approval.waitFor();
+  assert.equal(await approval.count(), 1);
+  assert.match(await confirm.getByText(/Allow this batch/).innerText(), new RegExp(`${panel} from ${origin}`));
+  const start = confirm.getByRole("button", { name: "Start 2 jobs" });
+  assert.equal(await start.isDisabled(), true);
+  assert.equal(downloads + jobs.length, 0);
+  await approval.check();
+  await start.click();
+  await page.getByText("Batch results · 2 of 2 finished").waitFor();
+  assert.equal(downloads, 1);
+});
+
 test("#1993: Library batch indexes take one confirmation and preserve failures", { timeout: 60_000 }, async (t) => {
   const url = await startPreview(t);
   const browser = await openBrowser(t);

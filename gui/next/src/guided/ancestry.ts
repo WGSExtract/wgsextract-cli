@@ -32,14 +32,14 @@ export function reportedYMarkerCount(details: Record<string, unknown> | undefine
   }
 }
 
-export function runFolder(input: string, id: string) {
+export function runFolder(input: string, id: string, prefix = "ancestry") {
   const windows = /^[a-z]:/i.test(input);
   const split = windows ? Math.max(input.lastIndexOf("/"), input.lastIndexOf("\\")) : input.lastIndexOf("/");
   const separator = input[split];
   const parent = input.slice(0, split);
   const folder = parent.split(windows ? /[/\\]/ : "/").at(-1)?.toLowerCase();
   const workspace = folder === "wgsev6" ? parent : `${parent}${separator}WGSEv6`;
-  return `${workspace}${separator}ancestry-${id}`;
+  return `${workspace}${separator}${prefix}-${id}`;
 }
 
 export function ancestryRows(metrics: Record<string, unknown>, level: 7 | 12) {

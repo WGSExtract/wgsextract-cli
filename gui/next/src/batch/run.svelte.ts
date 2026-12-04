@@ -3,6 +3,7 @@ import { type Job } from "../jobs/api.ts";
 import { ApiError, estimate, lookupJob, newJobId, start } from "../tools/api.ts";
 import type { BatchItem, BatchPlan } from "./plan.ts";
 import { eligibleItems } from "./plan.ts";
+import { batchText as t } from "./strings.ts";
 
 type Submission = { state: "checking" } | { state: "submitted" | "uncertain"; jobId: string }
   | { state: "failed"; reason: string };
@@ -61,12 +62,12 @@ export function createBatchRun(
   }
 
   function failed(item: BatchItem, error: unknown) {
-    submissions.set(item.id, { state: "failed", reason: error instanceof ApiError ? error.message : "Could not check or queue this job." });
+    submissions.set(item.id, { state: "failed", reason: error instanceof Error ? error.message : "Could not check or queue this job." });
   }
 
   async function submit(next: BatchPlan, consent: boolean) {
     if (busy || (next.consent && !consent)) return;
-    const candidates = eligibleItems(next).filter((item) => !isReserved(item.id) && isCurrent(item));
+    const candidates = eligibleItems(next).filter((item) => !isReserved(item.id));
     if (!candidates.length) return;
     submissionsPending = true;
     for (const id of items.keys()) {
@@ -77,26 +78,48 @@ export function createBatchRun(
     plan = { ...next, items: candidates };
     for (const item of candidates) items.set(item.id, item);
     try {
+      // Start reviewed transfers together before a long download can expire the other approvals.
+      const preparations = new SvelteMap(candidates.flatMap((item) => {
+        const entry = item.eligibility;
+        return entry.kind === "eligible" && entry.prepare && isCurrent(item)
+          ? [[item.id, entry.prepare().then(() => ({ ok: true as const }), (error: unknown) => ({ ok: false as const, error }))] as const]
+          : [];
+      }));
+      let earlierQueryPending = false;
       // Check and submit in order. The server owns execution and its lane limits.
       for (const item of candidates) {
         const { id, eligibility } = item;
         if (eligibility.kind !== "eligible") continue;
-        const { op, params } = eligibility;
+        const { op, params, query } = eligibility;
+        const stale = next.staleReason ?? "The file changed. Review the current file before indexing it.";
         submissions.set(id, { state: "checking" });
         try {
-          if (!isCurrent(item)) {
-            submissions.set(id, { state: "failed", reason: "The file changed. Review the current file before indexing it." });
+          if (query && earlierQueryPending) {
+            submissions.set(id, { state: "failed", reason: t.waitingForQuery });
             continue;
           }
+          if (!isCurrent(item)) {
+            submissions.set(id, { state: "failed", reason: stale });
+            continue;
+          }
+          const prepared = await preparations.get(id);
+          if (prepared && !prepared.ok) throw prepared.error;
           const check = await estimate(op, params, AbortSignal.timeout(15_000));
           if (!check.ready) {
             submissions.set(id, { state: "failed", reason: check.diagnostics.map(({ message }) => message).join(" ") || "This job isn't ready." });
             continue;
           }
           if (isCurrent(item)) {
-            await send(item, newJobId());
+            const jobId = eligibility.jobId ?? newJobId();
+            await send(item, jobId);
+            // CLI queries start immediately; serialize these so a large batch doesn't bypass the worker limit.
+            if (query) {
+              const submission = submissions.get(id);
+              earlierQueryPending = submission?.state !== "submitted" ||
+                !await waitForBatchJob(jobId, AbortSignal.timeout(120_000)).catch(() => undefined);
+            }
           } else {
-            submissions.set(id, { state: "failed", reason: "The file changed. Review the current file before indexing it." });
+            submissions.set(id, { state: "failed", reason: stale });
           }
         } catch (error) { failed(item, error); }
       }
@@ -131,4 +154,12 @@ export function createBatchRun(
     get succeeded() { return succeeded; },
     get progress() { return progress; },
   };
+}
+
+export async function waitForBatchJob(id: string, signal: AbortSignal) {
+  for (;;) {
+    const job = await lookupJob(id, signal);
+    if (job.status !== "queued" && job.status !== "running") return job;
+    await new Promise<void>((resolve) => setTimeout(resolve, 750));
+  }
 }

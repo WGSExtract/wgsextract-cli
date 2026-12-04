@@ -1,7 +1,7 @@
 import type { Params } from "../tools/schema.ts";
 
 export type BatchEligibility =
-  | { kind: "eligible"; op: string; params: Params; creates: string }
+  | { kind: "eligible"; op: string; params: Params; creates: string; jobId?: string; query?: boolean; prepare?: () => Promise<void> }
   | { kind: "decision" | "redundant"; reason: string };
 
 export interface BatchItem {
@@ -9,6 +9,9 @@ export interface BatchItem {
   sourceKey: string;
   label: string;
   person?: { id: string; name: string };
+  warning?: string;
+  resultHref?: (id: string) => string;
+  savedHref?: string;
   eligibility: BatchEligibility;
 }
 
@@ -18,6 +21,10 @@ export interface BatchPlan {
   explanation: string;
   items: BatchItem[];
   consent?: string;
+  estimates?: { label: string; value: string }[];
+  notes?: string[];
+  skippedLabel?: string;
+  staleReason?: string;
 }
 
 export const eligibleItems = (plan: BatchPlan) => plan.items.filter(({ eligibility }) => eligibility.kind === "eligible");

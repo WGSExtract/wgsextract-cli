@@ -1,6 +1,8 @@
 <script lang="ts">
-  import { Wrench } from "@lucide/svelte";
+  import { ListChecks, Wrench } from "@lucide/svelte";
+  import BatchAnalysisPicker from "../../batch/BatchAnalysisPicker.svelte";
   import BatchOutcomes from "../../batch/BatchOutcomes.svelte";
+  import type { BatchPlan } from "../../batch/plan.ts";
   import type { createBatchRun } from "../../batch/run.svelte.ts";
   import GenomeTable from "../../GenomeTable.svelte";
   import { ancestrySource, lineageOptions, supportsLineage } from "../../guided/ancestry.ts";
@@ -14,11 +16,14 @@
   import { fileIssue, needsReferenceDownload } from "./model.ts";
   import { repairKey, type QuickFix } from "./repair-plan.ts";
 
-  let { people, unassigned, unlisted, files, jobs, progress, disks, disksStale, canAdd, review, unlist, restore, installed, historyRevision, quickFix, batch, openViewer }: {
+  let { people, unassigned, unlisted, files, jobs, progress, disks, disksStale, canAdd, review, unlist, restore, installed,
+    historyRevision, quickFix, batch, openViewer, confirmAnalysis, outputRoot }: {
     people: Person[]; unassigned: GenomeFile[]; unlisted: GenomeFile[]; files: GenomeFile[];
     jobs: ReadonlyMap<string, Job>; progress: Record<string, JobUpdate>; disks: Disk[]; disksStale: boolean; canAdd: boolean;
     review: (files: GenomeFile[]) => void; unlist?: (file: GenomeFile) => void; restore?: (file: GenomeFile) => void;
     installed: boolean; historyRevision: string; quickFix?: QuickFix; batch: ReturnType<typeof createBatchRun>; openViewer?: OpenViewer;
+    confirmAnalysis?: (plan: BatchPlan, opener: HTMLElement) => void;
+    outputRoot?: string;
   } = $props();
   const needsFix = $derived(files.filter(fileIssue));
   const singleFix = $derived(needsFix.length === 1 ? needsFix[0] : undefined);
@@ -51,7 +56,8 @@
 {:else}
   {#if needsFix.length || batch.progress}
     <aside class="notice library-notice">
-      <Wrench size={19} aria-hidden="true" />
+      {#if batch.plan?.staleReason && batch.progress}<ListChecks size={19} aria-hidden="true" />
+      {:else}<Wrench size={19} aria-hidden="true" />{/if}
       <div>
         {#if batch.progress}
           <strong role="status">{batch.progress.label}</strong>
@@ -74,10 +80,13 @@
       {/if}
     </aside>
   {/if}
+  {#if confirmAnalysis && people.length}
+    <BatchAnalysisPicker {people} {jobs} {outputRoot} busy={batch.busy} reserved={batch.isReserved} confirm={confirmAnalysis} />
+  {/if}
   {#if batch.outcomes.length}
     <BatchOutcomes outcomes={batch.outcomes} succeeded={batch.succeeded}>
       {#snippet action(outcome)}
-        {@const file = needsFix.find((file) => repairKey(file) === outcome.item.sourceKey)}
+        {@const file = !outcome.item.resultHref && needsFix.find((file) => repairKey(file) === outcome.item.sourceKey)}
         {#if file && outcome.state === "failed"}
           <button type="button" class="ui-button" data-size="small" onclick={() => review([file])}>{text.reviewFix}</button>
         {:else if batch.canRetry(outcome.item)}
