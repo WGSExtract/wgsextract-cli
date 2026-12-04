@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { moveWorkspace, pickFolder } from "./api.ts";
+  import { DesktopResponseError, moveWorkspace, pickFolder } from "./api.ts";
   import { settingsText as t } from "./strings.ts";
   let { workspace, revision, label = t.move, disabled = false, onPending }: {
     workspace: string; revision?: string; label?: string; disabled?: boolean; onPending?: (pending: boolean) => void;
@@ -9,19 +9,26 @@
   let moving = $state(false);
   let percent = $state(0);
   let error = $state("");
-  const noticeKey = "wgse-workspace-move";
+  const noticeKey = "wgse-workspace-move-receipt";
   let notice = $state(readNotice());
+  let reloadNeeded = $state(false);
   function readNotice() {
     try {
-      const state = sessionStorage.getItem(noticeKey);
-      sessionStorage.removeItem(noticeKey);
-      return state === "remaining" ? t.moveRemaining : state === "moved" ? t.moved : "";
-    } catch { return ""; }
+      const saved = sessionStorage.getItem(noticeKey);
+      if (saved === "") sessionStorage.removeItem(noticeKey);
+      return saved ?? undefined;
+    } catch { return undefined; }
+  }
+
+  function dismissNotice() {
+    try { sessionStorage.removeItem(noticeKey); } catch { /* Storage can be disabled. */ }
+    notice = undefined;
   }
 
   async function pick() {
     picking = true;
-    notice = error = "";
+    notice = undefined;
+    error = "";
     try {
       destination = await pickFolder(t.movePicker, workspace);
       if (destination === workspace) destination = undefined;
@@ -37,13 +44,19 @@
     percent = 0;
     try {
       const result = await moveWorkspace(destination, revision, (value) => { percent = value; });
-      try { sessionStorage.setItem(noticeKey, result.remainingSource ? "remaining" : "moved"); }
-      catch { /* Reload even if local storage is unavailable. */ }
+      try { sessionStorage.setItem(noticeKey, result.remainingSource ?? ""); }
+      catch {
+        if (result.remainingSource) {
+          notice = result.remainingSource;
+          destination = undefined;
+          reloadNeeded = true;
+          return;
+        }
+      }
       location.reload();
     } catch (cause) {
-      const code = cause instanceof Error ? cause.message : "";
-      error = code.startsWith("linkedFolder:") ? t.moveLinked(code.slice("linkedFolder:".length)) :
-        t.moveErrors[code] ?? t.moveError;
+      const message = cause instanceof DesktopResponseError ? cause.message : "";
+      error = Object.hasOwn(t.moveErrors, message) ? t.moveErrors[message] : message || t.moveError;
       moving = false;
     }
   }
@@ -52,7 +65,7 @@
 <div class="workspace-action">
   <div class="utility-spread">
     <code>{workspace}</code>
-    <button class="utility-button" type="button" disabled={picking || moving || disabled} onclick={pick}>{label}</button>
+    <button class="utility-button" type="button" disabled={picking || moving || disabled || !!notice} onclick={pick}>{label}</button>
   </div>
   {#if destination}
     <div class="workspace-confirm" role="group" aria-labelledby="workspace-confirm-title">
@@ -70,5 +83,18 @@
     </div>
   {/if}
   {#if error}<p role="alert">{error}</p>{/if}
-  {#if notice}<p role="status">{notice}</p>{/if}
+  {#if notice}
+    <div class="workspace-confirm">
+      <p role="status">{reloadNeeded ? t.moveRemainingBeforeReload : t.moveRemaining}
+        <code class="workspace-destination">{notice}</code>
+      </p>
+      {#if reloadNeeded}
+        <button type="button" class="utility-button" onclick={() => location.reload()}>{t.reloadWorkspace}</button>
+      {:else}
+        <button type="button" class="utility-button" onclick={dismissNotice}>{t.dismissRecovery}</button>
+      {/if}
+    </div>
+  {:else if notice === ""}
+    <p role="status">{t.moved}</p>
+  {/if}
 </div>

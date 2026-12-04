@@ -7,6 +7,53 @@ import test from "node:test";
 import { startPreview } from "./preview.mjs";
 const output = fileURLToPath(new URL("../../../out/p6-settings/browser/", import.meta.url));
 
+test("#2052: Next preserves workspace move recovery details across reloads", { timeout: 45_000 }, async (t) => {
+  const url = await startPreview(t);
+  const browser = await chromium.launch({ executablePath: existsSync(chromium.executablePath()) ? undefined : "/usr/bin/chromium" });
+  t.after(() => browser.close());
+  const page = await browser.newPage({ viewport: { width: 900, height: 800 } });
+  await page.addInitScript(() => { globalThis.__GFC_API_TOKEN__ = "test-shell"; });
+  const original = "/fixtures/wgs-extract";
+  const destination = "/fixtures/new-volume/wgs-extract";
+  const recovery = "/fixtures/workspace-move-recovery-1/wgs-extract";
+  const rollback = `The original folder is safe at ${recovery}, but could not be restored to ${original}.`;
+  let workspace = original;
+  let event = { type: "error", error: rollback };
+  await page.route("**/api/next/settings", (route) => route.fulfill({ json: {
+    workspace,
+    bundleWorkspace: "/fixtures/app",
+    path: `${workspace}/config.toml`,
+    target: `${workspace}/config.toml`,
+    values: { output_directory: "", temp_directory: "", keep_awake: false },
+    network: { mode: "off", consent: "deferred", allowUpdateChecks: false },
+  } }));
+  await page.route("**/api/path/pick", (route) => route.fulfill({ json: { path: destination, cancelled: false } }));
+  await page.route("**/api/workspace-location/move", (route) => route.fulfill({
+    contentType: "application/x-ndjson", body: `${JSON.stringify(event)}\n`,
+  }));
+  await page.goto(`${url}/next/#settings`);
+  const chooseMove = page.getByRole("button", { name: "Move…", exact: true });
+  const confirm = page.getByRole("button", { name: "Move workspace", exact: true });
+  await chooseMove.click();
+  await confirm.click();
+  await page.getByRole("alert").filter({ hasText: rollback }).waitFor();
+
+  event = { type: "complete", remainingSource: recovery };
+  workspace = destination;
+  await confirm.click();
+  const notice = page.getByRole("status").filter({ hasText: recovery });
+  await notice.waitFor();
+  await page.getByText(destination, { exact: true }).waitFor();
+  await page.reload();
+  await notice.waitFor();
+  await mkdir(output, { recursive: true });
+  await page.screenshot({ path: `${output}/settings-workspace-recovery.png` });
+  await page.getByRole("button", { name: "Dismiss recovery notice" }).click();
+  await page.reload();
+  await chooseMove.waitFor();
+  assert.equal(await notice.count(), 0);
+});
+
 test("installation help asks the desktop again before opening a public URL", { timeout: 45_000 }, async (t) => {
   const url = await startPreview(t);
   const executablePath = existsSync(chromium.executablePath()) ? undefined : "/usr/bin/chromium";

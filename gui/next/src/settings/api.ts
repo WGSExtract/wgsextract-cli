@@ -36,13 +36,16 @@ function headers(revision?: string) {
   };
 }
 
+export class DesktopResponseError extends Error {}
+
 async function post(path: string, body: object, signal?: AbortSignal, revision?: string) {
   const response = await fetch(`/api/${path}`, {
     method: "POST", redirect: "error", headers: headers(revision), body: JSON.stringify(body), signal,
   });
   if (!response.ok) {
     const body = await response.json().catch(() => undefined) as { error?: unknown } | undefined;
-    throw new Error(typeof body?.error === "string" ? body.error : `HTTP ${response.status}`);
+    if (typeof body?.error === "string" && body.error.trim()) throw new DesktopResponseError(body.error);
+    throw new Error(`HTTP ${response.status}`);
   }
   return response;
 }
@@ -59,7 +62,7 @@ export async function pickFolder(title: string, defaultPath?: string) {
 }
 
 type MoveEvent = { type: "progress"; percent: number } |
-  { type: "error"; error: string; linkedFolder?: { link: string } } |
+  { type: "error"; error: string } |
   { type: "complete"; remainingSource?: string };
 
 export async function moveWorkspace(folder: string, revision: string | undefined, progress: (percent: number) => void) {
@@ -79,7 +82,7 @@ export async function moveWorkspace(folder: string, revision: string | undefined
         if (!line.trim()) continue;
         const event = JSON.parse(line) as MoveEvent;
         if (event.type === "progress") progress(event.percent);
-        if (event.type === "error") throw new Error(event.linkedFolder ? `linkedFolder:${event.linkedFolder.link}` : event.error);
+        if (event.type === "error") throw new DesktopResponseError(event.error);
         if (event.type === "complete") result = event;
       }
     }
