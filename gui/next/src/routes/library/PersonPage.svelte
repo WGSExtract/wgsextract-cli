@@ -5,6 +5,7 @@
   import { jobHref } from "../../jobs/format.ts";
   import { initials, type GenomeFile, type JobUpdate, type Person } from "../../library.ts";
   import { text } from "../../strings.ts";
+  import { learnHref } from "../learn/routes.ts";
   import { addHref, canMakeDna, derivedFiles, jobFor } from "./model.ts";
   import PersonAction from "./PersonAction.svelte";
   import ViewerButton from "../access/ViewerButton.svelte";
@@ -46,6 +47,9 @@
       {#if person.relationship}<span>{person.relationship}</span>{/if}
     </div>
     <p>{text.fileCount(person.files.length)}{#if sourceTypes.length} · {sourceTypes.join(" · ")}{/if}</p>
+    {#if sourceTypes.length === 1 && sourceTypes[0] === text.callsSource}
+      <p><a class="source-help" href={learnHref("variants", "missing")}>{text.variantSourceHelp}</a></p>
+    {/if}
     {#if person.folder}<p><code>{person.folder}</code></p>{/if}
     {#if person.note}<p>{person.note}</p>{/if}
   </div>
@@ -128,7 +132,7 @@
   .person-section { margin-block-start: 24px; }
   .section-head { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: baseline; gap: 8px; margin-block-end: 8px; }
   h2 { margin: 0; font-size: 16px; }
-  .section-head a, .derived-list a { color: var(--c-primary); font-size: 13px; }
+  .section-head a, .derived-list a, .source-help { color: var(--c-primary); font-size: 13px; }
   .person-empty, .derived-list { border: 1px solid var(--c-border); border-radius: var(--v2-r-lg); margin: 0; max-width: none; }
   .person-empty { padding: 15px; }
   .derived-list { list-style: none; padding: 0; background: var(--c-surface); }

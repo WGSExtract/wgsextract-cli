@@ -3,6 +3,7 @@
   import type { Job } from "./jobs/api.ts";
   import { bytes, percent } from "./jobs/format.ts";
   import { initials, type GenomeFile, type JobUpdate, type Person } from "./library.ts";
+  import TermLink from "./routes/learn/TermLink.svelte";
   import PersonAction from "./routes/library/PersonAction.svelte";
   import ViewerButton from "./routes/access/ViewerButton.svelte";
   import { libraryViewerEntry, viewerFormat, type OpenViewer } from "./routes/access/viewer.ts";
@@ -27,7 +28,7 @@
     <tr class="genome-row">
       <td class="file">
         <div class="genome-file">
-          <span class="tag genome-tag">{file.tag === "RAW" ? "KIT" : file.tag}</span>
+          <span class="tag genome-tag">{#if file.tag === "CRAM"}<TermLink term="cram" />{:else}{file.tag === "RAW" ? "KIT" : file.tag}{/if}</span>
           <div class="genome-name">
             <span class="filename" title={file.name}>{file.name}</span>
             {#if sourcesOnly && file.folder}<small>{text.inFolder(file.folder)}</small>{/if}
@@ -73,7 +74,8 @@
 <div class="sheet genome-sheet" tabindex="0" role="region" aria-label={sourcesOnly ? text.filesHeading : text.library}>
   <table>
     <thead><tr>
-      <th scope="col" class="genome-file-title">{text.file}</th><th scope="col" class="build-col">{text.buildRef}</th>
+      <th scope="col" class="genome-file-title">{text.file}</th>
+      <th scope="col" class="build-col">{text.build} · <TermLink term="reference">{text.referenceTerm}</TermLink></th>
       <th scope="col" class="num">{text.depth}</th><th scope="col" class="num">{text.size}</th><th scope="col">{text.state}</th>
       {#if openViewer}<th scope="col"><span class="visually-hidden">{text.actions}</span></th>{/if}
       {#if unlist}<th scope="col"><span class="visually-hidden">{text.actions}</span></th>{/if}
