@@ -3,7 +3,8 @@
   import AncestryBar from "../../guided/AncestryBar.svelte";
   import type { SavedResult } from "../../guided/saved-results.svelte.ts";
   import type { GenomeFile, Person } from "../../library.ts";
-  import { guidedFileHref } from "./model.ts";
+  import { jobHref } from "../../jobs/format.ts";
+  import { guidedFileHref, lineageEvidence } from "./model.ts";
 
   let { person, sources, results, loading, unavailable, retry }: {
     person: Person; sources: GenomeFile[];
@@ -13,11 +14,9 @@
   const proportions = $derived(results.find(({ job }) => job.op === "qc/ancestry"));
   const rows = $derived(ancestryRows(proportions?.job.result?.metrics ?? {}, 7));
   const lineageSource = $derived(sources.find((file) => file.path && supportsLineage(file.path, "y")));
-  const proportionsHref = $derived(guidedFileHref("ancestry", person.id, (proportions?.file ?? sources[0])?.id));
-  const confidence = (results: SavedResult["result"], score: string) => {
-    const value = results?.metrics?.[score];
-    return typeof value === "number" && Number.isFinite(value) ? `Reported quality: ${value}` : "";
-  };
+  const savedOnly = $derived(proportions && !sources.includes(proportions.file));
+  const proportionsHref = $derived(savedOnly && proportions ? jobHref(proportions.job.id)
+    : sources.length ? guidedFileHref("ancestry", person.id, (proportions?.file ?? sources[0]).id) : undefined);
 </script>
 
 <section class="summary" aria-label="Ancestry and lineage results">
@@ -25,7 +24,7 @@
     <h2>Lineage</h2>
     {#if lineageSource}<a href={guidedFileHref("ancestry", person.id, lineageSource.id)}>Lineage details</a>{/if}
   </div>
-  {#if !lineageSource}
+  {#if !lineageSource && !results.some(({ job }) => lineageOptions.some(({ op }) => op === job.op))}
     <p class="sheet empty">No sequencing file is ready for lineage. A DNA-test kit can estimate proportions, not haplogroups.</p>
   {:else}
     <dl class="sheet lineage">
@@ -35,9 +34,9 @@
         <div>
           <dt><span class="line-dot" class:paternal={line.key === "y"}></span><strong>{line.title}</strong> {line.description}</dt>
           {#if entry && typeof haplogroup === "string" && haplogroup}
-            {@const evidence = [reportedTree(entry.job.result?.details), confidence(entry.job.result, line.score)].filter(Boolean).join(" · ")}
+            {@const evidence = [reportedTree(entry.job.result?.details), ...lineageEvidence(entry.job.result?.metrics, line.score)].filter(Boolean).join(" · ")}
             <dd><strong class:lineage-y={line.key === "y"} class:lineage-mt={line.key === "mt"}>{haplogroup}</strong>
-              <small>From <a href={guidedFileHref("ancestry", person.id, entry.file.id)}>{entry.file.name}</a></small>
+              <small>From <a href={sources.includes(entry.file) ? guidedFileHref("ancestry", person.id, entry.file.id) : jobHref(entry.job.id)}>{entry.file.name}</a></small>
               {#if evidence}<small>{evidence}</small>{/if}
             </dd>
           {:else if sources.some((file) => file.path && supportsLineage(file.path, line.key))}
@@ -51,7 +50,7 @@
   {/if}
   <div class="summary-head">
     <h2>Ancestry proportions</h2>
-    <a href={proportionsHref}>{rows.length ? "Intervals and regions" : "Estimate proportions"}</a>
+    {#if proportionsHref}<a href={proportionsHref}>{savedOnly ? "View result" : rows.length ? "Intervals and regions" : "Estimate proportions"}</a>{/if}
   </div>
   <div class="sheet empty">
     {#if proportions && rows.length}

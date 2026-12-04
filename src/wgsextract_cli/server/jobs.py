@@ -40,7 +40,7 @@ from .job_history import JobHistory, Listing, merge_listings
 from .job_record import FINISHED, Job, JobSnapshot, read_record, save_record
 from .job_record import job_timestamp as _now
 from .job_record import write_private_json as write_private_json
-from .library_active import SourceStamp, realign_source
+from .library_active import SourceStamp, preferred_active_sources, realign_source
 from .operations import REFERENCE_REMOVAL, Operation, RequestError, find
 from .shutdown import ServerShutdown, WorkspaceCleanup
 from .transport import JobDetail, JobError, JobEvent, JobProgress, JobSummary, Status
@@ -194,7 +194,7 @@ class JobManager:
 
     def active_library_sources(self) -> dict[SourceStamp, str]:
         with self._lock:
-            return {source: job for job, source in self._realign_inputs.items()}
+            return preferred_active_sources(self._realign_inputs, self._jobs)
 
     def _list(
         self,

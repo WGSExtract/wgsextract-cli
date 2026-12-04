@@ -7,7 +7,7 @@
   import PersonSuggestions from "./PersonSuggestions.svelte";
   import { bytes } from "./jobs/format.ts";
   import type { GenomeFile, Library, Person } from "./library.ts";
-  import { buildReference, fileIssue, referenceHref, referenceIssue } from "./routes/library/model.ts";
+  import { buildReference, fileDepth, fileIssue, fileKind, referenceHref, referenceIssue, relativeFolder } from "./routes/library/model.ts";
   import { parentPath, readGroups } from "./routes/library/read-pairs.ts";
   import { text } from "./strings.ts";
 
@@ -17,7 +17,7 @@
     refresh: () => Promise<Library | undefined>;
   } = $props();
   type Choice = {
-    file: BrowseEntry; personId: string; name: string;
+    file: BrowseEntry; personId: string; name: string; folder: string;
     receipt?: Registration; uncertain?: boolean; reselect?: boolean; error?: string;
   };
   const skip = "skip";
@@ -52,6 +52,17 @@
   const known = $derived(new Map(inventory.flatMap((file) => file.selection?.file_version ? [[file.selection.file_version, file]] : [])));
   const groups = $derived(readGroups(choices.map((choice) => ({ choice, name: choice.file.name })), ({ choice }) =>
     choice.file.kind === "FASTQ" ? JSON.stringify([choice.file.root, parentPath(choice.file.path)]) : undefined));
+  const destinations = $derived([...new Set(wanted.map(({ personId }) =>
+    people.find(({ id }) => id === personId)?.name).filter((name): name is string => !!name))]);
+  const newPeople = $derived(new Set(wanted.filter(({ personId }) => !personId).map(({ name }) => name.trim())).size);
+  const targetSummary = $derived(new Intl.ListFormat(undefined, { type: "conjunction" })
+    .format(newPeople ? [...destinations, text.newPeopleCount(newPeople)] : destinations));
+  const fixes = $derived(wanted.flatMap(({ file, personId }) => {
+    const saved = known.get(file.file_version ?? "");
+    if (!saved || !fileIssue(saved)) return [];
+    const owner = people.find(({ id }) => id === personId);
+    return [owner ? text.personRepairFile(owner.name, saved.tag) : saved.name];
+  }));
 
   onMount(() => {
     for (const file of startingFiles) choose(file, false);
@@ -88,7 +99,12 @@
           ? JSON.stringify([candidate.file.root, parentPath(candidate.file.path)]) : undefined)
         .find(({ files }) => files.length === 2 && files.some(({ candidate }) => candidate.file === file))
         ?.files.find(({ candidate }) => candidate.file !== file)?.candidate;
-      choices.push({ file, personId: peer && "personId" in peer ? peer.personId : initialPerson ?? "", name: peer && "name" in peer ? peer.name : "" });
+      const selectedPeer = peer && "personId" in peer ? peer : undefined;
+      const path = relativeFolder(parentPath(file.path));
+      const root = trail[0]?.root === file.root ? relativeFolder(trail[0].name) : undefined;
+      const folder = [root, path].filter(Boolean).join("/") || known.get(file.file_version ?? "")?.folder || "";
+      choices.push({ file, folder, personId: selectedPeer?.receipt?.person_id ?? selectedPeer?.personId ?? initialPerson ?? "",
+        name: selectedPeer?.name ?? "" });
     }
   }
 
@@ -148,12 +164,14 @@
       for (const [index, choice] of batch.entries()) {
         choice.error = undefined;
         const name = choice.name.trim();
+        const newPerson = !choice.personId;
         const destination = choice.personId ? { person_id: choice.personId } : { name };
         try {
           const receipt = await register(choice.file, destination, selectionVersion, scope.signal);
           if (scope.signal.aborted) return;
           choice.receipt = receipt;
-          if (!choice.personId) {
+          choice.personId = receipt.person_id;
+          if (newPerson) {
             for (const other of unsaved) {
               if (!other.personId && other.name.trim() === name) other.personId = receipt.person_id;
             }
@@ -215,14 +233,24 @@
           {@const members = group.files.map(({ choice }) => choice)}
           {@const editable = members.filter(({ receipt, uncertain }) => !receipt && !uncertain)}
           {@const choice = editable[0]}
-          {@const file = known.get(members[0].file.file_version ?? "")}
+          {@const metadata = members.map(({ file }) => known.get(file.file_version ?? ""))}
+          {@const file = metadata[0]}
+          {@const folder = relativeFolder(members[0].folder)}
           <li>
             <div class="file-line"><span class="tag">{members[0].file.kind === "RAW" ? "KIT" : members[0].file.kind}</span>
               <strong class="filename">{group.name}</strong>
-              {#if file}<span class="file-path">{bytes(members.reduce((size, { file: item }) => size + (known.get(item.file_version ?? "")?.size_gb ?? 0), 0) * 1e9)}</span>{/if}
+              <span class="file-path">{[folder, metadata.every((item) => item !== undefined)
+                ? bytes(metadata.reduce((size, item) => size + (item?.size_gb ?? 0), 0) * 1e9) : ""].filter(Boolean).join(" · ")}</span>
             </div>
+            <dl class="review-facts">
+              <div><dt>{text.kind}</dt><dd>{file?.kit ?? fileKind(members[0].file.kind)}</dd></div>
+              <div><dt>{text.build} · {text.referenceTerm}</dt><dd>{(file && buildReference(file)) || text.referenceUnknown}</dd></div>
+              <div><dt>{text.reads}</dt><dd>{members.length === 2 ? text.pairDetected : members[0].file.kind === "FASTQ" ? text.noMateSelected
+                : members[0].file.kind === "BAM" || members[0].file.kind === "CRAM" ? text.notChecked : text.notApplicable}</dd></div>
+              <div><dt>{text.depth}</dt><dd>{fileDepth(file) ?? text.notMeasured}</dd></div>
+              <div><dt>{text.sex}</dt><dd>{file?.sex ?? text.notChecked}</dd></div>
+            </dl>
             {#if members.length === 2}<p class="file-path">{text.pairedReads}</p>{/if}
-            {#if file && buildReference(file)}<p><b>{text.build} · {text.referenceTerm}:</b> {buildReference(file)}</p>{/if}
             {#each members as member (key(member.file))}
               {@const receipt = member.receipt}
               {#if receipt}
@@ -269,7 +297,11 @@
       {#if refreshFailed}<p role="alert" class="library-edit-error">{text.addRefreshFailed}</p>{/if}
     </section>
       <div class="sticky-actions review-footer">
-        <p role="status">{text.addSummary(added.length, wanted.length, skipped)}</p>
+        <div class="confirmation-summary" role="status">
+          {#if wanted.length}<strong>{targetSummary ? text.addForPeople(wanted.length, targetSummary) : text.addCount(wanted.length)}</strong>{/if}
+          {#if fixes.length}<span> · {text.thenReviewFixes(fixes)}</span>{/if}
+          <small>{text.addSummary(added.length, wanted.length, skipped)}</small>
+        </div>
         {#if requiresReview || refreshFailed}
           <button class="quiet" type="button" disabled={refreshing} onclick={refreshReview}>{text.refreshLibrary}</button>
         {/if}
@@ -302,7 +334,11 @@
   .review-section { margin-block: var(--section-gap); }
   .review-heading, .review-footer, .file-line, .assign { display: flex; align-items: center; flex-wrap: wrap; gap: .5rem 1rem; }
   .review-heading, .review-footer { justify-content: space-between; }
-  .review-footer p { margin: 0 auto 0 0; }
+  .confirmation-summary { margin-inline-end: auto; overflow-wrap: anywhere; min-width: 0; }
+  .confirmation-summary small { display: block; color: var(--c-text-2); }
+  .review-facts { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 93px), 1fr)); gap: 6px 12px; margin: 8px 0; }
+  .review-facts dt { color: var(--c-text-2); font-size: 12px; }
+  .review-facts dd { margin: 0; font-weight: 650; }
   .review-list { list-style: none; padding: 0; margin: var(--section-heading-gap) 0 0; }
   .review-list li { padding: .85rem 1rem; overflow-wrap: anywhere; }
   .review-list p { margin-block: .4rem; }

@@ -500,6 +500,12 @@ of live realignment work. This is a link to the current job, not proof that
 an output exists. After restart or completion, only verified result/source
 relationships from the saved job history remain.
 
+The Library can report `caller` from recognized VCF header declarations and
+`kit` (vendor and declared chip, when present) plus a declared `build` from a
+plain or gzipped raw kit header. It reads a bounded prefix offline and caches
+the facts against the file stamp. It does not derive these labels from filenames
+or inspect raw-kit ZIP contents.
+
 `GET /v1/browse` without parameters returns the folders explicitly enabled
 by `--allow` or `server_allowed_paths`; implicit reference, output and
 My Genomes folders aren't included. Pass a folder entry's `root` and `path`

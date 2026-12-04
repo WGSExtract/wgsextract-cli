@@ -9,7 +9,7 @@
   import { learnHref } from "../learn/routes.ts";
   import TermLink from "../learn/TermLink.svelte";
   import FileActions from "./FileActions.svelte";
-  import { buildReference, fileIssue, genomeGroups, guidedFileHref, referenceHref, referenceIssue } from "./model.ts";
+  import { buildReference, fileDepth, fileIssue, fileKind, genomeGroups, guidedFileHref, referenceHref, referenceIssue, sourceFolder } from "./model.ts";
 
   let { person, files, review, unlist, openViewer, preferred }: {
     person: Person; files: GenomeFile[]; review: (files: GenomeFile[]) => void;
@@ -19,8 +19,6 @@
     && !files.some((file) => file.tag === "BAM" || file.tag === "CRAM"));
   const mixed = $derived(files.some((file) => file.tag === "RAW") && files.some((file) => file.tag === "BAM" || file.tag === "CRAM"));
 
-  const kind = (file: GenomeFile) => ["BAM", "CRAM"].includes(file.tag) ? text.alignmentSource
-    : file.tag === "RAW" ? text.chipSource : file.tag === "FASTQ" ? text.readsSource : text.callsSource;
 </script>
 
 <ul class="sheet sheet-rows source-files">
@@ -30,23 +28,28 @@
     {@const alignment = file.tag === "BAM" || file.tag === "CRAM"}
     {@const building = file.status === "being_made"}
     {@const unverified = alignment && file.readiness?.coordinate_sorted === undefined}
+    {@const folder = sourceFolder(file)}
     <li class="sheet-pad">
       <div class="source-heading">
         <span class="tag">{#if file.tag === "CRAM"}<TermLink term="cram" />{:else}{file.tag === "RAW" ? "KIT" : file.tag}{/if}</span>
         <span class="filename">{group.name}</span>
+        {#if folder}<small class="source-folder">{folder}</small>{/if}
         <Status tone={building ? "being_made" : issue ? "needs_fix" : file.tag === "FASTQ" || unverified ? "neutral" : "ready"}>
           {building ? text.beingMade : issue ?? (file.tag === "FASTQ" ? text.needsAligning : unverified ? text.checkBeforeUse : text.ready)}
         </Status>
         {#if unlist}
-          {#each group.files as member (member.id)}<FileActions file={member} {review} {unlist} />{/each}
+          <FileActions files={group.files} label={group.name} {review} {unlist} />
         {/if}
       </div>
       {#if openViewer && !building && viewerFormat(file.name)}
         <div class="source-view"><ViewerButton entry={libraryViewerEntry(file, person.name)} open={openViewer} /></div>
       {/if}
       <dl class="facts">
-        <div><dt>Kind</dt><dd>{kind(file)}</dd></div>
-        {#if file.depth != null}<div><dt>{text.depth}</dt><dd>{file.depth_estimated ? "≈ " : ""}{file.depth}×</dd></div>{/if}
+        <div><dt>{text.kind}</dt><dd>{file.kit ?? fileKind(file.tag)}</dd></div>
+        {#if file.depth != null}<div><dt>{text.depth}</dt><dd>{fileDepth(file)}</dd></div>{/if}
+        {#if file.tag === "VCF" || file.tag === "gVCF"}
+          <div><dt>{text.caller}</dt><dd>{file.caller ?? text.referenceUnknown}</dd></div>
+        {/if}
         {#if alignment || buildReference(file)}
           <div><dt>{text.build} · <TermLink term="reference">{text.referenceTerm}</TermLink></dt><dd>{buildReference(file) || text.referenceUnknown}</dd></div>
         {/if}
@@ -94,6 +97,7 @@
   .source-files { list-style: none; margin: 0; padding: 0; }
   .source-heading { display: flex; align-items: center; flex-wrap: wrap; gap: 5px 8px; overflow-wrap: anywhere; }
   .source-heading :global(.status) { margin-inline-start: auto; font-size: 13px; }
+  .source-folder { color: var(--c-text-2); }
   .source-view { margin-block: 4px; }
   .source-view :global(button) { padding-inline: 0; border: 0; color: var(--c-primary); text-decoration: underline; font-size: 13px; }
   .facts { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 112px), 1fr)); gap: 6px 12px; margin: 12px 0 0; }

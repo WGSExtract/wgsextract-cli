@@ -2,6 +2,7 @@
   import { ChevronRight, FolderOpen } from "@lucide/svelte";
   import { SvelteMap } from "svelte/reactivity";
   import { conversions } from "../../guided/convert.ts";
+  import { ancestryRows, lineageOptions, percent } from "../../guided/ancestry.ts";
   import { outputName, type SavedResult } from "../../guided/saved-results.svelte.ts";
   import type { Job, JobsApi } from "../../jobs/api.ts";
   import { jobTitle } from "../../jobs/details.ts";
@@ -12,7 +13,7 @@
   import ViewerButton from "../access/ViewerButton.svelte";
   import { libraryViewerEntry, viewerFormat, type OpenViewer } from "../access/viewer.ts";
   import { parentPath } from "./read-pairs.ts";
-  import { derivedFiles } from "./model.ts";
+  import { derivedFiles, lineageEvidence } from "./model.ts";
 
   let { person, inventory, jobs, saved, api, openViewer }: {
     person: Person; inventory: GenomeFile[]; jobs: ReadonlyMap<string, Job>;
@@ -23,12 +24,26 @@
     const format = conversions.find(({ op }) => job.op === op);
     return format ? `${format.label} conversion` : jobTitle(job);
   }
+  function summary(job: SavedResult) {
+    const { metrics } = job.result ?? {};
+    const lineage = lineageOptions.find(({ op }) => op === job.op);
+    if (lineage && typeof metrics?.haplogroup === "string" && metrics.haplogroup.trim()) {
+      return { value: metrics.haplogroup, evidence: lineageEvidence(metrics, lineage.score).join(" · ") };
+    }
+    if (job.op === "qc/ancestry") {
+      const shares = ancestryRows(metrics ?? {}, 7).filter(({ share }) => share > 0).slice(0, 3);
+      if (shares.length) return { value: shares.map(({ label, share }) => `${label} ${percent.format(share)}`).join(" · "), evidence: "" };
+    }
+  }
+  type ResultRow = {
+    key: string; id?: string; title: string; finished?: string; files: Set<string>; sources: Set<string>; paths: Set<string>;
+    summary?: ReturnType<typeof summary>;
+  };
   const rows = $derived.by(() => {
-    const records = new SvelteMap<string, {
-      key: string; id?: string; title: string; finished?: string; files: Set<string>; sources: Set<string>; paths: Set<string>;
-    }>();
+    const records = new SvelteMap<string, ResultRow>();
     for (const { file, job } of saved) {
-      const row = records.get(job.id) ?? { key: job.id, id: job.id, title: title(job), finished: job.finished, files: new Set<string>(), sources: new Set<string>(), paths: new Set<string>() };
+      const row: ResultRow = records.get(job.id) ?? { key: job.id, id: job.id, title: title(job), finished: job.finished, files: new Set(), sources: new Set(), paths: new Set() };
+      row.summary ??= summary(job);
       row.sources.add(file.name);
       for (const { path } of job.result?.outputs ?? []) { row.files.add(outputName(path)); row.paths.add(path); }
       records.set(job.id, row);
@@ -90,7 +105,12 @@
             <tr>
               <th scope="row">{row.title}</th>
               <td>
-                <span class="filename">{[...row.files].join(", ")}</span>
+                {#if row.summary}
+                  <strong>{row.summary.value}</strong>
+                  {#if row.summary.evidence}<small>{row.summary.evidence}</small>{/if}
+                {:else}
+                  <span class="filename">{[...row.files].join(", ")}</span>
+                {/if}
                 {#if row.sources.size}<small>{text.derivedFrom([...row.sources].join(", "))}</small>{/if}
                 <div class="result-actions">
                   {#if row.id}<a href={jobHref(row.id)}>{text.viewResult}<ChevronRight size={14} aria-hidden="true" /></a>{/if}

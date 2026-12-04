@@ -25,10 +25,11 @@
   // that are themselves suitable inputs for the next task.
   const files = $derived(person.files.filter((file) => !file.person_sources_complete || ["BAM", "CRAM", "VCF", "gVCF"].includes(file.tag))
     .sort((left, right) => Number(right.tag === "RAW" && !fileIssue(right)) - Number(left.tag === "RAW" && !fileIssue(left))));
-  const sources = $derived(files.filter((file) => file.status === "ready" && !fileIssue(file)
+  const savedSources = $derived(person.files.filter((file) => file.status === "ready"
     && file.path && localPath(file.path) && ancestrySource(file.path)));
-  const history = useSavedResults(() => sources.flatMap(({ path }) => path ? [path] : []), () => historyRevision, () => installed);
-  const lookups = $derived(sources.flatMap((file) => file.path ? [{ file, lookup: history.forSource(file.path) }] : []));
+  const sources = $derived(files.filter((file) => savedSources.includes(file) && !fileIssue(file)));
+  const history = useSavedResults(() => savedSources.flatMap(({ path }) => path ? [path] : []), () => historyRevision, () => installed);
+  const lookups = $derived(savedSources.flatMap((file) => file.path ? [{ file, lookup: history.forSource(file.path) }] : []));
   const saved = $derived(lookups.flatMap(({ file, lookup }) => lookup.state === "ready" ? lookup.jobs.map((job) => ({ file, job })) : [])
     .sort((a, b) => (b.job.finished ?? "").localeCompare(a.job.finished ?? "")));
   const kinds = $derived(new Set(files.map((file) => file.tag)));
@@ -78,7 +79,7 @@
 
 <div class="person-body" class:with-tasks={files.length > 0 && !readsOnly}>
   <div class="person-content">
-    {#if installed && sources.length}
+    {#if installed && savedSources.length}
       <PersonAncestry {person} {sources} results={saved}
         loading={lookups.some(({ lookup }) => lookup.state === "checking")}
         unavailable={lookups.some(({ lookup }) => lookup.state === "unavailable")} retry={history.retry} />

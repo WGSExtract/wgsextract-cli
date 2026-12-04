@@ -318,7 +318,7 @@ async function realFixture(t, { withResult = false, batch = false, overlapping =
       if (request.url === "/v1/library/register") {
         const selected = files.find((file) => file.path === data.path && file.root === data.root && file.file_version === data.file_version);
         const person = people.find(({ id }) => id === data.person_id)
-          ?? (data.name ? { id: "f".repeat(32), name: data.name, files: [] } : undefined);
+          ?? (data.name ? { id: generation.toString(16).padStart(32, "f"), name: data.name, files: [] } : undefined);
         if (!selected || !person) {
           response.writeHead(400).end();
           return;
@@ -587,6 +587,8 @@ test("#1992: a FASTQ pair is reviewed once and registers both files", { timeout:
   await page.goto(`${url}/next/`);
   const pairName = "reads_R1/R2_001.fastq.gz";
   await page.getByText(pairName, { exact: true }).waitFor();
+  const pairRow = page.getByRole("row").filter({ hasText: pairName });
+  assert.equal(await pairRow.locator("summary").count(), 1);
   await page.getByText(/free on genomes/).waitFor();
   assert.equal(await page.getByRole("list", { name: "Disk space" }).getByText(/\/private\//).count(), 0);
   await page.getByRole("link", { name: "Choose a person", exact: true }).click();
@@ -601,6 +603,35 @@ test("#1992: a FASTQ pair is reviewed once and registers both files", { timeout:
   assert.deepEqual(inventory.people.find(({ name }) => name === "Bob").files.map(({ name }) => name).sort(),
     ["reads_R1_001.fastq.gz", "reads_R2_001.fastq.gz"]);
   assert.deepEqual(inventory.unassigned, []);
+});
+
+test("#2091: Add gives a later FASTQ mate the person from the first mate’s receipt", { timeout: 45_000 }, async (t) => {
+  const { discovery } = await realFixture(t, { paired: true });
+  const url = await startPreview(t, ["--api", "real", "--server-json", discovery, "--library-edits"]);
+  const page = await (await openBrowser(t)).newPage();
+  await page.goto(`${url}/next/#add`);
+  const button = (name) => page.getByRole("button", { name, exact: true });
+  await button("Choose files").click();
+  await button("Fixture folder").click();
+  await page.getByRole("button", { name: /reads_R1_001/ }).click();
+  await button("Review files").click();
+  const review = page.getByRole("region", { name: "Review files" });
+  await review.getByText("Fixture folder", { exact: false }).waitFor();
+  await review.getByText("Not identified", { exact: true }).waitFor();
+  await review.getByLabel("Name of the new person").fill("Dana");
+  await page.getByRole("status").getByText("Add 1 file for a new person", { exact: true }).waitFor();
+  await button("Add file").click();
+  await page.getByRole("link", { name: "Open Dana" }).waitFor();
+  await button("Choose files").click();
+  await page.getByRole("button", { name: /reads_R2_001/ }).click();
+  await button("Review files").click();
+  assert.equal(await review.getByLabel("Whose is it?").locator("option:checked").textContent(), "Dana");
+  const updated = page.waitForResponse((response) => response.url().endsWith("/v1/library?include_unlisted=1"));
+  await button("Add file").click();
+  const { people } = await (await updated).json();
+  const dana = people.filter(({ name }) => name === "Dana");
+  assert.equal(dana.length, 1);
+  assert.deepEqual(dana[0].files.map(({ name }) => name), ["reads_R1_001.fastq.gz", "reads_R2_001.fastq.gz"]);
 });
 
 test("#1992: person shortcuts prefill tools only from the scoped Library", { timeout: 45_000 }, async (t) => {
@@ -810,7 +841,7 @@ test("Unlisting can be cancelled, undone, or reversed from Unlisted files (#1994
   const row = page.getByRole("table").getByText("fixture.cram");
   const openUnlist = async () => {
     await page.getByLabel("Actions for fixture.cram").click();
-    await page.getByRole("button", { name: `Unlist fixture.cram (${fixtureLocation})` }).click();
+    await page.getByRole("button", { name: "Unlist fixture.cram (sample)", exact: true }).click();
   };
   const dialog = page.getByRole("dialog");
   await openUnlist();

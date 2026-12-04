@@ -1,6 +1,6 @@
 import { active, type Job } from "../../jobs/api.ts";
 import { acceptsDna } from "../../guided/dna-test.ts";
-import type { GenomeFile, Person } from "../../library.ts";
+import { volumeName, type GenomeFile, type Person } from "../../library.ts";
 import { text } from "../../strings.ts";
 import { parentPath, readGroups } from "./read-pairs.ts";
 
@@ -66,6 +66,36 @@ export function personJob(person: Person, jobs: ReadonlyMap<string, Job>) {
 export function buildReference(file: GenomeFile) {
   const build = buildName(file.build);
   return [build, file.ref !== build ? file.ref : undefined].filter(Boolean).join(" · ");
+}
+
+export function relativeFolder(path: string | undefined) {
+  if (!path || /^(?:[./\\]|[a-z]:)/i.test(path)) return "";
+  const parts = path.split(/[/\\]/).filter(Boolean);
+  return parts.some((part) => part === "." || part === "..") ? "" : parts.join("/");
+}
+
+export function sourceFolder(file: GenomeFile) {
+  return relativeFolder(file.selection && parentPath(file.selection.path))
+    || relativeFolder(file.folder) || (file.location ? volumeName(parentPath(file.location)) : "");
+}
+
+export function fileKind(kind: string) {
+  return ["BAM", "CRAM"].includes(kind) ? text.alignmentSource
+    : kind === "RAW" ? text.chipSource : kind === "FASTQ" ? text.readsSource : text.callsSource;
+}
+
+export function fileDepth(file: GenomeFile | undefined) {
+  return file?.depth == null ? undefined
+    : `${file.depth_estimated ? "≈ " : ""}${new Intl.NumberFormat(undefined, { maximumFractionDigits: 1 }).format(file.depth)}×`;
+}
+
+export function lineageEvidence(metrics: Record<string, unknown> | undefined, score: string) {
+  const marker = metrics?.haplogroup_marker;
+  const quality = metrics?.[score];
+  return [
+    ...(typeof marker === "string" && marker.trim() ? [text.lineageMarker(marker)] : []),
+    ...(typeof quality === "number" && Number.isFinite(quality) ? [text.lineageQuality(String(quality))] : []),
+  ];
 }
 
 export function derivedFiles(person: Person, inventory: GenomeFile[]) {

@@ -130,6 +130,8 @@ class LibraryFile(LibraryFileRequired, total=False):
     depth: float
     depth_estimated: bool
     sex: str
+    caller: str
+    kit: str
     location: str
     folder: str
     readiness: LibraryReadiness

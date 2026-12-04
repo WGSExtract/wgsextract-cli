@@ -7,7 +7,7 @@
   import TermLink from "./routes/learn/TermLink.svelte";
   import PersonAction from "./routes/library/PersonAction.svelte";
   import FileActions from "./routes/library/FileActions.svelte";
-  import { assignHref, buildReference, fileIssue, genomeGroups, personHref, referenceHref, referenceIssue } from "./routes/library/model.ts";
+  import { assignHref, buildReference, fileDepth, fileIssue, genomeGroups, personHref, referenceHref, referenceIssue } from "./routes/library/model.ts";
   import { text } from "./strings.ts";
   import { referenceText } from "./references/strings.ts";
 
@@ -40,10 +40,10 @@
         </div>
       </td>
       <td>
-        {buildReference(file) || (fastq ? text.notAligned : file.tag === "CRAM" ? text.referenceUnknown : "—")}
+        {[file.kit, buildReference(file)].filter(Boolean).join(" · ") || (fastq ? text.notAligned : file.tag === "CRAM" ? text.referenceUnknown : "—")}
         {#if reference}<span class="tag genome-tag ref-tag">{reference}</span>{/if}
       </td>
-      <td class="num">{file.depth != null ? `${file.depth_estimated ? "≈ " : ""}${new Intl.NumberFormat(undefined, { maximumFractionDigits: 1 }).format(file.depth)}×` : "—"}</td>
+      <td class="num">{fileDepth(file) ?? "—"}</td>
       <td class="num">{paired && group.files.every((mate) => mate.size_gb === file.size_gb)
         ? `2 × ${bytes(file.size_gb * 1e9)}` : bytes(group.files.reduce((sum, mate) => sum + mate.size_gb, 0) * 1e9)}</td>
       <td class="state-cell">
@@ -52,9 +52,7 @@
             {building ? `${text.beingMade}${fraction === undefined ? "" : ` · ${percent(fraction)}`}` : issue ?? (fastq ? text.needsAligning : unverified ? text.checkBeforeUse : text.ready)}
           </Status>
           {#if unlist}
-            {#each group.files as member (member.id)}
-              <FileActions file={member} assign={!person && !paired} {review} {unlist} />
-            {/each}
+            <FileActions files={group.files} label={group.name} assign={!person && !paired} {review} {unlist} />
           {/if}
         </div>
         {#if building}<progress aria-label={text.progress(file.name)} max="1" value={fraction}></progress>{/if}

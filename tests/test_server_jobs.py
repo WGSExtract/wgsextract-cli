@@ -66,6 +66,11 @@ def test_1992_library_associates_live_realign_only_with_its_unchanged_input(
             "POST", "/ops/realign", {"input": str(source), "outdir": str(work)}
         )
         assert status == 202
+        assert job["status"] == "running"
+        status, later = http.request(
+            "POST", "/ops/realign", {"input": str(source), "outdir": str(work)}
+        )
+        assert status == 202 and later["status"] == "queued"
         local = _inventory(http, including_unlisted=True)
         validate(local, "Library")
         files = {f["name"]: f for p in local["people"] for f in p["files"]}
@@ -80,6 +85,9 @@ def test_1992_library_associates_live_realign_only_with_its_unchanged_input(
         source.write_bytes(b"new input")
         local = _inventory(http, including_unlisted=True)
         assert all("active_job" not in f for p in local["people"] for f in p["files"])
+        assert (
+            http.request("DELETE", f"/jobs/{later['id']}")[1]["status"] == "cancelled"
+        )
         assert http.request("DELETE", f"/jobs/{job['id']}")[0] == 202
 
 

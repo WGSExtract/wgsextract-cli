@@ -188,7 +188,7 @@
     ["ref/library", "ref/index", "ref/verify", "ref/library-delete"].includes(job.op)).map((job) => job.id).sort().join(","));
   const referenceDownloadsActive = $derived(jobs.snapshot.some((job) => job.op === "ref/library" && active(job)));
   const activeRealigns = $derived(jobs.disconnected ? "" : jobs.snapshot.filter((job) => job.op === "realign" && active(job))
-    .map(({ id }) => id).sort().join(","));
+    .map(({ id, status }) => `${id}:${status}`).sort().join(","));
   const listedSuccesses = new SvelteSet<string>();
   let sawJobSnapshot = false;
   let observedRealigns = "";

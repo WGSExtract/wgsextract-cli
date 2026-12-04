@@ -10,6 +10,9 @@ export interface GenomeFile {
   ref?: string | null;
   depth?: number | null;
   depth_estimated?: boolean;
+  sex?: string;
+  caller?: string;
+  kit?: string;
   size_gb: number;
   status: "ready" | "needs_fix" | "being_made";
   job?: string;
@@ -55,7 +58,7 @@ export interface Disk {
   known_reserved_gb: number;
 }
 
-type RealFile = Omit<GenomeFile, "tag" | "size_gb"> & { kind: string; size_bytes: number; sex?: string };
+type RealFile = Omit<GenomeFile, "tag" | "size_gb"> & { kind: string; size_bytes: number };
 type WireFile = GenomeFile | RealFile;
 type WireLibrary = {
   people: (Omit<Person, "files"> & { files: WireFile[] })[];
