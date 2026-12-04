@@ -18,6 +18,7 @@ from .library_active import SourceStamp
 from .library_browse import GenomeSelection, canonical_library_scope, genome_selection
 from .library_lineage import LibraryIdentity, LibraryResult, relate_library
 from .library_readiness import add_readiness, catalog_sizes
+from .library_variant_sources import VariantHeader, relate_variant_sources
 from .operations import PathGuard, RequestError
 from .transport import (
     LIBRARY_VERSION_PATTERN,
@@ -268,6 +269,7 @@ class LibraryRegistry:
                 if include_unlisted:
                     person["location"] = str(owner)
         identities: dict[LibraryIdentity, LibraryFile] = {}
+        variant_headers: dict[str, VariantHeader] = {}
         browse_scope = canonical_library_scope(browse_guard)
         ref_root = library_roots(None).root
         sizes = catalog_sizes(ref_root, guard)
@@ -280,14 +282,17 @@ class LibraryRegistry:
             stamp = resolved.stamps[file["id"]]
             if identity := LibraryIdentity.from_stamp(path, stamp):
                 identities[identity] = file
-            add_readiness(
+            variant = add_readiness(
                 file, path, stamp, guard, browse_scope, ref_root=ref_root, sizes=sizes
             )
+            if variant and include_unlisted:
+                variant_headers[file["id"]] = variant
             if include_unlisted:
                 file["location"] = str(path)
                 if active_sources and (job := active_sources.get((path, stamp))):
                     file["active_job"] = job
         if include_unlisted:
+            relate_variant_sources(library["people"], variant_headers)
             roots = sorted(
                 (
                     (root, canonical_library_scope(PathGuard([root])).roots[0])

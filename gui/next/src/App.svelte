@@ -1,5 +1,8 @@
 <script lang="ts">
   import { onMount, tick, untrack } from "svelte";
+  import BatchSheet from "./batch/BatchSheet.svelte";
+  import { eligibleItems, type BatchPlan } from "./batch/plan.ts";
+  import { createBatchRun } from "./batch/run.svelte.ts";
   import { SvelteMap, SvelteSet } from "svelte/reactivity";
   import { Plus } from "@lucide/svelte";
   import Sidebar from "./Sidebar.svelte";
@@ -21,6 +24,7 @@
   import FixReview from "./routes/library/FixReview.svelte";
   import LibraryPage from "./routes/library/LibraryPage.svelte";
   import PersonPage from "./routes/library/PersonPage.svelte";
+  import { repairPlan, type QuickFix } from "./routes/library/repair-plan.ts";
   import TopBar from "./components/TopBar.svelte";
   import StateLoading from "./components/StateLoading.svelte";
   import StateNotice from "./components/StateNotice.svelte";
@@ -68,6 +72,8 @@
   let libraryReadStartedAt: number | undefined;
   let editor = $state<{ action: LibraryAction; version: string }>();
   let fixes = $state<GenomeFile[]>();
+  let batchSheet = $state.raw<BatchPlan>();
+  let batchOpener: HTMLElement | undefined;
   let feedback = $state("");
   let undo = $state<{ fileId: string; version: string }>();
   let undoBusy = $state(false);
@@ -172,6 +178,39 @@
   const jobsRoute = $derived(route === "jobs" || jobId !== undefined || statesRoute);
   const jobsApi = createJobsApi(demo, localToken);
   const jobs = createJobsStore(jobsApi);
+  const batch = createBatchRun(() => jobs.jobs, (id) => {
+    watchLibraryJob(id);
+    void jobs.refresh();
+  });
+  const repairFailures = new SvelteMap<string, string>();
+  const repairKey = (file: GenomeFile) => `${file.id}:${file.selection?.file_version ?? ""}`;
+  const repairFailure = (file: GenomeFile) => repairFailures.get(repairKey(file));
+  const libraryRepairs = $derived(repairPlan(orderedPeople, unassigned, repairFailure));
+  $effect(() => {
+    const outcomes = batch.outcomes;
+    untrack(() => {
+      for (const { item, state, reason } of outcomes) {
+        const file = files.find(({ id }) => id === item.id);
+        if (file && state === "failed" && reason) repairFailures.set(repairKey(file), reason);
+      }
+    });
+  });
+  const quickFix = $derived<QuickFix | undefined>(installed && canEdit ? {
+    busy: batch.busy,
+    count: (person) => eligibleItems(libraryRepairs).filter((item) => person === undefined || item.person?.id === person).length,
+    open: (opener, person) => {
+      if (batch.busy) return;
+      batchOpener = opener;
+      batchSheet = { ...libraryRepairs, items: libraryRepairs.items.filter((item) => person === undefined || item.person?.id === person) };
+    },
+  } : undefined);
+
+  async function closeBatchSheet() {
+    batchSheet = undefined;
+    await tick();
+    (batchOpener?.isConnected ? batchOpener : main).focus({ preventScroll: true });
+    batchOpener = undefined;
+  }
   const historyRevision = $derived(resultRevision(jobs.snapshot));
   const rail = $derived(activeWork(jobs.disconnected ? [] : jobs.jobs.values(), people));
   const pageWidth = $derived(viewerEntry || access === "viewer" ? "wide" :
@@ -465,7 +504,7 @@
   {#if !bareSetup}
     <Sidebar people={orderedPeople} route={viewerEntry ? "viewer" : route} selection={viewerEntry ? null : selection?.id ?? null} {settings} {references} {tools} jobsRoute={!viewerEntry && jobsRoute} activeJobs={rail.count}
       running={rail.running && { ...rail.running, job: { ...rail.running.job, progress: jobs.progress(rail.running.job) } }}
-      jobs={jobs.jobs} canAdd={canEdit} learn={!!learn} access={viewerEntry ? "viewer" : access}
+      jobs={jobs.jobs} canAdd={canEdit} learn={!!learn} access={viewerEntry ? "viewer" : access} batchProgress={batch.progress}
       onSameRoute={viewerEntry ? returnFromViewer : undefined} />
     <TopBar {back} {people} {unassigned} canAdd={canEdit} ready={loadState === "ready" && !jobs.disconnected}
       computerLabel={demo && !__WGSE_REAL_PREVIEW__ ? text.preview : text.local}
@@ -624,10 +663,10 @@
           {@const person = selection}
           <PersonPage {person} inventory={files} jobs={jobs.jobs} api={installed ? jobsApi : undefined} {review} unlist={canEdit ? unlist : undefined}
             edit={canEdit ? () => openEditor({ kind: "person", person }) : undefined}
-            {installed} {historyRevision} openViewer={installed ? openViewer : undefined} />
+            {installed} {historyRevision} {quickFix} openViewer={installed ? openViewer : undefined} />
         {:else}
           <LibraryPage people={orderedPeople} {unassigned} {unlisted} {files} jobs={jobs.jobs} {progress} {review} {disks} {disksStale} {installed} {historyRevision}
-            canAdd={canEdit}
+            canAdd={canEdit} {quickFix} {batch}
             unlist={canEdit ? unlist : undefined}
             restore={canEdit ? (file) => openEditor({ kind: "file", file, listed: true }) : undefined} />
         {/if}
@@ -637,7 +676,11 @@
       {/if}
     {/if}
     </div>
-    {#if fixes}<FixReview files={fixes} canEdit={installed && canEdit} close={() => { fixes = undefined; }} submitted={watchLibraryJob} />{/if}
+    {#if fixes}<FixReview files={fixes} canEdit={installed && canEdit} close={() => { fixes = undefined; }} submitted={watchLibraryJob}
+      unlist={canEdit ? unlist : undefined} owner={(id) => people.find((person) => person.files.some((file) => file.id === id))?.name}
+      failure={repairFailure} />{/if}
+    {#if batchSheet}<BatchSheet plan={batchSheet} close={closeBatchSheet}
+      submit={(consent) => { if (batchSheet) void batch.submit(batchSheet, consent); }} />{/if}
   </main>
 </div>
 {#if aboutOpen}<AboutDialog version={desktopSettings?.appVersion} close={() => { aboutOpen = false; }} />{/if}

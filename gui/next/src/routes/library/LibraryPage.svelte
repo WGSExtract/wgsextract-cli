@@ -1,5 +1,7 @@
 <script lang="ts">
   import { Wrench } from "@lucide/svelte";
+  import BatchOutcomes from "../../batch/BatchOutcomes.svelte";
+  import type { createBatchRun } from "../../batch/run.svelte.ts";
   import GenomeTable from "../../GenomeTable.svelte";
   import { ancestrySource, lineageOptions, supportsLineage } from "../../guided/ancestry.ts";
   import { useSavedResults, resultFor } from "../../guided/saved-results.svelte.ts";
@@ -9,12 +11,13 @@
   import { text } from "../../strings.ts";
   import LibraryEmpty from "./LibraryEmpty.svelte";
   import { fileIssue, needsReferenceDownload } from "./model.ts";
+  import type { QuickFix } from "./repair-plan.ts";
 
-  let { people, unassigned, unlisted, files, jobs, progress, disks, disksStale, canAdd, review, unlist, restore, installed, historyRevision }: {
+  let { people, unassigned, unlisted, files, jobs, progress, disks, disksStale, canAdd, review, unlist, restore, installed, historyRevision, quickFix, batch }: {
     people: Person[]; unassigned: GenomeFile[]; unlisted: GenomeFile[]; files: GenomeFile[];
     jobs: ReadonlyMap<string, Job>; progress: Record<string, JobUpdate>; disks: Disk[]; disksStale: boolean; canAdd: boolean;
     review: (files: GenomeFile[]) => void; unlist?: (file: GenomeFile) => void; restore?: (file: GenomeFile) => void;
-    installed: boolean; historyRevision: string;
+    installed: boolean; historyRevision: string; quickFix?: QuickFix; batch: ReturnType<typeof createBatchRun>;
   } = $props();
   const needsFix = $derived(files.filter(fileIssue));
   const singleFix = $derived(needsFix.length === 1 ? needsFix[0] : undefined);
@@ -45,22 +48,42 @@
 {#if !people.length && !files.length}
   <LibraryEmpty {canAdd} />
 {:else}
-  {#if needsFix.length}
+  {#if needsFix.length || batch.progress}
     <aside class="notice library-notice">
       <Wrench size={19} aria-hidden="true" />
       <div>
-        <strong>{text.reviewCount(needsFix.length)}</strong>
-        <span>{singleFix ? `${singleFix.name} · ${fileIssue(singleFix)}` : text.reviewFixHelp}</span>
+        {#if batch.progress}
+          <strong role="status">{batch.progress.label}</strong>
+          <progress aria-label={batch.progress.label} max={batch.progress.total} value={batch.progress.complete}></progress>
+        {:else}
+          <strong>{text.reviewCount(needsFix.length)}</strong>
+          <span>{singleFix ? `${singleFix.name} · ${fileIssue(singleFix)}` : text.reviewFixHelp}</span>
+        {/if}
       </div>
-      <button type="button" class="ui-button" data-size="small" onclick={() => review(needsFix)}>
-        {downloadSize ? `${text.reviewFix} · ${bytes(downloadSize)}` : text.reviewFix}
-      </button>
-      <button type="button" class="ui-button" data-kind="quiet" data-size="small" aria-expanded={details}
-        aria-controls="library-repair-details" onclick={() => { details = !details; }}>{text.details}</button>
-      <p id="library-repair-details" hidden={!details}>{text.repairDetails}</p>
+      {#if quickFix && quickFix.count() && !batch.busy}
+        <button type="button" class="ui-button" data-kind="primary" data-size="small" onclick={(event) => quickFix?.open(event.currentTarget)}>{text.quickFix(quickFix.count())}</button>
+      {/if}
+      {#if needsFix.length}
+        <button type="button" class="ui-button" data-size="small" onclick={() => review(needsFix)}>
+          {downloadSize ? `${text.reviewFix} · ${bytes(downloadSize)}` : text.reviewFix}
+        </button>
+        <button type="button" class="ui-button" data-kind="quiet" data-size="small" aria-expanded={details}
+          aria-controls="library-repair-details" onclick={() => { details = !details; }}>{text.details}</button>
+        <p id="library-repair-details" hidden={!details}>{text.repairDetails}</p>
+      {/if}
     </aside>
   {/if}
-  <GenomeTable {people} {unassigned} inventory={files} {jobs} {progress} {review} {unlist} {lineage} />
+  {#if batch.outcomes.length}
+    <BatchOutcomes outcomes={batch.outcomes} succeeded={batch.succeeded}>
+      {#snippet action(outcome)}
+        {@const file = needsFix.find(({ id }) => id === outcome.item.id)}
+        {#if file && outcome.state === "failed"}
+          <button type="button" class="ui-button" data-size="small" onclick={() => review([file])}>{text.reviewFix}</button>
+        {/if}
+      {/snippet}
+    </BatchOutcomes>
+  {/if}
+  <GenomeTable {people} {unassigned} inventory={files} {jobs} {progress} {review} {unlist} {lineage} {quickFix} />
 {/if}
 {#if disks.length || files.length}
   <ul class="disk-note library-storage" aria-label={text.diskSpace}>

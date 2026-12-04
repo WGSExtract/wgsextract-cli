@@ -5,22 +5,33 @@
   import type { GenomeFile } from "../../library.ts";
   import { text } from "../../strings.ts";
   import { fileIssue, needsReferenceDownload, referenceHref, referenceIssue } from "./model.ts";
+  import { possibleSources } from "./repair-plan.ts";
 
-  let { files, canEdit, close, submitted }: {
+  let { files, canEdit, close, submitted, unlist, failure, owner }: {
     files: GenomeFile[]; canEdit: boolean; close: () => void; submitted: (id: string) => void;
+    unlist?: (file: GenomeFile) => void; failure: (file: GenomeFile) => string | undefined; owner: (id: string) => string | undefined;
   } = $props();
   let dialog: HTMLDialogElement;
+  let hide: GenomeFile | undefined;
   onMount(() => dialog.showModal());
 </script>
 
-<dialog class="library-dialog" bind:this={dialog} aria-labelledby="fix-title" onclose={close}>
+<dialog class="library-dialog" bind:this={dialog} aria-labelledby="fix-title" onclose={() => { close(); if (hide) unlist?.(hide); }}>
   <header><h2 id="fix-title">{text.reviewFix}</h2></header>
   <div class="library-dialog-body">
     <ul class="fix-list">
       {#each files as file (file.id)}
+        {@const sources = possibleSources(file, owner(file.id))}
         <li>
           <strong class="filename">{file.name}</strong>
-          <p>{fileIssue(file)}</p>
+          <p>{file.readiness?.variant_problem ?? file.readiness?.index_blocker ?? fileIssue(file)}</p>
+          {#if failure(file)}<p>{failure(file)}</p>{/if}
+          {#if sources}
+            <p>{sources}</p>
+            {#if unlist}
+              <button type="button" class="ui-button" onclick={() => { hide = file; dialog.close(); }}>Hide from Library</button>
+            {/if}
+          {/if}
           {#if referenceIssue(file) && file.ref}
             <p>{text.referenceNeeded(file.ref)} {text.referenceAvailability}</p>
             {#if needsReferenceDownload(file)}
@@ -28,7 +39,7 @@
             {/if}
             <a class="quiet next-action" href={referenceHref(file.ref)} onclick={() => dialog.close()}>{text.references}</a>
           {/if}
-          {#if canEdit && file.readiness?.index === "missing"}
+          {#if canEdit && file.readiness?.index === "missing" && !file.readiness.variant_problem && !file.readiness.index_blocker}
             <AddIndex {file} onSubmitted={submitted} />
           {/if}
         </li>

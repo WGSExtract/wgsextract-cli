@@ -21,6 +21,9 @@ export interface GenomeFile {
   folder?: string;
   readiness?: {
     index?: "present" | "missing";
+    index_blocker?: string;
+    variant_problem?: string;
+    possible_source_names?: string[];
     coordinate_sorted?: boolean;
     catalog_reference?: "installed" | "missing" | "unindexed" | "incomplete";
     reference_download_bytes?: number;

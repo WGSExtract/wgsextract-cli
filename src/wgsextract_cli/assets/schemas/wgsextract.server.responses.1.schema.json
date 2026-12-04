@@ -381,6 +381,18 @@
             "missing"
           ]
         },
+        "index_blocker": {
+          "type": "string"
+        },
+        "variant_problem": {
+          "type": "string"
+        },
+        "possible_source_names": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
         "coordinate_sorted": {
           "type": "boolean"
         },
@@ -439,7 +451,10 @@
           "type": "integer"
         },
         "status": {
-          "const": "ready"
+          "enum": [
+            "ready",
+            "needs_fix"
+          ]
         },
         "build": {
           "type": "string"

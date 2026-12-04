@@ -1,0 +1,135 @@
+"""Bounded local diagnosis of variant files without a BGZF terminator."""
+
+import gzip
+import re
+import zlib
+from functools import lru_cache
+from pathlib import Path
+from typing import NamedTuple
+
+from .alignment.splice import BGZF_EOF
+from .bgzf import is_bgzf
+from .paths import file_generation
+from .utils import WGSExtractError
+
+_SCAN_BYTES = 1 << 30
+_LINE_BYTES = 4 << 20
+_CONTIG = re.compile(rb"##contig=<(?:[^>\n]*?,)?ID=([^,>\s]+)")
+_RECOVERY = " Get a fresh copy from where it came from."
+_MISSING = "The BGZF end marker is missing."
+
+
+class VariantProblem(NamedTuple):
+    code: str
+    message: str
+
+
+def variant_end_problem(path: Path, *, vcf: bool = True) -> VariantProblem | None:
+    try:
+        stamp = file_generation(path)
+        with path.open("rb") as stream:
+            if stamp[2] >= len(BGZF_EOF):
+                stream.seek(-len(BGZF_EOF), 2)
+                if stream.read(len(BGZF_EOF)) == BGZF_EOF:
+                    return None
+        if not is_bgzf(str(path)):
+            return None
+    except (OSError, WGSExtractError):
+        return None
+    if not vcf:
+        return VariantProblem("variant_eof_missing", _MISSING + _RECOVERY)
+    return _diagnose_vcf(path, stamp)
+
+
+@lru_cache(maxsize=256)
+def _diagnose_vcf(path: Path, _stamp: tuple[int, ...]) -> VariantProblem:
+    try:
+        detail = _scan_vcf(path) if _stamp[2] <= _SCAN_BYTES else None
+    except (EOFError, gzip.BadGzipFile, zlib.error):
+        return VariantProblem(
+            "variant_truncated",
+            "This file is damaged or cut off: its compressed data could not be read to the end."
+            + _RECOVERY,
+        )
+    except OSError:
+        detail = None
+    return detail or VariantProblem(
+        "variant_eof_missing",
+        _MISSING + " The file's completeness could not be verified." + _RECOVERY,
+    )
+
+
+def _scan_vcf(path: Path) -> VariantProblem | None:
+    contigs: dict[bytes, None] = {}
+    seen: set[bytes] = set()
+    columns = 0
+    last: tuple[bytes, int] | None = None
+    complete = True
+    remaining = _SCAN_BYTES
+    with gzip.open(path, "rb") as stream:
+        while line := stream.readline(_LINE_BYTES + 1):
+            remaining -= len(line)
+            if remaining <= 0 or len(line) > _LINE_BYTES:
+                return None
+            if not columns:
+                if _SCAN_BYTES - remaining > _LINE_BYTES:
+                    return None
+                if match := _CONTIG.match(line):
+                    contigs[match[1]] = None
+                if line.startswith(b"#CHROM\t"):
+                    columns = line.count(b"\t") + 1
+                continue
+            contig, _, rest = line.partition(b"\t")
+            position, _, _ = rest.partition(b"\t")
+            complete = (
+                line.endswith(b"\n")
+                and line.count(b"\t") + 1 == columns
+                and 0 < len(position) <= 16
+                and position.isdigit()
+                and int(position) > 0
+            )
+            if complete:
+                last = contig, int(position)
+                if contig in contigs:
+                    seen.add(contig)
+    if not complete:
+        where = f" The last complete record is at {_locus(*last)}." if last else ""
+        return VariantProblem(
+            "variant_truncated",
+            "This file is cut off or malformed: its final record is incomplete."
+            + where
+            + _RECOVERY,
+        )
+    if not last or last[0] not in contigs:
+        return None
+    declared = list(contigs)
+    later = declared[declared.index(last[0]) + 1 :]
+    missing = [contig for contig in later if contig not in seen]
+    if missing:
+        names = ", ".join(_contig_name(contig) for contig in missing[:24])
+        if len(missing) > 24:
+            names += f", and {len(missing) - 24} more"
+        return VariantProblem(
+            "variant_truncated",
+            f"This file appears cut off: its last record is at {_locus(*last)}. "
+            f"No records were found for later contigs declared in the header: {names}. "
+            "Writing or copying may have been interrupted." + _RECOVERY,
+        )
+    if not later:
+        return VariantProblem(
+            "variant_eof_missing",
+            f"{_MISSING} The final record is complete and reaches the last declared contig "
+            f"({_locus(*last)}), but that doesn't prove the file is complete."
+            + _RECOVERY,
+        )
+    return None
+
+
+def _contig_name(value: bytes) -> str:
+    name = value[:80].decode("utf-8", errors="replace")
+    return "".join(char if char.isprintable() else "�" for char in name)
+
+
+def _locus(contig: bytes, pos: int) -> str:
+    place = f"{_contig_name(contig)}:{pos:,}"
+    return f"{place} ({pos / 1e6:.1f} Mb)" if pos >= 100_000 else place

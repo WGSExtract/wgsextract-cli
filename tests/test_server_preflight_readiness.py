@@ -3,6 +3,8 @@
 import os
 from pathlib import Path
 
+import pytest
+
 from tests.htslib_helpers import (
     bgzip_index,
     needs_htslib,
@@ -11,6 +13,8 @@ from tests.htslib_helpers import (
 )
 from tests.server_helpers import _serve
 from tests.test_server_contracts import validate
+from wgsextract_cli.api import vcf
+from wgsextract_cli.api.vcf_specs.files import VcfIndexParams
 from wgsextract_cli.core.utils import run_command
 
 
@@ -226,6 +230,145 @@ def test_2003_preflight_hints_for_bgzip_and_truncated_bcf(tmp_path: Path) -> Non
             and row.get("repair_op") == "vcf/index"
             for row in regional["diagnostics"]
         )
+
+
+@needs_htslib
+@pytest.mark.parametrize(
+    ("tail", "code", "detail"),
+    [
+        (
+            "5\t1234567\t.\tA\tG\t.\tPASS\t.\tGT\t0/1\t1/1\n",
+            "variant_truncated",
+            "5:1,234,567",
+        ),
+        (
+            "6\t2\t.\tA\tG\t.\tPASS\t.\tGT\t0/1\t1/1\n",
+            "variant_eof_missing",
+            "last declared contig",
+        ),
+        (
+            "6\t2\t.\tA\tG\t.\tPASS\t.\tGT\t0/1",
+            "variant_truncated",
+            "final record is incomplete",
+        ),
+    ],
+)
+def test_1993_index_refuses_missing_bgzf_eof_and_explains_the_tail(
+    tmp_path: Path, tail: str, code: str, detail: str
+) -> None:
+    source = tmp_path / "synthetic.vcf"
+    source.write_text(
+        "##fileformat=VCFv4.2\n##contig=<ID=5,length=50000000>\n"
+        "##contig=<ID=6,length=100>\n"
+        '##FORMAT=<ID=GT,Number=1,Type=String,Description="Genotype">\n'
+        "#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\tFORMAT\tONE\tTWO\n" + tail,
+        encoding="utf-8",
+    )
+    run_command(["bgzip", "-k", source])
+    compressed = tmp_path / "synthetic.vcf.gz"
+    original = compressed.read_bytes()[:-28]
+    compressed.write_bytes(original)
+    with _serve(tmp_path, [tmp_path]) as client:
+        status, preflight = client.request(
+            "POST",
+            "/estimate",
+            {"op": "vcf/index", "params": {"input": str(compressed)}},
+        )
+        assert status == 200 and not preflight["ready"]
+        [problem] = preflight["diagnostics"]
+        assert problem["code"] == code and detail in problem["message"]
+        assert "repair_op" not in problem
+    result = vcf.index(VcfIndexParams(vcf_input=compressed), check=False)
+    assert result.exit_code != 0
+    assert result.error and detail in result.error.message
+    assert not list(tmp_path.glob("*.tbi")) and not list(tmp_path.glob("*.csi"))
+    assert compressed.read_bytes() == original
+
+
+@needs_htslib
+def test_1993_cut_off_merge_points_only_to_ready_sources_for_the_same_person(
+    tmp_path: Path,
+) -> None:
+    folder = tmp_path / "Sample"
+    folder.mkdir()
+    inputs = []
+    for pos in (1, 2, 3):
+        source = folder / f"source-{pos}.vcf"
+        source.write_text(
+            "##fileformat=VCFv4.2\n##contig=<ID=5,length=100>\n##contig=<ID=6,length=100>\n"
+            '##FORMAT=<ID=GT,Number=1,Type=String,Description="Genotype">\n'
+            "#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\tFORMAT\tFIXTURE\n"
+            f"5\t{pos}\t.\tA\tG\t.\tPASS\t.\tGT\t0/1\n"
+            f"6\t{pos}\t.\tA\tC\t.\tPASS\t.\tGT\t0/1\n",
+            encoding="utf-8",
+        )
+        inputs.append(Path(bgzip_index(source)))
+    merge = run_command(
+        ["bcftools", "merge", "--force-samples", "-Ov", *inputs], capture_output=True
+    ).stdout
+    prefix, boundary, _ = merge.partition("\n6\t")
+    assert boundary
+    cut = tmp_path / "prefix.vcf"
+    cut.write_text(prefix + "\n", encoding="utf-8")
+    combined = folder / "combined.vcf.gz"
+    with combined.open("wb") as stream:
+        run_command(["bgzip", "-c", cut], stdout=stream)
+    combined.write_bytes(combined.read_bytes()[:-28])
+    with _serve(tmp_path, [folder]) as client:
+        endpoint = "/library?include_unlisted=1"
+        _, inventory = client.request("GET", endpoint)
+        [person] = inventory["people"]
+        files = {file["name"]: file for file in person["files"]}
+        suspect = files[combined.name]
+        assert suspect["status"] == "needs_fix"
+        assert "5:3" in suspect["readiness"]["variant_problem"]
+        assert suspect["readiness"]["possible_source_names"] == [
+            file.name for file in inputs
+        ]
+
+        route = f"/library/files/{files[inputs[0].name]['id']}/visibility"
+        assert (
+            client.request(
+                "POST",
+                route,
+                {"version": inventory["version"], "confirmed": True, "listed": False},
+            )[0]
+            == 200
+        )
+        _, inventory = client.request("GET", endpoint)
+        [person] = inventory["people"]
+        [suspect] = [file for file in person["files"] if file["name"] == combined.name]
+        assert "possible_source_names" not in suspect["readiness"]
+
+
+@needs_tools("samtools")
+@pytest.mark.skipif(os.name == "nt", reason="POSIX folder permissions")
+def test_1993_library_does_not_offer_index_writes_in_a_read_only_folder(
+    tmp_path: Path,
+) -> None:
+    folder = tmp_path / "source"
+    folder.mkdir()
+    reads = folder / "fixture.bam"
+    _readiness_bam(reads)
+    folder.chmod(0o555)
+    try:
+        if os.access(folder, os.W_OK):
+            pytest.skip("This user can write to a read-only folder")
+        with _serve(tmp_path, [folder]) as client:
+            _, library = client.request("GET", "/library?include_unlisted=1")
+            [file] = [file for person in library["people"] for file in person["files"]]
+            assert file["readiness"]["index"] == "missing"
+            assert "isn't writable" in file["readiness"]["index_blocker"]
+            status, body = client.request(
+                "POST",
+                "/estimate",
+                {"op": "bam/index", "params": {"input": str(reads)}},
+            )
+            assert status == 200 and not body["ready"]
+            assert body["diagnostics"][0]["code"] == "index_destination_unavailable"
+    finally:
+        folder.chmod(0o755)
+    assert not list(folder.glob("*.bai"))
 
 
 def test_2003_filter_preflight_checks_the_effective_vcf_input(tmp_path: Path) -> None:

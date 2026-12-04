@@ -18,6 +18,86 @@ const fileId = "b".repeat(64);
 const personPage = `/next/#person/${personId}`;
 const fixtureLocation = "/fixture/sample/fixture.cram";
 
+test("#1993: Library batch indexes take one confirmation and preserve failures", { timeout: 60_000 }, async (t) => {
+  const url = await startPreview(t);
+  const browser = await openBrowser(t);
+  const page = await browser.newPage({ viewport: { width: 1400, height: 900 } });
+  page.setDefaultTimeout(20_000);
+  await page.addInitScript(() => { globalThis.__GFC_API_TOKEN__ = "test-shell"; });
+  const missing = { index: "missing" };
+  const file = (id, name, readiness = missing) => ({
+    id, name, readiness, kind: "VCF", status: "ready", location: `/fixture/${name}`, size_bytes: 300,
+  });
+  let finished = false;
+  const jobs = [];
+  await page.route(`${url}/v1/library?include_unlisted=1`, (route) => route.fulfill({ json: {
+    version: "fixture",
+    people: [
+      { id: "ada", name: "Ada", files: [
+        file("good", "good.vcf.gz", finished ? { index: "present" } : missing),
+        file("cut", "cut.vcf.gz", { ...missing, variant_problem: "The last record is at 5:20." }),
+        file("merged", "merged.vcf.gz", { ...missing, variant_problem: "The merge is cut off.", possible_source_names: ["source-a.vcf.gz", "source-b.vcf.gz"] }),
+      ] },
+      { id: "bea", name: "Bea", files: [
+        file("failed", "failed.vcf.gz"),
+        file("locked", "locked.vcf.gz", { ...missing, index_blocker: "The file's folder isn't writable." }),
+      ] },
+    ],
+    unassigned: [],
+  } }));
+  await page.route(`${url}/api/next/jobs?detail=1`, (route) => route.fulfill({ json: { jobs } }));
+  await page.route(`${url}/v1/estimate`, (route) => route.fulfill({ json: { ready: true, diagnostics: [] } }));
+  await page.route(`${url}/v1/ops/vcf/index`, (route) => {
+    const id = route.request().headers()["x-wgse-job-id"];
+    jobs.push({ id, op: "vcf/index", status: "queued", created: "2026-01-01" });
+    return route.fulfill({ status: 202, json: { id } });
+  });
+  await page.goto(`${url}/next/`, { waitUntil: "domcontentloaded" });
+  const quick = page.getByRole("button", { name: "Fix 2 quick ones" });
+  await quick.waitFor();
+  const scoped = page.getByRole("row").filter({ has: page.getByRole("link", { name: "Ada", exact: true }) })
+    .getByRole("button", { name: "Fix 1 quick one" });
+  await scoped.focus();
+  await page.keyboard.press("Enter");
+  const confirm = page.getByRole("dialog", { name: "Make Library indexes" });
+  await confirm.getByRole("button", { name: "Start 1 job" }).waitFor();
+  assert.equal(await confirm.getByText("failed.vcf.gz").count(), 0);
+  await page.keyboard.press("Escape");
+  await scoped.and(page.locator(":focus")).waitFor();
+
+  await quick.focus();
+  await page.keyboard.press("Enter");
+  const startBatch = confirm.getByRole("button", { name: "Start 2 jobs" });
+  await startBatch.waitFor();
+  await confirm.getByText("Nothing to fix · 1 with ready source files").waitFor();
+  await confirm.getByText("2 need a decision").click();
+  await confirm.getByText("The file's folder isn't writable.").waitFor();
+  await confirm.getByText("The last record is at 5:20.").waitFor();
+  assert.equal(jobs.length, 0);
+  await startBatch.focus();
+  await page.keyboard.press("Enter");
+  await confirm.waitFor({ state: "hidden" });
+  await page.getByRole("link", { name: "Indexing 1 of 2" }).waitFor();
+  await page.getByRole("progressbar", { name: "Indexing 1 of 2" }).last().waitFor();
+  await page.getByText("Batch results · 0 of 2 finished").waitFor();
+  await page.getByText("Batch results · 0 of 2 finished").click();
+  await page.getByRole("link", { name: "View job" }).nth(1).waitFor();
+  finished = true;
+  jobs[0].status = "succeeded";
+  jobs[1].status = "failed";
+  jobs[1].error = { message: "Positions are out of order." };
+  await page.getByText("Batch results · 1 of 2 finished").waitFor();
+  const failure = page.getByRole("listitem").filter({ hasText: "Positions are out of order." });
+  await failure.getByRole("button", { name: "Review fix" }).click();
+  const review = page.getByRole("dialog", { name: "Review fix" });
+  await review.getByText("Positions are out of order.").waitFor();
+  await review.getByRole("button", { name: "Review missing index…" }).waitFor();
+  await review.getByRole("button", { name: "Close" }).click();
+  await page.getByRole("row").filter({ hasText: "good.vcf.gz" }).getByText("Ready", { exact: true }).waitFor();
+  await page.getByRole("row").filter({ hasText: "failed.vcf.gz" }).getByText("Needs index", { exact: true }).waitFor();
+  await assertMainFits(page);
+});
+
 test("#1993: tool output folders and failed receipts keep spaces around their separators", { timeout: 30_000 }, async (t) => {
   const url = await startPreview(t);
   const browser = await openBrowser(t);

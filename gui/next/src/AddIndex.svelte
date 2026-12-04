@@ -1,6 +1,7 @@
 <script lang="ts">
   import { ApiError, estimate, lookupJob, newJobId, start } from "./tools/api.ts";
   import type { GenomeFile } from "./library.ts";
+  import { indexRepair } from "./routes/library/repair-plan.ts";
   import { text } from "./strings.ts";
 
   let { file, onSubmitted }: { file: GenomeFile; onSubmitted?: (id: string) => void } = $props();
@@ -9,9 +10,7 @@
   let job = $state("");
   let uncertain = $state(false);
   let problem = $state("");
-  const operation = $derived(file.tag === "BAM" || file.tag === "CRAM"
-    ? file.readiness?.coordinate_sorted === true ? "bam/index" : null
-    : ["VCF", "gVCF"].includes(file.tag) ? "vcf/index" : null);
+  const repair = $derived(indexRepair(file));
 
   function confirm() {
     problem = "";
@@ -19,9 +18,8 @@
   }
 
   async function submit() {
-    if (!file.location || !operation || busy || job) return;
-    const op = operation;
-    const params = { input: file.location };
+    if (repair.kind !== "eligible" || busy || job) return;
+    const { op, params } = repair;
     const signal = AbortSignal.timeout(15_000);
     busy = true;
     problem = "";
@@ -54,7 +52,7 @@
 {#if job}
   <p role="status">{uncertain ? text.indexUncertain : text.indexSubmitted} <a href={`#jobs/${encodeURIComponent(job)}`}>{text.viewIndexJob}</a></p>
 {:else if file.readiness?.index === "missing"}
-  {#if file.location && operation}
+  {#if repair.kind === "eligible"}
     <button class="quiet" type="button" onclick={confirm}>{text.reviewIndex}</button>
     <dialog bind:this={dialog} class="library-dialog" aria-label={text.indexConfirm}
       oncancel={(event) => { if (busy) event.preventDefault(); }}>
@@ -70,6 +68,6 @@
       </footer>
     </dialog>
   {:else}
-    <p>{text.addIndexNeedsSort}</p>
+    <p>{repair.reason}</p>
   {/if}
 {/if}
