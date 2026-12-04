@@ -4,7 +4,7 @@ import { escapeAttribute, escapeHTML } from "./dom.js";
 import { normalizeColorTheme, normalizeIconSet } from "./icons.js";
 import { errorMessage, renderIcon } from "./model.js";
 import { effectiveWebUIFont, shouldRenderInPageBundleLoader } from "./platform.js";
-import { scheduleRender, setRender } from "./rerender.js";
+import { holdRendersDuringPresses, scheduleRender, setRender } from "./rerender.js";
 import { captureFocus, restoreFocus } from "./focus-state.js";
 import { captureKeyedScrollStates, captureScrollState, restoreKeyedScrollStates, restoreScrollState, type ScrollSnapshot } from "./scroll-state.js";
 import { runSetup } from "./operations-setup.js";
@@ -55,6 +55,7 @@ let initialLaunch = true;
 // Declared before the top-level await below: bootstrap() reaches installDevReload().
 let devReloadInstalled = false;
 setRender(render);
+holdRendersDuringPresses(app);
 bindDiagnosticDocLinks(app);
 bindActionEvents(app, ({ action, context, reference }, opener) => {
     void runAction(action, context, reference, { opener });
@@ -69,8 +70,7 @@ bindWorkspaceLocationControls(app);
 bindResultEvents(app);
 window.addEventListener("wgsextract-gui-show-about", () => {
     state.aboutDialogVisible = true;
-    scheduleRender();
-    requestAnimationFrame(() => app.querySelector<HTMLElement>("[data-about-dialog]")?.focus());
+    scheduleRender(() => app.querySelector<HTMLElement>("[data-about-dialog]")?.focus());
 });
 window.addEventListener("resize", () => {
     refreshSplitterSizes(app);

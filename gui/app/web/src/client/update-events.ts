@@ -1,5 +1,4 @@
 import { delegateControls } from "./delegated-controls.js";
-import { nextFrame } from "./rerender.js";
 import { state } from "./state.js";
 import { checkForUpdates, dismissUpdatePopover, downloadUpdate, installUpdate, toggleUpdatePopover } from "./tauri-updater.js";
 
@@ -9,8 +8,7 @@ export function bindUpdateEvents(root: HTMLElement) {
             event.preventDefault();
             event.stopPropagation();
             const wasVisible = state.update.popoverVisible;
-            toggleUpdatePopover();
-            if (!wasVisible) nextFrame(() => root.querySelector<HTMLElement>("[data-update-popover]")?.focus());
+            toggleUpdatePopover(wasVisible ? undefined : () => root.querySelector<HTMLElement>("[data-update-popover]")?.focus());
         },
         "[data-update-download]": async (_button, event) => {
             event.preventDefault();
@@ -33,8 +31,7 @@ export function bindUpdateEvents(root: HTMLElement) {
             if (event.key === "Escape") {
                 event.preventDefault();
                 event.stopPropagation();
-                dismissUpdatePopover();
-                nextFrame(() => root.querySelector<HTMLElement>("[data-update-toggle]")?.focus());
+                dismissUpdatePopover(() => root.querySelector<HTMLElement>("[data-update-toggle]")?.focus());
             }
         },
     });
