@@ -8,11 +8,16 @@ import { isNumericLoopback } from "../local-job-server-url.js";
 import { hasLoopbackRequestHost } from "../request-guard.js";
 import { revealResultPath } from "../result-paths.js";
 import { matchesRecordedMtime, recordedTime } from "../saved-file-mtime.js";
+import { usersWorkspaceFor } from "../users-workspace.js";
+import { currentJobResult } from "./batch-result-current.js";
 import type { RequestHandlerContext } from "./context.js";
 
 export type FileRecord = {
     path: string;
     canonical_path?: string;
+    fingerprint?: string;
+    index?: string;
+    artifact?: { retained?: boolean };
     exists?: boolean;
     size_bytes?: number;
     mtime?: string;
@@ -23,20 +28,20 @@ export type FileRecord = {
 };
 type Result = { inputs?: FileRecord[]; outputs?: FileRecord[]; provenance?: unknown };
 export function nextResultRoute(pathname: string, method: string | undefined) {
-    const match = /^\/jobs\/([A-Za-z0-9-]+)\/(outputs|provenance|source)(?:\/([A-Za-z0-9_-]{43})\/(reveal|reuse))?$/.exec(pathname);
+    const match = /^\/jobs\/([A-Za-z0-9-]+)\/(outputs|provenance|source|current)(?:\/([A-Za-z0-9_-]{43})\/(reveal|reuse))?$/.exec(pathname);
     if (!match) return;
     const [, id, action, receipt, mutation] = match;
-    if (!id) return;
-    if (method === "GET" && !receipt && (action === "outputs" || action === "provenance")) return { id, action };
+    if (!id || !action) return;
+    if (method === "GET" && !receipt && ["outputs", "provenance", "current"].includes(action)) return { id, action };
     if (method === "POST" && receipt && (
         (action === "outputs" && mutation === "reveal") || (action === "source" && mutation === "reuse")
     )) return { id, action, receipt };
 }
 
-export function assertLocalResultRequest(request: IncomingMessage) {
+export function assertLocalResultRequest(request: IncomingMessage, message = "Job output actions are only available on this computer.") {
     const local = (address?: string) => isNumericLoopback(address?.replace(/^::ffff:/i, "") ?? "");
     if (!hasLoopbackRequestHost(request) || !local(request.socket.remoteAddress) || !local(request.socket.localAddress)) {
-        throw new HttpError(403, "Job output actions are only available on this computer.");
+          throw new HttpError(403, message);
     }
 }
 
@@ -91,13 +96,16 @@ export async function serveNextJobResult(
     context: RequestHandlerContext, read: (suffix: string) => Promise<Response>, signal: AbortSignal,
 ) {
     const { id, action, receipt } = route;
-    const snapshot = await read(`/jobs/${id}${action === "provenance" ? "?full=1" : ""}`);
+    const snapshot = await read(`/jobs/${id}${action === "provenance" || action === "current" ? "?full=1" : ""}`);
     if (!snapshot.ok) {
         await snapshot.body?.cancel();
         if (snapshot.status === 404) throw new HttpError(404, "This job receipt is no longer available.");
         throw new HttpError(502, "Could not read the saved job receipt.");
     }
-    const job = await snapshot.json() as { id?: string; op?: string; status?: string; result?: Result };
+    const job = await snapshot.json() as {
+        id?: string; op?: string; status?: string; started?: string; finished?: string;
+        result?: Result; params?: Record<string, unknown>;
+    };
     if (job.id !== id || !job.result) throw new HttpError(404, "No result was saved for this job.");
     if (action === "provenance") {
         return json(response, { provenance: job.result.provenance ?? null });
@@ -122,6 +130,14 @@ export async function serveNextJobResult(
     if (!Array.isArray(allowed)) throw new HttpError(502, "The job server did not report its allowed folders.");
     // Discovery supplies the CLI's canonical roots. Re-resolving a replaced root would widen its scope.
     const roots = allowed.filter(localAbsolute);
+    if (action === "current") {
+        // Implicit scientific defaults come from this config. Do not equate older settings with today's defaults.
+        const config = await lstat(path.join(usersWorkspaceFor(context.bundleRoot), "config.toml")).catch(() => undefined);
+        const unchanged = !!config?.isFile() && Math.max(config.mtimeMs, config.ctimeMs) <= Date.parse(job.started ?? "");
+        return json(response, {
+            op: job.op, params: job.params ?? {}, current: unchanged && await currentJobResult(job, roots, signal),
+        });
+    }
     if (target) {
         const checked = await checkFile(target, roots, action === "source");
         const { state } = checked;

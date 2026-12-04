@@ -172,6 +172,7 @@ external locations or replace config values.
 | `POST /v1/estimate` | Check typed inputs and estimate resources without submitting a job |
 | `POST /v1/ops/{op}?wait=S&card=1` | Start the operation as a job; the body is its parameters. `card` asks for its result card (or not), overriding `serve --card` and `result_card` |
 | `GET /v1/jobs?status=&detail=1` | Jobs, newest last; `detail=1` adds lightweight job details |
+| `POST /v1/jobs/analysis-batch` | Queue up to 128 offline mtDNA, Y haplogroup, or microarray jobs of the same operation before any of the batch starts. Body: `{"op": "...", "jobs": [{"id": "<UUIDv4>", "params": {...}}]}`. Returns `{"ids": [...]}`. |
 | `GET /v1/jobs/{id}?wait=S&full=1` | A job; with `wait`, block up to S seconds (≤600) for it to finish |
 | `GET /v1/jobs/{id}/events` | Server-sent events: status changes and progress; ends when the job does |
 | `GET /v1/jobs/{id}/log?tail=N` | The last N lines of the job's log (default 200; 0 for all) |
@@ -279,6 +280,18 @@ field and, where applicable, the file path. Errors set `ready` to `false`;
 warnings describe uncertainty (for example, CRAM may embed its reference).
 An allowlisted `repair_op` identifies a form the client can open; preflight
 never runs it, creates sidecars, or follows a reference URI in a header.
+
+Lineage and microarray preflight also report missing local Haplogrep trees,
+Yleaf data, and the GRCh38-to-GRCh37 chain for kit exports. These are local
+availability checks, not verification of the full asset content. An ordinary
+BAM does not need a FASTA for sampled coverage or Y haplogroup prediction.
+
+The loopback analysis-batch endpoint admits all supplied members before
+dispatch. Submitted jobs remain in the server queue if the client reloads or
+disconnects. On `public_data_missing`, the server cancels only still-queued
+members of the same batch, including the diagnostic reason in their saved
+records. A running member isn't interrupted. Normal server shutdown still
+interrupts work as it does for other jobs.
 
 For `qc/relate`, set `require_pair` to check for at least two samples, which
 can come from one joint VCF. Leave it omitted for single-sample QC.

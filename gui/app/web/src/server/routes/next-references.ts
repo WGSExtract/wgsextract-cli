@@ -6,6 +6,7 @@ import { followJob, getJob, startJob, type JobServerAddress } from "../job-serve
 import { createReferenceFolders, referenceFolders } from "../reference-folders.js";
 import type { PostRoutes, RequestHandlerContext } from "./context.js";
 import { jsonRoute } from "./json.js";
+import { assertLocalResultRequest } from "./next-job-results.js";
 import { reviewReferenceDownload } from "./reference-download.js";
 import { withCurrentWorkspace } from "./workspace.js";
 
@@ -44,8 +45,21 @@ export function nextReferenceRoutes(context: RequestHandlerContext): PostRoutes 
             const server = await address();
             return { ...await referenceJob(server, "example-genome/list"), downloadsAvailable: server.guardedPublicDownload === true };
         }),
-        "/api/next/references/download": jsonRoute(context, async (body) =>
-            reviewReferenceDownload(await address(), body)),
+        "/api/next/references/download": async (request, response) => {
+            const route = jsonRoute(context, async (body) => {
+                if (body.kind === "ancestry") assertLocalResultRequest(request, "Batch downloads are only available on this computer.");
+                const server = await address();
+                if (body.kind !== "ancestry") return reviewReferenceDownload(server, body);
+                const status = await referenceJob(server, "ref/status", { inventory_only: true });
+                const ancestry = status.ancestry;
+                if (!ancestry || typeof ancestry !== "object" || !("file" in ancestry) ||
+                    typeof ancestry.file !== "string" || !("installed" in ancestry) || typeof ancestry.installed !== "boolean") {
+                    throw new HttpError(409, "The CLI did not report the ancestry reference.");
+                }
+                return reviewReferenceDownload(server, body, { file: ancestry.file, installed: ancestry.installed });
+            });
+            await withCurrentWorkspace(context, () => route(request, response), request);
+        },
         "/api/next/references/check": jsonRoute(context, async (body) => {
             if ((body.action !== "index" && body.action !== "verify") || typeof body.file !== "string" ||
                 Object.keys(body).some((key) => key !== "action" && key !== "file")) {

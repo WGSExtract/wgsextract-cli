@@ -102,8 +102,8 @@ def configured_tree_spec() -> str:
     return f"{tree_id}@{meta.get('version', '')}"
 
 
-def ensure_tree(tree_id: str, library: str | Path | None = None) -> HaplogrepTree:
-    """The pinned tree, downloaded into the reference library if missing."""
+def tree_location(tree_id: str, library: str | Path | None = None) -> HaplogrepTree:
+    """The pinned tree's cache location, without checking or installing it."""
     meta = MANIFEST["trees"].get(tree_id)
     if meta is None:
         raise WGSExtractError(
@@ -112,7 +112,15 @@ def ensure_tree(tree_id: str, library: str | Path | None = None) -> HaplogrepTre
     version = str(meta["version"])
     base = Path(library or resolve_reference_library())
     root = base / "haplogrep3" / "trees" / tree_id / version
-    tree = HaplogrepTree(tree_id, version, str(meta["name"]), root / "tree.yaml")
+    return HaplogrepTree(tree_id, version, str(meta["name"]), root / "tree.yaml")
+
+
+def ensure_tree(tree_id: str, library: str | Path | None = None) -> HaplogrepTree:
+    """The pinned tree, downloaded into the reference library if missing."""
+    tree = tree_location(tree_id, library)
+    root = tree.path.parent
+    version = tree.version
+    meta = MANIFEST["trees"][tree_id]
     files: dict[str, Any] = meta["files"]
     if _verified(root, files):
         return tree

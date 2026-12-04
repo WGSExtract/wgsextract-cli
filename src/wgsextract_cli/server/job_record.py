@@ -34,6 +34,7 @@ from .transport import (
 )
 
 if TYPE_CHECKING:
+    from .job_queue import AnalysisBatch
     from .library_lineage import PathResolver
 
 FINISHED = frozenset({"succeeded", "failed", "cancelled", "interrupted"})
@@ -69,6 +70,7 @@ class Job:
     conversion_signature: str | None = None
     conversion_evidence: dict[str, Any] | None = field(default=None, repr=False)
     approved_download_plan: str | None = field(default=None, repr=False)
+    batch: AnalysisBatch | None = field(default=None, repr=False)
     _reference_identity: ReferenceDownload | None = field(
         default=None, init=False, repr=False
     )
@@ -132,6 +134,7 @@ class Job:
                 "events",
                 "conversion_evidence",
                 "approved_download_plan",
+                "batch",
                 "_reference_identity",
             }
         }

@@ -137,6 +137,25 @@ widths. Keep the system font and icons local.
 
 ## Consent and packaging
 
+Library batch analyses use the CLI's existing single-input recipes. The batch
+picker ranks compatible Library files once per person and the review combines
+offline preflight estimates. An estimate is not a scheduling forecast.
+Persisted receipts count as current only with matching recipe parameters and
+local input/output identity; the desktop ignores receipts older than the
+workspace configuration. The Library's batch summary lives in the app session;
+individual jobs are visible in Jobs after reload. The local queue admits
+lineage and kit batches together and cancels still-queued peers if an analysis
+reports missing public data, even when the Library isn't open. Per-job output
+folders keep fixed filenames (such as `haplogrep_results.txt`) from overwriting
+another person's result.
+
+The batch can approve only catalog FASTAs and the pinned ancestry panel,
+through the desktop's public-reference review. The analysis job always runs
+offline. Other prerequisites, including Haplogrep and Yleaf trees and
+microarray liftOver chains, must already be installed; the batch doesn't
+enable an analysis's network option to obtain them. The current Y restriction
+uses the Library's recorded sex facts, with unknown left eligible and warned.
+
 Use the existing host settings and consent policy shared with setup and
 updates. The installed Phase 0 app makes no automatic network requests.
 The native update menu reuses the shell’s consent-checked updater; Classic

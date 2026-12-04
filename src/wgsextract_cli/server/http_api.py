@@ -21,7 +21,7 @@ from urllib.parse import SplitResult, parse_qs, urlsplit
 
 from wgsextract_cli import __version__
 
-from . import job_api, preflight, public_downloads
+from . import job_api, job_batch, preflight, public_downloads
 from .http_limits import LimitedHandler, LimitedHTTPServer
 from .http_request import (
     body_length,
@@ -528,6 +528,7 @@ ROUTES: list[tuple[str, re.Pattern[str], Route]] = [
         ("GET", f"/v1/ops/{_OP}", Handler.describe_op),
         ("POST", f"/v1/ops/{_OP}", Handler.run_op),
         ("GET", "/v1/jobs", Handler.list_jobs),
+        ("POST", job_batch.PATH, job_batch.submit),
         ("GET", f"/v1/jobs/{_ID}", Handler.get_job),
         ("DELETE", f"/v1/jobs/{_ID}", Handler.cancel_job),
         ("POST", f"/v1/jobs/{_ID}/rerun", Handler.rerun_job),
@@ -565,6 +566,9 @@ def openapi_document(
     schemas: dict[str, Any] = response_schemas()
     paths = library_paths(_response, _errors)
     paths["/v1/viewer-file"] = openapi_path()
+    paths[job_batch.PATH] = job_batch.contract(
+        _errors(400, 401, 403, 409, 411, 413, 415, 503)
+    )
     paths["/v1/estimate"] = preflight.openapi_path(
         _response("Readiness and estimates", "Estimate"),
         _errors(400, 401, 403, 404, 411, 413, 415),

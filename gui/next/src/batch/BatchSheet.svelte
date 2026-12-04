@@ -1,6 +1,7 @@
 <script lang="ts">
   import { onMount } from "svelte";
   import { text } from "../strings.ts";
+  import { batchText as t } from "./strings.ts";
   import { eligibleItems, groupItems, type BatchPlan } from "./plan.ts";
 
   let { plan, close, submit }: { plan: BatchPlan; close: () => void; submit: (consent: boolean) => void } = $props();
@@ -30,25 +31,37 @@
           <ul>
             {#each group.items as item (item.id)}
               <li><span class="filename">{item.label}</span>
-                <span>{item.eligibility.kind === "eligible" ? item.eligibility.creates : item.eligibility.reason}</span></li>
+                <span>{item.eligibility.kind === "eligible" ? item.eligibility.creates : item.eligibility.reason}</span>
+                {#if item.warning}<span>{item.warning}</span>{/if}
+                {#if item.savedHref}<a href={item.savedHref} onclick={close}>{t.viewResult}</a>{/if}
+              </li>
             {/each}
           </ul>
         </div>
       {/each}
     {/snippet}
     {@render groups(quick)}
+    {#if !quick.length && plan.skippedLabel}<p>{t.noneEligible}</p>{/if}
     {#if decisions.length}
-      <details>
+      <details open={!!plan.skippedLabel}>
         <summary>{decisions.length} {decisions.length === 1 ? "needs" : "need"} a decision</summary>
         {@render groups(decisions)}
       </details>
     {/if}
     {#if redundant.length}
-      <details>
-        <summary>Nothing to fix · {redundant.length} with ready source files</summary>
+      <details open={!!plan.skippedLabel}>
+        <summary>{plan.skippedLabel ?? `Nothing to fix · ${redundant.length} with ready source files`}</summary>
         {@render groups(redundant)}
       </details>
     {/if}
+    {#if plan.estimates?.length}
+      <dl class="estimates">
+        {#each plan.estimates as estimate (estimate.label)}
+          <div><dt>{estimate.label}</dt><dd>{estimate.value}</dd></div>
+        {/each}
+      </dl>
+    {/if}
+    {#each plan.notes ?? [] as note (note)}<p>{note}</p>{/each}
     {#if plan.consent}
       <label class="batch-consent"><input type="checkbox" bind:checked={consent} />{plan.consent}</label>
     {/if}
@@ -69,5 +82,9 @@
   li { display: grid; gap: 2px; padding-block: 4px; overflow-wrap: anywhere; }
   li span + span { color: var(--c-text-2); }
   summary { cursor: pointer; }
+  .estimates { display: grid; gap: 4px; margin: 0; border-block-start: 1px solid var(--c-border); padding-block-start: 8px; }
+  .estimates div { display: flex; flex-wrap: wrap; column-gap: 12px; }
+  .estimates dt { margin-inline-end: auto; }
+  .estimates dd { margin: 0; }
   .library-dialog-body .batch-consent { display: flex; align-items: flex-start; }
 </style>
