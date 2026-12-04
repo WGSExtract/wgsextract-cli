@@ -104,7 +104,9 @@ def restore_paths(text: str, real_paths: Mapping[str, str], prefix: str = "") ->
 def restore_vcf_paths(vcf: str, real_paths: Mapping[str, str], work: str) -> str:
     """``vcf``, or a copy in ``work`` whose ``##`` header lines name the real
     paths instead of the links in ``real_paths``."""
-    header = run_command(["bcftools", "view", "-h", vcf], capture_output=True).stdout
+    header = run_command(
+        ["bcftools", "view", "--no-version", "-h", vcf], capture_output=True
+    ).stdout
     restored = restore_paths(header, real_paths, "##")
     if restored == header:
         return vcf

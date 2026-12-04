@@ -143,9 +143,14 @@ export async function computeStorageSummary(
 
     const folders: Record<string, StorageUsageEntry> = {};
     const externalCandidates: Array<{ canon: string; bytes: number }> = [];
-    const measured = await Promise.all(Object.entries(movableFolders).map(async ([key, resolved]) => {
-        const canon = await canonicalPath(resolved);
-        const bytes = await directorySizeBytes(canon);
+    const folderCanons = await Promise.all(Object.entries(movableFolders).map(async ([key, resolved]) => ({ key, resolved, canon: await canonicalPath(resolved) })));
+    // Each folder counts only its own files: another folder kept inside it (the WGSE v4 reference/genomes
+    // layout, say) is measured and shown as itself, not again as part of its parent.
+    const measured = await Promise.all(folderCanons.map(async ({ key, resolved, canon }) => {
+        const nested = folderCanons
+            .filter((other) => other.key !== key && !sameResolvedPath(other.canon, canon) && isSameOrInsidePath(canon, other.canon))
+            .map((other) => other.canon);
+        const bytes = await directorySizeBytes(canon, nested);
         return { key, canon, entry: { path: resolved, bytes } };
     }));
     const coreCanons = [appCanon, runtimeCanon, workspaceCanon];
@@ -163,11 +168,16 @@ export async function computeStorageSummary(
         if (sameResolvedPath(other.canon, candidate.canon)) return otherIndex < index;
         return isSameOrInsidePath(other.canon, candidate.canon);
     }));
+    // A folder's measured bytes leave out the folders kept inside it, so its share adds theirs back.
+    const uniqueExternal = externalCandidates.filter((candidate, index) =>
+        !externalCandidates.some((other, otherIndex) => otherIndex < index && sameResolvedPath(other.canon, candidate.canon)));
     const externalContributions = await Promise.all(
         topExternal.map((folder) => (
             coreCanons.some((root) => isSameOrInsidePath(folder.canon, root))
                 ? directorySizeBytes(folder.canon, coreCanons)
-                : Promise.resolve(folder.bytes)
+                : Promise.resolve(uniqueExternal
+                    .filter((candidate) => isSameOrInsidePath(folder.canon, candidate.canon))
+                    .reduce((sum, candidate) => sum + candidate.bytes, 0))
         )),
     );
     const appContribution = sameResolvedPath(appCanon, runtimeCanon) || sameResolvedPath(appCanon, workspaceCanon) ? 0 : appDataBytes;

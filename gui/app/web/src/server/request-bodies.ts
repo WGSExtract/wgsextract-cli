@@ -17,6 +17,8 @@ export interface BundleStatePatch {
     colorTheme?: string;
     webUIFont?: string;
     uiMode?: string;
+    /** Saved Run history entries to remove (the Jobs list's Delete). */
+    removedJobIDs?: string[];
 }
 
 export function requestObject(value: unknown, name = "request body"): LooseRecord {
@@ -115,6 +117,13 @@ export function parseBundleStatePatch(value: unknown): BundleStatePatch {
             throw invalid("autoFilledFieldIDs must be an array of strings");
         }
         patch.autoFilledFieldIDs = ids;
+    }
+    if (record.removedJobIDs != null) {
+        const ids = record.removedJobIDs;
+        if (!Array.isArray(ids) || !ids.every((id) => typeof id === "string")) {
+            throw invalid("removedJobIDs must be an array of strings");
+        }
+        patch.removedJobIDs = ids;
     }
     if (record.sectionExpansion != null) {
         patch.sectionExpansion = Object.fromEntries(Object.entries(requestObject(record.sectionExpansion, "sectionExpansion")).map(([key, expanded]) => {

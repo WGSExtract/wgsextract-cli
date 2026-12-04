@@ -101,10 +101,13 @@ class JobManager:
         ephemeral: bool = False,
         remove_discovery: Callable[[], None] | None = None,
     ) -> None:
+        from wgsextract_cli.core.working_copies import working_copy_overrides
+
         self.directory = directory
         self.allowed = None if allowed is None else [os.fspath(a) for a in allowed]
         self.default_outdir = default_outdir
         self.config_path = config_path
+        self.working_copy_overrides = working_copy_overrides()
         self.max_jobs = max(1, max_jobs)
         self.max_downloads = max(1, max_downloads)
         self.debug = debug
@@ -562,7 +565,12 @@ class JobManager:
     def _launch(self, job: Job, record: dict[str, Any], workspace: str) -> None:
         """Own a worker from launch through reaping, without holding the job lock."""
         request = job.worker_request(
-            workspace, self.config_path, self.debug, self.allowed, self.card
+            workspace,
+            self.config_path,
+            self.debug,
+            self.allowed,
+            self.card,
+            working_copy_overrides=self.working_copy_overrides,
         )
         log: TextIO | None = None
         worker: _Worker | None = None

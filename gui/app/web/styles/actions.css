@@ -102,6 +102,12 @@
   margin-top: 0;
 }
 
+/* A list's leading row action (Select) and row checkbox: as narrow as they are, before the row's name. */
+.row-actions-leading,
+.row-check {
+  width: 1%;
+}
+
 .action-button {
   display: inline-flex;
   justify-content: center;

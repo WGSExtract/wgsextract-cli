@@ -205,12 +205,33 @@ def configured_reference_library(config: Mapping[str, object]) -> str:
                 separate
             ):
                 return default_reference_library()
-            return str(
-                path.parent.parent
-                if path.parent.name.lower() == "genomes"
-                else path.parent
-            )
+            return _default_library_of_genomes_dir(path.parent) or str(path.parent)
     return default_reference_library()
+
+
+# A workspace's standard reference data folder, whose genomes go beside it.
+STANDARD_LIBRARY_NAME = "reference"
+GENOMES_DIR_NAME = "genomes"
+
+
+def _has_entries(folder: Path) -> bool:
+    try:
+        return folder.is_dir() and any(folder.iterdir())
+    except OSError:
+        return False
+
+
+def default_genomes_dir(reflib: PathInput) -> str:
+    """Where a library keeps its genomes without reference_genome_library: a
+    workspace's reference/ keeps them in the genomes/ folder beside it, so the
+    reference data and the genomes are sized and moved apart. Any other library,
+    or one still holding genomes in the WGSE v4 layout (<reflib>/genomes),
+    keeps them in <reflib>/genomes."""
+    library = absolute_path(expand_path(fspath(reflib)))
+    nested = library / GENOMES_DIR_NAME
+    if library.name.lower() != STANDARD_LIBRARY_NAME or _has_entries(nested):
+        return str(nested)
+    return str(library.parent / GENOMES_DIR_NAME)
 
 
 def reference_genomes_dir(
@@ -218,8 +239,8 @@ def reference_genomes_dir(
 ) -> str:
     """The folder holding a reference library's genomes and the files made from
     them: the configured reference_genome_library for the configured library
-    (or for any library when reference_library is unset), else <reflib>/genomes.
-    Only reference genomes are ever written there."""
+    (or for any library when reference_library is unset), else
+    default_genomes_dir. Only reference genomes are ever written there."""
     from wgsextract_cli.core.config import settings
 
     values = settings if config is None else config
@@ -228,13 +249,14 @@ def reference_genomes_dir(
         library = values.get("reference_library", values.get("reflib"))
         if not library or _path_key(str(library)) == _path_key(reflib):
             return str(absolute_path(expand_path(configured)))
-    return str(Path(reflib, "genomes"))
+    return default_genomes_dir(reflib)
 
 
 def library_of_genomes_dir(folder: PathInput) -> str | None:
     """The library whose genomes ``folder`` holds: the configured library for the
-    configured reference_genome_library, the parent of a ``genomes`` folder,
-    else None."""
+    configured reference_genome_library, the reference/ beside a ``genomes``
+    folder that keeps its genomes there, the parent of any other ``genomes``
+    folder, else None."""
     from wgsextract_cli.core.config import settings
 
     configured = settings.get("reference_genome_library")
@@ -244,8 +266,16 @@ def library_of_genomes_dir(folder: PathInput) -> str | None:
         and _path_key(folder) == _path_key(configured)
     ):
         return resolve_reference_library()
-    path = absolute_path(expand_path(fspath(folder)))
-    return str(path.parent) if path.name.lower() == "genomes" else None
+    return _default_library_of_genomes_dir(absolute_path(expand_path(fspath(folder))))
+
+
+def _default_library_of_genomes_dir(path: Path) -> str | None:
+    if path.name.lower() != GENOMES_DIR_NAME:
+        return None
+    sibling = path.parent / STANDARD_LIBRARY_NAME
+    if sibling.is_dir() and _path_key(default_genomes_dir(sibling)) == _path_key(path):
+        return str(sibling)
+    return str(path.parent)
 
 
 def reference_library_of(path: PathInput) -> str:

@@ -21,7 +21,7 @@ from urllib.parse import SplitResult, parse_qs, urlsplit
 
 from wgsextract_cli import __version__
 
-from . import job_api, job_batch, preflight, public_downloads
+from . import job_api, job_batch, preflight, public_downloads, working_copies
 from .http_limits import LimitedHandler, LimitedHTTPServer
 from .http_request import (
     body_length,
@@ -100,6 +100,7 @@ class Server(LimitedHTTPServer):
         )
         if ":" in listener.address:
             self.address_family = socket.AF_INET6
+        self._cache_janitor: working_copies.CacheJanitor | None = None
         super().__init__(
             (listener.address, listener.port),
             Handler,
@@ -110,6 +111,9 @@ class Server(LimitedHTTPServer):
         self.manager = manager
         self.guard = guard
         self._wait_slots = BoundedSemaphore(max(1, max_connections // 2))
+        self._cache_janitor = working_copies.CacheJanitor(
+            manager.config_path, manager.working_copy_overrides
+        )
 
     @contextmanager
     def wait_slot(self, *, needed: bool = True) -> Iterator[None]:
@@ -131,9 +135,13 @@ class Server(LimitedHTTPServer):
         super().handle_error(request, client_address)
 
     def server_close(self) -> None:
-        self.comparison_slot.close()
-        self.library_registry.close()
-        super().server_close()
+        try:
+            if self._cache_janitor is not None:
+                self._cache_janitor.close()
+            self.comparison_slot.close()
+            self.library_registry.close()
+        finally:
+            super().server_close()
 
     @property
     def url(self) -> str:
@@ -291,6 +299,43 @@ class Handler(LimitedHandler):
 
     def do_GET(self) -> None:  # noqa: N802
         self._dispatch("GET")
+
+    def list_working_copies(
+        self, match: re.Match[str], query: dict[str, list[str]]
+    ) -> None:
+        if not self.server.loopback:
+            raise RequestError(
+                404,
+                "not_found",
+                "Working copies are only available on the local server.",
+            )
+        self._send_json(
+            200,
+            working_copies.inventory(
+                self.server.manager.config_path,
+                self.server.guard,
+                self.server.manager.working_copy_overrides,
+            ),
+        )
+
+    def remove_working_copy(
+        self, match: re.Match[str], query: dict[str, list[str]]
+    ) -> None:
+        if not self.server.loopback:
+            raise RequestError(
+                404,
+                "not_found",
+                "Working copies are only available on the local server.",
+            )
+        self._send_json(
+            200,
+            working_copies.remove(
+                self.server.manager.config_path,
+                self.server.guard,
+                match["id"],
+                self.server.manager.working_copy_overrides,
+            ),
+        )
 
     def do_POST(self) -> None:  # noqa: N802
         self._dispatch("POST")
@@ -536,6 +581,12 @@ ROUTES: list[tuple[str, re.Pattern[str], Route]] = [
         ("GET", "/v1/jobs", Handler.list_jobs),
         ("POST", job_batch.PATH, job_batch.submit),
         ("GET", "/v1/job-history", Handler.job_history_usage),
+        ("GET", "/v1/working-copies", Handler.list_working_copies),
+        (
+            "DELETE",
+            r"/v1/working-copies/(?P<id>[a-f0-9]{64})",
+            Handler.remove_working_copy,
+        ),
         ("GET", f"/v1/jobs/{_ID}", Handler.get_job),
         ("DELETE", f"/v1/jobs/{_ID}", Handler.cancel_job),
         ("POST", f"/v1/jobs/{_ID}/rerun", Handler.rerun_job),
@@ -670,6 +721,32 @@ def openapi_document(
     paths.update(
         {
             "/v1/jobs": job_api.list_contract(_errors(400, 401, 403)),
+            "/v1/working-copies": {
+                "get": {
+                    "operationId": "list_working_copies",
+                    "summary": "List working copies (local server only)",
+                    "responses": {
+                        "200": _response("Allowed working copies", "WorkingCopies"),
+                        **_errors(401, 404),
+                    },
+                },
+            },
+            "/v1/working-copies/{id}": {
+                "delete": {
+                    "operationId": "remove_working_copy",
+                    "summary": "Remove an idle working copy (local server only)",
+                    "parameters": [
+                        {
+                            **_JOB_ID,
+                            "schema": {"type": "string", "pattern": "^[a-f0-9]{64}$"},
+                        }
+                    ],
+                    "responses": {
+                        "200": _response("Working copy removed", "WorkingCopyRemoved"),
+                        **_errors(401, 404, 409),
+                    },
+                },
+            },
             "/v1/job-history": {
                 "get": {
                     "operationId": "job_history_usage",

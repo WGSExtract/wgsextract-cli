@@ -59,6 +59,7 @@ def _run(request: dict[str, Any], control_in: TextIO, out: TextIO) -> int:
     from wgsextract_cli.core import execution_context, read_scope
     from wgsextract_cli.core.config import settings
     from wgsextract_cli.core.keep_awake import keep_awake
+    from wgsextract_cli.core.working_copies import working_copy_options
 
     from .operations import PathGuard, find, params_from_json
 
@@ -128,6 +129,7 @@ def _run(request: dict[str, Any], control_in: TextIO, out: TextIO) -> int:
     scope = nullcontext() if allowed is None else read_scope.limited_to_folders(allowed)
     with (
         scope,
+        working_copy_options(**request.get("working_copy_overrides", {})),
         keep_awake(bool(settings.get("keep_awake"))),
         execution_context.bound(
             result_card=request.get("card"),

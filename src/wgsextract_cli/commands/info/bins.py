@@ -296,7 +296,7 @@ def run_depth_bins(
         _show_bins(rows, region, display)
         return output
     selected = dict(lengths)
-    command = ["samtools", "depth", *_cram_reference_opts(input_path, reference)]
+    region_args: list[str] = []
     if region:
         stats: list[IdxStat] = [
             {"name": name, "length": length, "mapped": 0, "unmapped": 0}
@@ -304,10 +304,32 @@ def run_depth_bins(
         ]
         name, start, end = _resolve_sample_targets(stats, region)[0]
         selected = {name: end - start + 1}
-        command += ["-r", f"{name}:{start}-{end}"]
-    command.append(input_path)
+        region_args = ["-r", f"{name}:{start}-{end}"]
     logging.info("Calculating exact depth bins (one streaming pass)...")
-    with tempfile.TemporaryFile(dir=outdir) as stderr:
+    from contextlib import ExitStack
+
+    from wgsextract_cli.core.working_copies import (
+        AccessPattern,
+        working_alignment,
+        working_cram_reference,
+    )
+
+    with ExitStack() as copies, tempfile.TemporaryFile(dir=outdir) as stderr:
+        access: AccessPattern = "sampled" if region else "sequential-once"
+        disk = [(outdir, 8 * 1024**2)]
+        reads = working_alignment(
+            copies, input_path, access=access, disk=disk, indexed=bool(region)
+        )
+        ref = working_cram_reference(
+            copies, input_path, reference, access=access, disk=disk
+        )
+        command = [
+            "samtools",
+            "depth",
+            *_cram_reference_opts(reads, ref),
+            *region_args,
+            reads,
+        ]
         process = popen(command, stdout=subprocess.PIPE, stderr=stderr)
         assert process.stdout is not None
         try:

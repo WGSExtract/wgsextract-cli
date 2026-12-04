@@ -7,7 +7,6 @@
 // actions use but the table doesn't show: an entry's default files, which
 // Select copies into the input fields of every page.
 
-const CHECK = "✓";
 const SINGLETS = "Microarray Singlets";
 const ROLE_LABELS = {
     fastq: "FASTQ",
@@ -17,6 +16,14 @@ const ROLE_LABELS = {
     fasta: "FASTA",
     other: "",
 };
+
+/** The kinds of file an entry holds, as the small text under its sample ID: "FASTQ · BAM/CRAM · VCF". */
+function fileTypes(roles) {
+    return Object.entries(ROLE_LABELS)
+        .filter(([role, label]) => label && roles[role])
+        .map(([, label]) => label)
+        .join(" · ");
+}
 
 /** A byte count as people read it: 1.2 GB, 640 MB. */
 export function formatSize(bytes) {
@@ -28,6 +35,24 @@ export function formatSize(bytes) {
         value /= 1000;
     }
     return `${value.toFixed(1)} TB`;
+}
+
+// A build as its major build: the assembly whose chromosome lengths it shares, as Reference Data's Build column
+// shows it. hg19 (the Yoruba mitochondrion) is a 37 model, not a build of its own. The T2T builds are T1, T2
+// and T3, their full names in the label's tooltip.
+const MAJOR_BUILDS = [
+    { label: "T3", name: "T2T-PR1", match: /^(t2t[ -]?)?pr1$|^thg1243v3$|^hg01243v3$/ },
+    { label: "T2", name: "T2T-HG002", match: /^(t2t[ -]?)?hg002|^thgv\d+|^thgyseqp$/ },
+    { label: "T1", name: "T2T-CHM13 (aka T2T-HS1)", match: /^t2t|^chm13|^hs1$|^hppv\d+/ },
+    { label: "37", name: "GRCh37", match: /^37$|^grch37|^hg19|^hg37|^hs37/ },
+    { label: "38", name: "GRCh38", match: /^38$|^grch38|^hg38|^hs38/ },
+];
+
+/** A build's major build label and full name; an unknown build is shown as given. */
+export function majorBuild(build) {
+    const value = String(build ?? "").trim();
+    const found = MAJOR_BUILDS.find((major) => major.match.test(value.toLowerCase()));
+    return found ? { label: found.label, name: found.name } : { label: value, name: "" };
 }
 
 /** Mean read depth as measured by `info`: 31.5x; empty when not measured. */
@@ -45,6 +70,25 @@ function details(document, command) {
 
 function fileName(path) {
     return String(path ?? "").split(/[\\/]/).pop() ?? "";
+}
+
+// Other files a lab or WGS Extract leaves beside the data: stats tables, charts, web pages, PDFs.
+// (The CLI has already looked into each .txt, .csv and .zip and found it is not microarray raw data.)
+const REPORT = /\.(txt|csv|tsv|jpe?g|png|gif|svg|html?|pdf|zip)$/;
+
+/**
+ * A file's kind in the files table: an alignment says which it is (BAM, CRAM or SAM), to keep the column
+ * narrow, and a report, chart or page beside the data is a Report.
+ */
+function fileKind(file) {
+    if (file.role === "other") {
+        return REPORT.test(fileName(file.path).toLowerCase()) ? "Report" : "";
+    }
+    if (file.role !== "alignment") {
+        return ROLE_LABELS[file.role] ?? "";
+    }
+    const name = fileName(file.path).toLowerCase();
+    return /\.cram(\.|$)/.test(name) ? "CRAM" : /\.sam(\.|$)/.test(name) ? "SAM" : "BAM";
 }
 
 function tag(id, title, style = "secondary") {
@@ -67,15 +111,12 @@ export function entries(document) {
                 sample_id: entry.sample_id ?? "",
                 sex: entry.sex ?? "",
                 first_tested: entry.first_tested ?? "",
-                build: entry.build ?? "",
+                build: majorBuild(entry.build).label,
+                build_name: majorBuild(entry.build).name,
                 depth: depth(entry.depth),
                 files: String(entry.files ?? 0),
                 size: formatSize(entry.size),
-                fastq: roles.fastq ? CHECK : "",
-                alignment: roles.alignment ? CHECK : "",
-                vcf: roles.vcf ? CHECK : "",
-                microarray: roles.microarray ? CHECK : "",
-                fasta: roles.fasta ? CHECK : "",
+                file_types: fileTypes(roles),
                 outputs: String(entry.outputs ?? 0),
                 folder: entry.folder ?? "",
                 bam_path: primary.alignment ?? "",
@@ -97,7 +138,7 @@ export function entries(document) {
                 testers: String(singlets.testers),
                 files: String(singlets.files ?? 0),
                 size: formatSize(singlets.size),
-                microarray: CHECK,
+                file_types: fileTypes({ microarray: true }),
             },
         });
     }
@@ -126,10 +167,11 @@ export function files(document) {
             values: {
                 path: file.path,
                 role: file.role,
-                kind: ROLE_LABELS[file.role] ?? "",
+                kind: fileKind(file),
                 tester: file.tester ?? "",
                 entry: file.entry ?? shown.id ?? "",
-                build: file.stats?.build ?? "",
+                build: majorBuild(file.stats?.build).label,
+                build_name: majorBuild(file.stats?.build).name,
                 depth: depth(file.stats?.depth),
                 reads: file.stats?.reads_m ? `${file.stats.reads_m} M` : "",
                 vendor: file.stats?.vendor ?? "",
@@ -141,11 +183,17 @@ export function files(document) {
     return { rows, facts: entryFacts(shown) };
 }
 
+/** A build as the facts above the files table give it: "37: GRCh37". */
+function buildFact(build) {
+    const { label, name } = majorBuild(build);
+    return name ? `${label}: ${name}` : label;
+}
+
 /** What the files table is of, shown above it (labels in English, as the Tools page's are). */
 function entryFacts(shown) {
     const facts = shown.kind === "singlets"
         ? [["Entry", shown.id], ["Testers", String((shown.testers ?? []).length)]]
-        : [["Entry", shown.name], ["Sample ID", shown.sample_id], ["Sex", shown.sex], ["Build", shown.build],
+        : [["Entry", shown.name], ["Sample ID", shown.sample_id], ["Sex", shown.sex], ["Build", buildFact(shown.build)],
             ["Files", `${shown.files ?? 0}, ${formatSize(shown.size)}`], ["Folder", shown.folder]];
     return facts.filter(([, value]) => value).map(([label, value]) => ({ label, value: String(value) }));
 }

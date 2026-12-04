@@ -162,6 +162,25 @@ def test_ref_status_infers_library_from_reference_fasta(tmp_path):
     assert status["referenceLibrary"]["path"] == str(reflib)
 
 
+def test_ref_status_infers_library_from_configured_fasta_in_sibling_genomes(
+    tmp_path, monkeypatch
+):
+    reflib = tmp_path / "reference"
+    reflib.mkdir()
+    genomes = tmp_path / "genomes"
+    genomes.mkdir()
+    fasta = genomes / "hg38.fa"
+    fasta.write_text(">chr1\nA\n", encoding="utf-8")
+    monkeypatch.delitem(settings, "reference_library", raising=False)
+    monkeypatch.delitem(settings, "reference_genome_library", raising=False)
+    monkeypatch.setitem(settings, "reference_fasta", str(fasta))
+
+    status = _status(mygenomes_library=tmp_path / "datasets")
+
+    assert status["referenceLibrary"]["path"] == str(reflib)
+    assert status["referenceGenomeLibrary"]["path"] == str(genomes)
+
+
 def test_ref_status_reports_every_annotation_vep_cache_and_genome(tmp_path, capsys):
     reflib = tmp_path / "reference"
     ref_dir = reflib / "downloads"

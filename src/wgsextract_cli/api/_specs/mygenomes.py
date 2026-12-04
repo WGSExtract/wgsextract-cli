@@ -7,7 +7,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
-from wgsextract_cli.core.mygenomes.catalog import KINDS
+from wgsextract_cli.core.mygenomes.catalog import KINDS, SINGLETS_FOLDER
 from wgsextract_cli.core.mygenomes.files import ROLES
 from wgsextract_cli.core.sample_workspace import SEXES
 from wgsextract_cli.core.utils import UsageError
@@ -148,9 +148,9 @@ class MyGenomesAddParams(_LibraryWriteParams):
     )
     only: tuple[str, ...] | None = param(
         None,
-        help="Add only the proposal with this key, as 'mygenomes scan' gives it. "
-        "May be repeated.",
-        action="append",
+        help="Add only the proposals with these keys, as 'mygenomes scan' gives "
+        "them. May be repeated.",
+        action="extend",
         metavar="KEY",
     )
 
@@ -171,15 +171,16 @@ class MyGenomesRemoveParams(_LibraryWriteParams):
     """Remove an entry, or with ``file`` only those files, from the library.
     Lab files are never deleted: removing one only stops listing it. Removing
     an entry deletes its catalog; the outputs made in its folder are deleted
-    only with ``delete_outputs``."""
+    only with ``delete_outputs``. With the Microarray Singlets as the entry,
+    each ``file`` leaves its own tester's entry."""
 
     COMMAND = "mygenomes remove"
 
     entry: str = _entry_param()
     file: tuple[Path, ...] | None = param(
         None,
-        help="Take only this file out of the entry. May be repeated.",
-        action="append",
+        help="Take only these files out of the entry. May be repeated.",
+        action="extend",
         metavar="FILE",
     )
     delete_outputs: bool = param(
@@ -191,6 +192,10 @@ class MyGenomesRemoveParams(_LibraryWriteParams):
 
     def __post_init__(self) -> None:
         super().__post_init__()
+        if not self.file and self.entry.strip("/") == SINGLETS_FOLDER:
+            raise UsageError(
+                "Give the --file to remove from the Microarray Singlets; remove a tester by their entry."
+            )
         if self.file and self.delete_outputs:
             raise UsageError("--delete-outputs removes a whole entry; not with --file.")
 
@@ -198,8 +203,11 @@ class MyGenomesRemoveParams(_LibraryWriteParams):
 @dataclass(frozen=True, kw_only=True)
 class MyGenomesSetParams(_LibraryWriteParams):
     """Change an entry: its name, the lab's sample ID, when it was first
-    tested, the tester's sex, and the files commands use for it (``primary``:
-    an alignment, VCF or FASTQ it holds)."""
+    tested, the tester's sex, the files commands use for it (``primary``:
+    an alignment, VCF or FASTQ it holds), and whether each of its files is the
+    lab's own (``lab``) or made from them (``generated``). With the
+    Microarray Singlets as the entry, only ``lab`` and ``generated``
+    apply, each file in its own tester's entry."""
 
     COMMAND = "mygenomes set"
 
@@ -222,13 +230,35 @@ class MyGenomesSetParams(_LibraryWriteParams):
         action="append",
         metavar="FILE",
     )
+    lab: tuple[Path, ...] | None = param(
+        None,
+        help="Mark these files of the entry as the lab's own. May be repeated.",
+        action="extend",
+        metavar="FILE",
+    )
+    generated: tuple[Path, ...] | None = param(
+        None,
+        help="Mark these files of the entry as made from the lab's files. May be repeated.",
+        action="extend",
+        metavar="FILE",
+    )
 
     def __post_init__(self) -> None:
         super().__post_init__()
-        if all(
-            getattr(self, name) is None
-            for name in ("name", "sample_id", "first_tested", "sex", "primary")
+        changes = ("name", "sample_id", "first_tested", "sex", "primary")
+        if all(getattr(self, name) is None for name in (*changes, "lab", "generated")):
+            raise UsageError(
+                "Give what to change: --name, --sample-id, --first-tested, --sex, "
+                "--primary, --lab or --generated."
+            )
+        both = {str(p) for p in self.lab or ()} & {str(p) for p in self.generated or ()}
+        if both:
+            raise UsageError(
+                f"Mark a file --lab or --generated, not both: {sorted(both)[0]}"
+            )
+        if self.entry.strip("/") == SINGLETS_FOLDER and any(
+            getattr(self, name) is not None for name in changes
         ):
             raise UsageError(
-                "Give what to change: --name, --sample-id, --first-tested, --sex or --primary."
+                "Only --lab and --generated apply to the Microarray Singlets; change a tester by their entry."
             )

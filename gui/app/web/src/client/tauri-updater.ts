@@ -105,17 +105,17 @@ export function isUpdateButtonVisible() {
     return update.supported && ["checking", "available", "downloading", "downloaded", "installing", "error"].includes(update.status);
 }
 
-export function toggleUpdatePopover() {
+export function toggleUpdatePopover(afterRender?: () => void) {
     state.update.popoverVisible = !state.update.popoverVisible;
-    scheduleRender();
+    scheduleRender(afterRender);
 }
 
-export function dismissUpdatePopover() {
+export function dismissUpdatePopover(afterRender?: () => void) {
     if (!state.update.popoverVisible) {
         return;
     }
     state.update.popoverVisible = false;
-    scheduleRender();
+    scheduleRender(afterRender);
 }
 
 type UpdateMenuCheckEvent = { currentVersion?: string; availableVersion?: string };

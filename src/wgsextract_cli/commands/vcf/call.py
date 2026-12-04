@@ -74,12 +74,17 @@ def _step_params(
 
 
 def _run_step(
-    params: VcfCallParams, kind: str, *, gvcf: bool, variants: bool = True
+    params: VcfCallParams,
+    kind: str,
+    *,
+    gvcf: bool,
+    variants: bool = True,
+    multi_pass: bool = False,
 ) -> None:
     """Run one type as its own command would."""
     step = _step_params(params, kind, gvcf=gvcf)
     if isinstance(step, VcfSnpParams | VcfIndelParams):
-        run_small_variants(step, variants=variants)
+        run_small_variants(step, variants=variants, multi_pass=multi_pass)
     elif isinstance(step, VcfSvParams):
         run_sv(step)
     else:
@@ -150,7 +155,12 @@ def run_call(params: VcfCallParams) -> None:
         if kind in small and gvcf:
             continue
         logging.info(f"vcf call: calling {kind}")
-        _run_step(small_params if kind in small else params, kind, gvcf=False)
+        _run_step(
+            small_params if kind in small else params,
+            kind,
+            gvcf=False,
+            multi_pass=len(small) > 1,
+        )
         parts.append(_output_for(TYPE_ROLES[kind]))
     # Each step set the run's variant count to its own; the run's is their sum,
     # unknown when a count is: the gVCF, whose records include reference

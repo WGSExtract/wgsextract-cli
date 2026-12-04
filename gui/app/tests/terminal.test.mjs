@@ -105,6 +105,58 @@ test("review regression: the Jobs list renders a start time when the UI locale i
   assert.match(renderJobsList(undefined), /<time datetime="2026-11-12T12:00:00\.000Z">[^<]+</);
 });
 
+test("the Jobs list checks rows, checks them all from its header, and Delete removes them", async () => {
+  const { deleteCheckedJobs, renderJobsList, setAllJobsChecked, setJobChecked } = await import("../dist/web/src/client/jobs-list.js");
+  Object.assign(state, createInitialState(), { labels: { jobsColumnActionsLabel: "Actions", jobsDeleteActionLabel: "Delete" } });
+  state.jobHistory = [
+    { id: "done", kind: "success", title: "Sort", body: "", historyJobID: "saved-sort" },
+    { id: "running", kind: "command", title: "Index", body: "" },
+  ];
+  state.terminalEntries = [...state.jobHistory];
+  state.savedJobHistory = [
+    { id: "saved-sort", kind: "success", title: "Sort", warningCount: 0 },
+    { id: "old", kind: "failed", title: "Old run", warningCount: 0 },
+  ];
+
+  let html = renderJobsList(undefined);
+  assert.match(html, /data-jobs-select-all/);
+  assert.match(html, /data-job-check="live:running"[^>]*disabled/);
+  assert.match(html, /data-jobs-delete\s+disabled/);
+
+  setAllJobsChecked(true);
+  assert.deepEqual([...state.checkedJobs].sort(), ["live:done", "saved:old", "saved:saved-sort"]);
+  html = renderJobsList(undefined);
+  assert.match(html, /data-jobs-select-all[^>]*checked/);
+  assert.doesNotMatch(html, /data-jobs-delete\s+disabled/);
+
+  setAllJobsChecked(false);
+  setJobChecked("live:done", true);
+  const posts = [];
+  const realFetch = globalThis.fetch;
+  globalThis.fetch = async (url, init) => {
+    posts.push([url, JSON.parse(init.body)]);
+    return new Response("{}", { status: 200, headers: { "Content-Type": "application/json" } });
+  };
+  try {
+    await deleteCheckedJobs();
+  }
+  finally {
+    globalThis.fetch = realFetch;
+  }
+  assert.deepEqual(state.jobHistory.map((job) => job.id), ["running"]);
+  assert.deepEqual(state.terminalEntries.map((job) => job.id), ["running"]);
+  assert.deepEqual(state.savedJobHistory.map((job) => job.id), ["old"]);
+  assert.equal(state.checkedJobs.size, 0);
+  assert.deepEqual(posts.map(([url, body]) => [url, body.state]), [["/api/state/save", { removedJobIDs: ["saved-sort"] }]]);
+});
+
+test("the Jobs list shows the Actions column only while a row has an action", async () => {
+  const { renderJobsList } = await import("../dist/web/src/client/jobs-list.js");
+  Object.assign(state, createInitialState(), { labels: { jobsColumnActionsLabel: "Actions" } });
+  state.jobHistory = [{ id: "done", kind: "success", title: "Sort", body: "" }];
+  assert.doesNotMatch(renderJobsList(undefined), />Actions</);
+});
+
 test("collapsing the pane builds no output, and a reload in the same mode keeps it as the user left it", async () => {
   const { applyUIModeTerminalVisibilityIfChanged, setTerminalVisible } = await import("../dist/web/src/client/terminal-visibility.js");
   Object.assign(state, createInitialState(), { uiMode: "basic" });

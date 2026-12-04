@@ -1,0 +1,733 @@
+"""Verified, local, disposable input bundles. Paths returned here are for readers only."""
+
+from __future__ import annotations
+
+import hashlib
+import json
+import logging
+import os
+import re
+import shutil
+import stat
+import sys
+import time
+import uuid
+from collections.abc import Iterator, Sequence
+from contextlib import ExitStack, contextmanager
+from contextvars import ContextVar
+from dataclasses import asdict, dataclass, replace
+from pathlib import Path
+from typing import Literal, TypedDict
+
+from wgsextract_cli.core import read_scope
+from wgsextract_cli.core.artifact_facts import index_paths
+from wgsextract_cli.core.atomic_output import atomic_write
+from wgsextract_cli.core.drive_speed import drive_speed, existing_ancestor
+from wgsextract_cli.core.file_lock import exclusive_lock, try_local_lock
+from wgsextract_cli.core.operation_signals import checkpoint, report
+from wgsextract_cli.core.paths import absolute_path, expand_path
+from wgsextract_cli.core.remote_input import is_url
+from wgsextract_cli.core.result_files import fingerprint
+from wgsextract_cli.core.settings_schema import StorageSettings
+from wgsextract_cli.core.utils import WGSExtractError
+
+Kind = Literal["bam", "cram", "fasta"]
+AccessPattern = Literal[
+    "sequential-once", "sampled", "multi-pass", "concurrent-regions"
+]
+DiskNeeds = Sequence[tuple[str, int | None]]
+_AUTO_PATTERNS: frozenset[AccessPattern] = frozenset(
+    {"concurrent-regions", "multi-pass"}
+)
+# The paired 10% benchmark gave opposite signs for calling-only savings.
+# Without a defensible partial-scope break-even, require the full input.
+_AUTO_MIN_SCOPE = 1.0
+_GIB = 1024**3
+_KEY = re.compile(r"[a-f0-9]{64}")
+_PIN = re.compile(
+    r"(?P<nonce>[a-f0-9]{32})(?:-(?P<job>[a-f0-9]+-[a-f0-9]+))?-(?P<reserve>\d+)"
+)
+_META = "bundle.json"
+_OWNER = ".wgse-cache"
+_OWNER_VALUE = b"WGSE working-copy cache v1\n"
+
+
+class WorkingCopyOverrides(TypedDict, total=False):
+    working_copies: str
+    working_copy_dir: str
+    working_copy_max_size: float
+    working_copy_idle_hours: float
+
+
+_override: ContextVar[WorkingCopyOverrides | None] = ContextVar(
+    "working_copy_override", default=None
+)
+
+
+@contextmanager
+def working_copy_options(
+    *,
+    working_copies: str | None = None,
+    working_copy_dir: str | Path | None = None,
+    working_copy_max_size: float | None = None,
+    working_copy_idle_hours: float | None = None,
+) -> Iterator[None]:
+    overrides: WorkingCopyOverrides = {}
+    if working_copies is not None:
+        overrides["working_copies"] = working_copies
+    if working_copy_dir is not None:
+        overrides["working_copy_dir"] = str(
+            absolute_path(expand_path(working_copy_dir))
+        )
+    if working_copy_max_size is not None:
+        overrides["working_copy_max_size"] = working_copy_max_size
+    if working_copy_idle_hours is not None:
+        overrides["working_copy_idle_hours"] = working_copy_idle_hours
+    token = _override.set(overrides)
+    try:
+        yield
+    finally:
+        _override.reset(token)
+
+
+def working_copy_overrides() -> WorkingCopyOverrides:
+    """Snapshot explicit options for a child process or a server thread."""
+    overrides = _override.get()
+    return overrides.copy() if overrides is not None else {}
+
+
+def working_copy_args() -> list[str]:
+    """Forward only run-specific overrides to a child CLI, not config defaults."""
+    return [
+        item
+        for name, value in working_copy_overrides().items()
+        for item in ("--" + name.replace("_", "-"), str(value))
+    ]
+
+
+def working_copy_policy() -> StorageSettings:
+    """Resolve the current configuration with any run-specific overrides."""
+    from wgsextract_cli.core.config import typed_settings
+
+    policy, overrides = typed_settings().storage, _override.get()
+    return replace(policy, **overrides) if overrides else policy
+
+
+def _directory_candidates(policy: StorageSettings) -> list[Path]:
+    from wgsextract_cli.core.config import settings
+    from wgsextract_cli.core.last_run import state_directory
+
+    if policy.working_copy_dir:
+        return [absolute_path(expand_path(policy.working_copy_dir))]
+    temporary = settings.get("temp_directory")
+    return [
+        *([absolute_path(str(temporary))] if temporary else []),
+        state_directory() / "temp",
+    ]
+
+
+def _is_plain_directory(info: os.stat_result) -> bool:
+    # A reconstructed Windows stat_result can expose the field as None.
+    attributes = getattr(info, "st_file_attributes", None) or 0
+    return stat.S_ISDIR(info.st_mode) and not (
+        attributes & stat.FILE_ATTRIBUTE_REPARSE_POINT
+    )
+
+
+def _private_directory(path: Path) -> None:
+    path.mkdir(mode=0o700, parents=True, exist_ok=True)
+    info = path.lstat()
+    if not _is_plain_directory(info):
+        raise OSError("Working-copy cache is not a real directory")
+    uid = _user_id()
+    if uid is not None and (info.st_uid != uid or info.st_mode & 0o077):
+        raise OSError("Working-copy cache must be private to the current user")
+
+
+def _user_id() -> int | None:
+    if sys.platform == "win32":
+        return None
+    return os.getuid()
+
+
+def _regular_directory(path: Path) -> bool:
+    try:
+        info = path.lstat()
+    except FileNotFoundError:
+        return False
+    return _is_plain_directory(info)
+
+
+def _files(path: Path, kind: Kind) -> tuple[Path, ...]:
+    if kind == "fasta":
+        stem = (
+            path.with_suffix("")
+            if path.suffix.casefold() in {".gz", ".bgz", ".bgzf"}
+            else path
+        )
+        fai = Path(f"{path}.fai")
+        mandatory = (fai, Path(f"{path}.gzi")) if stem != path else (fai,)
+        if not all(
+            read_scope.may_follow(item) and item.is_file() for item in mandatory
+        ):
+            return ()
+        extras = (
+            Path(f"{path}.dict"),
+            stem.with_suffix(".dict"),
+            path.with_suffix(".dict"),
+        )
+        return (
+            path,
+            *mandatory,
+            *(
+                item
+                for item in dict.fromkeys(extras)
+                if item not in mandatory
+                and read_scope.may_follow(item)
+                and item.is_file()
+            ),
+        )
+    return (path, *(Path(index) for index in index_paths(path, kind)))
+
+
+@dataclass(frozen=True)
+class Identity:
+    name: str
+    size: int
+    mtime_ns: int
+    fingerprint: str
+
+    @classmethod
+    def of(cls, path: Path) -> Identity:
+        info = path.stat()
+        digest = fingerprint(path)
+        after = path.stat()
+        if not digest or (
+            info.st_size,
+            info.st_mtime_ns,
+            info.st_dev,
+            info.st_ino,
+            info.st_ctime_ns,
+        ) != (
+            after.st_size,
+            after.st_mtime_ns,
+            after.st_dev,
+            after.st_ino,
+            after.st_ctime_ns,
+        ):
+            raise OSError("Input changed or is not a readable regular file")
+        return cls(path.name, info.st_size, info.st_mtime_ns, digest)
+
+
+@dataclass(frozen=True)
+class WorkingCopy:
+    id: str
+    source: str
+    size_bytes: int
+    last_used: float
+    in_use: bool
+
+
+@dataclass(frozen=True)
+class _Bundle:
+    source: str
+    files: tuple[Identity, ...]
+
+    @property
+    def size(self) -> int:
+        return sum(item.size for item in self.files)
+
+    def encoded(self) -> bytes:
+        return json.dumps(asdict(self), ensure_ascii=True, sort_keys=True).encode()
+
+
+@dataclass
+class _Contents:
+    entries: list[WorkingCopy]
+    in_flight: int
+    reservations: dict[str, int]
+
+
+class _AdmissionRefused(Exception):
+    """The cache cannot admit the bundle and its disk reservation."""
+
+
+class WorkingCopyCache:
+    def __init__(self, base: Path, policy: StorageSettings) -> None:
+        # A supplied directory is a parent, never a directory we can empty.
+        uid = _user_id()
+        self.root = (
+            base / f".wgse-working-copies-v1-{uid if uid is not None else 'user'}"
+        )
+        self.policy = policy
+
+    @contextmanager
+    def _locked(self, *, create: bool = True, cancel: bool = False) -> Iterator[bool]:
+        if not create and not self.root.exists():
+            yield False
+            return
+        _private_directory(self.root)
+        with exclusive_lock(
+            self.root / "cache", checkpoint=checkpoint if cancel else None
+        ):
+            marker = self.root / _OWNER
+            if (
+                not marker.exists()
+                and create
+                and all(item.name == "cache.guard" for item in self.root.iterdir())
+            ):
+                atomic_write(marker, _OWNER_VALUE)
+            if marker.is_symlink() or marker.read_bytes() != _OWNER_VALUE:
+                raise OSError("Working-copy directory does not belong to WGSE")
+            yield True
+
+    def _entry(self, key: str) -> Path:
+        return self.root / key
+
+    def _partial(self, key: str) -> Path:
+        return self.root / f"{key}.partial"
+
+    def _pins(self, key: str) -> Path:
+        return self.root / f"{key}.pins"
+
+    def _pin_state(self, key: str) -> dict[str, int]:
+        folder = self._pins(key)
+        if not _regular_directory(folder):
+            return {}
+        reservations: dict[str, int] = {}
+        for marker in folder.iterdir():
+            match = _PIN.fullmatch(marker.name)
+            if not match or marker.is_symlink() or not marker.is_file():
+                continue
+            with try_local_lock(marker) as idle:
+                if not idle:
+                    job = match["job"] or match["nonce"]
+                    reservations[job] = max(
+                        reservations.get(job, 0), int(match["reserve"])
+                    )
+            if idle:
+                marker.unlink()
+                metadata = self._entry(key) / _META
+                if metadata.is_file() and not metadata.is_symlink():
+                    # A dead reader's last use may have been just before recovery.
+                    os.utime(metadata, None)
+        return reservations
+
+    def _pin(self, key: str, job: str, reserved: int, stack: ExitStack) -> None:
+        folder = self._pins(key)
+        _private_directory(folder)
+        marker = folder / f"{uuid.uuid4().hex}-{job}-{reserved}"
+        marker.touch(exist_ok=False)
+        if not stack.enter_context(try_local_lock(marker)):
+            raise OSError("Could not pin working copy")
+
+    def _remove(self, key: str, path: Path) -> None:
+        if _regular_directory(path):
+            shutil.rmtree(path)
+        pins = self._pins(key)
+        if _regular_directory(pins) and not any(pins.iterdir()):
+            pins.rmdir()
+
+    def _contents(self) -> _Contents:
+        entries = []
+        in_flight = 0
+        reservations: dict[str, int] = {}
+        keys = {
+            entry.name.partition(".")[0]
+            for entry in self.root.iterdir()
+            if _KEY.fullmatch(entry.name.partition(".")[0])
+        }
+        for key in keys:
+            pins = self._pin_state(key)
+            for job, reserved in pins.items():
+                reservations[job] = max(reservations.get(job, 0), reserved)
+            partial, entry = self._partial(key), self._entry(key)
+            if _regular_directory(partial):
+                if pins:
+                    in_flight += self._read(partial)[1]
+                else:
+                    self._remove(key, partial)
+            if _regular_directory(entry):
+                try:
+                    source, size, last = self._read(entry)
+                except (OSError, ValueError, KeyError, TypeError):
+                    if not pins:
+                        self._remove(key, entry)
+                else:
+                    entries.append(WorkingCopy(key, source, size, last, bool(pins)))
+            elif not pins:
+                self._remove(key, entry)
+        return _Contents(entries, in_flight, reservations)
+
+    @staticmethod
+    def _read(path: Path) -> tuple[str, int, float]:
+        metadata = path / _META
+        if metadata.is_symlink():
+            raise ValueError("Invalid bundle metadata")
+        document = json.loads(metadata.read_bytes())
+        return (
+            str(document["source"]),
+            sum(int(item["size"]) for item in document["files"]),
+            metadata.stat().st_mtime,
+        )
+
+    def _sweep(
+        self,
+        contents: _Contents | None = None,
+        *,
+        keep: str = "",
+        incoming: int = 0,
+        reserve: int = 0,
+        headroom: int = 0,
+        job: str | None = None,
+        replace_source: str = "",
+    ) -> tuple[list[WorkingCopy], bool]:
+        contents = contents if contents is not None else self._contents()
+        entries = contents.entries
+        total = (
+            sum(entry.size_bytes for entry in entries) + contents.in_flight + incoming
+        )
+        now = time.time()
+        cap = self.policy.working_copy_max_size * _GIB
+        needed = 0
+        if job is not None:
+            needed = (
+                incoming
+                + contents.in_flight
+                + sum(contents.reservations.values())
+                + max(0, reserve - contents.reservations.get(job, 0))
+                + headroom
+            )
+        free = shutil.disk_usage(self.root).free if needed else 0
+        victims: list[WorkingCopy] = []
+
+        def obsolete(entry: WorkingCopy) -> bool:
+            return entry.source == replace_source or (
+                now - entry.last_used >= self.policy.working_copy_idle_hours * 3600
+            )
+
+        idle = (entry for entry in entries if not entry.in_use and entry.id != keep)
+        # Reclaim stale bundles before considering still-usable LRU victims.
+        for entry in sorted(
+            idle, key=lambda item: (not obsolete(item), item.last_used)
+        ):
+            if obsolete(entry) or total > cap or free < needed:
+                victims.append(entry)
+                total -= entry.size_bytes
+                if free < needed:
+                    free += self._reclaimable_bytes(entry)
+        if job is not None and (total > cap or free < needed):
+            return entries, False
+        for entry in victims:
+            self._remove(entry.id, self._entry(entry.id))
+            entries.remove(entry)
+        return entries, total <= cap and (
+            not needed or shutil.disk_usage(self.root).free >= needed
+        )
+
+    def _reclaimable_bytes(self, entry: WorkingCopy) -> int:
+        # A compressed file may free fewer bytes than its logical size.
+        allocated = 0
+        try:
+            for file in (self._entry(entry.id) / "data").iterdir():
+                info = file.lstat()
+                if stat.S_ISREG(info.st_mode):
+                    blocks = getattr(info, "st_blocks", None)
+                    allocated += info.st_size if blocks is None else blocks * 512
+        except OSError:
+            return 0
+        return min(entry.size_bytes, allocated)
+
+    def inventory(self) -> list[WorkingCopy]:
+        with self._locked(create=False) as exists:
+            return self._sweep()[0] if exists else []
+
+    def remove(self, key: str) -> Literal["removed", "busy", "missing"]:
+        if not _KEY.fullmatch(key):
+            return "missing"
+        with self._locked(create=False) as exists:
+            entry = self._entry(key)
+            if not exists or not _regular_directory(entry):
+                return "missing"
+            if self._pin_state(key):
+                return "busy"
+            self._read(entry)
+            self._remove(key, entry)
+            return "removed"
+
+    def _release(self, key: str, pin: ExitStack, *, invalid: bool = False) -> None:
+        try:
+            with self._locked():
+                pin.close()
+                metadata = self._entry(key) / _META
+                if invalid and not self._pin_state(key):
+                    self._remove(key, self._entry(key))
+                elif metadata.is_file() and not metadata.is_symlink():
+                    os.utime(metadata, None)
+                self._sweep()
+        except (OSError, WGSExtractError):
+            logging.debug("Could not clean up working copy", exc_info=True)
+        finally:
+            pin.close()
+
+    def acquire(
+        self,
+        stack: ExitStack,
+        files: tuple[Path, ...],
+        reserve: int,
+        *,
+        allow_create: bool,
+    ) -> Path | None:
+        source = str(files[0])
+        # The same operation holds its alignment and reference on one stack.
+        job = f"{os.getpid():x}-{id(stack):x}"
+        if not allow_create:
+            with self._locked(create=False, cancel=True) as exists:
+                if not exists or not any(
+                    entry.source == source for entry in self._contents().entries
+                ):
+                    return None
+        bundle = _Bundle(source, tuple(Identity.of(path) for path in files))
+        metadata = bundle.encoded()
+        key = hashlib.sha256(metadata).hexdigest()
+        entry, partial = self._entry(key), self._partial(key)
+        with ExitStack() as pin:
+            started = time.monotonic()
+            while True:
+                with self._locked(create=allow_create, cancel=True) as exists:
+                    if not exists:
+                        return None
+                    contents = self._contents()
+                    if not _regular_directory(partial):
+                        existing = next(
+                            (item for item in contents.entries if item.id == key), None
+                        )
+                        if existing and (
+                            time.time() - existing.last_used
+                            >= self.policy.working_copy_idle_hours * 3600
+                            and not existing.in_use
+                        ):
+                            existing = None
+                        if existing is None and not allow_create:
+                            self._sweep(contents, replace_source=source)
+                            return None
+                        headroom = (
+                            max(_GIB, (bundle.size + reserve + 9) // 10)
+                            if existing is None and self.policy.working_copies == "auto"
+                            else 0
+                        )
+                        _, fits = self._sweep(
+                            contents,
+                            keep=key if existing else "",
+                            replace_source=source,
+                            incoming=0 if existing else bundle.size,
+                            reserve=reserve,
+                            headroom=headroom,
+                            job=job,
+                        )
+                        if not fits:
+                            raise _AdmissionRefused
+                        if existing is None:
+                            partial.mkdir(mode=0o700)
+                            atomic_write(partial / _META, metadata)
+                        self._pin(key, job, reserve, pin)
+                        break
+                    if not allow_create:
+                        return None
+                checkpoint()
+                if time.monotonic() - started > 7200:
+                    return None
+                time.sleep(0.1)
+            try:
+                if existing is None:
+                    report(
+                        "working_copy",
+                        f"Copying {files[0].name} to SSD ({bundle.size / _GIB:.3g} GiB).",
+                    )
+                    try:
+                        data = partial / "data"
+                        data.mkdir(mode=0o700)
+                        for path, identity in zip(files, bundle.files, strict=True):
+                            _copy(path, data / identity.name, identity)
+                        if tuple(Identity.of(path) for path in files) != bundle.files:
+                            raise OSError("Source changed during copy")
+                        checkpoint()
+                        with self._locked(cancel=True):
+                            partial.rename(entry)
+                    finally:
+                        with self._locked():
+                            if _regular_directory(partial):
+                                self._remove(key, partial)
+                else:
+                    data = entry / "data"
+                    if not _regular_directory(data) or any(
+                        (data / identity.name).is_symlink()
+                        or Identity.of(data / identity.name) != identity
+                        for identity in bundle.files
+                    ):
+                        raise OSError("Cached working copy verification failed")
+                    if tuple(Identity.of(path) for path in files) != bundle.files:
+                        return None
+            except OSError:
+                self._release(key, pin.pop_all(), invalid=True)
+                raise
+            except BaseException:
+                self._release(key, pin.pop_all())
+                raise
+            stack.callback(self._release, key, pin.pop_all())
+            notice = "Reusing working copy" if existing else "Working copy ready"
+            message = (
+                f"{notice} on SSD: {files[0].name}, {bundle.size / _GIB:.3g} GiB; "
+                f"removed after {self.policy.working_copy_idle_hours:g} idle hours."
+            )
+            logging.info("%s", message)
+            report("working_copy", message)
+            return entry / "data" / files[0].name
+
+
+def _copy(source: Path, target: Path, identity: Identity) -> None:
+    with source.open("rb") as reader, target.open("xb") as writer:
+        remaining = identity.size
+        while remaining:
+            checkpoint()
+            block = reader.read(min(remaining, 8 * 1024 * 1024))
+            if not block:
+                raise OSError("Source shrank during copy")
+            writer.write(block)
+            remaining -= len(block)
+        if reader.read(1):
+            raise OSError("Source grew during copy")
+        writer.flush()
+        os.fsync(writer.fileno())
+    os.utime(target, ns=(identity.mtime_ns, identity.mtime_ns))
+    if Identity.of(target) != identity:
+        raise OSError("Working copy verification failed")
+
+
+def _reserve(base: Path, needs: DiskNeeds) -> int | None:
+    device = existing_ancestor(base).stat().st_dev
+    total = 0
+    for path, size in needs:
+        if existing_ancestor(absolute_path(path)).stat().st_dev == device:
+            if size is None:
+                return None
+            total += size
+    return total
+
+
+def working_path(
+    stack: ExitStack,
+    source: str,
+    kind: Kind,
+    *,
+    access: AccessPattern,
+    scope_fraction: float | None = None,
+    disk: DiskNeeds = (),
+    indexed: bool = False,
+) -> str:
+    """Pin a copy or use the original. Unknown scope cannot admit an auto copy."""
+    policy = working_copy_policy()
+    automatic = policy.working_copies == "auto"
+    if (
+        policy.working_copies == "never"
+        or not policy.working_copy_max_size
+        or is_url(source)
+        or (automatic and access not in _AUTO_PATTERNS)
+    ):
+        return source
+    try:
+        path = absolute_path(source)
+        if not read_scope.may_follow(path) or not path.is_file():
+            return source
+        allow_create = policy.working_copies == "always" or (
+            automatic
+            and scope_fraction is not None
+            and _AUTO_MIN_SCOPE <= scope_fraction <= 1.0
+            and drive_speed(path.resolve(strict=True)) == "slow"
+        )
+        files = _files(path, kind)
+        if not files or (indexed and len(files) < 2):
+            return source
+        devices = {file.stat().st_dev for file in files}
+        refused_devices: set[int] = set()
+        for base in _directory_candidates(policy):
+            base = base.resolve()
+            cache = WorkingCopyCache(base, policy)
+            if not allow_create and not cache.root.is_dir():
+                continue
+            device = existing_ancestor(base).stat().st_dev
+            if (
+                device in devices
+                or device in refused_devices
+                or drive_speed(base) != "fast"
+            ):
+                continue
+            reserve = _reserve(base, disk)
+            if reserve is not None:
+                try:
+                    acquired = cache.acquire(
+                        stack, files, reserve, allow_create=allow_create
+                    )
+                except _AdmissionRefused:
+                    # A second cache on this volume cannot see the first's pins.
+                    refused_devices.add(device)
+                    continue
+                if acquired is not None:
+                    return str(acquired)
+    except (OSError, WGSExtractError, ValueError) as error:
+        logging.debug("Working copy skipped: %s", error)
+    return source
+
+
+def working_alignment(
+    stack: ExitStack,
+    source: str,
+    *,
+    access: AccessPattern,
+    scope_fraction: float | None = None,
+    disk: DiskNeeds = (),
+    indexed: bool = True,
+) -> str:
+    suffix = Path(source).suffix.casefold()
+    if suffix not in {".bam", ".cram"}:
+        return source
+    return working_path(
+        stack,
+        source,
+        "cram" if suffix == ".cram" else "bam",
+        access=access,
+        scope_fraction=scope_fraction,
+        disk=disk,
+        indexed=indexed,
+    )
+
+
+def working_cram_reference(
+    stack: ExitStack,
+    alignment: str,
+    reference: str | None,
+    *,
+    access: AccessPattern,
+    scope_fraction: float | None = None,
+    disk: DiskNeeds = (),
+) -> str | None:
+    if reference and alignment.casefold().endswith(".cram"):
+        return working_path(
+            stack,
+            reference,
+            "fasta",
+            access=access,
+            scope_fraction=scope_fraction,
+            disk=disk,
+        )
+    return reference
+
+
+def working_copy_caches() -> Iterator[WorkingCopyCache]:
+    """Existing caches from the configured policy, without creating new ones."""
+    policy = working_copy_policy()
+    for base in dict.fromkeys(_directory_candidates(policy)):
+        base = base.resolve()
+        cache = WorkingCopyCache(base, policy)
+        if _regular_directory(cache.root) and drive_speed(base) == "fast":
+            yield cache

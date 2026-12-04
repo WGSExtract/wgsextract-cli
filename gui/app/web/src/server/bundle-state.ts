@@ -30,6 +30,8 @@ export type BundleStateUpdate = {
     [Key in Exclude<keyof BundleState, "iconSet" | "colorTheme" | "webUIFont" | "uiMode" | "setupRun" | "jobHistory">]?: BundleState[Key];
 } & {
     finishedJob?: JobSummary;
+    /** Saved Run history entries to remove (the Jobs list's Delete). */
+    removedJobIDs?: string[];
     setupRun?: SetupRun | LooseRecord | null;
     iconSet?: unknown;
     colorTheme?: unknown;
@@ -167,7 +169,8 @@ export async function saveBundleState(partialState: BundleStateUpdate, bundleRoo
             sectionExpansion: { ...current.sectionExpansion, ...partialState.sectionExpansion },
             // Setup runs are validated as objects at the request boundary and stored as reported.
             setupRun: Object.hasOwn(partialState, "setupRun") ? (partialState.setupRun ?? null) as SetupRun | null : current.setupRun,
-            jobHistory: partialState.finishedJob ? [...current.jobHistory, partialState.finishedJob].slice(-maxClassicRecentActions) : current.jobHistory,
+            jobHistory: (partialState.finishedJob ? [...current.jobHistory, partialState.finishedJob].slice(-maxClassicRecentActions) : current.jobHistory)
+                .filter((job) => !partialState.removedJobIDs?.includes(job.id)),
             iconSet: Object.hasOwn(partialState, "iconSet") ? normalizeIconSet(partialState.iconSet) : current.iconSet,
             colorTheme: Object.hasOwn(partialState, "colorTheme")
                 ? normalizeColorTheme(partialState.colorTheme)

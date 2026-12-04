@@ -64,7 +64,7 @@ def add_arguments(
         kwargs: dict[str, Any] = {"dest": item.dest, "help": spec.help}
         if item.required:
             kwargs["required"] = True
-        elif spec.action == "append":
+        elif spec.action in ("append", "extend"):
             kwargs["default"] = None if item.default is None else list(item.default)
         elif config_defaults and spec.config_key:
             kwargs["default"] = settings.get(spec.config_key, item.default)
@@ -76,13 +76,15 @@ def add_arguments(
             kwargs["action"] = "store_true"
         elif spec.action == "append":
             kwargs["action"] = "append"
+        elif spec.action == "extend":
+            kwargs.update(action="extend", nargs="+")
         elif spec.action == "boolean_optional":
             kwargs["action"] = argparse.BooleanOptionalAction
         if item.tuple_length is not None:
             kwargs["nargs"] = item.tuple_length
         elif spec.action == "store" and typing.get_origin(item.base_type) is tuple:
             kwargs["nargs"] = "+"
-        if spec.action in ("store", "append"):
+        if spec.action in ("store", "append", "extend"):
             value_type = spec.cli_type or _value_type(_element_type(item.base_type))
             if value_type is not None:
                 kwargs["type"] = value_type
