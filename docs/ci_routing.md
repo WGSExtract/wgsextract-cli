@@ -568,7 +568,7 @@ changes the selection policy in stages.
 1. Collect a versioned dependency map on trusted Linux x64 main/nightly runs.
    Record the source SHA, run and attempt, platform, interpreter, lockfile,
    and test/tool profile. Report missing or incomplete evidence explicitly.
-2. On ready PRs, report what the decisive selector would choose next to what
+2. During rollout, report what the decisive selector would choose next to what
    the current selector chooses. Record the diff/base/head and tested tree,
    map provenance, selected and omitted test files, rule reasons, and
    unmatched inputs. The report does not control test or job selection,
@@ -580,6 +580,10 @@ changes the selection policy in stages.
    the map is missing, stale, incompatible or the analysis fails. A
    passing shadow report cannot show that a test absent from both selections
    passed. Keep the existing selector for other platforms.
+4. After the [CI consolidation audit (#1929)](https://github.com/WGSExtract/wgsextract-cli/issues/1929#issuecomment-7366471068),
+   stop hosted shadow comparisons. Record the decision that actually ran and
+   the pytest evidence from that tree. Keep the legacy/fast fallback and
+   nightly replay; advisory results cannot justify narrowing the enforced set.
 
 The decisive rules cover the complete diff, including both sides of moves
 and the base tree for deletions:
@@ -641,7 +645,9 @@ or read a changed path/glob recorded by `test_inputs`. Declare source-tree
 scanners in `STRUCTURAL_TEST_INPUTS` so an unimported Python file still
 selects its import-layer and text-newline checks. Both the current and
 decisive selectors use these declarations. The Python-size check runs
-separately in lint; its pytest module tests the checker on fixture trees.
+separately in lint: it reports review warnings and fails on hard-ceiling
+violations on the checked-out tree. Its pytest module tests the checker on
+fixture trees. See the [module size policy](developer_setup.md#python-module-size-ratchet).
 
 Changes to conftest, helpers, shared fixtures, the dependency manifests/lockfile,
 deleted modules and unknown paths trigger broad fallback. The server-specific `tests/server_helpers.py`,
@@ -967,7 +973,7 @@ split would not reduce wall time, or aggregate job time including repeated
 setup would rise by more than 5%. Small selections stay in one job. Shard summaries report estimated
 pytest time before cache skips and actual elapsed time for the test step.
 For a sharded Ubuntu PR, a single symbol-selector decision precedes the
-split, and one advisory receipt combines the shards' results. The Ubuntu PR
+split, and one selection receipt combines the shards' results. The Ubuntu PR
 planner reserves 75 seconds for that selector setup and receipt job when
 checking both wall time and the 5% aggregate budget. The manual Ubuntu run
 does not perform these PR-only steps or include that allowance.
@@ -1291,56 +1297,31 @@ The `required` and `Ready PR area checks` names are unchanged.
 Failure observation, red-main matching and flake-ledger retries use normalized
 PR/main job names, including the shard label.
 
-### Reading the Linux shadow report
+### Reading the Linux selection receipt
 
-On ready PRs that run regular Ubuntu x64 pytest on a hosted runner, the
-`test-selection-shadow` artifact records advisory selections: decisive,
-tight, symbol, widely-called helpers and line. The job summary shows the current
-selection, per-candidate files and timing estimates, and omitted observed
-failures. The artifact contains the full file sets, rule reasons, exact tested
-merge tree and parents, and the regular pytest receipt. Separate generic,
-smoke, and installer jobs are outside this comparison. A certified or
-path-skipped Linux job produces no hosted comparison; missing evidence does
-not count as a pass.
-For eager import changes, the symbol and helper arms also record a separate
-non-gating package import probe and keep observed callers of changed bindings.
+Ready PRs with hosted Ubuntu x64 pytest publish one versioned receipt per run
+attempt, even when pytest is sharded. The artifact keeps the historical name
+`test-selection-shadow` so nightly replay can read both formats. The receipt
+records the tested Git tree and its PR and base parents, the legacy fallback
+set, the enforced mode and selection before cache, and the observed pytest
+outcome and per-file JUnit results. Certified and path-skipped lanes do not
+produce a hosted receipt. Missing, skipped and cached results are not pass
+observations.
 
-Scheduled Ubuntu runs execute the full regular suite even when the same
-main commit passed earlier that day. They write a versioned Python
-coverage-context map and per-file test timings. PRs can restore that read-only
-map. An absent map, incompatible lock or unreachable source SHA is reported
-explicitly. Test-minute estimates sum recorded pytest durations; they omit
-unmeasured files and are not wall-clock predictions. Python tracing does not
-measure external tools or every file reader, so an unmatched input is a
-measurement gap to investigate, not permission to change CI selection.
+The [CI consolidation audit (#1929)](https://github.com/WGSExtract/wgsextract-cli/issues/1929#issuecomment-7366471068)
+found 52 observed test-file failures across 215 retained receipts. Decisive,
+symbol, tight and wide each included 48, with no unique hits; the legacy safety
+net included all 52. The line arm had no eligible comparisons. Hosted PRs no
+longer recompute those advisory sets or run the advisory import probe. Nightly
+no longer exports or scores an advisory line map. The offline tools remain
+available for historical comparisons. Shared reporting and line-map steps cost
+about 117 runner-minutes in the post-cutover sample; savings will be lower
+because the receipt remains. No gating coverage is removed.
 
-The line shadow uses a separate `linux-line-impact-map` artifact and read-only
-cache. It reuses the C-tracer contexts from the same successful scheduled or
-trusted full manual Ubuntu run; it adds no tracing to PRs. The gzip payload
-contains tracked package paths, positive line offsets, and integer IDs into a
-test-file table. It contains no source text or parameterized test names.
-
-The line map must match the symbol map's run and attempt, be no more than
-48 hours old, and match the tested base's tracked source, test and other
-input fingerprints (including fixtures outside `tests/`). The initial
-shadow only narrows a modification to one existing function body when every
-edited preimage line has attributed callers. Changed test files and independent
-routes such as contract tests remain selected. Insertions without a preimage,
-mixed input changes, and missing or incompatible evidence retain the enforced
-selection with a reason. Tests that cover the same lines are not interchangeable.
-The line arm imputes missing per-file durations with the longest measured
-file and uses that same estimate for its comparison with the enforced set.
-
-Every candidate includes the newline source scanner for changed package Python,
-and the tool-contract scanner for command or CLI Python changes. The historical
-oracle's narrower writer-only rule added 19 file-runs and recovered six
-complete misses; the broader source rule trades a few more short runs for
-coverage of writers that are moved or indirect. Shared-base failures, such as
-the tabix failure from the step-resume PR and the unrelated PowerShell
-qualification failure from GUI/installer preflight, do not justify adding
-edges from those PR changes. Both belong to the nightly backstop. A newly
-observed omission in a PR report must be triaged for origin, retries and
-incomplete runs before it counts as a miss.
+For the first two weeks after rollout, compare ready-to-`required` p90,
+never-assigned macOS jobs and confirmed selector misses against the audit.
+Revert the selector consolidation if its receipts or test gates lose coverage.
+Workflow entry-point consolidation and macOS admission changes are follow-ups.
 
 #### Linux symbol gate and daily failure replay
 
@@ -1359,10 +1340,12 @@ initializer, non-Python source, unresolved dynamic imports, interpreter
 configuration changes or changed test harness inputs, the gate keeps the
 legacy selection. A universal scope on a ready PR exercises the routed fast
 fallback without cached passes (`universal-fast`); nightly still runs all tests.
-The gate's own PR runs the same planner against
-its synthetic merge tree even if regular hosted pytest was certified. The
-advisory reports remain available and distinguish legacy-selected,
-enforced and actually observed files.
+The planner still selects the newline scanner for changed package Python and
+the tool-contract scanner for changed command or CLI Python.
+The gate's own PR runs the same planner against its synthetic merge tree
+even if regular hosted pytest was certified. Normal single-job and sharded
+Linux PR runs use that same planner; publishing the receipt does not run the
+planner again.
 
 Main pushes do not run the OS pytest suite. If the cron run is delayed or missing, run
 `gh workflow run ubuntu_ci.yml --ref main` (leave `optional-tools-only` off).
@@ -1384,13 +1367,8 @@ failure signature.
 It will not automatically attribute skipped cases, a dependency-lock
 change, unobserved trees or an unrelated shared-base failure. To open a
 `ci-automation` miss, the first bad commit must map to a PR whose passing run
-records an enforced symbol omission on the identical Git tree; the legacy
-selection must have included the test. Logs explain unverified outcomes and
-the stable case marker deduplicates a confirmed miss across nights.
-
-When nightly replay finds a reproducible failure on the exact Git tree from
-an eligible line-shadow receipt, `linux-selector-line-recall` and the nightly
-job summary compare how many failing test files the symbol and line sets
-included. A file with multiple failing cases counts once. No matched
-failures means recall is unavailable, not 100%. This score is advisory and
-does not publish issues or affect any gate.
+records an enforced symbol omission on the identical Git tree and PR head;
+the legacy selection must have included the test. A receipt can come from an
+earlier attempt of the same run when only failed jobs reran. Logs explain
+unverified outcomes and the stable case marker deduplicates a confirmed miss
+across nights.

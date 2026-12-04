@@ -29,6 +29,7 @@ from wgsextract_cli.core.mygenomes.files import (
     is_hidden,
     is_index,
 )
+from wgsextract_cli.core.mygenomes.outputs import RECORD_FOLDERS
 from wgsextract_cli.core.sample_workspace import WORKSPACE_FILE, SampleWorkspace
 
 _MAX_DEPTH = 3
@@ -101,7 +102,11 @@ class FileView:
 
 def _folder_files(entry: Entry) -> Iterator[Path]:
     for dirpath, dirnames, filenames in os.walk(entry.folder):
-        dirnames[:] = sorted(d for d in dirnames if not d.startswith("."))
+        dirnames[:] = sorted(
+            d
+            for d in dirnames
+            if not d.startswith(".") and d.lower() not in RECORD_FOLDERS
+        )
         if (
             Path(dirpath) != entry.folder
             and (Path(dirpath) / GENOME_CONFIG_NAME).is_file()
@@ -174,8 +179,9 @@ def summary(entry: Entry, files: list[FileView] | None = None) -> dict[str, Any]
         "sample_id": entry.sample_id,
         "folder": str(entry.folder),
         "first_tested": entry.first_tested,
-        "sex": _fact(entry, "sex"),
+        "sex": _fact(entry, "sex") or _measured(entry, present, "sex"),
         "build": _build(entry, present),
+        "depth": _measured(entry, present, "depth"),
         "files": len(present),
         "missing": sum(not v.exists for v in files),
         "size": size,
@@ -197,6 +203,17 @@ def _fact(entry: Entry, name: str) -> str:
         detected = workspace.detected_facts(name)
         fact = detected[0] if detected else None
     return str(fact.value) if fact is not None else ""
+
+
+def _measured(entry: Entry, files: list[FileView], key: str) -> str:
+    """A figure ``info`` measured for the entry's primary alignment, else for
+    any of its alignments."""
+    primary = {path_key(p) for p in entry.primary.values()}
+    ranked = sorted(
+        (v for v in files if v.file.stats.get(key) not in (None, "", "Unknown")),
+        key=lambda v: (path_key(v.file.path) not in primary, v.file.origin != "lab"),
+    )
+    return str(ranked[0].file.stats[key]) if ranked else ""
 
 
 def _build(entry: Entry, files: list[FileView]) -> str:

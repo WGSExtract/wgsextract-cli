@@ -17,6 +17,11 @@ users. Keep machine-specific details out of tracked files.
 Fix red main before resuming the issue queue. Keep merged-tree guards and
 exact-head certification intact. Add a regression for each confirmed selector miss.
 
+Python modules over 800 physical lines get a review warning; split only where
+it gives the code a clearer boundary. The hard ceilings are 1,000 lines in
+`src/` and `scripts/`, and 1,200 in `tests/`, except for larger
+[legacy ratchets](docs/developer_setup.md#python-module-size-ratchet).
+
 ## Supervisor model and issue queue
 
 Long-running work is driven by a supervisor agent that works through GitHub issues.

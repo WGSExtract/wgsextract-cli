@@ -1,4 +1,4 @@
-"""Bound new Python modules and ratchet explicit existing outlier budgets down."""
+"""Warn about large Python modules and enforce hard ceilings with a legacy ratchet."""
 
 from __future__ import annotations
 
@@ -10,8 +10,11 @@ from pathlib import Path, PurePosixPath
 from typing import NamedTuple, NoReturn
 
 ROOT = Path(__file__).resolve().parents[1]
-LIMIT = 800
-DIRECTORIES = ("src", "tests", "scripts")
+WARNING_LIMIT = 800
+HARD_LIMITS = {"src": 1_000, "tests": 1_200, "scripts": 1_000}
+EXCEEDED = "python_size_exceeded"
+WARNING = "python_size_warning"
+STALE_BASELINE = "python_size_stale_baseline"
 IGNORED = {
     ".git",
     ".pixi",
@@ -44,7 +47,7 @@ def walk_error(error: OSError) -> NoReturn:
 
 def python_sizes(root: Path) -> dict[str, int]:
     sizes = {}
-    for folder in DIRECTORIES:
+    for folder in HARD_LIMITS:
         top = root / folder
         try:
             top.stat()
@@ -87,24 +90,30 @@ def read_baseline(path: Path) -> dict[str, int]:
             or "\\" in name
             or ".." in file.parts
             or not file.parts
-            or file.parts[0] not in DIRECTORIES
+            or file.parts[0] not in HARD_LIMITS
             or file.suffix != ".py"
             or file.as_posix() != name
             or type(ceiling) is not int
-            or ceiling <= LIMIT
+            or ceiling <= WARNING_LIMIT
         ):
             raise ValueError(f"Invalid baseline entry: {name}")
     return files
 
 
+def hard_limit(name: str) -> int:
+    return HARD_LIMITS[name.split("/", 1)[0]]
+
+
 def findings(sizes: dict[str, int], ceilings: dict[str, int]) -> list[Finding]:
-    result = [
-        Finding(name, "python_size_exceeded", count, ceilings.get(name, LIMIT))
-        for name, count in sorted(sizes.items())
-        if count > ceilings.get(name, LIMIT)
-    ]
+    result = []
+    for name, count in sorted(sizes.items()):
+        limit = max(hard_limit(name), ceilings.get(name, 0))
+        if count > limit:
+            result.append(Finding(name, EXCEEDED, count, limit))
+        elif count > WARNING_LIMIT:
+            result.append(Finding(name, WARNING, count, limit))
     result.extend(
-        Finding(name, "python_size_stale_baseline", sizes.get(name, 0), ceiling)
+        Finding(name, STALE_BASELINE, 0, ceiling)
         for name, ceiling in sorted(ceilings.items())
         if name not in sizes
     )
@@ -114,11 +123,11 @@ def findings(sizes: dict[str, int], ceilings: dict[str, int]) -> list[Finding]:
 def refresh_baseline(
     path: Path, sizes: dict[str, int], ceilings: dict[str, int]
 ) -> None:
-    lowered = {
-        name: min(ceiling, sizes[name])
-        for name, ceiling in sorted(ceilings.items())
-        if sizes.get(name, 0) > LIMIT
-    }
+    lowered = {}
+    for name, ceiling in sorted(ceilings.items()):
+        reduced = min(ceiling, sizes.get(name, 0))
+        if reduced > hard_limit(name):
+            lowered[name] = reduced
     staged = path.with_name(f".{path.name}.{os.getpid()}.new")
     created = False
     try:
@@ -151,29 +160,30 @@ def main(argv: list[str] | None = None) -> int:
         ceilings = read_baseline(baseline)
         sizes = python_sizes(root)
         issues = findings(sizes, ceilings)
-        if args.refresh and not any(
-            issue.code == "python_size_exceeded" for issue in issues
-        ):
+        if args.refresh and not any(issue.code == EXCEEDED for issue in issues):
             refresh_baseline(baseline, sizes, ceilings)
             issues = findings(sizes, read_baseline(baseline))
     except (OSError, ValueError) as error:
         print(f"python_size_invalid_baseline: {error}", file=sys.stderr)
         return 2
     for issue in issues:
-        if issue.code == "python_size_stale_baseline":
+        if issue.code == STALE_BASELINE:
             detail = (
                 "remove only this obsolete entry; global --refresh also "
                 "lowers/removes unrelated ceilings"
             )
+        elif issue.code == WARNING:
+            detail = f"above {WARNING_LIMIT}-line review threshold; review cohesion"
         else:
             detail = "split the module; --refresh cannot raise its ceiling"
         print(
             f"{issue.path}: {issue.code}: {issue.lines} lines, "
             f"ceiling {issue.limit}; {detail}"
         )
-    if issues:
+    if any(issue.code != WARNING for issue in issues):
         return 1
-    print(f"Python size check passed ({len(sizes)} files; new-file ceiling {LIMIT}).")
+    limits = ", ".join(f"{folder}/ {limit:,}" for folder, limit in HARD_LIMITS.items())
+    print(f"Python size check passed ({len(sizes)} files; default ceilings: {limits}).")
     return 0
 
 

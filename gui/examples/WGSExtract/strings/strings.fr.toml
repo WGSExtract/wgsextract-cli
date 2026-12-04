@@ -325,6 +325,7 @@
 "columns.mygenomes.entries.sample_id.title" = "ID d’échantillon"  # i18n-source-hash:e5c0dc7f
 "columns.mygenomes.entries.sex.title" = "Sexe"  # i18n-source-hash:e301dd60
 "columns.mygenomes.entries.build.title" = "Build"  # i18n-ignore
+"columns.mygenomes.entries.depth.title" = "Profondeur"  # i18n-source-hash:df0e298e
 "columns.mygenomes.entries.files.title" = "Fichiers"  # i18n-source-hash:6ce6c512
 "columns.mygenomes.entries.size.title" = "Taille"  # i18n-source-hash:b7152342
 "columns.mygenomes.entries.fastq.title" = "FASTQ"  # i18n-ignore
@@ -357,6 +358,8 @@
 "columns.mygenomes.files.kind.title" = "Type"  # i18n-source-hash:e00ac23f
 "columns.mygenomes.files.build.title" = "Build"  # i18n-ignore
 "columns.mygenomes.files.size.title" = "Taille"  # i18n-source-hash:b7152342
+"columns.mygenomes.files.depth.title" = "Profondeur"  # i18n-source-hash:df0e298e
+"columns.mygenomes.files.reads.title" = "Lectures"  # i18n-source-hash:1c6674de
 "columns.mygenomes.files.folder.title" = "Dossier"  # i18n-source-hash:30baa249
 "controls.mygenomes.mygenomes_entry_files.hideRows.label" = "Masquer les fichiers générés"  # i18n-source-hash:c683aca4
 "actions.mygenomes.mygenomes-select-singlet.title" = "Sélectionner"  # i18n-source-hash:85982229

@@ -30,6 +30,11 @@ export function formatSize(bytes) {
     return `${value.toFixed(1)} TB`;
 }
 
+/** Mean read depth as measured by `info`: 31.5x; empty when not measured. */
+function depth(value) {
+    return value === undefined || value === null || value === "" ? "" : `${value}x`;
+}
+
 function details(document, command) {
     const found = document?.details;
     if (!found || typeof found !== "object") {
@@ -63,6 +68,7 @@ export function entries(document) {
                 sex: entry.sex ?? "",
                 first_tested: entry.first_tested ?? "",
                 build: entry.build ?? "",
+                depth: depth(entry.depth),
                 files: String(entry.files ?? 0),
                 size: formatSize(entry.size),
                 fastq: roles.fastq ? CHECK : "",
@@ -124,6 +130,8 @@ export function files(document) {
                 tester: file.tester ?? "",
                 entry: file.entry ?? shown.id ?? "",
                 build: file.stats?.build ?? "",
+                depth: depth(file.stats?.depth),
+                reads: file.stats?.reads_m ? `${file.stats.reads_m} M` : "",
                 vendor: file.stats?.vendor ?? "",
                 size: formatSize(file.size),
                 folder: String(file.path ?? "").slice(0, -fileName(file.path).length - 1),

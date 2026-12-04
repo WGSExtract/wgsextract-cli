@@ -1,29 +1,11 @@
 {
   "version": 1,
   "files": {
-    "scripts/build_site.py": 897,
     "scripts/installlab/lab.py": 1061,
-    "src/wgsextract_cli/cli/help.py": 880,
-    "src/wgsextract_cli/cli/parser.py": 802,
-    "src/wgsextract_cli/commands/qc/relate.py": 873,
-    "src/wgsextract_cli/core/steps.py": 874,
-    "src/wgsextract_cli/core/variant_confidence.py": 801,
-    "tests/test_alignment_commands.py": 1027,
-    "tests/test_analyze_workflows.py": 1186,
-    "tests/test_api.py": 899,
     "tests/test_benchmark_modules.py": 1223,
-    "tests/test_chunked_realign.py": 898,
-    "tests/test_clair3.py": 843,
     "tests/test_genotyping_commands.py": 1589,
     "tests/test_lineage_haplogroups.py": 1347,
-    "tests/test_logic.py": 1122,
-    "tests/test_microarray_simulation.py": 986,
-    "tests/test_pgs.py": 1103,
-    "tests/test_pharmcat.py": 882,
     "tests/test_ref_commands.py": 1249,
-    "tests/test_resource_estimates.py": 982,
-    "tests/test_result_manifest.py": 1029,
-    "tests/test_vcf_annotations.py": 978,
     "tests/test_vcf_commands.py": 1327
   }
 }

@@ -1,4 +1,4 @@
-"""Publish advisory Linux PR test selections against the actual tested tree."""
+"""Analyze Linux symbol selection and support offline advisory comparisons."""
 
 from __future__ import annotations
 
@@ -28,6 +28,7 @@ from scripts.ci_impact_scopes import (
     module_contract_tests,
     module_scopes,
     shadow_candidates,
+    symbol_candidates,
 )
 from scripts.ci_impact_static import (
     StaticUsers,
@@ -136,9 +137,11 @@ def compute(
     tests: set[str],
     evidence: dict[str, Any],
     *,
+    symbol_only: bool = False,
     line_override: tuple[str, str, set[str]] | None = None,
 ) -> tuple[dict[str, list[str]], dict[str, set[str]], list[str]]:
     reasons: dict[str, set[str]] = defaultdict(set)
+    variants = ("symbol",) if symbol_only else VARIANTS
     paths = {path for row in diff.changes for path in (row.before, row.after) if path}
     try:
         resources = test_inputs(root)
@@ -150,7 +153,7 @@ def compute(
             else "test input scan"
         )
         reasons[path].add("unavailable-static-input-scan")
-        return {name: sorted(tests) for name in VARIANTS}, reasons, [path]
+        return {name: sorted(tests) for name in variants}, reasons, [path]
     shared = {
         t.split("::", 1)[0] for t in docs_test_targets(sorted(paths), repository=root)
     }
@@ -185,7 +188,7 @@ def compute(
             shared.update(readers)
             reasons[path].add("declared-or-static-input-readers")
     if any("universal-interpreter-or-root-pytest" in r for r in reasons.values()):
-        return {name: sorted(tests) for name in VARIANTS}, reasons, []
+        return {name: sorted(tests) for name in variants}, reasons, []
     old_users = new_users = None
     modules: dict[str, list[str]] = evidence.get("modules", {})
     functions: dict[str, dict[str, list[str]]] = evidence.get("functions", {})
@@ -193,7 +196,7 @@ def compute(
         "symbol_reads", {}
     )
     observed = set(evidence.get("observed_tests", ()))
-    groups = command_groups(modules)
+    groups = {} if symbol_only else command_groups(modules)
     for change in diff.changes:
         source = change.after or change.before
         assert source is not None
@@ -226,7 +229,7 @@ def compute(
                 reasons[source].add(
                     "universal-package-initializer-added-removed-or-moved"
                 )
-                return {name: sorted(tests) for name in VARIANTS}, reasons, []
+                return {name: sorted(tests) for name in variants}, reasons, []
             shared.update(importers | seen_in_module)
             fixture = source.startswith("tests/") and source.endswith("/conftest.py")
             if fixture:
@@ -257,7 +260,7 @@ def compute(
         ):
             reasons[source].add("universal-package-initialization")
             return (
-                {name: sorted(tests) for name in VARIANTS},
+                {name: sorted(tests) for name in variants},
                 reasons,
                 sorted(set(unmodeled)),
             )
@@ -284,17 +287,19 @@ def compute(
                 line_calls.update(
                     line_override[2] if line_override[:2] == (source, fn) else callers
                 )
-            sampled = sample_callers(
-                source,
-                fn,
-                callers,
-                observed,
-                groups,
-                contracts,
-                change=change_scope,
-                existed=fn in before_scopes.functions and fn in after_scopes.functions,
-            )
-            wide_calls.update(sampled.selected)
+            if not symbol_only:
+                sampled = sample_callers(
+                    source,
+                    fn,
+                    callers,
+                    observed,
+                    groups,
+                    contracts,
+                    change=change_scope,
+                    existed=fn in before_scopes.functions
+                    and fn in after_scopes.functions,
+                )
+                wide_calls.update(sampled.selected)
         legacy_module = decisive_module_scope(
             before, after, before_scopes, after_scopes
         )
@@ -356,25 +361,37 @@ def compute(
             symbol_users[source] = contracts
         if contracts:
             shared.update(contracts)
-    # Overlapping non-sampled reasons must never be subtracted from wide.
-    candidates = shadow_candidates(
-        shared | observed_calls,
-        module_users,
-        scopes,
-        tests,
-        SYMBOL_CONTRACTS,
-        symbol_module_users=symbol_users,
-        widely_called_shared=shared | wide_calls,
-    )
-    if line_override is not None:
-        candidates["line"] = shadow_candidates(
-            shared | line_calls,
+    if symbol_only:
+        candidates = {
+            "symbol": symbol_candidates(
+                shared | observed_calls,
+                module_users,
+                scopes,
+                tests,
+                SYMBOL_CONTRACTS,
+                symbol_users,
+            )
+        }
+    else:
+        # Overlapping non-sampled reasons must never be subtracted from wide.
+        candidates = shadow_candidates(
+            shared | observed_calls,
             module_users,
             scopes,
             tests,
             SYMBOL_CONTRACTS,
             symbol_module_users=symbol_users,
-        )["symbol"]
+            widely_called_shared=shared | wide_calls,
+        )
+    if not symbol_only and line_override is not None:
+        candidates["line"] = symbol_candidates(
+            shared | line_calls,
+            module_users,
+            scopes,
+            tests,
+            SYMBOL_CONTRACTS,
+            symbol_users,
+        )
     return candidates, reasons, sorted(set(unmodeled))
 
 

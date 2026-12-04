@@ -1,4 +1,4 @@
-"""Reassemble an advisory Linux selection receipt from its pytest jobs."""
+"""Reassemble the enforced Linux selection and observed results across pytest jobs."""
 
 import argparse
 import json
