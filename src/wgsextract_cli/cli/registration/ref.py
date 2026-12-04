@@ -525,7 +525,7 @@ def register(
     library.add_argument(
         "--list",
         action="store_true",
-        help="Non-interactively list all available genomes and their status.",
+        help="List catalog genomes and their status.",
     )
     add_arguments(library, RefLibraryListParams)
     add_arguments(library, RefLibraryDeleteParams)
@@ -538,7 +538,7 @@ def register(
     status.add_argument(
         "--values",
         action="store_true",
-        help="Emit a compact values JSON object for GUI data-source consumers.",
+        help="Print compact values JSON for the GUI.",
     )
     add(
         "recheck",

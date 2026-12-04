@@ -29,6 +29,10 @@ still names the actual download, which can be a mirror. See the
 lookup gives up after 8 s). Sizes found are kept for 30 days in the library's `.remote-sizes.json`,
 and later listings show them without going online.
 
+Use `--list --catalog-only` to see the shipped catalog without reading a
+local library. For a local inventory of genomes and annotation assets
+without opening FASTAs, use `wgsextract ref status --inventory-only`.
+
 ## Detecting the genome build
 
 Build detection prefers sequence-dictionary signatures and chromosome lengths
