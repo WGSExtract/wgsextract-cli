@@ -29,7 +29,7 @@ from wgsextract_cli.core.ref_library.assets import (
     resolve_reference_library,
 )
 from wgsextract_cli.core.ref_library.models import sequence_lengths
-from wgsextract_cli.core.ref_library.resolver import ReferenceLibrary, library_roots
+from wgsextract_cli.core.ref_library.resolver import library_roots
 from wgsextract_cli.core.results import current_result, human_output, warn
 from wgsextract_cli.core.temp_directory import scratch_parent
 from wgsextract_cli.core.utils import (
@@ -38,14 +38,17 @@ from wgsextract_cli.core.utils import (
     run_command,
     run_pipeline,
 )
-from wgsextract_cli.core.variant_files import calculate_bam_md5, verify_paths_exist
+from wgsextract_cli.core.variant_files import verify_paths_exist
 from wgsextract_cli.core.vcf_samples import (
     header_samples,
     sample_file_args,
     vcf_sample_index,
 )
 from wgsextract_cli.core.y_contigs import primary_y
-from wgsextract_cli.core.y_lineage_gate import check_y_lineage
+from wgsextract_cli.core.y_lineage_gate import (
+    check_y_lineage,
+    resolve_y_lineage_reference,
+)
 
 from .._extract_poz import poz_intervals, y_build
 
@@ -437,7 +440,13 @@ def run_y_private(params: YPrivateParams) -> None:
         )
     if not 0 < params.min_af <= 1:
         raise WGSExtractError("--min-af must be above 0 and at most 1.")
-    check_y_lineage(params.input, ref=params.ref, force=params.force)
+    lib = None if is_vcf else resolve_y_lineage_reference(params.input, params.ref)
+    check_y_lineage(
+        params.input,
+        ref=lib.fasta if lib else None,
+        force=params.force,
+        outdir=params.outdir,
+    )
     tools = ["bcftools", "bgzip", "tabix", *([] if is_vcf else ["samtools"])]
     verify_dependencies(tools)
     log_dependency_info(tools)
@@ -490,11 +499,8 @@ def run_y_private(params: YPrivateParams) -> None:
     if not is_vcf:
         from wgsextract_cli.commands.extract import require_reference
 
-        lib = ReferenceLibrary(
-            str(params.ref) if params.ref else None,
-            calculate_bam_md5(input_file, None),
-            input_path=input_file,
-        )
+        assert lib is not None
+        lib.verify_fasta()
         ref = require_reference(lib.fasta, "Y private-SNP calling", input_file)
         if read_fai_lengths(ref).get(chr_y) != contigs[chr_y]:
             raise WGSExtractError(

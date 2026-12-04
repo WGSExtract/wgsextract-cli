@@ -14,7 +14,12 @@ from time import monotonic
 from urllib.parse import unquote
 
 from wgsextract_cli.core import read_scope
-from wgsextract_cli.core.alignment.metrics import IdxStat, contig_key, infer_sex_call
+from wgsextract_cli.core.alignment.metrics import (
+    IdxStat,
+    cached_sex_call,
+    contig_key,
+    infer_sex_call,
+)
 from wgsextract_cli.core.artifact_facts import (
     header_lengths,
     header_samples,
@@ -22,6 +27,8 @@ from wgsextract_cli.core.artifact_facts import (
 )
 from wgsextract_cli.core.dependencies import get_tool_path
 from wgsextract_cli.core.errors import WGSExtractError
+from wgsextract_cli.core.operation_signals import checkpoint
+from wgsextract_cli.core.process_registry import run_captured
 from wgsextract_cli.core.ref_library.lookup import restricted_hts_env
 from wgsextract_cli.core.sample_facts import Fact
 from wgsextract_cli.core.sample_types import Confidence, is_observed_sex
@@ -32,13 +39,17 @@ from wgsextract_cli.core.sex_inference import (
     same_sex_assembly,
 )
 from wgsextract_cli.core.tool_commands import _tool_command_parts
+from wgsextract_cli.core.variant_files import is_vcf_path
 
 _TIME_LIMIT = 3.0
+_REFERENCED_CRAM_TIME_LIMIT = 30.0
 _COUNT_LIMIT = 128
 _ALIGNMENT_METHOD = "chrX/chrY depth"
 _VARIANT_METHOD = "non-PAR chrX/chrY genotypes"
 _KIT_METHOD = "DNA-test kit sex-chromosome markers"
-_VARIANT_SUFFIXES = (".vcf", ".vcf.gz", ".vcf.bgz", ".bcf")
+_BASES = frozenset("ACGT")
+_GVCF_ALTS = {"<NON_REF>", "<*>"}
+_REFERENCE_ALTS = _GVCF_ALTS | {"."}
 MULTISAMPLE_REASON = "the file does not describe exactly one sample"
 
 
@@ -88,21 +99,28 @@ def combine_sex(evidence: Iterable[SexEvidence]) -> SexEvidence:
 
 
 def _output(command: list[str], deadline: float) -> str:
-    timeout = deadline - monotonic()
-    if timeout <= 0:
-        raise subprocess.TimeoutExpired(command[0], _TIME_LIMIT)
+    checkpoint()
     tool = get_tool_path(command[0])
     if not tool:
         raise FileNotFoundError(command[0])
-    return subprocess.run(
+    timeout = deadline - monotonic()
+    if timeout <= 0:
+        raise subprocess.TimeoutExpired(command[0], _TIME_LIMIT)
+    env = restricted_hts_env(command, None)
+    return run_captured(
         [*_tool_command_parts(tool), *command[1:]],
         check=True,
-        capture_output=True,
-        encoding="utf-8",
-        errors="replace",
         timeout=timeout,
-        env=restricted_hts_env(command, None),
+        env=dict(env) if env is not None else None,
+        checkpoint=checkpoint,
     ).stdout
+
+
+def _indexed_fasta(ref: Path) -> bool:
+    paths = [ref, Path(f"{ref}.fai")]
+    if ref.name.lower().endswith((".gz", ".bgz")):
+        paths.append(Path(f"{ref}.gzi"))
+    return all(read_scope.may_follow(path) and path.is_file() for path in paths)
 
 
 def _alignment(
@@ -111,22 +129,26 @@ def _alignment(
     kind: str,
     ref: Path | None,
     output: Callable[[list[str]], str],
+    *,
+    full_alignment: bool,
 ) -> SexEvidence:
     header = output(["samtools", "view", "-H", str(path)])
     if len(header_samples(header, kind)) > 1:
         return SexEvidence(method=MULTISAMPLE_REASON)
     if kind == "cram":
-        if ref and not read_scope.may_follow(ref):
+        if ref and not _indexed_fasta(ref):
             return SexEvidence(
-                method="the CRAM reference is outside the allowed folders"
+                method="the CRAM reference is not indexed or is outside the allowed folders"
             )
         # A local @SQ UR is another file the tool might follow when decoding.
         for uri in re.findall(r"^@SQ\t[^\n]*\tUR:([^\t\n]+)", header, re.MULTILINE):
-            local = unquote(uri.removeprefix("file://"))
+            local = Path(unquote(uri.removeprefix("file://")))
             if not read_scope.may_follow(local):
                 return SexEvidence(
                     method="the CRAM reference is outside the allowed folders"
                 )
+            if not ref and local.is_file() and not _indexed_fasta(local):
+                return SexEvidence(method="the CRAM reference is not indexed")
     rows = [
         IdxStat(name=name, length=length, mapped=0, unmapped=0)
         for name, length in header_lengths(header).items()
@@ -134,14 +156,23 @@ def _alignment(
     call = infer_sex_call(
         rows,
         alignment=indexed,
-        reference=str(ref) if ref else None,
+        reference=str(ref) if ref and kind == "cram" else None,
         quick_output=output,
+        allow_low_pass=full_alignment,
     )
     return SexEvidence(
         call.sex,
-        _ALIGNMENT_METHOD if call.sex != "Unknown" else call.method,
+        _ALIGNMENT_METHOD
+        if call.sex != "Unknown" and "low-pass" not in call.method
+        else call.method,
         call.confidence,
     )
+
+
+@dataclass(frozen=True)
+class _WindowGenotypes:
+    calls: list[tuple[str, ...]]
+    explicit_no_call_bases: int
 
 
 def _window_genotypes(
@@ -149,7 +180,7 @@ def _window_genotypes(
     contig: str,
     interval: tuple[int, int],
     output: Callable[[list[str]], str],
-) -> list[tuple[str, ...]]:
+) -> _WindowGenotypes:
     start, end = interval
     query = output(
         [
@@ -158,34 +189,42 @@ def _window_genotypes(
             "-r",
             f"{contig}:{start}-{end}",
             "-f",
-            r"%POS\t%REF\t%ALT\t%FILTER[\t%GT]\n",
+            r"%POS\t%END\t%REF\t%ALT\t%FILTER[\t%GT]\n",
             indexed,
         ]
     )
     sites: dict[str, tuple[str, ...]] = {}
+    no_call_bases = 0
+    no_call_through = start - 1
     for row in query.splitlines():
-        position, ref, alt, passed, gt = row.split("\t")
-        if not start <= int(position) <= end or passed not in {".", "PASS"}:
+        position, last, ref, alt, passed, gt = row.split("\t")
+        if passed not in {".", "PASS"} or ref not in _BASES:
             continue
-        if ref not in {"A", "C", "G", "T"} or alt not in {
-            "A",
-            "C",
-            "G",
-            "T",
-            "<NON_REF>",
-            "<*>",
-            ".",
-        }:
+        primary, sep, symbolic = alt.partition(",")
+        variant = primary in _BASES and (not sep or symbolic in _GVCF_ALTS)
+        if not variant and alt not in _REFERENCE_ALTS:
             continue
         alleles = tuple(re.split(r"[/|]", gt))
         if any(allele not in {"0", "1", "."} for allele in alleles):
             continue
-        if alt not in {"A", "C", "G", "T"} and "1" in alleles:
+        if not variant and "1" in alleles:
             continue
+        pos = int(position)
+        block = alt in _GVCF_ALTS
+        stop = int(last) if block else pos
+        if stop < start or pos > end:
+            continue
+        if block and set(alleles) == {"."}:
+            # A reference block may start before the query; count its overlap
+            # once, even if another no-call block overlaps it.
+            left = max(pos, start, no_call_through + 1)
+            right = min(stop, end)
+            no_call_bases += max(0, right - left + 1)
+            no_call_through = max(no_call_through, right)
         sites.setdefault(position, alleles)
         if len(sites) >= _COUNT_LIMIT:
             break
-    return list(sites.values())
+    return _WindowGenotypes(list(sites.values()), no_call_bases)
 
 
 def _variants(indexed: str, output: Callable[[list[str]], str]) -> SexEvidence:
@@ -200,7 +239,7 @@ def _variants(indexed: str, output: Callable[[list[str]], str]) -> SexEvidence:
         by_chrom.get("X", ("", 0))[1], by_chrom.get("Y", ("", 0))[1]
     ):
         return SexEvidence(method="missing recognised chrX/chrY assembly coordinates")
-    windows: dict[str, list[list[tuple[str, ...]]]] = {}
+    windows: dict[str, list[_WindowGenotypes]] = {}
     for chrom in ("X", "Y"):
         contig, length = by_chrom.get(chrom, ("", 0))
         bounds = nonpar_interval(chrom, length)
@@ -213,16 +252,21 @@ def _variants(indexed: str, output: Callable[[list[str]], str]) -> SexEvidence:
             for interval in coverage_windows(*bounds, count=4, width=500_000)
         ]
     called_x = [
-        gt for window in windows["X"] for gt in window if "." not in gt and "1" in gt
+        gt
+        for window in windows["X"]
+        for gt in window.calls
+        if "." not in gt and "1" in gt
     ]
     het_x = sum(len(gt) == 2 and len(set(gt)) == 2 for gt in called_x)
-    y = [gt for window in windows["Y"] for gt in window]
+    y = [gt for window in windows["Y"] for gt in window.calls]
     called_y = sum(set(gt) == {"1"} for gt in y)
-    if len(called_x) >= 30 and sum(bool(window) for window in windows["X"]) >= 2:
+    if len(called_x) >= 30 and sum(bool(window.calls) for window in windows["X"]) >= 2:
         if (
             het_x / len(called_x) <= 0.02
             and called_y >= 12
-            and sum(any(set(gt) == {"1"} for gt in window) for window in windows["Y"])
+            and sum(
+                any(set(gt) == {"1"} for gt in window.calls) for window in windows["Y"]
+            )
             >= 2
         ):
             return SexEvidence("Male", _VARIANT_METHOD, "medium")
@@ -230,8 +274,12 @@ def _variants(indexed: str, output: Callable[[list[str]], str]) -> SexEvidence:
         if (
             het_x >= 12
             and het_x / len(called_x) >= 0.20
-            and len(y) >= 20
-            and sum(bool(window) for window in windows["Y"]) >= 2
+            and (
+                len(y) >= 20
+                or sum(window.explicit_no_call_bases for window in windows["Y"])
+                >= 50_000
+            )
+            and sum(bool(window.calls) for window in windows["Y"]) >= 2
             and all(all(allele == "." for allele in gt) for gt in y)
         ):
             return SexEvidence("Female", _VARIANT_METHOD, "medium")
@@ -239,7 +287,11 @@ def _variants(indexed: str, output: Callable[[list[str]], str]) -> SexEvidence:
 
 
 def detect_sex(
-    path: Path, *, ref: Path | None = None, raw: bool = False
+    path: Path,
+    *,
+    ref: Path | None = None,
+    raw: bool = False,
+    full_alignment: bool = False,
 ) -> SexEvidence:
     """Read bounded, local evidence only. Never build an index or write input files."""
     path = path.absolute()
@@ -255,9 +307,8 @@ def detect_sex(
             return SexEvidence(
                 method="insufficient DNA-test kit sex-chromosome markers"
             )
-        lower = path.name.lower()
         kind = path.suffix.lower()[1:]
-        if lower.endswith(_VARIANT_SUFFIXES):
+        if is_vcf_path(path):
             kind = "bcf" if kind == "bcf" else "vcf"
         elif kind not in {"bam", "cram"}:
             return SexEvidence(method="this file type has no quick sex detector")
@@ -265,13 +316,22 @@ def detect_sex(
         if not indexes:
             return SexEvidence(method="no local index; sex was not checked")
         indexed = f"{path}##idx##{indexes[0]}"
-        deadline = monotonic() + _TIME_LIMIT
+        # A reference-dependent CRAM may reload a compressed reference
+        # contig per window. Keep browsing bounded by the quick budget.
+        budget = (
+            _REFERENCED_CRAM_TIME_LIMIT
+            if kind == "cram" and ref is not None and full_alignment
+            else _TIME_LIMIT
+        )
+        deadline = monotonic() + budget
 
         def output(command: list[str]) -> str:
             return _output(command, deadline)
 
         if kind in {"bam", "cram"}:
-            return _alignment(path, indexed, kind, ref, output)
+            return _alignment(
+                path, indexed, kind, ref, output, full_alignment=full_alignment
+            )
         return _variants(indexed, output)
     except (
         OSError,
@@ -293,6 +353,8 @@ def file_sex(
     raw: bool = False,
     workspace: SampleWorkspace | None = None,
     record: bool = True,
+    outdir: Path | None = None,
+    full_alignment: bool = False,
 ) -> tuple[SexEvidence, SexEvidence | None]:
     """Effective and observed evidence; a declaration does not hide a detection."""
     workspace = workspace or workspace_for(path)
@@ -300,11 +362,17 @@ def file_sex(
     observed = workspace.detected("sex", path) if workspace and safe else None
     if observed and observed.value == "Unknown":
         observed = None
-    evidence = (
-        SexEvidence.from_fact(observed)
-        if observed
-        else detect_sex(path, ref=ref, raw=raw)
-    )
+    evidence = SexEvidence.from_fact(observed) if observed else None
+    if (
+        evidence is None
+        and path.suffix.lower() in {".bam", ".cram"}
+        and read_scope.may_follow(path)
+    ):
+        cached = cached_sex_call(str(path), str(outdir) if outdir else None)
+        if cached and cached.sex != "Unknown" and cached.confidence != "low":
+            evidence = SexEvidence(cached.sex, cached.method, cached.confidence)
+    if evidence is None:
+        evidence = detect_sex(path, ref=ref, raw=raw, full_alignment=full_alignment)
     if evidence.method == MULTISAMPLE_REASON:
         return evidence, evidence
     # A thin quick screen must not prevent a later full (low-pass) measurement.

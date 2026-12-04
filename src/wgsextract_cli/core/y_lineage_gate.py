@@ -6,8 +6,11 @@ from typing import NamedTuple
 from wgsextract_cli.core import read_scope
 from wgsextract_cli.core.errors import CodedError
 from wgsextract_cli.core.quick_sex import MULTISAMPLE_REASON, combine_sex, file_sex
+from wgsextract_cli.core.ref_library.resolver import ReferenceLibrary
 from wgsextract_cli.core.results import warn
+from wgsextract_cli.core.sample_context import recording_paused
 from wgsextract_cli.core.sample_workspace import workspace_for
+from wgsextract_cli.core.variant_files import calculate_bam_md5, is_vcf_path
 
 Y_LINEAGE_COMMANDS = frozenset(
     {"lineage y-haplogroup", "lineage y-str", "lineage y-private"}
@@ -20,11 +23,50 @@ class YLineageDiagnostic(NamedTuple):
     blocked: bool = False
 
 
+def resolve_y_lineage_reference(path: Path, ref: Path | None) -> ReferenceLibrary:
+    """Resolve the same local FASTA for screening and analysis, without writing.
+
+    The operation verifies any managed FASTA after the gate permits analysis.
+    """
+    with recording_paused():
+        return ReferenceLibrary(
+            ref,
+            None if is_vcf_path(path) else calculate_bam_md5(path),
+            skip_full_search=True,
+            input_path=path,
+            verify_download=False,
+        )
+
+
 def y_lineage_diagnostic(
-    path: Path, *, ref: Path | None, force: bool, record: bool = False
+    path: Path,
+    *,
+    ref: Path | None,
+    force: bool,
+    record: bool = False,
+    outdir: Path | None = None,
+    full_alignment: bool = True,
 ) -> YLineageDiagnostic | None:
+    # Preflight passes the user's reference option, which can be a library.
+    # Execution passes the FASTA already resolved for the operation.
+    if (
+        path.suffix.lower() == ".cram"
+        and ref is not None
+        and read_scope.may_follow(path)
+        and read_scope.may_follow(ref)
+        and ref.is_dir()
+    ):
+        fasta = resolve_y_lineage_reference(path, ref).fasta
+        ref = Path(fasta) if fasta else None
     workspace = workspace_for(path)
-    evidence, _ = file_sex(path, ref=ref, workspace=workspace, record=record)
+    evidence, _ = file_sex(
+        path,
+        ref=ref,
+        workspace=workspace,
+        record=record,
+        outdir=outdir,
+        full_alignment=full_alignment,
+    )
     if (
         not evidence.declared
         and evidence.method != MULTISAMPLE_REASON
@@ -61,8 +103,16 @@ def y_lineage_diagnostic(
     return YLineageDiagnostic("no_y_chromosome", message, True)
 
 
-def check_y_lineage(path: Path, *, ref: Path | None, force: bool) -> None:
-    diagnostic = y_lineage_diagnostic(path, ref=ref, force=force, record=True)
+def check_y_lineage(
+    path: Path, *, ref: str | None, force: bool, outdir: Path | None
+) -> None:
+    diagnostic = y_lineage_diagnostic(
+        path,
+        ref=Path(ref) if ref else None,
+        force=force,
+        record=True,
+        outdir=outdir,
+    )
     if diagnostic is None:
         return
     if diagnostic.blocked:

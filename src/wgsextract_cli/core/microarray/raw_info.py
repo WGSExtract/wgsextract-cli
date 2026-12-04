@@ -306,7 +306,11 @@ def quick_raw_sex(path: Path) -> str | None:
     sex = _infer_sex(counts)
     y = counts["Y"]
     called_y = y.num_probes - y.nocalls
-    if (sex == "Male (XY)" and called_y < 10) or (sex == "Female (XX)" and called_y):
+    if (
+        not y.num_probes
+        or (sex == "Male (XY)" and called_y < 10)
+        or (sex == "Female (XX)" and called_y)
+    ):
         return None
     return sex
 

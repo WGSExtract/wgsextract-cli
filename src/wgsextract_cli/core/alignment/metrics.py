@@ -386,6 +386,7 @@ def infer_sex_call(
     alignment: str | None = None,
     reference: str | None = None,
     quick_output: Callable[[list[str]], str] | None = None,
+    allow_low_pass: bool = True,
 ) -> SexCall:
     """Screen human non-PAR depth against autosomal depth, with breadth
     gates for sparse/targeted assays. Index counts alone do not settle sex."""
@@ -414,7 +415,7 @@ def infer_sex_call(
     y, _ = depths["Y"]
     assembly = "CHM13v2.0" if contigs["X"][1] == 154259566 else "GRCh37/38"
     if auto < 3:
-        if quick_output is not None:
+        if not allow_low_pass:
             return SexCall(
                 "Unknown", "thin evidence in the quick non-PAR depth screen", "low"
             )
@@ -554,13 +555,8 @@ def sample_sex_evidence(
     return effective, call, str(declared) if declared is not None else None
 
 
-def _detect_sex(
-    input_path: str,
-    outdir: str | None,
-    reference: str | None = None,
-    *,
-    allow_scan: bool = True,
-) -> SexCall:
+def cached_sex_call(input_path: str, outdir: str | None = None) -> SexCall | None:
+    """Use only the current detector's evidence for this revision of the input."""
     info = cached_info(input_path, outdir)
     cached_call = info.get("sex_call") if info else None
     # A call cached by an older infer_sex is recomputed rather than trusted
@@ -569,9 +565,25 @@ def _detect_sex(
         and info.get("sex_inference_version") == SEX_INFERENCE_VERSION
         and isinstance(cached_call, list)
         and len(cached_call) == 3
+        and is_observed_sex(cached_call[0])
+        and isinstance(cached_call[1], str)
         and cached_call[1] != SEX_MEASUREMENT_UNAVAILABLE
+        and cached_call[2] in ("low", "medium", "high")
     ):
-        call = SexCall(*cached_call)
+        return SexCall(*cached_call)
+    return None
+
+
+def _detect_sex(
+    input_path: str,
+    outdir: str | None,
+    reference: str | None = None,
+    *,
+    allow_scan: bool = True,
+) -> SexCall:
+    cached_call = cached_sex_call(input_path, outdir)
+    if cached_call is not None:
+        call = cached_call
     elif not allow_scan:
         return SexCall("Unknown", SEX_MEASUREMENT_UNAVAILABLE, "low")
     else:

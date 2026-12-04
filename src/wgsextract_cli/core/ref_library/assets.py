@@ -7,6 +7,7 @@ from os import fspath
 from pathlib import Path
 from typing import Any
 
+from wgsextract_cli.core import read_scope
 from wgsextract_cli.core.builds import (
     BUILD_PATH_TOKENS,
     build_from_chr1_length,
@@ -174,8 +175,11 @@ def resolve_reference_library(explicit: PathInput | None = None) -> str:
 def read_fai_lengths(fasta: PathInput) -> dict[str, int]:
     """Contig lengths from the FASTA's .fai index; empty if it is missing or unreadable."""
     lengths: dict[str, int] = {}
+    index = append_suffix(fasta, ".fai")
+    if not read_scope.may_follow(index):
+        return lengths
     try:
-        with append_suffix(fasta, ".fai").open(encoding="utf-8") as fai:
+        with index.open(encoding="utf-8") as fai:
             for line in fai:
                 cols = line.split("\t")
                 if len(cols) >= 2:
@@ -209,7 +213,7 @@ def fasta_index_build(
     try:
         dictionary = (
             header_sequences(dict_path.read_text(encoding="utf-8"))
-            if dict_path.is_file()
+            if read_scope.may_follow(dict_path) and dict_path.is_file()
             else []
         )
     except (OSError, UnicodeDecodeError):
@@ -240,6 +244,8 @@ def _fasta_description(fasta: PathInput) -> str:
     import zlib
 
     path = fspath(fasta)
+    if not read_scope.may_follow(path):
+        return ""
     opener = gzip.open if path.lower().endswith(".gz") else open
     try:
         with opener(path, "rb") as handle:
@@ -306,14 +312,14 @@ def resolve_input_reference_fasta(input_path: PathInput | None) -> str:
     if not directory.is_dir():
         return ""
     manifest_path = directory / "manifest.json"
-    if manifest_path.is_file():
+    if read_scope.may_follow(manifest_path) and manifest_path.is_file():
         try:
             with manifest_path.open(encoding="utf-8") as manifest_file:
                 manifest: dict[str, Any] = json.load(manifest_file)
             ref_file = manifest.get("files", {}).get("ref")
             if ref_file:
                 candidate = directory / ref_file
-                if candidate.is_file():
+                if read_scope.may_follow(candidate) and candidate.is_file():
                     return str(candidate)
         except (OSError, json.JSONDecodeError, TypeError, AttributeError):
             pass
@@ -322,12 +328,12 @@ def resolve_input_reference_fasta(input_path: PathInput | None) -> str:
 
 def reference_fasta_candidates(directory: PathInput) -> list[str]:
     root = Path(directory)
-    if not root.is_dir():
+    if not read_scope.may_follow(root) or not root.is_dir():
         return []
     return [
         str(file)
         for file in sorted(root.iterdir())
-        if is_fasta_path(file) and file.is_file()
+        if is_fasta_path(file) and read_scope.may_follow(file) and file.is_file()
     ]
 
 
