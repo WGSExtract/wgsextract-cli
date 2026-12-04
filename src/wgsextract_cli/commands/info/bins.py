@@ -309,16 +309,20 @@ def run_depth_bins(
     from contextlib import ExitStack
 
     from wgsextract_cli.core.working_copies import (
+        AccessPattern,
         working_alignment,
         working_cram_reference,
     )
 
     with ExitStack() as copies, tempfile.TemporaryFile(dir=outdir) as stderr:
-        reads, ref = input_path, reference
-        if region:
-            disk = [(outdir, 8 * 1024**2)]
-            reads = working_alignment(copies, input_path, disk=disk)
-            ref = working_cram_reference(copies, input_path, reference, disk=disk)
+        access: AccessPattern = "sampled" if region else "sequential-once"
+        disk = [(outdir, 8 * 1024**2)]
+        reads = working_alignment(
+            copies, input_path, access=access, disk=disk, indexed=bool(region)
+        )
+        ref = working_cram_reference(
+            copies, input_path, reference, access=access, disk=disk
+        )
         command = [
             "samtools",
             "depth",

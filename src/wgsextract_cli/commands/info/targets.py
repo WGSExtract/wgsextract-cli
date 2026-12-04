@@ -394,6 +394,7 @@ def run_target_coverage(
     from contextlib import ExitStack
 
     from wgsextract_cli.core.working_copies import (
+        AccessPattern,
         working_alignment,
         working_cram_reference,
     )
@@ -403,25 +404,33 @@ def run_target_coverage(
         (temporary, (len(targets) + len(lengths)) * 1024),
         (outdir, len(targets) * 1024),
     ]
+    # Off-target depth streams the file. On-target depth does another full
+    # pass only when samtools cannot read the targets through an index.
+    nuclear = {
+        c: span for c, span in assessed.items() if c not in MITOCHONDRIAL_ALIASES
+    }
+    off_bases = sum(e - s for s, e in nuclear.values()) - sum(
+        e - s for c, s, e in merged if c in nuclear
+    )
+    indexed = alignment_index(input_path) is not None
+    access: AccessPattern = (
+        "sampled" if indexed else "multi-pass" if off_bases else "sequential-once"
+    )
     with (
         ExitStack() as copies,
         tempfile.TemporaryDirectory(dir=temporary, prefix=".by-") as scratch,
     ):
-        reads = working_alignment(copies, input_path, disk=needs, indexed=False)
-        tool_ref = working_cram_reference(copies, input_path, reference, disk=needs)
+        reads = working_alignment(
+            copies, input_path, access=access, disk=needs, indexed=False
+        )
+        tool_ref = working_cram_reference(
+            copies, input_path, reference, access=access, disk=needs
+        )
         union = Path(scratch, "targets.bed")
         on_depths = target_depths(reads, tool_ref, union, targets, lengths)
         on_sums = {c: sum(d * n for d, n in h.items()) for c, h in on_depths.items()}
         # The mitochondrial contig is left out of off-target: its copy
         # number isn't the nuclear genome's.
-        nuclear = {
-            c: span for c, span in assessed.items() if c not in MITOCHONDRIAL_ALIASES
-        }
-        targeted = dict.fromkeys(nuclear, 0)
-        for chrom, start, end in merged:
-            if chrom in targeted:
-                targeted[chrom] += end - start
-        off_bases = sum(e - s for s, e in nuclear.values()) - sum(targeted.values())
         off = 0
         if off_bases:
             logging.info("Summing off-target depth (one pass over the file)...")

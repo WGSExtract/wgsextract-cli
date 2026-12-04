@@ -1,5 +1,6 @@
 """SSD working copies preserve the archive's identity and stay disposable."""
 
+import ast
 import json
 import os
 import plistlib
@@ -66,7 +67,7 @@ def _config(tmp_path: Path, ssd: Path, mode: str = "auto") -> Path:
 @pytest.mark.parametrize(
     ("mode", "speed", "stages"),
     [
-        ("auto", "slow", True),
+        ("auto", "slow", False),
         ("auto", "fast", False),
         ("auto", "unknown", False),
         ("always", "unknown", True),
@@ -81,7 +82,11 @@ def test_2082_stage_only_eligible_source(disks, mode, speed, stages):
         working_copies.working_copy_options(working_copies=mode, working_copy_dir=ssd),
         ExitStack() as held,
     ):
-        staged = Path(working_copies.working_alignment(held, str(source)))
+        staged = Path(
+            working_copies.working_alignment(
+                held, str(source), access="concurrent-regions"
+            )
+        )
         assert (staged != source) is stages
         if stages:
             assert staged.read_bytes() == source.read_bytes()
@@ -108,7 +113,7 @@ def test_2082_unsafe_cache_placement_preserves_archive(disks, reason):
         ExitStack() as held,
     ):
         assert working_copies.working_alignment(
-            held, str(source), disk=[(str(ssd / "job"), GIB)]
+            held, str(source), access="sequential-once", disk=[(str(ssd / "job"), GIB)]
         ) == str(source)
     assert list(archive.glob("*.bam")) == [source]
     assert not list(ssd.rglob("*.bam"))
@@ -118,11 +123,20 @@ def test_2082_reuse_holds_both_readers_then_expires(disks, monkeypatch):
     archive, ssd, *_ = disks
     source = _sample(archive)
     wall = time.time()
-    with working_copies.working_copy_options(working_copy_dir=ssd):
+    with working_copies.working_copy_options(
+        working_copy_dir=ssd, working_copies="always"
+    ):
         with ExitStack() as first, ExitStack() as second:
-            copy = Path(working_copies.working_alignment(first, str(source)))
+            copy = Path(
+                working_copies.working_alignment(first, str(source), access="sampled")
+            )
             assert copy.is_relative_to(ssd)
-            assert working_copies.working_alignment(second, str(source)) == str(copy)
+            with working_copies.working_copy_options(
+                working_copy_dir=ssd, working_copies="auto"
+            ):
+                assert working_copies.working_alignment(
+                    second, str(source), access="sampled"
+                ) == str(copy)
             (cache,) = working_copies.working_copy_caches()
             (entry,) = cache.inventory()
             first.close()
@@ -141,12 +155,18 @@ def test_2082_changed_index_and_size_cap_evict_oldest_idle(disks):
     size = sources[0].stat().st_size + sources[0].with_suffix(".bai").stat().st_size
     distinct: list[Path] = []
     with working_copies.working_copy_options(
-        working_copy_dir=ssd, working_copy_max_size=(2 * size + 8) / GIB
+        working_copy_dir=ssd,
+        working_copies="always",
+        working_copy_max_size=(2 * size + 8) / GIB,
     ):
         for sample in sources[:2]:
             with ExitStack() as held:
                 distinct.append(
-                    Path(working_copies.working_alignment(held, str(sample)))
+                    Path(
+                        working_copies.working_alignment(
+                            held, str(sample), access="sampled"
+                        )
+                    )
                 )
             (cache,) = working_copies.working_copy_caches()
             used = next(
@@ -158,16 +178,31 @@ def test_2082_changed_index_and_size_cap_evict_oldest_idle(disks):
                 os.utime(metadata, (used.last_used - 60, used.last_used - 60))
         with ExitStack() as held:
             assert Path(
-                working_copies.working_alignment(held, str(sources[2]))
+                working_copies.working_alignment(
+                    held, str(sources[2]), access="sampled"
+                )
             ).is_relative_to(ssd)
         assert not distinct[0].exists()
         assert distinct[1].exists()
         sources[1].with_suffix(".bai").write_bytes(b"new index")
+        with (
+            working_copies.working_copy_options(
+                working_copy_dir=ssd, working_copies="auto"
+            ),
+            ExitStack() as held,
+        ):
+            assert working_copies.working_alignment(
+                held, str(sources[1]), access="concurrent-regions"
+            ) == str(sources[1])
+        assert not distinct[1].exists()
         with ExitStack() as held:
-            changed = Path(working_copies.working_alignment(held, str(sources[1])))
+            changed = Path(
+                working_copies.working_alignment(
+                    held, str(sources[1]), access="sampled"
+                )
+            )
             assert changed.is_relative_to(ssd)
             assert changed.with_suffix(".bai").read_bytes() == b"new index"
-        assert not distinct[1].exists()
 
 
 @pytest.mark.parametrize("interrupt", ["cancel", "source-changed"])
@@ -185,15 +220,19 @@ def test_2082_failed_copy_is_not_published(disks, interrupt):
             source.write_bytes(b"changed")
 
     with (
-        working_copies.working_copy_options(working_copy_dir=ssd),
+        working_copies.working_copy_options(
+            working_copy_dir=ssd, working_copies="always"
+        ),
         execution_context.bound(cancel=token, progress=react),
         ExitStack() as held,
     ):
         if interrupt == "cancel":
             with pytest.raises(Cancelled):
-                working_copies.working_alignment(held, str(source))
+                working_copies.working_alignment(held, str(source), access="sampled")
         else:
-            assert working_copies.working_alignment(held, str(source)) == str(source)
+            assert working_copies.working_alignment(
+                held, str(source), access="sampled"
+            ) == str(source)
         (cache,) = working_copies.working_copy_caches()
         assert cache.inventory() == []
         assert not list(ssd.rglob("*.partial"))
@@ -216,7 +255,7 @@ def progress(event):
         os._exit(5)
 with bound(progress=progress), ExitStack() as stack:
     assert WorkingCopyCache(root, StorageSettings()).acquire(
-        stack, (source, source.with_suffix(".bai")), 0
+        stack, (source, source.with_suffix(".bai")), 0, allow_create=True
     )
     os._exit(5)
 """
@@ -318,15 +357,25 @@ def test_2082_cli_override_and_library_keep_original_cram_and_fasta(
 
 
 @needs_htslib
-def test_2082_streaming_coverage_does_not_create_copy(disks, tmp_path):
+@pytest.mark.parametrize("operation", ["sampled", "regional", "streaming"])
+def test_2082_single_read_plans_do_not_create_cold_copies(disks, tmp_path, operation):
     archive, ssd, *_ = disks
     sample = snp_sample(archive)
-    with scoped_config(_config(tmp_path, ssd, "always")):
-        results = info.calculate_coverage(
-            info.CalculateCoverageParams(
-                input=Path(sample.bam), outdir=tmp_path / "coverage"
+    with scoped_config(_config(tmp_path, ssd)):
+        if operation == "sampled":
+            results = info.coverage_sample(
+                info.CoverageSampleParams(
+                    input=Path(sample.bam), outdir=tmp_path / "coverage", region="chr1"
+                )
             )
-        )
+        else:
+            results = info.calculate_coverage(
+                info.CalculateCoverageParams(
+                    input=Path(sample.bam),
+                    outdir=tmp_path / "coverage",
+                    region="chr1:700-1800" if operation == "regional" else None,
+                )
+            )
     assert results.exit_code == 0
     assert not list(ssd.iterdir())
 
@@ -351,7 +400,7 @@ def test_2082_chunked_realign_reads_copy_without_changing_original_lineage(
         memory="256M",
         chunk_size=str(cram.stat().st_size // 8),
     )
-    with scoped_config(_config(tmp_path, ssd)):
+    with scoped_config(_config(tmp_path, ssd, "always")):
         result = align.realign(params)
     alignment = next(output for output in result.outputs if output.role == "alignment")
     assert str(cram) in {record.path for record in result.inputs}
@@ -371,11 +420,14 @@ def test_2082_server_lists_and_removes_only_allowed_idle_copies(disks, tmp_path)
     for path in (original, original.with_suffix(".bai")):
         path.rename(visible / path.name)
     original = visible / original.name
-    with scoped_config(_config(tmp_path, ssd)), _serve(tmp_path, [visible]) as client:
+    with (
+        scoped_config(_config(tmp_path, ssd, "always")),
+        _serve(tmp_path, [visible]) as client,
+    ):
         with ExitStack() as held:
             for path in (original, hidden):
                 assert Path(
-                    working_copies.working_alignment(held, str(path))
+                    working_copies.working_alignment(held, str(path), access="sampled")
                 ).is_relative_to(ssd)
             assert client.request("GET", "/working-copies", token=None)[0] == 401
             status, inventory = client.request("GET", "/working-copies")
@@ -388,6 +440,35 @@ def test_2082_server_lists_and_removes_only_allowed_idle_copies(disks, tmp_path)
         assert client.request("DELETE", route) == (200, {"removed": True})
         assert client.request("GET", "/working-copies")[1]["copies"] == []
     assert original.is_file() and hidden.is_file()
+
+
+def test_2082_cache_callers_declare_access_pattern():
+    root = Path(__file__).resolve().parents[1] / "src/wgsextract_cli"
+    cache_module = "wgsextract_cli.core.working_copies"
+    entry_points = {"working_alignment", "working_cram_reference", "working_path"}
+    undeclared = []
+    for source in root.rglob("*.py"):
+        text = source.read_text(encoding="utf-8")
+        if "working_copies" not in text:
+            continue
+        calls = list(ast.walk(ast.parse(text)))
+        names = {
+            entry.asname or entry.name
+            for node in calls
+            if isinstance(node, ast.ImportFrom) and node.module == cache_module
+            for entry in node.names
+            if entry.name in entry_points
+        }
+        for node in calls:
+            if not isinstance(node, ast.Call):
+                continue
+            target = node.func
+            invokes_cache = (isinstance(target, ast.Name) and target.id in names) or (
+                isinstance(target, ast.Attribute) and target.attr in entry_points
+            )
+            if invokes_cache and not any(arg.arg == "access" for arg in node.keywords):
+                undeclared.append((source.relative_to(root), node.lineno))
+    assert not undeclared
 
 
 @pytest.mark.parametrize(

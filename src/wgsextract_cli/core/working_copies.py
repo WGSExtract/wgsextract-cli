@@ -32,7 +32,13 @@ from wgsextract_cli.core.settings_schema import StorageSettings
 from wgsextract_cli.core.utils import WGSExtractError
 
 Kind = Literal["bam", "cram", "fasta"]
+AccessPattern = Literal[
+    "sequential-once", "sampled", "multi-pass", "concurrent-regions"
+]
 DiskNeeds = Sequence[tuple[str, int | None]]
+# Cold admission needs benchmark evidence that the copy pays for itself, not
+# just that a workload qualifies as scattered or multi-pass.
+_AUTO_COLD_PATTERNS: frozenset[AccessPattern] = frozenset()
 _GIB = 1024**3
 _KEY = re.compile(r"[a-f0-9]{64}")
 _PIN = re.compile(r"[a-f0-9]{32}-(\d+)")
@@ -404,9 +410,20 @@ class WorkingCopyCache:
             pin.close()
 
     def acquire(
-        self, stack: ExitStack, files: tuple[Path, ...], reserve: int
+        self,
+        stack: ExitStack,
+        files: tuple[Path, ...],
+        reserve: int,
+        *,
+        allow_create: bool,
     ) -> Path | None:
         source = str(files[0])
+        if not allow_create:
+            with self._locked(create=False, cancel=True) as exists:
+                if not exists or not any(
+                    entry.source == source for entry in self._sweep()[0]
+                ):
+                    return None
         bundle = _Bundle(source, tuple(Identity.of(path) for path in files))
         metadata = bundle.encoded()
         key = hashlib.sha256(metadata).hexdigest()
@@ -414,7 +431,9 @@ class WorkingCopyCache:
         with ExitStack() as pin:
             started = time.monotonic()
             while True:
-                with self._locked(cancel=True):
+                with self._locked(create=allow_create, cancel=True) as exists:
+                    if not exists:
+                        return None
                     entries, _ = self._sweep(keep=key, replace_source=source)
                     if not _regular_directory(partial):
                         existing = next(
@@ -427,6 +446,8 @@ class WorkingCopyCache:
                         ):
                             self._remove(key, entry)
                             existing = None
+                        if existing is None and not allow_create:
+                            return None
                         _, fits = self._sweep(
                             keep=key,
                             incoming=0 if existing else bundle.size,
@@ -439,6 +460,8 @@ class WorkingCopyCache:
                             atomic_write(partial / _META, metadata)
                         self._pin(key, reserve, pin)
                         break
+                    if not allow_create:
+                        return None
                 checkpoint()
                 if time.monotonic() - started > 7200:
                     return None
@@ -525,6 +548,7 @@ def working_path(
     source: str,
     kind: Kind,
     *,
+    access: AccessPattern,
     disk: DiskNeeds = (),
     indexed: bool = False,
 ) -> str:
@@ -540,21 +564,27 @@ def working_path(
         path = absolute_path(source)
         if not read_scope.may_follow(path) or not path.is_file():
             return source
-        resolved = path.resolve(strict=True)
-        if policy.working_copies == "auto" and drive_speed(resolved) != "slow":
-            return source
+        allow_create = policy.working_copies == "always" or (
+            access in _AUTO_COLD_PATTERNS
+            and drive_speed(path.resolve(strict=True)) == "slow"
+        )
         files = _files(path, kind)
         if not files or (indexed and len(files) < 2):
             return source
         devices = {file.stat().st_dev for file in files}
         for base in _directory_candidates(policy):
             base = base.resolve()
+            cache = WorkingCopyCache(base, policy)
+            if not allow_create and not cache.root.is_dir():
+                continue
             ancestor = existing_ancestor(base)
             if ancestor.stat().st_dev in devices or drive_speed(base) != "fast":
                 continue
             reserve = _reserve(base, disk)
             if reserve is not None:
-                acquired = WorkingCopyCache(base, policy).acquire(stack, files, reserve)
+                acquired = cache.acquire(
+                    stack, files, reserve, allow_create=allow_create
+                )
                 if acquired is not None:
                     return str(acquired)
     except (OSError, WGSExtractError, ValueError) as error:
@@ -563,7 +593,12 @@ def working_path(
 
 
 def working_alignment(
-    stack: ExitStack, source: str, *, disk: DiskNeeds = (), indexed: bool = True
+    stack: ExitStack,
+    source: str,
+    *,
+    access: AccessPattern,
+    disk: DiskNeeds = (),
+    indexed: bool = True,
 ) -> str:
     suffix = Path(source).suffix.casefold()
     if suffix not in {".bam", ".cram"}:
@@ -572,16 +607,22 @@ def working_alignment(
         stack,
         source,
         "cram" if suffix == ".cram" else "bam",
+        access=access,
         disk=disk,
         indexed=indexed,
     )
 
 
 def working_cram_reference(
-    stack: ExitStack, alignment: str, reference: str | None, *, disk: DiskNeeds = ()
+    stack: ExitStack,
+    alignment: str,
+    reference: str | None,
+    *,
+    access: AccessPattern,
+    disk: DiskNeeds = (),
 ) -> str | None:
     if reference and alignment.casefold().endswith(".cram"):
-        return working_path(stack, reference, "fasta", disk=disk)
+        return working_path(stack, reference, "fasta", access=access, disk=disk)
     return reference
 
 

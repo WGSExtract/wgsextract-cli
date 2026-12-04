@@ -45,7 +45,7 @@ from wgsextract_cli.core.vcf_output import publish_called_vcf
 
 from .basic import plain_reference
 from .call_cleanup import indel_cleanup_pipeline
-from .contig_calling import mpileup_region_args, populated_contigs
+from .contig_calling import mpileup_region_args
 
 if TYPE_CHECKING:
     from .caller_ploidy import PloidyInterval
@@ -129,6 +129,7 @@ def write_gvcf(
     ploidy_args: list[str],
     sex_args: list[str],
     prior_args: list[str],
+    contigs: Mapping[str, int],
     baq: bool = False,
     environment: Mapping[str, str] | None = None,
     original_paths: Mapping[str, str] | None = None,
@@ -138,7 +139,6 @@ def write_gvcf(
     output = str(Path(outdir, GVCF_NAME))
     provenance = _provenance(ref, region, ploidy_args, sex_args)
     call_args = [*ploidy_args, *sex_args, *prior_args]
-    contigs = {} if region else populated_contigs(alignment, ref)
     env = {**os.environ, **environment} if environment else None
     cancelled = Event()
     logging.info(f"Writing reference evidence (gVCF) to {output}...")

@@ -125,7 +125,7 @@ class StorageSettings:
 
     working_copies: str = setting(
         "auto",
-        "Stage indexed or multi-pass reads: auto, always or never",
+        "Reuse an existing copy (auto), allow a new copy (always), or use the original (never)",
         choices=WORKING_COPY_MODES,
     )
     working_copy_dir: str | None = setting(

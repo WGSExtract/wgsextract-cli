@@ -367,11 +367,21 @@ class ChunkedAlignment:
         )
 
         with ExitStack() as copies:
-            reads = working_alignment(copies, self.input, disk=self.working_copy_disk)
+            # The mapper is threaded but chunks read their regions one at a time.
+            reads = working_alignment(
+                copies,
+                self.input,
+                access="sequential-once",
+                disk=self.working_copy_disk,
+            )
             decode = self.decode
             if decode:
                 ref = working_cram_reference(
-                    copies, self.input, decode[-1], disk=self.working_copy_disk
+                    copies,
+                    self.input,
+                    decode[-1],
+                    access="sequential-once",
+                    disk=self.working_copy_disk,
                 )
                 if ref:
                     decode = [*decode[:-1], ref]

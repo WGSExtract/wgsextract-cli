@@ -311,6 +311,7 @@ def run_full_coverage(
     from contextlib import ExitStack
 
     from wgsextract_cli.core.working_copies import (
+        AccessPattern,
         working_alignment,
         working_cram_reference,
     )
@@ -326,11 +327,14 @@ def run_full_coverage(
             raise WGSExtractError(f"Invalid region: {exc}") from exc
     try:
         with ExitStack() as copies:
-            reads, ref = input_p, ref_p
-            if region:
-                disk = [(str(Path(out_p).parent), 8 * 1024**2)]
-                reads = working_alignment(copies, input_p, disk=disk)
-                ref = working_cram_reference(copies, input_p, ref_p, disk=disk)
+            access: AccessPattern = "sampled" if region else "sequential-once"
+            disk = [(str(Path(out_p).parent), 8 * 1024**2)]
+            reads = working_alignment(
+                copies, input_p, access=access, disk=disk, indexed=bool(region)
+            )
+            ref = working_cram_reference(
+                copies, input_p, ref_p, access=access, disk=disk
+            )
             run_command(
                 [
                     "samtools",
@@ -570,8 +574,10 @@ def run_sampled_coverage(
         )
     ]
     with ExitStack() as copies:
-        reads = working_alignment(copies, input_p, disk=disk)
-        reference = working_cram_reference(copies, input_p, ref_p, disk=disk)
+        reads = working_alignment(copies, input_p, access="sampled", disk=disk)
+        reference = working_cram_reference(
+            copies, input_p, ref_p, access="sampled", disk=disk
+        )
         covered_bp = {
             name: covered
             for name, (covered, _depth) in window_depths(

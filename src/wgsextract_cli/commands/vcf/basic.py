@@ -20,7 +20,6 @@ from wgsextract_cli.api.vcf_specs.shared import _VcfFileParams
 from wgsextract_cli.core import read_scope, ultima
 from wgsextract_cli.core.alignment.health import warn_about_alignment
 from wgsextract_cli.core.alignment.metadata import get_bam_header
-from wgsextract_cli.core.alignment.samtools_commands import alignment_index
 from wgsextract_cli.core.alignment.sequencing import (
     input_platform,
     warn_mixed_platforms,
@@ -63,7 +62,12 @@ from wgsextract_cli.core.variant_files import (
 from wgsextract_cli.core.vcf_input import select_vcf_input, vcf_input_option
 from wgsextract_cli.core.warnings import indexed_read_count, print_warning
 
-from .contig_calling import call_small_variants, calling_contigs, calling_jobs
+from .contig_calling import (
+    call_small_variants,
+    calling_contigs,
+    calling_jobs,
+    populated_contigs,
+)
 
 P = TypeVar("P", bound=Params)
 
@@ -381,9 +385,23 @@ def run_small_variants(
 
     from wgsextract_cli.core.atomic_output import atomic_output, safe_output
     from wgsextract_cli.core.space_free_paths import restore_vcf_paths
-    from wgsextract_cli.core.working_copies import working_alignment, working_path
+    from wgsextract_cli.core.working_copies import (
+        AccessPattern,
+        working_alignment,
+        working_path,
+    )
 
     gvcf = params.reference_evidence == "gvcf"
+    gvcf_contigs = populated_contigs(input_file, ref) if gvcf and not region else {}
+    access: AccessPattern
+    if (variants and workers > 1) or (int(threads) > 1 and len(gvcf_contigs) > 1):
+        access = "concurrent-regions"
+    elif region:
+        access = "sampled"
+    elif multi_pass or (variants and gvcf):
+        access = "multi-pass"
+    else:
+        access = "sequential-once"
     with (
         ExitStack() as copies,
         sex_samples_args(
@@ -391,12 +409,7 @@ def run_small_variants(
         ) as sex_args,
     ):
         reads, tool_ref = input_file, ref
-        if estimate and (
-            region
-            or contigs
-            or multi_pass
-            or (gvcf and (variants or alignment_index(input_file)))
-        ):
+        if estimate:
             disk = [
                 (resource.paths[0], resource.estimated_bytes)
                 for resource in estimate.resources
@@ -415,9 +428,13 @@ def run_small_variants(
                 )
             ]
             reads = working_alignment(
-                copies, input_file, disk=disk, indexed=bool(region or contigs)
+                copies,
+                input_file,
+                access=access,
+                disk=disk,
+                indexed=bool(region or contigs or gvcf_contigs),
             )
-            tool_ref = working_path(copies, ref, "fasta", disk=disk)
+            tool_ref = working_path(copies, ref, "fasta", access=access, disk=disk)
         originals = {
             copy: original
             for copy, original in ((reads, input_file), (tool_ref, ref))
@@ -468,6 +485,7 @@ def run_small_variants(
                 baq=bool(params.baq),
                 environment=environment,
                 original_paths=originals,
+                contigs=gvcf_contigs,
             )
 
 

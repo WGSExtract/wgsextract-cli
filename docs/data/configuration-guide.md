@@ -113,7 +113,8 @@ SNP/indel calling, and chunked long-read realignment can read a verified
 copy on a local SSD. The cache keeps
 the original input and sidecar indexes untouched. Results, reference
 provenance and My Genomes still use the original paths. Whole-file streaming
-coverage and alignment extraction do not copy the read file.
+coverage and one-pass alignment extraction do not trigger a cold copy in
+`auto`.
 
 ```toml
 [storage]
@@ -123,11 +124,21 @@ working_copy_max_size = 250    # GiB per cache; 0 prevents new copies
 working_copy_idle_hours = 24   # since the last job released its copy
 ```
 
-In `auto`, a rotational, USB/removable or known network source can be copied;
-an unknown source is left alone. `always` also considers known-fast and
-unknown sources for these operations; `never` reads the original. Neither
-mode copies to the same volume, an unidentified destination, or a destination
-without room for the copy and the job's estimated temporary and output files.
+`auto` reuses a valid working copy for a supported reader, but does not make
+a new one. `always` opts into making a copy, including for a short regional
+or sequential read; `never` reads the original. Each reader declares whether
+its input is sampled, streamed once, read in full more than once, or read
+by concurrent regional workers. A thread count alone does not imply
+concurrent reads: realignment currently reads its chunks one at a time.
+
+A cold copy reads the full file before analysis can start. Do not copy just
+to sample coverage or read one region. Even with four variant-calling
+workers the measured benefit of reuse did not pay for the first copy on the
+benchmark slice, so cold copies require explicit opt-in.
+
+The cache does not copy to the same volume, an unidentified destination, or
+a destination without room for the copy and the job's estimated temporary and
+output files.
 Without an explicit directory, the CLI tries `temp_directory`, then `temp/`
 under its state directory. Choose a directory private to your account, especially
 on Windows where the cache inherits its parent's access permissions.
@@ -137,8 +148,6 @@ For a single run, pass `--working-copies`, `--working-copy-dir`,
 separately if your archive must stay read-only; the cache does not change
 normal output placement or the command's input-index requirements.
 
-Copying the full input can cost more than reading a few regions directly.
-Use `--working-copies never` for one-off reads when copying would cost more.
 An unchanged, verified copy can be reused by concurrent jobs. Active copies
 cannot be removed. Idle copies are dropped oldest-first under space pressure
 or after the idle limit. The HTTP server checks once a minute; without a
