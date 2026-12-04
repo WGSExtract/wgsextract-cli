@@ -1,27 +1,24 @@
 import assert from "node:assert/strict";
 import { existsSync } from "node:fs";
-import { mkdir } from "node:fs/promises";
-import { fileURLToPath } from "node:url";
 import { chromium } from "playwright";
 import test from "node:test";
 import { startPreview } from "./preview.mjs";
 
-const output = fileURLToPath(new URL("../../../out/w4-learn/", import.meta.url));
-
-test("Learn works offline, links lessons and glossary terms, and opens docs only on click", { timeout: 45_000 }, async (t) => {
+test("Learn sections and glossary preserve reading position and never call public docs in preview", { timeout: 45_000 }, async (t) => {
   const url = await startPreview(t);
   const systemChromium = "/usr/bin/chromium";
   const executablePath = !existsSync(chromium.executablePath()) && existsSync(systemChromium) ? systemChromium : undefined;
   const browser = await chromium.launch({ executablePath });
   t.after(() => browser.close());
   const context = await browser.newContext({ viewport: { width: 1440, height: 900 }, colorScheme: "light" });
-  const external = [];
+  const helpRequests = [];
   await context.route(/^https?:\/\//, async (request) => {
     const destination = request.request().url();
-    if (destination.startsWith(`${url}/`)) await request.continue();
-    else {
-      external.push(destination);
-      await request.fulfill({ contentType: "text/html", body: "<title>Public documentation</title>" });
+    if (!destination.startsWith(`${url}/`) || destination === `${url}/api/docs/open`) {
+      helpRequests.push(destination);
+      await request.abort();
+    } else {
+      await request.continue();
     }
   });
   const page = await context.newPage();
@@ -34,16 +31,9 @@ test("Learn works offline, links lessons and glossary terms, and opens docs only
   const lessons = page.getByRole("navigation", { name: "Genomics basics lessons" });
   assert.equal(await lessons.getByRole("link").count(), 8);
 
-  await mkdir(output, { recursive: true });
-  await page.screenshot({ path: `${output}/learn-light.png`, animations: "disabled" });
-  await page.getByLabel("Color theme").selectOption("dark");
-  await page.screenshot({ path: `${output}/learn-dark.png`, animations: "disabled" });
   await lessons.getByRole("link", { name: /DNA & genomes/ }).click();
   await page.getByRole("heading", { name: "DNA & genomes", exact: true }).waitFor();
   assert.equal(await page.getByRole("img", { name: "From a cell to DNA letters" }).count(), 1);
-  await page.screenshot({ path: `${output}/lesson-dark.png`, animations: "disabled" });
-  await page.getByLabel("Color theme").selectOption("light");
-  await page.screenshot({ path: `${output}/lesson-light.png`, animations: "disabled" });
 
   const variant = page.locator("#variation").getByRole("link", { name: "variant", exact: true });
   await variant.scrollIntoViewIfNeeded();
@@ -51,7 +41,7 @@ test("Learn works offline, links lessons and glossary terms, and opens docs only
   await variant.click();
   await page.waitForFunction(() => document.activeElement?.id === "term-variant");
   await page.goBack();
-  await page.getByRole("heading", { name: "DNA & genomes", exact: true }).waitFor();
+  await page.waitForFunction(() => document.activeElement?.textContent === "variant");
   await page.waitForFunction(() => document.documentElement.scrollTop > 400);
   await page.locator("#dna").getByRole("link", { name: "DNA", exact: true }).click();
   await page.waitForFunction(() => document.activeElement?.id === "term-dna");
@@ -68,6 +58,11 @@ test("Learn works offline, links lessons and glossary terms, and opens docs only
   await bam.waitFor();
   await bam.locator("..").getByRole("link", { name: "Read the lesson" }).click();
   await page.waitForFunction(() => document.activeElement?.id === "bam");
+  await page.goBack();
+  await page.waitForFunction(() => document.activeElement?.closest("article")?.id === "term-bam");
+  assert.equal(await search.inputValue(), "Binary Alignment Map");
+  await page.goForward();
+  await page.waitForFunction(() => document.activeElement?.id === "bam");
   await page.reload();
   await page.waitForFunction(() => document.activeElement?.id === "bam");
   await page.route(`${url}/classic/`, (request) => request.fulfill({ contentType: "text/html", body: "<title>Classic</title>" }));
@@ -79,10 +74,31 @@ test("Learn works offline, links lessons and glossary terms, and opens docs only
   await page.getByRole("heading", { name: "How sequencing works" }).waitFor();
   assert.equal(await page.evaluate(() => document.documentElement.scrollWidth > document.documentElement.clientWidth), false);
   await page.goto(`${url}/next/#learn`);
-  const wiki = page.getByRole("link", { name: "H600 Project wiki" });
-  await wiki.waitFor();
-  assert.deepEqual(external, []);
-  const [popup] = await Promise.all([page.waitForEvent("popup"), wiki.click()]);
-  await popup.waitForURL("https://h600.org/wiki/HomePage");
-  assert.deepEqual(external, ["https://h600.org/wiki/HomePage"]);
+  const aligned = page.getByRole("link", { name: "aligned", exact: true });
+  await aligned.focus();
+  const tooltip = page.getByRole("tooltip");
+  await tooltip.waitFor();
+  assert.match(await tooltip.innerText(), /raw reads/);
+  const bounds = await tooltip.boundingBox();
+  assert.ok(bounds && bounds.x >= 0 && bounds.x + bounds.width <= 390, "The definition fits in a narrow viewport");
+  await page.keyboard.press("Escape");
+  await tooltip.waitFor({ state: "hidden" });
+  await page.keyboard.press("Enter");
+  await page.waitForFunction(() => document.activeElement?.id === "term-align");
+
+  await page.goto(`${url}/next/#learn/health/clinvar`);
+  const example = page.getByRole("link", { name: "Jump to Example: review stars and read support" });
+  await example.click();
+  await page.waitForFunction(() => document.activeElement?.id === "review-stars-example");
+  await page.getByRole("link", { name: "read support", exact: true }).click();
+  await page.waitForFunction(() => document.activeElement?.id === "read-support-example");
+  await page.getByRole("link", { name: "Variant table", exact: true }).click();
+  await page.getByRole("heading", { name: "Variant table", exact: true }).waitFor();
+  await page.goBack();
+  await page.waitForFunction(() => document.activeElement?.textContent === "Variant table");
+
+  await page.goto(`${url}/next/#learn`);
+  await page.getByRole("button", { name: "H600 Project wiki" }).click();
+  await page.getByRole("status").filter({ hasText: /installed desktop app/ }).waitFor();
+  assert.deepEqual(helpRequests, []);
 });

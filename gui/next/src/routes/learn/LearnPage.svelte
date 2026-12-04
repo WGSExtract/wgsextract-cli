@@ -1,10 +1,10 @@
 <script lang="ts">
-  import { tick, type Component } from "svelte";
+  import { setContext, tick, type Component } from "svelte";
   import { ChevronLeft, ChevronRight } from "@lucide/svelte";
   import Index from "./Index.svelte";
   import Glossary from "./Glossary.svelte";
   import { lessons } from "./content/lessons.ts";
-  import { learnHref } from "./routes.ts";
+  import { learnHref, lessonPage } from "./routes.ts";
   import { text } from "./text.ts";
   import "./learn.css";
   import "./diagrams.css";
@@ -16,18 +16,26 @@
   const previous = $derived(lessons[index - 1]);
   const next = $derived(lessons[index + 1]);
   const Body = $derived(lesson && bodies[`./content/lessons/${lesson.id}.svelte`]);
+  setContext(lessonPage, () => page);
   let root: HTMLDivElement;
-  let clickedHash = "";
-  let first = true;
-  $effect(() => {
+  let glossaryQuery = $state("");
+
+  type ReadingPosition = { hash: string; href: string; linkIndex: number; top: number; glossaryQuery: string };
+
+  $effect.pre(() => {
     const id = targetFor(page, anchor);
-    const scroll = first || clickedHash === location.hash;
-    // Let the browser restore the previous reading position on Back or Forward.
-    first = false;
-    clickedHash = "";
+    const position: ReadingPosition | undefined = history.state?.learnPosition;
+    glossaryQuery = position?.hash === location.hash ? position.glossaryQuery : "";
     let active = true;
     void tick().then(() => {
-      if (active) focusTarget(id, scroll);
+      if (!active) return;
+      if (position?.hash === location.hash) {
+        const origin = linksTo(position.href)[position.linkIndex];
+        (origin ?? target(id))?.focus({ preventScroll: true });
+        window.scrollTo(0, position.top);
+      } else {
+        focusTarget(id);
+      }
     });
     return () => { active = false; };
   });
@@ -36,24 +44,38 @@
     return page === "glossary" ? (anchor ? `term-${anchor}` : "learn-glossary") : anchor;
   }
 
-  function focusTarget(id: string | undefined, scroll: boolean) {
-    const element = (id && root.querySelector<HTMLElement>(`#${CSS.escape(id)}`))
+  function target(id?: string) {
+    return (id && root.querySelector<HTMLElement>(`#${CSS.escape(id)}`))
+      || (page === "glossary" && root.querySelector<HTMLElement>("#learn-glossary"))
       || root.querySelector<HTMLElement>("h1");
+  }
+
+  function focusTarget(id?: string) {
+    const element = target(id);
     element?.focus({ preventScroll: true });
-    if (!scroll) return;
-    if (id && element?.id === id) element.scrollIntoView();
+    if (element?.id) element.scrollIntoView();
     else window.scrollTo(0, 0);
+  }
+
+  function linksTo(href: string) {
+    return Array.from(root.querySelectorAll<HTMLAnchorElement>("a[href]"))
+      .filter((link) => link.getAttribute("href") === href);
   }
 
   function handleLink(event: MouseEvent) {
     if (event.defaultPrevented || event.button || event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
-    const href = event.target instanceof Element ? event.target.closest("a")?.getAttribute("href") : null;
-    if (!href || !(href === "#learn" || href.startsWith("#learn/"))) return;
+    const link = event.target instanceof Element ? event.target.closest("a") : null;
+    const href = link?.getAttribute("href");
+    if (!link || !href?.startsWith("#")) return;
     if (href === location.hash) {
       event.preventDefault();
-      focusTarget(targetFor(page, anchor), true);
-    } else {
-      clickedHash = href;
+      focusTarget(targetFor(page, anchor));
+    } else if (root.contains(link)) {
+      // The article may no longer be mounted when native history restores scrolling.
+      const position: ReadingPosition = {
+        hash: location.hash, href, linkIndex: linksTo(href).indexOf(link), top: window.scrollY, glossaryQuery,
+      };
+      history.replaceState({ ...history.state, learnPosition: position }, "");
     }
   }
 </script>
@@ -63,7 +85,7 @@
 <div class="learn" bind:this={root}>
   {#if page === "index" || page === "glossary"}
     <Index />
-    <Glossary anchor={page === "glossary" ? anchor : undefined} />
+    <Glossary anchor={page === "glossary" ? anchor : undefined} bind:query={glossaryQuery} />
     <nav class="v2-lesson__nav" aria-label={text.lessonNav}>
       <a class="v2-link" href="#library" rel="prev"><ChevronLeft size={14} aria-hidden="true" />Back to your library</a>
       <a class="v2-link" href={learnHref("dna")} rel="next">Start: DNA &amp; genomes<ChevronRight size={14} aria-hidden="true" /></a>
@@ -75,6 +97,7 @@
           <a class="v2-link v2-small" href={learnHref()}>{text.title}</a>
           <h1 tabindex="-1">{lesson.title}</h1>
           <p class="v2-head__sub">{lesson.intro}</p>
+          <p class="v2-small v2-muted">{text.exampleNote}</p>
         </div>
       </header>
       {#key page}
