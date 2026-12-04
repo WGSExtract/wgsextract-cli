@@ -139,7 +139,7 @@ button:disabled { cursor: not-allowed; }
 .computer-status .status { display: flex; gap: 6px; padding: 4px 8px; color: var(--c-text-3); }
 select { padding: 4px 8px; background: var(--c-surface); color: var(--c-text); border: 1px solid var(--c-border-strong); border-radius: var(--r-sm); }
 main { grid-area: content; container: main / inline-size; min-width: 0; overflow: auto; overscroll-behavior: contain; }
-main:focus-visible { outline-offset: -2px; }
+main:focus { outline: none; }
 .page {
   --page-width: var(--page-standard);
   --page-outset: calc(var(--v2-pad) + (100cqw - min(var(--page-width), 100cqw)) / 2);

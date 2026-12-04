@@ -206,8 +206,8 @@ test("#1992: a saved export reloads with its person, recorded formats and scoped
   let verified = sourceReceipt;
   await page.route("**/api/next/jobs/saved-export/outputs", (route) => route.fulfill({ json: {
     source: verified, folderReceipt: state === "available" ? "fixture-receipt" : undefined, files: [
-    { name: kitName, role: "combined_kit", receipt: "fixture-receipt", state },
-    { name: "kit_MyHeritage.csv.gz", role: "vendor_kit", format: "MyHeritage_V2", state: "available" },
+    { name: kitName, role: "combined_kit", receipt: "fixture-receipt", state, size_bytes: 240 },
+    { name: "kit_MyHeritage.csv.gz", role: "vendor_kit", format: "MyHeritage_V2", state: "available", size_bytes: 1 },
     { name: "not-a-kit_MyHeritage.txt", role: "diagnostics", state: "available" },
   ] } }));
   await page.route("**/api/next/jobs/saved-export/outputs/fixture-receipt/reveal",
@@ -228,6 +228,9 @@ test("#1992: a saved export reloads with its person, recorded formats and scoped
   await page.reload();
   await heading.waitFor();
   await page.getByText(/^2 DNA-test files saved locally/).waitFor();
+  const outputs = page.getByRole("region", { name: "Files made" });
+  await outputs.getByRole("listitem").filter({ hasText: kitName }).getByText(/\b240 bytes$/).waitFor();
+  await outputs.getByRole("listitem").filter({ hasText: "kit_MyHeritage.csv.gz" }).getByText(/\b1 byte$/).waitFor();
   assert.equal(reuseRequests, 0);
   const instructions = page.getByRole("region", { name: "What to do next" });
   await instructions.getByRole("heading", { name: "GEDmatch" }).waitFor();
