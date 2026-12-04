@@ -52,7 +52,7 @@
         <strong>{text.reviewCount(needsFix.length)}</strong>
         <span>{singleFix ? `${singleFix.name} · ${fileIssue(singleFix)}` : text.reviewFixHelp}</span>
       </div>
-      <button type="button" class="quiet next-action" onclick={() => review(needsFix)}>
+      <button type="button" class="ui-button" data-size="small" onclick={() => review(needsFix)}>
         {downloadSize ? `${text.reviewFix} · ${bytes(downloadSize)}` : text.reviewFix}
       </button>
       <button type="button" class="ui-button" data-kind="quiet" data-size="small" aria-expanded={details}
@@ -86,7 +86,7 @@
             <span class="tag">{file.tag}</span> <span class="filename">{file.name}</span>
             {#if file.location}<div class="library-path">{file.location}</div>{/if}
           </div>
-          <button type="button" class="quiet" aria-label={text.restoreNamed(file.name, file.location)}
+          <button type="button" class="ui-button" aria-label={text.restoreNamed(file.name, file.location)}
             onclick={() => restore?.(file)}>{text.restoreFile}</button>
         </li>
       {/each}

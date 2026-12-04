@@ -102,9 +102,9 @@
           <div class="person">
             <span class="avatar" aria-hidden="true">?</span>{text.unassigned}<small>{text.unassignedHelp}</small>
             {#if unlist && firstAssignable}
-              <div class="person-action"><a class="quiet next-action" href={assignHref(firstAssignable.id)}><User size={14} aria-hidden="true" />{text.choosePerson}</a></div>
+              <div class="person-action"><a class="ui-button" data-size="small" href={assignHref(firstAssignable.id)}><User size={14} aria-hidden="true" />{text.choosePerson}</a></div>
             {:else if unassigned.some(fileIssue)}
-              <div class="person-action"><button class="quiet next-action" type="button" onclick={() => review(unassigned.filter(fileIssue))}><Wrench size={14} aria-hidden="true" />{text.reviewFix}</button></div>
+              <div class="person-action"><button class="ui-button" data-size="small" type="button" onclick={() => review(unassigned.filter(fileIssue))}><Wrench size={14} aria-hidden="true" />{text.reviewFix}</button></div>
             {/if}
           </div>
         </th></tr>

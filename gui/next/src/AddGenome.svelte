@@ -3,6 +3,7 @@
   import { Plus, Upload } from "@lucide/svelte";
   import AddFilePicker from "./AddFilePicker.svelte";
   import AddIndex from "./AddIndex.svelte";
+  import Status from "./components/Status.svelte";
   import { LibraryError, register, sameBrowseFile, type BrowseEntry, type Registration } from "./library-edit.ts";
   import PersonSuggestions from "./PersonSuggestions.svelte";
   import { bytes } from "./jobs/format.ts";
@@ -280,7 +281,7 @@
               </div>
               {#if choice.personId !== skip}
                 {#if file && fileIssue(file)}
-                  <p class="repair-fact"><span class="pip" data-status="needs_fix"></span>{fileIssue(file)}</p>
+                  <p><Status tone="needs_fix">{fileIssue(file)}</Status></p>
                   {#if file.readiness?.index === "missing"}<p class="file-path">{text.indexHelp}</p>{/if}
                   {#if referenceIssue(file) && file.ref}<a href={referenceHref(file.ref)}>{text.referenceNeeded(file.ref)}</a>{/if}
                 {/if}
@@ -302,17 +303,19 @@
           {#if fixes.length}<span> · {text.thenReviewFixes(fixes)}</span>{/if}
           <small>{text.addSummary(added.length, wanted.length, skipped)}</small>
         </div>
-        {#if requiresReview || refreshFailed}
-          <button class="quiet" type="button" disabled={refreshing} onclick={refreshReview}>{text.refreshLibrary}</button>
-        {/if}
-        {#if wanted.length}
-          <a class="ui-button" data-kind="quiet" href={returnTo}>{text.cancel}</a>
-          <button class="ui-button" data-kind="primary" type="submit" disabled={!canSave}>
-            <Plus size={16} aria-hidden="true" />{saving ? text.adding : text.addCount(wanted.length)}
-          </button>
-        {:else}
-          <a class="quiet" href={returnTo}>{text.done}</a>
-        {/if}
+        <div class="review-actions">
+          {#if requiresReview || refreshFailed}
+            <button class="ui-button" type="button" disabled={refreshing} onclick={refreshReview}>{text.refreshLibrary}</button>
+          {/if}
+          {#if wanted.length}
+            <a class="ui-button" data-kind="quiet" href={returnTo}>{text.cancel}</a>
+            <button class="ui-button" data-kind="primary" type="submit" disabled={!canSave}>
+              <Plus size={16} aria-hidden="true" />{saving ? text.adding : text.addCount(wanted.length)}
+            </button>
+          {:else}
+            <a class="ui-button" href={returnTo}>{text.done}</a>
+          {/if}
+        </div>
       </div>
   </form>
 {/if}
@@ -334,8 +337,9 @@
   .review-section { margin-block: var(--section-gap); }
   .review-heading, .review-footer, .file-line, .assign { display: flex; align-items: center; flex-wrap: wrap; gap: .5rem 1rem; }
   .review-heading, .review-footer { justify-content: space-between; }
-  .confirmation-summary { margin-inline-end: auto; overflow-wrap: anywhere; min-width: 0; }
+  .confirmation-summary { flex: 1 1 min(100%, 22rem); overflow-wrap: anywhere; min-width: 0; }
   .confirmation-summary small { display: block; color: var(--c-text-2); }
+  .review-actions { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: .5rem; margin-inline-start: auto; }
   .review-facts { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 93px), 1fr)); gap: 6px 12px; margin: 8px 0; }
   .review-facts dt { color: var(--c-text-2); font-size: 12px; }
   .review-facts dd { margin: 0; font-weight: 650; }
@@ -344,7 +348,6 @@
   .review-list p { margin-block: .4rem; }
   .file-path { color: var(--c-text-2); font-size: .875rem; overflow-wrap: anywhere; }
   .file-line .file-path { margin-inline-start: auto; }
-  .repair-fact { display: flex; align-items: baseline; gap: 6px; }
   .assign { align-items: end; margin-block: .6rem; }
   label { display: grid; gap: .25rem; max-inline-size: 100%; }
   select, input { inline-size: min(100%, 16rem); min-block-size: var(--v2-h); }
