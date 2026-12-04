@@ -25,6 +25,7 @@ from wgsextract_cli.core.results import current_result, human_output, warn
 from wgsextract_cli.core.sidecar_permissions import apply_source_read_mode
 from wgsextract_cli.core.temp_directory import move_file, scratch_directory
 from wgsextract_cli.core.utils import (
+    MissingDependencyError,
     UsageError,
     WGSExtractError,
     popen,
@@ -34,13 +35,14 @@ from wgsextract_cli.core.utils import (
 from wgsextract_cli.core.variant_files import (
     ensure_vcf_indexed,
     indexed_vcf_publication,
+    is_tabix_order_error,
     publish_indexed_vcf,
     verify_paths_exist,
 )
 from wgsextract_cli.core.variant_index_paths import short_index_sibling
 from wgsextract_cli.core.variant_integrity import variant_end_problem
 from wgsextract_cli.core.vcf_input import is_gvcf
-from wgsextract_cli.core.vcf_repair import copy_conflict, copy_destination
+from wgsextract_cli.core.vcf_repair import UNSORTED_VCF, copy_conflict, copy_destination
 
 from .basic import require_vcf_input, vcf_input_handler
 from .prepare import input_compression
@@ -149,6 +151,17 @@ def _bgzf_output(vcf: Path, params: VcfBgzfParams) -> Path:
     return Path(single_output_path(vcf, params.output, params.outdir, name))
 
 
+def _bgzf_index_problem(error: Exception) -> str:
+    cause = error.__cause__ or error
+    if isinstance(cause, subprocess.CalledProcessError) and is_tabix_order_error(
+        cause.stderr
+    ):
+        return UNSORTED_VCF
+    if isinstance(error, MissingDependencyError):
+        return "Tabix is required to index the compressed copy."
+    return "Could not create an index for the compressed copy."
+
+
 def run_vcf_bgzf(params: VcfBgzfParams) -> None:
     verify_dependencies(["bgzip", "bcftools"])
     vcf = _input(params)
@@ -183,7 +196,12 @@ def run_vcf_bgzf(params: VcfBgzfParams) -> None:
         if params.new_copy:
             if problem := copy_conflict(final):
                 raise UsageError(problem)
-            ensure_vcf_indexed(staged)
+            try:
+                ensure_vcf_indexed(staged, display_name=vcf.name)
+            except (OSError, subprocess.SubprocessError, WGSExtractError) as error:
+                raise WGSExtractError(
+                    f"{_bgzf_index_problem(error)} No copy was published."
+                ) from None
             if file_generation(vcf) != generation:
                 raise WGSExtractError("The VCF changed while the copy was being made.")
             outputs, _ = indexed_vcf_publication(staged, final)
@@ -200,7 +218,7 @@ def run_vcf_bgzf(params: VcfBgzfParams) -> None:
         # A shared short index name is refused here, not downgraded below.
         stale = _owned_index_files(final)
         try:
-            ensure_vcf_indexed(staged)
+            ensure_vcf_indexed(staged, display_name=vcf.name)
             failure = None
         except (OSError, subprocess.SubprocessError, WGSExtractError) as e:
             failure = e
@@ -215,8 +233,7 @@ def run_vcf_bgzf(params: VcfBgzfParams) -> None:
             move_file(staged, final)
             warn(
                 "vcf_bgzf_unindexed",
-                f"{final.name} is BGZF but couldn't be indexed ({failure}); "
-                "'wgsextract vcf prepare' sorts and indexes it.",
+                f"{final.name} is BGZF but has no index. {_bgzf_index_problem(failure)}",
             )
 
     result.add_output(final, "bgzf_vcf")

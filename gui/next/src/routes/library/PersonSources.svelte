@@ -43,7 +43,7 @@
           {building ? text.beingMade : issue ?? (file.tag === "FASTQ" ? text.needsAligning : unverified ? text.checkBeforeUse : text.ready)}
         </Status>{/if}
         {#if unlist}
-          <FileActions files={group.files} label={group.name} {review} {unlist} />
+          <FileActions files={copy ? [...group.files, copy] : group.files} label={group.name} {review} {unlist} />
         {/if}
       </div>
       {#if openViewer && !building && viewerFormat(file.name)}

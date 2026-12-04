@@ -132,6 +132,46 @@ def test_1993_library_quick_copy_publishes_an_index_without_replacing_existing_f
         assert occupied.read_bytes() == before
 
 
+@pytest.mark.parametrize(
+    "tail",
+    [
+        "1\t1\t.\tA\tG\t.\tPASS\t.\n",
+        "2\t2\t.\tA\tG\t.\tPASS\t.\n1\t3\t.\tA\tG\t.\tPASS\t.\n",
+    ],
+    ids=["descending-position", "reopened-contig"],
+)
+def test_2109_unsorted_plain_vcfs_are_not_offered_for_quick_indexing(
+    tmp_path: Path, tail: str
+) -> None:
+    folder = tmp_path / "Sample"
+    folder.mkdir()
+    source = folder / "calls.vcf"
+    header = _SIMPLE_VCF.replace("#CHROM", "##contig=<ID=2,length=1000>\n#CHROM")
+    source.write_text(header + tail, encoding="utf-8")
+    endpoint = "/library?include_unlisted=1"
+    with _serve(tmp_path, [folder]) as client:
+        _, library = client.request("GET", endpoint)
+        [file] = library["people"][0]["files"]
+        assert "quick_compress" not in file["readiness"]
+        assert "isn't sorted by position" in file["readiness"]["index_blocker"]
+        status, response = client.request(
+            "POST",
+            "/estimate",
+            {
+                "op": "vcf/bgzf",
+                "params": {"input": str(source), "new_copy": True},
+            },
+        )
+        assert status == 400
+        assert "isn't sorted by position" in response["error"]["message"]
+        assert not source.with_suffix(".vcf.gz").exists()
+
+        source.write_text(_SIMPLE_VCF, encoding="utf-8")
+        _, library = client.request("GET", endpoint)
+        [file] = library["people"][0]["files"]
+        assert file["readiness"]["quick_compress"]
+
+
 def _readiness_bam(
     path: Path, *, sort: str = "coordinate", copies: int = 1, decoy: bool = False
 ) -> None:

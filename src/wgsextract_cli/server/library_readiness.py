@@ -33,6 +33,7 @@ from wgsextract_cli.core.vcf_repair import (
     copy_companions,
     copy_conflict,
     copy_destination,
+    copy_order_problem,
     probe_vcf_header,
 )
 
@@ -234,6 +235,8 @@ def add_readiness(
                 readiness["index_blocker"] = problem
             elif not os.access(destination.parent, os.W_OK):
                 readiness["index_blocker"] = "The file's folder isn't writable."
+            elif problem := copy_order_problem(path, stamp):
+                readiness["index_blocker"] = problem
             else:
                 readiness["quick_compress"] = True
         elif kind == "vcf" and not facts.indexable:

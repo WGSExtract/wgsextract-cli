@@ -10,13 +10,16 @@ from wgsextract_cli.core.vcf_repair import COPY_BYTES, copy_destination
 from .library import file_stamp
 from .transport import LibraryFile
 
+# Leave room for BGZF block overhead even when the input barely compresses.
+_COMPRESSED_BYTES = COPY_BYTES + (COPY_BYTES >> 6) + (64 << 10)
+
 
 @lru_cache(maxsize=256)
 def _same_contents(
     source: Path, copy: Path, source_stamp: tuple[int, ...], copy_stamp: tuple[int, ...]
 ) -> bool:
     remaining = source_stamp[2]
-    if not 0 < remaining <= COPY_BYTES:
+    if not (0 < remaining <= COPY_BYTES and 0 < copy_stamp[2] <= _COMPRESSED_BYTES):
         return False
     try:
         if (

@@ -3,6 +3,7 @@
 import os
 import re
 import zlib
+from functools import lru_cache
 from pathlib import Path
 from typing import NamedTuple
 
@@ -10,6 +11,7 @@ from .artifact_facts import HeaderLimit, _text_header
 
 COPY_BYTES = 16 << 20
 HEADER_BYTES = 16 << 20
+UNSORTED_VCF = "This VCF isn't sorted by position within contiguous contig blocks. Sort it before making an indexed copy."
 _COLUMNS = ["#CHROM", "POS", "ID", "REF", "ALT", "QUAL", "FILTER", "INFO"]
 
 
@@ -52,6 +54,44 @@ def probe_vcf_header(path: Path) -> VcfHeader:
 
 def copy_destination(path: Path) -> Path:
     return path.with_name(path.name + ".gz")
+
+
+@lru_cache(maxsize=256)
+def copy_order_problem(path: Path, _stamp: tuple[int, ...]) -> str | None:
+    seen: set[bytes] = set()
+    current: bytes | None = None
+    previous = 0
+    remaining = COPY_BYTES
+    try:
+        with path.open("rb") as stream:
+            while line := stream.readline(remaining + 1):
+                remaining -= len(line)
+                if remaining < 0:
+                    return "Quick compression is limited to 16 MiB of plain VCF."
+                if line.startswith(b"#") or not line.strip():
+                    continue
+                contig, _, rest = line.partition(b"\t")
+                position, separator, _ = rest.partition(b"\t")
+                if (
+                    not contig
+                    or not separator
+                    or not position.isdigit()
+                    or len(position) > 20
+                ):
+                    return "This VCF contains a record with an invalid position. Review it before making an indexed copy."
+                pos = int(position)
+                if contig != current:
+                    if contig in seen:
+                        return UNSORTED_VCF
+                    seen.add(contig)
+                    current, previous = contig, pos
+                elif pos < previous:
+                    return UNSORTED_VCF
+                else:
+                    previous = pos
+    except OSError:
+        return "The VCF could not be read to check its sort order."
+    return None
 
 
 def copy_companions(destination: Path) -> tuple[Path, ...]:

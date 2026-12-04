@@ -197,6 +197,7 @@ test("#1993: Library batch offers compressed copies and lists each linked pair o
     people: [{ id: "ada", name: "Ada", files: published ? [
       file("a", "calls.vcf", {}, "ac"), file("ac", "calls.vcf.gz", { index: "present" }),
       file("b", "other.vcf", {}, "bc"), file("bc", "other.vcf.gz", { index: "present" }), empty,
+      file("c", "already.vcf", {}, "cc"), file("cc", "already.vcf.gz", { index: "missing" }),
     ] : [a, b, empty] }],
     unassigned: [],
   } }));
@@ -219,11 +220,18 @@ test("#1993: Library batch offers compressed copies and lists each linked pair o
   const row = page.getByRole("row").filter({ has: page.getByText("calls.vcf", { exact: true }) });
   await row.getByRole("button", { name: "View calls.vcf.gz" }).waitFor();
   assert.equal(await page.getByRole("row").filter({ has: page.getByText("calls.vcf.gz", { exact: true }) }).count(), 0);
-  await page.getByText("1 file can’t be used yet", { exact: true }).waitFor();
+  await page.getByText("2 files can’t be used yet", { exact: true }).waitFor();
   await page.locator(".library-notice").getByRole("button", { name: "Review fix" }).click();
   const review = page.getByRole("dialog", { name: "Review fix" });
   await review.getByText("This file is empty (0 bytes).").waitFor();
   await review.getByRole("button", { name: "Hide from Library" }).waitFor();
+  await review.getByRole("button", { name: "Close" }).click();
+  await review.waitFor({ state: "detached" });
+  const grouped = page.getByRole("row").filter({ has: page.getByText("already.vcf", { exact: true }) });
+  await grouped.getByLabel("Actions for already.vcf").click();
+  await grouped.getByRole("button", { name: "Review fix" }).click();
+  await review.getByText("already.vcf.gz", { exact: true }).filter({ visible: true }).waitFor();
+  await review.getByRole("button", { name: "Review missing index…" }).waitFor();
 });
 
 test("#1993: tool output folders and failed receipts keep spaces around their separators", { timeout: 30_000 }, async (t) => {

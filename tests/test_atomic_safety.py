@@ -31,7 +31,12 @@ from wgsextract_cli.main import main
 @pytest.mark.skipif(os.name == "nt", reason="POSIX read permissions and umask")
 @pytest.mark.parametrize(
     "source_mode,mask,expected",
-    [(0o644, 0o022, 0o644), (0o644, 0o077, 0o600), (0o640, 0o022, 0o640)],
+    [
+        (0o644, 0o022, 0o644),
+        (0o644, 0o002, 0o644),
+        (0o644, 0o077, 0o600),
+        (0o640, 0o022, 0o640),
+    ],
 )
 def test_1993_new_indexes_and_bgzf_copies_keep_source_read_permissions(
     tmp_path: Path, source_mode: int, mask: int, expected: int

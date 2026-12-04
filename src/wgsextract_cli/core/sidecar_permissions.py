@@ -21,4 +21,4 @@ def apply_source_read_mode(output: PathInput, source: PathInput) -> None:
             normal_mode = stat.S_IMODE(os.fstat(fd).st_mode)
         finally:
             os.close(fd)
-    output.chmod(normal_mode & (0o222 | allowed_reads))
+    output.chmod(normal_mode & (0o200 | allowed_reads))

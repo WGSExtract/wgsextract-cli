@@ -103,7 +103,7 @@ def is_tabix_order_error(stderr: str | None) -> bool:
     )
 
 
-def ensure_vcf_indexed(vcf_path: PathInput) -> None:
+def ensure_vcf_indexed(vcf_path: PathInput, *, display_name: str | None = None) -> None:
     """Create an index when missing, or refresh all sidecars if any look stale."""
     vcf = Path(vcf_path)
     if vcf.suffix.lower() not in {".gz", ".bgz"}:
@@ -145,7 +145,7 @@ def ensure_vcf_indexed(vcf_path: PathInput) -> None:
     tabix = get_tool_path("tabix")
     if tabix is None:
         raise MissingDependencyError("tabix dependency is required to index VCF files.")
-    logging.info(LOG_MESSAGES["vcf_indexing"].format(path=vcf_path))
+    logging.info(LOG_MESSAGES["vcf_indexing"].format(path=display_name or vcf_path))
     try:
         with tempfile.TemporaryDirectory(prefix=".wgse-", dir=vcf.parent) as stage:
             staged_vcf = Path(stage, "input.vcf.gz")
@@ -165,7 +165,9 @@ def ensure_vcf_indexed(vcf_path: PathInput) -> None:
                 index.suffix == ".csi" for index in destinations
             )
             if need_csi:
-                run_command([tabix, "-f", "-C", "-p", "vcf", staged_vcf])
+                run_command(
+                    [tabix, "-f", "-C", "-p", "vcf", staged_vcf], capture_output=True
+                )
             if file_generation(vcf) != generation:
                 raise WGSExtractError(f"VCF changed while indexing {vcf}; retry.")
             published: dict[Path, os.stat_result] = {}
@@ -259,7 +261,7 @@ def publish_indexed_vcf(
     # Let the indexer see restrictions the publisher will preserve.
     if final.is_file():
         staged.chmod(staged.stat().st_mode & final.stat().st_mode & 0o777)
-    ensure_vcf_indexed(staged)
+    ensure_vcf_indexed(staged, display_name=final.name)
     if verify is not None:
         verify(staged)
     outputs, obsolete = indexed_vcf_publication(staged, final)

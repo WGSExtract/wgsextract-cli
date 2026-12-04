@@ -57,7 +57,7 @@
             {building ? `${text.beingMade}${fraction === undefined ? "" : ` · ${percent(fraction)}`}` : issue ?? (fastq ? text.needsAligning : unverified ? text.checkBeforeUse : text.ready)}
           </Status>{/if}
           {#if unlist}
-            <FileActions files={group.files} label={group.name} assign={!person && !paired} {review} {unlist} />
+            <FileActions files={copy ? [...group.files, copy] : group.files} label={group.name} assign={!person && !paired} {review} {unlist} />
           {/if}
         </div>
         {#if building}<progress aria-label={text.progress(file.name)} max="1" value={fraction}></progress>{/if}

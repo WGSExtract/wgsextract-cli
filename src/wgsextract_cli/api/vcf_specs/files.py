@@ -113,10 +113,12 @@ class VcfBgzfParams(_VcfFileParams):
     def preflight(self) -> None:
         import os
 
+        from wgsextract_cli.core.paths import file_generation
         from wgsextract_cli.core.vcf_repair import (
             COPY_BYTES,
             copy_conflict,
             copy_destination,
+            copy_order_problem,
             probe_vcf_header,
         )
 
@@ -145,6 +147,8 @@ class VcfBgzfParams(_VcfFileParams):
             raise UsageError(
                 header.problem or "Quick compression needs a plain-text VCF."
             )
+        if problem := copy_order_problem(source, file_generation(source)):
+            raise UsageError(problem)
 
     def write_folders(self) -> Iterator[Path]:
         if self.new_copy and (source := self.vcf_input or self.input):
