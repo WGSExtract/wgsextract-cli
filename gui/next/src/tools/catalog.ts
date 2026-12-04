@@ -30,7 +30,7 @@ export const catalog: readonly ToolLink[] = [
   { slug: "coverage", label: "Detailed Coverage", ops: ["info/calculate-coverage"], group: "Quality", keywords: "depth breadth bins targets bed" },
   { slug: "deepvariant", label: "DeepVariant", ops: ["vcf/deepvariant"], group: "Call variants", keywords: "google deep learning" },
   { slug: "diploid-consensus", label: "Diploid consensus FASTA (.dfna)", ops: ["raw/to-fasta", "raw/from-fasta"], group: "Extract" },
-  { slug: "file-info", label: "File info & reference", ops: ["info", "bam/identify"], group: "Quality", keywords: "identify integrity header md5" },
+  { slug: "file-info", label: "File info & reference", ops: ["info", "bam/identify", "fastq/info", "vcf/info", "info/chip"], group: "Quality", keywords: "identify integrity header md5" },
   { slug: "filter-vcf", label: "Filter variants", ops: ["vcf/filter"], group: "Annotate" },
   { slug: "freebayes", label: "FreeBayes", ops: ["vcf/freebayes"], group: "Call variants", keywords: "haplotype bayesian" },
   { slug: "gatk", label: "GATK HaplotypeCaller", ops: ["vcf/gatk"], group: "Call variants", keywords: "broad java" },
@@ -60,7 +60,7 @@ export const catalog: readonly ToolLink[] = [
   { slug: "sample-facts", label: "Sample facts", ops: ["sample/show", "sample/set", "sample/unset"], group: "Files", keywords: "overrides sex platform workspace" },
   { slug: "scores", label: "Frequencies and scores", ops: ["vcf/gnomad", "vcf/revel", "vcf/alphamissense", "vcf/cadd", "vcf/spliceai", "vcf/gerp", "vcf/phylop"], group: "Annotate" },
   { slug: "sign-verify", label: "Checksums & signatures", ops: ["sign/create", "sign/verify"], group: "Files", keywords: "sha256 sign verify integrity" },
-  { slug: "sort-index", label: "Sort & index", ops: ["bam/sort", "bam/unsort", "bam/index", "bam/unindex"], group: "Files" },
+  { slug: "sort-index", label: "Sort & index", ops: ["bam/sort", "bam/index", "bam/unsort", "bam/unindex", "vcf/index", "vcf/bgzf"], group: "Files" },
   { slug: "structural-variants", label: "Structural variants", ops: ["vcf/sv"], group: "Call variants", keywords: "delly sniffles pbsv large deletions" },
   { slug: "sv-frequency", label: "Structural-variant frequencies", ops: ["vcf/sv-freq"], group: "Annotate" },
   { slug: "trio", label: "Family trio", ops: ["vcf/trio"], group: "Call variants", keywords: "de novo recessive compound heterozygous parents" },
@@ -73,3 +73,50 @@ export const catalog: readonly ToolLink[] = [
   { slug: "y-haplogroup", label: "Y haplogroup", ops: ["lineage/y-haplogroup"], group: "Lineage", keywords: "yleaf yfull ftdna isogg paternal" },
   { slug: "y-str", label: "Y-STR markers", ops: ["lineage/y-str"], group: "Lineage", keywords: "ftdna yseq y-111 surname" },
 ];
+
+export const groupOrder = ["Files", "Align", "Long reads", "Call variants", "Quality", "Annotate", "Reports", "Extract", "Lineage"];
+const pageOrder: Record<string, string[]> = {
+  Files: ["convert-format", "sort-index", "merge-reads", "repair-ftdna", "sample-facts", "sign-verify", "merge-vcf"],
+  "Call variants": ["call-variants", "deepvariant", "gatk", "freebayes", "clair3", "structural-variants", "cnv", "phase", "trio", "impute"],
+  Quality: ["coverage", "read-quality", "contamination", "relatedness", "vcf-quality", "gene", "file-info", "coverage-sample", "chip-info", "multiqc", "callability"],
+  Annotate: ["vep", "clinvar", "scores", "variant-table", "pharmacogenomics", "typing", "filter-vcf", "annotate-vcf", "annotation-chain", "research-acmg", "pharmgkb", "sv-frequency"],
+  Reports: ["report", "pgs", "methylation", "comprehensive", "batch-file", "panel-audit"],
+  Extract: ["region", "mtdna", "y-chromosome", "unmapped", "microarray", "read-subset", "chromosome-set", "consensus", "diploid-consensus"],
+  Lineage: ["y-haplogroup", "mt-haplogroup", "y-str", "ancestry-proportions"],
+};
+
+export function linksInGroup(group: string, links: readonly ToolLink[]) {
+  const order = pageOrder[group];
+  const rank = (slug: string) => {
+    const index = order?.indexOf(slug) ?? -1;
+    return index < 0 ? Infinity : index;
+  };
+  return links.filter((item) => item.group === group).sort((a, b) => rank(a.slug) - rank(b.slug));
+}
+
+export const pilotCopy: Record<string, { summary: string; explanation: string }> = {
+  align: {
+    summary: "Map raw reads to a reference genome and write a BAM or CRAM. Your FASTQ files stay as they are.",
+    explanation: "Use Read 2 for paired-end data. For single-end reads, leave it blank. A CRAM needs the exact reference to open again.",
+  },
+  "file-info": {
+    summary: "Identify a file’s format, reference and available sequencing facts.",
+    explanation: "Pick the inspection that matches the file type. A header can identify a reference build, but it does not prove that the entire file is intact.",
+  },
+  "variant-table": {
+    summary: "Export called variants as a table you can search by gene, rsID or region.",
+    explanation: "The table has one row per alternate allele. It reflects the calls and annotations in the input; it does not establish a diagnosis.",
+  },
+  report: {
+    summary: "Collect the results already saved for a sample into a personal report.",
+    explanation: "Choose a named VCF or a sample workspace. If the file does not identify one sample, enter the sample name in More options. An empty report section is not a negative finding.",
+  },
+};
+
+export const operationLabels: Record<string, string> = {
+  info: "Alignment file facts", "bam/identify": "Identify an alignment’s reference",
+  "fastq/info": "FASTQ file facts", "vcf/info": "Variant file facts", "info/chip": "DNA-test chip facts",
+  "bam/sort": "Coordinate-sort and index", "bam/index": "Index BAM or CRAM",
+  "bam/unsort": "Make an unsorted copy", "bam/unindex": "Remove alignment index",
+  "vcf/index": "Index VCF or BCF", "vcf/bgzf": "Compress VCF with BGZF",
+};

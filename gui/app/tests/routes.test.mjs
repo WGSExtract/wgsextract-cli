@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import { EventEmitter, once } from "node:events";
-import { cp, mkdir, mkdtemp, readFile, rename, rm, symlink, unlink, writeFile } from "node:fs/promises";
+import { cp, mkdir, mkdtemp, readFile, realpath, rename, rm, symlink, unlink, writeFile } from "node:fs/promises";
 import { createServer, request as httpRequest } from "node:http";
 import { connect } from "node:net";
 import { tmpdir } from "node:os";
@@ -319,6 +319,55 @@ async function bridgeServer(t, upstreamHandler) {
   }, { fresh: true });
   return { ...app, address };
 }
+
+test("#1992: the Tools folder picker only resolves entries from the CLI's explicit allowed roots", async (t) => {
+  const allowed = path.resolve("fixtures", "allowed");
+  const root = createHash("sha256").update(allowed).digest("hex");
+  const { baseURL } = await bridgeServer(t, (request, response) => {
+    const url = new URL(request.url, "http://localhost");
+    const body = url.pathname === "/v1" ? { allowed_paths: [allowed] } : {
+      entries: [
+        { root, path: "sub/read.fq", name: "read.fq", kind: "FASTQ" },
+        { root, path: "../outside.fq", name: "outside.fq", kind: "FASTQ" },
+        { root: "unknown", path: "other.fq", name: "other.fq", kind: "FASTQ" },
+      ], truncated: false,
+    };
+    response.writeHead(200, { "content-type": "application/json" }).end(JSON.stringify(body));
+  });
+  const query = new URLSearchParams({ picker: "1", root, path: "sub" });
+  const result = await apiFetch(baseURL, `/v1/browse?${query}`);
+  assert.equal(result.status, 200);
+  const listing = await result.json();
+  assert.equal(listing.folder, path.join(allowed, "sub"));
+  assert.deepEqual(listing.entries.map(({ absolute }) => absolute), [path.join(allowed, "sub", "read.fq")]);
+});
+
+test("#1992: tool readers reject naked paths, the wrong job, and a changed saved artifact", async (t) => {
+  const temp = await mkdtemp(path.join(tmpdir(), "tool-reader-"));
+  t.after(() => rm(temp, { recursive: true, force: true }));
+  const root = await realpath(temp);
+  const artifact = path.join(root, "fixture_variants.tsv");
+  const fixture = "chrom\tpos\nchr1\t2\n";
+  await writeFile(artifact, fixture);
+  const { baseURL } = await bridgeServer(t, (request, response) => {
+    const url = new URL(request.url, "http://localhost");
+    const id = url.pathname.split("/").at(-1);
+    const body = url.pathname === "/v1" ? { allowed_paths: [root] } : url.pathname === "/v1/variants" ? {
+      rows: [{ chrom: "chr1", pos: 2 }],
+    } : {
+      id, op: id === "other" ? "info" : "vcf/table", status: "succeeded",
+      result: { outputs: [{ path: artifact, exists: true, role: "variant_table", size_bytes: fixture.length }] },
+    };
+    response.writeHead(200, { "content-type": "application/json" }).end(JSON.stringify(body));
+  });
+  const reader = "/v1/jobs/example/variants";
+  assert.equal((await apiFetch(baseURL, `/v1/variants?${new URLSearchParams({ path: artifact })}`)).status, 404);
+  assert.equal((await apiFetch(baseURL, `${reader}?path=arbitrary`)).status, 400);
+  assert.equal((await apiFetch(baseURL, "/v1/jobs/other/variants")).status, 404);
+  assert.deepEqual(await (await apiFetch(baseURL, reader)).json(), { rows: [{ chrom: "chr1", pos: 2 }] });
+  await writeFile(artifact, "changed");
+  assert.equal((await apiFetch(baseURL, reader)).status, 409);
+});
 
 test("#2053: the desktop forwards only the authenticated alternate-output route and keeps its job ID", async (t) => {
   const { baseURL } = await bridgeServer(t, async (request, response) => {

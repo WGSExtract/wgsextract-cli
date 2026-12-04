@@ -1,23 +1,37 @@
 <script lang="ts">
-  import { onMount } from "svelte";
-  import { Search } from "@lucide/svelte";
+  import { onMount, tick } from "svelte";
+  import { ChevronDown, Search } from "@lucide/svelte";
   import ToolForm from "./ToolForm.svelte";
+  import JobReceipt from "./JobReceipt.svelte";
   import { readOperations, type Operation } from "./api.ts";
-  import { catalog } from "./catalog.ts";
+  import { catalog, groupOrder, linksInGroup, operationLabels } from "./catalog.ts";
+  import { libraryChoices, sourceFormats } from "./context.ts";
+  import { readLibrary, type Library } from "../library.ts";
+  import { desktopToken } from "../references/api.ts";
+  import "./tools.css";
 
   let { route }: { route: string } = $props();
   const [initial] = catalog;
-  const groupOrder = ["Align", "Extract", "Call variants", "Annotate", "Lineage", "Quality", "Files", "Long reads", "Reports"];
   let operations = $state<Operation[]>();
+  let library = $state<Library>();
   let failure = $state(false);
   let search = $state("");
+  let expanded = $state(false);
+  let list: HTMLDivElement;
   const scope = new AbortController();
   const slug = $derived(route.split("?")[0].split("/")[1]);
   const tool = $derived(slug ? catalog.find((item) => item.slug === slug) : initial);
   const available = $derived(new Map(operations?.map((op) => [op.op, op])));
   const offered = $derived(tool?.ops.filter((op) => available.has(op)) ?? []);
-  const preferred = $derived(new URLSearchParams(route.split("?")[1]).get("op"));
-  const selected = $derived(preferred === null ? offered[0] : offered.find((name) => name === preferred));
+  const query = $derived(new URLSearchParams(route.split("?")[1]));
+  const preferred = $derived(query.get("op"));
+  const person = $derived(query.get("person"));
+  const file = $derived(query.get("file"));
+  const receipt = $derived(query.get("receipt"));
+  const librarySource = $derived(libraryChoices(library, person).find((item) => item.file.id === file));
+  const inspection = $derived(tool?.slug === "file-info" && librarySource
+    ? offered.find((op) => sourceFormats(op, "input").includes(librarySource.file.tag.toUpperCase())) : undefined);
+  const selected = $derived(preferred === null ? inspection ?? offered[0] : offered.find((name) => name === preferred));
   const filtered = $derived(catalog.filter((item) =>
     [item.label, item.group, item.keywords ?? "", ...item.ops].some((value) => value.toLowerCase().includes(search.trim().toLowerCase()))));
 
@@ -29,7 +43,29 @@
 
   onMount(() => {
     void load();
+    // The local inventory includes locations; the preview's redacted inventory does not.
+    void readLibrary(scope.signal, !!desktopToken()).then((value) => { if (value) library = value; }).catch(() => {});
     return () => scope.abort();
+  });
+
+  function toolRoute(slug: string, op?: string) {
+    const params = new URLSearchParams();
+    if (op) params.set("op", op);
+    if (person) params.set("person", person);
+    if (file) params.set("file", file);
+    return `#tools/${slug}${params.size ? `?${params}` : ""}`;
+  }
+
+  $effect(() => {
+    const current = tool?.slug;
+    if (!current) return;
+    void tick().then(() => {
+      const active = list?.querySelector<HTMLAnchorElement>('[aria-current="page"]');
+      if (!active || !list.clientHeight) return;
+      const box = list.getBoundingClientRect();
+      const item = active.getBoundingClientRect();
+      if (item.top < box.top || item.bottom > box.bottom) list.scrollTop += item.top - box.top - list.clientHeight / 3;
+    });
   });
 </script>
 
@@ -41,47 +77,61 @@
 </header>
 
 <div class="catalog-layout">
-  <nav aria-label="Tool catalog">
-    <label class="search"><Search size={16} aria-hidden="true" />
-      <input type="search" aria-label="Find a tool" placeholder="Find a tool…" bind:value={search}>
-    </label>
-    {#if !filtered.length}<p>No tools match this search.</p>{/if}
-    {#each groupOrder as group (group)}
-      {@const links = filtered.filter((item) => item.group === group)}
-      {#if links.length}
-        <h2>{group}</h2>
-        <ul>
-          {#each links as item (item.slug)}
-            <li><a href={`#tools/${item.slug}`} aria-current={tool?.slug === item.slug ? "page" : undefined}>{item.label}</a></li>
-          {/each}
-        </ul>
-      {/if}
-    {/each}
+  <nav aria-label="Tool catalog" class:expanded>
+    <button type="button" class="tool-button catalog-toggle" aria-expanded={expanded} aria-controls="tool-catalog" onclick={() => expanded = !expanded}>
+      <span>Tool: <strong>{tool?.label ?? "None selected"}</strong></span> Change <ChevronDown size={16} aria-hidden="true" />
+    </button>
+    <div id="tool-catalog">
+      <label class="search"><Search size={16} aria-hidden="true" />
+        <input type="search" aria-label="Find a tool" placeholder="Filter tools" bind:value={search}>
+      </label>
+      <div class="catalog-links" bind:this={list}>
+        {#if !filtered.length}<p>No tools match this search.</p>{/if}
+        {#each groupOrder as group (group)}
+          {@const links = linksInGroup(group, filtered)}
+          {#if links.length}
+            <h2 class:current={tool?.group === group}>{group}</h2>
+            <ul>
+              {#each links as item (item.slug)}
+                <li><a href={toolRoute(item.slug)} aria-current={tool?.slug === item.slug ? "page" : undefined}
+                  onclick={() => { expanded = false; search = ""; }}>{item.label}</a></li>
+              {/each}
+            </ul>
+          {/if}
+        {/each}
+      </div>
+    </div>
   </nav>
   <article>
     {#if tool}
       <h2>{tool.label}</h2>
       {#if failure}
         <p role="alert">Could not reach the operation catalog.</p>
-        <button type="button" onclick={load}>Try again</button>
+        <button type="button" class="tool-button" onclick={load}>Try again</button>
       {:else if !operations}
         <p role="status">Loading the operation catalog…</p>
       {:else if !selected}
-        <p>This tool is not available on the connected server. Use Classic or update the server.</p>
-        {#if offered.length}<a href={`#tools/${tool.slug}`}>Choose an available operation</a>{/if}
+        <p>{preferred ? `The connected server does not offer ${preferred} for this tool.` : `The connected server does not offer ${tool.ops.join(" or ")}.`}</p>
+        {#if offered.length}<a href={toolRoute(tool.slug)}>Choose an available operation</a>
+        {:else}<p>Try Classic or update the CLI.</p>{/if}
+      {:else if receipt !== null}
+        <a class="back" href={toolRoute(tool.slug, selected)}>Back to tool options</a>
+        {#if /^[A-Za-z0-9-]{1,64}$/.test(receipt)}
+          {#key route}<JobReceipt id={receipt} op={selected} reader />{/key}
+        {:else}<p role="alert">This is not a valid job receipt.</p>{/if}
       {:else}
         {#if tool.ops.length > 1}
           <label class="operation">Operation
-            <select value={selected} onchange={(event) => {
-              location.hash = `tools/${tool.slug}?op=${encodeURIComponent(event.currentTarget.value)}`;
+            <select class="tool-input" value={selected} onchange={(event) => {
+              location.hash = toolRoute(tool.slug, event.currentTarget.value);
             }}>
               {#each tool.ops as op (op)}
-                <option value={op} disabled={!available.has(op)}>{op}{available.has(op) ? "" : " (not available)"}</option>
+                <option value={op} disabled={!available.has(op)}>{operationLabels[op] ?? op}{available.has(op) ? "" : " (not available)"}</option>
               {/each}
             </select>
           </label>
         {/if}
-        {#key selected}<ToolForm op={selected} />{/key}
+        {#key `${route}/${selected}`}<ToolForm op={selected} slug={tool.slug} {library} {person} {file} repair={query.get("repair")} />{/key}
       {/if}
     {:else}
       <h2>Tool not found</h2>
@@ -91,23 +141,33 @@
 </div>
 
 <style>
-  .catalog-layout { display: grid; grid-template-columns: minmax(185px, 220px) minmax(0, 1fr); align-items: start; gap: 18px; }
-  nav, article { background: var(--c-surface); border: 1px solid var(--c-border); border-radius: var(--v2-r); }
-  nav { padding: 10px; max-height: calc(100dvh - 166px); overflow: auto; position: sticky; top: 10px; }
-  .search { display: flex; align-items: center; gap: 6px; border: 1px solid var(--c-border-strong); border-radius: var(--v2-r); padding-inline: 8px; }
+  .heading { margin-bottom: 25px; }
+  .heading p { max-width: 67ch; }
+  .catalog-layout { display: grid; grid-template-columns: minmax(180px, 214px) minmax(0, 1fr); align-items: start; gap: clamp(20px, 3vw, 38px); }
+  nav { position: sticky; top: 12px; }
+  .catalog-links { max-height: calc(100dvh - 230px); overflow: auto; }
+  .catalog-toggle { display: none; }
+  .search { display: flex; align-items: center; gap: 6px; background: var(--c-surface); border: 1px solid var(--c-border-strong); border-radius: var(--v2-r); padding-inline: 8px; }
   .search :focus-visible { outline-offset: -2px; }
   input { flex: 1; min-width: 0; min-height: var(--v2-h); color: var(--c-text); font: inherit; border: 0; background: transparent; }
-  nav h2 { font-size: 12px; color: var(--c-text-3); padding: 0 8px; margin: 14px 0 4px; }
+  nav h2 { font-size: 12px; color: var(--c-text-3); margin: 14px 0 4px; }
+  nav h2.current { color: var(--c-primary); }
   ul { list-style: none; margin: 0; padding: 0; }
-  li a { display: block; padding: 5px 8px; border-radius: var(--v2-r); text-decoration: none; }
+  li a { display: block; padding: 5px 10px; border-radius: var(--v2-r); text-decoration: none; color: var(--c-text-2); }
+  li a:focus-visible { outline-offset: -2px; }
   li a:hover { background: var(--c-surface-2); }
   li a[aria-current="page"] { color: var(--c-primary-soft-text); background: var(--c-primary-soft); font-weight: 650; }
-  article { padding: 16px; }
-  article h2 { margin: 0 0 8px; letter-spacing: -.02em; }
+  article { min-width: 0; }
+  article h2 { margin: 0 0 7px; letter-spacing: -.02em; font-size: 21px; }
   .operation { display: flex; gap: 8px; align-items: center; font-weight: 600; margin-bottom: 12px; }
   .operation select { min-width: 0; max-width: 100%; }
-  @media (max-width: 750px) {
+  @media (max-width: 850px) {
     .catalog-layout { grid-template-columns: minmax(0, 1fr); }
-    nav { position: static; max-height: 230px; }
+    nav { position: static; }
+    .catalog-toggle { display: flex; width: 100%; }
+    .catalog-toggle span { margin-right: auto; }
+    nav:not(.expanded) #tool-catalog { display: none; }
+    #tool-catalog { margin-top: 8px; }
+    .catalog-links { max-height: 245px; }
   }
 </style>

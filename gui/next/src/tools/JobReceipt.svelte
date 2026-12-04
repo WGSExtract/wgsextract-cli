@@ -1,17 +1,30 @@
 <script lang="ts">
   import { onMount } from "svelte";
+  import { ArrowRight } from "@lucide/svelte";
   import { lookupJob } from "./api.ts";
+  import ArtifactReader from "./ArtifactReader.svelte";
+  import { formatValue, humanKey } from "./result-values.ts";
 
-  let { id }: { id: string } = $props();
+  let { id, op, reader = false }: { id: string; op: string; reader?: boolean } = $props();
   let job = $state<Awaited<ReturnType<typeof lookupJob>>>();
   let loadState = $state<"loading" | "failure" | "ready">("loading");
   const scope = new AbortController();
+  let timer: ReturnType<typeof setTimeout>;
+  const resultKind = $derived(op === "vcf/table" ? "variants" : op === "report" ? "report" : undefined);
+  const inspect = $derived(["info", "bam/identify", "fastq/info", "vcf/info", "info/chip"].includes(op));
+  const facts = $derived(Object.entries({ ...job?.result?.metrics, ...job?.result?.details })
+    .filter(([, value]) => value == null || ["string", "number", "boolean"].includes(typeof value)));
 
   async function load() {
-    loadState = "loading";
     try {
       job = await lookupJob(id, scope.signal);
+      if (job.op !== op) {
+        job = undefined;
+        loadState = "failure";
+        return;
+      }
       loadState = "ready";
+      if (!scope.signal.aborted && ["queued", "running", "cancelling"].includes(job.status)) timer = setTimeout(load, 1500);
     } catch {
       if (!scope.signal.aborted) loadState = "failure";
     }
@@ -19,18 +32,42 @@
 
   onMount(() => {
     void load();
-    return () => scope.abort();
+    return () => { scope.abort(); clearTimeout(timer); };
   });
 </script>
 
-<a href="#tools">All tools</a>
-<h1>Job status</h1>
-<p>Job ID: <code>{id}</code></p>
-{#if loadState === "loading"}
-  <p role="status">Reading job status…</p>
-{:else if loadState === "failure"}
-  <p role="alert">Could not read this job from the server.</p>
-{:else if job}
-  <p role="status"><strong>{job.op}</strong> · {job.status}</p>
-{/if}
-<button type="button" disabled={loadState === "loading"} onclick={load}>Refresh status</button>
+<section class="sheet tool-receipt" aria-label="Job receipt">
+  <h3>{job?.status === "succeeded" ? "Result saved" : "Job receipt"}</h3>
+  {#if loadState === "loading"}
+    <p role="status">Reading job status…</p>
+  {:else if loadState === "failure"}
+    <p role="alert">This job receipt is unavailable or belongs to another operation.</p>
+    <button class="tool-button" type="button" onclick={load}>Refresh status</button>
+  {:else if job}
+    <p role="status">{humanKey(job.status)}{#if job.error?.message} · {job.error.message}{/if}</p>
+  {/if}
+  <a class="primary" href={`#jobs/${encodeURIComponent(id)}`}>View job <ArrowRight size={16} aria-hidden="true" /></a>
+  {#if reader && job?.status === "succeeded"}
+    {#if resultKind}
+      <ArtifactReader {id} kind={resultKind} />
+    {:else if inspect}
+      <h4>File facts</h4>
+      {#if facts.length}
+        <dl>{#each facts as [key, value] (key)}<div><dt>{humanKey(key)}</dt><dd>{formatValue(value)}</dd></div>{/each}</dl>
+      {:else}<p>No summary facts reported.</p>{/if}
+      {#if job.result?.details}
+        <details class="tool-disclosure"><summary>All reported details</summary><pre>{JSON.stringify(job.result.details, null, 2)}</pre></details>
+      {/if}
+    {/if}
+  {/if}
+</section>
+
+<style>
+  .tool-receipt { padding: 14px; margin: 12px 0; }
+  h3, h4 { margin: 0; }
+  h4 { margin-top: 14px; }
+  dl { display: grid; grid-template-columns: repeat(auto-fit, minmax(128px, 1fr)); gap: 12px; }
+  dt { color: var(--c-text-3); font-size: 12px; }
+  dd { margin: 0; overflow-wrap: anywhere; }
+  pre { font-size: 12px; overflow: auto; }
+</style>
