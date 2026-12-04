@@ -745,7 +745,13 @@ test("#1992: library exposes readiness and person pages show only known results"
   assert.equal(await result.getAttribute("href"), "#jobs/export-fixture");
   assert.equal(await page.getByRole("link", { name: "DNA-test files ready" }).getAttribute("href"), "#jobs/export-fixture");
   assert.equal(await sourceCard.getByRole("link", { name: "reference" }).getAttribute("href"), "#learn/glossary/reference");
-  await sourceCard.getByRole("link", { name: "CRAM", exact: true }).click();
+  const cram = sourceCard.getByRole("link", { name: "CRAM", exact: true });
+  await cram.focus();
+  const definition = sourceCard.getByRole("tooltip");
+  await definition.waitFor();
+  assert.ok(await definition.evaluate((bubble) => bubble.scrollWidth <= bubble.clientWidth),
+    "The CRAM definition fits inside the tooltip even though the file tag does not wrap");
+  await cram.click();
   await page.getByRole("heading", { name: "Glossary", exact: true }).waitFor();
   assert.equal(new URL(page.url()).hash, "#learn/glossary/cram");
   await page.goBack();

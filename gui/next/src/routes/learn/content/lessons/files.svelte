@@ -4,7 +4,7 @@
   import TermLink from "../../TermLink.svelte";
 </script>
 
-<figure data-diagram="file-journey" class="v2-diagram">
+<figure data-diagram="file-journey" class="v2-section v2-diagram">
     <svg viewBox="0 0 360 620" width="360" height="620" class="dg-narrow" role="img" aria-labelledby="v2-diagram-5-title" aria-describedby="v2-diagram-5-desc" focusable="false">
       <title id="v2-diagram-5-title">From reads to an interpreted report</title>
       <desc id="v2-diagram-5-desc">Compressed FASTQ files (~30–100 GB for a 30× short-read human genome) store read sequences and base qualities before alignment. Alignment writes a BAM (~60–100 GB) or CRAM (tens of GB) that keeps the reads and adds reference positions; decoding a CRAM later requires the exact reference it was built against. Variant calling writes a compressed VCF (hundreds of MB) of called genotypes and quality scores without the underlying reads, and annotation summarises selected findings in a report. File sizes vary with depth and compression.</desc>
@@ -91,7 +91,7 @@
       <text x="18" y="311" class="dg-muted">Keep read evidence: some pipelines reduce quality detail.</text>
       <text x="18" y="332" class="dg-muted">Use the same reference build throughout.</text>
     </svg>
-    <figcaption>Original reads hold the full evidence if you reanalyse later; keep them when storage allows.</figcaption>
+    <figcaption><strong>Illustration.</strong> Original reads hold the full evidence if you reanalyse later; keep them when storage allows.</figcaption>
   </figure>
   <section class="v2-section" id="fastq" tabindex="-1">
     <SectionHeading anchor="fastq" title="FASTQ: unplaced reads straight from the sequencer" />
@@ -139,7 +139,7 @@
   </section>
   <aside class="v2-sheet v2-sheet__pad v2-section" id="try-it" tabindex="-1">
     <SectionHeading anchor="try-it" title="Try it" />
-    <p>Open <a class="v2-link" href="#convert">Convert</a> to see which formats you can make from a BAM or <TermLink term="cram" />, or open <a class="v2-link" href="#tools/call-variants">Variant calling</a> to inspect caller inputs.</p>
+    <p><a class="v2-link" href="#add">Add files</a> from your lab, or choose an existing file in <a class="v2-link" href="#convert">Convert</a> to compare BAM and <TermLink term="cram" />. Open <a class="v2-link" href="#tools/call-variants">Variant calling</a> to inspect caller inputs.</p>
     <h2>Key terms</h2>
     <div class="v2-lesson__terms"><a class="v2-link" href="#learn/glossary/fastq">FASTQ</a><a class="v2-link" href="#learn/glossary/bam">BAM</a><a class="v2-link" href="#learn/glossary/cram">CRAM</a><a class="v2-link" href="#learn/glossary/vcf">VCF</a><a class="v2-link" href="#learn/glossary/index">Index</a></div>
     <h2>Further reading</h2>

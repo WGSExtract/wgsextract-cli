@@ -37,8 +37,13 @@ body {
   font-size: 0.875rem;
 }
 
-:root[data-viewer-scoped] .viewer-navigation input {
-  min-width: min(220px, 100%);
+:root[data-viewer-scoped] .genome-viewer:has([data-igv]:not([hidden]):not([aria-busy="true"])) > [data-viewer-status][role="status"] {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
 }
 
 :root[data-viewer-scoped] .viewer-tracks {
@@ -46,7 +51,7 @@ body {
 }
 
 :root[data-viewer-scoped] footer {
-  margin-block-start: 10px;
+  margin-block-start: 4px;
 }
 
 :root[data-viewer-scoped] footer p {
