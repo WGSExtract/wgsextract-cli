@@ -64,11 +64,31 @@ def _configured_roots() -> list[Path]:
         if not value:
             continue
         root = Path(os.path.expanduser(str(value)))
-        if root.is_dir():
+        if is_network_path(str(root)):
+            continue
+        if root.is_dir() or (
+            key in {"reference_library", "reference_genome_library"}
+            and _uncreated_reference_root(root)
+        ):
             roots.append(root)
         else:
             logging.warning(f"Not allowing {key} {root}: it doesn't exist.")
     return roots
+
+
+def _uncreated_reference_root(root: Path) -> bool:
+    # A fresh workspace can create these explicitly without restarting the server.
+    # Don't authorize a missing external mount or allow the whole workspace.
+    if not root.is_absolute() or is_network_path(str(root)):
+        return False
+    try:
+        workspace = get_config_path().parent.resolve(strict=True)
+        name = root.resolve()
+        return root.is_relative_to(get_config_path().parent) and (
+            name != workspace and name.is_relative_to(workspace) and not root.exists()
+        )
+    except (OSError, RuntimeError, ValueError):
+        return False
 
 
 def _option_int(
@@ -397,6 +417,7 @@ def _announce(
         address["client_job_ids"] = True
         address["offline_job_rerun"] = True
         address["guarded_job_rerun"] = True
+        address["guarded_public_download"] = True
         address["concurrent_job_events"] = concurrent_job_events
     if reference_removal:
         address["reference_removal"] = True

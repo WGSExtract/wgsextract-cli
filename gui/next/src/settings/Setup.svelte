@@ -1,5 +1,6 @@
 <script lang="ts">
   import Logo from "../logo.svg";
+  import { referenceText } from "../references/strings.ts";
   import type { DesktopSettings } from "./api.ts";
   import Network from "./Network.svelte";
   import { settingsText as t } from "./strings.ts";
@@ -31,6 +32,7 @@
           <button type="button" class="utility-button" disabled={!canDownload || busy || settings.setup === "running"} onclick={install}>{t.download}</button>
         {/if}
         {#if error}<p role="alert">{t.setupError}</p>{/if}
+        <p><a href="#references">{referenceText.manage}</a> · <a href="#references/examples">{referenceText.examplesLink}</a></p>
       </li>
     </ol>
   </div>

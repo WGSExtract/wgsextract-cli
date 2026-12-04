@@ -1,11 +1,14 @@
 """Dedicated transfer slots (#2002), with real HTTP workers and public test data."""
 
 import gzip
+import json
 import random
 import sys
 import threading
 import time
 from pathlib import Path
+from urllib.parse import urlsplit
+from uuid import uuid4
 
 import pytest
 
@@ -14,6 +17,7 @@ from tests.server_helpers import _serve
 from tests.test_ref_commands import _genome, needs_library_tools
 from wgsextract_cli.commands.ref import library_commands
 from wgsextract_cli.core.config import get_config_path, reload_settings
+from wgsextract_cli.core.ref_library.remote_sizes import CACHE_FILE
 
 
 def _worker(catalog: list[dict[str, str]]) -> list[str]:
@@ -153,6 +157,78 @@ def test_2002_running_transfers_do_not_fill_analysis_slots(tmp_path, reference_a
             finally:
                 first_release.set()
                 second_release.set()
+
+
+@needs_library_tools
+def test_1993_first_download_is_reviewed_offline_and_cannot_change_selection(
+    tmp_path, reference_archive, monkeypatch
+):
+    with serving() as source:
+        catalog = [
+            _genome(source, key, data=reference_archive) for key in ("first", "second")
+        ]
+        for entry in catalog:
+            entry.pop("md5")
+        monkeypatch.setattr(library_commands, "get_available_genomes", lambda: catalog)
+        with get_config_path().open("a", encoding="utf-8") as settings:
+            settings.write(f'\nreference_library = "{tmp_path.as_posix()}"\n')
+        reload_settings()
+        with _serve(tmp_path, [tmp_path], worker_command=_worker(catalog)) as client:
+            selector = {"kind": "reference", "id": "first"}
+            status, plan = client.request("POST", "/downloads", selector)
+            assert status == 200
+            url = urlsplit(source.url)
+            assert plan["origins"] == [f"{url.scheme}://{url.netloc}"]
+            assert plan["folders"] == [str(tmp_path / "genomes")]
+            assert plan["files"] == ["first.fa.gz"]
+            assert plan["download_bytes"] is None
+            assert not client.request("GET", "/jobs")[1]["jobs"]
+            (tmp_path / CACHE_FILE).write_text(
+                json.dumps(
+                    {
+                        catalog[0]["url"]: {
+                            "bytes": len(reference_archive),
+                            "fetched_at": time.time(),
+                        }
+                    }
+                ),
+                encoding="utf-8",
+            )
+            status, plan = client.request("POST", "/downloads", selector)
+            assert status == 200 and plan["download_bytes"] == len(reference_archive)
+            headers = {"X-WGSE-Job-ID": str(uuid4())}
+            launch = {
+                **selector,
+                "plan": plan["plan"],
+                "network": "low",
+                "allow_large_download": True,
+            }
+            for override, expected in (
+                ({"url": catalog[0]["url"]}, (400, "usage")),
+                ({"network": "off"}, (400, "usage")),
+                ({"allow_large_download": False}, (403, "download_network_blocked")),
+                ({"id": "second"}, (409, "download_plan_changed")),
+            ):
+                status, error = client.request(
+                    "POST", "/downloads", {**launch, **override}, headers=headers
+                )
+                assert (status, error["error"]["code"]) == expected
+            assert not source.requests
+
+            status, job = client.request("POST", "/downloads", launch, headers=headers)
+            assert (status, job["id"], job["lane"]) == (
+                202,
+                headers["X-WGSE-Job-ID"],
+                "download",
+            )
+            status, duplicate = client.request(
+                "POST", "/downloads", launch, headers=headers
+            )
+            assert (status, duplicate["error"]["code"]) == (409, "job_id_in_use")
+            _, done = client.request("GET", f"/jobs/{job['id']}?wait=25")
+            assert done["status"] == "succeeded", done
+            assert (tmp_path / "genomes" / "first.fa.gz.fai").is_file()
+            assert not (tmp_path / "genomes" / "second.fa.gz").exists()
 
 
 @needs_library_tools
