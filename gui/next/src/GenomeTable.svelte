@@ -83,8 +83,8 @@
       <th scope="col" class="genome-file-title">{text.file}</th>
       <th scope="col" class="build-col">{text.build} · <TermLink term="reference">{text.referenceTerm}</TermLink></th>
       <th scope="col" class="num">{text.depth}</th><th scope="col" class="num">{text.size}</th><th scope="col">{text.state}</th>
-      {#if openViewer}<th scope="col"><span class="visually-hidden">{text.actions}</span></th>{/if}
-      {#if unlist}<th scope="col"><span class="visually-hidden">{text.actions}</span></th>{/if}
+      {#if openViewer}<th scope="col" class="view-col"><span class="visually-hidden">{text.actions}</span></th>{/if}
+      {#if unlist}<th scope="col" class="action-col"><span class="visually-hidden">{text.actions}</span></th>{/if}
     </tr></thead>
     {#each people as person (person.id)}
       <tbody>
