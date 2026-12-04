@@ -7,7 +7,7 @@ export interface BatchPreparation {
 
 export type BatchEligibility =
   | { kind: "eligible"; op: string; params: Params; creates: string; jobId?: string; query?: boolean;
-    watchForMissingData?: boolean; prepare?: (control: BatchPreparation) => Promise<void> }
+    prepare?: (control: BatchPreparation) => Promise<void> }
   | { kind: "decision" | "redundant"; reason: string };
 
 export interface BatchItem {
@@ -31,6 +31,7 @@ export interface BatchPlan {
   notes?: string[];
   skippedLabel?: string;
   staleReason?: string;
+  durableAnalysis?: string;
 }
 
 export const eligibleItems = (plan: BatchPlan) => plan.items.filter(({ eligibility }) => eligibility.kind === "eligible");

@@ -23,6 +23,7 @@ ErrorCode = Literal[
     "index_stale",
     "manifest_unreadable",
     "panel_invalid",
+    "public_data_missing",
     "reference_mismatch",
     "reference_missing",
     "roh_af_build_mismatch",
@@ -46,6 +47,7 @@ ErrorCode = Literal[
     "vep_cache_missing",
 ]
 ERROR_CODES: frozenset[str] = frozenset(get_args(ErrorCode))
+PUBLIC_DATA_MISSING: Literal["public_data_missing"] = "public_data_missing"
 
 
 class WGSExtractError(Exception):

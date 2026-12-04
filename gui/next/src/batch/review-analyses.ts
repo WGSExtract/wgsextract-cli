@@ -63,7 +63,7 @@ function install(transfer: Transfer, { signal, track }: BatchPreparation) {
     if (result.kind !== "started") throw new Error(t.downloadChanged);
     await track(result.id);
     try {
-      const finished = await waitForBatchJob(result.id, AbortSignal.any([signal, AbortSignal.timeout(2 * 60 * 60_000)]));
+      const finished = await waitForBatchJob(result.id, signal);
       if (finished.status === "succeeded") return;
     } catch { /* A missing terminal receipt is not a successful install. */ }
     throw new Error(t.downloadFailed);
@@ -160,7 +160,6 @@ export async function reviewAnalyses(analysis: Analysis, choices: AnalysisChoice
     return {
       item: { ...item, eligibility: {
         ...eligibility, params, jobId, query: schema.kind === "query",
-        watchForMissingData: ["lineage/mt-haplogroup", "lineage/y-haplogroup", "microarray"].includes(analysis.op),
         prepare: transfers.length ? (control) => prepareDownloads(transfers, control) : undefined,
       } },
       estimate: check, transfers,
@@ -172,6 +171,7 @@ export async function reviewAnalyses(analysis: Analysis, choices: AnalysisChoice
   const skipped = existing.size;
   return {
     title: t.confirm(analysis.title), activity: analysis.title, explanation: t.explanation, items, notes,
+    durableAnalysis: ["lineage/mt-haplogroup", "lineage/y-haplogroup", "microarray"].includes(analysis.op) ? analysis.op : undefined,
     staleReason: t.sourceChanged, skippedLabel: t.skipped(skipped),
     estimates: items.some(({ eligibility }) => eligibility.kind === "eligible") ? [
       { label: t.localTime, value: formattedTime(totals.time) },

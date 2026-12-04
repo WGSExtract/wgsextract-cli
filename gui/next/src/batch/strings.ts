@@ -51,6 +51,7 @@ export const batchText = {
   stopping: "Cancelling remaining work…",
   cancelled: "Cancelled",
   cancelFailed: "Couldn’t confirm all stops. Check Jobs before starting another batch.",
+  batchUnavailable: "This CLI does not support queuing these analyses together. Update the CLI before starting the batch.",
   sizeUnknown: "size unknown",
   unknownSizeCount: (count: number) => `size unknown for ${count}`,
   atLeast: (time: string) => `At least ${time}`,

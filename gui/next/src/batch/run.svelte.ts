@@ -1,11 +1,12 @@
 import { SvelteMap, SvelteSet } from "svelte/reactivity";
 import { type Job } from "../jobs/api.ts";
-import { ApiError, estimate, lookupJob, newJobId, start } from "../tools/api.ts";
+import { ApiError, estimate, lookupJob, newJobId, start, startAnalysisBatch } from "../tools/api.ts";
+import type { Params } from "../tools/schema.ts";
 import type { BatchItem, BatchPlan } from "./plan.ts";
 import { eligibleItems } from "./plan.ts";
 import { batchText as t } from "./strings.ts";
 
-type Submission = { state: "checking" } | { state: "submitted" | "uncertain"; jobId: string }
+type Submission = { state: "checking" } | { state: "submitted" | "uncertain"; jobId: string; batch?: Admission }
   | { state: "failed"; reason: string } | { state: "cancelled" };
 export type BatchOutcome = {
   item: BatchItem; state: "waiting" | "running" | "queued" | "succeeded" | "failed" | "uncertain" | "cancelled";
@@ -17,6 +18,8 @@ interface BatchScope {
   ids: Set<string>;
   stops: Map<string, Promise<void>>;
 }
+type Member = { item: BatchItem; id: string; params: Params };
+type Admission = { op: string; members: Member[]; run: BatchScope };
 
 export function createBatchRun(
   jobs: () => ReadonlyMap<string, Job>,
@@ -55,7 +58,7 @@ export function createBatchRun(
     if (job.status === "succeeded" || job.status === "running" || job.status === "queued") {
       return { item, state: job.status, jobId, job };
     }
-    if (job.status === "cancelled") return { item, state: "cancelled", jobId };
+    if (job.status === "cancelled") return { item, state: "cancelled", jobId, reason: job.error?.message };
     return { item, state: "failed", jobId, reason: job.error?.message ??
       (job.status === "interrupted" ? "Job interrupted." : "The job failed.") };
   }
@@ -114,6 +117,24 @@ export function createBatchRun(
     submissions.set(item.id, { state: "failed", reason: error instanceof Error ? error.message : "Could not check or queue this job." });
   }
 
+  async function sendGroup(batch: Admission) {
+    let confirmed = false;
+    try {
+      const request = batch.members.map(({ id, params }) => ({ id, params }));
+      const { ids } = await startAnalysisBatch(batch.op, request, AbortSignal.timeout(30_000));
+      confirmed = Array.isArray(ids) && ids.length === request.length && request.every(({ id }, index) => ids[index] === id);
+    } catch (error) {
+      if (error instanceof ApiError && error.status < 500 && error.code !== "job_id_in_use") {
+        for (const { item } of batch.members) failed(item, error.status === 404 ? new Error(t.batchUnavailable) : error);
+        return;
+      }
+    }
+    await Promise.all(batch.members.map(({ item, id }) => {
+      submissions.set(item.id, { state: confirmed ? "submitted" : "uncertain", jobId: id, batch });
+      return track(batch.run, id);
+    }));
+  }
+
   async function submit(next: BatchPlan, consent: boolean) {
     if (busy || (next.consent && !consent)) return;
     const candidates = eligibleItems(next).filter((item) => !isReserved(item.id));
@@ -142,20 +163,16 @@ export function createBatchRun(
           : [];
       }));
       let earlierQueryPending = false;
-      let missingResource: string | undefined;
+      const ready: Member[] = [];
       // Check and submit in order. The server owns execution and its lane limits.
       for (const item of candidates) {
         const { id, eligibility } = item;
         if (eligibility.kind !== "eligible") continue;
-        const { op, params, query, watchForMissingData } = eligibility;
+        const { op, params, query } = eligibility;
         const stale = next.staleReason ?? "The file changed. Review the current file before indexing it.";
         submissions.set(id, { state: "checking" });
         try {
           signal.throwIfAborted();
-          if (missingResource) {
-            submissions.set(id, { state: "failed", reason: missingResource });
-            continue;
-          }
           if (query && earlierQueryPending) {
             submissions.set(id, { state: "failed", reason: t.waitingForQuery });
             continue;
@@ -167,31 +184,26 @@ export function createBatchRun(
           const prepared = await preparations.get(id);
           if (prepared && !prepared.ok) throw prepared.error;
           signal.throwIfAborted();
-          const check = await estimate(op, params, AbortSignal.any([signal, AbortSignal.timeout(15_000)]));
-          signal.throwIfAborted();
-          if (!check.ready) {
-            submissions.set(id, { state: "failed", reason: check.diagnostics.map(({ message }) => message).join(" ") || "This job isn't ready." });
-            continue;
+          if (!next.durableAnalysis || eligibility.prepare) {
+            const check = await estimate(op, params, AbortSignal.any([signal, AbortSignal.timeout(15_000)]));
+            signal.throwIfAborted();
+            if (!check.ready) {
+              submissions.set(id, { state: "failed", reason: check.diagnostics.map(({ message }) => message).join(" ") || "This job isn't ready." });
+              continue;
+            }
           }
           if (isCurrent(item)) {
             const jobId = eligibility.jobId ?? newJobId();
+            if (next.durableAnalysis) {
+              ready.push({ item, id: jobId, params });
+              continue;
+            }
             await send(item, jobId, run);
-            // Queries bypass the worker lane. Resource-dependent jobs can still discover
-            // a missing or invalid asset after the cheap readiness check.
-            if (query || watchForMissingData) {
+            // Queries bypass the worker lane.
+            if (query) {
               const submission = submissions.get(id);
-              const timeout = query ? 120_000 : 2 * 60 * 60_000;
-              const job = submission?.state === "submitted" && !signal.aborted
-                ? await waitForBatchJob(jobId, AbortSignal.any([signal, AbortSignal.timeout(timeout)])).catch(() => undefined)
-                : undefined;
-              if (query) earlierQueryPending = !job;
-              if (watchForMissingData) {
-                const message = job?.error?.message;
-                if (!job) missingResource = t.waitingForQuery;
-                else if (job.status === "failed" && message && /missing public reference data|hg38ToHg19.*liftover chain/i.test(message)) {
-                  missingResource = message;
-                }
-              }
+              earlierQueryPending = submission?.state !== "submitted" || signal.aborted ||
+                !await waitForBatchJob(jobId, AbortSignal.any([signal, AbortSignal.timeout(120_000)])).catch(() => undefined);
             }
           } else {
             submissions.set(id, { state: "failed", reason: stale });
@@ -201,7 +213,17 @@ export function createBatchRun(
           else failed(item, error);
         }
       }
-      if (signal.aborted) await Promise.all(preparations.values());
+      if (signal.aborted) {
+        for (const { item } of ready) submissions.set(item.id, { state: "cancelled" });
+        await Promise.all(preparations.values());
+      } else if (next.durableAnalysis) {
+        const members = ready.filter(({ item }) => {
+          if (isCurrent(item)) return true;
+          failed(item, new Error(next.staleReason ?? t.sourceChanged));
+          return false;
+        });
+        if (members.length) await sendGroup({ op: next.durableAnalysis, members, run });
+      }
     } finally {
       submissionsPending = false;
       refreshJobs();
@@ -209,12 +231,22 @@ export function createBatchRun(
   }
 
   function canRetry(item: BatchItem) {
-    return !cancelled.has(item.id) && isCurrent(item) && outcome(item).state === "uncertain";
+    const submission = submissions.get(item.id);
+    return !cancelled.has(item.id) && isCurrent(item) && outcome(item).state === "uncertain" &&
+      (submission?.state !== "uncertain" || !submission.batch ||
+        (!submission.batch.run.controller.signal.aborted &&
+          submission.batch.members.every(({ item }) => submissions.get(item.id)?.state === "uncertain" && isCurrent(item))));
   }
 
   async function retry(item: BatchItem) {
     const submission = submissions.get(item.id);
     if (submission?.state !== "uncertain" || !canRetry(item)) return;
+    if (submission.batch) {
+      for (const member of submission.batch.members) submissions.set(member.item.id, { state: "checking" });
+      try { await sendGroup(submission.batch); }
+      finally { refreshJobs(); }
+      return;
+    }
     submissions.set(item.id, { state: "checking" });
     // Re-use the original receipt ID: the server refuses a second job with it.
     try { await send(item, submission.jobId, plan?.items.includes(item) ? scope : undefined); }
@@ -240,7 +272,7 @@ export function createBatchRun(
 
 export async function waitForBatchJob(id: string, signal: AbortSignal) {
   for (;;) {
-    const job = await lookupJob(id, signal);
+    const job = await lookupJob(id, AbortSignal.any([signal, AbortSignal.timeout(15_000)]));
     if (!["queued", "running", "cancelling"].includes(job.status)) return job;
     await new Promise<void>((resolve) => setTimeout(resolve, 750));
   }

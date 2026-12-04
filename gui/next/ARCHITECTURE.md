@@ -142,8 +142,10 @@ picker ranks compatible Library files once per person and the review combines
 offline preflight estimates. An estimate is not a scheduling forecast.
 Persisted receipts count as current only with matching recipe parameters and
 local input/output identity; the desktop ignores receipts older than the
-workspace configuration. Batch grouping lives in the app session; each
-individual job and result is saved in normal Jobs history. Per-job output
+workspace configuration. The Library's batch summary lives in the app session;
+individual jobs are visible in Jobs after reload. The local queue admits
+lineage and kit batches together and cancels still-queued peers if an analysis
+reports missing public data, even when the Library isn't open. Per-job output
 folders keep fixed filenames (such as `haplogrep_results.txt`) from overwriting
 another person's result.
 

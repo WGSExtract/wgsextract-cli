@@ -59,6 +59,13 @@ See [calling reference](calling-reference.md).
 Variant calling could not find a local reference FASTA. Select the FASTA
 that matches the input or check the installed references with `ref library --list`.
 
+### `public_data_missing`
+
+An analysis needs public support data that is not installed. The message names
+the missing resource. Install it locally or review the operation's download
+option before trying again. In an analysis batch, jobs still queued for that
+batch are cancelled with the same code and reason.
+
 ### `sample_mismatch`
 
 The VCF was called from a different sample's reads. Select the VCF made

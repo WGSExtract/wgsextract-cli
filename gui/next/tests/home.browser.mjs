@@ -244,7 +244,10 @@ test("#2110: Cancel remaining stops running and queued jobs without launching un
   assert.equal(jobs.length, 2);
 });
 
-test("#2110: missing local data needs a decision; a late missing-data failure stops fan-out", { timeout: 45_000 }, async (t) => {
+for (const reload of [false, true]) test(
+  reload ? "#2110: a delayed analysis batch is fully queued and survives reload"
+    : "#2110: missing local data needs a decision; the server's cancellations keep their reason",
+  { timeout: 45_000 }, async (t) => {
   const url = await startPreview(t);
   const browser = await openBrowser(t);
   const page = await browser.newPage();
@@ -264,21 +267,15 @@ test("#2110: missing local data needs a decision; a late missing-data failure st
     return route.fulfill({ json: { ready: !missing, diagnostics: missing ?
       [{ code: "analysis_data_missing", severity: "error", message: "Missing local analysis data: Yleaf prediction tables." }] : [] } });
   });
-  await page.route(new RegExp(`${url}/v1/jobs/[^/?]+$`), (route) => {
-    const job = jobs.find(({ id }) => route.request().url().endsWith(`/${id}`));
-    return route.fulfill({ json: job ?? {} });
-  });
-  await page.route(`${url}/v1/ops/${op}`, (route) => {
-    if (route.request().method() === "GET") return route.fulfill({ json: {
+  await page.route(`${url}/v1/ops/${op}`, (route) => route.fulfill({ json: {
       op, kind: "job", params: { properties: {
         input: { type: "string", format: "path" }, outdir: { type: "string", format: "path" },
       } },
-    } });
-    const id = route.request().headers()["x-wgse-job-id"];
-    const failed = jobs.length > 0;
-    jobs.push({ id, op, created: "2026-01-01", status: failed ? "failed" : "succeeded",
-      error: failed ? { message: "Missing public reference data: Yleaf prediction tables." } : undefined });
-    return route.fulfill({ status: 202, json: { id } });
+  } }));
+  await page.route(`${url}/v1/jobs/analysis-batch`, (route) => {
+    const request = route.request().postDataJSON();
+    for (const { id } of request.jobs) jobs.push({ id, op: request.op, created: "2026-01-01", status: "queued" });
+    return route.fulfill({ status: 202, json: { ids: jobs.map(({ id }) => id) } });
   });
   await page.goto(`${url}/next/`, { waitUntil: "domcontentloaded" });
   await page.getByRole("button", { name: "Run for several people…" }).click();
@@ -293,9 +290,22 @@ test("#2110: missing local data needs a decision; a late missing-data failure st
   preflightMissing = false;
   await review.click();
   await confirm.getByRole("button", { name: "Start 3 jobs" }).click();
-  await page.getByText("Batch results · 1 of 3 finished").click();
-  await page.getByText("Missing public reference data: Yleaf prediction tables.", { exact: true }).nth(1).waitFor();
-  assert.equal(jobs.length, 2);
+  await page.getByText("Batch results · 0 of 3 finished").click();
+  await page.getByRole("link", { name: "View job", exact: true }).nth(2).waitFor();
+  for (const name of ["A", "B", "C"]) await page.getByText(`${name} · Queued`, { exact: true }).waitFor();
+  if (reload) {
+    await page.goto(`${url}/next/#jobs`);
+    await page.reload();
+    await page.getByRole("button", { name: "Cancel", exact: true }).nth(2).waitFor();
+  } else {
+    Object.assign(jobs[0], { status: "failed", error: { code: "public_data_missing", message: "Fixture asset unavailable." } });
+    for (const job of jobs.slice(1)) Object.assign(job, {
+      status: "cancelled",
+      error: { code: "public_data_missing", message: "Cancelled because this batch needs the fixture asset." },
+    });
+    await page.getByText("Cancelled because this batch needs the fixture asset.", { exact: true }).nth(1).waitFor();
+  }
+  assert.equal(jobs.length, 3);
 });
 
 test("#1993: Library batch indexes take one confirmation and preserve failures", { timeout: 60_000 }, async (t) => {

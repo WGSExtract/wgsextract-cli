@@ -83,6 +83,8 @@ export const system = (signal: AbortSignal) => request<Capabilities>("system", s
 export const estimate = (op: string, params: Params, signal: AbortSignal) => request<Estimate>("estimate", signal, { op, params });
 export const start = (op: string, params: Params, id: string, signal?: AbortSignal) =>
   request<{ id: string }>(opPath(op), signal, params, id);
+export const startAnalysisBatch = (op: string, jobs: { id: string; params: Params }[], signal: AbortSignal) =>
+  request<{ ids: string[] }>("jobs/analysis-batch", signal, { op, jobs });
 export interface ToolJob {
   id: string;
   op: string;

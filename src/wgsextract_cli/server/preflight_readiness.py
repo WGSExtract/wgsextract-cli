@@ -596,13 +596,15 @@ def _reference_diagnostics(
     ):
         return rows
     sequences = header_sequences(header) if alignment else []
+    mito_only = name == "lineage/mt-haplogroup" and alignment
+    reference_subset = required and not alignment
     reference, reference_lengths, dictionary = _local_reference(
         specified,
         path,
         lengths,
         sequences,
         guard,
-        allow_subset=required and not alignment,
+        allow_subset=reference_subset,
     )
     if reference is None:
         if (
@@ -637,8 +639,12 @@ def _reference_diagnostics(
             )
         )
         return rows
+    if mito_only and (chr_m := match_chromosome_name("MT", lengths)):
+        lengths = {chr_m: lengths[chr_m]}
+        sequences = [row for row in sequences if row.get("SN") == chr_m]
     subset = (
-        (required and not alignment)
+        mito_only
+        or reference_subset
         or name.replace("/", " ") in SUBSET_REFERENCE_COMMANDS
         or (
             isinstance(params, VcfCallParams)
@@ -646,9 +652,13 @@ def _reference_diagnostics(
         )
     )
     reference_build = assembly_of(reference_lengths)
-    if reference_build and (
-        (build and build != reference_build)
-        or (requested and requested != reference_build)
+    if (
+        not mito_only
+        and reference_build
+        and (
+            (build and build != reference_build)
+            or (requested and requested != reference_build)
+        )
     ):
         rows.append(
             diagnostic(
@@ -702,11 +712,13 @@ def _reference_incompatible(
             )
         except (KeyError, ValueError):
             return False
-    names = list(reference_lengths)
-    return any(
-        (other := match_chromosome_name(name, names)) is not None
-        and reference_lengths[other] != length
+    overlapping = [
+        (other, length)
         for name, length in lengths.items()
+        if (other := match_chromosome_name(name, reference_lengths)) is not None
+    ]
+    return (allow_subset and not overlapping) or any(
+        reference_lengths[other] != length for other, length in overlapping
     )
 
 

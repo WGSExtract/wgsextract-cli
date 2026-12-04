@@ -3,7 +3,7 @@
 import json
 from pathlib import Path
 
-from tests.htslib_helpers import needs_htslib, needs_tools, sam_to_bam
+from tests.htslib_helpers import needs_htslib, needs_tools, sam_to_bam, write_fasta
 from tests.server_helpers import _serve
 from wgsextract_cli.core.config import get_config_path, scoped_config
 from wgsextract_cli.core.utils import run_command
@@ -72,3 +72,61 @@ def test_2110_preflight_identifies_missing_batch_assets_without_installing_them(
             assert name in errors["analysis_data_missing"]
         assert not list(library.iterdir())
         assert client.request("GET", "/jobs")[1]["jobs"] == []
+
+
+@needs_tools("samtools")
+def test_2110_mt_preflight_accepts_a_mitochondrial_fasta_for_a_whole_genome_bam(
+    tmp_path: Path,
+) -> None:
+    bam = tmp_path / "whole.bam"
+    sam_to_bam(
+        [
+            "@HD\tVN:1.6\tSO:coordinate",
+            "@SQ\tSN:1\tLN:1000",
+            "@SQ\tSN:MT\tLN:16569",
+            "read\t0\tMT\t20\t60\t4M\t*\t0\t0\tAAAA\tIIII",
+        ],
+        bam,
+    )
+    run_command(["samtools", "index", bam])
+    mito = write_fasta(tmp_path / "mito.fa", {"MT": "A" * 16569})
+    with _serve(tmp_path, [tmp_path]) as client:
+        status, body = client.request(
+            "POST",
+            "/estimate",
+            {
+                "op": "lineage/mt-haplogroup",
+                "params": {"input": str(bam), "ref": str(mito)},
+            },
+        )
+        assert status == 200
+        assert not {"reference_unconfirmed", "reference_mismatch"} & {
+            row["code"] for row in body["diagnostics"]
+        }
+
+
+@needs_htslib
+def test_2110_a_y_vcf_rejects_a_disjoint_fasta_and_accepts_a_contig_alias(
+    tmp_path: Path,
+) -> None:
+    calls = tmp_path / "y.vcf"
+    calls.write_text(
+        "##fileformat=VCFv4.2\n##contig=<ID=Y,length=300>\n"
+        "#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\nY\t2\t.\tA\tG\t.\tPASS\t.\n",
+        encoding="utf-8",
+    )
+    write_fasta(tmp_path / "mito.fa", {"MT": "A" * 300})
+    with _serve(tmp_path, [tmp_path]) as client:
+
+        def diagnostics() -> set[str]:
+            status, body = client.request(
+                "POST",
+                "/estimate",
+                {"op": "lineage/y-haplogroup", "params": {"input": str(calls)}},
+            )
+            assert status == 200
+            return {row["code"] for row in body["diagnostics"]}
+
+        assert "reference_unconfirmed" in diagnostics()
+        write_fasta(tmp_path / "paternal.fa", {"chrY": "A" * 300})
+        assert not {"reference_unconfirmed", "reference_mismatch"} & diagnostics()
