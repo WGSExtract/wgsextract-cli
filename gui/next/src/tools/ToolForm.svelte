@@ -5,8 +5,8 @@
   import Preflight from "./Preflight.svelte";
   import JobReceipt from "./JobReceipt.svelte";
   import { ApiError, describe, estimate, lookupJob, newJobId, start, system, type Capabilities, type Description, type Estimate } from "./api.ts";
-  import { pilotBasics, pilotCopy } from "./catalog.ts";
-  import { compatibleFile, libraryChoices, primaryInput, repairDraft, sourcePath } from "./context.ts";
+  import { pilotBasics, pilotCopy, readerHref } from "./catalog.ts";
+  import { compatibleFile, libraryChoices, primaryInputs, repairDraft, sourcePath } from "./context.ts";
   import { bytes, duration } from "./estimates.ts";
   import type { Library } from "../library.ts";
   import { collectParams, groupedFields, type Draft, type Params } from "./schema.ts";
@@ -37,11 +37,15 @@
       .map((field) => basics && !field.required && !basics.includes(field.name) ? { ...field, advanced: true } : field) }))
     .filter((group) => group.fields.length) : []);
   const busy = $derived(phase !== "idle" || Boolean(pending));
-  const primary = $derived(operation && primaryInput(op, operation.params));
-  const choices = $derived(libraryChoices(library, person).filter(({ file }) => primary && compatibleFile(file, op, primary.name)));
-  const source = $derived(choices.find(({ file }) => file.id === chosen && primary && sourcePath(file) === drafts[primary.name]));
+  const primary = $derived(operation ? primaryInputs(op, operation.params) : []);
+  const choices = $derived(libraryChoices(library, person).flatMap((entry) => {
+    const field = primary.find(({ name }) => compatibleFile(entry.file, op, name));
+    const path = sourcePath(entry.file);
+    return field && path ? [{ ...entry, field: field.name, path }] : [];
+  }));
+  const source = $derived(choices.find(({ file, field, path }) => file.id === chosen && drafts[field] === path));
   const selectedPerson = $derived(library?.people.find(({ id }) => id === person));
-  const canRead = $derived(["file-info", "variant-table", "report"].includes(slug));
+  const resultHref = $derived(readerHref(op, job));
   const action = $derived(slug === "align" ? "Start aligning" : slug === "file-info" ? "Inspect file" : "Start");
   const advanced = $derived(groups.flatMap(({ fields }) => fields.filter((field) => field.advanced)));
   const explain = $derived(pilotCopy[slug]);
@@ -69,22 +73,21 @@
   }
 
   $effect(() => {
-    if (initialized || !library || !operation || !primary) return;
+    if (initialized || !library || !operation || !primary.length) return;
     initialized = true;
     const entry = file ? choices.find(({ file: candidate }) => candidate.id === file)
       : person && choices.length === 1 ? choices[0] : undefined;
-    const path = entry && sourcePath(entry.file);
-    if (entry && path && !Object.hasOwn(drafts, primary.name)) {
+    if (entry && !primary.some(({ name }) => Object.hasOwn(drafts, name))) {
       chosen = entry.file.id;
-      drafts[primary.name] = path;
+      drafts[entry.field] = entry.path;
     }
   });
 
   function chooseLibrary(id: string) {
-    if (!primary) return;
-    chosen = id;
     const picked = choices.find(({ file }) => file.id === id);
-    update(primary.name, picked ? sourcePath(picked.file) ?? "" : "");
+    if (source && source.field !== picked?.field) update(source.field, "");
+    if (picked) update(picked.field, picked.path);
+    chosen = id;
   }
 
   function update(name: string, value: Draft) {
@@ -197,7 +200,7 @@
   {/if}
   {#if operation.destructive}<p class="warning">Some options can remove existing files. The server requires separate permission for those actions.</p>{/if}
   <form onsubmit={preflight} novalidate>
-    {#if primary && (choices.length || person || file)}
+    {#if primary.length && (choices.length || person || file)}
       <div class="source">
         <label for="tool-library-source">Library file {#if selectedPerson}<strong>for {selectedPerson.name}</strong>{/if}</label>
         <select id="tool-library-source" class="tool-input" value={source?.file.id ?? ""} disabled={busy} onchange={(e) => chooseLibrary(e.currentTarget.value)}>
@@ -240,8 +243,8 @@
       </div>
       <div class="actions">
         {#if job}
-          {#if canRead}
-            <a class="primary" href={`#tools/${slug}?${new URLSearchParams({ op, receipt: job })}`}>Open tool result <ArrowRight size={16} aria-hidden="true" /></a>
+          {#if resultHref}
+            <a class="primary" href={resultHref}>Open tool result <ArrowRight size={16} aria-hidden="true" /></a>
           {/if}
         {:else if pending}
           <button class="tool-button" type="button" disabled={phase !== "idle"} onclick={recover}>Find submitted job</button>

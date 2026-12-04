@@ -2,6 +2,7 @@
   import { onMount } from "svelte";
   import { ArrowRight } from "@lucide/svelte";
   import { lookupJob } from "./api.ts";
+  import { readerKind } from "./catalog.ts";
   import ArtifactReader from "./ArtifactReader.svelte";
   import { formatValue, humanKey } from "./result-values.ts";
 
@@ -10,8 +11,7 @@
   let loadState = $state<"loading" | "failure" | "ready">("loading");
   const scope = new AbortController();
   let timer: ReturnType<typeof setTimeout>;
-  const resultKind = $derived(op === "vcf/table" ? "variants" : op === "report" ? "report" : undefined);
-  const inspect = $derived(["info", "bam/identify", "fastq/info", "vcf/info", "info/chip"].includes(op));
+  const resultKind = $derived(readerKind(op));
   const facts = $derived(Object.entries({ ...job?.result?.metrics, ...job?.result?.details })
     .filter(([, value]) => value == null || ["string", "number", "boolean"].includes(typeof value)));
 
@@ -48,9 +48,9 @@
   {/if}
   <a class="primary" href={`#jobs/${encodeURIComponent(id)}`}>View job <ArrowRight size={16} aria-hidden="true" /></a>
   {#if reader && job?.status === "succeeded"}
-    {#if resultKind}
+    {#if resultKind === "variants" || resultKind === "report"}
       <ArtifactReader {id} kind={resultKind} />
-    {:else if inspect}
+    {:else if resultKind === "inspection"}
       <h4>File facts</h4>
       {#if facts.length}
         <dl>{#each facts as [key, value] (key)}<div><dt>{humanKey(key)}</dt><dd>{formatValue(value)}</dd></div>{/each}</dl>

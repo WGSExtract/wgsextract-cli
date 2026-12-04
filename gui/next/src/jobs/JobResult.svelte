@@ -11,6 +11,7 @@
   import ConvertJob from "../guided/ConvertJob.svelte";
   import { moveOp, verifyOp } from "../guided/verification.ts";
   import type { Person } from "../library.ts";
+  import { readerHref } from "../tools/catalog.ts";
 
   let { id, api, store, people, demo, onConversionChanged, onNewExport }: {
     id: string; api: JobsApi; store: JobsStore; people: Person[]; demo: boolean;
@@ -25,6 +26,8 @@
   const exportRun = $derived(job?.op === "microarray");
   const newRun = $derived(exportRun ? `#dna-test${person ? `/${encodeURIComponent(person.id)}` : ""}`
     : job && toolHref(job.op));
+  const savedReader = $derived(!__WGSE_REAL_PREVIEW__ && job?.status === "succeeded" && job.result
+    ? readerHref(job.op, job.id) : undefined);
   const personHref = $derived(person && `#person/${encodeURIComponent(person.id)}`);
   const rerunPending = $derived(store.rerunPending(id));
   const alternatePending = $derived(store.alternateBlocksRerun(id));
@@ -105,6 +108,7 @@
     {#if active(job)}
       <p class="job-muted" role="status">Results appear here when the job finishes.</p>
     {:else if job.result}
+      {#if savedReader}<p><a class="job-button" href={savedReader}>Open saved tool result</a></p>{/if}
       <ResultFiles {job} {api} {demo} bind:source />
       {#if job.result.warnings?.length}
         <section class="job-section">

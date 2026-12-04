@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { collectParams, groupedFields, type InputSchema } from "../src/tools/schema.ts";
-import { compatibleFile, primaryInput, repairDraft, repairTarget } from "../src/tools/context.ts";
+import { compatibleFile, primaryInputs, repairDraft, repairTarget } from "../src/tools/context.ts";
 import type { GenomeFile } from "../src/library.ts";
 
 const schema: InputSchema = {
@@ -39,11 +39,33 @@ test("#1992: a variant table uses the compatible VCF field, not the inherited al
   } };
   const file: GenomeFile = { id: "sample", name: "fixture.g.vcf.gz", location: "/fixture/fixture.g.vcf.gz",
     tag: "gVCF", size_gb: 1, status: "ready" };
-  const field = primaryInput("vcf/table", params);
+  const [field] = primaryInputs("vcf/table", params);
   assert.equal(field?.name, "vcf_input");
   assert.ok(compatibleFile(file, "vcf/table", "vcf_input"));
   assert.equal(compatibleFile(file, "info", "input"), false);
   assert.equal(compatibleFile({ ...file, status: "being_made" }, "vcf/table", "vcf_input"), false);
+});
+
+test("#2062: prefill distinguishes source alignments, calls and optional FASTQ overrides", () => {
+  const path = { type: "string", format: "path" };
+  const file = (tag: string): GenomeFile => ({
+    id: tag, name: "fixture", location: "/fixture/source", tag, size_gb: 1, status: "ready",
+  });
+  const field = (op: string, tag: string, names = ["input"]) => primaryInputs(op, {
+    properties: Object.fromEntries(names.map((name) => [name, path])),
+  })
+    .find(({ name }) => compatibleFile(file(tag), op, name))?.name;
+  const alignment = ["input", "r1", "r2"];
+  const imputation = ["input", "vcf_input"];
+  assert.equal(field("align", "FASTQ", alignment), "r1");
+  assert.equal(field("realign", "BAM", alignment), "input");
+  assert.equal(field("realign", "FASTQ", alignment), undefined);
+  assert.equal(field("vcf/deepvariant", "CRAM"), "input");
+  assert.equal(field("vcf/phase", "VCF", imputation), undefined);
+  assert.equal(field("extract/mito-vcf", "BAM"), "input");
+  assert.equal(field("extract/ydna-vcf", "VCF"), undefined);
+  assert.equal(field("vcf/impute", "BAM", imputation), "input");
+  assert.equal(field("vcf/impute", "VCF", imputation), "vcf_input");
 });
 
 test("#1992: an index repair fills the typed field without putting the affected path in the link", () => {

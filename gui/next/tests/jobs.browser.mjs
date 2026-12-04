@@ -99,6 +99,24 @@ test("Jobs names known people and never infers queue position, timing or unrepor
   await downloads.getByText("Queue position 2 · Starts in about 30 sec").waitFor();
 });
 
+test("#2062: a saved variant job opens its existing reader instead of starting a new run", { timeout: 30_000 }, async (t) => {
+  const { page, url } = await openBrowser(t);
+  const job = {
+    id: "saved-variants", op: "vcf/table", status: "succeeded", created: "2026-01-01",
+    result: { outputs: [{ path: "/fixture/reads_variants.sqlite", role: "variant_database" }] },
+  };
+  await page.route("**/v1/jobs/saved-variants", (route) => route.fulfill({ json: job }));
+  await page.route("**/v1/jobs/saved-variants/variants?*", (route) => route.fulfill({ json: {
+    rows: [{ chrom: "chr1", pos: 8, rsid: "rs2062" }],
+  } }));
+  await page.goto(`${url}/next/#jobs/saved-variants`);
+  assert.ok(!(await page.getByRole("link", { name: "Set up a new run" }).getAttribute("href")).includes("receipt="));
+  await page.getByRole("link", { name: "Open saved tool result" }).click();
+  await page.getByRole("cell", { name: "rs2062" }).waitFor();
+  await page.reload();
+  await page.getByRole("cell", { name: "rs2062" }).waitFor();
+});
+
 test("#1992: a saved export reloads with its person, recorded formats and scoped reveal", { timeout: 30_000 }, async (t) => {
   const { page, url } = await openBrowser(t);
   const source = "/data/Ada/example.vcf.gz";

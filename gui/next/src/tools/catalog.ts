@@ -119,6 +119,18 @@ export const pilotBasics: Record<string, readonly string[]> = {
   report: ["input", "gene_list", "table_format"],
 };
 
+export function readerKind(op: string) {
+  if (op === "vcf/table") return "variants";
+  if (op === "report") return "report";
+  if (catalog.find(({ slug }) => slug === "file-info")?.ops.includes(op)) return "inspection";
+}
+
+export function readerHref(op: string, receipt: string) {
+  if (!readerKind(op) || !/^[A-Za-z0-9-]{1,64}$/.test(receipt)) return;
+  const tool = catalog.find(({ ops }) => ops.includes(op));
+  if (tool) return `#tools/${tool.slug}?${new URLSearchParams({ op, receipt })}`;
+}
+
 export const operationLabels: Record<string, string> = {
   info: "Alignment file facts", "bam/identify": "Identify an alignment’s reference",
   "fastq/info": "FASTQ file facts", "vcf/info": "Variant file facts", "info/chip": "DNA-test chip facts",
