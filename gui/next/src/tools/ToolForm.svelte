@@ -1,16 +1,20 @@
 <script lang="ts">
   import { onMount, tick } from "svelte";
-  import { ArrowRight, ChevronRight, Play } from "@lucide/svelte";
+  import { ArrowRight, ChevronRight } from "@lucide/svelte";
   import FieldControl from "./FieldControl.svelte";
   import Preflight from "./Preflight.svelte";
   import JobReceipt from "./JobReceipt.svelte";
   import { ApiError, describe, estimate, lookupJob, newJobId, start, system, type Capabilities, type Description, type Estimate } from "./api.ts";
-  import { pilotBasics, pilotCopy, readerHref } from "./catalog.ts";
+  import { readerHref } from "./catalog.ts";
   import { compatibleFile, libraryChoices, primaryInputs, repairDraft, sourcePath } from "./context.ts";
   import { bytes, duration } from "./estimates.ts";
   import type { Library } from "../library.ts";
-  import { collectParams, fieldType, groupedFields, incompatibleInputs, type Draft, type Params } from "./schema.ts";
+  import { collectParams, fieldType, incompatibleInputs, type Draft, type Params } from "./schema.ts";
+  import { recipeErrors, recipeFor, resolveRows, scoresOp, type PresentedField } from "./recipes.ts";
   import { referenceText } from "../references/strings.ts";
+  import TrioSources from "./TrioSources.svelte";
+  import RegionChoice from "./RegionChoice.svelte";
+  import ReferenceReadiness from "./ReferenceReadiness.svelte";
 
   let { op, slug, library, person, file, repair, onSubmitted }: {
     op: string; slug: string; library?: Library; person: string | null; file: string | null; repair: string | null;
@@ -27,20 +31,25 @@
   let loadError = $state("");
   let phase = $state<"idle" | "checking" | "starting" | "recovering">("idle");
   let pending = $state("");
+  let pendingParams = $state<Params>();
   let canReplay = $state(false);
   let job = $state("");
-  let chosen = $state("");
+  let sourceEditing = $state<boolean>();
+  let sourceToggle = $state<HTMLButtonElement>();
   let initialized = false;
   let preflightPanel = $state<HTMLElement>();
   const controller = new AbortController();
-  const localControls = new Set(["network", "allow_large_download", "download"]);
-  const basics = $derived(pilotBasics[op]);
-  const groups = $derived(operation ? groupedFields(operation.params)
-    .map((group) => ({ ...group, fields: group.fields.filter((field) => !localControls.has(field.name))
-      .map((field) => basics && !field.required && !basics.includes(field.name) ? { ...field, advanced: true } : field) }))
-    .filter((group) => group.fields.length) : []);
+  const recipe = $derived(recipeFor(op, slug));
+  const dryRunAvailable = $derived(recipe?.dryRun && operation?.params.properties.dry_run
+    && fieldType(operation.params.properties.dry_run) === "boolean");
+  const rows = $derived(operation ? resolveRows(operation.params, recipe).filter(({ name }) => name !== "dry_run" || !dryRunAvailable) : []);
   const busy = $derived(phase !== "idle" || Boolean(pending));
-  const primary = $derived(operation ? primaryInputs(op, operation.params) : []);
+  const primary = $derived(operation ? primaryInputs(op, operation.params)
+    .filter(({ name }) => op !== "vcf/trio" || name === "proband") : []);
+  const trio = $derived(rows.filter(({ name }) => recipe?.sourceRoles && Object.hasOwn(recipe.sourceRoles, name)));
+  const sourceRows = $derived(op === "vcf/trio" ? [] : rows.filter(({ name }) =>
+    primary.some((field) => field.name === name) || op === "align" && name === "r2"));
+  const sourceFields = $derived(new Set([...sourceRows, ...trio].map(({ name }) => name)));
   const choices = $derived(libraryChoices(library, person).flatMap((entry) => {
     const field = primary.find(({ name }) => compatibleFile(entry.file, op, name));
     const path = sourcePath(entry.file);
@@ -48,12 +57,31 @@
     const array = fieldType(field.schema) === "array";
     return array && /[\r\n]/.test(path) ? [] : [{ ...entry, field: field.name, path, array }];
   }));
-  const source = $derived(choices.find(({ file, field, path }) => file.id === chosen && drafts[field] === path));
+  const sources = $derived(choices.filter(({ field, path, array }) => array
+    ? String(drafts[field] ?? "").split(/\r?\n/).includes(path) : drafts[field] === path));
+  const [source] = $derived(sources);
+  const multipleSources = $derived(sources.filter((entry) => entry.array));
   const selectedPerson = $derived(library?.people.find(({ id }) => id === person));
   const resultHref = $derived(readerHref(op, job));
-  const action = $derived(slug === "align" ? "Start aligning" : slug === "file-info" ? "Inspect file" : "Start");
-  const advanced = $derived(groups.flatMap(({ fields }) => fields.filter((field) => field.advanced)));
-  const explain = $derived(pilotCopy[slug]);
+  const action = $derived(recipe?.action ?? "Start");
+  const regionGene = $derived(rows.some((field) => field.name === "region" && !field.advanced && !field.required && !errors.region
+    && fieldType(field.schema) === "string")
+    && rows.some((field) => field.name === "gene" && !field.required && !errors.gene && fieldType(field.schema) === "string"));
+  const essentials = $derived(rows.filter((field) => !field.advanced && !sourceFields.has(field.name)
+    && (!regionGene || field.name !== "gene")));
+  const advanced = $derived(rows.filter((field) => field.advanced && !sourceFields.has(field.name)));
+  const hasSourceError = $derived(sourceRows.some(({ name }) => errors[name]));
+  const showSource = $derived(hasSourceError || (sourceEditing ?? !source));
+  const outdir = $derived(drafts.outdir || drafts.output);
+  const output = $derived((recipe?.output ?? "Operation output") +
+    (drafts.reference_evidence === "gvcf" ? " · reference evidence (gVCF)" : ""));
+  const combined = $derived(op === scoresOp && slug === "scores");
+  const scoreTracks = $derived(combined && typeof drafts.annotations === "string" ? drafts.annotations.split(",").filter(Boolean) : []);
+  const offlineData = $derived(op !== "vcf/acmg" && (op.startsWith("vep/") || op.startsWith("vcf/") || ["align", "realign"].includes(op)));
+  const extraMate = $derived(op === "align" && typeof drafts.r2 === "string" ? drafts.r2.split(/[/\\]/).at(-1) : "");
+  const mateChoices = $derived(op === "align" ? libraryChoices(library, source?.person || person)
+    .filter((entry) => entry.person === (source?.person ?? entry.person) && entry.file.id !== source?.file.id
+      && compatibleFile(entry.file, op, "r2")) : []);
 
   async function load() {
     loadError = "";
@@ -61,6 +89,7 @@
       operation = await describe(op, controller.signal);
       const input = repairDraft(op, repair, operation.params);
       if (input) drafts[input.name] = input.value;
+      if (op === scoresOp && slug === "scores") drafts.annotations = "";
     }
     catch (error) {
       if (!controller.signal.aborted) loadError = readable(error, "Could not load this tool.");
@@ -83,7 +112,6 @@
     const entry = file ? choices.find(({ file: candidate }) => candidate.id === file)
       : person && choices.length === 1 ? choices[0] : undefined;
     if (entry && !primary.some(({ name }) => Object.hasOwn(drafts, name))) {
-      chosen = entry.file.id;
       update(entry.field, entry.path);
     }
   });
@@ -98,24 +126,30 @@
     } else if (picked) {
       update(picked.field, picked.path);
     }
-    if (previous && !previous.array && previous.field !== picked?.field && drafts[previous.field] === previous.path) {
+    if (previous && !previous.array && previous.field !== picked?.field && drafts[previous.field] === previous.path)
       update(previous.field, "");
-    }
-    chosen = id;
+    if (picked && sourceEditing === undefined) void tick().then(() => sourceToggle?.focus());
   }
 
   function update(name: string, value: Draft) {
+    if (op === "align" && name === "r1" && drafts.r1 && drafts.r1 !== value && drafts.r2) {
+      drafts.r2 = "";
+      delete errors.r2;
+      inputNotice = "Read 2 was cleared when you changed Read 1. Choose the matching mate if these reads are paired.";
+    }
     if (operation && (value === true || (typeof value === "string" && value.trim()))) {
       const incompatible = incompatibleInputs(operation.params, name);
       if (incompatible.length) {
-        const fields = groups.flatMap((group) => group.fields);
-        const cleared = fields.filter((field) => incompatible.includes(field.name) && drafts[field.name]);
+        const cleared = incompatible.flatMap((name) => {
+          const field = rows.find((row) => row.name === name);
+          return field && drafts[name] ? [field] : [];
+        });
         for (const field of cleared) {
           drafts[field.name] = "";
           delete errors[field.name];
         }
         if (cleared.length) {
-          const label = fields.find((field) => field.name === name)?.label ?? name;
+          const label = rows.find((field) => field.name === name)?.label ?? name;
           inputNotice = `Cleared ${cleared.map((field) => field.label).join(", ")} when you chose ${label}.`;
         }
       }
@@ -133,8 +167,11 @@
     if (!operation || busy) return;
     const validated = collectParams(operation.params, drafts);
     if (Object.hasOwn(operation.params.properties, "network")) validated.params.network = "off";
+    if (Object.hasOwn(operation.params.properties, "allow_large_download")) validated.params.allow_large_download = false;
     if (Object.hasOwn(operation.params.properties, "download")) validated.params.download = false;
-    errors = validated.errors;
+    if (op === "vcf/acmg" && operation.params.properties.site_data?.enum?.includes("library")
+      && validated.params.site_data !== "auto") validated.params.site_data = "library";
+    errors = { ...validated.errors, ...recipeErrors(op, slug, operation.params, drafts) };
     plan = undefined;
     checked = undefined;
     message = "";
@@ -165,6 +202,7 @@
     try {
       submitted((await lookupJob(pending)).id);
       pending = "";
+      pendingParams = undefined;
       message = "";
     } catch (error) {
       canReplay = error instanceof ApiError && error.code === "unknown_job";
@@ -175,24 +213,26 @@
   }
 
   async function replay() {
-    if (!pending || !checked || !canReplay || phase !== "idle") return;
+    if (!pending || !pendingParams || !canReplay || phase !== "idle") return;
     phase = "starting";
     canReplay = false;
     try {
-      submitted((await start(op, checked, pending)).id);
+      submitted((await start(op, pendingParams, pending)).id);
       pending = "";
+      pendingParams = undefined;
       message = "";
     } catch {
       await recover();
     } finally { phase = "idle"; }
   }
 
-  async function run() {
+  async function run(dryRun = false) {
     if (!checked || busy || job) return;
     const id = newJobId();
+    const params = dryRun ? { ...checked, dry_run: true } : checked;
     phase = "starting";
     message = "";
-    try { submitted((await start(op, checked, id)).id); }
+    try { submitted((await start(op, params, id)).id); }
     catch (error) {
       if (error instanceof ApiError && error.status < 500 && error.code !== "job_id_in_use") {
         message = error.message;
@@ -200,6 +240,7 @@
         plan = undefined;
       } else {
         pending = id;
+        pendingParams = params;
         await recover();
       }
     } finally { phase = "idle"; }
@@ -212,7 +253,7 @@
 
 </script>
 
-{#snippet control(field: (typeof groups)[number]["fields"][number])}
+{#snippet control(field: PresentedField)}
   <FieldControl {field} {op} value={drafts[field.name]} error={errors[field.name]} disabled={busy}
     update={(value) => update(field.name, value)} />
 {/snippet}
@@ -222,48 +263,117 @@
 {:else if !operation}
   <p role="status">Loading tool options…</p>
 {:else}
-  <p class="summary">{explain?.summary ?? operation.summary}</p>
-  {#if explain}
+  <p class="summary">{recipe?.summary ?? operation.summary}</p>
+  {#if recipe}
     <details class="tool-disclosure">
       <summary><ChevronRight size={16} aria-hidden="true" /> What is this for?</summary>
-      <p>{explain.explanation}</p>
+      <p>{recipe.lesson}{#if recipe.topic} <a href={`#learn/${recipe.topic}`}>Read the lesson</a>{/if}</p>
     </details>
   {/if}
-  {#if operation.params.properties.download}
-    <p class="offline">{referenceText.toolOffline} <a href="#references">{referenceText.manage}</a></p>
-  {/if}
-  {#if operation.destructive}<p class="warning">Some options can remove existing files. The server requires separate permission for those actions.</p>{/if}
   <form onsubmit={preflight} novalidate>
-    {#if primary.length && (choices.length || person || file)}
-      <div class="source">
-        <label for="tool-library-source">Library file {#if selectedPerson}<strong>for {selectedPerson.name}</strong>{/if}</label>
-        <select id="tool-library-source" class="tool-input" value={source?.file.id ?? ""} disabled={busy} onchange={(e) => chooseLibrary(e.currentTarget.value)}>
-          <option value="">Choose a file or browse below</option>
-          {#each choices as item (item.file.id)}
-            <option value={item.file.id}>{item.name} · {item.file.name} ({item.file.tag})</option>
-          {/each}
-        </select>
-        {#if !choices.length}<small>No compatible Library files are available for this operation. Browse below.</small>
-        {:else if file && !choices.some((item) => item.file.id === file)}<small>The linked file is not available for this operation.</small>{/if}
-      </div>
+    {#if sourceRows.length}
+      <section class="source" aria-label="Source">
+        <div class="source-line">
+          {#if source}
+            <span>For <strong>{source.name}</strong></span>
+            <span class="source-kind">{source.file.tag}</span>
+            <span class="source-file">{source.file.name}</span>
+            {#if extraMate}<span class="source-file">{extraMate}</span>{/if}
+            {#if sources.length > 1 && multipleSources.length < 2}<span>+{sources.length - 1} more</span>{/if}
+          {:else}
+            <span>{selectedPerson ? `For ${selectedPerson.name}` : "Choose the source for this recipe"}</span>
+          {/if}
+          <button bind:this={sourceToggle} type="button" class="source-change" disabled={busy || hasSourceError} aria-controls="tool-source-fields"
+            aria-expanded={showSource} onclick={() => sourceEditing = !showSource}>
+            {showSource ? "Hide source options" : "Change"}
+          </button>
+        </div>
+        {#if multipleSources.length > 1}
+          <ul class="sheet source-list" aria-label="Selected Library files">
+            {#each multipleSources as entry (entry.file.id)}
+              <li><strong>{entry.name}</strong><span class="source-kind">{entry.file.tag}</span>
+                <span class="source-file">{entry.file.name}</span>{#if entry.file.build}<span>{entry.file.build}</span>{/if}</li>
+            {/each}
+          </ul>
+        {/if}
+        <div class="sheet settings source-fields" id="tool-source-fields" hidden={!showSource}>
+          {#if choices.length}
+            <div class="library-choose">
+              <label for="tool-library-source">Library file</label>
+              <select id="tool-library-source" class="tool-input" value={source?.file.id ?? ""} disabled={busy}
+                onchange={(event) => chooseLibrary(event.currentTarget.value)}>
+                <option value="">Choose a file or browse below</option>
+                {#each choices as item (item.file.id)}
+                  <option value={item.file.id}>{item.name} · {item.file.name} ({item.file.tag})</option>
+                {/each}
+              </select>
+            </div>
+          {:else}<p class="source-note">No compatible Library files. Browse an allowed folder below.</p>{/if}
+          {#if mateChoices.length}
+            <div class="library-choose">
+              <label for="tool-library-mate">Paired read</label>
+              <select id="tool-library-mate" class="tool-input" disabled={busy}
+                value={mateChoices.find(({ file }) => sourcePath(file) === drafts.r2)?.file.id ?? ""}
+                onchange={(event) => {
+                  const entry = mateChoices.find(({ file }) => file.id === event.currentTarget.value);
+                  update("r2", entry ? sourcePath(entry.file) ?? "" : "");
+                }}>
+                <option value="">Choose Read 2 (optional)</option>
+                {#each mateChoices as item (item.file.id)}<option value={item.file.id}>{item.file.name}</option>{/each}
+              </select>
+            </div>
+          {/if}
+          {#each sourceRows as field (field.name)}{@render control(field)}{/each}
+        </div>
+        {#if file && !choices.some((item) => item.file.id === file)}<p class="source-note">The linked file is not available for this operation.</p>{/if}
+      </section>
+    {:else if trio.length && recipe?.sourceRoles}
+      <TrioSources {library} fields={trio} roles={recipe.sourceRoles} {drafts} {errors} disabled={busy} {update} />
     {/if}
     {#if inputNotice}<p class="notice" role="status">{inputNotice}</p>{/if}
-    {#if groups.some(({ fields }) => fields.some((field) => !field.advanced))}
-      <div class="sheet settings">
-        {#each groups as group (group.label)}
-          {@const essentials = group.fields.filter((field) => !field.advanced)}
-          {#if essentials.length}
-            <fieldset disabled={busy}>
-              <legend>{group.label}</legend>
-              {#each essentials as field (field.name)}{@render control(field)}{/each}
-            </fieldset>
+    {#if op === "align" && source && !source.person}
+      <div class="notice tool-caveat unassigned">
+        <div><strong>These reads are unassigned</strong><span>You can assign them to a person in the Library.</span></div>
+        <a class="tool-button" href="#library">Open Library</a>
+      </div>
+    {/if}
+    {#if recipe?.caveat}<p class="notice tool-caveat">{recipe.caveat}</p>{/if}
+    {#if operation.destructive}<p class="notice tool-caveat">Some options can remove existing files. The server requires separate permission for those actions.</p>{/if}
+    {#if combined}
+      <ReferenceReadiness build={source?.file.build} scores={scoreTracks} />
+    {:else if op === "vep/run"}
+      <ReferenceReadiness build={typeof drafts.vep_assembly === "string" && drafts.vep_assembly || source?.file.build}
+        engine={typeof drafts.engine === "string" ? drafts.engine : undefined}
+        cache={typeof drafts.vep_cache === "string" ? drafts.vep_cache : undefined} />
+    {/if}
+    {#if essentials.length}
+      <section class="sheet settings" aria-label={recipe?.title ?? "Recipe options"}>
+        {#if recipe?.title}<h3>{recipe.title}</h3>{/if}
+        {#if op === "vcf/deepvariant"}
+          <div class="region-row">
+            <div><strong>Engine</strong><small>Chosen by the local DeepVariant installation</small></div>
+            <span>{hardware?.gpu && hardware.gpu !== "none" ? `Detected GPU: ${hardware.gpu}` : "Check inputs for tool and accelerator requirements"}</span>
+          </div>
+        {/if}
+        {#each essentials as field (field.name)}
+          {#if field.name === "region" && !field.required && !errors.region && fieldType(field.schema) === "string"}
+            <div class="region-row">
+              <div><strong id="tool-field-region-label">Region</strong><small id="tool-field-region-help">{field.schema["x-ui-help"] ?? field.schema.description}</small></div>
+              <RegionChoice id="tool-field-region" description="tool-field-region-help" region={drafts.region}
+                gene={regionGene ? drafts.gene ?? "" : undefined} chromosomes disabled={busy} {update} />
+            </div>
+          {:else}
+            {@render control(field)}
           {/if}
         {/each}
-      </div>
+      </section>
+    {/if}
+    {#if offlineData || operation.params.properties.download}
+      <p class="offline">{referenceText.toolOffline} <a href="#references">{referenceText.manage}</a></p>
     {/if}
     {#if advanced.length}
       <details class="tool-disclosure" open={advanced.some((field) => errors[field.name]) || undefined}>
-        <summary><ChevronRight size={16} aria-hidden="true" /> More options</summary>
+        <summary><ChevronRight size={16} aria-hidden="true" /> {recipe?.more ?? "More options"}</summary>
         <div class="sheet settings">{#each advanced as field (field.name)}{@render control(field)}{/each}</div>
       </details>
     {/if}
@@ -272,8 +382,11 @@
     </div>
     <div class="actionbar">
       <div>
-        <strong>{job ? "Submission recorded" : plan?.ready ? `${duration(plan)} · ${bytes(plan.memory_bytes)} peak RAM · ${bytes(plan.output_bytes)} output` : "Run on this computer"}</strong>
-        <span>{message || (plan?.ready ? "Estimates are not reservations." : plan ? "Review preflight before starting." : "Offline preflight required.")}</span>
+        <strong>{job ? "Submission recorded" : plan
+          ? `${duration(plan)} · ${bytes(plan.memory_bytes)} peak RAM · ${bytes(plan.output_bytes)} output`
+          : "Time and space: check inputs"}</strong>
+        <span>{output}{#if outdir && typeof outdir === "string"} · {outdir}{/if}</span>
+        {#if message || plan}<span>{message || (plan?.ready ? "Estimates are not reservations." : "Review preflight before starting.")}</span>{/if}
         {#if message}<span class="visually-hidden" role="alert">{message}</span>{/if}
       </div>
       <div class="actions">
@@ -286,7 +399,10 @@
           {#if canReplay}<button class="tool-button" type="button" onclick={replay}>Resend with the same job ID</button>{/if}
         {:else}
           <button class="tool-button" type="submit" disabled={busy}>{phase === "checking" ? "Checking…" : plan ? "Check again" : "Check inputs"}</button>
-          <button class="primary" type="button" disabled={!checked || busy} onclick={run}><Play size={16} aria-hidden="true" />{phase === "starting" ? "Starting…" : action}</button>
+          {#if dryRunAvailable}
+            <button class="tool-button" type="button" disabled={!checked || busy} onclick={() => run(true)}>Dry run</button>
+          {/if}
+          <button class="primary" type="button" disabled={!checked || busy} onclick={() => run()}>{phase === "starting" ? "Starting…" : action}</button>
         {/if}
       </div>
     </div>
@@ -295,18 +411,36 @@
 {/if}
 
 <style>
-  .summary { margin: 0 0 10px; }
-  .warning { color: var(--c-warn); }
-  .offline, .source small { font-size: 13px; color: var(--c-text-3); }
-  .source { display: grid; grid-template-columns: auto minmax(0, 1fr); align-items: center; gap: 6px 12px; margin: 14px 0; }
-  .source small { grid-column: 1 / -1; }
-  .settings { padding: 6px 16px; border-radius: var(--v2-r-lg); margin-top: 14px; }
-  fieldset { margin: 9px 0 0; border: 0; padding: 0; min-width: 0; }
-  fieldset + fieldset { border-top: 1px solid var(--c-border); }
+  .summary { margin: 0 0 10px; color: var(--c-text-2); }
+  .offline, .source-note { font-size: 13px; color: var(--c-text-3); }
+  .source { margin: 12px 0 24px; }
+  .source-line { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 9px; font-size: 13px; }
+  .source-kind { padding: 0 5px; border: 1px solid var(--c-border-strong); border-radius: 5px; font-size: 10px; font-weight: 650; text-transform: uppercase; }
+  .source-file { font: 12px var(--v2-mono, monospace); overflow-wrap: anywhere; }
+  .source-change { border: 0; background: transparent; padding: 3px 8px; color: var(--c-text-2); font: inherit; font-weight: 650; }
+  .source-change:not(:disabled):hover { text-decoration: underline; }
+  .source-fields { margin-top: 8px; }
+  .source-list { list-style: none; margin: 8px 0; padding: 3px 12px; }
+  .source-list li { display: flex; align-items: center; flex-wrap: wrap; gap: 6px 9px; font-size: 13px; padding: 5px 0; }
+  .source-list li + li { border-top: 1px solid var(--c-border); }
+  .library-choose { display: grid; grid-template-columns: minmax(0, .62fr) minmax(0, 1fr); align-items: center; gap: 6px 18px; padding: 7px 0; }
+  .library-choose label { font-weight: 600; }
+  .settings { padding: 7px 16px; border-radius: var(--v2-r-lg); }
+  .settings h3 { margin: 6px 0 0; }
+  .tool-caveat, form > .sheet:not(:first-child) { margin-top: 14px; }
+  .tool-caveat { max-width: none; }
+  .unassigned { justify-content: space-between; color: var(--c-info); background: var(--c-info-soft); border-color: var(--c-border-strong); }
+  .unassigned a { text-decoration: none; }
   .settings :global(.field + .field) { border-top: 1px solid var(--c-border); }
-  legend { color: var(--c-text-3); font-size: 12px; font-weight: 650; padding: 0 5px 0 0; }
-  .actionbar { position: sticky; z-index: 1; bottom: 0; background: var(--c-surface); border: 1px solid var(--c-border); border-radius: var(--v2-r) var(--v2-r) 0 0; display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 8px 12px; padding: 10px 12px; margin-top: 18px; }
-  .actionbar span { display: block; color: var(--c-text-3); font-size: 12px; }
+  .region-row { display: grid; grid-template-columns: minmax(0, .62fr) minmax(0, 1fr); align-items: center; gap: 8px 18px; padding: 12px 0; }
+  .region-row small { display: block; color: var(--c-text-3); }
+  .settings > .region-row:not(:first-child), .settings .region-row + :global(.field) { border-top: 1px solid var(--c-border); }
+  .actionbar { position: sticky; z-index: 1; bottom: 0; background: var(--c-surface); border-block-start: 1px solid var(--c-border); display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 8px 14px; padding: 12px 0; margin: 18px 0 0 calc(-1 * (var(--tool-catalog-width, 0px) + var(--tool-gap, 0px))); }
+  .actionbar > div:first-child { flex: 1 1 230px; overflow-wrap: anywhere; }
+  .actionbar strong { font-variant-numeric: tabular-nums; }
+  .actionbar span { display: block; color: var(--c-text-3); font-size: 13px; }
   .actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
-  @media (max-width: 850px) { .source { grid-template-columns: minmax(0, 1fr); } }
+  .actions button { min-height: 38px; }
+  @media (max-width: 850px) { .actionbar { margin-inline-start: 0; } }
+  @media (max-width: 650px) { .library-choose, .region-row { grid-template-columns: minmax(0, 1fr); } }
 </style>

@@ -52,7 +52,7 @@ test("#1998: tool preflight does not start a job and blocks Start until a succes
   }
   await page.getByRole("button", { name: "Check inputs" }).click();
   await page.getByText("Reference unavailable.").waitFor();
-  assert.equal(await page.getByRole("button", { name: "Start" }).isDisabled(), true);
+  assert.equal(await page.getByRole("button", { name: "Start realign" }).isDisabled(), true);
   assert.equal(submissions.length, 0);
   await page.getByRole("button", { name: "Check again" }).click();
   await page.getByText(/Preflight checks passed/).waitFor();
@@ -67,7 +67,7 @@ test("#1998: tool preflight does not start a job and blocks Start until a succes
     assert.ok((await route.fetch()).ok());
     await route.abort();
   }, { times: 1 });
-  await page.getByRole("button", { name: "Start" }).click();
+  await page.getByRole("button", { name: "Start realign" }).click();
   await page.getByRole("link", { name: "View job" }).click();
   await page.getByRole("heading", { name: "Realign genome", exact: true }).waitFor();
   assert.equal(submissions.length, 1);
@@ -127,7 +127,7 @@ test("#2062: auxiliary and reference pickers take a filename without offering un
   } }));
   for (const [slug, op, field, label, name] of [
     ["variant-table", "vcf/table", "bed", "BED regions", "panel.bed"],
-    ["align", "align", "ref", "Reference", "custom.fa"],
+    ["align", "align", "ref", "Target reference", "custom.fa"],
   ]) {
     const pathField = (label) => ({ type: "string", format: "path", "x-ui-label": label, "x-ui-path-kind": "file" });
     await page.route(`**/v1/ops/${op}`, (route) => route.fulfill({ json: { op, params: {
@@ -186,6 +186,7 @@ test("#2062: selecting a Library VCF clears manually entered imputation reads be
   const vcfInput = page.getByRole("textbox", { name: "Genotype VCF" });
   await readsInput.fill("/fixture/manual.bam");
   await page.getByRole("combobox", { name: "Library file" }).selectOption("calls");
+  await page.getByRole("button", { name: "Change", exact: true }).click();
   assert.equal(await readsInput.inputValue(), "");
   assert.equal(await vcfInput.inputValue(), calls);
   await page.getByText(/Cleared Aligned reads.*Genotype VCF/).waitFor();
@@ -198,7 +199,7 @@ test("#2062: selecting a Library VCF clears manually entered imputation reads be
   assert.equal(await vcfInput.inputValue(), "");
   assert.equal(await sample.inputValue(), "");
   await page.getByText(/Cleared .*Genotype VCF.*Sample name.*Aligned reads/).waitFor();
-  assert.ok(await page.getByRole("button", { name: "Start", exact: true }).isDisabled());
+  assert.ok(await page.getByRole("button", { name: "Impute genotypes", exact: true }).isDisabled());
 });
 
 test("#2074: switching an exclusive option leaves other groups intact", { timeout: 30_000 }, async (t) => {
@@ -223,6 +224,7 @@ test("#2074: switching an exclusive option leaves other groups intact", { timeou
   const tree = page.getByRole("textbox", { name: "Tree file" });
   const callsOnly = page.getByRole("combobox", { name: "Use calls only" });
   await named.fill("yfull");
+  await page.getByText("More options", { exact: true }).click();
   await callsOnly.selectOption("true");
   await tree.fill("/fixture/custom.json");
   assert.equal(await named.inputValue(), "");
@@ -609,20 +611,25 @@ test("#1992: person shortcuts prefill tools only from the scoped Library", { tim
   }
   await page.goto(`${url}${personPage}`);
   const coverage = page.getByRole("link", { name: "Estimate coverage" });
+  const changeSource = page.getByRole("button", { name: "Change", exact: true });
   assert.equal(await coverage.getAttribute("href"), `#tools/coverage-sample?person=${personId}&file=${fileId}`);
   await coverage.click();
+  await changeSource.click();
   const input = page.getByRole("textbox", { name: "Input file", exact: true });
   assert.equal(await input.inputValue(), fixtureLocation);
   await page.goto(`${url}/next/#tools/coverage-sample?person=${personId}&file=${foreignId}`);
   assert.equal(await input.inputValue(), "");
   await page.goto(`${url}${personPage}`);
   await page.getByRole("link", { name: "Align reads" }).click();
+  await changeSource.click();
   assert.equal(await page.getByRole("textbox", { name: "Read 1", exact: true }).inputValue(), readsPath);
   await page.goto(`${url}/next/#ancestry/${personId}/${fileId}`);
   await page.getByRole("link", { name: /Y-STR markers/ }).click();
+  await changeSource.click();
   assert.equal(await page.getByRole("textbox", { name: "Alignment", exact: true }).inputValue(), fixtureLocation);
   await page.goto(`${url}/next/#ancestry/${personId}/${fileId}`);
   await page.getByRole("link", { name: /Relatedness/ }).click();
+  await changeSource.click();
   const inputs = page.getByRole("textbox", { name: "Input files", exact: true });
   assert.equal(await inputs.inputValue(), fixtureLocation);
   await inputs.fill(`${fixtureLocation}\n/fixture/manual.bam`);

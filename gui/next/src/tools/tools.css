@@ -19,3 +19,8 @@
 .tool-disclosure summary { display: flex; align-items: center; gap: 5px; cursor: pointer; font-weight: 600; }
 .tool-disclosure[open] > summary svg { transform: rotate(90deg); }
 .tool-disclosure summary::-webkit-details-marker { display: none; }
+.recipe-segments { display: inline-flex; flex-wrap: wrap; padding: 2px; gap: 1px; border-radius: var(--v2-r); background: var(--c-surface-2); }
+.recipe-segments button { padding: 4px 10px; min-height: 28px; border: 0; border-radius: calc(var(--v2-r) - 2px); background: transparent; color: var(--c-text-2); font: inherit; font-size: 13px; }
+.recipe-segments button[aria-pressed="true"] { background: var(--c-surface); color: var(--c-text); font-weight: 650; }
+.recipe-segments button:disabled { opacity: .65; }
+.recipe-segments button:not(:disabled):hover { color: var(--c-text); }

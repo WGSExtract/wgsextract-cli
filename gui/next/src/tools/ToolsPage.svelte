@@ -5,6 +5,7 @@
   import JobReceipt from "./JobReceipt.svelte";
   import { readOperations, type Operation } from "./api.ts";
   import { catalog, groupOrder, linksInGroup, operationLabels } from "./catalog.ts";
+  import { recipeFor, scoresOp } from "./recipes.ts";
   import { libraryChoices, sourceFormats } from "./context.ts";
   import type { Library } from "../library.ts";
   import { referenceText } from "../references/strings.ts";
@@ -21,7 +22,8 @@
   const slug = $derived(route.split("?")[0].split("/")[1]);
   const tool = $derived(slug ? catalog.find((item) => item.slug === slug) : initial);
   const available = $derived(new Map(operations?.map((op) => [op.op, op])));
-  const offered = $derived(tool?.ops.filter((op) => available.has(op)) ?? []);
+  const toolOps = $derived(tool?.slug === "scores" ? [scoresOp, ...tool.ops] : tool?.ops ?? []);
+  const offered = $derived(toolOps.filter((op) => available.has(op)));
   const query = $derived(new URLSearchParams(route.split("?")[1]));
   const preferred = $derived(query.get("op"));
   const person = $derived(query.get("person"));
@@ -66,12 +68,12 @@
   });
 </script>
 
+<div class="tool-workspace">
 <header class="heading">
   <div>
     <h1>All tools</h1>
     <p>Every operation WGS Extract can run, with all of its options. The common ones are also on each person’s page; this is where to find the rest.</p>
   </div>
-  <a href="#references/examples">{referenceText.examplesLink}</a>
 </header>
 
 <div class="catalog-layout">
@@ -97,6 +99,7 @@
             </ul>
           {/if}
         {/each}
+        <a class="example-link" href="#references/examples">{referenceText.examplesLink}</a>
       </div>
     </div>
   </nav>
@@ -118,13 +121,14 @@
           {#key route}<JobReceipt id={receipt} op={selected} reader />{/key}
         {:else}<p role="alert">This is not a valid job receipt.</p>{/if}
       {:else}
-        {#if tool.ops.length > 1}
-          <label class="operation">Operation
+        {#if toolOps.length > 1}
+          <label class="operation">{tool.slug === "scores" ? "Annotation mode" : "Operation"}
             <select class="tool-input" value={selected} onchange={(event) => {
               location.hash = toolRoute(tool.slug, event.currentTarget.value);
             }}>
-              {#each tool.ops as op (op)}
-                <option value={op} disabled={!available.has(op)}>{operationLabels[op] ?? op}{available.has(op) ? "" : " (not available)"}</option>
+              {#each toolOps as op (op)}
+                <option value={op} disabled={!available.has(op)}>{tool.slug === "scores" && op === scoresOp
+                  ? "Combine multiple scores" : operationLabels[op] ?? recipeFor(op, tool.slug)?.action ?? op}{available.has(op) ? "" : " (not available)"}</option>
               {/each}
             </select>
           </label>
@@ -137,11 +141,14 @@
     {/if}
   </article>
 </div>
+</div>
 
 <style>
-  .heading { margin-bottom: 25px; }
-  .heading p { max-width: 67ch; }
-  .catalog-layout { display: grid; grid-template-columns: minmax(180px, 214px) minmax(0, 1fr); align-items: start; gap: clamp(20px, 3vw, 38px); }
+  .tool-workspace { max-width: 1016px; margin-inline: auto; }
+  .heading { margin-bottom: 28px; }
+  .heading h1 { font-size: 26px; line-height: 1.15; }
+  .heading p { max-width: 65ch; }
+  .catalog-layout { --tool-catalog-width: 214px; --tool-gap: clamp(20px, 3vw, 38px); display: grid; grid-template-columns: var(--tool-catalog-width) minmax(0, 1fr); align-items: start; gap: var(--tool-gap); }
   nav { position: sticky; top: 12px; }
   .catalog-links { max-height: calc(100dvh - 230px); overflow: auto; }
   .catalog-toggle { display: none; }
@@ -151,12 +158,13 @@
   nav h2 { font-size: 12px; color: var(--c-text-3); margin: 14px 0 4px; }
   nav h2.current { color: var(--c-primary); }
   ul { list-style: none; margin: 0; padding: 0; }
+  .example-link { display: inline-block; margin: 14px 0; font-size: 13px; }
   li a { display: block; padding: 5px 10px; border-radius: var(--v2-r); text-decoration: none; color: var(--c-text-2); }
   li a:focus-visible { outline-offset: -2px; }
   li a:hover { background: var(--c-surface-2); }
   li a[aria-current="page"] { color: var(--c-primary-soft-text); background: var(--c-primary-soft); font-weight: 650; }
   article { min-width: 0; }
-  article h2 { margin: 0 0 7px; letter-spacing: -.02em; font-size: 21px; }
+  article h2 { margin: 0 0 8px; letter-spacing: -.02em; font-size: 20px; line-height: 1.2; }
   .operation { display: flex; gap: 8px; align-items: center; font-weight: 600; margin-bottom: 12px; }
   .operation select { min-width: 0; max-width: 100%; }
   @media (max-width: 850px) {
