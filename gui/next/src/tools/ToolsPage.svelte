@@ -166,7 +166,7 @@
   li a:hover { background: var(--c-surface-2); }
   li a[aria-current="page"] { color: var(--c-primary-soft-text); background: var(--c-primary-soft); font-weight: 650; }
   article { min-width: 0; }
-  article h2 { margin: 0 0 var(--section-heading-gap); font-size: var(--heading-size); line-height: var(--heading-leading); }
+  article h2 { margin: 0 0 var(--section-heading-gap); font-size: var(--subheading-size); line-height: var(--heading-leading); }
   .operation { display: flex; gap: 8px; align-items: center; font-weight: 600; margin-bottom: 12px; }
   .operation select { min-width: 0; max-width: 100%; }
   @media (max-width: 850px) {

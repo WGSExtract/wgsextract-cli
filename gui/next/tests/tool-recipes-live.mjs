@@ -35,6 +35,7 @@ const requiredCopy = {
   "vcf/callability.exons": { label: [/exon model tsv path/i], help: [/override the bundled exon model/i] },
   "vcf/clair3.model": { help: [/same basecaller/i, /overrides the configured model/i] },
   "vcf/clair3.reference_evidence": extraGvcf,
+  "vcf/deepvariant.model_type": { help: [/detects ont reads and ultima flow data/i, /otherwise uses wgs/i, /pacbio hifi or exome \(wes\) explicitly for hifi\/ccs reads or exomes/i] },
   "vcf/deepvariant.reference_evidence": extraGvcf,
   "vcf/filter.region": panelRegion,
   "vcf/gatk.reference_evidence": extraGvcf,

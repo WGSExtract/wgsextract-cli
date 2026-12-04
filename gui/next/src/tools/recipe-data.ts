@@ -138,7 +138,7 @@ export const recipes: Readonly<Record<CatalogOperation, Recipe>> = {
     summary: "Call SNPs and small insertions and deletions with a DeepVariant model matched to your reads.",
     lesson: "DeepVariant classifies evidence from aligned reads. Choosing the right model matters: exomes, whole genomes and long reads are not interchangeable.",
     rows: [toggle("gpu", "Use the GPU", "Check inputs to validate accelerator and tool support."),
-      { name: "model_type", label: "Model", control: "select", unset: "From the reads", help: "Select a model for your sequencing method or let the caller read the file.", choices: [
+      { name: "model_type", label: "Model", control: "select", unset: "Automatic", help: "Detects ONT reads and Ultima flow data; otherwise uses WGS. Choose PacBio HiFi or Exome (WES) explicitly for HiFi/CCS reads or exomes.", choices: [
         choice("WGS", "Whole genome (WGS)"), choice("WES", "Exome (WES)"), choice("PACBIO", "PacBio HiFi"),
         choice("HYBRID_PACBIO_ILLUMINA", "PacBio + Illumina"), choice("ULTIMA", "Ultima"), choice("ONT_R104", "Nanopore R10.4.1"),
       ] }, region, evidence],
