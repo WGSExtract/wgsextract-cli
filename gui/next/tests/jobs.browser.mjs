@@ -14,6 +14,47 @@ async function openBrowser(t) {
   return { page, url };
 }
 
+test("#2083: Jobs shows working-copy progress and the saved path-free size after reload", { timeout: 45_000 }, async (t) => {
+  const { page, url } = await openBrowser(t);
+  await page.addInitScript(() => { globalThis.__GFC_API_TOKEN__ = "test-shell"; });
+  await page.route("**/api/next/settings", (route) => route.fulfill({ json: {
+    network: { mode: "off", consent: "deferred" },
+    workingCopyLabels: {
+      copying: "Preparing a working copy on SSD…",
+      jobUsage: "Working copy on SSD: %{size}, removed after %{hours} h idle.",
+    },
+  } }));
+  let phase = "first";
+  const firstCopy = { bytes: 2e9, idle_hours: 6 };
+  const copying = { stage: "working_copy", message: "/private/tmp/cache/sensitive.cram" };
+  const phases = {
+    first: { status: "running", progress: copying },
+    ready: { status: "running", progress: { stage: "working_copy", working_copy: firstCopy }, working_copy: firstCopy },
+    second: { status: "running", progress: copying, working_copy: firstCopy },
+    finished: { status: "succeeded", progress: { stage: "finish" }, working_copy: { bytes: 3e9, idle_hours: 6 } },
+  };
+  await page.route("**/api/next/jobs/cache-job?connect=1", (route) => route.fulfill({ json: {
+    id: "cache-job", op: "vcf/snp", created: "2026-01-01", ...phases[phase],
+  } }));
+  await page.goto(`${url}/next/#jobs/cache-job`);
+  const details = page.getByRole("region", { name: "Details" });
+  const preparing = details.getByText("Preparing a working copy on SSD…");
+  const firstSummary = details.getByText("Working copy on SSD: 2 GB, removed after 6 h idle.");
+  const finalSummary = details.getByText("Working copy on SSD: 3 GB, removed after 6 h idle.");
+  await preparing.waitFor();
+  phase = "ready";
+  await firstSummary.waitFor();
+  await preparing.waitFor({ state: "hidden" });
+  phase = "second";
+  await preparing.waitFor();
+  await firstSummary.waitFor();
+  phase = "finished";
+  await finalSummary.waitFor();
+  await page.reload();
+  await finalSummary.waitFor();
+  assert.doesNotMatch(await details.innerText(), /\/private\//);
+});
+
 test("#2009: the installed Library starts the CLI before the first passive Jobs snapshot", { timeout: 30_000 }, async (t) => {
   const { page, url } = await openBrowser(t);
   await page.addInitScript(() => { globalThis.__GFC_API_TOKEN__ = "test-shell"; });

@@ -18,6 +18,13 @@ StepStatus = Literal["planned", "running", "skipped", "succeeded", "failed"]
 
 
 @dataclass(frozen=True)
+class WorkingCopyUse:
+    key: str
+    bytes: int
+    idle_hours: float
+
+
+@dataclass(frozen=True)
 class ProgressEvent:
     """One progress report. Fractions (0.0 to 1.0) from start/finish describe
     the whole operation; other fractions measure only the reported activity.
@@ -39,6 +46,7 @@ class ProgressEvent:
     bytes_done: int | None = None
     bytes_total: int | None = None
     eta_s: float | None = None
+    working_copy: WorkingCopyUse | None = None
 
 
 class ProgressCallback(Protocol):
@@ -120,6 +128,7 @@ def report(
     bytes_done: int | None = None,
     bytes_total: int | None = None,
     eta_s: float | None = None,
+    working_copy: WorkingCopyUse | None = None,
 ) -> None:
     """Send a progress event to the running operation's callback, if any."""
     callback = execution_context.current().progress
@@ -136,6 +145,7 @@ def report(
                 bytes_done,
                 bytes_total,
                 eta_s,
+                working_copy,
             )
         )
     except Exception:

@@ -1234,6 +1234,21 @@
         "removed"
       ]
     },
+    "WorkingCopyUsage": {
+      "type": "object",
+      "properties": {
+        "bytes": {
+          "type": "integer"
+        },
+        "idle_hours": {
+          "type": "number"
+        }
+      },
+      "required": [
+        "bytes",
+        "idle_hours"
+      ]
+    },
     "JobProgress": {
       "type": "object",
       "properties": {
@@ -1272,6 +1287,9 @@
         },
         "eta_s": {
           "type": "number"
+        },
+        "working_copy": {
+          "$ref": "#/$defs/WorkingCopyUsage"
         }
       }
     },
@@ -1313,6 +1331,9 @@
         },
         "eta_s": {
           "type": "number"
+        },
+        "working_copy": {
+          "$ref": "#/$defs/WorkingCopyUsage"
         },
         "seq": {
           "type": "integer"
@@ -1532,6 +1553,9 @@
         },
         "progress": {
           "$ref": "#/$defs/JobProgress"
+        },
+        "working_copy": {
+          "$ref": "#/$defs/WorkingCopyUsage"
         },
         "result": {
           "type": "object",

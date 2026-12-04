@@ -32,6 +32,7 @@ from .transport import (
     Kind,
     ReferenceDownload,
     Status,
+    WorkingCopyUsage,
 )
 
 if TYPE_CHECKING:
@@ -63,6 +64,7 @@ class Job:
     exit_code: int | None = None
     error: JobError | None = None
     progress: JobProgress | None = None
+    working_copy: WorkingCopyUsage | None = None
     result: dict[str, Any] | None = None
     cancel_requested: str | None = None
     rerun_of: str | None = None
@@ -147,6 +149,8 @@ class Job:
         }
         if self.conversion_signature is None:
             data.pop("conversion_signature", None)
+        if self.working_copy is None:
+            data.pop("working_copy", None)
         if not self.batch_member:
             data.pop("batch_member", None)
         return {"schema": RECORD_SCHEMA, **data}
@@ -191,6 +195,8 @@ class Job:
             )
         if self.progress is not None:
             data["progress"] = self.progress
+        if self.working_copy is not None:
+            data["working_copy"] = self.working_copy
         if self.cancel_requested is not None:
             data["cancel_requested"] = self.cancel_requested
         if self.result is not None:
