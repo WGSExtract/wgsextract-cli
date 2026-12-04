@@ -26,13 +26,26 @@ Only request `help --all --json --full` when the entire schema dump is needed.
 
 ## The desktop app (`gui/`)
 
-Read [gui/AGENTS.md](gui/AGENTS.md) for desktop changes; use `just gui-ci`.
+`gui/` is the WGS Extract desktop app (formerly the gui-for-cli repository): TypeScript, Tauri and its own Python tooling, with its own [AGENTS.md](gui/AGENTS.md), which applies to work there. Root ruff, mypy and pytest skip `gui/`; check app changes with `just gui-ci` (or `just gui-test`, `just gui-lint`), which GUI CI (`.github/workflows/gui-*.yml`) runs for changes under `gui/`. The app and the CLI release together as one `vX.Y.Z`; see `docs/releasing.md`.
 
 ## Python Formatting & Linting
 
-Use [CI routing](docs/ci_routing.md) for selector changes. Keep merged-tree
-guards and exact-head certification intact. Add a regression for each
-confirmed selector miss. Fix red main before resuming the issue queue.
+PR pytest selection is moving to explicit dependency rules in
+[`docs/ci_routing.md`](docs/ci_routing.md#decisive-test-selection-rollout).
+The current selector remains authoritative during shadow mode. Once enabled
+for a lane, the decisive selector reports unmatched inputs and runs the full
+lane only for named universal scopes. CI-only edits still run
+policy/routing/readiness tests, with one-OS smoke for changed matrix workflows.
+Ready PRs run affected tests and the fast fallback tier unless the exact head
+is certified for every routed layer. Merge groups run a bounded smoke gate on
+the merged tree. Main pushes run security and repository automation only;
+nightly and release candidates run the four full OS suites. Nightly refreshes
+the cache and reports red main and selector misses. A nightly regression takes
+priority over the normal issue queue: fix it forward using the red-main issue.
+Install Lab, package/benchmark smoke, and the other heavy
+checks in [Releasing](docs/releasing.md) run on demand and gate publication,
+not PRs. Keep merged-tree guards and certification intact. Add a selector
+regression for each confirmed miss.
 
 - **Always** run `pixi run ruff check --fix {file_path}` and `pixi run ruff format {file_path}` after editing a Python file in this directory.
 - **Always** run `pixi run mypy {file_path}` (or `pixi run mypy src/wgsextract_cli`) to check for type errors before concluding a task.
@@ -40,9 +53,21 @@ confirmed selector miss. Fix red main before resuming the issue queue.
 
 ## Writing tests
 
-Run `pixi run test-smells --check` before committing test changes. Follow
-[Write tests](docs/developer_setup.md#write-tests) for regression design,
-real-tool fixtures and tier selection.
+Tests check behaviour, not implementation. The full rules are in "Write tests" in `docs/developer_setup.md`.
+
+- Extend the existing test module and fixtures; add a file only for a new feature area.
+- Use about five parametrized cases at most, unless the cases are the scientific contract.
+- Assert what a user can observe: output files and their content, exit codes, the result manifest, structured warnings, and documented CLI and API behaviour.
+- Run real samtools and bcftools on the fake genomes and fixtures.
+- Mock only true boundaries: network, containers, GPU, very slow tools, the OS or platform, and the clock.
+  - Never patch private `_helpers`.
+  - Never record what the command runner would have run.
+- Assert exact argv only for flags that are the scientific contract, with a `# contract: <why>` comment.
+- Check message codes or key facts, not whole prose.
+- Name the bug or issue in each regression test, and check the symptom the user saw.
+- Keep regressions in the PR fast tier only for security, data correctness, or code changed in the last ~30 days; otherwise use the nightly tier.
+- Don't restate constants, defaults or re-exports.
+- Run `pixi run test-smells --check` before committing test changes. PR lint blocks findings on new or changed test code; untouched code is grandfathered.
 
 ## Supervisor model and issue queue
 
