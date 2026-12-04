@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { copyFile, mkdir, mkdtemp, open as openFile, readFile, readdir, realpath, rename, rm, stat, symlink, writeFile } from "node:fs/promises";
+import { copyFile, mkdir, mkdtemp, open as openFile, readFile, readdir, realpath, rename, rm, stat, symlink, utimes, writeFile } from "node:fs/promises";
 import { createServer } from "node:http";
 import path from "node:path";
 import { DatabaseSync } from "node:sqlite";
@@ -119,6 +119,59 @@ test("Next contextual viewer distinguishes an absent index, a missing file and a
     }
 });
 
+test("#2064: a legacy viewer receipt cannot follow a retargeted parent into another allowed root", async (t) => {
+    const f = await fixture(t);
+    const savedDir = path.join(await realpath(f.library), "saved");
+    const other = path.join(f.root, "also-allowed");
+    const name = "sample.bam";
+    const saved = path.join(savedDir, name);
+    const replacement = path.join(other, name);
+    const seconds = 1_700_000_000;
+    for (const [folder, file] of [[savedDir, saved], [other, replacement]]) {
+        await mkdir(folder);
+        await copyFile(f.input, file);
+        await copyFile(`${f.input}.bai`, `${file}.bai`);
+        await utimes(file, seconds, seconds);
+    }
+    const selection = { source: "result", jobId: "viewer-job", outputIndex: 0 };
+    const output = { path: saved, exists: true, size_bytes: 5, mtime: new Date(seconds * 1000).toISOString() };
+    const next = await contextViewer(t, f, {
+        "/v1/jobs/viewer-job": { id: "viewer-job", status: "succeeded", result: { outputs: [output] } },
+    }, [other]);
+    const original = await (await next(selection)).json();
+    assert.ok(original.files, original.problem);
+
+    await rename(savedDir, path.join(f.library, "old"));
+    await symlink(other, savedDir, process.platform === "win32" ? "junction" : "dir");
+    assert.deepEqual(await (await next(selection)).json(), { problem: "trackChanged" });
+});
+
+test("#2064: viewer receipts reject a same-size output modified within the recorded millisecond", async (t) => {
+    const f = await fixture(t);
+    const seconds = 1_700_000_000;
+    await utimes(f.input, seconds, seconds + 0.123456);
+    const { mtimeNs } = await stat(f.input, { bigint: true });
+    const millis = mtimeNs / 1_000_000n;
+    const residualMicros = String(mtimeNs / 1_000n % 1000n).padStart(3, "0");
+    const mtime = new Date(Number(millis)).toISOString().replace(/Z$/, `${residualMicros}Z`);
+    const selection = { source: "result", jobId: "viewer-job", outputIndex: 0 };
+    const next = await contextViewer(t, f, {
+        "/v1/jobs/viewer-job": { id: "viewer-job", status: "succeeded", result: {
+            outputs: [{ path: await realpath(f.input), exists: true, size_bytes: 5, mtime }],
+        } },
+    });
+    const opened = await (await next(selection)).json();
+    assert.ok(opened.files, opened.problem);
+
+    await utimes(f.input, seconds, seconds + 0.123567);
+    const changed = await stat(f.input, { bigint: true });
+    if (changed.mtimeNs - mtimeNs <= 1_000n || changed.mtimeNs - millis * 1_000_000n >= 1_000_000n) {
+        t.skip("Filesystem does not preserve the fractional timestamp needed for this regression.");
+        return;
+    }
+    assert.deepEqual(await (await next(selection)).json(), { problem: "trackChanged" });
+});
+
 test("Next opens a saved output through an approved root alias but rejects a replaced discovery root", async (t) => {
     const f = await fixture(t);
     const alias = path.join(f.root, "approved-alias");
@@ -179,10 +232,10 @@ function nextPost(body) {
     return { method: "POST", headers: { "content-type": "application/json", "x-gfc-token": "viewer-test" }, body: JSON.stringify(body) };
 }
 
-async function contextViewer(t, f, snapshots) {
-    const root = await realpath(f.library);
+async function contextViewer(t, f, snapshots, additionalRoots = []) {
+    const roots = await Promise.all([f.library, ...additionalRoots].map((folder) => realpath(folder)));
     const cli = createServer((request, response) => {
-        const body = request.url === "/v1" ? { allowed_paths: [root] } : snapshots[request.url];
+        const body = request.url === "/v1" ? { allowed_paths: roots } : snapshots[request.url];
         response.writeHead(body ? 200 : 404, { "content-type": "application/json" });
         response.end(JSON.stringify(body ?? {}));
     });

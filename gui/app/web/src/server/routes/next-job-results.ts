@@ -7,6 +7,7 @@ import { json } from "../http.js";
 import { isNumericLoopback } from "../local-job-server-url.js";
 import { hasLoopbackRequestHost } from "../request-guard.js";
 import { revealResultPath } from "../result-paths.js";
+import { matchesRecordedMtime, recordedTime } from "../saved-file-mtime.js";
 import type { RequestHandlerContext } from "./context.js";
 
 export type FileRecord = {
@@ -58,13 +59,6 @@ function receiptFor(context: RequestHandlerContext, job: string, output: FileRec
 type FileCheck = { state: "available"; resolved: string } |
     { state: "denied" | "changed" | "missing" | "not_saved" };
 
-function recordedTime(mtime?: string) {
-    const millis = Date.parse(mtime ?? "");
-    if (!Number.isFinite(millis)) return;
-    const fraction = /\.(\d{4,6})(?:Z|[+-]\d\d:\d\d)$/.exec(mtime ?? "")?.[1];
-    return BigInt(millis) * 1_000_000n + BigInt(fraction?.padEnd(6, "0").slice(3) ?? "0") * 1_000n;
-}
-
 export async function checkFile(output: FileRecord, roots: string[], requireIdentity = false): Promise<FileCheck> {
     const file = output.path;
     // Older receipts can reveal an unchanged canonical path, never a new symlink target.
@@ -83,9 +77,7 @@ export async function checkFile(output: FileRecord, roots: string[], requireIden
         }
         const info = await lstat(resolved, { bigint: true });
         if (!info.isFile()) return { state: "denied" };
-        const drift = savedTime === undefined ? 0n : info.mtimeNs - savedTime;
-        // The CLI serializes stat's floating-point timestamp to microseconds.
-        if ((hasSize && output.size_bytes !== Number(info.size)) || drift < -1_000n || drift > 1_000n) {
+        if ((hasSize && output.size_bytes !== Number(info.size)) || !matchesRecordedMtime(info.mtimeNs, savedTime)) {
             return { state: "changed" };
         }
         return { state: "available", resolved };

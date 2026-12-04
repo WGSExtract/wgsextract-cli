@@ -50,7 +50,9 @@ class LookupParams(Params):
         metavar="LOCUS",
     )
     sample: str | None = param(
-        None, help="Sample of a multi-sample VCF (required for one)."
+        None,
+        help="Sample of a multi-sample VCF (required for one).",
+        sample_role="input_selector",
     )
     gvcf: Path | None = param(
         None,

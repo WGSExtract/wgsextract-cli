@@ -90,3 +90,30 @@ test("#2064: an unindexed Library track opened from Genome viewer can open index
   await dialog.getByRole("button", { name: /Review missing index/ }).waitFor();
   assert.equal(new URL(page.url()).hash, "#viewer");
 });
+
+test("#2064: Viewer and person pages offer View for compressed VCFs only", { timeout: 45_000 }, async (t) => {
+  const url = await startPreview(t);
+  const systemChromium = "/usr/bin/chromium";
+  const executablePath = !existsSync(chromium.executablePath()) && existsSync(systemChromium) ? systemChromium : undefined;
+  const browser = await chromium.launch({ executablePath });
+  t.after(() => browser.close());
+  const page = await browser.newPage();
+  await page.addInitScript(() => { globalThis.__GFC_API_TOKEN__ = "test-host"; });
+  const compressed = ["calls.vcf.gz", "typed.g.vcf.bgz"];
+  const plain = ["calls.vcf", "typed.g.vcf"];
+  const files = [...compressed, ...plain].map((name, index) => ({
+    id: String(index).repeat(64), name, kind: "VCF", location: `/allowed/${name}`, size_bytes: 200, status: "ready",
+  }));
+  await page.route(/\/v1\/library\?/, (route) => route.fulfill({
+    json: { version: "fixture", people: [{ id: "local-person", name: "Local person", files }], unassigned: [] },
+  }));
+  for (const route of ["viewer", "person/local-person"]) {
+    await page.goto(`${url}/next/#${route}`);
+    for (const name of compressed) {
+      await page.getByRole("button", { name: `Open ${name} in genome viewer`, exact: true }).waitFor();
+    }
+    for (const name of plain) {
+      assert.equal(await page.getByRole("button", { name: `Open ${name} in genome viewer`, exact: true }).count(), 0);
+    }
+  }
+});

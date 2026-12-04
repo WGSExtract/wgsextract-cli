@@ -3,12 +3,13 @@ import type { LooseRecord } from "../../../shared/types.js";
 import { HttpError } from "./errors.js";
 import { localJobServerURL } from "./local-job-server-url.js";
 import type { RequestHandlerContext } from "./routes/context.js";
+import type { FileRecord } from "./routes/next-job-results.js";
+import { matchesRecordedMtime, recordedTime } from "./saved-file-mtime.js";
 import { isMissingViewerPath, type ViewerFiles } from "./viewer-files.js";
 import { openLibraryViewer, viewerLibraries } from "./viewer-session.js";
 import { isLocalViewerPath, sameViewerOutput, viewerScope } from "./viewer-scope.js";
 
 type LibraryFile = { id: string; location?: string; status: string };
-type ResultOutput = { path: string; exists?: boolean; size_bytes?: number; mtime?: string; canonical_path?: string };
 
 /** Re-read provenance from the local CLI. The caller cannot supply a path, extra tracks or a reference. */
 export async function openContextViewer(body: LooseRecord, context: RequestHandlerContext, files: ViewerFiles, signal: AbortSignal) {
@@ -28,7 +29,7 @@ export async function openContextViewer(body: LooseRecord, context: RequestHandl
     });
 
     let input: string | undefined;
-    let output: ResultOutput | undefined;
+    let output: FileRecord | undefined;
     try {
         const { key } = await viewerLibraries(context);
         if (library) {
@@ -48,7 +49,7 @@ export async function openContextViewer(body: LooseRecord, context: RequestHandl
                 await snapshot.body?.cancel();
                 return { problem: snapshot.status === 404 ? "trackMissing" : "libraryUnavailable" };
             }
-            const job = await snapshot.json() as { id: string; status: string; result?: { outputs?: ResultOutput[] } };
+            const job = await snapshot.json() as { id: string; status: string; result?: { outputs?: FileRecord[] } };
             if (job.id !== jobId || !["succeeded", "failed", "cancelled", "interrupted"].includes(job.status)) {
                 return { problem: "trackUnavailable" };
             }
@@ -67,14 +68,14 @@ export async function openContextViewer(body: LooseRecord, context: RequestHandl
         if (!Array.isArray(roots)) return { problem: "trackDenied" };
         const authorize = await viewerScope(roots);
         const requested = await authorize(input);
+        const savedTime = recordedTime(output?.mtime);
         const scopedPath = async (file: string) => {
             const canonical = await authorize(file);
             if (file === requested && output) {
-                const info = await stat(canonical);
-                const mtime = Date.parse(output.mtime ?? "");
-                if ((output.canonical_path && !await sameViewerOutput(output.canonical_path, canonical)) ||
-                    (typeof output.size_bytes === "number" && info.size !== output.size_bytes) ||
-                    (Number.isFinite(mtime) && Math.abs(info.mtimeMs - mtime) > 1)) {
+                const info = await stat(canonical, { bigint: true });
+                if (!await sameViewerOutput(output.canonical_path ?? output.path, canonical) ||
+                    (typeof output.size_bytes === "number" && Number(info.size) !== output.size_bytes) ||
+                    !matchesRecordedMtime(info.mtimeNs, savedTime)) {
                     throw new HttpError(409, "trackChanged");
                 }
             }
