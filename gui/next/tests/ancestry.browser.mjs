@@ -1,20 +1,11 @@
 import assert from "node:assert/strict";
-import { existsSync } from "node:fs";
 import { mkdir } from "node:fs/promises";
 import { fileURLToPath } from "node:url";
-import { chromium } from "playwright";
 import test from "node:test";
+import { launchBrowser } from "./browser.mjs";
 import { startPreview } from "./preview.mjs";
 
 const output = fileURLToPath(new URL("../../../out/w5/", import.meta.url));
-
-async function openBrowser(t) {
-  const systemChromium = "/usr/bin/chromium";
-  const executablePath = !existsSync(chromium.executablePath()) && existsSync(systemChromium) ? systemChromium : undefined;
-  const browser = await chromium.launch({ executablePath });
-  t.after(() => browser.close());
-  return browser;
-}
 
 async function capture(page, name) {
   for (const theme of ["light", "dark"]) {
@@ -26,7 +17,7 @@ async function capture(page, name) {
 
 test("guided ancestry estimates a kit without claiming a haplogroup", { timeout: 45_000 }, async (t) => {
   const url = await startPreview(t, ["--mock-speed", "3600", "--mock-guided"]);
-  const browser = await openBrowser(t);
+  const browser = await launchBrowser(t);
   const page = await browser.newPage({ viewport: { width: 1440, height: 900 }, colorScheme: "light" });
   const outbound = [];
   page.on("request", (request) => { if (!request.url().startsWith(`${url}/`)) outbound.push(request.url()); });
@@ -79,7 +70,7 @@ test("guided ancestry estimates a kit without claiming a haplogroup", { timeout:
 
 test("a completed lineage job excluded by source lookup remains in Jobs", { timeout: 45_000 }, async (t) => {
   const url = await startPreview(t);
-  const browser = await openBrowser(t);
+  const browser = await launchBrowser(t);
   const page = await browser.newPage();
   const input = "/data/Alice/mixed.bam";
   const op = "lineage/mt-haplogroup";

@@ -1,19 +1,15 @@
 import assert from "node:assert/strict";
-import { existsSync } from "node:fs";
 import { mkdir } from "node:fs/promises";
 import { fileURLToPath } from "node:url";
-import { chromium } from "playwright";
 import test from "node:test";
+import { launchBrowser } from "./browser.mjs";
 import { startPreview } from "./preview.mjs";
 
 const output = fileURLToPath(new URL("../../../out/w4-viewer/", import.meta.url));
 
 test("Phone access shows no pairing controls and the demo viewer does not pretend to have local tracks", { timeout: 45_000 }, async (t) => {
   const url = await startPreview(t);
-  const systemChromium = "/usr/bin/chromium";
-  const executablePath = !existsSync(chromium.executablePath()) && existsSync(systemChromium) ? systemChromium : undefined;
-  const browser = await chromium.launch({ executablePath });
-  t.after(() => browser.close());
+  const browser = await launchBrowser(t);
   const page = await browser.newPage({ viewport: { width: 1440, height: 900 }, colorScheme: "light" });
   const remote = [];
   page.on("request", (request) => { if (!request.url().startsWith(`${url}/`)) remote.push(request.url()); });
@@ -40,10 +36,7 @@ test("Phone access shows no pairing controls and the demo viewer does not preten
 
 test("#1992: a moved Library track can return focus to the same person or open Add without a file URL", { timeout: 45_000 }, async (t) => {
   const url = await startPreview(t);
-  const systemChromium = "/usr/bin/chromium";
-  const executablePath = !existsSync(chromium.executablePath()) && existsSync(systemChromium) ? systemChromium : undefined;
-  const browser = await chromium.launch({ executablePath });
-  t.after(() => browser.close());
+  const browser = await launchBrowser(t);
   const page = await browser.newPage();
   await page.addInitScript(() => { globalThis.__GFC_API_TOKEN__ = "test-host"; });
   const id = "a".repeat(64);
@@ -68,10 +61,7 @@ test("#1992: a moved Library track can return focus to the same person or open A
 
 test("#2064: an unindexed Library track opened from Genome viewer can open index repair", { timeout: 45_000 }, async (t) => {
   const url = await startPreview(t);
-  const systemChromium = "/usr/bin/chromium";
-  const executablePath = !existsSync(chromium.executablePath()) && existsSync(systemChromium) ? systemChromium : undefined;
-  const browser = await chromium.launch({ executablePath });
-  t.after(() => browser.close());
+  const browser = await launchBrowser(t);
   const page = await browser.newPage();
   await page.addInitScript(() => { globalThis.__GFC_API_TOKEN__ = "test-host"; });
   const file = {
@@ -93,10 +83,7 @@ test("#2064: an unindexed Library track opened from Genome viewer can open index
 
 test("#2064: Viewer and person pages offer View for compressed VCFs only", { timeout: 45_000 }, async (t) => {
   const url = await startPreview(t);
-  const systemChromium = "/usr/bin/chromium";
-  const executablePath = !existsSync(chromium.executablePath()) && existsSync(systemChromium) ? systemChromium : undefined;
-  const browser = await chromium.launch({ executablePath });
-  t.after(() => browser.close());
+  const browser = await launchBrowser(t);
   const page = await browser.newPage();
   await page.addInitScript(() => { globalThis.__GFC_API_TOKEN__ = "test-host"; });
   const compressed = ["calls.vcf.gz", "typed.g.vcf.bgz"];
@@ -132,10 +119,7 @@ test("#2064: Viewer and person pages offer View for compressed VCFs only", { tim
 
 test("#2064: activating the current sidebar link closes the viewer without changing the route", { timeout: 45_000 }, async (t) => {
   const url = await startPreview(t);
-  const systemChromium = "/usr/bin/chromium";
-  const executablePath = !existsSync(chromium.executablePath()) && existsSync(systemChromium) ? systemChromium : undefined;
-  const browser = await chromium.launch({ executablePath });
-  t.after(() => browser.close());
+  const browser = await launchBrowser(t);
   const page = await browser.newPage();
   await page.addInitScript(() => { globalThis.__GFC_API_TOKEN__ = "test-host"; });
   const file = {

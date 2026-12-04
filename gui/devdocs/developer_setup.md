@@ -222,6 +222,45 @@ when `gui/` changes; CI (`.github/workflows/gui-*.yml`) runs lint and tests on
 every platform. Run `make build-tauri` after changing the Tauri shell or
 packaging. `make tauri` runs the desktop UI.
 
+### Next UI browser tests
+
+Run these from `gui/next/` after `npm ci`:
+
+```sh
+npx playwright install chromium
+npm run test:browser
+npx playwright install webkit
+npm run test:browser:webkit
+```
+
+Both npm scripts run the same tests serially against a local preview with
+synthetic data. If Linux browser libraries are missing, use a Playwright-supported
+host such as Ubuntu 24.04; on a hosted Ubuntu runner, provision WebKit with
+`npx playwright install --with-deps webkit`. Playwright WebKit can catch
+engine-specific UI issues, but it does not replace testing the packaged Tauri
+app in WebKitGTK or WKWebView.
+
+On Linux, if the host cannot launch WebKit, use the matching official Playwright
+Docker image. Run `npm ci` in `gui/next/` on the host first, then run these
+commands from the repository root:
+
+```sh
+version=$(cd gui/next && npx playwright --version)
+version=${version#Version }
+mkdir -p out/webkit/docker-home out/webkit/docker-tmp
+docker run --rm --init --network none --cpus 2 --memory 4g \
+  --user "$(id -u):$(id -g)" \
+  --mount "type=bind,src=$PWD,dst=/workspace" \
+  --workdir /workspace/gui/next \
+  --env HOME=/workspace/out/webkit/docker-home \
+  --env TMPDIR=/workspace/out/webkit/docker-tmp \
+  "mcr.microsoft.com/playwright:v${version}-noble" \
+  npm run test:browser:webkit
+```
+
+Docker may download the image before starting the container; the tests themselves
+need only the container's loopback interface.
+
 ## Make an AI-directed change
 
 Install and authenticate your preferred agent CLI using its official instructions.
