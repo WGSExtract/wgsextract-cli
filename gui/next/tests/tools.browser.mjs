@@ -19,7 +19,10 @@ test("#1993: relatedness links restore three Library people and preflight accept
   ];
   await page.route(/\/v1\/library(\?|$)/, (route) => route.fulfill({ json: { people, unassigned: [] } }));
   await page.route("**/v1/ops", (route) => route.fulfill({ json: { ops: [{ op: "qc/relate", kind: "job" }] } }));
-  await page.route("**/v1/ops/qc/relate", (route) => route.fulfill({ json: {
+  let relatednessRuns = 0;
+  await page.route("**/v1/ops/qc/relate", (route) => route.request().method() === "POST"
+    ? route.fulfill({ status: 202, json: { id: `relatedness-${++relatednessRuns}` } })
+    : route.fulfill({ json: {
     op: "qc/relate", kind: "job", params: { required: ["inputs"], properties: {
       inputs: { type: "array", items: { type: "string", format: "path" } },
       ped: { type: ["string", "null"], format: "path", "x-ui-label": "Pedigree file" },
@@ -27,6 +30,16 @@ test("#1993: relatedness links restore three Library people and preflight accept
       require_pair: { type: "boolean" },
     } },
   } }));
+  await page.route(/\/v1\/jobs\/relatedness-\d+$/, (route) => {
+    const id = new URL(route.request().url()).pathname.split("/").at(-1);
+    return route.fulfill({ json: { id, op: "qc/relate", status: "succeeded", result: {
+      outputs: [
+        { path: "/allowed/somalier/first.somalier", role: "somalier_sketch" },
+        { path: "/allowed/relate.pairs.tsv", role: "relate_pairs" },
+      ],
+      metrics: id === "relatedness-1" ? { samples: 3, pairs: 3 } : {},
+    } } });
+  });
   await page.route(/\/v1\/browse\?/, (route) => {
     const query = new URL(route.request().url()).searchParams;
     return route.fulfill({ json: query.has("root") ? { folder: "/allowed", entries: [
@@ -87,6 +100,16 @@ test("#1993: relatedness links restore three Library people and preflight accept
   assert.equal(await checkbox("Child").isChecked(), false);
   await page.getByRole("button", { name: "Select all", exact: true }).click();
   await page.getByText("3 files selected", { exact: true }).waitFor();
+  await page.getByText(/Preflight checks passed/).waitFor();
+  const strip = page.getByRole("region", { name: "Tool actions" });
+  const status = strip.getByRole("status");
+  await strip.getByRole("button", { name: "Compare samples", exact: true }).click();
+  await status.getByText("3 samples, 3 pairs compared").waitFor();
+  assert.doesNotMatch(await status.innerText(), /first\.somalier/);
+  await strip.getByRole("button", { name: "Run again" }).click();
+  await status.getByText("Done", { exact: true }).waitFor();
+  await status.getByText("Relatedness estimates", { exact: true }).waitFor();
+  assert.doesNotMatch(await status.innerText(), /first\.somalier/);
 });
 
 const coverage = "info/coverage-sample";
@@ -186,6 +209,9 @@ test("#1993: the tool strip stays in the form and reports blocked, running, done
   const jobs = new Map();
   let count = 0;
   let stops = 0;
+  let cannotRefresh = false;
+  let logRequests = 0;
+  const releaseLog = Promise.withResolvers();
   await page.route(`**/v1/ops/${coverage}`, (route) => {
     if (route.request().method() !== "POST") return route.fallback();
     const id = `sample-${++count}`;
@@ -195,21 +221,30 @@ test("#1993: the tool strip stays in the form and reports blocked, running, done
     return route.fulfill({ status: 202, json: job });
   });
   await page.route("**/v1/jobs?detail=1", (route) => route.fulfill({ json: { jobs: [...jobs.values()] } }));
-  await page.route(/\/v1\/jobs\/sample-\d+(\/log)?$/, (route) => {
+  await page.route(/\/v1\/jobs\/sample-\d+(\/log)?$/, async (route) => {
     const path = new URL(route.request().url()).pathname;
     const id = path.split("/")[3];
-    if (path.endsWith("/log")) return route.fulfill({ body: "Fixture command exited before writing results." });
+    if (path.endsWith("/log")) {
+      if (++logRequests === 1) {
+        await releaseLog.promise;
+        return route.fulfill({ body: "Stale log." }).catch(() => undefined);
+      }
+      return route.fulfill({ body: "Fixture command exited before writing results." });
+    }
     const job = jobs.get(id);
     if (route.request().method() === "DELETE") {
       stops++;
       job.status = "cancelled";
       job.finished = new Date().toISOString();
+    } else if (cannotRefresh) {
+      return route.fulfill({ status: 503, json: {} });
     }
     return route.fulfill({ json: job });
   });
 
   await page.goto(`${url}/next/${coverageUrl}`);
   const strip = page.getByRole("region", { name: "Tool actions" });
+  const status = strip.getByRole("status");
   const button = (name) => strip.getByRole("button", { name, exact: true });
   await strip.getByText("Blocked", { exact: true }).waitFor();
   await strip.getByText("No usable index was found.").waitFor();
@@ -220,8 +255,9 @@ test("#1993: the tool strip stays in the form and reports blocked, running, done
   await plan.getByText("No time or space estimate for this tool.").waitFor();
   assert.doesNotMatch(await plan.innerText(), /Unknown|No steps were estimated|Filesystem budget/i);
   await button("Estimate coverage").click();
-  await strip.getByText("Running", { exact: true }).waitFor();
+  await status.getByText("Running", { exact: true }).waitFor();
   await strip.getByText(/elapsed/).waitFor();
+  assert.doesNotMatch(await status.innerText(), /elapsed/);
   assert.equal(await strip.getByRole("progressbar").getAttribute("value"), null);
   for (const width of [1440, 1024]) {
     await page.setViewportSize({ width, height: 900 });
@@ -235,15 +271,40 @@ test("#1993: the tool strip stays in the form and reports blocked, running, done
   jobs.get("sample-1").status = "succeeded";
   jobs.get("sample-1").finished = new Date().toISOString();
   jobs.get("sample-1").result = { metrics: { ard_mapped: 29.4 } };
-  await strip.getByText(/29.4× mean depth/).waitFor();
+  await status.getByText("Done", { exact: true }).waitFor();
+  await status.getByText(/29.4× mean depth/).waitFor();
   await strip.getByRole("link", { name: "View result" }).waitFor();
-  await button("Run again").click();
-  await strip.getByText("Running", { exact: true }).waitFor();
+  await button("Edit inputs").click();
+  assert.equal(count, 1);
+  await page.getByRole("button", { name: "Change", exact: true }).click();
+  const input = page.getByRole("textbox", { name: "Input file" });
+  assert.equal(await input.inputValue(), "/allowed/reads.bam");
+  await input.fill("/allowed/revised.bam");
+  await page.getByText(/Preflight checks passed/).waitFor();
+  await button("Estimate coverage").click();
+  await status.getByText("Running", { exact: true }).waitFor();
+  cannotRefresh = true;
+  await status.getByText("Could not refresh job status").waitFor();
+  cannotRefresh = false;
   jobs.get("sample-2").status = "failed";
   jobs.get("sample-2").error = { message: "Could not read the alignment." };
-  await strip.getByText("Could not read the alignment.").waitFor();
-  await button("View log").click();
-  await strip.getByText("Fixture command exited before writing results.").waitFor();
+  await status.getByText("Failed", { exact: true }).waitFor();
+  await status.getByText("Could not read the alignment.").waitFor();
+  try {
+    const firstLog = page.waitForRequest((request) => request.url().endsWith("/sample-2/log"));
+    await button("View log").click();
+    await firstLog;
+    await strip.getByText("Loading log…").waitFor();
+    const disclosure = strip.locator("details.job-log > summary");
+    const opened = strip.locator("details.job-log[open]");
+    const aborted = page.waitForEvent("requestfailed", (request) => request.url().endsWith("/sample-2/log"));
+    await disclosure.click();
+    await opened.waitFor({ state: "detached" });
+    await aborted;
+    await disclosure.press("Enter");
+    await opened.waitFor();
+    await strip.getByText("Fixture command exited before writing results.").waitFor();
+  } finally { releaseLog.resolve(); }
 
   await button("Edit inputs").click();
   await page.getByText(/Preflight checks passed/).waitFor();
@@ -254,6 +315,13 @@ test("#1993: the tool strip stays in the form and reports blocked, running, done
   assert.equal(stops, 0);
   await button("Stop…").click();
   await dialog.getByRole("button", { name: "Stop job" }).click();
-  await strip.getByText("Stopped", { exact: true }).waitFor();
+  await status.getByText("Stopped", { exact: true }).waitFor();
   assert.equal(stops, 1);
+
+  await button("Edit inputs").click();
+  await page.getByText(/Preflight checks passed/).waitFor();
+  await button("Estimate coverage").click();
+  await status.getByText("Running", { exact: true }).waitFor();
+  jobs.get("sample-4").status = "interrupted";
+  await status.getByText("Interrupted", { exact: true }).waitFor();
 });

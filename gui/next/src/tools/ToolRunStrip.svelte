@@ -2,7 +2,6 @@
   import { onMount } from "svelte";
   import { fraction, type JobsApi } from "../jobs/api.ts";
   import { duration, elapsed, jobHref, percent } from "../jobs/format.ts";
-  import { fileName } from "../jobs/result-details.ts";
   import JobLog from "../jobs/JobLog.svelte";
   import Status from "../components/Status.svelte";
   import { lookupJob, type ToolJob } from "./api.ts";
@@ -28,6 +27,10 @@
   const shortReason = $derived(current?.error?.message?.split(/\r?\n/)[0].slice(0, 180) || "");
   const stopped = $derived(current?.status === "cancelled");
   const interrupted = $derived(current?.status === "interrupted");
+  const savedSeconds = $derived(current?.result?.provenance?.elapsed_s);
+  const finishedTime = $derived(current?.finished && timeRunning ? timeRunning
+    : typeof savedSeconds === "number" && Number.isFinite(savedSeconds) && savedSeconds >= 0 ? duration(savedSeconds) : undefined);
+  const countFormat = new Intl.NumberFormat();
 
   function headline(job?: ToolJob) {
     if (job?.op === "info/coverage-sample" || job?.op === "info/calculate-coverage") {
@@ -35,8 +38,13 @@
       if (typeof depth === "number" && Number.isFinite(depth) && depth >= 0)
         return `${new Intl.NumberFormat(undefined, { maximumFractionDigits: 2 }).format(depth)}× mean depth`;
     }
-    const item = job?.result?.outputs?.[0];
-    return item?.label ?? (item?.path ? fileName(item.path) : undefined);
+    if (job?.op === "qc/relate") {
+      const { samples, pairs } = job.result?.metrics ?? {};
+      if (typeof samples === "number" && Number.isSafeInteger(samples) && samples >= 0
+        && typeof pairs === "number" && Number.isSafeInteger(pairs) && pairs >= 0) {
+        return `${countFormat.format(samples)} ${samples === 1 ? "sample" : "samples"}, ${countFormat.format(pairs)} ${pairs === 1 ? "pair" : "pairs"} compared`;
+      }
+    }
   }
 
   async function load() {
@@ -78,28 +86,34 @@
 </script>
 
 <div class="summary">
-  {#if unavailable}
-    <strong>Could not refresh job status</strong>
-    <span>Open Jobs to check the latest state.</span>
-  {:else if !current}
-    <strong>Reading job status…</strong>
-    <span>{output}</span>
-  {:else if active}
-    <strong role="status">{stopping || current.cancel_requested || current.status === "cancelling" ? "Stopping…" : running ? "Running" : "Queued"}</strong>
-    <span>{output}{timeRunning ? ` · ${timeRunning} elapsed` : ""}</span>
-    {#if running}
-      <progress aria-label={current.progress?.fraction_scope === "step" ? "Current step progress" : "Job progress"} max="1" value={measured}></progress>
-      {#if measured !== undefined}<span>{percent(measured)}{current.progress?.fraction_scope === "step" ? " of current step" : ""}</span>{/if}
+  <div class="state" role="status" aria-atomic="true">
+    {#if unavailable}
+      <strong>Could not refresh job status</strong>
+      <span>Open Jobs to check the latest state.</span>
+    {:else if !current}
+      <strong>Reading job status…</strong>
+      <span>{output}</span>
+    {:else if active}
+      <strong>{stopping || current.cancel_requested || current.status === "cancelling" ? "Stopping…" : running ? "Running" : "Queued"}</strong>
+      <span>{output}</span>
+    {:else if current.status === "succeeded"}
+      <strong><Status tone="ready">Done</Status></strong>
+      <span>{summaryOutput}</span>
+    {:else}
+      <strong><Status tone={stopped ? "neutral" : "failed"}>{stopped ? "Stopped" : interrupted ? "Interrupted" : "Failed"}</Status></strong>
+      <span>{shortReason || (stopped ? "The job was stopped." : "Open the log for details.")}</span>
     {/if}
-  {:else if current.status === "succeeded"}
-    <strong><Status tone="ready">Done</Status></strong>
-    <span>{summaryOutput}{current.finished && timeRunning ? ` · ${timeRunning}` : typeof current.result?.provenance?.elapsed_s === "number"
-      ? ` · ${duration(current.result.provenance.elapsed_s)}` : ""}</span>
-  {:else}
-    <strong><Status tone={stopped ? "neutral" : "failed"}>{stopped ? "Stopped" : interrupted ? "Interrupted" : "Failed"}</Status></strong>
-    <span>{shortReason || (stopped ? "The job was stopped." : "Open the log for details.")}</span>
+  </div>
+  {#if !unavailable && active}
+    {#if timeRunning}<span>{` · ${timeRunning} elapsed`}</span>{/if}
+    {#if running}
+      <progress aria-label={current?.progress?.fraction_scope === "step" ? "Current step progress" : "Job progress"} max="1" value={measured}></progress>
+      {#if measured !== undefined}<span>{percent(measured)}{current?.progress?.fraction_scope === "step" ? " of current step" : ""}</span>{/if}
+    {/if}
+  {:else if !unavailable && current?.status === "succeeded" && finishedTime}
+    <span>{` · ${finishedTime}`}</span>
   {/if}
-  {#if stopError}<span role="alert">{stopError}</span>{/if}
+  {#if stopError}<span class="stop-error" role="alert">{stopError}</span>{/if}
 </div>
 <div class="actions">
   {#if unavailable || !current || active}
@@ -107,6 +121,7 @@
       onclick={() => confirm.showModal()}>Stop…</button>{/if}
     <a class="ui-button" href={jobHref(id)}>View job</a>
   {:else if current.status === "succeeded"}
+    <button class="ui-button" type="button" onclick={edit}>Edit inputs</button>
     <button class="ui-button" type="button" onclick={again}>Run again</button>
     <a class="ui-button" data-kind="primary" href={readerHref(op, id) ?? jobHref(id)}>View result</a>
   {:else}
@@ -126,7 +141,9 @@
 
 <style>
   .summary { flex: 1 1 210px; overflow-wrap: anywhere; min-width: 0; }
-  .summary span { display: block; color: var(--c-text-3); font-size: 13px; }
+  .state { display: inline; }
+  .state strong, .stop-error { display: block; }
+  .summary span { color: var(--c-text-3); font-size: 13px; }
   .summary progress { display: block; width: min(230px, 100%); margin: 4px 0; }
   .actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
   .log { flex-basis: 100%; min-width: 0; }

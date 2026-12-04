@@ -6,6 +6,7 @@
   let { id, api, initiallyOpen = false }: { id: string; api: JobsApi; initiallyOpen?: boolean } = $props();
   let log = $state("");
   let logState = $state<"idle" | "loading" | "error" | "ready">("idle");
+  let disclosure: HTMLDetailsElement;
   let request: AbortController | undefined;
 
   async function load() {
@@ -22,15 +23,17 @@
       if (!active.signal.aborted) logState = "error";
     }
   }
-  onMount(() => { if (initiallyOpen && logState === "idle") void load(); });
+  onMount(() => { if (initiallyOpen) disclosure.open = true; });
   onDestroy(() => request?.abort());
 </script>
 
-<details class="job-log" open={initiallyOpen || undefined} ontoggle={(event) => {
+<details class="job-log" bind:this={disclosure} ontoggle={(event) => {
   if (event.currentTarget.open) {
     if (logState !== "loading" && (!initiallyOpen || logState === "idle")) void load();
+  } else {
+    request?.abort();
+    if (logState === "loading") logState = "idle";
   }
-  else request?.abort();
 }}>
   <summary>{text.log}</summary>
   {#if logState === "loading"}<p role="status">{text.loadLog}</p>
