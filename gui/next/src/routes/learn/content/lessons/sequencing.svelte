@@ -1,19 +1,20 @@
 <script lang="ts">
   import ExternalLink from "../../ExternalLink.svelte";
+  import SectionHeading from "../../SectionHeading.svelte";
 </script>
 
 <section class="v2-section" id="sample" tabindex="-1">
-    <h2>From saliva or blood to raw reads</h2>
+    <SectionHeading anchor="sample" title="From saliva or blood to raw reads" />
     <p>Labs extract DNA (deoxyribonucleic acid) from saliva or blood, break it into fragments and run those molecules past optical or electrical sensors. Basecalling software converts the raw signals into A, C, G and T strings plus quality scores in <a class="v2-term" href="#learn/glossary/fastq">FASTQ</a> (FASTA with Quality scores) files.</p>
     <p>Consumer kits like Alex’s 23andMe file use a <a class="v2-term" href="#learn/glossary/chip">microarray</a> chip that probes ~640,000 fixed markers. Whole-genome sequencing reads continuous fragments across every chromosome, catching rare variants that chips never test.</p>
   </section>
   <section class="v2-section" id="reads" tabindex="-1">
-    <h2>Reading both ends of each DNA fragment</h2>
+    <SectionHeading anchor="reads" title="Reading both ends of each DNA fragment" />
     <p>Each sequenced snippet is a <a class="v2-term" href="#learn/glossary/reads">read</a>; Reginald’s genome holds 876 million of them, stacked so random read errors wash out.</p>
     <p>Most short-read runs are <a class="v2-term" href="#learn/glossary/paired">paired-end</a> (“2 × 150 bp”, two reads of 150 base pairs). From a DNA fragment several hundred bases long, the sequencer reads 150 bases from one end into R1 and 150 from the other into R2. The expected distance between the two ends helps software place the pair on the genome.</p>
   </section>
   <section class="v2-section" id="platforms" tabindex="-1">
-    <h2>Short reads and long reads</h2>
+    <SectionHeading anchor="platforms" title="Short reads and long reads" />
     <ul>
       <li><a class="v2-term" href="#learn/glossary/illumina">Illumina</a> produces accurate 100–150 bp short reads at low cost, but those short pieces are hard to place uniquely inside long repeats.</li>
       <li><a class="v2-term" href="#learn/glossary/pacbio">PacBio HiFi</a> (Pacific Biosciences High-Fidelity) reads circularized fragments repeatedly to yield accurate 10–25 kilobase reads.</li>
@@ -52,7 +53,7 @@
   </figure>
   </section>
   <section class="v2-section" id="depth" tabindex="-1">
-    <h2>Depth and coverage</h2>
+    <SectionHeading anchor="depth" title="Depth and coverage" />
     <p><a class="v2-term" href="#learn/glossary/depth">Depth</a> is the number of usable reads overlapping one base. A “30×” run averages 30 reads per site, but local depth varies across each chromosome: once duplicates and multi-mapped reads are set aside, easy stretches sit around 25–40× and dense repeats can drop to zero.</p>
     <p>“Coverage” can mean either average depth (38.2× on Gordon’s file) or the share of bases reaching a threshold such as 10×. Copy count shows up directly in those numbers: Reginald’s paired autosomes average ~31×, and his single X and Y sit near 14–16×.</p>
     <figure data-diagram="read-pileup" class="v2-diagram">
@@ -272,7 +273,7 @@
   </figure>
   </section>
   <section class="v2-section" id="quality" tabindex="-1">
-    <h2>Base, mapping and genotype quality</h2>
+    <SectionHeading anchor="quality" title="Base, mapping and genotype quality" />
     <ul>
       <li><a class="v2-term" href="#learn/glossary/phred">Base quality</a> uses the logarithmic Phred scale per read letter: Q20 estimates a 1-in-100 error rate and Q30 estimates 1 in 1,000.</li>
       <li>Mapping quality (<a class="v2-term" href="#learn/glossary/mapq">MAPQ</a>) scores confidence in where the whole read landed, dropping near zero inside duplicated sequence.</li>
@@ -280,9 +281,9 @@
     </ul>
     <p>High scores do not rule out systematic alignment bias or sample <a class="v2-term" href="#learn/glossary/contamination">contamination</a> from another person’s DNA. Roughly 1% of reads also remain unmapped, usually noisy read ends, sequence absent from the reference or harmless mouth bacteria from saliva.</p>
   </section>
-  <aside class="v2-sheet v2-sheet__pad v2-section">
-    <h2>Try it</h2>
-    <p>Open <ExternalLink href="https://wgse.bio/wgsextract-cli/app/docs/advanced-analysis.html">Read quality</ExternalLink> on FASTQ inputs or <ExternalLink href="https://wgse.bio/wgsextract-cli/app/docs/genome-viewer.html#add-panels-regions-or-coverage">Coverage</ExternalLink> on aligned genomes to inspect low-depth pockets.</p>
+  <aside class="v2-sheet v2-sheet__pad v2-section" id="try-it" tabindex="-1">
+    <SectionHeading anchor="try-it" title="Try it" />
+    <p>Open <a class="v2-link" href="#tools/read-quality">Read quality</a> for FASTQ inputs or <a class="v2-link" href="#tools/coverage">Detailed Coverage</a> for aligned files.</p>
     <h2>Key terms</h2>
     <div class="v2-lesson__terms"><a class="v2-link" href="#learn/glossary/reads">Read</a><a class="v2-link" href="#learn/glossary/depth">Depth</a><a class="v2-link" href="#learn/glossary/phred">Phred</a><a class="v2-link" href="#learn/glossary/mapq">MAPQ</a></div>
     <h2>Further reading</h2>

@@ -1,14 +1,15 @@
 <script lang="ts">
   import ExternalLink from "../../ExternalLink.svelte";
+  import SectionHeading from "../../SectionHeading.svelte";
 </script>
 
 <section class="v2-section" id="local" tabindex="-1">
-    <h2>Analysis runs on the computer holding your files</h2>
+    <SectionHeading anchor="local" title="Analysis runs on the computer holding your files" />
     <p>WGS Extract processes BAM (Binary Alignment Map), CRAM (Compressed Reference-oriented Alignment Map) and VCF (Variant Call Format) files on the computer hosting its local server. Phone pairing is not available in Next yet. Connecting a client to another server means trusting that machine with your files.</p>
     <p>The family and genome files used as examples in these lessons are fictional. Never share real genotypes or medical details in public reports or support requests.</p>
   </section>
   <section class="v2-section" id="downloads" tabindex="-1">
-    <h2>Fetching public reference files versus sending sample data</h2>
+    <SectionHeading anchor="downloads" title="Fetching public reference files versus sending sample data" />
     <p>Downloading public references, ClinVar releases or containers (such as the 0.9 GB <code>hs38d1</code> reference for Alex’s BAM) makes a normal web connection from your IP (Internet Protocol) address and sends none of your sample DNA.</p>
     <p>Default analyses never upload sample positions or genotypes; any remote lookup that sends sample data requires an explicit opt-in naming what goes where. External reference links open public sites in your browser, and Learn links stay inside the app.</p>
     <figure data-diagram="what-leaves" class="v2-diagram">
@@ -75,7 +76,7 @@
   </figure>
   </section>
   <section class="v2-section" id="sharing" tabindex="-1">
-    <h2>Sharing the smallest slice that answers the question</h2>
+    <SectionHeading anchor="sharing" title="Sharing the smallest slice that answers the question" />
     <ul>
       <li>A single-gene region extract or filtered variant table exposes far less than a 90 GB BAM, even though any slice of personal DNA remains sensitive.</li>
       <li>Stripping your name never anonymizes DNA: internal headers keep sample tags, and a few dozen markers identify people via relative databases.</li>
@@ -84,9 +85,11 @@
     </ul>
     <p>Ask permission before analyzing or uploading a relative’s file. Reginald shares half his autosomal DNA and his Y-DNA with Gordon, and the other half plus his mtDNA with Helen, so uploading one person’s file reveals data about family members who never chose to test.</p>
   </section>
-  <aside class="v2-sheet v2-sheet__pad v2-section">
-    <h2>Try it</h2>
-    <p>Review <a class="v2-link" href="#settings">Settings</a>, <ExternalLink href="https://wgse.bio/wgsextract-cli/app/docs/privacy.html">the privacy guide</ExternalLink> and <ExternalLink href="https://wgse.bio/wgsextract-cli/docs/variants.html#one-gene">Extract a region</ExternalLink> to slice out one gene instead of sharing a full genome.</p>
+  <aside class="v2-sheet v2-sheet__pad v2-section" id="try-it" tabindex="-1">
+    <SectionHeading anchor="try-it" title="Try it" />
+    <p>Review the network preferences in <a class="v2-link" href="#settings">Settings</a>. Use <a class="v2-link" href="#tools/region">Region or gene</a> to make a smaller local file, then review what it contains before sharing it. The <a class="v2-link" href="#phone">Phone access</a> page explains the planned safeguards; pairing is not available yet.</p>
     <h2>Key terms</h2>
     <div class="v2-lesson__terms"><a class="v2-link" href="#learn/glossary/genome">Genome</a><a class="v2-link" href="#learn/glossary/kit">DNA-test file</a><a class="v2-link" href="#learn/glossary/reference">Reference genome</a></div>
+    <h2>Further reading</h2>
+    <p><ExternalLink href="https://wgse.bio/wgsextract-cli/app/docs/privacy.html">WGS Extract privacy guide</ExternalLink></p>
   </aside>
