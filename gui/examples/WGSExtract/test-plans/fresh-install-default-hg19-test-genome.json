@@ -398,7 +398,7 @@
     {
       "id": "microarray-from-vcf",
       "kind": "action",
-      "pageID": "extract",
+      "pageID": "dna-test-files",
       "sectionID": "microarray-formats",
       "actionID": "microarray-generate",
       "inputs": {

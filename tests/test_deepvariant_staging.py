@@ -13,6 +13,7 @@ from tests.htslib_helpers import (
     needs_tools,
     run_wgsextract,
     sam_to_bam,
+    vcf_body,
     vcf_calls,
     write_fasta,
 )
@@ -54,9 +55,11 @@ from tests.test_deepvariant import (
 from tests.test_deepvariant import (
     ultima_gpu as ultima_gpu,
 )
+from wgsextract_cli import api
 from wgsextract_cli.commands.vcf import deepvariant
 from wgsextract_cli.core.alignment.cram_staging import stage_cram30
 from wgsextract_cli.core.utils import (
+    UsageError,
     WGSExtractError,
     run_command,
 )
@@ -90,16 +93,19 @@ def test_283_staging_keeps_tp_arrays_that_the_old_decoder_corrupts(
         ),
         "tp:B:C,17",
     ]
+    bodies = []
     for reads in (source, staged):
         output = run_command(
             ["samtools", "view", "-T", ref, reads, "chr1:1-1000"], capture_output=True
         )
+        bodies.append(output.stdout)
         assert [
             tag
             for line in output.stdout.splitlines()
             for tag in line.split("\t")[11:]
             if tag.startswith("tp:")
         ] == expected_tags
+    assert bodies[0] == bodies[1]
 
 
 def test_691_calling_profile_reaches_deepvariant_without_a_compatibility_copy(dv):
@@ -147,6 +153,71 @@ def test_only_cram_31_is_staged_as_indexed_cram_30(dv, caplog, reads):
     assert vcf_calls(dv.out / "deepvariant.vcf.gz") == sample.calls
     assert not (dv.out / deepvariant.WORK_DIRECTORY).exists()
     assert Path(alignment).read_bytes() == before
+
+
+def test_1125_direct_cram31_publishes_the_same_indexed_calls(dv):
+    dv.deepvariant.enable_cram31()
+    cram = as_cram(dv.sample, "3.1")
+    call(dv, "--reference-evidence", "gvcf", reads=cram)
+    paths = [dv.out / name for name in ("deepvariant.vcf.gz", deepvariant.GVCF_NAME)]
+    staged_bodies = [vcf_body(path) for path in paths]
+
+    dv.deepvariant.clear()
+    result = api.vcf.deepvariant(
+        api.VcfDeepvariantParams(
+            input=Path(cram), ref=Path(dv.sample.ref), outdir=dv.out,
+            threads=4, reference_evidence="gvcf", direct_cram31=True,
+        )
+    )  # fmt: skip
+
+    (examples,) = dv.deepvariant.runs("make_examples")
+    assert Path(examples["reads"]) == Path(cram)
+    assert "deepvariant_direct_cram31" in {warning.code for warning in result.warnings}
+    for path, staged in zip(paths, staged_bodies, strict=True):
+        assert vcf_body(path) == staged
+        indexed = run_command(["tabix", path, "chr1"], capture_output=True)
+        assert indexed.stdout.encode() == staged
+
+
+@pytest.mark.parametrize("start_direct", [False, True])
+def test_1125_switching_cram31_mode_does_not_resume_incompatible_examples(
+    dv, caplog, start_direct
+):
+    dv.deepvariant.enable_cram31()
+    cram = as_cram(dv.sample, "3.1")
+    staged_copy = dv.out / deepvariant.WORK_DIRECTORY / "reads" / "reads.cram"
+    first, second = (
+        (["--direct-cram31"], []) if start_direct else ([], ["--direct-cram31"])
+    )
+    dv.deepvariant.fail("call_variants")
+    with pytest.raises(WGSExtractError):
+        call(dv, *first, reads=cram)
+    assert staged_copy.is_file() != start_direct
+
+    with caplog.at_level("INFO"):
+        call(dv, *first, "--dry-run", reads=cram)
+    assert "Skipping step make_examples" in caplog.text
+    dv.deepvariant.clear()
+    with pytest.raises(WGSExtractError):
+        call(dv, *first, "--force-step", "make_examples", reads=cram)
+    assert dv.deepvariant.stages() == ["make_examples", "call_variants"]
+
+    rerun(dv, *second, reads=cram)
+    (examples,) = dv.deepvariant.runs("make_examples")
+    assert Path(examples["reads"]) == (staged_copy if start_direct else Path(cram))
+    assert vcf_calls(dv.out / "deepvariant.vcf.gz") == dv.sample.calls
+
+
+@pytest.mark.parametrize(
+    ("options", "error"),
+    [
+        (["--direct-cram31"], "requires a CRAM 3.1 input"),
+        (["--direct-cram31", "--force-step", "stage_reads"], "no stage_reads step"),
+    ],
+)
+def test_1125_direct_cram31_rejects_nonapplicable_options(dv, options, error):
+    with pytest.raises(UsageError, match=error):
+        call(dv, *options)
 
 
 @pytest.mark.parametrize(
