@@ -18,6 +18,26 @@ const fileId = "b".repeat(64);
 const personPage = `/next/#person/${personId}`;
 const fixtureLocation = "/fixture/sample/fixture.cram";
 
+test("#1993: tool output folders and failed receipts keep spaces around their separators", { timeout: 30_000 }, async (t) => {
+  const url = await startPreview(t);
+  const browser = await openBrowser(t);
+  const page = await browser.newPage();
+  page.setDefaultTimeout(8_000);
+  await page.route("**/v1/jobs/fixture-middot", (route) => route.fulfill({ json: {
+    id: "fixture-middot", op: "realign", status: "failed", error: { message: "Output folder unavailable" },
+  } }));
+
+  await page.goto(`${url}/next/#tools/realign`);
+  await page.getByText("Aligner and resources", { exact: true }).click();
+  const folder = page.getByRole("textbox", { name: "Output folder" });
+  await folder.fill("/fixtures/output");
+  await page.getByText("Realigned BAM or CRAM · /fixtures/output", { exact: true }).waitFor();
+
+  await page.goto(`${url}/next/#tools/realign?receipt=fixture-middot`);
+  const receipt = page.getByRole("region", { name: "Job receipt" });
+  await receipt.getByText("Failed · Output folder unavailable", { exact: true }).waitFor();
+});
+
 test("#1993: hash navigation and the skip link focus the landmark without outlining the whole page", { timeout: 25_000 }, async (t) => {
   const url = await startPreview(t);
   const browser = await openBrowser(t);

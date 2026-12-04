@@ -46,7 +46,7 @@
     <button class="ui-button" type="button" onclick={load}>Refresh status</button>
   {:else if job}
     <p role="status"><Status tone={job.status === "succeeded" ? "ready" : job.status === "failed" ? "failed"
-      : job.status === "running" ? "being_made" : "neutral"}>{humanKey(job.status)}{#if job.error?.message} · {job.error.message}{/if}</Status></p>
+      : job.status === "running" ? "being_made" : "neutral"}>{humanKey(job.status)}{job.error?.message ? ` · ${job.error.message}` : ""}</Status></p>
   {/if}
   <a class="ui-button" data-kind="primary" href={`#jobs/${encodeURIComponent(id)}`}>{dryRun ? "View dry run" : "View job"} <ArrowRight size={16} aria-hidden="true" /></a>
   {#if reader && job?.status === "succeeded"}
