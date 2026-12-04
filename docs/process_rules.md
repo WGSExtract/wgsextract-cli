@@ -24,6 +24,7 @@ means none in the audited history. Introduction dates are in 2026.
 | Automatic agent RAM ceilings; team size by measured headroom | Dec 3 (#2011) | [Runaway browser test (#2011)](https://github.com/WGSExtract/wgsextract-cli/issues/2011): 8 h OOM lock-up and a hard reset | None per command; agent CLIs start in a capped systemd slice | **Keep**; review ceiling kills and idle capacity | 2027-01-15 |
 | Linux PR selection receipts and hosted advisory comparisons | Approved Dec 3 ([CI consolidation #1929](https://github.com/WGSExtract/wgsextract-cli/issues/1929#issuecomment-7366471068)) | 215 receipts, 52 observed failures; advisory arms had no unique catches, legacy included all 52 | Shared reporting and line-map steps cost ~117 runner-min post-cutover; savings are lower because receipts stay | **Narrow:** one enforced receipt; retain legacy/fast fallback and nightly replay. Compare ready-to-`required` p90, never-assigned Mac jobs and confirmed selector misses; revert if coverage drops | 2026-12-17 or two weeks after rollout, whichever is later |
 | Trust, endorsement and no implicit networking | Nov 3 `f1bab8af5`; Nov 16 `1c5459158` | Untrusted instructions, silent reference fetch or sample disclosure are concrete risks even without an incident | Permission/opt-in check; no independent timing | **Keep:** routing may not weaken authority or consent | 2027-01-15 |
+| Default agent instruction exposure | 2026-12-03 (owner: theontho) | [Round-two results (#2068)](https://github.com/WGSExtract/wgsextract-cli/issues/2068#issuecomment-7403878795), [scored pre-registration](https://github.com/WGSExtract/wgsextract-cli/issues/2068#issuecomment-7402982387): full guidance led domain-only by 2 points on simulated draft preparation; domain-only led minimal by 1 on coding and 0 on process. GUI and fleet operations were not tested. | Median simulated draft time: 234 s full, 170 s domain-only, 260 s minimal | **Narrow:** keep process rules and the discoverable PR skill; drop duplicate default domain prose, not technical references or safety and compatibility requirements | 2027-01-15 |
 
 New gates need an owner, an incident or concrete threat model, a measurable
 cost, narrow scope and a dated keep/narrow/drop review. At the first review,
@@ -32,15 +33,3 @@ attempts and runner minutes, fallback rates, ready-to-runner p50/p90, and
 missed regressions by area. Separate genuine late fixes from routine
 supersession; the target for the latter is under 5% of attempts. Keep safety
 gates until an owner approves a replacement.
-
-### Agent instruction exposure
-
-In the second [agent-text audit (#2068)](https://github.com/WGSExtract/wgsextract-cli/issues/2068),
-full, domain-only and minimal context scored median 8/8/7 on local coding
-and 6/4/4 on simulated draft preparation (out of 10). At the pre-registered
-two-point threshold, **keep** the operational rules and the discoverable PR
-skill; **drop** duplicate default domain prose, not technical references or
-safety and compatibility requirements. The first Pixi replay could not
-discriminate. The second did not qualify fleet operations or GUI tasks. Owner:
-theontho. Review: 2027-01-15. Scored pre-registration SHA-256:
-`0ae3de4fd62644a772f2736148016090792ec67d341839975f923e305727c017`.

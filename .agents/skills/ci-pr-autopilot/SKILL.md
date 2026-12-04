@@ -11,10 +11,12 @@ Use the [readiness and certification runbook](../../../docs/ci_routing.md#certif
 for exact-head gates, local checks and hosted fallback.
 
 1. Verify the target, owner, worktree status and remote head. Work only in
-   the PR's dedicated worktree. Preserve unrelated edits and use the repo's
-   documented commit identity. Never amend pushed commits, delete branches,
-   change repository settings or global Git configuration, force-push, skip
-   hooks, use admin override, or bypass branch protection or the merge queue.
+   the PR's dedicated worktree and preserve unrelated edits. Use `.dev_id` if
+   present; otherwise match the authenticated `gh` account to the PR owner.
+   Set identity per commit with `git -c user.name=… -c user.email=… commit`.
+   Never amend pushed commits, delete branches, change repository settings or
+   global Git configuration, force-push, skip hooks, use admin override, or
+   bypass branch protection or the merge queue.
 2. Read PR state, checks and review threads. Fix valid feedback and proven CI
    failures in one scoped, locally validated batch. Stop for out-of-scope
    design decisions, unavailable credentials or persistent infrastructure failures.

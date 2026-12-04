@@ -1129,8 +1129,8 @@ reviews/threads and mergeability separately; enqueue with
 The readiness gate runs only on PRs before enqueueing, not on merge-group
 commits. Queue runs need only the `required` set; their smaller matrix must not
 be rejected for omitting the PR-only gate or advisory jobs.
-The [CI PR autopilot skill](../.agents/skills/ci-pr-autopilot/SKILL.md)
-documents this rule too. This validator does not itself merge anything.
+See [Babysitting a PR](../AGENTS.md#babysitting-a-pr) for the enqueueing policy.
+This validator does not itself merge anything.
 
 Auto-merge never enqueues a PR that conflicts with its base, and GitHub
 doesn't say so (#1281; one such PR waited about three hours). After every main
