@@ -1,168 +1,222 @@
 <script lang="ts">
   import { onMount, tick } from "svelte";
-  import { ChevronLeft, File, Folder, Plus } from "@lucide/svelte";
-  import { browse, LibraryError, register, type BrowseEntry, type FolderListing } from "./library-edit.ts";
+  import { ChevronLeft, Plus } from "@lucide/svelte";
+  import AddFilePicker from "./AddFilePicker.svelte";
+  import AddIndex from "./AddIndex.svelte";
+  import { LibraryError, register, type BrowseEntry, type Registration } from "./library-edit.ts";
   import PersonSuggestions from "./PersonSuggestions.svelte";
-  import type { Person } from "./library.ts";
+  import type { Library, Person } from "./library.ts";
   import { text } from "./strings.ts";
 
-  let { people, initialPerson, version, added, refresh }: {
-    people: Person[]; initialPerson?: string; version: string; added: (id: string) => Promise<void>; refresh: () => void;
+  let { people, initialPerson, version, installed, refresh }: {
+    people: Person[]; initialPerson?: string; version: string; installed: boolean;
+    refresh: () => Promise<Library | undefined>;
   } = $props();
+  type Choice = {
+    file: BrowseEntry; personId: string; name: string;
+    receipt?: Registration; uncertain?: boolean; reselect?: boolean; error?: string;
+  };
+  const skip = "skip";
+  const limit = 20;
   const scope = new AbortController();
+  const key = ({ root, path }: BrowseEntry) => `${root}/${path}`;
   let trail: BrowseEntry[] = $state([]);
-  let list: FolderListing | undefined = $state();
-  let selected: BrowseEntry | undefined = $state();
-  let personId = $state("");
-  let name = $state("");
+  let choices: Choice[] = $state([]);
+  let reviewing = $state(false);
   let saving = $state(false);
-  let error = $state("");
-  let stale = $state(false);
-  let fileChanged = $state(false);
-  let pending = $state(false);
-  let attempted: BrowseEntry[] = [];
-  let folderHeading = $state<HTMLElement>();
-  let fileHeading = $state<HTMLElement>();
+  let refreshing = $state(false);
+  let requiresReview = $state("");
+  let refreshFailed = $state(false);
+  let reviewHeading = $state<HTMLElement>();
   let selectionVersion = "";
+  const unsaved = $derived(choices.filter((choice) => !choice.receipt && !choice.uncertain));
+  const wanted = $derived(unsaved.filter(({ personId }) => personId !== skip));
+  const added = $derived(choices.filter((choice) => choice.receipt));
+  const skipped = $derived(unsaved.length - wanted.length);
+  const canSave = $derived(!saving && !refreshing && !requiresReview && wanted.length > 0
+    && wanted.every(({ personId, name, reselect }) =>
+      !reselect && (personId ? people.some(({ id }) => id === personId) : Boolean(name.trim()))));
+  const returnTo = $derived(initialPerson ? `#person/${encodeURIComponent(initialPerson)}` : "#library");
 
-  async function open(next: BrowseEntry[], focus = true) {
-    pending = true;
-    error = "";
-    attempted = next;
+  onMount(() => () => scope.abort());
+
+  function choose(file: BrowseEntry, toggle = true) {
+    const existing = choices.find((choice) => key(choice.file) === key(file));
+    if (existing) {
+      if (toggle && !existing.receipt && !existing.uncertain) choices = choices.filter((choice) => choice !== existing);
+    } else if (file.file_version && choices.length < limit) {
+      choices.push({ file, personId: initialPerson ?? "", name: "" });
+    }
+  }
+
+  async function review() {
+    selectionVersion ||= version;
+    reviewing = true;
+    await tick();
+    reviewHeading?.focus();
+  }
+
+  async function reload() {
+    refreshing = true;
+    refreshFailed = false;
     try {
-      list = await browse(next.at(-1), scope.signal);
-      trail = next;
-      if (focus) {
-        await tick();
-        folderHeading?.focus();
+      const inventory = await refresh();
+      if (!inventory?.version) refreshFailed = true;
+      return inventory?.version;
+    } finally { refreshing = false; }
+  }
+
+  async function refreshReview() {
+    const nextVersion = await reload();
+    if (!nextVersion) return;
+    selectionVersion = nextVersion;
+    requiresReview = "";
+    for (const choice of unsaved) {
+      if (choice.personId && choice.personId !== skip && !people.some(({ id }) => id === choice.personId)) {
+        choice.personId = "";
+        choice.name = "";
       }
-    } catch {
-      if (!scope.signal.aborted) error = text.browseFailed;
-    } finally { pending = false; }
-  }
-
-  onMount(() => {
-    personId = initialPerson ?? "";
-    void open([], false);
-    return () => scope.abort();
-  });
-
-  async function choose(entry: BrowseEntry) {
-    if (entry.kind === "directory") return open([...trail, entry]);
-    if (!entry.file_version) {
-      error = text.addFailed;
-      return;
-    }
-    selected = entry;
-    selectionVersion = version;
-    error = "";
-    await tick();
-    fileHeading?.focus();
-  }
-
-  async function chooseDifferentFile() {
-    selected = undefined;
-    error = "";
-    if (fileChanged) {
-      fileChanged = false;
-      await open(trail, false);
     }
     await tick();
-    folderHeading?.focus();
+    reviewHeading?.focus();
+  }
+
+  function failed(choice: Choice, reason: unknown) {
+    const code = reason instanceof LibraryError ? reason.code : undefined;
+    if (code === "library_changed") {
+      requiresReview = text.libraryChanged;
+    } else if (reason instanceof LibraryError && reason.status < 500) {
+      choice.reselect = code === "file_changed" || code === "path_not_allowed";
+      choice.error = code === "file_changed" ? text.addFileChanged
+        : code === "path_not_allowed" ? text.addOutsideScope
+        : code === "file_unlisted" ? text.addUnlisted
+        : code === "library_read_only" ? text.addReadOnly : text.addFailed;
+    } else {
+      choice.uncertain = true;
+      requiresReview = text.addReviewRequired;
+    }
   }
 
   async function save(event: SubmitEvent) {
     event.preventDefault();
-    if (!selected || saving || stale || fileChanged || (!personId && !name.trim())) return;
+    if (!canSave) return;
+    const batch = [...wanted];
     saving = true;
-    error = "";
     try {
-      const { person_id } = await register(selected, personId ? { person_id: personId } : { name: name.trim() }, selectionVersion, scope.signal);
-      await added(person_id);
-    } catch (reason) {
-      if (scope.signal.aborted) return;
-      const code = reason instanceof LibraryError ? reason.code : undefined;
-      stale = code === "library_changed";
-      fileChanged = code === "file_changed";
-      error = stale ? text.libraryChanged : fileChanged ? text.addFileChanged : code === "file_unlisted" ? text.addUnlisted : text.addFailed;
+      for (const [index, choice] of batch.entries()) {
+        choice.error = undefined;
+        const name = choice.name.trim();
+        const destination = choice.personId ? { person_id: choice.personId } : { name };
+        try {
+          const receipt = await register(choice.file, destination, selectionVersion, scope.signal);
+          if (scope.signal.aborted) return;
+          choice.receipt = receipt;
+          if (!choice.personId) {
+            for (const other of unsaved) {
+              if (!other.personId && other.name.trim() === name) other.personId = receipt.person_id;
+            }
+          }
+          if (receipt.version) selectionVersion = receipt.version;
+          else if (index + 1 < batch.length) {
+            requiresReview = text.addReviewRequired;
+            break;
+          }
+        } catch (reason) {
+          if (!scope.signal.aborted) failed(choice, reason);
+          break;
+        }
+      }
+      if (!scope.signal.aborted && added.length) await reload();
     } finally { saving = false; }
   }
 </script>
 
-<a class="back" href={initialPerson ? `#person/${encodeURIComponent(initialPerson)}` : "#library"}>{text.backToLibrary}</a>
+<a class="back" href={returnTo}>{initialPerson ? text.backToPerson : text.backToLibrary}</a>
 <div class="heading"><div><h1>{text.add}</h1><p>{text.addHelp}</p></div></div>
-{#if selected}
-  <section class="pane" aria-labelledby="selected-genome">
-    <button class="back" type="button" disabled={saving || stale} onclick={chooseDifferentFile}>
-      <ChevronLeft size={16} aria-hidden="true" />{text.chooseDifferentFile}
-    </button>
-    <h2 id="selected-genome" tabindex="-1" bind:this={fileHeading}>{selected.name}</h2>
-    <p><span class="tag">{selected.kind}</span></p>
-    <form onsubmit={save}>
-      <label>{text.whoseFile}
-        <select bind:value={personId} disabled={saving}>
-          <option value="">{text.newPerson}</option>
-          {#each people as person (person.id)}<option value={person.id}>{person.name}</option>{/each}
-        </select>
-      </label>
-      <PersonSuggestions file={selected} {people} {saving} choosePerson={(id) => { personId = id; }} />
-      {#if !personId}<label>{text.personName}<input bind:value={name} maxlength="120" required disabled={saving} /></label>{/if}
-      {#if error}<p role="alert">{error}</p>{/if}
-      {#if stale}
-        <button class="primary" type="button" onclick={refresh}>{text.refreshLibrary}</button>
-      {:else}
-        <button class="primary" type="submit" disabled={saving || fileChanged || (!personId && !name.trim())}>
-          <Plus size={16} aria-hidden="true" />{saving ? text.adding : text.addFile}
+{#if reviewing}
+  <section class="pane" aria-labelledby="review-genomes">
+    <div class="review-heading">
+      <h2 id="review-genomes" tabindex="-1" bind:this={reviewHeading}>{text.reviewFiles}</h2>
+      {#if unsaved.length}
+        <button class="quiet" type="button" disabled={saving || refreshing} onclick={() => { reviewing = false; }}>
+          <ChevronLeft size={16} aria-hidden="true" />{text.changeSelection}
         </button>
       {/if}
+    </div>
+    <form onsubmit={save}>
+      <ol class="review-list">
+        {#each choices as choice (key(choice.file))}
+          {@const receipt = choice.receipt}
+          <li>
+            <div class="file-line"><span class="tag">{choice.file.kind}</span><strong>{choice.file.name}</strong></div>
+            <p class="file-path">{choice.file.path}</p>
+            {#if receipt}
+              {@const person = people.find(({ id }) => id === receipt.person_id)}
+              {@const file = person?.files.find(({ id }) => id === receipt.file_id)}
+              <p>{text.addSaved} <a href={`#person/${encodeURIComponent(receipt.person_id)}`}>{person ? text.openNamedPerson(person.name) : text.openPerson}</a></p>
+              {#if installed && file}<AddIndex {file} />{/if}
+            {:else if choice.uncertain}
+              <p role="alert" class="library-edit-error">{text.addUncertain}</p>
+            {:else}
+              <div class="assign">
+                <label>{text.whoseFile}
+                  <select bind:value={choice.personId} disabled={saving || refreshing}>
+                    <option value="">{text.newPerson}</option>
+                    {#each people as person (person.id)}<option value={person.id}>{person.name}</option>{/each}
+                    <option value={skip}>{text.skipFile}</option>
+                  </select>
+                </label>
+                {#if !choice.personId}
+                  <label>{text.personName}<input bind:value={choice.name} maxlength="120" required disabled={saving || refreshing} /></label>
+                {/if}
+              </div>
+              {#if choice.personId !== skip}
+                {#if choice.file.kind === "VCF" || choice.file.kind === "gVCF"}
+                  <PersonSuggestions file={choice.file} {people} saving={saving || refreshing} choosePerson={(id) => { choice.personId = id; }} />
+                {/if}
+                {#if choice.error}<p role="alert" class="library-edit-error">{choice.error}</p>{/if}
+              {/if}
+            {/if}
+          </li>
+        {/each}
+      </ol>
+      {#if unsaved.filter(({ personId }) => !personId).length > 1}<p class="file-path">{text.addSameName}</p>{/if}
+      {#if requiresReview}<p role="alert" class="library-edit-error">{requiresReview}</p>{/if}
+      {#if refreshFailed}<p role="alert" class="library-edit-error">{text.addRefreshFailed}</p>{/if}
+      <div class="review-footer">
+        <p role="status">{text.addSummary(added.length, wanted.length, skipped)}</p>
+        {#if requiresReview || refreshFailed}
+          <button class="quiet" type="button" disabled={refreshing} onclick={refreshReview}>{text.refreshLibrary}</button>
+        {/if}
+        {#if wanted.length}
+          <button class="primary" type="submit" disabled={!canSave}>
+            <Plus size={16} aria-hidden="true" />{saving ? text.adding : text.addCount(wanted.length)}
+          </button>
+        {:else}
+          <a class="quiet" href={returnTo}>{text.done}</a>
+        {/if}
+      </div>
     </form>
   </section>
 {:else}
-  <section class="pane" aria-labelledby="browse-genomes" aria-busy={pending}>
-    <h2 id="browse-genomes" tabindex="-1" bind:this={folderHeading}>{trail.at(-1)?.name ?? text.allowedFolders}</h2>
-    {#if trail.length}
-      <button class="back" type="button" onclick={() => open(trail.slice(0, -1))} disabled={pending}>
-        <ChevronLeft size={16} aria-hidden="true" />{text.parentFolder}
-      </button>
-    {/if}
-    {#if pending}<p role="status">{text.browsing}</p>{/if}
-    {#if error}
-      <p role="alert">{error}</p><button type="button" onclick={() => open(attempted)}>{text.retry}</button>
-    {/if}
-    {#if list?.entries.length}
-      <ul class="entries">
-        {#each list.entries as entry (`${entry.root}/${entry.path}`)}
-          <li>
-            <button type="button" disabled={pending} onclick={() => choose(entry)}>
-              {#if entry.kind === "directory"}<Folder size={17} aria-hidden="true" />{:else}<File size={17} aria-hidden="true" />{/if}
-              <span>{entry.name}</span>
-              {#if entry.kind !== "directory"}<small>{entry.kind}</small>{/if}
-            </button>
-          </li>
-        {/each}
-      </ul>
-    {:else if !pending && !error}<p>{trail.length ? text.noBrowseEntries : text.noBrowseRoots}</p>{/if}
-    {#if list?.truncated}<p role="status">{text.browseTruncated}</p>{/if}
-  </section>
+  <AddFilePicker signal={scope.signal} {trail} selected={choices.map(({ file }) => file)} {limit}
+    navigate={(next) => { trail = next; }} choose={(entry) => choose(entry)}
+    chooseAll={(entries) => { for (const entry of entries) choose(entry, false); }} {review} />
 {/if}
 
 <style>
-  .pane { max-inline-size: 45rem; }
-  h2 { font-size: 1.125rem; overflow-wrap: anywhere; }
-  p { max-inline-size: 65ch; }
-  .entries { list-style: none; padding: 0; border-block: 1px solid var(--c-border); }
-  .entries li + li { border-top: 1px solid var(--c-border); }
-  .entries button, button.back { display: flex; align-items: center; gap: .5rem; border: none; background: transparent; }
-  .entries button { inline-size: 100%; text-align: start; color: var(--c-text); padding: .65rem .5rem; }
-  .entries button:not(:disabled):hover { background: var(--c-surface-2); }
-  .entries button:focus-visible { outline-offset: -2px; }
-  .entries span { flex: 1; overflow-wrap: anywhere; min-inline-size: 0; }
-  .entries small { color: var(--c-text-2); }
-  button.back { padding: .25rem 0; }
-  button.back:not(:disabled):hover { text-decoration: underline; }
-  form, label { display: grid; gap: .5rem; justify-items: start; }
-  form { gap: 1rem; }
-  select, input { max-inline-size: min(100%, 22rem); min-block-size: var(--v2-h); }
+  .pane { max-inline-size: 52rem; }
+  h2 { font-size: 1.125rem; }
+  .review-heading, .review-footer, .file-line, .assign { display: flex; align-items: center; flex-wrap: wrap; gap: .5rem 1rem; }
+  .review-heading, .review-footer { justify-content: space-between; }
+  .review-footer p { margin-inline-end: auto; }
+  .review-list { list-style: none; padding: 0; border-block: 1px solid var(--c-border); background: var(--c-surface); }
+  .review-list li { padding: .85rem 1rem; overflow-wrap: anywhere; }
+  .review-list li + li { border-top: 1px solid var(--c-border); }
+  .review-list p { margin-block: .4rem; }
+  .file-path { color: var(--c-text-2); font-size: .875rem; overflow-wrap: anywhere; }
+  .assign { align-items: end; margin-block: .6rem; }
+  label { display: grid; gap: .25rem; max-inline-size: 100%; }
+  select, input { inline-size: min(100%, 16rem); min-block-size: var(--v2-h); }
   input { padding: 4px 8px; background: var(--c-surface); color: var(--c-text); border: 1px solid var(--c-border-strong); border-radius: var(--r-sm); font: inherit; }
-  .primary:not(:disabled):hover { background: var(--v2-act-hover); }
 </style>

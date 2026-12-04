@@ -191,9 +191,13 @@ class LibraryRegistry:
         return None
 
     def _write(
-        self, registry: Registry, *, registration: RegistrationReplay | None = None
+        self,
+        registry: Registry,
+        *,
+        registration: RegistrationReplay | None = None,
+        revision: str | None = None,
     ) -> None:
-        registry.revision = uuid4().hex
+        registry.revision = revision or uuid4().hex
         payload = (
             _encoded(
                 {
@@ -485,7 +489,12 @@ class LibraryRegistry:
                 and saved["request"] == request_id
                 and saved["file_id"] == file_id
             ):
-                return {"person_id": saved["person_id"], "file_id": file_id}
+                replay = LibraryRegistration(
+                    person_id=saved["person_id"], file_id=file_id
+                )
+                if "version" in saved:
+                    replay["version"] = saved["version"]
+                return replay
             scanned = self._inventory(registry, guard, browse_guard)
             library = self._checked(data["version"], scanned, registry)
             if registry.is_hidden(file_id):
@@ -528,15 +537,31 @@ class LibraryRegistry:
                     "location": str(selection.path),
                 },
             )
+            # Derive the new version from the checked scan, not from a fresh scan
+            # that could silently accept an unrelated filesystem change.
+            stamp = file_stamp(selection.info)
+            previous = scanned.files.get(file_id)
+            file = (
+                previous[0]
+                if previous and scanned.stamps[file_id] == stamp
+                else _selection_file(file_id, selection)
+            )
+            scanned.names[person_id] = name
+            scanned.files[file_id] = (file, person_id)
+            scanned.stamps[file_id] = stamp
+            revision = uuid4().hex
+            registry.revision = revision
+            receipt = LibraryRegistration(
+                person_id=person_id,
+                file_id=file_id,
+                version=self._combine(scanned, registry)["version"],
+            )
             self._write(
                 registry,
-                registration={
-                    "request": request_id,
-                    "person_id": person_id,
-                    "file_id": file_id,
-                },
+                registration={**receipt, "request": request_id},
+                revision=revision,
             )
-        return {"person_id": person_id, "file_id": file_id}
+        return receipt
 
     @staticmethod
     def _set_assignment(

@@ -1,3 +1,4 @@
+import { desktopFetch } from "./desktop-api.ts";
 import type { GenomeFile, Person } from "./library.ts";
 
 export interface Location {
@@ -38,19 +39,19 @@ export type LibraryAction =
   | { kind: "file"; file: GenomeFile; listed: boolean };
 
 export class LibraryError extends Error {
-  constructor(readonly code?: string) {
+  constructor(readonly status: number, readonly code?: string) {
     super(code ?? "library_request_failed");
   }
 }
 
-async function request<T>(path: string, signal: AbortSignal, data?: object): Promise<T> {
-  const response = await fetch(path, {
-    redirect: "error", signal,
+async function request<T>(path: `/v1/${string}`, signal: AbortSignal, data?: object): Promise<T> {
+  const response = await desktopFetch(path, {
+    signal,
     ...(data ? { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(data) } : {}),
   });
   if (!response.ok) {
     const body: { error?: { code?: string } } | null = await response.json().catch(() => null);
-    throw new LibraryError(body?.error?.code);
+    throw new LibraryError(response.status, body?.error?.code);
   }
   return response.json();
 }
@@ -60,8 +61,10 @@ export function browse(location: Location | undefined, signal: AbortSignal) {
   return request<FolderListing>(`/v1/browse${query}`, signal);
 }
 
+export type Registration = { person_id: string; file_id: string; version?: string };
+
 export function register({ root, path, file_version }: BrowseEntry, person: { person_id: string } | { name: string }, version: string, signal: AbortSignal) {
-  return request<{ person_id: string }>("/v1/library/register", signal, { root, path, file_version, ...person, version });
+  return request<Registration>("/v1/library/register", signal, { root, path, file_version, ...person, version });
 }
 
 export function savePerson(id: string, name: string, note: string, version: string, signal: AbortSignal) {
@@ -81,7 +84,7 @@ export function suggest({ root, path }: Location, id: string, signal: AbortSigna
 }
 
 export async function cancelSuggestion(id: string) {
-  await fetch(`/v1/library/suggest?${new URLSearchParams({ id })}`, {
-    method: "DELETE", redirect: "error", signal: AbortSignal.timeout(3_000),
+  await desktopFetch(`/v1/library/suggest?${new URLSearchParams({ id })}`, {
+    method: "DELETE", signal: AbortSignal.timeout(3_000),
   });
 }

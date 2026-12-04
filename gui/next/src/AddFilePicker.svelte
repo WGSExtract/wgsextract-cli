@@ -1,0 +1,95 @@
+<script lang="ts">
+  import { onMount, tick } from "svelte";
+  import { Check, ChevronLeft, File, Folder } from "@lucide/svelte";
+  import { browse, type BrowseEntry, type FolderListing } from "./library-edit.ts";
+  import { text } from "./strings.ts";
+
+  let { signal, trail, selected, limit, navigate, choose, chooseAll, review }: {
+    signal: AbortSignal; trail: BrowseEntry[]; selected: BrowseEntry[]; limit: number;
+    navigate: (next: BrowseEntry[]) => void; choose: (entry: BrowseEntry) => void;
+    chooseAll: (entries: BrowseEntry[]) => void; review: () => void;
+  } = $props();
+  let listing = $state<FolderListing>();
+  let pending = $state(true);
+  let error = $state(false);
+  let heading: HTMLElement;
+  let attempted: BrowseEntry[] = [];
+  const selectable = $derived((listing?.entries ?? []).filter((entry) => entry.file_version));
+  const alreadySelected = (entry: BrowseEntry) => selected.some(({ root, path }) => root === entry.root && path === entry.path);
+
+  async function open(next: BrowseEntry[], focus = true) {
+    pending = true;
+    error = false;
+    attempted = next;
+    try {
+      listing = await browse(next.at(-1), signal);
+      navigate(next);
+      if (focus) {
+        await tick();
+        if (!signal.aborted) heading.focus();
+      }
+    } catch {
+      if (!signal.aborted) error = true;
+    } finally { pending = false; }
+  }
+
+  onMount(() => { void open(trail, false); });
+</script>
+
+<section class="pane" aria-labelledby="browse-genomes" aria-busy={pending}>
+  <h2 id="browse-genomes" tabindex="-1" bind:this={heading}>{trail.at(-1)?.name ?? text.allowedFolders}</h2>
+  {#if trail.length}
+    <button class="back" type="button" onclick={() => open(trail.slice(0, -1))} disabled={pending}>
+      <ChevronLeft size={16} aria-hidden="true" />{text.parentFolder}
+    </button>
+  {/if}
+  {#if pending}<p role="status">{text.browsing}</p>{/if}
+  {#if error}
+    <p role="alert">{text.browseFailed}</p><button class="quiet" type="button" onclick={() => open(attempted)}>{text.retry}</button>
+  {/if}
+  {#if listing?.entries.length}
+    <ul class="entries">
+      {#each listing.entries as entry (`${entry.root}/${entry.path}`)}
+        <li>
+          {#if entry.kind === "directory"}
+            <button type="button" disabled={pending} onclick={() => open([...trail, entry])}>
+              <Folder size={17} aria-hidden="true" /><span>{entry.name}</span>
+            </button>
+          {:else}
+            {@const checked = alreadySelected(entry)}
+            <button type="button" aria-pressed={checked} disabled={pending || !entry.file_version || (!checked && selected.length >= limit)}
+              onclick={() => choose(entry)}>
+              {#if checked}<Check size={17} aria-hidden="true" />{:else}<File size={17} aria-hidden="true" />{/if}
+              <span>{entry.name}</span><small>{entry.kind}</small>
+            </button>
+          {/if}
+        </li>
+      {/each}
+    </ul>
+  {:else if !pending && !error}<p>{trail.length ? text.noBrowseEntries : text.noBrowseRoots}</p>{/if}
+  {#if listing?.truncated}<p role="status">{text.browseTruncated}</p>{/if}
+  <p role="status">{text.addSelected(selected.length, limit)}</p>
+  <div class="library-actions">
+    {#if selectable.length > 1}
+      <button class="quiet" type="button" disabled={pending || selected.length >= limit || selectable.every(alreadySelected)}
+        onclick={() => chooseAll(selectable)}>{text.selectFolderFiles}</button>
+    {/if}
+    <button class="primary" type="button" disabled={!selected.length || pending} onclick={review}>{text.reviewFiles}</button>
+  </div>
+</section>
+
+<style>
+  .pane { max-inline-size: 45rem; }
+  h2 { font-size: 1.125rem; overflow-wrap: anywhere; }
+  .entries { list-style: none; padding: 0; border-block: 1px solid var(--c-border); max-block-size: 44vh; overflow: auto; }
+  .entries li + li { border-top: 1px solid var(--c-border); }
+  .entries button, button.back { display: flex; align-items: center; gap: .5rem; border: none; background: transparent; }
+  .entries button { inline-size: 100%; text-align: start; color: var(--c-text); padding: .65rem .5rem; }
+  .entries button:is(:hover, [aria-pressed="true"]):not(:disabled) { background: var(--c-surface-2); }
+  .entries button:focus-visible { outline-offset: -2px; }
+  .entries span { flex: 1; overflow-wrap: anywhere; min-inline-size: 0; }
+  .entries small { color: var(--c-text-2); }
+  button.back { padding: .25rem 0; }
+  button.back:not(:disabled):hover { text-decoration: underline; }
+  .library-actions { flex-wrap: wrap; }
+</style>
