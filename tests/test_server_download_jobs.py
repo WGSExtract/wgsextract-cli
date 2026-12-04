@@ -2,12 +2,14 @@
 
 import gzip
 import json
+import os
 import random
 import subprocess
 import sys
 import threading
 import time
 from pathlib import Path
+from types import SimpleNamespace
 from urllib.parse import urlsplit
 from uuid import uuid4
 
@@ -20,6 +22,7 @@ from tests.test_ref_commands import _genome, needs_library_tools
 from wgsextract_cli.commands.ref import library_commands
 from wgsextract_cli.core.config import get_config_path, reload_settings
 from wgsextract_cli.core.ref_library.remote_sizes import CACHE_FILE
+from wgsextract_cli.server import library_browse, library_lineage
 from wgsextract_cli.server.job_record import Job, save_record
 
 
@@ -558,6 +561,61 @@ def test_2067_saved_reference_restores_only_available_metadata_without_breaking_
     finally:
         if reason == "permissions":
             parent.chmod(0o700)
+
+
+@pytest.mark.skipif(
+    sys.platform != "linux", reason="simulates APFS case handling on Linux"
+)
+def test_2076_missing_reference_library_preserves_alias_spelling(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import fcntl
+
+    canonical = tmp_path / "Sample"
+    alias = tmp_path / "sAMpLe"
+    canonical.mkdir()
+    alias.mkdir()
+    ref = alias / "new" / "library"
+    canonical_info, alias_info = canonical.stat(), alias.stat()
+    same_stat = os.path.samestat
+    real_fcntl = fcntl.fcntl
+    getpath = -1
+
+    def case_insensitive_stat(left, right):
+        return same_stat(left, right) or (
+            same_stat(left, alias_info) and same_stat(right, canonical_info)
+        )
+
+    def apple_fcntl(fd, command, arg=0):
+        if command == getpath:
+            assert same_stat(os.fstat(fd), alias_info)
+            return os.fsencode(canonical) + b"\0"
+        return real_fcntl(fd, command, arg)
+
+    # realpath keeps the entered spelling; APFS identifies the open directory as Sample.
+    monkeypatch.setattr(os.path, "samestat", case_insensitive_stat)
+    monkeypatch.setattr(fcntl, "F_GETPATH", getpath, raising=False)
+    monkeypatch.setattr(fcntl, "fcntl", apple_fcntl)
+    for module in (library_lineage, library_browse):
+        monkeypatch.setattr(module, "sys", SimpleNamespace(platform="darwin"))
+
+    saved = Job(
+        id="alias-reference",
+        op="ref/library",
+        kind="job",
+        status="interrupted",
+        started="2026-01-01T00:00:00+00:00",
+        params={"install": "hs38", "ref": str(ref), "network": "low"},
+    )
+    records = tmp_path / "state" / "jobs"
+    records.mkdir(parents=True)
+    save_record(records, saved.record())
+    with _serve(tmp_path, [alias]) as client:
+        status, details = client.request("GET", "/jobs?detail=1")
+        assert status == 200
+        (job,) = details["jobs"]
+        assert job["reference_download"] == {"code": "hs38", "library": str(ref)}
+    assert not ref.exists()
 
 
 @needs_library_tools

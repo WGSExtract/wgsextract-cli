@@ -243,11 +243,12 @@ def _reference_download(
             # Path.is_file() suppresses stat errors on newer Python versions.
             Path(resolved).stat()
         except FileNotFoundError:
-            destination = _missing_directory_target(Path(resolved))
+            # Use the entered spelling for the realpath comparison on APFS.
+            library = str(absolute_path(ref))
+            destination = _missing_directory_target(Path(library))
             if destination is None:
                 return None
             expected = str(destination)
-            library = str(absolute_path(ref))
         else:
             library = reference_library_of(ref)
         if resolve(library, expected) is not None and (
