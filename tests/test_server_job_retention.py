@@ -98,16 +98,17 @@ def test_2101_real_worker_status_results_are_prunable_but_linked_reruns_survive(
     tmp_path: Path,
 ) -> None:
     directory = tmp_path / "jobs"
-    manager = JobManager(directory, config_path=None)
+    manager = JobManager(directory, config_path=None, card=True)
     listing = find("example-genome/list")
     params = {"target_root": str(tmp_path)}
     try:
         old = [
-            manager.submit(listing, params),
+            manager.submit(listing, params, card=True),
             manager.submit(listing, params),
             manager.submit(
                 find("info"),
                 {"input": str(tmp_path / "missing.bam"), "outdir": str(tmp_path)},
+                card=False,
             ),
         ]
         for job, status in zip(old, ("succeeded", "succeeded", "failed"), strict=True):
@@ -140,7 +141,14 @@ def test_2101_download_resume_card_and_verification_survive_pruning(
     _saved_job(directory, "download-crashed", 0, op="example-genome/download")
     _saved_job(directory, "download-cancelled", 1, op="ref/library", status="cancelled")
     _saved_job(directory, "not-resumable", 2, op="ref/library", params={"force": True})
-    _saved_job(directory, "requested-card", 3, card=True)
+    _saved_job(
+        directory,
+        "requested-card",
+        3,
+        status="succeeded",
+        result={"status": "ok", "outputs": []},
+        card=True,
+    )
     _saved_job(
         directory,
         "verification",
@@ -149,11 +157,16 @@ def test_2101_download_resume_card_and_verification_survive_pruning(
         status="succeeded",
         result={"status": "ok", "details": {"verification": {"removable": True}}},
     )
+    card = tmp_path / "saved-card.html"
+    card.write_text("<p>Synthetic result</p>", encoding="utf-8")
     _saved_job(
         directory,
         "saved-card",
         5,
-        result={"status": "failed", "outputs": [{"role": "result_card"}]},
+        result={
+            "status": "failed",
+            "outputs": [{"role": "result_card", "path": str(card)}],
+        },
     )
     manager = JobManager(
         directory, config_path=None, history_policy=JobHistoryPolicy(0, 0)
@@ -162,10 +175,10 @@ def test_2101_download_resume_card_and_verification_survive_pruning(
         assert {item["id"] for item in manager.summaries()} == {
             "download-crashed",
             "download-cancelled",
-            "requested-card",
             "saved-card",
             "verification",
         }
+        assert card.read_text(encoding="utf-8") == "<p>Synthetic result</p>"
         assert not list(directory.glob("*.log"))
     finally:
         manager.shutdown()
@@ -223,6 +236,51 @@ def test_2103_pruning_retries_after_workspace_cleanup_without_another_job(
         assert manager.get(job_id) is None
     finally:
         release.set()
+        manager.shutdown()
+
+
+def test_2103_failed_batch_keeps_published_output_links_but_not_scratch_outputs(
+    tmp_path: Path,
+) -> None:
+    directory = tmp_path / "jobs"
+    directory.mkdir()
+    published = tmp_path / "annotated.txt"
+    published.write_text("completed batch member", encoding="utf-8")
+    expected = {"path": str(published), "role": "vep_annotated", "exists": True}
+    _saved_job(
+        directory,
+        "failed-batch",
+        0,
+        op="vep/run",
+        result={"status": "failed", "outputs": [expected]},
+    )
+    _saved_job(
+        directory,
+        "no-published-outputs",
+        1,
+        op="vep/run",
+        result={
+            "status": "failed",
+            "outputs": [
+                {"path": str(tmp_path / "missing.txt"), "exists": False},
+                {
+                    "path": str(tmp_path / "scratch.txt"),
+                    "exists": True,
+                    "artifact": {"retained": False},
+                },
+            ],
+        },
+    )
+    manager = JobManager(
+        directory, config_path=None, history_policy=JobHistoryPolicy(0, 0)
+    )
+    try:
+        batch = manager.get("failed-batch")
+        assert batch is not None and batch.status == "failed"
+        assert batch.view()["result"]["outputs"] == [expected]
+        assert published.read_text(encoding="utf-8") == "completed batch member"
+        assert manager.get("no-published-outputs") is None
+    finally:
         manager.shutdown()
 
 

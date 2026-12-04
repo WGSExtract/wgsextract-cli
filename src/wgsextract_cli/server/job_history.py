@@ -12,7 +12,6 @@ from contextlib import closing
 from dataclasses import dataclass
 from pathlib import Path
 
-from wgsextract_cli.core.result_card import CARD_ROLE
 from wgsextract_cli.core.settings_schema import (
     DEFAULT_JOB_HISTORY_MAX_BYTES,
     DEFAULT_JOB_HISTORY_MIN_JOBS,
@@ -43,22 +42,20 @@ def _file_stat(path: Path) -> os.stat_result | None:
     return info if stat.S_ISREG(info.st_mode) else None
 
 
+def _published_output(output: object) -> bool:
+    if not isinstance(output, dict) or output.get("exists") is False:
+        return False
+    path = output.get("path")
+    artifact = output.get("artifact")
+    return bool(isinstance(path, str) and path) and not (
+        isinstance(artifact, dict) and artifact.get("retained") is False
+    )
+
+
 def _keep_result(job: Job) -> bool:
-    if job.card is True:
-        return True
     result = job.result or {}
     outputs = result.get("outputs")
-    if (
-        isinstance(outputs, list)
-        and outputs
-        and (
-            job.status == "succeeded"
-            or any(
-                isinstance(out, dict) and out.get("role") == CARD_ROLE
-                for out in outputs
-            )
-        )
-    ):
+    if isinstance(outputs, list) and any(map(_published_output, outputs)):
         return True
     details = result.get("details")
     if isinstance(details, dict) and any(

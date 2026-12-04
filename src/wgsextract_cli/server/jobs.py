@@ -329,7 +329,7 @@ class JobManager:
             kind=op.kind,
             # Locks and workers see the folders the path checks approved.
             params=expand_paths(op, effective),
-            card=self.card if card is None else card,
+            card=card,
             rerun_of=rerun_of,
         )
         require_output_folder(op, job.params, self.default_outdir)

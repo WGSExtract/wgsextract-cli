@@ -305,10 +305,11 @@ at least the 100 most recently finished jobs with their logs, even if they
 exceed the 64 MiB storage target. When above the target, it works oldest
 first outside that minimum:
 
-- Keep records for successful jobs with outputs, conversion or verification
-  evidence, linked reruns, requested result cards, and failed or cancelled
-  downloads that can be resumed. Only their worker logs can be removed;
-  a retained job with no log returns an empty log response.
+- Keep records for published outputs (including completed files from failed
+  batches and written result cards), conversion or verification evidence,
+  linked reruns, and failed or cancelled downloads that can be resumed.
+  Only their worker logs can be removed; a retained job with no log returns
+  an empty log response.
 - Remove other old records and their logs, including jobs that only return
   a status or query results. Their job URLs then return `404`.
 - Never prune queued, running or interrupted jobs. The server does not
