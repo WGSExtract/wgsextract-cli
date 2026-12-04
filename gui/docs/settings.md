@@ -129,8 +129,11 @@ Below that, the card edits your shared `config.toml` directly (see the CLI
 
 Next uses the shared CLI configuration for its Library. It includes your My
 Genomes library and other folders allowed by the local CLI server, not your
-whole home directory. To include a separate collection, list its specific
-folder in `server_allowed_paths` in `config.toml` and restart the app.
+whole home directory. To include a separate collection, choose **Settings →
+Folders WGS Extract may read → Add a folder**. **Remove** takes the folder out
+of `server_allowed_paths` in `config.toml` without deleting any files. Restart
+the app to apply either change. Removing a folder does not revoke access
+granted separately through another allowed parent folder or a built-in root.
 
 Per-command inputs, such as the reference genome or the input, mother and
 father VCFs, are chosen on each command's own page. Haplogrep is part of the

@@ -1,31 +1,40 @@
 <script lang="ts">
   import { desktop, type DesktopSettings } from "./api.ts";
+  import AllowedRoots from "./AllowedRoots.svelte";
   import Network from "./Network.svelte";
+  import ProblemReport from "./ProblemReport.svelte";
   import { settingsText as t } from "./strings.ts";
-  let { settings, changed, installing }: {
-    settings: DesktopSettings; changed: (patch: Partial<DesktopSettings>) => void; installing: boolean;
+  import WorkspaceMove from "./WorkspaceMove.svelte";
+  let { settings, changed }: {
+    settings: DesktopSettings; changed: (patch: Partial<DesktopSettings>) => void;
   } = $props();
   let saving = $state(false);
   let saved = $state(false);
   let error = $state(false);
   let uiBusy = $state(false);
   let uiError = $state(false);
+  let opening = $state(false);
+  let openError = $state(false);
+  let movePending = $state(false);
   const savedOutput = $derived(settings.values.output_directory);
   const savedTemp = $derived(settings.values.temp_directory);
   const savedAwake = $derived(settings.values.keep_awake);
+  const savedMaximum = $derived(settings.values.server_max_jobs);
   let output = $derived(savedOutput);
   let temp = $derived(savedTemp);
   let awake = $derived(savedAwake);
+  let maximum = $derived(savedMaximum);
   const patch = $derived({
     ...(output !== savedOutput && { output_directory: output }),
     ...(temp !== savedTemp && { temp_directory: temp }),
     ...(awake !== savedAwake && { keep_awake: awake }),
+    ...(maximum !== undefined && maximum !== savedMaximum && { server_max_jobs: maximum }),
   });
   const dirty = $derived(Object.keys(patch).length > 0);
 
   async function save(event: SubmitEvent) {
     event.preventDefault();
-    if (!dirty || saving) return;
+    if (!dirty || saving || movePending) return;
     saving = true;
     saved = error = false;
     try {
@@ -36,9 +45,18 @@
       output = persisted.output_directory;
       temp = persisted.temp_directory;
       awake = persisted.keep_awake;
+      maximum = persisted.server_max_jobs;
       saved = true;
     } catch { error = true; }
     finally { saving = false; }
+  }
+
+  async function openBundle() {
+    opening = true;
+    openError = false;
+    try { await desktop("open-bundle-workspace", {}, undefined, settings.workspaceRevision); }
+    catch { openError = true; }
+    finally { opening = false; }
   }
 
   async function saveUI(ui: "classic" | "next") {
@@ -53,30 +71,47 @@
 </script>
 
 <div class="utility-page">
-  <div class="heading"><div><h1>{t.settings}</h1><p>{t.settingsSub} <code>{settings.path}</code></p></div></div>
+  <div class="heading"><div><h1>{t.settings}</h1><p>{t.settingsSub} <code title={settings.path}>{settings.displayPath ?? settings.path}</code></p></div></div>
   <form onsubmit={save}>
     <section class="utility-section" aria-labelledby="folders-title">
       <h2 id="folders-title">{t.folders}</h2>
       <div class="utility-sheet utility-pad">
-        <div class="utility-field"><span>{t.workspace}<small>{t.workspaceHelp}</small></span><code>{settings.workspace}</code></div>
-        <div class="utility-field"><span>{t.bundle}<small>{t.bundleHelp}</small></span><code>{settings.bundleWorkspace}</code></div>
-        <label class="utility-field" for="desktop-output"><span>{t.output}<small>{t.outputHelp}</small></span>
-          <input id="desktop-output" bind:value={output} disabled={saving}></label>
-        <label class="utility-field" for="desktop-temp"><span>{t.temp}<small>{t.tempHelp}</small></span>
-          <input id="desktop-temp" bind:value={temp} disabled={saving}></label>
-        {#if installing}<p>{t.classicAfterSetup}</p>{:else}<a href="/classic/">{t.editClassic}</a>{/if}
+        <div class="utility-field"><span>{t.workspace}<small>{t.workspaceHelp}</small></span>
+          <WorkspaceMove workspace={settings.workspace} revision={settings.workspaceRevision} disabled={saving || dirty}
+            onPending={(pending) => { movePending = pending; }} />
+        </div>
+        <div class="utility-field"><span>{t.bundle}<small>{t.bundleHelp}</small></span>
+          <div class="workspace-action">
+            <button type="button" class="utility-button" disabled={opening} onclick={openBundle}>{t.openBundle}</button>
+            <code title={settings.bundleWorkspace}>{"{{bundleWorkspace}}"}</code>
+            {#if openError}<p role="alert">{t.openBundleError}</p>{/if}
+          </div>
+        </div>
+        <fieldset class="utility-advanced" disabled={saving || movePending}>
+          <label class="utility-field" for="desktop-output"><span>{t.output}<small>{t.outputHelp}</small></span>
+            <input id="desktop-output" bind:value={output} placeholder="input-folder/wgse/"></label>
+          <label class="utility-field" for="desktop-temp"><span>{t.temp}<small>{t.tempHelp}</small></span>
+            <input id="desktop-temp" bind:value={temp} placeholder={t.defaultTemp}></label>
+        </fieldset>
+        {#if settings.allowedRoots}
+          <AllowedRoots {settings} {changed} disabled={saving || movePending} />
+        {/if}
       </div>
     </section>
     <section class="utility-section" aria-labelledby="jobs-title">
       <h2 id="jobs-title">{t.jobs}</h2>
       <div class="utility-sheet utility-pad">
+        {#if savedMaximum !== undefined}
+          <label class="utility-field" for="desktop-concurrency"><span>{t.concurrency}<small>{t.concurrencyHelp}</small></span>
+            <input id="desktop-concurrency" type="number" min="1" step="1" required bind:value={maximum} disabled={saving || movePending}></label>
+        {/if}
         <label class="utility-field" for="desktop-awake"><span>{t.awake}<small>{t.awakeHelp}</small></span>
-          <input id="desktop-awake" type="checkbox" bind:checked={awake} disabled={saving}></label>
+          <input id="desktop-awake" type="checkbox" bind:checked={awake} disabled={saving || movePending}></label>
       </div>
     </section>
     <div class="utility-actions">
-      <button class="primary" type="submit" disabled={saving || !dirty}>{t.save}</button>
-      {#if saved && !dirty}<span role="status">{t.saved}</span>{/if}
+      <button class="primary" type="submit" disabled={saving || movePending || !dirty}>{t.save}</button>
+      {#if saved && !dirty}<span role="status">{t.saved} {t.restartSettings}</span>{/if}
       {#if error}<span role="alert">{t.saveError}</span>{/if}
     </div>
   </form>
@@ -97,9 +132,12 @@
   <Network network={settings.network} changed={(network) => changed({ network })} />
   <section class="utility-section" aria-labelledby="diagnostics-title">
     <h2 id="diagnostics-title">{t.diagnostics}</h2>
-    <div class="utility-sheet utility-pad"><div class="utility-actions">
-      <a href="#install">{t.tools}</a><a href="#setup">{t.setupStatus}</a>
-    </div></div>
+    <div class="utility-sheet utility-pad">
+      <div class="utility-field"><span>{t.tools}<small>{t.toolsHelp}</small></span>
+        <div class="utility-actions"><a href="#install">{t.reviewTools}</a><a href="#setup">{t.setupLink}</a></div>
+      </div>
+      <ProblemReport {settings} />
+    </div>
   </section>
   {#if settings.appVersion}
     <section class="utility-section"><h2>{t.about}</h2><p>WGS Extract {settings.appVersion}</p></section>

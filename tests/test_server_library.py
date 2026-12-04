@@ -515,6 +515,7 @@ def test_1994_registration_restores_assignment_after_restart_without_touching_fi
         status, first = client.request("POST", "/library/register", assign)
         assert status == 200
         committed = _inventory(client)
+        assert first["version"] == committed["version"]
         assert client.request("POST", "/library/register", assign) == (200, first)
         assert _inventory(client)["version"] == committed["version"]
         replay_status, replay = client.request(

@@ -1,22 +1,18 @@
 <script lang="ts">
   import { onMount } from "svelte";
   import ExternalLink from "../routes/learn/ExternalLink.svelte";
-  import { desktop } from "./api.ts";
+  import { desktop, type Inventory } from "./api.ts";
   import { settingsText as t } from "./strings.ts";
   let { demo, docsAllowed }: { demo: boolean; docsAllowed: boolean } = $props();
-  type Tool = { name: string; version?: string; path?: string };
-  type Inventory = { mandatory: Tool[]; optional: Tool[]; unavailable_on_platform: string[] };
   let inventory = $state<Inventory>();
   let checking = $state(false);
-  let error = $state(false);
   const controller = new AbortController();
   async function check() {
     checking = true;
-    error = false;
+    inventory = undefined;
     try {
-      const { details } = await desktop<{ details: Inventory }>("next/tools", {}, controller.signal);
-      inventory = details;
-    } catch { if (!controller.signal.aborted) error = true; }
+      inventory = await desktop<Inventory>("next/tools", {}, controller.signal);
+    } catch { if (!controller.signal.aborted) inventory = { status: "check_failed" }; }
     finally { checking = false; }
   }
   onMount(() => {
@@ -33,20 +29,19 @@
   </div>
   {#if demo}<p>{t.demo}</p>{/if}
   {#if checking}<p role="status">{t.checking}</p>{/if}
-  {#if error}<p role="alert">{t.toolsMissing}</p><a href="#setup">{t.setupStatus}</a>{/if}
-  {#if inventory}
-    {#each [{ label: t.mandatory, tools: inventory.mandatory }, { label: t.optional, tools: inventory.optional }] as group (group.label)}
-      <section class="utility-section"><h2>{group.label}</h2>
+  {#if inventory?.status === "ok"}
+    {#if inventory.cliVersion}<p>{t.cliVersion(inventory.cliVersion)}</p>{/if}
+    {#each ["mandatory", "optional"] as group (group)}
+      <section class="utility-section"><h2>{group === "mandatory" ? t.mandatory : t.optional}</h2>
         <ul class="utility-sheet utility-list">
-          {#each group.tools as tool (tool.name)}
-            <li><strong>{tool.name}</strong><span>{tool.version?.startsWith("Error:") ? t.blocked : tool.path ? t.installed : t.missing}</span></li>
+          {#each inventory.tools.filter((tool) => tool.group === group) as tool (tool.name)}
+            <li><strong>{tool.name}</strong><span>{t.toolStatuses[tool.status]}{tool.version ? ` · ${tool.version}` : ""}</span></li>
           {/each}
         </ul>
       </section>
     {/each}
-    {#if inventory.unavailable_on_platform.length}
-      <section class="utility-section"><h2>{t.unavailable}</h2><p>{inventory.unavailable_on_platform.join(", ")}</p></section>
-    {/if}
+  {:else if inventory}
+    <p role="alert">{t.checkFailures[inventory.status]}</p><a href="#setup">{t.setupLink}</a>
   {/if}
   {#if docsAllowed}
     <p><ExternalLink href="https://wgsextract.github.io/wgsextract-cli/installation.html">{t.installHelp}</ExternalLink></p>
