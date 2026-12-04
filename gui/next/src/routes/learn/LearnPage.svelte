@@ -27,7 +27,7 @@
   let glossaryQuery = $state("");
 
   type Visit = { hash: string; id: string };
-  type ReadingPosition = { hash: string; href: string; linkIndex: number; top: number; glossaryQuery: string };
+  type ReadingPosition = { hash: string; href: string; linkIndex: number; top?: number; glossaryQuery: string };
 
   $effect.pre(() => {
     const id = targetFor(page, anchor);
@@ -37,12 +37,21 @@
     const visit = knownVisit?.hash === hash ? knownVisit : { hash, id: crypto.getRandomValues(new Uint32Array(2)).join("-") };
     const restoring = restoreScroll;
     const position = restoring && savedPosition?.hash === hash ? savedPosition : undefined;
-    // The departure snapshot applies once; further traversal uses the latest scroll position.
-    if (visit !== knownVisit || savedPosition) history.replaceState({ ...otherState, learnVisit: visit }, "");
-    const lastTop = restoring ? untrack(() => scrollPositions.get(visit.id)) : undefined;
+    // Keep the link and search for future traversals, but use the departure offset only once.
+    if (visit !== knownVisit || (savedPosition && (!position || position.top !== undefined))) {
+      history.replaceState({
+        ...otherState, learnVisit: visit,
+        ...(position && { learnPosition: { ...position, top: undefined } }),
+      }, "");
+    }
+    const lastTop = restoring ? untrack(() => scrollPositions.get(visit.id)) ?? position?.top : undefined;
     glossaryQuery = position?.glossaryQuery ?? "";
-    const rememberScroll = () => {
-      if (history.state?.learnVisit?.id === visit.id) scrollPositions.set(visit.id, window.scrollY);
+    const rememberScroll = (event?: Event) => {
+      const currentVisit: Visit | undefined = history.state?.learnVisit;
+      // On popstate the URL has changed, but native scroll restoration has not run yet.
+      if (currentVisit?.id === visit.id || (event?.type === "popstate" && currentVisit?.hash === location.hash)) {
+        scrollPositions.set(visit.id, window.scrollY);
+      }
     };
     let active = true;
     void tick().then(() => {
@@ -50,18 +59,19 @@
       if (position) {
         const origin = linksTo(position.href)[position.linkIndex];
         (origin ?? target(id))?.focus({ preventScroll: true });
-        window.scrollTo(0, lastTop ?? position.top);
       } else {
         focusTarget(id, !restoring);
-        // Native restoration may have been clamped by the outgoing page's height.
-        if (lastTop !== undefined) window.scrollTo(0, lastTop);
       }
+      // Native restoration may have been clamped by the outgoing page's height.
+      if (lastTop !== undefined) window.scrollTo(0, lastTop);
       rememberScroll();
       window.addEventListener("scroll", rememberScroll, { passive: true });
+      window.addEventListener("popstate", rememberScroll);
     });
     return () => {
       active = false;
       window.removeEventListener("scroll", rememberScroll);
+      window.removeEventListener("popstate", rememberScroll);
     };
   });
 
@@ -98,11 +108,12 @@
       focusTarget(targetFor(page, anchor));
     } else if (root.contains(link)) {
       // The article may no longer be mounted when native history restores scrolling.
+      const top = window.scrollY;
       const position: ReadingPosition = {
-        hash: location.hash, href, linkIndex: linksTo(href).indexOf(link), top: window.scrollY, glossaryQuery,
+        hash: location.hash, href, linkIndex: linksTo(href).indexOf(link), top, glossaryQuery,
       };
       const visit: Visit | undefined = history.state?.learnVisit;
-      if (visit) scrollPositions.set(visit.id, position.top);
+      if (visit) scrollPositions.set(visit.id, top);
       history.replaceState({ ...history.state, learnPosition: position }, "");
     }
   }
