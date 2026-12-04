@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { onMount, tick } from "svelte";
+  import { onMount, tick, untrack } from "svelte";
   import { ChevronLeft, Plus } from "@lucide/svelte";
   import AddFilePicker from "./AddFilePicker.svelte";
   import AddIndex from "./AddIndex.svelte";
@@ -8,8 +8,9 @@
   import type { Library, Person } from "./library.ts";
   import { text } from "./strings.ts";
 
-  let { people, initialPerson, version, installed, refresh }: {
+  let { people, initialPerson, initialFile, assignment = false, version, installed, refresh }: {
     people: Person[]; initialPerson?: string; version: string; installed: boolean;
+    initialFile?: BrowseEntry; assignment?: boolean;
     refresh: () => Promise<Library | undefined>;
   } = $props();
   type Choice = {
@@ -19,6 +20,9 @@
   const skip = "skip";
   const limit = 20;
   const scope = new AbortController();
+  // Keep the receipt on screen after refreshing a successfully assigned file.
+  const startingFile = untrack(() => initialFile);
+  const staleAssignment = untrack(() => assignment && !startingFile);
   const key = ({ root, path }: BrowseEntry) => `${root}/${path}`;
   let trail: BrowseEntry[] = $state([]);
   let choices: Choice[] = $state([]);
@@ -38,7 +42,13 @@
       !reselect && (personId ? people.some(({ id }) => id === personId) : Boolean(name.trim()))));
   const returnTo = $derived(initialPerson ? `#person/${encodeURIComponent(initialPerson)}` : "#library");
 
-  onMount(() => () => scope.abort());
+  onMount(() => {
+    if (startingFile) {
+      choose(startingFile);
+      void review();
+    }
+    return () => scope.abort();
+  });
 
   function choose(file: BrowseEntry, toggle = true) {
     const existing = choices.find((choice) => sameBrowseFile(choice.file, file));
@@ -132,6 +142,10 @@
 </script>
 
 <a class="back" href={returnTo}>{initialPerson ? text.backToPerson : text.backToLibrary}</a>
+{#if staleAssignment}
+  <h1>{text.choosePerson}</h1>
+  <p role="status">{text.addFileChanged}</p>
+{:else}
 <div class="heading"><div><h1>{text.add}</h1><p>{text.addHelp}</p></div></div>
 {#if reviewing}
   <section class="pane" aria-labelledby="review-genomes">
@@ -202,6 +216,7 @@
   <AddFilePicker signal={scope.signal} {trail} selected={choices.map(({ file }) => file)} {limit}
     navigate={(next) => { trail = next; }} choose={(entry) => choose(entry)}
     chooseAll={(entries) => { for (const entry of entries) choose(entry, false); }} {review} />
+{/if}
 {/if}
 
 <style>

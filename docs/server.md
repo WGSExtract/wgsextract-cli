@@ -405,7 +405,8 @@ the next server replaces it on startup.
 ### Library and disk inventory
 
 `GET /v1/library` returns `people`, `unassigned`, `unlisted`, `truncated` and
-an opaque `version`. A person has `id`, `name`, `files` and an optional `note`. A person found from
+an opaque `version`. A person has `id`, `name`, `files`, an optional `note`
+and an optional user-entered `relationship`. A person found from
 a folder also has `folder`, its path from the allowed folder's name (for example
 `people/ladan`); the local view (`include_unlisted=1`) adds its full `location`.
 By default a file belongs to its nearest folder, up to the allowed folder, that
@@ -416,8 +417,10 @@ processing or provenance (for example `cram`, `vcf`, `microarray`, `vep_output`,
 that folder (`ken-mcdonald` becomes `Ken McDonald`; mixed-case names keep their
 case). Cache folders and long hexadecimal folder names are also skipped.
 When every candidate is a category folder, the containing folder is used as
-written, except that files under a cache or digest folder with no person
-ancestor remain unassigned. A file below the person folder has a `folder` field with that
+written, except that files without a person ancestor remain unassigned when
+they sit directly in a people container or inside a tool output, cache or
+digest folder. Reference-library layouts and DNA-test header templates are not
+scanned as personal genomes. A file below the person folder has a `folder` field with that
 subfolder path. An enclosing folder with `wgsextract.sample.toml` groups
 its descendants, until another workspace is found. IDs are opaque and stable
 while the folder or file stays at the same path.
@@ -425,8 +428,19 @@ while the folder or file stays at the same path.
 Each file has `id`, `name`, `kind` (`BAM`, `CRAM`, `VCF`, `gVCF`, `FASTQ`, or
 `RAW`), `size_bytes`, and `status` (`ready` means the file is listed, not that
 it passed format validation). Optional `build`, `depth` (mean coverage) and
-`sex` come from an existing sample workspace; a bounded header read can also
-identify the build. `readiness.index` reports `present` or `missing` for
+`sex` come from an existing sample workspace; sampled coverage also has
+`depth_estimated: true`. A cached, bounded header read can identify the build
+and, when the sequence dictionary identifies one catalog FASTA, `ref`
+(the reference code). If several FASTAs share the same sequence names and
+lengths, a header URI or complete checksums compared with local dictionaries
+can identify the copy. `readiness.catalog_reference` reports the status of the
+identified copy. If the match is ambiguous, it reports `installed` only when
+at least one copy not ruled out by checksum evidence is installed and
+otherwise stays unknown.
+`reference_download_bytes` comes from the existing local size cache
+for an identified copy. These facts do not validate local alternatives or
+fetch size information.
+`readiness.index` reports `present` or `missing` for
 alignments and BGZF variants, without validating the index. For alignments
 with a recognized sort order, `readiness.coordinate_sorted` reports what the
 header declares. Missing facts are unknown or inapplicable. Use preflight to
@@ -437,7 +451,20 @@ same response. The server uses this workspace's successful job manifests,
 matching resolved local paths, sizes and modification times. A result file's
 `job` identifies the latest matching successful attempt that made it. The
 server omits relationships to absent files, including unlisted files unless explicitly
-requested. The inventory does not run tools, scan whole genomes for readiness
+requested. `sources_complete` indicates that the recorded source identities
+were all matched in this view. It does not prove sample identity.
+`person_sources_complete` marks complete lineage eligible for a person page.
+It is `false` for sample-selected results or when a genomic input or output
+lacks evidence of a single sample. `align` and `realign` use `sample` to name
+the output read group, not select an input sample. Next withholds inferred
+result ownership without changing a file's folder grouping or explicit
+assignment. Saved alignment sample lists name known samples but do not prove
+every read group has an SM tag. The server checks completeness separately
+from a bounded header after verifying the saved path, file metadata and
+fingerprint. For CRAMs this check is local to Library lineage; shared artifact
+facts remain unchanged. Library requests reuse that evidence for files still
+in the inventory while their file stamps match. The inventory
+does not run tools, scan whole genomes for readiness
 or lineage, create workspaces or indexes, or send file contents anywhere.
 RAW finds `.raw` files, text with a recognizable microarray header and common
 vendor ZIP names.
@@ -446,6 +473,11 @@ The scan ignores hidden and temporary entries, symbolic links and junctions
 beneath the allowed roots, and unreadable entries. It reports `truncated` if it
 skips a deeper subtree or reaches its entry/file budget. Limits per request:
 eight directory levels below each root, 20,000 entries and 2,000 files.
+
+The local view includes a `selection` on an unassigned file if it can be
+registered through an explicit browse root. It has the same root ID,
+root-relative path and file version as a browse result; pass them with the
+library version to register it. The default listing does not expose this selection.
 
 `GET /v1/browse` without parameters returns the folders explicitly enabled
 by `--allow` or `server_allowed_paths`; implicit reference, output and

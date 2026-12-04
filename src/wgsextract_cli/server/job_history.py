@@ -14,6 +14,8 @@ from wgsextract_cli.api._specs._server_bam import REMOVE
 
 from .job_record import Job, job_timestamp, read_record, save_record
 from .library_lineage import (
+    AlignmentEvidence,
+    AlignmentVerificationCache,
     LibraryIdentity,
     LibraryResult,
     library_results,
@@ -45,6 +47,7 @@ class JobHistory:
         self._pending_lock = threading.Lock()
         self._pending: dict[str, Job] = {}
         self._resolve = lineage_path_resolver(allowed)
+        self._alignment_verification = AlignmentVerificationCache()
         # The manager holds the folder's exclusive lock during recovery.
         self.path.unlink(missing_ok=True)
         with closing(sqlite3.connect(self.path)) as db, db:
@@ -55,7 +58,8 @@ class JobHistory:
             db.execute("CREATE INDEX jobs_status ON jobs (status)")
             db.execute(
                 "CREATE TABLE library_outputs (path BLOB, size INTEGER, mtime TEXT, "
-                "finished TEXT, job_id TEXT, sources TEXT, "
+                "finished TEXT, job_id TEXT, sources TEXT, complete_sources INTEGER, "
+                "person_safe INTEGER, alignments TEXT, "
                 "PRIMARY KEY (path, size, mtime, finished, job_id))"
             )
             for path in directory.glob("*.json"):
@@ -95,16 +99,27 @@ class JobHistory:
             ),
         )
         db.executemany(
-            "INSERT OR REPLACE INTO library_outputs VALUES (?, ?, ?, ?, ?, ?)",
+            "INSERT OR REPLACE INTO library_outputs VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
             (
-                (os.fsencode(path), size, mtime, finished, job_id, json.dumps(sources))
-                for (path, size, mtime), finished, job_id, sources in results
+                (
+                    os.fsencode(result.output.path),
+                    result.output.size,
+                    result.output.mtime,
+                    result.finished,
+                    result.job_id,
+                    json.dumps(result.sources),
+                    result.complete_sources,
+                    result.person_safe,
+                    json.dumps(result.alignments),
+                )
+                for result in results
             ),
         )
 
     def library_results(
         self, files: Collection[LibraryIdentity]
     ) -> list[LibraryResult]:
+        self._alignment_verification.retain(files)
         if not files:
             return []
         # Snapshot before reading SQLite so a racing save is in one view or both.
@@ -120,13 +135,14 @@ class JobHistory:
             find = db.cursor()
             for identity in files:
                 row = find.execute(
-                    "SELECT finished, job_id, sources FROM library_outputs "
+                    "SELECT finished, job_id, sources, complete_sources, person_safe, alignments "
+                    "FROM library_outputs "
                     "WHERE path = ? AND size = ? AND mtime = ? "
                     "ORDER BY finished DESC, job_id DESC LIMIT 1",
                     (os.fsencode(identity.path), identity.size, identity.mtime),
                 ).fetchone()
                 if row is not None:
-                    finished, job_id, sources = row
+                    finished, job_id, sources, complete, person_safe, alignments = row
                     results.append(
                         LibraryResult(
                             identity,
@@ -136,9 +152,20 @@ class JobHistory:
                                 LibraryIdentity(*source)
                                 for source in json.loads(sources)
                             ),
+                            bool(complete),
+                            bool(person_safe),
+                            tuple(
+                                AlignmentEvidence(LibraryIdentity(*saved), digest, kind)
+                                for saved, digest, kind in json.loads(alignments)
+                            ),
                         )
                     )
-        return results
+        return [
+            result.with_verified_person_sources(
+                files, self._resolve, self._alignment_verification
+            )
+            for result in results
+        ]
 
     def note_finished(self, job: Job) -> None:
         # A terminal event may reach clients before the record writer runs.

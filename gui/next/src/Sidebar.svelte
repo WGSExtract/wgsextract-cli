@@ -1,36 +1,48 @@
 <script lang="ts">
-  import { BookOpen, Database, ListTodo, ScanLine, Settings, Smartphone, Wrench } from "@lucide/svelte";
+  import { BookOpen, Database, Eye, LibraryBig, Plus, Server, Settings, SlidersHorizontal, Terminal } from "@lucide/svelte";
+  import type { Job } from "./jobs/api.ts";
   import { initials, type Person } from "./library.ts";
   import logo from "./logo.svg";
   import { text } from "./strings.ts";
   import { accessText, type DesktopAccessPage } from "./routes/access/text.ts";
   import { jobsText } from "./jobs/text.ts";
+  import JobProgress from "./routes/library/JobProgress.svelte";
+  import { fileIssue, personHref, personJob } from "./routes/library/model.ts";
 
-  let { people, selection, settings, references, tools, jobsRoute, activeJobs, learn, access }:
-    { people: Person[]; selection: string | null; settings: boolean; references: boolean; tools: boolean;
-      jobsRoute: boolean; activeJobs: number; learn: boolean; access: DesktopAccessPage | null } = $props();
+  let { people, route, selection, settings, references, tools, jobsRoute, activeJobs, running, jobs, canAdd, learn, access }:
+    { people: Person[]; route: string; selection: string | null; settings: boolean; references: boolean; tools: boolean;
+      jobsRoute: boolean; activeJobs: number; running?: Job; jobs: ReadonlyMap<string, Job>; canAdd: boolean;
+      learn: boolean; access: DesktopAccessPage | null } = $props();
 </script>
 
 <nav class="sidebar" aria-label={text.title}>
   <a class="brand" href="#library"><img src={logo} alt="" width="26" height="26">{text.title}</a>
-  <a class="nav" href="#library" aria-current={!settings && !references && !tools && !jobsRoute && !learn && !access && !selection ? "page" : undefined}><Database size={17} aria-hidden="true" />{text.library}</a>
-  {#if people.length}
-    <div class="rail-label">{text.people}</div>
-    {#each people as person (person.id)}
-      <a class="nav person-nav" href={`#person/${encodeURIComponent(person.id)}`} aria-current={!settings && selection === person.id ? "page" : undefined}>
-        <span class="avatar" aria-hidden="true">{initials(person.name)}</span><span>{person.name}</span>
-      </a>
-    {/each}
-  {/if}
-  <div class="rail-divider"></div>
+  <a class="nav" href="#library" aria-current={route === "library" ? "page" : undefined}><LibraryBig size={17} aria-hidden="true" />{text.library}</a>
+  {#each people as person (person.id)}
+    {@const runningForPerson = personJob(person, jobs) || person.files.some((file) => file.status === "being_made")}
+    {@const attention = person.files.some(fileIssue)}
+    <a class="nav person-nav" href={personHref(person.id)} aria-current={selection === person.id ? "page" : undefined}>
+      <span class="avatar" aria-hidden="true">{initials(person.name)}</span>
+      <span class="rail-person">{person.name}{#if person.relationship}<small>{` ${person.relationship}`}</small>{:else if person.files.length > 1}<small>{` ${text.fileCount(person.files.length)}`}</small>{/if}</span>
+      {#if runningForPerson || attention}
+        <span class="pip rail-pip" data-status={runningForPerson ? "being_made" : "needs_fix"} aria-hidden="true"></span>
+        <span class="visually-hidden"> {runningForPerson ? text.running : text.attention}</span>
+      {/if}
+    </a>
+  {/each}
+  {#if canAdd}<a class="nav" href="#add" aria-current={route.startsWith("add") ? "page" : undefined}><Plus size={17} aria-hidden="true" />{text.add}</a>{/if}
+  <div class="rail-label">{text.onComputer}</div>
   <a class="nav" href="#jobs" aria-current={jobsRoute ? "page" : undefined}>
-    <ListTodo size={17} aria-hidden="true" />{text.jobs}
+    <Terminal size={17} aria-hidden="true" />{text.jobs}
     {#if activeJobs > 0}<span class="job-count">{jobsText.countInRail(activeJobs)}</span>{/if}
   </a>
-  <a class="nav" href="#tools" aria-current={tools ? "page" : undefined}><Wrench size={17} aria-hidden="true" />{text.allTools}</a>
+  <a class="nav" href="#tools" aria-current={tools ? "page" : undefined}><SlidersHorizontal size={17} aria-hidden="true" />{text.allTools}</a>
+  <a class="nav" href="#viewer" aria-current={access === "viewer" ? "page" : undefined}><Eye size={17} aria-hidden="true" />{accessText.viewer.title}</a>
   <a class="nav" href="#references" aria-current={references ? "page" : undefined}><Database size={17} aria-hidden="true" />{text.references}</a>
-  <a class="nav" href="#learn" aria-current={learn ? "page" : undefined}><BookOpen size={17} aria-hidden="true" />{text.learn}</a>
-  <a class="nav" href="#viewer" aria-current={access === "viewer" ? "page" : undefined}><ScanLine size={17} aria-hidden="true" />{accessText.viewer.title}</a>
-  <a class="nav" href="#phone" aria-current={access === "phone" ? "page" : undefined}><Smartphone size={17} aria-hidden="true" />{accessText.phone.title}</a>
-  <a class="nav settings-nav" href="#settings" aria-current={settings ? "page" : undefined}><Settings size={17} aria-hidden="true" />{text.settings}</a>
+  <div class="rail-bottom">
+    {#if running}<JobProgress job={running} side />{/if}
+    <a class="nav" href="#learn" aria-current={learn ? "page" : undefined}><BookOpen size={17} aria-hidden="true" />{text.learn}</a>
+    <a class="nav" href="#phone" aria-current={access === "phone" ? "page" : undefined}><Server size={17} aria-hidden="true" />{accessText.phone.title}</a>
+    <a class="nav" href="#settings" aria-current={settings ? "page" : undefined}><Settings size={17} aria-hidden="true" />{text.settings}</a>
+  </div>
 </nav>

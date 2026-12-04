@@ -2,6 +2,7 @@
   import { untrack } from "svelte";
   import { watchJob, type Person } from "../library.ts";
   import { text } from "../strings.ts";
+  import { fileIssue } from "../routes/library/model.ts";
   import SourceField from "./SourceField.svelte";
   import { JobRequestError, type JobsApi } from "../jobs/api.ts";
   import { newJobId } from "../tools/api.ts";
@@ -24,7 +25,7 @@
   const selectableFiles = $derived(person?.files.flatMap((file) => {
     const path = dnaSourcePath(file);
     return path && file.status === "ready" && localPath(path) && acceptsDna(path) ? [{ ...file, path }] : [];
-  }) ?? []);
+  }).sort((a, b) => Number(Boolean(fileIssue(a))) - Number(Boolean(fileIssue(b)))) ?? []);
   const sourcePerson = $derived(person && { ...person, files: selectableFiles });
   const params = $derived(person && !selectableFiles.some((file) => file.path === input) ? undefined
     : dnaRequest({ input, ...options }));

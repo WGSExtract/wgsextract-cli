@@ -11,11 +11,12 @@ from typing import Literal, TypedDict, cast
 from uuid import uuid4
 
 from wgsextract_cli.core.atomic_output import atomic_write
+from wgsextract_cli.core.ref_library.resolver import library_roots
 
 from .library import LibraryScan, _id, file_order, file_stamp, scan_library
 from .library_browse import GenomeSelection, canonical_library_scope, genome_selection
 from .library_lineage import LibraryIdentity, LibraryResult, relate_library
-from .library_readiness import add_readiness
+from .library_readiness import add_readiness, catalog_sizes
 from .operations import PathGuard, RequestError
 from .transport import (
     LIBRARY_VERSION_PATTERN,
@@ -24,6 +25,7 @@ from .transport import (
     LibraryPerson,
     LibraryRegistration,
     LibraryRevision,
+    LibrarySelection,
 )
 
 MAX_RECORDS = 2_000
@@ -59,6 +61,7 @@ class RegistrationReplay(LibraryRegistration):
 class PersonEdit(TypedDict, total=False):
     name: str
     note: str
+    relationship: str
     removed: Literal[True]
 
 
@@ -88,6 +91,28 @@ class ResolvedScan:
 
 def _encoded(value: object) -> bytes:
     return json.dumps(value, sort_keys=True, separators=(",", ":")).encode()
+
+
+def _assignment_selection(
+    path: Path,
+    stamp: tuple[int, ...],
+    scope: PathGuard,
+    roots: list[tuple[Path, Path]],
+) -> LibrarySelection | None:
+    for root, actual in roots:
+        if not path.is_relative_to(actual):
+            continue
+        root_id = _id(root)
+        relative = path.relative_to(actual).as_posix()
+        try:
+            chosen = genome_selection(scope, root_id, relative)
+        except RequestError:
+            continue
+        if chosen.path == path and file_stamp(chosen.info) == stamp:
+            return LibrarySelection(
+                root=root_id, path=relative, file_version=chosen.file_version
+            )
+    return None
 
 
 def _location(root: Path, path: Path) -> Location:
@@ -242,6 +267,8 @@ class LibraryRegistry:
                     person["location"] = str(owner)
         identities: dict[LibraryIdentity, LibraryFile] = {}
         browse_scope = canonical_library_scope(browse_guard)
+        ref_root = library_roots(None).root
+        sizes = catalog_sizes(ref_root, guard)
         for file in (
             *library["unlisted"],
             *library["unassigned"],
@@ -251,9 +278,25 @@ class LibraryRegistry:
             stamp = resolved.stamps[file["id"]]
             if identity := LibraryIdentity.from_stamp(path, stamp):
                 identities[identity] = file
-            add_readiness(file, path, stamp, guard, browse_scope)
+            add_readiness(
+                file, path, stamp, guard, browse_scope, ref_root=ref_root, sizes=sizes
+            )
             if include_unlisted:
                 file["location"] = str(path)
+        if include_unlisted:
+            roots = sorted(
+                (
+                    (root, canonical_library_scope(PathGuard([root])).roots[0])
+                    for root in browse_guard.roots
+                ),
+                key=lambda pair: -len(pair[1].parts),
+            )
+            for file in library["unassigned"]:
+                path = resolved.locations[file["id"]]
+                if selection := _assignment_selection(
+                    path, resolved.stamps[file["id"]], browse_guard, roots
+                ):
+                    file["selection"] = selection
         relate_library(identities, results(identities.keys()))
         return library
 
@@ -371,6 +414,8 @@ class LibraryRegistry:
                 )
                 if note := edit.get("note"):
                     person["note"] = note
+                if relationship := edit.get("relationship"):
+                    person["relationship"] = relationship
                 people[person_id] = person
             if not hidden:
                 people[person_id]["files"].append(file)

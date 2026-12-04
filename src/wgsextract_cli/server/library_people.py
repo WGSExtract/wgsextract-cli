@@ -23,9 +23,9 @@ _CATEGORY = frozenset(
     original originals data files download downloads upload uploads
     result results output outputs out analysis analyses report reports
     qc stats logs log work tmp temp cache scratch
-    vep vep_output annotation annotations annotated trio family
+    vep vep_output pharmcat pcat annotation annotations annotated trio family
     reference references ref refs genome genomes wgs wes exome sequencing
-    people persons person samples sample individuals genetics
+    people persons person samples sample individuals genetics mygenomes
     """.split()
 )
 # Kept narrow: a folder wrongly taken as a category merges that person into
@@ -45,6 +45,11 @@ _CATEGORY_PATTERN = re.compile(
 )
 _SEPARATORS = re.compile(r"[\s._-]+")
 _CACHE_OR_DIGEST = re.compile(r"[0-9a-f]{24,}|(?:.*_)?caches?|pycache")
+_TOOL_OUTPUTS = {"pharmcat", "pcat", "vep_output"}
+_PEOPLE_CONTAINERS = {"people", "persons", "samples", "individuals", "mygenomes"}
+_HEADER_TEMPLATE = re.compile(
+    r"(?:23andme|ancestry|ftdna|myheritage|livingdna)_[a-z0-9_]+\.(?:txt|csv)$"
+)
 
 
 def _folder_key(name: str) -> str:
@@ -67,7 +72,14 @@ def is_category(name: str) -> bool:
 def person_folder(folder: Path, root: Path) -> Path | None:
     """The nearest folder from ``folder`` up to ``root`` that names a person,
     or None when every candidate is a category folder."""
-    for candidate in (folder, *folder.parents):
+    candidates = [p for p in (folder, *folder.parents) if p.is_relative_to(root)]
+    # Tool-specific run directories (often named for the input stem) are not
+    # people either. Only a folder above the tool output can own these files.
+    for index in range(len(candidates) - 1, -1, -1):
+        if _folder_key(candidates[index].name) in _TOOL_OUTPUTS:
+            candidates = candidates[index + 1 :]
+            break
+    for candidate in candidates:
         if not candidate.is_relative_to(root):
             break
         if not is_category(candidate.name):
@@ -75,6 +87,37 @@ def person_folder(folder: Path, root: Path) -> Path | None:
         if candidate == root:
             break
     return None
+
+
+def unowned_processing_folder(name: str) -> bool:
+    return is_cache_or_digest(name) or _folder_key(name) in _TOOL_OUTPUTS
+
+
+def is_people_container(folder: Path) -> bool:
+    return _folder_key(folder.name) in _PEOPLE_CONTAINERS
+
+
+def may_be_header_template(path: Path) -> bool:
+    return _folder_key(path.parent.name) in {"head", "header"} and bool(
+        _HEADER_TEMPLATE.fullmatch(path.name.casefold())
+    )
+
+
+def reference_folder(folder: Path) -> bool:
+    key = _folder_key(folder.name)
+    if key == "raw_file_templates":
+        return True
+    if key not in {
+        "reflib",
+        "ref_library",
+        "reference_library",
+        "reference",
+        "references",
+    }:
+        return False
+    return (folder / "genomes").is_dir() and any(
+        (folder / marker).is_dir() for marker in ("downloads", "ref", "microarray")
+    )
 
 
 def display_name(folder: str) -> str:
