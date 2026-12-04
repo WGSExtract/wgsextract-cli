@@ -1,9 +1,11 @@
 <script lang="ts">
+  import StateSpinner from "./StateSpinner.svelte";
+
   let { label, example = false }: { label: string; example?: boolean } = $props();
 </script>
 
 <div class="sheet sheet-pad loading-state" role={example ? undefined : "status"}>
-  <div class="loading-label"><span class="state-spinner" aria-hidden="true"></span>{label}</div>
+  <div class="loading-label"><StateSpinner />{label}</div>
   <span class="skeleton" aria-hidden="true"></span>
   <span class="skeleton" aria-hidden="true"></span>
   <span class="skeleton" aria-hidden="true"></span>

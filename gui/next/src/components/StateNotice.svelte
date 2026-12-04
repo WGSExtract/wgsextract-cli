@@ -1,6 +1,7 @@
 <script lang="ts">
   import type { Snippet } from "svelte";
   import { Clock3, Info, TriangleAlert, WifiOff } from "@lucide/svelte";
+  import StateSpinner from "./StateSpinner.svelte";
 
   let { kind, title, description, icon, actions, announce, recovering = false, inline = false }: {
     kind: "failed" | "interrupted" | "delayed" | "info"; title: string; description?: Snippet;
@@ -20,7 +21,7 @@
     <strong>{title}</strong>
     {#if description}<div>{@render description()}</div>{/if}
   </div>
-  {#if recovering}<span class="state-spinner" aria-hidden="true"></span>{/if}
+  {#if recovering}<StateSpinner />{/if}
   {#if actions}<div class="state-actions">{@render actions()}</div>{/if}
 </div>
 
