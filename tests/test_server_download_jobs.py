@@ -400,6 +400,29 @@ def test_2002_stopped_download_requires_new_consent_and_resumes_partial(
                 _, job = client.request("POST", "/ops/ref/library", body)
                 job_path = f"/jobs/{job['id']}"
                 assert started.wait(10)
+
+                def no_ref_probe(check):
+                    def probe(path, *args, **kwargs):
+                        if path == ref:
+                            raise AssertionError(
+                                "Listing probed the running reference job's path"
+                            )
+                        return check(path, *args, **kwargs)
+
+                    return probe
+
+                with monkeypatch.context() as fs:
+                    fs.setattr(Path, "is_file", no_ref_probe(Path.is_file))
+                    fs.setattr(Path, "stat", no_ref_probe(Path.stat))
+                    status, snapshot = client.request("GET", "/jobs?detail=1")
+                    assert status == 200
+                    (running,) = snapshot["jobs"]
+                    assert running["id"] == job["id"] and running["status"] == "running"
+                    assert running["reference_download"] == {
+                        "code": "tiny",
+                        "library": str(tmp_path),
+                    }
+
                 partial = tmp_path / "genomes" / "tiny.fa.gz.partial"
                 deadline = time.monotonic() + 5
                 while (
@@ -478,13 +501,15 @@ def test_2002_stopped_download_requires_new_consent_and_resumes_partial(
             assert transfers[-1]["eta_s"] == 0
 
 
-@pytest.mark.parametrize("reason", ["permissions", "outside-roots"])
-def test_2067_saved_reference_with_unavailable_metadata_does_not_break_jobs(
+@pytest.mark.parametrize("reason", ["readable", "permissions", "outside-roots"])
+def test_2067_saved_reference_restores_only_available_metadata_without_breaking_jobs(
     tmp_path: Path, reason: str
 ) -> None:
     allowed = tmp_path / "allowed"
     allowed.mkdir()
-    parent = (allowed if reason == "permissions" else tmp_path / "outside") / "genomes"
+    parent = (
+        tmp_path / "outside" if reason == "outside-roots" else allowed
+    ) / "genomes"
     parent.mkdir(parents=True)
     fasta = parent / "saved.fa"
     fasta.write_text(">local\nACGT\n", encoding="utf-8")
@@ -513,7 +538,13 @@ def test_2067_saved_reference_with_unavailable_metadata_does_not_break_jobs(
             assert status == 200
             (job,) = details["jobs"]
             assert job["id"] == saved.id and job["status"] == "interrupted"
-            assert "reference_download" not in job
+            if reason == "readable":
+                assert job["reference_download"] == {
+                    "code": "hs38",
+                    "library": str(allowed),
+                }
+            else:
+                assert "reference_download" not in job
             status, full = client.request("GET", f"/jobs/{saved.id}?full=1")
             assert status == 200 and full["params"]["ref"] == str(fasta)
     finally:

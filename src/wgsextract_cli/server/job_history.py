@@ -75,21 +75,23 @@ class JobHistory:
                         ),
                     }
                     save_record(directory, job.record())
+                job.prepare_reference_identity(self._resolve)
                 self._index(db, job, library_results(job, self._resolve))
 
-    def detail(self, job: Job) -> JobDetail:
-        return job.detail(self._resolve)
+    def save_admitted(self, job: Job) -> None:
+        """Prepare display metadata and persist a new job before publishing it."""
+        job.prepare_reference_identity(self._resolve)
+        save_record(self.directory, job.record())
 
-    def _index(
-        self, db: sqlite3.Connection, job: Job, results: list[LibraryResult]
-    ) -> None:
+    @staticmethod
+    def _index(db: sqlite3.Connection, job: Job, results: list[LibraryResult]) -> None:
         db.execute(
             "INSERT OR REPLACE INTO jobs VALUES (?, ?, ?, ?)",
             (
                 job.id,
                 job.status,
                 json.dumps(job.summary()),
-                json.dumps(self.detail(job)),
+                json.dumps(job.detail()),
             ),
         )
         db.executemany(

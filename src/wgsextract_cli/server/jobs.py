@@ -188,7 +188,7 @@ class JobManager:
         return self._list(status, Job.summary, self.history.summaries)
 
     def details(self, status: str | None = None) -> list[JobDetail]:
-        return self._list(status, self.history.detail, self.history.details)
+        return self._list(status, Job.detail, self.history.details)
 
     def _list(
         self,
@@ -337,7 +337,7 @@ class JobManager:
                 )
                 if self._shutdown.requested.is_set():
                     raise RequestError(503, "stopping", "The server is stopping.")
-            save_record(self.directory, job.record())
+            self.history.save_admitted(job)
             with self._lock:
                 self._jobs[job.id] = job
                 self._writes[job.id] = folders

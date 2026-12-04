@@ -202,8 +202,9 @@ requires a short-lived, single-use approval tied to current app settings.
 Detailed job listings include `reference_download` (catalog `code` and the
 resolved `library` directory) for compatible catalog reference transfers. A
 numeric install selector reports its resolved code here, while retries keep the
-original single-mirror selector. The metadata is omitted when the server
-cannot resolve the saved path within its allowed roots. Next
+original single-mirror selector. The server resolves this metadata once when
+admitting or recovering a job, and omits it if the saved path cannot be
+resolved within its allowed roots. Jobs listings use the cached metadata. Next
 matches those fields against the current inventory to resume a saved attempt
 with `rerun_of`; a partial file with no matching job uses the standalone
 catalog consent flow.

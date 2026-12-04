@@ -67,6 +67,9 @@ class Job:
     conversion_signature: str | None = None
     conversion_evidence: dict[str, Any] | None = field(default=None, repr=False)
     approved_download_plan: str | None = field(default=None, repr=False)
+    _reference_identity: ReferenceDownload | None = field(
+        default=None, init=False, repr=False
+    )
     events: deque[JobEvent] = field(
         default_factory=lambda: deque(maxlen=MAX_JOB_EVENTS), repr=False
     )
@@ -105,11 +108,17 @@ class Job:
         }
 
     def record(self) -> dict[str, Any]:
-        """What is saved: everything but the event history."""
+        """What is saved: everything but the event history and transient state."""
         data = {
             k: v
             for k, v in vars(self).items()
-            if k not in {"events", "conversion_evidence", "approved_download_plan"}
+            if k
+            not in {
+                "events",
+                "conversion_evidence",
+                "approved_download_plan",
+                "_reference_identity",
+            }
         }
         if self.conversion_signature is None:
             data.pop("conversion_signature", None)
@@ -164,7 +173,12 @@ class Job:
             data["rerun_of"] = self.rerun_of
         return data if full else _compact_view(data)
 
-    def detail(self, resolve: PathResolver) -> JobDetail:
+    def prepare_reference_identity(self, resolve: PathResolver) -> None:
+        """Resolve guarded identity before publishing or indexing this record."""
+        if self.op == "ref/library" and self.is_download:
+            self._reference_identity = _reference_download(self.params, resolve)
+
+    def detail(self) -> JobDetail:
         result = self.result or {}
         outputs, warnings = result.get("outputs"), result.get("warnings")
         data: JobDetail = {
@@ -179,10 +193,8 @@ class Job:
         }
         if self.is_download:
             data["lane"] = "download"
-            if self.op == "ref/library" and (
-                reference := _reference_download(self.params, resolve)
-            ):
-                data["reference_download"] = reference
+            if self._reference_identity is not None:
+                data["reference_download"] = self._reference_identity.copy()
         if self.started is not None:
             data["started"] = self.started
         if self.finished is not None:
