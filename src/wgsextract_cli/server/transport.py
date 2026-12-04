@@ -130,6 +130,8 @@ class LibraryFile(LibraryFileRequired, total=False):
     depth: float
     depth_estimated: bool
     sex: str
+    caller: str
+    kit: str
     location: str
     folder: str
     readiness: LibraryReadiness
@@ -139,6 +141,7 @@ class LibraryFile(LibraryFileRequired, total=False):
     result_ids: list[str]
     selection: LibrarySelection
     job: str
+    active_job: str
 
 
 class LibraryPersonRequired(TypedDict):

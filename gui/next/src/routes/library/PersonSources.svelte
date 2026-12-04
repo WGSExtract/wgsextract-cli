@@ -1,0 +1,115 @@
+<script lang="ts">
+  import { Info } from "@lucide/svelte";
+  import Status from "../../components/Status.svelte";
+  import { bytes } from "../../jobs/format.ts";
+  import type { GenomeFile, Person } from "../../library.ts";
+  import { text } from "../../strings.ts";
+  import ViewerButton from "../access/ViewerButton.svelte";
+  import { libraryViewerEntry, viewerFormat, type OpenViewer } from "../access/viewer.ts";
+  import { learnHref } from "../learn/routes.ts";
+  import TermLink from "../learn/TermLink.svelte";
+  import FileActions from "./FileActions.svelte";
+  import { buildReference, fileDepth, fileIssue, fileKind, genomeGroups, guidedFileHref, referenceHref, referenceIssue, sourceFolder } from "./model.ts";
+
+  let { person, files, review, unlist, openViewer, preferred }: {
+    person: Person; files: GenomeFile[]; review: (files: GenomeFile[]) => void;
+    unlist?: (file: GenomeFile) => void; openViewer?: OpenViewer; preferred?: GenomeFile;
+  } = $props();
+  const callsOnly = $derived(files.some((file) => file.tag === "VCF" || file.tag === "gVCF")
+    && !files.some((file) => file.tag === "BAM" || file.tag === "CRAM"));
+  const mixed = $derived(files.some((file) => file.tag === "RAW") && files.some((file) => file.tag === "BAM" || file.tag === "CRAM"));
+
+</script>
+
+<ul class="sheet sheet-rows source-files">
+  {#each genomeGroups(files) as group (group.files[0].id)}
+    {@const file = group.files[0]}
+    {@const issue = fileIssue(file)}
+    {@const alignment = file.tag === "BAM" || file.tag === "CRAM"}
+    {@const building = file.status === "being_made"}
+    {@const unverified = alignment && file.readiness?.coordinate_sorted === undefined}
+    {@const folder = sourceFolder(file)}
+    <li class="sheet-pad">
+      <div class="source-heading">
+        <span class="tag">{#if file.tag === "CRAM"}<TermLink term="cram" />{:else}{file.tag === "RAW" ? "KIT" : file.tag}{/if}</span>
+        <span class="filename">{group.name}</span>
+        {#if folder}<small class="source-folder">{folder}</small>{/if}
+        <Status tone={building ? "being_made" : issue ? "needs_fix" : file.tag === "FASTQ" || unverified ? "neutral" : "ready"}>
+          {building ? text.beingMade : issue ?? (file.tag === "FASTQ" ? text.needsAligning : unverified ? text.checkBeforeUse : text.ready)}
+        </Status>
+        {#if unlist}
+          <FileActions files={group.files} label={group.name} {review} {unlist} />
+        {/if}
+      </div>
+      {#if openViewer && !building && viewerFormat(file.name)}
+        <div class="source-view"><ViewerButton entry={libraryViewerEntry(file, person.name)} open={openViewer} /></div>
+      {/if}
+      <dl class="facts">
+        <div><dt>{text.kind}</dt><dd>{file.kit ?? fileKind(file.tag)}</dd></div>
+        {#if file.depth != null}<div><dt>{text.depth}</dt><dd>{fileDepth(file)}</dd></div>{/if}
+        {#if file.tag === "VCF" || file.tag === "gVCF"}
+          <div><dt>{text.caller}</dt><dd>{file.caller ?? text.referenceUnknown}</dd></div>
+        {/if}
+        {#if alignment || buildReference(file)}
+          <div><dt>{text.build} · <TermLink term="reference">{text.referenceTerm}</TermLink></dt><dd>{buildReference(file) || text.referenceUnknown}</dd></div>
+        {/if}
+        <div><dt>{text.size}</dt><dd>{bytes(group.files.reduce((sum, member) => sum + member.size_gb, 0) * 1e9)}</dd></div>
+      </dl>
+      {#if preferred?.id === file.id}<p>This verified realignment is the suggested input for sequencing tasks. The original stays in the Library.</p>{/if}
+      {#if file.tag === "RAW"}
+        <p>A DNA-test kit samples selected markers. It can estimate ancestry proportions; it doesn’t contain sequencing reads.</p>
+        {#if !issue}<a href={guidedFileHref("ancestry", person.id, file.id)}>Estimate proportions from this kit</a>{/if}
+      {:else if file.tag === "FASTQ"}
+        <p>{group.files.length > 1 ? "These reads are named as a pair." : "These reads are not aligned to a reference yet."} Align reads before analysis.</p>
+      {:else if referenceIssue(file) && file.ref}
+        <a href={referenceHref(file.ref)}>{text.referenceNeeded(file.ref)}</a>
+      {/if}
+      {#if mixed && alignment}
+        <p>Sequencing reads cover sites a DNA-test kit may not sample.
+          {#if issue}Once this file is fixed, you can rerun lineage and ancestry from it.
+          {:else if !building}<a href={guidedFileHref("ancestry", person.id, file.id)}>Use this sequencing file for ancestry</a>{/if}
+        </p>
+      {/if}
+    </li>
+  {/each}
+</ul>
+{#if mixed}
+  <details class="source-lesson">
+    <summary>A kit and a genome: what’s the difference?</summary>
+    <p>A kit checks a fixed set of markers. Sequencing reads stretches of DNA across the genome.
+      <a href={learnHref("sequencing", "sample")}>Microarrays versus sequencing</a></p>
+  </details>
+{/if}
+{#if callsOnly}
+  <aside class="notice calls-note">
+    <Info size={19} aria-hidden="true" />
+    <div><strong>A VCF holds variants, not reads</strong>
+      <p>A missing site isn’t the same as a reference call. Use the calls where present; converting, realigning and calling variants from reads requires a BAM or CRAM.</p>
+    </div>
+  </aside>
+  <details class="source-lesson">
+    <summary>What’s a VCF, and when would you want one?</summary>
+    <p><a href={learnHref("variants", "missing")}>{text.variantSourceHelp}</a></p>
+  </details>
+{/if}
+
+<style>
+  .source-files { list-style: none; margin: 0; padding: 0; }
+  .source-heading { display: flex; align-items: center; flex-wrap: wrap; gap: 5px 8px; overflow-wrap: anywhere; }
+  .source-heading :global(.status) { margin-inline-start: auto; font-size: 13px; }
+  .source-folder { color: var(--c-text-2); }
+  .source-view { margin-block: 4px; }
+  .source-view :global(button) { padding-inline: 0; border: 0; color: var(--c-primary); text-decoration: underline; font-size: 13px; }
+  .facts { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 112px), 1fr)); gap: 6px 12px; margin: 12px 0 0; }
+  .facts div { min-width: 0; }
+  dt { color: var(--c-text-2); font-size: 12px; }
+  dd { margin: 1px 0 0; font-weight: 650; overflow-wrap: anywhere; }
+  p, a { font-size: 13px; }
+  li p { margin-block: 9px 5px; }
+  a { color: var(--c-primary); }
+  .calls-note { align-items: flex-start; background: var(--c-surface); border-color: var(--c-border); color: var(--c-text); margin-top: 10px; }
+  .calls-note :global(svg) { flex: none; color: var(--v2-y); }
+  .calls-note p { margin: 1px 0 0; }
+  .source-lesson { border-top: 1px solid var(--c-border); margin-block: 10px 0; padding-block-start: 7px; color: var(--c-text-2); font-size: 13px; }
+  summary { cursor: pointer; }
+</style>

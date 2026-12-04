@@ -36,6 +36,44 @@ ROOT = Path(__file__).resolve().parents[1]
 SCHEMAS = ROOT / "src/wgsextract_cli/assets/schemas"
 
 
+def test_1992_library_reports_declared_kit_and_vcf_caller_header_facts(
+    tmp_path: Path,
+) -> None:
+    sample = tmp_path / "Person"
+    sample.mkdir()
+    kit = sample / "test.raw.gz"
+    kit.write_bytes(
+        gzip.compress(
+            b"# 23andMe array version: v5, build 37 (GRCh37)\n"
+            b"# rsid\tchromosome\tposition\tgenotype\nrs1\t1\t10\tAA\n"
+        )
+    )
+    calls = sample / "calls.vcf"
+    sites = "#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\n"
+    calls.write_text(
+        f'##fileformat=VCFv4.2\n##DeepVariant_version="1.6"\n{sites}', encoding="utf-8"
+    )
+    with _serve(tmp_path, [tmp_path]) as client:
+        status, library = client.request("GET", "/library")
+        assert status == 200
+        validate(library, "Library")
+        files = {f["name"]: f for p in library["people"] for f in p["files"]}
+        assert (files[kit.name]["kit"], files[kit.name]["build"]) == (
+            "23andMe v5",
+            "GRCh37",
+        )
+        assert files[calls.name]["caller"] == "DeepVariant 1.6"
+
+        calls.write_text(
+            f"##fileformat=VCFv4.2\n##source=unknown\n{sites}", encoding="utf-8"
+        )
+        _, updated = client.request("GET", "/library")
+        changed = next(
+            f for p in updated["people"] for f in p["files"] if f["name"] == calls.name
+        )
+        assert "caller" not in changed
+
+
 def test_operations_declare_whether_sample_selects_input_or_labels_output() -> None:
     unclassified = [
         op.name
