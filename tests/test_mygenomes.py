@@ -254,3 +254,71 @@ def test_add_only_the_proposals_picked_from_a_scan(tmp_path, library):
     assert [c["name"] for c in changed] == ["LM44556"]
     (row,) = _mg(library, "list")["entries"]
     assert (row["name"], row["outputs"]) == ("LM44556", 0)
+
+
+@pytest.fixture
+def entry_with_lab_bam(tmp_path, library, monkeypatch):
+    """A library entry for a lab BAM; the library is the configured one
+    (set after the CLI runs, as each run loads the settings anew)."""
+    from wgsextract_cli.core.config import settings
+
+    bam = _data(tmp_path / "lab" / "PQ24680.bam", 200)
+    (made,) = _mg(library, "add", str(bam.parent))["changed"]
+    monkeypatch.setitem(settings, "mygenomes_library", str(library))
+    monkeypatch.delitem(settings, "output_directory", raising=False)
+    return bam, library / made["id"]
+
+
+def test_outputs_of_an_entry_file_go_to_the_entry_folder(tmp_path, entry_with_lab_bam):
+    from wgsextract_cli.core.config import output_directory
+
+    bam, folder = entry_with_lab_bam
+    assert Path(output_directory([bam])) == folder
+    made_here = _data(folder / "PQ24680_chrY.bam")
+    assert Path(output_directory([made_here])) == folder
+    other = _data(tmp_path / "elsewhere" / "XY99999.bam")
+    assert Path(output_directory([other])) == other.parent / "WGSEv6"
+
+
+def test_a_run_catalogues_its_outputs_and_what_info_measured(
+    tmp_path, library, entry_with_lab_bam
+):
+    from wgsextract_cli.core.mygenomes.outputs import record_run
+
+    bam, folder = entry_with_lab_bam
+    elsewhere = _data(tmp_path / "chosen" / "PQ24680_chrM.bam")
+    in_folder = _data(folder / "PQ24680_idxstats.txt")
+    record = _data(tmp_path / "chosen" / "manifests" / "x.manifest.json")
+    record_run(
+        "extract", "ok", [str(bam)], [str(elsewhere), str(in_folder), str(record)], {}
+    )
+    record_run(
+        "info", "ok", [str(bam)], [],
+        {"ard_mapped": 31.46, "reads_mapped_m": 702.33, "sex": "Male", "sorted": True},
+    )  # fmt: skip
+    record_run("extract", "failed", [str(bam)], [str(_data(tmp_path / "x.bam"))], {})
+
+    shown = _mg(library, "show", folder.name)
+    by_name = {Path(f["path"]).name: f for f in shown["file_list"]}
+    assert set(by_name) == {"PQ24680.bam", "PQ24680_chrM.bam", "PQ24680_idxstats.txt"}
+    assert by_name["PQ24680_chrM.bam"]["origin"] == "generated"
+    assert by_name["PQ24680.bam"]["stats"] == {
+        "depth": 31.5,
+        "reads_m": 702.3,
+        "sex": "Male",
+    }
+    (row,) = _mg(library, "list")["entries"]
+    assert row["sex"] == "Male"
+
+
+def test_every_finished_run_reports_to_the_library(library, entry_with_lab_bam):
+    from wgsextract_cli.cli.dispatch import _record_in_library
+    from wgsextract_cli.core.results import CommandResult
+
+    bam, folder = entry_with_lab_bam
+    result = CommandResult(command="info")
+    result.add_input(bam)
+    result.add_metrics(ard_mapped=12.04, sequencer="Illumina")
+    _record_in_library(result)
+    (shown,) = _mg(library, "show", folder.name)["file_list"]
+    assert shown["stats"] == {"depth": 12.0, "sequencer": "Illumina"}

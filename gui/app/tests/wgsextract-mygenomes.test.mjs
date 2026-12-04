@@ -17,7 +17,7 @@ const result = (details) => ({ schema: "wgsextract.result/1", details });
 const library = result({
     entries: [
         {
-            id: "AB12345", name: "Joe Bloggs", sample_id: "AB12345", sex: "Male", build: "hg38", files: 3, size: 1_500_000_000,
+            id: "AB12345", name: "Joe Bloggs", sample_id: "AB12345", sex: "Male", build: "hg38", depth: "31.5", files: 3, size: 1_500_000_000,
             folder: "/lib/AB12345", outputs: 2, missing: false, microarray: "/lab/AB12345_23andMe.txt",
             roles: { alignment: true, vcf: true, fastq: false, microarray: true, fasta: false },
             primary: { alignment: "/lab/AB12345.bam", vcf: "/lab/AB12345.vcf.gz" },
@@ -47,7 +47,7 @@ test("the library lists each entry with its kinds checked, then the Microarray S
     ]);
     const [joe, unnamed, singlets] = rows;
     assert.deepEqual([joe.values.alignment, joe.values.vcf, joe.values.fastq, joe.values.microarray], ["✓", "✓", "", "✓"]);
-    assert.equal(joe.values.size, "1.5 GB");
+    assert.deepEqual([joe.values.size, joe.values.depth, unnamed.values.depth], ["1.5 GB", "31.5x", ""]);
     // Select copies an entry's default files into every page's inputs.
     assert.deepEqual([joe.values.bam_path, joe.values.vcf_path, joe.values.chip_file, joe.values.fastq_r1],
         ["/lab/AB12345.bam", "/lab/AB12345.vcf.gz", "/lab/AB12345_23andMe.txt", ""]);
@@ -66,7 +66,7 @@ test("an entry's files show lab originals and defaults, and singlets name their 
         id: "AB12345", kind: "genome", name: "Joe Bloggs", sample_id: "AB12345", build: "hg38", files: 2, size: 900, folder: "/lib/AB12345",
         primary: { alignment: "/lab/AB12345.bam" },
         file_list: [
-            { path: "/lab/AB12345.bam", role: "alignment", origin: "lab", size: 800, stats: { build: "hg38" } },
+            { path: "/lab/AB12345.bam", role: "alignment", origin: "lab", size: 800, stats: { build: "hg38", depth: 31.5, reads_m: 702.3 } },
             { path: "/lib/AB12345/AB12345_chrY.vcf", role: "vcf", origin: "generated", size: 100, exists: false },
         ],
     });
@@ -75,6 +75,8 @@ test("an entry's files show lab originals and defaults, and singlets name their 
         ["AB12345.bam", ["lab", "default"]], ["AB12345_chrY.vcf", ["generated", "missing"]],
     ]);
     assert.deepEqual([rows[0].values.kind, rows[0].values.folder, rows[0].values.entry], ["BAM/CRAM", "/lab", "AB12345"]);
+    // What `info` measured for a file is shown with it.
+    assert.deepEqual([rows[0].values.depth, rows[0].values.reads, rows[1].values.depth], ["31.5x", "702.3 M", ""]);
     assert.deepEqual(facts.map((fact) => fact.label), ["Entry", "Sample ID", "Build", "Files", "Folder"]);
     // "Hide generated files", beside the keyword filter, starts unchecked and hides the generated rows when checked.
     const hide = control("mygenomes_entry_files").hideRows;
