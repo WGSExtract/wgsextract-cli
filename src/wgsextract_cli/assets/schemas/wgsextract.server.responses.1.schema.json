@@ -429,6 +429,9 @@
           "items": {
             "type": "string"
           }
+        },
+        "job": {
+          "type": "string"
         }
       },
       "required": [
