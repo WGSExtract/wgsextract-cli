@@ -31,7 +31,6 @@
 <div class="jobs-page states-page">
   <header class="heading">
     <div>
-      <a class="back" href="#jobs">{jobsText.jobs}</a>
       <h1>{text.title}</h1>
       <p>{synthetic ? text.fixtureIntro : text.intro}</p>
     </div>

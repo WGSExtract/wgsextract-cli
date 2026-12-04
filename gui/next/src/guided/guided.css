@@ -1,7 +1,6 @@
-.guided { max-width: 860px; }
-.guided form { display: grid; gap: 12px; margin-block-start: 14px; }
+.guided form { display: grid; gap: var(--sp-3); margin-block-start: 14px; }
 .guided fieldset { border: 0; min-width: 0; margin: 0; padding: 0; }
-.guided :is(h2, legend) { font-size: 15px; font-weight: 650; margin: 0 0 8px; padding: 0; }
+.guided :is(h2, legend) { font-size: var(--section-heading-size); font-weight: 650; margin: 0 0 var(--section-heading-gap); padding: 0; }
 .guided-note { font-size: 12px; margin: 8px 0 0; max-width: none; }
 .guided-choices { overflow: visible; }
 .guided-choice {
@@ -22,8 +21,8 @@
 .guided-more { border-block: 1px solid var(--c-border); padding: 8px 0; }
 .guided-more summary { cursor: pointer; font-weight: 600; }
 .guided .guided-fields { padding-top: 8px; }
-.guided-fields label, .guided-source { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 14px; }
-.guided-fields label { justify-content: space-between; padding-block: 5px; }
+.guided-fields > :is(label, .guided-segment), .guided-source { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 14px; }
+.guided-fields > :is(label, .guided-segment) { justify-content: space-between; padding-block: 5px; }
 .guided :is(input:not([type="checkbox"], [type="radio"]), select) {
   max-width: 100%; color: var(--c-text); background: var(--c-surface);
   border: 1px solid var(--c-border-strong); border-radius: var(--r-sm); padding: 4px 8px; font: inherit;
@@ -32,15 +31,5 @@
 .guided input[type="number"] { width: 10ch; }
 .guided-output { border-top: 1px solid var(--c-border); padding-block-start: 12px; }
 .guided-output :is(p, ul) { margin-block: 4px; }
-.guided-action {
-  display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between;
-  gap: 12px; padding: 10px 12px; border: 1px solid var(--c-border);
-  border-radius: var(--v2-r); background: var(--c-surface);
-}
+.guided-action { justify-content: space-between; }
 .guided-visually-hidden { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
-.guided-button {
-  min-height: 34px; padding: 5px 10px; border: 1px solid var(--c-border-strong);
-  border-radius: var(--r-sm); color: var(--c-text); background: var(--c-surface);
-  font: inherit; font-weight: 600;
-}
-.guided-button:hover { background: var(--c-surface-2); }

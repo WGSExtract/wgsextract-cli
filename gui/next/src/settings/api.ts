@@ -18,6 +18,7 @@ export type DesktopSettings = {
   rootsRestartRequired?: boolean;
   workspaceRevision?: string;
   appVersion?: string;
+  hostName?: string;
   ui: "classic" | "next";
   colorTheme?: Theme;
   network: Network;

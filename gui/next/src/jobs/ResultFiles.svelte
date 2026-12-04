@@ -62,11 +62,11 @@
 <section class="job-section" aria-labelledby="result-files-heading">
   <h2 id="result-files-heading">{text.files}</h2>
   {#if files.length}
-    <ul class="job-sheet job-list">
+    <ul class="sheet sheet-rows job-list">
       {#each files as file (file)}
         {@const guide = job.op === "microarray" && exportDestination(file)}
-        <li class="job-row">
-          <div class="job-grow">
+        <li class="sheet-row result-file">
+          <div class="sheet-row-main">
             <samp>{file.name}</samp>
             {#if guide || file.label || file.kind}
               <div class="job-muted">{guide ? guide.format : file.label ?? file.kind}</div>
@@ -104,7 +104,7 @@
 {#if guides.length}
   <section class="job-section" aria-labelledby="result-guide-heading">
     <h2 id="result-guide-heading">What to do next</h2>
-    <ul class="job-sheet job-list guides">
+    <ul class="sheet sheet-rows job-list guides">
       {#each guides as { file, guide } (file)}
         <li>
           <h3>{guide.name}</h3>
@@ -118,6 +118,7 @@
 {/if}
 
 <style>
+  .result-file { flex-wrap: wrap; }
   .job-button { gap: 5px; }
   .file-explainer { padding-top: 9px; margin-top: 10px; border-top: 1px solid var(--c-border); }
   p, .guides ol { margin: 6px 0 0; }

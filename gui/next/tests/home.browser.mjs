@@ -6,7 +6,7 @@ import { mkdir, rm, writeFile } from "node:fs/promises";
 import { createServer as createHttpServer } from "node:http";
 import { fileURLToPath } from "node:url";
 import test from "node:test";
-import { launchBrowser as openBrowser } from "./browser.mjs";
+import { assertMainFits, launchBrowser as openBrowser } from "./browser.mjs";
 import { startPreview } from "./preview.mjs";
 
 const output = fileURLToPath(new URL("../../../out/next-home/", import.meta.url));
@@ -57,9 +57,9 @@ test("#1998: tool preflight does not start a job and blocks Start until a succes
   await page.getByRole("button", { name: "Check again" }).click();
   await page.getByText(/Preflight checks passed/).waitFor();
   await page.getByText(/GPU: Metal/).waitFor();
-  await page.evaluate(() => globalThis.scrollTo(0, 0));
+  await page.getByRole("main").evaluate((main) => { main.scrollTop = 0; });
   await page.screenshot({ path: `${toolOutput}/tool-light.png`, animations: "disabled" });
-  await page.getByLabel("Color theme").selectOption("dark");
+  await page.emulateMedia({ colorScheme: "dark" });
   await page.waitForFunction(() => document.documentElement.dataset.theme === "dark");
   await page.screenshot({ path: `${toolOutput}/tool-dark.png`, animations: "disabled" });
 
@@ -478,12 +478,12 @@ test("Add files browses behind the loopback opt-in and returns to the selected p
   await page.screenshot({ path: `${editOutput}/add-light.png`, animations: "disabled" });
   await mkdir(suggestionsOutput, { recursive: true });
   await page.screenshot({ path: `${suggestionsOutput}/suggestion-light.png`, animations: "disabled" });
-  await page.getByLabel("Color theme").selectOption("dark");
+  await page.emulateMedia({ colorScheme: "dark" });
   await page.waitForFunction(() => document.documentElement.dataset.theme === "dark");
   await page.screenshot({ path: `${editOutput}/add-dark.png`, animations: "disabled" });
   await page.screenshot({ path: `${suggestionsOutput}/suggestion-dark.png`, animations: "disabled" });
   await page.setViewportSize({ width: 390, height: 844 });
-  assert.equal(await page.evaluate(() => document.documentElement.scrollWidth), 390);
+  await assertMainFits(page);
   await page.getByRole("button", { name: "Add file", exact: true }).click();
   await page.getByRole("link", { name: "Open Example Sample" }).click();
   await page.getByRole("heading", { name: "Example Sample" }).waitFor();
@@ -614,6 +614,7 @@ test("#1992: person shortcuts prefill tools only from the scoped Library", { tim
   const input = page.getByRole("textbox", { name: "Input file", exact: true });
   assert.equal(await input.inputValue(), fixtureLocation);
   await page.goto(`${url}/next/#tools/coverage-sample?person=${personId}&file=${foreignId}`);
+  await page.getByText("The linked file is not available for this operation.").waitFor();
   assert.equal(await input.inputValue(), "");
   await page.goto(`${url}${personPage}`);
   await page.getByRole("link", { name: "Align reads" }).click();
@@ -665,7 +666,7 @@ test("#1992: library exposes readiness and person pages show only known results"
   await page.locator("aside").getByRole("button", { name: "Review fix" }).click();
   await page.getByRole("dialog").getByText("Needs index", { exact: true }).waitFor();
   await page.keyboard.press("Escape");
-  assert.equal(await page.evaluate(() => document.documentElement.scrollWidth), 390);
+  await assertMainFits(page);
   await page.setViewportSize({ width: 1440, height: 900 });
   await page.keyboard.press("Control+k");
   await page.getByRole("searchbox").fill("son");
@@ -680,7 +681,13 @@ test("#1992: library exposes readiness and person pages show only known results"
   assert.equal(await result.getAttribute("href"), "#jobs/export-fixture");
   assert.equal(await page.getByRole("link", { name: "DNA-test files ready" }).getAttribute("href"), "#jobs/export-fixture");
   assert.equal(await page.getByRole("columnheader").getByRole("link", { name: "reference" }).getAttribute("href"), "#learn/glossary/reference");
-  await source.getByRole("link", { name: "CRAM", exact: true }).click();
+  const cram = source.getByRole("link", { name: "CRAM", exact: true });
+  await cram.focus();
+  const definition = source.getByRole("tooltip");
+  await definition.waitFor();
+  assert.ok(await definition.evaluate((bubble) => bubble.scrollWidth <= bubble.clientWidth),
+    "The CRAM definition fits inside the tooltip even though the file tag does not wrap");
+  await cram.click();
   await page.getByRole("heading", { name: "Glossary", exact: true }).waitFor();
   assert.equal(new URL(page.url()).hash, "#learn/glossary/cram");
   await page.goBack();
@@ -755,7 +762,7 @@ test("Person edits use the version opened, and removing needs confirmation (#199
   await page.keyboard.press("Escape");
   await page.getByRole("heading", { name: "Current name" }).waitFor();
   await page.getByRole("table").getByText("fixture.cram").waitFor();
-  await page.getByLabel("Color theme").selectOption("dark");
+  await page.emulateMedia({ colorScheme: "dark" });
   await page.waitForFunction(() => document.documentElement.dataset.theme === "dark");
   await edit(page);
   await dialog.getByRole("button", { name: "Remove from library…" }).click();
@@ -781,7 +788,7 @@ test("Unlisting can be cancelled, undone, or reversed from Unlisted files (#1994
   const dialog = page.getByRole("dialog");
   await openUnlist();
   await dialog.getByText(fixtureLocation, { exact: true }).waitFor();
-  assert.equal(await page.evaluate(() => document.documentElement.scrollWidth), 390);
+  await assertMainFits(page);
   await dialog.getByRole("button", { name: "Cancel" }).click();
   await row.waitFor();
   for (const undo of [true, false]) {
@@ -902,11 +909,36 @@ test("#2061: the running-job card distinguishes a download step ETA from the job
   };
   await page.route("**/v1/jobs?detail=1", (route) => route.fulfill({ json: { jobs: [job] } }));
   await page.goto(`${url}/next/`);
-  const card = page.getByRole("navigation", { name: "WGS Extract" }).getByRole("link", { name: /Install reference/ });
+  const card = page.getByRole("navigation", { name: "WGS Extract" }).getByRole("link", { name: /Download reference data/ });
   await card.getByText(/Downloading hs38.*4 min left in this step/).waitFor();
   job.progress = { stage: "processing", fraction: 0.6, fraction_scope: "job", eta_s: 240 };
   await page.reload();
   await card.getByText(/60%.*4 min left$/).waitFor();
+});
+
+test("The rail highlights a known person’s running job ahead of background probes", { timeout: 30_000 }, async (t) => {
+  const url = await startPreview(t);
+  const browser = await openBrowser(t);
+  const page = await browser.newPage();
+  const created = "2026-01-01T10:00:00Z";
+  await page.route("**/v1/jobs?detail=1", (route) => route.fulfill({ json: { jobs: [
+    { id: "reference-probe", op: "ref/status", kind: "query", status: "running", created },
+    { id: "dependency-probe", op: "deps/list", kind: "query", status: "running", created },
+    { id: "other-job", op: "align", kind: "job", status: "running", created },
+    { id: "known-job", op: "realign", kind: "job", status: "running", created,
+      progress: { stage: "processing", fraction: 0.47, fraction_scope: "job" } },
+  ] } }));
+  await page.route("**/v1/library", (route) => route.fulfill({ json: { people: [{
+    id: personId, name: "Example person", files: [{
+      id: fileId, name: "example.cram", tag: "CRAM", size_gb: 2, status: "being_made", job: "known-job",
+    }],
+  }], unassigned: [] } }));
+  await page.goto(`${url}/next/`);
+  const nav = page.getByRole("navigation", { name: "WGS Extract" });
+  const work = nav.getByRole("link", { name: /Realign genome for Example person.*47%/ });
+  await work.waitFor();
+  assert.equal(await work.getAttribute("href"), "#jobs/known-job");
+  await nav.getByRole("link", { name: "Jobs 2 active" }).waitFor();
 });
 
 test("Home shows the v2 library, updates measured progress, and renders both themes", { timeout: 45_000 }, async (t) => {
@@ -940,20 +972,44 @@ test("Home shows the v2 library, updates measured progress, and renders both the
 
   await mkdir(output, { recursive: true });
   await page.screenshot({ path: `${output}/home-light.png`, animations: "disabled" });
-  await page.getByLabel("Color theme").selectOption("dark");
+  await page.emulateMedia({ colorScheme: "dark" });
   await page.waitForFunction(() => document.documentElement.dataset.theme === "dark");
   await page.screenshot({ path: `${output}/home-dark.png`, animations: "disabled" });
 
-  const person = page.getByRole("navigation").getByRole("link", { name: /gordon/i });
+  await page.setViewportSize({ width: 1400, height: 650 });
+  const main = page.getByRole("main");
+  const departure = await main.evaluate((element) => { element.scrollTop = 150; return element.scrollTop; });
+  assert.ok(departure > 0);
+
+  const person = page.getByRole("navigation").getByRole("link", { name: /^gordon/i });
   await person.focus();
   await page.keyboard.press("Enter");
   await page.getByRole("heading", { name: /gordon/i }).waitFor();
   assert.equal(await page.getByRole("table").getByText("Not assigned").count(), 0);
+  const top = page.getByRole("banner");
+  await top.getByRole("link", { name: "Library", exact: true }).click();
+  await page.getByRole("heading", { name: "Library" }).waitFor();
+  assert.equal(await main.evaluate((element) => element.scrollTop), departure);
+  assert.equal((await top.boundingBox()).y, 0);
+
+  await page.keyboard.press("Control+k");
+  const palette = page.getByRole("dialog", { name: "Search people, files and tools" });
+  const search = palette.getByRole("searchbox");
+  await search.fill(fixture.name);
+  await search.press("ArrowDown");
+  await page.keyboard.press("Enter");
+  await page.waitForURL(/#tools\/file-info\?/);
+  await palette.waitFor({ state: "hidden" });
+  await page.keyboard.press("Control+k");
+  await search.fill("DeepVariant");
+  await palette.getByRole("link", { name: /DeepVariant.*Call variants/i }).click();
+  await page.waitForURL(/#tools\/deepvariant$/);
   assert.deepEqual(outbound, []);
   assert.equal((await fetch(`${url}/v1/mock/state`)).status, 404);
   assert.equal((await fetch(`${url}/v1/library`, { method: "POST" })).status, 404);
 
   await page.route("**/v1/library", (route) => route.fulfill({ status: 404 }));
+  await page.goto(`${url}/next/#library`);
   await page.reload();
   await page.getByText("The local job server doesn’t provide a library yet.").waitFor();
   assert.equal(await page.getByRole("button", { name: "Try again" }).count(), 0);

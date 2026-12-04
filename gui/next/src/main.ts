@@ -3,6 +3,7 @@ import App from "./App.svelte";
 import "./styles/base-tokens.css";
 import "./styles/v2-tokens.css";
 import "./styles/shell.css";
+import "./styles/components.css";
 import "./jobs/jobs.css";
 import "./styles/library-actions.css";
 import "./styles/library.css";

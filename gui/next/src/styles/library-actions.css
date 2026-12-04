@@ -6,19 +6,6 @@
   gap: var(--sp-2);
 }
 .heading h1, .heading p, .person small { overflow-wrap: anywhere; }
-.quiet {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  min-height: var(--v2-h);
-  padding: 0 var(--sp-3);
-  border: 1px solid var(--c-border);
-  border-radius: var(--v2-r);
-  color: var(--c-text);
-  background: var(--c-surface);
-  font-weight: var(--fw-medium);
-}
-.quiet:hover:enabled { background: var(--c-surface-2); }
 .quiet.danger, .library-edit-error { color: var(--c-danger); }
 .quiet.danger:hover:enabled { background: var(--c-danger-soft); }
 .primary.danger-action:enabled { color: var(--c-danger); background: var(--c-danger-soft); border-color: currentColor; }

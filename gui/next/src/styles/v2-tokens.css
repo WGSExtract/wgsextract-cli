@@ -58,6 +58,14 @@
   --v2-r-lg: 12px;
   --v2-h: 34px;
   --v2-pad: 32px;
+  --page-top: 28px;
+  --section-gap: 28px;
+  --section-heading-gap: 10px;
+  --page-standard: 1080px;
+  --page-narrow: 760px;
+  --heading-size: 26px;
+  --heading-leading: 1.15;
+  --section-heading-size: 15px;
 }
 
 [data-theme="dark"] {

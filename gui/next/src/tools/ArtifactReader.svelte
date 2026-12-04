@@ -94,8 +94,8 @@
     {#if variants.disclaimer}<p>{formatValue(variants.disclaimer)}</p>{/if}
     {#if variants.rows.length}
       <!-- svelte-ignore a11y_no_noninteractive_tabindex (the wide table needs keyboard scrolling) -->
-      <div class="sheet" tabindex="0" role="region" aria-label="Variant rows">
-        <table>
+      <div class="sheet table-scroll" tabindex="0" role="region" aria-label="Variant rows">
+        <table class="data-table">
           <thead><tr>{#each columns as key (key)}<th scope="col">{humanKey(key)}</th>{/each}</tr></thead>
           <tbody>{#each variants.rows as row, index (index)}
             <tr>{#each columns as key (key)}<td>{formatValue(row[key])}</td>{/each}</tr>

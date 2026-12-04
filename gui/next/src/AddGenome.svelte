@@ -141,7 +141,6 @@
   }
 </script>
 
-<a class="back" href={returnTo}>{initialPerson ? text.backToPerson : text.backToLibrary}</a>
 {#if staleAssignment}
   <h1>{text.choosePerson}</h1>
   <p role="status">{text.addFileChanged}</p>
