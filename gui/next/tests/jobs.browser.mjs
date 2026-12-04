@@ -21,8 +21,9 @@ test("#2009: the installed Library starts the CLI before the first passive Jobs 
   const page = await openPage(t);
   await page.addInitScript(() => { globalThis.__GFC_API_TOKEN__ = "test-shell"; });
   let listening = false;
-  await page.route(`${url}/v1/library`, async (route) => {
-    const response = await route.fetch();
+  const library = `${url}/v1/library`;
+  await page.route(`${library}?include_unlisted=1`, async (route) => {
+    const response = await route.fetch({ url: library });
     listening = true;
     await route.fulfill({ response });
   });

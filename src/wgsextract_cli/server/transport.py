@@ -176,9 +176,13 @@ class LibraryBrowse(TypedDict):
     truncated: bool
 
 
-class LibraryRegistration(TypedDict):
+class LibraryRegistrationIds(TypedDict):
     person_id: str
     file_id: str
+
+
+class LibraryRegistration(LibraryRegistrationIds, total=False):
+    version: LibraryVersion
 
 
 class LibrarySuggestionEvidence(TypedDict):

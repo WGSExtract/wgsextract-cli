@@ -38,7 +38,9 @@
   import { settingsText } from "./settings/strings.ts";
   import "./settings/utility.css";
 
-  const demo = import.meta.env.DEV && !desktopToken();
+  const installed = Boolean(desktopToken());
+  const demo = import.meta.env.DEV && !installed;
+  const libraryEdits = installed || (demo && __WGSE_LIBRARY_EDITS__);
   const systemTheme = matchMedia("(prefers-color-scheme: dark)");
   let theme: Theme = $state("system");
   let themeChosen = false;
@@ -80,8 +82,8 @@
   const guided = $derived(guidedRoute(route));
   const guidedPerson = $derived(people.find((person) => encodeURIComponent(person.id) === guided?.personId));
   const settings = $derived(["settings", "setup", "install"].includes(route));
-  const canEdit = $derived.by(() => demo && __WGSE_LIBRARY_EDITS__ && loadState === "ready" && Boolean(version));
-  const adding = $derived(__WGSE_LIBRARY_EDITS__ && (route === "add" || route.startsWith("add/")));
+  const canEdit = $derived.by(() => libraryEdits && loadState === "ready" && Boolean(version));
+  const adding = $derived(libraryEdits && (route === "add" || route.startsWith("add/")));
   const initialPerson = $derived(people.find((person) => route === `add/${encodeURIComponent(person.id)}`)?.id);
   const files = $derived(people.flatMap((person) => person.files).concat(unassigned));
   const fileNames = $derived(new Map(files.map((file) => [file.id, file.name])));
@@ -197,7 +199,7 @@
     const requestId = ++loadId;
     if (showLoading) loadState = "loading";
     try {
-      const library = await readLibrary(scope.signal, demo && __WGSE_LIBRARY_EDITS__);
+      const library = await readLibrary(scope.signal, libraryEdits);
       if (requestId !== loadId) return;
       if (!library) {
         loadState = "unavailable";
@@ -214,15 +216,10 @@
       for (const id of jobs) {
         if (!watchers.has(id)) watchers.set(id, watchJob(id, (update) => { progress[id] = update; }, () => void load(false)));
       }
+      return library;
     } catch {
       if (requestId === loadId && !scope.signal.aborted) loadState = "error";
     }
-  }
-
-  async function added(personId: string) {
-    const from = route;
-    await load(false);
-    if (route === from) location.hash = `person/${encodeURIComponent(personId)}`;
   }
 
   function openEditor(action: LibraryAction) {
@@ -431,9 +428,9 @@
       {:else}
         <p role="status">{settingsText.loading}</p>
       {/if}
-    {:else if adding && canEdit && version}
+    {:else if adding && version}
       {#key route}
-        <AddGenome {people} {initialPerson} {version} {added} refresh={refreshLibrary} />
+        <AddGenome {people} {initialPerson} {version} {installed} refresh={() => load(false)} />
       {/key}
     {:else}
       <div class="heading">
