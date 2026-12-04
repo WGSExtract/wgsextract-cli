@@ -11,16 +11,18 @@
   import type { JobsStore } from "./store.svelte.ts";
   import { jobsText as text, statusLabel } from "./text.ts";
 
-  let { job, title, progress, steps, api, store, locked, rerunLocked, rerunPending, stale, demo, stop, rerun, refresh }: {
+  let { job, title, progress, steps, api, store, locked, rerunLocked, stale, demo, stop, rerun, refresh }: {
     job: Job; title: string; progress?: Progress; steps: readonly Step[]; api: JobsApi;
-    store: JobsStore; locked: boolean; rerunLocked: boolean; rerunPending: boolean; stale: boolean; demo: boolean;
+    store: JobsStore; locked: boolean; rerunLocked: boolean; stale: boolean; demo: boolean;
     stop: () => void; rerun: (resume: boolean) => void; refresh: () => void;
   } = $props();
   let alternate = $state(false);
   const alternateAttempt = $derived(store.alternateAttempts.get(job.id));
   const alternateOpen = $derived(alternate || (!!alternateAttempt && !alternateAttempt.collapsed));
   const alternateStarted = $derived(alternateOpen || !!alternateAttempt);
+  const rerunState = $derived(store.rerunState(job.id));
   let choose = $state<HTMLButtonElement>();
+  let rerunAction = $state<HTMLButtonElement>();
   const running = $derived(job.status === "running");
   const value = $derived(fraction(progress));
   const canResume = $derived(job.status === "interrupted" && job.supports_step_resume);
@@ -36,6 +38,13 @@
     alternate = false;
     await tick();
     choose?.focus();
+  }
+
+  async function allowRerun() {
+    if (!locked && store.allowRerun(job.id)) {
+      await tick();
+      rerunAction?.focus();
+    }
   }
 </script>
 
@@ -104,26 +113,35 @@
       {#if recovery}<a class="job-button" href={recovery.href}>{recovery.label}</a>{/if}
       {#if !demo && canRedirect(job)}
         <button type="button" class="job-button" bind:this={choose} aria-expanded={alternateOpen}
-          disabled={locked || alternateOpen || rerunPending} onclick={() => { alternate = true; }}>
+          disabled={locked || alternateOpen || !!rerunState} onclick={() => { alternate = true; }}>
           {alternateAttempt?.collapsed ? "Continue output recovery" : text.alternate}
         </button>
       {/if}
-      {#if rerunPending}
-        <span class="job-muted">Waiting to confirm the new attempt. Check Jobs before starting another.</span>
+      {#if rerunState === "sending"}
+        <span class="job-muted" role="status">{text.rerunSending}</span>
+      {:else if rerunState === "accepted"}
+        <span class="job-muted" role="status">{text.rerunAccepted}</span>
+      {:else if rerunState === "uncertain"}
+        {#if store.canAllowRerun(job.id)}
+          <button type="button" class="job-button" disabled={locked} onclick={allowRerun}>{text.allowRerun}</button>
+          <span class="job-muted">{text.allowRerunHelp}</span>
+        {:else}
+          <span class="job-muted" role="status">{text.rerunWaiting}</span>
+        {/if}
       {:else if download}
         {#if job.status !== "succeeded" && job.started}
-          <button type="button" class="job-button" disabled={rerunLocked} onclick={() => rerun(true)}>{text.resumeDownload}</button>
+          <button type="button" class="job-button" bind:this={rerunAction} disabled={rerunLocked} onclick={() => rerun(true)}>{text.resumeDownload}</button>
         {/if}
       {:else if !["bam/remove-source", "ref/library-delete"].includes(job.op)}
         {#if canResume}
           <button type="button" class="job-button" disabled={rerunLocked || alternateStarted} onclick={() => rerun(true)}>{text.resume}</button>
         {/if}
-        <button type="button" class="job-button" disabled={rerunLocked || alternateStarted} onclick={() => rerun(false)}>{text.startOver}</button>
+        <button type="button" class="job-button" bind:this={rerunAction} disabled={rerunLocked || alternateStarted} onclick={() => rerun(false)}>{text.startOver}</button>
         {#if canResume}<span class="job-muted">{text.resumeHelp}</span>{/if}
       {/if}
     {/if}
   </div>
   {#if alternateOpen}
-    <AlternateOutput {job} {api} {store} locked={locked || rerunPending} close={closeAlternate} submitted={refresh} />
+    <AlternateOutput {job} {api} {store} locked={locked || !!rerunState} close={closeAlternate} submitted={refresh} />
   {/if}
 </article>
