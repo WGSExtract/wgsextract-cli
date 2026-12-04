@@ -24,8 +24,9 @@ logic in shared TypeScript or the Node backend, not the Tauri shell.
 - Run `make precheck` before installing tools in a fresh worktree. See
   [developer setup](devdocs/developer_setup.md) for `make setup`, Windows
   equivalents and worktree caches. Don't change a user's Cargo config.
-- Run `just gui-ci` from the root (or `make lint` and `make test` here).
-  Build Tauri only for shell or packaging changes. For UI changes, restart
+- For browser-only changes run `make lint` and `make test` from `gui/`
+  (or `just gui-lint` and `just gui-test` from the root). Use `just gui-ci`
+  for shell or packaging changes. For UI changes, restart
   and verify with `make run BUNDLE=<path>` or `make tauri`.
 - Verify interactive and non-interactive behavior for scripts and CLIs.
 
@@ -34,7 +35,7 @@ logic in shared TypeScript or the Node backend, not the Tauri shell.
 - Prefer explicit error handling over non-null assertions and unchecked casts.
 - Every user-visible string goes through the localization tables in `resources/BuiltinStrings`.
 - After changing an English string, update its translations and run
-  `python tools/localization/lint_locales.py --update-source-hashes`.
+  `python tools/localization/lint_locales.py --update-source-hashes` from `gui/`.
 
 ## App Behavior
 
