@@ -73,6 +73,13 @@ class Jobs(TypedDict):
     jobs: list[JobSummary]
 
 
+class JobHistoryUsage(TypedDict):
+    jobs: int
+    bytes: int
+    min_jobs: int
+    max_bytes: int
+
+
 class WorkingCopyView(TypedDict):
     id: str
     source: str

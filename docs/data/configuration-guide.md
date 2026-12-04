@@ -82,6 +82,24 @@ per-thread budget, still subject to the sort caps. See
 [threads and memory](../hardware.md#threads-and-memory) rather than treating it
 as a whole-pipeline RAM cap.
 
+## HTTP job history
+
+The HTTP job server keeps the latest 100 finished jobs with their logs.
+Above that minimum it prunes the oldest history once the saved records, logs
+and their index exceed 64 MiB. To change the defaults for the next server
+start, use top-level settings:
+
+```toml
+server_job_history_min_jobs = 100
+server_job_history_max_bytes = 67108864
+```
+
+Both settings take nonnegative integers. The storage limit is a target:
+recent jobs, resumable jobs and saved result records can take it over budget.
+Outputs and manifests outside the job store are untouched. See
+[Job history](../server.md#job-history-retention) for the policy and `serve`
+overrides.
+
 ## Temporary files and atomic outputs
 
 Set `temp_directory = "/data/scratch"` or pass `--tmp-dir DIRECTORY` for

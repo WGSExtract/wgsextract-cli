@@ -459,6 +459,11 @@ class Handler(LimitedHandler):
         status = query.get("status", [None])[-1]
         self._send_json(200, Jobs(jobs=self.server.manager.summaries(status)))
 
+    def job_history_usage(
+        self, match: re.Match[str], query: dict[str, list[str]]
+    ) -> None:
+        self._send_json(200, self.server.manager.history_usage())
+
     def get_job(self, match: re.Match[str], query: dict[str, list[str]]) -> None:
         job = self._job(match)
         wait = _wait(query)
@@ -477,7 +482,9 @@ class Handler(LimitedHandler):
         job = self._job(match)
         op = find(job.op)
         params = self.server.guard.check(params_from_json(op, job.params))
-        new = self.server.manager.submit(op, op.request_values(params), card=job.card)
+        new = self.server.manager.submit(
+            op, op.request_values(params), card=job.card, rerun_of=job.id
+        )
         self._send_json(202, job_view(new, query))
 
     def job_log(self, match: re.Match[str], query: dict[str, list[str]]) -> None:
@@ -549,6 +556,7 @@ ROUTES: list[tuple[str, re.Pattern[str], Route]] = [
         ("GET", f"/v1/ops/{_OP}", Handler.describe_op),
         ("POST", f"/v1/ops/{_OP}", Handler.run_op),
         ("GET", "/v1/jobs", Handler.list_jobs),
+        ("GET", "/v1/job-history", Handler.job_history_usage),
         ("GET", "/v1/working-copies", Handler.list_working_copies),
         (
             "DELETE",
@@ -730,6 +738,18 @@ def openapi_document(
                         **_errors(401, 404, 409),
                     },
                 },
+            },
+            "/v1/job-history": {
+                "get": {
+                    "operationId": "job_history_usage",
+                    "summary": "Saved job history usage and effective retention policy",
+                    "responses": {
+                        "200": _response(
+                            "Job count, bytes and policy", "JobHistoryUsage"
+                        ),
+                        **_errors(401),
+                    },
+                }
             },
             "/v1/jobs": {
                 "get": {

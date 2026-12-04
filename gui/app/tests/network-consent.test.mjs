@@ -166,6 +166,81 @@ async function browserFixture(t, { cost = "unconstrained", cli = false, deferRen
 
 const browserTestOptions = { timeout: 120_000 };
 
+async function holdFileStateResponse(page, exercise) {
+    const release = Promise.withResolvers();
+    await page.route("**/api/file-state", async (route) => {
+        const response = await route.fetch();
+        await release.promise;
+        await route.fulfill({ response });
+    }, { times: 1 });
+    await page.evaluate(() => {
+        const { promise, resolve } = Promise.withResolvers();
+        window.fileStateFrame = promise;
+        const read = Response.prototype.text;
+        Response.prototype.text = async function () {
+            const text = await read.call(this);
+            if (this.url.endsWith("/api/file-state")) {
+                Response.prototype.text = read;
+                // Give the app a frame after consuming the response while the input is still down.
+                requestAnimationFrame(() => requestAnimationFrame(resolve));
+            }
+            return text;
+        };
+    });
+    try {
+        await exercise(async () => {
+            release.resolve();
+            await page.evaluate(() => window.fileStateFrame);
+        });
+    } finally {
+        release.resolve();
+    }
+}
+
+test("#2112 scheduled redraws preserve pointer and keyboard activation", browserTestOptions, async (t) => {
+    const fixture = await browserFixture(t, { extraPages: [{
+        id: "bam", title: "BAM tools", summary: "BAM formats.", sections: [{
+            id: "formats", title: "Microarray formats",
+            actions: [{ id: "check", title: "Check formats", command: { executable: "run-wgsextract.sh", arguments: ["microarray", "compare"] } }],
+        }],
+    }] });
+    if (!fixture) return;
+    const { page } = fixture;
+    await page.getByRole("button", { name: "Not now" }).click();
+    const advanced = page.getByRole("radio", { name: "Advanced" });
+    const check = page.getByRole("button", { name: "Check formats", exact: true });
+    await holdFileStateResponse(page, async (finishResponse) => {
+        await page.getByRole("button", { name: "BAM tools", exact: true }).click();
+        await check.waitFor();
+        await advanced.hover();
+        await page.mouse.down();
+        await finishResponse();
+        await page.mouse.up();
+    });
+    await page.getByRole("radio", { name: "Advanced", checked: true }).waitFor();
+
+    const header = page.getByRole("button", { name: "Microarray formats", exact: true });
+    await holdFileStateResponse(page, async (finishResponse) => {
+        await header.click();
+        await check.waitFor();
+        await page.keyboard.down("Space");
+        await finishResponse();
+        await page.keyboard.up("Space");
+    });
+    await page.getByRole("button", { name: "Microarray formats", exact: true, expanded: false }).waitFor();
+
+    await advanced.focus();
+    await page.keyboard.down("Enter");
+    await page.evaluate(() => {
+        window.dispatchEvent(new Event("wgsextract-gui-show-about"));
+        return new Promise(resolve => requestAnimationFrame(resolve));
+    });
+    const about = page.getByRole("dialog", { name: /About/ });
+    assert.equal(await about.isVisible(), false);
+    await page.keyboard.up("Enter");
+    await about.and(page.locator(":focus")).waitFor();
+});
+
 test("#1972 screen-reader names, disclosure keys, sidebar contrast and action tab order", browserTestOptions, async (t) => {
     const title = "Extract & Transform";
     const opened = [];
