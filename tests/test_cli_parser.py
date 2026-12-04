@@ -2,6 +2,7 @@
 the help and config commands."""
 
 import argparse
+import json
 import os
 import signal
 import subprocess
@@ -18,6 +19,7 @@ from wgsextract_cli.cli.dispatch import dispatch_command
 from wgsextract_cli.core import config
 from wgsextract_cli.core.config import settings
 from wgsextract_cli.core.settings_schema import DEV_SETTINGS, SETTINGS, STORAGE_SETTINGS
+from wgsextract_cli.core.working_copies import working_copy_options
 from wgsextract_cli.main import main
 
 
@@ -31,6 +33,39 @@ def _config(text: str) -> Path:
 
 def _parse(argv: list[str]) -> tuple[Namespace, set[str]]:
     return parser.parse_args(*parser.build_parser(), argv)
+
+
+def test_2082_child_cli_inherits_explicit_working_copy_options(tmp_path, monkeypatch):
+    _config('[storage]\nworking_copies = "always"\nworking_copy_idle_hours = 24\n')
+    monkeypatch.chdir(tmp_path)
+    child_dir = tmp_path / "child"
+    child_dir.mkdir()
+    script = """
+import json, sys
+from wgsextract_cli.cli.parser import build_parser, parse_args
+args, _ = parse_args(*build_parser(lazy=True), sys.argv[1:])
+print(json.dumps([args.working_copies, args.working_copy_dir,
+                  args.working_copy_max_size, args.working_copy_idle_hours]))
+"""
+    with working_copy_options(
+        working_copies="never",
+        working_copy_dir="local SSD",
+        working_copy_max_size=1.5,
+        working_copy_idle_hours=0,
+    ):
+        completed = subprocess.run(
+            [sys.executable, "-c", script, *config.config_args(), "info"],
+            cwd=child_dir,
+            capture_output=True,
+            check=True,
+            text=True,
+        )
+    assert json.loads(completed.stdout) == [
+        "never",
+        str(tmp_path / "local SSD"),
+        1.5,
+        0,
+    ]
 
 
 @pytest.mark.parametrize("flag", ["--assembly", "--vep-assembly"])

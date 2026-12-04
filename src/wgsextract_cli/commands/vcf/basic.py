@@ -19,7 +19,7 @@ from wgsextract_cli.api.vcf_specs.files import VcfAnnotateParams
 from wgsextract_cli.api.vcf_specs.shared import _VcfFileParams
 from wgsextract_cli.core import read_scope, ultima
 from wgsextract_cli.core.alignment.health import warn_about_alignment
-from wgsextract_cli.core.alignment.metadata import get_bam_header
+from wgsextract_cli.core.alignment.metadata import get_bam_header, read_groups
 from wgsextract_cli.core.alignment.sequencing import (
     input_platform,
     warn_mixed_platforms,
@@ -456,14 +456,18 @@ def run_small_variants(
                     ),
                 )
             ]
-            reads = working_alignment(
-                copies,
-                input_file,
-                access=access,
-                scope_fraction=scope_fraction,
-                disk=disk,
-                indexed=bool(region or contigs or gvcf_contigs),
-            )
+            # Without a stable SM, bcftools uses the alignment path as the
+            # sample name, including in the male ploidy selection file.
+            groups = read_groups(alignment_header)
+            if groups and all(group.get("SM") for group in groups):
+                reads = working_alignment(
+                    copies,
+                    input_file,
+                    access=access,
+                    scope_fraction=scope_fraction,
+                    disk=disk,
+                    indexed=bool(region or contigs or gvcf_contigs),
+                )
             tool_ref = working_path(
                 copies,
                 ref,

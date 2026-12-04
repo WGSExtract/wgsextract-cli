@@ -44,7 +44,9 @@ _AUTO_PATTERNS: frozenset[AccessPattern] = frozenset(
 _AUTO_MIN_SCOPE = 1.0
 _GIB = 1024**3
 _KEY = re.compile(r"[a-f0-9]{64}")
-_PIN = re.compile(r"[a-f0-9]{32}-(\d+)")
+_PIN = re.compile(
+    r"(?P<nonce>[a-f0-9]{32})(?:-(?P<job>[a-f0-9]+-[a-f0-9]+))?-(?P<reserve>\d+)"
+)
 _META = "bundle.json"
 _OWNER = ".wgse-cache"
 _OWNER_VALUE = b"WGSE working-copy cache v1\n"
@@ -74,7 +76,9 @@ def working_copy_options(
     token = _override.set(
         _Overrides(
             working_copies,
-            os.fspath(working_copy_dir) if working_copy_dir is not None else None,
+            str(absolute_path(expand_path(working_copy_dir)))
+            if working_copy_dir is not None
+            else None,
             working_copy_max_size,
             working_copy_idle_hours,
         )
@@ -83,6 +87,24 @@ def working_copy_options(
         yield
     finally:
         _override.reset(token)
+
+
+def working_copy_args() -> list[str]:
+    """Forward only run-specific overrides to a child CLI, not config defaults."""
+    overrides = _override.get()
+    if overrides is None:
+        return []
+    return [
+        item
+        for flag, value in (
+            ("--working-copies", overrides.mode),
+            ("--working-copy-dir", overrides.directory),
+            ("--working-copy-max-size", overrides.max_size),
+            ("--working-copy-idle-hours", overrides.idle_hours),
+        )
+        if value is not None
+        for item in (flag, str(value))
+    ]
 
 
 def _policy() -> StorageSettings:
@@ -232,6 +254,13 @@ class _Bundle:
         return json.dumps(asdict(self), ensure_ascii=True, sort_keys=True).encode()
 
 
+@dataclass
+class _Contents:
+    entries: list[WorkingCopy]
+    in_flight: int
+    reservations: dict[str, int]
+
+
 class WorkingCopyCache:
     def __init__(self, base: Path, policy: StorageSettings) -> None:
         # A supplied directory is a parent, never a directory we can empty.
@@ -270,32 +299,33 @@ class WorkingCopyCache:
     def _pins(self, key: str) -> Path:
         return self.root / f"{key}.pins"
 
-    def _pin_state(self, key: str) -> tuple[bool, int]:
+    def _pin_state(self, key: str) -> dict[str, int]:
         folder = self._pins(key)
         if not _regular_directory(folder):
-            return False, 0
-        active = False
-        reserved = 0
+            return {}
+        reservations: dict[str, int] = {}
         for marker in folder.iterdir():
             match = _PIN.fullmatch(marker.name)
             if not match or marker.is_symlink() or not marker.is_file():
                 continue
             with try_local_lock(marker) as idle:
                 if not idle:
-                    active = True
-                    reserved += int(match[1])
+                    job = match["job"] or match["nonce"]
+                    reservations[job] = max(
+                        reservations.get(job, 0), int(match["reserve"])
+                    )
             if idle:
                 marker.unlink()
                 metadata = self._entry(key) / _META
                 if metadata.is_file() and not metadata.is_symlink():
                     # A dead reader's last use may have been just before recovery.
                     os.utime(metadata, None)
-        return active, reserved
+        return reservations
 
-    def _pin(self, key: str, reserved: int, stack: ExitStack) -> None:
+    def _pin(self, key: str, job: str, reserved: int, stack: ExitStack) -> None:
         folder = self._pins(key)
         _private_directory(folder)
-        marker = folder / f"{uuid.uuid4().hex}-{reserved}"
+        marker = folder / f"{uuid.uuid4().hex}-{job}-{reserved}"
         marker.touch(exist_ok=False)
         if not stack.enter_context(try_local_lock(marker)):
             raise OSError("Could not pin working copy")
@@ -307,20 +337,22 @@ class WorkingCopyCache:
         if _regular_directory(pins) and not any(pins.iterdir()):
             pins.rmdir()
 
-    def _contents(self) -> tuple[list[WorkingCopy], int, int]:
+    def _contents(self) -> _Contents:
         entries = []
-        in_flight = job_space = 0
+        in_flight = 0
+        reservations: dict[str, int] = {}
         keys = {
             entry.name.partition(".")[0]
             for entry in self.root.iterdir()
             if _KEY.fullmatch(entry.name.partition(".")[0])
         }
         for key in keys:
-            active, reserved = self._pin_state(key)
-            job_space += reserved
+            pins = self._pin_state(key)
+            for job, reserved in pins.items():
+                reservations[job] = max(reservations.get(job, 0), reserved)
             partial, entry = self._partial(key), self._entry(key)
             if _regular_directory(partial):
-                if active:
+                if pins:
                     in_flight += self._read(partial)[1]
                 else:
                     self._remove(key, partial)
@@ -328,13 +360,13 @@ class WorkingCopyCache:
                 try:
                     source, size, last = self._read(entry)
                 except (OSError, ValueError, KeyError, TypeError):
-                    if not active:
+                    if not pins:
                         self._remove(key, entry)
                 else:
-                    entries.append(WorkingCopy(key, source, size, last, active))
-            elif not active:
+                    entries.append(WorkingCopy(key, source, size, last, bool(pins)))
+            elif not pins:
                 self._remove(key, entry)
-        return entries, in_flight, job_space
+        return _Contents(entries, in_flight, reservations)
 
     @staticmethod
     def _read(path: Path) -> tuple[str, int, float]:
@@ -350,35 +382,70 @@ class WorkingCopyCache:
 
     def _sweep(
         self,
+        contents: _Contents | None = None,
         *,
         keep: str = "",
         incoming: int = 0,
         reserve: int = 0,
+        headroom: int = 0,
+        job: str | None = None,
         replace_source: str = "",
     ) -> tuple[list[WorkingCopy], bool]:
-        entries, in_flight, job_space = self._contents()
-        total = sum(entry.size_bytes for entry in entries) + in_flight + incoming
+        contents = contents if contents is not None else self._contents()
+        entries = contents.entries
+        total = (
+            sum(entry.size_bytes for entry in entries) + contents.in_flight + incoming
+        )
         now = time.time()
         cap = self.policy.working_copy_max_size * _GIB
-        needed = incoming + in_flight + reserve + job_space
-        for entry in sorted(entries[:], key=lambda item: item.last_used):
-            if entry.in_use or entry.id == keep:
-                continue
-            expired = (
+        needed = 0
+        if job is not None:
+            needed = (
+                incoming
+                + contents.in_flight
+                + sum(contents.reservations.values())
+                + max(0, reserve - contents.reservations.get(job, 0))
+                + headroom
+            )
+        free = shutil.disk_usage(self.root).free if needed else 0
+        victims: list[WorkingCopy] = []
+
+        def obsolete(entry: WorkingCopy) -> bool:
+            return entry.source == replace_source or (
                 now - entry.last_used >= self.policy.working_copy_idle_hours * 3600
             )
-            if (
-                expired
-                or entry.source == replace_source
-                or total > cap
-                or (needed and shutil.disk_usage(self.root).free < needed)
-            ):
-                self._remove(entry.id, self._entry(entry.id))
+
+        idle = (entry for entry in entries if not entry.in_use and entry.id != keep)
+        # Reclaim stale bundles before considering still-usable LRU victims.
+        for entry in sorted(
+            idle, key=lambda item: (not obsolete(item), item.last_used)
+        ):
+            if obsolete(entry) or total > cap or free < needed:
+                victims.append(entry)
                 total -= entry.size_bytes
-                entries.remove(entry)
+                if free < needed:
+                    free += self._reclaimable_bytes(entry)
+        if job is not None and (total > cap or free < needed):
+            return entries, False
+        for entry in victims:
+            self._remove(entry.id, self._entry(entry.id))
+            entries.remove(entry)
         return entries, total <= cap and (
             not needed or shutil.disk_usage(self.root).free >= needed
         )
+
+    def _reclaimable_bytes(self, entry: WorkingCopy) -> int:
+        # A compressed file may free fewer bytes than its logical size.
+        allocated = 0
+        try:
+            for file in (self._entry(entry.id) / "data").iterdir():
+                info = file.lstat()
+                if stat.S_ISREG(info.st_mode):
+                    blocks = getattr(info, "st_blocks", None)
+                    allocated += info.st_size if blocks is None else blocks * 512
+        except OSError:
+            return 0
+        return min(entry.size_bytes, allocated)
 
     def inventory(self) -> list[WorkingCopy]:
         with self._locked(create=False) as exists:
@@ -391,7 +458,7 @@ class WorkingCopyCache:
             entry = self._entry(key)
             if not exists or not _regular_directory(entry):
                 return "missing"
-            if self._pin_state(key)[0]:
+            if self._pin_state(key):
                 return "busy"
             self._read(entry)
             self._remove(key, entry)
@@ -402,7 +469,7 @@ class WorkingCopyCache:
             with self._locked():
                 pin.close()
                 metadata = self._entry(key) / _META
-                if invalid and not self._pin_state(key)[0]:
+                if invalid and not self._pin_state(key):
                     self._remove(key, self._entry(key))
                 elif metadata.is_file() and not metadata.is_symlink():
                     os.utime(metadata, None)
@@ -421,10 +488,12 @@ class WorkingCopyCache:
         allow_create: bool,
     ) -> Path | None:
         source = str(files[0])
+        # The same operation holds its alignment and reference on one stack.
+        job = f"{os.getpid():x}-{id(stack):x}"
         if not allow_create:
             with self._locked(create=False, cancel=True) as exists:
                 if not exists or not any(
-                    entry.source == source for entry in self._sweep()[0]
+                    entry.source == source for entry in self._contents().entries
                 ):
                     return None
         bundle = _Bundle(source, tuple(Identity.of(path) for path in files))
@@ -437,19 +506,19 @@ class WorkingCopyCache:
                 with self._locked(create=allow_create, cancel=True) as exists:
                     if not exists:
                         return None
-                    entries, _ = self._sweep(keep=key, replace_source=source)
+                    contents = self._contents()
                     if not _regular_directory(partial):
                         existing = next(
-                            (item for item in entries if item.id == key), None
+                            (item for item in contents.entries if item.id == key), None
                         )
                         if existing and (
                             time.time() - existing.last_used
                             >= self.policy.working_copy_idle_hours * 3600
                             and not existing.in_use
                         ):
-                            self._remove(key, entry)
                             existing = None
                         if existing is None and not allow_create:
+                            self._sweep(contents, replace_source=source)
                             return None
                         headroom = (
                             max(_GIB, (bundle.size + reserve + 9) // 10)
@@ -457,16 +526,20 @@ class WorkingCopyCache:
                             else 0
                         )
                         _, fits = self._sweep(
-                            keep=key,
+                            contents,
+                            keep=key if existing else "",
+                            replace_source=source,
                             incoming=0 if existing else bundle.size,
-                            reserve=reserve + headroom,
+                            reserve=reserve,
+                            headroom=headroom,
+                            job=job,
                         )
                         if not fits:
                             return None
                         if existing is None:
                             partial.mkdir(mode=0o700)
                             atomic_write(partial / _META, metadata)
-                        self._pin(key, reserve, pin)
+                        self._pin(key, job, reserve, pin)
                         break
                     if not allow_create:
                         return None

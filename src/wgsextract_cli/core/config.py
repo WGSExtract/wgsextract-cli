@@ -216,8 +216,8 @@ def set_config_path(path: str | os.PathLike[str] | None) -> None:
 
 def config_args(*, keep_awake: bool | None = None) -> list[str]:
     """What a wgsextract subprocess inherits: the config file, the sleep
-    override, the temporary folder and the folders it may read (a server
-    job's), without changing default argv."""
+    override, temporary and working-copy options, and the folders it may read
+    (a server job's), without changing default argv."""
     from wgsextract_cli.core import read_scope
     from wgsextract_cli.core.execution_context import current
 
@@ -234,11 +234,12 @@ def config_args(*, keep_awake: bool | None = None) -> list[str]:
     if settings.get("result_card", False):
         args.append("--no-card")
     from wgsextract_cli.core.temp_directory import configured_temp_directory
+    from wgsextract_cli.core.working_copies import working_copy_args
 
     temporary = configured_temp_directory()
     if temporary:
         args += ["--tmp-dir", temporary]
-    return args + read_scope.child_args()
+    return args + working_copy_args() + read_scope.child_args()
 
 
 def legacy_config_paths() -> list[Path]:

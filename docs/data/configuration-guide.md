@@ -165,12 +165,17 @@ read; `never` reads the original. The cache does not copy to the same
 volume or an unidentified destination. Auto creation needs room for the
 copy and the job's estimated temporary and output files on the SSD, with
 at least 1 GiB or another 10% of that demand free, whichever is greater.
+The job estimate is counted once even when both reads and reference are
+cached. A new copy that cannot fit does not displace usable idle copies.
+bcftools reads the original alignment when its read groups lack a stable
+sample name, so path-derived sample IDs and ploidy selection do not change.
 Without an explicit directory, the CLI tries `temp_directory`, then `temp/`
 under its state directory. Choose a directory private to your account, especially
 on Windows where the cache inherits its parent's access permissions.
 
 For a single run, pass `--working-copies`, `--working-copy-dir`,
-`--working-copy-max-size` or `--working-copy-idle-hours`. Set `--outdir`
+`--working-copy-max-size` or `--working-copy-idle-hours`. Subcommands
+launched by that run inherit the overrides. Set `--outdir`
 separately if your archive must stay read-only; the cache does not change
 normal output placement or the command's input-index requirements.
 

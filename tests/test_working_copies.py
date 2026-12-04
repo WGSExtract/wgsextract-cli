@@ -17,6 +17,7 @@ from tests.htslib_helpers import needs_htslib, needs_tools, snp_sample, vcf_call
 from tests.server_helpers import _serve
 from tests.test_chunked_realign import ont as ont
 from wgsextract_cli.api import align, info, mygenomes, vcf
+from wgsextract_cli.api import sample as sample_api
 from wgsextract_cli.core import drive_speed as drives
 from wgsextract_cli.core import execution_context, storage_placement, working_copies
 from wgsextract_cli.core.config import scoped_config
@@ -246,6 +247,61 @@ def test_2082_changed_index_and_size_cap_evict_oldest_idle(disks):
             assert changed.with_suffix(".bai").read_bytes() == b"new index"
 
 
+@pytest.mark.parametrize("limit", ["cap", "free-space"])
+def test_2082_refused_bundle_does_not_evict_a_usable_copy(disks, limit):
+    archive, ssd, volumes, _ = disks
+    kept = _sample(archive, "kept")
+    refused = _sample(archive, "refused")
+    refused.write_bytes(b"large" * 1000)
+    with working_copies.working_copy_options(
+        working_copy_dir=ssd,
+        working_copies="always",
+        working_copy_max_size=1024 / GIB if limit == "cap" else None,
+    ):
+        with ExitStack() as held:
+            copy = Path(
+                working_copies.working_alignment(held, str(kept), access="sampled")
+            )
+        assert copy.is_relative_to(ssd)
+        if limit == "free-space":
+            volumes.free[ssd] = 128 / GIB
+        with ExitStack() as held:
+            assert working_copies.working_alignment(
+                held, str(refused), access="sampled"
+            ) == str(refused)
+        assert copy.read_bytes() == kept.read_bytes()
+
+
+def test_2082_reads_and_reference_share_one_job_disk_reserve(disks):
+    archive, ssd, volumes, _ = disks
+    source = _sample(archive)
+    other = _sample(archive, "other")
+    fasta = archive / "reference.fa"
+    fasta.write_text(">chr1\nACGT\n", encoding="utf-8")
+    Path(f"{fasta}.fai").write_text("chr1\t4\t6\t4\t5\n", encoding="utf-8")
+    volumes.free[ssd] = 1.25
+    disk = [(str(ssd / "job-output"), 3 * GIB // 4)]
+    with (
+        working_copies.working_copy_options(
+            working_copy_dir=ssd, working_copies="always"
+        ),
+        ExitStack() as job,
+        ExitStack() as other_job,
+    ):
+        for selected in (
+            working_copies.working_alignment(
+                job, str(source), access="sampled", disk=disk
+            ),
+            working_copies.working_path(
+                job, str(fasta), "fasta", access="sampled", disk=disk
+            ),
+        ):
+            assert Path(selected).is_relative_to(ssd)
+        assert working_copies.working_alignment(
+            other_job, str(other), access="sampled", disk=disk
+        ) == str(other)
+
+
 @pytest.mark.parametrize("interrupt", ["cancel", "source-changed"])
 def test_2082_failed_copy_is_not_published(disks, interrupt):
     archive, ssd, *_ = disks
@@ -396,6 +452,49 @@ def test_2082_cli_override_and_library_keep_original_cram_and_fasta(
     files = {item["path"]: item["origin"] for item in shown.details["file_list"]}
     assert files[sample.cram] == "lab"
     assert files[str(called)] == "generated"
+
+
+@needs_htslib
+@pytest.mark.parametrize("kind", ["bam", "cram"])
+@pytest.mark.parametrize("male", [False, True])
+def test_2082_bcftools_path_sample_keeps_original_name_and_ploidy(
+    disks, tmp_path, kind, male
+):
+    archive, ssd, *_ = disks
+    made = snp_sample(archive, read_group="@RG\tID:rg", contig="chrX")
+    reads = Path(getattr(made, kind))
+    out = tmp_path / "calls"
+    ploidy_file = tmp_path / "ploidy.txt"
+    ploidy_file.write_text(
+        "chrX\t1\t3000\tM\t1\nchrX\t1\t3000\tF\t2\n", encoding="utf-8"
+    )
+    with scoped_config(_config(tmp_path, ssd, "always")):
+        if male:
+            sample_api.set_overrides(
+                sample_api.SampleSetParams(input=reads, sex="Male")
+            )
+        result = vcf.snp(
+            vcf.VcfSnpParams(
+                input=reads,
+                ref=Path(made.ref),
+                outdir=out,
+                region="chrX:700-1800",
+                threads=1,
+                ploidy=None if male else "2",
+                ploidy_file=ploidy_file if male else None,
+                reference_evidence="gvcf",
+            )
+        )
+    assert result.status == "ok"
+    assert list(ssd.rglob(Path(made.ref).name))
+    assert not list(ssd.rglob(reads.name))
+    for output in (out / "snps.vcf.gz", out / "bcftools.g.vcf.gz"):
+        samples = run_command(
+            ["bcftools", "query", "-l", str(output)], capture_output=True
+        )
+        assert samples.stdout.splitlines() == [str(reads)]
+        (call,) = vcf_calls(output, "chrX:1000")
+        assert call[1] == "1000" and call[-1] == ("1" if male else "1/1")
 
 
 @needs_htslib
