@@ -190,16 +190,24 @@ def test_2117_y_manifest_reports_marker_counts_for_the_called_branch(
     assert document["status"] == "ok"
     metrics = document["metrics"]
     assert metrics["haplogroup"].startswith("R1b*(x")
-    assert metrics["derived_markers"] == 2
-    assert metrics["ancestral_markers"] == 1
+    assert metrics["terminal_derived_markers"] == 2
+    assert metrics["terminal_ancestral_markers"] == 1
+    assert metrics["path_derived_markers"] == 4
+    assert metrics["path_ancestral_markers"] == 1
     assert metrics["qc1_score"] == metrics["qc3_score"] == 1.0
     assert metrics["qc2_score"] == metrics["qc_score"] == pytest.approx(2 / 3)
 
     validator = Draft202012Validator(load_schema())
     validator.validate(document)
     for key in (
-        "derived_markers", "ancestral_markers", "qc1_score", "qc2_score", "qc3_score"
-    ):  # fmt: skip
+        "terminal_derived_markers",
+        "terminal_ancestral_markers",
+        "path_derived_markers",
+        "path_ancestral_markers",
+        "qc1_score",
+        "qc2_score",
+        "qc3_score",
+    ):
         del metrics[key]
     validator.validate(document)
 

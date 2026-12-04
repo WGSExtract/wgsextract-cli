@@ -281,10 +281,7 @@ def run_y_haplogroup(params: YHaplogroupParams, *, tree_links: bool = False) -> 
         qc3_score=_number(called.get("QC-3")),
     )
     if marker_counts := run.get("prediction_marker_counts"):
-        result.add_metrics(
-            derived_markers=marker_counts["derived"],
-            ancestral_markers=marker_counts["ancestral"],
-        )
+        result.add_metrics(**marker_counts)
     human_output(
         f"\n🧬 {CREDIT}\nTables {version}; build {yleaf_build}; "
         f"tree {tree_label(provenance)}\n"

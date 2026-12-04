@@ -126,15 +126,19 @@ Successful `lineage y-haplogroup` runs report these `metrics`:
 
 | Metric | Meaning |
 | --- | --- |
-| `derived_markers`, `ancestral_markers` | Integer counts of valid markers assigned to the called branch that match the derived and ancestral alleles, respectively. They exclude recurrent sites and approximate placements, just as Yleaf's scoring does. They do not include parent branches or excluded descendants; `details.predictions[].Valid_markers` is the panel-wide total. |
-| `qc1_score` | Yleaf's backbone consistency score. Some trees skip this check and report `1`. |
-| `qc2_score` | Fraction of the called branch's valid markers that are derived. |
-| `qc3_score` | Yleaf's consistency score for informative ancestors under its tree-specific rules. |
+| `terminal_derived_markers`, `terminal_ancestral_markers` | Counts of valid markers matching the derived and ancestral alleles, respectively, on the called branch only. |
+| `path_derived_markers`, `path_ancestral_markers` | The same counts summed over the called branch and all of its ancestors. Neither count includes other branches or excluded descendants. |
+| `qc1_score` | Agreement of observed branch states with the expected states in Yleaf's backbone table for the call. It is `1.0` if the tree has no backbone tables or the applicable table has no informative states to compare. FTDNA rules count missing or undefined states as matches. |
+| `qc2_score` | Derived markers divided by derived plus ancestral markers at the called node. |
+| `qc3_score` | Fraction of informative ancestor branches with at least 60% derived markers. Yleaf considers ancestors whose names contain the called node's first letter, excluding the one-letter branch itself. An ancestor is informative if at least 60% of its markers are derived or at least 60% are ancestral. With no informative ancestors, QC3 is `1.0` (or `0` under FTDNA rules). |
 | `qc_score` | Yleaf's existing combined score, the product of the three QC scores. |
 
-These are Yleaf scores, not calibrated confidence estimates. The new metrics
-are optional in `wgsextract.result/1`: if absent in an older result, treat them
-as unknown, not zero.
+Both sets of counts exclude recurrent sites and approximate placements, just
+as Yleaf's scoring does. `details.predictions[].Valid_markers` is the
+panel-wide total. A perfect QC1 or QC3 score may reflect no informative
+evidence for that check. Yleaf's scores are not calibrated confidence
+estimates. The new metrics are optional in `wgsextract.result/1`: if absent
+in an older result, treat them as unknown, not zero.
 
 ### Repeat calls
 

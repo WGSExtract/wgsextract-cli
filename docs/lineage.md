@@ -126,10 +126,13 @@ and `--pos-file` replace external-tool passthrough. See
 [native Yleaf documentation and upstream sync](../src/wgsextract_cli/ydna/yleaf_native/README.md).
 
 The [result manifest](result-manifest.md#y-haplogroup-evidence) reports
-`derived_markers` and `ancestral_markers` on the called branch, plus Yleaf's
-`qc1_score`, `qc2_score`, `qc3_score` and combined `qc_score`. A high score
-can come from very few markers, so check the counts before trusting a basal
-call. In older manifests, missing evidence fields mean unknown, not zero.
+`path_derived_markers` and `path_ancestral_markers` for overall support
+along the called lineage. `terminal_derived_markers` and
+`terminal_ancestral_markers` cover only the called branch and are especially
+useful when judging a basal or paragroup call, where a high QC score can
+come from very few markers. The manifest also reports Yleaf's three component
+scores and combined `qc_score`. In older manifests, missing evidence fields
+mean unknown, not zero.
 
 Yleaf credits Arwin Ralf, Diego Montiel Gonzalez, Kaiyin Zhong, Manfred Kayser
 and Bram van Wersch at Erasmus MC. Cite Ralf et al.,

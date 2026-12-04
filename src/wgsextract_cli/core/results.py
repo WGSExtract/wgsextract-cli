@@ -267,10 +267,11 @@ class CommandResult:
         dict[str, Scalar],
         Constraints(
             description="Command-specific scalar metrics. Successful lineage y-haplogroup "
-            "runs report derived_markers and ancestral_markers (integer counts at the "
-            "called branch) and qc1_score, qc2_score and qc3_score (Yleaf's component "
-            "scores). Missing metrics in older documents are unknown. See "
-            "docs/result-manifest.md for command-specific meanings."
+            "runs report integer counts at the called branch (terminal_derived_markers, "
+            "terminal_ancestral_markers) and along its full lineage (path_derived_markers, "
+            "path_ancestral_markers), plus Yleaf's qc1_score, qc2_score and qc3_score. "
+            "Missing metrics in older documents are unknown. See docs/result-manifest.md "
+            "for command-specific meanings."
         ),
     ] = field(default_factory=dict)
     warnings: list[ResultWarning] = field(default_factory=list)

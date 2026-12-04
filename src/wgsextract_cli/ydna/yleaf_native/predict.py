@@ -170,10 +170,9 @@ class Predictor:
                 continue
             node_name = node.name
             node_first_char = node_name[0]
-            parent = node.parent
             path = [node_name]
             qc3_matching, qc3_total = 0, 0
-            while parent is not None:
+            for parent in node.ancestors():
                 pname = parent.name
                 path.append(pname)
                 if (
@@ -186,7 +185,6 @@ class Predictor:
                         qc3_matching += 1
                     if state != HgMarkersLinker.UNDEFINED:
                         qc3_total += 1
-                parent = parent.parent
             qc1_score = self.get_qc1_score(path, haplotype_dict)
             if qc1_score < threshold:
                 continue
@@ -283,6 +281,27 @@ def get_ancestral_children(
                 continue
             to_cover.append(tree.get(name))
     return ancestral_children
+
+
+def prediction_marker_counts(
+    tree: Tree, haplotypes: Haplotypes, haplogroup: str
+) -> dict[str, int] | None:
+    if haplogroup == "NA":
+        return None
+    terminal = haplotypes[haplogroup]
+    ancestors = [
+        haplotypes[node.name]
+        for node in tree.get(haplogroup).ancestors()
+        if node.name in haplotypes
+    ]
+    return {
+        "terminal_derived_markers": terminal.nr_derived,
+        "terminal_ancestral_markers": terminal.nr_ancestral,
+        "path_derived_markers": terminal.nr_derived
+        + sum(h.nr_derived for h in ancestors),
+        "path_ancestral_markers": terminal.nr_ancestral
+        + sum(h.nr_ancestral for h in ancestors),
+    }
 
 
 def prediction_row(

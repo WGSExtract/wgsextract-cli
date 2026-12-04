@@ -1,5 +1,7 @@
 ## New
 
-- `lineage y-haplogroup` results report the called branch's derived and
-  ancestral marker counts and Yleaf's individual QC scores, so a high score
-  based on few markers is easier to spot ([#2117, Yleaf marker evidence](https://github.com/WGSExtract/wgsextract-cli/issues/2117)).
+- `lineage y-haplogroup` results report Yleaf's individual QC scores and
+  separate derived and ancestral marker counts. Path counts show overall
+  support; terminal counts show the evidence at the called branch, which
+  matters most for basal or paragroup calls
+  ([#2117, Yleaf marker evidence](https://github.com/WGSExtract/wgsextract-cli/issues/2117)).
