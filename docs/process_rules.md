@@ -30,3 +30,15 @@ attempts and runner minutes, fallback rates, ready-to-runner p50/p90, and
 missed regressions by area. Separate genuine late fixes from routine
 supersession; the target for the latter is under 5% of attempts. Keep safety
 gates until an owner approves a replacement.
+
+### Agent instruction exposure
+
+The [agent-text audit (#2068)](https://github.com/WGSExtract/wgsextract-cli/issues/2068)
+compared full, domain-only and minimal default context in a blinded local CLI
+replay. Median scores were 4, 3 and 3 out of 10; the larger sets missed the
+pre-registered two-point threshold. Use brief default guidance and load
+[operating policy](agent_operations.md) only for the relevant work. This does
+not repeal access, privacy, compatibility, readiness or merge policy. The
+owner is theontho; review on 2027-01-15 with a workflow or GUI replay before
+extending the conclusion beyond local CLI work. Pre-registration SHA-256:
+`9eebfee4496816ad9284255054df3837e6ad1361f5e6692b862d6a0bfdb0fbdb`.
