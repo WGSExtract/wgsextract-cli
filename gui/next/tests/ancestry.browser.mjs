@@ -42,6 +42,7 @@ test("guided ancestry estimates a kit without claiming a haplogroup", { timeout:
   await page.getByText("Synthetic preview result").waitFor();
   assert.equal(await page.getByRole("radio", { name: "Regional" }).count(), 0);
   await page.getByRole("region", { name: "Ancestry proportions", exact: true }).getByText("From a kit:").waitFor();
+  await page.getByRole("region", { name: "Reference evidence and confidence" }).getByText(/No reference-evidence breakdown/).waitFor();
   await mkdir(output, { recursive: true });
   await capture(page, "ancestry-alex");
 

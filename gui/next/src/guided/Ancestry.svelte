@@ -8,6 +8,7 @@
   import { runResult, runKey, type AncestryRun } from "./ancestry-jobs.ts";
   import { acceptsAlignment } from "./convert.ts";
   import AncestryLineage from "./AncestryLineage.svelte";
+  import AncestryEvidence from "./AncestryEvidence.svelte";
   import AncestryProportions from "./AncestryProportions.svelte";
   import SourceField from "./SourceField.svelte";
   import { localPath, type Parameters } from "./operations.ts";
@@ -143,4 +144,5 @@
       <a href="#learn/ancestry"><span><strong>Lineage, ancestry and relatives</strong><small>Learn what each result can tell you.</small></span><ChevronRight size={16} aria-hidden="true" /></a>
     </div>
   </section>
+  <AncestryEvidence {metrics} />
 </article>
