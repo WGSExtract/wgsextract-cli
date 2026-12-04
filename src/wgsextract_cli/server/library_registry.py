@@ -266,6 +266,7 @@ class LibraryRegistry:
             for person in scanned.people
             for file in person["files"]
         }
+        files.update((file["id"], (file, None)) for file in scanned.unassigned)
         stamps = scanned.stamps.copy()
         locations = scanned.locations.copy()
         aliases: dict[str, set[str]] = {}
