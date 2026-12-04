@@ -93,7 +93,7 @@ async function openBrowser(t) {
   return browser;
 }
 
-async function realFixture(t, { withResult = false } = {}) {
+async function realFixture(t, { withResult = false, batch = false, overlapping = false } = {}) {
   const token = randomBytes(32).toString("hex");
   const password = randomBytes(32).toString("hex");
   const people = [{ id: personId, name: "Example Sample", files: [
@@ -116,6 +116,15 @@ async function realFixture(t, { withResult = false } = {}) {
   const version = () => String(generation).padStart(64, "0");
   const directory = { root: "root1", path: "", name: "Fixture folder", kind: "directory" };
   const candidate = { ...directory, path: "new.vcf", name: "new.vcf", kind: "VCF", file_version: "d".repeat(64) };
+  const nested = { ...directory, path: "nested", name: "Nested folder" };
+  const nestedRoot = { ...nested, path: "", root: "root2" };
+  const blockCalls = { ...candidate, root: nestedRoot.root, path: "blocks.g.vcf", name: "blocks.g.vcf", kind: "gVCF",
+    file_version: "9".repeat(64) };
+  const files = batch ? [
+    candidate,
+    { ...candidate, path: "more.vcf", name: "more.vcf", file_version: "e".repeat(64) },
+    { ...candidate, path: "skip.fq", name: "skip.fq", kind: "FASTQ", file_version: "f".repeat(64) },
+  ] : [candidate];
   const withLocation = (file) => ({ ...file, location: file.id === fileId ? fixtureLocation : `/fixture/sample/${file.name}` });
   const disk = { id: "d1", name: "Fixture disk", free_bytes: 3e9, reserved_bytes: 1e9, known_reserved_bytes: 1e9 };
   const fake = createHttpServer(async (request, response) => {
@@ -135,8 +144,10 @@ async function realFixture(t, { withResult = false } = {}) {
         unassigned: unassigned.map(withLocation), unlisted: unlisted.map(withLocation), version: version(), truncated: false,
       },
       "/v1/disks": { disks: [disk] },
-      "/v1/browse": { entries: [directory], truncated: false },
-      "/v1/browse?root=root1&path=": { entries: [candidate], truncated: false },
+      "/v1/browse": { entries: overlapping ? [directory, nestedRoot] : [directory], truncated: false },
+      "/v1/browse?root=root1&path=": { entries: overlapping ? [nested] : files, truncated: false },
+      "/v1/browse?root=root1&path=nested": { entries: [{ ...candidate, path: "nested/new.vcf" }], truncated: false },
+      "/v1/browse?root=root2&path=": { entries: [{ ...candidate, root: nestedRoot.root }, blockCalls], truncated: false },
     }[request.url];
     if (request.method === "POST" && request.url !== "/v1/library/suggest") {
       let payload = "";
@@ -149,12 +160,17 @@ async function realFixture(t, { withResult = false } = {}) {
       generation++;
       body = { version: version() };
       if (request.url === "/v1/library/register") {
-        if (data.root !== candidate.root || data.path !== candidate.path || data.file_version !== candidate.file_version || data.person_id !== personId) {
+        const selected = files.find((file) => file.path === data.path && file.root === data.root && file.file_version === data.file_version);
+        const person = people.find(({ id }) => id === data.person_id)
+          ?? (data.name ? { id: "f".repeat(32), name: data.name, files: [] } : undefined);
+        if (!selected || !person) {
           response.writeHead(400).end();
           return;
         }
-        people[0].files.push({ id: "c".repeat(64), name: candidate.name, kind: candidate.kind, size_bytes: 123, status: "ready" });
-        body = { person_id: personId };
+        if (!people.includes(person)) people.push(person);
+        const id = selected.file_version;
+        person.files.push({ id, name: selected.name, kind: selected.kind, size_bytes: 123, status: "ready" });
+        body = { person_id: person.id, file_id: id, version: version() };
       } else if (request.url === `/v1/library/people/${personId}`) {
         Object.assign(people[0], { name: data.name, note: data.note });
       } else if (data.confirmed && request.url === `/v1/library/people/${personId}/remove`) {
@@ -270,7 +286,8 @@ test("Add files browses behind the loopback opt-in and returns to the selected p
   await page.getByRole("button", { name: "Try again" }).click();
   await page.getByRole("button", { name: "Fixture folder" }).click();
   await page.getByRole("button", { name: "new.vcf" }).click();
-  await page.waitForFunction(() => document.activeElement?.textContent === "new.vcf");
+  await page.getByRole("button", { name: "Review files" }).click();
+  await page.waitForFunction(() => document.activeElement?.textContent === "Review files");
   assert.equal(await page.getByLabel("Whose is it?").inputValue(), personId);
   await page.getByLabel("Whose is it?").selectOption("");
   await page.route("**/v1/library/suggest", async (route) => {
@@ -302,7 +319,7 @@ test("Add files browses behind the loopback opt-in and returns to the selected p
   const choice = page.getByRole("button", { name: "Choose Example Sample" });
   await choice.click();
   assert.equal(await page.getByLabel("Whose is it?").inputValue(), personId);
-  await page.getByText("Select Add file to confirm.", { exact: false }).waitFor();
+  await page.getByText("Add the file to confirm.", { exact: false }).waitFor();
   await mkdir(editOutput, { recursive: true });
   await page.screenshot({ path: `${editOutput}/add-light.png`, animations: "disabled" });
   await mkdir(suggestionsOutput, { recursive: true });
@@ -314,8 +331,71 @@ test("Add files browses behind the loopback opt-in and returns to the selected p
   await page.setViewportSize({ width: 390, height: 844 });
   assert.equal(await page.evaluate(() => document.documentElement.scrollWidth), 390);
   await page.getByRole("button", { name: "Add file", exact: true }).click();
+  await page.getByRole("link", { name: "Open Example Sample" }).click();
   await page.getByRole("heading", { name: "Example Sample" }).waitFor();
   await page.getByRole("table").getByText("new.vcf", { exact: true }).waitFor();
+});
+
+test("#1992: Add keeps saved files visible when the next registration is stale", { timeout: 45_000 }, async (t) => {
+  const { discovery } = await realFixture(t, { batch: true });
+  const url = await startPreview(t, ["--api", "real", "--server-json", discovery, "--library-edits"]);
+  const browser = await openBrowser(t);
+  const page = await browser.newPage();
+  await page.goto(`${url}/next/`);
+  await page.getByRole("link", { name: "Add files" }).click();
+  await page.getByRole("button", { name: "Fixture folder" }).click();
+  await page.getByRole("button", { name: "Select files in this folder" }).click();
+  await page.getByRole("button", { name: "Review files" }).click();
+  const row = (name) => page.getByRole("listitem").filter({ hasText: name });
+  await row("new.vcf").getByLabel("Whose is it?").selectOption(personId);
+  await row("more.vcf").getByLabel("Name of the new person").fill("Example New");
+  await row("skip.fq").getByLabel("Whose is it?").selectOption({ label: "Skip this file" });
+  await page.route("**/v1/library/register", async (route) => {
+    if (route.request().postDataJSON().path === "more.vcf") {
+      await route.fulfill({ status: 409, json: { error: { code: "library_changed" } } });
+    } else await route.continue();
+  });
+  await page.getByRole("button", { name: "Add 2 files" }).click();
+  await page.getByRole("alert").filter({ hasText: "The library changed" }).waitFor();
+  await row("new.vcf").getByRole("link", { name: "Open Example Sample" }).waitFor();
+  await page.getByText("1 added · 1 to add · 1 skipped").waitFor();
+  assert.ok(await page.getByRole("button", { name: "Add file", exact: true }).isDisabled());
+  await page.unroute("**/v1/library/register");
+  await page.getByRole("button", { name: "Refresh library" }).click();
+  assert.equal(await row("more.vcf").getByLabel("Name of the new person").inputValue(), "Example New");
+  await page.getByRole("button", { name: "Add file", exact: true }).click();
+  await row("more.vcf").getByRole("link", { name: "Open Example New" }).click();
+  await page.getByRole("heading", { name: "Example New" }).waitFor();
+  assert.equal(await page.getByRole("row").filter({ hasText: "skip.fq" }).count(), 0);
+});
+
+test("#2051: Add counts overlapping roots once and does not offer gVCF comparison", { timeout: 45_000 }, async (t) => {
+  const { discovery } = await realFixture(t, { overlapping: true });
+  const url = await startPreview(t, ["--api", "real", "--server-json", discovery, "--library-edits"]);
+  const browser = await openBrowser(t);
+  const page = await browser.newPage();
+  await page.goto(`${url}/next/`);
+  const button = (name) => page.getByRole("button", { name });
+  await page.getByRole("link", { name: "Add files" }).click();
+  await button("Fixture folder").click();
+  await button("Nested folder").click();
+  await button("new.vcf").click();
+  await button("Up one folder").click();
+  await button("Up one folder").click();
+  await page.getByRole("heading", { name: "Allowed folders" }).waitFor();
+  await button("Nested folder").click();
+  assert.equal(await button("new.vcf").getAttribute("aria-pressed"), "true");
+  await button("new.vcf").click();
+  assert.equal(await button("new.vcf").getAttribute("aria-pressed"), "false");
+  await button("new.vcf").click();
+  await button("Select files in this folder").click();
+  await button("Review files").click();
+  const review = page.getByRole("region", { name: "Review files" });
+  assert.equal(await review.getByRole("listitem").count(), 2);
+  assert.equal(await review.getByRole("listitem").filter({ hasText: "new.vcf" }).count(), 1);
+  const gvcf = review.getByRole("listitem").filter({ hasText: "blocks.g.vcf" });
+  await gvcf.getByText("Comparison is available for small single-sample VCFs", { exact: false }).waitFor();
+  assert.equal(await gvcf.getByRole("button", { name: "Compare locally" }).count(), 0);
 });
 
 test("Library rows show results, sources, subfolders, readiness and the person folder (#1994)", { timeout: 45_000 }, async (t) => {
