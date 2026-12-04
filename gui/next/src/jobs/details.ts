@@ -18,7 +18,7 @@ export function jobTitle(job: Job, person?: string) {
   return person ? `${task} for ${person}` : task;
 }
 
-export function jobPeople(people: readonly Person[]) {
+export function jobOwners(people: readonly Person[]) {
   const files = new Map(people.flatMap((person) => person.files.map(({ id }) => [id, person] as const)));
   const owners = new Map<string, Person | undefined>();
   for (const person of people) {
@@ -30,7 +30,11 @@ export function jobPeople(people: readonly Person[]) {
       else if (owners.get(job)?.id !== source.id) owners.set(job, undefined);
     }
   }
-  return new Map([...owners].map(([job, owner]) => [job, owner?.name]));
+  return owners;
+}
+
+export function jobPeople(people: readonly Person[]) {
+  return new Map([...jobOwners(people)].map(([job, owner]) => [job, owner?.name]));
 }
 
 export type Step = { name: string; status: NonNullable<Progress["step_status"]> };

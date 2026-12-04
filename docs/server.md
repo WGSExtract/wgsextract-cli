@@ -290,6 +290,12 @@ reinstalled. Annotation and non-catalog FASTA removal are not offered here.
 The manifest's `provenance` (tool versions and the full parameters) appears
 only with `full=1`, to keep responses short.
 
+The installed Next UI reads saved job outputs through its authenticated desktop
+host. Reveal accepts a job ID and opaque output receipt, not a path; the host
+checks the current job snapshot and allowed folders again before asking the
+operating system to show the file. The result screen requests full provenance
+only when its details are opened. Export guidance is local text, not an upload.
+
 Some failed variant jobs additionally provide `error.repair_op` in the job
 response. It names an operation to offer, not one to run automatically:
 `bam/index` for a missing alignment index, or `ref/library-list` when the

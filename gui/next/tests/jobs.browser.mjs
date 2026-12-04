@@ -99,6 +99,57 @@ test("Jobs names known people and never infers queue position, timing or unrepor
   await downloads.getByText("Queue position 2 · Starts in about 30 sec").waitFor();
 });
 
+test("#1992: a saved export reloads with its person, recorded formats and scoped reveal", { timeout: 30_000 }, async (t) => {
+  const { page, url } = await openBrowser(t);
+  const source = "/data/Ada/example.vcf.gz";
+  await page.addInitScript(() => { globalThis.__GFC_API_TOKEN__ = "fixture-shell-credential"; });
+  await page.route("**/v1/library?include_unlisted=1", (route) => route.fulfill({ json: {
+    people: [{ id: "ada", name: "Ada", files: [{ id: "source", location: source, name: "example.vcf.gz", kind: "VCF", size_bytes: 300, status: "ready" }] }],
+    unassigned: [],
+  } }));
+  const job = {
+    id: "saved-export", op: "microarray", status: "succeeded", created: "2026-01-01",
+    result: { inputs: [{ path: source, role: "input" }], outputs: [{ path: "/data/wgse/kit.zip", role: "combined_kit" }] },
+  };
+  await page.route("**/api/next/jobs?*", (route) => route.fulfill({ json: { jobs: [job] } }));
+  await page.route("**/api/next/jobs/saved-export?connect=1", (route) => route.fulfill({ json: job }));
+  let state = "available";
+  await page.route("**/api/next/jobs/saved-export/outputs", (route) => route.fulfill({ json: { files: [
+    { name: "kit.zip", role: "combined_kit", receipt: "fixture-receipt", state },
+    { name: "kit_MyHeritage.csv.gz", role: "vendor_kit", format: "MyHeritage_V2", state: "available" },
+    { name: "not-a-kit_MyHeritage.txt", role: "diagnostics", state: "available" },
+  ] } }));
+  await page.route("**/api/next/jobs/saved-export/outputs/fixture-receipt/reveal",
+    (route) => route.fulfill({ status: 409, json: { error: "This output receipt is stale." } }));
+  await page.route("**/api/next/jobs/saved-export/provenance",
+    (route) => route.fulfill({ json: { provenance: { tools: { bcftools: "fixture-version" } } } }));
+  const outbound = [];
+  page.on("request", (request) => { if (!request.url().startsWith(`${url}/`)) outbound.push(request.url()); });
+  await page.goto(`${url}/next/#jobs/saved-export`);
+  const heading = page.getByRole("heading", { name: "DNA-test files for Ada are ready" });
+  await heading.waitFor();
+  await page.reload();
+  await heading.waitFor();
+  const instructions = page.getByRole("region", { name: "What to do next" });
+  await instructions.getByRole("heading", { name: "GEDmatch" }).waitFor();
+  await instructions.getByRole("heading", { name: "MyHeritage format" }).waitFor();
+  assert.equal(await instructions.getByText("not-a-kit_MyHeritage.txt").count(), 0);
+  assert.equal(await page.getByText("fixture-version").count(), 0);
+  assert.equal(await page.getByRole("link", { name: "Back to Ada" }).getAttribute("href"), "#person/ada");
+  assert.ok(await page.locator("main a[href]").evaluateAll((links) => links.every((link) => link.getAttribute("href").startsWith("#"))));
+  await page.getByText("Run details and provenance").click();
+  await page.getByText("fixture-version").waitFor();
+  await page.getByRole("button", { name: "Show kit.zip in folder" }).click();
+  await page.getByText(/receipt changed/).waitFor();
+  state = "missing";
+  await page.getByRole("button", { name: "Refresh files" }).click();
+  await page.getByText("Moved or deleted").waitFor();
+  assert.equal(await instructions.getByRole("heading", { name: "GEDmatch" }).count(), 0);
+  await page.getByRole("link", { name: "Make files for another site" }).click();
+  assert.equal(await page.getByRole("combobox", { name: "Made from" }).inputValue(), source);
+  assert.deepEqual(outbound, []);
+});
+
 test("#2053: a rejected resend permits another folder with the same ID and keeps the original in History", { timeout: 30_000 }, async (t) => {
   const { page, url } = await openBrowser(t);
   const original = {

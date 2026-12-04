@@ -209,6 +209,72 @@ test("#2000: passive Next Jobs reads require a token and serialize Stop with sna
   assert.equal((await snapshot).status, 200);
 });
 
+test("#1992: Next reveals only current files in a saved job's allowed output receipt", async (t) => {
+  const outputs = [];
+  const cliToken = "example-cli-result-token";
+  let allowed = [];
+  let saved = true;
+  const upstream = createServer((request, response) => {
+    const url = new URL(request.url, "http://localhost");
+    const result = { outputs, ...(url.searchParams.get("full") === "1" ? { provenance: { version: "fixture-version" } } : {}) };
+    const id = /^\/v1\/jobs\/(export|another)$/.exec(url.pathname)?.[1];
+    const data = url.pathname === "/v1" ? { allowed_paths: allowed } : saved && id ? { id, status: "succeeded", result } : undefined;
+    if (request.headers.authorization !== `Bearer ${cliToken}`) return response.writeHead(401).end();
+    response.writeHead(data ? 200 : 404, { "content-type": "application/json" }).end(JSON.stringify(data ?? {}));
+  });
+  t.after(() => {
+    upstream.closeAllConnections();
+    return new Promise((resolve) => upstream.close(resolve));
+  });
+  await new Promise((resolve) => upstream.listen(0, "127.0.0.1", resolve));
+  const address = { url: `http://127.0.0.1:${upstream.address().port}/v1`, token: cliToken, concurrentJobEvents: false };
+  const { baseURL, tempRoot, calls } = await withTestServer(t, {
+    manifest: { ...testManifest(), id: "wgs-extract" },
+    jobServer: { activeAddress: () => address },
+  });
+  const root = path.join(tempRoot, "allowed");
+  const valid = path.join(root, "export.txt");
+  const outside = path.join(tempRoot, "secret.txt");
+  await mkdir(root);
+  await writeFile(valid, "kit");
+  await writeFile(outside, "not an allowed output");
+  allowed = [root];
+  outputs.push({ path: valid, role: "combined_kit", size_bytes: 3 }, { path: outside });
+
+  const endpoint = "/api/next/jobs/export/outputs";
+  assert.equal((await fetch(`${baseURL}${endpoint}`)).status, 401);
+  const { files } = await (await apiFetch(baseURL, endpoint)).json();
+  assert.deepEqual(files.map(({ name, state }) => [name, state]), [["export.txt", "available"], ["secret.txt", "denied"]]);
+  assert.equal(JSON.stringify(files).includes(root), false);
+  const show = (receipt, job = "export") => apiFetch(baseURL, `/api/next/jobs/${job}/outputs/${receipt}/reveal`, {
+    method: "POST", headers: { "content-type": "application/json" },
+  });
+  assert.equal((await show(files[0].receipt, "another")).status, 409);
+  assert.equal((await show(files[1].receipt)).status, 403);
+  assert.equal((await apiFetch(baseURL, "/api/result/open", { body: { path: valid, reveal: true } })).status, 403);
+  assert.equal(calls.runProcess.length, 0);
+  assert.equal((await show(files[0].receipt)).status, 200);
+  assert.equal(calls.runProcess.length, 1);
+  allowed = [];
+  assert.equal((await show(files[0].receipt)).status, 403);
+  allowed = [root];
+  assert.equal((await apiFetch(baseURL, `${endpoint}?path=${encodeURIComponent(outside)}`)).status, 400);
+  assert.deepEqual(await (await apiFetch(baseURL, "/api/next/jobs/export/provenance")).json(),
+    { provenance: { version: "fixture-version" } });
+
+  await writeFile(valid, "different contents");
+  assert.equal((await show(files[0].receipt)).status, 409);
+  await unlink(valid);
+  assert.equal((await show(files[0].receipt)).status, 404);
+  if (process.platform !== "win32") {
+    await symlink(outside, valid);
+    assert.equal((await show(files[0].receipt)).status, 403);
+  }
+  saved = false;
+  assert.equal((await show(files[0].receipt)).status, 404);
+  assert.equal(calls.runProcess.length, 1);
+});
+
 test("#1993: Classic is the default and UI preference survives requests without changing consent", async (t) => {
   const manifest = { ...testManifest(), id: "wgs-extract" };
   const { baseURL, tempRoot, context } = await withTestServer(t, { manifest });
