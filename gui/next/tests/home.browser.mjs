@@ -103,7 +103,7 @@ async function realFixture(t, { withResult = false } = {}) {
   if (withResult) {
     const resultId = "e".repeat(64);
     Object.assign(people[0].files[0], {
-      readiness: { index: "present", coordinate_sorted: true }, build: "hg38", result_ids: [resultId],
+      readiness: { index: "present", coordinate_sorted: true }, build: "hg38", result_ids: [resultId], folder: "cram",
     });
     unassigned.push({
       id: resultId, name: "calls.vcf.gz", kind: "VCF", size_bytes: 4096,
@@ -317,7 +317,7 @@ test("Add files browses behind the loopback opt-in and returns to the selected p
   await page.getByRole("table").getByText("new.vcf", { exact: true }).waitFor();
 });
 
-test("Library rows show results, sources and readiness across groups (#1994)", { timeout: 45_000 }, async (t) => {
+test("Library rows show results, sources, subfolders and readiness across groups (#1994)", { timeout: 45_000 }, async (t) => {
   const { discovery } = await realFixture(t, { withResult: true });
   const url = await startPreview(t, ["--api", "real", "--server-json", discovery]);
   const browser = await openBrowser(t);
@@ -329,6 +329,7 @@ test("Library rows show results, sources and readiness across groups (#1994)", {
   await source.getByText("Index present", { exact: true }).waitFor();
   await source.getByText("Coordinate sort declared", { exact: true }).waitFor();
   await source.getByText("hg38", { exact: true }).waitFor();
+  await source.getByText("In cram/", { exact: true }).waitFor();
   await result.getByText("Derived from: fixture.cram", { exact: true }).waitFor();
   await result.getByText("Index missing", { exact: true }).waitFor();
   assert.equal(await page.evaluate(() => document.documentElement.scrollWidth), 390);

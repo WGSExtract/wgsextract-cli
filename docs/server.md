@@ -349,7 +349,15 @@ the next server replaces it on startup.
 
 `GET /v1/library` returns `people`, `unassigned`, `unlisted`, `truncated` and
 an opaque `version`. A person has `id`, `name`, `files` and an optional `note`.
-By default the containing folder is the sample; an enclosing folder with `wgsextract.sample.toml` groups
+By default a file belongs to its nearest folder, up to the allowed folder, that
+isn't a category folder: folders named for file types, DNA-test vendors,
+processing or provenance (for example `cram`, `vcf`, `microarray`, `vep_output`,
+`other`, `*_out`, `work_*`, `original-*`, dates and UUIDs) are skipped, so
+`ladan/cram/ladan.cram` belongs to `ladan`. The person's name is tidied from
+that folder (`ken-mcdonald` becomes `Ken McDonald`; mixed-case names keep their
+case). When every candidate is a category folder, the containing folder is used
+as written. A file below the person folder has a `folder` field with that
+subfolder path. An enclosing folder with `wgsextract.sample.toml` groups
 its descendants, until another workspace is found. IDs are opaque and stable
 while the folder or file stays at the same path.
 

@@ -120,6 +120,7 @@ class LibraryFile(LibraryFileRequired, total=False):
     depth: float
     sex: str
     location: str
+    folder: str
     readiness: LibraryReadiness
     source_ids: list[str]
     result_ids: list[str]

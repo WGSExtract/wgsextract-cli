@@ -26,6 +26,7 @@
       <td class="file">
         <span class="tag">{file.tag}</span>
         <span class="filename">{file.name}</span>
+        {#if file.folder}<small class="file-detail">{text.inFolder(file.folder)}</small>{/if}
         {#if sources}<small class="file-detail">{text.derivedFrom(sources)}</small>{/if}
         {#if results}<small class="file-detail">{text.derivedResults(results)}</small>{/if}
       </td>

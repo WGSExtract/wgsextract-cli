@@ -1,4 +1,4 @@
-"""Library readiness, lineage, and file visibility over the HTTP API."""
+"""Library grouping, readiness, lineage, and file visibility over the HTTP API."""
 
 import gzip
 import os
@@ -20,6 +20,7 @@ from tests.test_server_contracts import validate
 from tests.test_server_library import _choice, _inventory
 from tests.test_server_library import client as client
 from wgsextract_cli.core.artifact_facts import read_header
+from wgsextract_cli.core.sample_workspace import SampleWorkspace
 from wgsextract_cli.core.utils import run_command
 
 pytestmark = pytest.mark.shared_fake_data
@@ -371,3 +372,61 @@ def test_2045_unterminated_gzip_name_stops_at_the_header_budget(tmp_path: Path) 
                 stop.set()
     finally:
         writer.join(timeout=30)
+
+
+def test_1994_category_subfolders_are_not_people(client: Client, work: Path) -> None:
+    # Owner review of #2009: cram/, vcf/, microarray/ and *_out/work_* became people.
+    people_root = work / "people"
+    for relative in (
+        "ken-mcdonald/microarray/genome_ken_v5_Full.zip",
+        "ken-mcdonald/person.1.fastq.gz",
+        "ken-mcdonald/person-aligned.cram",
+        "ladan/cram/ladan.cram",
+        "ladan/vcf/ladan.sv.vcf.gz",
+        "ladan/ladan_comprehensive_out/work_sv_ladan/chain_annotated.vcf.gz",
+        "ladan/ladan_comprehensive_out/chain_annotated.vcf.gz",
+        "Mahyar_McDonald/other/original-nucleus-vcf/sample.vcf",
+        "Lane Smith/a.vcf.gz",
+        "123456/cram/kit.cram",
+        "123456/vcf/kit.vcf.gz",
+        "201203/cram/kit.cram",
+        "nura/2024-09-08/nura.g.vcf.gz",
+        "nura/cram/nura.cram",
+        "nura/vcf/nura.vcf.gz",
+        "loose.bam",
+    ):
+        (people_root / relative).parent.mkdir(parents=True, exist_ok=True)
+        (people_root / relative).touch()
+    # A workspace in a category folder still belongs to the person above it.
+    cram = people_root / "nura/cram/nura.cram"
+    SampleWorkspace(cram.parent).record(
+        "build", cram, "hg38", method="fixture", confidence="high"
+    )
+
+    files = {
+        person["name"]: [(f.get("folder", ""), f["name"]) for f in person["files"]]
+        for person in _inventory(client)["people"]
+    }
+    assert files == {
+        "Ken McDonald": [
+            ("", "person-aligned.cram"),
+            ("", "person.1.fastq.gz"),
+            ("microarray", "genome_ken_v5_Full.zip"),
+        ],
+        "Ladan": [
+            ("cram", "ladan.cram"),
+            ("ladan_comprehensive_out", "chain_annotated.vcf.gz"),
+            ("ladan_comprehensive_out/work_sv_ladan", "chain_annotated.vcf.gz"),
+            ("vcf", "ladan.sv.vcf.gz"),
+        ],
+        "Mahyar McDonald": [("other/original-nucleus-vcf", "sample.vcf")],
+        "Lane Smith": [("", "a.vcf.gz")],
+        "123456": [("cram", "kit.cram"), ("vcf", "kit.vcf.gz")],
+        "201203": [("cram", "kit.cram")],
+        "Nura": [
+            ("cram", "nura.cram"),
+            ("2024-09-08", "nura.g.vcf.gz"),
+            ("vcf", "nura.vcf.gz"),
+        ],
+        "people": [("", "loose.bam")],
+    }
