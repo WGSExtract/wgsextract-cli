@@ -29,7 +29,7 @@ export function createJobsStore(api: JobsApi) {
   let tracking = false;
   let revision = 0;
 
-  function recordStep(id: string, progress: Job["progress"], observedAt: number) {
+  function recordStep(id: string, progress: ProgressUpdate | undefined, observedAt: number) {
     const history = steps.get(id) ?? [];
     const next = rememberStep(history, progress, observedAt);
     if (next !== history) steps.set(id, next);
@@ -41,7 +41,11 @@ export function createJobsStore(api: JobsApi) {
     void api.follow(id, stream.signal, (event) => {
       if (stream.signal.aborted) return;
       if (event.type === "progress") {
-        if (event.progress.seq !== undefined) last.set(id, event.progress.seq);
+        const seq = event.progress.seq;
+        if (seq !== undefined) {
+          if (seq <= (last.get(id) ?? -1)) return;
+          last.set(id, seq);
+        }
         updates.set(id, event.progress);
         recordStep(id, event.progress, ++revision);
       } else if (event.status !== "running" && event.status !== "queued") {

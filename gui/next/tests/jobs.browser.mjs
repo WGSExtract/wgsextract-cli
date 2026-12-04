@@ -161,6 +161,54 @@ test("#2053: the Jobs timeline keeps later polled steps and ignores a slow stale
   ]);
 });
 
+test("Jobs reorders a snapshot-seeded step on replay and ignores repeated events on reconnect", { timeout: 30_000 }, async (t) => {
+  const { page, url } = await openBrowser(t);
+  const job = { id: "realign-replay", op: "realign", status: "running", created: "2026-01-01", output_count: 0 };
+  let progress = { step: "align", step_status: "running" };
+  let reconnect = false;
+  const replay = Promise.withResolvers();
+  t.after(() => replay.resolve());
+  const frame = (id, step, status) =>
+    `id: ${id}\nevent: progress\ndata: ${JSON.stringify({ step, step_status: status })}\n\n`;
+  const extractStarted = frame(3, "extract", "running");
+  const events = "**/v1/jobs/realign-replay/events";
+  await page.route("**/v1/jobs?detail=1", (route) => route.fulfill({ json: { jobs: [{ ...job, progress }] } }));
+  await page.route(events, (route) => {
+    if (!reconnect) return route.fulfill({ contentType: "text/event-stream", body: "" });
+    progress = { step: "index", step_status: "succeeded" };
+    return route.fulfill({
+      contentType: "text/event-stream",
+      body: extractStarted + frame(10, "index", "running") + frame(11, "index", "succeeded"),
+    });
+  });
+  await page.route(events, async (route) => {
+    await replay.promise;
+    progress = { step: "index", step_status: "running" };
+    return route.fulfill({
+      contentType: "text/event-stream",
+      body: extractStarted + frame(4, "extract", "succeeded") + frame(7, "align", "running") +
+        frame(8, "align", "succeeded") + frame(10, "index", "running"),
+    });
+  }, { times: 1 });
+  await page.goto(`${url}/next/#jobs`);
+  const steps = page.getByRole("list", { name: "Reported steps for Realign genome" }).getByRole("listitem");
+  await steps.filter({ hasText: "Align reads · Started" }).waitFor();
+  replay.resolve();
+  await steps.filter({ hasText: "Index alignment · Started" }).waitFor();
+  assert.deepEqual((await steps.allTextContents()).map((line) => line.trim()), [
+    "Extract reads · Done", "Align reads · Done", "Index alignment · Started",
+  ]);
+
+  await page.getByRole("link", { name: "Review states" }).click();
+  await steps.first().waitFor({ state: "hidden" });
+  reconnect = true;
+  await page.getByRole("navigation").getByRole("link", { name: /^Jobs/ }).click();
+  await steps.filter({ hasText: "Index alignment · Done" }).waitFor();
+  assert.deepEqual((await steps.allTextContents()).map((line) => line.trim()), [
+    "Extract reads · Done", "Align reads · Done", "Index alignment · Done",
+  ]);
+});
+
 test("#2053: a rejected resend permits another folder with the same ID and keeps the original in History", { timeout: 30_000 }, async (t) => {
   const { page, url } = await openBrowser(t);
   const original = {
