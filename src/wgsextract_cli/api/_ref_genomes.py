@@ -150,16 +150,14 @@ class RefVerifyParams(Params):
 
 @dataclass(frozen=True, kw_only=True)
 class RefLibraryParams(_InLibrary, Params):
-    """Install a catalog genome into the library's ``genomes`` folder, trying
-    each mirror that hosts it."""
+    """Install a catalog genome, falling back to mirrors."""
 
     COMMAND = "ref library"
 
     install: str | None = param(
         None,
-        help="Non-interactively install a genome by its code (e.g., hs38) or "
-        "index (e.g., 9).",
-        doc="The genome's catalog code (e.g. hs38) or 1-based index (required).",
+        help="Install by catalog code (e.g. hs38) or 1-based index.",
+        doc="Catalog code or 1-based index (required).",
     )
     ref: Path | None = ref_param()
 
@@ -199,7 +197,7 @@ class RefLibraryListParams(_ConfiguredLibrary):
     ref: Path | None = _library_ref_param()
     remote_sizes: bool = param(
         False,
-        help="Look up download sizes online (cached 30 days; at most ~8 s).",
+        help="Look up download sizes online (cached 30 days).",
         flags=("--remote-sizes",),
         action="store_true",
         doc="Look up the download size of each genome whose size isn't cached "
@@ -210,7 +208,7 @@ class RefLibraryListParams(_ConfiguredLibrary):
     catalog_only: bool = param(
         False,
         action="store_true",
-        doc="List the shipped catalog without reading a local library.",
+        help="List the shipped catalog, not local inventory.",
     )
 
     def __post_init__(self) -> None:
@@ -240,7 +238,7 @@ class RefLibraryDeleteParams(_ConfiguredLibrary):
 
     genome: str | None = param(
         None,
-        help="Delete a catalog genome (code or file name) and its indexes.",
+        help="Delete a genome and indexes by code or file name.",
         flags=("--delete",),
         metavar="GENOME",
         dest="delete",
@@ -250,6 +248,7 @@ class RefLibraryDeleteParams(_ConfiguredLibrary):
     ref: Path | None = _library_ref_param()
     expected: str | None = param(
         None,
+        help="Require a matching catalog removal token.",
         doc="Removal token from this genome's ref/library-list entry. Required with "
         "server.allow_reference_removal; invalidated if the entry or active library changes.",
     )
@@ -266,9 +265,8 @@ class RefLibraryDeleteParams(_ConfiguredLibrary):
 def _status_ref_param() -> Any:
     return param(
         None,
-        doc="Reference library folder, or a FASTA in it (default: config "
-        "reference_library, else reference_fasta's library, else the "
-        "default library).",
+        doc="Reference library folder or its FASTA. Defaults: reference_library, "
+        "then reference_fasta's library, then the default library.",
         flags=("--ref",),
         path="file_or_directory",
         shared=True,
@@ -279,8 +277,7 @@ def _mygenomes_library_param(help: str) -> Any:
     return param(
         None,
         help=help,
-        doc="My Genomes library folder for the test genome (default: config "
-        "mygenomes_library, else mygenomes/ in the users workspace).",
+        doc="Test genome library (config: mygenomes_library, else workspace mygenomes/).",
         path="directory",
         hidden_flags=("--dataset-library", "--genome-library"),
         former_names=("dataset_library",),
@@ -289,28 +286,27 @@ def _mygenomes_library_param(help: str) -> Any:
 
 @dataclass(frozen=True, kw_only=True)
 class RefStatusParams(Params):
-    """What the reference library holds, as the result's ``details``: genomes
-    and their indexes, annotation data, gene maps, VEP cache, PharmCAT,
-    ploidy and mappability files, and the test genome."""
+    """Report genomes, indexes, annotation assets and the test genome in
+    result ``details``. See docs/reference-genomes.md."""
 
     COMMAND = "ref status"
 
     ref: Path | None = _status_ref_param()
     input: Path | None = optional_input_param(
-        "A BAM/CRAM or VCF whose build picks the annotation files to report."
+        "BAM/CRAM or VCF that selects the annotation build."
     )
     mygenomes_library: Path | None = _mygenomes_library_param(
-        "My Genomes library folder used for the test genome status."
+        "Test genome's My Genomes library folder."
     )
     annotation_vcf: Path | None = param(
         None,
-        help="Custom annotation VCF path to include in readiness checks.",
+        help="Custom annotation VCF to check.",
         path="file",
     )
     inventory_only: bool = param(
         False,
         action="store_true",
-        doc="Read local genome and annotation metadata without opening or verifying FASTAs.",
+        help="Read local metadata without opening FASTAs.",
     )
 
     def implied_paths(self) -> Iterator[tuple[str, Path]]:

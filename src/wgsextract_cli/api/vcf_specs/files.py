@@ -80,25 +80,20 @@ class VcfUnindexParams(_VcfFileParams):
 
 @dataclass(frozen=True, kw_only=True)
 class VcfBgzfParams(_VcfFileParams):
-    """Recompress a gzip (not BGZF) or uncompressed VCF as BGZF, which most
-    tools need, and index it. Only the compression changes: ``bgzip`` keeps
-    every byte of the VCF. Written under the input's name (plus ``.gz``) in
-    the output folder, or ``<stem>_bgzf.vcf.gz`` where that would be the
-    input; the input is never changed. A BGZF VCF or a BCF is refused."""
+    """BGZF-compress and index a plain or gzip VCF without changing its
+    contents or replacing the input. Rejects BGZF and BCF inputs."""
 
     COMMAND = "vcf bgzf"
 
     vcf_input: Path | None = _vcf_input_param(SHARED_CLI_HELP["arg_vcf_input"])
     output: Path | None = param(
         None,
-        help="BGZF VCF to write (default: <outdir>/<input name>, .gz added).",
-        doc="BGZF VCF to write (default: the input's name in ``outdir``, with "
-        "``.gz`` added to an uncompressed one); never the input itself.",
+        help="Destination (default: input name in --outdir, adding .gz as needed).",
         path="file",
     )
     new_copy: bool = param(
         False,
-        help="For a small plain VCF: create a new adjacent BGZF copy and index, without replacing anything.",
+        help="Write a .gz copy and index beside a plain VCF (up to 16 MiB); never overwrite.",
         action="store_true",
     )
 

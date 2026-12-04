@@ -192,31 +192,22 @@ class QcContaminationParams(Params):
 class RelateParams(Params):
     """Sex, relatedness and continental ancestry with somalier.
 
-    Each BAM, CRAM or VCF is sketched at ~17,800 common SNPs (``somalier
-    extract``; the sketches are kept in ``<outdir>/somalier/`` and can be given
-    again as inputs, so a relative's kit can be compared later without its
-    BAM). The sketches are then compared pairwise (``somalier relate``) and,
-    when the 1000 Genomes sketches are installed (``ref somalier --install``),
-    placed in a superpopulation (``somalier ancestry``). Writes
-    ``relate.samples`` and ``relate.pairs`` tables (TSV or Parquet) and
-    somalier's HTML reports. Warns when the inferred sex disagrees with the
-    sample's recorded sex, when two inputs are one person, and, with ``ped``,
-    when a pair isn't related as the pedigree says (a swapped file). somalier
-    is optional (``pixi install -e somalier``) and unavailable on Windows."""
+    Requires optional somalier (Linux/macOS) and sites from
+    ``ref somalier --install`` or ``--sites``. See docs/relate.md for
+    sketch reuse, output tables and sample-swap checks."""
 
     COMMAND = "qc relate"
 
     inputs: tuple[Path, ...] = param(
-        help="BAM, CRAM or VCF files, or .somalier sketches from an earlier run.",
+        help="BAMs, CRAMs, VCFs or saved .somalier sketches.",
         metavar="FILE",
         path="file",
         positional=True,
         required_message="qc relate needs at least one input file.",
-        doc="BAM, CRAM or VCF files, or .somalier sketches from an earlier run.",
     )
     require_pair: bool = param(
         False,
-        help="Require at least two samples, which may be in one joint VCF.",
+        help="Require two or more samples; a joint VCF can supply both.",
         action="store_true",
     )
     ref: Path | None = ref_param()
@@ -224,14 +215,12 @@ class RelateParams(Params):
     threads: int | None = threads_param()
     sites: Path | None = param(
         None,
-        help="Sites VCF to genotype instead of somalier's own for the input's "
-        "build (default: from 'ref somalier --install').",
+        help="Sites VCF to genotype (default: from 'ref somalier --install').",
         path="file",
     )
     ped: Path | None = param(
         None,
-        help="PED/FAM file of the expected relationships and sexes; pairs or "
-        "sexes that disagree are flagged as possible sample swaps.",
+        help="PED/FAM file to check expected kinship and sex.",
         path="file",
     )
     pedigree_records: tuple[str, ...] = param(
@@ -239,19 +228,18 @@ class RelateParams(Params):
         flags=("--pedigree-record",),
         action="append",
         metavar="INPUT,FATHER,MOTHER,SEX",
-        help="Expected family records instead of --ped. Use one-based FILE "
-        "positions (one sample per file); use 0 for unknown parents or sex, "
-        "1 for male sex and 2 for female sex. Repeat for each known input.",
+        help="Repeatable alternative to --ped. Use 1-based FILE positions "
+        "(one sample per file), 0 for unknown parents or sex, 1 for male "
+        "and 2 for female.",
     )
     ancestry: bool | None = param(
         None,
-        help="Predict the 1000 Genomes superpopulation (default: when 'ref "
-        "somalier --install' has installed the labelled sketches).",
+        help="Predict superpopulation (auto with installed 1000 Genomes sketches).",
         action="boolean_optional",
     )
     table_format: str = param(
         "tsv",
-        help="Table format: tsv, or parquet (needs pyarrow) (default: tsv)",
+        help="Table format; Parquet needs pyarrow.",
         flags=("--format",),
         choices=FORMATS,
         cli_type=table_format_type(),

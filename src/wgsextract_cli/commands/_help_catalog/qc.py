@@ -29,9 +29,8 @@ ENTRIES: dict[str, CommandHelp] = {
         f"wgsextract qc vcf {_VCF_IN}",
     ),
     "qc relate": _h(
-        "relate.samples.tsv (sex, superpopulation), relate.pairs.tsv "
-        "(relatedness), relate.html and the sketches in somalier/, in --outdir, "
-        "else beside the first input.",
+        "relate.samples.tsv, relate.pairs.tsv, HTML and somalier/ sketches. "
+        "See docs/relate.md.",
         "wgsextract qc relate me.cram",
         "wgsextract qc relate child.cram mother.cram father.cram --ped trio.ped",
         "wgsextract qc relate me.cram somalier/cousin.somalier --no-ancestry",

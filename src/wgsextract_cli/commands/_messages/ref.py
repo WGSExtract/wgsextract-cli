@@ -8,7 +8,7 @@ CLI_HELP = {
     "cmd_ref-verify": "Ensure your reference genome file isn't corrupted and has all the necessary companion files (indexes, dicts).",
     "cmd_ref-count-ns": "Calculate the percentage of 'N' (unknown) bases in a genome. Useful for understanding the 'mappability' of different reference builds.",
     "cmd_ref-gene-map": "Download or delete hg19/hg38 gene maps. They enable VCF filters by gene name and supply RefSeq transcript and exon models to the genome viewer and info gene.",
-    "cmd_ref-library": "Opens the interactive reference manager to help you organize and download genomic data.",
+    "cmd_ref-library": "Manage catalog reference genomes. See docs/reference-genomes.md.",
 }
 
 LOG_MESSAGES = {
