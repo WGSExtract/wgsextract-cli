@@ -6,7 +6,7 @@
   import { readReferences } from "../references/api.ts";
 
   let { label, mode, disabled, reference = false, formats, choose }: {
-    label: string; mode: "file" | "folder" | "output"; disabled: boolean;
+    label: string; mode: "file" | "folder" | "file-or-folder" | "output"; disabled: boolean;
     reference?: boolean; formats: readonly string[]; choose: (path: string) => void;
   } = $props();
   let dialog: HTMLDialogElement;
@@ -19,7 +19,7 @@
   let error = $state("");
   let name = $state("");
   const entries = $derived((listing?.entries ?? []).filter(({ kind, name }) => kind === "directory"
-    || (mode === "file" && (reference ? /\.(?:fa|fasta|fna)(?:\.gz)?$/i.test(name)
+    || ((mode === "file" || mode === "file-or-folder") && (reference ? /\.(?:fa|fasta|fna)(?:\.gz)?$/i.test(name)
       : !formats.length || formats.includes(kind.toUpperCase())))));
   const validName = $derived(Boolean(name.trim()) && name !== "." && name !== ".." && !/[\\/:*?"<>|\p{Cc}]/u.test(name));
 
@@ -140,7 +140,7 @@
       <div class="destination">
         {#if mode === "output"}<label>File name <input class="tool-input" bind:value={name} /></label>{/if}
         <button type="button" class="primary" disabled={mode === "output" && !validName}
-          onclick={() => listing?.folder && useFolder(listing.folder)}>{mode === "folder" ? "Use this folder" : "Use this file name"}</button>
+          onclick={() => listing?.folder && useFolder(listing.folder)}>{mode === "output" ? "Use this file name" : "Use this folder"}</button>
       </div>
     {/if}
   {/if}

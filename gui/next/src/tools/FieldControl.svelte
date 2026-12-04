@@ -1,7 +1,7 @@
 <script lang="ts">
   import PathPicker from "./PathPicker.svelte";
   import { sourceFormats } from "./context.ts";
-  import { fieldType, pathField, pickerMode, type Draft, type Field } from "./schema.ts";
+  import { fieldType, pathField, pathPicker, type Draft, type Field } from "./schema.ts";
   let { field, op, value, error, disabled, update }: {
     field: Field; op: string; value?: Draft; error?: string; disabled: boolean; update: (value: Draft) => void;
   } = $props();
@@ -64,7 +64,7 @@
     <p id={id}>This input type is not supported by this version of the desktop app.</p>
   {/if}
     {#if pathField(field)}
-      <PathPicker label={field.label} mode={pickerMode(field)} reference={["ref", "input_ref"].includes(field.name)}
+      <PathPicker label={field.label} {...pathPicker(op, field)}
         formats={sourceFormats(op, field.name)} disabled={disabled || (type === "array" && lines.length >= (schema.maxItems ?? Infinity))} {choose} />
     {/if}
     {#if error}<small class="error" id={`${id}-error`}>{error}</small>{/if}

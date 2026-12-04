@@ -19,6 +19,7 @@ export interface FieldSchema {
   "x-ui-label"?: string;
   "x-ui-label-key"?: string;
   "x-ui-help-key"?: string;
+  "x-ui-path-kind"?: "file" | "directory" | "file_or_directory";
 }
 
 export interface InputSchema {
@@ -45,10 +46,15 @@ export function pathField(field: Field) {
   return field.schema.format === "path" || field.schema.items?.format === "path";
 }
 
-export function pickerMode(field: Field): "file" | "folder" | "output" {
-  if (/^(?:outdir|workspace|results|.*_(?:dir|folder))$/.test(field.name)) return "folder";
-  if (/^output(?:_file)?$/.test(field.name)) return "output";
-  return "file";
+export function pathPicker(op: string, field: Field) {
+  const declared = field.schema["x-ui-path-kind"] ?? field.schema.items?.["x-ui-path-kind"];
+  const folder = declared === "directory" || (!declared && (
+    /^(?:directory|outdir|workspace|results|.*_(?:dir|folder))$/.test(field.name)
+    || (op === "vcf/callability" && field.name === "ref")
+  ));
+  const mode = folder ? "folder" : /^output(?:_file)?$/.test(field.name) ? "output"
+    : declared === "file_or_directory" ? "file-or-folder" : "file";
+  return { mode, reference: !folder && ["ref", "input_ref"].includes(field.name) } as const;
 }
 
 export function groupedFields(schema: InputSchema) {

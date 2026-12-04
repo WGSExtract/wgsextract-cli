@@ -112,6 +112,9 @@
     {:else}<p>No sections were reported.</p>{/if}
     {#if section}
       <h4 tabindex="-1" bind:this={sectionHeading}>{humanKey(selected)}</h4>
+      {#if section.disclaimer}
+        <p class="notice">{formatValue(section.disclaimer)}</p>
+      {/if}
       {#each Object.entries(section).filter(([key]) => !["path", "sample", "generated", "disclaimer"].includes(key)) as [key, value] (key)}
         <div class="finding"><strong>{humanKey(key)}</strong>
           {#if Array.isArray(value)}

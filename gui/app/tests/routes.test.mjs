@@ -387,6 +387,41 @@ test("#1992: tool readers reject naked paths, the wrong job, and a changed saved
   assert.equal((await apiFetch(baseURL, reader)).status, 409);
 });
 
+test("#2062: a tool reader follows the recorded output-directory link only while its target matches", async (t) => {
+  const temp = await mkdtemp(path.join(tmpdir(), "tool-reader-link-"));
+  t.after(() => rm(temp, { recursive: true, force: true }));
+  const root = await realpath(temp);
+  const saved = path.join(root, "saved");
+  const replacement = path.join(root, "replacement");
+  const alias = path.join(root, "chosen");
+  const name = "fixture_personal_report.json";
+  const canonical = path.join(saved, name);
+  const bytes = "{}";
+  await mkdir(saved);
+  await mkdir(replacement);
+  await writeFile(canonical, bytes);
+  await writeFile(path.join(replacement, name), bytes);
+  const linkType = process.platform === "win32" ? "junction" : "dir";
+  await symlink(saved, alias, linkType);
+  const { baseURL } = await bridgeServer(t, (request, response) => {
+    const url = new URL(request.url, "http://localhost");
+    const body = url.pathname === "/v1" ? { allowed_paths: [root] } : url.pathname === "/v1/report" ? {
+      sample: { name: url.searchParams.get("path") === canonical ? "Original sample" : "Unexpected file" },
+    } : {
+      id: "saved-report", op: "report", status: "succeeded", result: { outputs: [{
+        path: path.join(alias, name), canonical_path: canonical, exists: true,
+        role: "report_json", size_bytes: bytes.length,
+      }] },
+    };
+    response.writeHead(200, { "content-type": "application/json" }).end(JSON.stringify(body));
+  });
+  const reader = "/v1/jobs/saved-report/report";
+  assert.deepEqual(await (await apiFetch(baseURL, reader)).json(), { sample: { name: "Original sample" } });
+  await unlink(alias);
+  await symlink(replacement, alias, linkType);
+  assert.equal((await apiFetch(baseURL, reader)).status, 403);
+});
+
 test("#2053: the desktop forwards only the authenticated alternate-output route and keeps its job ID", async (t) => {
   const { baseURL } = await bridgeServer(t, async (request, response) => {
     const url = new URL(request.url, "http://localhost");

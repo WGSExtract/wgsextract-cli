@@ -117,6 +117,35 @@ test("#2062: a saved variant job opens its existing reader instead of starting a
   await page.getByRole("cell", { name: "rs2062" }).waitFor();
 });
 
+test("#2062: report section disclaimers precede their findings", { timeout: 30_000 }, async (t) => {
+  const { page, url } = await openBrowser(t);
+  const endpoint = "**/v1/jobs/health-report";
+  const reportDisclaimer = "Technical results are not a diagnosis.";
+  const sections = {
+    medication_review: { status: "completed", summary: "Medication review available.",
+      disclaimer: "Never start, stop, or change medication without professional review.", findings: ["Example medication result."] },
+    research_acmg: { status: "completed", summary: "Research classifications available.",
+      disclaimer: "Automated ACMG classifications are for research only.", findings: ["Example ACMG result."] },
+  };
+  await page.route(endpoint, (route) => route.fulfill({ json: { id: "health-report", op: "report", status: "succeeded" } }));
+  await page.route(`${endpoint}/report?*`, (route) => {
+    const selected = new URL(route.request().url()).searchParams.get("section");
+    const summaries = Object.fromEntries(Object.entries(sections).map(([name, { status, summary }]) => [name, { status, summary }]));
+    return route.fulfill({ json: { disclaimer: reportDisclaimer, ...(selected ? sections[selected] : { sections: summaries }) } });
+  });
+  await page.goto(`${url}/next/#tools/report?op=report&receipt=health-report`);
+  const reader = page.getByRole("region", { name: "Read saved report" });
+  for (const [label, { disclaimer, findings }] of [
+    [/^Medication review/i, sections.medication_review], [/^Research acmg/i, sections.research_acmg],
+  ]) {
+    await reader.getByRole("button", { name: label }).click();
+    await reader.getByText(disclaimer, { exact: true }).waitFor();
+    const contents = await reader.innerText();
+    assert.ok(contents.includes(reportDisclaimer));
+    assert.ok(contents.indexOf(disclaimer) < contents.indexOf(findings[0]));
+  }
+});
+
 test("#1992: a saved export reloads with its person, recorded formats and scoped reveal", { timeout: 30_000 }, async (t) => {
   const { page, url } = await openBrowser(t);
   const source = "/data/Ada/example.vcf.gz";

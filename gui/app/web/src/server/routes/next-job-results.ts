@@ -9,7 +9,7 @@ import { hasLoopbackRequestHost } from "../request-guard.js";
 import { revealResultPath } from "../result-paths.js";
 import type { RequestHandlerContext } from "./context.js";
 
-type FileRecord = {
+export type FileRecord = {
     path: string;
     canonical_path?: string;
     exists?: boolean;
@@ -44,7 +44,7 @@ function inside(root: string, file: string) {
     return relative !== "" && relative !== ".." && !relative.startsWith(`..${path.sep}`) && !path.isAbsolute(relative);
 }
 
-function localAbsolute(file: unknown): file is string {
+export function localAbsolute(file: unknown): file is string {
     return typeof file === "string" && path.isAbsolute(file) && !file.includes("\0") &&
         !/^[/\\]{2}/.test(file) && (process.platform !== "win32" || /^[A-Za-z]:[\\/]/.test(file));
 }
@@ -65,7 +65,7 @@ function recordedTime(mtime?: string) {
     return BigInt(millis) * 1_000_000n + BigInt(fraction?.padEnd(6, "0").slice(3) ?? "0") * 1_000n;
 }
 
-async function checkFile(output: FileRecord, roots: string[], requireIdentity = false): Promise<FileCheck> {
+export async function checkFile(output: FileRecord, roots: string[], requireIdentity = false): Promise<FileCheck> {
     const file = output.path;
     // Older receipts can reveal an unchanged canonical path, never a new symlink target.
     const expected = output.canonical_path ?? file;

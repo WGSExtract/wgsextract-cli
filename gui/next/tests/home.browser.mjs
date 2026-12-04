@@ -93,6 +93,37 @@ async function openBrowser(t) {
   return browser;
 }
 
+test("#2062: directory parameters use the allowed folder picker, even for reference data", { timeout: 30_000 }, async (t) => {
+  const url = await startPreview(t);
+  const browser = await openBrowser(t);
+  const page = await browser.newPage();
+  await page.route("**/v1/browse?*", (route) => {
+    const root = new URL(route.request().url()).searchParams.get("root");
+    const folder = { root: "fixture", path: "", name: "Allowed", kind: "directory", absolute: "/fixture/allowed" };
+    return route.fulfill({ json: root ? {
+      folder: folder.absolute, entries: [{ ...folder, kind: "BAM", name: "reads.bam", path: "reads.bam" }],
+    } : { entries: [folder] } });
+  });
+  for (const [slug, op, field, label] of [
+    ["batch-file", "analyze/batch-gen", "directory", "Directory"],
+    ["callability", "vcf/callability", "ref", "Reference library"],
+  ]) {
+    await page.route(`**/v1/ops/${op}`, (route) => route.fulfill({ json: { op, params: {
+      properties: { [field]: { type: "string", format: "path", "x-ui-label": label, "x-ui-path-kind": "directory" } },
+      required: [field],
+    } } }));
+    await page.goto(`${url}/next/#tools/${slug}`);
+    await page.getByRole("button", { name: `Browse for ${label}`, exact: true }).click();
+    const picker = page.getByRole("dialog");
+    assert.equal(await picker.getByRole("button", { name: "Installed references" }).count(), 0);
+    await picker.getByRole("button", { name: "Allowed", exact: true }).click();
+    await picker.getByRole("button", { name: "Use this folder" }).waitFor();
+    assert.equal(await picker.getByRole("button", { name: "reads.bam" }).count(), 0);
+    await picker.getByRole("button", { name: "Use this folder" }).click();
+    assert.equal(await page.getByRole("textbox", { name: label, exact: true }).inputValue(), "/fixture/allowed");
+  }
+});
+
 async function realFixture(t, { withResult = false, batch = false, overlapping = false } = {}) {
   const token = randomBytes(32).toString("hex");
   const password = randomBytes(32).toString("hex");
