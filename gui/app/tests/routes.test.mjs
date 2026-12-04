@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import { EventEmitter, once } from "node:events";
-import { cp, mkdir, mkdtemp, readFile, rename, rm, symlink, unlink, writeFile } from "node:fs/promises";
+import { cp, mkdir, mkdtemp, readFile, realpath, rename, rm, symlink, unlink, utimes, writeFile } from "node:fs/promises";
 import { createServer, request as httpRequest } from "node:http";
 import { connect } from "node:net";
 import { tmpdir } from "node:os";
@@ -211,14 +211,16 @@ test("#2000: passive Next Jobs reads require a token and serialize Stop with sna
 
 test("#1992: Next reveals only current files in a saved job's allowed output receipt", async (t) => {
   const outputs = [];
+  const inputs = [];
   const cliToken = "example-cli-result-token";
   let allowed = [];
   let saved = true;
   const upstream = createServer((request, response) => {
     const url = new URL(request.url, "http://localhost");
-    const result = { outputs, ...(url.searchParams.get("full") === "1" ? { provenance: { version: "fixture-version" } } : {}) };
+    const result = { inputs, outputs, ...(url.searchParams.get("full") === "1" ? { provenance: { version: "fixture-version" } } : {}) };
     const id = /^\/v1\/jobs\/(export|another)$/.exec(url.pathname)?.[1];
-    const data = url.pathname === "/v1" ? { allowed_paths: allowed } : saved && id ? { id, status: "succeeded", result } : undefined;
+    const data = url.pathname === "/v1" ? { allowed_paths: allowed } : saved && id
+      ? { id, op: "microarray", status: "succeeded", result } : undefined;
     if (request.headers.authorization !== `Bearer ${cliToken}`) return response.writeHead(401).end();
     response.writeHead(data ? 200 : 404, { "content-type": "application/json" }).end(JSON.stringify(data ?? {}));
   });
@@ -232,23 +234,35 @@ test("#1992: Next reveals only current files in a saved job's allowed output rec
     manifest: { ...testManifest(), id: "wgs-extract" },
     jobServer: { activeAddress: () => address },
   });
-  const root = path.join(tempRoot, "allowed");
+  const root = path.join(await realpath(tempRoot), "allowed");
   const valid = path.join(root, "export.txt");
   const outside = path.join(tempRoot, "secret.txt");
   const notSaved = path.join(root, "not-saved.txt");
+  const source = path.join(root, "source.vcf");
+  const alias = path.join(tempRoot, "alias");
   await mkdir(root);
+  await symlink(root, alias, process.platform === "win32" ? "junction" : "dir");
   await writeFile(valid, "kit");
   await writeFile(outside, "not an allowed output");
   await writeFile(notSaved, "created after the job ran");
+  await writeFile(source, "data");
+  const savedTime = new Date("2026-01-01T10:00:00Z");
+  await utimes(source, savedTime, savedTime);
   allowed = [root];
-  outputs.push({ path: valid, role: "combined_kit", exists: true, size_bytes: 3 }, { path: outside }, { path: notSaved, exists: false });
+  inputs.push({ path: source, role: "input", exists: true, size_bytes: 4, mtime: savedTime.toISOString() });
+  outputs.push({ path: path.join(alias, "export.txt"), canonical_path: valid, role: "combined_kit", exists: true, size_bytes: 3 },
+    { path: outside }, { path: notSaved, exists: false });
 
   const endpoint = "/api/next/jobs/export/outputs";
   assert.equal((await fetch(`${baseURL}${endpoint}`)).status, 401);
-  const { files } = await (await apiFetch(baseURL, endpoint)).json();
+  const { files, source: verified } = await (await apiFetch(baseURL, endpoint)).json();
   assert.deepEqual(files.map(({ name, state }) => [name, state]),
     [["export.txt", "available"], ["secret.txt", "denied"], ["not-saved.txt", "not_saved"]]);
   assert.equal(JSON.stringify(files).includes(root), false);
+  assert.equal(verified, source);
+  await writeFile(source, "swap");
+  await utimes(source, new Date("2026-01-01T10:00:01Z"), new Date("2026-01-01T10:00:01Z"));
+  assert.equal((await (await apiFetch(baseURL, endpoint)).json()).source, undefined);
   const show = (receipt, job = "export") => apiFetch(baseURL, `/api/next/jobs/${job}/outputs/${receipt}/reveal`, {
     method: "POST", headers: { "content-type": "application/json" },
   });
@@ -271,7 +285,11 @@ test("#1992: Next reveals only current files in a saved job's allowed output rec
   await unlink(valid);
   assert.equal((await show(files[0].receipt)).status, 404);
   if (process.platform !== "win32") {
-    await symlink(outside, valid);
+    const other = path.join(root, "different");
+    await mkdir(other);
+    await writeFile(path.join(other, "export.txt"), "kit");
+    await unlink(alias);
+    await symlink(other, alias, "dir");
     assert.equal((await show(files[0].receipt)).status, 403);
   }
   saved = false;

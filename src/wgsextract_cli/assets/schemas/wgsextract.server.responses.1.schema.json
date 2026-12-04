@@ -625,6 +625,21 @@
         "truncated"
       ]
     },
+    "LibraryRegistrationIds": {
+      "type": "object",
+      "properties": {
+        "person_id": {
+          "type": "string"
+        },
+        "file_id": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "person_id",
+        "file_id"
+      ]
+    },
     "LibraryRegistration": {
       "type": "object",
       "properties": {
@@ -633,6 +648,10 @@
         },
         "file_id": {
           "type": "string"
+        },
+        "version": {
+          "type": "string",
+          "pattern": "^[a-f0-9]{64}$"
         }
       },
       "required": [

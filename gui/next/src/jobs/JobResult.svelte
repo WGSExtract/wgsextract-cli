@@ -14,18 +14,20 @@
 
   let { id, api, store, people, demo, onConversionChanged, onNewExport }: {
     id: string; api: JobsApi; store: JobsStore; people: Person[]; demo: boolean;
-    onConversionChanged: (id: string) => void; onNewExport: (job: Job, person?: Person) => void;
+    onConversionChanged: (id: string) => void; onNewExport: (job: Job, source?: string, person?: Person) => void;
   } = $props();
   let job = $state<Job>();
   let error = $state<"missing" | "other">();
   let request: AbortController | undefined;
   const diagnostic = $derived(job?.result?.error ?? job?.error);
-  const person = $derived(job ? resultPerson(job, people) : undefined);
+  let source = $state<string>();
+  const person = $derived(job ? resultPerson(job, people, source) : undefined);
   const exportRun = $derived(job?.op === "microarray");
   const newRun = $derived(exportRun ? `#dna-test${person ? `/${encodeURIComponent(person.id)}` : ""}`
     : job && toolHref(job.op));
   const personHref = $derived(person && `#person/${encodeURIComponent(person.id)}`);
   const rerunPending = $derived(store.rerunPending(id));
+  const alternatePending = $derived(store.alternateBlocksRerun(id));
   let busy = $state(false);
   let rerunError = $state("");
   let recovery = $state<ReturnType<typeof recoveryLink>>();
@@ -56,7 +58,7 @@
   });
 
   async function rerun() {
-    if (!job || active(job) || busy || rerunPending || demo) return;
+    if (!job || active(job) || busy || rerunPending || alternatePending || demo) return;
     const target = job.id;
     const attempts = store.rerunIds(target);
     const signal = request?.signal;
@@ -103,7 +105,7 @@
     {#if active(job)}
       <p class="job-muted" role="status">Results appear here when the job finishes.</p>
     {:else if job.result}
-      <ResultFiles {job} {api} {demo} />
+      <ResultFiles {job} {api} {demo} bind:source />
       {#if job.result.warnings?.length}
         <section class="job-section">
           <h2>{text.warnings}</h2>
@@ -133,15 +135,16 @@
     {#if !active(job) && job.lane !== "download" && job.op !== verifyOp}
       <div class="job-row result-actions">
         {#if newRun}
-          <a class="job-button" href={newRun} onclick={() => { if (job && exportRun) onNewExport(job, person); }}>
+          <a class="job-button" href={newRun} onclick={() => { if (job && exportRun) onNewExport(job, source, person); }}>
             {exportRun ? "Make files for another site" : "Set up a new run"}
           </a>
         {/if}
-        {#if !demo && job.kind !== "query"}
-          <button type="button" class="job-button" disabled={busy || rerunPending} onclick={rerun}>{text.startOver}</button>
+        {#if !demo && job.kind !== "query" && job.op !== "ref/library-delete"}
+          <button type="button" class="job-button" disabled={busy || rerunPending || alternatePending} onclick={rerun}>{text.startOver}</button>
         {/if}
       </div>
       {#if rerunPending}<p role="status">Waiting to confirm the new run. Check <a href="#jobs">Jobs</a> before trying again.</p>
+      {:else if alternatePending}<p role="status">Check the alternate output attempt in <a href="#jobs">Jobs</a> before running again.</p>
       {:else if rerunError}<p role="alert">{rerunError} {#if recovery}<a href={recovery.href}>{recovery.label}</a>{/if}</p>{/if}
     {/if}
   {/if}

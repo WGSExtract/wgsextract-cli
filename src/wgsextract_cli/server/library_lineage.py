@@ -13,7 +13,7 @@ from .library_browse import canonical_library_scope
 from .operations import PathGuard
 from .transport import LibraryFile
 
-PathResolver = Callable[[str], str | None]
+PathResolver = Callable[[str, str | None], str | None]
 
 
 def lineage_path_resolver(roots: Iterable[str]) -> PathResolver:
@@ -27,11 +27,13 @@ def lineage_path_resolver(roots: Iterable[str]) -> PathResolver:
         else []
     )
 
-    def resolve(path: str) -> str | None:
+    def resolve(path: str, expected: str | None) -> str | None:
         try:
             if not os.path.isabs(path) or not guard.allows(path):
                 return None
             actual = Path(os.path.realpath(path))
+            if expected is not None and os.path.normpath(expected) != os.fspath(actual):
+                return None
             for root, canonical in apple_roots:
                 if actual.is_relative_to(root):
                     return os.fspath(canonical / actual.relative_to(root))
@@ -63,12 +65,14 @@ def _identity(
     record: Mapping[str, object], resolve: PathResolver
 ) -> LibraryIdentity | None:
     path, size, mtime = (record.get(key) for key in ("path", "size_bytes", "mtime"))
+    expected = record.get("canonical_path")
     if (
         isinstance(path, str)
         and isinstance(size, int)
         and isinstance(mtime, str)
         and record.get("exists") is True
-        and (canonical := resolve(path)) is not None
+        and (expected is None or isinstance(expected, str))
+        and (canonical := resolve(path, expected)) is not None
     ):
         return LibraryIdentity(canonical, size, mtime)
     return None
@@ -131,7 +135,7 @@ def library_results(job: Job, resolve: PathResolver) -> list[LibraryResult]:
                 and edge.get("retained") is not False
                 and isinstance(path := edge.get("path"), str)
                 and isinstance(digest := edge.get("fingerprint"), str)
-                and (canonical := resolve(path)) is not None
+                and (canonical := resolve(path, None)) is not None
                 and (key := (canonical, digest)) in by_edge
             }
             # FASTQ inputs have file records, but aren't typed artifacts.

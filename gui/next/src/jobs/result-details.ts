@@ -14,18 +14,14 @@ export function listedFile(output: JobOutput): SavedOutput {
   };
 }
 
-export function exportSource(job: Job) {
-  const inputs = job.result?.inputs?.filter(({ role }) => role === "input") ?? [];
-  return job.op === "microarray" && inputs.length === 1 ? inputs[0].path : undefined;
-}
-
-export function resultPerson(job: Job, people: readonly Person[]) {
-  const owner = jobOwners(people).get(job.id);
-  const source = exportSource(job);
-  if (!source) return owner;
-  // Only an exact recorded input in the current inventory is evidence of ownership.
+export function resultPerson(job: Job, people: readonly Person[], source?: string) {
+  const owners = jobOwners(people, false);
+  const owner = owners.get(job.id);
+  if (job.op !== "microarray") return owner;
+  // The host checked the saved input identity before returning this path.
+  if (!source) return;
   const matches = people.filter((person) => person.files.some((file) => dnaSourcePath(file) === source));
-  if (matches.length !== 1 || (owner && owner.id !== matches[0].id)) return;
+  if (matches.length !== 1 || (owners.has(job.id) && owner?.id !== matches[0].id)) return;
   return matches[0];
 }
 

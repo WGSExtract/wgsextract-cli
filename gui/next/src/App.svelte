@@ -16,7 +16,6 @@
   import StatesPage from "./jobs/StatesPage.svelte";
   import { statesText } from "./jobs/states.ts";
   import { active, createJobsApi, type Job } from "./jobs/api.ts";
-  import { exportSource } from "./jobs/result-details.ts";
   import { createJobsStore } from "./jobs/store.svelte.ts";
   import { jobsText } from "./jobs/text.ts";
   import ToolsPage from "./tools/ToolsPage.svelte";
@@ -70,8 +69,7 @@
   const dnaSubmissions = new SvelteMap<string, DnaSubmission>();
   const dnaSources = new SvelteMap<string, string>();
 
-  function prepareNewExport(job: Job, person?: Person) {
-    const source = exportSource(job);
+  function prepareNewExport(job: Job, source?: string, person?: Person) {
     if (!source || !localPath(source) || !acceptsDna(source)) return;
     if (person && !person.files.some((file) => dnaSourcePath(file) === source && file.status === "ready")) return;
     dnaSources.set(person ? `dna-test/${encodeURIComponent(person.id)}` : "dna-test", source);

@@ -130,6 +130,7 @@ export function createJobsStore(api: JobsApi) {
   return {
     jobs,
     alternateAttempts,
+    alternateBlocksRerun: (id: string) => alternateAttempts.has(id),
     rerunPending: (id: string) => unconfirmed.has(id),
     rerunIds,
     noteUnconfirmedRerun(id: string, previousAttempts: readonly string[]) {
