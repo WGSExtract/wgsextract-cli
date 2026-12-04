@@ -1,3 +1,6 @@
+default_install_hook_types: [pre-commit, commit-msg]
+default_stages: [pre-commit]
+
 repos:
   - repo: https://github.com/pre-commit/pre-commit-hooks
     rev: v6.0.0
@@ -34,6 +37,12 @@ repos:
       - id: shellcheck
   - repo: local
     hooks:
+      - id: commit-attribution
+        name: reject AI attribution in commit messages
+        entry: python -m scripts.ci_pr_metadata commit-message
+        language: python
+        stages: [commit-msg]
+        always_run: true
       - id: repository-paths
         name: repository artifact and CI test paths
         entry: python -m scripts.ci_repository_paths
