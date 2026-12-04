@@ -911,6 +911,14 @@ running ones and removes the job records, as on stdio.
 Workers use the same config.toml as the server (`--config`). A request
 parameter that is left out takes its setting, as on the CLI.
 
+In the Next desktop app, Settings writes additional folders to
+`server_allowed_paths` and the analysis job limit to `server_max_jobs` in
+the users workspace's `config.toml`. Restart the desktop app to apply these
+changes to an existing listener; until then, it keeps its previous
+permissions and limit. Removing an additional folder does not revoke access
+provided by a built-in root or a different allowed parent, and never deletes
+the folder or its files.
+
 A program that starts the server itself, such as a desktop app, passes
 `--ready-json`. Once the server listens, it prints
 `{"url": ..., "token": ..., "pid": ...}` as one JSON line on stdout, so the

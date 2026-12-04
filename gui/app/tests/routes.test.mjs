@@ -604,7 +604,7 @@ test("#1999: the desktop confirms a reference entry before requesting offline re
   assert.equal((await disconnected.json()).removalAllowed, false);
 });
 
-test("#1992: Next setup and settings share consent and write only the selected TOML fields", async (t) => {
+test("#1992: Next setup cannot install dependencies and settings write only selected TOML fields", async (t) => {
   const manifest = { ...testManifest(), id: "wgs-extract" };
   const control = manifest.pages[0].sections[0].controls[1];
   control.id = "wgs_settings";
@@ -615,14 +615,13 @@ test("#1992: Next setup and settings share consent and write only the selected T
     { id: "temp_directory", kind: "path" },
     { id: "keep_awake", kind: "toggle", value: false },
   );
-  const { baseURL, tempRoot, calls, context } = await withTestServer(t, { manifest }, { fresh: true });
+  const { baseURL, tempRoot, calls } = await withTestServer(t, { manifest }, { fresh: true });
   const config = path.join(tempRoot, "config.toml");
   await mkdir(path.join(tempRoot, "settings"));
   await writeFile(path.join(tempRoot, "settings", "config.toml"), "threads = 4\nkeep_awake = true\n");
   const read = () => apiFetch(baseURL, "/api/next/settings", { body: {} });
   const initial = await (await read()).json();
   assert.equal(initial.network.consent, "pending");
-  assert.equal(initial.setup, "not_run");
   assert.equal(initial.path, config);
   assert.equal(initial.values.keep_awake, true);
   assert.equal(initial.colorTheme, "system");
@@ -630,12 +629,13 @@ test("#1992: Next setup and settings share consent and write only the selected T
   assert.equal((await (await read()).json()).colorTheme, "dark", "Next reads the theme Classic and Next share.");
   const setup = "/api/next/setup/stream";
   const setupRequest = { setupRevision: 0, allowLargeDownload: true };
-  assert.equal((await apiFetch(baseURL, setup, { body: setupRequest })).status, 403);
+  assert.equal((await apiFetch(baseURL, setup, { body: setupRequest })).status, 404);
   assert.equal(calls.runProcess.length, 0);
 
-  await apiFetch(baseURL, "/api/network-settings", { body: { consent: "deferred" } });
+  await apiFetch(baseURL, "/api/network-settings", { body: { consent: "deferred", mode: "off" } });
   const offline = (await (await read()).json()).network;
   assert.equal(offline.consent, "deferred");
+  assert.equal(offline.mode, "off");
   assert.equal(offline.allowUpdateChecks, false);
   const save = (values, { path, target } = initial) => apiFetch(baseURL, "/api/next/settings/save", { body: { path, target, values } });
   assert.equal((await save({ threads: 2 })).status, 400);
@@ -655,29 +655,80 @@ test("#1992: Next setup and settings share consent and write only the selected T
   assert.equal((await (await read()).json()).values.keep_awake, true);
   assert.match(await readFile(alternate, "utf8"), /threads = 8/);
 
-  await apiFetch(baseURL, "/api/network-settings", { body: { mode: "off" } });
-  assert.equal((await apiFetch(baseURL, setup, { body: setupRequest })).status, 403);
-  assert.equal(calls.runProcess.length, 0);
   await apiFetch(baseURL, "/api/network-settings", { body: { mode: "low" } });
-  assert.equal((await apiFetch(baseURL, setup, { body: { setupRevision: 0 } })).status, 400);
-  const completed = await apiFetch(baseURL, setup, { body: setupRequest });
-  assert.equal(completed.status, 200);
-  const terminal = (await completed.text()).trim().split("\n").map((line) => JSON.parse(line)).at(-1);
-  assert.equal(terminal.type, "complete");
-  assert.equal(terminal.result.status, "ok");
-  const { setupRun } = JSON.parse(await readFile(path.join(tempRoot, "state.json"), "utf8"));
-  const { completedAt, ...recorded } = setupRun;
-  assert.ok(Number.isFinite(Date.parse(completedAt)));
-  assert.equal(recorded.results[0].id, "node");
-  assert.deepEqual(recorded, terminal.result);
-  const after = await (await read()).json();
-  assert.equal(after.setup, "ok");
-  assert.equal(after.network.allowUpdateChecks, false);
+  assert.equal((await apiFetch(baseURL, setup, { body: setupRequest })).status, 404);
+  assert.equal(calls.runProcess.length, 0);
+});
 
-  context.runProcess = async () => { throw new Error("Cannot start the setup process"); };
-  const abortedStep = await apiFetch(baseURL, setup, { body: setupRequest });
-  assert.match(await abortedStep.text(), /Cannot start the setup process/);
-  assert.equal((await (await read()).json()).setup, "failed");
+test("#1992: Next folder edits preserve other settings and announce that permissions still need a restart", async (t) => {
+  const manifest = { ...testManifest(), id: "wgs-extract" };
+  manifest.pages[0].sections[0].controls[1].id = "wgs_settings";
+  const jobServer = { activeAddress: () => undefined };
+  const { baseURL, tempRoot, context } = await withTestServer(t, { manifest, jobServer });
+  const read = async () => (await apiFetch(baseURL, "/api/next/settings", { body: {} })).json();
+  const folder = path.join(tempRoot, "lab");
+  const config = path.join(tempRoot, "config.toml");
+  await mkdir(folder);
+  await writeFile(config, "threads = 8\n");
+  const initial = await read();
+  const change = (action, selected, expected) => apiFetch(baseURL, "/api/next/settings/allowed-roots", {
+    body: { action, folder: selected, expected, path: initial.path, target: initial.target },
+  });
+  assert.equal((await change("add", config, initial.allowedRoots)).status, 400);
+  assert.equal((await change("add", folder, initial.allowedRoots)).status, 200);
+  const added = await read();
+  assert.deepEqual(added.allowedRoots, [folder]);
+  assert.equal(added.rootsRestartRequired, true);
+  assert.equal((await change("remove", folder, initial.allowedRoots)).status, 409);
+
+  const concurrency = (maximum) => apiFetch(baseURL, "/api/next/settings/save", {
+    body: { path: initial.path, target: initial.target, values: { server_max_jobs: maximum } },
+  });
+  assert.equal((await concurrency(1.5)).status, 400);
+  assert.equal((await concurrency(2)).status, 200);
+  assert.equal((await change("remove", folder, added.allowedRoots)).status, 200);
+  assert.deepEqual((await read()).allowedRoots, []);
+  assert.equal((await read()).values.server_max_jobs, 2);
+  assert.match(await readFile(config, "utf8"), /threads = 8/);
+  context.jobServer = { activeAddress: () => undefined };
+  assert.equal((await read()).rootsRestartRequired, false);
+});
+
+test("#2052: Next tool diagnostics show quoted versions and failures without paths or raw probe text", async (t) => {
+  const manifest = { ...testManifest(), id: "wgs-extract" };
+  manifest.pages[0].sections[0].controls[1].id = "wgs_settings";
+  const upstream = createServer((request, response) => {
+    const url = request.url;
+    if (url === "/v1/jobs/check/events") return response.end("event: status\ndata: {\"status\":\"succeeded\"}\n\n");
+    response.setHeader("content-type", "application/json");
+    if (url === "/v1/ops/deps/list") return response.end(JSON.stringify({ id: "check", status: "running" }));
+    if (url !== "/v1/jobs/check") { response.writeHead(404).end(); return; }
+    response.end(JSON.stringify({
+      id: "check", status: "succeeded", result: {
+        inputs: ["/private/probe"],
+        details: { tools: [
+          { name: "WGSExtract-cli", group: "mandatory", version: "wgsextract 0.12.0", path: "/private/wgsextract" },
+          { name: "samtools", group: "mandatory", version: "samtools 1.21 /private/probe", path: "/private/samtools" },
+          { name: "java17", group: "optional", version: 'openjdk version "17.0.10"', path: "/private/java" },
+          { name: "bcftools", group: "mandatory", version: "Error: secret-probe-token", path: "/private/bcftools" },
+        ] },
+      },
+    }));
+  });
+  t.after(() => upstream.close());
+  await new Promise((resolve) => upstream.listen(0, "127.0.0.1", resolve));
+  const address = { url: `http://127.0.0.1:${upstream.address().port}/v1`, token: "cli-token" };
+  const { baseURL, context } = await withTestServer(t, { manifest, jobServer: { address: async () => address } });
+  const check = () => apiFetch(baseURL, "/api/next/tools", { body: {} });
+  const response = await (await check()).text();
+  const inventory = JSON.parse(response);
+  assert.equal(inventory.cliVersion, "0.12.0");
+  assert.equal(inventory.tools.find((item) => item.name === "samtools").version, "1.21");
+  assert.equal(inventory.tools.find((item) => item.name === "java17").version, "17.0.10");
+  assert.equal(inventory.tools.find((item) => item.name === "bcftools").status, "blocked");
+  assert.doesNotMatch(response, /private|secret-probe-token/);
+  context.jobServer = undefined;
+  assert.equal((await (await check()).json()).status, "runtime_unavailable");
 });
 
 test("#1992: replacing a config symlink does not send a Next draft to the new target", {
