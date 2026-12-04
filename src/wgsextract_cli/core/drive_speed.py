@@ -120,8 +120,11 @@ def _windows_speed(path: Path) -> DriveSpeed:
 
 def drive_speed(path: Path) -> DriveSpeed:
     path = existing_ancestor(path)
-    if StorageInspector().classify(path) is not None:
+    placement = StorageInspector().classify(path)
+    if placement == "network":
         return "slow"
+    if placement == "cloud":
+        return "unknown"
     if sys.platform == "linux":
         return _linux_speed(path)
     if sys.platform == "darwin":

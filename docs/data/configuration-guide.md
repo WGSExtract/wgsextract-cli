@@ -124,21 +124,47 @@ working_copy_max_size = 250    # GiB per cache; 0 prevents new copies
 working_copy_idle_hours = 24   # since the last job released its copy
 ```
 
-`auto` reuses a valid working copy for a supported reader, but does not make
-a new one. `always` opts into making a copy, including for a short regional
-or sequential read; `never` reads the original. Each reader declares whether
-its input is sampled, streamed once, read in full more than once, or read
-by concurrent regional workers. A thread count alone does not imply
-concurrent reads: realignment currently reads its chunks one at a time.
+`auto` keeps sampled and single-pass readers on the original. It can reuse
+a verified copy for concurrent-region or multi-pass reads. To make a new
+copy in `auto`, that reader must plan to cover the full input (100% of its
+addressable bases) and the original must be on a known rotational, USB/removable
+or network volume. Overlapping regions count once; an unknown scope cannot
+trigger a cold copy. Realignment mapper threads do not qualify on their own:
+the current chunk reader reads one chunk at a time.
 
-A cold copy reads the full file before analysis can start. Do not copy just
-to sample coverage or read one region. Even with four variant-calling
-workers the measured benefit of reuse did not pay for the first copy on the
-benchmark slice, so cold copies require explicit opt-in.
+A cold copy reads the entire input before analysis starts, so small jobs
+may take longer even with several readers. On one public 30× BAM, four-worker
+SNP+indel calling measured:
 
-The cache does not copy to the same volume, an unidentified destination, or
-a destination without room for the copy and the job's estimated temporary and
-output files.
+| Scope | USB archive | Cold NVMe, including copy | NVMe reuse |
+| --- | ---: | ---: | ---: |
+| 44 Mb parallel sizing slice | 126.70 s | 357.37 s | 115.99 s |
+| Whole genome | 8,336 s | 6,002 s (209 s copy) | 4,726 s |
+
+Variant records matched. The whole-genome runs were in fixed order and
+the archive phase saw signs of heavier host contention, so the results do
+not isolate the storage speedup. The follow-up alternated cold and archive
+in ABBA order on two separate 320 Mb scopes (about 10% each):
+
+| Condition | Wall time | Copy/setup | Calling only |
+| --- | ---: | ---: | ---: |
+| Cold A | 647.11 s | 131.99 s | 515.11 s |
+| Archive A | 492.99 s | <0.01 s | 492.99 s |
+| Archive B | 492.38 s | <0.01 s | 492.38 s |
+| Cold B | 690.66 s | 205.23 s | 485.43 s |
+
+Paired variant records matched. Linux file-page eviction was requested, but
+the storage pool's cache could still be warm. Calling alone was slower on
+SSD in one pair and faster in the other, so the data did not support
+extrapolating a break-even point for partial inputs. Auto therefore requires
+full scope; this is a conservative admission rule, not a speed guarantee.
+See [the benchmark record](https://github.com/WGSExtract/wgsextract-cli/issues/2082).
+
+`always` opts into copying, including for a short regional or sequential
+read; `never` reads the original. The cache does not copy to the same
+volume or an unidentified destination. Auto creation needs room for the
+copy and the job's estimated temporary and output files on the SSD, with
+at least 1 GiB or another 10% of that demand free, whichever is greater.
 Without an explicit directory, the CLI tries `temp_directory`, then `temp/`
 under its state directory. Choose a directory private to your account, especially
 on Windows where the cache inherits its parent's access permissions.

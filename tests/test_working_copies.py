@@ -16,7 +16,7 @@ from tests.disk_volumes import GIB, Volumes
 from tests.htslib_helpers import needs_htslib, needs_tools, snp_sample, vcf_calls
 from tests.server_helpers import _serve
 from tests.test_chunked_realign import ont as ont
-from wgsextract_cli.api import align, info, mygenomes
+from wgsextract_cli.api import align, info, mygenomes, vcf
 from wgsextract_cli.core import drive_speed as drives
 from wgsextract_cli.core import execution_context, storage_placement, working_copies
 from wgsextract_cli.core.config import scoped_config
@@ -67,7 +67,7 @@ def _config(tmp_path: Path, ssd: Path, mode: str = "auto") -> Path:
 @pytest.mark.parametrize(
     ("mode", "speed", "stages"),
     [
-        ("auto", "slow", False),
+        ("auto", "slow", True),
         ("auto", "fast", False),
         ("auto", "unknown", False),
         ("always", "unknown", True),
@@ -84,7 +84,7 @@ def test_2082_stage_only_eligible_source(disks, mode, speed, stages):
     ):
         staged = Path(
             working_copies.working_alignment(
-                held, str(source), access="concurrent-regions"
+                held, str(source), access="concurrent-regions", scope_fraction=1.0
             )
         )
         assert (staged != source) is stages
@@ -94,6 +94,44 @@ def test_2082_stage_only_eligible_source(disks, mode, speed, stages):
             assert staged.stat().st_mtime_ns == source.stat().st_mtime_ns
         else:
             assert not list(ssd.iterdir())
+
+
+@pytest.mark.parametrize(
+    ("access", "fraction", "copies"),
+    [
+        ("concurrent-regions", 0.10, False),
+        ("concurrent-regions", 0.99, False),
+        ("multi-pass", None, False),
+        ("sampled", 1.0, False),
+        ("sequential-once", 1.0, False),
+        ("multi-pass", 1.0, True),
+    ],
+)
+def test_2082_auto_requires_full_heavy_read_plan(disks, access, fraction, copies):
+    archive, ssd, *_ = disks
+    source = _sample(archive)
+    with working_copies.working_copy_options(working_copy_dir=ssd), ExitStack() as held:
+        selected = working_copies.working_alignment(
+            held, str(source), access=access, scope_fraction=fraction
+        )
+    assert (selected != str(source)) is copies
+    assert bool(list(ssd.rglob(source.name))) is copies
+
+
+def test_2082_auto_leaves_headroom_after_copy_and_job_estimate(disks):
+    archive, ssd, volumes, _ = disks
+    source = _sample(archive)
+    volumes.free[ssd] = 1.25
+    with working_copies.working_copy_options(working_copy_dir=ssd), ExitStack() as held:
+        selected = working_copies.working_alignment(
+            held,
+            str(source),
+            access="multi-pass",
+            scope_fraction=1.0,
+            disk=[(str(ssd / "job"), GIB // 2)],
+        )
+    assert selected == str(source)
+    assert not list(ssd.rglob(source.name))
 
 
 @pytest.mark.parametrize("reason", ["same-device", "unknown-destination", "job-space"])
@@ -135,8 +173,11 @@ def test_2082_reuse_holds_both_readers_then_expires(disks, monkeypatch):
                 working_copy_dir=ssd, working_copies="auto"
             ):
                 assert working_copies.working_alignment(
-                    second, str(source), access="sampled"
+                    second, str(source), access="multi-pass"
                 ) == str(copy)
+                assert working_copies.working_alignment(
+                    second, str(source), access="sampled"
+                ) == str(source)
             (cache,) = working_copies.working_copy_caches()
             (entry,) = cache.inventory()
             first.close()
@@ -340,9 +381,10 @@ def test_2082_cli_override_and_library_keep_original_cram_and_fasta(
     assert ".wgse-working-copies" not in json.dumps(manifest)
     called = out / "snps.vcf.gz"
     assert vcf_calls(called) == sample.calls
-    for vcf in (called, out / "bcftools.g.vcf.gz"):
+    for output_vcf in (called, out / "bcftools.g.vcf.gz"):
         header = run_command(
-            ["bcftools", "view", "--no-version", "-h", str(vcf)], capture_output=True
+            ["bcftools", "view", "--no-version", "-h", str(output_vcf)],
+            capture_output=True,
         ).stdout
         assert sample.ref in header and ".wgse-working-copies" not in header
     variant = next(item for item in manifest["outputs"] if item["path"] == str(called))
@@ -354,6 +396,36 @@ def test_2082_cli_override_and_library_keep_original_cram_and_fasta(
     files = {item["path"]: item["origin"] for item in shown.details["file_list"]}
     assert files[sample.cram] == "lab"
     assert files[str(called)] == "generated"
+
+
+@needs_htslib
+@pytest.mark.parametrize(
+    ("region", "copies"),
+    [
+        ("chr1", True),
+        ("chr1:1-2999", False),
+        ("chr1:700-1149,chr1:700-1149,chr1:700-1149", False),
+    ],
+)
+def test_2082_serial_snp_and_indel_calls_use_the_planned_region_scope(
+    disks, tmp_path, region, copies
+):
+    archive, ssd, *_ = disks
+    sample = snp_sample(archive)
+    with scoped_config(_config(tmp_path, ssd)):
+        result = vcf.call(
+            vcf.VcfCallParams(
+                input=Path(sample.bam),
+                ref=Path(sample.ref),
+                outdir=tmp_path / "calls",
+                threads=1,
+                ploidy="2",
+                types="snp,indel",
+                region=region,
+            )
+        )
+    assert result.exit_code == 0
+    assert bool(list(ssd.rglob(Path(sample.bam).name))) is copies
 
 
 @needs_htslib
@@ -509,3 +581,9 @@ def test_2082_network_mount_does_not_need_block_probe(tmp_path, monkeypatch):
 
     monkeypatch.setattr(Path, "read_text", mountinfo)
     assert drives.drive_speed(mount) == "slow"
+
+
+def test_2082_cloud_sync_folder_is_not_a_confirmed_local_or_slow_volume(tmp_path):
+    folder = tmp_path / "OneDrive"
+    folder.mkdir()
+    assert drives.drive_speed(folder) == "unknown"

@@ -125,7 +125,7 @@ class StorageSettings:
 
     working_copies: str = setting(
         "auto",
-        "Reuse an existing copy (auto), allow a new copy (always), or use the original (never)",
+        "Automatically stage qualifying large reads (auto), opt into copying (always), or read the original (never)",
         choices=WORKING_COPY_MODES,
     )
     working_copy_dir: str | None = setting(

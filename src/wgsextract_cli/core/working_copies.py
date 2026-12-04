@@ -36,9 +36,12 @@ AccessPattern = Literal[
     "sequential-once", "sampled", "multi-pass", "concurrent-regions"
 ]
 DiskNeeds = Sequence[tuple[str, int | None]]
-# Cold admission needs benchmark evidence that the copy pays for itself, not
-# just that a workload qualifies as scattered or multi-pass.
-_AUTO_COLD_PATTERNS: frozenset[AccessPattern] = frozenset()
+_AUTO_PATTERNS: frozenset[AccessPattern] = frozenset(
+    {"concurrent-regions", "multi-pass"}
+)
+# The paired 10% benchmark gave opposite signs for calling-only savings.
+# Without a defensible partial-scope break-even, require the full input.
+_AUTO_MIN_SCOPE = 1.0
 _GIB = 1024**3
 _KEY = re.compile(r"[a-f0-9]{64}")
 _PIN = re.compile(r"[a-f0-9]{32}-(\d+)")
@@ -448,10 +451,15 @@ class WorkingCopyCache:
                             existing = None
                         if existing is None and not allow_create:
                             return None
+                        headroom = (
+                            max(_GIB, (bundle.size + reserve + 9) // 10)
+                            if existing is None and self.policy.working_copies == "auto"
+                            else 0
+                        )
                         _, fits = self._sweep(
                             keep=key,
                             incoming=0 if existing else bundle.size,
-                            reserve=reserve,
+                            reserve=reserve + headroom,
                         )
                         if not fits:
                             return None
@@ -549,15 +557,18 @@ def working_path(
     kind: Kind,
     *,
     access: AccessPattern,
+    scope_fraction: float | None = None,
     disk: DiskNeeds = (),
     indexed: bool = False,
 ) -> str:
-    """Pin a working copy until ``stack`` exits, or use the original unchanged."""
+    """Pin a copy or use the original. Unknown scope cannot admit an auto copy."""
     policy = _policy()
+    automatic = policy.working_copies == "auto"
     if (
         policy.working_copies == "never"
         or not policy.working_copy_max_size
         or is_url(source)
+        or (automatic and access not in _AUTO_PATTERNS)
     ):
         return source
     try:
@@ -565,7 +576,9 @@ def working_path(
         if not read_scope.may_follow(path) or not path.is_file():
             return source
         allow_create = policy.working_copies == "always" or (
-            access in _AUTO_COLD_PATTERNS
+            automatic
+            and scope_fraction is not None
+            and _AUTO_MIN_SCOPE <= scope_fraction <= 1.0
             and drive_speed(path.resolve(strict=True)) == "slow"
         )
         files = _files(path, kind)
@@ -597,6 +610,7 @@ def working_alignment(
     source: str,
     *,
     access: AccessPattern,
+    scope_fraction: float | None = None,
     disk: DiskNeeds = (),
     indexed: bool = True,
 ) -> str:
@@ -608,6 +622,7 @@ def working_alignment(
         source,
         "cram" if suffix == ".cram" else "bam",
         access=access,
+        scope_fraction=scope_fraction,
         disk=disk,
         indexed=indexed,
     )
@@ -619,10 +634,18 @@ def working_cram_reference(
     reference: str | None,
     *,
     access: AccessPattern,
+    scope_fraction: float | None = None,
     disk: DiskNeeds = (),
 ) -> str | None:
     if reference and alignment.casefold().endswith(".cram"):
-        return working_path(stack, reference, "fasta", access=access, disk=disk)
+        return working_path(
+            stack,
+            reference,
+            "fasta",
+            access=access,
+            scope_fraction=scope_fraction,
+            disk=disk,
+        )
     return reference
 
 

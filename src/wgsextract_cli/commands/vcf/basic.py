@@ -37,8 +37,15 @@ from wgsextract_cli.core.mimalloc import bcftools_environment
 from wgsextract_cli.core.output_checks import vcf_record_count, warn_if_no_variants
 from wgsextract_cli.core.paths import absolute_path
 from wgsextract_cli.core.ref_library.assets import read_fai_lengths
-from wgsextract_cli.core.reference_resolver import ReferenceLibrary
-from wgsextract_cli.core.region_selection import Intervals, normalized_regions
+from wgsextract_cli.core.reference_resolver import (
+    ReferenceLibrary,
+    header_contig_lengths,
+)
+from wgsextract_cli.core.region_selection import (
+    Intervals,
+    normalized_regions,
+    selected_intervals,
+)
 from wgsextract_cli.core.resource_estimates import (
     estimate_resources,
     preflight_resources,
@@ -296,6 +303,22 @@ def plain_reference(
         yield target
 
 
+def _calling_scope(region: str | None, header: str) -> float | None:
+    if region is None:
+        return 1.0
+    lengths = header_contig_lengths(header)
+    total = sum(lengths.values())
+    if total <= 0:
+        return None
+    try:
+        intervals = selected_intervals(region, lengths, commas=True, files=False)
+    except ValueError:
+        return None
+    return (
+        sum(end - start for spans in intervals.values() for start, end in spans) / total
+    )
+
+
 def run_small_variants(
     params: VcfSnpParams | VcfIndelParams,
     *,
@@ -341,6 +364,7 @@ def run_small_variants(
         raise UsageError(f"--region: {exc}") from exc
     parallel = int(threads) > 1 if params.parallel is None else params.parallel
     contigs = calling_contigs(input_file, ref, threads, region, parallel)
+    alignment_header = get_bam_header(input_file)
     estimate = preflight_resources(
         lambda: estimate_resources(
             task,
@@ -357,7 +381,7 @@ def run_small_variants(
             region=region,
             parallel=parallel,
             bcftools_contigs=contigs,
-            alignment_header=get_bam_header(input_file),
+            alignment_header=alignment_header,
             reference_evidence=params.reference_evidence == "gvcf",
         )
     )
@@ -396,10 +420,10 @@ def run_small_variants(
     access: AccessPattern
     if (variants and workers > 1) or (int(threads) > 1 and len(gvcf_contigs) > 1):
         access = "concurrent-regions"
-    elif region:
-        access = "sampled"
     elif multi_pass or (variants and gvcf):
         access = "multi-pass"
+    elif region:
+        access = "sampled"
     else:
         access = "sequential-once"
     with (
@@ -410,6 +434,11 @@ def run_small_variants(
     ):
         reads, tool_ref = input_file, ref
         if estimate:
+            scope_fraction = (
+                _calling_scope(region, alignment_header)
+                if access in ("multi-pass", "concurrent-regions")
+                else None
+            )
             disk = [
                 (resource.paths[0], resource.estimated_bytes)
                 for resource in estimate.resources
@@ -431,10 +460,18 @@ def run_small_variants(
                 copies,
                 input_file,
                 access=access,
+                scope_fraction=scope_fraction,
                 disk=disk,
                 indexed=bool(region or contigs or gvcf_contigs),
             )
-            tool_ref = working_path(copies, ref, "fasta", access=access, disk=disk)
+            tool_ref = working_path(
+                copies,
+                ref,
+                "fasta",
+                access=access,
+                scope_fraction=scope_fraction,
+                disk=disk,
+            )
         originals = {
             copy: original
             for copy, original in ((reads, input_file), (tool_ref, ref))

@@ -416,15 +416,26 @@ def run_target_coverage(
     access: AccessPattern = (
         "sampled" if indexed else "multi-pass" if off_bases else "sequential-once"
     )
+    scope_fraction = 1.0 if access == "multi-pass" else None
     with (
         ExitStack() as copies,
         tempfile.TemporaryDirectory(dir=temporary, prefix=".by-") as scratch,
     ):
         reads = working_alignment(
-            copies, input_path, access=access, disk=needs, indexed=False
+            copies,
+            input_path,
+            access=access,
+            scope_fraction=scope_fraction,
+            disk=needs,
+            indexed=False,
         )
         tool_ref = working_cram_reference(
-            copies, input_path, reference, access=access, disk=needs
+            copies,
+            input_path,
+            reference,
+            access=access,
+            scope_fraction=scope_fraction,
+            disk=needs,
         )
         union = Path(scratch, "targets.bed")
         on_depths = target_depths(reads, tool_ref, union, targets, lengths)
