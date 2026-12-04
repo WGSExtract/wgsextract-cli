@@ -335,7 +335,8 @@ missing or out-of-scope copies. Both routes require the usual bearer token
 and are disabled on non-loopback listeners.
 
 Jobs can emit `working_copy` progress events while staging or reusing a copy.
-The server checks for expired entries once a minute. Manage policy in the
+The server checks for expired entries once a minute. Explicit working-copy
+flags on `serve` apply to its jobs and cache management. Manage policy in the
 `[storage]` table of the [configuration reference](https://wgse.bio/wgsextract-cli/configuration.html).
 
 ### Remote HTTP access

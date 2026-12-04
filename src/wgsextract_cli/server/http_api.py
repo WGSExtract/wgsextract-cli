@@ -116,7 +116,9 @@ class Server(LimitedHTTPServer):
         self.manager = manager
         self.guard = guard
         self._wait_slots = BoundedSemaphore(max(1, max_connections // 2))
-        self._cache_janitor = working_copies.CacheJanitor(manager.config_path)
+        self._cache_janitor = working_copies.CacheJanitor(
+            manager.config_path, manager.working_copy_overrides
+        )
 
     def server_close(self) -> None:
         try:
@@ -341,7 +343,9 @@ class Handler(LimitedHandler):
         self._send_json(
             200,
             working_copies.inventory(
-                self.server.manager.config_path, self.server.guard
+                self.server.manager.config_path,
+                self.server.guard,
+                self.server.manager.working_copy_overrides,
             ),
         )
 
@@ -357,7 +361,10 @@ class Handler(LimitedHandler):
         self._send_json(
             200,
             working_copies.remove(
-                self.server.manager.config_path, self.server.guard, match["id"]
+                self.server.manager.config_path,
+                self.server.guard,
+                match["id"],
+                self.server.manager.working_copy_overrides,
             ),
         )
 

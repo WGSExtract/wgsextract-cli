@@ -17,7 +17,7 @@ from contextlib import ExitStack, contextmanager
 from contextvars import ContextVar
 from dataclasses import asdict, dataclass, replace
 from pathlib import Path
-from typing import Literal
+from typing import Literal, TypedDict
 
 from wgsextract_cli.core import read_scope
 from wgsextract_cli.core.artifact_facts import index_paths
@@ -52,15 +52,14 @@ _OWNER = ".wgse-cache"
 _OWNER_VALUE = b"WGSE working-copy cache v1\n"
 
 
-@dataclass(frozen=True)
-class _Overrides:
-    mode: str | None = None
-    directory: str | None = None
-    max_size: float | None = None
-    idle_hours: float | None = None
+class WorkingCopyOverrides(TypedDict, total=False):
+    working_copies: str
+    working_copy_dir: str
+    working_copy_max_size: float
+    working_copy_idle_hours: float
 
 
-_override: ContextVar[_Overrides | None] = ContextVar(
+_override: ContextVar[WorkingCopyOverrides | None] = ContextVar(
     "working_copy_override", default=None
 )
 
@@ -73,61 +72,45 @@ def working_copy_options(
     working_copy_max_size: float | None = None,
     working_copy_idle_hours: float | None = None,
 ) -> Iterator[None]:
-    token = _override.set(
-        _Overrides(
-            working_copies,
-            str(absolute_path(expand_path(working_copy_dir)))
-            if working_copy_dir is not None
-            else None,
-            working_copy_max_size,
-            working_copy_idle_hours,
+    overrides: WorkingCopyOverrides = {}
+    if working_copies is not None:
+        overrides["working_copies"] = working_copies
+    if working_copy_dir is not None:
+        overrides["working_copy_dir"] = str(
+            absolute_path(expand_path(working_copy_dir))
         )
-    )
+    if working_copy_max_size is not None:
+        overrides["working_copy_max_size"] = working_copy_max_size
+    if working_copy_idle_hours is not None:
+        overrides["working_copy_idle_hours"] = working_copy_idle_hours
+    token = _override.set(overrides)
     try:
         yield
     finally:
         _override.reset(token)
 
 
+def working_copy_overrides() -> WorkingCopyOverrides:
+    """Snapshot explicit options for a child process or a server thread."""
+    overrides = _override.get()
+    return overrides.copy() if overrides is not None else {}
+
+
 def working_copy_args() -> list[str]:
     """Forward only run-specific overrides to a child CLI, not config defaults."""
-    overrides = _override.get()
-    if overrides is None:
-        return []
     return [
         item
-        for flag, value in (
-            ("--working-copies", overrides.mode),
-            ("--working-copy-dir", overrides.directory),
-            ("--working-copy-max-size", overrides.max_size),
-            ("--working-copy-idle-hours", overrides.idle_hours),
-        )
-        if value is not None
-        for item in (flag, str(value))
+        for name, value in working_copy_overrides().items()
+        for item in ("--" + name.replace("_", "-"), str(value))
     ]
 
 
-def _policy() -> StorageSettings:
+def working_copy_policy() -> StorageSettings:
+    """Resolve the current configuration with any run-specific overrides."""
     from wgsextract_cli.core.config import typed_settings
 
     policy, overrides = typed_settings().storage, _override.get()
-    if overrides is None:
-        return policy
-    return replace(
-        policy,
-        working_copies=policy.working_copies
-        if overrides.mode is None
-        else overrides.mode,
-        working_copy_dir=policy.working_copy_dir
-        if overrides.directory is None
-        else overrides.directory,
-        working_copy_max_size=policy.working_copy_max_size
-        if overrides.max_size is None
-        else overrides.max_size,
-        working_copy_idle_hours=policy.working_copy_idle_hours
-        if overrides.idle_hours is None
-        else overrides.idle_hours,
-    )
+    return replace(policy, **overrides) if overrides else policy
 
 
 def _directory_candidates(policy: StorageSettings) -> list[Path]:
@@ -643,7 +626,7 @@ def working_path(
     indexed: bool = False,
 ) -> str:
     """Pin a copy or use the original. Unknown scope cannot admit an auto copy."""
-    policy = _policy()
+    policy = working_copy_policy()
     automatic = policy.working_copies == "auto"
     if (
         policy.working_copies == "never"
@@ -742,7 +725,7 @@ def working_cram_reference(
 
 def working_copy_caches() -> Iterator[WorkingCopyCache]:
     """Existing caches from the configured policy, without creating new ones."""
-    policy = _policy()
+    policy = working_copy_policy()
     for base in dict.fromkeys(_directory_candidates(policy)):
         base = base.resolve()
         cache = WorkingCopyCache(base, policy)

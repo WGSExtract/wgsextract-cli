@@ -4,17 +4,24 @@ import logging
 import threading
 from pathlib import Path
 
-from wgsextract_cli.core.config import scoped_config, typed_settings
+from wgsextract_cli.core.config import scoped_config
 from wgsextract_cli.core.utils import WGSExtractError
-from wgsextract_cli.core.working_copies import working_copy_caches
+from wgsextract_cli.core.working_copies import (
+    WorkingCopyOverrides,
+    working_copy_caches,
+    working_copy_options,
+    working_copy_policy,
+)
 
 from .operations import PathGuard, RequestError
 from .transport import WorkingCopies, WorkingCopyRemoved, WorkingCopyView
 
 
-def inventory(config: Path | None, guard: PathGuard) -> WorkingCopies:
-    with scoped_config(config):
-        policy = typed_settings().storage
+def inventory(
+    config: Path | None, guard: PathGuard, overrides: WorkingCopyOverrides
+) -> WorkingCopies:
+    with scoped_config(config), working_copy_options(**overrides):
+        policy = working_copy_policy()
         copies: list[WorkingCopyView] = []
         seen: set[str] = set()
         for cache in working_copy_caches():
@@ -39,8 +46,10 @@ def inventory(config: Path | None, guard: PathGuard) -> WorkingCopies:
         }
 
 
-def remove(config: Path | None, guard: PathGuard, key: str) -> WorkingCopyRemoved:
-    with scoped_config(config):
+def remove(
+    config: Path | None, guard: PathGuard, key: str, overrides: WorkingCopyOverrides
+) -> WorkingCopyRemoved:
+    with scoped_config(config), working_copy_options(**overrides):
         matched = []
         for cache in working_copy_caches():
             for entry in cache.inventory():
@@ -59,17 +68,17 @@ def remove(config: Path | None, guard: PathGuard, key: str) -> WorkingCopyRemove
 
 
 class CacheJanitor:
-    def __init__(self, config: Path | None) -> None:
+    def __init__(self, config: Path | None, overrides: WorkingCopyOverrides) -> None:
         self._stop = threading.Event()
         self._thread = threading.Thread(
-            target=self._maintain, args=(config,), daemon=True
+            target=self._maintain, args=(config, overrides), daemon=True
         )
         self._thread.start()
 
-    def _maintain(self, config: Path | None) -> None:
+    def _maintain(self, config: Path | None, overrides: WorkingCopyOverrides) -> None:
         while not self._stop.is_set():
             try:
-                with scoped_config(config):
+                with scoped_config(config), working_copy_options(**overrides):
                     for cache in working_copy_caches():
                         cache.inventory()
             except (OSError, ValueError, WGSExtractError):

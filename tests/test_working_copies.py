@@ -16,7 +16,7 @@ import pytest
 
 from tests.disk_volumes import GIB, Volumes
 from tests.htslib_helpers import needs_htslib, needs_tools, snp_sample, vcf_calls
-from tests.server_helpers import _serve
+from tests.server_helpers import Client, _serve
 from tests.test_chunked_realign import ont as ont
 from wgsextract_cli.api import align, info, mygenomes, vcf
 from wgsextract_cli.api import sample as sample_api
@@ -748,6 +748,138 @@ def test_2082_server_lists_and_removes_only_allowed_idle_copies(disks, tmp_path)
         assert client.request("DELETE", route) == (200, {"removed": True})
         assert client.request("GET", "/working-copies")[1]["copies"] == []
     assert original.is_file() and hidden.is_file()
+
+
+@needs_tools("samtools")
+def test_2082_serve_explicit_cache_flags_reach_workers_and_janitor(disks, tmp_path):
+    archive, ssd, *_ = disks
+    reads = snp_sample(archive).bam
+    out = tmp_path / "coverage"
+    out.mkdir()
+    configured, override = ssd / "configured", ssd / "override"
+    config = _config(tmp_path, configured, "always")
+
+    def seed(name: str, folder: Path, *, stale: bool = False) -> Path:
+        source = _sample(archive, name)
+        with (
+            working_copies.working_copy_options(
+                working_copies="always", working_copy_dir=folder
+            ),
+            ExitStack() as held,
+        ):
+            copy = Path(
+                working_copies.working_alignment(held, str(source), access="sampled")
+            )
+        assert copy.is_relative_to(folder)
+        if stale:
+            two_hours_ago = time.time() - 7200
+            os.utime(copy.parents[1] / "bundle.json", (two_hours_ago, two_hours_ago))
+        return copy
+
+    untouched = seed("configured", configured, stale=True)
+    expired = seed("expired", override, stale=True)
+    fresh = seed("fresh", override)
+    # Install only the OS volume fake in both the CLI process and its workers.
+    startup = tmp_path / "startup"
+    startup.mkdir()
+    (startup / "sitecustomize.py").write_text(
+        f"""
+from pathlib import Path
+from pytest import MonkeyPatch
+from tests.disk_volumes import Volumes
+from wgsextract_cli.core import working_copies
+archive, ssd = Path({str(archive)!r}), Path({str(ssd)!r})
+patch = MonkeyPatch()
+Volumes(patch).free.update({{archive: 100, ssd: 100}})
+patch.setattr(working_copies, "drive_speed", lambda path: "fast" if path.is_relative_to(ssd) else "unknown")
+""",
+        encoding="utf-8",
+    )
+    env = {
+        **os.environ,
+        "PYTHONPATH": os.pathsep.join(
+            filter(
+                None,
+                (
+                    str(startup),
+                    str(Path(__file__).resolve().parents[1]),
+                    os.getenv("PYTHONPATH"),
+                ),
+            )
+        ),
+    }
+    discovery = tmp_path / "state" / "server" / "server.json"
+    with (
+        (tmp_path / "serve.log").open("w", encoding="utf-8") as log,
+        subprocess.Popen(
+            [
+                sys.executable,
+                "-m",
+                "wgsextract_cli",
+                "serve",
+                "--config",
+                str(config),
+                "--port",
+                "0",
+                "--allow",
+                str(archive),
+                "--allow",
+                str(out),
+                "--working-copies",
+                "never",
+                "--working-copy-dir",
+                str(override),
+                "--working-copy-max-size",
+                "8",
+                "--working-copy-idle-hours",
+                "1",
+            ],
+            env=env,
+            stdout=subprocess.DEVNULL,
+            stderr=log,
+        ) as server,
+    ):
+        try:
+            deadline = time.monotonic() + 30
+            while not discovery.is_file() or expired.exists():
+                assert server.poll() is None, "serve exited before cache maintenance"
+                assert time.monotonic() < deadline, (
+                    "serve did not prune the overridden cache"
+                )
+                time.sleep(0.05)
+            assert untouched.is_file()
+            address = json.loads(discovery.read_text(encoding="utf-8"))
+            client = Client(address["url"].removesuffix("/v1"))
+            auth = {"token": address["token"]}
+            status, inventory = client.request("GET", "/working-copies", **auth)
+            assert status == 200
+            assert (
+                inventory["mode"],
+                inventory["max_size_gib"],
+                inventory["idle_hours"],
+            ) == ("never", 8, 1)
+            (entry,) = inventory["copies"]
+            assert Path(entry["source"]).name == fresh.name
+
+            status, job = client.request(
+                "POST",
+                "/ops/info/calculate-coverage?wait=30",
+                {"input": reads, "outdir": str(out), "region": "chr1:700-1800"},
+                **auth,
+            )
+            assert status == 200 and job["status"] == "succeeded", job
+            assert not list(ssd.rglob(Path(reads).name))
+            assert client.request(
+                "DELETE", f"/working-copies/{entry['id']}", **auth
+            ) == (200, {"removed": True})
+            assert not fresh.exists()
+        finally:
+            if server.poll() is None:
+                server.terminate()
+                try:
+                    server.wait(timeout=15)
+                except subprocess.TimeoutExpired:
+                    server.kill()
 
 
 def test_2082_cache_callers_declare_access_pattern():
