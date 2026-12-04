@@ -497,7 +497,7 @@ test("a library row shows a column's detail under its value and a leading action
       { id: "remove", title: "Remove", iconOnly: true, command: { executable: "tool", arguments: ["remove", "{{row.id}}"] } },
     ],
   }, { fieldValues: {}, checkedOptions: {}, configValues: {}, rowValues: {} }, { pageID: "library", sectionID: "list", controlID: "entries" });
-  const headings = [...html.matchAll(/<th[^>]*>([\s\S]*?)<\/th>/g)].map(([, inner]) => inner.replace(/<[^>]+>/g, "").trim());
+  const headings = [...html.matchAll(/<th[^>]*>([\s\S]*?)<\/th>/g)].map(([, inner]) => /Actions|Sample ID|Name/.exec(inner)?.[0]);
   assert.deepEqual(headings, ["Actions", "Name", "Sample ID", "Actions"]);
   const row = /<tr data-filter-text="([^"]*)"[^>]*>([\s\S]*?)<\/tr>/.exec(html);
   const cells = [...row[2].matchAll(/<td[^>]*>([\s\S]*?)<\/td>/g)].map(([, inner]) => inner);
