@@ -49,6 +49,7 @@
   let aboutOpen = $state(false);
   let systemDark = $state(systemTheme.matches);
   let route = $state(location.hash.slice(1) || "library");
+  let learnTraversal = $state(false);
   let people: Person[] = $state([]);
   let unassigned: GenomeFile[] = $state([]);
   let unlisted: GenomeFile[] = $state([]);
@@ -300,10 +301,17 @@
   onMount(() => {
     theme = readTheme();
     const changeTheme = () => { systemDark = systemTheme.matches; };
+    let traversedLearnHash: string | undefined;
+    const trackTraversal = ({ state }: PopStateEvent) => {
+      // A new fragment can also emit popstate, but it does not have a visited entry.
+      traversedLearnHash = state?.learnVisit?.hash === location.hash ? location.hash : undefined;
+    };
     const changeRoute = () => {
       if (route === "library") libraryScroll = window.scrollY;
       dismissEditor();
       fixes = undefined;
+      learnTraversal = traversedLearnHash === location.hash;
+      traversedLearnHash = undefined;
       route = location.hash.slice(1) || "library";
       if (!learnLocation(route)) void tick().then(() => {
         main.focus({ preventScroll: true });
@@ -312,6 +320,7 @@
     };
     route = location.hash.slice(1) || "library";
     systemTheme.addEventListener("change", changeTheme);
+    window.addEventListener("popstate", trackTraversal);
     window.addEventListener("hashchange", changeRoute);
     const updateEvent = "wgsextract-gui-check-for-updates";
     const checkForUpdates = () => {
@@ -338,6 +347,7 @@
       for (const stop of repairWatchers.values()) stop();
       for (const stop of conversionWatchers.values()) stop();
       systemTheme.removeEventListener("change", changeTheme);
+      window.removeEventListener("popstate", trackTraversal);
       window.removeEventListener("hashchange", changeRoute);
       window.removeEventListener(updateEvent, checkForUpdates);
       window.removeEventListener(aboutEvent, showAbout);
@@ -403,7 +413,7 @@
       {#await learnModule}
         <p role="status">{learnText.loading}</p>
       {:then { default: LearnPage }}
-        <LearnPage {...learn} />
+        <LearnPage {...learn} restoreScroll={learnTraversal} />
       {:catch}
         <p role="alert">{learnText.loadFailed}</p>
       {/await}

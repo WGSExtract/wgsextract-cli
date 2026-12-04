@@ -494,6 +494,12 @@ test("#1992: library exposes readiness and person pages show only known results"
   const result = page.getByRole("link", { name: "View result" });
   assert.equal(await result.getAttribute("href"), "#jobs/export-fixture");
   assert.equal(await page.getByRole("link", { name: "DNA-test files ready" }).getAttribute("href"), "#jobs/export-fixture");
+  assert.equal(await page.getByRole("columnheader").getByRole("link", { name: "reference" }).getAttribute("href"), "#learn/glossary/reference");
+  await source.getByRole("link", { name: "CRAM", exact: true }).click();
+  await page.getByRole("heading", { name: "Glossary", exact: true }).waitFor();
+  assert.equal(new URL(page.url()).hash, "#learn/glossary/cram");
+  await page.goBack();
+  await page.getByRole("heading", { name: "Example Sample" }).waitFor();
 });
 
 test("Person edits use the version opened, and removing needs confirmation (#1994)", { timeout: 45_000 }, async (t) => {
@@ -584,6 +590,23 @@ test("Unlisting can be cancelled, undone, or reversed from Unlisted files (#1994
   await dialog.getByText(fixtureLocation, { exact: true }).waitFor();
   await dialog.getByRole("button", { name: "Restore file", exact: true }).click();
   await row.waitFor();
+});
+
+test("#2061: the running-job card distinguishes a download step ETA from the job ETA", { timeout: 45_000 }, async (t) => {
+  const url = await startPreview(t);
+  const browser = await openBrowser(t);
+  const page = await browser.newPage();
+  const job = {
+    id: "reference-job", op: "ref/library", status: "running", lane: "download", created: "2026-01-01T10:00:00Z",
+    progress: { stage: "download", message: "hs38", fraction: 0.4, fraction_scope: "step", eta_s: 240 },
+  };
+  await page.route("**/v1/jobs?detail=1", (route) => route.fulfill({ json: { jobs: [job] } }));
+  await page.goto(`${url}/next/`);
+  const card = page.getByRole("navigation", { name: "WGS Extract" }).getByRole("link", { name: /Install reference/ });
+  await card.getByText(/Downloading hs38.*4 min left in this step/).waitFor();
+  job.progress = { stage: "processing", fraction: 0.6, fraction_scope: "job", eta_s: 240 };
+  await page.reload();
+  await card.getByText(/60%.*4 min left$/).waitFor();
 });
 
 test("Home shows the v2 library, updates measured progress, and renders both themes", { timeout: 45_000 }, async (t) => {
