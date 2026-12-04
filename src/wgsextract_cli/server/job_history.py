@@ -14,6 +14,7 @@ from wgsextract_cli.api._specs._server_bam import REMOVE
 
 from .job_record import Job, job_timestamp, read_record, save_record
 from .library_lineage import (
+    LegacyCramEvidence,
     LibraryIdentity,
     LibraryResult,
     library_results,
@@ -55,7 +56,8 @@ class JobHistory:
             db.execute("CREATE INDEX jobs_status ON jobs (status)")
             db.execute(
                 "CREATE TABLE library_outputs (path BLOB, size INTEGER, mtime TEXT, "
-                "finished TEXT, job_id TEXT, sources TEXT, complete_sources INTEGER, person_safe INTEGER, "
+                "finished TEXT, job_id TEXT, sources TEXT, complete_sources INTEGER, "
+                "person_safe INTEGER, legacy_crams TEXT, "
                 "PRIMARY KEY (path, size, mtime, finished, job_id))"
             )
             for path in directory.glob("*.json"):
@@ -84,23 +86,20 @@ class JobHistory:
             (job.id, job.status, json.dumps(job.summary()), json.dumps(job.detail())),
         )
         db.executemany(
-            "INSERT OR REPLACE INTO library_outputs VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+            "INSERT OR REPLACE INTO library_outputs VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
             (
                 (
-                    os.fsencode(path),
-                    size,
-                    mtime,
-                    finished,
-                    job_id,
-                    json.dumps(sources),
-                    complete,
-                    person_safe,
+                    os.fsencode(result.output.path),
+                    result.output.size,
+                    result.output.mtime,
+                    result.finished,
+                    result.job_id,
+                    json.dumps(result.sources),
+                    result.complete_sources,
+                    result.person_safe,
+                    json.dumps(result.legacy_crams),
                 )
-                for (
-                    path,
-                    size,
-                    mtime,
-                ), finished, job_id, sources, complete, person_safe in results
+                for result in results
             ),
         )
 
@@ -122,13 +121,14 @@ class JobHistory:
             find = db.cursor()
             for identity in files:
                 row = find.execute(
-                    "SELECT finished, job_id, sources, complete_sources, person_safe FROM library_outputs "
+                    "SELECT finished, job_id, sources, complete_sources, person_safe, legacy_crams "
+                    "FROM library_outputs "
                     "WHERE path = ? AND size = ? AND mtime = ? "
                     "ORDER BY finished DESC, job_id DESC LIMIT 1",
                     (os.fsencode(identity.path), identity.size, identity.mtime),
                 ).fetchone()
                 if row is not None:
-                    finished, job_id, sources, complete, person_safe = row
+                    finished, job_id, sources, complete, person_safe, legacy_crams = row
                     results.append(
                         LibraryResult(
                             identity,
@@ -140,9 +140,16 @@ class JobHistory:
                             ),
                             bool(complete),
                             bool(person_safe),
+                            tuple(
+                                LegacyCramEvidence(LibraryIdentity(*saved), digest)
+                                for saved, digest in json.loads(legacy_crams)
+                            ),
                         )
                     )
-        return results
+        return [
+            result.with_verified_person_sources(files, self._resolve)
+            for result in results
+        ]
 
     def note_finished(self, job: Job) -> None:
         # A terminal event may reach clients before the record writer runs.

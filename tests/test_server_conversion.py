@@ -184,12 +184,11 @@ def test_2061_single_sample_cram_lineage_requires_current_saved_identity(
     with _serve(tmp_path, [work]) as http:
         assert _library_files(http)["reads.bam"]["person_sources_complete"] is True
 
-    # Change bytes outside the header without changing size or modification time.
-    info = cram.stat()
-    payload = cram.read_bytes()
-    cram.write_bytes(payload[:-1] + bytes([payload[-1] ^ 1]))
-    os.utime(cram, ns=(info.st_atime_ns, info.st_mtime_ns))
-    with _serve(tmp_path, [work]) as http:
+        # The same server must reject a replacement with an unchanged size and mtime.
+        info = cram.stat()
+        payload = cram.read_bytes()
+        cram.write_bytes(payload[:-1] + bytes([payload[-1] ^ 1]))
+        os.utime(cram, ns=(info.st_atime_ns, info.st_mtime_ns))
         assert _library_files(http)["reads.bam"]["person_sources_complete"] is False
 
 

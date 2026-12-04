@@ -217,7 +217,10 @@ curl -H "Authorization: Bearer $TOKEN" "$URL/jobs/20260105-100425-986af7?wait=60
 The parameter schema may include an ordered `x-ui-groups` list (group `id`,
 fallback `label` and `label-key`) and field annotations `x-ui-group`,
 `x-ui-advanced`, `x-ui-order`, `x-ui-label`, `x-ui-help`, and the corresponding
-`x-ui-label-key` and `x-ui-help-key`. These are hints, not validation rules.
+`x-ui-label-key` and `x-ui-help-key`. A field with a declared path kind also
+includes `x-ui-path-kind` (`file`, `directory`, or `file_or_directory`), for
+choosing a file or folder picker. For path arrays the hint applies to each
+item. These annotations do not change validation.
 Clients can ignore them; put required fields in Essentials and others in
 Options when an annotation or group is unknown.
 
@@ -440,7 +443,8 @@ It is `false` for sample-selected results or when a genomic input or output
 lacks evidence of a single sample. Next withholds inferred result ownership
 without changing a file's folder grouping or explicit assignment. For older
 jobs without CRAM sample metadata, the server reads the bounded CRAM header
-only after checking the saved path, file metadata and fingerprint. The inventory
+only after checking the saved path, file metadata and fingerprint. Library
+requests reuse that evidence only while the current file stamp matches. The inventory
 does not run tools, scan whole genomes for readiness
 or lineage, create workspaces or indexes, or send file contents anywhere.
 RAW finds `.raw` files, text with a recognizable microarray header and common

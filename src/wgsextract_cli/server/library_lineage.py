@@ -3,7 +3,7 @@
 import os
 import stat
 import sys
-from collections.abc import Callable, Iterable, Mapping
+from collections.abc import Callable, Collection, Iterable, Mapping
 from datetime import datetime, timezone
 from functools import cache, lru_cache
 from pathlib import Path
@@ -84,6 +84,11 @@ def _identity(
     return None
 
 
+class LegacyCramEvidence(NamedTuple):
+    identity: LibraryIdentity
+    digest: str
+
+
 class LibraryResult(NamedTuple):
     output: LibraryIdentity
     finished: str
@@ -91,6 +96,17 @@ class LibraryResult(NamedTuple):
     sources: tuple[LibraryIdentity, ...]
     complete_sources: bool
     person_safe: bool
+    legacy_crams: tuple[LegacyCramEvidence, ...]
+
+    def with_verified_person_sources(
+        self, visible: Collection[LibraryIdentity], resolve: PathResolver
+    ) -> "LibraryResult":
+        if self.person_safe and not all(
+            evidence.identity in visible and _saved_cram_sample(evidence, resolve)
+            for evidence in self.legacy_crams
+        ):
+            return self._replace(person_safe=False)
+        return self
 
 
 _GENOTYPE_KINDS = {"bam", "cram", "vcf", "bcf"}
@@ -109,10 +125,9 @@ def _verified_cram_sample(path: Path, stamp: tuple[int, ...], digest: str) -> bo
     )
 
 
-def _saved_cram_sample(record: Mapping[str, object], resolve: PathResolver) -> bool:
-    identity = _identity(record, resolve)
-    digest = record.get("fingerprint")
-    if identity is None or not isinstance(digest, str) or not digest:
+def _saved_cram_sample(evidence: LegacyCramEvidence, resolve: PathResolver) -> bool:
+    identity, digest = evidence
+    if resolve(identity.path, None) != identity.path:
         return False
     path = Path(identity.path)
     try:
@@ -128,7 +143,11 @@ def _saved_cram_sample(record: Mapping[str, object], resolve: PathResolver) -> b
         return False
 
 
-def _single_sample(record: Mapping[str, object], resolve: PathResolver) -> bool:
+def _single_sample(
+    record: Mapping[str, object],
+    resolve: PathResolver,
+    legacy_crams: list[LegacyCramEvidence],
+) -> bool:
     kind = record.get("kind")
     if not isinstance(kind, str):
         return False
@@ -137,7 +156,12 @@ def _single_sample(record: Mapping[str, object], resolve: PathResolver) -> bool:
     artifact = record.get("artifact")
     samples = artifact.get("samples") if isinstance(artifact, dict) else None
     if kind == "cram" and not samples:
-        return _saved_cram_sample(record, resolve)
+        identity = _identity(record, resolve)
+        digest = record.get("fingerprint")
+        if identity is None or not isinstance(digest, str) or not digest:
+            return False
+        legacy_crams.append(LegacyCramEvidence(identity, digest))
+        return True
     return (
         isinstance(samples, list)
         and len(samples) == 1
@@ -167,8 +191,9 @@ def library_results(job: Job, resolve: PathResolver) -> list[LibraryResult]:
     if not isinstance(inputs, list) or not isinstance(outputs, list):
         return []
     resolve = cache(resolve)
+    input_crams: list[LegacyCramEvidence] = []
     person_inputs = not _selects_sample(job.params) and all(
-        isinstance(record, dict) and _single_sample(record, resolve)
+        isinstance(record, dict) and _single_sample(record, resolve, input_crams)
         for record in inputs
     )
     # Artifact sources name individual inputs or sibling outputs. Join those
@@ -231,6 +256,8 @@ def library_results(job: Job, resolve: PathResolver) -> list[LibraryResult]:
         else:
             sources = default_sources
             complete = len(sources) == len(inputs)
+        legacy_crams = input_crams.copy()
+        person_safe = person_inputs and _single_sample(record, resolve, legacy_crams)
         results.append(
             LibraryResult(
                 output,
@@ -238,7 +265,8 @@ def library_results(job: Job, resolve: PathResolver) -> list[LibraryResult]:
                 job.id,
                 tuple(sorted(s for s in sources if s.path != output.path)),
                 complete and all(source.path != output.path for source in sources),
-                person_inputs and _single_sample(record, resolve),
+                person_safe,
+                tuple(legacy_crams) if person_safe else (),
             )
         )
     return results

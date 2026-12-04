@@ -17,12 +17,17 @@ export interface FieldSchema {
   "x-ui-order"?: number;
   "x-ui-help"?: string;
   "x-ui-label"?: string;
+  "x-ui-label-key"?: string;
+  "x-ui-help-key"?: string;
+  "x-ui-path-kind"?: "file" | "directory" | "file_or_directory";
 }
 
 export interface InputSchema {
   properties: Record<string, FieldSchema>;
   required?: string[];
-  "x-ui-groups"?: Array<{ id: string; label: string }>;
+  "x-ui-groups"?: Array<{ id: string; label: string; "label-key"?: string }>;
+  "x-certification"?: string;
+  "x-certification-evidence"?: Record<string, unknown>;
 }
 
 export interface Field {
@@ -35,6 +40,21 @@ export interface Field {
 
 export function fieldType(schema: FieldSchema): string {
   return typeof schema.type === "string" ? schema.type : schema.type.find((type) => type !== "null") ?? "";
+}
+
+export function pathField(field: Field) {
+  return field.schema.format === "path" || field.schema.items?.format === "path";
+}
+
+export function pathPicker(op: string, field: Field) {
+  const declared = field.schema["x-ui-path-kind"] ?? field.schema.items?.["x-ui-path-kind"];
+  const folder = declared === "directory" || (!declared && (
+    /^(?:directory|outdir|workspace|results|.*_(?:dir|folder))$/.test(field.name)
+    || (op === "vcf/callability" && field.name === "ref")
+  ));
+  const mode = folder ? "folder" : /^output(?:_file)?$/.test(field.name) ? "output"
+    : declared === "file_or_directory" ? "file-or-folder" : "file";
+  return { mode, reference: !folder && ["ref", "input_ref"].includes(field.name) } as const;
 }
 
 export function groupedFields(schema: InputSchema) {

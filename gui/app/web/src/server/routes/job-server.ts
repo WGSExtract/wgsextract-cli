@@ -1,13 +1,14 @@
 import type { IncomingMessage, ServerResponse } from "node:http";
 import { pipeline } from "node:stream/promises";
 import { HttpError } from "../errors.js";
-import { readJSONBody } from "../http.js";
+import { json, readJSONBody } from "../http.js";
 import { openJobServerResponse, type JobServerAddress } from "../job-server-client.js";
 import { isNumericLoopback } from "../local-job-server-url.js";
 import { hasLoopbackRequestHost } from "../request-guard.js";
 import { requestObject } from "../request-bodies.js";
 import type { RequestHandlerContext } from "./context.js";
 import { guardedRerun, jobRerunRoute } from "./job-rerun.js";
+import { artifactRoute, browsePicker, savedArtifact } from "./tool-bridge.js";
 import { withCurrentWorkspace } from "./workspace.js";
 
 const operation = /^\/v1\/ops\/[a-z0-9-]+(?:\/[a-z0-9-]+)*$/;
@@ -29,7 +30,7 @@ function isAllowed(method: string, pathname: string) {
     // Enumerate the conversion follow-ups explicitly. The authenticated CLI
     // still checks the opt-in, confirmation and receipt before any move.
     if (pathname === verifyConversion || pathname === removeSource) return method === "GET" || method === "POST";
-    if (method === "GET") return reads.has(pathname) || operation.test(pathname) || job.test(pathname)
+    if (method === "GET") return reads.has(pathname) || operation.test(pathname) || job.test(pathname) || artifactRoute.test(pathname)
         || eventStream.test(pathname) || /^\/v1\/jobs\/[A-Za-z0-9-]+\/log$/.test(pathname);
     if (method === "POST") return posts.has(pathname) || operation.test(pathname) || jobRerunRoute.test(pathname)
         || alternateOutput.test(pathname) || libraryPersonEdit.test(pathname) || libraryVisibility.test(pathname);
@@ -74,7 +75,9 @@ export async function serveJobServerBridge(
             const address = rerun ? jobServer.activeAddress() : await jobServer.address().catch(() => undefined);
             if (controller.signal.aborted) return;
             if (!address || context.jobServer !== jobServer || context.setupContextChanging) throw unavailable();
-            const signal = rerun
+            const picker = method === "GET" && url.pathname === "/v1/browse" && url.searchParams.has("picker");
+            const artifact = method === "GET" && artifactRoute.test(url.pathname);
+            const signal = rerun || picker || artifact
                 ? AbortSignal.any([controller.signal, AbortSignal.timeout(15_000)])
                 : controller.signal;
             if (rerun) {
@@ -83,6 +86,11 @@ export async function serveJobServerBridge(
                     if (jobServer.activeAddress() !== address || context.setupContextChanging) throw unavailable();
                     await forward(request, response, method, url, target, address, undefined, signal);
                 });
+            } else if (picker) {
+                return json(response, await browsePicker(address, url.searchParams, signal));
+            } else if (artifact) {
+                const target = await savedArtifact(address, url, signal);
+                await forward(request, response, method, url, target, address, undefined, signal);
             } else {
                 await forward(request, response, method, url, `${url.pathname}${url.search}`, address, body, signal);
             }
