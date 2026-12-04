@@ -69,7 +69,7 @@ export const jobsText = {
   queuedNew: "The server accepted the new job.",
   viewResult: "View result", unavailableResult: "No result manifest was recorded for this job.",
   files: "Files made", noFiles: "The manifest lists no output files.", warnings: "Warnings",
-  outcome: "How it went", back: "Jobs",
+  outcome: "How it went",
   resultMissing: "This job wasn’t found.", resultError: "Couldn’t load this job.",
   pathIssue: "The server can’t open a file from a folder it isn’t allowed to use.",
   previousJob: "View previous attempt", unknownDiagnostic: "The server did not include a message.",

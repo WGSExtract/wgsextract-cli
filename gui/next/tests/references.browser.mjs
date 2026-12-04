@@ -66,7 +66,7 @@ test("#1999: reference inventory keeps removal behind opt-in and confirmation, a
   assert.equal(await page.getByRole("button", { name: "Remove hs38", exact: true }).count(), 0);
   await mkdir(output, { recursive: true });
   await page.screenshot({ path: `${output}/references-light.png` });
-  await page.getByLabel("Color theme").selectOption("dark");
+  await page.emulateMedia({ colorScheme: "dark" });
   await page.screenshot({ path: `${output}/references-dark.png` });
 
   await remove.click();

@@ -1,24 +1,28 @@
 <script lang="ts">
   import { onMount } from "svelte";
-  import { ChevronLeft, TriangleAlert } from "@lucide/svelte";
+  import { TriangleAlert } from "@lucide/svelte";
   import { text } from "../../strings.ts";
   import { accessText } from "./text.ts";
   import { resolveViewer, viewerFormat, viewerLabels, viewerPost, type ViewerEntry, type ViewerLabels, type ViewerResult } from "./viewer.ts";
 
-  let { entry, back, returnName, repair, theme }: {
-    entry: ViewerEntry; back: () => void; returnName?: string; repair?: () => void; theme: "light" | "dark";
+  let { entry, repair, theme }: {
+    entry: ViewerEntry; repair?: () => void; theme: "light" | "dark";
   } = $props();
   const t = accessText.viewer;
   const format = $derived(viewerFormat(entry.name));
   const indexHref = $derived(`#tools/sort-index?op=${format === "VCF" ? "vcf" : "bam"}%2Findex`);
   let frame = $state<HTMLIFrameElement>();
   let frameHeight = $state(420);
-  let returnButton: HTMLButtonElement;
   let result = $state.raw<ViewerResult>();
   let labels = $state.raw<ViewerLabels>();
   let current = true;
   let request = 0;
   let busy = $state(true);
+  let controls = $state<{ locus: string; label: string; placeholder: string }>();
+  let position = $state("");
+  let trackVisible = $state(true);
+  let trackPending = $state(false);
+  let guide = $state<HTMLHeadingElement>();
   const session = $derived(result && "id" in result ? result : undefined);
   const problem = $derived(result && "problem" in result ? result.problem : undefined);
 
@@ -30,6 +34,9 @@
     const attempt = ++request;
     if (session) revoke(session.id);
     result = undefined;
+    controls = undefined;
+    trackVisible = true;
+    trackPending = false;
     busy = true;
     try {
       labels ??= await viewerLabels();
@@ -50,15 +57,33 @@
 
   function receive(event: MessageEvent) {
     if (event.origin !== location.origin || event.source !== frame?.contentWindow || !session) return;
-    const { type, id, requestID, rsid, height } = event.data ?? {};
+    const { type, id, requestID, rsid, height, locus, label, placeholder, visible } = event.data ?? {};
     if (type === "genomeViewerReady") {
       send({ type: "genomeViewerLabels", ...labels, strings: { ...labels?.strings, annotationNotices: t.annotations }, session, theme });
     } else if (type === "genomeViewerSize" && Number.isFinite(height)) {
       frameHeight = Math.max(220, Math.min(height + 2, 20_000));
+    } else if (type === "genomeViewerControls" && typeof locus === "string" && typeof label === "string" && typeof placeholder === "string") {
+      controls = { locus, label, placeholder };
+      position = locus;
+    } else if (type === "genomeViewerLocus" && typeof locus === "string") {
+      position = locus;
+    } else if (type === "genomeViewerTrack" && typeof visible === "boolean") {
+      trackVisible = visible;
+      trackPending = false;
     } else if (type === "genomeViewerLookupRsid" && id === session.id && typeof requestID === "string" && typeof rsid === "string") {
       const reply = (result: unknown) => send({ type: "genomeViewerRsid", requestID, result });
       void viewerPost("rsid", { id, rsid }).then(reply, () => reply({ problem: "rsidIndexInvalid" }));
     }
+  }
+
+  function search(locus: string) {
+    send({ type: "genomeViewerSearch", locus });
+  }
+
+  function choosePreset(event: Event & { currentTarget: HTMLSelectElement }) {
+    if (event.currentTarget.value === "start" && controls) search(controls.locus);
+    if (event.currentTarget.value === "guide") guide?.focus();
+    event.currentTarget.value = "";
   }
 
   $effect(() => { send({ type: "genomeViewerTheme", theme }); });
@@ -73,7 +98,6 @@
     };
     window.addEventListener("pagehide", unload);
     window.addEventListener("pageshow", reload);
-    returnButton.focus({ preventScroll: true });
     void load();
     return () => {
       window.removeEventListener("pagehide", unload);
@@ -87,16 +111,40 @@
 
 <section class="scoped-viewer" aria-labelledby="viewer-title">
   <div class="viewer-toolbar">
-    <button class="quiet" type="button" bind:this={returnButton} onclick={back}><ChevronLeft size={16} aria-hidden="true" />
-      {returnName ? t.backTo(returnName) : entry.source === "result" ? t.backToResult : t.back}
-    </button>
     <h1 id="viewer-title">{t.title}</h1>
+    {#if session}
+      <label class="visually-hidden" for="viewer-preset">{t.presets}</label>
+      <select id="viewer-preset" onchange={choosePreset}>
+        <option value="" disabled selected>{t.presets}</option>
+        <option value="guide">{t.readTitle}</option>
+        <option value="start" disabled={!controls}>{t.startPosition}</option>
+      </select>
+      <label class="viewer-track" title={entry.name}>
+        <input type="checkbox" bind:checked={trackVisible} disabled={!controls || trackPending} onchange={(event) => {
+          trackPending = true;
+          send({ type: "genomeViewerTrack", visible: event.currentTarget.checked });
+        }} />
+        <span class="visually-hidden">{t.showTrack}</span>{entry.context ?? entry.name}
+      </label>
+      <form class="viewer-search" role="search" aria-label={t.locus}
+        onsubmit={(event) => { event.preventDefault(); search(position); }}>
+        <label class="visually-hidden" for="viewer-locus">{controls?.label ?? t.locus}</label>
+        <input id="viewer-locus" type="search" bind:value={position} placeholder={controls?.placeholder}
+          maxlength="128" dir="ltr" spellcheck="false" autocomplete="off" disabled={!controls} required />
+        <button class="quiet" type="submit" disabled={!controls}>{t.go}</button>
+        <button class="quiet" type="button" aria-label={t.zoomIn} disabled={!controls} onclick={() => send({ type: "genomeViewerZoom", direction: "in" })}>+</button>
+        <button class="quiet" type="button" aria-label={t.zoomOut} disabled={!controls} onclick={() => send({ type: "genomeViewerZoom", direction: "out" })}>−</button>
+      </form>
+    {/if}
   </div>
-  <dl class="viewer-context">
-    {#if entry.context}<div><dt>{t.person}</dt><dd>{entry.context}</dd></div>{/if}
-    <div><dt>{format ?? text.file}</dt><dd class="filename">{entry.name}</dd></div>
-    {#if session}<div><dt>{t.reference}</dt><dd class="filename">{session.files.reference.name}</dd></div>{/if}
-  </dl>
+  <div class="viewer-context">
+    <dl>
+      {#if !session && entry.context}<div><dt>{t.person}</dt><dd>{entry.context}</dd></div>{/if}
+      <div><dt>{format ?? text.file}</dt><dd class="filename">{entry.name}</dd></div>
+      {#if session}<div><dt>{t.reference}</dt><dd class="filename">{session.files.reference.name}</dd></div>{/if}
+    </dl>
+    {#if session}<p>{t.local}</p>{/if}
+  </div>
   {#if busy}
     <p class="sheet viewer-loading" role="status">{t.loading}</p>
   {:else if problem}
@@ -124,30 +172,41 @@
       </div>
     </div>
   {:else if session && labels}
-    <p class="viewer-local">{t.local}</p>
     <iframe class="sheet viewer-canvas" bind:this={frame} src="/viewer/context" title={t.title} style:height={`${frameHeight}px`}
       sandbox="allow-scripts allow-same-origin"></iframe>
   {/if}
-  <details class="viewer-guide">
-    <summary>{t.readTitle}</summary>
-    <p>{t.read}</p>
-    <p>{t.controls}</p>
-  </details>
+  {#if session}
+    <section class="sheet viewer-guide" aria-labelledby="viewer-guide-title">
+      <h2 id="viewer-guide-title" tabindex="-1" bind:this={guide}>{t.readTitle}</h2>
+      <p>{t.read}</p>
+      <p>{t.controls} <a href="#learn/sequencing/depth">{t.readsLesson}</a></p>
+    </section>
+  {/if}
 </section>
 
 <style>
-  .viewer-toolbar { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 14px; }
+  .viewer-toolbar { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 14px; padding-block-end: 10px; border-bottom: 1px solid var(--c-border); }
   h1 { font-size: 19px; }
-  .viewer-context { display: flex; flex-wrap: wrap; column-gap: 22px; row-gap: 4px; padding-block: 9px; margin-block: 10px 0; border-block: 1px solid var(--c-border); }
-  .viewer-context div { display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px 8px; min-width: 0; }
-  dt, .viewer-local { color: var(--c-text-2); font-size: 12px; }
+  .viewer-track { display: inline-flex; align-items: center; gap: 6px; overflow-wrap: anywhere; min-width: 0; }
+  .viewer-track input { margin: 0; accent-color: var(--c-text); }
+  .viewer-search { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin-inline-start: auto; }
+  .viewer-search input {
+    width: min(185px, 100%); min-width: 0; padding: 5px 9px;
+    color: var(--c-text); background: var(--c-surface); border: 1px solid var(--c-border-strong); border-radius: var(--r-sm);
+  }
+  .viewer-context, .viewer-context dl { display: flex; flex-wrap: wrap; column-gap: 16px; row-gap: 4px; margin: 0; }
+  .viewer-context { padding-block: 9px; font-size: 12px; }
+  .viewer-context dl div { display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px 8px; min-width: 0; }
+  .viewer-context p { margin: 0; line-height: inherit; }
+  dt { color: var(--c-text-2); }
   dd { margin: 0; overflow-wrap: anywhere; }
   .viewer-loading { padding: 18px; max-width: none; }
-  .viewer-problem { margin-block: 12px; align-items: start; }
+  .viewer-problem { margin-block: 0 12px; align-items: start; }
   .viewer-problem :global(svg) { flex: none; }
   .viewer-problem p { margin-block: 0 8px; }
   .viewer-recovery { display: flex; flex-wrap: wrap; gap: 6px; }
   .viewer-canvas { display: block; width: 100%; }
-  .viewer-guide { margin-block: 12px; border-bottom: 1px solid var(--c-border); padding-block: 8px; }
-  .viewer-guide summary { cursor: pointer; font-weight: 600; }
+  .viewer-guide { margin-block: 12px; padding: 14px 20px; }
+  .viewer-guide h2 { font-size: 17px; margin: 0; }
+  .viewer-guide p { margin: 6px 0 0; }
 </style>

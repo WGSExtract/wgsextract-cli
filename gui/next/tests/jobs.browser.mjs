@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { mkdir } from "node:fs/promises";
 import { fileURLToPath } from "node:url";
 import test from "node:test";
-import { launchBrowser } from "./browser.mjs";
+import { assertMainFits, launchBrowser } from "./browser.mjs";
 import { startPreview } from "./preview.mjs";
 
 const output = fileURLToPath(new URL("../../../out/w2b/", import.meta.url));
@@ -103,7 +103,7 @@ test("#2062: a saved variant job opens its existing reader instead of starting a
   };
   await page.route("**/v1/jobs/saved-variants", (route) => route.fulfill({ json: job }));
   await page.route("**/v1/jobs/saved-variants/variants?*", (route) => route.fulfill({ json: {
-    rows: [{ chrom: "chr1", pos: 8, rsid: "rs2062" }],
+    rows: [{ chrom: "chr1", pos: 8, rsid: "rs2062", alt: "A".repeat(180) }],
   } }));
   await page.goto(`${url}/next/#jobs/saved-variants`);
   assert.ok(!(await page.getByRole("link", { name: "Set up a new run" }).getAttribute("href")).includes("receipt="));
@@ -111,6 +111,14 @@ test("#2062: a saved variant job opens its existing reader instead of starting a
   await page.getByRole("cell", { name: "rs2062" }).waitFor();
   await page.reload();
   await page.getByRole("cell", { name: "rs2062" }).waitFor();
+  await page.setViewportSize({ width: 390, height: 844 });
+  const variantRows = page.getByRole("region", { name: "Variant rows" });
+  await variantRows.focus();
+  assert.ok(await variantRows.evaluate((rows) => {
+    rows.scrollLeft = rows.scrollWidth;
+    return rows.scrollLeft > 0;
+  }), "The wide variant table scrolls inside its own region");
+  await assertMainFits(page);
 });
 
 test("#2062: report section disclaimers and advisories precede their findings", { timeout: 30_000 }, async (t) => {
@@ -474,7 +482,7 @@ test("A rerun stays reserved across navigation until the accepted attempt is lis
   await page.goto(`${url}/next/#jobs`);
   const card = page.getByRole("region", { name: "Needs you" });
   const resume = card.getByRole("button", { name: "Resume offline" });
-  const back = page.getByRole("main").getByRole("link", { name: "Jobs", exact: true });
+  const back = page.getByRole("banner").getByRole("link", { name: "Jobs", exact: true });
   const resultRerun = page.getByRole("button", { name: "Run again offline" });
   await resume.click();
   await sent.promise;
@@ -569,7 +577,7 @@ test("An uncertain rerun can be unlocked only after a fresh Jobs snapshot", { ti
   assert.equal(await resultRerun.isDisabled(), true);
   await page.getByRole("button", { name: "No new job appeared — allow retry" }).click();
   assert.equal(await resultRerun.isEnabled(), true);
-  await page.getByRole("main").getByRole("link", { name: "Jobs", exact: true }).click();
+  await page.getByRole("banner").getByRole("link", { name: "Jobs", exact: true }).click();
   await resume.waitFor();
   assert.equal(await alternate.isEnabled(), true);
   assert.equal(attempts, 1, "Unlocking retry must not send another job");
@@ -603,14 +611,14 @@ async function verifyJobsWorkflow(page, url, mutations) {
   await page.getByText("Lost the connection to the server").waitFor();
   await page.getByRole("button", { name: "Try again" }).click();
   await page.getByText("Lost the connection to the server").waitFor({ state: "hidden" });
-  await page.getByLabel("Color theme").selectOption("dark");
+  await page.emulateMedia({ colorScheme: "dark" });
   await page.waitForFunction(() => document.documentElement.dataset.theme === "dark");
   await page.screenshot({ path: `${output}/jobs-dark.png`, animations: "disabled" });
 
   await page.getByRole("region", { name: "History" }).getByRole("link", { name: "View result" }).first().click();
   await page.getByRole("heading", { name: "Files made" }).waitFor();
   await page.screenshot({ path: `${output}/result-dark.png`, animations: "disabled" });
-  await page.getByLabel("Color theme").selectOption("light");
+  await page.emulateMedia({ colorScheme: "light" });
   await page.waitForFunction(() => document.documentElement.dataset.theme === "light");
   await page.screenshot({ path: `${output}/result-light.png`, animations: "disabled" });
   assert.deepEqual(mutations, []);

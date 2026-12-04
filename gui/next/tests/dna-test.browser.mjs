@@ -58,7 +58,7 @@ test("DNA-test restores a non-first library source and submitted formats after n
   await preview.getByText(/CombinedKit v5/).waitFor();
   await mkdir(output, { recursive: true });
   for (const theme of ["light", "dark"]) {
-    await page.getByLabel("Color theme").selectOption(theme);
+    await page.emulateMedia({ colorScheme: theme });
     await page.waitForFunction((theme) => document.documentElement.dataset.theme === theme, theme);
     await page.screenshot({ path: `${output}/dna-test-${theme}.png`, animations: "disabled" });
   }

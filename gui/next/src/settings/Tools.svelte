@@ -22,7 +22,6 @@
 </script>
 
 <div class="utility-page">
-  <a class="back" href="#settings">{t.settings}</a>
   <div class="heading">
     <div><h1>{t.tools}</h1><p>{t.toolsHelp}</p></div>
     {#if !demo}<button type="button" class="utility-button" disabled={checking} onclick={check}>{t.check}</button>{/if}

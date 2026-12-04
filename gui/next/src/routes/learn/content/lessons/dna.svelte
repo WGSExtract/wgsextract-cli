@@ -123,8 +123,9 @@
       <text x="18" y="539" class="dg-muted">~3.1 billion base pairs per nuclear set.</text>
       <text x="18" y="558" class="dg-muted">Most cells carry two sets.</text>
     </svg>
-    <figcaption>The 3.1 billion figure describes roughly one set of nuclear chromosomes. Mitochondria carry a separate, much smaller circular genome.</figcaption>
+    <figcaption><strong>Illustration.</strong> The 3.1 billion figure describes roughly one set of nuclear chromosomes. Mitochondria carry a separate, much smaller circular genome.</figcaption>
   </figure>
+    <p><strong>Try it:</strong> Open <a class="v2-link" href="#tools/coverage">Detailed Coverage</a> and choose an aligned file to compare depth across chromosomes.</p>
   </section>
   <section class="v2-section" id="genes" tabindex="-1">
     <SectionHeading anchor="genes" title="Genes and non-coding DNA" />

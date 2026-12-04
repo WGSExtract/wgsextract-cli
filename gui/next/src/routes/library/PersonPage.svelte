@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { ArrowRightLeft, ChevronLeft, ChevronRight, Dna, Ellipsis, Gauge, SlidersHorizontal, Table2, Workflow } from "@lucide/svelte";
+  import { ArrowRightLeft, ChevronRight, Dna, Ellipsis, Gauge, SlidersHorizontal, Table2, Workflow } from "@lucide/svelte";
   import { SvelteSet } from "svelte/reactivity";
   import GenomeTable from "../../GenomeTable.svelte";
   import type { Job } from "../../jobs/api.ts";
@@ -56,7 +56,6 @@
   }
 </script>
 
-<a href="#library" class="back person-back"><ChevronLeft size={15} aria-hidden="true" />{text.backToLibrary}</a>
 <header class="person-heading">
   <span class="avatar person-avatar" aria-hidden="true">{initials(person.name)}</span>
   <div class="person-summary">
@@ -71,8 +70,8 @@
     {#if person.folder}<p><code>{person.folder}</code></p>{/if}
     {#if person.note}<p>{person.note}</p>{/if}
   </div>
-  <PersonAction {person} {inventory} {jobs} {review} canEdit={!!edit} />
-  {#if edit}<button type="button" class="quiet" aria-label={text.editPerson} onclick={edit}><Ellipsis size={18} aria-hidden="true" /></button>{/if}
+  <PersonAction {person} {inventory} {jobs} {review} canEdit={!!edit} showDna={false} />
+  {#if edit}<button type="button" class="ui-button" data-kind="quiet" aria-label={text.editPerson} onclick={edit}><Ellipsis size={18} aria-hidden="true" /></button>{/if}
 </header>
 
 <div class="person-body">
@@ -131,7 +130,7 @@
 {#if person.files.length}
   <aside class="person-section">
     <div class="section-head"><h2>{text.doWithGenome}</h2></div>
-    <div class="person-options">
+    <div class="sheet sheet-rows person-options">
       {#if person.files.some(canMakeDna)}
         <a href={`#dna-test/${id}`}><Table2 size={16} aria-hidden="true" />{text.dnaTest}<ChevronRight size={14} aria-hidden="true" /></a>
       {/if}
@@ -152,20 +151,20 @@
 </div>
 
 <style>
-  .person-back, .derived-list a { display: inline-flex; gap: 5px; align-items: center; }
-  .person-heading { display: flex; flex-wrap: wrap; align-items: center; gap: 14px; padding-block: 8px 20px; border-bottom: 1px solid var(--c-border); }
+  .derived-list a { display: inline-flex; gap: 5px; align-items: center; }
+  .person-heading { display: flex; flex-wrap: wrap; align-items: center; gap: 14px; }
   .person-summary { flex: 1; min-inline-size: 14ch; overflow-wrap: anywhere; }
   .person-name { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 10px; }
   .person-name span { color: var(--c-text-3); }
   .person-avatar { inline-size: 44px; block-size: 44px; font-size: 15px; }
   .person-summary p { margin: 3px 0 0; }
-  .person-body { display: grid; grid-template-columns: minmax(0, 1fr); gap: 0 20px; }
-  @media (min-width: 1220px) {
-    .person-body:has(aside) { grid-template-columns: minmax(0, 1fr) 236px; }
+  .person-body { display: grid; grid-template-columns: minmax(0, 1fr); gap: 0 32px; }
+  @container main (min-width: 900px) {
+    .person-body:has(aside) { grid-template-columns: minmax(0, 1fr) 320px; }
   }
-  .person-section { margin-block-start: 24px; }
-  .section-head { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: baseline; gap: 8px; margin-block-end: 8px; }
-  h2 { margin: 0; font-size: 16px; }
+  .person-section { margin-block-start: var(--section-gap); }
+  .section-head { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: baseline; gap: 8px; margin-block-end: var(--section-heading-gap); }
+  h2 { margin: 0; }
   .section-head a, .derived-list a, .source-help { color: var(--c-primary); font-size: 13px; }
   .person-empty, .derived-list { border: 1px solid var(--c-border); border-radius: var(--v2-r-lg); margin: 0; max-width: none; }
   .person-empty { padding: 15px; }
@@ -174,8 +173,6 @@
   .derived-list li + li { border-top: 1px solid var(--c-border); }
   .derived-list small { display: block; color: var(--c-text-3); }
   .derived-actions { display: flex; flex-wrap: wrap; justify-content: end; gap: 6px; }
-  .person-options { background: var(--c-surface); border: 1px solid var(--c-border); border-radius: var(--v2-r-lg); }
   .person-options a { display: grid; grid-template-columns: auto 1fr auto; align-items: center; gap: 8px; padding: 10px 12px; text-decoration: none; font-size: 13px; font-weight: 600; }
-  .person-options a + a { border-top: 1px solid var(--c-border); }
-  .person-options a:hover { background: var(--c-surface-2); border-radius: var(--v2-r); }
+  .person-options a:hover { background: var(--c-surface-2); }
 </style>

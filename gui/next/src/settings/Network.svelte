@@ -38,7 +38,7 @@
       </label>
       <label class="utility-field" for="allow-updates">
         <span>{t.allowUpdates}<small>{t.updateDestination}</small></span>
-        <input id="allow-updates" type="checkbox" checked={network.allowUpdateChecks} disabled={busy} onchange={(e) => {
+        <input class="ui-switch" id="allow-updates" type="checkbox" checked={network.allowUpdateChecks} disabled={busy} onchange={(e) => {
           const checked = e.currentTarget.checked;
           e.currentTarget.checked = network.allowUpdateChecks;
           void save({ allowUpdateChecks: checked });

@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { launchBrowser } from "./browser.mjs";
+import { assertMainFits, launchBrowser } from "./browser.mjs";
 import { startPreview } from "./preview.mjs";
 
 test("Learn sections and glossary preserve reading position and never call public docs in preview", { timeout: 45_000 }, async (t) => {
@@ -30,18 +30,26 @@ test("Learn sections and glossary preserve reading position and never call publi
   await lessons.getByRole("link", { name: /DNA & genomes/ }).click();
   await page.getByRole("heading", { name: "DNA & genomes", exact: true }).waitFor();
   assert.equal(await page.getByRole("img", { name: "From a cell to DNA letters" }).count(), 1);
+  const backToLearn = page.getByRole("banner").getByRole("link", { name: "Learn", exact: true });
+  await backToLearn.focus();
+  await page.keyboard.press("Enter");
+  await page.locator("h1:focus").filter({ hasText: "Understand your genome" }).waitFor();
+  await page.getByRole("heading", { name: "Glossary", exact: true }).waitFor();
+  await page.goBack();
+  await backToLearn.and(page.locator(":focus")).waitFor();
 
   const variant = page.locator("#variation").getByRole("link", { name: "variant", exact: true });
   await variant.scrollIntoViewIfNeeded();
-  await page.waitForFunction(() => document.documentElement.scrollTop > 400);
+  await page.waitForFunction(() => document.querySelector("main").scrollTop > 400);
   await variant.click();
   await page.waitForFunction(() => document.activeElement?.id === "term-variant");
+  assert.equal(await backToLearn.getAttribute("href"), "#learn");
   await page.reload();
   await page.waitForFunction(() => document.activeElement?.id === "term-variant");
   await page.goBack();
   await page.waitForFunction(() => document.activeElement?.textContent === "variant");
-  await page.waitForFunction(() => document.documentElement.scrollTop > 400);
-  await page.evaluate(() => { document.documentElement.scrollTop = 0; });
+  await page.waitForFunction(() => document.querySelector("main").scrollTop > 400);
+  await page.getByRole("main").evaluate((main) => { main.scrollTop = 0; });
   await waitForReadingPosition(page, 0);
   await page.reload();
   await page.locator("h1:focus").filter({ hasText: "DNA & genomes" }).waitFor({ timeout: 3_000 });
@@ -63,13 +71,15 @@ test("Learn sections and glossary preserve reading position and never call publi
   const focusedReadLesson = readLesson.and(page.locator(":focus"));
   await readLesson.click();
   await page.waitForFunction(() => document.activeElement?.id === "bam");
+  const reading = page.getByRole("button", { name: "Microarray Test Companies" }).locator("..");
+  assert.match(await reading.innerText(), /Microarray Test Companies\.$/);
   const filesTop = await scrollFurther(page);
   await page.goBack();
   await focusedReadLesson.waitFor();
   assert.equal(await search.inputValue(), "Binary Alignment Map");
   await search.fill("");
-  await page.waitForFunction(() => document.documentElement.scrollTop > 0);
-  await page.evaluate(() => { document.documentElement.scrollTop = 0; });
+  await page.waitForFunction(() => document.querySelector("main").scrollTop > 0);
+  await page.getByRole("main").evaluate((main) => { main.scrollTop = 0; });
   await waitForReadingPosition(page, 0);
   await page.goForward();
   await page.waitForFunction(() => document.activeElement?.id === "bam");
@@ -99,7 +109,7 @@ test("Learn sections and glossary preserve reading position and never call publi
   await page.setViewportSize({ width: 390, height: 844 });
   await page.goto(`${url}/next/#learn/sequencing`);
   await page.getByRole("heading", { name: "How sequencing works" }).waitFor();
-  assert.equal(await page.evaluate(() => document.documentElement.scrollWidth > document.documentElement.clientWidth), false);
+  await assertMainFits(page);
   await page.goto(`${url}/next/#learn`);
   const aligned = page.getByRole("link", { name: "aligned", exact: true });
   await aligned.focus();
@@ -114,6 +124,8 @@ test("Learn sections and glossary preserve reading position and never call publi
   await page.waitForFunction(() => document.activeElement?.id === "term-align");
 
   await page.goto(`${url}/next/#learn/health/clinvar`);
+  await page.getByRole("heading", { name: "Interpreting health findings", exact: true }).waitFor();
+  assert.match(await page.locator("main .v2-head__sub").innerText(), /drug-response genes\.$/);
   const example = page.getByRole("link", { name: "Jump to Example: review stars and read support" });
   await example.click();
   await page.waitForFunction(() => document.activeElement?.id === "review-stars-example");
@@ -123,12 +135,39 @@ test("Learn sections and glossary preserve reading position and never call publi
   await page.goForward();
   await page.waitForFunction(() => document.activeElement?.id === "review-stars-example");
   await waitForReadingPosition(page, readingTop);
-  await page.getByRole("link", { name: "read support", exact: true }).click();
+  const compareStars = page.getByText("Compare review stars and evidence", { exact: true });
+  const fictionalRecord = page.getByText("Pathogenic · three stars · Condition A", { exact: true });
+  await fictionalRecord.waitFor({ state: "hidden" });
+  await compareStars.focus();
+  await page.keyboard.press("Enter");
+  await fictionalRecord.waitFor();
+  const readSupport = page.getByRole("link", { name: "read support", exact: true });
+  await readSupport.scrollIntoViewIfNeeded();
+  const linkTop = await readSupport.evaluate((link) => link.getBoundingClientRect().top);
+  await readSupport.click();
   await page.waitForFunction(() => document.activeElement?.id === "read-support-example");
+  await page.goBack();
+  await readSupport.and(page.locator(":focus")).waitFor();
+  const returnedTop = await readSupport.evaluate((link) => link.getBoundingClientRect().top);
+  assert.ok(Math.abs(returnedTop - linkTop) <= 2, `Back should return the focused link to y=${linkTop}, not y=${returnedTop}`);
+  assert.equal(await fictionalRecord.isVisible(), true);
+  await page.goForward();
+  await page.waitForFunction(() => document.activeElement?.id === "read-support-example");
+  await page.getByText("Compare read patterns", { exact: true }).click();
+  await page.getByText("Only one strand", { exact: true }).waitFor();
   await page.getByRole("link", { name: "Variant table", exact: true }).click();
   await page.getByRole("heading", { name: "Variant table", exact: true }).waitFor();
   await page.goBack();
   await page.waitForFunction(() => document.activeElement?.textContent === "Variant table");
+  const introVcf = page.locator("main header").getByRole("link", { name: "VCF", exact: true });
+  await introVcf.click();
+  await page.waitForFunction(() => document.activeElement?.id === "term-vcf");
+  await page.goBack();
+  await introVcf.and(page.locator(":focus")).waitFor();
+
+  await page.goto(`${url}/next/#learn/health/try-it`);
+  await page.locator("#try-it").getByRole("link", { name: "ClinVar lookup" }).click();
+  await page.getByRole("heading", { name: "ClinVar", exact: true }).waitFor();
 
   await page.goto(`${url}/next/#learn`);
   await page.getByRole("button", { name: "H600 Project wiki" }).click();
@@ -137,12 +176,16 @@ test("Learn sections and glossary preserve reading position and never call publi
 });
 
 async function scrollFurther(page) {
-  const initialTop = await page.evaluate(() => document.documentElement.scrollTop);
-  await page.mouse.wheel(0, 420);
-  await page.waitForFunction((top) => document.documentElement.scrollTop > top + 300, initialTop);
-  return page.evaluate(() => document.documentElement.scrollTop);
+  const { before, after } = await page.getByRole("main").evaluate(async (main) => {
+    const before = main.scrollTop;
+    main.scrollTop += 420;
+    await new Promise((resolve) => globalThis.requestAnimationFrame(resolve));
+    return { before, after: main.scrollTop };
+  });
+  assert.ok(after > before + 300, "The lesson can scroll beyond its anchor");
+  return after;
 }
 
 async function waitForReadingPosition(page, top) {
-  await page.waitForFunction((expected) => Math.abs(document.documentElement.scrollTop - expected) <= 2, top, { timeout: 3_000 });
+  await page.waitForFunction((expected) => Math.abs(document.querySelector("main").scrollTop - expected) <= 2, top, { timeout: 3_000 });
 }

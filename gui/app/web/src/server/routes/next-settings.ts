@@ -1,3 +1,4 @@
+import { hostname } from "node:os";
 import path from "node:path";
 import { displayWorkspacePath, type WorkspaceRoots } from "../../../../shared/workspace-paths.js";
 import { loadBundleState } from "../bundle-state.js";
@@ -113,6 +114,7 @@ export function nextSettingsRoutes(context: RequestHandlerContext): PostRoutes {
                     ? folderPermissions(await readAllowedRoots(target), context.jobServer) : {}),
                 workspaceRevision: context.workspaceMoveRevision,
                 appVersion: context.appVersion,
+                hostName: hostname(),
                 ui: await savedAppUI(),
                 colorTheme: state.colorTheme,
                 network: await readNetworkSettings(),

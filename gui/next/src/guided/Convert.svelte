@@ -1,5 +1,6 @@
 <script lang="ts">
   import { untrack } from "svelte";
+  import Segmented from "../components/Segmented.svelte";
   import type { Person } from "../library.ts";
   import { text } from "../strings.ts";
   import {
@@ -36,6 +37,9 @@
   const reference = $derived(referenceOverride?.input === input ? referenceOverride.path : "");
   let outdir = $state("");
   let version = $state("");
+  const cramVersions = [
+    { value: "", label: "Server default" }, ...["2.1", "3.0", "3.1"].map((value) => ({ value, label: value })),
+  ];
   let percent = $state<number | undefined>(10);
   let threadsText = $state("");
   const threads = $derived(threadsText === "" ? undefined : /^\d+$/.test(threadsText) ? Number(threadsText) : NaN);
@@ -72,7 +76,6 @@
 
 <article class="guided convert">
   <header>
-    {#if person}<a class="back" href={`#person/${encodeURIComponent(person.id)}`}>{person.name}</a>{/if}
     <h1>{heading}</h1>
     <p>Make a new file from your reads in another format, or keep a subset in a separate file. Converting does not move the original.</p>
   </header>
@@ -155,9 +158,10 @@
         </label>
         <p class="guided-note">An absolute path to the exact reference FASTA or its library folder. Nothing is downloaded by this task.</p>
         {#if choice.op === "bam/to-cram"}
-          <label>CRAM version <select bind:value={version}>
-            <option value="">Use server default</option><option>2.1</option><option>3.0</option><option>3.1</option>
-          </select></label>
+          <div class="guided-segment">
+            <span>CRAM version</span>
+            <Segmented label="CRAM version" options={cramVersions} value={version} change={(next) => { version = next; }} />
+          </div>
         {/if}
         <label>Threads
           <input type="text" inputmode="numeric" bind:value={threadsText} placeholder="Server default"
