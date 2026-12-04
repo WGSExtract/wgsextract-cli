@@ -32,6 +32,7 @@ are generated from their sources.
 | [Apple Silicon 16 GB](apple-silicon-16gb.md) | Read constrained-memory measurements |
 | [Configuration](https://wgsextract.github.io/wgsextract-cli/configuration.html) | Set paths, resources, temp placement and keep-awake |
 | [Sample workspace](sample-workspace.md) | Organise the dataset library, example genomes and sample facts |
+| [My Genomes library](mygenomes.md) | Catalog each tester's lab results, Microarray Singlets and outputs |
 | [Reference genomes](reference-genomes.md) | List, install, verify and delete references; inspect source rights |
 | [Calling reference](calling-reference.md) | Choose and verify a reference for calling |
 | [Download mirrors](resource-mirrors.md) | Review resource provenance and redistribution rights |

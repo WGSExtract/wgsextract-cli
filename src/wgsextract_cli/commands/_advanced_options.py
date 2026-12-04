@@ -110,4 +110,9 @@ ADVANCED_OPTIONS: dict[str, tuple[str, ...]] = {
         "--emit-nocall-blocks",
         "--no-verify-md5",
     ),
+    **{
+        f"mygenomes {name}": ("--mygenomes-library",)
+        for name in ("list", "show", "scan", "import", "remove", "set")
+    },
+    "mygenomes add": ("--mygenomes-library", "--kind", "--role"),
 }

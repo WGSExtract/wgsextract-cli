@@ -37,6 +37,7 @@ export function validateManifest(manifest: BundleManifest): void {
     validateJobServer(manifest);
     validateResultDocument(manifest);
     validatePrerequisites(manifest);
+    validateSelection(manifest);
     validateSetupSteps(manifest.setup?.steps, "setup.steps");
     validateSetupSteps(manifest.uninstall?.steps, "uninstall.steps");
     const pageIDs = new Set(manifest.pages.map((page) => page.id));
@@ -62,6 +63,20 @@ function validateExitCodeReference(manifest: BundleManifest): void {
     for (const entry of entries) {
         requireNonEmpty(entry.title, `exitCodeReference.${entry.code}.title`);
         requireNonEmpty(entry.summary, `exitCodeReference.${entry.code}.summary`);
+    }
+}
+
+function validateSelection(manifest: BundleManifest): void {
+    const selection = manifest.selection;
+    if (selection == null) {
+        return;
+    }
+    requireNonEmpty(selection.field, "selection.field");
+    if (selection.page != null && !manifest.pages.some((page) => page.id === selection.page)) {
+        throw new BundleValidationError(`Invalid selection.page: no page '${selection.page}'.`);
+    }
+    if (selection.clearFields != null && !(Array.isArray(selection.clearFields) && selection.clearFields.every((id) => typeof id === "string" && id.trim()))) {
+        throw new BundleValidationError("Invalid selection.clearFields: expected an array of field ids.");
     }
 }
 

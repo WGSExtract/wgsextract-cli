@@ -415,6 +415,30 @@ test("Standard UI Options starts collapsed and opens with its toggle", async () 
   assert.doesNotMatch(html(), /network-mode-picker/, "Network mode lives in Setup");
 });
 
+test("a top page leads the sidebar, and the selection badge names the picked entry until cleared", async () => {
+  // Owner request: My Genomes sits first, and the entry picked there shows above Basic / Advanced.
+  const { state, renderNavigation, renderControls } = await clientView();
+  const { renderSelectionBadge } = await import("../dist/web/src/client/view/selection-badge.js");
+  const page = (id, sidebarPlacement) => ({ id, title: id, summary: "", sidebarPlacement, sections: [] });
+  state.manifest = {
+    id: "fixture", displayName: "Fixture", summary: "",
+    pages: [page("work"), page("library", "top"), page("settings", "bottom")],
+    selection: { field: "entry_name", page: "library", tooltip: "Selected: {{value}}", clearTitle: "Clear" },
+  };
+  const nav = renderNavigation();
+  assert.ok(nav.indexOf('class="nav-top"') < nav.indexOf('class="nav-primary"'));
+  assert.match(nav, /class="nav-top">[\s\S]*data-page-id="library"[\s\S]*class="nav-primary">[\s\S]*data-page-id="work"/);
+  assert.doesNotMatch(nav.slice(nav.indexOf('class="nav-primary"')), /data-page-id="library"/);
+  assert.equal(renderSelectionBadge(), "", "nothing picked, no badge");
+  state.fieldValues.entry_name = "Joe Bloggs";
+  const badge = renderSelectionBadge();
+  assert.match(badge, /data-page-id="library" title="Selected: Joe Bloggs"/);
+  assert.match(badge, /<span>Joe Bloggs<\/span>/);
+  assert.match(badge, /data-selection-clear title="Clear"/);
+  // A hidden control holds a value for actions to use but draws nothing.
+  assert.equal(renderControls([{ id: "entry_id", label: "Entry", kind: "hidden" }], {}, { pageID: "library", sectionID: "s" }, new Map()), "");
+});
+
 test("a long library table scrolls under a header row that stays in view", async () => {
   // Owner request: Reference Genomes' column names scrolled away with its many rows.
   const { state, renderLibraryList } = await clientView();
@@ -722,4 +746,180 @@ test("checkboxMatrix serializes overlapping bulk updates and keeps installed fix
   for (const action of callerActions) {
     assert.ok(Array.isArray(action.disabledWhen) && action.disabledWhen.length > 0, `${action.id} should declare disabledWhen`);
   }
+});
+
+test("library list row actions keep disabled notes in tooltips instead of duplicating them under Actions buttons", async () => {
+  const { state, renderLibraryList } = await clientView();
+  state.labels.libraryTagLabels = { mandatory: "Mandatory", "pre-installed": "Pre-Installed", optional: "Optional" };
+  state.labels.libraryStatusLabels = { installed: "Installed", missing: "Missing", unavailable: "Not Available" };
+  const control = {
+    id: "tools", kind: "libraryList", label: "Tools",
+    columns: [{ id: "name", title: "Tool" }, { id: "details", title: "Version or note" }],
+    rows: [
+      { id: "java", title: "java", status: "installed", tags: [{ id: "pre-installed", title: "pre-installed" }], values: { name: "java", details: "openjdk 21", action: "" } },
+      { id: "bonefish", title: "bonefish", status: "missing", tags: [{ id: "optional", title: "optional" }], values: { name: "bonefish", details: "Install bonefish manually.", note: "Install bonefish manually.", action: "manual" } },
+      { id: "sambamba", title: "sambamba", status: "unavailable", tags: [{ id: "optional", title: "optional" }], values: { name: "sambamba", details: "Linux only.", note: "Linux only.", action: "unavailable" } },
+    ],
+    rowActions: [
+      { id: "tool-manual", title: "Install it yourself", tooltip: "Install it yourself.", disabledTooltip: "{{row.note}}", visibleWhen: [{ placeholder: "row.action", equals: "manual" }], disabledWhen: [{ placeholder: "row.action", equals: "manual" }] },
+      { id: "tool-unavailable", title: "Not available", tooltip: "Not available here.", disabledTooltip: "{{row.note}}", visibleWhen: [{ placeholder: "row.action", equals: "unavailable" }], disabledWhen: [{ placeholder: "row.action", equals: "unavailable" }] },
+    ],
+  };
+  const html = renderLibraryList(control, {}, { pageID: "tools", sectionID: "tool-management" });
+  assert.match(html, />Pre-Installed</);
+  assert.match(html, />Not Available</);
+  assert.doesNotMatch(html, /class="action-status"/);
+  assert.match(html, /data-tooltip="Install it yourself\.\nInstall bonefish manually\."/);
+  assert.match(html, /data-tooltip="Not available here\.\nLinux only\."/);
+  assert.match(html, /<span id="action-status-[^"]+" hidden>Install bonefish manually\.<\/span>/);
+  assert.match(html, /<span id="action-status-[^"]+" hidden>Linux only\.<\/span>/);
+});
+
+test("Settings renders storage summary and per-folder size badges next to movable workspace folders", async (t) => {
+  const { state } = await clientView();
+  const { renderSettingsStorageSection } = await import("../dist/web/src/client/view/settings.js");
+  const { renderWorkspaceLocationRows } = await import("../dist/web/src/client/view/workspace-location.js");
+  const { renderConfigSetting } = await import("../dist/web/src/client/view/config-editor.js");
+  const { clearStorageSummaryCache, ensureStorageSummary } = await import("../dist/web/src/client/operations-data.js");
+  const { linkSync, mkdtempSync, mkdirSync, symlinkSync, writeFileSync, rmSync } = await import("node:fs");
+  const { tmpdir } = await import("node:os");
+  const path = await import("node:path");
+  const { computeStorageSummary, directorySizeBytes } = await import("../dist/web/src/server/storage-usage.js");
+  const { registerUsersWorkspace } = await import("../dist/web/src/server/users-workspace.js");
+
+  const tempRoot = mkdtempSync(path.join(tmpdir(), "wgse-storage-"));
+  t.after(() => rmSync(tempRoot, { recursive: true, force: true }));
+
+  // Verify hardlink deduplication, exclusions, and following a symlinked root directory.
+  const scanDir = path.join(tempRoot, "scan");
+  const subDir = path.join(scanDir, "sub");
+  mkdirSync(subDir, { recursive: true });
+  writeFileSync(path.join(scanDir, "a.bin"), Buffer.alloc(2048));
+  linkSync(path.join(scanDir, "a.bin"), path.join(scanDir, "a-hardlink.bin"));
+  writeFileSync(path.join(subDir, "b.bin"), Buffer.alloc(1024));
+  assert.equal(await directorySizeBytes(scanDir), 3072);
+  assert.equal(await directorySizeBytes(scanDir, [subDir]), 2048);
+  const linkDir = path.join(tempRoot, "scan-link");
+  symlinkSync(scanDir, linkDir, "junction");
+  assert.equal(await directorySizeBytes(linkDir), 3072);
+
+  // Verify computeStorageSummary derives movable folders server-side, expands {{usersWorkspace}},
+  // respects WGSEXTRACT_APP_DIR, and avoids double-counting nested roots or external folders.
+  const appSupport = path.join(tempRoot, "app-support");
+  const bundleRoot = path.join(appSupport, "bundle");
+  const usersWs = path.join(tempRoot, "users-ws");
+  const appDir = path.join(tempRoot, "checkout");
+  const externalRef = path.join(tempRoot, "external-ref");
+  mkdirSync(path.join(appSupport, "runtime"), { recursive: true });
+  mkdirSync(bundleRoot, { recursive: true });
+  mkdirSync(path.join(usersWs, "output"), { recursive: true });
+  mkdirSync(path.join(appDir, ".pixi"), { recursive: true });
+  mkdirSync(externalRef, { recursive: true });
+  writeFileSync(path.join(appSupport, "settings.json"), Buffer.alloc(500));
+  writeFileSync(path.join(appDir, ".pixi", "env.bin"), Buffer.alloc(4000));
+  writeFileSync(path.join(usersWs, "output", "out.bin"), Buffer.alloc(3000));
+  writeFileSync(path.join(externalRef, "ref.bin"), Buffer.alloc(7000));
+  writeFileSync(
+    path.join(usersWs, "config.toml"),
+    `output_dir = "{{usersWorkspace}}/output"\nreference_library = ${JSON.stringify(externalRef)}\n`,
+    "utf8",
+  );
+  registerUsersWorkspace(bundleRoot, usersWs);
+  const manifest = {
+    id: "demo",
+    pages: [{
+      id: "settings",
+      sections: [{
+        id: "paths",
+        controls: [{
+          id: "wgs_settings",
+          kind: "configEditor",
+          configFile: { path: "{{usersWorkspace}}/config.toml", format: "toml" },
+          settings: [
+            { id: "out", key: "output_dir", kind: "path", moveContents: true },
+            { id: "ref", key: "reference_library", kind: "path", moveContents: true },
+          ],
+        }],
+      }],
+    }],
+  };
+  const prevAppDir = process.env.WGSEXTRACT_APP_DIR;
+  process.env.WGSEXTRACT_APP_DIR = appDir;
+  try {
+    const computed = await computeStorageSummary(manifest, bundleRoot, appSupport);
+    assert.equal(computed.appData.bytes, 500);
+    assert.equal(computed.runtime.bytes, 4000);
+    assert.equal(computed.workspace.path, usersWs);
+    assert.equal(computed.folders.output_dir.path, path.join(usersWs, "output"));
+    assert.equal(computed.folders.output_dir.bytes, 3000);
+    assert.equal(computed.folders.reference_library.path, externalRef);
+    assert.equal(computed.folders.reference_library.bytes, 7000);
+    // totalBytes = appData (500) + runtime (4000) + workspace (output + config.toml) + externalRef (7000).
+    assert.equal(computed.totalBytes, computed.appData.bytes + computed.runtime.bytes + computed.workspace.bytes + 7000);
+  } finally {
+    if (prevAppDir === undefined) delete process.env.WGSEXTRACT_APP_DIR;
+    else process.env.WGSEXTRACT_APP_DIR = prevAppDir;
+  }
+
+  // Verify ensureStorageSummary invokes its targeted in-place callback instead of full re-render,
+  // does not infinite-loop on error, and clears cleanly for retry.
+  const prevFetch = globalThis.fetch;
+  let fetchCalls = 0;
+  let settledCalls = 0;
+  globalThis.fetch = async () => {
+    fetchCalls += 1;
+    throw new Error("offline");
+  };
+  try {
+    clearStorageSummaryCache();
+    state.setupRun = null;
+    state.workspaceMove = null;
+    ensureStorageSummary("k1", () => { settledCalls += 1; });
+    await new Promise((resolve) => setTimeout(resolve, 10));
+    assert.equal(fetchCalls, 1);
+    assert.equal(settledCalls, 1);
+    ensureStorageSummary("k1", () => { settledCalls += 1; });
+    await new Promise((resolve) => setTimeout(resolve, 10));
+    assert.equal(fetchCalls, 1, "a failed key must not re-fetch on re-render");
+    assert.equal(settledCalls, 1);
+    clearStorageSummaryCache();
+    ensureStorageSummary("k1", () => { settledCalls += 1; });
+    await new Promise((resolve) => setTimeout(resolve, 10));
+    assert.equal(fetchCalls, 2, "clearing the cache allows retrying");
+    assert.equal(settledCalls, 2);
+  } finally {
+    globalThis.fetch = prevFetch;
+  }
+
+  clearStorageSummaryCache();
+  state.manifest = { id: "demo", pages: [] };
+  state.usersWorkspacePath = "/users/wgs-extract";
+  state.storageSummary = {
+    appData: { path: "/app-data", bytes: 10 * 1024 ** 2 },
+    runtime: { path: "/runtime/.pixi", bytes: 2 * 1024 ** 3 },
+    workspace: { path: "/users/wgs-extract", bytes: 512 * 1024 ** 2 },
+    totalBytes: 2 * 1024 ** 3 + 522 * 1024 ** 2,
+    folders: {
+      reference_library: { path: "/users/wgs-extract/reference", bytes: 256 * 1024 ** 2 },
+    },
+  };
+  state.storageSummaryKey = JSON.stringify([state.usersWorkspacePath, []]);
+  state.workspaceLocation = { workspaceRoot: "/users/wgs-extract", defaultRoot: "/users/wgs-extract", usingDefault: true };
+
+  const summaryHtml = renderSettingsStorageSection();
+  assert.match(summaryHtml, /Storage Used/);
+  assert.match(summaryHtml, /2\.5 GB/);
+  assert.match(summaryHtml, /10\.0 MB/);
+  assert.match(summaryHtml, /2\.0 GB/);
+  assert.match(summaryHtml, /512\.0 MB/);
+
+  const wsHtml = renderWorkspaceLocationRows();
+  assert.match(wsHtml, /data-workspace-storage-size>512\.0 MB</);
+
+  const settingHtml = renderConfigSetting(
+    { id: "wgs_settings", kind: "configEditor", label: "Settings" },
+    { id: "ref_path", key: "reference_library", label: "Reference Data Library", kind: "path", moveContents: true },
+    { pageID: "settings", sectionID: "settings-paths" },
+  );
+  assert.match(settingHtml, /data-folder-storage-size="reference_library"[^>]*>256\.0 MB</);
 });

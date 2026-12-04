@@ -78,10 +78,9 @@ Certify only when review is settled on the exact head. Use the ready router
 and immediate native slots per AGENTS.md; leave unavailable layers to hosted
 CI. Immediately before `gh pr ready`, run `python scripts/ci_capacity.py
 --wait --pr N` in a background watcher and proceed only on exit 0.
-Priority PRs skip this gate. Other PRs reserve capacity while a priority PR's
-CI can still schedule jobs or its queue entry still needs checks, even if no
-job is queued yet. Any merge-group job waiting for a runner also blocks
-admission, in addition to the usual capacity limits.
+Priority PRs skip this gate. For other PRs, admission waits while a priority
+PR job or any merge-group job is queued for a runner. By default, the gate
+also holds when more than six ready PR matrices are in flight.
 Admit one PR at a time per supervisor: start the next check only after the
 previously admitted PR's ready area run is visible.
 

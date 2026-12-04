@@ -129,10 +129,10 @@ def test_1373_holds_ready_while_merge_group_job_waits_for_runner(capsys: Any) ->
     )
 
 
-def test_1373_counts_only_active_non_draft_area_runs_against_max_ready(
+def test_1373_admits_with_six_active_ready_matrices_and_no_priority_pressure(
     capsys: Any,
 ) -> None:
-    entries = [(area(n), "in_progress", jobs("in_progress")) for n in range(10, 15)]
+    entries = [(area(n), "in_progress", jobs("in_progress")) for n in range(10, 16)]
     entries += [
         (area(20, "draft"), "in_progress", jobs("in_progress")),
         (run(21, "pull_request", "Other PR workflow"), "queued", jobs("queued")),
@@ -141,21 +141,21 @@ def test_1373_counts_only_active_non_draft_area_runs_against_max_ready(
         (run(23, "merge_group", "queue"), "in_progress", jobs("in_progress")),
     ]
     code, report, _ = invoke(FakeActions(snapshot(*entries)), capsys=capsys)
-    assert code == ci_capacity.HOLD
-    assert [m["run"] for m in report["ready_matrices"]] == [10, 11, 12, 13, 14]
+    assert code == ci_capacity.OK
+    assert [m["run"] for m in report["ready_matrices"]] == list(range(10, 16))
     assert report["merge_group_in_progress"] == 1
     assert report["waiting_for_runner"] == {"pull_request": 1}
 
     code, report, _ = invoke(
         FakeActions(snapshot(*entries)), "--max-ready", "5", capsys=capsys
     )
-    assert code == ci_capacity.OK
-    assert report["ok"] is True and report["reasons"] == []
+    assert code == ci_capacity.HOLD
+    assert any("ready-PR matrices" in reason for reason in report["reasons"])
 
 
 def test_1373_fresh_ready_run_counts_before_its_jobs_appear(capsys: Any) -> None:
     # Review: a just-admitted run lists no jobs yet; it must still use a slot.
-    entries = [(area(n), "in_progress", jobs("in_progress")) for n in range(10, 14)]
+    entries = [(area(n), "in_progress", jobs("in_progress")) for n in range(10, 16)]
     entries.append((area(30), "queued", []))
     code, report, _ = invoke(FakeActions(snapshot(*entries)), capsys=capsys)
     assert code == ci_capacity.HOLD
@@ -177,46 +177,24 @@ def test_priority_pr_bypasses_runner_and_matrix_pressure(capsys: Any) -> None:
 
 
 @pytest.mark.parametrize(
-    ("status", "job_statuses", "waiting"),
+    ("status", "job_statuses", "expected"),
     [
-        ("pending", [], []),
-        ("requested", [], []),
-        ("waiting", [], []),
-        ("queued", [], []),
-        ("in_progress", ["in_progress"], []),
-        ("in_progress", ["in_progress", "queued"], [1]),
+        ("pending", [], ci_capacity.OK),
+        ("queued", [], ci_capacity.OK),
+        ("in_progress", ["in_progress"], ci_capacity.OK),
+        ("in_progress", ["in_progress", "waiting"], ci_capacity.OK),
+        ("in_progress", ["in_progress", "queued"], ci_capacity.HOLD),
     ],
 )
-def test_1545_reserve_for_priority_ready_run_before_dependent_jobs_queue(
-    status: str, job_statuses: list[str], waiting: list[int], capsys: Any
+def test_1373_priority_pr_only_blocks_while_a_job_waits_for_a_runner(
+    status: str, job_statuses: list[str], expected: int, capsys: Any
 ) -> None:
     fake = FakeActions(
         snapshot((area(1), status, jobs(*job_statuses)), pulls=(priority_pr(1),))
     )
     code, report, _ = invoke(fake, "--pr", "2", capsys=capsys)
-    assert code == ci_capacity.HOLD
-    assert report["priority_ci"] == [1]
-    assert report["priority_waiting"] == waiting
-
-
-@pytest.mark.parametrize(
-    ("other_jobs", "expected"),
-    [
-        (["completed"], ci_capacity.OK),
-        (["completed", "waiting"], ci_capacity.HOLD),
-        (["completed", "queued"], ci_capacity.HOLD),
-    ],
-)
-def test_1545_backfill_only_when_final_check_is_the_only_active_area_job(
-    other_jobs: list[str], expected: int, capsys: Any
-) -> None:
-    job_list = [*jobs(*other_jobs), {"name": "required", "status": "in_progress"}]
-    fake = FakeActions(
-        snapshot((area(1), "in_progress", job_list), pulls=(priority_pr(1),))
-    )
-    code, report, _ = invoke(fake, "--pr", "2", capsys=capsys)
     assert code == expected
-    assert report["priority_ci"] == [1]
+    assert report["priority_waiting"] == ([1] if expected == ci_capacity.HOLD else [])
 
 
 def test_agent_yields_to_priority_fork_run_without_pr_metadata(capsys: Any) -> None:
@@ -249,13 +227,13 @@ def test_agent_yields_to_priority_fork_run_without_pr_metadata(capsys: Any) -> N
 @pytest.mark.parametrize(
     ("state", "group_jobs", "expected"),
     [
-        ("QUEUED", [], ci_capacity.HOLD),
-        ("AWAITING_CHECKS", ["in_progress"], ci_capacity.HOLD),
-        ("MERGEABLE", [], ci_capacity.OK),
+        ("QUEUED", [], ci_capacity.OK),
+        ("AWAITING_CHECKS", ["in_progress"], ci_capacity.OK),
+        ("AWAITING_CHECKS", ["queued"], ci_capacity.HOLD),
         ("MERGEABLE", ["queued"], ci_capacity.HOLD),
     ],
 )
-def test_1545_priority_queue_reserves_capacity_until_mergeable(
+def test_1373_priority_queue_entry_only_blocks_for_waiting_merge_group_jobs(
     state: str, group_jobs: list[str], expected: int, capsys: Any
 ) -> None:
     entries = (
@@ -266,7 +244,7 @@ def test_1545_priority_queue_reserves_capacity_until_mergeable(
     fake = FakeActions(snapshot(*entries, pulls=(priority_pr(1, queue_state=state),)))
     code, report, _ = invoke(fake, "--pr", "2", capsys=capsys)
     assert code == expected
-    assert report["priority_queued"] == [1]
+    assert report["merge_group_queued"] == group_jobs.count("queued")
 
 
 def test_agent_yields_to_priority_standalone_gui_ci(capsys: Any) -> None:

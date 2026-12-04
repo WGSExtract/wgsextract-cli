@@ -156,6 +156,15 @@
       "tool": "prerequisites.kinds.tool"
     }
   },
+  // The My Genomes entry being worked on, shown above Basic / Advanced. Selecting an entry fills in its files
+  // (pages/datasets.json); clearing the selection leaves the fields as they are.
+  "selection": {
+    "field": "mygenomes_entry_name",
+    "page": "datasets",
+    "clearFields": ["mygenomes_entry"],
+    "tooltip": "selection.tooltip",
+    "clearTitle": "selection.clearTitle"
+  },
   "pages": [
     "info-bam.json",
     "extract.json",

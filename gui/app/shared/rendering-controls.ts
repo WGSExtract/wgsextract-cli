@@ -42,7 +42,7 @@ export function configValueKey(control: Pick<ControlSpec, "id"> | LooseRecord, s
 }
 
 export function persistsFieldValue(kind: string): boolean {
-    return ["text", "path", "dropdown", "toggle"].includes(kind);
+    return ["text", "path", "dropdown", "toggle", "hidden"].includes(kind);
 }
 
 /**

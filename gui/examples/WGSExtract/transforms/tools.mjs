@@ -9,6 +9,9 @@
 // version, so the page gives its data source 300 seconds (half a minute on
 // Windows, more on a first start).
 
+import path from "node:path";
+
+import { canonicalPath, formatDiskBytes, pathContains, pathKey, recursiveDirectoryBytes } from "./disk-usage.mjs";
 import { formatProvenanceTooltip } from "./tooltip-format.mjs";
 
 const HTSLIB_META = {
@@ -362,12 +365,122 @@ function toolTooltip(tool) {
  * then all optional tools in one alphabetical list (regardless of whether each
  * optional tool is installed, missing, or unavailable).
  */
-export function items(document) {
+export async function items(document) {
     const tools = document?.details?.tools;
     if (!Array.isArray(tools)) {
         throw new Error("wgsextract deps list printed no tool list.");
     }
-    return { items: [...tools].sort(compareTools).map(row), facts: hostFacts(document.details.host) };
+    const facts = hostFacts(document.details.host);
+    const storage = await installedToolsStorage(tools);
+    if (storage) {
+        facts.push({ label: "Tools storage", value: storage });
+    }
+    return { items: [...tools].sort(compareTools).map(row), facts };
+}
+
+function unquoteToken(value) {
+    const trimmed = value.trim();
+    if (trimmed.length >= 2 && ((trimmed.startsWith('"') && trimmed.endsWith('"')) || (trimmed.startsWith("'") && trimmed.endsWith("'")))) {
+        return trimmed.slice(1, -1);
+    }
+    return trimmed;
+}
+
+function splitCommandTokens(command) {
+    const tokens = [];
+    const pattern = /"([^"]*)"|'([^']*)'|(\S+)/g;
+    for (const match of command.matchAll(pattern)) {
+        tokens.push(match[1] ?? match[2] ?? match[3] ?? "");
+    }
+    return tokens;
+}
+
+function isInsideJartools(filePath) {
+    return path.resolve(filePath).split(/[\\/]+/).some((segment) => segment.toLowerCase() === "jartools");
+}
+
+/** Installed disk usage across the CLI's Pixi tool environments and managed jartools. */
+async function installedToolsStorage(tools) {
+    const rawEnvRoots = [];
+    const toolEnvs = new Set(["default"]);
+    const rawJarTargets = [];
+    const appDir = process.env.WGSEXTRACT_APP_DIR?.trim();
+    if (appDir) {
+        rawEnvRoots.push(path.resolve(appDir, ".pixi", "envs"));
+    }
+    for (const tool of tools) {
+        if (tool.environment && tool.environment !== "jartools") {
+            toolEnvs.add(tool.environment);
+        }
+        const toolPath = typeof tool.path === "string" ? tool.path.trim() : "";
+        if (!toolPath) continue;
+        const tokens = splitCommandTokens(toolPath);
+        const manifestFlag = tokens.indexOf("--manifest-path");
+        if (manifestFlag >= 0 && tokens[manifestFlag + 1]) {
+            rawEnvRoots.push(path.resolve(path.dirname(unquoteToken(tokens[manifestFlag + 1])), ".pixi", "envs"));
+        } else {
+            const candidates = /^pixi(?:\.exe)?\s/i.test(toolPath) ? tokens : [toolPath];
+            for (const candidate of candidates) {
+                const cleaned = unquoteToken(candidate);
+                const envsMatch = /^(.+?[\\/]\.pixi[\\/]envs)(?:[\\/]|$)/i.exec(cleaned);
+                if (envsMatch?.[1]) {
+                    rawEnvRoots.push(path.resolve(envsMatch[1]));
+                }
+            }
+        }
+        if (tool.environment === "jartools") {
+            const jarFlag = tokens.indexOf("-jar");
+            if (jarFlag >= 0 && tokens[jarFlag + 1]) {
+                rawJarTargets.push(path.resolve(unquoteToken(tokens[jarFlag + 1])));
+            } else {
+                const executable = unquoteToken(toolPath);
+                if (isInsideJartools(executable)) {
+                    const parentDir = path.dirname(executable);
+                    const parentName = path.basename(parentDir).toLowerCase();
+                    const target = parentName === "bin"
+                        ? path.dirname(parentDir)
+                        : parentName === "jartools"
+                            ? executable
+                            : parentDir;
+                    rawJarTargets.push(path.resolve(target));
+                }
+            }
+        }
+    }
+    const envRoots = new Map();
+    for (const candidate of rawEnvRoots) {
+        const canon = await canonicalPath(candidate);
+        envRoots.set(pathKey(canon), canon);
+    }
+    const uniqueJarTargets = new Map();
+    for (const candidate of rawJarTargets) {
+        const canon = await canonicalPath(candidate);
+        uniqueJarTargets.set(pathKey(canon), canon);
+    }
+    const jarList = [...uniqueJarTargets.values()];
+    const topJarTargets = jarList.filter(
+        (target) => !jarList.some((other) => other !== target && pathContains(other, target)),
+    );
+    const seenInodes = new Set();
+    let defaultBytes = 0;
+    let optionalBytes = 0;
+    for (const envsRoot of envRoots.values()) {
+        defaultBytes += await recursiveDirectoryBytes(path.join(envsRoot, "default"), { seenInodes });
+        for (const env of toolEnvs) {
+            if (env === "default") continue;
+            optionalBytes += await recursiveDirectoryBytes(path.join(envsRoot, env), { seenInodes });
+        }
+    }
+    for (const target of topJarTargets) {
+        optionalBytes += await recursiveDirectoryBytes(target, { seenInodes });
+    }
+    const total = defaultBytes + optionalBytes;
+    if (total <= 0) return "";
+    const formattedTotal = formatDiskBytes(total);
+    if (defaultBytes > 0 && optionalBytes > 0) {
+        return `${formattedTotal} (default: ${formatDiskBytes(defaultBytes)}, optional: ${formatDiskBytes(optionalBytes)})`;
+    }
+    return formattedTotal;
 }
 
 /** The computer the CLI runs on, shown above the table: what deps list's `host` reports. */
@@ -449,6 +562,7 @@ function row(tool) {
             usedBy: (tool.used_by ?? []).join(","),
             details: installed ? tool.version ?? "" : tool.note ?? "",
             environment: source(tool),
+            size: tool.download_size ?? "",
             environmentTools: (tool.environment_tools ?? []).join(", "),
             action: action(tool),
             note: tool.note ?? "",

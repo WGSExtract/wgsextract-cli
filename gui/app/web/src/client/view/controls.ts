@@ -35,7 +35,7 @@ export function renderControls(
         }
     };
     for (const control of controls) {
-        if (claimed.has(control.id)) {
+        if (claimed.has(control.id) || control.kind === "hidden") {
             continue;
         }
         if (isInline(control)) {

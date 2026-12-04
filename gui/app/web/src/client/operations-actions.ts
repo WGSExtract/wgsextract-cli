@@ -11,8 +11,9 @@ import { actionOutcome, jobPrimaryFile } from "../../../shared/job-history.js";
 import { openResultCard } from "./result-card-dialog.js";
 import { actionNoticeKey } from "./result-view.js";
 import { openGenomeViewer } from "./genome-viewer-launcher.js";
+import { runSetFieldsAction } from "./field-selection.js";
 import { checkExistingOutput, holdBackAlreadyRun } from "./operations-already-run.js";
-import { clearFileStateCache } from "./operations-data.js";
+import { clearFileStateCache, clearStorageSummaryCache } from "./operations-data.js";
 import { invalidateAfterAction } from "./list-cache.js";
 import { prerequisitesInstalled } from "./operations-prerequisites.js";
 import type { ActionReference, ActionSpec, CommandContext, CommandSpec, LastResultDocumentPaths, TerminalEntry, ValueMap } from "../../../shared/types.js";
@@ -57,6 +58,10 @@ export async function runAction(
             onConfirm: () => runAction(confirmedAction, context, reference, options),
         };
         scheduleRender();
+        return;
+    }
+    if (action.setFields) {
+        await runSetFieldsAction(action, context);
         return;
     }
     if (!action.command && !action.viewerInput) {
@@ -226,6 +231,7 @@ export async function streamCommand(
         runningJobControls.delete(runningID);
         invalidateAfterAction(action, pageID, context);
         clearFileStateCache();
+        clearStorageSummaryCache();
         scheduleRender();
     }
 }
