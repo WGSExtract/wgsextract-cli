@@ -1,6 +1,7 @@
 # WGS Extract development
 
-When outputting test run results, logs, or stdout captures, **always** put them in a gitignored `out/` or `tmp/` directory (or a subdirectory within them). Never output these files to the repository root.  Make scratch or temp scripts in the `scratch/` dir.
+Put test results, logs, and stdout/stderr captures in `out/` or `tmp/`, never
+in the repository root, even when untracked. Keep one-off scripts in `scratch/`.
 
 Use locked Pixi tools for CLI changes. Run a focused regression and applicable
 lint, type and test-smell checks. Qualify changed scientific pipelines with

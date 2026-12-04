@@ -34,6 +34,10 @@ repos:
       - id: shellcheck
   - repo: local
     hooks:
+      - id: repository-paths
+        name: repository artifact and CI test paths
+        entry: python -m scripts.ci_repository_paths
+        language: python
       # ruff and mypy run from the Pixi dev environment so hooks, CI, and
       # `pixi run lint` all use the same tool versions.
       - id: ruff
