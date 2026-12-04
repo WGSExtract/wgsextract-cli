@@ -28,26 +28,25 @@
 </script>
 
 {#if scores ? tracks.length : cache || (localCache && assembly)}
-  <section class="reference-readiness" aria-label="Local reference data">
+  <section class="sheet sheet-row reference-readiness" aria-label="Local reference data">
     {#if scores}
-      <div>
+      <div class="sheet-row-main">
         <strong>Local score data{assembly ? ` · ${assembly}` : ""}</strong>
         <ul>{#each tracks as item (item.name)}<li>{item.name}: {item.state}</li>{/each}</ul>
       </div>
     {:else}
-      <div>
+      <div class="sheet-row-main">
         <strong>{cache ? "Custom VEP cache selected" : `${inventoryEngine} cache · ${assembly}`}</strong>
         <small>{cache ? "Check inputs with your selected cache." : localCache?.length ? localCache.join(", ") : "No matching cache in the local inventory."}</small>
       </div>
     {/if}
-    <a class="tool-button" href="#references">Reference data</a>
+    <a class="ui-button" data-size="small" href="#references">Reference data</a>
   </section>
 {/if}
 
 <style>
-  .reference-readiness { display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 8px; padding: 12px 15px; margin: 14px 0; border: 1px solid var(--c-border); border-radius: var(--v2-r); background: var(--c-surface); }
+  .reference-readiness { flex-wrap: wrap; margin-block: var(--sp-4); }
   ul { margin: 3px 0; padding-inline-start: 16px; }
   small { display: block; }
   small, li { font-size: 13px; color: var(--c-text-2); }
-  a { text-decoration: none; }
 </style>

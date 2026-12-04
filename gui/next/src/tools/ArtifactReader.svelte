@@ -85,7 +85,7 @@
         <option value="clinvar">ClinVar significance</option>
       </select></label>
       <label>Search value <input class="tool-input" bind:value={term} disabled={loading} /></label>
-      <button class="tool-button" type="submit" disabled={loading}><Search size={16} aria-hidden="true" /> Search</button>
+      <button class="ui-button" type="submit" disabled={loading}><Search size={16} aria-hidden="true" /> Search</button>
     </form>
   {/if}
   {#if loading}<p role="status">Reading saved artifact…</p>{/if}
@@ -105,7 +105,7 @@
     {:else}<p>No variants match these filters.</p>{/if}
     <div class="reader-actions">
       {#if variants.next_cursor}
-        <button class="tool-button" type="button" disabled={loading} onclick={() => variants?.next_cursor && next(variants.next_cursor)}>
+        <button class="ui-button" type="button" disabled={loading} onclick={() => variants?.next_cursor && next(variants.next_cursor)}>
           Next page <ArrowRight size={16} aria-hidden="true" />
         </button>
       {/if}

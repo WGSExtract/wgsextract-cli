@@ -300,7 +300,7 @@
 {/snippet}
 
 {#if loadError}
-  <p role="alert">{loadError}</p><button type="button" class="tool-button" onclick={load}>Try again</button>
+  <p role="alert">{loadError}</p><button type="button" class="ui-button" onclick={load}>Try again</button>
 {:else if !operation}
   <p role="status">Loading tool options…</p>
 {:else}
@@ -317,27 +317,27 @@
         <div class="source-line">
           {#if source}
             <span>For <strong>{source.name}</strong></span>
-            <span class="source-kind">{source.file.tag}</span>
+            <span class="tag">{source.file.tag}</span>
             <span class="source-file">{source.file.name}</span>
             {#if extraMate}<span class="source-file">{extraMate}</span>{/if}
             {#if sources.length > 1 && multipleSources.length < 2}<span>+{sources.length - 1} more</span>{/if}
           {:else}
             <span>{selectedPerson ? `For ${selectedPerson.name}` : "Choose the source for this recipe"}</span>
           {/if}
-          <button bind:this={sourceToggle} type="button" class="source-change" disabled={busy || hasSourceError} aria-controls="tool-source-fields"
+          <button bind:this={sourceToggle} type="button" class="ui-button" data-kind="quiet" data-size="small" disabled={busy || hasSourceError} aria-controls="tool-source-fields"
             aria-expanded={showSource} onclick={() => sourceEditing = !showSource}>
             {showSource ? "Hide source options" : "Change"}
           </button>
         </div>
         {#if multipleSources.length > 1}
-          <ul class="sheet source-list" aria-label="Selected Library files">
+          <ul class="sheet sheet-rows source-list" aria-label="Selected Library files">
             {#each multipleSources as entry (entry.file.id)}
-              <li><strong>{entry.name}</strong><span class="source-kind">{entry.file.tag}</span>
+              <li><strong>{entry.name}</strong><span class="tag">{entry.file.tag}</span>
                 <span class="source-file">{entry.file.name}</span>{#if entry.file.build}<span>{entry.file.build}</span>{/if}</li>
             {/each}
           </ul>
         {/if}
-        <div class="sheet settings source-fields" id="tool-source-fields" hidden={!showSource}>
+        <div class="sheet sheet-pad sheet-rows settings source-fields" id="tool-source-fields" hidden={!showSource}>
           {#if choices.length}
             <div class="library-choose">
               <label for="tool-library-source">Library file</label>
@@ -375,7 +375,7 @@
     {#if op === "align" && source && !source.person}
       <div class="notice tool-caveat unassigned">
         <div><strong>These reads are unassigned</strong><span>You can assign them to a person in the Library.</span></div>
-        <a class="tool-button" href="#library">Open Library</a>
+        <a class="ui-button" data-size="small" href="#library">Open Library</a>
       </div>
     {/if}
     {#if recipe?.caveat}<p class="notice tool-caveat">{recipe.caveat}</p>{/if}
@@ -388,7 +388,7 @@
         cache={typeof drafts.vep_cache === "string" ? drafts.vep_cache : undefined} />
     {/if}
     {#if essentials.length}
-      <section class="sheet settings" aria-label={recipe?.title ?? "Recipe options"}>
+      <section class="sheet sheet-pad sheet-rows settings" aria-label={recipe?.title ?? "Recipe options"}>
         {#if recipe?.title}<h3>{recipe.title}</h3>{/if}
         {#if op === "vcf/deepvariant"}
           <div class="region-row">
@@ -418,13 +418,13 @@
     {#if advanced.length}
       <details class="tool-disclosure" open={Boolean(sharedTrio) || advanced.some((field) => errors[field.name]) || undefined}>
         <summary><ChevronRight size={16} aria-hidden="true" /> {recipe?.more ?? "More options"}</summary>
-        <div class="sheet settings">{#each advanced as field (field.name)}{@render control(field)}{/each}</div>
+        <div class="sheet sheet-pad sheet-rows settings">{#each advanced as field (field.name)}{@render control(field)}{/each}</div>
       </details>
     {/if}
     <div bind:this={preflightPanel} tabindex="-1">
       <Preflight {plan} {hardware} {operation} />
     </div>
-    <div class="actionbar">
+    <div class="sticky-actions actionbar">
       <div>
         <strong>{job ? "Submission recorded" : plan
           ? `${duration(plan)} · ${bytes(plan.memory_bytes)} peak RAM · ${bytes(plan.output_bytes)} output`
@@ -436,17 +436,17 @@
       <div class="actions">
         {#if job}
           {#if resultHref}
-            <a class="primary" href={resultHref}>Open tool result <ArrowRight size={16} aria-hidden="true" /></a>
+            <a class="ui-button" data-kind="primary" href={resultHref}>Open tool result <ArrowRight size={16} aria-hidden="true" /></a>
           {/if}
         {:else if pending}
-          <button class="tool-button" type="button" disabled={phase !== "idle"} onclick={recover}>Find submitted job</button>
-          {#if canReplay}<button class="tool-button" type="button" onclick={replay}>Resend with the same job ID</button>{/if}
+          <button class="ui-button" type="button" disabled={phase !== "idle"} onclick={recover}>Find submitted job</button>
+          {#if canReplay}<button class="ui-button" type="button" onclick={replay}>Resend with the same job ID</button>{/if}
         {:else}
-          <button class="tool-button" type="submit" disabled={busy}>{phase === "checking" ? "Checking…" : plan ? "Check again" : "Check inputs"}</button>
+          <button class="ui-button" type="submit" disabled={busy}>{phase === "checking" ? "Checking…" : plan ? "Check again" : "Check inputs"}</button>
           {#if dryRunAvailable}
-            <button class="tool-button" type="button" disabled={!checked || busy} onclick={() => run(true)}>Dry run</button>
+            <button class="ui-button" type="button" disabled={!checked || busy} onclick={() => run(true)}>Dry run</button>
           {/if}
-          <button class="primary" type="button" disabled={!checked || busy} onclick={() => run()}>{phase === "starting" ? "Starting…" : action}</button>
+          <button class="ui-button" data-kind="primary" type="button" disabled={!checked || busy} onclick={() => run()}>{phase === "starting" ? "Starting…" : action}</button>
         {/if}
       </div>
     </div>
@@ -460,32 +460,28 @@
   .offline, .source-note { font-size: 13px; color: var(--c-text-3); }
   .source { margin: 12px 0 24px; }
   .source-line { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 9px; font-size: 13px; }
-  .source-kind { padding: 0 5px; border: 1px solid var(--c-border-strong); border-radius: 5px; font-size: 10px; font-weight: 650; text-transform: uppercase; }
   .source-file { font: 12px var(--v2-mono, monospace); overflow-wrap: anywhere; }
-  .source-change { border: 0; background: transparent; padding: 3px 8px; color: var(--c-text-2); font: inherit; font-weight: 650; }
-  .source-change:not(:disabled):hover { text-decoration: underline; }
   .source-fields { margin-top: 8px; }
   .source-list { list-style: none; margin: 8px 0; padding: 3px 12px; }
   .source-list li { display: flex; align-items: center; flex-wrap: wrap; gap: 6px 9px; font-size: 13px; padding: 5px 0; }
-  .source-list li + li { border-top: 1px solid var(--c-border); }
   .library-choose { display: grid; grid-template-columns: minmax(0, .62fr) minmax(0, 1fr); align-items: center; gap: 6px 18px; padding: 7px 0; }
   .library-choose label { font-weight: 600; }
-  .settings { padding: 7px 16px; border-radius: var(--v2-r-lg); }
+  .settings { padding-block: var(--sp-2); }
   .settings h3 { margin: 6px 0 0; }
   .tool-caveat, form > .sheet:not(:first-child) { margin-top: 14px; }
   .tool-caveat { max-width: none; }
   .unassigned { justify-content: space-between; color: var(--c-info); background: var(--c-info-soft); border-color: var(--c-border-strong); }
   .unassigned a { text-decoration: none; }
-  .settings :global(.field + .field) { border-top: 1px solid var(--c-border); }
   .region-row { display: grid; grid-template-columns: minmax(0, .62fr) minmax(0, 1fr); align-items: center; gap: 8px 18px; padding: 12px 0; }
   .region-row small { display: block; color: var(--c-text-3); }
-  .settings > .region-row:not(:first-child), .settings .region-row + :global(.field) { border-top: 1px solid var(--c-border); }
-  .actionbar { position: sticky; z-index: 1; bottom: 0; background: var(--c-surface); border-block-start: 1px solid var(--c-border); display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 8px 14px; padding: 12px 0; margin: 18px 0 0 calc(-1 * (var(--tool-catalog-width, 0px) + var(--tool-gap, 0px))); }
+  .actionbar {
+    justify-content: space-between;
+    margin-block-start: var(--sp-4);
+    margin-inline-start: calc(-1 * (var(--page-outset) + var(--tool-sidebar-span, 0px)));
+  }
   .actionbar > div:first-child { flex: 1 1 230px; overflow-wrap: anywhere; }
   .actionbar strong { font-variant-numeric: tabular-nums; }
   .actionbar span { display: block; color: var(--c-text-3); font-size: 13px; }
   .actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
-  .actions button { min-height: 38px; }
-  @media (max-width: 850px) { .actionbar { margin-inline-start: 0; } }
   @media (max-width: 650px) { .library-choose, .region-row { grid-template-columns: minmax(0, 1fr); } }
 </style>

@@ -266,6 +266,9 @@ test("#2089: choosing a coverage mode clears the other mode and preserves schema
   const { params } = (await request).postDataJSON();
   assert.equal(params.with_bins, true);
   assert.equal("by" in params, false);
+  await assertMainFits(page);
+  await page.setViewportSize({ width: 390, height: 844 });
+  await assertMainFits(page);
 });
 
 test("#2089: a restricted region invalidates the previous check and cannot run empty", { timeout: 45_000 }, async (t) => {
@@ -286,19 +289,21 @@ test("#2089: a restricted region invalidates the previous check and cannot run e
   await button("Check inputs").click();
   await page.getByText(/Preflight checks passed/).waitFor();
   assert.equal(await button("Start DeepVariant").isEnabled(), true);
-  await button("Chromosomes").click();
+  await page.getByRole("radio", { name: "Whole genome" }).focus();
+  await page.keyboard.press("ArrowRight");
+  assert.equal(await page.getByRole("radio", { name: "Chromosomes" }).isChecked(), true);
   assert.equal(await button("Start DeepVariant").isDisabled(), true);
   await button("Check inputs").click();
   await page.getByText("Enter at least one chromosome.").waitFor();
   await page.getByRole("textbox", { name: "Chromosome names" }).fill("chr22");
   await button("Check inputs").click();
   await page.getByText(/Preflight checks passed/).waitFor();
-  await button("Type it").click();
+  await page.getByText("Type it", { exact: true }).click();
   assert.equal(await button("Start DeepVariant").isDisabled(), true);
 
   await page.goto(`${url}/next/#tools/region`);
-  await button("A gene").click();
-  assert.equal(await button("Whole genome").count(), 0);
+  await page.getByText("A gene", { exact: true }).click();
+  assert.equal(await page.getByRole("radio", { name: "Whole genome" }).count(), 0);
   await button("Check inputs").click();
   await page.getByText("Enter a gene symbol.").waitFor();
 });

@@ -15,7 +15,7 @@
   const sameVcf = $derived(Boolean(childVcf && drafts.mother === childVcf && drafts.father === childVcf));
 </script>
 
-<section class="sheet trio" aria-label="Family members">
+<section class="sheet sheet-pad" aria-label="Family members">
   <h3>Family members</h3>
   {#each Object.entries(roles).map(([name, label]) => ({ name, label })) as role (role.name)}
     {@const field = fields.find(({ name }) => name === role.name)}
@@ -44,7 +44,7 @@
     {/if}
   {/each}
   {#if childVcf && !sameVcf}
-    <button class="tool-button joint" type="button" {disabled} onclick={() => {
+    <button class="ui-button joint" type="button" {disabled} onclick={() => {
       update("mother", childVcf);
       update("father", childVcf);
       update("proband_sample", "");
@@ -56,7 +56,6 @@
 </section>
 
 <style>
-  .trio { padding: 12px 16px; }
   h3 { margin: 0 0 8px; }
   .role { display: grid; grid-template-columns: minmax(65px, .62fr) minmax(0, 1fr); gap: 18px; align-items: center; padding-top: 8px; }
   label { font-weight: 650; }

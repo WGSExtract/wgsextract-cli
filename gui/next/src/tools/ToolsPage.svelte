@@ -68,7 +68,6 @@
   });
 </script>
 
-<div class="tool-workspace">
 <header class="heading">
   <div>
     <h1>All tools</h1>
@@ -78,7 +77,7 @@
 
 <div class="catalog-layout">
   <nav aria-label="Tool catalog" class:expanded>
-    <button type="button" class="tool-button catalog-toggle" aria-expanded={expanded} aria-controls="tool-catalog" onclick={() => expanded = !expanded}>
+    <button type="button" class="ui-button catalog-toggle" aria-expanded={expanded} aria-controls="tool-catalog" onclick={() => expanded = !expanded}>
       <span>Tool: <strong>{tool?.label ?? "None selected"}</strong></span> Change <ChevronDown size={16} aria-hidden="true" />
     </button>
     <div id="tool-catalog">
@@ -108,7 +107,7 @@
       <h2>{tool.label}</h2>
       {#if failure}
         <p role="alert">Could not reach the operation catalog.</p>
-        <button type="button" class="tool-button" onclick={load}>Try again</button>
+        <button type="button" class="ui-button" onclick={load}>Try again</button>
       {:else if !operations}
         <p role="status">Loading the operation catalog…</p>
       {:else if !selected}
@@ -141,14 +140,17 @@
     {/if}
   </article>
 </div>
-</div>
 
 <style>
-  .tool-workspace { max-width: 1016px; margin-inline: auto; }
-  .heading { margin-bottom: 28px; }
-  .heading h1 { font-size: 26px; line-height: 1.15; }
-  .heading p { max-width: 65ch; }
-  .catalog-layout { --tool-catalog-width: 214px; --tool-gap: clamp(20px, 3vw, 38px); display: grid; grid-template-columns: var(--tool-catalog-width) minmax(0, 1fr); align-items: start; gap: var(--tool-gap); }
+  .catalog-layout {
+    --tool-catalog-width: 214px;
+    --tool-gap: clamp(20px, 3vw, 38px);
+    --tool-sidebar-span: calc(var(--tool-catalog-width) + var(--tool-gap));
+    display: grid;
+    grid-template-columns: var(--tool-catalog-width) minmax(0, 1fr);
+    align-items: start;
+    gap: var(--tool-gap);
+  }
   nav { position: sticky; top: 12px; }
   .catalog-links { max-height: calc(100dvh - 230px); overflow: auto; }
   .catalog-toggle { display: none; }
@@ -164,11 +166,11 @@
   li a:hover { background: var(--c-surface-2); }
   li a[aria-current="page"] { color: var(--c-primary-soft-text); background: var(--c-primary-soft); font-weight: 650; }
   article { min-width: 0; }
-  article h2 { margin: 0 0 8px; letter-spacing: -.02em; font-size: 20px; line-height: 1.2; }
+  article h2 { margin: 0 0 var(--section-heading-gap); }
   .operation { display: flex; gap: 8px; align-items: center; font-weight: 600; margin-bottom: 12px; }
   .operation select { min-width: 0; max-width: 100%; }
   @media (max-width: 850px) {
-    .catalog-layout { grid-template-columns: minmax(0, 1fr); }
+    .catalog-layout { --tool-sidebar-span: 0px; grid-template-columns: minmax(0, 1fr); }
     nav { position: static; }
     .catalog-toggle { display: flex; width: 100%; }
     .catalog-toggle span { margin-right: auto; }

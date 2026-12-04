@@ -1,4 +1,5 @@
 <script lang="ts">
+  import Segmented from "../components/Segmented.svelte";
   import type { Draft } from "./schema.ts";
   import type { RegionMode } from "./recipes.ts";
 
@@ -10,20 +11,15 @@
   const inputId = $derived(mode === "gene" ? "tool-field-gene" : id);
   const help = $derived([description, error ? `${id}-error` : undefined].filter(Boolean).join(" ") || undefined);
   const options = $derived([
-    ...(allowWhole ? [{ key: "whole" as const, label: "Whole genome" }] : []),
-    { key: "chromosomes" as const, label: "Chromosomes" },
-    ...(gene !== undefined ? [{ key: "gene" as const, label: "A gene" }] : []),
-    { key: "coordinates" as const, label: "Type it" },
+    ...(allowWhole ? [{ value: "whole" as const, label: "Whole genome" }] : []),
+    { value: "chromosomes" as const, label: "Chromosomes" },
+    ...(gene !== undefined ? [{ value: "gene" as const, label: "A gene" }] : []),
+    { value: "coordinates" as const, label: "Type it" },
   ]);
 </script>
 
 <div class="scope">
-  <div class="recipe-segments" role="group" aria-labelledby={`${id}-label`} aria-describedby={description}>
-    {#each options as option (option.key)}
-      <button type="button" aria-pressed={mode === option.key}
-        {disabled} onclick={() => choose(option.key)}>{option.label}</button>
-    {/each}
-  </div>
+  <Segmented label="Region" {options} value={mode} change={choose} {disabled} />
   {#if mode !== "whole"}
     <label class="visually-hidden" for={inputId}>{mode === "gene" ? "Gene symbol" : mode === "chromosomes" ? "Chromosome names" : "Region coordinates"}</label>
     <input id={inputId} class="tool-input" {disabled} aria-describedby={help} aria-invalid={Boolean(error)} aria-required="true"

@@ -4,6 +4,7 @@
   import { lookupJob } from "./api.ts";
   import { readerKind } from "./catalog.ts";
   import ArtifactReader from "./ArtifactReader.svelte";
+  import Status from "../components/Status.svelte";
   import { formatValue, humanKey } from "./result-values.ts";
 
   let { id, op, reader = false, dryRun = false }: { id: string; op: string; reader?: boolean; dryRun?: boolean } = $props();
@@ -36,17 +37,18 @@
   });
 </script>
 
-<section class="sheet tool-receipt" aria-label={dryRun ? "Dry-run receipt" : "Job receipt"}>
+<section class="sheet sheet-pad tool-receipt" aria-label={dryRun ? "Dry-run receipt" : "Job receipt"}>
   <h3>{dryRun ? "Dry run" : job?.status === "succeeded" ? "Result saved" : "Job receipt"}</h3>
   {#if loadState === "loading"}
     <p role="status">Reading job status…</p>
   {:else if loadState === "failure"}
     <p role="alert">This job receipt is unavailable or belongs to another operation.</p>
-    <button class="tool-button" type="button" onclick={load}>Refresh status</button>
+    <button class="ui-button" type="button" onclick={load}>Refresh status</button>
   {:else if job}
-    <p role="status">{humanKey(job.status)}{#if job.error?.message} · {job.error.message}{/if}</p>
+    <p role="status"><Status tone={job.status === "succeeded" ? "ready" : job.status === "failed" ? "failed"
+      : job.status === "running" ? "being_made" : "neutral"}>{humanKey(job.status)}{#if job.error?.message} · {job.error.message}{/if}</Status></p>
   {/if}
-  <a class="primary" href={`#jobs/${encodeURIComponent(id)}`}>{dryRun ? "View dry run" : "View job"} <ArrowRight size={16} aria-hidden="true" /></a>
+  <a class="ui-button" data-kind="primary" href={`#jobs/${encodeURIComponent(id)}`}>{dryRun ? "View dry run" : "View job"} <ArrowRight size={16} aria-hidden="true" /></a>
   {#if reader && job?.status === "succeeded"}
     {#if resultKind === "variants" || resultKind === "report"}
       <ArtifactReader {id} kind={resultKind} />
@@ -63,7 +65,7 @@
 </section>
 
 <style>
-  .tool-receipt { padding: 14px; margin: 12px 0; }
+  .tool-receipt { margin-block: var(--sp-3); }
   h3, h4 { margin: 0; }
   h4 { margin-top: 14px; }
   dl { display: grid; grid-template-columns: repeat(auto-fit, minmax(128px, 1fr)); gap: 12px; }

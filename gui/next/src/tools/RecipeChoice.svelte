@@ -1,5 +1,6 @@
 <script lang="ts">
   import { ArrowDown, ArrowUp, Plus, X } from "@lucide/svelte";
+  import Segmented from "../components/Segmented.svelte";
   import type { RecipeField } from "./recipe-data.ts";
   import { listValue, offeredChoices } from "./recipes.ts";
   import type { Draft, Field } from "./schema.ts";
@@ -11,6 +12,7 @@
   const choices = $derived(offeredChoices(field, presentation));
   const defaultValue = $derived(typeof field.schema.default === "string" ? field.schema.default : "");
   const selected = $derived(typeof value === "string" ? value || defaultValue : defaultValue);
+  const segments = $derived(!field.required && !defaultValue ? [{ value: "", label: "Automatic" }, ...choices] : choices);
   const list = $derived(listValue(field, value));
   const steps = $derived(list.values.filter((value) => value !== presentation.finalExport?.value));
   const exportSelected = $derived(Boolean(presentation.finalExport && list.values.includes(presentation.finalExport.value)));
@@ -34,17 +36,11 @@
 </script>
 
 {#if presentation.control === "segments" && choices.length}
-  <div class="recipe-segments" role="group" aria-labelledby={`${id}-label`} aria-describedby={description}>
-    {#if !field.required && !defaultValue}
-      <button {id} type="button" aria-pressed={!selected} {disabled} onclick={() => update("")}>Automatic</button>
-    {/if}
-    {#each choices as item, index (item.value)}
-      <button id={index === 0 && (field.required || defaultValue) ? id : undefined} type="button"
-        aria-pressed={selected === item.value} disabled={disabled || item.disabled} onclick={() => update(item.value)}>{item.label}</button>
-    {/each}
+  <div {id} tabindex="-1" role="group" aria-labelledby={`${id}-label`} aria-describedby={description}>
+    <Segmented label={field.label} options={segments} value={selected} change={update} {disabled} />
   </div>
 {:else if presentation.control === "switch"}
-  <input {id} class="recipe-switch" type="checkbox" {disabled} aria-invalid={invalid} aria-describedby={description}
+  <input {id} class="ui-switch" type="checkbox" {disabled} aria-invalid={invalid} aria-describedby={description}
     checked={typeof value === "boolean" ? value : field.schema.default === true}
     onchange={(event) => update(event.currentTarget.checked)} />
 {:else if presentation.control === "select"}
@@ -90,11 +86,11 @@
           <div class="step">
             <div class="step-copy"><strong>{display?.label ?? step}</strong>{#if display?.help}<small>{display.help}</small>{/if}</div>
             <div class="step-actions">
-              <button type="button" class="tool-button" disabled={disabled || index === 0}
+              <button type="button" class="ui-button" data-size="small" disabled={disabled || index === 0}
                 aria-label={`Move ${display?.label ?? step} earlier`} onclick={() => move(index, -1)}><ArrowUp size={14} /></button>
-              <button type="button" class="tool-button" disabled={disabled || index === steps.length - 1}
+              <button type="button" class="ui-button" data-size="small" disabled={disabled || index === steps.length - 1}
                 aria-label={`Move ${display?.label ?? step} later`} onclick={() => move(index, 1)}><ArrowDown size={14} /></button>
-              <button type="button" class="tool-button" {disabled} aria-label={`Remove ${display?.label ?? step}`}
+              <button type="button" class="ui-button" data-size="small" {disabled} aria-label={`Remove ${display?.label ?? step}`}
                 onclick={() => setSteps(steps.filter((value) => value !== step))}><X size={14} /></button>
             </div>
           </div>
@@ -107,7 +103,7 @@
         <option value="">Choose a step</option>
         {#each unused as item (item.value)}<option value={item.value}>{item.label}</option>{/each}
       </select>
-      <button type="button" class="tool-button" disabled={disabled || !addition} onclick={() => {
+      <button type="button" class="ui-button" disabled={disabled || !addition} onclick={() => {
         setSteps([...steps, addition]); addition = "";
       }}><Plus size={14} aria-hidden="true" /> Add step</button>
     </div>
@@ -122,11 +118,6 @@
 {/if}
 
 <style>
-  .recipe-switch { appearance: none; inline-size: 36px; block-size: 20px; margin: 3px 0; padding: 2px; border-radius: 12px; background: var(--c-border-strong); }
-  .recipe-switch::after { display: block; content: ""; inline-size: 16px; block-size: 16px; border-radius: 50%; background: var(--c-surface); }
-  .recipe-switch:checked { background: var(--c-primary); }
-  .recipe-switch:checked::after { margin-inline-start: auto; }
-  .recipe-switch:disabled { opacity: .6; }
   .recipe-checklist, .recipe-sequence { flex: 1; min-width: 0; }
   .recipe-checklist { border: 1px solid var(--c-border); border-radius: var(--v2-r); overflow: clip; }
   .recipe-checklist label { display: flex; gap: 9px; align-items: start; padding: 10px 12px; }

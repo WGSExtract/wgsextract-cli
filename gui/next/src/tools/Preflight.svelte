@@ -1,5 +1,6 @@
 <script lang="ts">
-  import { AlertTriangle, Check, ChevronRight } from "@lucide/svelte";
+  import { AlertTriangle, ChevronRight } from "@lucide/svelte";
+  import Status from "../components/Status.svelte";
   import type { Capabilities, Description, Estimate } from "./api.ts";
   import { repairTarget } from "./context.ts";
   import { bytes, duration } from "./estimates.ts";
@@ -19,11 +20,10 @@
 <section class="preflight" aria-label="Before you run">
   <h3>Before you run</h3>
   {#if plan}
-    <div class="sheet budget">
-      <p class="status" role="status">
-        {#if plan.ready}<Check size={17} aria-hidden="true" />Preflight checks passed. The job still validates its inputs when it runs.
-        {:else}<AlertTriangle size={17} aria-hidden="true" />Needs attention before this job can run.{/if}
-      </p>
+    <div class="sheet sheet-pad budget">
+      <p role="status"><Status tone={plan.ready ? "ready" : "needs_fix"}>
+        {plan.ready ? "Preflight checks passed. The job still validates its inputs when it runs." : "Needs attention before this job can run."}
+      </Status></p>
       <dl class="resources">
         {#each resources as [label, value] (label)}<div><dt>{label}</dt><dd>{value}</dd></div>{/each}
       </dl>
@@ -78,10 +78,7 @@
   .preflight { margin-top: 21px; }
   h3 { margin: 0 0 8px; }
   h4 { margin: 12px 0 4px; }
-  .budget { padding: 12px 15px; }
   .budget p { margin: 6px 0; }
-  .budget .status { display: flex; gap: 7px; align-items: start; color: var(--c-text); font-weight: 600; }
-  .status :global(svg) { flex: none; margin-top: 2px; }
   dl { display: grid; grid-template-columns: repeat(auto-fit, minmax(112px, 1fr)); gap: 10px 14px; padding: 10px 0; border-top: 1px solid var(--c-border); border-bottom: 1px solid var(--c-border); }
   dd { margin: 3px 0 0; font-weight: 600; font-variant-numeric: tabular-nums; }
   dt, small, .hardware { color: var(--c-text-3); font-size: 12px; }
