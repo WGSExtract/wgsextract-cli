@@ -4,7 +4,7 @@ import hashlib
 import json
 import re
 import threading
-from collections.abc import Callable, Collection, Iterable
+from collections.abc import Callable, Collection, Iterable, Mapping
 from dataclasses import dataclass, field
 from pathlib import Path, PurePath
 from typing import Literal, TypedDict, cast
@@ -14,6 +14,7 @@ from wgsextract_cli.core.atomic_output import atomic_write
 from wgsextract_cli.core.ref_library.resolver import library_roots
 
 from .library import LibraryScan, _id, file_order, file_stamp, scan_library
+from .library_active import SourceStamp
 from .library_browse import GenomeSelection, canonical_library_scope, genome_selection
 from .library_lineage import LibraryIdentity, LibraryResult, relate_library
 from .library_readiness import add_readiness, catalog_sizes
@@ -248,6 +249,7 @@ class LibraryRegistry:
         *,
         include_unlisted: bool,
         results: Callable[[Collection[LibraryIdentity]], Iterable[LibraryResult]],
+        active_sources: Mapping[SourceStamp, str] | None = None,
     ) -> Library:
         guard = canonical_library_scope(guard)
         scanned = scan_library(guard)
@@ -283,6 +285,8 @@ class LibraryRegistry:
             )
             if include_unlisted:
                 file["location"] = str(path)
+                if active_sources and (job := active_sources.get((path, stamp))):
+                    file["active_job"] = job
         if include_unlisted:
             roots = sorted(
                 (
@@ -291,7 +295,10 @@ class LibraryRegistry:
                 ),
                 key=lambda pair: -len(pair[1].parts),
             )
-            for file in library["unassigned"]:
+            for file in (
+                *library["unassigned"],
+                *(file for person in library["people"] for file in person["files"]),
+            ):
                 path = resolved.locations[file["id"]]
                 if selection := _assignment_selection(
                     path, resolved.stamps[file["id"]], browse_guard, roots

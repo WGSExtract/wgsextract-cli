@@ -1,178 +1,135 @@
 <script lang="ts">
-  import { ArrowRightLeft, ChevronRight, Dna, Ellipsis, Gauge, SlidersHorizontal, Table2, Workflow } from "@lucide/svelte";
-  import { SvelteSet } from "svelte/reactivity";
-  import GenomeTable from "../../GenomeTable.svelte";
-  import type { Job } from "../../jobs/api.ts";
-  import { jobHref, time } from "../../jobs/format.ts";
+  import { Ellipsis, Plus, Wrench } from "@lucide/svelte";
   import { ancestrySource } from "../../guided/ancestry.ts";
-  import { conversions } from "../../guided/convert.ts";
   import { localPath } from "../../guided/operations.ts";
   import { useSavedResults } from "../../guided/saved-results.svelte.ts";
-  import { initials, type GenomeFile, type JobUpdate, type Person } from "../../library.ts";
+  import type { Job, JobsApi } from "../../jobs/api.ts";
+  import { jobHref } from "../../jobs/format.ts";
+  import { initials, type GenomeFile, type Person } from "../../library.ts";
   import { text } from "../../strings.ts";
+  import type { OpenViewer } from "../access/viewer.ts";
   import { learnHref } from "../learn/routes.ts";
-  import { addHref, canMakeDna, derivedFiles, jobFor } from "./model.ts";
-  import PersonAction from "./PersonAction.svelte";
+  import JobProgress from "./JobProgress.svelte";
+  import { addHref, fileIssue, personJob, referenceHref, referenceIssue } from "./model.ts";
   import PersonAncestry from "./PersonAncestry.svelte";
-  import ViewerButton from "../access/ViewerButton.svelte";
-  import { libraryViewerEntry, viewerFormat, type OpenViewer } from "../access/viewer.ts";
+  import PersonResults from "./PersonResults.svelte";
+  import PersonSources from "./PersonSources.svelte";
+  import PersonTasks from "./PersonTasks.svelte";
 
-  let { person, inventory, jobs, progress, unlist, review, edit, installed, historyRevision, openViewer }: {
-    person: Person; inventory: GenomeFile[]; jobs: ReadonlyMap<string, Job>; progress: Record<string, JobUpdate>;
+  let { person, inventory, jobs, api, unlist, review, edit, installed, historyRevision, openViewer }: {
+    person: Person; inventory: GenomeFile[]; jobs: ReadonlyMap<string, Job>; api?: JobsApi;
     unlist?: (file: GenomeFile) => void; review: (files: GenomeFile[]) => void; edit?: () => void; openViewer?: OpenViewer;
     installed: boolean; historyRevision: string;
   } = $props();
-  const sources = $derived(person.files.filter((file) => file.status === "ready" && file.path && localPath(file.path) && ancestrySource(file.path)));
-  const history = useSavedResults(() => sources.flatMap(({ path }) => path ? [path] : []), () => historyRevision, () => installed);
-  const lookups = $derived(sources.flatMap((file) => file.path ? [{ file, lookup: history.forSource(file.path) }] : []));
+  // Verified derived files belong below the primary sources, except alignments
+  // that are themselves suitable inputs for the next task.
+  const files = $derived(person.files.filter((file) => !file.person_sources_complete || ["BAM", "CRAM", "VCF", "gVCF"].includes(file.tag))
+    .sort((left, right) => Number(right.tag === "RAW" && !fileIssue(right)) - Number(left.tag === "RAW" && !fileIssue(left))));
+  const savedSources = $derived(person.files.filter((file) => file.status === "ready"
+    && file.path && localPath(file.path) && ancestrySource(file.path)));
+  const sources = $derived(files.filter((file) => savedSources.includes(file) && !fileIssue(file)));
+  const history = useSavedResults(() => savedSources.flatMap(({ path }) => path ? [path] : []), () => historyRevision, () => installed);
+  const lookups = $derived(savedSources.flatMap((file) => file.path ? [{ file, lookup: history.forSource(file.path) }] : []));
   const saved = $derived(lookups.flatMap(({ file, lookup }) => lookup.state === "ready" ? lookup.jobs.map((job) => ({ file, job })) : [])
     .sort((a, b) => (b.job.finished ?? "").localeCompare(a.job.finished ?? "")));
-  const savedConversions = $derived(saved.flatMap(({ file, job }) => {
-    const format = conversions.find(({ op }) => op === job.op);
-    return format ? [{ file, job, format }] : [];
-  }));
-  const savedPaths = $derived(new SvelteSet(savedConversions.flatMap(({ job }) => (job.result?.outputs ?? []).map(({ path }) => path))));
-  const derivedOutputs = $derived(derivedFiles(person, inventory));
-  const results = $derived(derivedOutputs.filter((file) => !file.path || !savedPaths.has(file.path)));
-  const fileNames = $derived(new Map(person.files.map((file) => [file.id, file.name])));
-  const kinds = $derived(new Set(person.files.map((file) => file.tag)));
+  const kinds = $derived(new Set(files.map((file) => file.tag)));
   const sourceTypes = $derived([
     ...(kinds.has("BAM") || kinds.has("CRAM") ? [text.alignmentSource] : []),
     ...(kinds.has("VCF") || kinds.has("gVCF") ? [text.callsSource] : []),
     ...(kinds.has("RAW") ? [text.chipSource] : []),
     ...(kinds.has("FASTQ") ? [text.readsSource] : []),
   ]);
-  const failed = $derived(person.files.flatMap((file) => {
-    const job = jobFor(file, jobs);
-    return job && (job.status === "failed" || job.status === "interrupted") ? [{ file, job }] : [];
-  }));
-  const id = $derived(encodeURIComponent(person.id));
-  const alignments = $derived(person.files.filter((file) => file.tag === "BAM" || file.tag === "CRAM"));
-  const reads = $derived(person.files.filter((file) => file.tag === "FASTQ"));
-  function toolHref(slug: string, candidates: GenomeFile[]) {
-    const query = new URLSearchParams({ person: person.id });
-    if (candidates.length === 1) query.set("file", candidates[0].id);
-    return `#tools/${slug}?${query}`;
-  }
+  const fixes = $derived(files.filter(fileIssue));
+  const reference = $derived(fixes.find((file) => file.ref && referenceIssue(file))?.ref);
+  const active = $derived(personJob(person, jobs));
+  const realign = $derived(active?.op === "realign" ? active : undefined);
+  const realignSource = $derived(realign && files.find((file) => file.active_job === realign.id));
+  const alignments = $derived(sources.filter((file) => (file.tag === "BAM" || file.tag === "CRAM")
+    && file.person_sources_complete && file.job && jobs.get(file.job)?.op === "realign"));
+  const alignment = $derived(alignments.length === 1 ? alignments[0] : undefined);
+  const readsOnly = $derived(files.length > 0 && files.every((file) => file.tag === "FASTQ"));
 </script>
 
 <header class="person-heading">
   <span class="avatar person-avatar" aria-hidden="true">{initials(person.name)}</span>
   <div class="person-summary">
-    <div class="person-name">
-      <h1>{person.name}</h1>
-      {#if person.relationship}<span>{person.relationship}</span>{/if}
-    </div>
-    <p>{text.fileCount(person.files.length)}{#if sourceTypes.length} · {sourceTypes.join(" · ")}{/if}</p>
-    {#if sourceTypes.length === 1 && sourceTypes[0] === text.callsSource}
-      <p><a class="source-help" href={learnHref("variants", "missing")}>{text.variantSourceHelp}</a></p>
-    {/if}
-    {#if person.folder}<p><code>{person.folder}</code></p>{/if}
+    <h1>{person.name}</h1>
+    <p>{[person.relationship, text.fileCount(files.length), ...sourceTypes].filter(Boolean).join(" · ")}</p>
     {#if person.note}<p>{person.note}</p>{/if}
   </div>
-  <PersonAction {person} {inventory} {jobs} {review} canEdit={!!edit} showDna={false} />
   {#if edit}<button type="button" class="ui-button" data-kind="quiet" aria-label={text.editPerson} onclick={edit}><Ellipsis size={18} aria-hidden="true" /></button>{/if}
 </header>
 
-<div class="person-body">
-<div class="person-content">
-{#if installed && sources.length}
-  <PersonAncestry {person} {sources} results={saved}
-    loading={lookups.some(({ lookup }) => lookup.state === "checking")}
-    unavailable={lookups.some(({ lookup }) => lookup.state === "unavailable")} retry={history.retry} />
-{/if}
-<section class="person-section">
-  <div class="section-head">
-    <h2>{text.filesHeading}</h2>
-    {#if edit && person.files.length}<a href={addHref(person.id)}>{text.addFor(person.name)}</a>{/if}
-  </div>
-  {#if person.files.length}
-    <GenomeTable people={[person]} {inventory} {jobs} {progress} {review} {unlist} {openViewer} sourcesOnly />
-  {:else}
-    <p class="person-empty">{text.personNoFiles}</p>
-  {/if}
-</section>
-{#if person.files.length}
-  <section class="person-section">
-    <div class="section-head"><h2>{text.madeFrom}</h2></div>
-    {#if results.length || failed.length || savedConversions.length}
-      <ul class="derived-list">
-        {#each savedConversions as { file, job, format } (job.id)}
-          {@const viewerFile = openViewer && derivedOutputs.find((output) => output.job === job.id && output.status !== "being_made"
-            && viewerFormat(output.name) && job.result?.outputs?.some(({ path }) => path === output.path))}
-          <li>
-            <div><strong>{format.label} conversion</strong><small>From {file.name}{job.finished ? ` · ${time(job.finished, true)}` : ""}</small></div>
-            <div class="derived-actions">
-              {#if openViewer && viewerFile}<ViewerButton entry={libraryViewerEntry(viewerFile, person.name)} open={openViewer} />{/if}
-              <a href={jobHref(job.id)}>{text.viewResult}<ChevronRight size={14} aria-hidden="true" /></a>
-            </div>
-          </li>
-        {/each}
-        {#each results as file (file.id)}
-          <li>
-            <div><strong class="filename">{file.name}</strong><small>{text.derivedFrom((file.source_ids ?? []).map((source) => fileNames.get(source)).filter(Boolean).join(", "))}</small></div>
-            <div class="derived-actions">
-              {#if openViewer && file.status !== "being_made" && viewerFormat(file.name)}
-                <ViewerButton entry={libraryViewerEntry(file, person.name)} open={openViewer} />
-              {/if}
-              {#if file.job}<a href={jobHref(file.job)}>{text.viewResult}<ChevronRight size={14} aria-hidden="true" /></a>{/if}
-            </div>
-          </li>
-        {/each}
-        {#each failed as { file, job } (file.id)}
-          <li><div><strong class="filename">{file.name}</strong><small>{text.jobDidNotFinish}</small></div><a href={jobHref(job.id)}>{text.jobs}<ChevronRight size={14} aria-hidden="true" /></a></li>
-        {/each}
-      </ul>
-    {:else}<p class="person-empty">{text.noResults}</p>{/if}
-  </section>
-{/if}
-</div>
-{#if person.files.length}
-  <aside class="person-section">
-    <div class="section-head"><h2>{text.doWithGenome}</h2></div>
-    <div class="sheet sheet-rows person-options">
-      {#if person.files.some(canMakeDna)}
-        <a href={`#dna-test/${id}`}><Table2 size={16} aria-hidden="true" />{text.dnaTest}<ChevronRight size={14} aria-hidden="true" /></a>
-      {/if}
-      {#if alignments.length}
-        <a href={`#convert/${id}`}><ArrowRightLeft size={16} aria-hidden="true" />{text.convert}<ChevronRight size={14} aria-hidden="true" /></a>
-        <a href={toolHref("coverage-sample", alignments)}><Gauge size={16} aria-hidden="true" />{text.estimateDepth}<ChevronRight size={14} aria-hidden="true" /></a>
-      {/if}
-      {#if reads.length}
-        <a href={toolHref("align", reads)}><Workflow size={16} aria-hidden="true" />{text.alignJob}<ChevronRight size={14} aria-hidden="true" /></a>
-      {/if}
-      {#if sources.length}
-        <a href={`#ancestry/${id}`}><Dna size={16} aria-hidden="true" />{text.ancestry}<ChevronRight size={14} aria-hidden="true" /></a>
-      {/if}
-      <a href="#tools"><SlidersHorizontal size={16} aria-hidden="true" />{text.allTools}<ChevronRight size={14} aria-hidden="true" /></a>
-    </div>
+{#if realign}
+  <aside class="notice person-realign" aria-label={text.realignJob}>
+    <div><strong>{realign.status === "running" ? "A new alignment is being made" : "Realign is queued"}</strong>
+      <p>{realignSource ? `${realignSource.name} remains in the Library. ` : ""}The new alignment will be available after the job finishes and its output is verified.</p></div>
+    <JobProgress job={realign} />
+  </aside>
+{:else if fixes.length}
+  <aside class="notice library-notice person-notice">
+    <Wrench size={19} aria-hidden="true" />
+    <div><strong>{text.reviewCount(fixes.length)}</strong>
+      <span>{fixes.length === 1 ? `${fixes[0].name} · ${fileIssue(fixes[0])}` : text.reviewFixHelp}
+        {#if kinds.has("RAW") && sources.some((file) => file.tag === "RAW")} · The DNA-test kit can still be used to estimate proportions.{/if}</span></div>
+    <button class="ui-button" type="button" data-kind="primary" data-size="small" onclick={() => review(fixes)}>{text.reviewFix}</button>
+    {#if reference}<a class="ui-button" data-size="small" href={referenceHref(reference)}>{text.references}</a>{/if}
   </aside>
 {/if}
+
+<div class="person-body" class:with-tasks={files.length > 0 && !readsOnly}>
+  <div class="person-content">
+    {#if installed && savedSources.length}
+      <PersonAncestry {person} {sources} results={saved}
+        loading={lookups.some(({ lookup }) => lookup.state === "checking")}
+        unavailable={lookups.some(({ lookup }) => lookup.state === "unavailable")} retry={history.retry} />
+    {/if}
+    <section class="person-section">
+      <div class="person-section-head">
+        <h2>{text.filesHeading}</h2>
+        {#if edit && files.length}<a href={addHref(person.id)}>{text.addFor(person.name)}</a>{/if}
+      </div>
+      {#if files.length}
+        <PersonSources {person} {files} {review} {unlist} {openViewer} preferred={alignment} />
+      {:else}
+        <div class="sheet sheet-pad person-empty"><p>{text.personNoFiles}</p>
+          {#if edit}<a class="ui-button" href={addHref(person.id)}><Plus size={16} aria-hidden="true" />{text.add}</a>{/if}
+        </div>
+      {/if}
+      {#if realign || alignment}
+        <details class="realign-lesson"><summary>Why make a new alignment?</summary>
+          <p>Different builds use different genome coordinates. Realignment maps the original reads to another reference.
+            <a href={learnHref("reference")}>Learn about reference builds</a></p>
+          {#if realign}<a href={jobHref(realign.id)}>View realign job</a>
+          {:else if alignment?.job}<a href={jobHref(alignment.job)}>{text.viewResult}</a>{/if}
+        </details>
+      {/if}
+    </section>
+    {#if files.length && !readsOnly}<PersonResults {person} {inventory} {jobs} {saved} {api} {openViewer} />{/if}
+  </div>
+  {#if files.length}
+    <PersonTasks {person} {inventory} {sources} {jobs} transition={realign} preferred={alignment} />
+  {:else}
+    <section class="person-section">
+      <div class="person-section-head"><h2>What you can do</h2><a href="#tools">{text.allTools}</a></div>
+    </section>
+  {/if}
 </div>
 
 <style>
-  .derived-list a { display: inline-flex; gap: 5px; align-items: center; }
-  .person-heading { display: flex; flex-wrap: wrap; align-items: center; gap: 14px; }
+  .person-heading { display: flex; flex-wrap: wrap; align-items: flex-start; gap: 14px; }
   .person-summary { flex: 1; min-inline-size: 14ch; overflow-wrap: anywhere; }
-  .person-name { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 10px; }
-  .person-name span { color: var(--c-text-3); }
-  .person-avatar { inline-size: 44px; block-size: 44px; font-size: 15px; }
-  .person-summary p { margin: 3px 0 0; }
+  .person-avatar { inline-size: 44px; block-size: 44px; font-size: 15px; margin-block-start: 5px; }
+  .person-summary p { margin: 3px 0 0; max-width: 62ch; }
   .person-body { display: grid; grid-template-columns: minmax(0, 1fr); gap: 0 32px; }
-  @container main (min-width: 900px) {
-    .person-body:has(aside) { grid-template-columns: minmax(0, 1fr) 320px; }
+  @container main (min-width: 950px) {
+    .person-body.with-tasks { grid-template-columns: minmax(0, 1fr) 320px; }
   }
-  .person-section { margin-block-start: var(--section-gap); }
-  .section-head { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: baseline; gap: 8px; margin-block-end: var(--section-heading-gap); }
-  h2 { margin: 0; }
-  .section-head a, .derived-list a, .source-help { color: var(--c-primary); font-size: 13px; }
-  .person-empty, .derived-list { border: 1px solid var(--c-border); border-radius: var(--v2-r-lg); margin: 0; max-width: none; }
-  .person-empty { padding: 15px; }
-  .derived-list { list-style: none; padding: 0; background: var(--c-surface); }
-  .derived-list li { display: flex; align-items: center; gap: 10px; justify-content: space-between; padding: 10px 14px; }
-  .derived-list li + li { border-top: 1px solid var(--c-border); }
-  .derived-list small { display: block; color: var(--c-text-3); }
-  .derived-actions { display: flex; flex-wrap: wrap; justify-content: end; gap: 6px; }
-  .person-options a { display: grid; grid-template-columns: auto 1fr auto; align-items: center; gap: 8px; padding: 10px 12px; text-decoration: none; font-size: 13px; font-weight: 600; }
-  .person-options a:hover { background: var(--c-surface-2); }
+  .person-empty { min-height: 145px; display: grid; place-content: center; justify-items: center; gap: 6px; }
+  .person-empty p { margin: 0; }
+  .person-notice, .person-realign { margin-block: var(--section-gap) 0; }
+  .person-realign { color: var(--c-text); background: color-mix(in srgb, var(--c-info-soft) 50%, var(--c-surface)); border-color: color-mix(in srgb, var(--c-info) 38%, var(--c-border)); justify-content: space-between; align-items: center; flex-wrap: wrap; }
+  .person-realign p { margin: 2px 0 0; font-size: 13px; overflow-wrap: anywhere; }
+  .realign-lesson { border-top: 1px solid var(--c-border); margin-block: 10px 0; padding-block-start: 7px; color: var(--c-text-2); font-size: 13px; }
+  .realign-lesson summary { cursor: pointer; }
 </style>
