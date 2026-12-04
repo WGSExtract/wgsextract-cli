@@ -118,10 +118,10 @@ with staged_output_directory(target) as work:
 
 
 @needs_tools("bwa", "samtools", "samblaster")
-def test_issue2075_fast_staged_cram_preserves_records_and_budgets_raw_checkpoint(
+def test_issue1130_fast_staged_raw_checkpoint_keeps_records_and_budgets_more_disk(
     tmp_path, monkeypatch
 ):
-    # This volume fits the fixture, but not the unknown-read-count reserve.
+    # #2075: The 27 GiB unknown-read-count reserve exceeded the 16 GB /tmp tmpfs.
     usage = shutil.disk_usage(tmp_path)
     monkeypatch.setattr(
         shutil, "disk_usage", lambda _: usage._replace(free=4 * 1024**3)
