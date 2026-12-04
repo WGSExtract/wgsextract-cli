@@ -1,6 +1,7 @@
 """Regression for unnormalized ratios and unknown-sex-ploidy (issue 856)."""
 
 import json
+import subprocess
 from dataclasses import replace
 from pathlib import Path
 
@@ -13,6 +14,7 @@ from tests.htslib_helpers import (
     reference_for_vcf,
     run_wgsextract,
     vcf_calls,
+    write_fasta,
 )
 from tests.sex_fixtures import distributed_alignment, low_pass_alignment
 from tests.test_sample_ploidy import _snp_bam
@@ -123,6 +125,56 @@ def test_2105_screen_uses_real_gvcf_alleles_but_not_absence_of_y_records(
 
 
 @pytest.mark.parametrize(
+    ("block_width", "expected"),
+    [(50, "Male"), (100, "Male"), (50, "Female"), (100, "Female"), (100, "Unknown")],
+)
+def test_2105_dense_gvcf_blocks_do_not_hide_sex_chromosome_evidence(
+    tmp_path: Path,
+    block_width: int,
+    expected: str,
+) -> None:
+    male = expected == "Male"
+    symbolic = "<NON_REF>" if male else "<*>"
+    header = (
+        "##fileformat=VCFv4.2\n##contig=<ID=chrX,length=156040895>\n"
+        "##contig=<ID=chrY,length=57227415>\n"
+        f'##ALT=<ID={symbolic[1:-1]},Description="Uncalled alternate alleles">\n'
+        '##INFO=<ID=END,Number=1,Type=Integer,Description="End position">\n'
+        '##FORMAT=<ID=GT,Number=1,Type=String,Description="Genotype">\n'
+        "#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\tFORMAT\tONE\n"
+    )
+    plain = tmp_path / "dense.g.vcf"
+    with plain.open("w", encoding="utf-8") as handle:
+        handle.write(header)
+        for chrom, starts in (
+            ("chrX", (22_000_000, 60_000_000)),
+            ("chrY", (5_900_000, 11_800_000)),
+        ):
+            for start in starts:
+                # The informative variants follow hundreds of short reference
+                # blocks in each sampled window, as in a reference-confidence VCF.
+                for i, pos in enumerate(range(start, start + 60_000, block_width)):
+                    if 200 <= i < 224 and (male or chrom == "chrX"):
+                        gt = "1" if male else "0/1"
+                        handle.write(
+                            f"{chrom}\t{pos}\t.\tA\tG,{symbolic}\t60\tPASS\t.\tGT\t{gt}\n"
+                        )
+                    else:
+                        gt = "0" if male else "0/0" if chrom == "chrX" else "./."
+                        if expected == "Unknown" and chrom == "chrY" and i == 300:
+                            gt = "0"
+                        handle.write(
+                            f"{chrom}\t{pos}\t.\tA\t{symbolic}\t.\tPASS\t"
+                            f"END={pos + block_width - 1}\tGT\t{gt}\n"
+                        )
+    vcf = Path(bgzip_index(plain))
+    assert detect_sex(vcf).value == expected
+    if expected == "Female":
+        result = y_haplogroup(YHaplogroupParams(input=vcf), check=False)
+        assert result.error and result.error.code == "no_y_chromosome"
+
+
+@pytest.mark.parametrize(
     ("gt_x", "gt_y", "expected"),
     [
         ("A", "A", "Male"),
@@ -176,6 +228,20 @@ def test_2105_all_y_operations_check_low_pass_alignments(tmp_path: Path) -> None
         assert "low-pass screening" in result.error.message
 
 
+def test_2105_timed_out_low_pass_measurement_stays_unknown(tmp_path: Path) -> None:
+    bam = low_pass_alignment(tmp_path / "female", x_spacing=4000, y_spacing=0)
+    stats, *_ = parse_idxstats(bam)
+
+    def clock_limited_output(command: list[str]) -> str:
+        if command[1] == "bedcov":
+            raise subprocess.TimeoutExpired(command, 0)
+        return run_command(command, capture_output=True).stdout
+
+    call = infer_sex_call(stats, alignment=bam, quick_output=clock_limited_output)
+    assert call.sex == "Unknown"
+    assert call.confidence == "low"
+
+
 def test_2105_y_screen_reuses_version_seven_info_in_the_command_outdir(
     tmp_path: Path,
 ) -> None:
@@ -196,7 +262,9 @@ def test_2105_y_screen_reuses_version_seven_info_in_the_command_outdir(
 def test_2105_reference_dependent_cram_is_screened_with_the_library_fasta(
     tmp_path: Path,
 ) -> None:
-    bam = Path(distributed_alignment(tmp_path / "female.bam", x_depth=4, y_depth=0))
+    inputs = tmp_path / "inputs"
+    inputs.mkdir()
+    bam = Path(distributed_alignment(inputs / "female.bam", x_depth=4, y_depth=0))
     header = run_command(["samtools", "view", "-H", bam], capture_output=True).stdout
     header_vcf = tmp_path / "reference.vcf"
     header_vcf.write_text(
@@ -209,7 +277,7 @@ def test_2105_reference_dependent_cram_is_screened_with_the_library_fasta(
         encoding="utf-8",
     )
     original = reference_for_vcf(tmp_path / "original.fa.gz", header_vcf)
-    cram = tmp_path / "female.cram"
+    cram = inputs / "female.cram"
     run_command(
         [
             "samtools",
@@ -228,9 +296,14 @@ def test_2105_reference_dependent_cram_is_screened_with_the_library_fasta(
     library = tmp_path / "library"
     library.mkdir()
     for suffix in ("", ".fai", ".gzi"):
-        Path(f"{original}{suffix}").rename(library / f"GRCh38.fa.gz{suffix}")
-    with read_scope.limited_to_folders([tmp_path]):
+        (library / f"GRCh38.fa.gz{suffix}").write_bytes(
+            Path(f"{original}{suffix}").read_bytes()
+        )
+    incomplete = write_fasta(library / "incomplete.fa", {"chr1": "A"})
+    # The CRAM's historical UR points outside these folders after import.
+    with read_scope.limited_to_folders([inputs, library]):
         assert detect_sex(cram).value == "Unknown"
+        assert detect_sex(cram, ref=incomplete).value == "Unknown"
         diagnostic = y_lineage_diagnostic(cram, ref=library, force=False)
         assert diagnostic and diagnostic.blocked
         result = y_haplogroup(YHaplogroupParams(input=cram, ref=library), check=False)
@@ -242,6 +315,33 @@ def test_2105_reference_dependent_cram_is_screened_with_the_library_fasta(
         index.unlink()
         assert detect_sex(cram, ref=resolved).value == "Unknown"
         assert not index.exists()
+
+
+def test_2105_selected_cohort_sample_cannot_bypass_a_declaration(
+    tmp_path: Path,
+    native_tables: Path,
+) -> None:
+    plain = tmp_path / "cohort.vcf"
+    plain.write_text(
+        "##fileformat=VCFv4.2\n##contig=<ID=chrY,length=57227415>\n"
+        '##FORMAT=<ID=GT,Number=1,Type=String,Description="Genotype">\n'
+        '##FORMAT=<ID=DP,Number=1,Type=Integer,Description="Depth">\n'
+        "#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\tFORMAT\tOTHER\tSELECTED\n"
+        + "".join(
+            f"chrY\t{pos}\t.\tA\tG\t50\tPASS\t.\tGT:DP\t.:0\t{gt}:20\n"
+            for pos, gt in ((100, 1), (110, 1), (120, 1), (130, 1), (140, 0), (150, 0))
+        ),
+        encoding="utf-8",
+    )
+    vcf = Path(bgzip_index(plain))
+    run_wgsextract("sample", "set", "--input", str(vcf), "--sex", "Female")
+    assert detect_sex(vcf).value == "Unknown"
+    params = YHaplogroupParams(input=vcf, sample="SELECTED", no_ref_inference=True)
+    blocked = y_haplogroup(params, check=False)
+    assert blocked.error and blocked.error.code == "no_y_chromosome"
+    forced = y_haplogroup(replace(params, force=True))
+    assert forced.metrics["haplogroup"] == "R1b1"
+    assert "y_sex_forced" in {warning.code for warning in forced.warnings}
 
 
 def test_2102_y_haplogroup_unknown_warns_and_force_respects_explicit_opt_in(

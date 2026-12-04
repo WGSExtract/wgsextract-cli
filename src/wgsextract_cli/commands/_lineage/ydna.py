@@ -149,7 +149,11 @@ def run_y_haplogroup(params: YHaplogroupParams, *, tree_links: bool = False) -> 
         )
     lib = resolve_y_lineage_reference(params.input, params.ref)
     check_y_lineage(
-        params.input, ref=lib.fasta, force=params.force, outdir=params.outdir
+        params.input,
+        ref=lib.fasta,
+        force=params.force,
+        outdir=params.outdir,
+        sample=params.sample,
     )
     if params.tree_file and not params.pos_file:
         raise WGSExtractError(

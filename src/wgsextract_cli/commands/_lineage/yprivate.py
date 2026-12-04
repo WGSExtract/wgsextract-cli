@@ -446,6 +446,7 @@ def run_y_private(params: YPrivateParams) -> None:
         ref=lib.fasta if lib else None,
         force=params.force,
         outdir=params.outdir,
+        sample=params.sample,
     )
     tools = ["bcftools", "bgzip", "tabix", *([] if is_vcf else ["samtools"])]
     verify_dependencies(tools)

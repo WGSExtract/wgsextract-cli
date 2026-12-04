@@ -155,7 +155,11 @@ def _trimmed_mean(values: list[int]) -> float:
 
 
 def sampled_read_density(
-    alignment: str, contigs: dict[str, tuple[str, int]], *, reference: str | None = None
+    alignment: str,
+    contigs: dict[str, tuple[str, int]],
+    *,
+    reference: str | None = None,
+    output: Callable[[list[str]], str] | None = None,
 ) -> dict[str, ReadDensity]:
     """Read density over many distributed 50 kb windows, for depths too low for
     `sampled_depth`'s five 10 kb windows.
@@ -178,29 +182,31 @@ def sampled_read_density(
     with tempfile.TemporaryDirectory(prefix="wgse_sex_") as folder:
         bed_path = Path(folder, "windows.bed")
         bed_path.write_text(bed, encoding="utf-8", newline="\n")
-        result = run_command(
-            [
-                "samtools",
-                "bedcov",
-                "-c",
-                # Aligned bases only: deletions and skips would widen breadth
-                "-j",
-                "-d",
-                "1",
-                "-Q",
-                "20",
-                # bedcov already drops UNMAP,SECONDARY,QCFAIL,DUP reads
-                "-G",
-                "SUPPLEMENTARY",
-                *(["--reference", reference] if reference else []),
-                str(bed_path),
-                alignment,
-            ],
-            capture_output=True,
+        command = [
+            "samtools",
+            "bedcov",
+            "-c",
+            # Aligned bases only: deletions and skips would widen breadth
+            "-j",
+            "-d",
+            "1",
+            "-Q",
+            "20",
+            # bedcov already drops UNMAP,SECONDARY,QCFAIL,DUP reads
+            "-G",
+            "SUPPLEMENTARY",
+            *(["--reference", reference] if reference else []),
+            str(bed_path),
+            alignment,
+        ]
+        text = (
+            output(command)
+            if output
+            else run_command(command, capture_output=True).stdout
         )
     # Columns after the BED's four: summed depth, bases at depth >= 1, reads.
     windows: dict[str, list[tuple[int, int, int, int]]] = {}
-    for line in result.stdout.splitlines():
+    for line in text.splitlines():
         row = line.split("\t")
         if len(row) >= 7:
             width = int(row[2]) - int(row[1])

@@ -419,7 +419,9 @@ def infer_sex_call(
             return SexCall(
                 "Unknown", "thin evidence in the quick non-PAR depth screen", "low"
             )
-        return _low_pass_sex_call(alignment, contigs, reference, assembly)
+        return _low_pass_sex_call(
+            alignment, contigs, reference, assembly, output=quick_output
+        )
     if (
         min(b for _, b in autosomes) < 0.5
         or x_breadth < 0.3
@@ -444,6 +446,8 @@ def _low_pass_sex_call(
     contigs: dict[str, tuple[str, int]],
     reference: str | None,
     assembly: str,
+    *,
+    output: Callable[[list[str]], str] | None,
 ) -> SexCall:
     """Below 3x, five 10 kb windows hold too few reads to measure breadth or
     dosage, so count reads in many more windows. Low-pass WGS fills nearly
@@ -452,7 +456,9 @@ def _low_pass_sex_call(
 
     logging.info("Low coverage: counting reads in more windows to infer sex...")
     try:
-        density = sampled_read_density(alignment, contigs, reference=reference)
+        density = sampled_read_density(
+            alignment, contigs, reference=reference, output=output
+        )
     except (OSError, ValueError, subprocess.SubprocessError, WGSExtractError) as e:
         logging.warning(f"Could not measure sex-chromosome read density: {e}")
         return SexCall("Unknown", SEX_MEASUREMENT_UNAVAILABLE, "low")

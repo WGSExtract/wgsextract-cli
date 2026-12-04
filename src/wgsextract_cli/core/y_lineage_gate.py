@@ -4,6 +4,7 @@ from pathlib import Path
 from typing import NamedTuple
 
 from wgsextract_cli.core import read_scope
+from wgsextract_cli.core.artifact_facts import header_samples, read_header
 from wgsextract_cli.core.errors import CodedError
 from wgsextract_cli.core.quick_sex import MULTISAMPLE_REASON, combine_sex, file_sex
 from wgsextract_cli.core.ref_library.resolver import ReferenceLibrary
@@ -11,6 +12,7 @@ from wgsextract_cli.core.results import warn
 from wgsextract_cli.core.sample_context import recording_paused
 from wgsextract_cli.core.sample_workspace import workspace_for
 from wgsextract_cli.core.variant_files import calculate_bam_md5, is_vcf_path
+from wgsextract_cli.core.vcf_samples import vcf_sample_index
 
 Y_LINEAGE_COMMANDS = frozenset(
     {"lineage y-haplogroup", "lineage y-str", "lineage y-private"}
@@ -46,6 +48,7 @@ def y_lineage_diagnostic(
     record: bool = False,
     outdir: Path | None = None,
     full_alignment: bool = True,
+    sample: str | None = None,
 ) -> YLineageDiagnostic | None:
     # Preflight passes the user's reference option, which can be a library.
     # Execution passes the FASTA already resolved for the operation.
@@ -67,6 +70,15 @@ def y_lineage_diagnostic(
         outdir=outdir,
         full_alignment=full_alignment,
     )
+    if (
+        evidence.declared
+        and sample is not None
+        and is_vcf_path(path)
+        and read_scope.may_follow(path)
+    ):
+        kind = "bcf" if path.suffix.casefold() == ".bcf" else "vcf"
+        if header := read_header(path, kind):
+            vcf_sample_index(header_samples(header, kind), sample, path=path)
     if (
         not evidence.declared
         and evidence.method != MULTISAMPLE_REASON
@@ -104,7 +116,12 @@ def y_lineage_diagnostic(
 
 
 def check_y_lineage(
-    path: Path, *, ref: str | None, force: bool, outdir: Path | None
+    path: Path,
+    *,
+    ref: str | None,
+    force: bool,
+    outdir: Path | None,
+    sample: str | None = None,
 ) -> None:
     diagnostic = y_lineage_diagnostic(
         path,
@@ -112,6 +129,7 @@ def check_y_lineage(
         force=force,
         record=True,
         outdir=outdir,
+        sample=sample,
     )
     if diagnostic is None:
         return
