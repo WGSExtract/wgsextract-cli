@@ -6,6 +6,7 @@ import contextlib
 import json
 import logging
 import os
+import stat
 import tempfile
 from collections import deque
 from collections.abc import Mapping
@@ -15,6 +16,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
+from wgsextract_cli.core.paths import absolute_path
 from wgsextract_cli.core.ref_library.assets import reference_library_of
 from wgsextract_cli.core.utils import WGSExtractError
 
@@ -236,15 +238,39 @@ def _reference_download(
         resolved = resolve(ref, None)
         if resolved is None:
             return None
-        # Path.is_file() suppresses stat errors on newer Python versions.
-        Path(resolved).stat()
-        library = reference_library_of(ref)
-        if resolve(library, None) is not None and (
+        expected = None
+        try:
+            # Path.is_file() suppresses stat errors on newer Python versions.
+            Path(resolved).stat()
+        except FileNotFoundError:
+            # Use the entered spelling for the realpath comparison on APFS.
+            library = str(absolute_path(ref))
+            destination = _missing_directory_target(Path(library))
+            if destination is None:
+                return None
+            expected = str(destination)
+        else:
+            library = reference_library_of(ref)
+        if resolve(library, expected) is not None and (
             code := _reference_download_code(selector)
         ):
             return {"code": code, "library": library}
     except (OSError, ValueError):
         # An inaccessible saved input must not make Jobs unreadable.
+        return None
+    return None
+
+
+def _missing_directory_target(path: Path) -> Path | None:
+    """Project a missing destination from its nearest existing directory."""
+    for parent in path.parents:
+        try:
+            ancestor = Path(os.path.realpath(parent, strict=True))
+            mode = ancestor.stat().st_mode
+        except FileNotFoundError:
+            continue
+        if stat.S_ISDIR(mode):
+            return ancestor / path.relative_to(parent)
         return None
     return None
 
