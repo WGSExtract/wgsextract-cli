@@ -98,14 +98,15 @@ test("Jobs names known people and never infers queue position, timing or unrepor
   await downloads.getByText("Queue position 2 · Starts in about 30 sec").waitFor();
 });
 
-test("#2053: alternate output keeps its pending ID and destination across navigation", { timeout: 30_000 }, async (t) => {
+test("#2053: a rejected resend permits another folder with the same ID and keeps the original in History", { timeout: 30_000 }, async (t) => {
   const { page, url } = await openBrowser(t);
   const original = {
     id: "original", op: "bam/sort", status: "failed", created: "2026-01-01", output_count: 0,
     error: { code: "estimated_disk_shortfall", message: "Not enough space." },
   };
   await page.addInitScript(() => { globalThis.__GFC_API_TOKEN__ = "fixture-shell-credential"; });
-  await page.route("**/api/next/jobs?*", (route) => route.fulfill({ json: { jobs: [original] } }));
+  let jobs = [original];
+  await page.route("**/api/next/jobs?*", (route) => route.fulfill({ json: { jobs } }));
   const attempts = [];
   const release = Promise.withResolvers();
   t.after(() => release.resolve());
@@ -117,7 +118,14 @@ test("#2053: alternate output keeps its pending ID and destination across naviga
       await release.promise;
       return route.abort();
     }
-    return route.fulfill({ status: 202, json: { id } });
+    if (attempts.length === 2) {
+      return route.fulfill({ status: 409, json: { error: {
+        code: "output_folder_not_empty", message: "Choose an empty or new output folder.",
+      } } });
+    }
+    const replacement = { ...original, id, status: "queued", error: undefined, rerun_of: original.id };
+    jobs = [original, replacement];
+    return route.fulfill({ status: 202, json: replacement });
   });
   await page.route("**/api/next/jobs/*?connect=1", (route) => route.fulfill({ status: 404, json: { error: { code: "unknown_job" } } }));
   await page.route("**/v1/jobs/original/alternate-output?check=1", (route) => {
@@ -145,12 +153,29 @@ test("#2053: alternate output keeps its pending ID and destination across naviga
   await recovery.getByRole("button", { name: "Resend with the same job ID" }).waitFor();
   assert.equal(await recovery.getByLabel("Output folder").inputValue(), "/fixtures/alternate");
   await recovery.getByRole("button", { name: "Resend with the same job ID" }).click();
+  await recovery.getByRole("alert").getByText("Choose an empty or new output folder.").waitFor();
+  await recovery.getByRole("button", { name: "Find submitted job" }).click();
+  await recovery.getByRole("alert").getByText("Choose an empty or new output folder.").waitFor();
+  await recovery.getByRole("button", { name: "Close" }).click();
+  await recovery.waitFor({ state: "hidden" });
+  assert.equal(await page.getByRole("button", { name: "Run again offline" }).isDisabled(), true);
+  await page.getByRole("button", { name: "Continue output recovery" }).click();
+  await field.fill("/fixtures/fresh");
+  assert.equal(await recovery.getByRole("button", { name: "Start offline in this folder" }).count(), 0);
+  await recovery.getByRole("button", { name: "Check folder" }).click();
+  await recovery.getByRole("button", { name: "Start offline in this folder" }).click();
   const result = await recovery.getByRole("link", { name: "View new job" }).getAttribute("href");
-  assert.equal(attempts.length, 2);
+  assert.equal(attempts.length, 3);
   assert.ok(attempts[0].id && attempts[0].id !== original.id);
   assert.deepEqual(attempts[0], attempts[1]);
   assert.deepEqual(attempts[1].body, { outdir: "/fixtures/alternate" });
+  assert.deepEqual(attempts[2], { id: attempts[0].id, body: { outdir: "/fixtures/fresh" } });
   assert.equal(result, `#jobs/${attempts[0].id}`);
+  const history = page.getByRole("region", { name: "History" });
+  await history.getByRole("link", { name: "View new job" }).waitFor();
+  await page.reload();
+  await history.getByText("Not enough space.").waitFor();
+  assert.equal(await page.getByRole("region", { name: "Needs you" }).getByRole("article").count(), 0);
 });
 
 test("#2053: a pre-dispatch 503 leaves rerun retryable and Jobs surfaces the reported repair", { timeout: 30_000 }, async (t) => {
