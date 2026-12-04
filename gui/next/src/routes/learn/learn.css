@@ -15,6 +15,7 @@
 
 .learn .v2-head h1 { margin-top: 4px; }
 .learn .v2-head__sub { margin: 6px 0 0; }
+.learn .v2-head__sub + p { margin-top: 6px; }
 .learn .v2-section { margin: 24px 0; }
 .learn .v2-section__head { margin-bottom: 4px; }
 .learn :is(section, article) { scroll-margin-block-start: 24px; }
@@ -44,6 +45,10 @@
 .learn .v2-sheet { border-color: var(--c-border); }
 .learn .v2-sheet__pad { padding: 16px; }
 .learn .v2-sheet h2:not(:first-child) { margin-top: 20px; }
+.learn-example { margin-block: 16px 0; }
+.learn-example dl { margin: 10px 0 0; max-width: 68ch; }
+.learn-example dt { margin-top: 8px; padding-top: 8px; border-top: 1px solid var(--c-border); font-weight: 650; }
+.learn-example dd { margin: 2px 0 0; }
 .learn .v2-btn {
   padding: 4px 10px;
   font-size: 13px;

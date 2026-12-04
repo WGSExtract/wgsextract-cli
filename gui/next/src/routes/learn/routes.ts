@@ -1,3 +1,5 @@
+export const lessonPage = Symbol("lesson page");
+
 export function learnLocation(route: string) {
   const [area, page, anchor, ...rest] = route.split("/");
   if (area !== "learn") return null;
