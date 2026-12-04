@@ -31,17 +31,26 @@ test("conversion preflight rechecks the chosen format and destination before ena
     ];
     const failure = errors.find(([folder]) => body.params.outdir.startsWith(folder));
     if (failure) return route.fulfill({ status: failure[1], json: { error: { message: failure[2] } } });
+    const blocked = body.params.outdir.startsWith("/blocked/");
     await route.fulfill({ json: {
-      ready: true,
-      diagnostics: [],
-      output_bytes: body.op === "bam/to-cram" ? 3500 : null,
+      ready: !blocked,
+      diagnostics: blocked ? [{
+        code: "index_missing", message: "No usable index.", repair_op: "bam/index", path: body.params.input,
+      }] : [],
+      output_bytes: { "bam/to-cram": 3500, "bam/sort": 5200, "bam/unalign": 7900 }[body.op] ?? null,
       temp_bytes: null,
-      wall_time_class: null,
+      wall_time_class: body.op === "bam/unalign" ? "under_hour" : null,
+      disk: [{ paths: [], estimated_bytes: 2000, available_bytes: 9000 }],
     } });
   });
   await page.goto(`${url}/next/#convert`);
   await page.getByRole("textbox", { name: "From", exact: true }).fill("/data/fixture.bam");
-  await page.getByRole("status").filter({ hasText: /Output: 3\.5 kB/ }).waitFor();
+  const action = page.getByRole("region", { name: "Conversion action" });
+  const formats = page.getByRole("group", { name: "Convert to" });
+  await formats.getByRole("radio", { name: /^CRAM.*3\.5 kB.*Unknown/ }).waitFor();
+  await formats.getByRole("radio", { name: /^BAM.*5\.2 kB/ }).waitFor();
+  await formats.getByRole("radio", { name: /^FASTQ.*7\.9 kB.*Under an hour/ }).waitFor();
+  await action.getByText(/9 kB available/).waitFor();
   assert.equal(await page.getByRole("radio", { name: /Subset reads/ }).isVisible(), false);
   await page.getByText("More options", { exact: true }).click();
   const versions = page.getByRole("group", { name: "CRAM version" });
@@ -53,6 +62,9 @@ test("conversion preflight rechecks the chosen format and destination before ena
   await page.getByRole("radio", { name: /Subset reads/ }).check();
   await page.getByRole("status").filter({ hasText: /Output: Unknown/ }).waitFor();
   const convert = page.getByRole("button", { name: "Convert", exact: true });
+  await page.getByLabel("Save under").fill("/blocked");
+  await action.getByRole("link", { name: "Open index repair" }).waitFor();
+  assert.equal(await convert.isDisabled(), true);
   await page.getByLabel("Save under").fill("/elsewhere");
   assert.equal(await convert.isDisabled(), true);
   await page.getByText("Output is outside allowed folders").waitFor();
@@ -63,9 +75,13 @@ test("conversion preflight rechecks the chosen format and destination before ena
   await page.getByLabel("Save under").fill("/unavailable");
   await page.getByText("Offline estimate unavailable.").waitFor();
   assert.equal(await page.getByText("Internal service detail").count(), 0);
-  assert.equal(checks[0].op, "bam/to-cram");
-  assert.equal(checks.at(-1).op, "extract/bam-subset");
-  assert.equal(checks.at(-1).params.network, "off");
+  assert.equal(checks.find((body) => body.op === "extract/bam-subset" && body.params.outdir.startsWith("/unavailable/"))?.params.network, "off");
+  await page.getByText(/More options · Subset reads selected/).click();
+  await page.getByRole("textbox", { name: "From", exact: true }).focus();
+  await page.keyboard.press("Tab");
+  assert.equal(await formats.evaluate((group) => group.contains(document.activeElement)), true);
+  await page.keyboard.press("Space");
+  assert.ok(await formats.getByRole("radio", { checked: true }).count());
 });
 
 test("guided Convert submits a subset in a separate folder and only shows the job beside the submitted task", { timeout: 45_000 }, async (t) => {
@@ -169,19 +185,23 @@ test("a saved labelled uBAM conversion reopens from Convert and the person page"
   const page = await openPage(t);
   const input = "/data/Alice/reads.bam";
   const summary = { id: "labelled-ubam", op: "bam/to-ubam", status: "succeeded", created: "2026-01-01" };
+  const sorted = { ...summary, id: "saved-sort", op: "bam/sort" };
   await page.addInitScript(() => { globalThis.__GFC_API_TOKEN__ = "fixture-shell-credential"; });
   await page.route("**/v1/library?include_unlisted=1", (route) => route.fulfill({ json: {
     people: [{ id: "alice", name: "Alice", files: [
       { id: "reads", location: input, name: "reads.bam", kind: "BAM", size_bytes: 300, status: "ready" },
     ] }], unassigned: [],
   } }));
-  await page.route("**/api/next/jobs?*", (route) => route.fulfill({ json: { jobs: [summary] } }));
+  await page.route("**/api/next/jobs?*", (route) => route.fulfill({ json: { jobs: [summary, sorted] } }));
   await page.route("**/v1/jobs?source=*", (route) => route.fulfill({ json: {
-    jobs: new URL(route.request().url()).searchParams.get("source") === input ? [summary] : [],
+    jobs: new URL(route.request().url()).searchParams.get("source") === input ? [summary, sorted] : [],
   } }));
   await page.route(`**/v1/jobs/${summary.id}`, (route) => route.fulfill({ json: {
     ...summary, params: { input, sample: "Alice" },
     result: { outputs: [{ path: "/data/Alice/WGSEv6/reads.unaligned.bam" }] },
+  } }));
+  await page.route(`**/v1/jobs/${sorted.id}`, (route) => route.fulfill({ json: {
+    ...sorted, result: { outputs: [{ path: "/data/Alice/WGSEv6/reads.sorted.bam" }] },
   } }));
 
   await page.goto(`${url}/next/#convert/alice/reads`);
@@ -197,6 +217,9 @@ test("a saved labelled uBAM conversion reopens from Convert and the person page"
   const row = page.getByRole("listitem").filter({ hasText: "Unaligned BAM conversion" });
   await row.waitFor();
   assert.equal(await row.getByRole("link", { name: "View result" }).getAttribute("href"), `#jobs/${summary.id}`);
+  const sortedRow = page.getByRole("listitem").filter({ hasText: "Sorted BAM conversion" });
+  await sortedRow.waitFor();
+  assert.equal(await sortedRow.getByRole("link", { name: "View result" }).getAttribute("href"), `#jobs/${sorted.id}`);
 });
 
 test("the read-only preview reports unavailable conversion and never uses an unassigned file for a person", { timeout: 45_000 }, async (t) => {

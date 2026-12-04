@@ -181,13 +181,6 @@
       </fieldset>
     </details>
 
-    {#if !locked && available === "ready" && params}<Preflight check={preflight} op="microarray" compact />{/if}
-    {#if available === "checking"}<p role="status">Checking export availability…</p>
-    {:else if available === "missing"}<p role="status">DNA-test export isn’t available on this server.</p>
-    {:else if available === "error"}
-      <p role="alert">Couldn’t check whether DNA-test export is available.</p>
-      <button type="button" onclick={() => { checking += 1; }}>Try again</button>
-    {/if}
     {#if submission?.state === "uncertain"}
       <p role="alert">Couldn’t confirm the submission. Check for this run before starting another.</p>
       {#if !demo}<button type="button" onclick={findSubmission}>Find submitted job</button>{/if}
@@ -209,6 +202,15 @@
           <small>{[...outputFormats, ...(addsCombined ? ["CombinedKit v5"] : [])].join(" · ")}{options.reasons ? " · blank-call table" : ""}</small>
           <EstimateSummary check={preflight} />
           <small>Saves locally. See filenames and next steps in Jobs.</small>
+        {/if}
+        {#if available === "checking"}<small role="status">Checking export availability…</small>
+        {:else if available === "missing"}<small role="status">DNA-test export isn’t available on this server.</small>
+        {:else if available === "error"}
+          <small role="alert">Couldn’t check whether DNA-test export is available.</small>
+          <button class="ui-button" data-size="small" type="button" onclick={() => { checking += 1; }}>Try again</button>
+        {:else if !locked && fileCount}
+          {#if params}<Preflight check={preflight} op="microarray" compact />
+          {:else}<small>Check the source and settings before starting.</small>{/if}
         {/if}
       </section>
       {#if submission?.state === "submitted"}

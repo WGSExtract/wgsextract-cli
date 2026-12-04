@@ -38,7 +38,8 @@ test("guided ancestry estimates a kit without claiming a haplogroup", { timeout:
   assert.match(submitted.request().postDataJSON().outdir, /^\/data\/WGSEv6\/ancestry-[a-f0-9-]+$/);
   await page.getByRole("link", { name: "View job" }).waitFor();
   await page.getByRole("cell", { name: "70%–90%" }).waitFor();
-  await page.getByRole("cell", { name: "Not reported" }).waitFor();
+  await page.getByRole("cell", { name: "Not reported" }).first().waitFor();
+  await page.getByRole("columnheader", { name: "Carried most by" }).waitFor();
   await page.getByText("Synthetic preview result").waitFor();
   assert.equal(await page.getByRole("radio", { name: "Regional" }).count(), 0);
   await page.getByRole("region", { name: "Ancestry proportions", exact: true }).getByText("From a kit:").waitFor();
@@ -70,6 +71,33 @@ test("guided ancestry estimates a kit without claiming a haplogroup", { timeout:
   await page.getByText("This person isn’t available in the library.").waitFor();
   assert.equal(await source.count(), 0);
   assert.deepEqual(outbound, []);
+});
+
+test("#1992: a kit shows recorded component populations and opens scoped index repair for the blocked BAM", { timeout: 30_000 }, async (t) => {
+  const url = await startPreview(t);
+  const browser = await launchBrowser(t);
+  const page = await browser.newPage();
+  page.setDefaultTimeout(10_000);
+  await page.addInitScript(() => { globalThis.__GFC_API_TOKEN__ = "fixture-shell-credential"; });
+  await page.route("**/v1/library?include_unlisted=1", (route) => route.fulfill({ json: {
+    people: [{ id: "alex", name: "Alex", files: [
+      { id: "bam", location: "/data/alex.bam", name: "alex.bam", kind: "BAM", size_bytes: 300, status: "ready", readiness: { index: "missing" } },
+      { id: "kit", location: "/data/alex.txt", name: "alex.txt", kind: "RAW", size_bytes: 200, status: "ready" },
+    ] }], unassigned: [],
+  } }));
+  const saved = { id: "kit-ancestry", op: "qc/ancestry", status: "succeeded" };
+  await page.route("**/v1/jobs?source=*", (route) => route.fulfill({ json: { jobs: [saved] } }));
+  await page.route("**/v1/jobs/kit-ancestry", (route) => route.fulfill({ json: {
+    ...saved, result: {
+      metrics: { ancestry_k7_fixture_component: 1, synthetic_preview: true },
+      details: { reference_populations: { ancestry_k7_fixture_component: ["Fixture population"] } },
+    },
+  } }));
+  await page.goto(`${url}/next/#ancestry/alex/kit`);
+  await page.getByRole("row", { name: /fixture component/i }).getByRole("cell", { name: "Fixture population" }).waitFor();
+  assert.equal(await page.getByRole("button", { name: "Use BAM for lineage" }).count(), 0);
+  await page.getByRole("link", { name: "Fix the genome" }).click();
+  await page.waitForURL(/#tools\/sort-index\?op=bam%2Findex&person=alex&file=bam$/);
 });
 
 test("a completed lineage job excluded by source lookup remains in Jobs", { timeout: 45_000 }, async (t) => {

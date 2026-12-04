@@ -90,22 +90,10 @@
   }
 </script>
 
-{#if !locked || submission}
+{#if submission?.state === "uncertain" || submission?.state === "rejected" || (submission?.state === "submitted" && submission.statusUnavailable)}
   <div class="convert-run">
-    {#if !locked && available === "ready"}<Preflight check={preflight} {op} compact />{/if}
-  {#if jobId}
-    <p role="status">{statusText(jobStatus)} · <a href={jobLink(jobId)}>View job</a></p>
-  {/if}
   {#if jobId && submission?.state === "submitted" && submission.statusUnavailable}
     <p>Couldn’t refresh the job status. <button type="button" onclick={() => trackConversion(key, jobId, jobStatus)}>Refresh status</button></p>
-  {/if}
-  {#if available === "checking"}
-    <p role="status">Checking availability…</p>
-  {:else if available === "missing"}
-    <p role="status">This conversion isn’t available in this preview or on this server.</p>
-  {:else if available === "error"}
-    <p role="alert">Couldn’t check whether this conversion is available.</p>
-    <button type="button" onclick={() => { check += 1; }}>Try again</button>
   {/if}
   {#if submission?.state === "uncertain"}
     <p role="alert">Couldn’t confirm the submission. Check whether the server received it.</p>
@@ -127,16 +115,30 @@
   {/if}
   </div>
 {/if}
-<div class="guided-action sticky-actions">
+<section class="guided-action sticky-actions" aria-label="Conversion action">
   <div class="guided-action-copy">
     <strong>{format} · Original kept</strong>
     <EstimateSummary check={preflight} />
     <small>New run folder under <code>{params?.outdir ?? "WGSEv6"}</code>{params?.outdir ? "" : " next to the source file"}</small>
+    {#if jobId}<small role="status">{statusText(jobStatus)} · <a href={jobLink(jobId)}>View job</a></small>{/if}
+    {#if available === "checking"}
+      <small role="status">Checking availability…</small>
+    {:else if available === "missing"}
+      <small role="status">This conversion isn’t available in this preview or on this server.</small>
+    {:else if available === "error"}
+      <small role="alert">Couldn’t check whether this conversion is available.</small>
+      <button class="ui-button" data-size="small" type="button" onclick={() => { check += 1; }}>Try again</button>
+    {:else if followUpLocked}
+      <small role="status">Finish checking the previous conversion before starting another.</small>
+    {:else if !locked && available === "ready"}
+      {#if params}<Preflight check={preflight} {op} compact />
+      {:else}<small>Check the paths and settings in More options.</small>{/if}
+    {/if}
   </div>
   <button class="ui-button" data-kind="primary" type="button" disabled={!params || locked || available !== "ready" || !preflight.ready} onclick={start}>
     {submission?.state === "pending" ? "Starting…" : "Convert"}
   </button>
-</div>
+</section>
 
 <style>
   .convert-run p { margin: 4px 0 0; font-size: 13px; }

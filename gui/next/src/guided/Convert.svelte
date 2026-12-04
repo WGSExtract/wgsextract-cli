@@ -5,7 +5,7 @@
   import { text } from "../strings.ts";
   import { fileIssue } from "../routes/library/model.ts";
   import {
-    acceptsAlignment, alignmentKind, conversionChoices, convertRequest, outputParent,
+    acceptsAlignment, alignmentKind, conversionChoices, conversions, convertRequest, outputParent,
     validPath, validPercent, type Conversion,
   } from "./convert.ts";
   import ConvertRun from "./ConvertRun.svelte";
@@ -50,7 +50,7 @@
   let percent = $state<number | undefined>(10);
   let threadsText = $state("");
   const threads = $derived(threadsText === "" ? undefined : /^\d+$/.test(threadsText) ? Number(threadsText) : NaN);
-  const params = $derived(convertRequest({ input, op: choice?.op, reference, outdir, version, percent, threads }));
+  const params = $derived(requestFor(choice?.op));
   const heading = $derived(person && kind ? `Convert ${person.name}’s ${kind}` : text.convert);
   const outputHint = $derived(validPath(input) ? outputParent(input) : "");
   const submission = $derived(choice && submissions.get(runKey(input, choice.op)));
@@ -72,9 +72,17 @@
   let nextId = $state(makeJobId());
   const preflightLocked = $derived(followUpLocked || submission?.state === "pending" || submission?.state === "uncertain"
     || (submission?.state === "submitted" && isActive(submission.status)));
-  const preflight = usePreflight(() => choice?.op ?? "", () => choice && params && !preflightLocked
-    ? conversionJobParams(choice.op, params, nextId) : undefined);
-  const estimate = $derived(preflight.current?.state === "checked" ? preflight.current.estimate : undefined);
+  const checks = new Map(conversions.map(({ op }) => [op, usePreflight(() => op, () => {
+    if (!installed && !__WGSE_MOCK_GUIDED__) return;
+    if (choice?.op === op ? preflightLocked : !basic.some((item) => item.op === op)) return;
+    const request = requestFor(op);
+    if (request) return conversionJobParams(op, request, nextId);
+  })]));
+  const preflight = $derived(choice && checks.get(choice.op));
+
+  function requestFor(op?: Conversion) {
+    return convertRequest({ input, op, reference, outdir, version, percent, threads });
+  }
 
   function chooseSource(path: string) {
     source = path;
@@ -119,13 +127,17 @@
       hint="Absolute path to a BAM or CRAM" manualHref="#convert" />
   </section>
 
-  {#snippet formatRow(item: (typeof choices)[number])}
+  {#snippet formatRow(item: (typeof choices)[number], group: "main" | "advanced")}
+    {@const check = checks.get(item.op)?.current}
+    {@const estimate = check?.state === "checked" ? check.estimate : undefined}
+    {@const output = estimatedBytes(estimate?.output_bytes)}
+    {@const time = estimatedTime(estimate?.wall_time_class)}
     <label class="guided-choice">
-      <input type="radio" name={`${fieldId}-format`} value={item.op} checked={item.op === choice?.op}
+      <input type="radio" name={`${fieldId}-${group}`} value={item.op} checked={item.op === choice?.op}
         onchange={() => { selected = item.op; }}>
-      <span class="choice-copy"><strong>{item.label}</strong><small>{item.detail}</small></span>
-      {#if item.op === choice?.op}
-        <small class="choice-meta">{estimatedBytes(estimate?.output_bytes)}<br>{estimatedTime(estimate?.wall_time_class)}</small>
+      <span class="choice-copy"><strong>{item.op === "bam/sort" ? "BAM" : item.label}</strong><small>{item.detail}</small></span>
+      {#if group === "main" || item.op === choice?.op}
+        <small class="choice-meta">{output === "Unknown" ? "Unknown size" : output}<br>{time === "Unknown" ? "Unknown time" : time}</small>
       {:else}
         <small class="choice-meta">Select to estimate</small>
       {/if}
@@ -136,7 +148,7 @@
     <fieldset>
       <legend>Convert to</legend>
       <div class="sheet guided-choices">
-        {#each basic as item (item.op)}{@render formatRow(item)}{/each}
+        {#each basic as item (item.op)}{@render formatRow(item, "main")}{/each}
       </div>
       <p class="guided-note">Need a VCF? <a href={toolLink("call-variants")}>Call variants</a> instead.</p>
     </fieldset>
@@ -173,7 +185,7 @@
       <div class="guided-fields">
         <fieldset>
           <legend class="visually-hidden">Advanced formats</legend>
-          <div class="sheet guided-choices">{#each advanced as item (item.op)}{@render formatRow(item)}{/each}</div>
+          <div class="sheet guided-choices">{#each advanced as item (item.op)}{@render formatRow(item, "advanced")}{/each}</div>
         </fieldset>
         {#if choice.op === "extract/bam-subset"}
           <label>Reads to keep (%)
@@ -235,9 +247,9 @@
       <ConversionVerification conversionId={verificationId} {followUps} />
     {/key}
   {/if}
-  {#if choice && validPath(input)}
+  {#if choice && validPath(input) && preflight}
     {#key JSON.stringify([input, choice.op])}
-      <ConvertRun {input} op={choice.op} format={choice.label} {params} {submissions} {trackConversion}
+      <ConvertRun {input} op={choice.op} format={choice.op === "bam/sort" ? "BAM" : choice.label} {params} {submissions} {trackConversion}
         {followUpLocked} {preflight} {nextId} rotateId={() => { nextId = makeJobId(); }} />
     {/key}
   {/if}

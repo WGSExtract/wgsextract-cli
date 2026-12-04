@@ -122,12 +122,15 @@ test("#1992: the DNA-test action stays in view and directs blocked estimates to 
   const input = "/data/unindexed.bam";
   await page.route("**/v1/estimate", (route) => route.fulfill({ json: {
     ready: false, diagnostics: [{ code: "index_missing", message: "No usable index.", repair_op: "bam/index", path: input }],
+    disk: [{ paths: [], estimated_bytes: 2000, available_bytes: 9000 }],
   } }));
 
   await page.goto(`${url}/next/#dna-test`);
   await page.getByRole("textbox", { name: "Made from" }).fill(input);
-  const repair = page.getByRole("link", { name: "Open index repair" });
+  const action = page.getByRole("region", { name: "Output preview" });
+  const repair = action.getByRole("link", { name: "Open index repair" });
   await repair.waitFor();
+  await action.getByText(/9 kB available/).waitFor();
   const run = page.getByRole("button", { name: "Make the files" });
   assert.equal(await run.isDisabled(), true);
   const main = page.getByRole("main");

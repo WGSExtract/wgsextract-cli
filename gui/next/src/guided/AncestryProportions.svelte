@@ -2,19 +2,20 @@
   import Segmented from "../components/Segmented.svelte";
   import AncestryBar from "./AncestryBar.svelte";
   import GuidedRun from "./GuidedRun.svelte";
-  import { ancestryColour, ancestryRows, percent } from "./ancestry.ts";
+  import { ancestryColour, ancestryRows, percent, reportedPopulations } from "./ancestry.ts";
   import type { AncestryRun } from "./ancestry-jobs.ts";
   import { jobLink, type Parameters } from "./operations.ts";
   import type { ResultLookup, SavedResult } from "./saved-results.svelte.ts";
 
-  let { kit, lookup, saved, metrics, params, runs }: {
-    kit: boolean; lookup: ResultLookup; saved?: SavedResult; metrics?: Record<string, unknown>;
+  let { kit, lookup, saved, metrics, details, params, runs }: {
+    kit: boolean; lookup: ResultLookup; saved?: SavedResult; metrics?: Record<string, unknown>; details?: Record<string, unknown>;
     params?: Parameters; runs: Map<string, AncestryRun>;
   } = $props();
   let level = $state<"7" | "12">("7");
   const continental = $derived(ancestryRows(metrics ?? {}, 7));
   const regional = $derived(ancestryRows(metrics ?? {}, 12));
-  const rows = $derived(regional.length && (level === "12" || !continental.length) ? regional : continental);
+  const regionalShown = $derived(Boolean(regional.length && (level === "12" || !continental.length)));
+  const rows = $derived(regionalShown ? regional : continental);
   const evidence = $derived([
     typeof metrics?.ancestry_sites === "number"
       ? `${metrics.ancestry_sites.toLocaleString()} sites used${typeof metrics.ancestry_sites_available === "number"
@@ -46,7 +47,7 @@
       <!-- svelte-ignore a11y_no_noninteractive_tabindex (Keyboard users can scroll a wide proportions table.) -->
       <div class="table-scroll" tabindex="0" role="region" aria-label="Ancestry proportions table">
         <table class="data-table guided-proportions">
-          <thead><tr><th>Component</th><th class="num">Share</th><th>95% interval</th></tr></thead>
+          <thead><tr><th>Component</th><th class="num">Share</th><th>95% interval</th><th>Carried most by</th></tr></thead>
           <tbody>{#each rows as row, index (row.label)}
             {@const color = ancestryColour(index)}
             <tr>
@@ -67,6 +68,7 @@
                   Not reported
                 {/if}
               </td>
+              <td>{reportedPopulations(details, regionalShown ? 12 : 7, row.label).join(", ") || "Not reported"}</td>
             </tr>
           {/each}</tbody>
         </table>

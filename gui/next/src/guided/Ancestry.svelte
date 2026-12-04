@@ -3,7 +3,7 @@
   import { ChevronRight, ScanLine } from "@lucide/svelte";
   import Segmented from "../components/Segmented.svelte";
   import type { Person } from "../library.ts";
-  import { fileIssue, personHref } from "../routes/library/model.ts";
+  import { fileIssue, personHref, referenceHref, referenceIssue } from "../routes/library/model.ts";
   import { ancestrySource, isVcf, lineageOptions } from "./ancestry.ts";
   import { runResult, runKey, type AncestryRun } from "./ancestry-jobs.ts";
   import { acceptsAlignment } from "./convert.ts";
@@ -48,7 +48,17 @@
   const genomeIssue = $derived(genome && fileIssue(genome));
   const assignment = $derived(selectableFiles.find((file) => file.path === input));
   const saved = $derived(resultFor(lookup, "qc/ancestry"));
-  const metrics = $derived(installed ? saved?.result?.metrics : runResult(ancestryRun)?.metrics);
+  const result = $derived(installed ? saved?.result : runResult(ancestryRun));
+  const metrics = $derived(result?.metrics);
+  const genomeRepair = $derived.by(() => {
+    if (!person || !genome || !genomeIssue) return;
+    const alignment = acceptsAlignment(genome.path ?? "");
+    const op = alignment && genome.readiness?.coordinate_sorted === false ? "bam/sort"
+      : genome.readiness?.index === "missing" ? (alignment ? "bam/index" : "vcf/index") : undefined;
+    if (op) return `#tools/sort-index?${new URLSearchParams({ op, person: person.id, file: genome.id })}`;
+    if (genome.ref && referenceIssue(genome)) return referenceHref(genome.ref);
+    return personHref(person.id);
+  });
 
   function setInput(path: string) {
     if (path === input) return;
@@ -100,10 +110,10 @@
         <span>A kit reads fewer sites. Use a genome file for lineage.
           {#if genomeIssue}<bdi>{genome?.name}</bdi>: {genomeIssue}.{/if}</span>
       </div>
-      {#if genome?.path && selectableFiles.includes(genome)}
+      {#if genomeRepair}
+        <a class="ui-button" data-size="small" href={genomeRepair}>Fix the genome</a>
+      {:else if genome?.path && selectableFiles.includes(genome)}
         <button type="button" class="ui-button" data-size="small" onclick={() => chooseInput(genome?.path ?? "")}>Use {genome.tag} for lineage</button>
-      {:else if genome && person}
-        <a class="ui-button" data-kind="quiet" href={personHref(person.id)}>Review genome file</a>
       {/if}
     </aside>
   {/if}
@@ -116,7 +126,7 @@
 
   {#key input}
     <AncestryLineage {input} {installed} {lookup} {params} {runs} />
-    <AncestryProportions kit={source === "kit"} {lookup} {saved} {metrics} params={ancestryParams} {runs} />
+    <AncestryProportions kit={source === "kit"} {lookup} {saved} {metrics} details={result?.details} params={ancestryParams} {runs} />
   {/key}
   <details class="guided-more guided-section">
     <summary>More options</summary>

@@ -55,6 +55,14 @@ export function ancestryRows(metrics: Record<string, unknown>, level: 7 | 12) {
   }).sort((a, b) => b.share - a.share);
 }
 
+export function reportedPopulations(details: Record<string, unknown> | undefined, level: 7 | 12, component: string) {
+  const populations = details?.reference_populations;
+  if (!populations || typeof populations !== "object") return [];
+  const key = `ancestry_k${level}_${component.replaceAll(" ", "_")}`;
+  const names = (populations as Record<string, unknown>)[key];
+  return Array.isArray(names) ? names.filter((name): name is string => typeof name === "string" && Boolean(name.trim())) : [];
+}
+
 function proportion(value: unknown): value is number {
   return typeof value === "number" && value >= 0 && value <= 1;
 }

@@ -1,5 +1,6 @@
 ## Changed
 - The Next desktop guides show the selected source first. Conversion and
-  DNA-test exports keep the format, estimates, and action together while you
-  scroll. Ancestry separates lineage from population estimates and explains what
-  a DNA-testing kit cannot tell you.
+  DNA-test exports keep estimates, disk space, and repair links beside the
+  action while you scroll. Ancestry shows which populations carry each
+  component most when the reference panel reports them, and sends a blocked
+  sequencing file straight to the repair it needs.

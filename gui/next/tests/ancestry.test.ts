@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { ancestryRows, ancestrySource, reportedYMarkerCount, runFolder, supportsLineage } from "../src/guided/ancestry.ts";
+import { ancestryRows, ancestrySource, reportedPopulations, reportedYMarkerCount, runFolder, supportsLineage } from "../src/guided/ancestry.ts";
 
 test("registered RAW kits are selectable without offering haplogroups", () => {
   const kit = "/data/DNA-test.RAW.gz";
@@ -34,4 +34,11 @@ test("#1992: lineage only shows a valid marker count recorded for the displayed 
   assert.equal(reportedYMarkerCount(details, "J1"), 30);
   assert.equal(reportedYMarkerCount(details, "H1"), undefined);
   assert.equal(reportedYMarkerCount(details, "J2"), undefined);
+});
+
+test("#1992: component populations come only from the saved reference panel at the displayed resolution", () => {
+  const details = { reference_populations: { ancestry_k7_west_asia: ["A", "B"], ancestry_k12_west_asia: ["C"] } };
+  assert.deepEqual(reportedPopulations(details, 7, "west asia"), ["A", "B"]);
+  assert.deepEqual(reportedPopulations(details, 12, "west asia"), ["C"]);
+  assert.deepEqual(reportedPopulations(details, 7, "europe"), []);
 });
