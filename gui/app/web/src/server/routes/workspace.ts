@@ -62,5 +62,6 @@ export function workspaceRoutes(context: RequestHandlerContext): PostRoutes {
 }
 
 async function openPath(filePath: string, runProcess: RunProcess) {
-    await runProcess(systemOpener(), [filePath], { cwd: filePath, env: process.env });
+    const result = await runProcess(systemOpener(), [filePath], { cwd: filePath, env: process.env });
+    if (result.exitCode !== 0 && process.platform !== "win32") throw new HttpError(500, "Could not open the bundle workspace.");
 }
