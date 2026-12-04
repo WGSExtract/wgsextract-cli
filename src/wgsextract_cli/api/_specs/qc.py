@@ -229,6 +229,15 @@ class RelateParams(Params):
         "sexes that disagree are flagged as possible sample swaps.",
         path="file",
     )
+    pedigree_records: tuple[str, ...] = param(
+        (),
+        flags=("--pedigree-record",),
+        action="append",
+        metavar="INPUT,FATHER,MOTHER,SEX",
+        help="Expected family records instead of --ped. Use one-based FILE "
+        "positions (one sample per file); use 0 for unknown parents or sex, "
+        "1 for male sex and 2 for female sex. Repeat for each known input.",
+    )
     ancestry: bool | None = param(
         None,
         help="Predict the 1000 Genomes superpopulation (default: when 'ref "
@@ -251,6 +260,13 @@ class RelateParams(Params):
         if first.suffix == ".somalier" and folder.name == "somalier":
             return folder.parent
         return folder
+
+    def preflight(self) -> None:
+        from wgsextract_cli.core.pedigree import parse_records
+
+        if self.ped and self.pedigree_records:
+            raise UsageError("Choose either --ped or --pedigree-record, not both.")
+        parse_records(self.pedigree_records, len(self.inputs))
 
     def write_folders(self) -> Iterator[Path]:
         outdir = self.outdir.expanduser() if self.outdir else self.default_outdir()

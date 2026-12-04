@@ -15,9 +15,14 @@
   import TrioSources from "./TrioSources.svelte";
   import RegionChoice from "./RegionChoice.svelte";
   import ReferenceReadiness from "./ReferenceReadiness.svelte";
+  import MultiSources from "./MultiSources.svelte";
+  import LibraryPedigree from "./LibraryPedigree.svelte";
+  import { linkedSources, sourceRule, syncSourcesUrl, type PickedSource } from "./multi-sources.ts";
+  import { libraryPedigree } from "./pedigree.ts";
 
-  let { op, slug, library, person, file, repair, onSubmitted }: {
+  let { op, slug, library, person, file, linkedFiles, repair, onSubmitted }: {
     op: string; slug: string; library?: Library; person: string | null; file: string | null; repair: string | null;
+    linkedFiles?: string[];
     onSubmitted?: (id: string) => void;
   } = $props();
   let operation = $state<Description>();
@@ -40,15 +45,27 @@
   let sourceEditing = $state<boolean>();
   let sourceToggle = $state<HTMLButtonElement>();
   let initialized = false;
+  let multiInitialized = false;
+  let multiSelected = $state<PickedSource[]>([]);
+  let linkedMissing = $state(false);
+  let useLibraryPed = $state(false);
   let preflightPanel = $state<HTMLElement>();
   const controller = new AbortController();
   const recipe = $derived(recipeFor(op, slug));
+  const multi = $derived(operation && sourceRule(op, operation.params));
+  const familyOption = $derived(op === "qc/relate" && operation?.params.properties.pedigree_records);
+  const family = $derived(libraryPedigree(library?.people ?? [], multiSelected));
+  const hiddenFields = $derived(new Set([
+    ...(multi ? [multi.field, ...(multi.primary ? [multi.primary, "input"] : [])] : []),
+    ...(familyOption ? ["pedigree_records", ...(useLibraryPed ? ["ped"] : [])] : []),
+  ]));
   const dryRunAvailable = $derived(recipe?.dryRun && operation?.params.properties.dry_run
     && fieldType(operation.params.properties.dry_run) === "boolean");
-  const rows = $derived(operation ? resolveRows(operation.params, recipe, op).filter(({ name }) => name !== "dry_run" || !dryRunAvailable) : []);
+  const rows = $derived(operation ? resolveRows(operation.params, recipe, op)
+    .filter(({ name }) => !hiddenFields.has(name) && (name !== "dry_run" || !dryRunAvailable)) : []);
   const busy = $derived(phase !== "idle" || Boolean(pending));
   const primary = $derived(operation ? primaryInputs(op, operation.params)
-    .filter(({ name }) => op !== "vcf/trio" || name === "proband") : []);
+    .filter(({ name }) => !hiddenFields.has(name) && (op !== "vcf/trio" || name === "proband")) : []);
   const trio = $derived(rows.filter(({ name }) => recipe?.sourceRoles && Object.hasOwn(recipe.sourceRoles, name)));
   const sourceRows = $derived(op === "vcf/trio" ? [] : rows.filter(({ name }) =>
     primary.some((field) => field.name === name) || op === "align" && name === "r2"));
@@ -128,6 +145,31 @@
       update(entry.field, entry.path);
     }
   });
+
+  $effect(() => {
+    if (multiInitialized || !library || !multi) return;
+    multiInitialized = true;
+    multiSelected = linkedSources(multi, library, linkedFiles, person, file);
+    linkedMissing = linkedFiles !== undefined ? multiSelected.length < linkedFiles.length
+      : Boolean(file && !multiSelected.some((entry) => entry.file?.id === file) && multi.minimum > 0);
+    invalidateCheck();
+  });
+
+  function chooseMulti(next: PickedSource[]) {
+    multiInitialized = true;
+    multiSelected = next;
+    if (!next.some(({ person }) => person)) useLibraryPed = false;
+    linkedMissing = false;
+    syncSourcesUrl(next);
+    if (multi) delete errors[multi.field];
+    invalidateCheck();
+  }
+
+  function choosePedigree(useLibrary: boolean) {
+    useLibraryPed = useLibrary;
+    delete errors.ped;
+    invalidateCheck();
+  }
 
   function chooseLibrary(id: string) {
     const picked = choices.find(({ file }) => file.id === id);
@@ -211,8 +253,17 @@
   }
 
   function activeDrafts() {
-    if (!regionChooser) return drafts;
     const values = { ...drafts };
+    if (multi) {
+      const paths = multiSelected.map(({ path }) => path);
+      if (multi.primary) values[multi.primary] = paths.shift() ?? "";
+      values[multi.field] = paths.join("\n");
+    }
+    if (familyOption && useLibraryPed) {
+      delete values.ped;
+      values.pedigree_records = family.map(({ record }) => record).join("\n");
+    }
+    if (!regionChooser) return values;
     delete values.region;
     if (regionGene) delete values.gene;
     if (panelScope) delete values.bed;
@@ -235,6 +286,15 @@
     errors = { ...validated.errors, ...recipeErrors(op, slug, operation.params, values),
       ...(regionChooser ? regionErrors(regionMode, values) : {}),
       ...(trio.length === 3 ? trioErrors(values) : {}) };
+    if (multi && multiSelected.length < multi.minimum) {
+      if (multi.primary) delete errors[multi.primary];
+      errors[multi.field] = op === "qc/relate" ? "Select at least two samples, or one sample and a .somalier sketch."
+        : multi.minimum === 1 ? "Select at least one file or folder." : "Select at least two files.";
+    }
+    if (op === "analyze/comprehensive" && multi && source?.person
+      && multiSelected.some((entry) => entry.person && entry.person.id !== source.person)) {
+      errors[multi.field] = "Choose variant calls from the same person as the alignment.";
+    }
     plan = undefined;
     checked = undefined;
     message = "";
@@ -391,10 +451,19 @@
           {/if}
           {#each sourceRows as field (field.name)}{@render control(field)}{/each}
         </div>
-        {#if file && !choices.some((item) => item.file.id === file)}<p class="source-note">The linked file is not available for this operation.</p>{/if}
+        {#if file && !choices.some((item) => item.file.id === file) && !multiSelected.some((entry) => entry.file?.id === file)}
+          <p class="source-note">The linked file is not available for this operation.</p>
+        {/if}
       </section>
     {:else if trio.length && recipe?.sourceRoles}
       <TrioSources {library} fields={trio} roles={recipe.sourceRoles} {drafts} {errors} disabled={busy} {update} />
+    {/if}
+    {#if multi}
+      <MultiSources rule={multi} {library} selected={multiSelected} error={errors[multi.field]} {linkedMissing}
+        disabled={busy} change={chooseMulti} />
+    {/if}
+    {#if familyOption}
+      <LibraryPedigree rows={family} enabled={useLibraryPed} disabled={busy} change={choosePedigree} />
     {/if}
     {#if inputNotice}<p class="notice" role="status">{inputNotice}</p>{/if}
     {#if op === "align" && source && !source.person}

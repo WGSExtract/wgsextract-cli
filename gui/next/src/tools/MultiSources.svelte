@@ -1,0 +1,176 @@
+<script lang="ts">
+  import type { Library } from "../library.ts";
+  import PathPicker from "./PathPicker.svelte";
+  import { acceptsPath, addSources, peopleFor, unassignedFor, type PickedSource, type sourceRule } from "./multi-sources.ts";
+
+  let { rule, library, selected, disabled, error, linkedMissing, change }: {
+    rule: NonNullable<ReturnType<typeof sourceRule>>; library?: Library; selected: PickedSource[];
+    disabled: boolean; error?: string; linkedMissing: boolean; change: (next: PickedSource[]) => void;
+  } = $props();
+  const people = $derived(peopleFor(rule, library));
+  const unassigned = $derived(unassignedFor(rule, library));
+  const owner = $derived(rule.onePerson ? selected.find(({ person }) => person)?.person : undefined);
+  const all = $derived(people.flatMap(({ files }) => files.slice(0, 1)));
+  const allSelected = $derived(all.every(({ person }) => selected.some((item) => item.person?.id === person?.id)));
+  const id = $derived(`tool-field-${rule.field}`);
+  const extras = $derived(selected.filter(({ person }) => !person));
+  let notice = $state("");
+
+  function update(next: PickedSource[]) {
+    notice = "";
+    change(next);
+  }
+
+  function add(path: string) {
+    if (!acceptsPath(rule, path)) {
+      notice = `Choose ${rule.accepts}.`;
+      return;
+    }
+    const known = [...people.flatMap(({ files }) => files), ...unassigned].find((item) => item.path === path);
+    if (!known && library?.people.some(({ files }) => files.some((file) => (file.location ?? file.path) === path))
+      && rule.formats.length) {
+      notice = "This Library file is not ready or compatible. Choose another file.";
+      return;
+    }
+    const next = addSources(rule, selected, [known ?? { path, name: path.split(/[/\\]/).at(-1) || path }]);
+    if (next.length === selected.length) {
+      notice = selected.some((entry) => entry.path === path) ? "That file is already selected."
+        : "Use the Library row to change the selection for this person.";
+    } else update(next);
+  }
+</script>
+
+<section class="sheet sheet-pad sources" aria-labelledby={`${id}-label`} {id} tabindex="-1">
+  <header>
+    <h3 id={`${id}-label`}>{rule.title}</h3>
+    <div class="bulk">
+      {#if !rule.onePerson && all.length}
+        <button type="button" class="ui-button" data-size="small" data-kind="quiet" disabled={disabled || allSelected}
+          onclick={() => update(addSources(rule, selected, all.filter(({ person }) => !selected.some((entry) => entry.person?.id === person?.id))))}>Select all</button>
+      {/if}
+      <button type="button" class="ui-button" data-size="small" data-kind="quiet" disabled={disabled || !selected.length}
+        onclick={() => update([])}>Clear</button>
+    </div>
+  </header>
+  {#if rule.guidance}<p class="hint">{rule.guidance}</p>{/if}
+  {#if !library}<p class="hint">Library people are not available yet. You can still browse allowed folders.</p>{/if}
+  {#if people.length}
+    <ul class="people" aria-label="Library people">
+      {#each people as { person, files, reason } (person.id)}
+        {@const picks = selected.filter((entry) => entry.person?.id === person.id)}
+        {@const [first] = picks.length ? picks : files}
+        {@const blocked = owner && owner.id !== person.id}
+        <li>
+          <label class="person">
+            <input type="checkbox" checked={Boolean(picks.length)} disabled={disabled || !first || Boolean(blocked)}
+              aria-label={person.name} aria-describedby={`${id}-${person.id}`}
+              onchange={() => {
+                if (picks.length) update(selected.filter((entry) => entry.person?.id !== person.id));
+                else if (first) update(addSources(rule, selected, [first]));
+              }} />
+            <span>
+              <strong>{person.name}</strong>
+              <span class="hint" id={`${id}-${person.id}`}>
+                {#if !first}{reason}
+                {:else if blocked}Choose files from one person at a time.
+                {:else}
+                  {first.name}{picks.length > 1 ? ` · +${picks.length - 1} more` : ""}
+                  {first.file?.build ? ` · ${first.file.build}` : ""}
+                  {rule.primary && selected[0]?.path === first.path ? " · Main VCF" : ""}
+                {/if}
+              </span>
+            </span>
+          </label>
+          {#if first?.file && !blocked}<span class="tag">{first.file.tag}</span>{/if}
+          {#if picks.length && files.length > 1}
+            {#if rule.oneFilePerPerson}
+              <select class="tool-input change-file" aria-label={`Change file for ${person.name}`}
+                value="" {disabled} onchange={(event) => {
+                  const replacement = files.find((entry) => entry.file?.id === event.currentTarget.value);
+                  if (replacement) update(selected.map((entry) => entry.person?.id === person.id ? replacement : entry));
+                  event.currentTarget.value = "";
+                }}>
+                <option value="" disabled>Change file</option>
+                {#each files as entry (entry.path)}
+                  <option value={entry.file?.id} disabled={selected.some(({ path }) => path === entry.path)}>{entry.name}</option>
+                {/each}
+              </select>
+            {:else}
+              <details class="change-file">
+                <summary>Choose files <span class="visually-hidden">for {person.name}</span></summary>
+                {#each files as entry (entry.path)}
+                  <label>
+                    <input type="checkbox" {disabled} checked={picks.some(({ path }) => path === entry.path)}
+                      onchange={(event) => update(event.currentTarget.checked ? addSources(rule, selected, [entry])
+                        : selected.filter(({ path }) => path !== entry.path))} />
+                    {entry.name}
+                  </label>
+                {/each}
+              </details>
+            {/if}
+          {/if}
+        </li>
+      {/each}
+    </ul>
+  {:else if library}
+    <p class="hint">No people in the Library. Add files from an allowed folder below.</p>
+  {/if}
+  {#if unassigned.length}
+    <details class="unassigned">
+      <summary>Unassigned Library files</summary>
+      {#each unassigned as entry (entry.path)}
+        <label><input type="checkbox" {disabled} checked={selected.some(({ path }) => path === entry.path)}
+          onchange={(event) => update(event.currentTarget.checked ? addSources(rule, selected, [entry])
+            : selected.filter(({ path }) => path !== entry.path))} />{entry.name}</label>
+      {/each}
+    </details>
+  {/if}
+  {#if extras.length}
+    <ul class="extras" aria-label="Other selected files">
+      {#each extras as entry (entry.path)}
+        <li>
+          <span>{entry.name}{rule.primary && selected[0]?.path === entry.path ? " · Main VCF" : ""}</span>
+          <button type="button" class="ui-button" data-size="small" data-kind="quiet" {disabled}
+            aria-label={`Remove ${entry.name}`} onclick={() => update(selected.filter(({ path }) => path !== entry.path))}>Remove</button>
+        </li>
+      {/each}
+    </ul>
+  {/if}
+  <footer>
+    <PathPicker label={rule.folders ? "file or folder" : "input file"} buttonText={rule.folders ? "Add a file or folder…" : "Add a file…"}
+      mode={rule.folders ? "file-or-folder" : "file"} formats={rule.formats} {disabled} choose={add} />
+    <span role="status">{selected.length} {selected.length === 1 ? "file" : "files"} selected</span>
+  </footer>
+  {#if selected.some(({ file }) => !file)}<p class="hint">Links restore Library files only. Add other files again after opening a link.</p>{/if}
+  {#if linkedMissing}<p class="hint">A linked file is not available for this operation. Review the selection.</p>{/if}
+  {#if notice || error}<p class="problem" role="alert">{notice || error}</p>{/if}
+</section>
+
+<style>
+  header, footer, .bulk { display: flex; align-items: center; flex-wrap: wrap; gap: 6px 10px; }
+  header, footer { justify-content: space-between; }
+  .sources { margin-block-start: 14px; }
+  footer { margin-block-start: 10px; }
+  .bulk { gap: 4px; }
+  h3, p { margin: 0; }
+  p.hint { margin-block: 4px 8px; }
+  footer span, .hint { color: var(--c-text-3); font-size: 13px; overflow-wrap: anywhere; }
+  ul { list-style: none; margin: 8px 0 0; padding: 0; }
+  li { border-block-start: 1px solid var(--c-border); padding: 8px 0; }
+  .people li { display: grid; grid-template-columns: minmax(0, 1fr) max-content; align-items: center; gap: 4px 10px; }
+  .people li:has(select) { grid-template-columns: minmax(0, 1fr) max-content minmax(0, 8.5rem); }
+  .people details.change-file { grid-column: 1 / -1; margin-inline-start: 24px; }
+  .person, details label { display: flex; align-items: baseline; gap: 8px; min-width: 0; }
+  .person > span { display: grid; }
+  input { margin-inline: 0; accent-color: var(--c-primary); }
+  .tag { justify-self: end; }
+  summary { cursor: pointer; color: var(--c-text-2); }
+  details label { margin-block: 4px; overflow-wrap: anywhere; }
+  .extras li { display: flex; align-items: center; justify-content: space-between; gap: 10px; overflow-wrap: anywhere; }
+  .extras span { min-width: 0; }
+  .problem { color: var(--c-danger); margin-block-start: 6px; }
+  @media (max-width: 560px) {
+    .people li:has(select) { grid-template-columns: minmax(0, 1fr) max-content; }
+    .people select.change-file { grid-column: 1 / -1; justify-self: start; margin-inline-start: 24px; width: 8.5rem; }
+  }
+</style>

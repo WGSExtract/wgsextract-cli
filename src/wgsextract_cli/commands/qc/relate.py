@@ -37,6 +37,12 @@ from wgsextract_cli.core.dependency_checks import (
 )
 from wgsextract_cli.core.execution_context import ContextThreadPoolExecutor
 from wgsextract_cli.core.paths import PathInput, absolute_path, expand_path
+from wgsextract_cli.core.pedigree import (
+    mask_unrecorded_pairs,
+    read_pedigree,
+    resolve_pedigree,
+    somalier_pedigree,
+)
 from wgsextract_cli.core.ref_library.assets import input_stem, resolve_reference_library
 from wgsextract_cli.core.ref_library.resolver import (
     ReferenceLibrary,
@@ -494,44 +500,27 @@ def _pair_row(pair: Pair) -> list[Value]:
     ]
 
 
-def _ped_rows(ped: str) -> list[list[str]]:
-    """A PED/FAM file's rows, tab- or space-separated as PLINK writes them."""
-    rows = []
-    with open(ped, encoding="utf-8") as f:
-        for number, line in enumerate(f, start=1):
-            fields = line.split()
-            if not fields or fields[0].startswith("#"):
-                continue
-            if len(fields) < 5:
-                raise WGSExtractError(
-                    f"{ped} line {number}: a PED row needs family, sample, "
-                    "father, mother and sex columns."
-                )
-            rows.append([*fields[:5], fields[5] if len(fields) > 5 else "-9"])
-    return rows
-
-
 def _relate(
     published: list[tuple[str, Input, Path]],
     sites: str,
     ped_rows: list[list[str]] | None,
     work: Path,
+    *,
+    private_pedigree: bool = False,
 ) -> tuple[dict[str, dict[str, str]], list[dict[str, str]]]:
     command = [SOMALIER, "relate", "-s", sites, "-o", str(work / "relate")]
-    if ped_rows is not None:
-        # somalier reads only tab-separated pedigrees.
-        ped = work / "expected.ped"
-        ped.write_text("".join("\t".join(row) + "\n" for row in ped_rows), encoding="utf-8", newline="\n")  # fmt: skip
-        command += ["--ped", str(ped)]
-    try:
-        run_command(
-            [*command, *(str(sketch) for *_rest, sketch in published)],
-            capture_output=True,
-            # Past 447 samples somalier samples the unrelated pairs instead.
-            env={**os.environ, "SOMALIER_REPORT_ALL_PAIRS": "1"},
-        )
-    except (OSError, subprocess.SubprocessError) as e:
-        raise WGSExtractError(f"somalier relate failed: {e}") from e
+    with somalier_pedigree(ped_rows, work, private=private_pedigree) as ped:
+        if ped is not None:
+            command += ["--ped", str(ped)]
+        try:
+            run_command(
+                [*command, *(str(sketch) for *_rest, sketch in published)],
+                capture_output=True,
+                # Past 447 samples somalier samples the unrelated pairs instead.
+                env={**os.environ, "SOMALIER_REPORT_ALL_PAIRS": "1"},
+            )
+        except (OSError, subprocess.SubprocessError) as e:
+            raise WGSExtractError(f"somalier relate failed: {e}") from e
     samples = {row["sample_id"]: row for row in _read_tsv(work / "relate.samples.tsv")}
     return samples, _read_tsv(work / "relate.pairs.tsv")
 
@@ -728,7 +717,7 @@ def run_relate(params: RelateParams) -> None:
     check_format(params.table_format)
     log_dependency_info([SOMALIER])
     threads = int(get_resource_threads(params.threads))
-    ped_rows = _ped_rows(ped) if ped else None
+    ped_rows = read_pedigree(ped) if ped else None
     outdir = (
         Path(expand_path(params.outdir)) if params.outdir else params.default_outdir()
     )
@@ -757,6 +746,12 @@ def run_relate(params: RelateParams) -> None:
     result.add_input(sites, "sites")
     result.add_input(ped, "pedigree")
     items = _read_inputs(paths)
+    records = params.pedigree_records
+    expected_pairs: set[frozenset[str]] = set()
+    if records:
+        ped_rows, expected_pairs = resolve_pedigree(
+            records, [[item.prefix + name for name in item.names] for item in items]
+        )
     with tempfile.TemporaryDirectory(
         dir=scratch_parent(outdir), prefix=".wgse_somalier_"
     ) as tmp:
@@ -771,7 +766,11 @@ def run_relate(params: RelateParams) -> None:
             somalier_resources.require(reflib, somalier_resources.SITES["hg38", True])
         )
         checkpoint()
-        stats, pair_rows = _relate(published, relate_sites, ped_rows, work)
+        stats, pair_rows = _relate(
+            published, relate_sites, ped_rows, work, private_pedigree=bool(records)
+        )
+        if records:
+            mask_unrecorded_pairs(pair_rows, expected_pairs)
         predictions = {}
         if labels is not None:
             checkpoint()

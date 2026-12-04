@@ -132,7 +132,10 @@
             </select>
           </label>
         {/if}
-        {#key `${route}/${selected}`}<ToolForm op={selected} slug={tool.slug} {library} {person} {file} repair={query.get("repair")} {onSubmitted} />{/key}
+        {#key `${route}/${selected}`}
+          <ToolForm op={selected} slug={tool.slug} {library} {person} {file} linkedFiles={query.has("source") ? query.getAll("source").filter(Boolean) : undefined}
+            repair={query.get("repair")} {onSubmitted} />
+        {/key}
       {/if}
     {:else}
       <h2>Tool not found</h2>

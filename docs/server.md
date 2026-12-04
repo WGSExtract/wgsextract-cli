@@ -280,6 +280,15 @@ warnings describe uncertainty (for example, CRAM may embed its reference).
 An allowlisted `repair_op` identifies a form the client can open; preflight
 never runs it, creates sidecars, or follows a reference URI in a header.
 
+For `qc/relate`, a client can send `pedigree_records` instead of `ped`.
+Each string is `INPUT,FATHER,MOTHER,SEX`: the first three columns refer to
+one-based positions in `inputs`, with `0` for an unknown parent. Sex uses
+PED codes (`0` unknown, `1` male, `2` female). Each referenced parent needs
+its own record. The worker resolves sample IDs from the files. It skips
+records it cannot map to one sample, and only checks explicitly recorded
+parent–child pairs for expected relatedness. The generated PED is written
+to a private temporary directory for the job and removed after use.
+
 Warnings such as an unconfirmed local reference or possible disk shortfall
 do not by themselves block it.
 
