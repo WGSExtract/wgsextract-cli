@@ -212,6 +212,9 @@ def ensure_bgzf(
                 raise WGSExtractError(
                     f"BGZF recompression of {path} failed (bgzip exit {proc.wait()})."
                 )
+        from .sidecar_permissions import apply_source_read_mode
+
+        apply_source_read_mode(tmp_path, path)
         Path(tmp_path).replace(new_path)
         if new_path != path:
             Path(path).unlink()

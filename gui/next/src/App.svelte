@@ -196,17 +196,18 @@
     busy: batch.busy,
     count: (person) => eligibleItems(libraryRepairs).filter((item) => person === undefined || item.person?.id === person).length,
     open: (opener, person) => {
-      if (batch.busy) return;
+      if (batch.busy || batchSheet) return;
       batchOpener = opener;
       batchSheet = { ...libraryRepairs, items: libraryRepairs.items.filter((item) => person === undefined || item.person?.id === person) };
     },
   } : undefined);
 
   async function closeBatchSheet() {
+    const opener = batchOpener;
+    batchOpener = undefined;
     batchSheet = undefined;
     await tick();
-    (batchOpener?.isConnected ? batchOpener : main).focus({ preventScroll: true });
-    batchOpener = undefined;
+    if (!batchSheet) (opener?.isConnected ? opener : main).focus({ preventScroll: true });
   }
   const historyRevision = $derived(resultRevision(jobs.snapshot));
   const rail = $derived(activeWork(jobs.disconnected ? [] : jobs.jobs.values(), people));
@@ -663,7 +664,7 @@
             {installed} {historyRevision} {quickFix} openViewer={installed ? openViewer : undefined} />
         {:else}
           <LibraryPage people={orderedPeople} {unassigned} {unlisted} {files} jobs={jobs.jobs} {progress} {review} {disks} {disksStale} {installed} {historyRevision}
-            canAdd={canEdit} {quickFix} {batch}
+            canAdd={canEdit} {quickFix} {batch} openViewer={installed ? openViewer : undefined}
             unlist={canEdit ? unlist : undefined}
             restore={canEdit ? (file) => openEditor({ kind: "file", file, listed: true }) : undefined} />
         {/if}

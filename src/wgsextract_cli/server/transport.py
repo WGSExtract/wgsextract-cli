@@ -116,6 +116,8 @@ class LibraryReadiness(TypedDict, total=False):
     index_blocker: str
     variant_problem: str
     variant_check_pending: bool
+    plain_vcf: bool
+    quick_compress: bool
     possible_source_names: list[str]
     coordinate_sorted: bool
     catalog_reference: Literal["installed", "unindexed", "incomplete", "missing"]
@@ -147,6 +149,7 @@ class LibraryFile(LibraryFileRequired, total=False):
     selection: LibrarySelection
     job: str
     active_job: str
+    compressed_copy_id: str
 
 
 class LibraryPersonRequired(TypedDict):

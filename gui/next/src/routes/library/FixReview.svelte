@@ -57,9 +57,9 @@
           {#if reserved(file.id)}<p>An earlier index submission is still being checked. See Batch results.</p>{/if}
           {#if sources}
             <p>{sources}</p>
-            {#if unlist}
-              <button type="button" class="ui-button" onclick={() => { hide = file; dialog.close(); }}>Hide from Library</button>
-            {/if}
+          {/if}
+          {#if unlist && (sources || file.readiness?.variant_problem)}
+            <button type="button" class="ui-button" onclick={() => { hide = file; dialog.close(); }}>Hide from Library</button>
           {/if}
           {#if referenceIssue(file) && file.ref}
             <p>{text.referenceNeeded(file.ref)} {text.referenceAvailability}</p>
@@ -68,7 +68,7 @@
             {/if}
             <a class="quiet next-action" href={referenceHref(file.ref)} onclick={() => dialog.close()}>{text.references}</a>
           {/if}
-          {#if canEdit && !reserved(file.id) && file.readiness?.index === "missing" && !file.readiness.variant_problem && !file.readiness.index_blocker}
+          {#if canEdit && !reserved(file.id) && (file.readiness?.index === "missing" || file.readiness?.quick_compress) && !file.readiness.variant_problem && !file.readiness.index_blocker}
             <AddIndex {file} onSubmitted={submitted} />
           {/if}
         </li>

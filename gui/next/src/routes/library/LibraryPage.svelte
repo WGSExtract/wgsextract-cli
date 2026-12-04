@@ -9,15 +9,16 @@
   import { bytes } from "../../jobs/format.ts";
   import { diskSize, volumeName, type Disk, type GenomeFile, type JobUpdate, type Person } from "../../library.ts";
   import { text } from "../../strings.ts";
+  import type { OpenViewer } from "../access/viewer.ts";
   import LibraryEmpty from "./LibraryEmpty.svelte";
   import { fileIssue, needsReferenceDownload } from "./model.ts";
   import { repairKey, type QuickFix } from "./repair-plan.ts";
 
-  let { people, unassigned, unlisted, files, jobs, progress, disks, disksStale, canAdd, review, unlist, restore, installed, historyRevision, quickFix, batch }: {
+  let { people, unassigned, unlisted, files, jobs, progress, disks, disksStale, canAdd, review, unlist, restore, installed, historyRevision, quickFix, batch, openViewer }: {
     people: Person[]; unassigned: GenomeFile[]; unlisted: GenomeFile[]; files: GenomeFile[];
     jobs: ReadonlyMap<string, Job>; progress: Record<string, JobUpdate>; disks: Disk[]; disksStale: boolean; canAdd: boolean;
     review: (files: GenomeFile[]) => void; unlist?: (file: GenomeFile) => void; restore?: (file: GenomeFile) => void;
-    installed: boolean; historyRevision: string; quickFix?: QuickFix; batch: ReturnType<typeof createBatchRun>;
+    installed: boolean; historyRevision: string; quickFix?: QuickFix; batch: ReturnType<typeof createBatchRun>; openViewer?: OpenViewer;
   } = $props();
   const needsFix = $derived(files.filter(fileIssue));
   const singleFix = $derived(needsFix.length === 1 ? needsFix[0] : undefined);
@@ -85,7 +86,7 @@
       {/snippet}
     </BatchOutcomes>
   {/if}
-  <GenomeTable {people} {unassigned} inventory={files} {jobs} {progress} {review} {unlist} {lineage} {quickFix} />
+  <GenomeTable {people} {unassigned} inventory={files} {jobs} {progress} {review} {unlist} {lineage} {quickFix} {openViewer} />
 {/if}
 {#if disks.length || files.length}
   <ul class="disk-note library-storage" aria-label={text.diskSpace}>
