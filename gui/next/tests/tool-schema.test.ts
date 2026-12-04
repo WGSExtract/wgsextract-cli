@@ -3,6 +3,8 @@ import test from "node:test";
 import { collectParams, groupedFields, type InputSchema } from "../src/tools/schema.ts";
 import { compatibleFile, primaryInputs, repairDraft, repairTarget } from "../src/tools/context.ts";
 import type { GenomeFile } from "../src/library.ts";
+import { catalog } from "../src/tools/catalog.ts";
+import { recipeErrors, recipeFor, resolveRows, scoresOp } from "../src/tools/recipes.ts";
 
 const schema: InputSchema = {
   required: ["input"],
@@ -84,4 +86,26 @@ test("#1992: an index repair fills the typed field without putting the affected 
   const second = repairTarget({ code: "index_missing", repair_op: "bam/index", message: "", path: "/fixture/other.bam" }, "vcf/call");
   second?.remember?.();
   assert.equal(repairDraft("bam/index", query.get("repair"), schema), undefined);
+});
+
+test("#1992: catalog operations keep required inputs accessible even when a server adds fields", () => {
+  for (const { slug, ops } of catalog) for (const op of ops) assert.ok(recipeFor(op, slug), `${slug}: ${op}`);
+  const description: InputSchema = { required: ["future_input"], properties: {
+    future_input: { type: "string", format: "path", "x-ui-advanced": true },
+    network: { type: "string" }, allow_large_download: { type: "boolean" },
+  } };
+  const [future] = resolveRows(description, recipeFor("vcf/deepvariant", "deepvariant"));
+  assert.equal(future?.name, "future_input");
+  assert.equal(future?.advanced, false);
+  assert.ok(!resolveRows(description).some(({ name }) => name === "network" || name === "allow_large_download"));
+});
+
+test("#1992: an empty score checklist cannot silently start the server’s default annotation chain", () => {
+  const chain: InputSchema = { properties: {
+    annotations: { type: "string", default: "clinvar,revel,phylop,gnomad,vep" },
+  } };
+  assert.ok(recipeErrors(scoresOp, "scores", chain, {}).annotations);
+  assert.ok(recipeErrors(scoresOp, "scores", chain, { annotations: "" }).annotations);
+  assert.deepEqual(recipeErrors(scoresOp, "scores", chain, { annotations: "gnomad,revel" }), {});
+  assert.deepEqual(recipeErrors(scoresOp, "annotation-chain", chain, {}), {});
 });

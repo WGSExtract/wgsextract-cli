@@ -100,21 +100,21 @@
   }
 </script>
 
-<button type="button" class="tool-button" {disabled} onclick={open} aria-label={`${reference ? "Choose" : "Browse for"} ${label}`}>
+<button type="button" class="ui-button" {disabled} onclick={open} aria-label={`${reference ? "Choose" : "Browse for"} ${label}`}>
   <FolderOpen size={16} aria-hidden="true" />{reference ? "Choose" : "Browse"}
 </button>
 <dialog bind:this={dialog} onclose={dismiss} aria-label={`Choose ${label.toLowerCase()}`}>
-  <header><h3>Choose {label.toLowerCase()}</h3><button type="button" class="tool-button" onclick={() => dialog.close()}>Cancel</button></header>
+  <header><h3>Choose {label.toLowerCase()}</h3><button type="button" class="ui-button" onclick={() => dialog.close()}>Cancel</button></header>
   {#if reference}
     <div class="picker-tabs" aria-label="Reference source">
-      <button type="button" class="tool-button" aria-pressed={panel === "references"} onclick={() => changePanel("references")}>Installed references</button>
-      <button type="button" class="tool-button" aria-pressed={panel === "browse"} onclick={() => changePanel("browse")}>Allowed folders</button>
+      <button type="button" class="ui-button" aria-pressed={panel === "references"} onclick={() => changePanel("references")}>Installed references</button>
+      <button type="button" class="ui-button" aria-pressed={panel === "browse"} onclick={() => changePanel("browse")}>Allowed folders</button>
     </div>
   {/if}
   {#if panel === "browse"}
     <div class="location">
       {#if trail.length}
-        <button type="button" class="tool-button parent" onclick={() => load(trail.slice(0, -1))}><ArrowLeft size={15} aria-hidden="true" /> Up</button>
+        <button type="button" class="ui-button parent" data-size="small" onclick={() => load(trail.slice(0, -1))}><ArrowLeft size={15} aria-hidden="true" /> Up</button>
         <span>{trail.map(({ name }) => name).join(" / ")}</span>
       {:else}
         <strong>Allowed folders</strong>
@@ -147,13 +147,13 @@
       {#if mode !== "output"}<p>Enter the file name in this folder. The browser only lists compatible genome files.</p>{/if}
       <div class="destination">
         <label>File name <input class="tool-input" bind:value={name} /></label>
-        <button type="button" class="primary" disabled={!validName}
+        <button type="button" class="ui-button" data-kind="primary" disabled={!validName}
           onclick={() => listing?.folder && useFilename(listing.folder)}>Use this file name</button>
       </div>
     {/if}
     {#if listing?.folder && selectFolder}
       <div class="destination">
-        <button type="button" class={enterName ? "tool-button" : "primary"}
+        <button type="button" class="ui-button" data-kind={enterName ? undefined : "primary"}
           onclick={() => listing?.folder && select(listing.folder)}>Use this folder</button>
       </div>
     {/if}

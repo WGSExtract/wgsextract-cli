@@ -309,13 +309,14 @@ def test_2062_served_schema_preserves_directory_inputs(tmp_path: Path) -> None:
             assert prop["x-ui-path-kind"] == kind
 
 
-def test_2062_served_schema_identifies_exclusive_sources_not_companion_inputs(
+def test_2062_served_schema_identifies_exclusive_inputs_not_companions(
     tmp_path: Path,
 ) -> None:
     with _serve(tmp_path, [tmp_path]) as client:
         for op, choices in (
             ("vcf/impute", [[["input"], ["vcf_input", "sample"]]]),
             ("bam/to-ubam", [[["input"], ["r1", "r2"]]]),
+            ("info/calculate-coverage", [[["with_bins"], ["bins"], ["by"]]]),
             ("vcf/phase", None),
         ):
             status, payload = client.request("GET", f"/ops/{op}")
