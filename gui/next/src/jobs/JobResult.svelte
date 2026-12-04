@@ -5,9 +5,11 @@
   import { jobsText as text, statusLabel } from "./text.ts";
   import ConvertJob from "../guided/ConvertJob.svelte";
   import { moveOp } from "../guided/verification.ts";
+  import ViewerButton from "../routes/access/ViewerButton.svelte";
+  import { viewerFormat, type OpenViewer } from "../routes/access/viewer.ts";
 
-  let { id, api, onConversionChanged }: {
-    id: string; api: JobsApi; onConversionChanged: (id: string) => void;
+  let { id, api, onConversionChanged, openViewer }: {
+    id: string; api: JobsApi; onConversionChanged: (id: string) => void; openViewer?: OpenViewer;
   } = $props();
   let job = $state<Job>();
   let error = $state<"missing" | "other">();
@@ -56,11 +58,15 @@
         <h2>{text.files}</h2>
         {#if job.result.outputs?.length}
           <ul class="job-sheet job-list">
-            {#each job.result.outputs as output (output)}
+            {#each job.result.outputs as output, outputIndex (output)}
+              {@const name = output.path.split(/[\\/]/).at(-1) ?? ""}
               <li class="job-row">
                 <span class="job-grow">{output.label ?? output.path}</span>
                 {#if typeof output.size_bytes === "number"}<span class="job-muted">{bytes(output.size_bytes)}</span>{/if}
                 {#if output.label}<code>{output.path}</code>{/if}
+                {#if openViewer && viewerFormat(name) && job.status !== "queued" && job.status !== "running"}
+                  <ViewerButton entry={{ source: "result", jobId: job.id, outputIndex, name }} open={openViewer} />
+                {/if}
               </li>
             {/each}
           </ul>

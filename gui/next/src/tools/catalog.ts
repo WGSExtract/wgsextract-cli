@@ -60,7 +60,7 @@ export const catalog: readonly ToolLink[] = [
   { slug: "sample-facts", label: "Sample facts", ops: ["sample/show", "sample/set", "sample/unset"], group: "Files", keywords: "overrides sex platform workspace" },
   { slug: "scores", label: "Frequencies and scores", ops: ["vcf/gnomad", "vcf/revel", "vcf/alphamissense", "vcf/cadd", "vcf/spliceai", "vcf/gerp", "vcf/phylop"], group: "Annotate" },
   { slug: "sign-verify", label: "Checksums & signatures", ops: ["sign/create", "sign/verify"], group: "Files", keywords: "sha256 sign verify integrity" },
-  { slug: "sort-index", label: "Sort & index", ops: ["bam/sort", "bam/unsort", "bam/index", "bam/unindex"], group: "Files" },
+  { slug: "sort-index", label: "Sort & index", ops: ["bam/sort", "bam/unsort", "bam/index", "bam/unindex", "vcf/index"], group: "Files" },
   { slug: "structural-variants", label: "Structural variants", ops: ["vcf/sv"], group: "Call variants", keywords: "delly sniffles pbsv large deletions" },
   { slug: "sv-frequency", label: "Structural-variant frequencies", ops: ["vcf/sv-freq"], group: "Annotate" },
   { slug: "trio", label: "Family trio", ops: ["vcf/trio"], group: "Call variants", keywords: "de novo recessive compound heterozygous parents" },

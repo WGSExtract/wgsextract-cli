@@ -24,6 +24,45 @@ body {
   display: none;
 }
 
+:root[data-viewer-scoped] .genome-viewer {
+  padding: 12px;
+}
+
+:root[data-viewer-scoped] body {
+  background: transparent;
+}
+
+:root[data-viewer-scoped] .genome-viewer > p {
+  margin-block: 4px;
+  font-size: 0.875rem;
+}
+
+:root[data-viewer-scoped] .viewer-navigation input {
+  min-width: min(220px, 100%);
+}
+
+:root[data-viewer-scoped] .viewer-tracks {
+  margin-block-end: 0;
+}
+
+:root[data-viewer-scoped] footer {
+  margin-block-start: 10px;
+}
+
+:root[data-viewer-scoped] footer p {
+  margin: 0;
+}
+
+[data-viewer-notices]:not([hidden]) {
+  padding-block-start: 10px;
+  font-size: 0.875rem;
+}
+
+[data-viewer-notices] summary {
+  cursor: pointer;
+  font-weight: 600;
+}
+
 :root[data-viewer-direct] .viewer-files,
 :root[data-viewer-direct] .viewer-remote,
 :root[data-viewer-direct] .viewer-privacy {

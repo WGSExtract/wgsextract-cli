@@ -73,12 +73,72 @@ async function fixture(t) {
         method: "POST", headers: { "x-gfc-token": "viewer-test", "content-type": "application/json" },
         body: JSON.stringify({ path: file, locus, tracks }),
     });
-    return { root, users, config, library, input, fasta, base, open, resolver };
+    return { root, users, config, library, input, fasta, base, open, resolver, context };
+}
+
+test("Next contextual viewer opens only the selected Library file or saved job output", async (t) => {
+    const f = await fixture(t);
+    const fileId = "a".repeat(64);
+    const next = await contextViewer(t, f, {
+        "/v1/library?include_unlisted=1": { people: [{ files: [{ id: fileId, location: f.input, status: "ready" }] }], unassigned: [] },
+        "/v1/jobs/viewer-job": { id: "viewer-job", status: "succeeded", result: { outputs: [{ path: f.input, exists: true, size_bytes: 5 }] } },
+    });
+    for (const selection of [{ source: "library", fileId }, { source: "result", jobId: "viewer-job", outputIndex: 0 }]) {
+        const opened = await next({ ...selection, path: "/not-a-selection.bam", tracks: ["/not-a-track.bam"] });
+        assert.equal(opened.status, 200);
+        const { id, files } = await opened.json();
+        assert.deepEqual(files.tracks.map((track) => track.name), ["sample.bam"]);
+        const [track] = files.tracks;
+        assert.doesNotMatch(track.url, /sample|\.bam/);
+        assert.equal((await fetch(`${f.base}${track.url}`)).status, 401);
+        assert.equal(await (await fetch(`${f.base}${track.url}`, { headers: track.headers })).text(), "reads");
+        await fetch(`${f.base}/api/viewer/close`, nextPost({ id }));
+        assert.equal((await fetch(`${f.base}${track.url}`, { headers: track.headers })).status, 401);
+    }
+    assert.deepEqual(await (await next({ source: "result", jobId: "viewer-job", outputIndex: 1 })).json(), { problem: "trackMissing" });
+    assert.equal((await next({ source: "library", fileId: "../sample.bam" })).status, 400);
+    await writeFile(f.input, "replacement");
+    assert.deepEqual(await (await next({ source: "result", jobId: "viewer-job", outputIndex: 0 })).json(), { problem: "trackChanged" });
+});
+
+test("Next contextual viewer distinguishes an absent index, a missing file and a denied symlink", async (t) => {
+    const f = await fixture(t);
+    const selection = { source: "result", jobId: "viewer-job", outputIndex: 0 };
+    const next = await contextViewer(t, f, {
+        "/v1/jobs/viewer-job": { id: "viewer-job", status: "succeeded", result: { outputs: [{ path: f.input }] } },
+    });
+    await rm(`${f.input}.bai`);
+    assert.equal((await (await next(selection)).json()).problem, "indexMissing");
+    await rm(f.input);
+    assert.equal((await (await next(selection)).json()).problem, "trackMissing");
+    if (process.platform !== "win32") {
+        const outside = path.join(f.root, "outside.bam");
+        await writeFile(outside, "reads");
+        await symlink(outside, f.input);
+        assert.equal((await (await next(selection)).json()).problem, "trackDenied");
+    }
+});
+
+function nextPost(body) {
+    return { method: "POST", headers: { "content-type": "application/json", "x-gfc-token": "viewer-test" }, body: JSON.stringify(body) };
+}
+
+async function contextViewer(t, f, snapshots) {
+    const cli = createServer((request, response) => {
+        const body = request.url === "/v1" ? { allowed_paths: [f.library] } : snapshots[request.url];
+        response.writeHead(body ? 200 : 404, { "content-type": "application/json" });
+        response.end(JSON.stringify(body ?? {}));
+    });
+    await new Promise((resolve) => cli.listen(0, "127.0.0.1", resolve));
+    t.after(() => new Promise((resolve) => cli.close(resolve)));
+    const address = { url: `http://127.0.0.1:${cli.address().port}/v1`, token: "cli-token" };
+    f.context.jobServer = { activeAddress: () => address };
+    return (selection) => fetch(`${f.base}/api/viewer/open-context`, nextPost(selection));
 }
 
 test("#1090: opening and revoking viewer sessions require the app credential, not a byte grant", async (t) => {
     const f = await fixture(t);
-    for (const route of ["/api/viewer/open", "/api/viewer/close"]) {
+    for (const route of ["/api/viewer/open", "/api/viewer/open-context", "/api/viewer/close"]) {
         for (const headers of [{}, { "x-gfc-token": "wrong" }, { "x-gfc-viewer-token": "wrong" }]) {
             const response = await fetch(`${f.base}${route}`, {
                 method: "POST", headers: { "content-type": "application/json", ...headers },

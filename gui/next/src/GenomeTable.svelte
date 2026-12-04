@@ -4,17 +4,19 @@
   import { bytes, percent } from "./jobs/format.ts";
   import { initials, type GenomeFile, type JobUpdate, type Person } from "./library.ts";
   import PersonAction from "./routes/library/PersonAction.svelte";
+  import ViewerButton from "./routes/access/ViewerButton.svelte";
+  import { libraryViewerEntry, viewerFormat, type OpenViewer } from "./routes/access/viewer.ts";
   import { assignHref, buildName, fileIssue, personHref, referenceIssue } from "./routes/library/model.ts";
   import { text } from "./strings.ts";
 
-  let { people, unassigned = [], inventory, progress, jobs, review, unlist, sourcesOnly = false }:
+  let { people, unassigned = [], inventory, progress, jobs, review, unlist, sourcesOnly = false, openViewer }:
     { people: Person[]; unassigned?: GenomeFile[]; inventory: GenomeFile[];
       progress: Record<string, JobUpdate>; jobs: ReadonlyMap<string, Job>;
-      review: (files: GenomeFile[]) => void; unlist?: (file: GenomeFile) => void; sourcesOnly?: boolean } = $props();
+      review: (files: GenomeFile[]) => void; unlist?: (file: GenomeFile) => void; sourcesOnly?: boolean; openViewer?: OpenViewer } = $props();
   const firstAssignable = $derived(unassigned.find((file) => file.selection));
 </script>
 
-{#snippet rows(files: GenomeFile[])}
+{#snippet rows(files: GenomeFile[], person?: string)}
   {#each files as file (file.id)}
     {@const fraction = file.job ? progress[file.job]?.fraction : undefined}
     {@const issue = fileIssue(file)}
@@ -45,6 +47,9 @@
         </div>
         {#if building}<progress aria-label={text.progress(file.name)} max="1" value={fraction}></progress>{/if}
       </td>
+      {#if openViewer}
+        <td>{#if !building && viewerFormat(file.name)}<ViewerButton entry={libraryViewerEntry(file, person)} open={openViewer} />{/if}</td>
+      {/if}
       {#if unlist}
         <td class="overflow-cell">
           <details class="file-overflow">
@@ -70,6 +75,7 @@
     <thead><tr>
       <th scope="col" class="genome-file-title">{text.file}</th><th scope="col" class="build-col">{text.buildRef}</th>
       <th scope="col" class="num">{text.depth}</th><th scope="col" class="num">{text.size}</th><th scope="col">{text.state}</th>
+      {#if openViewer}<th scope="col"><span class="visually-hidden">{text.actions}</span></th>{/if}
       {#if unlist}<th scope="col"><span class="visually-hidden">{text.actions}</span></th>{/if}
     </tr></thead>
     {#each people as person (person.id)}
@@ -84,7 +90,7 @@
             </div>
           </th></tr>
         {/if}
-        {@render rows(person.files)}
+        {@render rows(person.files, person.name)}
       </tbody>
     {/each}
     {#if unassigned.length}

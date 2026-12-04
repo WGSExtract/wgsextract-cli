@@ -1,4 +1,5 @@
 import type { ManifestResponse, StringMap } from "../../../shared/types.js";
+import type { LibraryViewerSession } from "../../../shared/genome-viewer.js";
 import { api } from "./api.js";
 import { isViewerBuild, type ViewerBuild } from "../../../shared/viewer-rows.js";
 
@@ -9,6 +10,8 @@ interface ViewerLabels {
     inputPath?: string;
     locus?: string;
     build?: ViewerBuild;
+    session?: LibraryViewerSession;
+    theme?: "light" | "dark";
 }
 
 /** Embedded viewers receive labels, never a token: launcher token injection is not portable across subframes. */
@@ -44,6 +47,8 @@ export async function genomeViewerLabels(): Promise<ViewerLabels> {
                 ...(typeof data.inputPath === "string" ? { inputPath: data.inputPath } : {}),
                 ...(typeof data.locus === "string" ? { locus: data.locus } : {}),
                 ...(isViewerBuild(data.build) ? { build: data.build } : {}),
+                ...(data.session && typeof data.session === "object" ? { session: data.session as LibraryViewerSession } : {}),
+                ...(data.theme === "light" || data.theme === "dark" ? { theme: data.theme } : {}),
             });
         };
         window.addEventListener("message", onMessage);

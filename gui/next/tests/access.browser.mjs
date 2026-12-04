@@ -33,6 +33,35 @@ test("Phone access shows no pairing controls and the demo viewer does not preten
   await page.getByRole("link", { name: "Genome viewer" }).click();
   await page.getByRole("heading", { name: "Genome viewer", exact: true }).waitFor();
   await page.getByText(/available in the installed app/).waitFor();
-  assert.equal(await page.getByRole("link", { name: "Open genome viewer" }).count(), 0);
+  assert.equal(await page.getByRole("link", { name: "Choose files manually" }).count(), 0);
+  assert.equal(await page.getByRole("heading", { name: "Library tracks" }).count(), 0);
   assert.deepEqual(remote, []);
+});
+
+test("#1992: a moved Library track can return focus to the same person or open Add without a file URL", { timeout: 45_000 }, async (t) => {
+  const url = await startPreview(t);
+  const systemChromium = "/usr/bin/chromium";
+  const executablePath = !existsSync(chromium.executablePath()) && existsSync(systemChromium) ? systemChromium : undefined;
+  const browser = await chromium.launch({ executablePath });
+  t.after(() => browser.close());
+  const page = await browser.newPage();
+  await page.addInitScript(() => { globalThis.__GFC_API_TOKEN__ = "test-host"; });
+  const id = "a".repeat(64);
+  const file = { id, name: "moved.cram", kind: "CRAM", location: "/allowed/moved.cram", size_bytes: 200, status: "ready" };
+  await page.route(/\/v1\/library\?/, (route) => route.fulfill({
+    json: { version: "fixture", people: [{ id: "local-person", name: "Local person", files: [file] }], unassigned: [] },
+  }));
+  await page.route("**/api/manifest", (route) => route.fulfill({ json: { labels: {} } }));
+  await page.route("**/api/viewer/open-context", (route) => route.fulfill({ json: { problem: "trackMissing" } }));
+  await page.goto(`${url}/next/#person/local-person`);
+  const button = page.getByRole("button", { name: "Open moved.cram in genome viewer" });
+  await button.press("Enter");
+  await page.getByRole("alert").getByText(/was moved/).waitFor();
+  assert.equal(page.url(), `${url}/next/#person/local-person`);
+  assert.equal(await page.locator("main iframe").count(), 0);
+  const recovery = page.locator("main").getByRole("link", { name: "Add files" });
+  assert.equal(await recovery.getAttribute("href"), "#add");
+  await page.getByRole("button", { name: "Back to Local person" }).click();
+  assert.equal(await button.evaluate((element) => element === document.activeElement), true);
+  await page.getByRole("heading", { name: "Local person" }).waitFor();
 });
