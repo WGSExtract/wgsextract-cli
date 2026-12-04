@@ -80,6 +80,37 @@ class LibraryResult(NamedTuple):
     job_id: str
     sources: tuple[LibraryIdentity, ...]
     complete_sources: bool
+    person_safe: bool
+
+
+_GENOTYPE_KINDS = {"bam", "cram", "vcf", "bcf"}
+
+
+def _single_sample(record: Mapping[str, object]) -> bool:
+    kind = record.get("kind")
+    if not isinstance(kind, str):
+        return False
+    if kind not in _GENOTYPE_KINDS:
+        return True
+    artifact = record.get("artifact")
+    samples = artifact.get("samples") if isinstance(artifact, dict) else None
+    return (
+        isinstance(samples, list)
+        and len(samples) == 1
+        and isinstance(samples[0], str)
+        and bool(samples[0].strip())
+    )
+
+
+def _selects_sample(params: Mapping[str, object]) -> bool:
+    return any(
+        value
+        and (
+            name in {"sample", "samples", "sample_name", "sample_id"}
+            or name.endswith(("_sample", "_sample_id"))
+        )
+        for name, value in params.items()
+    )
 
 
 def library_results(job: Job, resolve: PathResolver) -> list[LibraryResult]:
@@ -89,6 +120,9 @@ def library_results(job: Job, resolve: PathResolver) -> list[LibraryResult]:
     outputs = job.result.get("outputs")
     if not isinstance(inputs, list) or not isinstance(outputs, list):
         return []
+    person_inputs = not _selects_sample(job.params) and all(
+        isinstance(record, dict) and _single_sample(record) for record in inputs
+    )
     resolve = cache(resolve)
     # Artifact sources name individual inputs or sibling outputs. Join those
     # edges back to the file records for their recorded size and timestamp.
@@ -157,6 +191,7 @@ def library_results(job: Job, resolve: PathResolver) -> list[LibraryResult]:
                 job.id,
                 tuple(sorted(s for s in sources if s.path != output.path)),
                 complete and all(source.path != output.path for source in sources),
+                person_inputs and _single_sample(record),
             )
         )
     return results
@@ -176,6 +211,8 @@ def relate_library(
     for identity, result in latest.items():
         output = files[identity]
         output["job"] = result.job_id
+        if not result.person_safe:
+            output["person_sources_complete"] = False
         for source_identity in result.sources:
             source = files.get(source_identity)
             if source is not None:
@@ -187,6 +224,8 @@ def relate_library(
             and all(source in files for source in result.sources)
         ):
             output["sources_complete"] = True
+            if result.person_safe:
+                output["person_sources_complete"] = True
     for file in files.values():
         if "source_ids" in file:
             file["source_ids"].sort()

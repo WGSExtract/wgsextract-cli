@@ -55,7 +55,7 @@ class JobHistory:
             db.execute("CREATE INDEX jobs_status ON jobs (status)")
             db.execute(
                 "CREATE TABLE library_outputs (path BLOB, size INTEGER, mtime TEXT, "
-                "finished TEXT, job_id TEXT, sources TEXT, complete_sources INTEGER, "
+                "finished TEXT, job_id TEXT, sources TEXT, complete_sources INTEGER, person_safe INTEGER, "
                 "PRIMARY KEY (path, size, mtime, finished, job_id))"
             )
             for path in directory.glob("*.json"):
@@ -84,7 +84,7 @@ class JobHistory:
             (job.id, job.status, json.dumps(job.summary()), json.dumps(job.detail())),
         )
         db.executemany(
-            "INSERT OR REPLACE INTO library_outputs VALUES (?, ?, ?, ?, ?, ?, ?)",
+            "INSERT OR REPLACE INTO library_outputs VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
             (
                 (
                     os.fsencode(path),
@@ -94,8 +94,13 @@ class JobHistory:
                     job_id,
                     json.dumps(sources),
                     complete,
+                    person_safe,
                 )
-                for (path, size, mtime), finished, job_id, sources, complete in results
+                for (
+                    path,
+                    size,
+                    mtime,
+                ), finished, job_id, sources, complete, person_safe in results
             ),
         )
 
@@ -117,13 +122,13 @@ class JobHistory:
             find = db.cursor()
             for identity in files:
                 row = find.execute(
-                    "SELECT finished, job_id, sources, complete_sources FROM library_outputs "
+                    "SELECT finished, job_id, sources, complete_sources, person_safe FROM library_outputs "
                     "WHERE path = ? AND size = ? AND mtime = ? "
                     "ORDER BY finished DESC, job_id DESC LIMIT 1",
                     (os.fsencode(identity.path), identity.size, identity.mtime),
                 ).fetchone()
                 if row is not None:
-                    finished, job_id, sources, complete = row
+                    finished, job_id, sources, complete, person_safe = row
                     results.append(
                         LibraryResult(
                             identity,
@@ -134,6 +139,7 @@ class JobHistory:
                                 for source in json.loads(sources)
                             ),
                             bool(complete),
+                            bool(person_safe),
                         )
                     )
         return results

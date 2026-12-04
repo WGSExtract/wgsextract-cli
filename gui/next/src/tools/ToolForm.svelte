@@ -8,6 +8,7 @@
   import { ApiError, describe, estimate, lookupJob, newJobId, start, system, type Capabilities, type Description, type Estimate } from "./api.ts";
   import { catalog } from "./catalog.ts";
   import { collectParams, groupedFields, type Draft, type Params } from "./schema.ts";
+  import { referenceText } from "../references/strings.ts";
 
   let { op, library, person, file, onSubmitted }: {
     op: string; library?: Library; person: string | null; file: string | null; onSubmitted?: (id: string) => void;
@@ -180,7 +181,7 @@
 {:else}
   <p class="summary">{operation.summary}</p>
   {#if operation.params.properties.download}
-    <p>This tool runs offline here. Download missing public resources in Classic before running it.</p>
+    <p>{referenceText.toolOffline} <a href="#references">{referenceText.manage}</a></p>
   {/if}
   {#if operation.destructive}<p class="warning">Some options can remove existing files. The server requires separate permission for those actions.</p>{/if}
   <form onsubmit={preflight}>
@@ -224,8 +225,9 @@
         {#if plan.diagnostics.length}
           <ul>
             {#each plan.diagnostics as diagnostic, index (index)}
-              {@const link = diagnostic.repair_op && repairLink(diagnostic.repair_op)}
-              <li>{diagnostic.message}{#if link} <a href={link}>Open repair tool</a>{/if}</li>
+              {@const reference = diagnostic.repair_op === "ref/library-list"}
+              {@const link = reference ? "#references" : diagnostic.repair_op && repairLink(diagnostic.repair_op)}
+              <li>{diagnostic.message}{#if link} <a href={link}>{reference ? referenceText.manage : "Open repair tool"}</a>{/if}</li>
             {/each}
           </ul>
         {/if}

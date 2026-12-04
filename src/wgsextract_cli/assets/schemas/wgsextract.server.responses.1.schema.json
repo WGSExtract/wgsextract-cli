@@ -65,6 +65,16 @@
           "items": {
             "type": "string"
           }
+        },
+        "download_bytes": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ]
         }
       },
       "required": [
@@ -72,7 +82,8 @@
         "plan",
         "origins",
         "files",
-        "folders"
+        "folders",
+        "download_bytes"
       ]
     },
     "Capabilities": {
@@ -433,7 +444,7 @@
         "build": {
           "type": "string"
         },
-        "reference": {
+        "ref": {
           "type": "string"
         },
         "depth": {
@@ -461,6 +472,9 @@
           }
         },
         "sources_complete": {
+          "type": "boolean"
+        },
+        "person_sources_complete": {
           "type": "boolean"
         },
         "result_ids": {

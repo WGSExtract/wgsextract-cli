@@ -12,19 +12,25 @@ from typing import Any
 
 import pytest
 
-from tests.htslib_helpers import needs_tools
+from tests.htslib_helpers import needs_htslib, needs_tools
 from tests.server_data import fake_data as fake_data
 from tests.server_helpers import Client, _serve
 from tests.server_helpers import work as work
+from tests.test_microarray_simulation import _library as make_microarray_library
+from tests.test_microarray_unindexed_vcf import _plain_vcf
 from tests.test_server_contracts import validate
 from tests.test_server_library import _choice, _inventory
 from tests.test_server_library import client as client
 from wgsextract_cli.core.artifact_facts import read_header
 from wgsextract_cli.core.config import settings
-from wgsextract_cli.core.ref_library.assets import reference_dict_path
+from wgsextract_cli.core.ref_library.assets import (
+    reference_dict_path,
+    sequence_signature,
+)
 from wgsextract_cli.core.ref_library.catalog import get_available_genomes
 from wgsextract_cli.core.sample_workspace import SampleWorkspace
 from wgsextract_cli.core.utils import run_command
+from wgsextract_cli.server import library_catalog
 from wgsextract_cli.server.library_catalog import catalog_readiness, match_catalog
 
 pytestmark = pytest.mark.shared_fake_data
@@ -344,6 +350,46 @@ def test_1994_library_reads_header_and_checks_index_presence_without_modifying_i
     assert reads.read_bytes() == original
 
 
+@needs_tools("samtools")
+def test_1993_library_names_the_reference_only_for_a_unique_dictionary(
+    client: Client, work: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    lengths = {"chr1": 248956422, "chr2": 242193529}
+    signature = sequence_signature(lengths)
+    tied_lengths = {**lengths, "chr3": 198295559}
+    tied = sequence_signature(tied_lengths)
+    monkeypatch.setattr(
+        library_catalog,
+        "get_available_genomes",
+        lambda: [
+            {"md5": signature, "final": "ref.fa", "code": "ref", "url": ""},
+            {"md5": signature, "final": "ref.fa", "code": "ref", "url": ""},
+            {"md5": tied, "final": "a.fa", "code": "a", "url": ""},
+            {"md5": tied, "final": "b.fa", "code": "b", "url": ""},
+        ],
+    )
+    for name, contigs in (
+        ("known", lengths),
+        ("ambiguous", tied_lengths),
+        ("build-only", {"chr1": lengths["chr1"]}),
+    ):
+        sam = work / f"{name}.sam"
+        sam.write_text(
+            "@HD\tVN:1.6\tSO:coordinate\n"
+            + "".join(
+                f"@SQ\tSN:{chrom}\tLN:{size}\n" for chrom, size in contigs.items()
+            )
+            + ("@CO\t" + "x" * (300 << 10) + "\n" if name == "known" else ""),
+            encoding="utf-8",
+        )
+        run_command(["samtools", "view", "-b", "-o", sam.with_suffix(".bam"), sam])
+    files = _library_files(client)
+    assert files["known.bam"]["ref"] == "ref"
+    assert files["build-only.bam"]["build"] == "hg38"
+    assert "ref" not in files["build-only.bam"]
+    assert "ref" not in files["ambiguous.bam"]
+
+
 def test_1994_damaged_bam_header_does_not_break_library(
     client: Client, work: Path
 ) -> None:
@@ -408,6 +454,15 @@ def test_2061_colliding_catalog_signatures_do_not_block_reference_use(
     )
     assert catalog_readiness(by_checksum, str(root), sizes) == (other_code, expected)
 
+    installed.unlink()
+    incompatible = genomes / first["final"]
+    for extension in ("", ".fai", ".gzi"):
+        Path(f"{incompatible}{extension}").touch()
+    assert catalog_readiness(by_checksum, str(root), sizes) == (
+        other_code,
+        {"catalog_reference": "missing", "reference_download_bytes": 2000},
+    )
+
 
 @needs_tools("samtools")
 def test_2061_inventory_rechecks_colliding_reference_availability(
@@ -440,13 +495,13 @@ def test_2061_inventory_rechecks_colliding_reference_availability(
 
     with _serve(tmp_path, [work, root]) as http:
         before = _library_files(http)[reads.name]
-        assert "reference" not in before
+        assert "ref" not in before
         assert "catalog_reference" not in before["readiness"]
         installed = genomes / "CHM13v1Y.fa.gz"
         for extension in ("", ".fai", ".gzi"):
             Path(f"{installed}{extension}").touch()
         after = _library_files(http)[reads.name]
-        assert "reference" not in after
+        assert "ref" not in after
         assert after["readiness"]["catalog_reference"] == "installed"
 
 
@@ -533,16 +588,92 @@ def test_1994_category_subfolders_are_not_people(client: Client, work: Path) -> 
             ("2024-09-08", "nura.g.vcf.gz"),
             ("vcf", "nura.vcf.gz"),
         ],
-        "people": [("", "loose.bam")],
     }
 
     # Each person shows the folder it stands for; only the local view adds the path.
-    folders = {p["name"]: p.get("folder") for p in _inventory(client)["people"]}
-    assert (folders["Ladan"], folders["people"]) == ("work/people/ladan", "work/people")
+    inventory = _inventory(client)
+    assert [file["name"] for file in inventory["unassigned"]] == ["loose.bam"]
+    folders = {p["name"]: p.get("folder") for p in inventory["people"]}
+    assert folders["Ladan"] == "work/people/ladan"
     local = _inventory(client, including_unlisted=True)["people"]
     ladan = next(person for person in local if person["name"] == "Ladan")
     assert Path(ladan["location"]) == (people_root / "ladan").resolve()
     assert all("location" not in p for p in _inventory(client)["people"])
+
+
+def test_2061_loose_mygenomes_file_is_assignable_under_overlapping_roots(
+    tmp_path: Path, work: Path
+) -> None:
+    data = work / "data"
+    mygenomes = data / "mygenomes"
+    alice = mygenomes / "alice"
+    alice.mkdir(parents=True)
+    (alice / "alice.vcf").touch()
+    (mygenomes / "loose.vcf").touch()
+    with _serve(tmp_path, [data, mygenomes], browse_roots=[data]) as http:
+        inventory = _inventory(http, including_unlisted=True)
+        [person] = inventory["people"]
+        assert person["name"] == "Alice"
+        [loose] = inventory["unassigned"]
+        assert loose["name"] == "loose.vcf"
+        status, _ = http.request(
+            "POST",
+            "/library/register",
+            {
+                **loose["selection"],
+                "person_id": person["id"],
+                "version": inventory["version"],
+            },
+        )
+        assert status == 200
+        [person] = _inventory(http)["people"]
+        assert {file["name"] for file in person["files"]} == {"alice.vcf", "loose.vcf"}
+
+
+@needs_htslib
+def test_2066_sample_selected_kit_does_not_inherit_the_joint_vcf_person(
+    tmp_path: Path, work: Path
+) -> None:
+    reference = tmp_path / "references"
+    fasta, _ = make_microarray_library(reference)
+    template = reference / "microarray/raw_file_templates/head/23andMe_V3.txt"
+    template.write_text(
+        "# 23andMe\n# rsid\tchromosome\tposition\tgenotype\n", encoding="utf-8"
+    )
+    alice, bob = work / "alice", work / "bob"
+    alice.mkdir()
+    bob.mkdir()
+    joint = _plain_vcf(
+        alice / "shared.vcf",
+        ["1 1000 . A C 50 PASS . GT 0/0 0/1"],
+        samples=("Alice", "Bob"),
+    )
+    _plain_vcf(bob / "bob.vcf", ["1 1000 . A C 50 PASS . GT 0/1"], samples=("Bob",))
+    with _serve(tmp_path, [work, reference]) as http:
+        status, job = http.request(
+            "POST",
+            "/ops/microarray",
+            {
+                "input": joint,
+                "sample": "Bob",
+                "formats": "23andme_v3",
+                "ref": fasta,
+                "outdir": str(alice),
+                "download": False,
+            },
+        )
+        assert status == 202
+        assert http.events(job["id"])[-1]["status"] == "succeeded"
+
+    with _serve(tmp_path, [work, reference]) as http:
+        inventory = _inventory(http)
+        assert {person["name"] for person in inventory["people"]} == {"Alice", "Bob"}
+        files = _library_files(http)
+        kit = files["shared_Bob_23andMe_V3.txt"]
+        assert kit["job"] == job["id"]
+        assert kit["sources_complete"] is True
+        assert kit["source_ids"] == [files["shared.vcf"]["id"]]
+        assert kit["person_sources_complete"] is False
 
 
 def test_1992_reference_and_tool_folders_do_not_create_people(

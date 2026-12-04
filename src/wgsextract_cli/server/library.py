@@ -239,10 +239,11 @@ def scan_library(
         # A workspace can sit in a category folder (``Ken/cram/``); it still
         # supplies facts, but the person is found from it like any folder.
         start = workspace[0].folder if workspace else folder
-        detected = person_folder(start, root)
+        loose = is_people_container(start)
+        detected = None if loose else person_folder(start, root)
         owner = detected or start
         assign_owner = detected is not None or (
-            not (start == root and is_people_container(root))
+            not loose
             and not any(
                 unowned_processing_folder(part)
                 for part in (root.name, *folder.relative_to(root).parts)

@@ -11,25 +11,38 @@ export interface AlternateAttempt {
   collapsed?: boolean;
 }
 
+export interface RerunReservation {
+  /** Release a definite refusal without unlocking an accepted or uncertain request. */
+  release(): void;
+  /** Keep an accepted retry locked until Jobs lists that exact attempt. */
+  markAccepted(childId: string): void;
+  /** Keep the lock until Jobs finds the attempt or the user explicitly unlocks it. */
+  markUncertain(): void;
+}
+
+type RerunAttempt = { state: "accepted"; childId: string } |
+  ({ known: ReadonlySet<string> } & ({ state: "sending" } | { state: "uncertain"; after: number }));
+
 export function createJobsStore(api: JobsApi) {
   const jobs = new SvelteMap<string, Job>();
   const updates = new SvelteMap<string, ProgressUpdate>();
   const streams = new SvelteMap<string, AbortController>();
   const last = new SvelteMap<string, number>();
   const steps = new SvelteMap<string, readonly ObservedStep[]>();
-  const unconfirmed = new SvelteMap<string, Set<string>>();
+  const reruns = new SvelteMap<string, RerunAttempt>();
   const alternateAttempts = new SvelteMap<string, AlternateAttempt>();
   const scope = new AbortController();
   let snapshot = $state.raw<readonly Job[]>([]);
   let loading = $state(true);
   let disconnected = $state(false);
   let updated = $state<number>();
+  let snapshotRevision = $state(0);
   let pending: Promise<void> | undefined;
   let timer: ReturnType<typeof setInterval> | undefined;
   let tracking = false;
   let revision = 0;
 
-  function recordStep(id: string, progress: Job["progress"], observedAt: number) {
+  function recordStep(id: string, progress: ProgressUpdate | undefined, observedAt: number) {
     const history = steps.get(id) ?? [];
     const next = rememberStep(history, progress, observedAt);
     if (next !== history) steps.set(id, next);
@@ -41,7 +54,11 @@ export function createJobsStore(api: JobsApi) {
     void api.follow(id, stream.signal, (event) => {
       if (stream.signal.aborted) return;
       if (event.type === "progress") {
-        if (event.progress.seq !== undefined) last.set(id, event.progress.seq);
+        const seq = event.progress.seq;
+        if (seq !== undefined) {
+          if (seq <= (last.get(id) ?? -1)) return;
+          last.set(id, seq);
+        }
         updates.set(id, event.progress);
         recordStep(id, event.progress, ++revision);
       } else if (event.status !== "running" && event.status !== "queued") {
@@ -101,10 +118,12 @@ export function createJobsStore(api: JobsApi) {
           jobs.set(job.id, job);
           recordStep(job.id, job.progress, observedAt);
           if (!job.rerun_of) continue;
-          const known = unconfirmed.get(job.rerun_of);
-          if (known && !known.has(job.id)) unconfirmed.delete(job.rerun_of);
+          const attempt = reruns.get(job.rerun_of);
+          if ((attempt?.state === "accepted" && attempt.childId === job.id) ||
+              (attempt?.state === "uncertain" && !attempt.known.has(job.id))) reruns.delete(job.rerun_of);
         }
         snapshot = listed;
+        snapshotRevision = observedAt;
         for (const id of updates.keys()) if (jobs.get(id)?.status !== "running") updates.delete(id);
         for (const id of last.keys()) if (jobs.get(id)?.status !== "running") last.delete(id);
         disconnected = false;
@@ -131,15 +150,44 @@ export function createJobsStore(api: JobsApi) {
     return [...jobs.values()].filter((job) => job.rerun_of === id).map((job) => job.id);
   }
 
+  function canAllowRerun(id: string) {
+    const attempt = reruns.get(id);
+    return attempt?.state === "uncertain" && !disconnected &&
+      typeof jobs.get(id)?.output_count === "number" && snapshotRevision > attempt.after;
+  }
+
+  function reserveRerun(id: string): RerunReservation | undefined {
+    if (scope.signal.aborted || reruns.has(id)) return;
+    const attempt: RerunAttempt = { state: "sending", known: new SvelteSet(rerunIds(id)) };
+    reruns.set(id, attempt);
+    return {
+      release() {
+        if (reruns.get(id) === attempt) reruns.delete(id);
+      },
+      markAccepted(childId) {
+        if (reruns.get(id) !== attempt) return;
+        if (jobs.get(childId)?.rerun_of === id) reruns.delete(id);
+        else reruns.set(id, { state: "accepted", childId });
+      },
+      markUncertain() {
+        if (reruns.get(id) !== attempt) return;
+        if (rerunIds(id).every((child) => attempt.known.has(child))) {
+          reruns.set(id, { ...attempt, state: "uncertain", after: revision });
+        } else {
+          reruns.delete(id);
+        }
+      },
+    };
+  }
+
   return {
     jobs,
     alternateAttempts,
-    rerunPending: (id: string) => unconfirmed.has(id),
-    rerunIds,
-    noteUnconfirmedRerun(id: string, previousAttempts: readonly string[]) {
-      if (rerunIds(id).every((attempt) => previousAttempts.includes(attempt))) {
-        unconfirmed.set(id, new SvelteSet(previousAttempts));
-      }
+    reserveRerun,
+    rerunState: (id: string) => reruns.get(id)?.state,
+    canAllowRerun,
+    allowRerun(id: string) {
+      return canAllowRerun(id) && reruns.delete(id);
     },
     progress: (job: Job) => updates.get(job.id) ?? job.progress,
     steps: (job: Job) => steps.get(job.id) ?? [],

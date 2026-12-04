@@ -2,7 +2,7 @@ import { Agent, request as httpRequest, type IncomingMessage } from "node:http";
 import { setTimeout as delay } from "node:timers/promises";
 import type { LooseRecord } from "../../../shared/types.js";
 import type { Job as TransportJob } from "../../../shared/generated/server-transport.js";
-import { errorMessage } from "./errors.js";
+import { errorMessage, HttpError } from "./errors.js";
 import { localJobServerURL } from "./local-job-server-url.js";
 
 /** Where a running job server listens, as it announced on stdout. */
@@ -13,6 +13,7 @@ export interface JobServerAddress {
     referenceRemoval?: boolean;
     offlineJobRerun?: boolean;
     guardedJobRerun?: boolean;
+    guardedPublicDownload?: boolean;
     concurrentJobEvents?: boolean;
 }
 
@@ -27,6 +28,35 @@ export interface JobRecord extends LooseRecord, Pick<TransportJob, "id"> {
 export interface JobEvent {
     type: string;
     data: LooseRecord;
+}
+
+export async function publicDownload(address: JobServerAddress, parameters: LooseRecord, id?: string): Promise<LooseRecord> {
+    const response = await openJobServerResponse(address, "POST", "/v1/downloads", {
+        "content-type": "application/json",
+        ...(id ? { "X-WGSE-Job-ID": id } : {}),
+    }, JSON.stringify(parameters), AbortSignal.timeout(submissionTimeoutMs));
+    try {
+        const chunks: Buffer[] = [];
+        let length = 0;
+        for await (const chunk of response) {
+            if (!Buffer.isBuffer(chunk) || (length += chunk.length) > 256_000) {
+                throw new HttpError(502, "The CLI download review response is too large.");
+            }
+            chunks.push(chunk);
+        }
+        const value: unknown = JSON.parse(Buffer.concat(chunks).toString("utf8"));
+        if (!value || typeof value !== "object" || Array.isArray(value)) {
+            throw new HttpError(502, "The CLI did not report a download review.");
+        }
+        const body = value as LooseRecord;
+        const status = response.statusCode ?? 502;
+        if (status !== (id ? 202 : 200)) {
+            throw new HttpError(status >= 400 && status < 600 ? status : 502, describeError(body), responseErrorCode(body));
+        }
+        return body;
+    } finally {
+        response.destroy();
+    }
 }
 
 export type StartJobResult =

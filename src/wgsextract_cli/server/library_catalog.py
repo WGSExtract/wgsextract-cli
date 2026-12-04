@@ -165,10 +165,10 @@ def catalog_readiness(
     }
     readiness = LibraryReadiness()
     status = (
-        "installed"
-        if "installed" in statuses.values()
-        else statuses.get(model)
+        statuses[model]
         if model
+        else "installed"
+        if "installed" in statuses.values()
         else None
     )
     for state in _STATES:

@@ -105,15 +105,16 @@ async function realFixture(t, { withResult = false, batch = false, overlapping =
     people[0].folder = "people/example-sample";
     people[0].relationship = "son";
     Object.assign(people[0].files[0], {
-      readiness: { index: "present", coordinate_sorted: true }, build: "hg38", reference: "hs38",
+      readiness: { index: "present", coordinate_sorted: true }, build: "hg38", ref: "hs38",
       depth: 30, depth_estimated: true, result_ids: [resultId], folder: "cram",
     });
     unassigned.push({
       id: resultId, name: "calls.vcf.gz", kind: "VCF", size_bytes: 4096,
-      status: "ready", source_ids: [fileId], sources_complete: true, readiness: { index: "missing" },
+      status: "ready", source_ids: [fileId], sources_complete: true, person_sources_complete: true,
+      readiness: { index: "missing" },
     }, {
       id: "c".repeat(64), name: "dna-test.txt", kind: "RAW", size_bytes: 123,
-      status: "ready", source_ids: [fileId], sources_complete: true, job: "export-fixture",
+      status: "ready", source_ids: [fileId], sources_complete: true, person_sources_complete: true, job: "export-fixture",
     });
   }
   const unlisted = [];
@@ -502,6 +503,37 @@ test("#1992: library exposes readiness and person pages show only known results"
   await page.getByRole("heading", { name: "Example Sample" }).waitFor();
 });
 
+test("#2066: a sample-selected kit in a shared VCF folder is not shown for either person", { timeout: 45_000 }, async (t) => {
+  const url = await startPreview(t);
+  const browser = await openBrowser(t);
+  const page = await browser.newPage();
+  const kit = "shared_Bob_23andMe_V3.txt";
+  await page.route("**/v1/library", (route) => route.fulfill({ json: {
+    people: [
+      { id: "alice", name: "Alice", files: [
+        { id: "shared", name: "shared.vcf", kind: "VCF", size_bytes: 4096, status: "ready" },
+        { id: "bob-kit", name: kit, kind: "RAW", size_bytes: 4096, status: "ready",
+          job: "export-bob", source_ids: ["shared"], sources_complete: true, person_sources_complete: false },
+      ] },
+      { id: "bob", name: "Bob", files: [{ id: "bob-file", name: "bob.vcf", kind: "VCF", size_bytes: 4096, status: "ready" }] },
+    ], unassigned: [],
+  } }));
+  await page.route("**/v1/jobs?detail=1", (route) => route.fulfill({ json: { jobs: [
+    { id: "export-bob", op: "microarray", status: "succeeded", created: "2026-01-01T10:00:00Z" },
+  ] } }));
+  await page.goto(`${url}/next/`);
+  const unassigned = page.locator("tbody").filter({ hasText: "Not assigned" });
+  await unassigned.getByText(kit, { exact: true }).waitFor();
+  const navigation = page.getByRole("navigation", { name: "WGS Extract" });
+  for (const name of ["Alice", "Bob"]) {
+    await navigation.getByRole("link", { name, exact: true }).click();
+    await page.getByRole("heading", { name, exact: true }).waitFor();
+    assert.equal(await page.locator("main").getByText(kit, { exact: true }).count(), 0);
+    assert.equal(await page.getByRole("link", { name: "DNA-test files ready" }).count(), 0);
+    assert.equal(await page.getByRole("link", { name: "View result" }).count(), 0);
+  }
+});
+
 test("Person edits use the version opened, and removing needs confirmation (#1994)", { timeout: 45_000 }, async (t) => {
   const { discovery } = await realFixture(t);
   const url = await startPreview(t, ["--api", "real", "--server-json", discovery, "--library-edits"]);
@@ -590,6 +622,34 @@ test("Unlisting can be cancelled, undone, or reversed from Unlisted files (#1994
   await dialog.getByText(fixtureLocation, { exact: true }).waitFor();
   await dialog.getByRole("button", { name: "Restore file", exact: true }).click();
   await row.waitFor();
+});
+
+test("#2061: Review fix shows a size only when the reference needs a download", { timeout: 45_000 }, async (t) => {
+  const url = await startPreview(t);
+  const browser = await openBrowser(t);
+  const page = await browser.newPage();
+  let catalogReference;
+  await page.route("**/v1/library", (route) => route.fulfill({ json: {
+    people: [{ id: personId, name: "Example Sample", files: [{
+      id: fileId, name: "fixture.bam", kind: "BAM", build: "hg38", ref: "hs38", size_bytes: 4096, status: "ready",
+      readiness: { index: "missing", coordinate_sorted: true, catalog_reference: catalogReference, reference_download_bytes: 1e9 },
+    }] }],
+    unassigned: [],
+  } }));
+  for (const [status, downloading] of [
+    ["installed", false], ["unindexed", false], ["missing", true], ["incomplete", true],
+  ]) {
+    catalogReference = status;
+    await page.goto(`${url}/next/`);
+    const review = page.getByRole("button", { name: downloading ? "Review fix · 1 GB" : "Review fix", exact: true });
+    await review.click();
+    const dialog = page.getByRole("dialog");
+    await dialog.waitFor();
+    assert.equal(await dialog.getByText(/^Listed download size:/).count(), downloading ? 1 : 0, status);
+    if (status !== "installed") {
+      assert.equal(await dialog.getByRole("link", { name: "Reference data" }).getAttribute("href"), "#references?genome=hs38");
+    }
+  }
 });
 
 test("#2061: a job first listed as succeeded refreshes Library readiness", { timeout: 45_000 }, async (t) => {

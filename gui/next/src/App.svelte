@@ -10,6 +10,7 @@
   import Ancestry from "./guided/Ancestry.svelte";
   import type { AncestryRun } from "./guided/ancestry-jobs.ts";
   import References from "./references/References.svelte";
+  import { referenceText } from "./references/strings.ts";
   import JobResult from "./jobs/JobResult.svelte";
   import JobsPage from "./jobs/JobsPage.svelte";
   import StatesPage from "./jobs/StatesPage.svelte";
@@ -80,7 +81,9 @@
   const learn = $derived(learnLocation(route));
   const learning = $derived(learn !== null);
   const learnModule = $derived(learning ? import("./routes/learn/LearnPage.svelte") : null);
-  const references = $derived(route === "references");
+  const examples = $derived(route === "references/examples");
+  const references = $derived(examples || route.split("?")[0] === "references");
+  const requestedReference = $derived(new URLSearchParams(route.split("?")[1]).get("genome"));
   const tools = $derived(route === "tools" || route.startsWith("tools/"));
   const guided = $derived(guidedRoute(route));
   const guidedPerson = $derived(people.find((person) => encodeURIComponent(person.id) === guided?.personId));
@@ -144,6 +147,9 @@
   const liveJobs = $derived([...jobs.jobs.values()].filter(active));
   const activeJobs = $derived(jobs.disconnected ? 0 : liveJobs.length);
   const runningJob = $derived(jobs.disconnected ? undefined : liveJobs.find((job) => job.status === "running"));
+  const referenceRevision = $derived(jobs.snapshot.filter((job) => job.status === "succeeded" &&
+    ["ref/library", "ref/index", "ref/verify", "ref/library-delete"].includes(job.op)).map((job) => job.id).sort().join(","));
+  const referenceDownloadsActive = $derived(jobs.snapshot.some((job) => job.op === "ref/library" && active(job)));
   const listedSuccesses = new SvelteSet<string>();
   let sawJobSnapshot = false;
 
@@ -195,7 +201,7 @@
   $effect(() => {
     document.documentElement.dataset.theme = theme === "system" ? (systemDark ? "dark" : "light") : theme;
     const title = route === "setup" ? settingsText.setup : route === "install" ? settingsText.tools :
-      settings ? text.settings : references ? text.references : statesRoute ? statesText.title : jobsRoute ? text.jobs : tools ? text.allTools :
+      settings ? text.settings : examples ? referenceText.examples : references ? text.references : statesRoute ? statesText.title : jobsRoute ? text.jobs : tools ? text.allTools :
         guided ? text.dnaTest : ancestry ? text.ancestry : learn ? text.learn :
           access ? accessText[access].title : convert ? text.convert : adding ? text.add : selection?.name ?? text.library;
     document.title = `${title} · ${text.title}`;
@@ -383,7 +389,10 @@
   <main id="main" tabindex="-1" bind:this={main}>
     {#if updateError}<p role="alert">{text.updateFailed}</p>{/if}
     {#if references}
-      <References {demo} />
+      {#key examples}
+        <References {demo} {examples} {people} {unassigned} downloadsActive={referenceDownloadsActive}
+          requested={requestedReference} revision={referenceRevision} refreshJobs={() => void jobs.refresh()} />
+      {/key}
     {:else if jobId}
       <JobResult id={jobId} api={jobsApi} onConversionChanged={refreshAfterConversion} />
     {:else if statesRoute}

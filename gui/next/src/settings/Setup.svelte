@@ -1,5 +1,6 @@
 <script lang="ts">
   import Logo from "../logo.svg";
+  import { referenceText } from "../references/strings.ts";
   import { desktop, type DesktopSettings, type Inventory } from "./api.ts";
   import Network from "./Network.svelte";
   import WorkspaceMove from "./WorkspaceMove.svelte";
@@ -45,7 +46,10 @@
         </div>
       </li>
       <li><h2>{t.references}</h2><p>{t.reference}</p>
-        <a href="#references">{t.reviewReferences}</a>
+        <div class="utility-actions">
+          <a href="#references">{t.reviewReferences}</a>
+          <a href="#references/examples">{referenceText.examplesLink}</a>
+        </div>
       </li>
     </ol>
   </div>

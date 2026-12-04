@@ -4,7 +4,7 @@
   import { bytes } from "../../jobs/format.ts";
   import type { GenomeFile } from "../../library.ts";
   import { text } from "../../strings.ts";
-  import { fileIssue, referenceIssue } from "./model.ts";
+  import { fileIssue, needsReferenceDownload, referenceHref, referenceIssue } from "./model.ts";
 
   let { files, canEdit, close, submitted }: {
     files: GenomeFile[]; canEdit: boolean; close: () => void; submitted: (id: string) => void;
@@ -21,12 +21,12 @@
         <li>
           <strong class="filename">{file.name}</strong>
           <p>{fileIssue(file)}</p>
-          {#if referenceIssue(file) && file.reference}
-            <p>{text.referenceNeeded(file.reference)} {text.referenceAvailability}</p>
-            {#if file.readiness?.catalog_reference !== "unindexed"}
+          {#if referenceIssue(file) && file.ref}
+            <p>{text.referenceNeeded(file.ref)} {text.referenceAvailability}</p>
+            {#if needsReferenceDownload(file)}
               <p>{file.readiness?.reference_download_bytes ? text.downloadSize(bytes(file.readiness.reference_download_bytes)) : text.downloadSizeUnknown}</p>
             {/if}
-            <a class="quiet next-action" href="#references" onclick={() => dialog.close()}>{text.references}</a>
+            <a class="quiet next-action" href={referenceHref(file.ref)} onclick={() => dialog.close()}>{text.references}</a>
           {/if}
           {#if canEdit && file.readiness?.index === "missing"}
             <AddIndex {file} onSubmitted={submitted} />

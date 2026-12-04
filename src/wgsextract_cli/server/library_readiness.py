@@ -26,7 +26,10 @@ from .operations import PathGuard
 from .preflight_readiness import alignment_sort_order
 from .transport import LibraryFile, LibraryReadiness
 
-_HEADER_LIMIT = 2 << 20
+_HEADER_LIMIT = 256 << 10
+_ALIGNMENT_HEADER_LIMIT = (
+    2 << 20
+)  # Decoy-rich references can have thousands of @SQ lines.
 
 
 def catalog_sizes(root: str | None, scope: PathGuard) -> dict[str, int]:
@@ -45,7 +48,6 @@ def catalog_sizes(root: str | None, scope: PathGuard) -> dict[str, int]:
 def _header_facts(
     path: Path, kind: str, _stamp: tuple[int, ...]
 ) -> tuple[str | None, bool | None, bool, str | None, CatalogMatch | None]:
-    indexable = True
     if kind == "vcf":
         try:
             indexable = is_bgzf(str(path))
@@ -67,9 +69,9 @@ def _header_facts(
         reference = catalog.named.code if catalog and catalog.named else None
         return build, None, indexable, reference, None
     header = (
-        read_cram_header(path, limit=_HEADER_LIMIT)
+        read_cram_header(path, limit=_ALIGNMENT_HEADER_LIMIT)
         if kind == "cram"
-        else read_header(path, kind, limit=_HEADER_LIMIT)
+        else read_header(path, kind, limit=_ALIGNMENT_HEADER_LIMIT)
     )
     if not header:
         return None, None, True, None, None
@@ -130,12 +132,14 @@ def add_readiness(
                 reference, catalog_facts = catalog_readiness(catalog, ref_root, sizes)
             readiness.update(catalog_facts)
         if reference is not None:
-            file["reference"] = reference
+            file["ref"] = reference
         if coordinate_sorted is not None:
             readiness["coordinate_sorted"] = coordinate_sorted
         if readiness:
             file["readiness"] = readiness
         if build is not None:
             file.setdefault("build", build)
+        if reference is not None:
+            file["ref"] = reference
     except OSError:
         return

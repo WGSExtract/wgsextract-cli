@@ -6,6 +6,7 @@ import { text } from "../../strings.ts";
 export const personHref = (id: string) => `#person/${encodeURIComponent(id)}`;
 export const addHref = (id: string) => `#add/${encodeURIComponent(id)}`;
 export const assignHref = (id: string) => `#add/file/${encodeURIComponent(id)}`;
+export const referenceHref = (code: string) => `#references?genome=${encodeURIComponent(code)}`;
 export const jobFor = (file: GenomeFile, jobs: ReadonlyMap<string, Job>) =>
   file.job ? jobs.get(file.job) : undefined;
 
@@ -15,6 +16,11 @@ export function referenceIssue(file: GenomeFile) {
     case "unindexed": return text.referenceUnindexed;
     case "incomplete": return text.referenceIncomplete;
   }
+}
+
+export function needsReferenceDownload(file: GenomeFile) {
+  const status = file.readiness?.catalog_reference;
+  return status === "missing" || status === "incomplete";
 }
 
 export function fileIssue(file: GenomeFile) {
@@ -48,9 +54,8 @@ export function personJob(person: Person, jobs: ReadonlyMap<string, Job>) {
 
 export function derivedFiles(person: Person, inventory: GenomeFile[]) {
   const own = new Set(person.files.map(({ id }) => id));
-  // Shared inputs are not a result for just one person. Join only to the
-  // server's file identities, never to an output's name or folder.
-  return inventory.filter((file) => file.sources_complete && file.source_ids?.length && file.source_ids.every((id) => own.has(id)));
+  return inventory.filter((file) => file.person_sources_complete && file.source_ids?.length
+    && file.source_ids.every((id) => own.has(id)));
 }
 
 export function jobTitle(job: Job) {
