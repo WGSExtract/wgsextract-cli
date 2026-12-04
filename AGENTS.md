@@ -120,7 +120,7 @@ Long-running work is driven by a supervisor agent that works through GitHub issu
 
 Auto-merge is now safe for area-selected checks because `required` includes the PR area gate; merge-group validation keeps its smaller matrix.
 
-"Babysit" a PR (or "babysit landing" it) means: shepherd it until it merges, using the `ci-pr-autopilot` skill (`.agents/skills/ci-pr-autopilot`).
+"Babysit" a PR (or "babysit landing" it) means: shepherd it until it merges, using the [`ci-pr-autopilot` skill](.agents/skills/ci-pr-autopilot/SKILL.md).
 
 For collaborator PRs, the limits above override the steps below.
 

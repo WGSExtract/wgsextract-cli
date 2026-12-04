@@ -5,14 +5,16 @@ description: Use when the user wants an autonomous PR babysitter to monitor CI a
 
 # CI PR Autopilot
 
-Follow the repository's [PR babysitting and collaborator policies](../../../AGENTS.md#babysitting-a-pr).
+Follow [PR babysitting](../../../AGENTS.md#babysitting-a-pr); the
+[collaborator policy](../../../AGENTS.md#collaborator-prs) takes precedence.
 Use the [readiness and certification runbook](../../../docs/ci_routing.md#certifying-a-pr)
 for exact-head gates, local checks and hosted fallback.
 
 1. Verify the target, owner, worktree status and remote head. Work only in
    the PR's dedicated worktree. Preserve unrelated edits and use the repo's
-   documented commit identity. Never change global Git config or use force,
-   admin override, or branch protection bypass.
+   documented commit identity. Never amend pushed commits, delete branches,
+   change repository settings or global Git configuration, force-push, skip
+   hooks, use admin override, or bypass branch protection or the merge queue.
 2. Read PR state, checks and review threads. Fix valid feedback and proven CI
    failures in one scoped, locally validated batch. Stop for out-of-scope
    design decisions, unavailable credentials or persistent infrastructure failures.
