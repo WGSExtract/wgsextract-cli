@@ -250,14 +250,15 @@ test("#1992: Next reveals only current files in a saved job's allowed output rec
   await utimes(source, savedTime, savedTime);
   allowed = [root];
   inputs.push({ path: source, role: "input", exists: true, size_bytes: 4, mtime: savedTime.toISOString() });
-  outputs.push({ path: path.join(alias, "export.txt"), canonical_path: valid, role: "combined_kit", exists: true, size_bytes: 3 },
+  outputs.push({ path: "https://example.invalid/export.txt" },
+    { path: path.join(alias, "export.txt"), canonical_path: valid, role: "combined_kit", exists: true, size_bytes: 3 },
     { path: outside }, { path: notSaved, exists: false });
 
   const endpoint = "/api/next/jobs/export/outputs";
   assert.equal((await fetch(`${baseURL}${endpoint}`)).status, 401);
   const { files, source: verified } = await (await apiFetch(baseURL, endpoint)).json();
-  assert.deepEqual(files.map(({ name, state }) => [name, state]),
-    [["export.txt", "available"], ["secret.txt", "denied"], ["not-saved.txt", "not_saved"]]);
+  assert.deepEqual(files.map(({ name, state, outputIndex }) => [name, state, outputIndex]),
+    [["export.txt", "available", 1], ["secret.txt", "denied", 2], ["not-saved.txt", "not_saved", 3]]);
   assert.equal(JSON.stringify(files).includes(root), false);
   assert.equal(verified, source);
   await writeFile(source, "swap");

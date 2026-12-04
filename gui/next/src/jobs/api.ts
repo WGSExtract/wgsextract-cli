@@ -15,6 +15,7 @@ export interface JobOutput {
 
 export interface SavedOutput {
   receipt?: string;
+  outputIndex?: number;
   name: string;
   kind?: string;
   role?: string;

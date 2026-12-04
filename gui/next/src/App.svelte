@@ -30,6 +30,8 @@
   import { readDisks, readLibrary, watchJob, type Disk, type GenomeFile, type JobUpdate, type Person } from "./library.ts";
   import { text } from "./strings.ts";
   import DesktopAccess from "./routes/access/DesktopAccess.svelte";
+  import ViewerView from "./routes/access/ViewerView.svelte";
+  import type { OpenViewer, ViewerEntry } from "./routes/access/viewer.ts";
   import { accessText } from "./routes/access/text.ts";
   import { learnLocation } from "./routes/learn/routes.ts";
   import { text as learnText } from "./routes/learn/text.ts";
@@ -72,6 +74,9 @@
   let updateError = $state(false);
   let main: HTMLElement;
   let libraryScroll = 0;
+  let viewerEntry = $state.raw<ViewerEntry>();
+  let viewerOpener: HTMLElement | undefined;
+  let viewerScroll = 0;
   const watchers = new SvelteMap<string, () => void>();
   const libraryJobWatchers = new SvelteMap<string, () => void>();
   const dnaSubmissions = new SvelteMap<string, DnaSubmission>();
@@ -182,6 +187,28 @@
     fixes = files;
   }
 
+  const openViewer: OpenViewer = (entry, opener) => {
+    if (!installed || viewerEntry) return;
+    viewerScroll = window.scrollY;
+    viewerOpener = opener;
+    viewerEntry = entry;
+    window.scrollTo(0, 0);
+  };
+
+  async function returnFromViewer() {
+    const opener = viewerOpener;
+    viewerEntry = undefined;
+    viewerOpener = undefined;
+    await tick();
+    window.scrollTo(0, viewerScroll);
+    (opener?.isConnected ? opener : main).focus({ preventScroll: true });
+  }
+
+  async function repairViewerIndex(file: GenomeFile) {
+    await returnFromViewer();
+    review([{ ...file, readiness: { ...file.readiness, index: "missing" } }]);
+  }
+
   function watchLibraryJob(id: string) {
     if (scope.signal.aborted || refreshedFor.has(id) || libraryJobWatchers.has(id)) return;
     libraryJobWatchers.set(id, watchJob(id, () => {}, (status) => {
@@ -217,7 +244,7 @@
       settings ? text.settings : examples ? referenceText.examples : references ? text.references : statesRoute ? statesText.title : jobsRoute ? text.jobs : tools ? text.allTools :
         guided ? text.dnaTest : ancestry ? text.ancestry : learn ? text.learn :
           access ? accessText[access].title : convert ? text.convert : adding ? text.add : selection?.name ?? text.library;
-    document.title = `${title} · ${text.title}`;
+    document.title = `${viewerEntry ? accessText.viewer.title : title} · ${text.title}`;
   });
 
   $effect(() => {
@@ -339,6 +366,8 @@
       traversedLearnHash = state?.learnVisit?.hash === location.hash ? location.hash : undefined;
     };
     const changeRoute = () => {
+      viewerEntry = undefined;
+      viewerOpener = undefined;
       if (route === "library") libraryScroll = window.scrollY;
       dismissEditor();
       fixes = undefined;
@@ -390,8 +419,8 @@
 
 <a class="skip" href="#main" onclick={(event) => { event.preventDefault(); main.focus(); }}>{text.skip}</a>
 <div class="app">
-  <Sidebar {people} {route} selection={selection?.id ?? null} {settings} {references} {tools} {jobsRoute} {activeJobs}
-    running={runningJob} jobs={jobs.jobs} canAdd={canEdit} learn={!!learn} {access} />
+  <Sidebar {people} route={viewerEntry ? "viewer" : route} selection={viewerEntry ? null : selection?.id ?? null} {settings} {references} {tools} jobsRoute={!viewerEntry && jobsRoute} {activeJobs}
+    running={runningJob} jobs={jobs.jobs} canAdd={canEdit} learn={!!learn} access={viewerEntry ? "viewer" : access} />
   <header class="top">
     <Search {people} canAdd={canEdit} />
     <span class="computer-status"><span class="pip" data-status={loadState === "ready" ? "ready" : "neutral"} aria-hidden="true"></span>{demo && !__WGSE_REAL_PREVIEW__ ? text.preview : text.local}</span>
@@ -402,6 +431,13 @@
     </label>
   </header>
   <main id="main" tabindex="-1" bind:this={main}>
+    {#if viewerEntry}
+      {@const file = viewerEntry.file}
+      <ViewerView entry={viewerEntry} back={returnFromViewer} returnName={selection?.name}
+        theme={theme === "system" ? (systemDark ? "dark" : "light") : theme}
+        repair={file?.location && canEdit ? () => repairViewerIndex(file) : undefined} />
+    {/if}
+    <div hidden={!!viewerEntry}>
     {#if updateError}<p role="alert">{text.updateFailed}</p>{/if}
     {#if references}
       {#key examples}
@@ -411,7 +447,7 @@
     {:else if jobId}
       {#key jobId}
         <JobResult id={jobId} api={jobsApi} store={jobs} {people} inventory={files} {demo}
-          onConversionChanged={refreshAfterConversion} onNewExport={prepareNewExport} />
+          onConversionChanged={refreshAfterConversion} onNewExport={prepareNewExport} openViewer={installed ? openViewer : undefined} />
       {/key}
     {:else if statesRoute}
       <StatesPage store={jobs} {people} synthetic={demo && !__WGSE_REAL_PREVIEW__} />
@@ -449,7 +485,7 @@
         {/key}
       {/if}
     {:else if access}
-      <DesktopAccess page={access} {demo} />
+      <DesktopAccess page={access} {people} {unassigned} open={installed ? openViewer : undefined} />
     {:else if learn && learnModule}
       {#await learnModule}
         <p role="status">{learnText.loading}</p>
@@ -533,7 +569,7 @@
         {#if selection}
           {@const person = selection}
           <PersonPage {person} inventory={files} jobs={jobs.jobs} {progress} {review} unlist={canEdit ? unlist : undefined}
-            edit={canEdit ? () => openEditor({ kind: "person", person }) : undefined} />
+            edit={canEdit ? () => openEditor({ kind: "person", person }) : undefined} openViewer={installed ? openViewer : undefined} />
         {:else}
           <LibraryPage {people} {unassigned} {unlisted} {files} jobs={jobs.jobs} {progress} {review} {disks} {disksStale}
             unlist={canEdit ? unlist : undefined}
@@ -542,9 +578,10 @@
         {#if editor}
           <LibraryDialog {...editor} cancel={dismissEditor} reload={refreshLibrary} saved={edited} />
         {/if}
-        {#if fixes}<FixReview files={fixes} canEdit={installed && canEdit} close={() => { fixes = undefined; }} submitted={watchLibraryJob} />{/if}
       {/if}
     {/if}
+    </div>
+    {#if fixes}<FixReview files={fixes} canEdit={installed && canEdit} close={() => { fixes = undefined; }} submitted={watchLibraryJob} />{/if}
   </main>
 </div>
 {#if aboutOpen}<AboutDialog version={desktopSettings?.appVersion} close={() => { aboutOpen = false; }} />{/if}

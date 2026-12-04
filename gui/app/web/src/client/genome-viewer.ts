@@ -56,6 +56,7 @@ try {
     document.documentElement.lang = labels.locale;
     document.documentElement.dir = labels.direction;
     const embedded = window.parent !== window;
+    const scoped = embedded && location.pathname === "/viewer/context";
     const fromNext = !embedded && new URLSearchParams(location.search).get("from") === "next";
     if (fromNext) {
         try {
@@ -64,19 +65,31 @@ try {
         } catch { /* The system theme still works if browser storage is disabled. */ }
     }
     document.documentElement.toggleAttribute("data-viewer-embedded", embedded);
+    document.documentElement.toggleAttribute("data-viewer-scoped", scoped);
+    if (scoped) {
+        if (labels.theme) document.documentElement.dataset.theme = labels.theme;
+        window.addEventListener("message", (event) => {
+            if (event.origin === location.origin && event.source === window.parent && event.data?.type === "genomeViewerTheme"
+                && (event.data.theme === "light" || event.data.theme === "dark")) {
+                document.documentElement.dataset.theme = event.data.theme;
+            }
+        });
+    }
     document.documentElement.toggleAttribute("data-viewer-direct", embedded && Boolean(labels.inputPath));
     document.title = `${text("title")} · WGS Extract`;
+    const annotationNotices = `
+      <p data-gene-status role="status" aria-live="polite" hidden></p>
+      <p data-rsid-status role="status" aria-live="polite" hidden></p>
+      <p data-cytoband-status role="status" aria-live="polite" hidden></p>`;
     root.innerHTML = `
-      <header class="page-header">
+      ${scoped ? "" : `<header class="page-header">
         <a class="genome-viewer-back" href="${fromNext ? "/next/#viewer" : "/"}">${escapeHTML(text("back"))}</a>
         <h1>${escapeHTML(text("title"))}</h1>
         <p class="viewer-privacy">${escapeHTML(text("privacy"))}</p>
         ${fromNext ? '<p data-viewer-update-error class="inline-error" role="alert" hidden></p>' : ""}
-      </header>
+      </header>`}
       <p data-viewer-status role="status" aria-live="polite">${escapeHTML(text("empty"))}</p>
-      <p data-gene-status role="status" aria-live="polite" hidden></p>
-      <p data-rsid-status role="status" aria-live="polite" hidden></p>
-      <p data-cytoband-status role="status" aria-live="polite" hidden></p>
+      ${scoped ? "" : annotationNotices}
       <form data-locus class="viewer-navigation" hidden>
         <label>${escapeHTML(text("navigation"))}<input name="locus" autocomplete="off" spellcheck="false" maxlength="128" aria-describedby="gene-help"></label>
         <button type="submit">${escapeHTML(text("go"))}</button>
@@ -87,7 +100,8 @@ try {
         <p id="gene-help" class="viewer-navigation-help">${escapeHTML(text("geneHelp"))}</p>
       </form>
       <div data-igv class="viewer-tracks" role="region" aria-label="${escapeAttribute(text("title"))}" hidden></div>
-      <form data-library class="viewer-files">
+      ${scoped ? `<details data-viewer-notices hidden><summary>${escapeHTML(text("annotationNotices"))}</summary>${annotationNotices}</details>` : ""}
+      ${scoped ? "" : `<form data-library class="viewer-files">
         <label>${escapeHTML(text("libraryPath"))}
           <input type="text" name="library-path" dir="ltr" autocomplete="off" spellcheck="false" required aria-describedby="library-help">
         </label>
@@ -113,13 +127,49 @@ try {
         </label>
         <div><button type="submit" class="action-button primary">${escapeHTML(text("open"))}</button></div>
       </form>
-      ${remoteViewerForm(text)}
-      <footer><p>${escapeHTML(text("limits"))}</p><p><a href="/vendor/igv/LICENSE">igv.js 3.8.10 · MIT</a></p></footer>`;
-    const filesForm = required<HTMLFormElement>("[data-files]");
+      ${remoteViewerForm(text)}`}
+      <footer>${scoped ? "" : `<p>${escapeHTML(text("limits"))}</p>`}<p><a href="/vendor/igv/LICENSE">igv.js 3.8.10 · MIT</a></p></footer>`;
     const navigation = required<HTMLFormElement>("[data-locus]");
     const host = required<HTMLElement>("[data-igv]");
-    const libraryForm = required<HTMLFormElement>("[data-library]");
     if (fromNext) bindNextUpdateMenu(required<HTMLElement>("[data-viewer-update-error]"));
+    // igv's context menus contain BLAT actions that transmit read sequences. This slice exposes only local inspection.
+    host.addEventListener("contextmenu", (event) => {
+        event.preventDefault();
+        event.stopImmediatePropagation();
+    }, true);
+    host.addEventListener("click", (event) => {
+        if (event.composedPath().some((element) => element instanceof HTMLAnchorElement)) {
+            event.preventDefault();
+            event.stopImmediatePropagation();
+        }
+    }, true);
+    navigation.addEventListener("submit", (event) => {
+        event.preventDefault();
+        void goToLocus(navigation);
+    });
+    navigation.querySelectorAll<HTMLButtonElement>("[data-zoom]").forEach((button) => {
+        button.addEventListener("click", () => button.dataset.zoom === "in" ? browser?.zoomIn() : browser?.zoomOut());
+    });
+    window.addEventListener("pagehide", dispose);
+    if (scoped) {
+        const resize = new ResizeObserver(() => {
+            window.parent.postMessage({ type: "genomeViewerSize", height: Math.ceil(root.getBoundingClientRect().height) }, location.origin);
+        });
+        resize.observe(root);
+        window.addEventListener("pagehide", () => resize.disconnect(), { once: true });
+        const session = labels.session;
+        if (session) void openTracks(session.files, session.locus, navigation, host, session.id);
+        else status("libraryUnavailable", true);
+    } else {
+        bindManualForms(root, labels, navigation, host);
+    }
+} catch (error) {
+    root.textContent = error instanceof Error ? error.message : String(error);
+}
+
+function bindManualForms(root: HTMLElement, labels: Awaited<ReturnType<typeof genomeViewerLabels>>, navigation: HTMLFormElement, host: HTMLElement) {
+    const filesForm = required<HTMLFormElement>("[data-files]");
+    const libraryForm = required<HTMLFormElement>("[data-library]");
     bindRemoteViewer(root, text, status, async (session) => {
         await openTracks(session.files, session.locus, navigation, host);
     }, () => {
@@ -136,37 +186,16 @@ try {
         event.preventDefault();
         void openLibrary(libraryForm, navigation, host);
     });
-    // igv's context menus contain BLAT actions that transmit read sequences. This slice exposes only local inspection.
-    host.addEventListener("contextmenu", (event) => {
-        event.preventDefault();
-        event.stopImmediatePropagation();
-    }, true);
-    host.addEventListener("click", (event) => {
-        if (event.composedPath().some((element) => element instanceof HTMLAnchorElement)) {
-            event.preventDefault();
-            event.stopImmediatePropagation();
-        }
-    }, true);
     filesForm.addEventListener("submit", (event) => {
         event.preventDefault();
         void openFiles(filesForm, navigation, host);
     });
-    navigation.addEventListener("submit", (event) => {
-        event.preventDefault();
-        void goToLocus(navigation);
-    });
-    navigation.querySelectorAll<HTMLButtonElement>("[data-zoom]").forEach((button) => {
-        button.addEventListener("click", () => button.dataset.zoom === "in" ? browser?.zoomIn() : browser?.zoomOut());
-    });
-    window.addEventListener("pagehide", dispose);
     if (labels.inputPath) {
         required<HTMLInputElement>('[name="library-path"]').value = labels.inputPath;
         required<HTMLInputElement>('[data-library] [name="locus"]').value = labels.locus ?? "";
         requiredBuild = labels.build ?? "";
         void openLibrary(libraryForm, navigation, host);
     }
-} catch (error) {
-    root.textContent = error instanceof Error ? error.message : String(error);
 }
 
 function bindNextUpdateMenu(problem: HTMLElement) {
@@ -287,6 +316,8 @@ async function openTracks(files: LocalViewerFiles<File | string>, locus: string,
         cytobandStatus.textContent = (files.cytobands?.notices ?? []).map((notice) => text(notice.code)
             .replace("%{file}", notice.fileName).replace("%{command}", notice.command)).join(" ");
         cytobandStatus.hidden = !cytobandStatus.textContent;
+        const notices = root?.querySelector<HTMLElement>("[data-viewer-notices]");
+        if (notices) notices.hidden = geneStatus.hidden && rsidStatus.hidden && cytobandStatus.hidden;
         const cytobands = files.cytobands?.features ?? [];
         browser = await window.igv.createBrowser(host, {
             ...files,
@@ -343,7 +374,7 @@ async function openTracks(files: LocalViewerFiles<File | string>, locus: string,
         required<HTMLInputElement>('[data-locus] [name="locus"]').value = locus;
         navigation.hidden = false;
         readyStatus();
-        if (typeof files.reference.fastaURL === "string") {
+        if (typeof files.reference.fastaURL === "string" && !document.documentElement.hasAttribute("data-viewer-scoped")) {
             const info = document.createElement("span");
             info.textContent = ` ${text(remoteActive ? "remoteReferenceSelected" : "automaticReference").replace("%{file}", files.reference.name)}`;
             required<HTMLElement>("[data-viewer-status]").append(info);

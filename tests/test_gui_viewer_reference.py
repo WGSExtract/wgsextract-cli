@@ -85,6 +85,43 @@ def test_1090_viewer_matches_bam_cram_vcf_with_cli_library(tmp_path: Path) -> No
         start_s, end_s = coords.split("-")
         assert chrom == "chrT"
         assert int(start_s) <= 101 <= int(end_s)
+    # A same-length name match is not enough for every contig in a CRAM dictionary.
+    header = run_command(
+        ["samtools", "view", "-H", str(cram)], capture_output=True
+    ).stdout
+    partial = tmp_path / "partial.sam"
+    sequences = [
+        line.split("\t") for line in header.splitlines() if line.startswith("@SQ")
+    ]
+    partial.write_text(
+        "@HD\tVN:1.6\tSO:coordinate\n"
+        + "".join(
+            "\t".join(
+                field
+                for field in row
+                if not field.startswith("UR:")
+                and not (row[1] == "SN:chrU" and field.startswith("M5:"))
+            )
+            + "\n"
+            for row in sequences
+        )
+        + "one\t0\tchrT\t101\t60\t4M\t*\t0\t0\tACGT\tIIII\n",
+        encoding="utf-8",
+    )
+    incomplete = tmp_path / "partial.cram"
+    run_command(
+        [
+            "samtools",
+            "view",
+            "-C",
+            "--output-fmt-option",
+            "no_ref=1",
+            "-o",
+            str(incomplete),
+            str(partial),
+        ]
+    )
+    assert resolve_viewer(incomplete, config) == {"problem": "referenceUnverified"}
     dictionary.unlink()
     assert resolve_viewer(cram, config) == {"problem": "referenceUnverified"}
     wrong = Path(

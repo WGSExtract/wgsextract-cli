@@ -5,8 +5,16 @@ variants with the bundled igv.js. There is no separate IGV installation, upload,
 online reference lookup or CDN connection. Local viewing stays offline.
 Remote viewing requires the explicit connection and transfer consent below.
 
-In Next, choose **Genome viewer → Open genome viewer** to use the same
-viewer in the current window. **Back to WGS Extract** returns to Next.
+In Next, choose **View** beside a BAM, CRAM or compressed VCF on a person’s
+page or a saved job result. The **Genome viewer** sidebar page also lists
+Library tracks. The viewer shows the selected file and matching installed
+reference in the current window. Its Back button restores the page and control
+you opened it from. If a file moved, an index is missing, or no reference
+matches, follow the repair option and try again. A contextual launch does not
+offer remote viewing or send the file anywhere.
+
+Use **Choose files manually** on the Next viewer page for the file picker,
+additional panels and coverage, or the separate remote-view workflow.
 
 ## Open a local file
 
