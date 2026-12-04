@@ -20,7 +20,9 @@
   let problem = $state("");
   let actionError = $state("");
   let revealing = $state<string>();
-  const unavailable = { missing: "Moved or deleted", denied: "Not available to reveal", changed: "Changed since this run" };
+  const unavailable = {
+    missing: "Moved or deleted", denied: "Not available to reveal", changed: "Changed since this run", not_saved: "Not saved by this run",
+  };
 
   $effect(() => {
     const target = job.id;
@@ -84,7 +86,7 @@
   {#if guides.length}
     <details class="file-explainer job-log">
       <summary>What are these files?</summary>
-      <p>These are marker tables in DNA-test formats, not whole genomes. The layout does not guarantee a site accepts the file or can find matches.</p>
+      <p>The DNA-test exports are marker tables, not whole genomes. A matching layout does not guarantee a site accepts the file or can find matches.</p>
     </details>
   {/if}
 </section>

@@ -11,6 +11,7 @@ import type { RequestHandlerContext } from "./context.js";
 
 type Output = {
     path: string;
+    exists?: boolean;
     size_bytes?: number;
     mtime?: string;
     role?: string;
@@ -44,13 +45,14 @@ function inside(root: string, file: string) {
 
 function receiptFor(context: RequestHandlerContext, job: string, output: Output) {
     return createHmac("sha256", context.apiToken)
-        .update(JSON.stringify([job, output.path, output.mtime, output.size_bytes]))
+        .update(JSON.stringify([job, output.path, output.exists, output.mtime, output.size_bytes]))
         .digest("base64url");
 }
 
 async function outputState(output: Output, roots: string[]) {
     const file = output.path;
     if (!roots.some((root) => inside(root, file))) return "denied";
+    if (output.exists === false) return "not_saved";
     try {
         const resolved = await realpath(file);
         // Never follow a saved output that now resolves to a different file.
@@ -101,6 +103,7 @@ export async function serveNextJobResult(
     if (target) {
         const state = await outputState(target, roots);
         if (state === "missing") throw new HttpError(404, "This file was moved or deleted.");
+        if (state === "not_saved") throw new HttpError(404, "This job did not save this file.");
         if (state === "changed") throw new HttpError(409, "This file changed since the job ran.");
         if (state !== "available") throw new HttpError(403, "This file cannot be revealed.");
         signal.throwIfAborted();

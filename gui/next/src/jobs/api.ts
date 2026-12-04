@@ -21,7 +21,7 @@ export interface SavedOutput {
   size_bytes?: number;
   label?: string;
   format?: string;
-  state?: "available" | "missing" | "changed" | "denied";
+  state?: "available" | "missing" | "changed" | "denied" | "not_saved";
 }
 
 export interface JobProvenance {

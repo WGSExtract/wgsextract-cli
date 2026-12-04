@@ -235,22 +235,26 @@ test("#1992: Next reveals only current files in a saved job's allowed output rec
   const root = path.join(tempRoot, "allowed");
   const valid = path.join(root, "export.txt");
   const outside = path.join(tempRoot, "secret.txt");
+  const notSaved = path.join(root, "not-saved.txt");
   await mkdir(root);
   await writeFile(valid, "kit");
   await writeFile(outside, "not an allowed output");
+  await writeFile(notSaved, "created after the job ran");
   allowed = [root];
-  outputs.push({ path: valid, role: "combined_kit", size_bytes: 3 }, { path: outside });
+  outputs.push({ path: valid, role: "combined_kit", exists: true, size_bytes: 3 }, { path: outside }, { path: notSaved, exists: false });
 
   const endpoint = "/api/next/jobs/export/outputs";
   assert.equal((await fetch(`${baseURL}${endpoint}`)).status, 401);
   const { files } = await (await apiFetch(baseURL, endpoint)).json();
-  assert.deepEqual(files.map(({ name, state }) => [name, state]), [["export.txt", "available"], ["secret.txt", "denied"]]);
+  assert.deepEqual(files.map(({ name, state }) => [name, state]),
+    [["export.txt", "available"], ["secret.txt", "denied"], ["not-saved.txt", "not_saved"]]);
   assert.equal(JSON.stringify(files).includes(root), false);
   const show = (receipt, job = "export") => apiFetch(baseURL, `/api/next/jobs/${job}/outputs/${receipt}/reveal`, {
     method: "POST", headers: { "content-type": "application/json" },
   });
   assert.equal((await show(files[0].receipt, "another")).status, 409);
   assert.equal((await show(files[1].receipt)).status, 403);
+  assert.equal((await show(files[2].receipt)).status, 404);
   assert.equal((await apiFetch(baseURL, "/api/result/open", { body: { path: valid, reveal: true } })).status, 403);
   assert.equal(calls.runProcess.length, 0);
   assert.equal((await show(files[0].receipt)).status, 200);
