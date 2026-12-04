@@ -108,11 +108,15 @@ class LibraryFileRequired(TypedDict):
     name: str
     kind: GenomeKind
     size_bytes: int
-    status: Literal["ready"]
+    status: Literal["ready", "needs_fix"]
 
 
 class LibraryReadiness(TypedDict, total=False):
     index: Literal["present", "missing"]
+    index_blocker: str
+    variant_problem: str
+    variant_check_pending: bool
+    possible_source_names: list[str]
     coordinate_sorted: bool
     catalog_reference: Literal["installed", "unindexed", "incomplete", "missing"]
     reference_download_bytes: int
@@ -125,6 +129,7 @@ class LibrarySelection(TypedDict):
 
 
 class LibraryFile(LibraryFileRequired, total=False):
+    generation: str
     build: str
     ref: str
     depth: float

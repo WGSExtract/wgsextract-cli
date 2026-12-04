@@ -1,26 +1,66 @@
 <script lang="ts">
   import { onMount } from "svelte";
+  import { SvelteMap, SvelteSet } from "svelte/reactivity";
   import AddIndex from "../../AddIndex.svelte";
   import { bytes } from "../../jobs/format.ts";
   import type { GenomeFile } from "../../library.ts";
   import { text } from "../../strings.ts";
+  import { estimate } from "../../tools/api.ts";
   import { fileIssue, needsReferenceDownload, referenceHref, referenceIssue } from "./model.ts";
+  import { possibleSources } from "./repair-plan.ts";
 
-  let { files, canEdit, close, submitted }: {
+  let { files, canEdit, close, submitted, unlist, failure, owner, reserved, checked }: {
     files: GenomeFile[]; canEdit: boolean; close: () => void; submitted: (id: string) => void;
+    unlist?: (file: GenomeFile) => void; failure: (file: GenomeFile) => string | undefined; owner: (id: string) => string | undefined;
+    reserved: (id: string) => boolean; checked: () => void;
   } = $props();
   let dialog: HTMLDialogElement;
-  onMount(() => dialog.showModal());
+  let hide: GenomeFile | undefined;
+  const checking = new SvelteSet<string>();
+  const diagnoses = new SvelteMap<string, string>();
+
+  async function checkVariants(signal: AbortSignal) {
+    const pending = files.filter((file) => file.location && file.readiness?.variant_check_pending);
+    for (const { id } of pending) checking.add(id);
+    for (const { id, location } of pending) {
+      if (signal.aborted || !location) break;
+      try {
+        const report = await estimate("vcf/index", { input: location }, AbortSignal.any([signal, AbortSignal.timeout(45_000)]));
+        const problem = report.diagnostics.find(({ code }) => code === "variant_truncated" || code === "variant_eof_missing");
+        if (problem) diagnoses.set(id, problem.message);
+      } catch {
+        if (!signal.aborted) diagnoses.set(id, "The detailed check couldn't finish. The missing end marker still prevents indexing.");
+      } finally { checking.delete(id); }
+    }
+    if (pending.length && !signal.aborted) checked();
+  }
+
+  onMount(() => {
+    dialog.showModal();
+    const scope = new AbortController();
+    if (canEdit) void checkVariants(scope.signal);
+    return () => scope.abort();
+  });
 </script>
 
-<dialog class="library-dialog" bind:this={dialog} aria-labelledby="fix-title" onclose={close}>
+<dialog class="library-dialog" bind:this={dialog} aria-labelledby="fix-title" onclose={() => { close(); if (hide) unlist?.(hide); }}>
   <header><h2 id="fix-title">{text.reviewFix}</h2></header>
   <div class="library-dialog-body">
     <ul class="fix-list">
       {#each files as file (file.id)}
+        {@const sources = possibleSources(file, owner(file.id))}
         <li>
           <strong class="filename">{file.name}</strong>
-          <p>{fileIssue(file)}</p>
+          <p>{diagnoses.get(file.id) ?? file.readiness?.variant_problem ?? file.readiness?.index_blocker ?? fileIssue(file)}</p>
+          {#if checking.has(file.id)}<p role="status">Checking the last record locally…</p>{/if}
+          {#if failure(file)}<p>{failure(file)}</p>{/if}
+          {#if reserved(file.id)}<p>An earlier index submission is still being checked. See Batch results.</p>{/if}
+          {#if sources}
+            <p>{sources}</p>
+            {#if unlist}
+              <button type="button" class="ui-button" onclick={() => { hide = file; dialog.close(); }}>Hide from Library</button>
+            {/if}
+          {/if}
           {#if referenceIssue(file) && file.ref}
             <p>{text.referenceNeeded(file.ref)} {text.referenceAvailability}</p>
             {#if needsReferenceDownload(file)}
@@ -28,7 +68,7 @@
             {/if}
             <a class="quiet next-action" href={referenceHref(file.ref)} onclick={() => dialog.close()}>{text.references}</a>
           {/if}
-          {#if canEdit && file.readiness?.index === "missing"}
+          {#if canEdit && !reserved(file.id) && file.readiness?.index === "missing" && !file.readiness.variant_problem && !file.readiness.index_blocker}
             <AddIndex {file} onSubmitted={submitted} />
           {/if}
         </li>

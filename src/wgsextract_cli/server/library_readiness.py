@@ -22,10 +22,17 @@ from wgsextract_cli.core.ref_library.models import identify_reference
 from wgsextract_cli.core.ref_library.remote_sizes import CACHE_FILE, cached_sizes
 from wgsextract_cli.core.utils import UsageError, WGSExtractError
 from wgsextract_cli.core.variant_confidence_header import detect_caller
+from wgsextract_cli.core.variant_integrity import (
+    unverified_variant_end,
+    variant_end_stamp,
+)
 from wgsextract_cli.core.vcf_headers import AssemblyEvidence
 
+from .index_access import index_access_problem
 from .library import file_stamp
 from .library_catalog import CatalogMatch, catalog_readiness, match_catalog
+from .library_variant_facts import VariantVerdicts
+from .library_variant_sources import VariantHeader, variant_header
 from .operations import PathGuard
 from .preflight_readiness import alignment_sort_order
 from .transport import LibraryFile, LibraryReadiness
@@ -54,6 +61,8 @@ class HeaderFacts(NamedTuple):
     catalog: CatalogMatch | None = None
     caller: str | None = None
     kit: str | None = None
+    variant: VariantHeader | None = None
+    index_blocker: str | None = None
 
 
 def _caller(header: str) -> str | None:
@@ -102,7 +111,10 @@ def _header_facts(path: Path, kind: str, _stamp: tuple[int, ...]) -> HeaderFacts
         if not header or not (
             header.startswith("##fileformat=VCF") and "\n#CHROM\t" in header
         ):
-            return HeaderFacts(indexable=indexable)
+            return HeaderFacts(
+                indexable=indexable,
+                index_blocker="The Library couldn't verify this VCF's header.",
+            )
         try:
             build = AssemblyEvidence.from_vcf(header, "input").build
         except (UsageError, ValueError):
@@ -117,6 +129,7 @@ def _header_facts(path: Path, kind: str, _stamp: tuple[int, ...]) -> HeaderFacts
             indexable=indexable,
             reference=reference,
             caller=_caller(header),
+            variant=variant_header(header),
         )
     header = (
         read_cram_header(path, limit=_ALIGNMENT_HEADER_LIMIT)
@@ -153,19 +166,23 @@ def add_readiness(
     file: LibraryFile,
     path: Path,
     stamp: tuple[int, ...],
-    *scopes: PathGuard,
+    guard: PathGuard,
+    browse_scope: PathGuard,
+    *,
+    variant_verdicts: VariantVerdicts,
     ref_root: str | None = None,
     sizes: Mapping[str, int] | None = None,
-) -> None:
+) -> VariantHeader | None:
     kind = file["kind"].lower()
     if kind == "gvcf":
         kind = "vcf"
     if kind not in {"bam", "cram", "vcf", "raw"}:
-        return
+        return None
+    scopes = (guard, browse_scope)
     allowed = [scope for scope in scopes if scope.allows(path)]
     try:
         if not allowed or file_stamp(path.lstat()) != stamp:
-            return
+            return None
         facts = _header_facts(path, kind, stamp)
         reference = facts.reference
         readiness = LibraryReadiness()
@@ -174,6 +191,26 @@ def add_readiness(
                 lambda p: any(scope.allows(p) for scope in allowed)
             ):
                 readiness["index"] = "present" if index_paths(path, kind) else "missing"
+            if readiness["index"] == "missing" and (
+                blocker := index_access_problem(path, kind, guard)
+            ):
+                readiness["index_blocker"] = blocker
+        if (
+            kind == "vcf"
+            and facts.indexable
+            and variant_end_stamp(path, known_bgzf=True) == stamp
+        ):
+            cached = variant_verdicts.get(path, stamp)
+            readiness["variant_problem"] = (cached or unverified_variant_end()).message
+            if cached is None:
+                readiness["variant_check_pending"] = True
+            file["status"] = "needs_fix"
+        elif facts.index_blocker:
+            readiness.setdefault("index_blocker", facts.index_blocker)
+        elif kind == "vcf" and not facts.indexable:
+            readiness["index_blocker"] = (
+                "This VCF isn't BGZF. Make a separate BGZF copy before indexing it."
+            )
         if facts.catalog and ref_root:
             with read_scope.limited_to(
                 lambda p: any(scope.allows(p) for scope in scopes)
@@ -194,5 +231,6 @@ def add_readiness(
             file["caller"] = facts.caller
         if facts.kit is not None:
             file["kit"] = facts.kit
+        return facts.variant
     except OSError:
-        return
+        return None
