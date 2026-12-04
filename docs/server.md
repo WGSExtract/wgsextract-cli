@@ -323,6 +323,22 @@ outputs. This is a soft budget: history may remain over it if only protected
 data remains. Changes to `config.toml` apply at the next server start.
 MCP has separate, temporary session history and does not use this policy.
 
+### Working copies
+
+With the local HTTP server running, `GET /v1/working-copies` lists verified
+SSD copies whose original sources are inside allowed folders. It returns the
+configured `mode`, `idle_hours`, `max_size_gib`, and `copies`: each copy's `id`,
+original `source`, `bytes`, `last_used` (Unix seconds), and `in_use` status.
+`DELETE /v1/working-copies/{id}` removes only the idle cached data, never the source.
+It returns `409 working_copy_busy` when a job holds a copy and `404` for
+missing or out-of-scope copies. Both routes require the usual bearer token
+and are disabled on non-loopback listeners.
+
+Jobs can emit `working_copy` progress events while staging or reusing a copy.
+The server checks for expired entries once a minute. Explicit working-copy
+flags on `serve` apply to its jobs and cache management. Manage policy in the
+`[storage]` table of the [configuration reference](https://wgse.bio/wgsextract-cli/configuration.html).
+
 ### Remote HTTP access
 
 You choose the listening interface. The HTTP/JSON listener accepts numeric IPv4

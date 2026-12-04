@@ -41,6 +41,27 @@ else:
 
 
 @contextlib.contextmanager
+def try_local_lock(path: Path) -> Iterator[bool]:
+    """Try a local kernel lock; the caller must serialize inode creation/removal."""
+    flags = os.O_RDWR | getattr(os, "O_NOFOLLOW", 0)
+    fd = os.open(path, flags)
+    try:
+        try:
+            _try_lock(fd)
+        except OSError as error:
+            if error.errno not in {errno.EAGAIN, errno.EACCES}:
+                raise
+            yield False
+        else:
+            try:
+                yield True
+            finally:
+                _unlock(fd)
+    finally:
+        os.close(fd)
+
+
+@contextlib.contextmanager
 def _reclaim_guard(
     path: Path,
     deadline: float,

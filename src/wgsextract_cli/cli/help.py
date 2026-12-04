@@ -446,7 +446,8 @@ def index_json(
 
         compact=True uses wgsextract.help-index/1: each command has "path",
         "tier", "certification", a one-line "summary", and "key_flags" (ordinary flags plus
-        required advanced flags). Deprecation metadata is retained. Top-level
+        required advanced flags). Advanced globals are in the full index.
+        Deprecation metadata is retained. Top-level
         "details" and "full" explain how to request schemas.
 
         compact=False uses wgsextract.help/1 and adds the following full-only
@@ -507,7 +508,11 @@ def index_json(
     if global_options is not None:
         from wgsextract_cli.commands._help_topics import HELP_TOPICS
 
-        document["global_options"] = global_options
+        document["global_options"] = [
+            option
+            for option in global_options
+            if not compact or not option.get("advanced")
+        ]
         if not compact:
             document["certification_evidence"] = {
                 entry.path: command_certification(entry.path).evidence()
@@ -582,7 +587,7 @@ def _command_options(
 def global_options_json(parser: argparse.ArgumentParser) -> list[dict[str, Any]]:
     """The global options, accepted before or after any command."""
     return [
-        option_json(parser, action, False)
+        option_json(parser, action, getattr(action, "advanced_global", False))
         for action in parser._actions
         if getattr(action, "is_global", False)
     ]

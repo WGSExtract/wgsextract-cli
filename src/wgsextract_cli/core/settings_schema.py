@@ -9,6 +9,7 @@ config.toml values are checked.
 
 from __future__ import annotations
 
+import math
 import os
 from collections.abc import Callable, Iterator, Mapping
 from dataclasses import dataclass, field, fields
@@ -18,6 +19,7 @@ from typing import Any, Final, Literal, cast, get_type_hints
 
 from wgsextract_cli.core.network_options import NETWORK_MODES
 from wgsextract_cli.core.paths import expand_path
+from wgsextract_cli.core.storage_options import WORKING_COPY_MODES
 from wgsextract_cli.core.thread_count import parse_thread_count
 
 Kind = Literal["bool", "int", "float", "str", "paths", "table", "threads"]
@@ -120,6 +122,26 @@ class ServerSettings:
 DEFAULT_JOB_HISTORY_MIN_JOBS = 100
 DEFAULT_JOB_HISTORY_MAX_BYTES = 64 * 1024**2
 MAX_JOB_HISTORY_VALUE = 2**53 - 1
+
+
+@dataclass(frozen=True)
+class StorageSettings:
+    """Local working-copy cache policy."""
+
+    working_copies: str = setting(
+        "auto",
+        "Automatically stage qualifying large reads (auto), opt into copying (always), or read the original (never)",
+        choices=WORKING_COPY_MODES,
+    )
+    working_copy_dir: str | None = setting(
+        None, "Local SSD directory for the private working-copy cache", path=True
+    )
+    working_copy_max_size: float = setting(
+        250.0, "Maximum cache size in GiB (0 disables new copies)", minimum=0
+    )
+    working_copy_idle_hours: float = setting(
+        24.0, "Hours to retain a working copy after its last use", minimum=0.0
+    )
 
 
 @dataclass(frozen=True)
@@ -604,6 +626,7 @@ class Settings:
     )
     dev: DevSettings = field(default_factory=DevSettings)
     server: ServerSettings = field(default_factory=ServerSettings)
+    storage: StorageSettings = field(default_factory=StorageSettings)
 
 
 @dataclass(frozen=True)
@@ -647,7 +670,11 @@ class SettingField:
         elif kind == "int":
             ok = type(value) is int and self._in_range(value)
         elif kind == "float":
-            ok = type(value) in (int, float) and self._in_range(value)
+            ok = (
+                type(value) in (int, float)
+                and self._in_range(value)
+                and math.isfinite(cast(float, value))
+            )
             if ok:
                 value = float(cast(float, value))
         elif kind == "threads":
@@ -738,6 +765,10 @@ def _schema(cls: type) -> Mapping[str, SettingField]:
 SETTINGS: Final = _schema(Settings)
 DEV_SETTINGS: Final = _schema(DevSettings)
 SERVER_SETTINGS: Final = _schema(ServerSettings)
+STORAGE_SETTINGS: Final = _schema(StorageSettings)
+STORAGE_PATH_SETTINGS: Final = frozenset(
+    name for name, item in STORAGE_SETTINGS.items() if item.info.path
+)
 PATH_SETTINGS = frozenset(name for name, item in SETTINGS.items() if item.info.path)
 DEV_PATH_SETTINGS = frozenset(
     name for name, item in DEV_SETTINGS.items() if item.info.path

@@ -249,6 +249,70 @@
         "max_bytes"
       ]
     },
+    "WorkingCopyView": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "source": {
+          "type": "string"
+        },
+        "bytes": {
+          "type": "integer"
+        },
+        "last_used": {
+          "type": "number"
+        },
+        "in_use": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "id",
+        "source",
+        "bytes",
+        "last_used",
+        "in_use"
+      ]
+    },
+    "WorkingCopies": {
+      "type": "object",
+      "properties": {
+        "mode": {
+          "type": "string"
+        },
+        "idle_hours": {
+          "type": "number"
+        },
+        "max_size_gib": {
+          "type": "number"
+        },
+        "copies": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/WorkingCopyView"
+          }
+        }
+      },
+      "required": [
+        "mode",
+        "idle_hours",
+        "max_size_gib",
+        "copies"
+      ]
+    },
+    "WorkingCopyRemoved": {
+      "type": "object",
+      "properties": {
+        "removed": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "removed"
+      ]
+    },
     "JobProgress": {
       "type": "object",
       "properties": {

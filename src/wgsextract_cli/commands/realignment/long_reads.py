@@ -375,6 +375,7 @@ def _realign_long_reads(
         chunks=plan.chunks if plan else None,
         resume_chunks=decision.partial,
         chunk_input=chunk_input,
+        working_copy_disk=tuple(disk),
     )
     if extract_decision is not None:
         if extract_decision.run:

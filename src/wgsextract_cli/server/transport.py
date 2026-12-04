@@ -80,6 +80,25 @@ class JobHistoryUsage(TypedDict):
     max_bytes: int
 
 
+class WorkingCopyView(TypedDict):
+    id: str
+    source: str
+    bytes: int
+    last_used: float
+    in_use: bool
+
+
+class WorkingCopies(TypedDict):
+    mode: str
+    idle_hours: float
+    max_size_gib: float
+    copies: list[WorkingCopyView]
+
+
+class WorkingCopyRemoved(TypedDict):
+    removed: bool
+
+
 class JobRequired(JobSummaryRequired):
     kind: Kind
 

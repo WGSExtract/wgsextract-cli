@@ -96,10 +96,13 @@ class JobManager:
         ephemeral: bool = False,
         remove_discovery: Callable[[], None] | None = None,
     ) -> None:
+        from wgsextract_cli.core.working_copies import working_copy_overrides
+
         self.directory = directory
         self.allowed = None if allowed is None else [os.fspath(a) for a in allowed]
         self.default_outdir = default_outdir
         self.config_path = config_path
+        self.working_copy_overrides = working_copy_overrides()
         self.max_jobs = max(1, max_jobs)
         self.debug = debug
         self.card = card  # each job's result card; None: as config.toml says
@@ -567,6 +570,7 @@ class JobManager:
             "workspace_lease": workspace,
             "params": job.params,
             "config": str(self.config_path) if self.config_path else None,
+            "working_copy_overrides": self.working_copy_overrides,
             "debug": self.debug,
             "allowed": self.allowed,
             # A server that saves nothing (read-only MCP) writes no card, whatever a job asks.

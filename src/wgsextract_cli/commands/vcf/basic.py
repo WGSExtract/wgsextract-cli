@@ -7,7 +7,7 @@ import shutil
 import subprocess
 import tempfile
 from collections.abc import Callable, Iterator
-from contextlib import contextmanager
+from contextlib import ExitStack, contextmanager
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Literal, Protocol, TypeVar
@@ -19,7 +19,7 @@ from wgsextract_cli.api.vcf_specs.files import VcfAnnotateParams
 from wgsextract_cli.api.vcf_specs.shared import _VcfFileParams
 from wgsextract_cli.core import read_scope, ultima
 from wgsextract_cli.core.alignment.health import warn_about_alignment
-from wgsextract_cli.core.alignment.metadata import get_bam_header
+from wgsextract_cli.core.alignment.metadata import get_bam_header, read_groups
 from wgsextract_cli.core.alignment.sequencing import (
     input_platform,
     warn_mixed_platforms,
@@ -37,8 +37,15 @@ from wgsextract_cli.core.mimalloc import bcftools_environment
 from wgsextract_cli.core.output_checks import vcf_record_count, warn_if_no_variants
 from wgsextract_cli.core.paths import absolute_path
 from wgsextract_cli.core.ref_library.assets import read_fai_lengths
-from wgsextract_cli.core.reference_resolver import ReferenceLibrary
-from wgsextract_cli.core.region_selection import Intervals, normalized_regions
+from wgsextract_cli.core.reference_resolver import (
+    ReferenceLibrary,
+    header_contig_lengths,
+)
+from wgsextract_cli.core.region_selection import (
+    Intervals,
+    normalized_regions,
+    selected_intervals,
+)
 from wgsextract_cli.core.resource_estimates import (
     estimate_resources,
     preflight_resources,
@@ -62,7 +69,12 @@ from wgsextract_cli.core.variant_files import (
 from wgsextract_cli.core.vcf_input import select_vcf_input, vcf_input_option
 from wgsextract_cli.core.warnings import indexed_read_count, print_warning
 
-from .contig_calling import call_small_variants, calling_contigs, calling_jobs
+from .contig_calling import (
+    call_small_variants,
+    calling_contigs,
+    calling_jobs,
+    populated_contigs,
+)
 
 P = TypeVar("P", bound=Params)
 
@@ -291,8 +303,27 @@ def plain_reference(
         yield target
 
 
+def _calling_scope(region: str | None, header: str) -> float | None:
+    if region is None:
+        return 1.0
+    lengths = header_contig_lengths(header)
+    total = sum(lengths.values())
+    if total <= 0:
+        return None
+    try:
+        intervals = selected_intervals(region, lengths, commas=True, files=False)
+    except ValueError:
+        return None
+    return (
+        sum(end - start for spans in intervals.values() for start, end in spans) / total
+    )
+
+
 def run_small_variants(
-    params: VcfSnpParams | VcfIndelParams, *, variants: bool = True
+    params: VcfSnpParams | VcfIndelParams,
+    *,
+    variants: bool = True,
+    multi_pass: bool = False,
 ) -> None:
     """``vcf snp`` / ``vcf indel``: bcftools mpileup | call into the output folder.
 
@@ -333,7 +364,8 @@ def run_small_variants(
         raise UsageError(f"--region: {exc}") from exc
     parallel = int(threads) > 1 if params.parallel is None else params.parallel
     contigs = calling_contigs(input_file, ref, threads, region, parallel)
-    preflight_resources(
+    alignment_header = get_bam_header(input_file)
+    estimate = preflight_resources(
         lambda: estimate_resources(
             task,
             input_paths=[input_file],
@@ -349,7 +381,7 @@ def run_small_variants(
             region=region,
             parallel=parallel,
             bcftools_contigs=contigs,
-            alignment_header=get_bam_header(input_file),
+            alignment_header=alignment_header,
             reference_evidence=params.reference_evidence == "gvcf",
         )
     )
@@ -375,15 +407,85 @@ def run_small_variants(
         setup.lib,
     )
 
-    from wgsextract_cli.core.atomic_output import safe_output
+    from wgsextract_cli.core.atomic_output import atomic_output, safe_output
+    from wgsextract_cli.core.space_free_paths import restore_vcf_paths
+    from wgsextract_cli.core.working_copies import (
+        AccessPattern,
+        working_alignment,
+        working_path,
+    )
 
-    with sex_samples_args(
-        input_file, outdir, ploidy, region=region, reference=ref
-    ) as sex_args:
-        if variants:
-            with safe_output(out_vcf) as staged:
-                call_small_variants(
+    gvcf = params.reference_evidence == "gvcf"
+    gvcf_contigs = populated_contigs(input_file, ref) if gvcf and not region else {}
+    access: AccessPattern
+    if (variants and workers > 1) or (int(threads) > 1 and len(gvcf_contigs) > 1):
+        access = "concurrent-regions"
+    elif multi_pass or (variants and gvcf):
+        access = "multi-pass"
+    elif region:
+        access = "sampled"
+    else:
+        access = "sequential-once"
+    with (
+        ExitStack() as copies,
+        sex_samples_args(
+            input_file, outdir, ploidy, region=region, reference=ref
+        ) as sex_args,
+    ):
+        reads, tool_ref = input_file, ref
+        if estimate:
+            scope_fraction = (
+                _calling_scope(region, alignment_header)
+                if access in ("multi-pass", "concurrent-regions")
+                else None
+            )
+            disk = [
+                (resource.paths[0], resource.estimated_bytes)
+                for resource in estimate.resources
+                if resource.resource == "disk" and resource.paths
+            ]
+            # Reheader needs a second unpublished VCF on the output device.
+            disk += [
+                (
+                    outdir,
+                    sum(
+                        size
+                        for resource in estimate.resources
+                        for part, size in resource.components.items()
+                        if part in {"output", "reference_evidence"}
+                    ),
+                )
+            ]
+            # Without a stable SM, bcftools uses the alignment path as the
+            # sample name, including in the male ploidy selection file.
+            groups = read_groups(alignment_header)
+            if groups and all(group.get("SM") for group in groups):
+                reads = working_alignment(
+                    copies,
                     input_file,
+                    access=access,
+                    scope_fraction=scope_fraction,
+                    disk=disk,
+                    indexed=bool(region or contigs or gvcf_contigs),
+                )
+            tool_ref = working_path(
+                copies,
+                ref,
+                "fasta",
+                access=access,
+                scope_fraction=scope_fraction,
+                disk=disk,
+            )
+        originals = {
+            copy: original
+            for copy, original in ((reads, input_file), (tool_ref, ref))
+            if copy != original
+        }
+        if variants:
+            publish = atomic_output if originals else safe_output
+            with publish(out_vcf) as staged:
+                call_small_variants(
+                    reads,
                     ref,
                     staged,
                     threads=threads,
@@ -394,18 +496,26 @@ def run_small_variants(
                     baq=bool(params.baq),
                     contigs=contigs,
                     environment=environment,
+                    tool_ref=tool_ref,
                 )
+                if originals:
+                    with tempfile.TemporaryDirectory(
+                        dir=outdir, prefix=".wgse_header_"
+                    ) as work:
+                        named = restore_vcf_paths(staged, originals, work)
+                        if named != staged:
+                            Path(named).replace(staged)
             ensure_vcf_indexed(out_vcf)
             record_variants(
                 out_vcf,
                 "indels" if indels else "snps",
                 warn_if_no_variants(out_vcf, ref, region),
             )
-        if params.reference_evidence == "gvcf":
+        if gvcf:
             from .reference_evidence import write_gvcf
 
             write_gvcf(
-                input_file,
+                reads,
                 ref,
                 outdir,
                 threads=threads,
@@ -416,6 +526,9 @@ def run_small_variants(
                 prior_args=prior,
                 baq=bool(params.baq),
                 environment=environment,
+                original_paths=originals,
+                contigs=gvcf_contigs,
+                tool_ref=tool_ref,
             )
 
 

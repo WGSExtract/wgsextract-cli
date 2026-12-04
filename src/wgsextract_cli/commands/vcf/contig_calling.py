@@ -686,13 +686,15 @@ def call_small_variants(
     indels: bool = False,
     baq: bool = False,
     environment: Mapping[str, str] | None = None,
+    tool_ref: str | None = None,
 ) -> None:
     """Call into ``output``: per-contig workers for ``contigs`` (from
     `calling_contigs`), or one bcftools stream when it is empty.
-    ``environment`` is added to the calling bcftools processes' environment."""
+    ``environment`` is added to the calling bcftools processes' environment.
+    Plan regions from ``ref``; only bcftools reads ``tool_ref`` when supplied."""
     caller = _ContigCaller(
         alignment,
-        ref,
+        tool_ref or ref,
         profile,
         call_args,
         indels,

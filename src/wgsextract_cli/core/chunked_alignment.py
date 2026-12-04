@@ -30,7 +30,8 @@ import os
 import re
 import shutil
 from collections.abc import Callable, Sequence
-from dataclasses import dataclass
+from contextlib import ExitStack
+from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Any
 
@@ -324,6 +325,7 @@ class ChunkedAlignment:
     resume: bool = False
     output_profile: str = "default"
     compression_threads: str | None = None
+    working_copy_disk: Sequence[tuple[str, int | None]] = ()
 
     @property
     def workdir(self) -> Path:
@@ -345,18 +347,7 @@ class ChunkedAlignment:
             before_write()
         if not state.get("done"):
             if missing_chunks:
-                self._preflight()
-                index = self._index(state)
-                complete = next(iter(state["chunks"]), None)
-                split = chunk_group_output(
-                    self.workdir, [[r.contig for r in group] for group in groups],
-                    self.reference, self.format, self.output_profile,
-                    self.compression_threads or self.threads,
-                    self._group_file(0, int(complete)) if complete is not None else None,
-                )  # fmt: skip
-                for number, chunk in enumerate(self.chunks):
-                    self._align_chunk(state, number, chunk, groups, index, split)
-                Path(index).unlink(missing_ok=True)
+                self._align_remaining(state, groups)
             self._assemble(state, groups)
         if self._assembly().is_file():
             assembled = self._assembly()
@@ -368,6 +359,47 @@ class ChunkedAlignment:
                 run_command(
                     [*get_sam_index_cmd(self.output, threads=self.threads), index]
                 )
+
+    def _align_remaining(self, state: dict[str, Any], groups: list[Chunk]) -> None:
+        from wgsextract_cli.core.working_copies import (
+            working_alignment,
+            working_cram_reference,
+        )
+
+        with ExitStack() as copies:
+            # The mapper is threaded but chunks read their regions one at a time.
+            reads = working_alignment(
+                copies,
+                self.input,
+                access="sequential-once",
+                disk=self.working_copy_disk,
+            )
+            decode = self.decode
+            if decode:
+                ref = working_cram_reference(
+                    copies,
+                    self.input,
+                    decode[-1],
+                    access="sequential-once",
+                    disk=self.working_copy_disk,
+                )
+                if ref:
+                    decode = [*decode[:-1], ref]
+            # Only the tool readers use staged paths. Resume keys, guard and
+            # output reference headers still belong to the original files.
+            reader = replace(self, input=reads, decode=decode)
+            reader._preflight()
+            index = self._index(state)
+            complete = next(iter(state["chunks"]), None)
+            split = chunk_group_output(
+                self.workdir, [[r.contig for r in group] for group in groups],
+                self.reference, self.format, self.output_profile,
+                self.compression_threads or self.threads,
+                self._group_file(0, int(complete)) if complete is not None else None,
+            )  # fmt: skip
+            for number, chunk in enumerate(self.chunks):
+                reader._align_chunk(state, number, chunk, groups, index, split)
+            Path(index).unlink(missing_ok=True)
 
     def _engine(self) -> str:
         """The aligner's version, so that another build restarts the work."""

@@ -391,28 +391,61 @@ def run_target_coverage(
         len(targets),
         f"{sum(e - s for _, s, e in merged):,}",
     )
-    with tempfile.TemporaryDirectory(
-        dir=scratch_parent(outdir), prefix=".by-"
-    ) as scratch:
+    from contextlib import ExitStack
+
+    from wgsextract_cli.core.working_copies import (
+        AccessPattern,
+        working_alignment,
+        working_cram_reference,
+    )
+
+    temporary = scratch_parent(outdir)
+    needs = [
+        (temporary, (len(targets) + len(lengths)) * 1024),
+        (outdir, len(targets) * 1024),
+    ]
+    # Off-target depth streams the file. On-target depth does another full
+    # pass only when samtools cannot read the targets through an index.
+    nuclear = {
+        c: span for c, span in assessed.items() if c not in MITOCHONDRIAL_ALIASES
+    }
+    off_bases = sum(e - s for s, e in nuclear.values()) - sum(
+        e - s for c, s, e in merged if c in nuclear
+    )
+    indexed = alignment_index(input_path) is not None
+    access: AccessPattern = (
+        "sampled" if indexed else "multi-pass" if off_bases else "sequential-once"
+    )
+    scope_fraction = 1.0 if access == "multi-pass" else None
+    with (
+        ExitStack() as copies,
+        tempfile.TemporaryDirectory(dir=temporary, prefix=".by-") as scratch,
+    ):
+        reads = working_alignment(
+            copies,
+            input_path,
+            access=access,
+            scope_fraction=scope_fraction,
+            disk=needs,
+            indexed=False,
+        )
+        tool_ref = working_cram_reference(
+            copies,
+            input_path,
+            reference,
+            access=access,
+            scope_fraction=scope_fraction,
+            disk=needs,
+        )
         union = Path(scratch, "targets.bed")
-        on_depths = target_depths(input_path, reference, union, targets, lengths)
+        on_depths = target_depths(reads, tool_ref, union, targets, lengths)
         on_sums = {c: sum(d * n for d, n in h.items()) for c, h in on_depths.items()}
         # The mitochondrial contig is left out of off-target: its copy
         # number isn't the nuclear genome's.
-        nuclear = {
-            c: span for c, span in assessed.items() if c not in MITOCHONDRIAL_ALIASES
-        }
-        targeted = dict.fromkeys(nuclear, 0)
-        for chrom, start, end in merged:
-            if chrom in targeted:
-                targeted[chrom] += end - start
-        off_bases = sum(e - s for s, e in nuclear.values()) - sum(targeted.values())
         off = 0
         if off_bases:
             logging.info("Summing off-target depth (one pass over the file)...")
-            total = _depth_total(
-                input_path, reference, Path(scratch, "nuclear.bed"), nuclear
-            )
+            total = _depth_total(reads, tool_ref, Path(scratch, "nuclear.bed"), nuclear)
             off = total - sum(on_sums.get(c, 0) for c in nuclear)
 
     on = sum(on_sums.values())

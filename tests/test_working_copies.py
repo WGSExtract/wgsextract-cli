@@ -1,0 +1,957 @@
+"""SSD working copies preserve the archive's identity and stay disposable."""
+
+import ast
+import json
+import os
+import plistlib
+import stat
+import subprocess
+import sys
+import time
+from contextlib import ExitStack
+from pathlib import Path
+from types import SimpleNamespace
+
+import pytest
+
+from tests.disk_volumes import GIB, Volumes
+from tests.htslib_helpers import needs_htslib, needs_tools, snp_sample, vcf_calls
+from tests.server_helpers import Client, _serve
+from tests.test_chunked_realign import ont as ont
+from wgsextract_cli.api import align, info, mygenomes, vcf
+from wgsextract_cli.api import sample as sample_api
+from wgsextract_cli.core import drive_speed as drives
+from wgsextract_cli.core import execution_context, storage_placement, working_copies
+from wgsextract_cli.core.config import scoped_config
+from wgsextract_cli.core.operation_signals import Cancelled, CancelToken
+from wgsextract_cli.core.result_files import fingerprint
+from wgsextract_cli.core.settings_schema import StorageSettings
+from wgsextract_cli.core.utils import run_command
+from wgsextract_cli.main import main
+from wgsextract_cli.server.jobs import JobManager
+from wgsextract_cli.server.operations import find
+
+
+@pytest.fixture
+def disks(tmp_path, monkeypatch):
+    source, ssd = tmp_path / "archive", tmp_path / "ssd"
+    source.mkdir()
+    ssd.mkdir()
+    volumes = Volumes(monkeypatch)
+    volumes.free.update({source: 100, ssd: 100})
+    speeds = {source: "slow", ssd: "fast"}
+
+    def speed(path):
+        return next(
+            (kind for base, kind in speeds.items() if path.is_relative_to(base)),
+            "unknown",
+        )
+
+    monkeypatch.setattr(working_copies, "drive_speed", speed)
+    return source, ssd, volumes, speeds
+
+
+def _sample(source: Path, name: str = "sample") -> Path:
+    bam = source / f"{name}.bam"
+    bam.write_bytes(b"fixture" * 100)
+    bam.with_suffix(".bai").write_bytes(b"index")
+    return bam
+
+
+def _config(tmp_path: Path, ssd: Path, mode: str = "auto") -> Path:
+    path = tmp_path / "working.toml"
+    path.write_text(
+        f'state_directory = "{(tmp_path / "state").as_posix()}"\n'
+        f'mygenomes_library = "{(tmp_path / "library").as_posix()}"\n'
+        f'network_mode = "off"\n[storage]\nworking_copies = "{mode}"\n'
+        f'working_copy_dir = "{ssd.as_posix()}"\n',
+        encoding="utf-8",
+    )
+    return path
+
+
+@pytest.mark.parametrize(
+    ("mode", "speed", "stages"),
+    [
+        ("auto", "slow", True),
+        ("auto", "fast", False),
+        ("auto", "unknown", False),
+        ("always", "unknown", True),
+        ("never", "slow", False),
+    ],
+)
+def test_2082_stage_only_eligible_source(disks, mode, speed, stages):
+    archive, ssd, _, speeds = disks
+    speeds[archive] = speed
+    source = _sample(archive)
+    with (
+        working_copies.working_copy_options(working_copies=mode, working_copy_dir=ssd),
+        ExitStack() as held,
+    ):
+        staged = Path(
+            working_copies.working_alignment(
+                held, str(source), access="concurrent-regions", scope_fraction=1.0
+            )
+        )
+        assert (staged != source) is stages
+        if stages:
+            assert staged.read_bytes() == source.read_bytes()
+            assert staged.with_suffix(".bai").read_bytes() == b"index"
+            assert staged.stat().st_mtime_ns == source.stat().st_mtime_ns
+        else:
+            assert not list(ssd.iterdir())
+
+
+@pytest.mark.parametrize(
+    ("attributes", "cached"), [(None, True), (stat.FILE_ATTRIBUTE_REPARSE_POINT, False)]
+)
+def test_2082_cache_checks_optional_windows_directory_attributes(
+    disks, monkeypatch, attributes, cached
+):
+    archive, ssd, *_ = disks
+    source = _sample(archive)
+    root = working_copies.WorkingCopyCache(ssd, StorageSettings()).root
+    real_lstat = Path.lstat
+
+    def lstat(path):
+        info = real_lstat(path)
+        if path == root:
+            return SimpleNamespace(
+                st_mode=info.st_mode, st_uid=info.st_uid, st_file_attributes=attributes
+            )
+        return info
+
+    monkeypatch.setattr(Path, "lstat", lstat)
+    with (
+        working_copies.working_copy_options(
+            working_copy_dir=ssd, working_copies="always"
+        ),
+        ExitStack() as held,
+    ):
+        selected = working_copies.working_alignment(held, str(source), access="sampled")
+        assert (selected != str(source)) is cached
+        assert bool(list(working_copies.working_copy_caches())) is cached
+
+
+@pytest.mark.parametrize(
+    ("access", "fraction", "copies"),
+    [
+        ("concurrent-regions", 0.10, False),
+        ("concurrent-regions", 0.99, False),
+        ("multi-pass", None, False),
+        ("sampled", 1.0, False),
+        ("sequential-once", 1.0, False),
+        ("multi-pass", 1.0, True),
+    ],
+)
+def test_2082_auto_requires_full_heavy_read_plan(disks, access, fraction, copies):
+    archive, ssd, *_ = disks
+    source = _sample(archive)
+    with working_copies.working_copy_options(working_copy_dir=ssd), ExitStack() as held:
+        selected = working_copies.working_alignment(
+            held, str(source), access=access, scope_fraction=fraction
+        )
+    assert (selected != str(source)) is copies
+    assert bool(list(ssd.rglob(source.name))) is copies
+
+
+def test_2082_auto_leaves_headroom_after_copy_and_job_estimate(disks):
+    archive, ssd, volumes, _ = disks
+    source = _sample(archive)
+    volumes.free[ssd] = 1.25
+    with working_copies.working_copy_options(working_copy_dir=ssd), ExitStack() as held:
+        selected = working_copies.working_alignment(
+            held,
+            str(source),
+            access="multi-pass",
+            scope_fraction=1.0,
+            disk=[(str(ssd / "job"), GIB // 2)],
+        )
+    assert selected == str(source)
+    assert not list(ssd.rglob(source.name))
+
+
+@pytest.mark.parametrize("reason", ["same-device", "unknown-destination", "job-space"])
+def test_2082_unsafe_cache_placement_preserves_archive(disks, reason):
+    archive, ssd, volumes, speeds = disks
+    source = _sample(archive)
+    if reason == "same-device":
+        del volumes.free[ssd], volumes.free[archive]
+    elif reason == "unknown-destination":
+        speeds[ssd] = "unknown"
+    else:
+        volumes.free[ssd] = 0.001
+    with (
+        working_copies.working_copy_options(
+            working_copies="always", working_copy_dir=ssd
+        ),
+        ExitStack() as held,
+    ):
+        assert working_copies.working_alignment(
+            held, str(source), access="sequential-once", disk=[(str(ssd / "job"), GIB)]
+        ) == str(source)
+    assert list(archive.glob("*.bam")) == [source]
+    assert not list(ssd.rglob("*.bam"))
+
+
+def test_2082_reuse_holds_both_readers_then_expires(disks, monkeypatch):
+    archive, ssd, *_ = disks
+    source = _sample(archive)
+    wall = time.time()
+    with working_copies.working_copy_options(
+        working_copy_dir=ssd, working_copies="always"
+    ):
+        with ExitStack() as first, ExitStack() as second:
+            copy = Path(
+                working_copies.working_alignment(first, str(source), access="sampled")
+            )
+            assert copy.is_relative_to(ssd)
+            with working_copies.working_copy_options(
+                working_copy_dir=ssd, working_copies="auto"
+            ):
+                assert working_copies.working_alignment(
+                    second, str(source), access="multi-pass"
+                ) == str(copy)
+                assert working_copies.working_alignment(
+                    second, str(source), access="sampled"
+                ) == str(source)
+            (cache,) = working_copies.working_copy_caches()
+            (entry,) = cache.inventory()
+            first.close()
+            monkeypatch.setattr(time, "time", lambda: wall + 25 * 3600)
+            assert cache.remove(entry.id) == "busy"
+            assert cache.inventory()[0].in_use
+            assert copy.is_file()
+        assert cache.inventory() == []
+        assert not copy.exists()
+    assert source.is_file()
+
+
+def test_2082_changed_index_and_size_cap_evict_oldest_idle(disks):
+    archive, ssd, *_ = disks
+    sources = [_sample(archive, str(i)) for i in range(3)]
+    size = sources[0].stat().st_size + sources[0].with_suffix(".bai").stat().st_size
+    distinct: list[Path] = []
+    with working_copies.working_copy_options(
+        working_copy_dir=ssd,
+        working_copies="always",
+        working_copy_max_size=(2 * size + 8) / GIB,
+    ):
+        for sample in sources[:2]:
+            with ExitStack() as held:
+                distinct.append(
+                    Path(
+                        working_copies.working_alignment(
+                            held, str(sample), access="sampled"
+                        )
+                    )
+                )
+            (cache,) = working_copies.working_copy_caches()
+            used = next(
+                item for item in cache.inventory() if item.source == str(sample)
+            )
+            if sample == sources[0]:
+                # Set a distinct use time, including on filesystems with coarse timestamps.
+                metadata = distinct[0].parents[1] / "bundle.json"
+                os.utime(metadata, (used.last_used - 60, used.last_used - 60))
+        with ExitStack() as held:
+            assert Path(
+                working_copies.working_alignment(
+                    held, str(sources[2]), access="sampled"
+                )
+            ).is_relative_to(ssd)
+        assert not distinct[0].exists()
+        assert distinct[1].exists()
+        sources[1].with_suffix(".bai").write_bytes(b"new index")
+        with (
+            working_copies.working_copy_options(
+                working_copy_dir=ssd, working_copies="auto"
+            ),
+            ExitStack() as held,
+        ):
+            assert working_copies.working_alignment(
+                held, str(sources[1]), access="concurrent-regions"
+            ) == str(sources[1])
+        assert not distinct[1].exists()
+        with ExitStack() as held:
+            changed = Path(
+                working_copies.working_alignment(
+                    held, str(sources[1]), access="sampled"
+                )
+            )
+            assert changed.is_relative_to(ssd)
+            assert changed.with_suffix(".bai").read_bytes() == b"new index"
+
+
+@pytest.mark.parametrize("limit", ["cap", "free-space"])
+def test_2082_refused_bundle_does_not_evict_a_usable_copy(disks, limit):
+    archive, ssd, volumes, _ = disks
+    kept = _sample(archive, "kept")
+    refused = _sample(archive, "refused")
+    refused.write_bytes(b"large" * 1000)
+    with working_copies.working_copy_options(
+        working_copy_dir=ssd,
+        working_copies="always",
+        working_copy_max_size=1024 / GIB if limit == "cap" else None,
+    ):
+        with ExitStack() as held:
+            copy = Path(
+                working_copies.working_alignment(held, str(kept), access="sampled")
+            )
+        assert copy.is_relative_to(ssd)
+        if limit == "free-space":
+            volumes.free[ssd] = 128 / GIB
+        with ExitStack() as held:
+            assert working_copies.working_alignment(
+                held, str(refused), access="sampled"
+            ) == str(refused)
+        assert copy.read_bytes() == kept.read_bytes()
+
+
+def test_2082_reads_and_reference_share_one_job_disk_reserve(disks):
+    archive, ssd, volumes, _ = disks
+    source = _sample(archive)
+    other = _sample(archive, "other")
+    fasta = archive / "reference.fa"
+    fasta.write_text(">chr1\nACGT\n", encoding="utf-8")
+    Path(f"{fasta}.fai").write_text("chr1\t4\t6\t4\t5\n", encoding="utf-8")
+    volumes.free[ssd] = 1.25
+    disk = [(str(ssd / "job-output"), 3 * GIB // 4)]
+    with (
+        working_copies.working_copy_options(
+            working_copy_dir=ssd, working_copies="always"
+        ),
+        ExitStack() as job,
+        ExitStack() as other_job,
+    ):
+        for selected in (
+            working_copies.working_alignment(
+                job, str(source), access="sampled", disk=disk
+            ),
+            working_copies.working_path(
+                job, str(fasta), "fasta", access="sampled", disk=disk
+            ),
+        ):
+            assert Path(selected).is_relative_to(ssd)
+        assert working_copies.working_alignment(
+            other_job, str(other), access="sampled", disk=disk
+        ) == str(other)
+
+
+@pytest.mark.parametrize("same_volume", [True, False])
+def test_2082_fallback_cache_does_not_bypass_a_volume_space_refusal(
+    disks, tmp_path, same_volume
+):
+    archive, ssd, volumes, speeds = disks
+    data = _sample(archive)
+    other = _sample(archive, "other")
+    cache_base = ssd / "scratch"
+    fallback = ssd if same_volume else tmp_path / "second-ssd"
+    if not same_volume:
+        fallback.mkdir()
+        volumes.free[fallback] = 100
+        speeds[fallback] = "fast"
+    volumes.free[ssd] = 1.25
+    config = tmp_path / "roots.toml"
+    config.write_text(
+        f'temp_directory = "{cache_base.as_posix()}"\n'
+        f'state_directory = "{(fallback / "state").as_posix()}"\n'
+        '[storage]\nworking_copies = "always"\n',
+        encoding="utf-8",
+    )
+    disk = [(str(ssd / "job-output"), 3 * GIB // 4)]
+    with scoped_config(config), ExitStack() as first, ExitStack() as second:
+        pinned = Path(
+            working_copies.working_alignment(
+                first, str(data), access="sampled", disk=disk
+            )
+        )
+        assert pinned.is_relative_to(cache_base)
+        selected = Path(
+            working_copies.working_alignment(
+                second, str(other), access="sampled", disk=disk
+            )
+        )
+        if same_volume:
+            assert selected == other
+        else:
+            assert selected.is_relative_to(fallback)
+        assert pinned.is_file()
+
+
+@pytest.mark.parametrize("interrupt", ["cancel", "source-changed"])
+def test_2082_failed_copy_is_not_published(disks, interrupt):
+    archive, ssd, *_ = disks
+    source = _sample(archive)
+    token = CancelToken()
+
+    def react(event):
+        if event.stage != "working_copy":
+            return
+        if interrupt == "cancel":
+            token.cancel()
+        else:
+            source.write_bytes(b"changed")
+
+    with (
+        working_copies.working_copy_options(
+            working_copy_dir=ssd, working_copies="always"
+        ),
+        execution_context.bound(cancel=token, progress=react),
+        ExitStack() as held,
+    ):
+        if interrupt == "cancel":
+            with pytest.raises(Cancelled):
+                working_copies.working_alignment(held, str(source), access="sampled")
+        else:
+            assert working_copies.working_alignment(
+                held, str(source), access="sampled"
+            ) == str(source)
+        (cache,) = working_copies.working_copy_caches()
+        assert cache.inventory() == []
+        assert not list(ssd.rglob("*.partial"))
+    assert source.is_file()
+
+
+def test_2082_crash_reclaims_partial_and_dead_reader(disks):
+    archive, ssd, *_ = disks
+    source = _sample(archive)
+    script = """
+import os, sys
+from contextlib import ExitStack
+from pathlib import Path
+from wgsextract_cli.core.execution_context import bound
+from wgsextract_cli.core.settings_schema import StorageSettings
+from wgsextract_cli.core.working_copies import WorkingCopyCache
+source, root = map(Path, sys.argv[1:3])
+def progress(event):
+    if sys.argv[3] == "partial" and event.stage == "working_copy":
+        os._exit(5)
+with bound(progress=progress), ExitStack() as stack:
+    assert WorkingCopyCache(root, StorageSettings()).acquire(
+        stack, (source, source.with_suffix(".bai")), 0, allow_create=True
+    )
+    os._exit(5)
+"""
+    with working_copies.working_copy_options(working_copy_dir=ssd):
+        for phase in ("partial", "reader"):
+            result = subprocess.run(
+                [sys.executable, "-c", script, str(source), str(ssd), phase],
+                timeout=20,
+                check=False,
+            )
+            assert result.returncode == 5
+            (cache,) = working_copies.working_copy_caches()
+            entries = cache.inventory()
+            if phase == "partial":
+                assert entries == []
+                assert not list(ssd.rglob("*.partial"))
+            else:
+                (entry,) = entries
+                assert not entry.in_use
+                assert cache.remove(entry.id) == "removed"
+    assert source.is_file()
+
+
+@needs_htslib
+def test_2082_cli_override_and_library_keep_original_cram_and_fasta(
+    disks, tmp_path, capsys
+):
+    archive, ssd, *_ = disks
+    sample = snp_sample(archive)
+    config = _config(tmp_path, tmp_path / "unused", "never")
+    with config.open("a", encoding="utf-8") as settings:
+        settings.write("working_copy_max_size = 0\nworking_copy_idle_hours = 0\n")
+    dictionary = Path(sample.ref).with_suffix(".dict")
+    dictionary.write_text("@HD\tVN:1.6\n@SQ\tSN:chr1\tLN:3000\n", encoding="utf-8")
+    out = tmp_path / "calls"
+    source_hash = fingerprint(sample.cram)
+    with scoped_config(config):
+        created = mygenomes.add(
+            mygenomes.MyGenomesAddParams(paths=(Path(sample.cram),))
+        )
+        entry = created.details["changed"][0]["id"]
+        capsys.readouterr()
+        main(
+            [
+                "vcf",
+                "snp",
+                "--config",
+                str(config),
+                "--input",
+                sample.cram,
+                "--ref",
+                sample.ref,
+                "--outdir",
+                str(out),
+                "--region",
+                "chr1:700-1800",
+                "--threads",
+                "1",
+                "--ploidy",
+                "2",
+                "--reference-evidence",
+                "gvcf",
+                "--working-copies",
+                "always",
+                "--working-copy-dir",
+                str(ssd),
+                "--working-copy-max-size",
+                "1",
+                "--working-copy-idle-hours",
+                "24",
+                "--json",
+            ]
+        )
+    manifest = json.loads(capsys.readouterr().out)
+    assert manifest["status"] == "ok"
+    assert (
+        next(item for item in manifest["inputs"] if item["path"] == sample.cram)[
+            "fingerprint"
+        ]
+        == source_hash
+    )
+    assert ".wgse-working-copies" not in json.dumps(manifest)
+    called = out / "snps.vcf.gz"
+    assert vcf_calls(called) == sample.calls
+    for output_vcf in (called, out / "bcftools.g.vcf.gz"):
+        header = run_command(
+            ["bcftools", "view", "--no-version", "-h", str(output_vcf)],
+            capture_output=True,
+        ).stdout
+        assert sample.ref in header and ".wgse-working-copies" not in header
+    variant = next(item for item in manifest["outputs"] if item["path"] == str(called))
+    assert variant["artifact"]["called_from"][0]["path"] == sample.cram
+    cache_files = {item.name for item in ssd.rglob("*") if item.is_file()}
+    assert {"s.cram", "s.cram.crai", "ref.fa", "ref.fa.fai", "ref.dict"} <= cache_files
+    with scoped_config(config):
+        shown = mygenomes.show(mygenomes.MyGenomesShowParams(entry=entry))
+    files = {item["path"]: item["origin"] for item in shown.details["file_list"]}
+    assert files[sample.cram] == "lab"
+    assert files[str(called)] == "generated"
+
+
+@needs_htslib
+def test_2082_scoped_server_plans_intervals_and_gvcf_with_original_reference(
+    disks, tmp_path
+):
+    archive, ssd, *_ = disks
+    contig = "HLA-A*01:01:01:01"
+    sample = snp_sample(archive, contig=contig)
+    out = tmp_path / "calls"
+    out.mkdir()
+    ploidy = archive / "ploidy.txt"
+    ploidy.write_text(f"{contig}\t1300\t1400\t*\t0\n*\t*\t*\t*\t2\n", encoding="utf-8")
+    # Give the real server worker two volumes without needing two physical disks.
+    worker = """
+import sys
+from pathlib import Path
+from pytest import MonkeyPatch
+from tests.disk_volumes import Volumes
+from wgsextract_cli.core import working_copies
+from wgsextract_cli.server.worker import main
+
+archive, ssd = map(Path, sys.argv[1:])
+with MonkeyPatch.context() as patch:
+    Volumes(patch).free.update({archive: 100, ssd: 100})
+    patch.setattr(working_copies, "drive_speed", lambda path: "fast" if path.is_relative_to(ssd) else "unknown")
+    raise SystemExit(main())
+"""
+    manager = JobManager(
+        tmp_path / "jobs",
+        config_path=_config(tmp_path, ssd, "always"),
+        allowed=[archive, out],
+        worker_command=[sys.executable, "-c", worker, str(archive), str(ssd)],
+    )
+    try:
+        job = manager.submit(
+            find("vcf/snp"),
+            {
+                "input": sample.bam,
+                "ref": sample.ref,
+                "outdir": str(out),
+                "region": f"{{{contig}}}:900-1700",
+                "threads": 1,
+                "ploidy_file": str(ploidy),
+                "reference_evidence": "gvcf",
+            },
+        )
+        done = manager.wait(job.id, 30)
+        assert done is not None and done.status == "succeeded", done and done.error
+    finally:
+        manager.shutdown()
+    assert list(ssd.rglob(Path(sample.ref).name))
+    assert vcf_calls(out / "snps.vcf.gz") == sample.calls
+    gvcf = next(
+        output
+        for output in done.view(full=True)["result"]["outputs"]
+        if output["role"] == "reference_evidence"
+    )
+    assert gvcf["metrics"]["ploidy_zero"] == f"{contig}:1300-1400"
+    assert Path(gvcf["path"]).is_file()
+
+
+@needs_htslib
+@pytest.mark.parametrize("kind", ["bam", "cram"])
+@pytest.mark.parametrize("male", [False, True])
+def test_2082_bcftools_path_sample_keeps_original_name_and_ploidy(
+    disks, tmp_path, kind, male
+):
+    archive, ssd, *_ = disks
+    made = snp_sample(archive, read_group="@RG\tID:rg", contig="chrX")
+    reads = Path(getattr(made, kind))
+    out = tmp_path / "calls"
+    ploidy_file = tmp_path / "ploidy.txt"
+    ploidy_file.write_text(
+        "chrX\t1\t3000\tM\t1\nchrX\t1\t3000\tF\t2\n", encoding="utf-8"
+    )
+    with scoped_config(_config(tmp_path, ssd, "always")):
+        if male:
+            sample_api.set_overrides(
+                sample_api.SampleSetParams(input=reads, sex="Male")
+            )
+        result = vcf.snp(
+            vcf.VcfSnpParams(
+                input=reads,
+                ref=Path(made.ref),
+                outdir=out,
+                region="chrX:700-1800",
+                threads=1,
+                ploidy=None if male else "2",
+                ploidy_file=ploidy_file if male else None,
+                reference_evidence="gvcf",
+            )
+        )
+    assert result.status == "ok"
+    assert list(ssd.rglob(Path(made.ref).name))
+    assert not list(ssd.rglob(reads.name))
+    for output in (out / "snps.vcf.gz", out / "bcftools.g.vcf.gz"):
+        samples = run_command(
+            ["bcftools", "query", "-l", str(output)], capture_output=True
+        )
+        assert samples.stdout.splitlines() == [str(reads)]
+        (call,) = vcf_calls(output, "chrX:1000")
+        assert call[1] == "1000" and call[-1] == ("1" if male else "1/1")
+
+
+@needs_htslib
+@pytest.mark.parametrize(
+    ("region", "copies"),
+    [
+        ("chr1", True),
+        ("chr1:1-2999", False),
+        ("chr1:700-1149,chr1:700-1149,chr1:700-1149", False),
+    ],
+)
+def test_2082_serial_snp_and_indel_calls_use_the_planned_region_scope(
+    disks, tmp_path, region, copies
+):
+    archive, ssd, *_ = disks
+    sample = snp_sample(archive)
+    with scoped_config(_config(tmp_path, ssd)):
+        result = vcf.call(
+            vcf.VcfCallParams(
+                input=Path(sample.bam),
+                ref=Path(sample.ref),
+                outdir=tmp_path / "calls",
+                threads=1,
+                ploidy="2",
+                types="snp,indel",
+                region=region,
+            )
+        )
+    assert result.exit_code == 0
+    assert bool(list(ssd.rglob(Path(sample.bam).name))) is copies
+
+
+@needs_htslib
+@pytest.mark.parametrize("operation", ["sampled", "regional", "streaming"])
+def test_2082_single_read_plans_do_not_create_cold_copies(disks, tmp_path, operation):
+    archive, ssd, *_ = disks
+    sample = snp_sample(archive)
+    with scoped_config(_config(tmp_path, ssd)):
+        if operation == "sampled":
+            results = info.coverage_sample(
+                info.CoverageSampleParams(
+                    input=Path(sample.bam), outdir=tmp_path / "coverage", region="chr1"
+                )
+            )
+        else:
+            results = info.calculate_coverage(
+                info.CalculateCoverageParams(
+                    input=Path(sample.bam),
+                    outdir=tmp_path / "coverage",
+                    region="chr1:700-1800" if operation == "regional" else None,
+                )
+            )
+    assert results.exit_code == 0
+    assert not list(ssd.iterdir())
+
+
+@needs_tools("samtools", "minimap2")
+def test_2082_chunked_realign_reads_copy_without_changing_original_lineage(
+    disks, tmp_path, ont
+):
+    import shutil
+
+    archive, ssd, *_ = disks
+    cram = archive / "reads.cram"
+    shutil.copyfile(ont["cram"], cram)
+    shutil.copyfile(ont["cram"] + ".crai", Path(f"{cram}.crai"))
+    params = align.RealignParams(
+        input=cram,
+        ref=Path(ont["ref"]),
+        outdir=tmp_path / "aligned",
+        platform="ont",
+        aligner="minimap2",
+        threads=2,
+        memory="256M",
+        chunk_size=str(cram.stat().st_size // 8),
+    )
+    with scoped_config(_config(tmp_path, ssd, "always")):
+        result = align.realign(params)
+    alignment = next(output for output in result.outputs if output.role == "alignment")
+    assert str(cram) in {record.path for record in result.inputs}
+    assert ".wgse-working-copies" not in json.dumps(result.to_dict())
+    assert list(ssd.rglob(cram.name))
+    run_command(["samtools", "quickcheck", alignment.path])
+
+
+def test_2082_server_lists_and_removes_only_allowed_idle_copies(disks, tmp_path):
+    archive, ssd, *_ = disks
+    original = _sample(archive)
+    private = archive / "not-allowed"
+    private.mkdir()
+    hidden = _sample(private, "other")
+    visible = archive / "allowed"
+    visible.mkdir()
+    for path in (original, original.with_suffix(".bai")):
+        path.rename(visible / path.name)
+    original = visible / original.name
+    with (
+        scoped_config(_config(tmp_path, ssd, "always")),
+        _serve(tmp_path, [visible]) as client,
+    ):
+        with ExitStack() as held:
+            for path in (original, hidden):
+                assert Path(
+                    working_copies.working_alignment(held, str(path), access="sampled")
+                ).is_relative_to(ssd)
+            assert client.request("GET", "/working-copies", token=None)[0] == 401
+            status, inventory = client.request("GET", "/working-copies")
+            assert status == 200
+            (copy,) = inventory["copies"]
+            assert copy["source"] == str(original) and copy["in_use"]
+            route = f"/working-copies/{copy['id']}"
+            assert client.request("DELETE", route)[0] == 409
+            assert client.request("DELETE", f"/working-copies/{'0' * 64}")[0] == 404
+        assert client.request("DELETE", route) == (200, {"removed": True})
+        assert client.request("GET", "/working-copies")[1]["copies"] == []
+    assert original.is_file() and hidden.is_file()
+
+
+@needs_tools("samtools")
+def test_2082_serve_explicit_cache_flags_reach_workers_and_janitor(disks, tmp_path):
+    archive, ssd, *_ = disks
+    reads = snp_sample(archive).bam
+    out = tmp_path / "coverage"
+    out.mkdir()
+    configured, override = ssd / "configured", ssd / "override"
+    config = _config(tmp_path, configured, "always")
+
+    def seed(name: str, folder: Path, *, stale: bool = False) -> Path:
+        source = _sample(archive, name)
+        with (
+            working_copies.working_copy_options(
+                working_copies="always", working_copy_dir=folder
+            ),
+            ExitStack() as held,
+        ):
+            copy = Path(
+                working_copies.working_alignment(held, str(source), access="sampled")
+            )
+        assert copy.is_relative_to(folder)
+        if stale:
+            two_hours_ago = time.time() - 7200
+            os.utime(copy.parents[1] / "bundle.json", (two_hours_ago, two_hours_ago))
+        return copy
+
+    untouched = seed("configured", configured, stale=True)
+    expired = seed("expired", override, stale=True)
+    fresh = seed("fresh", override)
+    # Install only the OS volume fake in both the CLI process and its workers.
+    startup = tmp_path / "startup"
+    startup.mkdir()
+    (startup / "sitecustomize.py").write_text(
+        f"""
+from pathlib import Path
+from pytest import MonkeyPatch
+from tests.disk_volumes import Volumes
+from wgsextract_cli.core import working_copies
+archive, ssd = Path({str(archive)!r}), Path({str(ssd)!r})
+patch = MonkeyPatch()
+Volumes(patch).free.update({{archive: 100, ssd: 100}})
+patch.setattr(working_copies, "drive_speed", lambda path: "fast" if path.is_relative_to(ssd) else "unknown")
+""",
+        encoding="utf-8",
+    )
+    env = {
+        **os.environ,
+        "PYTHONPATH": os.pathsep.join(
+            filter(
+                None,
+                (
+                    str(startup),
+                    str(Path(__file__).resolve().parents[1]),
+                    os.getenv("PYTHONPATH"),
+                ),
+            )
+        ),
+    }
+    discovery = tmp_path / "state" / "server" / "server.json"
+    with (
+        (tmp_path / "serve.log").open("w", encoding="utf-8") as log,
+        subprocess.Popen(
+            [
+                sys.executable,
+                "-m",
+                "wgsextract_cli",
+                "serve",
+                "--config",
+                str(config),
+                "--port",
+                "0",
+                "--allow",
+                str(archive),
+                "--allow",
+                str(out),
+                "--working-copies",
+                "never",
+                "--working-copy-dir",
+                str(override),
+                "--working-copy-max-size",
+                "8",
+                "--working-copy-idle-hours",
+                "1",
+            ],
+            env=env,
+            stdout=subprocess.DEVNULL,
+            stderr=log,
+        ) as server,
+    ):
+        try:
+            deadline = time.monotonic() + 30
+            while not discovery.is_file() or expired.exists():
+                assert server.poll() is None, "serve exited before cache maintenance"
+                assert time.monotonic() < deadline, (
+                    "serve did not prune the overridden cache"
+                )
+                time.sleep(0.05)
+            assert untouched.is_file()
+            address = json.loads(discovery.read_text(encoding="utf-8"))
+            client = Client(address["url"].removesuffix("/v1"))
+            auth = {"token": address["token"]}
+            status, inventory = client.request("GET", "/working-copies", **auth)
+            assert status == 200
+            assert (
+                inventory["mode"],
+                inventory["max_size_gib"],
+                inventory["idle_hours"],
+            ) == ("never", 8, 1)
+            (entry,) = inventory["copies"]
+            assert Path(entry["source"]).name == fresh.name
+
+            status, job = client.request(
+                "POST",
+                "/ops/info/calculate-coverage?wait=30",
+                {"input": reads, "outdir": str(out), "region": "chr1:700-1800"},
+                **auth,
+            )
+            assert status == 200 and job["status"] == "succeeded", job
+            assert not list(ssd.rglob(Path(reads).name))
+            assert client.request(
+                "DELETE", f"/working-copies/{entry['id']}", **auth
+            ) == (200, {"removed": True})
+            assert not fresh.exists()
+        finally:
+            if server.poll() is None:
+                server.terminate()
+                try:
+                    server.wait(timeout=15)
+                except subprocess.TimeoutExpired:
+                    server.kill()
+
+
+def test_2082_cache_callers_declare_access_pattern():
+    root = Path(__file__).resolve().parents[1] / "src/wgsextract_cli"
+    cache_module = "wgsextract_cli.core.working_copies"
+    entry_points = {"working_alignment", "working_cram_reference", "working_path"}
+    undeclared = []
+    for source in root.rglob("*.py"):
+        text = source.read_text(encoding="utf-8")
+        if "working_copies" not in text:
+            continue
+        calls = list(ast.walk(ast.parse(text)))
+        names = {
+            entry.asname or entry.name
+            for node in calls
+            if isinstance(node, ast.ImportFrom) and node.module == cache_module
+            for entry in node.names
+            if entry.name in entry_points
+        }
+        for node in calls:
+            if not isinstance(node, ast.Call):
+                continue
+            target = node.func
+            invokes_cache = (isinstance(target, ast.Name) and target.id in names) or (
+                isinstance(target, ast.Attribute) and target.attr in entry_points
+            )
+            if invokes_cache and not any(arg.arg == "access" for arg in node.keywords):
+                undeclared.append((source.relative_to(root), node.lineno))
+    assert not undeclared
+
+
+@pytest.mark.parametrize(
+    ("platform", "output", "expected"),
+    [
+        ("linux", b"disk 0 0 usb\n", "slow"),
+        ("linux", b"crypt 0 0 \npart 0 0 nvme\ndisk 0 0 nvme\n", "fast"),
+        ("darwin", plistlib.dumps({"SolidState": True}), "fast"),
+        ("win32", b'{"bus":"USB","media":"SSD"}', "slow"),
+        ("win32", b'{"bus":"SATA","media":"SSD"}', "fast"),
+    ],
+)
+def test_2082_drive_type_reads_platform_volume(
+    tmp_path, monkeypatch, platform, output, expected
+):
+    monkeypatch.setattr(sys, "platform", platform)
+    monkeypatch.setattr(Path, "drive", property(lambda _: "C:"))
+    monkeypatch.setattr(storage_placement, "windows_remote_drive", lambda _: False)
+    monkeypatch.setattr(
+        drives,
+        "command_bytes",
+        lambda *argv: b"/dev/test ext4\n" if argv[0] == "findmnt" else output,
+    )
+    assert drives.drive_speed(tmp_path) == expected
+
+
+@pytest.mark.skipif(os.name == "nt", reason="Linux mount table uses POSIX paths")
+def test_2082_network_mount_does_not_need_block_probe(tmp_path, monkeypatch):
+    mount = tmp_path / "nfs"
+    mount.mkdir()
+    monkeypatch.setattr(sys, "platform", "linux")
+    real_read = Path.read_text
+
+    def mountinfo(path, *args, **kwargs):
+        if str(path) == "/proc/self/mountinfo":
+            return f"1 0 0:1 / {mount.as_posix()} rw - nfs server:/path rw\n"
+        return real_read(path, *args, **kwargs)
+
+    monkeypatch.setattr(Path, "read_text", mountinfo)
+    assert drives.drive_speed(mount) == "slow"
+
+
+def test_2082_cloud_sync_folder_is_not_a_confirmed_local_or_slow_volume(tmp_path):
+    folder = tmp_path / "OneDrive"
+    folder.mkdir()
+    assert drives.drive_speed(folder) == "unknown"
