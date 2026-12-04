@@ -1,9 +1,17 @@
 <script lang="ts">
   import { ScanLine, Smartphone } from "@lucide/svelte";
+  import type { GenomeFile, Person } from "../../library.ts";
   import { accessText, type DesktopAccessPage } from "./text.ts";
+  import { libraryViewerEntry, viewerFormat, type OpenViewer } from "./viewer.ts";
 
-  let { page, demo }: { page: DesktopAccessPage; demo: boolean } = $props();
+  let { page, people, unassigned, open }: {
+    page: DesktopAccessPage; people: Person[]; unassigned: GenomeFile[]; open?: OpenViewer;
+  } = $props();
   const { viewer, phone } = accessText;
+  const tracks = $derived([
+    ...people.flatMap((person) => person.files.map((file) => ({ file, person: person.name }))),
+    ...unassigned.map((file) => ({ file, person: undefined })),
+  ].filter(({ file }) => file.status !== "being_made" && viewerFormat(file.name)));
 </script>
 
 <div class="access-page">
@@ -13,11 +21,30 @@
         <h1>{viewer.title}</h1>
         <p>{viewer.intro}</p>
       </div>
-      {#if !demo}
-        <a class="primary" href="/viewer?from=next"><ScanLine size={17} aria-hidden="true" />{viewer.open}</a>
+      {#if open}
+        <a class="quiet" href="/viewer?from=next">{viewer.choose}</a>
       {/if}
     </header>
-    <p>{demo ? viewer.demo : viewer.data}</p>
+    <p>{open ? viewer.data : viewer.demo}</p>
+    {#if open}
+      <section aria-labelledby="viewer-tracks">
+        <h2 id="viewer-tracks">{viewer.tracks}</h2>
+        {#if tracks.length}
+          <ul class="sheet track-list">
+            {#each tracks as { file, person } (file.id)}
+              <li>
+                <button type="button" class="track-choice" aria-label={viewer.viewFile(file.name)}
+                  onclick={(event) => open?.(libraryViewerEntry(file, person), event.currentTarget)}>
+                  <ScanLine size={16} aria-hidden="true" />
+                  <span class="filename">{file.name}</span>
+                  {#if person}<small>{person}</small>{/if}
+                </button>
+              </li>
+            {/each}
+          </ul>
+        {:else}<p>{viewer.noTracks}</p>{/if}
+      </section>
+    {/if}
     <section class="sheet access-notes" aria-labelledby="viewer-read">
       <h2 id="viewer-read">{viewer.readTitle}</h2>
       <p>{viewer.read}</p>
@@ -56,4 +83,11 @@
   .access-notes p + p { margin-top: 8px; }
   ul { padding-inline-start: 20px; }
   li + li { margin-top: 8px; }
+  .track-list { list-style: none; padding: 0; margin: 0; }
+  .track-list li + li { margin: 0; border-top: 1px solid var(--c-border); }
+  .track-choice { display: flex; align-items: baseline; gap: 6px 10px; flex-wrap: wrap; width: 100%; padding: 9px 12px; color: inherit; background: none; border: 0; text-align: start; cursor: pointer; }
+  .track-choice :global(svg) { align-self: center; flex: none; }
+  .track-choice:hover { background: var(--c-surface-2); }
+  .track-choice:focus-visible { outline-offset: -2px; }
+  .track-choice small { margin-inline-start: auto; color: var(--c-text-2); }
 </style>

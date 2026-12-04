@@ -14,6 +14,14 @@ export function assetRoutes(context: RequestHandlerContext) {
     const nextRoot = context.distRoot ? path.join(context.distRoot, "next") : undefined;
     const nextIndex = nextRoot && path.join(nextRoot, "index.html");
     const classic: RouteHandler = (response, headOnly) => serveIndex(path.join(context.webRoot, "index.html"), indexToken(context), response, headOnly, devReloadId);
+    const viewer = (response: ServerResponse, headOnly: boolean, token?: string) => {
+        // CRAM's bundled decoder uses WASM; network access stays same-origin only.
+        response.setHeader("content-security-policy", contentSecurityPolicy
+            .replace("script-src 'self'", "script-src 'self' 'wasm-unsafe-eval'")
+            .replace("frame-ancestors 'none'", "frame-ancestors 'self'")
+            .replace(/connect-src[^;]+/, "connect-src 'self'"));
+        return serveIndex(path.join(context.distRoot, "web", "viewer.html"), token, response, headOnly);
+    };
     const staticRoutes: Record<string, RouteHandler> = {
         "/": async (response, headOnly) => {
             if (nextIndex && context.manifest?.id === "wgs-extract" && (await fileInfo(nextIndex))?.isFile() && (context.uiOverride ?? await savedAppUI()) === "next") {
@@ -28,14 +36,8 @@ export function assetRoutes(context: RequestHandlerContext) {
         "/favicon.ico": (response, headOnly) => serveBundleFavicon(response, headOnly, context.bundleRoot),
         "/client/app.js": (response, headOnly) => staticFile(path.join(context.distRoot, "web", "src", "client", "app.js"), "text/javascript; charset=utf-8", response, headOnly),
         "/styles.css": (response, headOnly) => staticFile(path.join(context.webRoot, "styles.css"), "text/css; charset=utf-8", response, headOnly),
-        "/viewer": (response, headOnly) => {
-            // CRAM's bundled decoder uses WASM; network access stays same-origin only.
-            response.setHeader("content-security-policy", contentSecurityPolicy
-                .replace("script-src 'self'", "script-src 'self' 'wasm-unsafe-eval'")
-                .replace("frame-ancestors 'none'", "frame-ancestors 'self'")
-                .replace(/connect-src[^;]+/, "connect-src 'self'"));
-            return serveIndex(path.join(context.distRoot, "web", "viewer.html"), indexToken(context), response, headOnly);
-        },
+        "/viewer": (response, headOnly) => viewer(response, headOnly, indexToken(context)),
+        "/viewer/context": (response, headOnly) => viewer(response, headOnly),
         "/viewer.css": (response, headOnly) => staticFile(path.join(context.distRoot, "web", "viewer.css"), "text/css; charset=utf-8", response, headOnly),
     };
 

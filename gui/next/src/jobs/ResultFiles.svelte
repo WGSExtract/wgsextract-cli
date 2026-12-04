@@ -1,13 +1,15 @@
 <script lang="ts">
   import { FolderOpen } from "@lucide/svelte";
   import { exportDestination } from "../guided/export-destinations.ts";
+  import ViewerButton from "../routes/access/ViewerButton.svelte";
+  import { viewerFormat, type OpenViewer } from "../routes/access/viewer.ts";
   import { JobRequestError, type Job, type JobsApi, type SavedOutput } from "./api.ts";
   import { bytes } from "./format.ts";
   import { listedFile, resultError } from "./result-details.ts";
   import { jobsText as text } from "./text.ts";
 
-  let { job, api, demo, source = $bindable() }: {
-    job: Job; api: JobsApi; demo: boolean; source?: string;
+  let { job, api, demo, openViewer, source = $bindable() }: {
+    job: Job; api: JobsApi; demo: boolean; openViewer?: OpenViewer; source?: string;
   } = $props();
   const recorded = $derived((job.result?.outputs ?? []).map(listedFile));
   let checked = $state<SavedOutput[]>();
@@ -71,6 +73,9 @@
             {/if}
           </div>
           {#if typeof file.size_bytes === "number"}<span class="job-muted">{bytes(file.size_bytes)}</span>{/if}
+          {#if openViewer && file.outputIndex !== undefined && file.state !== "not_saved" && viewerFormat(file.name)}
+            <ViewerButton entry={{ source: "result", jobId: job.id, outputIndex: file.outputIndex, name: file.name }} open={openViewer} />
+          {/if}
           {#if file.state === "available"}
             <button type="button" class="job-button" disabled={revealing !== undefined} onclick={() => reveal(file)}
               aria-label={`Show ${file.name} in folder`}><FolderOpen size={15} aria-hidden="true" /> Show in folder</button>

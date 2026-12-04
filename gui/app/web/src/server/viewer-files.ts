@@ -100,7 +100,8 @@ interface Grant {
     token: string;
     rootKey: string;
     touched: number;
-    files: Map<string, { path: string; device: number; inode: number; size: number; modified: number; guarded: boolean }>;
+    files: Map<string, { path: string; device: number; inode: number; size: number; modified: number; reference: boolean }>;
+    trackPath: typeof localViewerPath;
     rsidIndex?: ViewerRsidIndex;
 }
 
@@ -116,27 +117,27 @@ export class ViewerFiles {
 
     constructor(private readonly onRead?: (read: ViewerByteRead) => void) {}
 
-    async grant(files: string[], roots: string[], rootKey: string, unguardedFiles: string[] = [], rsidIndex?: ViewerRsidIndex) {
+    async grant(files: string[], roots: string[], rootKey: string, trackFiles: string[] = [], rsidIndex?: ViewerRsidIndex, trackPath = localViewerPath) {
         this.expire();
         const id = randomBytes(24).toString("base64url");
         const token = randomBytes(32).toString("base64url");
         const entries: Grant["files"] = new Map();
         const urls = new Map<string, string>();
-        const grantList: Array<{ file: string; guarded: boolean }> = [
-            ...[...new Set(files)].map((file) => ({ file, guarded: true })),
-            ...[...new Set(unguardedFiles)].filter((file) => !files.includes(file)).map((file) => ({ file, guarded: false })),
+        const grantList = [
+            ...[...new Set(files)].map((file) => ({ file, reference: true })),
+            ...[...new Set(trackFiles)].filter((file) => !files.includes(file)).map((file) => ({ file, reference: false })),
         ];
-        for (const { file, guarded } of grantList) {
-            const canonical = guarded ? await guardedViewerPath(file, roots) : await localViewerPath(file);
+        for (const { file, reference } of grantList) {
+            const canonical = reference ? await guardedViewerPath(file, roots) : await trackPath(file);
             const info = await stat(canonical);
             const fileID = randomBytes(24).toString("base64url");
-            entries.set(fileID, { path: file, device: info.dev, inode: info.ino, size: info.size, modified: info.mtimeMs, guarded });
+            entries.set(fileID, { path: file, device: info.dev, inode: info.ino, size: info.size, modified: info.mtimeMs, reference });
             urls.set(file, `/viewer-data/${id}/${fileID}`);
         }
         for (const stale of [...this.sessions.keys()].slice(0, Math.max(0, this.sessions.size - maximumSessions + 1))) {
             this.sessions.delete(stale);
         }
-        this.sessions.set(id, { token, rootKey, touched: Date.now(), files: entries, ...(rsidIndex ? { rsidIndex } : {}) });
+        this.sessions.set(id, { token, rootKey, touched: Date.now(), files: entries, trackPath, ...(rsidIndex ? { rsidIndex } : {}) });
         return { id, headers: { [viewerTokenHeader]: token }, urls };
     }
 
@@ -168,7 +169,7 @@ export class ViewerFiles {
             throw new HttpError(405, "Viewer files are read-only.");
         }
         // Recheck after configuration changes and pin the opened inode before streaming.
-        const canonical = file.guarded ? await guardedViewerPath(file.path, roots) : await localViewerPath(file.path);
+        const canonical = file.reference ? await guardedViewerPath(file.path, roots) : await grant.trackPath(file.path);
         const handle = await open(canonical, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
         try {
             const info = await handle.stat();

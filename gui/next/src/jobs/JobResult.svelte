@@ -13,10 +13,12 @@
   import { moveOp, verifyOp } from "../guided/verification.ts";
   import type { GenomeFile, Person } from "../library.ts";
   import { readerHref } from "../tools/catalog.ts";
+  import type { OpenViewer } from "../routes/access/viewer.ts";
 
-  let { id, api, store, people, inventory, demo, onConversionChanged, onNewExport }: {
+  let { id, api, store, people, inventory, demo, onConversionChanged, onNewExport, openViewer }: {
     id: string; api: JobsApi; store: JobsStore; people: Person[]; inventory: GenomeFile[]; demo: boolean;
     onConversionChanged: (id: string) => void; onNewExport: (job: Job, source?: string, person?: Person) => void;
+    openViewer?: OpenViewer;
   } = $props();
   let job = $state<Job>();
   let error = $state<"missing" | "other">();
@@ -120,7 +122,7 @@
       <p class="job-muted" role="status">Results appear here when the job finishes.</p>
     {:else if job.result}
       {#if savedReader}<p><a class="job-button" href={savedReader}>Open saved tool result</a></p>{/if}
-      <ResultFiles {job} {api} {demo} bind:source />
+      <ResultFiles {job} {api} {demo} {openViewer} bind:source />
       {#if job.result.warnings?.length}
         <section class="job-section">
           <h2>{text.warnings}</h2>

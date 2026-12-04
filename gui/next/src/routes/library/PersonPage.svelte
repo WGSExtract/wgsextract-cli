@@ -14,10 +14,12 @@
   import { addHref, canMakeDna, derivedFiles, jobFor } from "./model.ts";
   import PersonAction from "./PersonAction.svelte";
   import PersonAncestry from "./PersonAncestry.svelte";
+  import ViewerButton from "../access/ViewerButton.svelte";
+  import { libraryViewerEntry, viewerFormat, type OpenViewer } from "../access/viewer.ts";
 
-  let { person, inventory, jobs, progress, unlist, review, edit, installed, historyRevision }: {
+  let { person, inventory, jobs, progress, unlist, review, edit, installed, historyRevision, openViewer }: {
     person: Person; inventory: GenomeFile[]; jobs: ReadonlyMap<string, Job>; progress: Record<string, JobUpdate>;
-    unlist?: (file: GenomeFile) => void; review: (files: GenomeFile[]) => void; edit?: () => void;
+    unlist?: (file: GenomeFile) => void; review: (files: GenomeFile[]) => void; edit?: () => void; openViewer?: OpenViewer;
     installed: boolean; historyRevision: string;
   } = $props();
   const sources = $derived(person.files.filter((file) => file.status === "ready" && file.path && localPath(file.path) && ancestrySource(file.path)));
@@ -30,7 +32,8 @@
     return format ? [{ file, job, format }] : [];
   }));
   const savedPaths = $derived(new SvelteSet(savedConversions.flatMap(({ job }) => (job.result?.outputs ?? []).map(({ path }) => path))));
-  const results = $derived(derivedFiles(person, inventory).filter((file) => !file.path || !savedPaths.has(file.path)));
+  const derivedOutputs = $derived(derivedFiles(person, inventory));
+  const results = $derived(derivedOutputs.filter((file) => !file.path || !savedPaths.has(file.path)));
   const fileNames = $derived(new Map(person.files.map((file) => [file.id, file.name])));
   const kinds = $derived(new Set(person.files.map((file) => file.tag)));
   const sourceTypes = $derived([
@@ -85,7 +88,7 @@
     {#if edit && person.files.length}<a href={addHref(person.id)}>{text.addFor(person.name)}</a>{/if}
   </div>
   {#if person.files.length}
-    <GenomeTable people={[person]} {inventory} {jobs} {progress} {review} {unlist} sourcesOnly />
+    <GenomeTable people={[person]} {inventory} {jobs} {progress} {review} {unlist} {openViewer} sourcesOnly />
   {:else}
     <p class="person-empty">{text.personNoFiles}</p>
   {/if}
@@ -96,15 +99,25 @@
     {#if results.length || failed.length || savedConversions.length}
       <ul class="derived-list">
         {#each savedConversions as { file, job, format } (job.id)}
+          {@const viewerFile = openViewer && derivedOutputs.find((output) => output.job === job.id && output.status !== "being_made"
+            && viewerFormat(output.name) && job.result?.outputs?.some(({ path }) => path === output.path))}
           <li>
             <div><strong>{format.label} conversion</strong><small>From {file.name}{job.finished ? ` · ${time(job.finished, true)}` : ""}</small></div>
-            <a href={jobHref(job.id)}>{text.viewResult}<ChevronRight size={14} aria-hidden="true" /></a>
+            <div class="derived-actions">
+              {#if openViewer && viewerFile}<ViewerButton entry={libraryViewerEntry(viewerFile, person.name)} open={openViewer} />{/if}
+              <a href={jobHref(job.id)}>{text.viewResult}<ChevronRight size={14} aria-hidden="true" /></a>
+            </div>
           </li>
         {/each}
         {#each results as file (file.id)}
           <li>
             <div><strong class="filename">{file.name}</strong><small>{text.derivedFrom((file.source_ids ?? []).map((source) => fileNames.get(source)).filter(Boolean).join(", "))}</small></div>
-            {#if file.job}<a href={jobHref(file.job)}>{text.viewResult}<ChevronRight size={14} aria-hidden="true" /></a>{/if}
+            <div class="derived-actions">
+              {#if openViewer && file.status !== "being_made" && viewerFormat(file.name)}
+                <ViewerButton entry={libraryViewerEntry(file, person.name)} open={openViewer} />
+              {/if}
+              {#if file.job}<a href={jobHref(file.job)}>{text.viewResult}<ChevronRight size={14} aria-hidden="true" /></a>{/if}
+            </div>
           </li>
         {/each}
         {#each failed as { file, job } (file.id)}
@@ -160,6 +173,7 @@
   .derived-list li { display: flex; align-items: center; gap: 10px; justify-content: space-between; padding: 10px 14px; }
   .derived-list li + li { border-top: 1px solid var(--c-border); }
   .derived-list small { display: block; color: var(--c-text-3); }
+  .derived-actions { display: flex; flex-wrap: wrap; justify-content: end; gap: 6px; }
   .person-options { background: var(--c-surface); border: 1px solid var(--c-border); border-radius: var(--v2-r-lg); }
   .person-options a { display: grid; grid-template-columns: auto 1fr auto; align-items: center; gap: 8px; padding: 10px 12px; text-decoration: none; font-size: 13px; font-weight: 600; }
   .person-options a + a { border-top: 1px solid var(--c-border); }
