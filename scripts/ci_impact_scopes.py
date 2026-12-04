@@ -169,6 +169,24 @@ def module_contract_tests(
     }
 
 
+def symbol_candidates(
+    shared: Iterable[str],
+    module_users: Mapping[str, Iterable[str]],
+    scopes: Mapping[str, ChangedScopes],
+    tests: Iterable[str],
+    declarations: Mapping[str, Iterable[str]],
+    symbol_module_users: Mapping[str, Iterable[str]],
+) -> list[str]:
+    selected = set(shared)
+    universe = set(tests)
+    for path, users in module_users.items():
+        selected.update(symbol_module_users.get(path, users))
+    for path, changed in scopes.items():
+        if path.startswith("src/") and changed.functions and not changed.initialization:
+            selected.update(module_contract_tests(path, universe, declarations))
+    return sorted(selected & universe)
+
+
 def shadow_candidates(
     shared: Iterable[str],
     module_users: Mapping[str, Iterable[str]],
@@ -184,29 +202,33 @@ def shadow_candidates(
     ``shared`` includes the function, caller, fixture, resource and universal
     rules. Missing AST evidence retains that path's original module rule.
     """
+    shared = set(shared)
     decisive = set(shared)
     tight = set(decisive)
-    symbol = set(decisive)
-    widely_called = set(widely_called_shared or ())
     universe = set(tests)
     for path, users in module_users.items():
         candidates = set(users)
         decisive.update(candidates)
         if path not in scopes or scopes[path].initialization:
             tight.update(candidates)
-        if symbol_module_users is not None:
-            scoped = set(symbol_module_users.get(path, candidates))
-            symbol.update(scoped)
-            widely_called.update(scoped)
     for path, changed in scopes.items():
         if path.startswith("src/") and changed.functions and not changed.initialization:
-            contracts = module_contract_tests(path, universe, declarations)
-            tight.update(contracts)
-            symbol.update(contracts)
-            widely_called.update(contracts)
-    variants = {"decisive": decisive, "tight": tight}
+            tight.update(module_contract_tests(path, universe, declarations))
+    variants = {
+        "decisive": sorted(decisive & universe),
+        "tight": sorted(tight & universe),
+    }
     if symbol_module_users is not None:
-        variants["symbol"] = symbol
+        variants["symbol"] = symbol_candidates(
+            shared, module_users, scopes, universe, declarations, symbol_module_users
+        )
         if widely_called_shared is not None:
-            variants["widely_called"] = widely_called
-    return {name: sorted(targets & universe) for name, targets in variants.items()}
+            variants["widely_called"] = symbol_candidates(
+                widely_called_shared,
+                module_users,
+                scopes,
+                universe,
+                declarations,
+                symbol_module_users,
+            )
+    return variants

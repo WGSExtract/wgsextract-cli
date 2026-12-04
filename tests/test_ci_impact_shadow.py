@@ -13,6 +13,7 @@ from pathlib import Path
 
 import pytest
 
+from scripts.ci_impact_backstop import verified_omission
 from scripts.ci_impact_observations import SCHEMA
 from scripts.ci_impact_results import file_results
 
@@ -36,6 +37,7 @@ def _stage_impact_scripts(root: Path) -> None:
         "ci_impact_import_smoke",
         "ci_impact_lines",
         "ci_impact_observations",
+        "ci_impact_receipt",
         "ci_impact_results",
         "ci_impact_scopes",
         "ci_impact_shadow",
@@ -224,6 +226,75 @@ def _run(root: Path, *args: str) -> str:
 
 def _impact_script(root: Path, name: str, *args: str) -> str:
     return _run(root, "-m", f"scripts.ci_impact_{name}", *args)
+
+
+@pytest.mark.parametrize("decision", ["symbol", "missing", "corrupt"])
+def test_1929_nightly_can_attribute_only_enforced_omissions(
+    tmp_path: Path, decision: str
+) -> None:
+    _git(tmp_path, "init", "-b", "main")
+    _git(tmp_path, "config", "user.email", "test@example.test")
+    _git(tmp_path, "config", "user.name", "Test")
+    _git(tmp_path, "config", "commit.gpgsign", "false")
+    kept, omitted = "tests/test_kept.py", "tests/test_omitted.py"
+    (tmp_path / "tests").mkdir()
+    for test in (kept, omitted):
+        (tmp_path / test).write_text("def test_case(): pass\n", encoding="utf-8")
+    _git(tmp_path, "add", ".")
+    _git(tmp_path, "commit", "-m", "Base")
+    _git(tmp_path, "switch", "-c", "pr")
+    _git(tmp_path, "commit", "--allow-empty", "-m", "Head")
+    _git(tmp_path, "switch", "main")
+    _git(tmp_path, "merge", "--no-ff", "-m", "Synthetic PR tree", "pr")
+    _stage_impact_scripts(tmp_path)
+    (tmp_path / "out").mkdir()
+    _run(
+        tmp_path,
+        "-m",
+        "pytest",
+        "-q",
+        "--basetemp=out/pytest",
+        "--junitxml=out/pytest.xml",
+        kept,
+    )
+    if decision != "missing":
+        (tmp_path / "out/gate.json").write_text(
+            json.dumps({"mode": "symbol", "selection": [kept]})
+            if decision == "symbol"
+            else '{"mode":"symbol",',
+            encoding="utf-8",
+        )
+    _impact_script(
+        tmp_path,
+        "receipt",
+        "--legacy",
+        "all",
+        "--gate-decision",
+        "out/gate.json",
+        "--junit",
+        "out/pytest.xml",
+        "--summary",
+        "out/summary.md",
+        "--output",
+        "out/receipt.json",
+        "--outcome",
+        "success",
+        "--run-id",
+        "321",
+        "--attempt",
+        "1",
+    )
+    receipt = json.loads((tmp_path / "out/receipt.json").read_text(encoding="utf-8"))
+    assert receipt["actual_results"][kept]["passed"] == 1
+    assert omitted not in receipt["actual_results"]
+    assert "variants" not in receipt
+    tree = _git(tmp_path, "rev-parse", "HEAD^{tree}")
+    head = _git(tmp_path, "rev-parse", "pr")
+    assert verified_omission(receipt, tree, head, omitted, 321) == (
+        decision == "symbol"
+    )
+    assert not verified_omission(receipt, tree, head, kept, 321)
+    assert not verified_omission(receipt, "different-tree", head, omitted, 321)
 
 
 @pytest.fixture(scope="module")
