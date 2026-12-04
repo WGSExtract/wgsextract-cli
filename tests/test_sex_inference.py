@@ -317,31 +317,55 @@ def test_2105_reference_dependent_cram_is_screened_with_the_library_fasta(
         assert not index.exists()
 
 
-def test_2105_selected_cohort_sample_cannot_bypass_a_declaration(
+@pytest.mark.parametrize("file_declared", [False, True])
+def test_2105_trio_y_gate_only_honors_the_files_own_declaration(
     tmp_path: Path,
     native_tables: Path,
+    file_declared: bool,
 ) -> None:
-    plain = tmp_path / "cohort.vcf"
+    folder = tmp_path / "mother"
+    folder.mkdir()
+    plain = folder / "trio.vcf"
     plain.write_text(
         "##fileformat=VCFv4.2\n##contig=<ID=chrY,length=57227415>\n"
         '##FORMAT=<ID=GT,Number=1,Type=String,Description="Genotype">\n'
         '##FORMAT=<ID=DP,Number=1,Type=Integer,Description="Depth">\n'
-        "#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\tFORMAT\tOTHER\tSELECTED\n"
+        "#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\tFORMAT\tMOM\tDAD\tCHILD\n"
         + "".join(
-            f"chrY\t{pos}\t.\tA\tG\t50\tPASS\t.\tGT:DP\t.:0\t{gt}:20\n"
+            f"chrY\t{pos}\t.\tA\tG\t50\tPASS\t.\tGT:DP\t.:0\t{gt}:20\t.:0\n"
             for pos, gt in ((100, 1), (110, 1), (120, 1), (130, 1), (140, 0), (150, 0))
         ),
         encoding="utf-8",
     )
     vcf = Path(bgzip_index(plain))
-    run_wgsextract("sample", "set", "--input", str(vcf), "--sex", "Female")
+    if file_declared:
+        run_wgsextract("sample", "set", "--input", str(vcf), "--sex", "Female")
+    (folder / "genome-config.toml").write_text("", encoding="utf-8")
+    run_wgsextract("sample", "set", "--workspace", str(folder), "--sex", "Female")
+    if not file_declared:
+        mother_bam = Path(
+            distributed_alignment(folder / "mother.bam", x_depth=4, y_depth=0)
+        )
+        _, mother_evidence = file_sex(mother_bam)
+        assert mother_evidence and mother_evidence.value == "Female"
     assert detect_sex(vcf).value == "Unknown"
-    params = YHaplogroupParams(input=vcf, sample="SELECTED", no_ref_inference=True)
-    blocked = y_haplogroup(params, check=False)
-    assert blocked.error and blocked.error.code == "no_y_chromosome"
-    forced = y_haplogroup(replace(params, force=True))
-    assert forced.metrics["haplogroup"] == "R1b1"
-    assert "y_sex_forced" in {warning.code for warning in forced.warnings}
+    expected_code = "no_y_chromosome" if file_declared else "y_sex_unknown"
+    index = Path(f"{vcf}.tbi")
+    saved_index = index.rename(index.with_suffix(".saved"))
+    diagnostic = y_lineage_diagnostic(vcf, ref=None, force=False, sample="DAD")
+    assert diagnostic and diagnostic.code == expected_code
+    assert not index.exists()
+    saved_index.rename(index)
+
+    params = YHaplogroupParams(input=vcf, sample="DAD", no_ref_inference=True)
+    if file_declared:
+        blocked = y_haplogroup(params, check=False)
+        assert blocked.error and blocked.error.code == expected_code
+        params = replace(params, force=True)
+    result = y_haplogroup(params)
+    assert result.metrics["haplogroup"] == "R1b1"
+    expected_warning = "y_sex_forced" if file_declared else "y_sex_unknown"
+    assert expected_warning in {warning.code for warning in result.warnings}
 
 
 def test_2102_y_haplogroup_unknown_warns_and_force_respects_explicit_opt_in(

@@ -24,9 +24,9 @@ or creating an index for this check. When depth is too low for the quick
 screen, the command samples more indexed windows. A variant-only VCF with no
 chrY records doesn't establish the absence of a Y chromosome. A supported
 female call stops the run (`no_y_chromosome`); an inconclusive call warns and
-continues. An input-level declaration still applies when `--sample` selects a
-column from a multi-sample variant file. The screen does not infer a sex fact
-from mixed-sample data.
+continues. For a multi-sample variant file, the gate ignores folder-wide
+declarations. A declaration on the file itself still applies when `--sample`
+selects a column. The screen does not infer a sex fact from mixed-sample data.
 Use `--force` only if you have evidence of a Y chromosome that this screen
 missed. It does not change the recorded sample fact.
 

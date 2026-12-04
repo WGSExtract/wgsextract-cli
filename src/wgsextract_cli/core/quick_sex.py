@@ -24,6 +24,7 @@ from wgsextract_cli.core.artifact_facts import (
     header_lengths,
     header_samples,
     index_paths,
+    read_header,
 )
 from wgsextract_cli.core.dependencies import get_tool_path
 from wgsextract_cli.core.errors import WGSExtractError
@@ -51,7 +52,7 @@ _KIT_METHOD = "DNA-test kit sex-chromosome markers"
 _BASES = frozenset("ACGT")
 _GVCF_ALTS = {"<NON_REF>", "<*>"}
 _REFERENCE_ALTS = _GVCF_ALTS | {"."}
-MULTISAMPLE_REASON = "the file does not describe exactly one sample"
+MULTISAMPLE_REASON = "the file could not be confirmed to describe exactly one sample"
 
 
 @dataclass(frozen=True)
@@ -390,11 +391,26 @@ def file_sex(
 ) -> tuple[SexEvidence, SexEvidence | None]:
     """Effective and observed evidence; a declaration does not hide a detection."""
     workspace = workspace or workspace_for(path)
-    safe = workspace is not None and read_scope.may_follow(workspace.path)
-    observed = workspace.detected("sex", path) if workspace and safe else None
+    safe = (
+        workspace is not None
+        and read_scope.may_follow(workspace.path)
+        and read_scope.may_follow(path)
+    )
+    evidence = None
+    observed = None
+    if safe and is_vcf_path(path):
+        # A folder describes one person, not every column of a cohort VCF.
+        # The sample header is available without a variant index.
+        kind = "bcf" if path.suffix.casefold() == ".bcf" else "vcf"
+        header = read_header(path, kind) if path.is_file() else None
+        if not header or len(header_samples(header, kind)) != 1:
+            evidence = SexEvidence(method=MULTISAMPLE_REASON)
+    if evidence is None and workspace and safe:
+        observed = workspace.detected("sex", path)
     if observed and observed.value == "Unknown":
         observed = None
-    evidence = SexEvidence.from_fact(observed) if observed else None
+    if observed:
+        evidence = SexEvidence.from_fact(observed)
     if (
         evidence is None
         and path.suffix.lower() in {".bam", ".cram"}
@@ -421,7 +437,12 @@ def file_sex(
             method=evidence.method,
             confidence=evidence.confidence,
         )
-    declared = workspace.overrides(path).get("sex") if workspace and safe else None
-    if declared is not None:
-        return SexEvidence(declared, "declared", "high", True), evidence
+    if workspace and safe:
+        overrides = (
+            workspace.file_overrides(path)
+            if evidence.method == MULTISAMPLE_REASON
+            else workspace.overrides(path)
+        )
+        if (declared := overrides.get("sex")) is not None:
+            return SexEvidence(declared, "declared", "high", True), evidence
     return evidence, evidence
