@@ -358,6 +358,7 @@
 "columns.mygenomes.files.build.title" = "Build"  # i18n-ignore
 "columns.mygenomes.files.size.title" = "Tamanho"  # i18n-source-hash:b7152342
 "columns.mygenomes.files.folder.title" = "Pasta"  # i18n-source-hash:30baa249
+"controls.mygenomes.mygenomes_entry_files.hideRows.label" = "Ocultar arquivos gerados"  # i18n-source-hash:c683aca4
 "actions.mygenomes.mygenomes-select-singlet.title" = "Selecionar"  # i18n-source-hash:85982229
 "actions.mygenomes.mygenomes-select-singlet.tooltip" = "Trabalhar nesta pessoa: o arquivo preenche os campos de microarray, e o nome aparece acima de Básico / Avançado."  # i18n-source-hash:798d300f
 "actions.mygenomes.mygenomes-set-default.title" = "Usar como padrão"  # i18n-source-hash:1f023f71

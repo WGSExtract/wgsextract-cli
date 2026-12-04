@@ -358,6 +358,7 @@
 "columns.mygenomes.files.build.title" = "Build"  # i18n-ignore
 "columns.mygenomes.files.size.title" = "Größe"  # i18n-source-hash:b7152342
 "columns.mygenomes.files.folder.title" = "Ordner"  # i18n-source-hash:30baa249
+"controls.mygenomes.mygenomes_entry_files.hideRows.label" = "Erzeugte Dateien ausblenden"  # i18n-source-hash:c683aca4
 "actions.mygenomes.mygenomes-select-singlet.title" = "Auswählen"  # i18n-source-hash:85982229
 "actions.mygenomes.mygenomes-select-singlet.tooltip" = "Mit dieser Person arbeiten: Die Datei wird in die Microarray-Eingabefelder eingetragen, und der Name erscheint über Einfach / Erweitert."  # i18n-source-hash:798d300f
 "actions.mygenomes.mygenomes-set-default.title" = "Als Standard verwenden"  # i18n-source-hash:1f023f71

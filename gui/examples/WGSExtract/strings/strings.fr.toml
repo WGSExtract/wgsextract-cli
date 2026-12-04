@@ -358,6 +358,7 @@
 "columns.mygenomes.files.build.title" = "Build"  # i18n-ignore
 "columns.mygenomes.files.size.title" = "Taille"  # i18n-source-hash:b7152342
 "columns.mygenomes.files.folder.title" = "Dossier"  # i18n-source-hash:30baa249
+"controls.mygenomes.mygenomes_entry_files.hideRows.label" = "Masquer les fichiers générés"  # i18n-source-hash:c683aca4
 "actions.mygenomes.mygenomes-select-singlet.title" = "Sélectionner"  # i18n-source-hash:85982229
 "actions.mygenomes.mygenomes-select-singlet.tooltip" = "Travailler sur cette personne : le fichier remplit les champs de puce, et son nom s’affiche au-dessus de Basique / Avancé."  # i18n-source-hash:798d300f
 "actions.mygenomes.mygenomes-set-default.title" = "Utiliser par défaut"  # i18n-source-hash:1f023f71

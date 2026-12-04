@@ -359,6 +359,7 @@
 "columns.mygenomes.files.build.title" = "Build"
 "columns.mygenomes.files.size.title" = "Size"
 "columns.mygenomes.files.folder.title" = "Folder"
+"controls.mygenomes.mygenomes_entry_files.hideRows.label" = "Hide generated files"
 "actions.mygenomes.mygenomes-select-singlet.title" = "Select"
 "actions.mygenomes.mygenomes-select-singlet.tooltip" = "Work on this tester: the file fills in the microarray input fields, and the tester's name shows above Basic / Advanced."
 "actions.mygenomes.mygenomes-set-default.title" = "Use by default"

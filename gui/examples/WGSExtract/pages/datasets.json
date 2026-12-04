@@ -256,6 +256,13 @@
           "label": "controls.mygenomes.mygenomes_entry_files.label",
           "kind": "libraryList",
           "tooltip": "controls.mygenomes.mygenomes_entry_files.tooltip",
+          "hideRows": {
+            "label": "controls.mygenomes.mygenomes_entry_files.hideRows.label",
+            "tags": [
+              "generated"
+            ],
+            "checked": false
+          },
           "dataSource": {
             "path": "scripts/run-wgsextract.sh",
             "arguments": [

@@ -76,6 +76,10 @@ test("an entry's files show lab originals and defaults, and singlets name their 
     ]);
     assert.deepEqual([rows[0].values.kind, rows[0].values.folder, rows[0].values.entry], ["BAM/CRAM", "/lab", "AB12345"]);
     assert.deepEqual(facts.map((fact) => fact.label), ["Entry", "Sample ID", "Build", "Files", "Folder"]);
+    // "Hide generated files", beside the keyword filter, starts unchecked and hides the generated rows when checked.
+    const hide = control("mygenomes_entry_files").hideRows;
+    assert.deepEqual([hide.tags, hide.checked], [["generated"], false]);
+    assert.deepEqual(rows.filter((row) => !row.tags.some((t) => hide.tags.includes(t.id))).map((row) => row.title), ["AB12345.bam"]);
     assert.deepEqual(offered("mygenomes_entry_files", rows), {
         "/lab/AB12345.bam": ["mygenomes-set-default", "mygenomes-remove-file"],
         "/lib/AB12345/AB12345_chrY.vcf": ["mygenomes-set-default", "mygenomes-remove-file"],
