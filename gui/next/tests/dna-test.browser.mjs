@@ -41,9 +41,9 @@ test("DNA-test restores a non-first library source and submitted formats after n
   await page.goto(`${url}/next/#dna-test/${person.id}`);
   await page.getByRole("heading", { name: `DNA-test files for ${person.name}` }).waitFor();
   assert.equal(await page.getByRole("textbox", { name: "Local file path" }).count(), 0);
-  const source = page.getByRole("combobox", { name: "Made from" });
-  assert.equal(await source.locator('option[value=""]').count(), 0);
-  await source.selectOption(path);
+  const source = page.getByRole("region", { name: "Source file" });
+  await source.getByText("Change source", { exact: true }).click();
+  await source.getByRole("radio", { name: /second-source/ }).check();
   await more.click();
   const depth = page.getByLabel("Minimum depth");
   await depth.fill("10");
@@ -54,8 +54,10 @@ test("DNA-test restores a non-first library source and submitted formats after n
   assert.equal(await run.isDisabled(), true);
   await page.getByRole("checkbox", { name: /23andMe/ }).check();
   const preview = page.getByRole("region", { name: "Output preview" });
-  await preview.getByText("23andMe · v5").waitFor();
+  await preview.getByText(/23andMe · v5/).waitFor();
   await preview.getByText(/CombinedKit v5/).waitFor();
+  await preview.getByText("2 kit files", { exact: true }).waitFor();
+  await preview.getByText(/Time: Unknown/).waitFor();
   await mkdir(output, { recursive: true });
   for (const theme of ["light", "dark"]) {
     await page.emulateMedia({ colorScheme: theme });
@@ -77,8 +79,8 @@ test("DNA-test restores a non-first library source and submitted formats after n
   await page.getByRole("link", { name: person.name, exact: true }).filter({ visible: true }).last().click();
   await page.getByRole("link", { name: "DNA-test files", exact: true }).click();
   assert.equal(await jobLink.getAttribute("href"), `#jobs/${job.id}`);
-  assert.equal(await source.inputValue(), path);
-  assert.deepEqual(await preview.locator("li").allTextContents(), ["23andMe · v5"]);
+  await source.getByText("second-source.vcf.bgz", { exact: true }).waitFor();
+  await preview.getByText("23andMe · v5 · CombinedKit v5").waitFor();
   await page.goto(`${url}/next/#dna-test/not-in-library`);
   await page.getByText("This person isn’t available in the library.").waitFor();
   assert.equal(await customPath.count(), 0);
@@ -110,7 +112,33 @@ test("DNA-test can start a new export after a failed manual submission, but not 
   assert.equal(await input.inputValue(), "/data/manual.vcf.bgz");
   release();
   await restart.click();
-  assert.equal(await page.getByRole("button", { name: "Make the files" }).isEnabled(), true);
+  await page.getByRole("button", { name: "Make the files" }).and(page.locator(":enabled")).waitFor();
+});
+
+test("#1992: the DNA-test action stays in view and directs blocked estimates to the local repair", { timeout: 30_000 }, async (t) => {
+  const url = await startPreview(t, ["--mock-guided"]);
+  const page = await openPage(t);
+  await page.setViewportSize({ width: 1100, height: 620 });
+  const input = "/data/unindexed.bam";
+  await page.route("**/v1/estimate", (route) => route.fulfill({ json: {
+    ready: false, diagnostics: [{ code: "index_missing", message: "No usable index.", repair_op: "bam/index", path: input }],
+  } }));
+
+  await page.goto(`${url}/next/#dna-test`);
+  await page.getByRole("textbox", { name: "Made from" }).fill(input);
+  const repair = page.getByRole("link", { name: "Open index repair" });
+  await repair.waitFor();
+  const run = page.getByRole("button", { name: "Make the files" });
+  assert.equal(await run.isDisabled(), true);
+  const main = page.getByRole("main");
+  await main.evaluate((element) => { element.scrollTop = 0; });
+  const before = await run.boundingBox();
+  await main.evaluate((element) => { element.scrollTop = element.scrollHeight; });
+  const after = await run.boundingBox();
+  assert.ok(before.y + before.height <= 620 && Math.abs(before.y - after.y) <= 1);
+  await repair.click();
+  await page.waitForURL(/#tools\/sort-index\?op=bam%2Findex/);
+  assert.equal(page.url().includes(input), false);
 });
 
 test("#1992: an unconfirmed export only resends the same job ID and settings", { timeout: 30_000 }, async (t) => {
@@ -128,6 +156,7 @@ test("#1992: an unconfirmed export only resends the same job ID and settings", {
   });
   await page.route("**/api/next/jobs/*?connect=1",
     (route) => route.fulfill({ status: 404, json: { error: { code: "unknown_job" } } }));
+  await page.route("**/v1/estimate", (route) => route.fulfill({ json: { ready: true, diagnostics: [] } }));
   await page.goto(`${url}/next/#dna-test`);
   await page.getByRole("textbox", { name: "Made from" }).fill("/data/example.vcf");
   await page.getByRole("button", { name: "Make the files" }).click();

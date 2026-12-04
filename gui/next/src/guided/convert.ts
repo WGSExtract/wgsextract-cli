@@ -11,7 +11,7 @@ export function acceptsAlignment(path: string) {
 export const conversions = [
   { op: "bam/to-cram", label: "CRAM", detail: "Same aligned reads in a compact format. Needs the exact reference to open.", for: "BAM" },
   { op: "bam/to-bam", label: "BAM", detail: "An indexed BAM with the same aligned reads.", for: "CRAM" },
-  { op: "bam/sort", label: "Sorted BAM", detail: "Rewrite and sort a BAM without changing its build.", for: "BAM" },
+  { op: "bam/sort", label: "BAM", detail: "Rewrite and sort a BAM without changing its build.", for: "BAM" },
   { op: "bam/unalign", label: "FASTQ", detail: "Export read sequences and qualities without their map positions.", for: "both" },
   { op: "bam/to-ubam", label: "Unaligned BAM", detail: "Keeps sequences and qualities in BAM and removes alignment information.", for: "both" },
   { op: "extract/bam-subset", label: "Subset reads", detail: "Keep a fraction of the aligned reads in a new BAM.", for: "both" },

@@ -99,4 +99,4 @@
     <p role="alert">{run.pathNotAllowed ? "The input or output is outside the server’s allowed folders." : "The server rejected these settings. Check the source file and options."}</p>
   {/if}
 </div>
-{#if !locked}<Preflight check={preflight} />{/if}
+{#if !locked}<Preflight check={preflight} {op} />{/if}

@@ -26,6 +26,7 @@ test("guided ancestry estimates a kit without claiming a haplogroup", { timeout:
   const source = page.getByLabel("Made from");
   await source.fill("/data/fixture.txt");
   await page.getByText("From a kit, so less exact than from a genome").waitFor();
+  await page.getByRole("region", { name: "Lineage", exact: true }).getByText("No lineage from this kit").waitFor();
   assert.equal(await page.getByRole("button", { name: /Find .*haplogroup/ }).count(), 0);
   const [submitted] = await Promise.all([
     page.waitForResponse((response) =>
@@ -39,7 +40,8 @@ test("guided ancestry estimates a kit without claiming a haplogroup", { timeout:
   await page.getByRole("cell", { name: "70%–90%" }).waitFor();
   await page.getByRole("cell", { name: "Not reported" }).waitFor();
   await page.getByText("Synthetic preview result").waitFor();
-  assert.equal(await page.getByRole("button", { name: "Regional" }).count(), 0);
+  assert.equal(await page.getByRole("radio", { name: "Regional" }).count(), 0);
+  await page.getByRole("region", { name: "Ancestry proportions", exact: true }).getByText("From a kit:").waitFor();
   await mkdir(output, { recursive: true });
   await capture(page, "ancestry-alex");
 
@@ -50,7 +52,8 @@ test("guided ancestry estimates a kit without claiming a haplogroup", { timeout:
   await page.getByRole("button", { name: "Find mtDNA haplogroup" }).waitFor();
   assert.equal(await page.getByRole("table").count(), 0);
   await page.getByRole("button", { name: "Estimate ancestry proportions" }).click();
-  await page.getByRole("button", { name: "Regional" }).click();
+  await page.getByRole("radio", { name: "Continental" }).press("ArrowRight");
+  assert.equal(await page.getByRole("radio", { name: "Regional" }).isChecked(), true);
   await page.getByRole("rowheader", { name: "component c", exact: false }).waitFor();
   await capture(page, "ancestry");
 
@@ -59,7 +62,7 @@ test("guided ancestry estimates a kit without claiming a haplogroup", { timeout:
   await page.goto(`${url}/next/#ancestry/${encodeURIComponent(assigned.id)}`);
   await page.getByRole("heading", { name: `Ancestry and lineage for ${assigned.name}` }).waitFor();
   assert.equal(await page.getByRole("textbox", { name: "Local file path" }).count(), 0);
-  assert.equal(await page.getByRole("combobox", { name: "Made from" }).locator('option[value=""]').count(), 0);
+  await page.getByText("Change source", { exact: true }).click();
   await page.getByRole("link", { name: "Use a different file" }).click();
   await page.getByRole("heading", { name: "Ancestry and lineage", exact: true }).waitFor();
   await page.goto(`${url}/next/#ancestry/not-in-library`);

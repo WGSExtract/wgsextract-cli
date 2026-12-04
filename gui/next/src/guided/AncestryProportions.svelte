@@ -1,0 +1,90 @@
+<script lang="ts">
+  import Segmented from "../components/Segmented.svelte";
+  import AncestryBar from "./AncestryBar.svelte";
+  import GuidedRun from "./GuidedRun.svelte";
+  import { ancestryColour, ancestryRows, percent } from "./ancestry.ts";
+  import type { AncestryRun } from "./ancestry-jobs.ts";
+  import { jobLink, type Parameters } from "./operations.ts";
+  import type { ResultLookup, SavedResult } from "./saved-results.svelte.ts";
+
+  let { kit, lookup, saved, metrics, params, runs }: {
+    kit: boolean; lookup: ResultLookup; saved?: SavedResult; metrics?: Record<string, unknown>;
+    params?: Parameters; runs: Map<string, AncestryRun>;
+  } = $props();
+  let level = $state<"7" | "12">("7");
+  const continental = $derived(ancestryRows(metrics ?? {}, 7));
+  const regional = $derived(ancestryRows(metrics ?? {}, 12));
+  const rows = $derived(regional.length && (level === "12" || !continental.length) ? regional : continental);
+  const evidence = $derived([
+    typeof metrics?.ancestry_sites === "number"
+      ? `${metrics.ancestry_sites.toLocaleString()} sites used${typeof metrics.ancestry_sites_available === "number"
+        ? ` of ${metrics.ancestry_sites_available.toLocaleString()} available` : ""}` : "",
+    typeof metrics?.ancestry_reference_version === "string" || typeof metrics?.ancestry_reference_version === "number"
+      ? `Reference panel version: ${metrics.ancestry_reference_version}` : "",
+    typeof metrics?.ancestry_confidence === "string" && metrics.ancestry_confidence
+      ? `Reported confidence: ${metrics.ancestry_confidence}` : "",
+  ].filter(Boolean));
+</script>
+
+<section class="guided-section" aria-labelledby="guided-proportions">
+  <div class="guided-flex ancestry-heading">
+    <h2 id="guided-proportions">Ancestry proportions</h2>
+    {#if continental.length && regional.length}
+      <Segmented label="Level of detail" options={[
+        { value: "7", label: "Continental" }, { value: "12", label: "Regional" },
+      ] as const} value={level} change={(value) => { level = value; }} />
+    {/if}
+  </div>
+  <div class="sheet">
+    <div class="ancestry-chart-pad">
+      {#if rows.length}<AncestryBar {rows} />{/if}
+      <p><strong>Not an ethnicity.</strong> These are shares of reference populations. Many people carry several components.
+        {#if kit}<strong>From a kit:</strong> it reads fewer sites than a genome, so estimates are less precise.{/if}</p>
+      {#if metrics?.synthetic_preview === true}<small>Synthetic preview result</small>{/if}
+    </div>
+    {#if rows.length}
+      <!-- svelte-ignore a11y_no_noninteractive_tabindex (Keyboard users can scroll a wide proportions table.) -->
+      <div class="table-scroll" tabindex="0" role="region" aria-label="Ancestry proportions table">
+        <table class="data-table guided-proportions">
+          <thead><tr><th>Component</th><th class="share">Share</th><th>95% interval</th></tr></thead>
+          <tbody>{#each rows as row, index (row.label)}
+            {@const color = ancestryColour(index)}
+            <tr>
+              <th scope="row"><span class="ancestry-swatch" style:background={color}></span>{row.label}</th>
+              <td class="share">{percent.format(row.share)}</td>
+              <td>
+                {#if row.interval.length === 2}
+                  {@const [lower, upper] = row.interval}
+                  <div class="ancestry-interval">
+                    <span class="interval-plot" aria-hidden="true">
+                      <span class="interval-share" style:inline-size={`${row.share * 100}%`} style:background={color}></span>
+                      <span class="interval-range" style:inset-inline-start={`${lower * 100}%`}
+                        style:inline-size={`${(upper - lower) * 100}%`}></span>
+                    </span>
+                    <span>{percent.format(lower)}–{percent.format(upper)}</span>
+                  </div>
+                {:else}
+                  Not reported
+                {/if}
+              </td>
+            </tr>
+          {/each}</tbody>
+        </table>
+      </div>
+    {/if}
+  </div>
+  {#if !rows.length}
+    <p class="guided-note">{metrics ? "No proportions reported." : lookup.state === "ready"
+      ? "No saved ancestry result matches this source." : "No ancestry result loaded for this source."}</p>
+  {/if}
+  {#if evidence.length}<p class="guided-note">{evidence.join(" · ")}</p>{/if}
+  {#if saved}
+    <p class="guided-note"><a href={jobLink(saved.id)}>View saved ancestry result</a></p>
+    <details class="lineage-run">
+      <summary>Run again</summary>
+      <GuidedRun op="qc/ancestry" {params} {runs} label="Estimate ancestry proportions again" />
+    </details>
+  {:else}
+    <GuidedRun op="qc/ancestry" {params} {runs} label="Estimate ancestry proportions" />
+  {/if}
+</section>

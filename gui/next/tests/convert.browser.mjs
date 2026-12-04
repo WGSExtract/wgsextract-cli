@@ -41,7 +41,8 @@ test("conversion preflight rechecks the chosen format and destination before ena
   });
   await page.goto(`${url}/next/#convert`);
   await page.getByRole("textbox", { name: "From", exact: true }).fill("/data/fixture.bam");
-  await page.getByText("3.5 kB", { exact: true }).waitFor();
+  await page.getByRole("status").filter({ hasText: /Output: 3\.5 kB/ }).waitFor();
+  assert.equal(await page.getByRole("radio", { name: /Subset reads/ }).isVisible(), false);
   await page.getByText("More options", { exact: true }).click();
   const versions = page.getByRole("group", { name: "CRAM version" });
   const estimate = page.waitForRequest((request) =>
@@ -50,7 +51,7 @@ test("conversion preflight rechecks the chosen format and destination before ena
   assert.equal(await versions.getByRole("radio", { name: "2.1" }).isChecked(), true);
   await estimate;
   await page.getByRole("radio", { name: /Subset reads/ }).check();
-  await page.getByText("Unknown", { exact: true }).first().waitFor();
+  await page.getByRole("status").filter({ hasText: /Output: Unknown/ }).waitFor();
   const convert = page.getByRole("button", { name: "Convert", exact: true });
   await page.getByLabel("Save under").fill("/elsewhere");
   assert.equal(await convert.isDisabled(), true);
@@ -79,7 +80,7 @@ test("guided Convert submits a subset in a separate folder and only shows the jo
   await page.goto(`${url}/next/#person/${encodeURIComponent(person.id)}`);
   await page.locator(`a[href="#convert/${encodeURIComponent(person.id)}"]`).click();
   await page.getByRole("heading", { name: `Convert ${person.name}’s BAM` }).waitFor();
-  assert.equal(await page.getByLabel("From").evaluate((control) => control.tagName), "SELECT");
+  await page.getByRole("region", { name: "Source file" }).getByText(person.files.find((file) => file.tag === "BAM").name, { exact: true }).waitFor();
   await page.getByRole("radio", { name: /^CRAM/ }).check();
   const run = page.getByRole("button", { name: "Convert", exact: true });
   await run.waitFor();
@@ -91,8 +92,10 @@ test("guided Convert submits a subset in a separate folder and only shows the jo
     await page.screenshot({ path: `${output}/convert-${theme}.png`, animations: "disabled" });
   }
 
+  await page.getByText("Change source", { exact: true }).click();
   await page.getByRole("link", { name: "Use a different file" }).click();
   await source.fill("/data/fixture.bam");
+  await page.getByText("More options", { exact: true }).click();
   await page.getByRole("radio", { name: /Subset reads/ }).check();
   const percent = page.getByLabel("Reads to keep (%)");
   await percent.fill("100");
@@ -153,6 +156,7 @@ test("guided Convert submits a subset in a separate folder and only shows the jo
   await page.goBack();
   await page.getByRole("heading", { name: "Convert genome files" }).waitFor();
   await source.fill("/data/fixture.bam");
+  await page.getByText("More options", { exact: true }).click();
   await page.getByRole("radio", { name: /Subset reads/ }).check();
   await viewJob.click();
   await page.reload();
@@ -182,6 +186,7 @@ test("a saved labelled uBAM conversion reopens from Convert and the person page"
 
   await page.goto(`${url}/next/#convert/alice/reads`);
   await page.reload();
+  await page.getByText("More options", { exact: true }).click();
   await page.getByRole("radio", { name: /Unaligned BAM/ }).check();
   const saved = page.getByRole("link", { name: "View saved result" });
   await saved.waitFor();

@@ -22,6 +22,16 @@ export function reportedTree(details?: Record<string, unknown>) {
   return [record.name, record.version].filter((value) => typeof value === "number" || typeof value === "string").join(" · ");
 }
 
+export function reportedYMarkerCount(details: Record<string, unknown> | undefined, haplogroup: unknown) {
+  if (typeof haplogroup !== "string" || !haplogroup || !Array.isArray(details?.predictions)) return;
+  for (const prediction of details.predictions as unknown[]) {
+    if (!prediction || typeof prediction !== "object" || !("Hg" in prediction) || prediction.Hg !== haplogroup) continue;
+    const raw = "Valid_markers" in prediction ? prediction.Valid_markers : undefined;
+    const count = typeof raw === "string" && /^\d+$/.test(raw) ? Number(raw) : raw;
+    if (typeof count === "number" && Number.isSafeInteger(count) && count >= 0) return count;
+  }
+}
+
 export function runFolder(input: string, id: string) {
   const windows = /^[a-z]:/i.test(input);
   const split = windows ? Math.max(input.lastIndexOf("/"), input.lastIndexOf("\\")) : input.lastIndexOf("/");
@@ -50,3 +60,4 @@ function proportion(value: unknown): value is number {
 }
 
 export const percent = new Intl.NumberFormat(undefined, { style: "percent", maximumFractionDigits: 1 });
+export const ancestryColour = (index: number) => `var(--v2-s${index % 7 + 1})`;

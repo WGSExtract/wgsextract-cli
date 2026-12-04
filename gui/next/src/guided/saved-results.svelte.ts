@@ -33,7 +33,7 @@ async function readResults(source: string, signal: AbortSignal) {
     }));
 }
 
-type ResultLookup = { state: "checking" | "unavailable" } | { state: "ready"; jobs: SavedResult[] };
+export type ResultLookup = { state: "checking" | "unavailable" } | { state: "ready"; jobs: SavedResult[] };
 type Query = { revision: string; lookup: ResultLookup };
 
 export function useSavedResults(getSources: () => string[], getRevision: () => string, enabled: () => boolean) {

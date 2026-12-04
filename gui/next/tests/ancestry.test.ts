@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { ancestryRows, ancestrySource, runFolder, supportsLineage } from "../src/guided/ancestry.ts";
+import { ancestryRows, ancestrySource, reportedYMarkerCount, runFolder, supportsLineage } from "../src/guided/ancestry.ts";
 
 test("registered RAW kits are selectable without offering haplogroups", () => {
   const kit = "/data/DNA-test.RAW.gz";
@@ -27,4 +27,11 @@ test("guided results use distinct output directories even beside the same source
   assert.equal(runFolder("/data/WGSEv6/reads.bam", "second"), "/data/WGSEv6/ancestry-second");
   assert.equal(runFolder("C:\\genomes\\reads.bam", "first"),
     "C:\\genomes\\WGSEv6\\ancestry-first");
+});
+
+test("#1992: lineage only shows a valid marker count recorded for the displayed prediction", () => {
+  const details = { predictions: [{ Hg: "J1", Valid_markers: "30" }, { Hg: "H1", Valid_markers: "not reported" }] };
+  assert.equal(reportedYMarkerCount(details, "J1"), 30);
+  assert.equal(reportedYMarkerCount(details, "H1"), undefined);
+  assert.equal(reportedYMarkerCount(details, "J2"), undefined);
 });

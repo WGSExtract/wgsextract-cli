@@ -208,7 +208,7 @@ test("#1992: a saved export reloads with its person, recorded formats and scoped
   await page.getByText("Moved or deleted").waitFor();
   assert.equal(await instructions.getByRole("heading", { name: "GEDmatch" }).count(), 0);
   await page.getByRole("link", { name: "Make files for another site" }).click();
-  assert.equal(await page.getByRole("combobox", { name: "Made from" }).inputValue(), source);
+  await page.getByRole("region", { name: "Source file" }).getByText("example.vcf.gz", { exact: true }).waitFor();
   verified = undefined;
   await page.goto(`${url}/next/#jobs/saved-export`);
   await page.getByText("Moved or deleted").waitFor();
