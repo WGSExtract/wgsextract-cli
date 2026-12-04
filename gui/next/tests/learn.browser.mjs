@@ -1,15 +1,11 @@
 import assert from "node:assert/strict";
-import { existsSync } from "node:fs";
-import { chromium } from "playwright";
 import test from "node:test";
+import { launchBrowser } from "./browser.mjs";
 import { startPreview } from "./preview.mjs";
 
 test("Learn sections and glossary preserve reading position and never call public docs in preview", { timeout: 45_000 }, async (t) => {
   const url = await startPreview(t);
-  const systemChromium = "/usr/bin/chromium";
-  const executablePath = !existsSync(chromium.executablePath()) && existsSync(systemChromium) ? systemChromium : undefined;
-  const browser = await chromium.launch({ executablePath });
-  t.after(() => browser.close());
+  const browser = await launchBrowser(t);
   const context = await browser.newContext({ viewport: { width: 1440, height: 900 }, colorScheme: "light" });
   const helpRequests = [];
   await context.route(/^https?:\/\//, async (request) => {

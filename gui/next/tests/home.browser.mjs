@@ -2,12 +2,11 @@ import assert from "node:assert/strict";
 import { Buffer } from "node:buffer";
 import { randomBytes } from "node:crypto";
 import { once } from "node:events";
-import { existsSync } from "node:fs";
 import { mkdir, rm, writeFile } from "node:fs/promises";
 import { createServer as createHttpServer } from "node:http";
 import { fileURLToPath } from "node:url";
-import { chromium } from "playwright";
 import test from "node:test";
+import { launchBrowser as openBrowser } from "./browser.mjs";
 import { startPreview } from "./preview.mjs";
 
 const output = fileURLToPath(new URL("../../../out/next-home/", import.meta.url));
@@ -24,10 +23,7 @@ test("#1998: tool preflight does not start a job and blocks Start until a succes
   const description = await fetch(`${url}/v1/ops/realign`);
   assert.equal(description.status, 200);
   assert.ok((await description.json()).params.required.includes("input"));
-  const systemChromium = "/usr/bin/chromium";
-  const executablePath = !existsSync(chromium.executablePath()) && existsSync(systemChromium) ? systemChromium : undefined;
-  const browser = await chromium.launch({ executablePath });
-  t.after(() => browser.close());
+  const browser = await openBrowser(t);
   const page = await browser.newPage({ viewport: { width: 1440, height: 900 }, colorScheme: "light" });
   const submissions = [];
   page.on("request", (request) => {
@@ -84,14 +80,6 @@ test("#1998: tool preflight does not start a job and blocks Start until a succes
   });
   assert.equal(duplicate.status, 409);
 });
-
-async function openBrowser(t) {
-  const systemChromium = "/usr/bin/chromium";
-  const executablePath = !existsSync(chromium.executablePath()) && existsSync(systemChromium) ? systemChromium : undefined;
-  const browser = await chromium.launch({ executablePath });
-  t.after(() => browser.close());
-  return browser;
-}
 
 test("#2062: directory parameters use the allowed folder picker, even for reference data", { timeout: 30_000 }, async (t) => {
   const url = await startPreview(t);

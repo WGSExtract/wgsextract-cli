@@ -1,16 +1,14 @@
 import assert from "node:assert/strict";
-import { existsSync } from "node:fs";
 import { mkdir } from "node:fs/promises";
 import { fileURLToPath } from "node:url";
-import { chromium } from "playwright";
 import test from "node:test";
+import { launchBrowser } from "./browser.mjs";
 import { startPreview } from "./preview.mjs";
 const output = fileURLToPath(new URL("../../../out/p6-settings/browser/", import.meta.url));
 
 test("#2052: Next preserves workspace move recovery details across reloads", { timeout: 45_000 }, async (t) => {
   const url = await startPreview(t);
-  const browser = await chromium.launch({ executablePath: existsSync(chromium.executablePath()) ? undefined : "/usr/bin/chromium" });
-  t.after(() => browser.close());
+  const browser = await launchBrowser(t);
   const page = await browser.newPage({ viewport: { width: 900, height: 800 } });
   await page.addInitScript(() => { globalThis.__GFC_API_TOKEN__ = "test-shell"; });
   const original = "/fixtures/wgs-extract";
@@ -56,9 +54,7 @@ test("#2052: Next preserves workspace move recovery details across reloads", { t
 
 test("installation help asks the desktop again before opening a public URL", { timeout: 45_000 }, async (t) => {
   const url = await startPreview(t);
-  const executablePath = existsSync(chromium.executablePath()) ? undefined : "/usr/bin/chromium";
-  const browser = await chromium.launch({ executablePath });
-  t.after(() => browser.close());
+  const browser = await launchBrowser(t);
   const page = await browser.newPage();
   await page.addInitScript(() => { globalThis.__GFC_API_TOKEN__ = "test-shell"; });
   await page.route("**/api/next/settings", (route) => route.fulfill({ json: {
@@ -78,10 +74,7 @@ test("installation help asks the desktop again before opening a public URL", { t
 
 test("first-run Next setup stays offline and job settings require Save", { timeout: 45_000 }, async (t) => {
   const url = await startPreview(t);
-  const systemChromium = "/usr/bin/chromium";
-  const executablePath = !existsSync(chromium.executablePath()) && existsSync(systemChromium) ? systemChromium : undefined;
-  const browser = await chromium.launch({ executablePath });
-  t.after(() => browser.close());
+  const browser = await launchBrowser(t);
   const page = await browser.newPage({ viewport: { width: 1440, height: 900 }, colorScheme: "light" });
   await page.addInitScript(() => { globalThis.__GFC_API_TOKEN__ = "test-shell"; });
   const network = { consent: "pending", mode: "automatic", detectedCost: "unknown", allowUpdateChecks: true };
