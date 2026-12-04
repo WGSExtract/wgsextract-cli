@@ -47,7 +47,7 @@ isolated `HOME` and XDG directories.
 | Library and people | Reginald’s indexed CRAM; Gordon’s GRCh37 BAM and an indexed CRAM; Helen’s indexed DeepVariant-shaped VCF; Alex’s GRCh38 BAM without an index and a 23andMe-shaped kit; two unassigned FASTQ mates |
 | Add files | Open `mygenomes` in the allowed-folder picker. Select Alex’s BAM and both FASTQ mates, choose **Review files**, and assign or skip each file. Do this after baseline screenshots if you intend to save changes. |
 | Jobs | A failed index job, a finished DNA-test export, and a realign checkpoint at 47%. The checkpoint displays as Interrupted and offers **Resume offline**, but the fixture does not supply a step journal or start a workload. |
-| Result | Open the saved `parity-export` job from Jobs. Its two local DNA-test artifacts are synthetic; do not upload them. |
+| Result | Open the saved `parity-export` job from Jobs. Its plain-text CombinedKit and MyHeritage-format artifact are synthetic; do not upload them. |
 | Ancestry and lineage | Open Reginald’s CRAM or Alex’s kit. Saved synthetic metrics and artifact fingerprints exercise the installed result lookup without running scientific analysis. The illustrative labels and percentages are not inferred from the reads. |
 | Reference data and viewer | The one installed FASTA is a tiny `parity-hs38.fa.gz`, with indexes and a dictionary. Open the CRAM viewer from Reginald’s source row. The viewer can verify that the CRAM matches this FASTA. |
 
@@ -60,3 +60,20 @@ establish that those files use the exact catalog aliases `hs38`, `hs37d5`, or
 Do not install or substitute a catalog genome merely to make the review labels
 match. The toolchains, free space, and timing estimates shown by the app are
 the current host’s values, not the illustrative values from the mockups.
+
+## Check that reads render
+
+With the development host running on this fixture, run the Chromium check
+from the repository root with `samtools` on `PATH`:
+
+```sh
+node gui/app/scripts/verify-viewer-parity.mjs --url http://127.0.0.1:8803 \
+  --fixture out/next-review --out out/next-review/viewer-proof
+```
+
+The check opens Reginald’s scoped CRAM and clicks its read at `chr1:101–200`.
+It also tests locus navigation, toggling the scoped track, and recovery from
+Alex’s missing BAM index. For a BAM with the same reference dictionary,
+it decodes the CRAM to a BAM in the requested output directory and opens it
+with the viewer’s manual local-file picker. The screenshots and browser
+console/byte-response log stay in that directory.

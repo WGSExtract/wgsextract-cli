@@ -4,18 +4,17 @@
   import { exportDestination } from "../guided/export-destinations.ts";
   import ViewerButton from "../routes/access/ViewerButton.svelte";
   import { viewerFormat, type OpenViewer } from "../routes/access/viewer.ts";
-  import { JobRequestError, type Job, type JobsApi, type SavedOutput } from "./api.ts";
+  import { JobRequestError, type Job, type JobsApi, type SavedOutput, type SavedSource } from "./api.ts";
   import { bytes } from "./format.ts";
   import { listedFile, resultError } from "./result-details.ts";
   import { jobsText as text } from "./text.ts";
 
   let { job, api, demo, openViewer, source = $bindable() }: {
-    job: Job; api: JobsApi; demo: boolean; openViewer?: OpenViewer; source?: string;
+    job: Job; api: JobsApi; demo: boolean; openViewer?: OpenViewer; source?: SavedSource;
   } = $props();
   const recorded = $derived((job.result?.outputs ?? []).map(listedFile));
   let checked = $state<SavedOutput[]>();
-  let commonFolder = $state<string>();
-  const folderFile = $derived(commonFolder ? checked?.find((file) => file.state === "available" && file.receipt) : undefined);
+  let folderReceipt = $state<string>();
   const files = $derived(checked ?? recorded);
   const guides = $derived(job.op === "microarray" && job.status === "succeeded"
     ? files.flatMap((file) => {
@@ -36,13 +35,13 @@
     if (revision < 0 || demo || (recorded.length === 0 && job.op !== "microarray")) return;
     const controller = scope = new AbortController();
     checked = undefined;
-    commonFolder = undefined;
+    folderReceipt = undefined;
     source = undefined;
     problem = "";
     void api.outputs(target, controller.signal).then((value) => {
       if (!controller.signal.aborted) {
         checked = value.files;
-        commonFolder = value.commonFolder;
+        folderReceipt = value.folderReceipt;
         source = value.source;
       }
     }).catch((failure: unknown) => {
@@ -51,13 +50,13 @@
     return () => controller.abort();
   });
 
-  async function reveal(file: SavedOutput) {
-    if (!file.receipt || revealing) return;
+  async function reveal(receipt?: string) {
+    if (!receipt || revealing) return;
     const active = scope;
-    revealing = file.receipt;
+    revealing = receipt;
     actionError = "";
     try {
-      await api.reveal(job.id, file.receipt, active.signal);
+      await api.reveal(job.id, receipt, active.signal);
     } catch (failure) {
       if (!active.signal.aborted) actionError = resultError(failure instanceof JobRequestError ? failure.status : undefined);
     } finally { revealing = undefined; }
@@ -67,9 +66,9 @@
 <section class="job-section" aria-labelledby="result-files-heading">
   <div class="section-head">
     <h2 id="result-files-heading">{text.files}</h2>
-    {#if folderFile}
+    {#if folderReceipt}
       <button type="button" class="ui-button" data-size="small" data-kind="primary" disabled={revealing !== undefined}
-        onclick={() => reveal(folderFile)}><FolderOpen size={15} aria-hidden="true" /> Show in folder</button>
+        onclick={() => reveal(folderReceipt)}><FolderOpen size={15} aria-hidden="true" /> Show in folder</button>
     {/if}
   </div>
   {#if files.length}
@@ -85,8 +84,8 @@
           {#if openViewer && file.outputIndex !== undefined && file.state !== "not_saved" && viewerFormat(file.name)}
             <ViewerButton entry={{ source: "result", jobId: job.id, outputIndex: file.outputIndex, name: file.name }} open={openViewer} />
           {/if}
-          {#if !folderFile && file.state === "available" && file.receipt}
-            <button type="button" class="job-button" disabled={revealing !== undefined} onclick={() => reveal(file)}
+          {#if !folderReceipt && file.state === "available" && file.receipt}
+            <button type="button" class="job-button" disabled={revealing !== undefined} onclick={() => reveal(file.receipt)}
               aria-label={`Show ${file.name} in folder`}><FolderOpen size={15} aria-hidden="true" /> Show in folder</button>
           {:else if file.state && file.state !== "available"}
             <span class="job-muted">{unavailable[file.state]}</span>
@@ -94,13 +93,12 @@
         </li>
       {/each}
     </ul>
-    {#if folderFile}<p class="job-muted folder-path"><samp>{commonFolder}</samp></p>{/if}
     {#if !demo && !checked && !problem}<p class="job-muted" role="status">Checking saved files…</p>{/if}
   {:else}
     <p class="job-muted">{text.noFiles}</p>
   {/if}
   {#if problem || actionError}
-    <StateNotice kind="failed" title={problem || actionError}>
+    <StateNotice kind="failed" title={actionError || problem} announce={actionError ? "alert" : "status"}>
       {#snippet actions()}
         <button type="button" class="job-button" onclick={() => { actionError = ""; revision++; }}>Refresh files</button>
       {/snippet}
@@ -129,7 +127,7 @@
             <ol>
               <li>Sign in at gedmatch.com and review the privacy terms and kit visibility choices.</li>
               <li>In the DNA upload area, choose the <strong>generic upload</strong> option.</li>
-              <li>If the site still accepts the format, select <samp>{file.name}</samp> as saved. Don’t unzip it.</li>
+              <li>If GEDmatch accepts this format, select {file.name.toLowerCase().endsWith(".txt") ? "the plain-text file " : ""}<samp>{file.name}</samp> as saved.</li>
             </ol>
           {/if}
         </li>
@@ -145,7 +143,6 @@
   .result-file { flex-wrap: wrap; padding: 14px 16px; }
   .result-file samp, .guides samp { font-size: .92em; }
   .result-file strong { color: var(--c-text); }
-  .folder-path { margin-block: 8px; }
   .file-explainer { margin-top: 10px; }
   p, .guides ol { margin: 6px 0 0; }
   .guides h3 { margin: 0; font-size: inherit; }

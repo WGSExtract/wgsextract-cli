@@ -34,3 +34,5 @@ def test_2084_parity_fixture_saved_jobs_follow_server_contracts(tmp_path: Path) 
     realign = read_record(directory / "parity-realign.json")
     assert realign is not None
     assert realign.detail()["supports_step_resume"]
+    (kit,) = tmp_path.rglob("*_CombinedKit.txt")
+    assert "rs1\t1\t101\tAG" in kit.read_text(encoding="utf-8")

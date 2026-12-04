@@ -53,7 +53,7 @@
       {#each examples as entry (entry.context)}
         <div class="state-example">
           <p>{entry.context}</p>
-          <StateNotice example kind={entry.kind} title={entry.title} recovering={entry.kind === "delayed"}>
+          <StateNotice kind={entry.kind} title={entry.title} recovering={entry.kind === "delayed"}>
             {#snippet description()}
               {entry.description}
               {#if "code" in entry}<code>{entry.code}</code>{/if}
@@ -72,7 +72,7 @@
       {/each}
       <div class="state-example">
         <p>Jobs, when an operation stops and the server supports resuming it</p>
-        <StateNotice example kind="interrupted" title="Realignment interrupted">
+        <StateNotice kind="interrupted" title="Realignment interrupted">
           {#snippet description()}A supported workflow can reuse steps whose inputs and outputs still match.{/snippet}
           {#snippet actions()}<a class="job-button" href="#jobs">Review jobs</a>{/snippet}
         </StateNotice>

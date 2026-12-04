@@ -135,7 +135,7 @@
     <StateLoading label={text.loading} />
   {:else}
     {#if store.disconnected}
-      <StateNotice kind="delayed" title={store.updated ? text.disconnected : text.unavailable} recovering={reconnecting}>
+      <StateNotice kind="delayed" title={store.updated ? text.disconnected : text.unavailable} announce="status" recovering={reconnecting}>
         {#snippet description()}
           {#if store.updated}{text.staleAt(time(store.updated))}{/if}
           {#if reconnecting} Reconnecting…{/if}
@@ -148,7 +148,7 @@
       <p class="job-notice" role="status">{text.oldServer}</p>
     {/if}
     {#if message}
-      <StateNotice kind={actionFailed ? "failed" : "info"} title={message}>
+      <StateNotice kind={actionFailed ? "failed" : "info"} title={message} announce={actionFailed ? "alert" : "status"}>
         {#snippet actions()}{#if actionLink}<a class="job-button" href={actionLink.href}>{actionLink.label}</a>{/if}{/snippet}
       </StateNotice>
     {/if}

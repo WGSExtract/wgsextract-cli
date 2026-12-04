@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { mkdir } from "node:fs/promises";
 import { fileURLToPath } from "node:url";
 import test from "node:test";
-import { launchBrowser } from "./browser.mjs";
+import { assertMainFits, launchBrowser } from "./browser.mjs";
 import { startPreview } from "./preview.mjs";
 
 const output = fileURLToPath(new URL("../../../out/w2b/", import.meta.url));
@@ -74,6 +74,8 @@ test("Jobs names known people and never infers queue position, timing or unrepor
     { id: "queued", op: "bam/sort", status: "queued", created },
     { id: "transfer", op: "ref/library", lane: "download", status: "queued", created,
       queue: { position: 2, eta_s: 30, reason: "download_slot" } },
+    { id: "failed-sort", op: "bam/sort", status: "failed", created, error: { message: "Output disk is full." } },
+    { id: "failed-index", op: "bam/index", status: "failed", created, error: { message: "Index couldn’t be written." } },
     ...Array.from({ length: 8 }, (_, i) => ({ id: `saved-${i}`, op: "bam/index", status: "succeeded", created })),
     { id: "inventory", op: "ref/library-list", status: "succeeded", created },
   ] } }));
@@ -91,6 +93,10 @@ test("Jobs names known people and never infers queue position, timing or unrepor
   await timeline.getByText("Align reads").waitFor();
   assert.equal(await timeline.getByRole("listitem").count(), 2);
   assert.equal(await page.getByRole("article", { name: "deps/list" }).count(), 0);
+  const attention = page.getByRole("region", { name: "Needs you" });
+  await attention.getByText("Output disk is full.").waitFor();
+  await attention.getByText("Index couldn’t be written.").waitFor();
+  assert.equal(await page.getByRole("alert").count(), 0);
   const queued = page.getByRole("region", { name: "Queued", exact: true });
   await queued.getByText("Queue position unknown", { exact: false }).waitFor();
   await queued.getByText("Start time unknown", { exact: false }).waitFor();
@@ -117,7 +123,7 @@ test("#2062: a saved variant job opens its existing reader instead of starting a
   };
   await page.route("**/v1/jobs/saved-variants", (route) => route.fulfill({ json: job }));
   await page.route("**/v1/jobs/saved-variants/variants?*", (route) => route.fulfill({ json: {
-    rows: [{ chrom: "chr1", pos: 8, rsid: "rs2062" }],
+    rows: [{ chrom: "chr1", pos: 8, rsid: "rs2062", alt: "A".repeat(180) }],
   } }));
   await page.goto(`${url}/next/#jobs/saved-variants`);
   assert.ok(!(await page.getByRole("link", { name: "Set up a new run" }).getAttribute("href")).includes("receipt="));
@@ -125,6 +131,14 @@ test("#2062: a saved variant job opens its existing reader instead of starting a
   await page.getByRole("cell", { name: "rs2062" }).waitFor();
   await page.reload();
   await page.getByRole("cell", { name: "rs2062" }).waitFor();
+  await page.setViewportSize({ width: 390, height: 844 });
+  const variantRows = page.getByRole("region", { name: "Variant rows" });
+  await variantRows.focus();
+  assert.ok(await variantRows.evaluate((rows) => {
+    rows.scrollLeft = rows.scrollWidth;
+    return rows.scrollLeft > 0;
+  }), "The wide variant table scrolls inside its own region");
+  await assertMainFits(page);
 });
 
 test("#2062: report section disclaimers and advisories precede their findings", { timeout: 30_000 }, async (t) => {
@@ -167,24 +181,26 @@ test("#2062: report section disclaimers and advisories precede their findings", 
 test("#1992: a saved export reloads with its person, recorded formats and scoped reveal", { timeout: 30_000 }, async (t) => {
   const { page, url } = await openBrowser(t);
   const source = "/data/Ada/example.vcf.gz";
+  const sourceReceipt = { id: "source", name: "example.vcf.gz" };
+  const kitName = "example_CombinedKit.txt";
   let personSafe = true;
   await page.addInitScript(() => { globalThis.__GFC_API_TOKEN__ = "fixture-shell-credential"; });
   await page.route("**/v1/library?include_unlisted=1", (route) => route.fulfill({ json: {
-    people: [{ id: "ada", name: "Ada", files: [{ id: "source", location: source, name: "example.vcf.gz", kind: "VCF", size_bytes: 300, status: "ready" }] }],
-    unassigned: [{ id: "kit", name: "kit.zip", kind: "RAW", size_bytes: 20, status: "ready",
+    people: [{ id: "ada", name: "Ada", files: [{ id: "source", location: source, name: "example.vcf.gz", kind: "VCF", build: "hg38", size_bytes: 300, status: "ready" }] }],
+    unassigned: [{ id: "kit", name: kitName, kind: "RAW", size_bytes: 20, status: "ready",
       job: "saved-export", source_ids: ["source"], sources_complete: true, person_sources_complete: personSafe }],
   } }));
   const job = {
     id: "saved-export", op: "microarray", status: "succeeded", created: "2026-01-01",
-    result: { inputs: [{ path: source, role: "input" }], outputs: [{ path: "/data/wgse/kit.zip", role: "combined_kit" }] },
+    result: { inputs: [{ path: source, role: "input" }], outputs: [{ path: `/data/wgse/${kitName}`, role: "combined_kit" }] },
   };
   await page.route("**/api/next/jobs?*", (route) => route.fulfill({ json: { jobs: [job] } }));
   await page.route("**/api/next/jobs/saved-export?connect=1", (route) => route.fulfill({ json: job }));
   let state = "available";
-  let verified = source;
+  let verified = sourceReceipt;
   await page.route("**/api/next/jobs/saved-export/outputs", (route) => route.fulfill({ json: {
-    source: verified, commonFolder: state === "available" ? "/data/wgse" : undefined, files: [
-    { name: "kit.zip", role: "combined_kit", receipt: "fixture-receipt", state },
+    source: verified, folderReceipt: state === "available" ? "fixture-receipt" : undefined, files: [
+    { name: kitName, role: "combined_kit", receipt: "fixture-receipt", state },
     { name: "kit_MyHeritage.csv.gz", role: "vendor_kit", format: "MyHeritage_V2", state: "available" },
     { name: "not-a-kit_MyHeritage.txt", role: "diagnostics", state: "available" },
   ] } }));
@@ -202,16 +218,18 @@ test("#1992: a saved export reloads with its person, recorded formats and scoped
   const instructions = page.getByRole("region", { name: "What to do next" });
   await instructions.getByRole("heading", { name: "GEDmatch" }).waitFor();
   await instructions.getByRole("heading", { name: "MyHeritage format" }).waitFor();
+  await instructions.getByText(/plain-text file example_CombinedKit\.txt/).waitFor();
   assert.equal(await instructions.getByText("not-a-kit_MyHeritage.txt").count(), 0);
   assert.equal(await page.getByText("fixture-version").count(), 0);
   assert.equal(await page.getByRole("link", { name: "Back to Ada" }).count(), 0);
   assert.equal(await page.getByRole("banner").getByRole("link", { name: "Jobs", exact: true }).getAttribute("href"), "#jobs");
-  await page.getByRole("region", { name: "How it went" }).getByText("example.vcf.gz").waitFor();
+  await page.getByRole("region", { name: "How it went" }).getByText("Made from example.vcf.gz (VCF, hg38).").waitFor();
+  assert.doesNotMatch(await page.getByRole("main").innerText(), /\/data\/|\{\{/);
   assert.ok(await page.locator("main a[href]").evaluateAll((links) => links.every((link) => link.getAttribute("href").startsWith("#"))));
   await page.getByText("Run details and provenance").click();
   await page.getByText("fixture-version").waitFor();
   await page.getByRole("button", { name: "Show in folder", exact: true }).click();
-  await page.getByText(/receipt changed/).waitFor();
+  await page.getByRole("alert").getByText(/receipt changed/).waitFor();
   state = "missing";
   await page.getByRole("button", { name: "Refresh files" }).click();
   await page.getByText("Moved or deleted").waitFor();
@@ -224,7 +242,7 @@ test("#1992: a saved export reloads with its person, recorded formats and scoped
   await page.getByRole("heading", { name: "DNA-test files are ready", exact: true }).waitFor();
   assert.equal(await page.getByRole("link", { name: "Back to Ada" }).count(), 0);
   assert.equal(await page.getByRole("link", { name: "Make files for another site" }).getAttribute("href"), "#dna-test");
-  verified = source;
+  verified = sourceReceipt;
   personSafe = false;
   await page.reload();
   await page.getByText("Moved or deleted").waitFor();

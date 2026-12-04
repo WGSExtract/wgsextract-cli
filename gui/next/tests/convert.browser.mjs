@@ -7,7 +7,7 @@ import { mkdir, unlink, writeFile } from "node:fs/promises";
 import { createServer } from "node:http";
 import { fileURLToPath } from "node:url";
 import test from "node:test";
-import { launchBrowser } from "./browser.mjs";
+import { assertMainFits, launchBrowser } from "./browser.mjs";
 import { startPreview } from "./preview.mjs";
 
 const output = fileURLToPath(new URL("../../../out/w5c/", import.meta.url));
@@ -211,7 +211,7 @@ test("the read-only preview reports unavailable conversion and never uses an una
     assert.equal(response.status, 404);
   }
   await page.setViewportSize({ width: 390, height: 900 });
-  assert.equal(await page.evaluate(() => document.documentElement.scrollWidth), 390);
+  await assertMainFits(page);
 });
 
 test("Library refreshes when a conversion finishes after leaving the form", { timeout: 45_000 }, async (t) => {
@@ -390,7 +390,7 @@ test("guided Convert shows evidence, confirms explicitly, and handles overlappin
   assert.equal(flow.moveAttempts(), 0);
   await page.setViewportSize({ width: 390, height: 900 });
   await moveButton.click();
-  assert.equal(await page.evaluate(() => document.documentElement.scrollWidth), 390);
+  await assertMainFits(page);
   await page.keyboard.press("Escape");
   assert.equal(flow.moveAttempts(), 0);
 

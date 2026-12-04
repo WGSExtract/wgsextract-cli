@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { launchBrowser } from "./browser.mjs";
+import { assertMainFits, launchBrowser } from "./browser.mjs";
 import { startPreview } from "./preview.mjs";
 
 test("#1992: States previews recovery without treating examples as live jobs or permissions", { timeout: 30_000 }, async (t) => {
@@ -19,7 +19,7 @@ test("#1992: States previews recovery without treating examples as live jobs or 
   assert.equal(await main.getByRole("button", { name: "Ask on the computer" }).isDisabled(), true);
   assert.equal(await main.getByRole("button", { name: "Allow once" }).isDisabled(), true);
   assert.equal(await main.getByRole("alert").count(), 0);
-  assert.equal(await page.evaluate(() => document.documentElement.scrollWidth), 390);
+  await assertMainFits(page);
   await main.getByRole("link", { name: "Try an example" }).click();
   await page.waitForURL(/#references\/examples$/);
   assert.deepEqual(mutations, []);
@@ -39,7 +39,7 @@ test("#1992: Library leaves its loading state and offers a working retry and exa
   await page.goto(`${url}/next/#library`);
   await page.getByRole("main").getByRole("status").getByText("Loading library…", { exact: false }).waitFor();
   respond.resolve();
-  await page.getByRole("main").getByRole("alert").getByRole("button", { name: "Try again" }).click();
+  await page.getByRole("main").getByRole("status").getByRole("button", { name: "Try again" }).click();
   await page.getByRole("heading", { name: "Add your first genome" }).waitFor();
   await page.getByRole("link", { name: "Try an example" }).click();
   await page.waitForURL(/#references\/examples$/);

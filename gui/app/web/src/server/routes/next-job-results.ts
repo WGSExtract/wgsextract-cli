@@ -1,15 +1,13 @@
-import { createHmac } from "node:crypto";
+import { createHash, createHmac } from "node:crypto";
 import { lstat, realpath } from "node:fs/promises";
 import path from "node:path";
 import type { IncomingMessage, ServerResponse } from "node:http";
-import { displayWorkspacePath } from "../../../../shared/workspace-paths.js";
 import { errnoCode, HttpError } from "../errors.js";
 import { json } from "../http.js";
 import { isNumericLoopback } from "../local-job-server-url.js";
 import { hasLoopbackRequestHost } from "../request-guard.js";
 import { revealResultPath } from "../result-paths.js";
 import { matchesRecordedMtime, recordedTime } from "../saved-file-mtime.js";
-import { usersWorkspaceFor } from "../users-workspace.js";
 import type { RequestHandlerContext } from "./context.js";
 
 export type FileRecord = {
@@ -143,11 +141,16 @@ export async function serveNextJobResult(
         });
     }
     const folder = folders[0];
-    const commonFolder = folder && folders.length === outputs.length &&
+    const folderReceipt = folder && folders.length === outputs.length &&
         folders.every((candidate) => path.relative(folder, candidate) === "")
-        ? displayWorkspacePath(folder, { users: usersWorkspaceFor(context.bundleRoot), bundle: context.bundleRoot })
+        ? files[0]?.receipt
         : undefined;
     const inputs = job.op === "microarray" ? job.result.inputs?.filter(({ role }) => role === "input") ?? [] : [];
     const source = inputs.length === 1 && inputs[0] ? await checkFile(inputs[0], roots, true) : undefined;
-    return json(response, { files, commonFolder, source: source?.state === "available" ? source.resolved : undefined });
+    const verifiedSource = source?.state === "available" ? {
+        // Match the CLI Library file ID without returning its canonical path.
+        id: createHash("sha256").update(source.resolved).digest("hex"),
+        name: path.basename(source.resolved),
+    } : undefined;
+    return json(response, { files, folderReceipt, source: verifiedSource });
 }

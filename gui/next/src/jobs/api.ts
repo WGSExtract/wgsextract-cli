@@ -25,6 +25,11 @@ export interface SavedOutput {
   state?: "available" | "missing" | "changed" | "denied" | "not_saved";
 }
 
+export interface SavedSource {
+  id: string;
+  name: string;
+}
+
 export interface JobProvenance {
   version?: string;
   elapsed_s?: number;
@@ -175,7 +180,7 @@ export function createJobsApi(demo: boolean, getToken: () => string) {
     async get(id: string, signal: AbortSignal): Promise<Job> {
       return (await send(path(id) + (demo ? "" : "?connect=1"), "GET", signal)).json();
     },
-    async outputs(id: string, signal: AbortSignal): Promise<{ files: SavedOutput[]; source?: string; commonFolder?: string }> {
+    async outputs(id: string, signal: AbortSignal): Promise<{ files: SavedOutput[]; source?: SavedSource; folderReceipt?: string }> {
       return (await send(`${path(id)}/outputs`, "GET", signal)).json();
     },
     async provenance(id: string, signal: AbortSignal): Promise<JobProvenance | null> {

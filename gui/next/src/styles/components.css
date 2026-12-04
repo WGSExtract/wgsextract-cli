@@ -145,7 +145,7 @@
   padding: 2px;
   border: 0;
   border-radius: var(--r-pill);
-  background: var(--c-border-strong);
+  background: var(--c-text-3);
   cursor: pointer;
 }
 .ui-switch::after {

@@ -3,7 +3,7 @@
   import StateEmpty from "../components/StateEmpty.svelte";
   import StateLoading from "../components/StateLoading.svelte";
   import StateNotice from "../components/StateNotice.svelte";
-  import { active, jobMayHaveStarted, JobRequestError, type Job, type JobsApi } from "./api.ts";
+  import { active, jobMayHaveStarted, JobRequestError, type Job, type JobsApi, type SavedSource } from "./api.ts";
   import { jobHref, time } from "./format.ts";
   import JobLog from "./JobLog.svelte";
   import ResultFiles from "./ResultFiles.svelte";
@@ -15,6 +15,7 @@
   import type { JobsStore } from "./store.svelte.ts";
   import { jobsText as text, statusLabel } from "./text.ts";
   import ConvertJob from "../guided/ConvertJob.svelte";
+  import { dnaSourcePath } from "../guided/dna-test.ts";
   import { moveOp, verifyOp } from "../guided/verification.ts";
   import type { GenomeFile, Person } from "../library.ts";
   import { readerHref } from "../tools/catalog.ts";
@@ -28,8 +29,9 @@
   let job = $state<Job>();
   let error = $state<"missing" | "other">();
   let request: AbortController | undefined;
-  let source = $state<string>();
-  const person = $derived(job ? resultPerson(job, people, inventory, source) : undefined);
+  let source = $state<SavedSource>();
+  const sourceFile = $derived(inventory.find((file) => file.id === source?.id));
+  const person = $derived(job ? resultPerson(job, people, inventory, source?.id) : undefined);
   const exportRun = $derived(job?.op === "microarray");
   const newRun = $derived(exportRun ? `#dna-test${person ? `/${encodeURIComponent(person.id)}` : ""}`
     : job && toolHref(job.op));
@@ -122,7 +124,7 @@
       {#snippet actions()}<a class="job-button" href="#jobs">Open Jobs</a>{/snippet}
     </StateEmpty>
   {:else if error}
-    <StateNotice kind="failed" title={text.resultError}>
+    <StateNotice kind="failed" title={text.resultError} announce="status">
       {#snippet actions()}<button type="button" class="job-button" onclick={() => load(id)}>{text.retry}</button>{/snippet}
     </StateNotice>
   {:else if !job}
@@ -149,7 +151,7 @@
     {:else}
       <p class="job-muted">{text.unavailableResult}</p>
     {/if}
-    {#if !active(job)}<ResultOutcome {job} {source} {inventory} />{/if}
+    {#if !active(job)}<ResultOutcome {job} sourceName={source?.name} {sourceFile} />{/if}
     <section class="job-section result-details" aria-label="Details">
       {#if store.steps(job).length && !active(job)}
         <details class="job-log">
@@ -164,7 +166,9 @@
     {#if !active(job) && job.lane !== "download" && job.op !== verifyOp}
       <div class="job-row result-actions">
         {#if newRun}
-          <a class="ui-button" href={newRun} onclick={() => { if (job && exportRun) onNewExport(job, source, person); }}>
+          <a class="ui-button" href={newRun} onclick={() => {
+            if (job && exportRun) onNewExport(job, sourceFile && dnaSourcePath(sourceFile), person);
+          }}>
             {exportRun ? "Make files for another site" : "Set up a new run"}
           </a>
         {/if}
@@ -184,7 +188,7 @@
         {:else}<p role="status">{text.rerunWaiting}</p>{/if}
       {:else if alternatePending}<p role="status">Check the alternate output attempt in <a href="#jobs">Jobs</a> before running again.</p>
       {:else if rerunError}
-        <StateNotice kind="failed" title={rerunError}>
+        <StateNotice kind="failed" title={rerunError} announce="alert">
           {#snippet actions()}{#if recovery}<a class="job-button" href={recovery.href}>{recovery.label}</a>{/if}{/snippet}
         </StateNotice>
       {/if}

@@ -6,7 +6,7 @@ import { mkdir, rm, writeFile } from "node:fs/promises";
 import { createServer as createHttpServer } from "node:http";
 import { fileURLToPath } from "node:url";
 import test from "node:test";
-import { launchBrowser as openBrowser } from "./browser.mjs";
+import { assertMainFits, launchBrowser as openBrowser } from "./browser.mjs";
 import { startPreview } from "./preview.mjs";
 
 const output = fileURLToPath(new URL("../../../out/next-home/", import.meta.url));
@@ -483,7 +483,7 @@ test("Add files browses behind the loopback opt-in and returns to the selected p
   await page.screenshot({ path: `${editOutput}/add-dark.png`, animations: "disabled" });
   await page.screenshot({ path: `${suggestionsOutput}/suggestion-dark.png`, animations: "disabled" });
   await page.setViewportSize({ width: 390, height: 844 });
-  assert.equal(await page.evaluate(() => document.documentElement.scrollWidth), 390);
+  await assertMainFits(page);
   await page.getByRole("button", { name: "Add file", exact: true }).click();
   await page.getByRole("link", { name: "Open Example Sample" }).click();
   await page.getByRole("heading", { name: "Example Sample" }).waitFor();
@@ -666,7 +666,7 @@ test("#1992: library exposes readiness and person pages show only known results"
   await page.locator("aside").getByRole("button", { name: "Review fix" }).click();
   await page.getByRole("dialog").getByText("Needs index", { exact: true }).waitFor();
   await page.keyboard.press("Escape");
-  assert.equal(await page.evaluate(() => document.documentElement.scrollWidth), 390);
+  await assertMainFits(page);
   await page.setViewportSize({ width: 1440, height: 900 });
   await page.keyboard.press("Control+k");
   await page.getByRole("searchbox").fill("son");
@@ -782,7 +782,7 @@ test("Unlisting can be cancelled, undone, or reversed from Unlisted files (#1994
   const dialog = page.getByRole("dialog");
   await openUnlist();
   await dialog.getByText(fixtureLocation, { exact: true }).waitFor();
-  assert.equal(await page.evaluate(() => document.documentElement.scrollWidth), 390);
+  await assertMainFits(page);
   await dialog.getByRole("button", { name: "Cancel" }).click();
   await row.waitFor();
   for (const undo of [true, false]) {

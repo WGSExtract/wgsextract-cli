@@ -142,7 +142,16 @@
       <ProblemReport {settings} />
     </div>
   </section>
-  {#if settings.appVersion}
-    <section class="utility-section"><h2>{t.about}</h2><p>WGS Extract {settings.appVersion}</p></section>
+  {#if settings.appVersion || settings.hostName}
+    <section class="utility-section" aria-labelledby="settings-about">
+      <h2 id="settings-about">{t.about}</h2>
+      {#if settings.appVersion}<p>WGS Extract {settings.appVersion}</p>{/if}
+      {#if settings.hostName}
+        <details>
+          <summary>{t.computerName}</summary>
+          <p>{settings.hostName}</p>
+        </details>
+      {/if}
+    </section>
   {/if}
 </div>

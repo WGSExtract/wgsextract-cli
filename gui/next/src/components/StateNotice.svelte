@@ -2,13 +2,13 @@
   import type { Snippet } from "svelte";
   import { Clock3, Info, TriangleAlert, WifiOff } from "@lucide/svelte";
 
-  let { kind, title, description, icon, actions, example = false, recovering = false, inline = false }: {
+  let { kind, title, description, icon, actions, announce, recovering = false, inline = false }: {
     kind: "failed" | "interrupted" | "delayed" | "info"; title: string; description?: Snippet;
-    icon?: Snippet; actions?: Snippet; example?: boolean; recovering?: boolean; inline?: boolean;
+    icon?: Snippet; actions?: Snippet; announce?: "alert" | "status"; recovering?: boolean; inline?: boolean;
   } = $props();
 </script>
 
-<div class="state-notice" class:inline data-kind={kind} role={example ? undefined : kind === "failed" ? "alert" : "status"}>
+<div class="state-notice" class:inline data-kind={kind} role={announce}>
   <span class="state-icon" aria-hidden="true">
     {#if icon}{@render icon()}
     {:else if kind === "delayed"}<WifiOff size={19} />

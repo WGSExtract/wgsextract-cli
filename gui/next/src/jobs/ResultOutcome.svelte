@@ -1,19 +1,17 @@
 <script lang="ts">
   import StateNotice from "../components/StateNotice.svelte";
-  import { dnaSourcePath } from "../guided/dna-test.ts";
   import type { GenomeFile } from "../library.ts";
   import { type Job } from "./api.ts";
   import { numberReported, recoveryLink } from "./details.ts";
   import { duration, time } from "./format.ts";
-  import { fileName } from "./result-details.ts";
   import { jobsText as text, statusLabel } from "./text.ts";
 
-  let { job, source, inventory }: { job: Job; source?: string; inventory: GenomeFile[] } = $props();
+  let { job, sourceName, sourceFile }: { job: Job; sourceName?: string; sourceFile?: GenomeFile } = $props();
   const diagnostic = $derived(job.result?.error ?? job.error);
   const recovery = $derived(recoveryLink(diagnostic?.code, diagnostic?.repair_op));
   const calls = $derived(job.result?.metrics?.autosomal_called);
   const elapsed = $derived(job.started && job.finished ? (Date.parse(job.finished) - Date.parse(job.started)) / 1000 : undefined);
-  const knownSource = $derived(source && inventory.find((file) => dnaSourcePath(file) === source));
+  const sourceDetails = $derived(sourceFile ? ` (${[sourceFile.tag, sourceFile.build].filter(Boolean).join(", ")})` : "");
 </script>
 
 <section class="job-section" aria-labelledby="job-outcome">
@@ -36,8 +34,8 @@
       {#if numberReported(elapsed)}<div><dt>Took</dt><dd>{duration(elapsed)}</dd></div>{/if}
       {#if job.finished}<div><dt>{job.status === "succeeded" ? "Made" : "Ended"}</dt><dd><time datetime={job.finished}>{time(job.finished, true)}</time></dd></div>{/if}
     </dl>
-    {#if source}
-      <p>Made from <samp>{fileName(source)}</samp>{#if knownSource} ({[knownSource.tag, knownSource.build].filter(Boolean).join(", ")}){/if}.</p>
+    {#if sourceName}
+      <p>Made from <samp>{sourceName}</samp>{sourceDetails}.</p>
     {/if}
   </div>
 </section>

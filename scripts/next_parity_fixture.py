@@ -7,7 +7,6 @@ import json
 import shutil
 import subprocess
 from pathlib import Path
-from zipfile import ZIP_DEFLATED, ZipFile, ZipInfo
 
 from wgsextract_cli.core.artifacts import ArtifactRecord
 from wgsextract_cli.core.result_files import FileRecord
@@ -135,13 +134,10 @@ def saved_result(
 def history(directory: Path, paths: dict[str, Path], calls: Path, alex: Path) -> None:
     run_dir = calls.parent / "wgse" / "microarray"
     run_dir.mkdir(parents=True)
-    kit = run_dir / "genome_Helen_CombinedKit.zip"
-    with ZipFile(kit, "w") as archive:
-        archive.writestr(
-            ZipInfo("helen-mcdonald_CombinedKit.txt"),
-            "# Synthetic demo output; do not upload.\n" + CALLS,
-            compress_type=ZIP_DEFLATED,
-        )
+    kit = write(
+        run_dir / "helen-mcdonald.deepvariant_CombinedKit.txt",
+        "# Synthetic demo output; do not upload.\n" + CALLS,
+    )
     myheritage = run_dir / "helen-mcdonald_MyHeritage_V2.csv.gz"
     myheritage.write_bytes(
         gzip.compress(
