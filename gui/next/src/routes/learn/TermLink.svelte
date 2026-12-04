@@ -73,5 +73,6 @@
     font-size: 13px;
     font-weight: normal;
     line-height: 1.4;
+    white-space: normal;
   }
 </style>
