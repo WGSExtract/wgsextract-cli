@@ -951,8 +951,7 @@ test("Home shows the v2 library, updates measured progress, and renders both the
   await page.route("**/v1/disks", (route) => route.fulfill({ status: 404 }));
   await page.route("**/v1/library", (route) => route.abort(), { times: 1 });
   await page.goto(`${url}/next/`);
-  await page.getByRole("alert").waitFor();
-  await page.getByRole("button", { name: "Try again" }).click();
+  await page.getByRole("main").getByRole("status").getByRole("button", { name: "Try again" }).click();
   await page.getByRole("table").getByText("Not assigned").waitFor();
   assert.match(await page.locator("main").textContent(), /GRCh38 · hs38/);
   const { people } = await (await fetch(`${url}/v1/library`)).json();
