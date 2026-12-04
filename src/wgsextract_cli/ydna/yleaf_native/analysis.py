@@ -36,6 +36,7 @@ from .predict import (
     PREDICTION_HEADER,
     Predictor,
     link_markers,
+    prediction_marker_counts,
     prediction_row,
 )
 from .trees import YleafTree, ensure_tree
@@ -318,6 +319,9 @@ def analyze(
                     "data_release": metadata["release_tag"],
                     "build": build,
                     "tree": selected.provenance(),
+                    "prediction_marker_counts": prediction_marker_counts(
+                        predictor.tree, haplotypes, scores.haplogroup
+                    ),
                     "ancient": ancient,
                     "marker_panel": {
                         "source": panel_source,

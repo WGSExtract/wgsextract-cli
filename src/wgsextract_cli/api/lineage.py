@@ -58,10 +58,13 @@ def y_haplogroup(
     cancel: CancelToken | None = None,
     check: bool = True,
 ) -> CommandResult:
-    """Y haplogroup; ``metrics`` holds ``haplogroup``, ``haplogroup_marker`` and
-    ``qc_score``, ``details["predictions"]`` every Yleaf prediction row and
-    ``details["tree"]`` the tree's ``id``, ``name``, ``version``, ``date`` and
-    ``license``."""
+    """Y haplogroup; on success ``metrics`` holds ``haplogroup``,
+    ``haplogroup_marker``, ``terminal_derived_markers`` and
+    ``terminal_ancestral_markers`` for the called branch, ``path_derived_markers``
+    and ``path_ancestral_markers`` for its full lineage, and Yleaf's ``qc_score``
+    and ``qc1_score`` through ``qc3_score``. ``details["predictions"]`` holds
+    every Yleaf prediction row and ``details["tree"]`` the tree's ``id``,
+    ``name``, ``version``, ``date`` and ``license``."""
     from wgsextract_cli.commands._lineage.ydna import run_y_haplogroup
 
     return execute(
