@@ -108,6 +108,7 @@
   const guided = $derived(guidedRoute(route));
   const guidedPerson = $derived(people.find((person) => encodeURIComponent(person.id) === guided?.personId));
   const settings = $derived(["settings", "setup", "install"].includes(route));
+  const bareSetup = $derived(!viewerEntry && route === "setup");
   const canEdit = $derived.by(() => libraryEdits && loadState === "ready" && Boolean(version));
   const adding = $derived(libraryEdits && (route === "add" || route.startsWith("add/")));
   const initialPerson = $derived(people.find((person) => route === `add/${encodeURIComponent(person.id)}`)?.id);
@@ -445,14 +446,16 @@
 </script>
 
 <a class="skip" href="#main" onclick={(event) => { event.preventDefault(); main.focus(); }}>{text.skip}</a>
-<div class="app">
-  <Sidebar {people} route={viewerEntry ? "viewer" : route} selection={viewerEntry ? null : selection?.id ?? null} {settings} {references} {tools} jobsRoute={!viewerEntry && jobsRoute} activeJobs={rail.count}
-    running={rail.running && { ...rail.running, job: { ...rail.running.job, progress: jobs.progress(rail.running.job) } }}
-    jobs={jobs.jobs} canAdd={canEdit} learn={!!learn} access={viewerEntry ? "viewer" : access}
-    onSameRoute={viewerEntry ? returnFromViewer : undefined} />
-  <TopBar {back} {people} {unassigned} canAdd={canEdit} ready={loadState === "ready" && !jobs.disconnected}
-    computerLabel={demo && !__WGSE_REAL_PREVIEW__ ? text.preview : text.local}
-    onClose={viewerEntry ? returnFromViewer : undefined} bind:closeButton={viewerBack} />
+<div class="app" class:app-setup={bareSetup}>
+  {#if !bareSetup}
+    <Sidebar {people} route={viewerEntry ? "viewer" : route} selection={viewerEntry ? null : selection?.id ?? null} {settings} {references} {tools} jobsRoute={!viewerEntry && jobsRoute} activeJobs={rail.count}
+      running={rail.running && { ...rail.running, job: { ...rail.running.job, progress: jobs.progress(rail.running.job) } }}
+      jobs={jobs.jobs} canAdd={canEdit} learn={!!learn} access={viewerEntry ? "viewer" : access}
+      onSameRoute={viewerEntry ? returnFromViewer : undefined} />
+    <TopBar {back} {people} {unassigned} canAdd={canEdit} ready={loadState === "ready" && !jobs.disconnected}
+      computerLabel={demo && !__WGSE_REAL_PREVIEW__ ? text.preview : text.local}
+      onClose={viewerEntry ? returnFromViewer : undefined} bind:closeButton={viewerBack} />
+  {/if}
   <main id="main" tabindex="-1" bind:this={main}>
     {#if viewerEntry}
       {@const file = viewerEntry.file}
@@ -546,7 +549,8 @@
         <a href="#install">{settingsText.tools}</a>
       {:else if desktopSettings}
         {#if route === "setup"}
-            <Setup settings={desktopSettings} changed={patchDesktop} />
+            <Setup settings={desktopSettings} changed={patchDesktop} canAdd={canEdit}
+              hasAlignment={files.some((file) => ["BAM", "CRAM"].includes(file.tag.toUpperCase()))} />
         {:else}
             {#key JSON.stringify([desktopSettings.path, desktopSettings.target])}
               <Desktop settings={desktopSettings} changed={patchDesktop} {theme} changeTheme={saveTheme} />

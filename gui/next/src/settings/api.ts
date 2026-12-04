@@ -12,6 +12,8 @@ export type DesktopSettings = {
   displayPath?: string;
   values: { output_directory: string; temp_directory: string; keep_awake: boolean; server_max_jobs?: number };
   workspace: string;
+  workspaceLabel?: string;
+  workspaceFreeBytes?: number;
   bundleWorkspace: string;
   allowedRoots?: string[];
   allowedRootLabels?: string[];
@@ -99,6 +101,11 @@ export type Tool = {
   group: "mandatory" | "optional";
   status: "installed" | "missing" | "blocked" | "unavailable";
   version?: string;
+  location?: string;
+  note?: string;
+  environment?: string;
+  canInstall?: boolean;
+  canUninstall?: boolean;
 };
 export type Inventory = { status: "ok"; cliVersion?: string; tools: Tool[] } |
   { status: "runtime_unavailable" | "check_rejected" | "check_failed" | "check_timed_out" };

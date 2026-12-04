@@ -52,11 +52,12 @@ test("#1999: reference inventory keeps removal behind opt-in and confirmation, a
   unavailable = false;
   const refresh = page.getByRole("button", { name: "Refresh" });
   await refresh.click();
+  await page.getByText("Checks and indexes", { exact: true }).click();
   await page.getByText("Configured default").waitFor();
   assert.equal(await page.getByRole("row", { name: /hs38d1 .*Unknown/ }).count(), 1);
   const genome = page.getByRole("row", { name: /^hs38 GRCh38/ });
   assert.match(await genome.innerText(), /BGZF \(\.gzi\)/);
-  assert.match(await page.getByRole("row", { name: /ClinVar/ }).innerText(), /Needs index/);
+  assert.match(await page.getByRole("listitem").filter({ hasText: "ClinVar" }).innerText(), /Needs index/);
   assert.equal(await page.getByRole("button", { name: /^Remove/ }).count(), 0);
 
   removalAllowed = true;
@@ -87,7 +88,7 @@ test("#1999: reference inventory keeps removal behind opt-in and confirmation, a
   await refresh.click();
   await page.getByText(/annotation library is unavailable/).waitFor();
   assert.match(await genome.innerText(), /Needs index/);
-  assert.equal(await page.getByRole("table", { name: "Extra data for annotation" }).count(), 0);
+  assert.equal(await page.getByRole("heading", { name: "Extra data for annotation" }).count(), 0);
 });
 
 test("#1993: reviewing a reference never starts a download until the user accepts", { timeout: 45_000 }, async (t) => {
@@ -188,8 +189,11 @@ test("#1993: fresh folders and known Library references lead to scoped download 
   const needed = page.getByRole("region", { name: "Reference genomes your files need" });
   await needed.getByText(/Used by Reginald and Helen/).waitFor();
   await needed.getByText("Needed by Alex · Nebula BAM").waitFor();
-  assert.equal(await needed.getByText(/build-only/).count(), 0);
-  await needed.getByText("Interrupted", { exact: true }).waitFor();
+  const buildOnly = needed.getByRole("listitem").filter({ hasText: "build-only.bam" });
+  await buildOnly.getByText("Exact reference not verified").waitFor();
+  assert.match(await buildOnly.innerText(), /Alex.*GRCh38/s);
+  assert.equal(await buildOnly.getByRole("button").count(), 0);
+  await needed.getByText("Partial download", { exact: true }).waitFor();
   await needed.getByRole("button", { name: "Resume… for hs37d5" }).waitFor();
   await needed.getByRole("button", { name: "Download 1 GB for hs38d1" }).waitFor();
   await page.getByText(/3.1 GB of reference genomes installed on Fixture Disk/).waitFor();
@@ -260,6 +264,7 @@ test("#2060: resuming a reference from References links the interrupted attempt 
     await route.fulfill({ status: 202, json: child });
   });
   await page.goto(`${url}/next/#references`);
+  await page.getByText("Checks and indexes", { exact: true }).click();
   await page.getByRole("button", { name: "Resume… for tiny" }).click();
   const dialog = page.getByRole("dialog", { name: "Resume this public download?" });
   await dialog.getByText(library, { exact: true }).waitFor();

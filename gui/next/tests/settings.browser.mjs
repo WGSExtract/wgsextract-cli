@@ -11,7 +11,7 @@ test("#2052: Next preserves workspace move recovery details across reloads", { t
   const browser = await launchBrowser(t);
   const page = await browser.newPage({ viewport: { width: 900, height: 800 } });
   await page.addInitScript(() => { globalThis.__GFC_API_TOKEN__ = "test-shell"; });
-  const original = "/fixtures/wgs-extract";
+  const original = "/home/fixture/wgs-extract";
   const destination = "/fixtures/new-volume/wgs-extract";
   const recovery = "/fixtures/workspace-move-recovery-1/wgs-extract";
   const rollback = `The original folder is safe at ${recovery}, but could not be restored to ${original}.`;
@@ -19,13 +19,17 @@ test("#2052: Next preserves workspace move recovery details across reloads", { t
   let event = { type: "error", error: rollback };
   await page.route("**/api/next/settings", (route) => route.fulfill({ json: {
     workspace,
+    workspaceLabel: workspace === original ? "~/wgs-extract" : workspace,
     bundleWorkspace: "/fixtures/app",
     path: `${workspace}/config.toml`,
     target: `${workspace}/config.toml`,
     values: { output_directory: "", temp_directory: "", keep_awake: false },
     network: { mode: "off", consent: "deferred", allowUpdateChecks: false },
   } }));
-  await page.route("**/api/path/pick", (route) => route.fulfill({ json: { path: destination, cancelled: false } }));
+  await page.route("**/api/path/pick", (route) => {
+    assert.equal(route.request().postDataJSON().defaultPath, original);
+    return route.fulfill({ json: { path: destination, cancelled: false } });
+  });
   await page.route("**/api/workspace-location/move", (route) => route.fulfill({
     contentType: "application/x-ndjson", body: `${JSON.stringify(event)}\n`,
   }));
@@ -33,6 +37,7 @@ test("#2052: Next preserves workspace move recovery details across reloads", { t
   const chooseMove = page.getByRole("button", { name: "Move…", exact: true });
   const confirm = page.getByRole("button", { name: "Move workspace", exact: true });
   await chooseMove.click();
+  await page.getByRole("group", { name: "Move the users workspace here?" }).getByText(destination).waitFor();
   await confirm.click();
   await page.getByRole("alert").filter({ hasText: rollback }).waitFor();
 
@@ -100,7 +105,8 @@ test("first-run Next setup stays offline and job settings require Save", { timeo
     if (pathname === "/api/next/settings") {
       return route.fulfill({ json: {
         network, ui, colorTheme, appVersion: "9.8.7", hostName: "Example workstation",
-        workspace: "/fixtures/wgs-extract", bundleWorkspace: "/fixtures/app",
+        workspace: "/home/fixture/wgs-extract", workspaceLabel: "~/wgs-extract", workspaceFreeBytes: 120_000_000_000,
+        bundleWorkspace: "/fixtures/app", displayPath: "{{usersWorkspace}}/config.toml",
         path: "/fixtures/wgs-extract/config.toml", target: "/fixtures/wgs-extract/config.toml",
         values,
       } });
@@ -111,9 +117,12 @@ test("first-run Next setup stays offline and job settings require Save", { timeo
       return route.fulfill({ json: network });
     }
     if (pathname === "/api/next/tools") {
+      const { diagnostics } = request.postDataJSON();
       return route.fulfill({ json: { status: "ok", cliVersion: "0.12.0", tools: [
-        { name: "samtools", group: "mandatory", status: "installed", version: "1.21" },
+        { name: "samtools", group: "mandatory", status: "installed", version: "1.21", ...(diagnostics && { location: "~/bin/samtools" }) },
         { name: "bcftools", group: "mandatory", status: "blocked" },
+        { name: "vep", group: "optional", status: "missing", environment: "vep", canInstall: true },
+        { name: "optional-tool", group: "optional", status: "unavailable", note: "Not built for this architecture." },
       ] } });
     }
     if (pathname === "/api/state/save") {
@@ -136,9 +145,10 @@ test("first-run Next setup stays offline and job settings require Save", { timeo
   await page.goto(`${url}/next/`);
   await page.getByRole("heading", { name: "Welcome to WGS Extract" }).waitFor();
   const top = page.getByRole("banner");
-  await top.getByText("This computer").waitFor();
-  assert.doesNotMatch(await top.innerHTML(), /Example workstation/);
-  assert.equal(await top.getByRole("combobox").count(), 0);
+  assert.equal(await top.count(), 0);
+  await page.getByText("~/wgs-extract", { exact: true }).waitFor();
+  await page.getByText("120 GB free on this volume").waitFor();
+  assert.doesNotMatch(await page.getByRole("main").innerText(), /\/home\/fixture/);
   const snapshot = await passiveJobs;
   assert.equal(snapshot.method(), "GET");
   assert.equal(new URL(snapshot.url()).searchParams.has("connect"), false);
@@ -147,10 +157,9 @@ test("first-run Next setup stays offline and job settings require Save", { timeo
   await mkdir(output, { recursive: true });
   await page.screenshot({ path: `${output}/setup-light.png` });
   await page.getByRole("button", { name: "Stay offline" }).click();
-  const mode = page.getByRole("combobox", { name: "Network mode" });
-  await mode.waitFor();
-  assert.equal(await mode.inputValue(), "off");
-  assert.equal(await page.getByRole("checkbox", { name: /allow update checks/i }).isChecked(), false);
+  const continueLink = page.getByRole("link", { name: "Continue to Library" });
+  await continueLink.waitFor();
+  await page.waitForFunction(() => document.activeElement?.textContent?.trim() === "Continue to Library");
   assert.deepEqual(calls, ["/api/next/settings", "/api/network-settings"]);
   await page.getByRole("button", { name: "Check installed tools" }).click();
   await page.getByRole("status").filter({ hasText: "1 of 2 required tools found" }).waitFor();
@@ -158,13 +167,27 @@ test("first-run Next setup stays offline and job settings require Save", { timeo
   await page.emulateMedia({ colorScheme: "dark" });
   await page.screenshot({ path: `${output}/setup-dark.png` });
   await page.getByRole("link", { name: "Tools on this computer" }).click();
-  await page.getByText("Installed · 1.21", { exact: true }).waitFor();
+  const inventory = page.getByRole("table", { name: "Mandatory and optional tools" });
+  const samtools = inventory.getByRole("row", { name: /^samtools/ });
+  assert.match(await samtools.innerText(), /Installed.*1\.21/s);
+  await samtools.getByText("1.21", { exact: true }).click();
+  await samtools.getByText("~/bin/samtools", { exact: true }).waitFor();
+  await inventory.getByText("Missing", { exact: true }).waitFor();
+  await inventory.getByText("Unavailable on this platform", { exact: true }).waitFor();
+  await page.getByRole("heading", { name: "Environment lifecycle" }).waitFor();
+  await page.getByText("wgsextract deps install vep", { exact: true }).waitFor();
+  assert.equal(await page.getByRole("button", { name: "Install", exact: true }).count(), 0);
   await page.getByText("Found, but failed to run", { exact: true }).waitFor();
   await page.screenshot({ path: `${output}/install-dark.png` });
   await page.emulateMedia({ colorScheme: "light" });
   await page.screenshot({ path: `${output}/install-light.png` });
   await top.getByRole("link", { name: "Settings" }).click();
   await page.getByRole("heading", { name: "Settings" }).waitFor();
+  await top.getByText("This computer").waitFor();
+  assert.doesNotMatch(await top.innerHTML(), /Example workstation/);
+  await page.getByText("~/wgs-extract", { exact: true }).waitFor();
+  assert.equal(await page.getByRole("combobox", { name: "Network mode" }).inputValue(), "off");
+  assert.equal(await page.getByRole("checkbox", { name: /allow update checks/i }).isChecked(), false);
   await page.screenshot({ path: `${output}/settings-light.png` });
   const save = page.getByRole("button", { name: "Save settings" });
   assert.equal(await save.isDisabled(), true);

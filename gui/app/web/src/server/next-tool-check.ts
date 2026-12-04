@@ -1,9 +1,14 @@
 import { randomUUID } from "node:crypto";
+import path from "node:path";
 import type { JobServer } from "./job-server.js";
 import { followJob, getJob, startJob } from "./job-server-client.js";
+import { nextLocalPath } from "./next-local-path.js";
 
 type ToolStatus = "installed" | "missing" | "blocked" | "unavailable";
-type Tool = { name: string; group: "mandatory" | "optional"; status: ToolStatus; version?: string };
+type Tool = {
+    name: string; group: "mandatory" | "optional"; status: ToolStatus; version?: string;
+    location?: string; note?: string; environment?: string; canInstall?: boolean; canUninstall?: boolean;
+};
 
 function record(value: unknown): Record<string, unknown> {
     return value !== null && typeof value === "object" ? value as Record<string, unknown> : {};
@@ -19,7 +24,7 @@ function version(value: unknown): string | undefined {
     return value.split("\n", 1)[0]?.match(/(?:^|[\s(v"'])(\d{1,4}(?:\.\d{1,8}){1,3})(?=$|[\s+()_"'-])/i)?.[1];
 }
 
-function tool(value: unknown, fallback?: Tool["group"]): Tool[] {
+function tool(value: unknown, diagnostics: boolean, fallback?: Tool["group"]): Tool[] {
     const row = record(value);
     const toolName = name(row.name);
     const group = row.group === "mandatory" || row.group === "optional" ? row.group : fallback;
@@ -28,10 +33,18 @@ function tool(value: unknown, fallback?: Tool["group"]): Tool[] {
         : typeof row.version === "string" && row.version.startsWith("Error:") ? "blocked"
         : row.path ? "installed" : "missing";
     const toolVersion = status === "installed" ? version(row.version) : undefined;
-    return [{ name: toolName, group, status, ...(toolVersion ? { version: toolVersion } : {}) }];
+    const base = { name: toolName, group, status, ...(toolVersion && { version: toolVersion }) };
+    if (!diagnostics) return [base];
+    const location = typeof row.path === "string" && path.isAbsolute(row.path) ? nextLocalPath(row.path) : undefined;
+    const note = typeof row.note === "string" ? row.note : undefined;
+    const environment = typeof row.environment === "string" && /^[\w-]+$/.test(row.environment) ? row.environment : undefined;
+    return [{
+        ...base, ...(location && { location }), ...(note && { note }), ...(environment && { environment }),
+        canInstall: row.can_install === true, canUninstall: row.can_uninstall === true,
+    }];
 }
 
-export async function checkNextTools(server: JobServer | undefined) {
+export async function checkNextTools(server: JobServer | undefined, diagnostics = false) {
     const address = await server?.address().catch(() => undefined);
     if (!address) return { status: "runtime_unavailable" } as const;
     const started = await startJob(address, address.clientJobIDs ? randomUUID() : null, "deps/list", { network: "off" });
@@ -43,8 +56,8 @@ export async function checkNextTools(server: JobServer | undefined) {
         const result = record(job.result);
         const details = record(result.details);
         if (job.status !== "succeeded") return { status: "check_failed" } as const;
-        const tools = Array.isArray(details.tools) ? details.tools.flatMap((row) => tool(row))
-            : legacyTools(details);
+        const tools = Array.isArray(details.tools) ? details.tools.flatMap((row) => tool(row, diagnostics))
+            : legacyTools(details, diagnostics);
         if (!tools.length) return { status: "check_failed" } as const;
         const cliVersion = tools.find((entry) => entry.name === "WGSExtract-cli")?.version;
         return { status: "ok", cliVersion, tools } as const;
@@ -53,14 +66,14 @@ export async function checkNextTools(server: JobServer | undefined) {
     }
 }
 
-function legacyTools(details: Record<string, unknown>): Tool[] {
+function legacyTools(details: Record<string, unknown>, diagnostics: boolean): Tool[] {
     const groups = (["mandatory", "optional"] as const).flatMap((group) => {
         const rows = details[group];
-        return Array.isArray(rows) ? rows.flatMap((row) => tool(row, group)) : [];
+        return Array.isArray(rows) ? rows.flatMap((row) => tool(row, diagnostics, group)) : [];
     });
     const unavailable = details.unavailable_on_platform;
     if (Array.isArray(unavailable)) {
-        for (const value of unavailable) groups.push(...tool({ name: value, status: "unavailable" }, "optional"));
+        for (const value of unavailable) groups.push(...tool({ name: value, status: "unavailable" }, diagnostics, "optional"));
     }
     return groups;
 }
