@@ -15,7 +15,9 @@ from scripts.agent_workflow_usage import main
 def store(
     path: Path,
     sessions: Sequence[tuple[str, str | None, str | None, str]],
-    usage: Sequence[tuple[str, str, str, str | None, int, int, int | None]],
+    usage: Sequence[
+        tuple[str, str, str, str | None, int | None, int | None, int | None]
+    ],
 ) -> None:
     with sqlite3.connect(path) as db:
         db.executescript(
@@ -102,6 +104,39 @@ def test_765_rejects_duplicate_sessions_and_does_not_report_unmetered_aiu(
         main(["summarize", "--merges", "2", str(path), str(path)])
     assert failed.value.code == 2
     assert "overlapping sessions" in capsys.readouterr().err
+
+
+@pytest.mark.parametrize(
+    ("prompt", "output", "expected_rate"),
+    [(10, None, None), (None, 10, None), (10, 0, 18)],
+)
+def test_765_does_not_report_token_rate_for_incomplete_token_totals(
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+    prompt: int | None,
+    output: int | None,
+    expected_rate: int | None,
+) -> None:
+    db = tmp_path / "host.db"
+    begin, end = "2026-03-02T08:00:00Z", "2026-03-09T07:00:00Z"
+    store(
+        db,
+        [("a", "WGSExtract/wgsextract-cli", None, begin)],
+        [
+            ("a", begin, "user", None, prompt, output, 1_000_000_000),
+            ("a", begin, "sub-agent", None, 20, 6, 1_000_000_000),
+        ],
+    )
+    assert main(["collect", "--store", str(db), "--start", begin, "--end", end]) == 0
+    collection = tmp_path / "host.json"
+    collection.write_text(capsys.readouterr().out, encoding="utf-8")
+
+    assert main(["summarize", "--merges", "2", str(collection)]) == 0
+    roles = json.loads(capsys.readouterr().out)["roles"]
+    assert roles["all"]["tokens_per_merge"] == expected_rate
+    assert roles["all"]["missing_prompt"] == int(prompt is None)
+    assert roles["all"]["missing_output"] == int(output is None)
+    assert roles["subagent"]["tokens_per_merge"] == 13
 
 
 @pytest.mark.parametrize(

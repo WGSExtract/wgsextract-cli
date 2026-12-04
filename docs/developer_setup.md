@@ -663,8 +663,10 @@ branches. It sends only the repository and time bounds. To summarize offline,
 pass `--merges` with a previously verified count for those exact bounds.
 `collect` is always offline and reads retained Copilot CLI SQLite accounting,
 not prompts or transcripts. Tokens include cached prompt plus output; root
-and subagent are role proxies. Record missing hosts or days rather than
-treating missing records as zero activity.
+and subagent are role proxies. The token total sums the available counts.
+The token rate is `null` if any call in that role lacks a prompt or output
+count; the summary reports both missing counts. Record missing hosts or days
+rather than treating missing records as zero activity.
 
 #### Operational metrics for the same Pacific week
 

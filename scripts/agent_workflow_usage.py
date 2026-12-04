@@ -26,6 +26,7 @@ class Accounting(TypedDict):
     calls: int
     missing_aiu: int
     missing_prompt: int
+    missing_output: int
     nano_aiu: int
     tokens: int
     prompt_histogram: dict[int | str, int]
@@ -49,6 +50,7 @@ def _accounting() -> Accounting:
         "calls": 0,
         "missing_aiu": 0,
         "missing_prompt": 0,
+        "missing_output": 0,
         "nano_aiu": 0,
         "tokens": 0,
         "prompt_histogram": {},
@@ -100,6 +102,7 @@ def collect(store: Path, start: datetime, end: datetime) -> Collection:
                     group["tokens"] += (prompt or 0) + (output or 0)
                     group["missing_aiu"] += aiu is None
                     group["missing_prompt"] += prompt is None
+                    group["missing_output"] += output is None
                     if prompt is not None:
                         hist = group["prompt_histogram"]
                         hist[prompt] = hist.get(prompt, 0) + 1
@@ -184,17 +187,19 @@ def summarize(
         tokens = sum(group["tokens"] for group in groups)
         missing_aiu = sum(group["missing_aiu"] for group in groups)
         missing_prompt = sum(group["missing_prompt"] for group in groups)
+        missing_output = sum(group["missing_output"] for group in groups)
         roles[role] = {
             "calls": calls,
             "aiu": aiu,
             "tokens": tokens,
             "missing_aiu": missing_aiu,
             "missing_prompt": missing_prompt,
+            "missing_output": missing_output,
             "aiu_per_merge": aiu / merges
             if calls and merges and not missing_aiu
             else None,
             "tokens_per_merge": tokens / merges
-            if calls and merges and not missing_prompt
+            if calls and merges and not (missing_prompt or missing_output)
             else None,
             "prompt_p50": _quantile(histogram, 0.5),
             "prompt_p90": _quantile(histogram, 0.9),
