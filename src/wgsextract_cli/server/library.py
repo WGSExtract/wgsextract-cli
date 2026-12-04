@@ -7,7 +7,7 @@ import shutil
 import stat
 import sys
 from collections.abc import Callable
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Literal
 
@@ -135,6 +135,8 @@ class LibraryScan:
     stamps: dict[str, tuple[int, ...]]
     locations: dict[str, Path]
     truncated: bool
+    # Each scanned person's folder and the allowed root it was found under.
+    person_folders: dict[str, tuple[Path, Path]] = field(default_factory=dict)
 
 
 _KIND_ORDER: dict[str, int] = {
@@ -173,6 +175,7 @@ def scan_library(
     people: dict[str, LibraryPerson] = {}
     stamps: dict[str, tuple[int, ...]] = {}
     locations: dict[str, Path] = {}
+    person_folders: dict[str, tuple[Path, Path]] = {}
     seen: set[str] = set()
     pending: list[
         tuple[Path, int, tuple[SampleWorkspace, WorkspaceState] | None, Path]
@@ -266,6 +269,7 @@ def scan_library(
                         people[person_id] = LibraryPerson(
                             id=person_id, name=owner_name, files=[]
                         )
+                        person_folders[person_id] = (owner, root)
                     people[person_id]["files"].append(file)
                     stamps[file["id"]] = file_stamp(info)
                     locations[file["id"]] = path
@@ -280,6 +284,7 @@ def scan_library(
         stamps=stamps,
         locations=locations,
         truncated=truncated or bool(pending),
+        person_folders=person_folders,
     )
 
 

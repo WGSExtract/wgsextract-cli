@@ -1,7 +1,7 @@
 <script lang="ts">
   import { onMount, tick, untrack } from "svelte";
   import { SvelteMap, SvelteSet } from "svelte/reactivity";
-  import { Ellipsis, Monitor, Plus, Wrench } from "@lucide/svelte";
+  import { Ellipsis, FolderOpen, Monitor, Plus, Wrench } from "@lucide/svelte";
   import Sidebar from "./Sidebar.svelte";
   import AddGenome from "./AddGenome.svelte";
   import GenomeTable from "./GenomeTable.svelte";
@@ -438,6 +438,9 @@
         <div>
           {#if selection}<a class="back" href="#library">{text.allPeople}</a>{/if}
           <h1>{selection?.name ?? text.library}</h1>
+          {#if selection?.folder}
+            <p class="person-folder"><FolderOpen size={14} aria-hidden="true" /><span class="visually-hidden">{text.personFolder}</span><code>{selection.location ?? selection.folder}</code></p>
+          {/if}
           <a class="back" href={selection ? `#dna-test/${encodeURIComponent(selection.id)}` : "#dna-test"}>{text.dnaTest}</a>
           {#if loadState === "ready"}
             <p>{selection ? (selection.note ?? "") : `${text.counts(people.length, files.length)} ${text.libraryHelp}`}</p>

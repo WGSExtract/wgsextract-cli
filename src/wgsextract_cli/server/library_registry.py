@@ -6,7 +6,7 @@ import re
 import threading
 from collections.abc import Callable, Collection, Iterable
 from dataclasses import dataclass, field
-from pathlib import Path
+from pathlib import Path, PurePath
 from typing import Literal, TypedDict, cast
 from uuid import uuid4
 
@@ -228,6 +228,14 @@ class LibraryRegistry:
         library = self._combine(resolved, registry)
         if not include_unlisted:
             library["unlisted"] = []
+        for person in library["people"]:
+            if found := scanned.person_folders.get(person["id"]):
+                owner, root = found
+                person["folder"] = PurePath(
+                    root.name, owner.relative_to(root)
+                ).as_posix()
+                if include_unlisted:
+                    person["location"] = str(owner)
         identities: dict[LibraryIdentity, LibraryFile] = {}
         browse_scope = canonical_library_scope(browse_guard)
         for file in (
