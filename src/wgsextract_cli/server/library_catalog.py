@@ -141,6 +141,7 @@ def catalog_readiness(
     match: CatalogMatch, root: str, sizes: Mapping[str, int] | None
 ) -> tuple[str | None, LibraryReadiness]:
     model = match.named
+    eligible = match.candidates
     if match.checksums:
         genomes = Path(reference_genomes_dir(root))
         checksums = {
@@ -149,6 +150,11 @@ def catalog_readiness(
             )
             for entry in match.candidates
         }
+        eligible = tuple(
+            entry
+            for entry in match.candidates
+            if checksums[entry] in {None, match.checksums}
+        )
         if model and checksums[model] not in {None, match.checksums}:
             model = None
         elif not model and all(checksums.values()):
@@ -161,7 +167,7 @@ def catalog_readiness(
                 model = matches[0]
     statuses = {
         entry: get_genome_status(entry.final, root, require_gzi=True)
-        for entry in match.candidates
+        for entry in eligible
     }
     readiness = LibraryReadiness()
     status = (

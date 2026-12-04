@@ -462,6 +462,8 @@ def test_2061_colliding_catalog_signatures_do_not_block_reference_use(
         other_code,
         {"catalog_reference": "missing", "reference_download_bytes": 2000},
     )
+    Path(reference_dict_path(installed)).unlink()
+    assert catalog_readiness(by_checksum, str(root), sizes) == (None, {})
 
 
 @needs_tools("samtools")

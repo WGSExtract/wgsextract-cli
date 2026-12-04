@@ -1,14 +1,20 @@
 """Project successful job manifests onto the current, visible Library files."""
 
 import os
+import stat
 import sys
 from collections.abc import Callable, Iterable, Mapping
 from datetime import datetime, timezone
-from functools import cache
+from functools import cache, lru_cache
 from pathlib import Path
 from typing import NamedTuple
 
+from wgsextract_cli.core.alignment.cram_header import read_cram_header
+from wgsextract_cli.core.artifact_facts import header_samples
+from wgsextract_cli.core.result_files import fingerprint
+
 from .job_record import Job
+from .library import file_stamp
 from .library_browse import canonical_library_scope
 from .operations import PathGuard
 from .transport import LibraryFile
@@ -88,9 +94,41 @@ class LibraryResult(NamedTuple):
 
 
 _GENOTYPE_KINDS = {"bam", "cram", "vcf", "bcf"}
+_SAVED_CRAM_HEADER_LIMIT = 2 << 20
 
 
-def _single_sample(record: Mapping[str, object]) -> bool:
+@lru_cache(maxsize=256)
+def _verified_cram_sample(path: Path, stamp: tuple[int, ...], digest: str) -> bool:
+    if fingerprint(path) != digest or file_stamp(path.lstat()) != stamp:
+        return False
+    header = read_cram_header(path, limit=_SAVED_CRAM_HEADER_LIMIT)
+    return bool(
+        header
+        and len(header_samples(header, "cram", require_complete=True)) == 1
+        and file_stamp(path.lstat()) == stamp
+    )
+
+
+def _saved_cram_sample(record: Mapping[str, object], resolve: PathResolver) -> bool:
+    identity = _identity(record, resolve)
+    digest = record.get("fingerprint")
+    if identity is None or not isinstance(digest, str) or not digest:
+        return False
+    path = Path(identity.path)
+    try:
+        info = path.lstat()
+        stamp = file_stamp(info)
+        if (
+            not stat.S_ISREG(info.st_mode)
+            or LibraryIdentity.from_stamp(path, stamp) != identity
+        ):
+            return False
+        return _verified_cram_sample(path, stamp, digest)
+    except OSError:
+        return False
+
+
+def _single_sample(record: Mapping[str, object], resolve: PathResolver) -> bool:
     kind = record.get("kind")
     if not isinstance(kind, str):
         return False
@@ -98,6 +136,8 @@ def _single_sample(record: Mapping[str, object]) -> bool:
         return True
     artifact = record.get("artifact")
     samples = artifact.get("samples") if isinstance(artifact, dict) else None
+    if kind == "cram" and not samples:
+        return _saved_cram_sample(record, resolve)
     return (
         isinstance(samples, list)
         and len(samples) == 1
@@ -126,10 +166,11 @@ def library_results(job: Job, resolve: PathResolver) -> list[LibraryResult]:
     outputs = job.result.get("outputs")
     if not isinstance(inputs, list) or not isinstance(outputs, list):
         return []
-    person_inputs = not _selects_sample(job.params) and all(
-        isinstance(record, dict) and _single_sample(record) for record in inputs
-    )
     resolve = cache(resolve)
+    person_inputs = not _selects_sample(job.params) and all(
+        isinstance(record, dict) and _single_sample(record, resolve)
+        for record in inputs
+    )
     # Artifact sources name individual inputs or sibling outputs. Join those
     # edges back to the file records for their recorded size and timestamp.
     by_edge: dict[tuple[str, str], LibraryIdentity] = {}
@@ -197,7 +238,7 @@ def library_results(job: Job, resolve: PathResolver) -> list[LibraryResult]:
                 job.id,
                 tuple(sorted(s for s in sources if s.path != output.path)),
                 complete and all(source.path != output.path for source in sources),
-                person_inputs and _single_sample(record),
+                person_inputs and _single_sample(record, resolve),
             )
         )
     return results

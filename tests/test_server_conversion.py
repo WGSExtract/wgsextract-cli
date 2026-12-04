@@ -2,6 +2,7 @@
 
 import gzip
 import hashlib
+import json
 import os
 import subprocess
 from contextlib import ExitStack
@@ -14,6 +15,8 @@ from tests.htslib_helpers import needs_htslib, sam_to_bam, write_fasta
 from tests.server_data import fake_data as fake_data
 from tests.server_data import slow_coverage as slow_coverage
 from tests.server_helpers import _serve
+from tests.server_helpers import work as work
+from tests.test_server_library_visibility import _library_files
 from wgsextract_cli.api import CancelToken
 from wgsextract_cli.api._server_bam import RemoveSourceParams, remove_source
 from wgsextract_cli.core.dependencies import get_tool_path
@@ -150,6 +153,44 @@ def _convert(client, source, ref, op="bam/to-cram", **options):
 
 def _verify(client, conversion):
     return _job(client, "bam/verify-conversion", conversion_job_id=conversion["id"])
+
+
+def test_2061_single_sample_cram_lineage_requires_current_saved_identity(
+    tmp_path: Path, work: Path
+) -> None:
+    fasta = write_fasta(work / "reference.fa", {"chr1": "A" * 100})
+    sam, cram = work / "reads.sam", work / "reads.cram"
+    sam.write_text(
+        "@HD\tVN:1.6\tSO:coordinate\n@SQ\tSN:chr1\tLN:100\n"
+        "@RG\tID:rg\tSM:Alice\n"
+        "read\t0\tchr1\t1\t60\t4M\t*\t0\t0\tAAAA\tIIII\tRG:Z:rg\n",
+        encoding="ascii",
+    )
+    run_command(["samtools", "view", "-C", "-T", fasta, "-o", cram, sam])
+    with _serve(tmp_path, [work]) as http:
+        job = _convert(http, cram, fasta, "bam/to-bam")
+        files = _library_files(http)
+        converted = files["reads.bam"]
+        assert converted["source_ids"] == [files[cram.name]["id"]]
+        assert converted["person_sources_complete"] is True
+
+    record_path = tmp_path / "state" / "jobs" / f"{job['id']}.json"
+    saved = json.loads(record_path.read_text(encoding="utf-8"))
+    [source] = [entry for entry in saved["result"]["inputs"] if entry["kind"] == "cram"]
+    assert source["artifact"]["samples"] == ["Alice"]
+    # Older manifests did not record CRAM samples.
+    source["artifact"]["samples"] = []
+    record_path.write_text(json.dumps(saved), encoding="utf-8")
+    with _serve(tmp_path, [work]) as http:
+        assert _library_files(http)["reads.bam"]["person_sources_complete"] is True
+
+    # Change bytes outside the header without changing size or modification time.
+    info = cram.stat()
+    payload = cram.read_bytes()
+    cram.write_bytes(payload[:-1] + bytes([payload[-1] ^ 1]))
+    os.utime(cram, ns=(info.st_atime_ns, info.st_mtime_ns))
+    with _serve(tmp_path, [work]) as http:
+        assert _library_files(http)["reads.bam"]["person_sources_complete"] is False
 
 
 @pytest.mark.parametrize("enabled", [False, True])

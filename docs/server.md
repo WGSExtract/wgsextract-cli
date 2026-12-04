@@ -417,7 +417,8 @@ and, when the sequence dictionary identifies one catalog FASTA, `ref`
 lengths, a header URI or complete checksums compared with local dictionaries
 can identify the copy. `readiness.catalog_reference` reports the status of the
 identified copy. If the match is ambiguous, it reports `installed` only when
-at least one matching copy is installed and otherwise stays unknown.
+at least one copy not ruled out by checksum evidence is installed and
+otherwise stays unknown.
 `reference_download_bytes` comes from the existing local size cache
 for an identified copy. These facts do not validate local alternatives or
 fetch size information.
@@ -437,7 +438,9 @@ were all matched in this view. It does not prove sample identity.
 `person_sources_complete` marks complete lineage eligible for a person page.
 It is `false` for sample-selected results or when a genomic input or output
 lacks evidence of a single sample. Next withholds inferred result ownership
-without changing a file's folder grouping or explicit assignment. The inventory
+without changing a file's folder grouping or explicit assignment. For older
+jobs without CRAM sample metadata, the server reads the bounded CRAM header
+only after checking the saved path, file metadata and fingerprint. The inventory
 does not run tools, scan whole genomes for readiness
 or lineage, create workspaces or indexes, or send file contents anywhere.
 RAW finds `.raw` files, text with a recognizable microarray header and common

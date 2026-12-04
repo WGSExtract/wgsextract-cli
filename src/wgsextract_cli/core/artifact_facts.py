@@ -137,10 +137,19 @@ def header_lengths(header: str) -> dict[str, int]:
     return header_contig_lengths(header)
 
 
-def header_samples(header: str, kind: str) -> list[str]:
+def header_samples(
+    header: str, kind: str, *, require_complete: bool = False
+) -> list[str]:
     if kind in ("bam", "cram"):
-        from wgsextract_cli.core.alignment.metadata import read_group_samples
+        from wgsextract_cli.core.alignment.metadata import (
+            read_group_samples,
+            read_groups,
+        )
 
+        if require_complete and any(
+            not group.get("SM") for group in read_groups(header)
+        ):
+            return []
         return sorted(read_group_samples(header))
     from wgsextract_cli.core.vcf_samples import header_samples as vcf_header_samples
 
@@ -415,11 +424,16 @@ def _cached_facts(path: str, kind: str, *_version: object) -> FileFacts:
 
 
 def _read_facts(path: str, kind: str) -> FileFacts:
-    header = read_header(path, kind)
+    if kind == "cram":
+        from wgsextract_cli.core.alignment.cram_header import read_cram_header
+
+        header = read_cram_header(Path(path))
+    else:
+        header = read_header(path, kind)
     lengths = header_lengths(header) if header else {}
     return FileFacts(
         lengths,
         assembly_of(lengths) if lengths else None,
-        header_samples(header, kind) if header else [],
+        header_samples(header, kind, require_complete=kind == "cram") if header else [],
         index_state(path, kind, header),
     )
