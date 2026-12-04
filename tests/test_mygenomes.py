@@ -139,11 +139,16 @@ def test_generated_outputs_join_their_source_not_the_singlets(tmp_path, library)
     lab = tmp_path / "lab"
     _data(lab / "JB12345.bam", 300)
     _raw(lab / "WGSEv6" / "JB12345_23andMe_V5.txt")
+    _raw(lab / "Dante_WGSEv4_Comb.txt")  # an older version's output, moved here
     _raw(lab / "23andMe_Joe_Bloggs.txt")
     plan = _mg(library, "scan", str(lab))
     (proposal,) = plan["entries"]
     origins = {Path(f["path"]).name: f["origin"] for f in proposal["files"]}
-    assert origins == {"JB12345.bam": "lab", "JB12345_23andMe_V5.txt": "generated"}
+    assert origins == {
+        "JB12345.bam": "lab",
+        "JB12345_23andMe_V5.txt": "generated",
+        "Dante_WGSEv4_Comb.txt": "generated",
+    }
     assert [(p["name"], _names(p)) for p in plan["singlets"]] == [
         ("Joe Bloggs", {"23andMe_Joe_Bloggs.txt"})
     ]
@@ -237,3 +242,15 @@ def test_rescanning_proposes_additions_to_the_existing_entry(tmp_path, library):
     changed = _mg(library, "add", str(lab))["changed"]
     assert [Path(p).name for p in changed[0]["added"]] == ["GH13579.vcf"]
     assert not changed[0]["created"]
+
+
+def test_add_only_the_proposals_picked_from_a_scan(tmp_path, library):
+    lab = tmp_path / "lab"
+    _data(lab / "JK11223.bam", 200)
+    _data(lab / "LM44556.bam", 200)
+    keys = [p["key"] for p in _mg(library, "scan", str(lab))["entries"]]
+    assert sorted(keys) == ["jk11223", "lm44556"]
+    changed = _mg(library, "add", str(lab), "--only", "lm44556")["changed"]
+    assert [c["name"] for c in changed] == ["LM44556"]
+    (row,) = _mg(library, "list")["entries"]
+    assert (row["name"], row["outputs"]) == ("LM44556", 0)

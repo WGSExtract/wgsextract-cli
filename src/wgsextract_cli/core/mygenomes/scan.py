@@ -100,6 +100,7 @@ class Proposal:
     folder: str = ""
     existing: str = ""
     names: list[str] = field(default_factory=list)
+    key: str = ""
 
     def to_json(self) -> dict[str, Any]:
         files = sorted(
@@ -107,6 +108,7 @@ class Proposal:
             key=lambda f: (f.origin != "lab", ROLES.index(f.role), f.path.name.lower()),
         )
         shown: dict[str, Any] = {
+            "key": self.key,
             "kind": self.kind,
             "name": self.name,
             "sample_id": self.sample_id,
@@ -219,6 +221,11 @@ def _cluster(files: list[Found]) -> dict[int, list[int]]:
             for i in loose:
                 groups.join(i, next(iter(tests), loose[0]))
             tests = {groups.root(i) for i in members if _is_test(files[i])}
+            if len(tests) == 1:  # and so are its other files that name no one
+                (test,) = tests
+                for i in members:
+                    if not files[i].links:
+                        groups.join(i, test)
         else:  # several: unnamed files sharing a first name part are one test
             by_stem: dict[str, int] = {}
             for i in loose:
@@ -356,12 +363,23 @@ def scan(
             p for p in proposals if focus & {path_key(f.path) for f in p.files}
         ]
     proposals.sort(key=lambda p: (p.kind != "genome", p.folder.lower(), p.name.lower()))
+    _keys(proposals)
     return {
         "schema": PLAN_SCHEMA,
         "scanned": [str(p) for p in paths],
         "entries": [p.to_json() for p in proposals if p.kind == "genome"],
         "singlets": [p.to_json() for p in proposals if p.kind == "microarray"],
     }
+
+
+def _keys(proposals: list[Proposal]) -> None:
+    """A key per proposal, unique in the plan, that ``mygenomes add --only``
+    picks it by: its sample ID, else its name."""
+    seen: Counter[str] = Counter()
+    for p in proposals:
+        base = (p.sample_id or p.name).casefold()
+        seen[base] += 1
+        p.key = base if seen[base] == 1 else f"{base}#{seen[base]}"
 
 
 def _distinct_names(proposals: list[Proposal]) -> None:

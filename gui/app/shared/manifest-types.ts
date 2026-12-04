@@ -136,6 +136,10 @@ export interface ActionSpec {
     command?: CommandSpec;
     /** Control id whose selected alignment or variant file opens in the built-in genome viewer instead of running a command. */
     viewerInput?: string;
+    /** Sets these fields (field id to a value that may use placeholders such as `{{row.path}}`) instead of running a command. */
+    setFields?: Record<string, string>;
+    /** With `setFields`: the page to show afterwards. */
+    openPage?: string;
     /** Optional 1-based button row inside the section's actions area. */
     row?: number;
     precheck?: LooseRecord;
@@ -259,7 +263,21 @@ export interface BundleManifest {
     jobServer?: JobServerSpec;
     resultDocument?: ResultDocumentSpec;
     prerequisites?: PrerequisitesSpec;
+    selection?: SelectionSpec;
     [key: string]: unknown;
+}
+
+/**
+ * What the user has chosen to work on (WGS Extract: a My Genomes entry), shown above the Basic / Advanced switch while
+ * `field` has a value. Clicking it opens `page`; its clear button empties `field` and `clearFields`.
+ */
+export interface SelectionSpec {
+    field: string;
+    page?: string;
+    clearFields?: string[];
+    /** The badge's tooltip; `{{value}}` is the selection. */
+    tooltip?: string;
+    clearTitle?: string;
 }
 
 export interface ExitCodeReference {

@@ -2,7 +2,7 @@
   "id": "datasets",
   "title": "pages.datasets.title",
   "summary": "pages.datasets.summary",
-  "sidebarPlacement": "bottom",
+  "sidebarPlacement": "top",
   "sections": [
     {
       "id": "dataset-paths",
@@ -18,6 +18,673 @@
       ],
       "iconName": "bundle-folder",
       "textIcon": "📁"
+    },
+    {
+      "id": "mygenomes-library",
+      "collapsible": false,
+      "title": "sections.mygenomes.library.title",
+      "subtitle": "sections.mygenomes.library.summary",
+      "iconName": "fasta",
+      "textIcon": "🧬",
+      "controls": [
+        {
+          "id": "mygenomes_entry",
+          "kind": "hidden",
+          "label": "controls.mygenomes.mygenomes_entry.label"
+        },
+        {
+          "id": "mygenomes_entry_name",
+          "kind": "hidden",
+          "label": "controls.mygenomes.mygenomes_entry_name.label"
+        },
+        {
+          "id": "mygenomes_view",
+          "kind": "hidden",
+          "label": "controls.mygenomes.mygenomes_view.label"
+        },
+        {
+          "id": "mygenomes_entries",
+          "label": "controls.mygenomes.mygenomes_entries.label",
+          "kind": "libraryList",
+          "tooltip": "controls.mygenomes.mygenomes_entries.tooltip",
+          "dataSource": {
+            "path": "scripts/run-wgsextract.sh",
+            "arguments": [
+              "--json",
+              "mygenomes",
+              "list"
+            ],
+            "optionalArguments": [
+              [
+                "--mygenomes-library",
+                "{{mygenomes_library}}"
+              ]
+            ],
+            "transform": {
+              "module": "transforms/mygenomes.mjs",
+              "export": "entries"
+            },
+            "timeoutSeconds": 120
+          },
+          "columns": [
+            {
+              "id": "name",
+              "title": "columns.mygenomes.entries.name.title"
+            },
+            {
+              "id": "sample_id",
+              "title": "columns.mygenomes.entries.sample_id.title"
+            },
+            {
+              "id": "sex",
+              "title": "columns.mygenomes.entries.sex.title"
+            },
+            {
+              "id": "build",
+              "title": "columns.mygenomes.entries.build.title"
+            },
+            {
+              "id": "files",
+              "title": "columns.mygenomes.entries.files.title"
+            },
+            {
+              "id": "size",
+              "title": "columns.mygenomes.entries.size.title"
+            },
+            {
+              "id": "fastq",
+              "title": "columns.mygenomes.entries.fastq.title"
+            },
+            {
+              "id": "alignment",
+              "title": "columns.mygenomes.entries.alignment.title"
+            },
+            {
+              "id": "vcf",
+              "title": "columns.mygenomes.entries.vcf.title"
+            },
+            {
+              "id": "microarray",
+              "title": "columns.mygenomes.entries.microarray.title"
+            },
+            {
+              "id": "fasta",
+              "title": "columns.mygenomes.entries.fasta.title"
+            }
+          ],
+          "rowActions": [
+            {
+              "id": "mygenomes-select",
+              "title": "actions.mygenomes.mygenomes-select.title",
+              "tooltip": "actions.mygenomes.mygenomes-select.tooltip",
+              "role": "primary",
+              "iconName": "success",
+              "textIcon": "✔",
+              "iconOnly": true,
+              "setFields": {
+                "mygenomes_entry": "{{row.id}}",
+                "mygenomes_entry_name": "{{row.title}}",
+                "mygenomes_view": "{{row.id}}",
+                "bam_path": "{{row.bam_path}}",
+                "vcf_path": "{{row.vcf_path}}",
+                "fastq_r1": "{{row.fastq_r1}}",
+                "fastq_r2": "{{row.fastq_r2}}",
+                "chip_file": "{{row.chip_file}}"
+              },
+              "visibleWhen": [
+                {
+                  "placeholder": "row.kind",
+                  "equals": "genome"
+                }
+              ]
+            },
+            {
+              "id": "mygenomes-open-singlets",
+              "title": "actions.mygenomes.mygenomes-open-singlets.title",
+              "tooltip": "actions.mygenomes.mygenomes-open-singlets.tooltip",
+              "iconName": "bundle-folder",
+              "textIcon": "📂",
+              "iconOnly": true,
+              "setFields": {
+                "mygenomes_view": "{{row.id}}"
+              },
+              "visibleWhen": [
+                {
+                  "placeholder": "row.kind",
+                  "equals": "singlets"
+                }
+              ]
+            },
+            {
+              "id": "mygenomes-remove-entry",
+              "title": "actions.mygenomes.mygenomes-remove-entry.title",
+              "tooltip": "actions.mygenomes.mygenomes-remove-entry.tooltip",
+              "role": "destructive",
+              "iconName": "delete",
+              "textIcon": "🗑",
+              "iconOnly": true,
+              "command": {
+                "executable": "{{bundleRoot}}/scripts/run-wgsextract.sh",
+                "arguments": [
+                  "mygenomes",
+                  "remove",
+                  "{{row.id}}"
+                ],
+                "optionalArguments": [
+                  [
+                    "--mygenomes-library",
+                    "{{mygenomes_library}}"
+                  ]
+                ]
+              },
+              "confirm": {
+                "title": "actions.mygenomes.mygenomes-remove-entry.confirm.title",
+                "message": "actions.mygenomes.mygenomes-remove-entry.confirm.message",
+                "confirmButtonTitle": "actions.mygenomes.mygenomes-remove-entry.confirm.confirmButtonTitle",
+                "cancelButtonTitle": "actions.mygenomes.mygenomes-remove-entry.confirm.cancelButtonTitle"
+              },
+              "visibleWhen": [
+                {
+                  "placeholder": "row.kind",
+                  "equals": "genome"
+                },
+                {
+                  "placeholder": "row.outputs",
+                  "equals": "0"
+                }
+              ]
+            },
+            {
+              "id": "mygenomes-remove-entry-outputs",
+              "title": "actions.mygenomes.mygenomes-remove-entry-outputs.title",
+              "tooltip": "actions.mygenomes.mygenomes-remove-entry-outputs.tooltip",
+              "role": "destructive",
+              "iconName": "delete",
+              "textIcon": "🗑",
+              "iconOnly": true,
+              "command": {
+                "executable": "{{bundleRoot}}/scripts/run-wgsextract.sh",
+                "arguments": [
+                  "mygenomes",
+                  "remove",
+                  "{{row.id}}",
+                  "--delete-outputs"
+                ],
+                "optionalArguments": [
+                  [
+                    "--mygenomes-library",
+                    "{{mygenomes_library}}"
+                  ]
+                ]
+              },
+              "confirm": {
+                "title": "actions.mygenomes.mygenomes-remove-entry-outputs.confirm.title",
+                "message": "actions.mygenomes.mygenomes-remove-entry-outputs.confirm.message",
+                "confirmButtonTitle": "actions.mygenomes.mygenomes-remove-entry-outputs.confirm.confirmButtonTitle",
+                "cancelButtonTitle": "actions.mygenomes.mygenomes-remove-entry-outputs.confirm.cancelButtonTitle"
+              },
+              "visibleWhen": [
+                {
+                  "placeholder": "row.kind",
+                  "equals": "genome"
+                },
+                {
+                  "placeholder": "row.outputs",
+                  "notEquals": "0"
+                }
+              ]
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "mygenomes-entry",
+      "title": "sections.mygenomes.entry.title",
+      "subtitle": "sections.mygenomes.entry.summary",
+      "iconName": "bundle-folder",
+      "textIcon": "📂",
+      "visibleWhen": [
+        {
+          "placeholder": "mygenomes_view",
+          "exists": true
+        }
+      ],
+      "controls": [
+        {
+          "id": "mygenomes_entry_files",
+          "label": "controls.mygenomes.mygenomes_entry_files.label",
+          "kind": "libraryList",
+          "tooltip": "controls.mygenomes.mygenomes_entry_files.tooltip",
+          "hideRows": {
+            "label": "controls.mygenomes.mygenomes_entry_files.hideRows.label",
+            "tags": [
+              "generated"
+            ],
+            "checked": false
+          },
+          "dataSource": {
+            "path": "scripts/run-wgsextract.sh",
+            "arguments": [
+              "--json",
+              "mygenomes",
+              "show",
+              "{{mygenomes_view}}"
+            ],
+            "optionalArguments": [
+              [
+                "--mygenomes-library",
+                "{{mygenomes_library}}"
+              ]
+            ],
+            "transform": {
+              "module": "transforms/mygenomes.mjs",
+              "export": "files"
+            },
+            "timeoutSeconds": 120
+          },
+          "columns": [
+            {
+              "id": "name",
+              "title": "columns.mygenomes.files.name.title"
+            },
+            {
+              "id": "tester",
+              "title": "columns.mygenomes.files.tester.title"
+            },
+            {
+              "id": "kind",
+              "title": "columns.mygenomes.files.kind.title"
+            },
+            {
+              "id": "build",
+              "title": "columns.mygenomes.files.build.title"
+            },
+            {
+              "id": "size",
+              "title": "columns.mygenomes.files.size.title"
+            },
+            {
+              "id": "folder",
+              "title": "columns.mygenomes.files.folder.title"
+            }
+          ],
+          "rowActions": [
+            {
+              "id": "mygenomes-select-singlet",
+              "title": "actions.mygenomes.mygenomes-select-singlet.title",
+              "tooltip": "actions.mygenomes.mygenomes-select-singlet.tooltip",
+              "role": "primary",
+              "iconName": "success",
+              "textIcon": "✔",
+              "iconOnly": true,
+              "setFields": {
+                "mygenomes_entry": "{{row.entry}}",
+                "mygenomes_entry_name": "{{row.tester}}",
+                "bam_path": "",
+                "vcf_path": "",
+                "fastq_r1": "",
+                "fastq_r2": "",
+                "chip_file": "{{row.path}}"
+              },
+              "visibleWhen": [
+                {
+                  "placeholder": "row.tester",
+                  "exists": true
+                }
+              ]
+            },
+            {
+              "id": "mygenomes-set-default",
+              "title": "actions.mygenomes.mygenomes-set-default.title",
+              "tooltip": "actions.mygenomes.mygenomes-set-default.tooltip",
+              "iconName": "success",
+              "textIcon": "★",
+              "iconOnly": true,
+              "command": {
+                "executable": "{{bundleRoot}}/scripts/run-wgsextract.sh",
+                "arguments": [
+                  "mygenomes",
+                  "set",
+                  "{{row.entry}}",
+                  "--primary",
+                  "{{row.path}}"
+                ],
+                "optionalArguments": [
+                  [
+                    "--mygenomes-library",
+                    "{{mygenomes_library}}"
+                  ]
+                ]
+              },
+              "visibleWhen": [
+                {
+                  "placeholder": "row.role",
+                  "in": [
+                    "alignment",
+                    "vcf",
+                    "fastq"
+                  ]
+                },
+                {
+                  "placeholder": "row.tester",
+                  "exists": false
+                }
+              ]
+            },
+            {
+              "id": "mygenomes-remove-file",
+              "title": "actions.mygenomes.mygenomes-remove-file.title",
+              "tooltip": "actions.mygenomes.mygenomes-remove-file.tooltip",
+              "role": "destructive",
+              "iconName": "delete",
+              "textIcon": "✕",
+              "iconOnly": true,
+              "command": {
+                "executable": "{{bundleRoot}}/scripts/run-wgsextract.sh",
+                "arguments": [
+                  "mygenomes",
+                  "remove",
+                  "{{row.entry}}",
+                  "--file",
+                  "{{row.path}}"
+                ],
+                "optionalArguments": [
+                  [
+                    "--mygenomes-library",
+                    "{{mygenomes_library}}"
+                  ]
+                ]
+              }
+            }
+          ]
+        }
+      ],
+      "actions": [
+        {
+          "id": "mygenomes-close-entry",
+          "title": "actions.mygenomes.mygenomes-close-entry.title",
+          "tooltip": "actions.mygenomes.mygenomes-close-entry.tooltip",
+          "setFields": {
+            "mygenomes_view": ""
+          }
+        }
+      ],
+      "collapsible": false
+    },
+    {
+      "id": "mygenomes-entry-details",
+      "title": "sections.mygenomes.entry-details.title",
+      "subtitle": "sections.mygenomes.entry-details.summary",
+      "iconName": "sample",
+      "textIcon": "👤",
+      "visibleWhen": [
+        {
+          "placeholder": "mygenomes_view",
+          "exists": true
+        },
+        {
+          "placeholder": "mygenomes_view",
+          "notEquals": "Microarray Singlets"
+        }
+      ],
+      "controls": [
+        {
+          "id": "mygenomes_add_file",
+          "label": "controls.mygenomes.mygenomes_add_file.label",
+          "kind": "path",
+          "pathType": "file",
+          "tooltip": "controls.mygenomes.mygenomes_add_file.tooltip"
+        },
+        {
+          "id": "mygenomes_set_name",
+          "label": "controls.mygenomes.mygenomes_set_name.label",
+          "kind": "text",
+          "tooltip": "controls.mygenomes.mygenomes_set_name.tooltip"
+        },
+        {
+          "id": "mygenomes_set_sex",
+          "label": "controls.mygenomes.mygenomes_set_sex.label",
+          "kind": "dropdown",
+          "options": [
+            {
+              "id": "",
+              "title": "options.mygenomes.sex.unchanged.title"
+            },
+            {
+              "id": "Female",
+              "title": "options.mygenomes.sex.female.title"
+            },
+            {
+              "id": "Male",
+              "title": "options.mygenomes.sex.male.title"
+            }
+          ],
+          "tooltip": "controls.mygenomes.mygenomes_set_sex.tooltip"
+        },
+        {
+          "id": "mygenomes_set_first_tested",
+          "label": "controls.mygenomes.mygenomes_set_first_tested.label",
+          "kind": "text",
+          "placeholder": "controls.mygenomes.mygenomes_set_first_tested.placeholder",
+          "tooltip": "controls.mygenomes.mygenomes_set_first_tested.tooltip"
+        }
+      ],
+      "actions": [
+        {
+          "id": "mygenomes-add-file",
+          "title": "actions.mygenomes.mygenomes-add-file.title",
+          "tooltip": "actions.mygenomes.mygenomes-add-file.tooltip",
+          "command": {
+            "executable": "{{bundleRoot}}/scripts/run-wgsextract.sh",
+            "arguments": [
+              "mygenomes",
+              "add",
+              "{{mygenomes_add_file}}",
+              "--entry",
+              "{{mygenomes_view}}"
+            ],
+            "optionalArguments": [
+              [
+                "--mygenomes-library",
+                "{{mygenomes_library}}"
+              ]
+            ]
+          }
+        },
+        {
+          "id": "mygenomes-save-entry",
+          "title": "actions.mygenomes.mygenomes-save-entry.title",
+          "tooltip": "actions.mygenomes.mygenomes-save-entry.tooltip",
+          "role": "primary",
+          "command": {
+            "executable": "{{bundleRoot}}/scripts/run-wgsextract.sh",
+            "arguments": [
+              "mygenomes",
+              "set",
+              "{{mygenomes_view}}"
+            ],
+            "optionalArguments": [
+              [
+                "--mygenomes-library",
+                "{{mygenomes_library}}"
+              ],
+              [
+                "--name",
+                "{{mygenomes_set_name}}"
+              ],
+              [
+                "--sex",
+                "{{mygenomes_set_sex}}"
+              ],
+              [
+                "--first-tested",
+                "{{mygenomes_set_first_tested}}"
+              ]
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "id": "mygenomes-add",
+      "title": "sections.mygenomes.add.title",
+      "subtitle": "sections.mygenomes.add.summary",
+      "iconName": "download",
+      "textIcon": "➕",
+      "controls": [
+        {
+          "id": "mygenomes_scan_path",
+          "label": "controls.mygenomes.mygenomes_scan_path.label",
+          "kind": "path",
+          "pathType": "directory",
+          "tooltip": "controls.mygenomes.mygenomes_scan_path.tooltip"
+        },
+        {
+          "id": "mygenomes_new_name",
+          "label": "controls.mygenomes.mygenomes_new_name.label",
+          "kind": "text",
+          "tooltip": "controls.mygenomes.mygenomes_new_name.tooltip"
+        }
+      ],
+      "actions": [
+        {
+          "id": "mygenomes-add-all",
+          "title": "actions.mygenomes.mygenomes-add-all.title",
+          "tooltip": "actions.mygenomes.mygenomes-add-all.tooltip",
+          "role": "primary",
+          "command": {
+            "executable": "{{bundleRoot}}/scripts/run-wgsextract.sh",
+            "arguments": [
+              "mygenomes",
+              "add",
+              "{{mygenomes_scan_path}}"
+            ],
+            "optionalArguments": [
+              [
+                "--mygenomes-library",
+                "{{mygenomes_library}}"
+              ]
+            ]
+          }
+        },
+        {
+          "id": "mygenomes-new-entry",
+          "title": "actions.mygenomes.mygenomes-new-entry.title",
+          "tooltip": "actions.mygenomes.mygenomes-new-entry.tooltip",
+          "command": {
+            "executable": "{{bundleRoot}}/scripts/run-wgsextract.sh",
+            "arguments": [
+              "mygenomes",
+              "add",
+              "--name",
+              "{{mygenomes_new_name}}"
+            ],
+            "optionalArguments": [
+              [
+                "--mygenomes-library",
+                "{{mygenomes_library}}"
+              ]
+            ]
+          }
+        }
+      ],
+      "collapsible": false
+    },
+    {
+      "id": "mygenomes-proposals",
+      "title": "sections.mygenomes.proposals.title",
+      "subtitle": "sections.mygenomes.proposals.summary",
+      "iconName": "verify-reference",
+      "textIcon": "🔎",
+      "visibleWhen": [
+        {
+          "placeholder": "mygenomes_scan_path",
+          "exists": true
+        }
+      ],
+      "controls": [
+        {
+          "id": "mygenomes_proposals",
+          "label": "controls.mygenomes.mygenomes_proposals.label",
+          "kind": "libraryList",
+          "tooltip": "controls.mygenomes.mygenomes_proposals.tooltip",
+          "dataSource": {
+            "path": "scripts/run-wgsextract.sh",
+            "arguments": [
+              "--json",
+              "mygenomes",
+              "scan",
+              "{{mygenomes_scan_path}}"
+            ],
+            "optionalArguments": [
+              [
+                "--mygenomes-library",
+                "{{mygenomes_library}}"
+              ]
+            ],
+            "transform": {
+              "module": "transforms/mygenomes.mjs",
+              "export": "proposals"
+            },
+            "timeoutSeconds": 600
+          },
+          "columns": [
+            {
+              "id": "name",
+              "title": "columns.mygenomes.proposals.name.title"
+            },
+            {
+              "id": "kinds",
+              "title": "columns.mygenomes.proposals.kinds.title"
+            },
+            {
+              "id": "files",
+              "title": "columns.mygenomes.proposals.files.title"
+            },
+            {
+              "id": "size",
+              "title": "columns.mygenomes.proposals.size.title"
+            },
+            {
+              "id": "adds_to",
+              "title": "columns.mygenomes.proposals.adds_to.title"
+            },
+            {
+              "id": "folder",
+              "title": "columns.mygenomes.proposals.folder.title"
+            }
+          ],
+          "rowActions": [
+            {
+              "id": "mygenomes-add-proposal",
+              "title": "actions.mygenomes.mygenomes-add-proposal.title",
+              "tooltip": "actions.mygenomes.mygenomes-add-proposal.tooltip",
+              "role": "primary",
+              "iconName": "download",
+              "textIcon": "➕",
+              "iconOnly": true,
+              "command": {
+                "executable": "{{bundleRoot}}/scripts/run-wgsextract.sh",
+                "arguments": [
+                  "mygenomes",
+                  "add",
+                  "{{mygenomes_scan_path}}",
+                  "--only",
+                  "{{row.key}}"
+                ],
+                "optionalArguments": [
+                  [
+                    "--mygenomes-library",
+                    "{{mygenomes_library}}"
+                  ]
+                ]
+              }
+            }
+          ]
+        }
+      ],
+      "collapsible": false
     },
     {
       "id": "test-dataset",

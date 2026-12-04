@@ -263,10 +263,19 @@ def test_1052_1060_page_catalog_data_sources_stay_offline(
     assert commands
     library = tmp_path / "library"
     library.mkdir()
+    # My Genomes sources read a folder the user picked and the entry shown.
+    scanned = tmp_path / "lab"
+    scanned.mkdir()
+    values = {
+        "{{mygenomes_scan_path}}": str(scanned),
+        "{{mygenomes_view}}": "Microarray Singlets",
+    }
     for command in commands:
-        result = CommandResult(command=" ".join(command))
+        argv = [values.get(arg, arg) for arg in command]
+        assert not [arg for arg in argv if "{{" in arg], argv
+        result = CommandResult(command=" ".join(argv))
         with collecting(result):
-            run_wgsextract(*command, "--ref", str(library))
+            run_wgsextract(*argv, "--ref", str(library))
     assert not blocked_network
 
 

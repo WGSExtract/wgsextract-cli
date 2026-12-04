@@ -32,7 +32,9 @@ wgsextract mygenomes scan /data/lab-results --json > plan.json
 wgsextract mygenomes import plan.json
 ```
 
-`mygenomes add PATH...` scans and adds in one step.
+`mygenomes add PATH...` scans and adds in one step. Add `--only KEY` to add
+only some of the proposals: each has a `key` in the scan (its sample ID or
+name, in lower case), and `--only` may be repeated.
 `mygenomes add FILE... --entry ID` adds exactly those files to an entry.
 `mygenomes add --name NAME` makes an empty entry.
 
@@ -44,7 +46,8 @@ seconds. It groups files like this:
   `70123456789012_SA_L001_R1_001.fastq.gz`. Header sample names count too, so
   `results.vcf` joins the BAM whose ID its header names. Builds, lanes, reads,
   dates and chip versions are not taken for IDs.
-- **Folders.** A folder with one test gives all its files to that test.
+- **Folders.** A folder with one test gives all its files to that test,
+  outputs from older versions (`Dante_WGSEv4_Comb.txt`) included.
   Folders holding several testers are split by ID. Output folders (`WGSEv6/`)
   belong to the folder they sit in.
 - **Other files** such as coverage reports join the test whose file name they
@@ -100,3 +103,27 @@ tester.
   holds lab files (an older `--genome` folder) is never deleted.
 
 Lab files are never deleted by any `mygenomes` command.
+
+## In the app
+
+**My Genomes** is the first page in the sidebar. Its table lists the
+library with the same columns as `mygenomes list`, and each row has these
+buttons:
+
+- **Select** makes the entry the one you are working on. Its name shows
+  above **Basic / Advanced**, and its default BAM/CRAM, VCF, FASTQ and
+  microarray files fill the file fields of every page. **×** beside the name
+  clears the selection; the file fields keep their values.
+- **Open** on **Microarray Singlets** lists the singlet files. **Select** on
+  one picks that tester and fills only the RAW file field.
+- **Remove** removes the entry's catalog (**Remove and delete outputs**
+  when its folder holds outputs).
+
+Selecting an entry also lists its files below the table, as `mygenomes show`
+does. There, **Use by default** makes a file the one `--genome` uses,
+**Remove from entry** stops listing a file, **Add File** adds one, and **Save
+Details** changes the entry's name, sex and first test date.
+
+**Add Results** scans a folder and shows what it proposes, as `mygenomes
+scan` does. **Add** on a row adds just that proposal (`add --only`);
+**Add All Proposed** adds them all.

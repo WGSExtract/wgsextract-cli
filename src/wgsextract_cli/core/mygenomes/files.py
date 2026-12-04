@@ -38,7 +38,9 @@ _GENERATED_DIR = re.compile(r"^wgse(v[\w.]*)?$", re.IGNORECASE)
 _GENERATED_NAME = re.compile(
     r"_(CombinedKit|23andMe_V\d+|Ancestry_V\d+|FTDNA_V\d+|MyHeritage_V\d+|"
     r"LDNA_V\d+|idxstats|header|wescvg|bincvg|coverage|binstats|wesstats|"
-    r"stats|VarQC|mtdna)(\.|$)|\.wgse_info\.json$|\.result\.json$",
+    r"stats|VarQC|mtdna)(\.|$)|\.wgse_info\.json$|\.result\.json$|"
+    # Older WGS Extract versions named their outputs after themselves: x_WGSEv4_Comb.txt.
+    r"_WGSEv\d+\w*?_",
     re.IGNORECASE,
 )
 _SNIFF_BYTES = 64 << 10

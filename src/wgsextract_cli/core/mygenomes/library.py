@@ -181,6 +181,10 @@ def summary(entry: Entry, files: list[FileView] | None = None) -> dict[str, Any]
         "size": size,
         "roles": roles,
         "primary": {key: str(path) for key, path in primary.items()},
+        "microarray": next(
+            (str(v.file.path) for v in present if v.file.role == "microarray"), ""
+        ),
+        "outputs": sum(v.in_folder and v.file.origin == "generated" for v in present),
     }
 
 
