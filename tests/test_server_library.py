@@ -156,11 +156,14 @@ def test_1995_cancel_before_comparison_submission_and_publish_routes(
     assert (status, report["reason"], report["compared"]) == (200, "cancelled", 0)
 
 
+_REGISTERED_DIGEST_FOLDER = "a41b" * 10
+
+
 @pytest.fixture
 def comparison_client(tmp_path: Path, work: Path) -> Iterator[Client]:
     reference = tmp_path / "reference"
     reference.mkdir()
-    nested = work / "Person A"
+    nested = work / _REGISTERED_DIGEST_FOLDER
     nested.mkdir()
     with _serve(
         tmp_path, [work, nested, reference], browse_roots=[work, nested]
@@ -236,10 +239,12 @@ def test_1995_ranked_previews_require_callable_overlap_and_invalidate_cache(
         return compressed
 
     source = single_sample("Pending", "ONE")
-    single_sample("Person A", "COPY")
+    # A registered file remains a candidate even if its folder cannot name a person.
+    registered_folder = _REGISTERED_DIGEST_FOLDER
+    single_sample(registered_folder, "COPY")
     single_sample("Person B", "COPY")
     single_sample("Person C", "OTHER")
-    for folder in ("Person A", "Person B", "Person C"):
+    for folder in ("Person B", "Person C"):
         for i in range(3):
             with (work / folder / f"large-{i}.vcf").open("wb") as stream:
                 stream.truncate(5 << 20)
@@ -257,7 +262,7 @@ def test_1995_ranked_previews_require_callable_overlap_and_invalidate_cache(
         "POST",
         "/library/register",
         {
-            **_choice(client, root, "Person A/sample.vcf.gz"),
+            **_choice(client, root, f"{registered_folder}/sample.vcf.gz"),
             "name": "Registered A",
             "version": _inventory(client)["version"],
         },
@@ -319,7 +324,7 @@ def test_1995_ranked_previews_require_callable_overlap_and_invalidate_cache(
         "match",
         [saved["person_id"]],
     )
-    single_sample("Person A", "OTHER")
+    single_sample(registered_folder, "OTHER")
     _, unrelated = client.request("POST", "/library/suggest", selection)
     assert (unrelated["status"], unrelated["matches"]) == ("no_match", [])
     for poor in ("LOW", "VARIANTS"):
