@@ -9,7 +9,7 @@ const output = fileURLToPath(new URL("../../../out/w5/", import.meta.url));
 
 async function capture(page, name) {
   for (const theme of ["light", "dark"]) {
-    await page.getByLabel("Color theme").selectOption(theme);
+    await page.emulateMedia({ colorScheme: theme });
     await page.waitForFunction((theme) => document.documentElement.dataset.theme === theme, theme);
     await page.screenshot({ path: `${output}/${name}-${theme}.png`, animations: "disabled" });
   }

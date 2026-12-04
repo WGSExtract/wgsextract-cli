@@ -21,7 +21,10 @@
   import FixReview from "./routes/library/FixReview.svelte";
   import LibraryPage from "./routes/library/LibraryPage.svelte";
   import PersonPage from "./routes/library/PersonPage.svelte";
-  import Search from "./routes/library/Search.svelte";
+  import TopBar from "./components/TopBar.svelte";
+  import ThemeControl from "./components/ThemeControl.svelte";
+  import { activeWork } from "./jobs/rail.ts";
+  import { personHref } from "./routes/library/model.ts";
   import ToolsPage from "./tools/ToolsPage.svelte";
   import DnaTest from "./guided/DnaTest.svelte";
   import { acceptsDna, dnaSourcePath, type DnaSubmission } from "./guided/dna-test.ts";
@@ -50,6 +53,7 @@
   const systemTheme = matchMedia("(prefers-color-scheme: dark)");
   let theme: Theme = $state("system");
   let themeChosen = false;
+  let themeWrite = Promise.resolve();
   let aboutOpen = $state(false);
   let systemDark = $state(systemTheme.matches);
   let route = $state(location.hash.slice(1) || "library");
@@ -78,6 +82,7 @@
   let viewerEntry = $state.raw<ViewerEntry>();
   let viewerOpener: HTMLElement | undefined;
   let viewerScroll = 0;
+  let viewerBack = $state<HTMLButtonElement>();
   const watchers = new SvelteMap<string, () => void>();
   const libraryJobWatchers = new SvelteMap<string, () => void>();
   const dnaSubmissions = new SvelteMap<string, DnaSubmission>();
@@ -162,9 +167,21 @@
   const jobsApi = createJobsApi(demo, localToken);
   const jobs = createJobsStore(jobsApi);
   const historyRevision = $derived(resultRevision(jobs.snapshot));
-  const liveJobs = $derived([...jobs.jobs.values()].filter(active));
-  const activeJobs = $derived(jobs.disconnected ? 0 : liveJobs.length);
-  const runningJob = $derived(jobs.disconnected ? undefined : liveJobs.find((job) => job.status === "running"));
+  const rail = $derived(activeWork(jobs.disconnected ? [] : jobs.jobs.values(), people));
+  const pageWidth = $derived(viewerEntry || access === "viewer" ? "wide" :
+    settings || jobsRoute || adding || guided || convert || access === "phone" ? "narrow" : "standard");
+  const back = $derived.by(() => {
+    if (viewerEntry) {
+      const t = accessText.viewer;
+      return { label: selection ? t.backTo(selection.name) : viewerEntry.source === "result" ? t.backToResult : t.back, href: "" };
+    }
+    if (jobId || statesRoute) return { label: text.jobs, href: "#jobs" };
+    if (route === "install") return { label: text.settings, href: "#settings" };
+    const parent = adding ? people.find((person) => person.id === initialPerson) :
+      guidedPerson ?? convertPerson ?? ancestryPerson;
+    if (parent) return { label: parent.name, href: personHref(parent.id) };
+    if (route.startsWith("person/") || adding) return { label: text.library, href: "#library" };
+  });
   const referenceRevision = $derived(jobs.snapshot.filter((job) => job.status === "succeeded" &&
     ["ref/library", "ref/index", "ref/verify", "ref/library-delete"].includes(job.op)).map((job) => job.id).sort().join(","));
   const referenceDownloadsActive = $derived(jobs.snapshot.some((job) => job.op === "ref/library" && active(job)));
@@ -191,12 +208,14 @@
     fixes = files;
   }
 
-  const openViewer: OpenViewer = (entry, opener) => {
+  const openViewer: OpenViewer = async (entry, opener) => {
     if (!installed || viewerEntry) return;
-    viewerScroll = window.scrollY;
+    viewerScroll = main.scrollTop;
     viewerOpener = opener;
     viewerEntry = entry;
-    window.scrollTo(0, 0);
+    await tick();
+    main.scrollTop = 0;
+    viewerBack?.focus({ preventScroll: true });
   };
 
   async function returnFromViewer() {
@@ -204,7 +223,7 @@
     viewerEntry = undefined;
     viewerOpener = undefined;
     await tick();
-    window.scrollTo(0, viewerScroll);
+    main.scrollTop = viewerScroll;
     (opener?.isConnected ? opener : main).focus({ preventScroll: true });
   }
 
@@ -239,7 +258,11 @@
     themeChosen = true;
     try { localStorage.setItem("wgse-next-theme", next); } catch { /* In-memory only. */ }
     // The desktop server picks a new port each launch, so localStorage alone forgets the choice.
-    if (!demo) void desktop("state/save", { state: { colorTheme: next } }, scope.signal).catch(() => {});
+    if (!demo) {
+      themeWrite = themeWrite.then(async () => {
+        await desktop("state/save", { state: { colorTheme: next } }, scope.signal);
+      }).catch(() => {});
+    }
   }
 
   $effect(() => {
@@ -370,9 +393,9 @@
       traversedLearnHash = state?.learnVisit?.hash === location.hash ? location.hash : undefined;
     };
     const changeRoute = () => {
+      if (route === "library" && !viewerEntry) libraryScroll = main.scrollTop;
       viewerEntry = undefined;
       viewerOpener = undefined;
-      if (route === "library") libraryScroll = window.scrollY;
       dismissEditor();
       fixes = undefined;
       learnTraversal = traversedLearnHash === location.hash;
@@ -380,7 +403,7 @@
       route = location.hash.slice(1) || "library";
       if (!learnLocation(route)) void tick().then(() => {
         main.focus({ preventScroll: true });
-        window.scrollTo(0, route === "library" ? libraryScroll : 0);
+        main.scrollTop = route === "library" ? libraryScroll : 0;
       });
     };
     route = location.hash.slice(1) || "library";
@@ -423,26 +446,22 @@
 
 <a class="skip" href="#main" onclick={(event) => { event.preventDefault(); main.focus(); }}>{text.skip}</a>
 <div class="app">
-  <Sidebar {people} route={viewerEntry ? "viewer" : route} selection={viewerEntry ? null : selection?.id ?? null} {settings} {references} {tools} jobsRoute={!viewerEntry && jobsRoute} {activeJobs}
-    running={runningJob} jobs={jobs.jobs} canAdd={canEdit} learn={!!learn} access={viewerEntry ? "viewer" : access}
+  <Sidebar {people} route={viewerEntry ? "viewer" : route} selection={viewerEntry ? null : selection?.id ?? null} {settings} {references} {tools} jobsRoute={!viewerEntry && jobsRoute} activeJobs={rail.count}
+    running={rail.running && { ...rail.running, job: { ...rail.running.job, progress: jobs.progress(rail.running.job) } }}
+    jobs={jobs.jobs} canAdd={canEdit} learn={!!learn} access={viewerEntry ? "viewer" : access}
     onSameRoute={viewerEntry ? returnFromViewer : undefined} />
-  <header class="top">
-    <Search {people} canAdd={canEdit} />
-    <span class="computer-status"><span class="pip" data-status={loadState === "ready" ? "ready" : "neutral"} aria-hidden="true"></span>{demo && !__WGSE_REAL_PREVIEW__ ? text.preview : text.local}</span>
-    <label class="theme-select"><span class="visually-hidden">{text.theme}</span>
-      <select value={theme} onchange={(event) => saveTheme(event.currentTarget.value as Theme)}>
-        <option value="system">{text.system}</option><option value="light">{text.light}</option><option value="dark">{text.dark}</option>
-      </select>
-    </label>
-  </header>
+  <TopBar {back} {people} {unassigned} canAdd={canEdit} ready={loadState === "ready" && !jobs.disconnected}
+    host={desktopSettings?.hostName || (demo && !__WGSE_REAL_PREVIEW__ ? text.preview : text.local)}
+    onClose={viewerEntry ? returnFromViewer : undefined} bind:closeButton={viewerBack} />
   <main id="main" tabindex="-1" bind:this={main}>
     {#if viewerEntry}
       {@const file = viewerEntry.file}
-      <ViewerView entry={viewerEntry} back={returnFromViewer} returnName={selection?.name}
-        theme={theme === "system" ? (systemDark ? "dark" : "light") : theme}
-        repair={file?.location && canEdit ? () => repairViewerIndex(file) : undefined} />
+      <div class="page" data-width="wide">
+        <ViewerView entry={viewerEntry} theme={theme === "system" ? (systemDark ? "dark" : "light") : theme}
+          repair={file?.location && canEdit ? () => repairViewerIndex(file) : undefined} />
+      </div>
     {/if}
-    <div hidden={!!viewerEntry}>
+    <div class="page" data-width={pageWidth} hidden={!!viewerEntry}>
     {#if updateError}<p role="alert">{text.updateFailed}</p>{/if}
     {#if references}
       {#key examples}
@@ -496,7 +515,7 @@
       {#await learnModule}
         <p role="status">{learnText.loading}</p>
       {:then { default: LearnPage }}
-        <LearnPage {...learn} restoreScroll={learnTraversal} />
+        <LearnPage {...learn} restoreScroll={learnTraversal} scroller={() => main} />
       {:catch}
         <p role="alert">{learnText.loadFailed}</p>
       {/await}
@@ -518,13 +537,19 @@
       {#if demo}
         <h1>{route === "setup" ? settingsText.setup : text.settings}</h1>
         <p>{settingsText.demo}</p>
+        {#if route === "settings"}
+          <section class="utility-section">
+            <h2>{settingsText.display}</h2>
+            <div class="sheet utility-pad"><ThemeControl {theme} change={saveTheme} /></div>
+          </section>
+        {/if}
         <a href="#install">{settingsText.tools}</a>
       {:else if desktopSettings}
         {#if route === "setup"}
             <Setup settings={desktopSettings} changed={patchDesktop} />
         {:else}
             {#key JSON.stringify([desktopSettings.path, desktopSettings.target])}
-              <Desktop settings={desktopSettings} changed={patchDesktop} />
+              <Desktop settings={desktopSettings} changed={patchDesktop} {theme} changeTheme={saveTheme} />
             {/key}
         {/if}
       {:else if desktopError}

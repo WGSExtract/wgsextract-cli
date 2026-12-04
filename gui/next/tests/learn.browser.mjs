@@ -33,15 +33,15 @@ test("Learn sections and glossary preserve reading position and never call publi
 
   const variant = page.locator("#variation").getByRole("link", { name: "variant", exact: true });
   await variant.scrollIntoViewIfNeeded();
-  await page.waitForFunction(() => document.documentElement.scrollTop > 400);
+  await page.waitForFunction(() => document.querySelector("main").scrollTop > 400);
   await variant.click();
   await page.waitForFunction(() => document.activeElement?.id === "term-variant");
   await page.reload();
   await page.waitForFunction(() => document.activeElement?.id === "term-variant");
   await page.goBack();
   await page.waitForFunction(() => document.activeElement?.textContent === "variant");
-  await page.waitForFunction(() => document.documentElement.scrollTop > 400);
-  await page.evaluate(() => { document.documentElement.scrollTop = 0; });
+  await page.waitForFunction(() => document.querySelector("main").scrollTop > 400);
+  await page.getByRole("main").evaluate((main) => { main.scrollTop = 0; });
   await waitForReadingPosition(page, 0);
   await page.reload();
   await page.locator("h1:focus").filter({ hasText: "DNA & genomes" }).waitFor({ timeout: 3_000 });
@@ -68,8 +68,8 @@ test("Learn sections and glossary preserve reading position and never call publi
   await focusedReadLesson.waitFor();
   assert.equal(await search.inputValue(), "Binary Alignment Map");
   await search.fill("");
-  await page.waitForFunction(() => document.documentElement.scrollTop > 0);
-  await page.evaluate(() => { document.documentElement.scrollTop = 0; });
+  await page.waitForFunction(() => document.querySelector("main").scrollTop > 0);
+  await page.getByRole("main").evaluate((main) => { main.scrollTop = 0; });
   await waitForReadingPosition(page, 0);
   await page.goForward();
   await page.waitForFunction(() => document.activeElement?.id === "bam");
@@ -137,12 +137,13 @@ test("Learn sections and glossary preserve reading position and never call publi
 });
 
 async function scrollFurther(page) {
-  const initialTop = await page.evaluate(() => document.documentElement.scrollTop);
+  const main = page.getByRole("main");
+  const initialTop = await main.evaluate((element) => element.scrollTop);
   await page.mouse.wheel(0, 420);
-  await page.waitForFunction((top) => document.documentElement.scrollTop > top + 300, initialTop);
-  return page.evaluate(() => document.documentElement.scrollTop);
+  await page.waitForFunction((top) => document.querySelector("main").scrollTop > top + 300, initialTop);
+  return main.evaluate((element) => element.scrollTop);
 }
 
 async function waitForReadingPosition(page, top) {
-  await page.waitForFunction((expected) => Math.abs(document.documentElement.scrollTop - expected) <= 2, top, { timeout: 3_000 });
+  await page.waitForFunction((expected) => Math.abs(document.querySelector("main").scrollTop - expected) <= 2, top, { timeout: 3_000 });
 }

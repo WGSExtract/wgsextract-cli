@@ -24,7 +24,7 @@ test("Phone access shows no pairing controls and the demo viewer does not preten
 
   await mkdir(output, { recursive: true });
   await page.screenshot({ path: `${output}/phone-light.png`, animations: "disabled" });
-  await page.getByLabel("Color theme").selectOption("dark");
+  await page.emulateMedia({ colorScheme: "dark" });
   await page.screenshot({ path: `${output}/phone-dark.png`, animations: "disabled" });
   await page.getByRole("link", { name: "Genome viewer" }).click();
   await page.getByRole("heading", { name: "Genome viewer", exact: true }).waitFor();

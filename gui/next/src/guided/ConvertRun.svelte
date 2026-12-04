@@ -92,7 +92,7 @@
   }
 </script>
 
-<div class="guided-action">
+<div class="guided-action sticky-actions">
   <div>
     <strong>Converting keeps the original</strong>
     {#if !locked}<Preflight check={preflight} destination={params?.outdir ?? outputParent(input)} />{/if}

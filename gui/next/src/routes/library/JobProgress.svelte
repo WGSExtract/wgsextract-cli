@@ -1,12 +1,10 @@
 <script lang="ts">
   import { fraction, type Job } from "../../jobs/api.ts";
-  import { numberReported } from "../../jobs/details.ts";
+  import { jobTitle, numberReported } from "../../jobs/details.ts";
   import { duration, jobHref, percent } from "../../jobs/format.ts";
   import { jobsText } from "../../jobs/text.ts";
   import { text } from "../../strings.ts";
-  import { jobTitle } from "./model.ts";
-
-  let { job, side = false }: { job: Job; side?: boolean } = $props();
+  let { job, person, side = false }: { job: Job; person?: string; side?: boolean } = $props();
   const progress = $derived(job.progress);
   const wholeJob = $derived(progress?.fraction_scope === "job");
   const value = $derived(progress?.fraction_scope === "step" ? undefined : fraction(progress));
@@ -17,7 +15,7 @@
 </script>
 
 <a href={jobHref(job.id)} class="job-mini" class:rail-job={side}>
-  <strong>{jobTitle(job)}</strong>
+  <strong>{jobTitle(job, person)}</strong>
   {#if job.status === "running"}
     <progress aria-label={text.jobProgress} max="1" value={value}></progress>
     <small>{status} · {eta}</small>
@@ -31,9 +29,11 @@
   .job-mini:hover strong { text-decoration: underline; }
   strong { color: var(--c-text); overflow-wrap: anywhere; }
   small { font-size: 12px; color: var(--c-text-2); }
-  .rail-job { padding: 10px; margin-block-end: 6px; border: 1px solid var(--v2-side-line); border-radius: var(--v2-r); }
-  .rail-job strong { color: var(--v2-side-strong); }
+  .rail-job { gap: 6px; padding: 10px; margin-block-end: 6px; border: 1px solid var(--v2-side-line); border-radius: 9px; }
+  .rail-job:hover { background: var(--v2-side-hover); }
+  .rail-job strong { color: var(--v2-side-strong); font-size: 13px; }
   .rail-job small { color: var(--v2-side-text); }
+  .rail-job :is(progress, small) { margin: 0; }
   .rail-job progress { background: var(--v2-side-on); }
   .rail-job progress::-webkit-progress-bar { background: var(--v2-side-on); }
 </style>

@@ -59,14 +59,3 @@ export function derivedFiles(person: Person, inventory: GenomeFile[]) {
   return inventory.filter((file) => file.person_sources_complete && file.source_ids?.length
     && file.source_ids.every((id) => own.has(id)));
 }
-
-export function jobTitle(job: Job) {
-  switch (job.op) {
-    case "realign": return text.realignJob;
-    case "align": return text.alignJob;
-    case "microarray": return text.makeDna;
-    case "bam/index": case "vcf/index": return text.indexJob;
-    case "ref/library": return text.referenceJob;
-    default: return job.op;
-  }
-}

@@ -1,6 +1,7 @@
 <script lang="ts">
   import { BookOpen, Database, Eye, LibraryBig, Plus, Server, Settings, SlidersHorizontal, Terminal } from "@lucide/svelte";
   import type { Job } from "./jobs/api.ts";
+  import type { RailJob } from "./jobs/rail.ts";
   import { initials, type Person } from "./library.ts";
   import logo from "./logo.svg";
   import { text } from "./strings.ts";
@@ -11,7 +12,7 @@
 
   let { people, route, selection, settings, references, tools, jobsRoute, activeJobs, running, jobs, canAdd, learn, access, onSameRoute }:
     { people: Person[]; route: string; selection: string | null; settings: boolean; references: boolean; tools: boolean;
-      jobsRoute: boolean; activeJobs: number; running?: Job; jobs: ReadonlyMap<string, Job>; canAdd: boolean;
+      jobsRoute: boolean; activeJobs: number; running?: RailJob; jobs: ReadonlyMap<string, Job>; canAdd: boolean;
       learn: boolean; access: DesktopAccessPage | null; onSameRoute?: () => void } = $props();
 
   function reopen(event: MouseEvent & { currentTarget: HTMLAnchorElement }) {
@@ -41,13 +42,16 @@
   <div class="rail-label">{text.onComputer}</div>
   <a class="nav" href="#jobs" aria-current={jobsRoute ? "page" : undefined}>
     <Terminal size={17} aria-hidden="true" />{text.jobs}
-    {#if activeJobs > 0}<span class="job-count">{jobsText.countInRail(activeJobs)}</span>{/if}
+    {#if activeJobs > 0}
+      <span class="job-count" aria-hidden="true">{activeJobs.toLocaleString()}</span>
+      <span class="visually-hidden"> {jobsText.countInRail(activeJobs)}</span>
+    {/if}
   </a>
   <a class="nav" href="#tools" aria-current={tools ? "page" : undefined}><SlidersHorizontal size={17} aria-hidden="true" />{text.allTools}</a>
   <a class="nav" href="#viewer" aria-current={access === "viewer" ? "page" : undefined} onclick={reopen}><Eye size={17} aria-hidden="true" />{accessText.viewer.title}</a>
   <a class="nav" href="#references" aria-current={references ? "page" : undefined}><Database size={17} aria-hidden="true" />{text.references}</a>
   <div class="rail-bottom">
-    {#if running}<JobProgress job={running} side />{/if}
+    {#if running}<JobProgress {...running} side />{/if}
     <a class="nav" href="#learn" aria-current={learn ? "page" : undefined}><BookOpen size={17} aria-hidden="true" />{text.learn}</a>
     <a class="nav" href="#phone" aria-current={access === "phone" ? "page" : undefined}><Server size={17} aria-hidden="true" />{accessText.phone.title}</a>
     <a class="nav" href="#settings" aria-current={settings ? "page" : undefined}><Settings size={17} aria-hidden="true" />{text.settings}</a>

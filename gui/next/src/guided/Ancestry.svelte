@@ -80,7 +80,6 @@
 
 <article class="guided guided-ancestry">
   <header>
-    {#if person}<a class="back" href={`#person/${encodeURIComponent(person.id)}`}>{person.name}</a>{/if}
     <h1>{person ? `Ancestry and lineage for ${person.name}` : "Ancestry and lineage"}</h1>
     <p>Find direct paternal and maternal lines, and see how the genome compares with reference populations.</p>
   </header>
@@ -181,7 +180,7 @@
       {#if rows.length}
         <div class="sheet">
           <div class="ancestry-chart-pad"><AncestryBar {rows} /></div>
-          <table class="guided-proportions">
+          <table class="data-table guided-proportions">
             <thead><tr><th>Component</th><th>Share</th><th>95% interval</th></tr></thead>
             <tbody>{#each rows as row (row.label)}
               <tr><th scope="row">{row.label}</th><td>{percent.format(row.share)}</td><td>{row.interval.map((value) => percent.format(value)).join("–") || "Not reported"}</td></tr>

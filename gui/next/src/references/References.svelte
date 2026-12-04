@@ -308,7 +308,7 @@
     {:else if exampleCatalog}
       {#if !exampleCatalog.downloadsAvailable}<p class="note">{t.upgrade}</p>{/if}
       <div class="sheet">
-        <table aria-label={t.examples}>
+        <table class="data-table" aria-label={t.examples}>
           <thead><tr><th scope="col">{t.exampleName}</th><th scope="col">{t.dataType}</th><th scope="col">{t.action}</th></tr></thead>
           <tbody>
             {#each exampleCatalog.examples as row (row.id)}
@@ -344,7 +344,7 @@
       <section aria-labelledby="reference-catalog">
         <h2 id="reference-catalog">{t.catalog}</h2>
         <div class="sheet">
-          <table aria-labelledby="reference-catalog">
+          <table class="data-table" aria-labelledby="reference-catalog">
             <thead><tr><th scope="col">{t.catalogName}</th><th scope="col">{t.build}</th><th scope="col">{t.goodFor}</th>
               <th scope="col" class="num">{t.downloadColumn}</th><th scope="col">{t.action}</th></tr></thead>
             <tbody>
@@ -366,7 +366,7 @@
       <h2 id="installed-references">{t.installed}</h2>
       {#if files.length}
         <div class="sheet">
-          <table aria-labelledby="installed-references">
+          <table class="data-table" aria-labelledby="installed-references">
             <thead><tr><th scope="col">{t.name}</th><th scope="col">{t.build}</th><th scope="col">{t.state}</th>
               <th scope="col">{t.indexes}</th><th scope="col" class="num">{t.onDisk}</th><th scope="col">{t.action}</th></tr></thead>
             <tbody>
@@ -413,7 +413,7 @@
       <h2 id="reference-annotations">{t.annotations}</h2>
       <p class="note">{t.annotationNote} {t.annotationManage}</p>
       <div class="sheet">
-        <table aria-labelledby="reference-annotations">
+        <table class="data-table" aria-labelledby="reference-annotations">
           <thead><tr><th scope="col">{t.name}</th><th scope="col">{t.build}</th><th scope="col">{t.state}</th></tr></thead>
           <tbody>
             {#each annotations as row (row.id)}

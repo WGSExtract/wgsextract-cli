@@ -42,10 +42,16 @@ test("conversion preflight rechecks the chosen format and destination before ena
   await page.goto(`${url}/next/#convert`);
   await page.getByRole("textbox", { name: "From", exact: true }).fill("/data/fixture.bam");
   await page.getByText("3.5 kB", { exact: true }).waitFor();
+  await page.getByText("More options", { exact: true }).click();
+  const versions = page.getByRole("group", { name: "CRAM version" });
+  const estimate = page.waitForRequest((request) =>
+    request.url().endsWith("/v1/estimate") && request.postDataJSON().params.cram_version === "2.1");
+  await versions.getByRole("radio", { name: "Server default" }).press("ArrowRight");
+  assert.equal(await versions.getByRole("radio", { name: "2.1" }).isChecked(), true);
+  await estimate;
   await page.getByRole("radio", { name: /Subset reads/ }).check();
   await page.getByText("Unknown", { exact: true }).first().waitFor();
   const convert = page.getByRole("button", { name: "Convert", exact: true });
-  await page.getByText("More options", { exact: true }).click();
   await page.getByLabel("Save under").fill("/elsewhere");
   assert.equal(await convert.isDisabled(), true);
   await page.getByText("Output is outside allowed folders").waitFor();
@@ -80,7 +86,7 @@ test("guided Convert submits a subset in a separate folder and only shows the jo
   await page.waitForFunction(() => Array.from(document.querySelectorAll("button")).some((button) => button.textContent.trim() === "Convert" && !button.disabled));
   await mkdir(output, { recursive: true });
   for (const theme of ["light", "dark"]) {
-    await page.getByLabel("Color theme").selectOption(theme);
+    await page.emulateMedia({ colorScheme: theme });
     await page.waitForFunction((theme) => document.documentElement.dataset.theme === theme, theme);
     await page.screenshot({ path: `${output}/convert-${theme}.png`, animations: "disabled" });
   }
@@ -376,7 +382,7 @@ test("guided Convert shows evidence, confirms explicitly, and handles overlappin
   await mkdir(new URL("../../../out/w5d/", import.meta.url), { recursive: true });
   for (const theme of ["light", "dark"]) {
     await cancel.click();
-    await page.getByLabel("Color theme").selectOption(theme);
+    await page.emulateMedia({ colorScheme: theme });
     await moveButton.click();
     await page.screenshot({ path: fileURLToPath(new URL(`../../../out/w5d/confirm-${theme}.png`, import.meta.url)), animations: "disabled" });
   }

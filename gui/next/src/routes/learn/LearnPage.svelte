@@ -15,7 +15,9 @@
   import "./learn.css";
   import "./diagrams.css";
 
-  let { page, anchor, restoreScroll }: { page: string; anchor?: string; restoreScroll: boolean } = $props();
+  let { page, anchor, restoreScroll, scroller }: {
+    page: string; anchor?: string; restoreScroll: boolean; scroller: () => HTMLElement;
+  } = $props();
   const bodies = import.meta.glob<Component>("./content/lessons/*.svelte", { import: "default", eager: true });
   const index = $derived(lessons.findIndex((entry) => entry.id === page));
   const lesson = $derived(lessons[index]);
@@ -30,6 +32,7 @@
   type ReadingPosition = { hash: string; href: string; entryId?: string; linkIndex: number; top?: number; glossaryQuery: string };
 
   $effect.pre(() => {
+    const viewport = scroller();
     const id = targetFor(page, anchor);
     const hash = location.hash;
     const entry: { learnVisit?: Visit; learnPosition?: ReadingPosition } | null = history.state;
@@ -50,7 +53,7 @@
       const currentVisit: Visit | undefined = history.state?.learnVisit;
       // On popstate the URL has changed, but native scroll restoration has not run yet.
       if (currentVisit?.id === visit.id || (event?.type === "popstate" && currentVisit?.hash === location.hash)) {
-        scrollPositions.set(visit.id, window.scrollY);
+        scrollPositions.set(visit.id, viewport.scrollTop);
       }
     };
     let active = true;
@@ -63,14 +66,14 @@
         focusTarget(id, !restoring);
       }
       // Native restoration may have been clamped by the outgoing page's height.
-      if (lastTop !== undefined) window.scrollTo(0, lastTop);
+      if (lastTop !== undefined) viewport.scrollTop = lastTop;
       rememberScroll();
-      window.addEventListener("scroll", rememberScroll, { passive: true });
+      viewport.addEventListener("scroll", rememberScroll, { passive: true });
       window.addEventListener("popstate", rememberScroll);
     });
     return () => {
       active = false;
-      window.removeEventListener("scroll", rememberScroll);
+      viewport.removeEventListener("scroll", rememberScroll);
       window.removeEventListener("popstate", rememberScroll);
     };
   });
@@ -90,7 +93,7 @@
     element?.focus({ preventScroll: true });
     if (!scroll) return;
     if (element?.id) element.scrollIntoView();
-    else window.scrollTo(0, 0);
+    else scroller().scrollTop = 0;
   }
 
   function linksTo(href: string, entryId?: string) {
@@ -118,7 +121,7 @@
       focusTarget(targetFor(page, anchor));
     } else if (root.contains(link)) {
       // The article may no longer be mounted when native history restores scrolling.
-      const top = window.scrollY;
+      const top = scroller().scrollTop;
       const entryId = link.closest("article[id]")?.id;
       const position: ReadingPosition = {
         hash: location.hash, href, entryId, linkIndex: linksTo(href, entryId).indexOf(link), top, glossaryQuery,

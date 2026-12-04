@@ -1,12 +1,14 @@
 <script lang="ts">
-  import { desktop, type DesktopSettings } from "./api.ts";
+  import { desktop, type DesktopSettings, type Theme } from "./api.ts";
+  import ThemeControl from "../components/ThemeControl.svelte";
   import AllowedRoots from "./AllowedRoots.svelte";
   import Network from "./Network.svelte";
   import ProblemReport from "./ProblemReport.svelte";
   import { settingsText as t } from "./strings.ts";
   import WorkspaceMove from "./WorkspaceMove.svelte";
-  let { settings, changed }: {
+  let { settings, changed, theme, changeTheme }: {
     settings: DesktopSettings; changed: (patch: Partial<DesktopSettings>) => void;
+    theme: Theme; changeTheme: (theme: Theme) => void;
   } = $props();
   let saving = $state(false);
   let saved = $state(false);
@@ -70,7 +72,7 @@
   }
 </script>
 
-<div class="utility-page">
+<div class="utility-page desktop-settings">
   <div class="heading"><div><h1>{t.settings}</h1><p>{t.settingsSub} <code title={settings.path}>{settings.displayPath ?? settings.path}</code></p></div></div>
   <form onsubmit={save}>
     <section class="utility-section" aria-labelledby="folders-title">
@@ -106,7 +108,7 @@
             <input id="desktop-concurrency" type="number" min="1" step="1" required bind:value={maximum} disabled={saving || movePending}></label>
         {/if}
         <label class="utility-field" for="desktop-awake"><span>{t.awake}<small>{t.awakeHelp}</small></span>
-          <input id="desktop-awake" type="checkbox" bind:checked={awake} disabled={saving || movePending}></label>
+          <input class="ui-switch" id="desktop-awake" type="checkbox" bind:checked={awake} disabled={saving || movePending}></label>
       </div>
     </section>
     <div class="utility-actions">
@@ -119,6 +121,7 @@
   <section class="utility-section" aria-labelledby="display-title">
     <h2 id="display-title">{t.display}</h2>
     <div class="utility-sheet utility-pad">
+      <ThemeControl {theme} change={changeTheme} />
       <label class="utility-field" for="startup-ui"><span>{t.startup}</span>
         <select id="startup-ui" value={settings.ui} disabled={uiBusy} onchange={(e) => {
           const value = e.currentTarget.value;

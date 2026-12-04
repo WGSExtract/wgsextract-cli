@@ -112,7 +112,6 @@
 
 <article class="guided">
   <header>
-    {#if person}<a class="back" href={`#person/${encodeURIComponent(person.id)}`}>{person.name}</a>{/if}
     <h1>{title}</h1>
     <p>Make raw-data files in DNA-test formats. WGS Extract saves them locally; check each service’s rules before sharing.</p>
   </header>
@@ -202,7 +201,7 @@
     {:else if submission?.state === "rejected"}
       <p role="alert">{submission.pathNotAllowed ? "The input or output is outside the server’s allowed folders." : "The server rejected these settings. Check the source file and options."}</p>
     {/if}
-    <div class="guided-action">
+    <div class="guided-action sticky-actions">
       <div><strong>{options.selected.length} {options.selected.length === 1 ? "format" : "formats"}</strong><br>
         <small>Nothing is uploaded to a DNA-testing site.</small></div>
       {#if submission?.state === "submitted"}

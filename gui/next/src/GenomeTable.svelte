@@ -1,6 +1,7 @@
 <script lang="ts">
   import { Ellipsis, User, Wrench } from "@lucide/svelte";
   import type { Job } from "./jobs/api.ts";
+  import Status from "./components/Status.svelte";
   import { bytes, percent } from "./jobs/format.ts";
   import { initials, type GenomeFile, type JobUpdate, type Person } from "./library.ts";
   import TermLink from "./routes/learn/TermLink.svelte";
@@ -44,10 +45,9 @@
       <td class="num">{file.depth != null ? `${file.depth_estimated ? "≈ " : ""}${new Intl.NumberFormat(undefined, { maximumFractionDigits: 1 }).format(file.depth)}×` : "—"}</td>
       <td class="num">{bytes(file.size_gb * 1e9)}</td>
       <td class="state-cell">
-        <div class="status">
-          <span class="pip" data-status={building ? "being_made" : issue ? "needs_fix" : fastq || unverified ? "neutral" : "ready"}></span>
+        <Status tone={building ? "being_made" : issue ? "needs_fix" : fastq || unverified ? "neutral" : "ready"}>
           {building ? `${text.beingMade}${fraction === undefined ? "" : ` · ${percent(fraction)}`}` : issue ?? (fastq ? text.needsAligning : unverified ? text.checkBeforeUse : text.ready)}
-        </div>
+        </Status>
         {#if building}<progress aria-label={text.progress(file.name)} max="1" value={fraction}></progress>{/if}
         {#if reference && file.ref}
           <a href={referenceHref(file.ref)}>{referenceText.manage}</a>
@@ -76,8 +76,9 @@
 {/snippet}
 
 <!-- svelte-ignore a11y_no_noninteractive_tabindex (Keyboard users can scroll on narrow screens.) -->
-<div class="sheet genome-sheet" tabindex="0" role="region" aria-label={sourcesOnly ? text.filesHeading : text.library}>
-  <table>
+<div class="sheet table-scroll genome-sheet" data-compact={sourcesOnly || undefined}
+  tabindex="0" role="region" aria-label={sourcesOnly ? text.filesHeading : text.library}>
+  <table class="data-table">
     <thead><tr>
       <th scope="col" class="genome-file-title">{text.file}</th>
       <th scope="col" class="build-col">{text.build} · <TermLink term="reference">{text.referenceTerm}</TermLink></th>

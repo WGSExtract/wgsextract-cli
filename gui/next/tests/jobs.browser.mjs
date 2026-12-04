@@ -474,7 +474,7 @@ test("A rerun stays reserved across navigation until the accepted attempt is lis
   await page.goto(`${url}/next/#jobs`);
   const card = page.getByRole("region", { name: "Needs you" });
   const resume = card.getByRole("button", { name: "Resume offline" });
-  const back = page.getByRole("main").getByRole("link", { name: "Jobs", exact: true });
+  const back = page.getByRole("banner").getByRole("link", { name: "Jobs", exact: true });
   const resultRerun = page.getByRole("button", { name: "Run again offline" });
   await resume.click();
   await sent.promise;
@@ -569,7 +569,7 @@ test("An uncertain rerun can be unlocked only after a fresh Jobs snapshot", { ti
   assert.equal(await resultRerun.isDisabled(), true);
   await page.getByRole("button", { name: "No new job appeared — allow retry" }).click();
   assert.equal(await resultRerun.isEnabled(), true);
-  await page.getByRole("main").getByRole("link", { name: "Jobs", exact: true }).click();
+  await page.getByRole("banner").getByRole("link", { name: "Jobs", exact: true }).click();
   await resume.waitFor();
   assert.equal(await alternate.isEnabled(), true);
   assert.equal(attempts, 1, "Unlocking retry must not send another job");
@@ -603,14 +603,14 @@ async function verifyJobsWorkflow(page, url, mutations) {
   await page.getByText("Lost the connection to the server").waitFor();
   await page.getByRole("button", { name: "Try again" }).click();
   await page.getByText("Lost the connection to the server").waitFor({ state: "hidden" });
-  await page.getByLabel("Color theme").selectOption("dark");
+  await page.emulateMedia({ colorScheme: "dark" });
   await page.waitForFunction(() => document.documentElement.dataset.theme === "dark");
   await page.screenshot({ path: `${output}/jobs-dark.png`, animations: "disabled" });
 
   await page.getByRole("region", { name: "History" }).getByRole("link", { name: "View result" }).first().click();
   await page.getByRole("heading", { name: "Files made" }).waitFor();
   await page.screenshot({ path: `${output}/result-dark.png`, animations: "disabled" });
-  await page.getByLabel("Color theme").selectOption("light");
+  await page.emulateMedia({ colorScheme: "light" });
   await page.waitForFunction(() => document.documentElement.dataset.theme === "light");
   await page.screenshot({ path: `${output}/result-light.png`, animations: "disabled" });
   assert.deepEqual(mutations, []);

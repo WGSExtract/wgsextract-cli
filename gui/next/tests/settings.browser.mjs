@@ -99,7 +99,7 @@ test("first-run Next setup stays offline and job settings require Save", { timeo
     calls.push(pathname);
     if (pathname === "/api/next/settings") {
       return route.fulfill({ json: {
-        network, ui, colorTheme, appVersion: "9.8.7",
+        network, ui, colorTheme, appVersion: "9.8.7", hostName: "Example workstation",
         workspace: "/fixtures/wgs-extract", bundleWorkspace: "/fixtures/app",
         path: "/fixtures/wgs-extract/config.toml", target: "/fixtures/wgs-extract/config.toml",
         values,
@@ -135,6 +135,9 @@ test("first-run Next setup stays offline and job settings require Save", { timeo
   });
   await page.goto(`${url}/next/`);
   await page.getByRole("heading", { name: "Welcome to WGS Extract" }).waitFor();
+  const top = page.getByRole("banner");
+  await top.getByText("Example workstation").waitFor();
+  assert.equal(await top.getByRole("combobox").count(), 0);
   const snapshot = await passiveJobs;
   assert.equal(snapshot.method(), "GET");
   assert.equal(new URL(snapshot.url()).searchParams.has("connect"), false);
@@ -151,15 +154,15 @@ test("first-run Next setup stays offline and job settings require Save", { timeo
   await page.getByRole("button", { name: "Check installed tools" }).click();
   await page.getByRole("status").filter({ hasText: "1 of 2 required tools found" }).waitFor();
   assert.deepEqual(calls, ["/api/next/settings", "/api/network-settings", "/api/next/tools"]);
-  await page.getByLabel("Color theme").selectOption("dark");
+  await page.emulateMedia({ colorScheme: "dark" });
   await page.screenshot({ path: `${output}/setup-dark.png` });
   await page.getByRole("link", { name: "Tools on this computer" }).click();
   await page.getByText("Installed · 1.21", { exact: true }).waitFor();
   await page.getByText("Found, but failed to run", { exact: true }).waitFor();
   await page.screenshot({ path: `${output}/install-dark.png` });
-  await page.getByLabel("Color theme").selectOption("light");
+  await page.emulateMedia({ colorScheme: "light" });
   await page.screenshot({ path: `${output}/install-light.png` });
-  await page.locator("main").getByRole("link", { name: "Settings" }).click();
+  await top.getByRole("link", { name: "Settings" }).click();
   await page.getByRole("heading", { name: "Settings" }).waitFor();
   await page.screenshot({ path: `${output}/settings-light.png` });
   const save = page.getByRole("button", { name: "Save settings" });
@@ -191,15 +194,22 @@ test("first-run Next setup stays offline and job settings require Save", { timeo
   assert.doesNotMatch(preview, /\/fixtures\//);
   await page.getByRole("button", { name: "Close preview" }).click();
   assert.equal(await save.isDisabled(), true);
-  await page.getByLabel("Color theme").selectOption("dark");
+  const theme = page.getByRole("group", { name: "Color theme" });
+  const system = theme.getByRole("radio", { name: "System" });
+  await system.focus();
+  await system.press("ArrowRight");
+  const savedTheme = page.waitForResponse((response) =>
+    response.url().endsWith("/api/state/save") && response.request().postDataJSON().state.colorTheme === "dark");
+  await theme.getByRole("radio", { name: "Light" }).press("ArrowRight");
   await page.screenshot({ path: `${output}/settings-dark.png` });
   // #2009 review: the desktop origin changes every launch, so the theme must come back from the host.
   await page.waitForFunction(() => document.documentElement.dataset.theme === "dark");
+  assert.ok((await savedTheme).ok());
   assert.equal(colorTheme, "dark");
   await page.evaluate(() => globalThis.localStorage.clear());
   await page.reload();
   await page.waitForFunction(() => document.documentElement.dataset.theme === "dark");
-  assert.equal(await page.getByLabel("Color theme").inputValue(), "dark");
+  assert.equal(await theme.getByRole("radio", { name: "Dark" }).isChecked(), true);
   await page.evaluate(() => globalThis.dispatchEvent(new globalThis.Event("wgsextract-gui-show-about")));
   const about = page.getByRole("dialog", { name: "About WGS Extract" });
   await about.getByText("Version 9.8.7").waitFor();

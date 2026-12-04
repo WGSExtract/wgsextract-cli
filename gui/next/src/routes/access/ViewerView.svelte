@@ -1,19 +1,18 @@
 <script lang="ts">
   import { onMount } from "svelte";
-  import { ChevronLeft, TriangleAlert } from "@lucide/svelte";
+  import { TriangleAlert } from "@lucide/svelte";
   import { text } from "../../strings.ts";
   import { accessText } from "./text.ts";
   import { resolveViewer, viewerFormat, viewerLabels, viewerPost, type ViewerEntry, type ViewerLabels, type ViewerResult } from "./viewer.ts";
 
-  let { entry, back, returnName, repair, theme }: {
-    entry: ViewerEntry; back: () => void; returnName?: string; repair?: () => void; theme: "light" | "dark";
+  let { entry, repair, theme }: {
+    entry: ViewerEntry; repair?: () => void; theme: "light" | "dark";
   } = $props();
   const t = accessText.viewer;
   const format = $derived(viewerFormat(entry.name));
   const indexHref = $derived(`#tools/sort-index?op=${format === "VCF" ? "vcf" : "bam"}%2Findex`);
   let frame = $state<HTMLIFrameElement>();
   let frameHeight = $state(420);
-  let returnButton: HTMLButtonElement;
   let result = $state.raw<ViewerResult>();
   let labels = $state.raw<ViewerLabels>();
   let current = true;
@@ -73,7 +72,6 @@
     };
     window.addEventListener("pagehide", unload);
     window.addEventListener("pageshow", reload);
-    returnButton.focus({ preventScroll: true });
     void load();
     return () => {
       window.removeEventListener("pagehide", unload);
@@ -86,12 +84,7 @@
 <svelte:window onmessage={receive} />
 
 <section class="scoped-viewer" aria-labelledby="viewer-title">
-  <div class="viewer-toolbar">
-    <button class="quiet" type="button" bind:this={returnButton} onclick={back}><ChevronLeft size={16} aria-hidden="true" />
-      {returnName ? t.backTo(returnName) : entry.source === "result" ? t.backToResult : t.back}
-    </button>
-    <h1 id="viewer-title">{t.title}</h1>
-  </div>
+  <h1 id="viewer-title">{t.title}</h1>
   <dl class="viewer-context">
     {#if entry.context}<div><dt>{t.person}</dt><dd>{entry.context}</dd></div>{/if}
     <div><dt>{format ?? text.file}</dt><dd class="filename">{entry.name}</dd></div>
@@ -136,7 +129,6 @@
 </section>
 
 <style>
-  .viewer-toolbar { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 14px; }
   h1 { font-size: 19px; }
   .viewer-context { display: flex; flex-wrap: wrap; column-gap: 22px; row-gap: 4px; padding-block: 9px; margin-block: 10px 0; border-block: 1px solid var(--c-border); }
   .viewer-context div { display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px 8px; min-width: 0; }

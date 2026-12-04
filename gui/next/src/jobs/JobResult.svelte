@@ -103,7 +103,6 @@
 <div class="jobs-page result-page">
   <header class="heading">
     <div>
-      <a class="back" href="#jobs">{text.back}</a>
       <h1>{job ? resultTitle(job, person) : text.result}</h1>
       {#if job}
         <p>{statusLabel[job.status]}{job.finished ? ` · ${time(job.finished, true)}` : ""}
@@ -152,12 +151,12 @@
     {#if !active(job) && job.lane !== "download" && job.op !== verifyOp}
       <div class="job-row result-actions">
         {#if newRun}
-          <a class="job-button" href={newRun} onclick={() => { if (job && exportRun) onNewExport(job, source, person); }}>
+          <a class="ui-button" href={newRun} onclick={() => { if (job && exportRun) onNewExport(job, source, person); }}>
             {exportRun ? "Make files for another site" : "Set up a new run"}
           </a>
         {/if}
         {#if !demo && job.kind !== "query" && job.op !== "ref/library-delete"}
-          <button type="button" class="job-button" bind:this={rerunButton} disabled={!!rerunState || alternatePending}
+          <button type="button" class="ui-button" data-kind="quiet" bind:this={rerunButton} disabled={!!rerunState || alternatePending}
             onclick={rerun}>{text.startOver}</button>
         {/if}
       </div>
@@ -178,7 +177,6 @@
 {/if}
 
 <style>
-  .result-page { max-width: 760px; }
   .person-return { display: inline-block; margin-top: 5px; font-size: 13px; }
   .result-actions { border-top: 1px solid var(--c-border); padding-top: 14px; }
 </style>
