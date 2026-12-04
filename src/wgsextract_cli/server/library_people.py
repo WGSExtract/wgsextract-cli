@@ -28,12 +28,16 @@ _CATEGORY = frozenset(
     people persons person samples sample individuals genetics
     """.split()
 )
+# Kept narrow: a folder wrongly taken as a category merges that person into
+# the folder above, so numeric kit IDs and names like "Lane Smith" must pass.
 _CATEGORY_PATTERN = re.compile(
     r"""
-    ^(?:work|original|vep|wgse|wgsextract|run|batch|lane|flowcell)(?:_|$)
-    | _(?:out|output|outputs|results?|work|tmp|data|files|vep|annotated)$
+    ^(?:work|original|vep|wgse|wgsextract)(?:_|$)
+    | ^(?:run|batch|lane)_?\d+$
     | ^l00\d$
-    | ^v?\d[\d_]*$
+    | _(?:out|output|outputs|results?|work|tmp|vep|annotated)$
+    | ^v\d+(?:_\d+)*$
+    | ^(?:19|20)\d\d(?:_?\d\d){1,2}$
     | ^[0-9a-f]{8}_[0-9a-f]{4}_[0-9a-f]{4}_[0-9a-f]{4}_[0-9a-f]{12}$
     """,
     re.VERBOSE,
@@ -41,7 +45,7 @@ _CATEGORY_PATTERN = re.compile(
 _SEPARATORS = re.compile(r"[\s._-]+")
 
 
-def _category(name: str) -> bool:
+def is_category(name: str) -> bool:
     key = _SEPARATORS.sub("_", name.casefold()).strip("_")
     return not key or key in _CATEGORY or bool(_CATEGORY_PATTERN.search(key))
 
@@ -52,7 +56,7 @@ def person_folder(folder: Path, root: Path) -> Path | None:
     for candidate in (folder, *folder.parents):
         if not candidate.is_relative_to(root):
             break
-        if not _category(candidate.name):
+        if not is_category(candidate.name):
             return candidate
         if candidate == root:
             break

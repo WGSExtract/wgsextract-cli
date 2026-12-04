@@ -194,8 +194,11 @@ def scan_library(
             continue
         seen.add(folder_id)
         workspace = _workspace(folder, guard, read_facts=not preview) or inherited
-        detected = workspace[0].folder if workspace else person_folder(folder, root)
-        owner = detected or folder
+        # A workspace can sit in a category folder (``Ken/cram/``); it still
+        # supplies facts, but the person is found from it like any folder.
+        start = workspace[0].folder if workspace else folder
+        detected = person_folder(start, root)
+        owner = detected or start
         # Only a recognised person folder gets a tidied name.
         owner_name = display_name(owner.name) if detected else owner.name
         person_id = _id(owner)
