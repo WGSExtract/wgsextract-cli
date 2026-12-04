@@ -51,6 +51,7 @@ test("States shows loading, the latest saved outcomes, and a stale snapshot with
   await page.getByRole("button", { name: "Refresh states" }).click();
   await page.getByText("2 outputs · 1 warning", { exact: true }).waitFor();
   await page.getByRole("region", { name: "Problems", exact: true }).getByText("missing_dependency", { exact: true }).waitFor();
+  assert.equal(await page.getByRole("link", { name: "Review analysis tools" }).getAttribute("href"), "#install");
   await page.getByRole("region", { name: "Results", exact: true }).getByText("Cancelled before it started.").waitFor();
   await page.getByRole("region", { name: "In progress", exact: true }).getByText("No matching job was reported.", { exact: true }).waitFor();
   await page.getByRole("heading", { name: "Not recorded in Jobs" }).waitFor();
@@ -76,13 +77,13 @@ test("States shows loading, the latest saved outcomes, and a stale snapshot with
     await event.promise;
     await route.fulfill({ contentType: "text/event-stream", body: 'event: status\ndata: {"status":"succeeded"}\n\n' });
   });
-  await page.getByRole("link", { name: "Open Jobs to see bam/index" }).click();
-  await page.getByRole("region", { name: "Running", exact: true }).getByText("bam/index", { exact: true }).waitFor();
+  await page.getByRole("link", { name: "Open Jobs to see Index alignment" }).click();
+  await page.getByRole("region", { name: "Running", exact: true }).getByText("Index alignment", { exact: true }).waitFor();
   mode = "stale";
   event.resolve();
   await page.getByText("Lost the connection to the server", { exact: true }).waitFor();
   await page.getByRole("link", { name: "Review states" }).click();
-  await page.getByRole("region", { name: "In progress", exact: true }).getByText("bam/index", { exact: true }).waitFor();
+  await page.getByRole("region", { name: "In progress", exact: true }).getByText("Index alignment", { exact: true }).waitFor();
   await page.getByText("Checking the connection…", { exact: true }).waitFor({ state: "hidden" });
 
   mode = "saved";

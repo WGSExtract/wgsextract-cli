@@ -1,7 +1,12 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { decodeEvent, fraction, groupJobs, type Job } from "../src/jobs/api.ts";
+import { decodeEvent, fraction, groupJobs, jobMayHaveStarted, JobRequestError, type Job } from "../src/jobs/api.ts";
 import { summarizeStates } from "../src/jobs/states.ts";
+
+test("#2053: a lost upstream response remains uncertain even with the unavailable code", () => {
+  assert.equal(jobMayHaveStarted(new JobRequestError(503, "job_server_unavailable")), false);
+  assert.equal(jobMayHaveStarted(new JobRequestError(502, "job_server_unavailable")), true);
+});
 
 test("Jobs keeps unexplained failures separate from attempts already rerun (#2000)", () => {
   const examples: Pick<Job, "id" | "status" | "rerun_of">[] = [
@@ -30,7 +35,7 @@ test("A replayed measured step advances the bar, but a job boundary does not (#2
   assert.equal(fraction({ step: "index" }), undefined);
 });
 
-test("Downloads stay separate from analysis regardless of status (#2002)", () => {
+test("Jobs separates active downloads while surfacing a failed download in Needs you", () => {
   const jobs: Job[] = [
     { id: "local", op: "ref/index", status: "running", created: "2026-01-01" },
     { id: "paused", op: "ref/library", lane: "download", status: "cancelled", created: "2026-01-01" },
@@ -39,8 +44,9 @@ test("Downloads stay separate from analysis regardless of status (#2002)", () =>
   ];
   const groups = groupJobs(jobs);
   assert.deepEqual(groups.running.map((job) => job.id), ["local"]);
-  assert.deepEqual(groups.downloads.map((job) => job.id), ["fetch", "missing", "paused"]);
-  assert.deepEqual([...groups.queued, ...groups.history, ...groups.attention], []);
+  assert.deepEqual(groups.downloads.map((job) => job.id), ["fetch"]);
+  assert.deepEqual(groups.attention.map((job) => job.id), ["missing"]);
+  assert.deepEqual(groups.history.map((job) => job.id), ["paused"]);
 });
 
 test("States chooses the most recent outcome, not the most recently submitted job", () => {

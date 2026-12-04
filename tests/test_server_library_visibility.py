@@ -264,17 +264,21 @@ def test_1994_library_links_job_result_to_current_visible_source(
         source, result = files[reads.name], files[calls.name]
         assert source["result_ids"] == [result["id"]]
         assert result["source_ids"] == [source["id"]]
+        assert result["job"] == job["id"]
         assert source["readiness"]["index"] == "present"
         assert result["readiness"]["index"] == "present"
 
     with _serve(tmp_path / "another-workspace", [work]) as other:
-        assert "source_ids" not in _library_files(other)[calls.name]
+        unrelated = _library_files(other)[calls.name]
+        assert "source_ids" not in unrelated
+        assert "job" not in unrelated
     with _serve(tmp_path, [output]) as restricted:
         assert "source_ids" not in _library_files(restricted)[calls.name]
 
     original = {path: path.read_bytes() for path in (reads, calls)}
     with _serve(tmp_path, [root]) as http:
         assert _library_files(http)[calls.name]["source_ids"] == [source["id"]]
+        assert _library_files(http)[calls.name]["job"] == job["id"]
         route = f"/library/files/{source['id']}/visibility"
         hide = {
             "version": _inventory(http)["version"],

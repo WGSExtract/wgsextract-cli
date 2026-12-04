@@ -183,7 +183,11 @@ class Job:
         if self.progress is not None:
             data["progress"] = deepcopy(self.progress)
         if self.error is not None:
-            data["error"] = deepcopy(self.error)
+            data["error"] = (
+                _repair_hint(self.op, deepcopy(self.error))
+                if self.status == "failed"
+                else deepcopy(self.error)
+            )
         return data
 
     def snapshot(self) -> JobSnapshot:

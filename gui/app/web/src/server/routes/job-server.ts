@@ -13,6 +13,7 @@ import { withCurrentWorkspace } from "./workspace.js";
 const operation = /^\/v1\/ops\/[a-z0-9-]+(?:\/[a-z0-9-]+)*$/;
 const job = /^\/v1\/jobs\/[A-Za-z0-9-]+$/;
 const eventStream = /^\/v1\/jobs\/[A-Za-z0-9-]+\/events$/;
+const alternateOutput = /^\/v1\/jobs\/[A-Za-z0-9-]+\/alternate-output$/;
 const libraryPersonEdit = /^\/v1\/library\/people\/(?:[a-f0-9]{32}|[a-f0-9]{64})(?:\/remove)?$/;
 const libraryVisibility = /^\/v1\/library\/files\/[a-f0-9]{64}\/visibility$/;
 const librarySuggest = "/v1/library/suggest";
@@ -31,7 +32,7 @@ function isAllowed(method: string, pathname: string) {
     if (method === "GET") return reads.has(pathname) || operation.test(pathname) || job.test(pathname)
         || eventStream.test(pathname) || /^\/v1\/jobs\/[A-Za-z0-9-]+\/log$/.test(pathname);
     if (method === "POST") return posts.has(pathname) || operation.test(pathname) || jobRerunRoute.test(pathname)
-        || libraryPersonEdit.test(pathname) || libraryVisibility.test(pathname);
+        || alternateOutput.test(pathname) || libraryPersonEdit.test(pathname) || libraryVisibility.test(pathname);
     return method === "DELETE" && (job.test(pathname) || pathname === librarySuggest);
 }
 
@@ -54,6 +55,9 @@ export async function serveJobServerBridge(
     }
     const rerun = method === "POST" && jobRerunRoute.test(url.pathname);
     if (rerun && url.search) throw new HttpError(400, "Rerun does not accept query parameters.", "usage");
+    if (alternateOutput.test(url.pathname) && url.search && url.search !== "?check=1") {
+        throw new HttpError(400, "Alternate output only accepts the preflight flag.", "usage");
+    }
 
     const jobServer = context.jobServer;
     if (!jobServer || context.setupContextChanging) throw unavailable();
@@ -94,7 +98,8 @@ async function forward(
 ) {
     const headers: Record<string, string> = {};
     const id = request.headers["x-wgse-job-id"];
-    if (method === "POST" && operation.test(url.pathname) && typeof id === "string") headers["x-wgse-job-id"] = id;
+    if (method === "POST" && (operation.test(url.pathname) || alternateOutput.test(url.pathname)) &&
+        typeof id === "string") headers["x-wgse-job-id"] = id;
     const lastEventID = request.headers["last-event-id"];
     if (eventStream.test(url.pathname) && typeof lastEventID === "string") headers["last-event-id"] = lastEventID;
     const upstream = await openJobServerResponse(address, method, target, headers, body, signal)
