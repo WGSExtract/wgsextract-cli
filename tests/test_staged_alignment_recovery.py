@@ -1,5 +1,6 @@
 import json
 import os
+import shutil
 import subprocess
 import sys
 from pathlib import Path
@@ -117,39 +118,53 @@ with staged_output_directory(target) as work:
 
 
 @needs_tools("bwa", "samtools", "samblaster")
-def test_issue1130_fast_staged_raw_bam_keeps_records_and_budgets_more_disk(tmp_path):
+def test_issue2075_fast_staged_cram_preserves_records_and_budgets_raw_checkpoint(
+    tmp_path, monkeypatch
+):
+    # This volume fits the fixture, but not the unknown-read-count reserve.
+    usage = shutil.disk_usage(tmp_path)
+    monkeypatch.setattr(
+        shutil, "disk_usage", lambda _: usage._replace(free=4 * 1024**3)
+    )
+    read_count = 280
     reads = _short_reads(tmp_path)
     run_command(["bwa", "index", reads.ref])
     mapper = [
         "bwa", "mem", "-t", "1", "-R", read_group("reads"),
         Path(reads.ref), Path(reads.r1), Path(reads.r2),
     ]  # fmt: skip
-    raw_files = []
+    records = []
+    raw_sizes: list[int] = []
     disk = []
     for profile in ("default", "fast"):
         output = str(tmp_path / f"{profile}.cram")
-        # Block the next stage to leave the otherwise short-lived BAM on disk.
-        workspace = workspace_path(output)
-        workspace.mkdir(mode=0o700)
-        (workspace / "parts").touch()
-        with pytest.raises(WGSExtractError):
-            run_staged_alignment(
-                [mapper],
-                output,
-                output,
-                memory="16M",
-                fmt="CRAM",
-                ref=reads.ref,
-                index_suffixes=bwa_index_suffixes("bwa"),
-                output_profile=profile,
-            )
-        raw_files.append(workspace / "unsorted.bam")
+        workspace = run_staged_alignment(
+            [mapper],
+            output,
+            output,
+            memory="16M",
+            fmt="CRAM",
+            ref=reads.ref,
+            index_suffixes=bwa_index_suffixes("bwa"),
+            expected_reads=read_count,
+            output_profile=profile,
+        )
+        alignment = json.loads(
+            (workspace / "alignment.json").read_text(encoding="utf-8")
+        )
+        raw_sizes.append(alignment["output"]["bytes"])
+        parts = json.loads((workspace / "parts.json").read_text(encoding="utf-8"))
+        assert parts["complete"] and parts["records"] == read_count
+        decoded = _samtools("view", "-T", reads.ref, output).splitlines()
+        assert len(decoded) == read_count
+        records.append(decoded)
+
         estimate = estimate_resources(
             "align",
             input_paths=[reads.r1, reads.r2],
             output_dir=str(tmp_path),
             reference=reads.ref,
-            reads=280,
+            reads=read_count,
             staged=True,
             output_format="CRAM",
             output_profile=profile,
@@ -160,10 +175,9 @@ def test_issue1130_fast_staged_raw_bam_keeps_records_and_budgets_more_disk(tmp_p
         assert needed is not None
         disk.append(needed)
 
-    default_raw, fast_raw = raw_files
-    assert _samtools("view", fast_raw) == _samtools("view", default_raw)
-    assert fast_raw.stat().st_size > default_raw.stat().st_size
-    assert disk[1] - disk[0] >= fast_raw.stat().st_size - default_raw.stat().st_size
+    default_raw, fast_raw = raw_sizes
+    assert records[0] == records[1]
+    assert 0 < fast_raw - default_raw <= disk[1] - disk[0]
 
 
 @needs_tools("bwa", "samtools", "samblaster")
