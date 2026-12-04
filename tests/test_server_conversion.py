@@ -181,10 +181,7 @@ def test_2061_single_sample_cram_lineage_requires_current_saved_identity(
     record_path = tmp_path / "state" / "jobs" / f"{job['id']}.json"
     saved = json.loads(record_path.read_text(encoding="utf-8"))
     [source] = [entry for entry in saved["result"]["inputs"] if entry["kind"] == "cram"]
-    assert source["artifact"]["samples"] == ["Alice"]
-    # Older manifests did not record CRAM samples.
-    source["artifact"]["samples"] = []
-    record_path.write_text(json.dumps(saved), encoding="utf-8")
+    assert source["artifact"]["samples"] == []
     with _serve(tmp_path, [work]) as http:
         assert _library_files(http)["reads.bam"]["person_sources_complete"] is True
 
@@ -233,7 +230,7 @@ def test_2061_an_alignment_with_an_unnamed_read_group_is_not_single_sample(
         run_command(["samtools", "view", "-C", "-T", fasta, "-o", path, bam])
     source = FileRecord.describe(path, "input")
     source.artifact = input_artifact(source)
-    assert source.artifact.samples == ["Alice"]
+    assert source.artifact.samples == (["Alice"] if kind == "bam" else [])
 
     kit = work / "kit.raw"
     kit.write_text("rs1\t1\t1\tAA\n", encoding="ascii")

@@ -423,12 +423,7 @@ def _cached_facts(path: str, kind: str, *_version: object) -> FileFacts:
 
 
 def _read_facts(path: str, kind: str) -> FileFacts:
-    if kind == "cram":
-        from wgsextract_cli.core.alignment.cram_header import read_cram_header
-
-        header = read_cram_header(Path(path))
-    else:
-        header = read_header(path, kind)
+    header = read_header(path, kind)
     lengths = header_lengths(header) if header else {}
     return FileFacts(
         lengths,
