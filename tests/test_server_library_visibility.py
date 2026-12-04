@@ -648,7 +648,9 @@ def test_2066_sample_selected_kit_does_not_inherit_the_joint_vcf_person(
         ["1 1000 . A C 50 PASS . GT 0/0 0/1"],
         samples=("Alice", "Bob"),
     )
-    _plain_vcf(bob / "bob.vcf", ["1 1000 . A C 50 PASS . GT 0/1"], samples=("Bob",))
+    single = _plain_vcf(
+        bob / "bob.vcf", ["1 1000 . A C 50 PASS . GT 0/1"], samples=("Bob",)
+    )
     with _serve(tmp_path, [work, reference]) as http:
         status, job = http.request(
             "POST",
@@ -664,6 +666,20 @@ def test_2066_sample_selected_kit_does_not_inherit_the_joint_vcf_person(
         )
         assert status == 202
         assert http.events(job["id"])[-1]["status"] == "succeeded"
+        status, single_job = http.request(
+            "POST",
+            "/ops/microarray",
+            {
+                "input": single,
+                "formats": "23andme_v3",
+                "ref": fasta,
+                "outdir": str(bob),
+                "download": False,
+                "aadr_sample_id": "sample",
+            },
+        )
+        assert status == 202
+        assert http.events(single_job["id"])[-1]["status"] == "succeeded"
 
     with _serve(tmp_path, [work, reference]) as http:
         inventory = _inventory(http)
@@ -674,6 +690,7 @@ def test_2066_sample_selected_kit_does_not_inherit_the_joint_vcf_person(
         assert kit["sources_complete"] is True
         assert kit["source_ids"] == [files["shared.vcf"]["id"]]
         assert kit["person_sources_complete"] is False
+        assert files["bob_23andMe_V3.txt"]["person_sources_complete"] is True
 
 
 def test_1992_reference_and_tool_folders_do_not_create_people(

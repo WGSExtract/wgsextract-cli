@@ -76,7 +76,7 @@ test("DNA-test restores a non-first library source and submitted formats after n
   assert.equal(response.request().postDataJSON().formats, "23andme_v5");
   assert.equal(response.request().postDataJSON().download, false);
   const job = await response.json();
-  const jobLink = page.getByRole("link", { name: "View job" });
+  const jobLink = page.getByRole("link", { name: /View (job|result)/ });
   assert.equal(await jobLink.getAttribute("href"), `#jobs/${job.id}`);
   await page.getByRole("link", { name: person.name, exact: true }).filter({ visible: true }).last().click();
   await page.getByRole("link", { name: "DNA-test files", exact: true }).click();
@@ -99,6 +99,7 @@ test("DNA-test can start a new export after a failed manual submission, but not 
     await finish;
     await route.fulfill({ contentType: "text/event-stream", body: 'event: status\ndata: {"status":"failed"}\n\n' });
   });
+
   await page.goto(`${url}/next/#dna-test`);
   const input = page.getByRole("textbox", { name: "Made from" });
   await input.fill("/data/manual.vcf.bgz");
@@ -114,4 +115,31 @@ test("DNA-test can start a new export after a failed manual submission, but not 
   release();
   await restart.click();
   assert.equal(await page.getByRole("button", { name: "Make the files" }).isEnabled(), true);
+});
+
+test("#1992: an unconfirmed export only resends the same job ID and settings", { timeout: 30_000 }, async (t) => {
+  const url = await startPreview(t, ["--mock-guided"]);
+  const page = await openPage(t);
+  page.setDefaultTimeout(12_000);
+  await page.addInitScript(() => { globalThis.__GFC_API_TOKEN__ = "fixture-shell-credential"; });
+  const attempts = [];
+  await page.route("**/v1/ops/microarray", async (route) => {
+    if (route.request().method() === "GET") return route.fulfill({ json: { op: "microarray", params: { properties: {} } } });
+    const id = route.request().headers()["x-wgse-job-id"];
+    attempts.push({ id, body: route.request().postDataJSON() });
+    if (attempts.length === 1) return route.abort();
+    await route.fulfill({ status: 202, json: { id } });
+  });
+  await page.route("**/api/next/jobs/*?connect=1",
+    (route) => route.fulfill({ status: 404, json: { error: { code: "unknown_job" } } }));
+  await page.goto(`${url}/next/#dna-test`);
+  await page.getByRole("textbox", { name: "Made from" }).fill("/data/example.vcf");
+  await page.getByRole("button", { name: "Make the files" }).click();
+  await page.getByRole("button", { name: "Find submitted job" }).click();
+  await page.getByRole("button", { name: "Resend export" }).click();
+  const link = page.getByRole("link", { name: "View job" });
+  await link.waitFor();
+  assert.ok(attempts[0].id);
+  assert.equal(await link.getAttribute("href"), `#jobs/${attempts[0].id}`);
+  assert.deepEqual(attempts, [attempts[0], attempts[0]]);
 });

@@ -73,7 +73,7 @@ test("#1998: tool preflight does not start a job and blocks Start until a succes
   }, { times: 1 });
   await page.getByRole("button", { name: "Start" }).click();
   await page.getByRole("link", { name: "View job" }).click();
-  await page.getByRole("heading", { name: "realign", exact: true }).waitFor();
+  await page.getByRole("heading", { name: "Realign genome", exact: true }).waitFor();
   assert.equal(submissions.length, 1);
   assert.match(submissions[0], /^[a-f0-9-]{36}$/);
   assert.ok(page.url().endsWith(`/next/#jobs/${submissions[0]}`));

@@ -15,7 +15,7 @@
   import JobsPage from "./jobs/JobsPage.svelte";
   import StatesPage from "./jobs/StatesPage.svelte";
   import { statesText } from "./jobs/states.ts";
-  import { active, createJobsApi } from "./jobs/api.ts";
+  import { active, createJobsApi, type Job } from "./jobs/api.ts";
   import { createJobsStore } from "./jobs/store.svelte.ts";
   import FixReview from "./routes/library/FixReview.svelte";
   import LibraryPage from "./routes/library/LibraryPage.svelte";
@@ -23,8 +23,8 @@
   import Search from "./routes/library/Search.svelte";
   import ToolsPage from "./tools/ToolsPage.svelte";
   import DnaTest from "./guided/DnaTest.svelte";
-  import type { DnaSubmission } from "./guided/dna-test.ts";
-  import { guidedRoute } from "./guided/operations.ts";
+  import { acceptsDna, dnaSourcePath, type DnaSubmission } from "./guided/dna-test.ts";
+  import { guidedRoute, localPath } from "./guided/operations.ts";
   import LibraryDialog from "./LibraryDialog.svelte";
   import { changeVisibility, LibraryError, type LibraryAction } from "./library-edit.ts";
   import { readDisks, readLibrary, watchJob, type Disk, type GenomeFile, type JobUpdate, type Person } from "./library.ts";
@@ -74,7 +74,15 @@
   const watchers = new SvelteMap<string, () => void>();
   const libraryJobWatchers = new SvelteMap<string, () => void>();
   const dnaSubmissions = new SvelteMap<string, DnaSubmission>();
-  const dnaSources = new Map<string, string>();
+  const dnaSources = new SvelteMap<string, string>();
+
+  function prepareNewExport(job: Job, source?: string, person?: Person) {
+    if (!source || !localPath(source) || !acceptsDna(source)) return;
+    if (person && !person.files.some((file) => dnaSourcePath(file) === source && file.status === "ready")) return;
+    dnaSources.set(person ? `dna-test/${encodeURIComponent(person.id)}` : "dna-test", source);
+    const previous = dnaSubmissions.get(source);
+    if (previous?.state === "submitted" && previous.id === job.id && !active(job)) dnaSubmissions.delete(source);
+  }
   const scope = new AbortController();
   const selection = $derived(people.find((person) => route === `person/${encodeURIComponent(person.id)}`));
   const access = $derived(route === "viewer" || route === "phone" ? route : null);
@@ -394,7 +402,10 @@
           requested={requestedReference} revision={referenceRevision} refreshJobs={() => void jobs.refresh()} />
       {/key}
     {:else if jobId}
-      <JobResult id={jobId} api={jobsApi} onConversionChanged={refreshAfterConversion} />
+      {#key jobId}
+        <JobResult id={jobId} api={jobsApi} store={jobs} {people} inventory={files} {demo}
+          onConversionChanged={refreshAfterConversion} onNewExport={prepareNewExport} />
+      {/key}
     {:else if statesRoute}
       <StatesPage store={jobs} {people} synthetic={demo && !__WGSE_REAL_PREVIEW__} />
     {:else if jobsRoute}
@@ -412,7 +423,9 @@
           <a class="back" href="#dna-test">{text.useDifferentFile}</a>
         {/if}
       {:else}
-        {#key route}<DnaTest person={guidedPerson} formKey={route} sources={dnaSources} submissions={dnaSubmissions} />{/key}
+        {#key route}
+          <DnaTest person={guidedPerson} formKey={route} sources={dnaSources} submissions={dnaSubmissions} api={jobsApi} {demo} />
+        {/key}
       {/if}
     {:else if convert}
       {#if convert[1] && !convertPerson}

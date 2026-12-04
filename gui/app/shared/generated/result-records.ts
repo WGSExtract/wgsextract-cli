@@ -36,6 +36,7 @@ export interface ResultFileRecord {
     index: string | null;
     metrics: Record<string, string | number | boolean | null>;
     artifact?: ArtifactRecord | null;
+    canonical_path?: string | null;
 }
 
 export interface ArtifactRecord {
