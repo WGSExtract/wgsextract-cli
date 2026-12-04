@@ -1,5 +1,6 @@
 """Regression coverage for the audit's commit and draft metadata failures."""
 
+import io
 import json
 import os
 import shlex
@@ -70,13 +71,47 @@ def pr(
     }
 
 
+def pr_page(
+    metadata: dict[str, Any],
+    *,
+    sha: str = HEAD,
+    message: str = "Improve input validation",
+    count: int = 1,
+    more: bool = False,
+) -> dict[str, Any]:
+    pull = {
+        "number": metadata["number"],
+        "headRefOid": metadata["head"]["sha"],
+        "title": metadata["title"],
+        "body": metadata["body"] or "",
+        "author": metadata["user"],
+        "labels": {"nodes": metadata["labels"]},
+        "commits": {
+            "totalCount": count,
+            "pageInfo": {"hasNextPage": more},
+            "nodes": [{"commit": {"oid": sha, "message": message}}],
+        },
+    }
+    return {"data": {"repository": {"pullRequest": pull}}}
+
+
 def run_pr(
-    tmp_path: Path, metadata: dict[str, Any], *, event: object = PR_EVENT
+    tmp_path: Path,
+    metadata: dict[str, Any] | list[dict[str, Any]],
+    *,
+    event: object = PR_EVENT,
 ) -> int:
     event_path = tmp_path / "event.json"
     event_path.write_text(json.dumps(event), encoding="utf-8")
     metadata_path = tmp_path / "metadata.json"
-    metadata_path.write_text(json.dumps(metadata), encoding="utf-8")
+    response = (
+        [pr_page(metadata)]
+        if isinstance(metadata, dict)
+        and isinstance(event, dict)
+        and "pull_request" in event
+        else metadata
+    )
+    metadata_path.write_text(json.dumps(response), encoding="utf-8")
     return main(["pull-request", str(event_path), str(metadata_path)])
 
 
@@ -136,25 +171,70 @@ def test_2068_human_label_skips_formatting_but_not_attribution(
     assert "sessions/example" not in errors
 
 
+def test_2068_branch_trailers_fail_pr_checks_even_with_clean_metadata(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    metadata = pr(body="Correct the file loader.", labels=("human-authored",))
+    legacy = "a" * 40
+    pages = [
+        pr_page(
+            metadata,
+            sha=legacy,
+            message="Prepare loader\n\nCo-authored-by: Copilot <copilot@github.com>",
+            count=2,
+            more=True,
+        ),
+        pr_page(metadata, count=2),
+    ]
+    assert run_pr(tmp_path, pages) == 1
+    assert (
+        f"branch commit {legacy[:12]}, line 3: remove AI-tool co-author"
+        in capsys.readouterr().err
+    )
+
+
+def test_2068_strip_attribution_keeps_human_trailers(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    original = (
+        "Preserve the header\n\nGenerated with bcftools\n\n"
+        "Co-authored-by: Ada Example <ada@example.invalid>\n"
+    )
+    message = (
+        original
+        + "Copilot-Session: abc\nCo-authored-by: Copilot <copilot@github.com>\n"
+    )
+    monkeypatch.setattr(sys, "stdin", io.StringIO(message))
+    assert main(["strip-attribution"]) == 0
+    assert capsys.readouterr().out == original
+
+
 @pytest.mark.parametrize(
-    ("title", "body", "error"),
+    ("title", "body", "error", "trailer_hint"),
     [
-        ("Fix loading (#27)", "(AI): Fix loading.\n\nRefs #17", ""),
+        (
+            "Fix loading (#27)",
+            "No prefix or issue reference needed in the queue.",
+            "",
+            False,
+        ),
         (
             "Generated with Claude Code (#27)",
             "(AI): Fix loading.\n\nRefs #17",
-            "PR title",
+            "queued squash commit, line 1",
+            False,
         ),
         (
             "Fix loading (#27)",
             "(AI): Generated with Claude Code\n\nRefs #17",
-            "PR body, line 1",
+            "queued squash commit, line 3",
+            False,
         ),
-        ("Fix loading (#27)", "Fix loading.", "start with (AI):"),
         (
-            "Fix loading (#28)",
-            "(AI): Fix loading.\n\nRefs #17",
-            "does not end with (#27)",
+            "Fix loading (#27)",
+            "Fix loading.\n\n---------\n\nCo-authored-by: Copilot <copilot@github.com>",
+            "queued squash commit, line 7",
+            True,
         ),
     ],
 )
@@ -165,6 +245,7 @@ def test_2068_queue_validates_squash_text_immutable_after_enqueue(
     title: str,
     body: str,
     error: str,
+    trailer_hint: bool,
 ) -> None:
     monkeypatch.chdir(tmp_path)
     subprocess.run(["git", "init", "-q"], check=True)
@@ -196,8 +277,11 @@ def test_2068_queue_validates_squash_text_immutable_after_enqueue(
         "(AI): Fix loading.\n\nRefs #17" if error else "Generated with Claude Code"
     )
     assert run_pr(tmp_path, pr(body=live_body), event=queue) == int(bool(error))
-    if error:
-        assert error in capsys.readouterr().err
+    diagnostics = capsys.readouterr().err
+    assert error in diagnostics
+    assert ("these come from branch commits" in diagnostics) is trailer_hint
+    if trailer_hint:
+        assert "strip-attribution" in diagnostics
 
 
 def test_2068_verbose_commit_ignores_scissors_and_git_comments(

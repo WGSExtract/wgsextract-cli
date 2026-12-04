@@ -99,11 +99,29 @@ jobs:
           number=$(env -u GH_TOKEN python3 -m scripts.ci_pr_metadata pr-number "$GITHUB_EVENT_PATH")
           endpoint="repos/$GITHUB_REPOSITORY/pulls/$number"
           if [ "$GITHUB_EVENT_NAME" != merge_group ]; then
-            gh api "$endpoint" > out/pr-metadata/pr.json
+            cat > out/pr-metadata/query.graphql <<'GRAPHQL'
+          query($owner: String!, $repo: String!, $number: Int!, $endCursor: String) {
+            repository(owner: $owner, name: $repo) {
+              pullRequest(number: $number) {
+                number headRefOid title body author { login }
+                labels(first: 100) { nodes { name } }
+                commits(first: 100, after: $endCursor) {
+                  totalCount
+                  pageInfo { hasNextPage endCursor }
+                  nodes { commit { oid message } }
+                }
+              }
+            }
+          }
+          GRAPHQL
+            gh api graphql --paginate --slurp \
+              -f owner="${GITHUB_REPOSITORY%/*}" -f repo="${GITHUB_REPOSITORY#*/}" \
+              -F number="$number" -F query=@out/pr-metadata/query.graphql \
+              > out/pr-metadata/pr.json
           else
             for delay in 0 1 2; do
               if [ "$delay" -ne 0 ]; then sleep "$delay"; fi
-              if timeout 10s gh api "$endpoint" --jq '{number, user: (.user | if . == null then null else {login} end), labels: [.labels[] | {name}]}' > out/pr-metadata/pr.json; then
+              if timeout 10s gh api "$endpoint" --jq '{number, user: (.user | if . == null then null else {login} end)}' > out/pr-metadata/pr.json; then
                 exit 0
               fi
             done
