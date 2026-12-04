@@ -311,6 +311,50 @@ test("#2053: a pre-dispatch 503 leaves rerun retryable and Jobs surfaces the rep
   await page.getByText("The server accepted the new job.").waitFor();
 });
 
+test("A pending rerun stays reserved when navigating to its result and back to Jobs", { timeout: 30_000 }, async (t) => {
+  const { page, url } = await openBrowser(t);
+  await page.addInitScript(() => { globalThis.__GFC_API_TOKEN__ = "fixture-shell-credential"; });
+  const original = {
+    id: "interrupted", op: "realign", status: "interrupted", created: "2026-01-01",
+    supports_step_resume: true, output_count: 0,
+  };
+  let jobs = [original];
+  let attempts = 0;
+  const sent = Promise.withResolvers();
+  const release = Promise.withResolvers();
+  t.after(() => release.resolve());
+  await page.route("**/api/next/jobs?*", (route) => route.fulfill({ json: { jobs } }));
+  await page.route("**/api/next/jobs/interrupted?connect=1", (route) => route.fulfill({ json: original }));
+  await page.route("**/v1/jobs/interrupted/rerun", async (route) => {
+    attempts++;
+    if (attempts === 1) {
+      sent.resolve();
+      await release.promise;
+      return route.fulfill({ status: 503, json: { error: { code: "job_server_unavailable" } } });
+    }
+    const child = { ...original, id: "replacement", status: "queued", rerun_of: original.id };
+    jobs = [original, child];
+    return route.fulfill({ status: 202, json: child });
+  });
+  await page.goto(`${url}/next/#jobs`);
+  const card = page.getByRole("region", { name: "Needs you" });
+  const resume = card.getByRole("button", { name: "Resume offline" });
+  await resume.click();
+  await sent.promise;
+  await card.getByRole("link", { name: "View result" }).click();
+  await page.getByRole("main").getByRole("link", { name: "Jobs", exact: true }).click();
+  await card.getByText("Sending rerun request…").waitFor();
+  assert.equal(await resume.count(), 0);
+  assert.equal(await card.getByRole("button", { name: "Choose another output folder" }).isDisabled(), true);
+  assert.equal(attempts, 1);
+
+  release.resolve();
+  await resume.waitFor();
+  await resume.click();
+  await page.getByText("The server accepted the new job.").waitFor();
+  assert.equal(attempts, 2);
+});
+
 test("An uncertain rerun can be unlocked only after a fresh Jobs snapshot", { timeout: 30_000 }, async (t) => {
   const { page, url } = await openBrowser(t);
   await page.clock.install();

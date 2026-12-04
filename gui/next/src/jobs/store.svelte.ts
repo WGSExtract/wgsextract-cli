@@ -11,10 +11,15 @@ export interface AlternateAttempt {
   collapsed?: boolean;
 }
 
-interface UnconfirmedRerun {
-  known: ReadonlySet<string>;
-  after: number;
+export interface RerunReservation {
+  /** Release the in-flight reservation, leaving uncertain recovery locked. */
+  release(): void;
+  /** Keep the lock until Jobs finds the attempt or the user explicitly unlocks it. */
+  markUncertain(): void;
 }
+
+type RerunAttempt = { known: ReadonlySet<string> } &
+  ({ state: "sending" } | { state: "uncertain"; after: number });
 
 export function createJobsStore(api: JobsApi) {
   const jobs = new SvelteMap<string, Job>();
@@ -22,7 +27,7 @@ export function createJobsStore(api: JobsApi) {
   const streams = new SvelteMap<string, AbortController>();
   const last = new SvelteMap<string, number>();
   const steps = new SvelteMap<string, readonly ObservedStep[]>();
-  const unconfirmed = new SvelteMap<string, UnconfirmedRerun>();
+  const reruns = new SvelteMap<string, RerunAttempt>();
   const alternateAttempts = new SvelteMap<string, AlternateAttempt>();
   const scope = new AbortController();
   let snapshot = $state.raw<readonly Job[]>([]);
@@ -111,8 +116,8 @@ export function createJobsStore(api: JobsApi) {
           jobs.set(job.id, job);
           recordStep(job.id, job.progress, observedAt);
           if (!job.rerun_of) continue;
-          const uncertain = unconfirmed.get(job.rerun_of);
-          if (uncertain && !uncertain.known.has(job.id)) unconfirmed.delete(job.rerun_of);
+          const attempt = reruns.get(job.rerun_of);
+          if (attempt?.state === "uncertain" && !attempt.known.has(job.id)) reruns.delete(job.rerun_of);
         }
         snapshot = listed;
         snapshotRevision = observedAt;
@@ -143,23 +148,38 @@ export function createJobsStore(api: JobsApi) {
   }
 
   function canAllowRerun(id: string) {
-    const uncertain = unconfirmed.get(id);
-    return !!uncertain && !disconnected && typeof jobs.get(id)?.output_count === "number" && snapshotRevision > uncertain.after;
+    const attempt = reruns.get(id);
+    return attempt?.state === "uncertain" && !disconnected &&
+      typeof jobs.get(id)?.output_count === "number" && snapshotRevision > attempt.after;
+  }
+
+  function reserveRerun(id: string): RerunReservation | undefined {
+    if (scope.signal.aborted || reruns.has(id)) return;
+    const attempt: RerunAttempt = { state: "sending", known: new SvelteSet(rerunIds(id)) };
+    reruns.set(id, attempt);
+    return {
+      release() {
+        if (reruns.get(id) === attempt) reruns.delete(id);
+      },
+      markUncertain() {
+        if (reruns.get(id) !== attempt) return;
+        if (rerunIds(id).every((child) => attempt.known.has(child))) {
+          reruns.set(id, { ...attempt, state: "uncertain", after: revision });
+        } else {
+          reruns.delete(id);
+        }
+      },
+    };
   }
 
   return {
     jobs,
     alternateAttempts,
-    rerunPending: (id: string) => unconfirmed.has(id),
+    reserveRerun,
+    rerunState: (id: string) => reruns.get(id)?.state,
     canAllowRerun,
-    rerunIds,
-    noteUnconfirmedRerun(id: string, previousAttempts: readonly string[]) {
-      if (rerunIds(id).every((attempt) => previousAttempts.includes(attempt))) {
-        unconfirmed.set(id, { known: new SvelteSet(previousAttempts), after: revision });
-      }
-    },
     allowRerun(id: string) {
-      return canAllowRerun(id) && unconfirmed.delete(id);
+      return canAllowRerun(id) && reruns.delete(id);
     },
     progress: (job: Job) => updates.get(job.id) ?? job.progress,
     steps: (job: Job) => steps.get(job.id) ?? [],

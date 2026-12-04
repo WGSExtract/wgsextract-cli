@@ -11,15 +11,16 @@
   import type { JobsStore } from "./store.svelte.ts";
   import { jobsText as text, statusLabel } from "./text.ts";
 
-  let { job, title, progress, steps, api, store, locked, rerunLocked, rerunPending, stale, demo, stop, rerun, refresh }: {
+  let { job, title, progress, steps, api, store, locked, rerunLocked, stale, demo, stop, rerun, refresh }: {
     job: Job; title: string; progress?: Progress; steps: readonly Step[]; api: JobsApi;
-    store: JobsStore; locked: boolean; rerunLocked: boolean; rerunPending: boolean; stale: boolean; demo: boolean;
+    store: JobsStore; locked: boolean; rerunLocked: boolean; stale: boolean; demo: boolean;
     stop: () => void; rerun: (resume: boolean) => void; refresh: () => void;
   } = $props();
   let alternate = $state(false);
   const alternateAttempt = $derived(store.alternateAttempts.get(job.id));
   const alternateOpen = $derived(alternate || (!!alternateAttempt && !alternateAttempt.collapsed));
   const alternateStarted = $derived(alternateOpen || !!alternateAttempt);
+  const rerunState = $derived(store.rerunState(job.id));
   let choose = $state<HTMLButtonElement>();
   let rerunAction = $state<HTMLButtonElement>();
   const running = $derived(job.status === "running");
@@ -112,11 +113,13 @@
       {#if recovery}<a class="job-button" href={recovery.href}>{recovery.label}</a>{/if}
       {#if !demo && canRedirect(job)}
         <button type="button" class="job-button" bind:this={choose} aria-expanded={alternateOpen}
-          disabled={locked || alternateOpen || rerunPending} onclick={() => { alternate = true; }}>
+          disabled={locked || alternateOpen || !!rerunState} onclick={() => { alternate = true; }}>
           {alternateAttempt?.collapsed ? "Continue output recovery" : text.alternate}
         </button>
       {/if}
-      {#if rerunPending}
+      {#if rerunState === "sending"}
+        <span class="job-muted" role="status">{text.rerunSending}</span>
+      {:else if rerunState === "uncertain"}
         {#if store.canAllowRerun(job.id)}
           <button type="button" class="job-button" disabled={locked} onclick={allowRerun}>{text.allowRerun}</button>
           <span class="job-muted">{text.allowRerunHelp}</span>
@@ -137,6 +140,6 @@
     {/if}
   </div>
   {#if alternateOpen}
-    <AlternateOutput {job} {api} {store} locked={locked || rerunPending} close={closeAlternate} submitted={refresh} />
+    <AlternateOutput {job} {api} {store} locked={locked || !!rerunState} close={closeAlternate} submitted={refresh} />
   {/if}
 </article>

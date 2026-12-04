@@ -60,6 +60,7 @@ export const jobsText = {
   allowDownload: "Allow and resume", cancel: "Cancel", openSettings: "Open Settings",
   actionError: "The server didn’t confirm the request. Check the job list before trying again.",
   actionUnavailable: "The job server was unavailable and didn’t receive the request. Try again when it’s available.",
+  rerunSending: "Sending rerun request…",
   rerunWaiting: "Waiting for a fresh job list before enabling retry.",
   allowRerun: "No new job appeared — allow retry",
   allowRerunHelp: "This only unlocks the controls. A delayed request might still appear in Jobs.",
