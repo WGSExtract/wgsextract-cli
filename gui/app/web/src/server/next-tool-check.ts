@@ -16,7 +16,7 @@ function name(value: unknown): string | undefined {
 // Accept the numeric version, not arbitrary probe stdout (which can include paths or errors).
 function version(value: unknown): string | undefined {
     if (typeof value !== "string" || value.startsWith("Error:")) return undefined;
-    return value.split("\n", 1)[0]?.match(/(?:^|[\s(v])(\d{1,4}(?:\.\d{1,8}){1,3})(?=$|[\s+()_-])/i)?.[1];
+    return value.split("\n", 1)[0]?.match(/(?:^|[\s(v"'])(\d{1,4}(?:\.\d{1,8}){1,3})(?=$|[\s+()_"'-])/i)?.[1];
 }
 
 function tool(value: unknown, fallback?: Tool["group"]): Tool[] {

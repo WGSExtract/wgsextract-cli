@@ -658,7 +658,7 @@ test("#1992: Next folder edits preserve other settings and announce that permiss
   assert.equal((await read()).rootsRestartRequired, false);
 });
 
-test("#1992: Next tool diagnostics show versions and failures without paths or raw probe text", async (t) => {
+test("#2052: Next tool diagnostics show quoted versions and failures without paths or raw probe text", async (t) => {
   const manifest = { ...testManifest(), id: "wgs-extract" };
   manifest.pages[0].sections[0].controls[1].id = "wgs_settings";
   const upstream = createServer((request, response) => {
@@ -673,6 +673,7 @@ test("#1992: Next tool diagnostics show versions and failures without paths or r
         details: { tools: [
           { name: "WGSExtract-cli", group: "mandatory", version: "wgsextract 0.12.0", path: "/private/wgsextract" },
           { name: "samtools", group: "mandatory", version: "samtools 1.21 /private/probe", path: "/private/samtools" },
+          { name: "java17", group: "optional", version: 'openjdk version "17.0.10"', path: "/private/java" },
           { name: "bcftools", group: "mandatory", version: "Error: secret-probe-token", path: "/private/bcftools" },
         ] },
       },
@@ -687,6 +688,7 @@ test("#1992: Next tool diagnostics show versions and failures without paths or r
   const inventory = JSON.parse(response);
   assert.equal(inventory.cliVersion, "0.12.0");
   assert.equal(inventory.tools.find((item) => item.name === "samtools").version, "1.21");
+  assert.equal(inventory.tools.find((item) => item.name === "java17").version, "17.0.10");
   assert.equal(inventory.tools.find((item) => item.name === "bcftools").status, "blocked");
   assert.doesNotMatch(response, /private|secret-probe-token/);
   context.jobServer = undefined;
