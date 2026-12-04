@@ -346,6 +346,7 @@ class _GlobalOption(argparse.Action):
     the value per command level for _reject_conflicting_globals."""
 
     is_global = True  # help.py lists these once, not per command
+    advanced_global = False
 
     def __call__(  # type: ignore[no-untyped-def]
         self, parser, namespace, values, option_string=None
@@ -596,12 +597,14 @@ def add_shared_arguments(
         argparse.BooleanOptionalAction: _GlobalBoolean,
     }
 
-    def add(*flags: str, **kwargs: Any) -> None:
+    def add(*flags: str, advanced: bool = False, **kwargs: Any) -> None:
         kwargs["action"] = actions[kwargs.get("action", "store")]
         kwargs.setdefault("default", argparse.SUPPRESS)
         if hidden:
             kwargs["help"] = argparse.SUPPRESS
-        group.add_argument(*flags, **kwargs)
+        action = group.add_argument(*flags, **kwargs)
+        assert isinstance(action, _GlobalOption)
+        action.advanced_global = advanced
 
     add("--input", "-i", help=CLI_HELP["arg_input"])
     add("--outdir", "-o", help=CLI_HELP["arg_outdir"])
@@ -630,23 +633,27 @@ def add_shared_arguments(
         "--working-copies",
         choices=WORKING_COPY_MODES,
         help="SSD copy mode.",
+        advanced=True,
     )
     add(
         "--working-copy-dir",
         metavar="DIRECTORY",
         help="SSD cache parent.",
+        advanced=True,
     )
     add(
         "--working-copy-max-size",
         metavar="GIB",
         type=_nonnegative_storage_number,
         help="SSD cache cap (GiB).",
+        advanced=True,
     )
     add(
         "--working-copy-idle-hours",
         metavar="HOURS",
         type=_nonnegative_storage_number,
         help="SSD cache idle hours.",
+        advanced=True,
     )
     add(
         "--json",

@@ -91,6 +91,27 @@ run).
 coverage-sample is a quick estimate; calculate-coverage reads the whole file.
 """,
     ),
+    "storage": HelpTopic(
+        "SSD working copies.",
+        """\
+Working copies keep the original paths in results and never change the
+originals. Set [storage] in config.toml or override it for one run:
+
+  --working-copies auto|always|never
+  --working-copy-dir DIRECTORY       parent directory on a separate local SSD
+  --working-copy-max-size GIB        cache size cap
+  --working-copy-idle-hours HOURS    retention after the last job releases it
+
+Auto can copy from a known slow volume for concurrent-region or multi-pass
+reads of the full input, if the SSD has room for the copy, the job and
+headroom. Sampled and single-pass readers use the original in auto.
+Always opts into copying for supported readers; never bypasses the cache.
+  wgsextract vcf snp --input sample.bam --working-copies always
+
+The local server lists copies at GET /v1/working-copies and removes an idle
+copy with DELETE /v1/working-copies/{id}.
+""",
+    ),
     "exit-codes": HelpTopic(
         "What wgsextract's exit codes mean.",
         """\

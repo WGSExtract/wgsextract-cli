@@ -335,6 +335,30 @@ def test_full_json_dump_is_opt_in_and_keeps_command_details(capsys, entries):
     assert snp["usage"].startswith("wgsextract vcf snp ")
 
 
+def test_2085_storage_topic_keeps_advanced_cache_flags_discoverable(capsys):
+    flags = {
+        "--working-copies",
+        "--working-copy-dir",
+        "--working-copy-max-size",
+        "--working-copy-idle-hours",
+    }
+
+    def global_flags(document):
+        return {
+            flag for option in document["global_options"] for flag in option["flags"]
+        }
+
+    main(["help", "--all", "--json"])
+    compact = json.loads(capsys.readouterr().out)
+    assert flags.isdisjoint(global_flags(compact))
+    assert any(topic["name"] == "storage" for topic in compact["topics"])
+    main(["help", "--all", "--json", "--full"])
+    assert flags <= global_flags(json.loads(capsys.readouterr().out))
+    main(["help", "storage", "--json"])
+    (topic,) = json.loads(capsys.readouterr().out)["topics"]
+    assert all(flag in topic["body"] for flag in flags)
+
+
 def test_full_requires_json(capsys):
     assert "--full requires --json" in _usage_error(["help", "--full"], capsys)
 
