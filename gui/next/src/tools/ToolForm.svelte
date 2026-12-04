@@ -5,7 +5,7 @@
   import Preflight from "./Preflight.svelte";
   import JobReceipt from "./JobReceipt.svelte";
   import { ApiError, describe, estimate, lookupJob, newJobId, start, system, type Capabilities, type Description, type Estimate } from "./api.ts";
-  import { pilotCopy } from "./catalog.ts";
+  import { pilotBasics, pilotCopy } from "./catalog.ts";
   import { compatibleFile, libraryChoices, primaryInput, repairDraft, sourcePath } from "./context.ts";
   import { bytes, duration } from "./estimates.ts";
   import type { Library } from "../library.ts";
@@ -31,8 +31,10 @@
   let preflightPanel = $state<HTMLElement>();
   const controller = new AbortController();
   const localControls = new Set(["network", "allow_large_download", "download"]);
+  const basics = $derived(pilotBasics[op]);
   const groups = $derived(operation ? groupedFields(operation.params)
-    .map((group) => ({ ...group, fields: group.fields.filter((field) => !localControls.has(field.name)) }))
+    .map((group) => ({ ...group, fields: group.fields.filter((field) => !localControls.has(field.name))
+      .map((field) => basics && !field.required && !basics.includes(field.name) ? { ...field, advanced: true } : field) }))
     .filter((group) => group.fields.length) : []);
   const busy = $derived(phase !== "idle" || Boolean(pending));
   const primary = $derived(operation && primaryInput(op, operation.params));

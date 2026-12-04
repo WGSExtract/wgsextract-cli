@@ -113,6 +113,12 @@ export const pilotCopy: Record<string, { summary: string; explanation: string }>
   },
 };
 
+export const pilotBasics: Record<string, readonly string[]> = {
+  info: ["input", "ref", "detailed", "cache"],
+  "vcf/table": ["vcf_input", "sample", "region", "table_format", "no_sqlite"],
+  report: ["input", "gene_list", "table_format"],
+};
+
 export const operationLabels: Record<string, string> = {
   info: "Alignment file facts", "bam/identify": "Identify an alignment’s reference",
   "fastq/info": "FASTQ file facts", "vcf/info": "Variant file facts", "info/chip": "DNA-test chip facts",
