@@ -753,6 +753,12 @@ curl -H "Authorization: ******" \
   step. One HTTP server uses a state folder at a time; a second one refuses
   to start.
 
+For new `qc/ancestry` results, `result.details.reference_populations` maps
+each reported `ancestry_k7_*` or `ancestry_k12_*` component metric to the
+ordered names of the top populations recorded by that run's reference
+panel. These names describe the reference component, not the sample or
+its relatives. Older results may omit this field.
+
 ### Verify a conversion before removing its source
 
 Conversion never removes its input. Submit `POST /v1/ops/bam/verify-conversion`

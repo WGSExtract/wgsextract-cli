@@ -1,9 +1,12 @@
 <script lang="ts">
   import { untrack } from "svelte";
   import { watchJob, type Person } from "../library.ts";
-  import { text } from "../strings.ts";
   import { fileIssue } from "../routes/library/model.ts";
   import SourceField from "./SourceField.svelte";
+  import Segmented from "../components/Segmented.svelte";
+  import EstimateSummary from "./EstimateSummary.svelte";
+  import Preflight from "./Preflight.svelte";
+  import { usePreflight } from "./preflight.svelte.ts";
   import { JobRequestError, type JobsApi } from "../jobs/api.ts";
   import { newJobId } from "../tools/api.ts";
   import { acceptsDna, chips, destinations, dnaRequest, dnaSourcePath, isVcf, type DnaAttempt, type DnaExportOptions, type DnaSubmission } from "./dna-test.ts";
@@ -31,6 +34,12 @@
     : dnaRequest({ input, ...options }));
   const submission = $derived(submissions.get(input.trim()));
   const locked = $derived(submission !== undefined && submission.state !== "rejected");
+  const preflight = usePreflight(() => "microarray", () => available === "ready" && !locked ? params : undefined);
+  const outputFormats = $derived(destinations.filter((item) => options.selected.includes(item.key)).map((item) =>
+    item.key === "myheritage" ? chips.find((value) => value.value === options.chip)?.name ?? item.name : item.name));
+  const addsCombined = $derived(outputFormats.length > 0 && !options.selected.includes("all"));
+  const fileCount = $derived(outputFormats.length + Number(addsCombined));
+  const chipOptions = chips.map(({ value, name }) => ({ value, label: name.replace("MyHeritage: ", "") }));
 
   function savedOptions(path: string) {
     const saved = submissions.get(path.trim())?.options;
@@ -75,7 +84,7 @@
 
   function run(event: SubmitEvent) {
     event.preventDefault();
-    if (available !== "ready" || !params || locked) return;
+    if (available !== "ready" || !params || locked || !preflight.ready) return;
     void submit(input.trim(), { id: newJobId(), options: $state.snapshot(options), params });
   }
 
@@ -110,11 +119,19 @@
   }
 </script>
 
-<article class="guided">
-  <header>
-    <h1>{title}</h1>
-    <p>Make raw-data files in DNA-test formats. WGS Extract saves them locally; check each service’s rules before sharing.</p>
+<article class="guided guided-task">
+  <header class="heading">
+    <div>
+      <h1>{title}</h1>
+      <p>Make raw-data files in DNA-test formats. WGS Extract saves them locally; check each service’s rules before sharing.</p>
+    </div>
   </header>
+
+  <section aria-label="Source file">
+    {#if person && !selectableFiles.length}<p>No ready genome file is assigned to this person.</p>{/if}
+    <SourceField person={sourcePerson} bind:input={() => input, setInput} accepts={acceptsDna}
+      hint="Absolute path to a BAM, CRAM or VCF" manualHref="#dna-test" />
+  </section>
 
   <details class="guided-more">
     <summary>What are DNA-test files for?</summary>
@@ -131,33 +148,29 @@
           {#if item.key === "23andme_v5"}<div class="guided-divider">Other file formats</div>{/if}
           <label class="guided-choice">
             <input type="checkbox" bind:group={options.selected} value={item.key}>
-            <strong>{item.name}</strong><span>1 file</span><small>{item.description}</small>
+            <span class="choice-copy"><strong>{item.name}</strong><small>{item.description}</small></span>
+            <small class="choice-meta">{["23andme_v5", "ancestry_v2"].includes(item.key) ? "Tool format" : "1 file"}</small>
           </label>
         {/each}
       </div>
       <p class="guided-note">Each format has its own marker list. This export does not validate whether a service will accept the file.</p>
     </fieldset>
 
-    <fieldset>
-      <legend>Source file</legend>
-      <SourceField person={sourcePerson} bind:input={() => input, setInput} accepts={acceptsDna} assignedOnly={Boolean(person)}
-        hint="Absolute path to a BAM, CRAM or VCF" />
-      {#if person}
-        {#if !selectableFiles.length}<p>No ready genome file is assigned to this person.</p>{/if}
-        <a href="#dna-test">{text.useDifferentFile}</a>
-      {/if}
-    </fieldset>
-
     <details class="guided-more">
       <summary>More options</summary>
       <fieldset class="guided-fields" disabled={locked}>
         <legend class="guided-visually-hidden">Export options</legend>
-        <label>Chip version <select bind:value={options.chip} disabled={!options.selected.includes("myheritage")}>
-          {#each chips as item (item.value)}<option value={item.value}>{item.name}</option>{/each}
-        </select></label>
-        <label>A/T and C/G markers <select bind:value={options.strand}>
-          <option value="">Use server default</option><option value="keep">Keep</option><option value="no-call">Leave blank</option>
-        </select></label>
+        <div class="guided-segment">
+          <span>MyHeritage chip version</span>
+          <Segmented label="MyHeritage chip version" value={options.chip} options={chipOptions}
+            change={(value) => { options.chip = value; }} disabled={!options.selected.includes("myheritage")} />
+        </div>
+        <div class="guided-segment">
+          <span>A/T and C/G markers</span>
+          <Segmented label="A/T and C/G markers" value={options.strand} options={[
+            { value: "", label: "Server default" }, { value: "keep", label: "Keep" }, { value: "no-call", label: "Leave blank" },
+          ] as const} change={(value) => { options.strand = value; }} />
+        </div>
         <label>Minimum genotype quality <input type="number" min="0" placeholder="Default" bind:value={options.quality}></label>
         <label>Minimum depth <input type="number" min="0" placeholder="Default" bind:value={options.depth}></label>
         <label>Explain blanks <input type="checkbox" bind:checked={options.reasons}></label>
@@ -168,25 +181,6 @@
       </fieldset>
     </details>
 
-    <section class="guided-output" aria-labelledby="dna-output">
-      <h2 id="dna-output">Output preview</h2>
-      {#if options.selected.length}
-        <ul>{#each destinations.filter((item) => options.selected.includes(item.key)) as item (item.key)}
-          <li>{item.key === "myheritage" ? chips.find((value) => value.value === options.chip)?.name : item.name}</li>
-        {/each}</ul>
-        {#if !options.selected.includes("all")}<p>The export also saves a CombinedKit v5 file.</p>{/if}
-        {#if options.reasons}<p>Also writes a table explaining blank calls.</p>{/if}
-        <p>Uses the server’s default output location. Jobs shows the exact files and any diagnostics.</p>
-      {:else}
-        <p>Choose at least one format to preview the files.</p>
-      {/if}
-    </section>
-    {#if available === "checking"}<p role="status">Checking export availability…</p>
-    {:else if available === "missing"}<p role="status">DNA-test export isn’t available on this server.</p>
-    {:else if available === "error"}
-      <p role="alert">Couldn’t check whether DNA-test export is available.</p>
-      <button type="button" onclick={() => { checking += 1; }}>Try again</button>
-    {/if}
     {#if submission?.state === "uncertain"}
       <p role="alert">Couldn’t confirm the submission. Check for this run before starting another.</p>
       {#if !demo}<button type="button" onclick={findSubmission}>Find submitted job</button>{/if}
@@ -202,15 +196,30 @@
       <p role="alert">{submission.pathNotAllowed ? "The input or output is outside the server’s allowed folders." : "The server rejected these settings. Check the source file and options."}</p>
     {/if}
     <div class="guided-action sticky-actions">
-      <div><strong>{options.selected.length} {options.selected.length === 1 ? "format" : "formats"}</strong><br>
-        <small>Nothing is uploaded to a DNA-testing site.</small></div>
+      <section class="guided-action-copy" aria-label="Output preview">
+        <strong>{fileCount ? `${fileCount} ${fileCount === 1 ? "kit file" : "kit files"}` : "Choose at least one format"}</strong>
+        {#if fileCount}
+          <small>{[...outputFormats, ...(addsCombined ? ["CombinedKit v5"] : [])].join(" · ")}{options.reasons ? " · blank-call table" : ""}</small>
+          <EstimateSummary check={preflight} />
+          <small>Saves locally. See filenames and next steps in Jobs.</small>
+        {/if}
+        {#if available === "checking"}<small role="status">Checking export availability…</small>
+        {:else if available === "missing"}<small role="status">DNA-test export isn’t available on this server.</small>
+        {:else if available === "error"}
+          <small role="alert">Couldn’t check whether DNA-test export is available.</small>
+          <button class="ui-button" data-size="small" type="button" onclick={() => { checking += 1; }}>Try again</button>
+        {:else if !locked && fileCount}
+          {#if params}<Preflight check={preflight} op="microarray" compact />
+          {:else}<small>Check the source and settings before starting.</small>{/if}
+        {/if}
+      </section>
       {#if submission?.state === "submitted"}
-        <a class="primary" href={jobLink(submission.id)}>{submission.terminal === "succeeded" ? "View result" : "View job"}</a>
+        <a class="ui-button" data-kind="primary" href={jobLink(submission.id)}>{submission.terminal === "succeeded" ? "View result" : "View job"}</a>
         {#if submission.terminal}
-          <button type="button" onclick={() => submissions.delete(input.trim())}>Start a new export</button>
+          <button class="ui-button" data-kind="quiet" type="button" onclick={() => submissions.delete(input.trim())}>Start a new export</button>
         {/if}
       {:else}
-        <button class="primary" type="submit" disabled={!params || locked || available !== "ready"}>
+        <button class="ui-button" data-kind="primary" type="submit" disabled={!params || locked || available !== "ready" || !preflight.ready}>
           {submission?.state === "pending" ? "Starting…" : "Make the files"}
         </button>
       {/if}

@@ -79,7 +79,7 @@
 </script>
 
 <div class="guided-run">
-  <button class="primary" type="button" disabled={!params || locked || operation !== "ready" || !preflight.ready}
+  <button class="ui-button" data-kind="primary" type="button" disabled={!params || locked || operation !== "ready" || !preflight.ready}
     onclick={submit}>{run?.state === "pending" ? "Starting…" : terminal ? "Run again" : label}</button>
   {#if id}<a href={jobLink(id)}>View job</a>{/if}
   {#if job}<span role="status">{job.status}</span>{/if}
@@ -99,4 +99,4 @@
     <p role="alert">{run.pathNotAllowed ? "The input or output is outside the server’s allowed folders." : "The server rejected these settings. Check the source file and options."}</p>
   {/if}
 </div>
-{#if !locked}<Preflight check={preflight} />{/if}
+{#if !locked}<Preflight check={preflight} {op} />{/if}
