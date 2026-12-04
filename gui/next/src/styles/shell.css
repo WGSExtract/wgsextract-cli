@@ -102,6 +102,9 @@ h1 { margin: 0; font-size: 28px; line-height: 1.2; letter-spacing: -.025em; }
 p { max-width: 72ch; color: var(--c-text-2); text-wrap: pretty; }
 .heading { display: flex; justify-content: space-between; align-items: flex-start; gap: 12px; margin-bottom: 18px; }
 .heading p { margin: 6px 0 0; }
+.heading .person-folder { display: flex; align-items: center; gap: 6px; font-size: 13px; }
+.person-folder code { font-family: var(--font-mono); overflow-wrap: anywhere; }
+.visually-hidden { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
 .back { display: inline-block; margin-bottom: 8px; font-size: 13px; color: var(--c-primary); }
 .primary {
   display: inline-flex;

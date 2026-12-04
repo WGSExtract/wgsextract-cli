@@ -348,7 +348,9 @@ the next server replaces it on startup.
 ### Library and disk inventory
 
 `GET /v1/library` returns `people`, `unassigned`, `unlisted`, `truncated` and
-an opaque `version`. A person has `id`, `name`, `files` and an optional `note`.
+an opaque `version`. A person has `id`, `name`, `files` and an optional `note`. A person found from
+a folder also has `folder`, its path from the allowed folder's name (for example
+`people/ladan`); the local view (`include_unlisted=1`) adds its full `location`.
 By default a file belongs to its nearest folder, up to the allowed folder, that
 isn't a category folder: folders named for file types, DNA-test vendors,
 processing or provenance (for example `cram`, `vcf`, `microarray`, `vep_output`,

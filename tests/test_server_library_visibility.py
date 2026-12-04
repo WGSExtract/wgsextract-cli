@@ -430,3 +430,11 @@ def test_1994_category_subfolders_are_not_people(client: Client, work: Path) -> 
         ],
         "people": [("", "loose.bam")],
     }
+
+    # Each person shows the folder it stands for; only the local view adds the path.
+    folders = {p["name"]: p.get("folder") for p in _inventory(client)["people"]}
+    assert (folders["Ladan"], folders["people"]) == ("work/people/ladan", "work/people")
+    local = _inventory(client, including_unlisted=True)["people"]
+    ladan = next(person for person in local if person["name"] == "Ladan")
+    assert Path(ladan["location"]) == (people_root / "ladan").resolve()
+    assert all("location" not in p for p in _inventory(client)["people"])
