@@ -3,7 +3,7 @@
 import re
 from typing import Any
 
-from wgsextract_cli.core.config import settings
+from wgsextract_cli.core.config import scoped_config, settings
 from wgsextract_cli.core.network_options import NETWORK_MODES
 from wgsextract_cli.core.ref_library.assets import configured_reference_library
 
@@ -58,30 +58,34 @@ def review_or_launch(
                 403, "download_network_blocked", "Network policy blocks this download."
             )
 
-    selection = {field: [identifier] if kind == "example" else identifier}
-    if kind == "reference":
-        selection["ref"] = configured_reference_library(settings)
-    values = job_paths.submission_values(
-        op,
-        {
-            **selection,
-            "network": mode,
-            "allow_large_download": not review and body["allow_large_download"],
-        },
-        allowed=manager.allowed,
-        network=manager.network,
-        allow_large_download=False,
-        rerun=False,
-        default_outdir=manager.default_outdir,
-    )
-    plan = public_download_plan(params_from_json(op, values), guard)
-    if review:
-        return 200, plan
-    if plan["plan"] != body["plan"]:
-        raise RequestError(409, "download_plan_changed", "Review the download again.")
-    return 202, manager.submit(
-        op, values, job_id=job_id, approved_download_plan=plan["plan"]
-    ).view()
+    # Match the inventory worker's fresh settings without changing listener policy.
+    with scoped_config(manager.config_path):
+        selection = {field: [identifier] if kind == "example" else identifier}
+        if kind == "reference":
+            selection["ref"] = configured_reference_library(settings)
+        values = job_paths.submission_values(
+            op,
+            {
+                **selection,
+                "network": mode,
+                "allow_large_download": not review and body["allow_large_download"],
+            },
+            allowed=manager.allowed,
+            network=manager.network,
+            allow_large_download=False,
+            rerun=False,
+            default_outdir=manager.default_outdir,
+        )
+        plan = public_download_plan(params_from_json(op, values), guard)
+        if review:
+            return 200, plan
+        if plan["plan"] != body["plan"]:
+            raise RequestError(
+                409, "download_plan_changed", "Review the download again."
+            )
+        return 202, manager.submit(
+            op, values, job_id=job_id, approved_download_plan=plan["plan"]
+        ).view()
 
 
 def _usage() -> RequestError:

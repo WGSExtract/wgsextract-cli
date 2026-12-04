@@ -8,16 +8,17 @@ import type { RequestHandlerContext } from "./routes/context.js";
 import { realPathAllowingMissing } from "./settings-lock.js";
 import { usersWorkspaceFor } from "./users-workspace.js";
 
-type Folder = { path: string; exists: boolean; allowed: boolean };
+type Folder = { path: string; ready: boolean; allowed: boolean };
 
 function folder(value: unknown): Folder {
     if (!value || typeof value !== "object" || !("path" in value) ||
         typeof value.path !== "string" || !path.isAbsolute(value.path)) {
-        return { path: "", exists: false, allowed: false };
+        return { path: "", ready: false, allowed: false };
     }
     return {
         path: value.path,
-        exists: "exists" in value ? value.exists === true : "available" in value && value.available === true,
+        // The CLI reports a missing default genomes/ as available when its library is connected.
+        ready: ("exists" in value && value.exists === true) || ("available" in value && value.available === true),
         allowed: "allowed" in value && value.allowed === true,
     };
 }
@@ -29,7 +30,7 @@ function within(child: string, parent: string) {
 
 function missingFolders(status: LooseRecord) {
     const folders = [folder(status.referenceLibrary), folder(status.referenceGenomeLibrary)];
-    return [...new Map(folders.filter((item) => !item.exists).map((item) => [item.path, item])).values()];
+    return [...new Map(folders.filter((item) => !item.ready).map((item) => [item.path, item])).values()];
 }
 
 async function localFolderTargets(context: RequestHandlerContext, missing: Folder[]) {
@@ -47,7 +48,7 @@ export async function referenceFolders(context: RequestHandlerContext, status: L
     const missing = missingFolders(status);
     const targets = missing.length ? await localFolderTargets(context, missing) : undefined;
     const state = missing.length === 0 ? "ready" : targets ? "setup" : "unavailable";
-    const disk = genomes.exists ? await referenceDiskName(genomes.path, context) : undefined;
+    const disk = genomes.ready ? await referenceDiskName(genomes.path, context) : undefined;
     const paths = missing.map((item) => item.path).filter(Boolean);
     const roots = { users: usersWorkspaceFor(context.bundleRoot), bundle: context.bundleRoot };
     return {

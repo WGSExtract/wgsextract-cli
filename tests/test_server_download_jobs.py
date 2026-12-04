@@ -300,6 +300,72 @@ def test_1993_first_download_is_reviewed_offline_and_cannot_change_selection(
 
 
 @needs_library_tools
+def test_2060_download_uses_config_edits_without_restarting_server(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    config = get_config_path()
+    initial = config.read_text(encoding="utf-8")
+    old, current, genomes = (
+        tmp_path / "old-library",
+        tmp_path / "new-library",
+        tmp_path / "new-genomes",
+    )
+    old.mkdir()
+    current.mkdir()
+
+    def configure(library: Path, genome_directory: Path) -> None:
+        config.write_text(
+            initial
+            + f'\nreference_library = "{library.as_posix()}"\n'
+            + f'reference_genome_library = "{genome_directory.as_posix()}"\n',
+            encoding="utf-8",
+        )
+
+    configure(old, old / "genomes")
+    reload_settings()
+    with serving() as source:
+        catalog = [_genome(source, "tiny")]
+        monkeypatch.setattr(library_commands, "get_available_genomes", lambda: catalog)
+        with _serve(tmp_path, [tmp_path], worker_command=_worker(catalog)) as client:
+            selector = {"kind": "reference", "id": "tiny"}
+            status, old_plan = client.request("POST", "/downloads", selector)
+            assert status == 200 and old_plan["folders"] == [str(old / "genomes")]
+
+            configure(current, genomes)
+            status, inventory = client.request(
+                "POST",
+                "/ops/ref/status?wait=25",
+                {"inventory_only": True, "network": "off"},
+            )
+            assert status == 200 and inventory["status"] == "succeeded", inventory
+            details = inventory["result"]["details"]
+            assert details["referenceLibrary"]["path"] == str(current)
+            assert details["referenceGenomeLibrary"]["path"] == str(genomes)
+
+            headers = {"X-WGSE-Job-ID": str(uuid4())}
+            launch = {**selector, "network": "full", "allow_large_download": False}
+            status, error = client.request(
+                "POST",
+                "/downloads",
+                {**launch, "plan": old_plan["plan"]},
+                headers=headers,
+            )
+            assert (status, error["error"]["code"]) == (409, "download_plan_changed")
+            status, plan = client.request("POST", "/downloads", selector)
+            assert status == 200 and plan["folders"] == [str(genomes)]
+            assert not source.requests
+
+            status, job = client.request(
+                "POST", "/downloads", {**launch, "plan": plan["plan"]}, headers=headers
+            )
+            assert status == 202, job
+            _, done = client.request("GET", f"/jobs/{job['id']}?wait=25")
+            assert done["status"] == "succeeded", done
+            assert (genomes / "tiny.fa.gz.fai").is_file()
+            assert not (old / "genomes").exists()
+
+
+@needs_library_tools
 def test_2002_stopped_download_requires_new_consent_and_resumes_partial(
     tmp_path, reference_archive, monkeypatch
 ):

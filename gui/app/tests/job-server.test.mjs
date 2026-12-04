@@ -17,6 +17,23 @@ const { reviewReferenceDownload } = await import("../dist/web/src/server/routes/
 const { appSettingsPath } = await import("../dist/web/src/server/workspace-location.js");
 const { createReferenceFolders, referenceFolders } = await import("../dist/web/src/server/reference-folders.js");
 
+test("a connected external reference library can download before its genomes folder exists", async (t) => {
+  const root = fileURLToPath(new URL(`../../../out/gui-test/${randomUUID()}/`, import.meta.url));
+  const workspace = path.join(root, "workspace");
+  const reference = path.join(root, "external-library");
+  const genomes = path.join(reference, "genomes");
+  await Promise.all([mkdir(workspace, { recursive: true }), mkdir(reference, { recursive: true })]);
+  t.after(() => rm(root, { recursive: true, force: true }));
+
+  const view = await referenceFolders({ bundleRoot: workspace }, {
+    referenceLibrary: { path: reference, exists: true, allowed: true },
+    referenceGenomeLibrary: { path: genomes, exists: false, available: true, allowed: true },
+  });
+  assert.equal(view.state, "ready");
+  assert.deepEqual(view.missing, []);
+  await assert.rejects(stat(genomes), { code: "ENOENT" });
+});
+
 test("first public download needs current desktop consent for the exact selection", async (t) => {
   const root = fileURLToPath(new URL(`../../../out/gui-test/${randomUUID()}/`, import.meta.url));
   const variable = process.platform === "win32" ? "LOCALAPPDATA" : process.platform === "darwin" ? "HOME" : "XDG_DATA_HOME";
@@ -30,7 +47,7 @@ test("first public download needs current desktop consent for the exact selectio
     await rm(root, { recursive: true, force: true });
   });
 
-  test("fresh reference folders can be created without replacing an unreachable configured location", async (t) => {
+  await t.test("fresh reference folders can be created without replacing an unreachable configured location", async (t) => {
     const root = fileURLToPath(new URL(`../../../out/gui-test/${randomUUID()}/`, import.meta.url));
     const workspace = path.join(root, "workspace");
     await mkdir(workspace, { recursive: true });

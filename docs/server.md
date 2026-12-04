@@ -193,7 +193,9 @@ selection with the returned `plan`, `network: "low"` or `"full"`,
 `allow_large_download: true` when in Low mode, and a new UUIDv4 in
 `X-WGSE-Job-ID`. Neither custom URLs nor destinations can be supplied.
 Catalog references go to the active inventory's reference library, not the
-library of a separately configured input FASTA. The server enforces its own
+library of a separately configured input FASTA. Review and launch both read
+the current config. If the destination changed, review the new plan; it must
+still be within the listener's allowed roots. The server enforces its own
 network ceiling, checks the plan again before the worker runs, and restricts
 it to the disclosed origins. The desktop additionally
 requires a short-lived, single-use approval tied to current app settings.
