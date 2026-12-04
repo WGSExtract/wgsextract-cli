@@ -38,13 +38,14 @@ export function jobPeople(people: readonly Person[]) {
 }
 
 export type Step = { name: string; status: NonNullable<Progress["step_status"]> };
+export type ObservedStep = Step & { revision: number };
 
-export function rememberStep(steps: readonly Step[], progress?: Progress): readonly Step[] {
+export function rememberStep(steps: readonly ObservedStep[], progress: Progress | undefined, revision: number): readonly ObservedStep[] {
   if (!progress?.step || !progress.step_status) return steps;
   const index = steps.findIndex(({ name }) => name === progress.step);
-  const step = { name: progress.step, status: progress.step_status };
+  const step = { name: progress.step, status: progress.step_status, revision };
   if (index < 0) return [...steps, step].slice(-50);
-  if (steps[index].status === step.status) return steps;
+  if (steps[index].revision >= revision) return steps;
   return steps.map((previous, i) => i === index ? step : previous);
 }
 
