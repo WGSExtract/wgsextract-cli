@@ -68,7 +68,7 @@
     {
       "id": "raw-tools-link",
       "title": "sections.dna-test-files.raw-tools-link.title",
-      "pageLink": "extract-raw"
+      "pageLink": "raw"
     },
     {
       "id": "microarray-formats",

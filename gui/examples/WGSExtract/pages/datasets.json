@@ -800,24 +800,6 @@
           "disabledTooltip": "actions.mygenomes.mygenomes-proposals.disabledTooltip"
         },
         {
-          "id": "mygenomes-proposals-select-all",
-          "title": "actions.mygenomes.mygenomes-proposals-select-all.title",
-          "tooltip": "actions.mygenomes.mygenomes-proposals-select-all.tooltip",
-          "checkSelection": {
-            "control": "mygenomes_proposals",
-            "kind": "all"
-          }
-        },
-        {
-          "id": "mygenomes-proposals-deselect-all",
-          "title": "actions.mygenomes.mygenomes-proposals-deselect-all.title",
-          "tooltip": "actions.mygenomes.mygenomes-proposals-deselect-all.tooltip",
-          "checkSelection": {
-            "control": "mygenomes_proposals",
-            "kind": "none"
-          }
-        },
-        {
           "id": "mygenomes-remove-proposed",
           "title": "actions.mygenomes.mygenomes-remove-proposed.title",
           "tooltip": "actions.mygenomes.mygenomes-remove-proposed.tooltip",

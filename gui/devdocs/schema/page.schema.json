@@ -490,7 +490,7 @@
           "type": "object",
           "required": ["control", "kind"],
           "additionalProperties": false,
-          "description": "A button that checks a checkbox group's options instead of running a command: all those the mode shows, none, or the recommended ones checked on first entry. For a libraryList with selectable rows, all checks the rows shown and none unchecks every row. It sits on the button line of the action before it.",
+          "description": "A button that checks a checkbox group's options instead of running a command: all those the mode shows, none, or the recommended ones checked on first entry. It sits on the button line of the action before it.",
           "properties": {
             "control": { "type": "string", "minLength": 1 },
             "kind": { "enum": ["all", "none", "recommended"] }

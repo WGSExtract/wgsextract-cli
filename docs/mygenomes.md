@@ -158,7 +158,7 @@ Generated** and **Mark Lab** say whether they are the lab's originals; and
 **Add Library Entry** scans a folder and lists what it proposes under
 **Proposed Entries**, as `mygenomes scan` does. **Add** on a row adds just
 that proposal (`add --only`). Check proposals by the box at the left of each
-(**Select All** and **Deselect All** check or uncheck them all) and act on
-them with the buttons below the list: **Add Selected** adds them, and
+(the box in the heading checks them all) and act on them with the buttons
+below the list: **Add Selected** adds them, and
 **Remove from Proposed** takes them off the list without touching their
 files; a later scan that no longer finds them forgets they were removed.

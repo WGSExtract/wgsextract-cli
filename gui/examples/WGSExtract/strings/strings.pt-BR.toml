@@ -78,10 +78,10 @@
 "actions.info-bam.realign-commands.realign.tooltip" = "Realinha o BAM/CRAM carregado à referência selecionada. Reutiliza FASTQs extraídos quando disponíveis, caso contrário extrai sob demanda. O espaço em disco é verificado antecipadamente."  # i18n-source-hash:433a9b5e
 "pages.extract.title" = "Extrair & transformar"  # i18n-source-hash:6201136f
 "pages.extract.summary" = "BAM e CRAM são arquivos compactados com sequências de DNA alinhadas a um genoma de referência. Use esta página para extraí-los ou transformá-los: ordenar, indexar ou converter, obter DNA mitocondrial, leituras do cromossomo Y ou não mapeadas, subconjuntos aleatórios ou regiões personalizadas, realinhar a outra referência ou chamar variantes."  # i18n-source-hash:dde3b52d
-"pages.dna-test-files.title" = "Arquivos de testes de DNA"  # i18n-source-hash:2033cd51
+"pages.dna-test-files.title" = "Gerar arquivos de microarranjo"  # i18n-source-hash:b6f1bc04
 "sidebar.groups.tasks" = "Tarefas"  # i18n-source-hash:090ec5f5
 "pages.dna-test-files.summary" = "Crie arquivos para sites de testes de DNA como GEDmatch, MyHeritage e FamilyTreeDNA. Escolha um arquivo BAM, CRAM ou VCF."  # i18n-source-hash:e7cb8427
-"sections.extract.dna-test-files-link.title" = "Criar arquivos de testes de DNA a partir de BAM, CRAM ou VCF"  # i18n-source-hash:02cfb183
+"sections.extract.dna-test-files-link.title" = "Gerar arquivos de microarranjo a partir de BAM, CRAM ou VCF"  # i18n-source-hash:ba7dd778
 "sections.dna-test-files.raw-tools-link.title" = "Já tem um arquivo RAW de teste de DNA? Abra as ferramentas RAW"  # i18n-source-hash:f596dfb4
 "controls.dna-test-files.source.label" = "Tipo de arquivo de entrada"  # i18n-source-hash:bb3503fe
 "controls.dna-test-files.vcf_path.tooltip" = "Escolha um arquivo VCF. Se houver vários VCFs selecionados, apenas o primeiro será usado."  # i18n-source-hash:0fdbd777
@@ -412,10 +412,6 @@
 "controls.mygenomes.mygenomes_proposals_removed.label" = "Propostas removidas da lista"  # i18n-source-hash:84228168
 "actions.mygenomes.mygenomes-add-selected.title" = "Adicionar selecionadas"  # i18n-source-hash:457344e9
 "actions.mygenomes.mygenomes-add-selected.tooltip" = "Adicionar as propostas marcadas à biblioteca."  # i18n-source-hash:4a25fe57
-"actions.mygenomes.mygenomes-proposals-select-all.title" = "Selecionar tudo"  # i18n-source-hash:86a599ef
-"actions.mygenomes.mygenomes-proposals-select-all.tooltip" = "Marcar todas as propostas exibidas."  # i18n-source-hash:6726d077
-"actions.mygenomes.mygenomes-proposals-deselect-all.title" = "Desmarcar tudo"  # i18n-source-hash:bc039493
-"actions.mygenomes.mygenomes-proposals-deselect-all.tooltip" = "Desmarcar todas as propostas."  # i18n-source-hash:6f55c19a
 "actions.mygenomes.mygenomes-remove-proposed.title" = "Remover das propostas"  # i18n-source-hash:48e7bd77
 "actions.mygenomes.mygenomes-remove-proposed.tooltip" = "Remover as propostas marcadas da lista de propostas, deixando seus arquivos como estão. Nada é adicionado à biblioteca nem removido dela."  # i18n-source-hash:d058d7db
 "actions.mygenomes.mygenomes-proposals.disabledTooltip" = "Marque primeiro propostas na lista."  # i18n-source-hash:2b4fc2cd

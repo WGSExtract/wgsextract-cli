@@ -19,12 +19,6 @@ function shownRowValues(table: Element | null): string[] {
         .map((box) => box.value);
 }
 
-/** The shown rows of the list whose checkboxes fill `field`. */
-function shownLibraryRowValues(root: HTMLElement, field: string): string[] {
-    const header = [...root.querySelectorAll<HTMLInputElement>("input[data-library-select-all]")].find((box) => box.dataset.librarySelectAll === field);
-    return shownRowValues(header?.closest("table") ?? null);
-}
-
 export function bindFieldEvents(root: HTMLElement) {
     delegateControls<"change", FieldInput>(root, "change", {
         "[data-field-id]": async (input) => {
@@ -90,13 +84,6 @@ export function bindFieldEvents(root: HTMLElement) {
             const groupID = requiredDataset(button, "checkBulk");
             const control = findControl(groupID);
             const kind = requiredDataset(button, "bulk");
-            if (control.kind === "libraryList" && control.selectable) {
-                // A list's checkboxes: all checks the rows shown (the keyword filter hides the others), none unchecks every row.
-                const field = control.selectable.field;
-                const selected = new Set(kind === "all" ? [...splitPathList(state.fieldValues[field]), ...shownLibraryRowValues(root, field)] : []);
-                await setFieldValues({ [field]: [...selected].join("\n") });
-                return;
-            }
             if (control.kind === "checkboxMatrix") {
                 const rowIDs = Array.isArray(control.matrixRows) ? control.matrixRows.map(String) : [];
                 const updates = rowIDs.map((rowID) => {

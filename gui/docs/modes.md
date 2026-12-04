@@ -18,7 +18,7 @@ The sidebar includes both file-type groups and task pages:
     BAM/CRAMs; calling variants; generating diploid consensus FASTAs (.dfna);
     repairing VCFs, variant tables and consensus genomes; merging RAW files or
     changing their build.
-- **DNA-test files** makes microarray RAW files for DNA-testing sites from
+- **Generate Microarray files** makes microarray RAW files for DNA-testing sites from
   BAM/CRAM or VCF. Choose the input type to use the file already selected on
   that file's page, or pick a different file. If you have multiple VCFs
   selected, only the first is used. **RAW: Extract & Transform** is still

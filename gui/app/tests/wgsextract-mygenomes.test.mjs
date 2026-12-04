@@ -183,8 +183,8 @@ test("the entry's details start the Library Entry Content pane, each button besi
 });
 
 test("Proposed Entries continue Add Library Entry: checked proposals are added or removed from the list together", () => {
-    // Owner request: the proposals a subsection of the add pane, a checkbox on each, and Add Selected,
-    // Select All, Deselect All and Remove from Proposed below the list, in place of Add All Proposed.
+    // Owner request: the proposals a subsection of the add pane, a checkbox on each (the heading's checks them
+    // all), and Add Selected and Remove from Proposed below the list, in place of Add All Proposed.
     const add = page.sections.find((found) => found.id === "mygenomes-add");
     const index = page.sections.indexOf(add);
     const section = page.sections[index + 1];
@@ -193,15 +193,13 @@ test("Proposed Entries continue Add Library Entry: checked proposals are added o
     assert.deepEqual(control("mygenomes_proposals").selectable,
         { field: "mygenomes_proposals_selected", value: "key", removedField: "mygenomes_proposals_removed" });
     assert.deepEqual(section.actions.map((action) => action.id),
-        ["mygenomes-add-selected", "mygenomes-proposals-select-all", "mygenomes-proposals-deselect-all", "mygenomes-remove-proposed"]);
-    assert.deepEqual(section.actions.slice(1, 3).map((action) => action.checkSelection),
-        [{ control: "mygenomes_proposals", kind: "all" }, { control: "mygenomes_proposals", kind: "none" }]);
+        ["mygenomes-add-selected", "mygenomes-remove-proposed"]);
 
     const context = (checked, removed = "") => ({
         fieldValues: { mygenomes_scan_path: "/lab", mygenomes_proposals_selected: checked.join("\n"), mygenomes_proposals_removed: removed },
         checkedOptions: {}, configValues: {}, rowValues: {},
     });
-    const [addSelected, , , remove] = section.actions;
+    const [addSelected, remove] = section.actions;
     const { arguments: args } = renderedCommand(addSelected.command, context(["ab12345", "ann smith"]));
     assert.deepEqual(args, ["mygenomes", "add", "/lab", "--only", "ab12345", "ann smith"]);
     // Remove from Proposed adds the checked keys to the removed list and unchecks them; files aren't touched.
