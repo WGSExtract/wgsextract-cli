@@ -95,6 +95,10 @@ In `--outdir`, else beside the first input (for sketches in an earlier run's
 
 `--ped` takes a PED or PLINK `.fam` file (family, sample, father, mother,
 sex), tab- or space-separated, naming the samples as `qc relate` does.
+Alternatively, repeat `--pedigree-record INPUT,FATHER,MOTHER,SEX` for each
+known record. Positions are 1-based in the input list, with one sample per
+file. Use `0` for an unknown parent or sex, `1` for male and `2` for female.
+`--require-pair` requires at least two samples, which may be in one joint VCF.
 
 The sex and superpopulation of each BAM or CRAM are recorded in its
 [sample workspace](sample-workspace.md) as `somalier_sex` and
