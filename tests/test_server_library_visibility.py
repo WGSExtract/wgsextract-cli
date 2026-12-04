@@ -1,4 +1,4 @@
-"""Library readiness, lineage, and file visibility over the HTTP API."""
+"""Library grouping, readiness, lineage, and file visibility over the HTTP API."""
 
 import gzip
 import os
@@ -371,3 +371,41 @@ def test_2045_unterminated_gzip_name_stops_at_the_header_budget(tmp_path: Path) 
                 stop.set()
     finally:
         writer.join(timeout=30)
+
+
+def test_1994_category_subfolders_are_not_people(client: Client, work: Path) -> None:
+    # Owner review of #2009: cram/, vcf/, microarray/ and *_out/work_* became people.
+    people_root = work / "people"
+    for relative in (
+        "ken-mcdonald/microarray/genome_ken_v5_Full.zip",
+        "ken-mcdonald/person.1.fastq.gz",
+        "ken-mcdonald/person-aligned.cram",
+        "ladan/cram/ladan.cram",
+        "ladan/vcf/ladan.sv.vcf.gz",
+        "ladan/ladan_comprehensive_out/work_sv_ladan/chain_annotated.vcf.gz",
+        "ladan/ladan_comprehensive_out/chain_annotated.vcf.gz",
+        "Mahyar_McDonald/other/original-nucleus-vcf/sample.vcf",
+        "loose.bam",
+    ):
+        (people_root / relative).parent.mkdir(parents=True, exist_ok=True)
+        (people_root / relative).touch()
+
+    files = {
+        person["name"]: [(f.get("folder", ""), f["name"]) for f in person["files"]]
+        for person in _inventory(client)["people"]
+    }
+    assert files == {
+        "Ken McDonald": [
+            ("", "person-aligned.cram"),
+            ("", "person.1.fastq.gz"),
+            ("microarray", "genome_ken_v5_Full.zip"),
+        ],
+        "Ladan": [
+            ("cram", "ladan.cram"),
+            ("ladan_comprehensive_out", "chain_annotated.vcf.gz"),
+            ("ladan_comprehensive_out/work_sv_ladan", "chain_annotated.vcf.gz"),
+            ("vcf", "ladan.sv.vcf.gz"),
+        ],
+        "Mahyar McDonald": [("other/original-nucleus-vcf", "sample.vcf")],
+        "people": [("", "loose.bam")],
+    }

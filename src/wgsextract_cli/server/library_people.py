@@ -1,0 +1,77 @@
+"""Which folder a genome file's person is, and what to call them.
+
+People usually keep one folder each and sort its files into category
+subfolders (``cram/``, ``vcf/``, ``microarray/``, ``vep_output/``,
+``ladan_comprehensive_out/work_sv_ladan/``). Those category folders are not
+people, so a file belongs to its nearest ancestor that isn't one, never
+looking above the allowed root it was found under."""
+
+import re
+from pathlib import Path
+
+# Folder names that describe contents, provenance or processing, not a person.
+_CATEGORY = frozenset(
+    """
+    align aligned alignment alignments bam bams cram crams crai bai
+    fastq fastqs fq reads raw rawdata raw_data unaligned ubam
+    vcf vcfs gvcf gvcfs bcf variants variant calls snp snps indel indels
+    snp_indel cnv cnvs sv svs str strs mt mtdna chrm ydna chry lineage
+    haplogroup haplogroups imputation imputed phased
+    microarray microarrays array arrays chip chips dna dna_test dna_tests
+    23andme ancestry ancestrydna myheritage ftdna livingdna living_dna nucleus
+    other others misc extra extras old archive archives backup backups
+    original originals data files download downloads upload uploads
+    result results output outputs out analysis analyses report reports
+    qc stats logs log work tmp temp cache scratch
+    vep vep_output annotation annotations annotated trio family
+    reference references ref refs genome genomes wgs wes exome sequencing
+    people persons person samples sample individuals genetics
+    """.split()
+)
+_CATEGORY_PATTERN = re.compile(
+    r"""
+    ^(?:work|original|vep|wgse|wgsextract|run|batch|lane|flowcell)(?:_|$)
+    | _(?:out|output|outputs|results?|work|tmp|data|files|vep|annotated)$
+    | ^l00\d$
+    | ^v?\d[\d_]*$
+    | ^[0-9a-f]{8}_[0-9a-f]{4}_[0-9a-f]{4}_[0-9a-f]{4}_[0-9a-f]{12}$
+    """,
+    re.VERBOSE,
+)
+_SEPARATORS = re.compile(r"[\s._-]+")
+
+
+def _category(name: str) -> bool:
+    key = _SEPARATORS.sub("_", name.casefold()).strip("_")
+    return not key or key in _CATEGORY or bool(_CATEGORY_PATTERN.search(key))
+
+
+def person_folder(folder: Path, root: Path) -> Path | None:
+    """The nearest folder from ``folder`` up to ``root`` that names a person,
+    or None when every candidate is a category folder."""
+    for candidate in (folder, *folder.parents):
+        if not candidate.is_relative_to(root):
+            break
+        if not _category(candidate.name):
+            return candidate
+        if candidate == root:
+            break
+    return None
+
+
+def display_name(folder: str) -> str:
+    """A readable name for a folder: ``ken-mcdonald`` becomes Ken McDonald.
+    Names that already use mixed case keep it."""
+    words = _SEPARATORS.sub(" ", folder).split()
+    if not words:
+        return folder
+    if any(c.isupper() for c in folder) and any(c.islower() for c in folder):
+        return " ".join(words)
+    return " ".join(_capitalize(word) for word in words)
+
+
+def _capitalize(word: str) -> str:
+    word = word.lower()
+    if word.startswith("mc") and len(word) > 2 and word[2].isalpha():
+        return "Mc" + word[2].upper() + word[3:]
+    return word[:1].upper() + word[1:]

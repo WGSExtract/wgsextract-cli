@@ -16,6 +16,7 @@ from wgsextract_cli.core.sample_workspace import SampleWorkspace
 from wgsextract_cli.core.sample_workspace_format import WORKSPACE_FILE, read_workspace
 
 from .disk_reservations import DiskAmount, VolumeKey, VolumeLookup
+from .library_people import display_name, person_folder
 from .operations import PathGuard
 from .transport import LibraryDisk, LibraryDisks, LibraryFile, LibraryPerson
 
@@ -136,6 +137,27 @@ class LibraryScan:
     truncated: bool
 
 
+_KIND_ORDER: dict[str, int] = {
+    "CRAM": 0,
+    "BAM": 0,
+    "FASTQ": 1,
+    "gVCF": 2,
+    "VCF": 2,
+    "RAW": 3,
+}
+
+
+def file_order(file: LibraryFile) -> tuple[int, str, str, str]:
+    """Alignments, then reads, variant calls and DNA-test files; top-level
+    files before those in subfolders."""
+    return (
+        _KIND_ORDER.get(file["kind"], 4),
+        file.get("folder", "").casefold(),
+        file["name"].casefold(),
+        file["id"],
+    )
+
+
 def file_stamp(info: os.stat_result) -> tuple[int, ...]:
     return (info.st_dev, info.st_ino, info.st_size, info.st_mtime_ns, info.st_ctime_ns)
 
@@ -152,14 +174,16 @@ def scan_library(
     stamps: dict[str, tuple[int, ...]] = {}
     locations: dict[str, Path] = {}
     seen: set[str] = set()
-    pending: list[tuple[Path, int, tuple[SampleWorkspace, WorkspaceState] | None]] = [
-        (root, 0, None)
+    pending: list[
+        tuple[Path, int, tuple[SampleWorkspace, WorkspaceState] | None, Path]
+    ] = [
+        (root, 0, None, root)
         for root in sorted(guard.roots, key=lambda p: len(p.parts), reverse=True)
     ]
     entries = files = 0
     truncated = False
     while pending and entries < entry_limit and files < MAX_FILES:
-        folder, depth, inherited = pending.pop()
+        folder, depth, inherited, root = pending.pop()
         if preview_exclude is not None and folder.is_relative_to(preview_exclude):
             continue
         if preview_allowed is not None and not preview_allowed(folder):
@@ -170,8 +194,12 @@ def scan_library(
             continue
         seen.add(folder_id)
         workspace = _workspace(folder, guard, read_facts=not preview) or inherited
-        person_folder = workspace[0].folder if workspace else folder
-        person_id = _id(person_folder) if workspace else folder_id
+        detected = workspace[0].folder if workspace else person_folder(folder, root)
+        owner = detected or folder
+        # Only a recognised person folder gets a tidied name.
+        owner_name = display_name(owner.name) if detected else owner.name
+        person_id = _id(owner)
+        subfolder = folder.relative_to(owner).as_posix() if folder != owner else ""
         try:
             with os.scandir(folder) as listing:
                 for entry in listing:
@@ -193,7 +221,7 @@ def scan_library(
                             continue
                         if entry.is_dir(follow_symlinks=False):
                             if depth < MAX_DEPTH:
-                                pending.append((path, depth + 1, workspace))
+                                pending.append((path, depth + 1, workspace, root))
                             else:
                                 truncated = True
                             continue
@@ -221,6 +249,8 @@ def scan_library(
                             size_bytes=info.st_size,
                             status="ready",
                         )
+                        if subfolder:
+                            file["folder"] = subfolder
                         if preview:
                             if kind != "VCF":
                                 continue
@@ -231,7 +261,7 @@ def scan_library(
                         continue
                     if person_id not in people:
                         people[person_id] = LibraryPerson(
-                            id=person_id, name=person_folder.name, files=[]
+                            id=person_id, name=owner_name, files=[]
                         )
                     people[person_id]["files"].append(file)
                     stamps[file["id"]] = file_stamp(info)
@@ -241,7 +271,7 @@ def scan_library(
             truncated |= preview
             continue
     for person in people.values():
-        person["files"].sort(key=lambda file: (file["name"].casefold(), file["id"]))
+        person["files"].sort(key=file_order)
     return LibraryScan(
         people=list(people.values()),
         stamps=stamps,

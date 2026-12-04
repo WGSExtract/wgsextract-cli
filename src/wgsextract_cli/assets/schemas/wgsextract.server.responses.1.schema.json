@@ -412,6 +412,9 @@
         "location": {
           "type": "string"
         },
+        "folder": {
+          "type": "string"
+        },
         "readiness": {
           "$ref": "#/$defs/LibraryReadiness"
         },

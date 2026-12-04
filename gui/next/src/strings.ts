@@ -116,6 +116,7 @@ export const text = {
   coordinateSorted: "Coordinate sort declared",
   notCoordinateSorted: "Not coordinate-sorted",
   derivedFrom: (names: string) => `Derived from: ${names}`,
+  inFolder: (folder: string) => `In ${folder}/`,
   derivedResults: (names: string) => `Results: ${names}`,
   needsFix: "Needs attention",
   beingMade: "Being made",
