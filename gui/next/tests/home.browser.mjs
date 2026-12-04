@@ -592,6 +592,30 @@ test("Unlisting can be cancelled, undone, or reversed from Unlisted files (#1994
   await row.waitFor();
 });
 
+test("#2061: a job first listed as succeeded refreshes Library readiness", { timeout: 45_000 }, async (t) => {
+  const url = await startPreview(t);
+  const browser = await openBrowser(t);
+  const page = await browser.newPage();
+  let indexed = false;
+  await page.route("**/v1/library", (route) => route.fulfill({ json: {
+    people: [{ id: personId, name: "Example Sample", files: [{
+      id: fileId, name: "fixture.bam", kind: "BAM", size_bytes: 4096, status: "ready",
+      readiness: { index: indexed ? "present" : "missing", coordinate_sorted: true },
+    }] }],
+    unassigned: [],
+  } }));
+  await page.route("**/v1/jobs?detail=1", (route) => route.fulfill({ json: { jobs: indexed ? [{
+    id: "index-job", op: "bam/index", status: "succeeded", created: "2026-01-01T10:00:00Z",
+  }] : [] } }));
+  const firstSnapshot = page.waitForResponse((response) => response.url().endsWith("/v1/jobs?detail=1"));
+  await page.goto(`${url}/next/`);
+  const row = page.getByRole("row").filter({ hasText: "fixture.bam" });
+  await row.getByText("Needs index", { exact: true }).waitFor();
+  assert.deepEqual((await (await firstSnapshot).json()).jobs, []);
+  indexed = true;
+  await row.getByText("Ready", { exact: true }).waitFor();
+});
+
 test("#2061: the running-job card distinguishes a download step ETA from the job ETA", { timeout: 45_000 }, async (t) => {
   const url = await startPreview(t);
   const browser = await openBrowser(t);

@@ -9,7 +9,9 @@
   import { catalog } from "./catalog.ts";
   import { collectParams, groupedFields, type Draft, type Params } from "./schema.ts";
 
-  let { op, library, person, file }: { op: string; library?: Library; person: string | null; file: string | null } = $props();
+  let { op, library, person, file, onSubmitted }: {
+    op: string; library?: Library; person: string | null; file: string | null; onSubmitted?: (id: string) => void;
+  } = $props();
   let operation = $state<Description>();
   let hardware = $state<Capabilities>();
   let plan = $state<Estimate>();
@@ -104,7 +106,7 @@
     phase = "recovering";
     canReplay = false;
     try {
-      job = (await lookupJob(pending)).id;
+      submitted((await lookupJob(pending)).id);
       pending = "";
       message = "";
     } catch (error) {
@@ -120,7 +122,7 @@
     phase = "starting";
     canReplay = false;
     try {
-      job = (await start(op, checked, pending)).id;
+      submitted((await start(op, checked, pending)).id);
       pending = "";
       message = "";
     } catch {
@@ -133,7 +135,7 @@
     const id = newJobId();
     phase = "starting";
     message = "";
-    try { job = (await start(op, checked, id)).id; }
+    try { submitted((await start(op, checked, id)).id); }
     catch (error) {
       if (error instanceof ApiError && error.status < 500 && error.code !== "job_id_in_use") {
         message = error.message;
@@ -144,6 +146,11 @@
         await recover();
       }
     } finally { phase = "idle"; }
+  }
+
+  function submitted(id: string) {
+    job = id;
+    onSubmitted?.(id);
   }
 
   function repairLink(repair: string) {

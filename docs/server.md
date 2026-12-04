@@ -374,10 +374,14 @@ Each file has `id`, `name`, `kind` (`BAM`, `CRAM`, `VCF`, `gVCF`, `FASTQ`, or
 it passed format validation). Optional `build`, `depth` (mean coverage) and
 `sex` come from an existing sample workspace; sampled coverage also has
 `depth_estimated: true`. A cached, bounded header read can identify the build
-and, for a known full sequence dictionary, `reference` (the reference code).
-`readiness.catalog_reference` reports the status of the matching catalog
-copy and `reference_download_bytes` comes from the existing local size cache
-when known. These do not validate local alternatives or fetch size information.
+and, when the sequence dictionary identifies one catalog FASTA, `reference`
+(the reference code). If several FASTAs share the same sequence names and
+lengths, a header URI or complete checksums compared with local dictionaries
+can identify the copy. `readiness.catalog_reference` reports `installed` if
+any matching catalog copy is installed; an ambiguous match is otherwise left
+unknown. `reference_download_bytes` comes from the existing local size cache
+for an identified copy. These facts do not validate local alternatives or
+fetch size information.
 `readiness.index` reports `present` or `missing` for
 alignments and BGZF variants, without validating the index. For alignments
 with a recognized sort order, `readiness.coordinate_sorted` reports what the

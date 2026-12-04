@@ -4,7 +4,6 @@ import stat
 from collections.abc import Mapping
 from functools import lru_cache
 from pathlib import Path
-from typing import Literal
 
 from wgsextract_cli.core import read_scope
 from wgsextract_cli.core.alignment.cram_header import read_cram_header
@@ -16,36 +15,18 @@ from wgsextract_cli.core.artifact_facts import (
 )
 from wgsextract_cli.core.bgzf import is_bgzf
 from wgsextract_cli.core.ref_library.assets import sequence_signature
-from wgsextract_cli.core.ref_library.catalog import (
-    get_available_genomes,
-    get_genome_status,
-)
 from wgsextract_cli.core.ref_library.models import identify_reference
 from wgsextract_cli.core.ref_library.remote_sizes import CACHE_FILE, cached_sizes
 from wgsextract_cli.core.utils import UsageError, WGSExtractError
 from wgsextract_cli.core.vcf_headers import AssemblyEvidence
 
 from .library import file_stamp
+from .library_catalog import CatalogMatch, catalog_readiness, match_catalog
 from .operations import PathGuard
 from .preflight_readiness import alignment_sort_order
 from .transport import LibraryFile, LibraryReadiness
 
 _HEADER_LIMIT = 2 << 20
-ReferenceStatus = Literal["installed", "unindexed", "incomplete", "missing"]
-_REFERENCE_STATES: tuple[ReferenceStatus, ...] = (
-    "installed",
-    "unindexed",
-    "incomplete",
-    "missing",
-)
-
-
-@lru_cache(maxsize=256)
-def _catalog_model(signature: str) -> tuple[str, str, str] | None:
-    for genome in get_available_genomes():
-        if genome["md5"] == signature and genome["code"] and genome["final"]:
-            return str(genome["code"]), str(genome["final"]), str(genome["url"] or "")
-    return None
 
 
 def catalog_sizes(root: str | None, scope: PathGuard) -> dict[str, int]:
@@ -63,7 +44,7 @@ def catalog_sizes(root: str | None, scope: PathGuard) -> dict[str, int]:
 @lru_cache(maxsize=4096)
 def _header_facts(
     path: Path, kind: str, _stamp: tuple[int, ...]
-) -> tuple[str | None, bool | None, bool, str | None, tuple[str, str, str] | None]:
+) -> tuple[str | None, bool | None, bool, str | None, CatalogMatch | None]:
     indexable = True
     if kind == "vcf":
         try:
@@ -80,10 +61,11 @@ def _header_facts(
         except (UsageError, ValueError):
             build = None
         try:
-            catalog = _catalog_model(sequence_signature(header_lengths(header)))
+            catalog = match_catalog(sequence_signature(header_lengths(header)), header)
         except ValueError:
             catalog = None
-        return build, None, indexable, catalog[0] if catalog else None, None
+        reference = catalog.named.code if catalog and catalog.named else None
+        return build, None, indexable, reference, None
     header = (
         read_cram_header(path, limit=_HEADER_LIMIT)
         if kind == "cram"
@@ -103,15 +85,12 @@ def _header_facts(
         lengths = header_lengths(header)
         build = assembly_of(lengths)
         signature = sequence_signature(lengths)
-        catalog = _catalog_model(signature)
-        model = identify_reference(header, signature)
-        reference = (
-            catalog[0]
-            if catalog
-            else model.name
-            if model and model.evidence == "signature"
-            else None
-        )
+        catalog = match_catalog(signature, header)
+        if catalog:
+            reference = catalog.named.code if catalog.named else None
+        else:
+            model = identify_reference(header, signature)
+            reference = model.name if model and model.evidence == "signature" else None
     except ValueError:
         build = reference = None
         catalog = None
@@ -144,19 +123,14 @@ def add_readiness(
                 lambda p: any(scope.allows(p) for scope in allowed)
             ):
                 readiness["index"] = "present" if index_paths(path, kind) else "missing"
-        if reference is not None:
-            file["reference"] = reference
         if catalog and ref_root:
             with read_scope.limited_to(
                 lambda p: any(scope.allows(p) for scope in scopes)
             ):
-                status = get_genome_status(catalog[1], ref_root, require_gzi=True)
-            for value in _REFERENCE_STATES:
-                if status == value:
-                    readiness["catalog_reference"] = value
-                    break
-            if sizes and (size := sizes.get(catalog[2])) and size <= 2**53 - 1:
-                readiness["reference_download_bytes"] = size
+                reference, catalog_facts = catalog_readiness(catalog, ref_root, sizes)
+            readiness.update(catalog_facts)
+        if reference is not None:
+            file["reference"] = reference
         if coordinate_sorted is not None:
             readiness["coordinate_sorted"] = coordinate_sorted
         if readiness:

@@ -71,7 +71,7 @@
   let main: HTMLElement;
   let libraryScroll = 0;
   const watchers = new SvelteMap<string, () => void>();
-  const repairWatchers = new SvelteMap<string, () => void>();
+  const libraryJobWatchers = new SvelteMap<string, () => void>();
   const dnaSubmissions = new SvelteMap<string, DnaSubmission>();
   const dnaSources = new Map<string, string>();
   const scope = new AbortController();
@@ -98,10 +98,19 @@
   const conversionWatchers = new SvelteMap<string, () => void>();
   const refreshedFor = new SvelteSet<string>();
 
+  function refreshLibraryForJobs(ids: string[]) {
+    if (scope.signal.aborted) return;
+    let changed = false;
+    for (const id of ids) {
+      if (refreshedFor.has(id)) continue;
+      refreshedFor.add(id);
+      changed = true;
+    }
+    if (changed) void load(false);
+  }
+
   function refreshAfterConversion(id: string) {
-    if (scope.signal.aborted || refreshedFor.has(id)) return;
-    refreshedFor.add(id);
-    void load(false);
+    refreshLibraryForJobs([id]);
   }
 
   function trackConversion(key: string, id: string, status?: JobStatus) {
@@ -135,27 +144,29 @@
   const liveJobs = $derived([...jobs.jobs.values()].filter(active));
   const activeJobs = $derived(jobs.disconnected ? 0 : liveJobs.length);
   const runningJob = $derived(jobs.disconnected ? undefined : liveJobs.find((job) => job.status === "running"));
-  const previouslyActive = new SvelteSet<string>();
+  const listedSuccesses = new SvelteSet<string>();
+  let sawJobSnapshot = false;
 
   $effect(() => {
-    const listed = jobs.jobs;
-    for (const id of previouslyActive) {
-      const current = listed.get(id);
-      if (!current || active(current)) continue;
-      previouslyActive.delete(id);
-      if (current.status === "succeeded") untrack(() => refreshAfterConversion(id));
-    }
-    for (const job of liveJobs) previouslyActive.add(job.id);
+    if (jobs.updated === undefined) return;
+    const succeeded = [...jobs.jobs.values()].filter((job) => job.status === "succeeded").map(({ id }) => id);
+    untrack(() => {
+      const newSuccesses = succeeded.filter((id) => !listedSuccesses.has(id));
+      for (const id of newSuccesses) listedSuccesses.add(id);
+      // Initial history is not a completion notification.
+      refreshLibraryForJobs(sawJobSnapshot ? newSuccesses : newSuccesses.filter((id) => libraryJobWatchers.has(id)));
+      sawJobSnapshot = true;
+    });
   });
 
   function review(files: GenomeFile[]) {
     fixes = files;
   }
 
-  function watchRepair(id: string) {
-    if (repairWatchers.has(id)) return;
-    repairWatchers.set(id, watchJob(id, () => {}, (status) => {
-      repairWatchers.delete(id);
+  function watchLibraryJob(id: string) {
+    if (scope.signal.aborted || refreshedFor.has(id) || libraryJobWatchers.has(id)) return;
+    libraryJobWatchers.set(id, watchJob(id, () => {}, (status) => {
+      libraryJobWatchers.delete(id);
       if (status === "succeeded") refreshAfterConversion(id);
     }));
   }
@@ -344,7 +355,7 @@
       scope.abort();
       jobs.dispose();
       for (const stop of watchers.values()) stop();
-      for (const stop of repairWatchers.values()) stop();
+      for (const stop of libraryJobWatchers.values()) stop();
       for (const stop of conversionWatchers.values()) stop();
       systemTheme.removeEventListener("change", changeTheme);
       window.removeEventListener("popstate", trackTraversal);
@@ -380,7 +391,8 @@
     {:else if jobsRoute}
       <JobsPage store={jobs} api={jobsApi} {people} {demo} />
     {:else if tools}
-      <ToolsPage {route} library={loadState === "ready" ? { people, unassigned, unlisted, version } : undefined} />
+      <ToolsPage {route} library={loadState === "ready" ? { people, unassigned, unlisted, version } : undefined}
+        onSubmitted={watchLibraryJob} />
     {:else if guided}
       {#if guided.personId && !guidedPerson}
         <h1>{text.dnaTest}</h1>
@@ -501,7 +513,7 @@
         {#if editor}
           <LibraryDialog {...editor} cancel={dismissEditor} reload={refreshLibrary} saved={edited} />
         {/if}
-        {#if fixes}<FixReview files={fixes} canEdit={installed && canEdit} close={() => { fixes = undefined; }} submitted={watchRepair} />{/if}
+        {#if fixes}<FixReview files={fixes} canEdit={installed && canEdit} close={() => { fixes = undefined; }} submitted={watchLibraryJob} />{/if}
       {/if}
     {/if}
   </main>

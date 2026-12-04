@@ -20,8 +20,12 @@ from tests.test_server_contracts import validate
 from tests.test_server_library import _choice, _inventory
 from tests.test_server_library import client as client
 from wgsextract_cli.core.artifact_facts import read_header
+from wgsextract_cli.core.config import settings
+from wgsextract_cli.core.ref_library.assets import reference_dict_path
+from wgsextract_cli.core.ref_library.catalog import get_available_genomes
 from wgsextract_cli.core.sample_workspace import SampleWorkspace
 from wgsextract_cli.core.utils import run_command
+from wgsextract_cli.server.library_catalog import catalog_readiness, match_catalog
 
 pytestmark = pytest.mark.shared_fake_data
 
@@ -352,6 +356,98 @@ def test_1994_damaged_bam_header_does_not_break_library(
     files = _library_files(client)
     assert set(files) == {"damaged.bam", "reads.fastq"}
     assert "build" not in files["damaged.bam"]
+
+
+@pytest.mark.parametrize(
+    ("first_code", "other_code"), [("hs38d1", "hs38d1v"), ("HPPv11", "HPPv1")]
+)
+def test_2061_colliding_catalog_signatures_do_not_block_reference_use(
+    tmp_path: Path, first_code: str, other_code: str
+) -> None:
+    catalog = get_available_genomes()
+    first = next(row for row in catalog if row["code"] == first_code)
+    other = next(row for row in catalog if row["code"] == other_code)
+    signature = other["md5"]
+    root = tmp_path / "references"
+    genomes = root / "genomes"
+    genomes.mkdir(parents=True)
+    sizes = {first["url"]: 1000, other["url"]: 2000}
+    # Inventory computes the signature separately from the SN/LN pairs.
+    # Synthetic @SQ tags exercise naming evidence against the real catalog.
+    header = "@SQ\tSN:chr1\tLN:20"
+    ambiguous = match_catalog(signature, header)
+    assert ambiguous is not None
+    assert catalog_readiness(ambiguous, str(root), sizes) == (None, {})
+
+    installed = genomes / other["final"]
+    installed.touch()
+    for extension in (".fai", ".gzi"):
+        Path(f"{installed}{extension}").touch()
+    assert catalog_readiness(ambiguous, str(root), sizes) == (
+        None,
+        {"catalog_reference": "installed"},
+    )
+
+    by_uri = match_catalog(
+        signature, f"{header}\tUR:file:///references/{other['final']}"
+    )
+    assert by_uri is not None
+    expected = {"catalog_reference": "installed", "reference_download_bytes": 2000}
+    assert catalog_readiness(by_uri, str(root), sizes) == (other_code, expected)
+
+    actual = f"{header}\tM5:{'a' * 32}\n"
+    Path(reference_dict_path(installed)).write_text(actual, encoding="utf-8")
+    by_checksum = match_catalog(signature, actual)
+    assert by_checksum is not None
+    assert catalog_readiness(by_checksum, str(root), sizes) == (
+        None,
+        {"catalog_reference": "installed"},
+    )
+    Path(reference_dict_path(genomes / first["final"])).write_text(
+        f"{header}\tM5:{'b' * 32}\n", encoding="utf-8"
+    )
+    assert catalog_readiness(by_checksum, str(root), sizes) == (other_code, expected)
+
+
+@needs_tools("samtools")
+def test_2061_inventory_rechecks_colliding_reference_availability(
+    tmp_path: Path, work: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # CHM13 autosomes, X and MT plus GRCh38 Y, shared by both catalog entries.
+    lengths = (
+        248387328, 242696752, 201105948, 193574945, 182045439, 172126628,
+        160567428, 146259331, 150617247, 134758134, 135127769, 133324548,
+        113566686, 101161492, 99753195, 96330374, 84276897, 80542538,
+        61707364, 66210255, 45090682, 51324926, 154259566, 57227415, 16569,
+    )  # fmt: skip
+    names = [*(str(n) for n in range(1, 23)), "X", "Y", "M"]
+    sam = work / "reads.sam"
+    sam.write_text(
+        "@HD\tVN:1.6\tSO:coordinate\n"
+        + "".join(
+            f"@SQ\tSN:chr{name}\tLN:{size}\n"
+            for name, size in zip(names, lengths, strict=True)
+        ),
+        encoding="ascii",
+    )
+    reads = work / "reads.bam"
+    run_command(["samtools", "view", "-b", "-o", reads, sam])
+    root = tmp_path / "references"
+    genomes = root / "genomes"
+    genomes.mkdir(parents=True)
+    monkeypatch.setitem(settings, "reference_library", str(root))
+    monkeypatch.setitem(settings, "reference_genome_library", str(genomes))
+
+    with _serve(tmp_path, [work, root]) as http:
+        before = _library_files(http)[reads.name]
+        assert "reference" not in before
+        assert "catalog_reference" not in before["readiness"]
+        installed = genomes / "CHM13v1Y.fa.gz"
+        for extension in ("", ".fai", ".gzi"):
+            Path(f"{installed}{extension}").touch()
+        after = _library_files(http)[reads.name]
+        assert "reference" not in after
+        assert after["readiness"]["catalog_reference"] == "installed"
 
 
 @pytest.mark.skipif(not hasattr(os, "mkfifo"), reason="Needs a POSIX FIFO")

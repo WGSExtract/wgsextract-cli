@@ -6,7 +6,7 @@
   import { readOperations, type Operation } from "./api.ts";
   import { catalog } from "./catalog.ts";
 
-  let { route, library }: { route: string; library?: Library } = $props();
+  let { route, library, onSubmitted }: { route: string; library?: Library; onSubmitted?: (id: string) => void } = $props();
   const [initial] = catalog;
   const groupOrder = ["Align", "Extract", "Call variants", "Annotate", "Lineage", "Quality", "Files", "Long reads", "Reports"];
   let operations = $state<Operation[]>();
@@ -85,7 +85,7 @@
             </select>
           </label>
         {/if}
-        {#key `${route}/${selected}`}<ToolForm op={selected} {library} {person} {file} />{/key}
+        {#key `${route}/${selected}`}<ToolForm op={selected} {library} {person} {file} {onSubmitted} />{/key}
       {/if}
     {:else}
       <h2>Tool not found</h2>
