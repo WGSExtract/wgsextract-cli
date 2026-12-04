@@ -5,7 +5,54 @@ import { fileURLToPath } from "node:url";
 import { chromium } from "playwright";
 import test from "node:test";
 import { startPreview } from "./preview.mjs";
-const output = fileURLToPath(new URL("../../../out/w4/", import.meta.url));
+const output = fileURLToPath(new URL("../../../out/p6-settings/browser/", import.meta.url));
+
+test("#2052: Next preserves workspace move recovery details across reloads", { timeout: 45_000 }, async (t) => {
+  const url = await startPreview(t);
+  const browser = await chromium.launch({ executablePath: existsSync(chromium.executablePath()) ? undefined : "/usr/bin/chromium" });
+  t.after(() => browser.close());
+  const page = await browser.newPage({ viewport: { width: 900, height: 800 } });
+  await page.addInitScript(() => { globalThis.__GFC_API_TOKEN__ = "test-shell"; });
+  const original = "/fixtures/wgs-extract";
+  const destination = "/fixtures/new-volume/wgs-extract";
+  const recovery = "/fixtures/workspace-move-recovery-1/wgs-extract";
+  const rollback = `The original folder is safe at ${recovery}, but could not be restored to ${original}.`;
+  let workspace = original;
+  let event = { type: "error", error: rollback };
+  await page.route("**/api/next/settings", (route) => route.fulfill({ json: {
+    workspace,
+    bundleWorkspace: "/fixtures/app",
+    path: `${workspace}/config.toml`,
+    target: `${workspace}/config.toml`,
+    values: { output_directory: "", temp_directory: "", keep_awake: false },
+    network: { mode: "off", consent: "deferred", allowUpdateChecks: false },
+  } }));
+  await page.route("**/api/path/pick", (route) => route.fulfill({ json: { path: destination, cancelled: false } }));
+  await page.route("**/api/workspace-location/move", (route) => route.fulfill({
+    contentType: "application/x-ndjson", body: `${JSON.stringify(event)}\n`,
+  }));
+  await page.goto(`${url}/next/#settings`);
+  const chooseMove = page.getByRole("button", { name: "Move…", exact: true });
+  const confirm = page.getByRole("button", { name: "Move workspace", exact: true });
+  await chooseMove.click();
+  await confirm.click();
+  await page.getByRole("alert").filter({ hasText: rollback }).waitFor();
+
+  event = { type: "complete", remainingSource: recovery };
+  workspace = destination;
+  await confirm.click();
+  const notice = page.getByRole("status").filter({ hasText: recovery });
+  await notice.waitFor();
+  await page.getByText(destination, { exact: true }).waitFor();
+  await page.reload();
+  await notice.waitFor();
+  await mkdir(output, { recursive: true });
+  await page.screenshot({ path: `${output}/settings-workspace-recovery.png` });
+  await page.getByRole("button", { name: "Dismiss recovery notice" }).click();
+  await page.reload();
+  await chooseMove.waitFor();
+  assert.equal(await notice.count(), 0);
+});
 
 test("installation help asks the desktop again before opening a public URL", { timeout: 45_000 }, async (t) => {
   const url = await startPreview(t);
@@ -29,7 +76,7 @@ test("installation help asks the desktop again before opening a public URL", { t
   await page.getByRole("status").filter({ hasText: "Public links are blocked" }).waitFor();
 });
 
-test("first-run setup keeps downloads off until consent and a separate explicit action", { timeout: 45_000 }, async (t) => {
+test("first-run Next setup stays offline and job settings require Save", { timeout: 45_000 }, async (t) => {
   const url = await startPreview(t);
   const systemChromium = "/usr/bin/chromium";
   const executablePath = !existsSync(chromium.executablePath()) && existsSync(systemChromium) ? systemChromium : undefined;
@@ -40,10 +87,9 @@ test("first-run setup keeps downloads off until consent and a separate explicit 
   const network = { consent: "pending", mode: "automatic", detectedCost: "unknown", allowUpdateChecks: true };
   const calls = [];
   const outbound = [];
-  let setup = "not_run";
   let ui = "classic";
   let colorTheme = "system";
-  const { promise: finishInstall, resolve: allowInstallToFinish } = Promise.withResolvers();
+  let values = { output_directory: "/fixtures/original ", temp_directory: "", keep_awake: false, server_max_jobs: 1 };
   await page.route((target) => target.origin !== new URL(url).origin, (route) => {
     outbound.push(route.request().url());
     return route.abort();
@@ -60,10 +106,10 @@ test("first-run setup keeps downloads off until consent and a separate explicit 
     calls.push(pathname);
     if (pathname === "/api/next/settings") {
       return route.fulfill({ json: {
-        network, setup, setupRevision: 7, setupSizeGB: 6, ui, colorTheme, appVersion: "9.8.7",
+        network, ui, colorTheme, appVersion: "9.8.7",
         workspace: "/fixtures/wgs-extract", bundleWorkspace: "/fixtures/app",
         path: "/fixtures/wgs-extract/config.toml", target: "/fixtures/wgs-extract/config.toml",
-        values: { output_directory: "/fixtures/original ", temp_directory: "", keep_awake: false },
+        values,
       } });
     }
     if (pathname === "/api/network-settings") {
@@ -71,17 +117,12 @@ test("first-run setup keeps downloads off until consent and a separate explicit 
       if (network.consent === "deferred") network.allowUpdateChecks = false;
       return route.fulfill({ json: network });
     }
-    if (pathname === "/api/next/setup/stream") {
-      assert.deepEqual(request.postDataJSON(), { setupRevision: 7, allowLargeDownload: true });
-      if (setup === "failed") {
-        await finishInstall;
-        setup = "ok";
-      } else {
-        setup = "failed";
-      }
-      return route.fulfill({ body: `${JSON.stringify({ type: "complete", result: { status: setup } })}\n` });
+    if (pathname === "/api/next/tools") {
+      return route.fulfill({ json: { status: "ok", cliVersion: "0.12.0", tools: [
+        { name: "samtools", group: "mandatory", status: "installed", version: "1.21" },
+        { name: "bcftools", group: "mandatory", status: "blocked" },
+      ] } });
     }
-    if (pathname === "/api/next/tools") return route.fulfill({ status: 503 });
     if (pathname === "/api/state/save") {
       ({ colorTheme } = request.postDataJSON().state);
       return route.fulfill({ json: {} });
@@ -91,10 +132,10 @@ test("first-run setup keeps downloads off until consent and a separate explicit 
       return route.fulfill({ json: { ui } });
     }
     if (pathname === "/api/next/settings/save") {
-      const { path, target, values } = request.postDataJSON();
+      const { path, target, values: patch } = request.postDataJSON();
       assert.equal(path, "/fixtures/wgs-extract/config.toml");
       assert.equal(target, path);
-      assert.deepEqual(values, { output_directory: "/fixtures/outputs", temp_directory: "/fixtures/work", keep_awake: true });
+      values = { ...values, ...patch };
       return route.fulfill({ json: { values } });
     }
     return route.abort();
@@ -105,34 +146,26 @@ test("first-run setup keeps downloads off until consent and a separate explicit 
   assert.equal(snapshot.method(), "GET");
   assert.equal(new URL(snapshot.url()).searchParams.has("connect"), false);
   assert.deepEqual(outbound, []);
-  const install = page.getByRole("button", { name: "Install runtime and reference data" });
-  assert.equal(await install.isDisabled(), true);
   assert.deepEqual(calls, ["/api/next/settings"]);
   await mkdir(output, { recursive: true });
   await page.screenshot({ path: `${output}/setup-light.png` });
-  await page.getByRole("button", { name: "Not now" }).click();
-  await page.getByRole("combobox", { name: "Network mode" }).waitFor();
+  await page.getByRole("button", { name: "Stay offline" }).click();
+  const mode = page.getByRole("combobox", { name: "Network mode" });
+  await mode.waitFor();
+  assert.equal(await mode.inputValue(), "off");
   assert.equal(await page.getByRole("checkbox", { name: /allow update checks/i }).isChecked(), false);
   assert.deepEqual(calls, ["/api/next/settings", "/api/network-settings"]);
-  await install.click();
-  await page.getByRole("alert").waitFor();
+  await page.getByRole("button", { name: "Check installed tools" }).click();
+  await page.getByRole("status").filter({ hasText: "1 of 2 required tools found" }).waitFor();
+  assert.deepEqual(calls, ["/api/next/settings", "/api/network-settings", "/api/next/tools"]);
   await page.getByLabel("Color theme").selectOption("dark");
   await page.screenshot({ path: `${output}/setup-dark.png` });
-  await Promise.all([page.waitForRequest("**/api/next/setup/stream"), install.click()]);
   await page.getByRole("link", { name: "Tools on this computer" }).click();
-  await page.getByRole("alert").waitFor();
+  await page.getByText("Installed · 1.21", { exact: true }).waitFor();
+  await page.getByText("Found, but failed to run", { exact: true }).waitFor();
   await page.screenshot({ path: `${output}/install-dark.png` });
   await page.getByLabel("Color theme").selectOption("light");
   await page.screenshot({ path: `${output}/install-light.png` });
-  await page.locator("main").getByRole("link", { name: "Settings" }).click();
-  await page.getByText("You can open Classic after setup finishes.").waitFor();
-  assert.equal(await page.locator("main a[href='/classic/']").count(), 0);
-  allowInstallToFinish();
-  await page.goto(`${url}/next/#setup`);
-  await page.getByText("Setup is complete.").waitFor();
-  await page.reload();
-  await page.getByText("Setup is complete.").waitFor();
-  await page.getByRole("link", { name: "Tools on this computer" }).click();
   await page.locator("main").getByRole("link", { name: "Settings" }).click();
   await page.getByRole("heading", { name: "Settings" }).waitFor();
   await page.screenshot({ path: `${output}/settings-light.png` });
@@ -141,18 +174,29 @@ test("first-run setup keeps downloads off until consent and a separate explicit 
   const outputField = page.getByRole("textbox", { name: /outputs/i });
   const tempField = page.getByRole("textbox", { name: /temporary work/i });
   const keepAwake = page.getByRole("checkbox", { name: /keep this computer awake/i });
+  const concurrency = page.getByRole("spinbutton", { name: /concurrent analysis jobs/i });
   await outputField.fill("/fixtures/outputs");
   await tempField.fill("/fixtures/work");
   await keepAwake.check();
+  await concurrency.fill("2");
   await page.getByRole("combobox", { name: /interface on next launch/i }).selectOption("next");
   await page.waitForFunction(() => document.querySelector("#startup-ui")?.value === "next");
-  await page.getByRole("combobox", { name: /network mode/i }).selectOption("off");
-  await page.waitForFunction(() => document.querySelector("#network-mode")?.value === "off");
   assert.equal(await outputField.inputValue(), "/fixtures/outputs");
   assert.equal(await tempField.inputValue(), "/fixtures/work");
   assert.equal(await keepAwake.isChecked(), true);
+  assert.equal(values.server_max_jobs, 1);
+  assert.equal(calls.includes("/api/next/settings/save"), false);
   await save.click();
-  await page.getByText("Settings saved.").waitFor();
+  await page.getByRole("status").filter({ hasText: "Settings saved. Restart WGS Extract" }).waitFor();
+  assert.equal(values.server_max_jobs, 2);
+  await page.getByRole("button", { name: "Preview report" }).click();
+  const report = page.getByRole("textbox", { name: "Redacted report preview" });
+  await report.waitFor();
+  const preview = await report.inputValue();
+  assert.match(preview, /samtools: installed \(1\.21\)/);
+  assert.match(preview, /Network mode: off/);
+  assert.doesNotMatch(preview, /\/fixtures\//);
+  await page.getByRole("button", { name: "Close preview" }).click();
   assert.equal(await save.isDisabled(), true);
   await page.getByLabel("Color theme").selectOption("dark");
   await page.screenshot({ path: `${output}/settings-dark.png` });

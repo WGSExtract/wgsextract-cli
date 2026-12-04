@@ -21,8 +21,8 @@
     {#if network.consent === "pending"}
       <p>{t.consent}</p>
       <div class="utility-actions">
-        <button class="primary" type="button" disabled={busy} onclick={() => save({ consent: "accepted" })}>{t.allowUpdates}</button>
-        <button class="utility-button" type="button" disabled={busy} onclick={() => save({ consent: "deferred" })}>{t.notNow}</button>
+        <button class="primary" type="button" disabled={busy} onclick={() => save({ consent: "deferred", mode: "off" })}>{t.stayOffline}</button>
+        <button class="utility-button" type="button" disabled={busy} onclick={() => save({ consent: "accepted", mode: "automatic" })}>{t.allowUpdates}</button>
       </div>
     {:else}
       <label class="utility-field" for="network-mode">

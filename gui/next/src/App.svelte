@@ -34,11 +34,13 @@
   import Desktop from "./settings/Desktop.svelte";
   import Setup from "./settings/Setup.svelte";
   import Tools from "./settings/Tools.svelte";
-  import { desktop, desktopToken, runSetup, type DesktopSettings, type Theme } from "./settings/api.ts";
+  import { desktop, desktopToken, type DesktopSettings, type Theme } from "./settings/api.ts";
   import { settingsText } from "./settings/strings.ts";
   import "./settings/utility.css";
 
-  const demo = import.meta.env.DEV && !desktopToken();
+  const installed = Boolean(desktopToken());
+  const demo = import.meta.env.DEV && !installed;
+  const libraryEdits = installed || (demo && __WGSE_LIBRARY_EDITS__);
   const systemTheme = matchMedia("(prefers-color-scheme: dark)");
   let theme: Theme = $state("system");
   let themeChosen = false;
@@ -61,9 +63,6 @@
   let loadState: "loading" | "error" | "unavailable" | "ready" = $state("loading");
   let desktopSettings = $state<DesktopSettings>();
   let desktopError = $state(false);
-  let installing = $state(false);
-  let installError = $state(false);
-  let installStep = $state("");
   let updateError = $state(false);
   let main: HTMLElement;
   const watchers = new SvelteMap<string, () => void>();
@@ -80,8 +79,8 @@
   const guided = $derived(guidedRoute(route));
   const guidedPerson = $derived(people.find((person) => encodeURIComponent(person.id) === guided?.personId));
   const settings = $derived(["settings", "setup", "install"].includes(route));
-  const canEdit = $derived.by(() => demo && __WGSE_LIBRARY_EDITS__ && loadState === "ready" && Boolean(version));
-  const adding = $derived(__WGSE_LIBRARY_EDITS__ && (route === "add" || route.startsWith("add/")));
+  const canEdit = $derived.by(() => libraryEdits && loadState === "ready" && Boolean(version));
+  const adding = $derived(libraryEdits && (route === "add" || route.startsWith("add/")));
   const initialPerson = $derived(people.find((person) => route === `add/${encodeURIComponent(person.id)}`)?.id);
   const files = $derived(people.flatMap((person) => person.files).concat(unassigned));
   const fileNames = $derived(new Map(files.map((file) => [file.id, file.name])));
@@ -180,24 +179,11 @@
     if (desktopSettings) desktopSettings = { ...desktopSettings, ...patch };
   }
 
-  async function install() {
-    if (!desktopSettings || installing) return;
-    installing = true;
-    installError = false;
-    installStep = "";
-    try { await runSetup(desktopSettings, (label) => { installStep = label; }, scope.signal); }
-    catch { if (!scope.signal.aborted) installError = true; }
-    finally {
-      if (!scope.signal.aborted) await loadDesktop();
-      installing = false;
-    }
-  }
-
   async function load(showLoading = true) {
     const requestId = ++loadId;
     if (showLoading) loadState = "loading";
     try {
-      const library = await readLibrary(scope.signal, demo && __WGSE_LIBRARY_EDITS__);
+      const library = await readLibrary(scope.signal, libraryEdits);
       if (requestId !== loadId) return;
       if (!library) {
         loadState = "unavailable";
@@ -214,15 +200,10 @@
       for (const id of jobs) {
         if (!watchers.has(id)) watchers.set(id, watchJob(id, (update) => { progress[id] = update; }, () => void load(false)));
       }
+      return library;
     } catch {
       if (requestId === loadId && !scope.signal.aborted) loadState = "error";
     }
-  }
-
-  async function added(personId: string) {
-    const from = route;
-    await load(false);
-    if (route === from) location.hash = `person/${encodeURIComponent(personId)}`;
   }
 
   function openEditor(action: LibraryAction) {
@@ -420,10 +401,10 @@
         <a href="#install">{settingsText.tools}</a>
       {:else if desktopSettings}
         {#if route === "setup"}
-            <Setup settings={desktopSettings} changed={patchDesktop} {install} busy={installing} error={installError} step={installStep} />
+            <Setup settings={desktopSettings} changed={patchDesktop} />
         {:else}
             {#key JSON.stringify([desktopSettings.path, desktopSettings.target])}
-              <Desktop settings={desktopSettings} changed={patchDesktop} {installing} />
+              <Desktop settings={desktopSettings} changed={patchDesktop} />
             {/key}
         {/if}
       {:else if desktopError}
@@ -431,9 +412,9 @@
       {:else}
         <p role="status">{settingsText.loading}</p>
       {/if}
-    {:else if adding && canEdit && version}
+    {:else if adding && version}
       {#key route}
-        <AddGenome {people} {initialPerson} {version} {added} refresh={refreshLibrary} />
+        <AddGenome {people} {initialPerson} {version} {installed} refresh={() => load(false)} />
       {/key}
     {:else}
       <div class="heading">
@@ -478,12 +459,10 @@
         <p role="status">{text.loading}</p>
       {:else if loadState === "unavailable"}
         <p>{text.installed}</p>
-        {#if installing}<p>{settingsText.classicAfterSetup}</p>
-        {:else if !demo}<a class="primary classic" href="/classic/">{text.classic}</a>{/if}
+        {#if !demo}<a class="primary classic" href="/classic/">{text.classic}</a>{/if}
       {:else if loadState === "error"}
         <p role="alert">{text.failed}</p><button type="button" onclick={() => load()}>{text.retry}</button>
-        {#if installing}<p>{settingsText.classicAfterSetup}</p>
-        {:else if !demo}<a class="primary classic" href="/classic/">{text.classic}</a>{/if}
+        {#if !demo}<a class="primary classic" href="/classic/">{text.classic}</a>{/if}
       {:else if route.startsWith("person/") && !selection}
         <p>{text.personUnavailable}</p><a class="back" href="#library">{text.allPeople}</a>
       {:else}
