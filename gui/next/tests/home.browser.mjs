@@ -111,6 +111,9 @@ async function realFixture(t, { withResult = false, batch = false, overlapping =
     unassigned.push({
       id: resultId, name: "calls.vcf.gz", kind: "VCF", size_bytes: 4096,
       status: "ready", source_ids: [fileId], sources_complete: true, readiness: { index: "missing" },
+    }, {
+      id: "c".repeat(64), name: "dna-test.txt", kind: "RAW", size_bytes: 123,
+      status: "ready", source_ids: [fileId], sources_complete: true, job: "export-fixture",
     });
   }
   const unlisted = [];
@@ -422,11 +425,53 @@ test("#1992: assigning a file keeps the saved receipt after the library refresh"
   await page.getByRole("table").getByText("new.vcf", { exact: true }).waitFor();
 });
 
+test("#1992: person shortcuts prefill tools only from the scoped Library", { timeout: 45_000 }, async (t) => {
+  const url = await startPreview(t);
+  const browser = await openBrowser(t);
+  const page = await browser.newPage();
+  const readsId = "c".repeat(64);
+  const foreignId = "d".repeat(64);
+  const readsPath = "/fixture/sample/reads.fq.gz";
+  const inventory = { people: [
+    { id: personId, name: "Example Sample", files: [
+      { id: fileId, name: "fixture.cram", kind: "CRAM", location: fixtureLocation, size_bytes: 4096, status: "ready" },
+      { id: readsId, name: "reads.fq.gz", kind: "FASTQ", location: readsPath, size_bytes: 4096, status: "ready" },
+    ] },
+    { id: "e".repeat(32), name: "Another person", files: [
+      { id: foreignId, name: "other.bam", kind: "BAM", location: "/fixture/other.bam", size_bytes: 4096, status: "ready" },
+    ] },
+  ], unassigned: [] };
+  await page.route("**/v1/library", (route) => route.fulfill({ json: inventory }));
+  const ops = [
+    { op: "info/coverage-sample", kind: "query", summary: "Coverage" },
+    { op: "align", kind: "job", summary: "Align FASTQ" },
+  ];
+  await page.route("**/v1/ops", (route) => route.fulfill({ json: { ops } }));
+  for (const [operation, field, label] of [[ops[0], "input", "Input file"], [ops[1], "r1", "Read 1"]]) {
+    await page.route(`**/v1/ops/${operation.op}`, (route) => route.fulfill({ json: {
+      ...operation, params: { properties: { [field]: { type: "string", format: "path", "x-ui-label": label } } },
+    } }));
+  }
+  await page.goto(`${url}${personPage}`);
+  const coverage = page.getByRole("link", { name: "Estimate coverage" });
+  assert.equal(await coverage.getAttribute("href"), `#tools/coverage-sample?person=${personId}&file=${fileId}`);
+  await coverage.click();
+  assert.equal(await page.getByLabel("Input file").inputValue(), fixtureLocation);
+  await page.goto(`${url}/next/#tools/coverage-sample?person=${personId}&file=${foreignId}`);
+  assert.equal(await page.getByLabel("Input file").inputValue(), "");
+  await page.goto(`${url}${personPage}`);
+  await page.getByRole("link", { name: "Align reads" }).click();
+  assert.equal(await page.getByLabel("Read 1").inputValue(), readsPath);
+});
+
 test("#1992: library exposes readiness and person pages show only known results", { timeout: 45_000 }, async (t) => {
   const { discovery } = await realFixture(t, { withResult: true });
   const url = await startPreview(t, ["--api", "real", "--server-json", discovery]);
   const browser = await openBrowser(t);
   const page = await browser.newPage({ viewport: { width: 390, height: 844 } });
+  await page.route("**/v1/jobs?detail=1", (route) => route.fulfill({ json: { jobs: [
+    { id: "export-fixture", op: "microarray", status: "succeeded", created: "2026-01-01T10:00:00Z" },
+  ] } }));
   await page.goto(`${url}/next/`);
   const source = page.getByRole("row").filter({ hasText: "fixture.cram" });
   await source.getByText("GRCh38 · hs38", { exact: true }).waitFor();
@@ -443,9 +488,12 @@ test("#1992: library exposes readiness and person pages show only known results"
   await page.getByRole("heading", { name: "Example Sample" }).waitFor();
   await page.getByText("people/example-sample", { exact: true }).waitFor();
   await source.getByText("In cram/", { exact: true }).waitFor();
-  await page.getByText("Derived from: fixture.cram", { exact: true }).waitFor();
+  await page.getByRole("listitem").filter({ hasText: "dna-test.txt" })
+    .getByText("Derived from: fixture.cram", { exact: true }).waitFor();
   assert.equal(await page.getByRole("table").getByText("calls.vcf.gz").count(), 0);
-  assert.equal(await page.getByRole("link", { name: "View result" }).count(), 0);
+  const result = page.getByRole("link", { name: "View result" });
+  assert.equal(await result.getAttribute("href"), "#jobs/export-fixture");
+  assert.equal(await page.getByRole("link", { name: "DNA-test files ready" }).getAttribute("href"), "#jobs/export-fixture");
 });
 
 test("Person edits use the version opened, and removing needs confirmation (#1994)", { timeout: 45_000 }, async (t) => {

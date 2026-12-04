@@ -13,6 +13,7 @@ from collections.abc import Iterator
 from pathlib import Path
 from typing import Any
 from urllib.parse import urlsplit
+from uuid import uuid4
 
 import psutil
 import pytest
@@ -173,6 +174,93 @@ def test_2000_offline_rerun_checks_current_guards_and_preserves_original(
     # Older CLI versions can still read the attempt after a rollback.
     saved_path = tmp_path / "state" / "jobs" / f"{again['id']}.json"
     assert "rerun_of" not in json.loads(saved_path.read_text(encoding="utf-8"))
+
+
+@needs_tools("samtools")
+def test_2053_alternate_output_rechecks_folder_aliases_before_start(
+    tmp_path: Path, work: Path, fake_data: tuple[Path, Path]
+) -> None:
+    bam, _ = fake_data
+    original = work / "original"
+    original.mkdir()
+    existing = original / "keep.txt"
+    existing.write_text("original data", encoding="utf-8")
+    interrupted = Job(
+        id="interrupted-sort",
+        op="bam/sort",
+        kind="job",
+        params={
+            "input": str(bam),
+            "outdir": str(original),
+            "network": "full",
+            "allow_large_download": True,
+            "threads": 1,
+        },
+        status="running",
+    )
+    saved = tmp_path / "state" / "jobs"
+    saved.mkdir(parents=True)
+    save_record(saved, interrupted.record())
+    with _serve(tmp_path, [work, bam.parent]) as http:
+        route = f"/jobs/{interrupted.id}/alternate-output"
+        headers = {"X-WGSE-Job-ID": str(uuid4())}
+        body = {"outdir": f"{original}{os.sep}."}
+        for suffix in ("?check=1", ""):
+            status, refused = http.request(
+                "POST", route + suffix, body, headers=headers
+            )
+            assert (status, refused["error"]["code"]) == (409, "same_output_folder")
+
+        alternate = work / "alternate"
+        alternate.mkdir()
+        alias = work / "selected"
+        try:
+            alias.symlink_to(alternate, target_is_directory=True)
+        except (OSError, NotImplementedError):
+            pass
+        else:
+            status, estimate = http.request(
+                "POST", route + "?check=1", {"outdir": str(alias)}
+            )
+            assert status == 200 and estimate["ready"]
+            alias.unlink()
+            alias.symlink_to(original, target_is_directory=True)
+            status, refused = http.request(
+                "POST", route, {"outdir": str(alias)}, headers=headers
+            )
+            assert (status, refused["error"]["code"]) == (409, "same_output_folder")
+
+        assert [row["id"] for row in http.request("GET", "/jobs")[1]["jobs"]] == [
+            interrupted.id
+        ]
+        body = {"outdir": str(alternate)}
+        status, accepted = http.request("POST", route, body, headers=headers)
+        assert status == 202 and accepted["id"] == headers["X-WGSE-Job-ID"]
+        assert accepted["rerun_of"] == interrupted.id
+        status, finished = http.request("GET", f"/jobs/{accepted['id']}?wait=30&full=1")
+        assert (status, finished["status"], finished["params"]["network"]) == (
+            200,
+            "succeeded",
+            "off",
+        )
+        assert not finished["params"]["allow_large_download"]
+        assert any(alternate.glob("*.bam"))
+        other = work / "another"
+        status, refused = http.request(
+            "POST", route, {"outdir": str(other)}, headers=headers
+        )
+        assert (status, refused["error"]["code"]) == (409, "job_id_in_use")
+        status, refused = http.request(
+            "POST", route, body, headers={"X-WGSE-Job-ID": str(uuid4())}
+        )
+        assert (status, refused["error"]["code"]) == (409, "output_folder_not_empty")
+        assert existing.read_text(encoding="utf-8") == "original data"
+        assert not other.exists()
+    with _serve(tmp_path, [work, bam.parent]) as http:
+        _, listing = http.request("GET", "/jobs?detail=1")
+        rows = {row["id"]: row for row in listing["jobs"]}
+        assert rows[interrupted.id]["status"] == "interrupted"
+        assert rows[accepted["id"]]["rerun_of"] == interrupted.id
 
 
 @needs_tools("bwa", "samtools")

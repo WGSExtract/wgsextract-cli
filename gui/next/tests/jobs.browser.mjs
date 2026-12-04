@@ -8,17 +8,18 @@ import { startPreview } from "./preview.mjs";
 
 const output = fileURLToPath(new URL("../../../out/w2b/", import.meta.url));
 
-async function openPage(t) {
+async function openBrowser(t) {
+  const url = await startPreview(t);
   const systemChromium = "/usr/bin/chromium";
   const executablePath = !existsSync(chromium.executablePath()) && existsSync(systemChromium) ? systemChromium : undefined;
   const browser = await chromium.launch({ executablePath });
   t.after(() => browser.close());
-  return browser.newPage({ viewport: { width: 1440, height: 900 }, colorScheme: "light" });
+  const page = await browser.newPage({ viewport: { width: 1440, height: 900 }, colorScheme: "light", locale: "en-US" });
+  return { page, url };
 }
 
 test("#2009: the installed Library starts the CLI before the first passive Jobs snapshot", { timeout: 30_000 }, async (t) => {
-  const url = await startPreview(t);
-  const page = await openPage(t);
+  const { page, url } = await openBrowser(t);
   await page.addInitScript(() => { globalThis.__GFC_API_TOKEN__ = "test-shell"; });
   let listening = false;
   const library = `${url}/v1/library`;
@@ -35,8 +36,7 @@ test("#2009: the installed Library starts the CLI before the first passive Jobs 
 });
 
 test("Jobs renders live mock progress, confirmation, reconnect and saved results", { timeout: 55_000 }, async (t) => {
-  const url = await startPreview(t);
-  const page = await openPage(t);
+  const { page, url } = await openBrowser(t);
   const mutations = [];
   page.on("request", (request) => { if (request.method() !== "GET") mutations.push(request.url()); });
 
@@ -57,6 +57,213 @@ test("Jobs renders live mock progress, confirmation, reconnect and saved results
         fraction_scope: "step", bytes_done: 512, bytes_total: 1024, eta_s: 30 },
     }] } });
   });
+  await verifyJobsWorkflow(page, url, mutations);
+});
+
+test("Jobs names known people and never infers queue position, timing or unreported steps", { timeout: 30_000 }, async (t) => {
+  const { page, url } = await openBrowser(t);
+  const created = "2026-01-01";
+  await page.route("**/v1/library", (route) => route.fulfill({ json: {
+    people: [
+      { id: "ada", name: "Ada", files: [{ id: "input", name: "example.bam", status: "ready" }] },
+      { id: "other", name: "Output folder", files: [
+        { id: "output", name: "aligned.bam", status: "ready", job: "running", source_ids: ["input"] },
+      ] },
+    ],
+    unassigned: [],
+  } }));
+  await page.route("**/v1/jobs?detail=1", (route) => route.fulfill({ json: { jobs: [
+    { id: "running", op: "realign", status: "running", created },
+    { id: "queued", op: "bam/sort", status: "queued", created },
+    { id: "transfer", op: "ref/library", lane: "download", status: "queued", created,
+      queue: { position: 2, eta_s: 30, reason: "download_slot" } },
+  ] } }));
+  await page.route("**/v1/jobs/running/events", (route) => route.fulfill({
+    contentType: "text/event-stream",
+    body: [
+      { step: "Extract reads", step_status: "succeeded" },
+      { step: "Align reads", step_status: "running", fraction: 0.4, fraction_scope: "step" },
+    ].map((data, i) => `id: ${i + 1}\nevent: progress\ndata: ${JSON.stringify(data)}\n\n`).join(""),
+  }));
+  await page.goto(`${url}/next/#jobs`);
+  const running = page.getByRole("article", { name: "Realign genome for Ada" });
+  const timeline = running.getByRole("list", { name: "Reported steps for Realign genome for Ada" });
+  await timeline.getByText("Extract reads").waitFor();
+  await timeline.getByText("Align reads").waitFor();
+  assert.equal(await timeline.getByRole("listitem").count(), 2);
+  const queued = page.getByRole("region", { name: "Queued", exact: true });
+  await queued.getByText("Queue position unknown", { exact: false }).waitFor();
+  await queued.getByText("Start time unknown", { exact: false }).waitFor();
+  const downloads = page.getByRole("region", { name: "Downloads", exact: true });
+  await downloads.getByText("Waiting for a download slot.").waitFor();
+  await downloads.getByText("Queue position 2 · Starts in about 30 sec").waitFor();
+});
+
+test("#2053: the Jobs timeline keeps later polled steps and ignores a slow stale snapshot", { timeout: 30_000 }, async (t) => {
+  const { page, url } = await openBrowser(t);
+  await page.clock.install();
+  const original = {
+    id: "realign-fixture", op: "realign", status: "running", created: "2026-01-01",
+    progress: { step: "extract", step_status: "running" }, output_count: 0,
+  };
+  let jobs = [original];
+  let holdNext = false;
+  const streamOpened = Promise.withResolvers();
+  const snapshotStarted = Promise.withResolvers();
+  const releaseSnapshot = Promise.withResolvers();
+  const releaseStream = Promise.withResolvers();
+  t.after(() => { releaseStream.resolve(); releaseSnapshot.resolve(); });
+  await page.route("**/v1/jobs?detail=1", async (route) => {
+    const snapshot = jobs;
+    if (holdNext) {
+      holdNext = false;
+      snapshotStarted.resolve();
+      await releaseSnapshot.promise;
+    }
+    return route.fulfill({ json: { jobs: snapshot } });
+  });
+  const events = "**/v1/jobs/realign-fixture/events";
+  await page.route(events, (route) => route.fulfill({ contentType: "text/event-stream", body: "" }));
+  await page.route(events, async (route) => {
+    streamOpened.resolve();
+    await releaseStream.promise;
+    return route.fulfill({
+      contentType: "text/event-stream",
+      body: 'id: 5\nevent: progress\ndata: {"step":"extract","step_status":"succeeded"}\n\n',
+    });
+  }, { times: 1 });
+  await page.goto(`${url}/next/#jobs`);
+  const timeline = page.getByRole("list", { name: "Reported steps for Realign genome" });
+  await timeline.getByText("· Started", { exact: true }).waitFor();
+  await streamOpened.promise;
+  jobs = [original, { id: "queued", op: "bam/sort", status: "queued", created: "2026-01-01" }];
+  holdNext = true;
+  await page.clock.fastForward(5000);
+  await snapshotStarted.promise;
+  releaseStream.resolve();
+  await timeline.getByText("· Done", { exact: true }).waitFor();
+  jobs = [{ ...original, progress: { step: "extract", step_status: "succeeded" } }];
+  releaseSnapshot.resolve();
+  await page.getByRole("region", { name: "Queued", exact: true }).getByText("Sort alignment", { exact: true }).waitFor();
+  assert.equal(await timeline.getByText("· Started", { exact: true }).count(), 0);
+
+  jobs = [{ ...original, progress: { step: "align", step_status: "succeeded" } }];
+  await page.getByRole("link", { name: "Review states" }).click();
+  await page.getByRole("region", { name: "Job list" }).getByText("1 job reported", { exact: true }).waitFor();
+  jobs = [{ ...original, status: "succeeded", progress: { step: "index", step_status: "succeeded" } }];
+  await page.getByRole("button", { name: "Refresh states" }).click();
+  await page.getByRole("region", { name: "Results", exact: true })
+    .getByRole("link", { name: "View result for Realign genome" }).waitFor();
+  await page.getByRole("navigation").getByRole("link", { name: /^Jobs/ }).click();
+  const completed = page.getByRole("region", { name: "History" }).getByRole("list", { name: "Reported steps for Realign genome" });
+  await completed.waitFor();
+  assert.deepEqual((await completed.getByRole("listitem").allTextContents()).map((line) => line.trim()), [
+    "Extract reads · Done", "Align reads · Done", "Index alignment · Done",
+  ]);
+});
+
+test("#2053: a rejected resend permits another folder with the same ID and keeps the original in History", { timeout: 30_000 }, async (t) => {
+  const { page, url } = await openBrowser(t);
+  const original = {
+    id: "original", op: "bam/sort", status: "failed", created: "2026-01-01", output_count: 0,
+    error: { code: "estimated_disk_shortfall", message: "Not enough space." },
+  };
+  await page.addInitScript(() => { globalThis.__GFC_API_TOKEN__ = "fixture-shell-credential"; });
+  let jobs = [original];
+  await page.route("**/api/next/jobs?*", (route) => route.fulfill({ json: { jobs } }));
+  const attempts = [];
+  const release = Promise.withResolvers();
+  t.after(() => release.resolve());
+  await page.route("**/v1/jobs/original/alternate-output", async (route) => {
+    const request = route.request();
+    const id = request.headers()["x-wgse-job-id"];
+    attempts.push({ id, body: request.postDataJSON() });
+    if (attempts.length === 1) {
+      await release.promise;
+      return route.abort();
+    }
+    if (attempts.length === 2) {
+      return route.fulfill({ status: 409, json: { error: {
+        code: "output_folder_not_empty", message: "Choose an empty or new output folder.",
+      } } });
+    }
+    const replacement = { ...original, id, status: "queued", error: undefined, rerun_of: original.id };
+    jobs = [original, replacement];
+    return route.fulfill({ status: 202, json: replacement });
+  });
+  await page.route("**/api/next/jobs/*?connect=1", (route) => route.fulfill({ status: 404, json: { error: { code: "unknown_job" } } }));
+  await page.route("**/v1/jobs/original/alternate-output?check=1", (route) => {
+    const rejected = route.request().postDataJSON().outdir === "/fixtures/still-full";
+    return route.fulfill({ json: {
+      ready: true, diagnostics: rejected ? [{ code: "estimated_disk_shortfall", message: "The alternate disk is also full." }] : [],
+    } });
+  });
+  await page.goto(`${url}/next/#jobs`);
+  await page.getByRole("button", { name: "Choose another output folder" }).click();
+  const recovery = page.getByRole("form", { name: "Choose another output folder" });
+  const field = recovery.getByLabel("Output folder");
+  await field.fill("/fixtures/still-full");
+  await recovery.getByRole("button", { name: "Check folder" }).click();
+  await recovery.getByText("The alternate disk is also full.").waitFor();
+  assert.equal(await recovery.getByRole("button", { name: "Start offline in this folder" }).count(), 0);
+  await field.fill("/fixtures/alternate");
+  await recovery.getByRole("button", { name: "Check folder" }).click();
+  await recovery.getByRole("button", { name: "Start offline in this folder" }).click();
+  await recovery.getByText("Starting job…").waitFor();
+  await page.getByRole("link", { name: "Review states" }).click();
+  await recovery.waitFor({ state: "hidden" });
+  release.resolve();
+  await page.getByRole("navigation").getByRole("link", { name: /^Jobs/ }).click();
+  await recovery.getByRole("button", { name: "Resend with the same job ID" }).waitFor();
+  assert.equal(await recovery.getByLabel("Output folder").inputValue(), "/fixtures/alternate");
+  await recovery.getByRole("button", { name: "Resend with the same job ID" }).click();
+  await recovery.getByRole("alert").getByText("Choose an empty or new output folder.").waitFor();
+  await recovery.getByRole("button", { name: "Find submitted job" }).click();
+  await recovery.getByRole("alert").getByText("Choose an empty or new output folder.").waitFor();
+  await recovery.getByRole("button", { name: "Close" }).click();
+  await recovery.waitFor({ state: "hidden" });
+  assert.equal(await page.getByRole("button", { name: "Run again offline" }).isDisabled(), true);
+  await page.getByRole("button", { name: "Continue output recovery" }).click();
+  await field.fill("/fixtures/fresh");
+  assert.equal(await recovery.getByRole("button", { name: "Start offline in this folder" }).count(), 0);
+  await recovery.getByRole("button", { name: "Check folder" }).click();
+  await recovery.getByRole("button", { name: "Start offline in this folder" }).click();
+  const result = await recovery.getByRole("link", { name: "View new job" }).getAttribute("href");
+  assert.equal(attempts.length, 3);
+  assert.ok(attempts[0].id && attempts[0].id !== original.id);
+  assert.deepEqual(attempts[0], attempts[1]);
+  assert.deepEqual(attempts[1].body, { outdir: "/fixtures/alternate" });
+  assert.deepEqual(attempts[2], { id: attempts[0].id, body: { outdir: "/fixtures/fresh" } });
+  assert.equal(result, `#jobs/${attempts[0].id}`);
+  const history = page.getByRole("region", { name: "History" });
+  await history.getByRole("link", { name: "View new job" }).waitFor();
+  await page.reload();
+  await history.getByText("Not enough space.").waitFor();
+  assert.equal(await page.getByRole("region", { name: "Needs you" }).getByRole("article").count(), 0);
+});
+
+test("#2053: a pre-dispatch 503 leaves rerun retryable and Jobs surfaces the reported repair", { timeout: 30_000 }, async (t) => {
+  const { page, url } = await openBrowser(t);
+  await page.addInitScript(() => { globalThis.__GFC_API_TOKEN__ = "fixture-shell-credential"; });
+  await page.route("**/api/next/jobs?*", (route) => route.fulfill({ json: { jobs: [{
+    id: "failed", op: "vcf/snp", status: "failed", created: "2026-01-01", output_count: 0,
+    error: { code: "index_missing", repair_op: "bam/index" },
+  }] } }));
+  await page.route("**/v1/jobs/failed/rerun", (route) => route.fulfill({ status: 202, json: { id: "replacement" } }));
+  await page.route("**/v1/jobs/failed/rerun", (route) => route.fulfill({ status: 503,
+    json: { error: { code: "job_server_unavailable" } },
+  }), { times: 1 });
+  await page.goto(`${url}/next/#jobs`);
+  const card = page.getByRole("region", { name: "Needs you" });
+  assert.match(await card.getByRole("link", { name: "Open index repair tool" }).getAttribute("href"), /op=bam%2Findex/);
+  const rerun = card.getByRole("button", { name: "Run again offline" });
+  await rerun.click();
+  await page.getByRole("alert").getByText(/didn’t receive the request/).waitFor();
+  await rerun.click();
+  await page.getByText("The server accepted the new job.").waitFor();
+});
+
+async function verifyJobsWorkflow(page, url, mutations) {
   const downloads = page.getByRole("region", { name: "Downloads", exact: true });
   await downloads.getByText("512 byte of 1 kB transferred", { exact: false }).waitFor();
   await downloads.getByRole("button", { name: "Stop job…" }).click();
@@ -93,4 +300,4 @@ test("Jobs renders live mock progress, confirmation, reconnect and saved results
   await page.screenshot({ path: `${output}/result-light.png`, animations: "disabled" });
   assert.deepEqual(mutations, []);
   assert.equal((await fetch(`${url}/v1/jobs/missing`, { method: "DELETE" })).status, 404);
-});
+}

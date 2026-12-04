@@ -1,0 +1,70 @@
+import type { Person } from "../library.ts";
+import { catalog } from "../tools/catalog.ts";
+import type { Job, Progress } from "./api.ts";
+
+const taskNames = new Map<string, string>([
+  ["align", "Align reads"],
+  ["realign", "Realign genome"],
+  ["microarray", "Make DNA-test files"],
+  ["bam/sort", "Sort alignment"],
+  ["bam/index", "Index alignment"],
+  ["ref/library", "Download reference data"],
+  ["example-genome/download", "Download example genome"],
+]);
+const toolFor = (op: string) => catalog.find(({ ops }) => ops.includes(op));
+
+export function jobTitle(job: Job, person?: string) {
+  const task = taskNames.get(job.op) ?? toolFor(job.op)?.label ?? job.op;
+  return person ? `${task} for ${person}` : task;
+}
+
+export function jobPeople(people: readonly Person[]) {
+  const files = new Map(people.flatMap((person) => person.files.map(({ id }) => [id, person] as const)));
+  const owners = new Map<string, Person | undefined>();
+  for (const person of people) {
+    for (const { job, status, source_ids } of person.files) {
+      if (!job) continue;
+      const source = source_ids?.length ? files.get(source_ids[0]) : status === "being_made" ? person : undefined;
+      if (!source || source_ids?.some((id) => files.get(id)?.id !== source.id)) continue;
+      if (!owners.has(job)) owners.set(job, source);
+      else if (owners.get(job)?.id !== source.id) owners.set(job, undefined);
+    }
+  }
+  return new Map([...owners].map(([job, owner]) => [job, owner?.name]));
+}
+
+export type Step = { name: string; status: NonNullable<Progress["step_status"]> };
+export type ObservedStep = Step & { revision: number };
+
+export function rememberStep(steps: readonly ObservedStep[], progress: Progress | undefined, revision: number): readonly ObservedStep[] {
+  if (!progress?.step || !progress.step_status) return steps;
+  const index = steps.findIndex(({ name }) => name === progress.step);
+  const step = { name: progress.step, status: progress.step_status, revision };
+  if (index < 0) return [...steps, step].slice(-50);
+  if (steps[index].revision >= revision) return steps;
+  return steps.map((previous, i) => i === index ? step : previous);
+}
+
+export function numberReported(value?: number, minimum = 0): value is number {
+  return typeof value === "number" && Number.isFinite(value) && value >= minimum;
+}
+
+export function toolHref(op: string) {
+  const tool = toolFor(op);
+  return tool ? `#tools/${tool.slug}?op=${encodeURIComponent(op)}` : undefined;
+}
+
+export function recoveryLink(code?: string, repair?: string) {
+  if (code === "path_not_allowed") return { href: "#settings", label: "Review allowed folders" };
+  if (code === "input_unavailable" || code === "fastq_input_missing" || code === "missing_input") {
+    return { href: "#library", label: "Find the input in Library" };
+  }
+  if (code === "reference_missing" || code === "reference_mismatch" || code === "vep_cache_missing") {
+    return { href: "#references", label: "Review reference data" };
+  }
+  if (code === "missing_dependency") return { href: "#install", label: "Review analysis tools" };
+  const href = repair && toolHref(repair);
+  if (href && (code === "index_missing" || code === "index_stale" || code === "index_mismatch")) {
+    return { href, label: "Open index repair tool" };
+  }
+}
