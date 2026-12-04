@@ -3,6 +3,7 @@
   import { ChevronRight, ScanLine } from "@lucide/svelte";
   import Segmented from "../components/Segmented.svelte";
   import type { Person } from "../library.ts";
+  import { yDnaEligibility } from "../sample-sex.ts";
   import { fileIssue, personHref, referenceHref, referenceIssue } from "../routes/library/model.ts";
   import { ancestrySource, isVcf, lineageOptions } from "./ancestry.ts";
   import { runResult, runKey, type AncestryRun } from "./ancestry-jobs.ts";
@@ -47,6 +48,7 @@
     ?? person?.files.find((file) => file.path && file.status === "needs_fix" && ancestrySource(file.path) === "genome"));
   const genomeIssue = $derived(genome && fileIssue(genome));
   const assignment = $derived(selectableFiles.find((file) => file.path === input));
+  const yBlocked = $derived(yDnaEligibility("lineage/y-haplogroup", assignment).blocked);
   const saved = $derived(resultFor(lookup, "qc/ancestry"));
   const result = $derived(installed ? saved?.result : runResult(ancestryRun));
   const metrics = $derived(result?.metrics);
@@ -113,7 +115,7 @@
       {#if genomeRepair}
         <a class="ui-button" data-size="small" href={genomeRepair}>Fix the genome</a>
       {:else if genome?.path && selectableFiles.includes(genome)}
-        <button type="button" class="ui-button" data-size="small" onclick={() => chooseInput(genome?.path ?? "")}>Use {genome.tag} for lineage</button>
+        <button type="button" class="ui-button" data-size="small" onclick={() => chooseInput(genome?.path ?? "")}>Use {genome.tag} for {yBlocked ? "mtDNA lineage" : "lineage"}</button>
       {/if}
     </aside>
   {/if}
@@ -125,7 +127,7 @@
   {/if}
 
   {#key input}
-    <AncestryLineage {input} {installed} {lookup} {params} {runs} />
+    <AncestryLineage {input} {installed} {lookup} {params} {runs} {yBlocked} {person} file={assignment} />
     <AncestryProportions kit={source === "kit"} {lookup} {saved} {metrics} details={result?.details} params={ancestryParams} {runs} />
   {/key}
   <details class="guided-more guided-section">
@@ -148,7 +150,11 @@
     <h2 id="guided-ancestry-more">{person ? `More you can run for ${person.name}` : "More you can run"}</h2>
     <div class="sheet ancestry-next">
       {#if acceptsAlignment(input)}
-        <a href={toolLink("y-str")}><span><strong>Y-STR markers</strong><small>Call repeat counts from aligned reads on the Y chromosome.</small></span><ChevronRight size={16} aria-hidden="true" /></a>
+        {#if yBlocked}
+          <p class="ancestry-unavailable"><span><strong>Y-STR markers unavailable</strong><small>{yBlocked}</small></span></p>
+        {:else}
+          <a href={toolLink("y-str")}><span><strong>Y-STR markers</strong><small>Call repeat counts from aligned reads on the Y chromosome.</small></span><ChevronRight size={16} aria-hidden="true" /></a>
+        {/if}
         <a href={toolLink("relatedness")}><span><strong>Relatedness</strong><small>Compare this alignment with other local samples.</small></span><ChevronRight size={16} aria-hidden="true" /></a>
       {/if}
       <a href="#learn/ancestry"><span><strong>Lineage, ancestry and relatives</strong><small>Learn what each result can tell you.</small></span><ChevronRight size={16} aria-hidden="true" /></a>

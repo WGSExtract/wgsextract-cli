@@ -3,6 +3,7 @@
   import type { Job } from "../../jobs/api.ts";
   import { jobHref } from "../../jobs/format.ts";
   import type { GenomeFile, Person } from "../../library.ts";
+  import { yDnaEligibility } from "../../sample-sex.ts";
   import { text } from "../../strings.ts";
   import { canMakeDna, derivedFiles, fileIssue, guidedFileHref, toolFileHref } from "./model.ts";
 
@@ -20,6 +21,7 @@
     .find((job) => job?.op === "microarray" && job.status === "succeeded"));
   const callsOnly = $derived(calls.length > 0 && !alignments.length);
   const id = $derived(encodeURIComponent(person.id));
+  const yBlocked = $derived(yDnaEligibility("lineage/y-haplogroup", alignmentInputs[0] ?? calls[0]).blocked);
 </script>
 
 {#snippet item(href: string, label: string, note: string, Icon: typeof Table2)}
@@ -63,7 +65,11 @@
     {/if}
     {#if sources.length}
       {@render item(guidedFileHref("ancestry", person.id, sources.length === 1 ? sources[0].id : undefined),
-        text.ancestry, "Lineage and reference populations", Globe)}
+        text.ancestry, yBlocked ? "mtDNA lineage and reference populations" : "Lineage and reference populations", Globe)}
+      {#if yBlocked && (alignments.length || calls.length)}
+        {@render afterFix("Y-DNA unavailable", yBlocked, Dna)}
+        {@render item(toolFileHref("mt-haplogroup", person, [...alignmentInputs, ...calls]), "Find mtDNA haplogroup", "Use mitochondrial DNA instead", Dna)}
+      {/if}
     {/if}
     {#if callsOnly}
       {@render item(toolFileHref("clinvar", person, calls), "Health-related variants", "Annotate calls against local ClinVar data", HeartPulse)}

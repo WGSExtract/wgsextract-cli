@@ -1,0 +1,34 @@
+<script lang="ts">
+  import type { Person } from "../../library.ts";
+  import { sampleSex, sexSource } from "../../sample-sex.ts";
+
+  let { person, editable }: { person: Person; editable: boolean } = $props();
+  const fact = $derived(sampleSex(person));
+  const reported = $derived(person.files.filter((file) => file.observed_sex));
+  const choices = $derived(person.files.filter((file) => file.path && file.status !== "being_made" && file.tag !== "FASTQ"));
+  const correction = $derived(new URLSearchParams({
+    person: person.id, op: "sample/set", ...(choices.length === 1 ? { file: choices[0].id } : {}),
+  }));
+</script>
+
+<p><strong>Sample sex:</strong> {fact?.value ?? "Unknown"} ({sexSource(fact)}).
+  {#if editable && choices.length}<a href={`#tools/sample-facts?${correction}`}>Correct sample sex</a>{/if}
+</p>
+{#if reported.length}
+  <details>
+    <summary>Sex evidence by file</summary>
+    <ul>
+      {#each reported as file (file.id)}
+        <li><bdi>{file.name}</bdi>: {file.observed_sex?.value} ({sexSource(file.observed_sex)}
+          {#if file.observed_sex?.value !== "Unknown"}; {file.observed_sex?.confidence} confidence{/if}).
+          {#if file.sex_evidence?.declared} Declared {file.sex_evidence.value}.{/if}</li>
+      {/each}
+    </ul>
+  </details>
+{/if}
+
+<style>
+  p, details { margin: 4px 0 0; font-size: var(--fs-sm, 13px); }
+  ul { padding-inline-start: 1.35em; }
+  li { overflow-wrap: anywhere; }
+</style>

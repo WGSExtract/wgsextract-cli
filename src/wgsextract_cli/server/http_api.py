@@ -132,6 +132,7 @@ class Server(LimitedHTTPServer):
 
     def server_close(self) -> None:
         self.comparison_slot.close()
+        self.library_registry.close()
         super().server_close()
 
     @property

@@ -1,4 +1,5 @@
 import { ancestryRows } from "../guided/ancestry.ts";
+import { yHaplogroupDisplay } from "../y-result.ts";
 import { percent } from "./format.ts";
 
 type HeadlineJob = { op: string; result?: { metrics?: Record<string, unknown> } | null };
@@ -21,7 +22,11 @@ export function resultHeadline(job?: HeadlineJob) {
   }
   if (job?.op === "lineage/mt-haplogroup" || job?.op === "lineage/y-haplogroup") {
     const haplogroup = typeof metrics.haplogroup === "string" ? metrics.haplogroup.trim() : "";
-    if (haplogroup) return `${job.op === "lineage/mt-haplogroup" ? "mtDNA" : "Y"} haplogroup: ${haplogroup.length > 56 ? `${haplogroup.slice(0, 55)}…` : haplogroup}`;
+    if (haplogroup && job.op === "lineage/y-haplogroup") {
+      const call = yHaplogroupDisplay(haplogroup);
+      return `Y haplogroup: ${call.label}${call.basal ? " · Low confidence: basal call" : ""}`;
+    }
+    if (haplogroup) return `mtDNA haplogroup: ${haplogroup}`;
   }
   if (job?.op === "qc/ancestry") {
     const [top] = ancestryRows(metrics, 7);

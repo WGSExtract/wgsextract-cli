@@ -25,8 +25,8 @@ const variantInputs = new Set([
   "vcf/trio", "qc/vcf", "repair/ftdna-vcf", "score/pgs",
 ]);
 const mixedInputs = new Set([
-  "lineage/mt-haplogroup", "lineage/y-haplogroup", "microarray", "qc/relate", "raw/to-fasta", "report",
-  "sample/set", "sample/show", "sample/unset", "vep/run",
+  "lineage/mt-haplogroup", "lineage/y-haplogroup", "lineage/y-private", "microarray", "qc/relate",
+  "raw/to-fasta", "report", "vep/run",
 ]);
 
 export function sourceFormats(op: string, field: string): readonly string[] {
@@ -42,6 +42,7 @@ export function sourceFormats(op: string, field: string): readonly string[] {
   if (alignmentInputs.has(op)) return alignment;
   if (variantInputs.has(op)) return variants;
   if (mixedInputs.has(op)) return alignmentOrVariants;
+  if (["sample/set", "sample/show", "sample/unset"].includes(op)) return [...alignmentOrVariants, ...kit];
   if (op === "qc/ancestry") return [...alignmentOrVariants, ...kit];
   if (op === "qc/fastqc") return ["FASTQ", "BAM", "SAM"];
   if (op === "info/chip") return kit;

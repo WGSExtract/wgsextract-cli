@@ -5,26 +5,186 @@ import json
 import os
 import shutil
 import subprocess
+import time
 from collections.abc import Iterator
 from pathlib import Path
+from threading import Event
 from typing import Any
 from urllib.parse import urlencode
 from uuid import uuid4
 
 import pytest
 
+from tests.htslib_helpers import needs_tools
 from tests.server_helpers import Client, _serve
 from tests.server_helpers import work as work
+from tests.sex_fixtures import distributed_alignment
+from tests.yleaf_helpers import make_data
 from wgsextract_cli.core import somalier_resources
 from wgsextract_cli.core.alignment.metrics import DEPTH_SAMPLED
 from wgsextract_cli.core.config import settings
+from wgsextract_cli.core.quick_sex import file_sex
 from wgsextract_cli.core.sample_workspace import SampleWorkspace
+from wgsextract_cli.server import library_sex
 
 
 @pytest.fixture
 def client(tmp_path: Path, work: Path) -> Iterator[Client]:
     with _serve(tmp_path, [work], browse_roots=[work]) as http:
         yield http
+
+
+@needs_tools("samtools")
+def test_2102_library_preserves_conflicting_evidence_and_honors_declaration(
+    client: Client,
+    work: Path,
+) -> None:
+    female = Path(distributed_alignment(work / "a.bam", x_depth=4, y_depth=0))
+    distributed_alignment(work / "b.bam")
+    before = set(work.iterdir())
+    deadline = time.monotonic() + 8
+    while True:
+        person = _inventory(client)["people"][0]
+        if not any(file.get("sex_pending") for file in person["files"]):
+            break
+        assert time.monotonic() < deadline, "Library did not finish its local screening"
+        time.sleep(0.05)
+    assert person["sex_evidence"]["value"] == "Unknown"
+    assert "files disagree" in person["sex_evidence"]["method"]
+    assert {file["observed_sex"]["value"] for file in person["files"]} == {
+        "Female",
+        "Male",
+    }
+    assert set(work.iterdir()) == before
+    files = {file["name"]: file["y_sex_evidence"]["value"] for file in person["files"]}
+    assert files == {"a.bam": "Female", "b.bam": "Male"}
+    assets = make_data(work / "assets")
+    for path, should_block in ((female, True), (work / "b.bam", False)):
+        status, estimate = client.request(
+            "POST",
+            "/estimate",
+            {
+                "op": "lineage/y-haplogroup",
+                "params": {
+                    "input": str(path),
+                    "outdir": str(work / "result"),
+                    "tree_file": str(assets / "tree.json"),
+                    "pos_file": str(assets / "hg38/new_positions.txt"),
+                },
+            },
+        )
+        assert status == 200 and estimate["ready"] is not should_block
+        assert (
+            any(row["code"] == "no_y_chromosome" for row in estimate["diagnostics"])
+            is should_block
+        )
+
+    SampleWorkspace(work).set_overrides({"sex": "Male"}, female)
+    person = _inventory(client)["people"][0]
+    assert (
+        person["sex_evidence"]["value"] == "Male" and person["sex_evidence"]["declared"]
+    )
+    assert person["files"][0]["observed_sex"]["value"] == "Female"
+
+
+@needs_tools("samtools")
+def test_2102_rechecking_unknown_file_does_not_remove_supported_person_sex(
+    client: Client,
+    work: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    now = 100.0
+    monkeypatch.setattr(library_sex, "monotonic", lambda: now)
+    distributed_alignment(work / "female.bam", x_depth=4, y_depth=0)
+    distributed_alignment(work / "thin.bam", narrow_x=True)
+    deadline = time.monotonic() + 8
+    while True:
+        person = _inventory(client)["people"][0]
+        if not any(file.get("sex_pending") for file in person["files"]):
+            break
+        assert time.monotonic() < deadline
+        time.sleep(0.05)
+    old = next(file for file in person["files"] if file["name"] == "thin.bam")
+    assert old["sex_evidence"]["value"] == "Unknown"
+    assert person["sex_evidence"]["value"] == "Female"
+
+    now += 301
+    refreshed = _inventory(client)["people"][0]
+    thin = next(file for file in refreshed["files"] if file["name"] == "thin.bam")
+    assert thin["sex_refreshing"] and not thin.get("sex_pending")
+    assert thin["sex_evidence"] == old["sex_evidence"]
+    assert refreshed["sex_evidence"] == person["sex_evidence"]
+
+
+@needs_tools("samtools")
+def test_2102_nested_file_keeps_inherited_y_eligibility_without_index(
+    client: Client,
+    work: Path,
+) -> None:
+    nested = work / "reads"
+    nested.mkdir()
+    reads = Path(distributed_alignment(nested / "female.bam", x_depth=4, y_depth=0))
+    file_sex(reads, workspace=SampleWorkspace(work))
+    Path(f"{reads}.bai").unlink()
+    [person] = _inventory(client)["people"]
+    [file] = person["files"]
+    assert file["y_sex_evidence"]["value"] == "Female"
+    status, estimate = client.request(
+        "POST",
+        "/estimate",
+        {
+            "op": "lineage/y-haplogroup",
+            "params": {"input": str(reads), "outdir": str(work / "result")},
+        },
+    )
+    assert status == 200 and not estimate["ready"]
+    assert any(row["code"] == "no_y_chromosome" for row in estimate["diagnostics"])
+
+
+@needs_tools("samtools")
+def test_2102_first_screen_runs_before_expired_unknown_refreshes(
+    client: Client,
+    work: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    now = 100.0
+    monkeypatch.setattr(library_sex, "monotonic", lambda: now)
+    sample = Path(distributed_alignment(work / "a0.bam", narrow_x=True))
+    for i in range(1, 8):
+        copies = work / f"a{i}.bam"
+        shutil.copyfile(sample, copies)
+        shutil.copyfile(f"{sample}.bai", f"{copies}.bai")
+    release = Event()
+    real_detect = library_sex.detect_sex
+
+    def screen(path: Path, *, raw: bool = False) -> library_sex.SexEvidence:
+        if now > 400 and path.name.startswith("a"):
+            release.wait(timeout=10)
+        return real_detect(path, raw=raw)
+
+    monkeypatch.setattr(library_sex, "detect_sex", screen)
+    deadline = time.monotonic() + 8
+    while any(
+        file.get("sex_pending") for file in _inventory(client)["people"][0]["files"]
+    ):
+        assert time.monotonic() < deadline
+        time.sleep(0.05)
+
+    distributed_alignment(work / "new.bam", x_depth=4, y_depth=0)
+    now += 301
+    deadline = time.monotonic() + 5
+    try:
+        while True:
+            files = _inventory(client)["people"][0]["files"]
+            new = next(file for file in files if file["name"] == "new.bam")
+            if new.get("y_sex_evidence", {}).get("value") == "Female":
+                break
+            assert time.monotonic() < deadline, (
+                "Refreshes starved the first-time screen"
+            )
+            time.sleep(0.05)
+    finally:
+        release.set()
 
 
 def test_1994_library_groups_workspace_files_and_ignores_stale_facts(
@@ -84,6 +244,26 @@ def test_1994_library_groups_workspace_files_and_ignores_stale_facts(
     )
     assert same["size_bytes"] == 11
     assert {"build", "depth", "sex"}.isdisjoint(same)
+
+
+def test_2102_library_does_not_read_oversized_workspace_for_sex_fallback(
+    client: Client,
+    work: Path,
+) -> None:
+    folder = work / "Sample"
+    folder.mkdir()
+    (folder / "genome-config.toml").write_text("", encoding="utf-8")
+    (folder / "sample.bam").write_bytes(b"fixture")
+    workspace = SampleWorkspace(folder)
+    workspace.set_overrides({"sex": "Female"})
+    with workspace.path.open("a", encoding="utf-8") as handle:
+        handle.write("\n#" + "x" * (1 << 20))
+    person = next(
+        person for person in _inventory(client)["people"] if person["name"] == "Sample"
+    )
+    [file] = person["files"]
+    assert file["y_sex_evidence"]["value"] == "Unknown"
+    assert not file["y_sex_evidence"]["declared"]
 
 
 def test_1994_library_skips_links_temp_files_and_deep_trees(
@@ -682,9 +862,13 @@ def test_1994_unlisted_file_stays_hidden_until_restored_without_touching_source(
         assert not default["unlisted"]
 
     with _serve(tmp_path, [work]) as client:
-        assert _inventory(client, including_unlisted=True)["unlisted"] == [
-            {**file, "location": str(genome.resolve())}
-        ]
+        [unlisted] = _inventory(client, including_unlisted=True)["unlisted"]
+        assert (unlisted["id"], unlisted["name"], unlisted["location"]) == (
+            file["id"],
+            file["name"],
+            str(genome.resolve()),
+        )
+        assert "sex_pending" not in unlisted
         assert (
             client.request(
                 "POST",

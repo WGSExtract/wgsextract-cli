@@ -9,6 +9,8 @@
   import { jobHref, time } from "../../jobs/format.ts";
   import { resultError } from "../../jobs/result-details.ts";
   import type { GenomeFile, Person } from "../../library.ts";
+  import YHaplogroup from "../../components/YHaplogroup.svelte";
+  import { historicYResultNotice, yResultForceNote } from "../../sample-sex.ts";
   import { text } from "../../strings.ts";
   import ViewerButton from "../access/ViewerButton.svelte";
   import { libraryViewerEntry, viewerFormat, type OpenViewer } from "../access/viewer.ts";
@@ -36,13 +38,16 @@
   }
   type ResultRow = {
     key: string; id?: string; title: string; finished?: string; files: Set<string>; sources: Set<string>; paths: Set<string>;
-    summary?: ReturnType<typeof summary>;
+    summary?: ReturnType<typeof summary>; historic?: string; paternal?: boolean; note?: string;
   };
   const rows = $derived.by(() => {
     const records = new SvelteMap<string, ResultRow>();
     for (const { file, job } of saved) {
       const row: ResultRow = records.get(job.id) ?? { key: job.id, id: job.id, title: title(job), finished: job.finished, files: new Set(), sources: new Set(), paths: new Set() };
-      row.summary ??= summary(job);
+      row.historic ??= historicYResultNotice(job, person, file);
+      row.paternal = job.op === "lineage/y-haplogroup";
+      row.note ??= yResultForceNote(job);
+      if (!row.historic) row.summary ??= summary(job);
       row.sources.add(file.name);
       for (const { path } of job.result?.outputs ?? []) { row.files.add(outputName(path)); row.paths.add(path); }
       records.set(job.id, row);
@@ -50,7 +55,14 @@
     for (const file of outputs) {
       const job = file.job ? jobs.get(file.job) : undefined;
       const key = job?.id ?? file.id;
-      const row = records.get(key) ?? { key, id: job?.id, title: job ? title(job) : file.tag, finished: job?.finished, files: new Set<string>(), sources: new Set<string>(), paths: new Set<string>() };
+      const existing = records.get(key);
+      const row = existing ?? { key, id: job?.id, title: job ? title(job) : file.tag, finished: job?.finished, files: new Set<string>(), sources: new Set<string>(), paths: new Set<string>() };
+      if (!existing && job?.status === "succeeded") {
+        const source = file.sources_complete && file.source_ids?.length === 1
+          ? person.files.find(({ id }) => id === file.source_ids?.[0]) : undefined;
+        row.historic = historicYResultNotice(job, person, source);
+        row.note = yResultForceNote(job);
+      }
       row.files.add(file.name);
       if (file.path) row.paths.add(file.path);
       for (const input of person.files) if (file.source_ids?.includes(input.id)) row.sources.add(input.name);
@@ -103,16 +115,20 @@
             <tr>
               <th scope="row">{row.title}</th>
               <td>
-                {#if row.summary}
-                  <strong>{row.summary.value}</strong>
+                {#if row.historic}
+                  {row.historic}
+                {:else if row.summary}
+                  {#if row.paternal}<YHaplogroup value={row.summary.value} note={row.note} />
+                  {:else}<strong>{row.summary.value}</strong>{/if}
                   {#if row.summary.evidence}<small>{row.summary.evidence}</small>{/if}
                 {:else}
                   <span class="filename">{[...row.files].join(", ")}</span>
+                  {#if row.note}<small>{row.note}</small>{/if}
                 {/if}
                 {#if row.sources.size}<small>{text.derivedFrom([...row.sources].join(", "))}</small>{/if}
                 <div class="result-actions">
-                  {#if row.id}<a href={jobHref(row.id)}>{text.viewResult}<ChevronRight size={14} aria-hidden="true" /></a>{/if}
-                  {#if openViewer && row.id}
+                  {#if row.id}<a href={jobHref(row.id)}>{row.historic ? "View anyway" : text.viewResult}<ChevronRight size={14} aria-hidden="true" /></a>{/if}
+                  {#if openViewer && row.id && !row.historic}
                     {#each outputs.filter((file) => file.job === row.id && viewerFormat(file.name) && file.path && row.paths.has(file.path)) as output (output.id)}
                       <ViewerButton entry={libraryViewerEntry(output, person.name)} open={openViewer} />
                     {/each}

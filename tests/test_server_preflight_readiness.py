@@ -14,7 +14,9 @@ from tests.htslib_helpers import (
     write_fasta,
 )
 from tests.server_helpers import _serve
+from tests.sex_fixtures import distributed_alignment, low_pass_alignment
 from tests.test_server_contracts import validate
+from tests.yleaf_helpers import make_data
 from wgsextract_cli.api import vcf
 from wgsextract_cli.api.vcf_specs.files import VcfIndexParams
 from wgsextract_cli.core.paths import file_generation
@@ -170,6 +172,71 @@ def test_2109_unsorted_plain_vcfs_are_not_offered_for_quick_indexing(
         _, library = client.request("GET", endpoint)
         [file] = library["people"][0]["files"]
         assert file["readiness"]["quick_compress"]
+
+
+@needs_tools("samtools")
+def test_2102_y_haplogroup_preflight_blocks_female_without_starting_analysis(
+    tmp_path: Path,
+) -> None:
+    reads = distributed_alignment(tmp_path / "female.bam", x_depth=4, y_depth=0)
+    with _serve(tmp_path, [tmp_path]) as client:
+        assets = make_data(tmp_path / "assets")
+        params = {
+            "input": reads,
+            "outdir": str(tmp_path / "output"),
+            "tree_file": str(assets / "tree.json"),
+            "pos_file": str(assets / "hg38/new_positions.txt"),
+        }
+        request = {"op": "lineage/y-haplogroup", "params": params}
+        status, blocked = client.request("POST", "/estimate", request)
+        assert status == 200 and not blocked["ready"]
+        row = next(
+            item for item in blocked["diagnostics"] if item["code"] == "no_y_chromosome"
+        )
+        assert row["severity"] == "error" and "from chrX/chrY depth" in row["message"]
+        status, forced = client.request(
+            "POST", "/estimate", {**request, "params": {**params, "force": True}}
+        )
+        assert status == 200 and forced["ready"]
+        assert any(item["code"] == "y_sex_forced" for item in forced["diagnostics"])
+        assert client.request("GET", "/jobs")[1]["jobs"] == []
+        assert not (tmp_path / "output").exists()
+
+        status, started = client.request("POST", "/ops/lineage/y-haplogroup", params)
+        assert status == 202
+        client.events(started["id"])
+        status, failed = client.request("GET", f"/jobs/{started['id']}")
+        assert status == 200 and failed["status"] == "failed"
+        assert failed["result"]["exit_code"] == 1
+        assert failed["result"]["error"]["code"] == "no_y_chromosome"
+        assert not (tmp_path / "output" / "yleaf").exists()
+
+
+@needs_tools("samtools")
+def test_2102_y_preflight_does_not_measure_full_low_pass_depth(tmp_path: Path) -> None:
+    reads = low_pass_alignment(tmp_path / "female.bam", x_spacing=4000, y_spacing=0)
+    with _serve(tmp_path, [tmp_path]) as client:
+        assets = make_data(tmp_path / "assets")
+        params = {
+            "input": reads,
+            "outdir": str(tmp_path / "output"),
+            "tree_file": str(assets / "tree.json"),
+            "pos_file": str(assets / "hg38/new_positions.txt"),
+        }
+        status, estimate = client.request(
+            "POST",
+            "/estimate",
+            {
+                "op": "lineage/y-haplogroup",
+                "params": params,
+            },
+        )
+        assert status == 200 and estimate["ready"]
+        row = next(
+            item for item in estimate["diagnostics"] if item["code"] == "y_sex_unknown"
+        )
+        assert row["severity"] == "warning" and "thin evidence" in row["message"]
+        assert client.request("GET", "/jobs")[1]["jobs"] == []
 
 
 def _readiness_bam(
