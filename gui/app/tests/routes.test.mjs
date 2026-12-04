@@ -234,7 +234,8 @@ test("#1992: Next reveals only current files in a saved job's allowed output rec
     manifest: { ...testManifest(), id: "wgs-extract" },
     jobServer: { activeAddress: () => address },
   });
-  const root = path.join(await realpath(tempRoot), "allowed");
+  const workspaceRoot = await realpath(tempRoot);
+  const root = path.join(workspaceRoot, "allowed");
   const valid = path.join(root, "export.txt");
   const outside = path.join(tempRoot, "secret.txt");
   const notSaved = path.join(root, "not-saved.txt");
@@ -255,15 +256,60 @@ test("#1992: Next reveals only current files in a saved job's allowed output rec
     { path: outside }, { path: notSaved, exists: false });
 
   const endpoint = "/api/next/jobs/export/outputs";
+  const listOutputs = async () => {
+    const body = await (await apiFetch(baseURL, endpoint)).json();
+    const serialized = JSON.stringify(body);
+    assert.ok(!serialized.includes(JSON.stringify(root).slice(1, -1)));
+    assert.doesNotMatch(serialized, /"(?:\/|[a-z]:\\\\|\\\\\\\\)|\{\{/i);
+    return body;
+  };
   assert.equal((await fetch(`${baseURL}${endpoint}`)).status, 401);
-  const { files, source: verified } = await (await apiFetch(baseURL, endpoint)).json();
+  const { files, folderReceipt, source: verified } = await listOutputs();
   assert.deepEqual(files.map(({ name, state, outputIndex }) => [name, state, outputIndex]),
     [["export.txt", "available", 1], ["secret.txt", "denied", 2], ["not-saved.txt", "not_saved", 3]]);
-  assert.equal(JSON.stringify(files).includes(root), false);
-  assert.equal(verified, source);
+  assert.equal(folderReceipt, undefined);
+  assert.equal(verified.name, "source.vcf");
+  assert.match(verified.id, /^[a-f0-9]{64}$/);
+  const reusePath = (receipt, job = "export") => `/api/next/jobs/${job}/source/${receipt}/reuse`;
+  const reuse = (receipt, job) => apiFetch(baseURL, reusePath(receipt, job), {
+    method: "POST", headers: { "content-type": "application/json" },
+  });
+  assert.equal((await fetch(`${baseURL}${reusePath(verified.receipt)}`, { method: "POST" })).status, 401);
+  assert.equal((await apiFetch(baseURL, reusePath(verified.receipt))).status, 404);
+  assert.deepEqual(await (await reuse(verified.receipt)).json(), { path: source });
+  assert.equal((await reuse(verified.receipt, "another")).status, 409);
+  assert.equal((await reuse(files[0].receipt)).status, 409);
+  allowed = [];
+  assert.equal((await reuse(verified.receipt)).status, 403);
+  allowed = [root];
+  const sibling = path.join(root, "sibling.txt");
+  await writeFile(sibling, "sibling");
+  const otherFolder = path.join(root, "elsewhere");
+  await mkdir(otherFolder);
+  const otherFile = path.join(otherFolder, "other.txt");
+  await writeFile(otherFile, "other");
+  outputs.push({ path: sibling, exists: true }, { path: otherFile, exists: true });
+  const originalOutputs = outputs.splice(0, 4);
+  outputs.unshift(originalOutputs[1]);
+  assert.equal((await listOutputs()).folderReceipt, undefined);
+  outputs.pop();
+  assert.equal((await listOutputs()).folderReceipt, files[0].receipt);
+  const externalFolder = path.join(path.dirname(workspaceRoot), `external-${path.basename(workspaceRoot)}`);
+  await mkdir(externalFolder);
+  t.after(() => rm(externalFolder, { recursive: true, force: true }));
+  const externalFile = path.join(externalFolder, "external.txt");
+  await writeFile(externalFile, "external");
+  allowed = [root, externalFolder];
+  outputs.splice(0, outputs.length, { path: externalFile, exists: true });
+  const external = await listOutputs();
+  assert.ok(external.folderReceipt);
+  assert.equal(external.folderReceipt, external.files[0].receipt);
+  allowed = [root];
+  outputs.splice(0, outputs.length, ...originalOutputs);
   await writeFile(source, "swap");
   await utimes(source, new Date("2026-01-01T10:00:01Z"), new Date("2026-01-01T10:00:01Z"));
-  assert.equal((await (await apiFetch(baseURL, endpoint)).json()).source, undefined);
+  assert.equal((await listOutputs()).source, undefined);
+  assert.equal((await reuse(verified.receipt)).status, 409);
   const show = (receipt, job = "export") => apiFetch(baseURL, `/api/next/jobs/${job}/outputs/${receipt}/reveal`, {
     method: "POST", headers: { "content-type": "application/json" },
   });

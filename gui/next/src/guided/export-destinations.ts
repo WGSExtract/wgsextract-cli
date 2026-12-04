@@ -1,10 +1,9 @@
 import type { SavedOutput } from "../jobs/api.ts";
 
+type Destination = { name: string; format: string; steps?: string[] };
+
 const gedmatch = {
-  name: "GEDmatch", format: "CombinedKit", steps: [
-    "Sign in at gedmatch.com and review the site’s privacy and kit visibility choices.",
-    "In the DNA upload area, choose the generic upload option. Check that the site accepts the file as saved before selecting it.",
-  ],
+  name: "GEDmatch", format: "For GEDmatch",
 };
 const myHeritage = {
   name: "MyHeritage format", steps: [
@@ -33,7 +32,7 @@ const rawData = (name: string) => ({
 const ancestry = rawData("AncestryDNA");
 const twentyThree = rawData("23andMe");
 
-export function exportDestination(file: SavedOutput) {
+export function exportDestination(file: SavedOutput): Destination | undefined {
   if (file.role === "combined_kit") return gedmatch;
   if (file.role !== "vendor_kit" || !file.format) return;
   // Use the canonical format recorded on this output, never its filename or the requested formats.

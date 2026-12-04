@@ -1,5 +1,4 @@
 import type { GenomeFile, Person } from "../library.ts";
-import { dnaSourcePath } from "../guided/dna-test.ts";
 import { derivedFiles } from "../routes/library/model.ts";
 import type { Job, JobOutput, SavedOutput } from "./api.ts";
 import { jobOwners, jobTitle } from "./details.ts";
@@ -15,15 +14,15 @@ export function listedFile(output: JobOutput): SavedOutput {
   };
 }
 
-export function resultPerson(job: Job, people: readonly Person[], inventory: readonly GenomeFile[], source?: string) {
+export function resultPerson(job: Job, people: readonly Person[], inventory: readonly GenomeFile[], sourceId?: string) {
   const owners = jobOwners(people, false);
   const owner = owners.get(job.id);
   if (job.op !== "microarray") return owner;
-  // The host verified the input path, but only Library lineage can approve
+  // The host verified the input file, but only Library lineage can approve
   // attribution (a shared VCF might have supplied another person's sample).
-  if (!source) return;
+  if (!sourceId) return;
   const outputs = inventory.filter((file) => file.job === job.id);
-  const matches = people.filter((person) => person.files.some((file) => dnaSourcePath(file) === source)
+  const matches = people.filter((person) => person.files.some((file) => file.id === sourceId)
     && derivedFiles(person, outputs).length > 0);
   if (matches.length !== 1 || (owners.has(job.id) && owner?.id !== matches[0].id)) return;
   return matches[0];

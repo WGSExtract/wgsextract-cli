@@ -420,7 +420,7 @@ test("Real preview authorizes LAN review without exposing the CLI bearer or muta
   people.length = 0;
   await page.goto(`${url}/next/`);
   await page.reload();
-  await page.getByText("No genome files yet").waitFor();
+  await page.getByRole("heading", { name: "Add your first genome" }).waitFor();
   await page.getByRole("list", { name: "Disk space" }).getByText("1 GB budgeted", { exact: false }).waitFor();
   assert.ok(await page.getByRole("button", { name: "Add files" }).isDisabled());
   assert.deepEqual(exposed, []);
@@ -1038,7 +1038,7 @@ test("#2061: the running-job card distinguishes a download step ETA from the job
   await card.getByText(/60%.*4 min left$/).waitFor();
 });
 
-test("The rail highlights a known person’s running job ahead of background probes", { timeout: 30_000 }, async (t) => {
+test("The rail uses the Library’s active-job link to prioritize a person’s running job", { timeout: 30_000 }, async (t) => {
   const url = await startPreview(t);
   const browser = await openBrowser(t);
   const page = await browser.newPage();
@@ -1052,12 +1052,12 @@ test("The rail highlights a known person’s running job ahead of background pro
   ] } }));
   await page.route("**/v1/library", (route) => route.fulfill({ json: { people: [{
     id: personId, name: "Example person", files: [{
-      id: fileId, name: "example.cram", tag: "CRAM", size_gb: 2, status: "being_made", job: "known-job",
+      id: fileId, name: "example.cram", tag: "CRAM", size_gb: 2, status: "ready", active_job: "known-job",
     }],
   }], unassigned: [] } }));
   await page.goto(`${url}/next/`);
   const nav = page.getByRole("navigation", { name: "WGS Extract" });
-  const work = nav.getByRole("link", { name: /Realign genome for Example person.*47%/ });
+  const work = nav.getByRole("link", { name: /Realign Example person.*47%/ });
   await work.waitFor();
   assert.equal(await work.getAttribute("href"), "#jobs/known-job");
   await nav.getByRole("link", { name: "Jobs 2 active" }).waitFor();
@@ -1073,8 +1073,7 @@ test("Home shows the v2 library, updates measured progress, and renders both the
   await page.route("**/v1/disks", (route) => route.fulfill({ status: 404 }));
   await page.route("**/v1/library", (route) => route.abort(), { times: 1 });
   await page.goto(`${url}/next/`);
-  await page.getByRole("alert").waitFor();
-  await page.getByRole("button", { name: "Try again" }).click();
+  await page.getByRole("main").getByRole("status").getByRole("button", { name: "Try again" }).click();
   await page.getByRole("table").getByText("Not assigned").waitFor();
   assert.match(await page.locator("main").textContent(), /GRCh38 · hs38/);
   const { people } = await (await fetch(`${url}/v1/library`)).json();

@@ -70,9 +70,14 @@ test("Jobs names known people and never infers queue position, timing or unrepor
   } }));
   await page.route("**/v1/jobs?detail=1", (route) => route.fulfill({ json: { jobs: [
     { id: "running", op: "realign", status: "running", created },
+    { id: "background", op: "deps/list", status: "running", created },
     { id: "queued", op: "bam/sort", status: "queued", created },
     { id: "transfer", op: "ref/library", lane: "download", status: "queued", created,
       queue: { position: 2, eta_s: 30, reason: "download_slot" } },
+    { id: "failed-sort", op: "bam/sort", status: "failed", created, error: { message: "Output disk is full." } },
+    { id: "failed-index", op: "bam/index", status: "failed", created, error: { message: "Index couldn’t be written." } },
+    ...Array.from({ length: 8 }, (_, i) => ({ id: `saved-${i}`, op: "bam/index", status: "succeeded", created })),
+    { id: "inventory", op: "ref/library-list", status: "succeeded", created },
   ] } }));
   await page.route("**/v1/jobs/running/events", (route) => route.fulfill({
     contentType: "text/event-stream",
@@ -82,17 +87,32 @@ test("Jobs names known people and never infers queue position, timing or unrepor
     ].map((data, i) => `id: ${i + 1}\nevent: progress\ndata: ${JSON.stringify(data)}\n\n`).join(""),
   }));
   await page.goto(`${url}/next/#jobs`);
-  const running = page.getByRole("article", { name: "Realign genome for Ada" });
-  const timeline = running.getByRole("list", { name: "Reported steps for Realign genome for Ada" });
+  const running = page.getByRole("article", { name: "Realign Ada" });
+  const timeline = running.getByRole("list", { name: "Reported steps for Realign Ada" });
   await timeline.getByText("Extract reads").waitFor();
   await timeline.getByText("Align reads").waitFor();
   assert.equal(await timeline.getByRole("listitem").count(), 2);
+  assert.equal(await page.getByRole("article", { name: "deps/list" }).count(), 0);
+  const attention = page.getByRole("region", { name: "Needs you" });
+  await attention.getByText("Output disk is full.").waitFor();
+  await attention.getByText("Index couldn’t be written.").waitFor();
+  assert.equal(await page.getByRole("alert").count(), 0);
   const queued = page.getByRole("region", { name: "Queued", exact: true });
   await queued.getByText("Queue position unknown", { exact: false }).waitFor();
   await queued.getByText("Start time unknown", { exact: false }).waitFor();
   const downloads = page.getByRole("region", { name: "Downloads", exact: true });
   await downloads.getByText("Waiting for a download slot.").waitFor();
   await downloads.getByText("Queue position 2 · Starts in about 30 sec").waitFor();
+  await downloads.getByRole("button", { name: "Remove" }).click();
+  await page.getByRole("dialog").getByRole("button", { name: "Keep job" }).click();
+  const history = page.getByRole("region", { name: "History" });
+  const more = history.getByRole("button", { name: "Show 3 older jobs" });
+  await more.waitFor();
+  assert.equal(await history.getByRole("listitem").count(), 5);
+  await more.click();
+  assert.equal(await history.getByRole("listitem").count(), 8);
+  await history.getByRole("button", { name: "Show fewer jobs" }).click();
+  assert.equal(await history.getByRole("listitem").count(), 5);
 });
 
 test("#2062: a saved variant job opens its existing reader instead of starting a new run", { timeout: 30_000 }, async (t) => {
@@ -161,28 +181,43 @@ test("#2062: report section disclaimers and advisories precede their findings", 
 test("#1992: a saved export reloads with its person, recorded formats and scoped reveal", { timeout: 30_000 }, async (t) => {
   const { page, url } = await openBrowser(t);
   const source = "/data/Ada/example.vcf.gz";
+  const sourceReceipt = { id: "source", name: "example.vcf.gz", receipt: "fixture-source-receipt" };
+  const kitName = "example_CombinedKit.txt";
   let personSafe = true;
+  let listed = true;
   await page.addInitScript(() => { globalThis.__GFC_API_TOKEN__ = "fixture-shell-credential"; });
   await page.route("**/v1/library?include_unlisted=1", (route) => route.fulfill({ json: {
-    people: [{ id: "ada", name: "Ada", files: [{ id: "source", location: source, name: "example.vcf.gz", kind: "VCF", size_bytes: 300, status: "ready" }] }],
-    unassigned: [{ id: "kit", name: "kit.zip", kind: "RAW", size_bytes: 20, status: "ready",
+    people: listed ? [{ id: "ada", name: "Ada", files: [{ id: "source", location: source, name: "example.vcf.gz", kind: "VCF", build: "hg38", size_bytes: 300, status: "ready" }] }] : [],
+    unassigned: [{ id: "kit", name: kitName, kind: "RAW", size_bytes: 20, status: "ready",
       job: "saved-export", source_ids: ["source"], sources_complete: true, person_sources_complete: personSafe }],
   } }));
   const job = {
     id: "saved-export", op: "microarray", status: "succeeded", created: "2026-01-01",
-    result: { inputs: [{ path: source, role: "input" }], outputs: [{ path: "/data/wgse/kit.zip", role: "combined_kit" }] },
+    result: { inputs: [{ path: source, role: "input" }], outputs: [
+      { path: `/data/wgse/${kitName}`, role: "combined_kit" },
+      { path: "/data/wgse/kit_MyHeritage.csv.gz", role: "vendor_kit" },
+      { path: "/data/wgse/audit.json", role: "chm13_report" },
+      { path: "/data/wgse/intermediate.txt", role: "combined_kit_hg19" },
+    ] },
   };
   await page.route("**/api/next/jobs?*", (route) => route.fulfill({ json: { jobs: [job] } }));
   await page.route("**/api/next/jobs/saved-export?connect=1", (route) => route.fulfill({ json: job }));
   let state = "available";
-  let verified = source;
-  await page.route("**/api/next/jobs/saved-export/outputs", (route) => route.fulfill({ json: { source: verified, files: [
-    { name: "kit.zip", role: "combined_kit", receipt: "fixture-receipt", state },
+  let verified = sourceReceipt;
+  await page.route("**/api/next/jobs/saved-export/outputs", (route) => route.fulfill({ json: {
+    source: verified, folderReceipt: state === "available" ? "fixture-receipt" : undefined, files: [
+    { name: kitName, role: "combined_kit", receipt: "fixture-receipt", state },
     { name: "kit_MyHeritage.csv.gz", role: "vendor_kit", format: "MyHeritage_V2", state: "available" },
     { name: "not-a-kit_MyHeritage.txt", role: "diagnostics", state: "available" },
   ] } }));
   await page.route("**/api/next/jobs/saved-export/outputs/fixture-receipt/reveal",
     (route) => route.fulfill({ status: 409, json: { error: "This output receipt is stale." } }));
+  let reuseRequests = 0;
+  await page.route("**/api/next/jobs/saved-export/source/fixture-source-receipt/reuse", (route) => {
+    if (route.request().method() !== "POST") return route.fulfill({ status: 405 });
+    reuseRequests++;
+    return route.fulfill({ json: { path: source } });
+  });
   await page.route("**/api/next/jobs/saved-export/provenance",
     (route) => route.fulfill({ json: { provenance: { tools: { bcftools: "fixture-version" } } } }));
   const outbound = [];
@@ -192,35 +227,51 @@ test("#1992: a saved export reloads with its person, recorded formats and scoped
   await heading.waitFor();
   await page.reload();
   await heading.waitFor();
+  await page.getByText(/^2 DNA-test files saved locally/).waitFor();
+  assert.equal(reuseRequests, 0);
   const instructions = page.getByRole("region", { name: "What to do next" });
   await instructions.getByRole("heading", { name: "GEDmatch" }).waitFor();
   await instructions.getByRole("heading", { name: "MyHeritage format" }).waitFor();
+  await instructions.getByText(/plain-text file example_CombinedKit\.txt/).waitFor();
   assert.equal(await instructions.getByText("not-a-kit_MyHeritage.txt").count(), 0);
   assert.equal(await page.getByText("fixture-version").count(), 0);
-  assert.equal(await page.getByRole("link", { name: "Back to Ada" }).getAttribute("href"), "#person/ada");
+  assert.equal(await page.getByRole("link", { name: "Back to Ada" }).count(), 0);
+  assert.equal(await page.getByRole("banner").getByRole("link", { name: "Jobs", exact: true }).getAttribute("href"), "#jobs");
+  await page.getByRole("region", { name: "How it went" }).getByText("Made from example.vcf.gz (VCF, hg38).").waitFor();
+  assert.doesNotMatch(await page.getByRole("main").innerText(), /\/data\/|\{\{/);
   assert.ok(await page.locator("main a[href]").evaluateAll((links) => links.every((link) => link.getAttribute("href").startsWith("#"))));
   await page.getByText("Run details and provenance").click();
   await page.getByText("fixture-version").waitFor();
-  await page.getByRole("button", { name: "Show kit.zip in folder" }).click();
-  await page.getByText(/receipt changed/).waitFor();
+  await page.getByRole("button", { name: "Show in folder", exact: true }).click();
+  await page.getByRole("alert").getByText(/receipt changed/).waitFor();
   state = "missing";
   await page.getByRole("button", { name: "Refresh files" }).click();
   await page.getByText("Moved or deleted").waitFor();
   assert.equal(await instructions.getByRole("heading", { name: "GEDmatch" }).count(), 0);
   await page.getByRole("link", { name: "Make files for another site" }).click();
   assert.equal(await page.getByRole("combobox", { name: "Made from" }).inputValue(), source);
+  assert.equal(reuseRequests, 1);
   verified = undefined;
   await page.goto(`${url}/next/#jobs/saved-export`);
   await page.getByText("Moved or deleted").waitFor();
   await page.getByRole("heading", { name: "DNA-test files are ready", exact: true }).waitFor();
   assert.equal(await page.getByRole("link", { name: "Back to Ada" }).count(), 0);
   assert.equal(await page.getByRole("link", { name: "Make files for another site" }).getAttribute("href"), "#dna-test");
-  verified = source;
+  verified = sourceReceipt;
   personSafe = false;
   await page.reload();
   await page.getByText("Moved or deleted").waitFor();
   await page.getByRole("heading", { name: "DNA-test files are ready", exact: true }).waitFor();
   assert.equal(await page.getByRole("link", { name: "Back to Ada" }).count(), 0);
+  listed = false;
+  await page.reload();
+  await page.getByText("Moved or deleted").waitFor();
+  const newExport = page.getByRole("link", { name: "Make files for another site" });
+  assert.equal(await newExport.getAttribute("href"), "#dna-test");
+  await newExport.click();
+  await page.waitForURL(/#dna-test$/);
+  assert.equal(await page.getByRole("textbox", { name: "Made from" }).inputValue(), source);
+  assert.equal(reuseRequests, 2);
   assert.deepEqual(outbound, []);
 });
 
@@ -273,14 +324,14 @@ test("#2053: the Jobs timeline keeps later polled steps and ignores a slow stale
   assert.equal(await timeline.getByText("· Started", { exact: true }).count(), 0);
 
   jobs = [{ ...original, progress: { step: "align", step_status: "succeeded" } }];
-  await page.getByRole("link", { name: "Review states" }).click();
-  await page.getByRole("region", { name: "Job list" }).getByText("1 job reported", { exact: true }).waitFor();
+  await page.clock.fastForward(5000);
+  await timeline.getByText("Align reads").waitFor();
   jobs = [{ ...original, status: "succeeded", progress: { step: "index", step_status: "succeeded" } }];
-  await page.getByRole("button", { name: "Refresh states" }).click();
-  await page.getByRole("region", { name: "Results", exact: true })
-    .getByRole("link", { name: "View result for Realign genome" }).waitFor();
-  await page.getByRole("navigation").getByRole("link", { name: /^Jobs/ }).click();
-  const completed = page.getByRole("region", { name: "History" }).getByRole("list", { name: "Reported steps for Realign genome" });
+  await page.route("**/v1/jobs/realign-fixture", (route) => route.fulfill({ json: jobs[0] }));
+  await page.clock.fastForward(5000);
+  await page.getByRole("region", { name: "History" }).getByRole("link", { name: "View result" }).click();
+  await page.getByText("Reported steps", { exact: true }).click();
+  const completed = page.getByRole("list", { name: "Reported steps for Realign genome" });
   await completed.waitFor();
   assert.deepEqual((await completed.getByRole("listitem").allTextContents()).map((line) => line.trim()), [
     "Extract reads · Done", "Align reads · Done", "Index alignment · Done",
@@ -404,15 +455,14 @@ test("#2053: a rejected resend permits another folder with the same ID and keeps
   assert.equal(await recovery.getByRole("button", { name: "Start offline in this folder" }).count(), 0);
   await recovery.getByRole("button", { name: "Check folder" }).click();
   await recovery.getByRole("button", { name: "Start offline in this folder" }).click();
-  const result = await recovery.getByRole("link", { name: "View new job" }).getAttribute("href");
+  const history = page.getByRole("region", { name: "History" });
+  const result = await history.getByRole("link", { name: "View new job" }).getAttribute("href");
   assert.equal(attempts.length, 3);
   assert.ok(attempts[0].id && attempts[0].id !== original.id);
   assert.deepEqual(attempts[0], attempts[1]);
   assert.deepEqual(attempts[1].body, { outdir: "/fixtures/alternate" });
   assert.deepEqual(attempts[2], { id: attempts[0].id, body: { outdir: "/fixtures/fresh" } });
   assert.equal(result, `#jobs/${attempts[0].id}`);
-  const history = page.getByRole("region", { name: "History" });
-  await history.getByRole("link", { name: "View new job" }).waitFor();
   await page.reload();
   await history.getByText("Not enough space.").waitFor();
   assert.equal(await page.getByRole("region", { name: "Needs you" }).getByRole("article").count(), 0);
@@ -511,7 +561,9 @@ test("A rerun stays reserved across navigation until the accepted attempt is lis
 
   releaseListing.resolve();
   await page.getByRole("region", { name: "Queued", exact: true }).getByText("Realign genome", { exact: true }).waitFor();
-  await page.getByRole("region", { name: "History" }).getByRole("button", { name: "Resume offline" }).waitFor();
+  const history = page.getByRole("region", { name: "History" });
+  await history.getByText("Recovery options").click();
+  await history.getByRole("button", { name: "Resume offline" }).waitFor();
 });
 
 test("An uncertain rerun can be unlocked only after a fresh Jobs snapshot", { timeout: 30_000 }, async (t) => {
