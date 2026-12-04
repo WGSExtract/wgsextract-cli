@@ -455,7 +455,7 @@
         <strong>{job ? "Submission recorded" : plan
           ? `${duration(plan)} · ${bytes(plan.memory_bytes)} peak RAM · ${bytes(plan.output_bytes)} output`
           : "Time and space: check inputs"}</strong>
-        <span>{output}{#if outdir && typeof outdir === "string"} · {outdir}{/if}</span>
+        <span>{output}{outdir && typeof outdir === "string" ? ` · ${outdir}` : ""}</span>
         {#if message || plan}<span>{message || (plan?.ready ? "Estimates are not reservations." : "Review preflight before starting.")}</span>{/if}
         {#if message}<span class="visually-hidden" role="alert">{message}</span>{/if}
       </div>
