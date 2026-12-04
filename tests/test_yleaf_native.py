@@ -8,11 +8,13 @@ from collections import Counter
 from pathlib import Path
 
 import pytest
+from jsonschema import Draft202012Validator
 
 from tests.htslib_helpers import needs_tools, run_wgsextract, sam_to_bam
 from tests.yleaf_helpers import native_tables as native_tables
-from wgsextract_cli.core.results import CommandResult, collecting
+from wgsextract_cli.core.results import CommandResult, collecting, load_schema
 from wgsextract_cli.core.utils import WGSExtractError
+from wgsextract_cli.main import main
 from wgsextract_cli.ydna.yleaf_native import analysis, data, trees
 from wgsextract_cli.ydna.yleaf_native.markers import (
     Call,
@@ -134,10 +136,15 @@ def test_missing_intermediate_ancestors_are_neutral_except_for_ftdna(
 
 
 def _y_vcf(
-    path: Path, positions: tuple[int, ...], contig: str = "Y", *, depth: int | None = 20
+    path: Path,
+    positions: tuple[int, ...],
+    contig: str = "Y",
+    *,
+    depth: int | None = 20,
+    ancestral: tuple[int, ...] = (),
 ) -> Path:
-    """A single-sample VCF calling G (hemizygous alt) at each A>G marker."""
-    fmt, sample = ("GT:DP", f"1:{depth}") if depth is not None else ("GT", "1")
+    """A single-sample VCF with hemizygous calls at A>G markers."""
+    fmt, coverage = ("GT:DP", f":{depth}") if depth is not None else ("GT", "")
     path.write_text(
         "##fileformat=VCFv4.2\n"
         f"##contig=<ID={contig},length=1000>\n"
@@ -145,11 +152,56 @@ def _y_vcf(
         '##FORMAT=<ID=DP,Number=1,Type=Integer,Description="Depth">\n'
         "#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\tFORMAT\tS\n"
         + "".join(
-            f"{contig}\t{p}\t.\tA\tG\t50\tPASS\t.\t{fmt}\t{sample}\n" for p in positions
+            f"{contig}\t{p}\t.\tA\tG\t50\tPASS\t.\t{fmt}\t{int(p not in ancestral)}{coverage}\n"
+            for p in positions
         ),
         encoding="utf-8",
     )
     return path
+
+
+@needs_tools("samtools", "bcftools")
+def test_2117_y_manifest_reports_marker_counts_for_the_called_branch(
+    tmp_path: Path, native_tables: Path
+) -> None:
+    panel = tmp_path / "panel.txt"
+    panel.write_text(
+        (native_tables / "hg38/new_positions.txt").read_text(encoding="utf-8")
+        + "Y\tM-derived\tR1b\t121\tA>G\tA\tG\n"
+        + "Y\tM-ancestral\tR1b\t122\tA>G\tA\tG\n",
+        encoding="utf-8",
+    )
+    vcf = _y_vcf(
+        tmp_path / "kit.vcf",
+        (100, 110, 120, 121, 122, 130, 140, 150, 151, 160),
+        ancestral=(122, 130, 140, 150),
+    )
+    output = tmp_path / "output"
+    main([
+        "lineage", "y-haplogroup", "--input", str(vcf), "--build", "hg38",
+        "--outdir", str(output), "--no-ref-inference", "--pos-file", str(panel),
+        "--min-score", "0.6",
+    ])  # fmt: skip
+    document = json.loads(
+        (output / "yleaf/manifests/hg_prediction.hg.manifest.json").read_text(
+            encoding="utf-8"
+        )
+    )
+    assert document["status"] == "ok"
+    metrics = document["metrics"]
+    assert metrics["haplogroup"].startswith("R1b*(x")
+    assert metrics["derived_markers"] == 2
+    assert metrics["ancestral_markers"] == 1
+    assert metrics["qc1_score"] == metrics["qc3_score"] == 1.0
+    assert metrics["qc2_score"] == metrics["qc_score"] == pytest.approx(2 / 3)
+
+    validator = Draft202012Validator(load_schema())
+    validator.validate(document)
+    for key in (
+        "derived_markers", "ancestral_markers", "qc1_score", "qc2_score", "qc3_score"
+    ):  # fmt: skip
+        del metrics[key]
+    validator.validate(document)
 
 
 @needs_tools("samtools")

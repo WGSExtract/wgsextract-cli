@@ -120,6 +120,22 @@ reads both: its reads as `input` and its calls as `vcf_input`.
 (`default`, `archive` or `calling`) in `metrics.output_profile`; see
 [output profiles](ont.md#lossless-output-profiles).
 
+### Y-haplogroup evidence
+
+Successful `lineage y-haplogroup` runs report these `metrics`:
+
+| Metric | Meaning |
+| --- | --- |
+| `derived_markers`, `ancestral_markers` | Integer counts of valid markers assigned to the called branch that match the derived and ancestral alleles, respectively. They exclude recurrent sites and approximate placements, just as Yleaf's scoring does. They do not include parent branches or excluded descendants; `details.predictions[].Valid_markers` is the panel-wide total. |
+| `qc1_score` | Yleaf's backbone consistency score. Some trees skip this check and report `1`. |
+| `qc2_score` | Fraction of the called branch's valid markers that are derived. |
+| `qc3_score` | Yleaf's consistency score for informative ancestors under its tree-specific rules. |
+| `qc_score` | Yleaf's existing combined score, the product of the three QC scores. |
+
+These are Yleaf scores, not calibrated confidence estimates. The new metrics
+are optional in `wgsextract.result/1`: if absent in an older result, treat them
+as unknown, not zero.
+
 ### Repeat calls
 
 `typing str` records `details.repeat_calls` in the manifest and in `--json`

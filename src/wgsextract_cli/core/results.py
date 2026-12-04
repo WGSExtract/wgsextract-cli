@@ -263,7 +263,16 @@ class CommandResult:
     error: ResultError | None = None
     inputs: list[FileRecord] = field(default_factory=list)
     outputs: list[FileRecord] = field(default_factory=list)
-    metrics: dict[str, Scalar] = field(default_factory=dict)
+    metrics: Annotated[
+        dict[str, Scalar],
+        Constraints(
+            description="Command-specific scalar metrics. Successful lineage y-haplogroup "
+            "runs report derived_markers and ancestral_markers (integer counts at the "
+            "called branch) and qc1_score, qc2_score and qc3_score (Yleaf's component "
+            "scores). Missing metrics in older documents are unknown. See "
+            "docs/result-manifest.md for command-specific meanings."
+        ),
+    ] = field(default_factory=dict)
     warnings: list[ResultWarning] = field(default_factory=list)
     resources: list[ResourceRecord] = field(default_factory=list)
     details: Annotated[

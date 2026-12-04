@@ -291,6 +291,9 @@ def analyze(
             for o in ordered
         )
         scores = predictor.predict(haplotypes, min_score)
+        called_markers = (
+            haplotypes[scores.haplogroup] if scores.haplogroup != "NA" else None
+        )
         counts = Counter(o.description for o in failed)
         if is_vcf and failed:
             warn(
@@ -318,6 +321,12 @@ def analyze(
                     "data_release": metadata["release_tag"],
                     "build": build,
                     "tree": selected.provenance(),
+                    "prediction_marker_counts": {
+                        "derived": called_markers.nr_derived,
+                        "ancestral": called_markers.nr_ancestral,
+                    }
+                    if called_markers is not None
+                    else None,
                     "ancient": ancient,
                     "marker_panel": {
                         "source": panel_source,
