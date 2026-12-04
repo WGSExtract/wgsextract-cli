@@ -362,7 +362,9 @@ def write_gvcf_header(
 def reference_contig_lengths(ref_path: str) -> dict[str, int]:
     fai = Path(ref_path + ".fai")
     if not fai.is_file():
-        run_command(["samtools", "faidx", ref_path], capture_output=True)
+        from wgsextract_cli.core.fasta_index import build_fasta_indexes
+
+        build_fasta_indexes(ref_path)
     lengths: dict[str, int] = {}
     for line in fai.read_text(encoding="utf-8").splitlines():
         if line.strip():

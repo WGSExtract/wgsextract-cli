@@ -10,7 +10,7 @@ from pathlib import Path
 from typing import IO
 
 from wgsextract_cli.core.results import warn
-from wgsextract_cli.core.utils import WGSExtractError, run_command
+from wgsextract_cli.core.utils import WGSExtractError
 from wgsextract_cli.core.variant_confidence import SYMBOLIC_REFERENCE_ALTS
 from wgsextract_cli.core.variant_files import (
     match_chromosome_name,
@@ -643,7 +643,9 @@ def gvcf_to_diploid_fasta(
         # Collect reference contig names to map VCF contigs and BED masks.
         fai_path = Path(ref_path + ".fai")
         if not fai_path.is_file():
-            run_command(["samtools", "faidx", ref_path], capture_output=True)
+            from wgsextract_cli.core.fasta_index import build_fasta_indexes
+
+            build_fasta_indexes(ref_path)
         ref_contigs = [
             line.split("\t", 1)[0]
             for line in fai_path.read_text(encoding="utf-8").splitlines()

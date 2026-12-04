@@ -7,22 +7,26 @@
   import TermLink from "./routes/learn/TermLink.svelte";
   import PersonAction from "./routes/library/PersonAction.svelte";
   import FileActions from "./routes/library/FileActions.svelte";
-  import { assignHref, buildReference, fileDepth, fileIssue, genomeGroups, personHref, referenceHref, referenceIssue } from "./routes/library/model.ts";
+  import CompressedCopy from "./routes/library/CompressedCopy.svelte";
+  import type { OpenViewer } from "./routes/access/viewer.ts";
+  import { assignHref, buildReference, copyIds, fileDepth, fileIssue, genomeGroups, personHref, referenceHref, referenceIssue } from "./routes/library/model.ts";
   import { text } from "./strings.ts";
   import { referenceText } from "./references/strings.ts";
   import type { QuickFix } from "./routes/library/repair-plan.ts";
 
-  let { people, unassigned = [], inventory, progress, jobs, review, unlist, lineage, quickFix }:
+  let { people, unassigned = [], inventory, progress, jobs, review, unlist, lineage, quickFix, openViewer }:
     { people: Person[]; unassigned?: GenomeFile[]; inventory: GenomeFile[];
       progress: Record<string, JobUpdate>; jobs: ReadonlyMap<string, Job>;
       review: (files: GenomeFile[]) => void; unlist?: (file: GenomeFile) => void;
-      lineage?: (person: Person, line: "y" | "mt") => string | undefined; quickFix?: QuickFix } = $props();
+      lineage?: (person: Person, line: "y" | "mt") => string | undefined; quickFix?: QuickFix; openViewer?: OpenViewer } = $props();
   const firstAssignable = $derived(unassigned.find((file) => file.selection));
 </script>
 
 {#snippet rows(files: GenomeFile[], person?: string)}
-  {#each genomeGroups(files) as group (group.files[0].id)}
+  {@const copies = copyIds(files)}
+  {#each genomeGroups(files.filter((file) => !copies.has(file.id))) as group (group.files[0].id)}
     {@const file = group.files[0]}
+    {@const copy = file.compressed_copy_id ? files.find(({ id }) => id === file.compressed_copy_id) : undefined}
     {@const paired = group.files.length > 1}
     {@const assignable = group.files.find((entry) => entry.selection)}
     {@const fraction = file.job ? progress[file.job]?.fraction : undefined}
@@ -47,11 +51,13 @@
         ? `2 × ${bytes(file.size_gb * 1e9)}` : bytes(group.files.reduce((sum, mate) => sum + mate.size_gb, 0) * 1e9)}</td>
       <td class="state-cell">
         <div class="genome-state">
-          <Status tone={building ? "being_made" : issue ? "needs_fix" : fastq || unverified ? "neutral" : "ready"}>
+          {#if copy}<CompressedCopy {copy} open={openViewer} {person} />
+            {#if fileIssue(copy)}<Status tone="needs_fix">{fileIssue(copy)}</Status>{/if}
+          {:else}<Status tone={building ? "being_made" : issue ? "needs_fix" : fastq || unverified ? "neutral" : "ready"}>
             {building ? `${text.beingMade}${fraction === undefined ? "" : ` · ${percent(fraction)}`}` : issue ?? (fastq ? text.needsAligning : unverified ? text.checkBeforeUse : text.ready)}
-          </Status>
+          </Status>{/if}
           {#if unlist}
-            <FileActions files={group.files} label={group.name} assign={!person && !paired} {review} {unlist} />
+            <FileActions files={copy ? [...group.files, copy] : group.files} label={group.name} assign={!person && !paired} {review} {unlist} />
           {/if}
         </div>
         {#if building}<progress aria-label={text.progress(file.name)} max="1" value={fraction}></progress>{/if}

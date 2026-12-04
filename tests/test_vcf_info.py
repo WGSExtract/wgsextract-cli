@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import errno
+import os
 import shlex
 import shutil
 import sqlite3
@@ -13,6 +15,7 @@ import pytest
 
 from tests.fake_tool_launchers import python_tool
 from tests.htslib_helpers import needs_tools, write_fasta
+from tests.server_helpers import _serve
 from wgsextract_cli import api
 from wgsextract_cli.api import (
     VcfBgzfParams,
@@ -23,12 +26,18 @@ from wgsextract_cli.api import (
     VcfUnindexParams,
     VcfVariantQcParams,
 )
+from wgsextract_cli.core.alignment.splice import BGZF_EOF
+from wgsextract_cli.core.atomic_output import (
+    output_publication_scope,
+    publication_lock,
+    publish_new_output_set,
+)
 from wgsextract_cli.core.dependencies import (
     clear_tool_caches,
     find_discvrseq_jar,
     get_tool_path,
 )
-from wgsextract_cli.core.utils import MissingDependencyError
+from wgsextract_cli.core.utils import MissingDependencyError, WGSExtractError
 from wgsextract_cli.core.variant_files import calculate_bam_md5
 from wgsextract_cli.core.vcf_reference import DIAGNOSTIC_RSIDS, identify_vcf_reference
 
@@ -584,6 +593,85 @@ def test_vcf_bgzf_recompresses_a_vendor_vcf_without_changing_it(tmp_path, vendor
     assert again.error is not None and "BGZF already" in again.error.message
 
 
+@needs_tools("bcftools", "bgzip", "tabix")
+@pytest.mark.skipif(sys.platform == "win32", reason="POSIX read permissions")
+def test_1993_private_staging_does_not_make_an_index_of_a_public_vcf_private(tmp_path):
+    compressed = _gvcf(tmp_path, "<*>", [])
+    source = compressed.with_suffix("")
+    source.chmod(0o600)
+    target = tmp_path / "public.vcf.gz"
+    target.write_bytes(compressed.read_bytes())
+    target.chmod(0o644)
+    subprocess.run(
+        [
+            sys.executable,
+            "-m",
+            "wgsextract_cli.main",
+            "vcf",
+            "bgzf",
+            "--input",
+            source,
+            "--output",
+            target,
+        ],
+        check=True,
+        umask=0o022,
+    )
+    assert target.stat().st_mode & 0o777 == 0o644
+    assert Path(f"{target}.tbi").stat().st_mode & 0o777 == 0o644
+
+
+@pytest.mark.parametrize("occupied", [False, True])
+def test_2109_copy_pair_publication_on_a_filesystem_without_hard_links(
+    tmp_path, monkeypatch, occupied
+):
+    def no_links(*args, **kwargs):
+        raise OSError(errno.EPERM, "Hard links are not supported")
+
+    work = tmp_path / "work"
+    work.mkdir()
+    source = work / "staged.vcf.gz"
+    index = work / "staged.vcf.gz.tbi"
+    source.write_bytes(b"finished copy")
+    index.write_bytes(b"finished index")
+    copy = tmp_path / "calls.vcf.gz"
+    sidecar = tmp_path / "calls.vcf.gz.tbi"
+    monkeypatch.setattr(os, "link", no_links)
+    if occupied:
+        copy.write_bytes(b"previous copy")
+        with pytest.raises(FileExistsError):
+            publish_new_output_set({index: sidecar, source: copy})
+        assert copy.read_bytes() == b"previous copy"
+        assert not sidecar.exists()
+    else:
+        with output_publication_scope():
+            publish_new_output_set({index: sidecar, source: copy})
+            assert copy.read_bytes() == b"finished copy"
+            assert sidecar.read_bytes() == b"finished index"
+            with pytest.raises(WGSExtractError, match="waiting for lock"):
+                with publication_lock(copy, timeout=0):
+                    pytest.fail(
+                        "Another publisher could replace the copy before the manifest."
+                    )
+        with publication_lock(copy, timeout=0):
+            assert copy.read_bytes() == b"finished copy"
+
+
+@needs_tools("bcftools", "bgzip", "tabix")
+def test_2109_library_leaves_oversized_padded_bgzf_siblings_unpaired(tmp_path):
+    person = tmp_path / "Sample"
+    person.mkdir()
+    copy = _gvcf(person, "<*>", [])
+    with copy.open("ab") as stream:
+        stream.write(BGZF_EOF * 750_000)
+    with _serve(tmp_path, [person]) as client:
+        _, library = client.request("GET", "/library?include_unlisted=1")
+        files = {file["name"]: file for p in library["people"] for file in p["files"]}
+        source = files[copy.with_suffix("").name]
+        assert "compressed_copy_id" not in source
+        assert "already exists" in source["readiness"]["index_blocker"]
+
+
 def test_vcf_index_and_unindex_reserve_the_vcfs_folder(tmp_path):
     # PR #1740 review: the index changes beside the VCF, whatever outdir says.
     vcf = tmp_path / "in" / "s.vcf.gz"
@@ -612,8 +700,8 @@ def test_vcf_index_refuses_a_short_index_name_another_vcf_shares(tmp_path):
     assert shared.read_bytes() == b"sibling's index"
 
 
-@needs_tools("bcftools", "bgzip")
-def test_vcf_bgzf_unindexed_output_drops_the_old_index(tmp_path):
+@needs_tools("bcftools", "bgzip", "tabix")
+def test_vcf_bgzf_unindexed_output_drops_the_old_index(tmp_path, caplog):
     # PR #1740 review: an index from an earlier output would describe other offsets.
     import gzip
 
@@ -629,6 +717,8 @@ def test_vcf_bgzf_unindexed_output_drops_the_old_index(tmp_path):
     Path(f"{out}.tbi").write_bytes(b"earlier index")
     result = api.vcf.bgzf(VcfBgzfParams(vcf_input=source, outdir=out.parent))
     assert [w.code for w in result.warnings] == ["vcf_bgzf_unindexed"]
+    assert "isn't sorted by position" in result.warnings[0].message
+    assert ".wgse" not in caplog.text
     assert not Path(f"{out}.tbi").exists()
     assert gzip.decompress(out.read_bytes()) == gzip.decompress(source.read_bytes())
 

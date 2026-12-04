@@ -185,34 +185,40 @@ _NO_HARD_LINK = frozenset(
 )
 
 
-def link_new_file(source: PathInput, destination: PathInput) -> None:
+def link_new_file(
+    source: PathInput, destination: PathInput, *, locked: bool = True
+) -> os.stat_result:
     """Publish a finished file from the temporary work as ``destination``
     only if no file has that name: FileExistsError otherwise. A hard link on
     one volume; across volumes a copy beside ``destination``, then a link. On
-    a volume without hard links, the copy is renamed into place instead."""
+    a volume without hard links, the copy is renamed into place instead.
+    Returns the published identity before releasing its lock. With
+    ``locked=False`` the caller must already hold the publication lock."""
     final = Path(destination)
     # Every link or rename into ``final`` holds its publication lock (copies
     # happen outside it), so another run's link or locked replacement can't
     # land between a fallback's existence check and its rename.
-    with _publishing(final):
+    with _publishing(final, locked):
         try:
             os.link(source, final)
-            return
         except OSError as error:
             if error.errno != errno.EXDEV and error.errno not in _NO_HARD_LINK:
                 raise
             linkable = error.errno == errno.EXDEV
+        else:
+            return final.lstat()
     staged = final.with_name(f".{final.name}.{uuid.uuid4().hex}.partial")
     try:
         shutil.copy2(source, staged)
-        with _publishing(final):
+        with _publishing(final, locked):
             if linkable:
                 try:
                     os.link(staged, final)
-                    return
                 except OSError as error:
                     if error.errno not in _NO_HARD_LINK:
                         raise
+                else:
+                    return final.lstat()
             # Without hard links nothing both checks that a name is free and
             # fills it with a complete file in one step (macOS's RENAME_EXCL
             # is unsupported on exFAT too). Under the lock, WGS Extract runs
@@ -225,6 +231,7 @@ def link_new_file(source: PathInput, destination: PathInput) -> None:
                     errno.EEXIST, os.strerror(errno.EEXIST), str(final)
                 )
             os.rename(staged, final)
+            return final.lstat()
     finally:
         staged.unlink(missing_ok=True)
 

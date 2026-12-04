@@ -40,6 +40,7 @@ from wgsextract_cli.core.utils import UsageError, WGSExtractError
 from wgsextract_cli.core.variant_files import is_vcf_path, match_chromosome_name
 from wgsextract_cli.core.variant_integrity import variant_end_problem
 from wgsextract_cli.core.vcf_headers import AssemblyEvidence
+from wgsextract_cli.core.vcf_repair import probe_vcf_header
 
 from .index_access import index_access_problem
 from .library_variant_facts import VariantVerdicts
@@ -218,7 +219,14 @@ def _check_one(
 ) -> tuple[list[Diagnostic], str | None, dict[str, int]]:
     rows: list[Diagnostic] = []
     alignment = kind in {"bam", "cram"}
-    header = read_cram_header(path) if kind == "cram" else read_header(path, kind)
+    probe = probe_vcf_header(path) if kind == "vcf" else None
+    header = (
+        probe.text
+        if probe
+        else read_cram_header(path)
+        if kind == "cram"
+        else read_header(path, kind)
+    )
     if alignment:
         valid = _quickcheck(path) if guard.allows(path) else None
         if valid is False:
@@ -262,7 +270,8 @@ def _check_one(
                 diagnostic(
                     "variant_header_unreadable",
                     field,
-                    "The VCF or BCF header could not be read.",
+                    (probe.problem if probe else None)
+                    or "The VCF or BCF header could not be read.",
                     path=path,
                     severity="error",
                 )

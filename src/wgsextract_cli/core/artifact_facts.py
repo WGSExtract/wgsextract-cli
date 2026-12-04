@@ -98,13 +98,17 @@ def _text_header(path: Path, limit: int) -> str | None:
             return _header_lines(stream, limit)
 
 
+class HeaderLimit(ValueError):
+    """The bounded header read ran out of budget."""
+
+
 def _header_lines(stream: io.TextIOWrapper, limit: int) -> str | None:
     lines: list[str] = []
     size = 0
     while line := stream.readline(limit - size + 1):
         size += len(line)
         if size > limit:
-            return None
+            raise HeaderLimit
         if not line.startswith("#"):
             break
         lines.append(line)

@@ -1,7 +1,6 @@
 import argparse
 import logging
 import os
-import shutil
 import subprocess
 import tempfile
 import zipfile
@@ -101,6 +100,8 @@ def run_index(params: RefIndexParams) -> None:
 
 
 def _index_reference(ref: str, aligner: str, download: bool) -> None:
+    from wgsextract_cli.core.fasta_index import build_fasta_indexes
+
     verify_paths_exist({"--ref": ref})
     verify_if_recorded(Path(ref))
 
@@ -111,7 +112,7 @@ def _index_reference(ref: str, aligner: str, download: bool) -> None:
     before = file_snapshot(ref_dir, prefix=prefix, recursive=False)
     try:
         logging.info("Indexing FASTA with samtools faidx...")
-        run_command(["samtools", "faidx", ref])
+        build_fasta_indexes(ref)
 
         out_dict = reference_dict_path(ref)
         logging.info(LOG_MESSAGES["ref_creating_dict"].format(path=out_dict))
@@ -180,6 +181,9 @@ def run_count_ns(params: RefCountNsParams) -> None:
 def _check_fasta_index(ref: str) -> dict[str, int]:
     """Index the FASTA into a temporary .fai (and .gzi) and compare them with the
     existing ones, which are written if missing. Returns the contig lengths."""
+    from wgsextract_cli.core.atomic_output import publish_new_output_set
+    from wgsextract_cli.core.sidecar_permissions import apply_source_read_mode
+
     sidecars = {".fai": "--fai-idx"} | (
         {".gzi": "--gzi-idx"} if ref.endswith(".gz") else {}
     )
@@ -194,17 +198,21 @@ def _check_fasta_index(ref: str) -> dict[str, int]:
             run_command([*cmd, ref], capture_output=True)
         except (OSError, subprocess.SubprocessError) as e:
             raise WGSExtractError(f"Samtools faidx check failed: {e}") from e
+        missing = {}
         for ext, new in fresh.items():
             existing = Path(ref + ext)
             if not existing.exists():
-                shutil.copyfile(new, existing)
-                current_result().add_output(existing, "reference_index")
+                apply_source_read_mode(new, ref)
+                missing[new] = existing
             elif existing.read_bytes() != new.read_bytes():
                 raise WGSExtractError(
                     f"{existing} doesn't match {Path(ref).name}: it was made for "
                     f"another version of the file. Delete it and run "
                     f"'wgsextract ref index --ref {ref}'."
                 )
+        publish_new_output_set(missing)
+        for existing in missing.values():
+            current_result().add_output(existing, "reference_index")
     lengths = read_fai_lengths(ref)
     if not lengths:
         raise WGSExtractError(f"samtools faidx did not produce {ref}.fai")

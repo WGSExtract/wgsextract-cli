@@ -95,7 +95,9 @@ def _region_input_bam(
 def _reference_contigs(ref: str) -> list[tuple[str, int]]:
     fai_path = ref + ".fai"
     if not Path(fai_path).is_file():
-        run_command(["samtools", "faidx", ref], capture_output=True)
+        from wgsextract_cli.core.fasta_index import build_fasta_indexes
+
+        build_fasta_indexes(ref)
 
     contigs = []
     with open(fai_path, encoding="utf-8") as fai:

@@ -390,6 +390,12 @@
         "variant_check_pending": {
           "type": "boolean"
         },
+        "plain_vcf": {
+          "type": "boolean"
+        },
+        "quick_compress": {
+          "type": "boolean"
+        },
         "possible_source_names": {
           "type": "array",
           "items": {
@@ -517,6 +523,9 @@
           "type": "string"
         },
         "active_job": {
+          "type": "string"
+        },
+        "compressed_copy_id": {
           "type": "string"
         }
       },

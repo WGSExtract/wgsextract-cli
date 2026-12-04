@@ -473,8 +473,21 @@ header declares. Missing facts are unknown or inapplicable. Use preflight to
 check what a specific operation needs, including a usable reference or index.
 `readiness.index_blocker` explains why an adjacent index cannot be made
 (for example, a read-only folder or a VCF that needs BGZF compression).
+`readiness.quick_compress` marks a valid plain `.vcf` of at most 16 MiB
+that can get a new `.vcf.gz` and index beside it. Contig blocks must be
+contiguous and positions must not decrease within a contig. The size limit
+keeps batch repairs short. Comparisons against an existing sibling also
+cap its compressed size, with room for BGZF block overhead. Submit `vcf/bgzf`
+with `new_copy: true` to require both outputs and refuse to replace any
+existing file. The successful job records the original as the copy's source.
+`compressed_copy_id` points to a visible sibling in the same Library group
+whose BGZF contents match the original. Next groups them in one row. If the sibling needs
+an index, the index is offered instead of another copy.
+New indexes and compressed copies inherit the source's read bits, subject
+to the process umask. They never add group or other write access.
 `readiness.variant_problem` explains unusable VCF input. The Library only
-checks the BGZF terminator. `readiness.variant_check_pending` means that
+checks the bounded VCF header (up to 16 MiB) and BGZF terminator.
+`readiness.variant_check_pending` means that
 review or `/v1/estimate` can run a bounded local scan of the final VCF record.
 The server stores that verdict in its private Library state and reuses it
 only while the file stamp and diagnostic rules match. The Library skips this

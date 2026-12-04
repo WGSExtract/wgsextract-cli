@@ -279,7 +279,9 @@ def plain_reference(
     ):
         if not Path(sibling + ".fai").is_file():
             try:
-                run_command(["samtools", "faidx", sibling], capture_output=True)
+                from wgsextract_cli.core.fasta_index import build_fasta_indexes
+
+                build_fasta_indexes(sibling)
             except (OSError, subprocess.SubprocessError) as e:
                 logging.debug(f"Could not index {sibling} in place: {e}")
         if Path(sibling + ".fai").is_file():
