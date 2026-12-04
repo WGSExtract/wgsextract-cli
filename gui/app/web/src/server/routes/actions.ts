@@ -55,9 +55,11 @@ export function actionRoutes(context: RequestHandlerContext, resultPaths: Result
                             await runActionPreferringServer(action, actionContext, signal, bundleRoot, context.runProcess, context.jobServer, async (event: ActionEvent) => {
                                 if (runID && event.type === "start") {
                                     active.stop ??= () => stop.abort();
-                                    await emit(event);
+                                    await emit({ ...event, historyJobID: job.id });
                                     return emit({ type: "stop-available" });
                                 }
+                                // The run's saved Run history entry, so deleting the job from the Jobs list removes both.
+                                if (event.type === "start") return emit({ ...event, historyJobID: job.id });
                                 if (event.type !== "complete") return emit(event);
                                 completed = true;
                                 const historyCardID = await rememberJob(bundleRoot, job, signal.aborted && event.result.exitCode == null ? "unknown" : event.result, manifest, liveCards);

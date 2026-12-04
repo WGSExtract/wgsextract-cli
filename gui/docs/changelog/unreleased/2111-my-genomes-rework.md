@@ -12,6 +12,10 @@
   of a name, a file extension, or a tag such as "missing" ([#2111](https://github.com/WGSExtract/wgsextract-cli/pull/2111)).
 - The DNA-test files page is now Generate Microarray files
   ([#2111](https://github.com/WGSExtract/wgsextract-cli/pull/2111)).
+- The Jobs list has a checkbox on each job, one in its header to check them
+  all, and a Delete button below that takes the checked jobs off the list
+  (their output files are kept). The Actions column shows only while a job
+  can be stopped ([#2111](https://github.com/WGSExtract/wgsextract-cli/pull/2111)).
 
 ## Fixed
 

@@ -105,10 +105,14 @@
 "app.jobs.column.job" = "Tâche"  # i18n-source-hash:30c8cb83
 "app.jobs.column.started" = "Démarrée"  # i18n-source-hash:faa9e7e7
 "app.jobs.column.status" = "État"  # i18n-source-hash:bae7d5be
+"app.jobs.delete.action" = "Supprimer"  # i18n-source-hash:f6fdbe48
+"app.jobs.delete.disabled" = "Cochez d’abord des tâches dans la liste."  # i18n-source-hash:caabd364
+"app.jobs.delete.tooltip" = "Retirer les tâches cochées de la liste. Leurs fichiers de sortie sont conservés."  # i18n-source-hash:f365c452
 "app.jobs.empty" = "Aucune tâche à afficher pour le moment."  # i18n-source-hash:93beeadb
 "app.jobs.history" = "Historique des tâches"  # i18n-source-hash:476489cf
 "app.jobs.history.cardUnavailable" = "La carte de résultat de cette tâche n’est plus disponible."  # i18n-source-hash:0504c857
 "app.jobs.messages" = "Messages"  # i18n-ignore
+"app.jobs.selectAll.label" = "Cocher toutes les tâches listées"  # i18n-source-hash:5cd6e490
 "app.jobs.status.cancelled" = "Annulée"  # i18n-source-hash:a1bf92ef
 "app.jobs.status.failed" = "Échouée"  # i18n-source-hash:09fef5d8
 "app.jobs.status.queued" = "En attente"  # i18n-source-hash:6a599877

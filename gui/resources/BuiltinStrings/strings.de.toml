@@ -105,10 +105,14 @@
 "app.jobs.column.job" = "Auftrag"  # i18n-source-hash:30c8cb83
 "app.jobs.column.started" = "Gestartet"  # i18n-source-hash:faa9e7e7
 "app.jobs.column.status" = "Status"  # i18n-ignore
+"app.jobs.delete.action" = "Löschen"  # i18n-source-hash:f6fdbe48
+"app.jobs.delete.disabled" = "Zuerst Aufträge in der Liste markieren."  # i18n-source-hash:caabd364
+"app.jobs.delete.tooltip" = "Die markierten Aufträge aus der Liste entfernen. Ihre Ausgabedateien bleiben erhalten."  # i18n-source-hash:f365c452
 "app.jobs.empty" = "Noch keine Aufträge vorhanden."  # i18n-source-hash:93beeadb
 "app.jobs.history" = "Auftragsverlauf"  # i18n-source-hash:476489cf
 "app.jobs.history.cardUnavailable" = "Die Ergebniskarte für diesen Lauf ist nicht mehr verfügbar."  # i18n-source-hash:0504c857
 "app.jobs.messages" = "Meldungen"  # i18n-source-hash:f1702b46
+"app.jobs.selectAll.label" = "Alle aufgeführten Aufträge markieren"  # i18n-source-hash:5cd6e490
 "app.jobs.status.cancelled" = "Abgebrochen"  # i18n-source-hash:a1bf92ef
 "app.jobs.status.failed" = "Fehlgeschlagen"  # i18n-source-hash:09fef5d8
 "app.jobs.status.queued" = "In Warteschlange"  # i18n-source-hash:6a599877
