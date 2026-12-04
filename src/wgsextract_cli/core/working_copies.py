@@ -15,7 +15,7 @@ import uuid
 from collections.abc import Iterator, Sequence
 from contextlib import ExitStack, contextmanager
 from contextvars import ContextVar
-from dataclasses import asdict, dataclass, replace
+from dataclasses import asdict, dataclass, field, replace
 from pathlib import Path
 from typing import Literal, TypedDict
 
@@ -28,6 +28,7 @@ from wgsextract_cli.core.operation_signals import checkpoint, report
 from wgsextract_cli.core.paths import absolute_path, expand_path
 from wgsextract_cli.core.remote_input import is_url
 from wgsextract_cli.core.result_files import fingerprint
+from wgsextract_cli.core.runtime import app_data_root
 from wgsextract_cli.core.settings_schema import StorageSettings
 from wgsextract_cli.core.utils import WGSExtractError
 
@@ -242,10 +243,20 @@ class _Bundle:
 
 
 @dataclass
+class _Claims:
+    in_flight: int = 0
+    reservations: dict[str, int] = field(default_factory=dict)
+
+    def include(self, other: _Claims) -> None:
+        self.in_flight += other.in_flight
+        for job, reserved in other.reservations.items():
+            self.reservations[job] = max(self.reservations.get(job, 0), reserved)
+
+
+@dataclass
 class _Contents:
     entries: list[WorkingCopy]
-    in_flight: int
-    reservations: dict[str, int]
+    claims: _Claims
 
 
 class _AdmissionRefused(Exception):
@@ -283,6 +294,62 @@ class WorkingCopyCache:
 
     def _entry(self, key: str) -> Path:
         return self.root / key
+
+    @contextmanager
+    def _admission(self, *, create: bool) -> Iterator[_Claims | None]:
+        if not create and not self.root.exists():
+            yield None
+            return
+        _private_directory(self.root)
+        info = self.root.stat()
+        # Use per-user state independent of the checkout and configured state/temp.
+        registry = app_data_root() / "state" / "working-copy-reservations-v1"
+        _private_directory(registry)
+        volume = registry / str(info.st_dev)  # Volume serial on Windows.
+        with exclusive_lock(volume, checkpoint=checkpoint):
+            try:
+                document = json.loads(volume.read_bytes())
+            except FileNotFoundError:
+                document = []
+            if not isinstance(document, list):
+                raise ValueError("Invalid working-copy reservation registry")
+            active = {self.root}
+            claims = _Claims()
+            # Always take the volume lock first, then at most one cache lock.
+            # Without the volume lock other operations can only reduce claims.
+            for name in document:
+                if not isinstance(name, str):
+                    raise ValueError("Invalid working-copy reservation root")
+                root = Path(name)
+                if not root.is_absolute() or root.name != self.root.name:
+                    raise ValueError("Invalid working-copy reservation root")
+                if root in active:
+                    continue
+                try:
+                    peer_info = root.stat()
+                except FileNotFoundError:
+                    continue
+                if peer_info.st_dev != info.st_dev or (
+                    info.st_ino and peer_info.st_ino == info.st_ino
+                ):
+                    continue
+                peer = WorkingCopyCache(root.parent, self.policy)
+                with peer._locked(create=False, cancel=True) as exists:
+                    if exists:
+                        peer_claims = peer._contents().claims
+                        if peer_claims.reservations:
+                            active.add(root)
+                            claims.include(peer_claims)
+            with self._locked(create=create, cancel=True) as exists:
+                if not exists:
+                    yield None
+                    return
+                # Publish the root before it can create a pin. Kernel pin locks
+                # are the source of truth even if the process dies mid-copy.
+                roots = sorted(map(str, active))
+                if roots != document:
+                    atomic_write(volume, json.dumps(roots).encode())
+                yield claims
 
     def _partial(self, key: str) -> Path:
         return self.root / f"{key}.partial"
@@ -330,8 +397,7 @@ class WorkingCopyCache:
 
     def _contents(self) -> _Contents:
         entries = []
-        in_flight = 0
-        reservations: dict[str, int] = {}
+        claims = _Claims()
         keys = {
             entry.name.partition(".")[0]
             for entry in self.root.iterdir()
@@ -339,12 +405,11 @@ class WorkingCopyCache:
         }
         for key in keys:
             pins = self._pin_state(key)
-            for job, reserved in pins.items():
-                reservations[job] = max(reservations.get(job, 0), reserved)
+            claims.include(_Claims(reservations=pins))
             partial, entry = self._partial(key), self._entry(key)
             if _regular_directory(partial):
                 if pins:
-                    in_flight += self._read(partial)[1]
+                    claims.in_flight += self._read(partial)[1]
                 else:
                     self._remove(key, partial)
             if _regular_directory(entry):
@@ -357,7 +422,7 @@ class WorkingCopyCache:
                     entries.append(WorkingCopy(key, source, size, last, bool(pins)))
             elif not pins:
                 self._remove(key, entry)
-        return _Contents(entries, in_flight, reservations)
+        return _Contents(entries, claims)
 
     @staticmethod
     def _read(path: Path) -> tuple[str, int, float]:
@@ -380,22 +445,27 @@ class WorkingCopyCache:
         reserve: int = 0,
         headroom: int = 0,
         job: str | None = None,
+        volume_claims: _Claims | None = None,
         replace_source: str = "",
     ) -> tuple[list[WorkingCopy], bool]:
         contents = contents if contents is not None else self._contents()
         entries = contents.entries
         total = (
-            sum(entry.size_bytes for entry in entries) + contents.in_flight + incoming
+            sum(entry.size_bytes for entry in entries)
+            + contents.claims.in_flight
+            + incoming
         )
         now = time.time()
         cap = self.policy.working_copy_max_size * _GIB
         needed = 0
         if job is not None:
+            claims = volume_claims if volume_claims is not None else _Claims()
+            claims.include(contents.claims)
             needed = (
                 incoming
-                + contents.in_flight
-                + sum(contents.reservations.values())
-                + max(0, reserve - contents.reservations.get(job, 0))
+                + claims.in_flight
+                + sum(claims.reservations.values())
+                + max(0, reserve - claims.reservations.get(job, 0))
                 + headroom
             )
         free = shutil.disk_usage(self.root).free if needed else 0
@@ -494,8 +564,8 @@ class WorkingCopyCache:
         with ExitStack() as pin:
             started = time.monotonic()
             while True:
-                with self._locked(create=allow_create, cancel=True) as exists:
-                    if not exists:
+                with self._admission(create=allow_create) as volume_claims:
+                    if volume_claims is None:
                         return None
                     contents = self._contents()
                     if not _regular_directory(partial):
@@ -524,6 +594,7 @@ class WorkingCopyCache:
                             reserve=reserve,
                             headroom=headroom,
                             job=job,
+                            volume_claims=volume_claims,
                         )
                         if not fits:
                             raise _AdmissionRefused
@@ -604,8 +675,7 @@ def _copy(source: Path, target: Path, identity: Identity) -> None:
         raise OSError("Working copy verification failed")
 
 
-def _reserve(base: Path, needs: DiskNeeds) -> int | None:
-    device = existing_ancestor(base).stat().st_dev
+def _reserve(device: int, needs: DiskNeeds) -> int | None:
     total = 0
     for path, size in needs:
         if existing_ancestor(absolute_path(path)).stat().st_dev == device:
@@ -655,21 +725,21 @@ def working_path(
             cache = WorkingCopyCache(base, policy)
             if not allow_create and not cache.root.is_dir():
                 continue
-            device = existing_ancestor(base).stat().st_dev
+            device = existing_ancestor(cache.root).stat().st_dev
             if (
                 device in devices
                 or device in refused_devices
                 or drive_speed(base) != "fast"
             ):
                 continue
-            reserve = _reserve(base, disk)
+            reserve = _reserve(device, disk)
             if reserve is not None:
                 try:
                     acquired = cache.acquire(
                         stack, files, reserve, allow_create=allow_create
                     )
                 except _AdmissionRefused:
-                    # A second cache on this volume cannot see the first's pins.
+                    # Preserve the volume-wide refusal rather than retrying fallback.
                     refused_devices.add(device)
                     continue
                 if acquired is not None:

@@ -16,6 +16,7 @@ class Volumes:
     def __init__(self, monkeypatch: pytest.MonkeyPatch) -> None:
         self.free: dict[Path, float] = {}
         self.sizes: dict[Path, int] = {}
+        self.devices: dict[Path, int] = {}
         real_stat, real_usage = Path.stat, shutil.disk_usage
 
         def stat(path: Path, *, follow_symlinks: bool = True) -> os.stat_result:
@@ -25,7 +26,9 @@ class Volumes:
                 return result
             fields = list(result)
             if volume is not None:
-                fields[2] = result.st_dev + 1 + list(self.free).index(volume)
+                fields[2] = self.devices.get(
+                    volume, result.st_dev + 1 + list(self.free).index(volume)
+                )
             if size is not None:
                 fields[6] = size
             extra = (

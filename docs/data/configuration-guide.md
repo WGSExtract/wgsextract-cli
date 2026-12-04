@@ -183,9 +183,12 @@ read; `never` reads the original. The cache does not copy to the same
 volume or an unidentified destination. Auto creation needs room for the
 copy and the job's estimated temporary and output files on the SSD, with
 at least 1 GiB or another 10% of that demand free, whichever is greater.
-The job estimate is counted once even when both reads and reference are
-cached. A new copy that cannot fit does not displace usable idle copies or
-bypass the refusal through a different cache on the same volume.
+Jobs under the same account share space accounting across cache directories
+on the same volume. Admission includes other jobs' temporary and output
+estimates and copies still in progress. A job's estimate is counted once even
+when both reads and reference are cached. Only idle copies in the chosen
+cache can be evicted to make room. A new copy that cannot fit does not displace
+usable idle copies or bypass the refusal through another cache on that volume.
 bcftools reads the original alignment when its read groups lack a stable
 sample name, so path-derived sample IDs and ploidy selection do not change.
 Without an explicit directory, the CLI tries `temp_directory`, then `temp/`
@@ -202,7 +205,8 @@ An unchanged, verified copy can be reused by concurrent jobs. Active copies
 cannot be removed. Idle copies are dropped oldest-first under space pressure
 or after the idle limit. The HTTP server checks once a minute; without a
 running server, the next cache use performs cleanup. Interrupted copies
-are discarded when the cache is next checked. See the [local server's
+are discarded when the cache is next checked, including during admission to
+another cache on the same volume. See the [local server's
 working-copy routes](../server.md#working-copies) to list or remove idle copies.
 
 BWA/bwa-mem2 indexes require all nonempty index files, build under an exclusive
