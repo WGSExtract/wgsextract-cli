@@ -1,17 +1,18 @@
 <script lang="ts">
-  import { outputParent, type Conversion, type ConversionParameters } from "./convert.ts";
+  import type { Conversion, ConversionParameters } from "./convert.ts";
   import {
-    conversionJobParams, isActive, makeJobId, readConversionStatus, runKey, statusText, submitConversion,
+    isActive, readConversionStatus, runKey, statusText, submitConversion,
     type ConvertSubmission, type JobStatus,
   } from "./convert-jobs.ts";
   import { jobLink, offersOperation, RequestError } from "./operations.ts";
   import Preflight from "./Preflight.svelte";
-  import { usePreflight } from "./preflight.svelte.ts";
+  import EstimateSummary from "./EstimateSummary.svelte";
+  import type { Preflight as EstimateCheck } from "./preflight.svelte.ts";
 
-  let { input, op, params, submissions, trackConversion, followUpLocked }: {
+  let { input, op, format, params, submissions, trackConversion, followUpLocked, preflight, nextId, rotateId }: {
     input: string; op: Conversion; params?: ConversionParameters; submissions: Map<string, ConvertSubmission>;
     trackConversion: (key: string, id: string, status?: JobStatus) => void;
-    followUpLocked: boolean;
+    followUpLocked: boolean; format: string; preflight: EstimateCheck; nextId: string; rotateId: () => void;
   } = $props();
   let available = $state<"checking" | "ready" | "missing" | "error">();
   let check = $state(0);
@@ -24,9 +25,6 @@
   const jobStatus = $derived(submission?.state === "submitted" ? submission.status : undefined);
   const active = $derived(Boolean(jobId) && isActive(jobStatus));
   const locked = $derived(followUpLocked || active || submission?.state === "pending" || submission?.state === "uncertain");
-  let nextId = $state(makeJobId());
-  const preflight = usePreflight(() => op, () =>
-    available === "ready" && params && !locked ? conversionJobParams(op, params, nextId) : undefined);
 
   $effect(() => {
     const operation = op;
@@ -60,7 +58,7 @@
   function start() {
     if (params && available === "ready" && !locked && preflight.ready) {
       const id = nextId;
-      nextId = makeJobId();
+      rotateId();
       void submit(id, params);
     }
   }
@@ -92,28 +90,10 @@
   }
 </script>
 
-<div class="guided-action sticky-actions">
-  <div>
-    <strong>Converting keeps the original</strong>
-    {#if !locked}<Preflight check={preflight} destination={params?.outdir ?? outputParent(input)} />{/if}
-  </div>
+{#if submission?.state === "uncertain" || submission?.state === "rejected" || (submission?.state === "submitted" && submission.statusUnavailable)}
   <div class="convert-run">
-    <button class="primary" type="button" disabled={!params || locked || available !== "ready" || !preflight.ready} onclick={start}>
-      {submission?.state === "pending" ? "Starting…" : "Convert"}
-    </button>
-  {#if jobId}
-    <p role="status">{statusText(jobStatus)} · <a href={jobLink(jobId)}>View job</a></p>
-  {/if}
   {#if jobId && submission?.state === "submitted" && submission.statusUnavailable}
     <p>Couldn’t refresh the job status. <button type="button" onclick={() => trackConversion(key, jobId, jobStatus)}>Refresh status</button></p>
-  {/if}
-  {#if available === "checking"}
-    <p role="status">Checking availability…</p>
-  {:else if available === "missing"}
-    <p role="status">This conversion isn’t available in this preview or on this server.</p>
-  {:else if available === "error"}
-    <p role="alert">Couldn’t check whether this conversion is available.</p>
-    <button type="button" onclick={() => { check += 1; }}>Try again</button>
   {/if}
   {#if submission?.state === "uncertain"}
     <p role="alert">Couldn’t confirm the submission. Check whether the server received it.</p>
@@ -134,7 +114,31 @@
     {/if}
   {/if}
   </div>
-</div>
+{/if}
+<section class="guided-action sticky-actions" aria-label="Conversion action">
+  <div class="guided-action-copy">
+    <strong>{format} · Original kept</strong>
+    <EstimateSummary check={preflight} />
+    <small>New run folder under <code>{params?.outdir ?? "WGSEv6"}</code>{params?.outdir ? "" : " next to the source file"}</small>
+    {#if jobId}<small role="status">{statusText(jobStatus)} · <a href={jobLink(jobId)}>View job</a></small>{/if}
+    {#if available === "checking"}
+      <small role="status">Checking availability…</small>
+    {:else if available === "missing"}
+      <small role="status">This conversion isn’t available in this preview or on this server.</small>
+    {:else if available === "error"}
+      <small role="alert">Couldn’t check whether this conversion is available.</small>
+      <button class="ui-button" data-size="small" type="button" onclick={() => { check += 1; }}>Try again</button>
+    {:else if followUpLocked}
+      <small role="status">Finish checking the previous conversion before starting another.</small>
+    {:else if !locked && available === "ready"}
+      {#if params}<Preflight check={preflight} {op} compact />
+      {:else}<small>Check the paths and settings in More options.</small>{/if}
+    {/if}
+  </div>
+  <button class="ui-button" data-kind="primary" type="button" disabled={!params || locked || available !== "ready" || !preflight.ready} onclick={start}>
+    {submission?.state === "pending" ? "Starting…" : "Convert"}
+  </button>
+</section>
 
 <style>
   .convert-run p { margin: 4px 0 0; font-size: 13px; }

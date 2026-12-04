@@ -3,7 +3,6 @@ import { moveOp, type FollowUpOp } from "./verification.ts";
 
 export const verificationText = {
   keep: "Keep it",
-  keepBoth: "You’ll have both files. After conversion you can check the new file against the original. Every alignment record is checked, and nothing moves until you say so.",
   ineligible: {
     "bam/sort": "Sorting rewrites the BAM. Only a verified whole BAM ↔ CRAM conversion can replace its original.",
     "bam/unalign": "FASTQ doesn’t keep alignments or read groups, so it can’t replace the original.",

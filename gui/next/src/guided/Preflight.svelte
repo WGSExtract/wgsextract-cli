@@ -1,42 +1,55 @@
 <script lang="ts">
-  import { estimatedBytes, estimatedTime, type Preflight } from "./preflight.svelte.ts";
+  import { estimatedBytes, type Preflight } from "./preflight.svelte.ts";
+  import { repairTarget } from "../tools/context.ts";
+  import EstimateSummary from "./EstimateSummary.svelte";
 
-  let { check, destination }: { check: Preflight; destination?: string } = $props();
+  let { check, op, compact = false }: { check: Preflight; op?: string; compact?: boolean } = $props();
   const outcome = $derived(check.current);
 </script>
 
-<div class="preflight">
+{#snippet recheck()}
+  <button class="ui-button" data-size="small" type="button" onclick={check.recheck}>Recheck estimate</button>
+{/snippet}
+
+<div class="preflight" class:compact>
   {#if outcome?.state === "checking"}
     <small role="status">Checking local inputs and disk space…</small>
   {:else if outcome?.state === "unavailable"}
     <small role="status">Offline estimate unavailable.</small>
-    <button class="guided-button" type="button" onclick={check.recheck}>Recheck estimate</button>
+    {@render recheck()}
   {:else if outcome?.state === "rejected"}
     <small role="alert">{outcome.message}</small>
-    <button class="guided-button" type="button" onclick={check.recheck}>Recheck estimate</button>
+    {@render recheck()}
   {:else if outcome?.state === "checked"}
     {@const estimate = outcome.estimate}
-    <small role="status">
-      Output: <strong>{estimatedBytes(estimate.output_bytes)}</strong> ·
-      Temporary space: <strong>{estimatedBytes(estimate.temp_bytes)}</strong> ·
-      Time: <strong>{estimatedTime(estimate.wall_time_class)}</strong>
-    </small>
-    {#if destination}<small>Save under <code>{destination}</code></small>{/if}
-    {#each estimate.disk ?? [] as disk (disk)}
-      <small title={disk.paths.join("\n")}>Disk: {estimatedBytes(disk.available_bytes)} available · {estimatedBytes(disk.estimated_bytes)} needed</small>
-    {/each}
+    {#if !compact}<EstimateSummary {check} />{/if}
+    <div class="space-check">
+      {#each estimate.disk ?? [] as disk (disk)}
+        <small title={disk.paths.join("\n")}>Disk: {estimatedBytes(disk.available_bytes)} available · {estimatedBytes(disk.estimated_bytes)} needed</small>
+      {/each}
+      {#if compact && !estimate.disk?.length}<small>Disk space available: Unknown</small>{/if}
+      {@render recheck()}
+    </div>
     {#if estimate.diagnostics.length}
-      <ul>
+      <!-- svelte-ignore a11y_no_noninteractive_tabindex (Keyboard users can scroll longer diagnostics.) -->
+      <ul class:bounded={compact && estimate.diagnostics.length > 3} tabindex={compact && estimate.diagnostics.length > 3 ? 0 : undefined}
+        aria-label="Check results">
         {#each estimate.diagnostics as item (item)}
-          <li>{item.message}</li>
+          {@const repair = op ? repairTarget(item, op) : undefined}
+          <li>{item.message} {#if repair}<a href={repair.href} onclick={repair.remember}>{repair.label}</a>{/if}</li>
         {/each}
       </ul>
+    {:else if !estimate.ready}
+      <small role="status">Check the local inputs before starting.</small>
     {/if}
-    <button class="guided-button" type="button" onclick={check.recheck}>Recheck estimate</button>
   {/if}
 </div>
 
 <style>
   .preflight { display: grid; justify-items: start; gap: 4px; min-width: 0; overflow-wrap: anywhere; }
+  .space-check { display: grid; justify-items: start; gap: 4px; }
+  .compact .space-check { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 10px; }
   ul { padding-inline-start: 20px; margin: 0; font-size: 13px; }
+  .compact ul { padding-inline-start: 16px; }
+  .bounded { max-block-size: min(20vh, 7rem); overflow: auto; overscroll-behavior: contain; }
 </style>
