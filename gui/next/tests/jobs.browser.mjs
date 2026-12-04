@@ -643,7 +643,7 @@ test("An uncertain rerun can be unlocked only after a fresh Jobs snapshot", { ti
 
 async function verifyJobsWorkflow(page, url, mutations) {
   const downloads = page.getByRole("region", { name: "Downloads", exact: true });
-  await downloads.getByText("512 byte of 1 kB transferred", { exact: false }).waitFor();
+  await downloads.getByText("512 bytes of 1 kB transferred", { exact: false }).waitFor();
   await downloads.getByRole("button", { name: "Stop job…" }).click();
   await page.getByRole("dialog").getByText(/partial download can be reused/).waitFor();
   await page.keyboard.press("Escape");
