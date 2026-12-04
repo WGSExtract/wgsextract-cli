@@ -581,7 +581,7 @@ def fail_from_exception(
     )
 
     if isinstance(error, UsageError):
-        result.fail("usage", str(error), EXIT_USAGE)
+        result.fail("usage", str(error), EXIT_USAGE, code=getattr(error, "code", None))
         _log_error(result, str(error))
     elif isinstance(error, MissingDependencyError):
         result.fail("missing_dependency", str(error), EXIT_MISSING_DEPENDENCY)

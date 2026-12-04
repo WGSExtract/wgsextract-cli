@@ -21,7 +21,7 @@ const librarySuggest = "/v1/library/suggest";
 const reads = new Set([
     "/v1/ops", "/v1/system", "/v1/library", "/v1/disks", "/v1/browse", "/v1/jobs", "/v1/manifest",
 ]);
-const posts = new Set(["/v1/estimate", "/v1/library/register", librarySuggest]);
+const posts = new Set(["/v1/estimate", "/v1/jobs/analysis-batch", "/v1/library/register", librarySuggest]);
 const verifyConversion = "/v1/ops/bam/verify-conversion";
 const removeSource = "/v1/ops/bam/remove-source";
 const responseTypes = new Set(["application/json", "text/event-stream", "text/plain"]);
@@ -67,7 +67,7 @@ export async function serveJobServerBridge(
     response.once("close", disconnect);
     try {
         const parameters = method === "POST" ? requestObject(await readJSONBody(request, context.maxBodyBytes, preserveJSONNumber)) : undefined;
-        // New submissions and sample transfers stay offline.
+        // New submissions stay offline; the CLI's batch endpoint also enforces this for each member.
         const body = parameters && JSON.stringify(operation.test(url.pathname) ? { ...parameters, network: "off" } : parameters);
         if (controller.signal.aborted) return;
         await withCurrentWorkspace(context, async () => {

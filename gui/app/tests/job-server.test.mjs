@@ -1,9 +1,9 @@
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import { once } from "node:events";
 import { createServer } from "node:http";
-import { mkdir, mkdtemp, readFile, rm, stat, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, rm, stat, utimes, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import test from "node:test";
@@ -14,6 +14,7 @@ const { createJobServer } = await import("../dist/web/src/server/job-server.js")
 const { runActionPreferringServer } = await import("../dist/web/src/server/job-server-action.js");
 const { startJob } = await import("../dist/web/src/server/job-server-client.js");
 const { reviewReferenceDownload } = await import("../dist/web/src/server/routes/reference-download.js");
+const { currentJobResult } = await import("../dist/web/src/server/routes/batch-result-current.js");
 const { appSettingsPath } = await import("../dist/web/src/server/workspace-location.js");
 const { createReferenceFolders, referenceFolders } = await import("../dist/web/src/server/reference-folders.js");
 
@@ -75,10 +76,15 @@ test("first public download needs current desktop consent for the exact selectio
   const launches = [];
   const server = createServer(async (request, response) => {
     assert.equal(request.headers.authorization, "Bearer fixture");
-    assert.equal(request.url, "/v1/downloads");
     let data = "";
     for await (const chunk of request) data += chunk;
     const params = JSON.parse(data);
+    if (request.url === "/v1/ops/ref/ancestry") {
+      launches.push(params);
+      response.writeHead(202).end(JSON.stringify({ id: request.headers["x-wgse-job-id"], status: "queued" }));
+      return;
+    }
+    assert.equal(request.url, "/v1/downloads");
     if (request.headers["x-wgse-job-id"]) {
       launches.push(params);
       response.writeHead(202).end(JSON.stringify({ id: request.headers["x-wgse-job-id"] }));
@@ -117,6 +123,62 @@ test("first public download needs current desktop consent for the exact selectio
   assert.equal(launches[0].allow_large_download, true);
   assert.ok((await review({ approval: fresh.approval })).consent.approval);
   assert.equal(launches.length, 1);
+  const file = (folder) => ({ installed: false, file: path.join(root, folder, "ancestry", "wgsextract-ancestry-hgdp1kg-v1.npz") });
+  const ancestry = (data, approval) => reviewReferenceDownload(address, { kind: "ancestry", id: "hgdp1kg-v1", approval }, data);
+  const parent = file("references");
+  const { consent } = await ancestry(parent);
+  assert.ok(consent.files.includes(path.basename(parent.file)));
+  assert.ok(consent.origins.includes("https://github.com"));
+  const changed = await ancestry(file("changed"), consent.approval);
+  assert.ok(changed.consent.approval);
+  assert.equal(launches.length, 1);
+  assert.equal((await ancestry(file("changed"), changed.consent.approval)).job.id, changed.consent.approval);
+  assert.deepEqual(launches[1], { ref: path.join(root, "changed"), network: "low", allow_large_download: true });
+});
+
+test("batch freshness refuses moved artifacts, changed content and files outside the allowed roots", async (t) => {
+  const root = fileURLToPath(new URL(`../../../out/gui-test/${randomUUID()}/`, import.meta.url));
+  const folder = path.join(root, "allowed");
+  await mkdir(folder, { recursive: true });
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const record = async (target, text) => {
+    await writeFile(target, text);
+    await utimes(target, 1_700_000_000, 1_700_000_000);
+    const info = await stat(target);
+    return {
+      path: target, mtime: info.mtime.toISOString(), exists: true, size_bytes: info.size,
+      fingerprint: `wgse-fp1:${createHash("sha256").update(`wgse-fp1\0${info.size}\0${text}`).digest("hex")}`,
+    };
+  };
+  const input = await record(path.join(folder, "input.bam"), "fixture");
+  const output = await record(path.join(folder, "report.tsv"), "output");
+  const fasta = await record(path.join(folder, "reference.fa"), ">1\nAAAA\n");
+  const reference = { path: fasta.path, fingerprint: fasta.fingerprint };
+  const snapshot = {
+    status: "succeeded", finished: new Date().toISOString(), params: { input: input.path },
+    result: { inputs: [input], outputs: [output], provenance: { reference } },
+  };
+  const check = () => currentJobResult(snapshot, [folder], AbortSignal.timeout(5_000));
+  assert.equal(await check(), true);
+  await record(fasta.path, ">1\nTTTT\n");
+  assert.equal(await check(), false);
+  await record(fasta.path, ">1\nAAAA\n");
+  snapshot.result.provenance.reference = { path: fasta.path };
+  assert.equal(await check(), false);
+  const outsideFasta = await record(path.join(root, "reference.fa"), ">1\nAAAA\n");
+  snapshot.result.provenance.reference = { path: outsideFasta.path, fingerprint: outsideFasta.fingerprint };
+  assert.equal(await check(), false);
+  snapshot.result.provenance.reference = reference;
+  const outside = await record(path.join(root, "outside.tsv"), "output");
+  snapshot.result.outputs = [outside];
+  assert.equal(await check(), false);
+  snapshot.result.outputs = [output];
+  await writeFile(input.path, "changed");
+  await utimes(input.path, 1_700_000_000, 1_700_000_000);
+  assert.equal(await check(), false);
+  snapshot.result.inputs = [await record(input.path, "fixture")];
+  await rm(output.path);
+  assert.equal(await check(), false);
 });
 
 // A job server speaking the protocol in devdocs/job-server.md. `slow` runs until cancelled;

@@ -31,6 +31,9 @@ export interface DnaOptions {
 }
 
 export type DnaExportOptions = Omit<DnaOptions, "input">;
+export const defaultDnaOptions: DnaExportOptions = {
+  selected: ["all", "myheritage"], chip: "myheritage_v2", strand: "", reasons: false, sample: "", reference: "",
+};
 export type DnaAttempt = { id: string; params: Parameters; options: DnaExportOptions };
 export type DnaSubmission = { options: DnaExportOptions } & (
   | ({ state: "pending" | "uncertain" | "checking" | "resend" } & DnaAttempt)

@@ -2,7 +2,7 @@ import { localPath } from "../guided/operations.ts";
 import { orderPeople, type GenomeFile, type Library, type Person } from "../library.ts";
 import { fieldType, type InputSchema } from "./schema.ts";
 
-interface SourceRule {
+export interface SourceRule {
   field: string;
   title: string;
   accepts: string;
@@ -67,6 +67,12 @@ export interface PickedSource {
   file?: GenomeFile;
   person?: Person;
 }
+export interface PeopleSourceRow {
+  person: Person;
+  files: PickedSource[];
+  reason: string;
+  warning?: string;
+}
 
 const alignment = /\.(?:bam|cram)$/i;
 const pathFormats: Record<string, RegExp> = {
@@ -100,7 +106,7 @@ function rank(entry: PickedSource) {
   return 3;
 }
 
-export function peopleFor(rule: SourceRule, library?: Library) {
+export function peopleFor(rule: SourceRule, library?: Library): PeopleSourceRow[] {
   return orderPeople((library?.people ?? []).filter(({ removed }) => !removed)).map((person) => {
     const files = person.files.flatMap((file) => librarySource(rule, file, person) ?? [])
       .sort((a, b) => rank(a) - rank(b) || a.name.localeCompare(b.name));

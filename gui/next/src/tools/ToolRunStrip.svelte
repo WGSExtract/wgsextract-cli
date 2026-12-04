@@ -2,6 +2,7 @@
   import { onMount } from "svelte";
   import { fraction, type JobsApi } from "../jobs/api.ts";
   import { duration, elapsed, jobHref, percent } from "../jobs/format.ts";
+  import { resultHeadline } from "../jobs/result-headline.ts";
   import JobLog from "../jobs/JobLog.svelte";
   import Status from "../components/Status.svelte";
   import { lookupJob, type ToolJob } from "./api.ts";
@@ -23,30 +24,13 @@
   const active = $derived(current?.status === "queued" || running || current?.status === "cancelling");
   const timeRunning = $derived(current && elapsed(current.started, current.finished ?? now));
   const measured = $derived(fraction(current?.progress));
-  const summaryOutput = $derived(headline(current) ?? output);
+  const summaryOutput = $derived(resultHeadline(current) ?? output);
   const shortReason = $derived(current?.error?.message?.split(/\r?\n/)[0].slice(0, 180) || "");
   const stopped = $derived(current?.status === "cancelled");
   const interrupted = $derived(current?.status === "interrupted");
   const savedSeconds = $derived(current?.result?.provenance?.elapsed_s);
   const finishedTime = $derived(current?.finished && timeRunning ? timeRunning
     : typeof savedSeconds === "number" && Number.isFinite(savedSeconds) && savedSeconds >= 0 ? duration(savedSeconds) : undefined);
-  const countFormat = new Intl.NumberFormat();
-
-  function headline(job?: ToolJob) {
-    if (job?.op === "info/coverage-sample" || job?.op === "info/calculate-coverage") {
-      const depth = job.result?.metrics?.ard_mapped ?? job.result?.metrics?.mean_depth;
-      if (typeof depth === "number" && Number.isFinite(depth) && depth >= 0)
-        return `${new Intl.NumberFormat(undefined, { maximumFractionDigits: 2 }).format(depth)}× mean depth`;
-    }
-    if (job?.op === "qc/relate") {
-      const { samples, pairs } = job.result?.metrics ?? {};
-      if (typeof samples === "number" && Number.isSafeInteger(samples) && samples >= 0
-        && typeof pairs === "number" && Number.isSafeInteger(pairs) && pairs >= 0) {
-        return `${countFormat.format(samples)} ${samples === 1 ? "sample" : "samples"}, ${countFormat.format(pairs)} ${pairs === 1 ? "pair" : "pairs"} compared`;
-      }
-    }
-  }
-
   async function load() {
     clearTimeout(timer);
     try {

@@ -9,7 +9,7 @@
   import { usePreflight } from "./preflight.svelte.ts";
   import { JobRequestError, type JobsApi } from "../jobs/api.ts";
   import { newJobId } from "../tools/api.ts";
-  import { acceptsDna, chips, destinations, dnaRequest, dnaSourcePath, isVcf, type DnaAttempt, type DnaExportOptions, type DnaSubmission } from "./dna-test.ts";
+  import { acceptsDna, chips, defaultDnaOptions, destinations, dnaRequest, dnaSourcePath, isVcf, type DnaAttempt, type DnaExportOptions, type DnaSubmission } from "./dna-test.ts";
   import { jobLink, localPath, offersOperation, RequestError, startOperation } from "./operations.ts";
   import "./guided.css";
 
@@ -17,11 +17,8 @@
     person?: Person; formKey: string; sources: Map<string, string>; submissions: Map<string, DnaSubmission>; api: JobsApi; demo: boolean;
   } = $props();
   const initialInput = untrack(() => sources.get(formKey) ?? "");
-  const defaults: DnaExportOptions = {
-    selected: ["all", "myheritage"], chip: "myheritage_v2", strand: "", reasons: false, sample: "", reference: "",
-  };
   let input = $state(initialInput);
-  let options = $state<DnaExportOptions>(untrack(() => savedOptions(initialInput) ?? defaults));
+  let options = $state<DnaExportOptions>(untrack(() => savedOptions(initialInput) ?? defaultDnaOptions));
   let available = $state<"checking" | "ready" | "missing" | "error">("checking");
   let checking = $state(0);
   const title = $derived(person ? `DNA-test files for ${person.name}` : "DNA-test files");

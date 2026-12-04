@@ -1,6 +1,8 @@
 <script lang="ts">
   import { onMount, tick, untrack } from "svelte";
+  import { resolveWorkspaceDisplayPath } from "../../app/shared/workspace-paths.ts";
   import BatchSheet from "./batch/BatchSheet.svelte";
+  import { analyses, currentAnalysisSource } from "./batch/analyses.ts";
   import { eligibleItems, type BatchPlan } from "./batch/plan.ts";
   import { createBatchRun } from "./batch/run.svelte.ts";
   import { SvelteMap, SvelteSet } from "svelte/reactivity";
@@ -178,8 +180,13 @@
   const jobsRoute = $derived(route === "jobs" || jobId !== undefined || statesRoute);
   const jobsApi = createJobsApi(demo, localToken);
   const jobs = createJobsStore(jobsApi);
-  const batch = createBatchRun(() => jobs.jobs, () => { void jobs.refresh(); },
-    (item) => files.some((file) => repairKey(file) === item.sourceKey));
+  const batch = createBatchRun(() => jobs.jobs, () => { void jobs.refresh(); }, (item) => {
+    if (!item.resultHref) return files.some((file) => repairKey(file) === item.sourceKey);
+    const person = people.find(({ id }) => id === item.person?.id);
+    const op = item.eligibility.kind === "eligible" && item.eligibility.op;
+    const analysis = analyses.find((recipe) => recipe.op === op);
+    return !!(person && analysis && currentAnalysisSource(analysis, person, item));
+  }, jobsApi.cancel);
   const repairFailures = new SvelteMap<string, string>();
   const repairFailure = (file: GenomeFile) => repairFailures.get(repairKey(file));
   const libraryRepairs = $derived(repairPlan(orderedPeople, unassigned, (file) =>
@@ -188,7 +195,7 @@
     const outcomes = batch.outcomes;
     untrack(() => {
       for (const { item, state, reason } of outcomes) {
-        if (state === "failed" && reason) repairFailures.set(item.sourceKey, reason);
+        if (!item.resultHref && state === "failed" && reason) repairFailures.set(item.sourceKey, reason);
       }
     });
   });
@@ -207,7 +214,12 @@
     batchOpener = undefined;
     batchSheet = undefined;
     await tick();
-    if (!batchSheet) (opener?.isConnected ? opener : main).focus({ preventScroll: true });
+    if (!batchSheet) (opener?.isConnected && !opener.matches(":disabled") ? opener : main).focus({ preventScroll: true });
+  }
+  function confirmAnalysis(plan: BatchPlan, opener: HTMLElement) {
+    if (batch.busy) return;
+    batchOpener = opener;
+    batchSheet = plan;
   }
   const historyRevision = $derived(resultRevision(jobs.snapshot));
   const rail = $derived(activeWork(jobs.disconnected ? [] : jobs.jobs.values(), people));
@@ -665,6 +677,9 @@
         {:else}
           <LibraryPage people={orderedPeople} {unassigned} {unlisted} {files} jobs={jobs.jobs} {progress} {review} {disks} {disksStale} {installed} {historyRevision}
             canAdd={canEdit} {quickFix} {batch} openViewer={installed ? openViewer : undefined}
+            confirmAnalysis={installed && canEdit ? confirmAnalysis : undefined}
+            outputRoot={desktopSettings && resolveWorkspaceDisplayPath(desktopSettings.values?.output_directory || "",
+              { users: desktopSettings.workspace, bundle: desktopSettings.bundleWorkspace })}
             unlist={canEdit ? unlist : undefined}
             restore={canEdit ? (file) => openEditor({ kind: "file", file, listed: true }) : undefined} />
         {/if}

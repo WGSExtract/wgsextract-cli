@@ -34,6 +34,7 @@ export type Inventory = {
     referenceGenomeLibrary: { available: boolean; exists?: boolean };
     genomes: LocalGenome[];
     annotations: Record<string, Record<string, Annotation>>;
+    ancestry?: Annotation;
     vepCache: { versions: string[] };
   };
   listing: { genomes: CatalogGenome[] };
@@ -43,7 +44,7 @@ export type Inventory = {
 };
 
 export type Example = { id: string; label: string; type: string; size: string; files: number };
-export type DownloadSelection = { kind: "reference" | "example"; id: string; label: string };
+export type DownloadSelection = { kind: "reference" | "example" | "ancestry"; id: string; label: string };
 
 export class ReferenceRequestError extends Error {
   constructor(readonly status: number) {
@@ -84,8 +85,9 @@ export async function createReferenceFolders(expected: string[], signal: AbortSi
 
 export async function downloadReference({ kind, id }: DownloadSelection, approval: string | undefined, signal: AbortSignal) {
   const result = await (await request("/download", { kind, id, approval }, signal)).json() as {
-    consent?: unknown; job?: { id: string }; uncertain?: boolean;
+    consent?: unknown; job?: { id: string }; uncertain?: boolean; installed?: boolean;
   };
+  if (result.installed) return { kind: "installed" as const };
   if (result.job) return { kind: "started" as const, id: result.job.id };
   if (result.uncertain) return { kind: "uncertain" as const };
   const consent = readDownloadConsent(result.consent);

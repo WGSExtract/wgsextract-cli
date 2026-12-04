@@ -13,6 +13,7 @@ from wgsextract_cli.api._specs.microarray import MicroarrayParams
 from wgsextract_cli.core.builds import is_hg38_build, is_t2t_build
 from wgsextract_cli.core.command_messages.microarray import LOG_MESSAGES
 from wgsextract_cli.core.config import settings
+from wgsextract_cli.core.errors import PUBLIC_DATA_MISSING, CodedError
 from wgsextract_cli.core.microarray.aadr import (
     aadr_panel,
     aadr_vcf_nocalls,
@@ -66,12 +67,13 @@ def _liftover_chain_for(lib: ReferenceLibrary, *, download: bool = False) -> str
         return lib.liftover_chain
     if download and lib.root:
         return chain_to_grch37(lib.root, "GRCh38", lib.resource_roots)
-    raise WGSExtractError(
+    raise CodedError(
+        PUBLIC_DATA_MISSING,
         "hg38 input needs the hg38ToHg19 liftover chain "
         "(hg38ToHg19.over.chain.gz) for microarray formats, "
         f"but it isn't in {lib.searched_description()} (or their downloads/, ref/ and "
         "microarray/ subdirectories). Rerun with --download to fetch it, "
-        "or set reference_library in config.toml to a library that has it."
+        "or set reference_library in config.toml to a library that has it.",
     )
 
 

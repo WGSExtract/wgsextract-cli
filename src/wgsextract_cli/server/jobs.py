@@ -37,6 +37,7 @@ from .conversion_jobs import ConversionJobs
 from .disk_reservations import ReservationLedger, estimate_job_disk
 from .job_admission import job_admission
 from .job_history import JobHistory, Listing, merge_listings
+from .job_queue import AnalysisBatch, cancel_after_missing_data, publish_batch, pump
 from .job_record import FINISHED, Job, JobSnapshot, read_record, save_record
 from .job_record import job_timestamp as _now
 from .job_record import write_private_json as write_private_json
@@ -70,6 +71,9 @@ class JobManager:
     since commands save fixed file names there. One manager owns a job folder
     at a time (an exclusive lock), so no two servers share their jobs.
     """
+
+    _pump = pump
+    publish_batch = publish_batch
 
     def __init__(
         self,
@@ -262,6 +266,7 @@ class JobManager:
         job_id: str | None = None,
         rerun_of: str | None = None,
         approved_download_plan: str | None = None,
+        batch: AnalysisBatch | None = None,
     ) -> JobSnapshot:
         try:
             workspace = hold_workspace()
@@ -276,6 +281,7 @@ class JobManager:
                 workspace=workspace,
                 rerun_of=rerun_of,
                 approved_download_plan=approved_download_plan,
+                batch=batch,
             )
 
     def _submit(
@@ -288,6 +294,7 @@ class JobManager:
         workspace: WorkspaceLease,
         rerun_of: str | None,
         approved_download_plan: str | None,
+        batch: AnalysisBatch | None,
     ) -> JobSnapshot:
         if job_id is not None:
             self.check_job_id(job_id)
@@ -309,6 +316,7 @@ class JobManager:
             card=card,
             rerun_of=rerun_of,
             approved_download_plan=approved_download_plan,
+            batch=batch,
         )
         job_paths.require_output_folder(op, job.params, self.default_outdir)
         folders = job_paths.write_folders(op, job.params, self.default_outdir)
@@ -507,24 +515,6 @@ class JobManager:
         job.events.append(event)
         self._lock.notify_all()
 
-    def _pump(self) -> None:
-        active = [self._jobs[i] for i in self._active if self._jobs[i].kind != "query"]
-        counts = Counter(job.is_download for job in active)
-        limits = {False: self.max_jobs, True: self.max_downloads}
-        busy = set().union(*(self._writes.get(job.id, ()) for job in active))
-        for job_id in list(self._queue):
-            if self._shutdown.requested.is_set():
-                break
-            job = self._jobs[job_id]
-            lane = job.is_download
-            folders = self._writes.get(job_id, frozenset())
-            if counts[lane] >= limits[lane] or job_paths.folders_overlap(folders, busy):
-                continue
-            self._queue.remove(job_id)
-            if self._start(job):
-                counts[lane] += 1
-                busy |= folders
-
     def _start(self, job: Job) -> bool:
         """Reserve the slot and folders before starting blocking worker I/O."""
         self._active[job.id] = None
@@ -708,6 +698,7 @@ class JobManager:
                         if isinstance(worker_error, dict)
                         else None,
                     )
+                    cancel_after_missing_data(self, job)
                     return
                 job.exit_code = code
                 cancelled = job.id in self._cancelling

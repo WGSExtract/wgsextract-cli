@@ -1,13 +1,13 @@
 <script lang="ts">
   import type { Library } from "../library.ts";
   import PathPicker from "./PathPicker.svelte";
-  import { acceptsPath, addSources, peopleFor, unassignedFor, type PickedSource, type sourceRule } from "./multi-sources.ts";
+  import { acceptsPath, addSources, peopleFor, unassignedFor, type PickedSource, type PeopleSourceRow, type SourceRule } from "./multi-sources.ts";
 
-  let { rule, library, selected, disabled, error, linkedMissing, change }: {
-    rule: NonNullable<ReturnType<typeof sourceRule>>; library?: Library; selected: PickedSource[];
-    disabled: boolean; error?: string; linkedMissing: boolean; change: (next: PickedSource[]) => void;
+  let { rule, library, selected, disabled, error, linkedMissing = false, change, fixedPeople }: {
+    rule: SourceRule; library?: Library; selected: PickedSource[]; fixedPeople?: PeopleSourceRow[];
+    disabled: boolean; error?: string; linkedMissing?: boolean; change: (next: PickedSource[]) => void;
   } = $props();
-  const people = $derived(peopleFor(rule, library));
+  const people = $derived(fixedPeople ?? peopleFor(rule, library));
   const unassigned = $derived(unassignedFor(rule, library));
   const owner = $derived(rule.onePerson ? selected.find(({ person }) => person)?.person : undefined);
   const all = $derived(people.flatMap(({ files }) => files.slice(0, 1)));
@@ -40,7 +40,7 @@
   }
 </script>
 
-<section class="sheet sheet-pad sources" aria-labelledby={`${id}-label`} {id} tabindex="-1">
+<section class="sources" class:sheet={!fixedPeople} class:sheet-pad={!fixedPeople} aria-labelledby={`${id}-label`} {id} tabindex="-1">
   <header>
     <h3 id={`${id}-label`}>{rule.title}</h3>
     <div class="bulk">
@@ -53,10 +53,10 @@
     </div>
   </header>
   {#if rule.guidance}<p class="hint">{rule.guidance}</p>{/if}
-  {#if !library}<p class="hint">Library people are not available yet. You can still browse allowed folders.</p>{/if}
+  {#if !library && !fixedPeople}<p class="hint">Library people are not available yet. You can still browse allowed folders.</p>{/if}
   {#if people.length}
     <ul class="people" aria-label="Library people">
-      {#each people as { person, files, reason } (person.id)}
+      {#each people as { person, files, reason, warning } (person.id)}
         {@const picks = selected.filter((entry) => entry.person?.id === person.id)}
         {@const [first] = picks.length ? picks : files}
         {@const blocked = owner && owner.id !== person.id}
@@ -77,6 +77,7 @@
                   {first.name}{picks.length > 1 ? ` · +${picks.length - 1} more` : ""}
                   {first.file?.build ? ` · ${first.file.build}` : ""}
                   {rule.primary && selected[0]?.path === first.path ? " · Main VCF" : ""}
+                  {#if warning}<br />{warning}{/if}
                 {/if}
               </span>
             </span>
@@ -137,9 +138,11 @@
     </ul>
   {/if}
   <footer>
-    <PathPicker label={rule.folders ? "file or folder" : "input file"} buttonText={rule.folders ? "Add a file or folder…" : "Add a file…"}
-      mode={rule.folders ? "file-or-folder" : "file"} formats={rule.formats} matchesPath={(path) => acceptsPath(rule, path)}
-      {disabled} choose={add} />
+    {#if !fixedPeople}
+      <PathPicker label={rule.folders ? "file or folder" : "input file"} buttonText={rule.folders ? "Add a file or folder…" : "Add a file…"}
+        mode={rule.folders ? "file-or-folder" : "file"} formats={rule.formats} matchesPath={(path) => acceptsPath(rule, path)}
+        {disabled} choose={add} />
+    {/if}
     <span role="status">{selected.length} {selected.length === 1 ? "file" : "files"} selected</span>
   </footer>
   {#if selected.some(({ file }) => !file)}<p class="hint">Links restore Library files only. Add other files again after opening a link.</p>{/if}
