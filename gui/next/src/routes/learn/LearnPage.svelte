@@ -9,8 +9,9 @@
   import { ChevronLeft, ChevronRight } from "@lucide/svelte";
   import Index from "./Index.svelte";
   import Glossary from "./Glossary.svelte";
+  import TermLink from "./TermLink.svelte";
   import { lessons } from "./content/lessons.ts";
-  import { learnHref, lessonPage } from "./routes.ts";
+  import { exampleDisclosures, learnHref, lessonPage, type ExampleDisclosures } from "./routes.ts";
   import { text } from "./text.ts";
   import "./learn.css";
   import "./diagrams.css";
@@ -23,10 +24,16 @@
   const next = $derived(lessons[index + 1]);
   const Body = $derived(lesson && bodies[`./content/lessons/${lesson.id}.svelte`]);
   setContext(lessonPage, () => page);
+  setContext<ExampleDisclosures>(exampleDisclosures, {
+    isOpen: (id) => openExamples.includes(id),
+    setOpen: rememberExample,
+  });
   let root: HTMLDivElement;
   let glossaryQuery = $state("");
+  let openExamples = $state.raw<readonly string[]>([]);
+  let previousPage: string | undefined;
 
-  type Visit = { hash: string; id: string };
+  type Visit = { hash: string; id: string; openExamples?: readonly string[] };
   type ReadingPosition = { hash: string; href: string; entryId?: string; linkIndex: number; top?: number; glossaryQuery: string };
 
   $effect.pre(() => {
@@ -34,7 +41,10 @@
     const hash = location.hash;
     const entry: { learnVisit?: Visit; learnPosition?: ReadingPosition } | null = history.state;
     const { learnVisit: knownVisit, learnPosition: savedPosition, ...otherState } = entry ?? {};
-    const visit = knownVisit?.hash === hash ? knownVisit : { hash, id: crypto.getRandomValues(new Uint32Array(2)).join("-") };
+    const visit = knownVisit?.hash === hash ? knownVisit : {
+      hash, id: crypto.getRandomValues(new Uint32Array(2)).join("-"),
+      openExamples: previousPage === page ? untrack(() => openExamples) : [],
+    };
     const restoring = restoreScroll;
     const position = restoring && savedPosition?.hash === hash ? savedPosition : undefined;
     // Keep the link and search for future traversals, but use the departure offset only once.
@@ -46,6 +56,9 @@
     }
     const lastTop = restoring ? untrack(() => scrollPositions.get(visit.id)) ?? position?.top : undefined;
     glossaryQuery = position?.glossaryQuery ?? "";
+    // Let the article render its saved height before restoring focus and scroll.
+    openExamples = visit.openExamples ?? [];
+    previousPage = page;
     const rememberScroll = (event?: Event) => {
       const currentVisit: Visit | undefined = history.state?.learnVisit;
       // On popstate the URL has changed, but native scroll restoration has not run yet.
@@ -108,6 +121,14 @@
     }
   }
 
+  function rememberExample(id: string, open: boolean) {
+    const state = history.state;
+    const visit: Visit | undefined = state?.learnVisit;
+    if (visit?.hash !== location.hash || open === openExamples.includes(id)) return;
+    openExamples = open ? [...openExamples, id] : openExamples.filter((entry) => entry !== id);
+    history.replaceState({ ...state, learnVisit: { ...visit, openExamples } }, "");
+  }
+
   function handleLink(event: MouseEvent) {
     if (event.defaultPrevented || event.button || event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
     const link = event.target instanceof Element ? event.target.closest("a") : null;
@@ -135,20 +156,23 @@
 <div class="learn" bind:this={root}>
   {#if page === "index" || page === "glossary"}
     <Index />
-    <Glossary anchor={page === "glossary" ? anchor : undefined} bind:query={() => glossaryQuery, updateGlossaryQuery} />
+    <Glossary anchor={page === "glossary" ? anchor : undefined} showReturn={page === "glossary"}
+      bind:query={() => glossaryQuery, updateGlossaryQuery} />
     <nav class="v2-lesson__nav" aria-label={text.lessonNav}>
       <a class="v2-link" href="#library" rel="prev"><ChevronLeft size={14} aria-hidden="true" />Back to your library</a>
       <a class="v2-link" href={learnHref("dna")} rel="next">Start: DNA &amp; genomes<ChevronRight size={14} aria-hidden="true" /></a>
     </nav>
   {:else if lesson && Body}
-    <article>
+    <a class="learn-back" href={learnHref()} aria-label={text.backToLearn}>
+      <ChevronLeft size={16} aria-hidden="true" /><span>{text.title}</span>
+    </a>
+    <article class="learn-article">
       <header class="v2-head">
-        <div>
-          <a class="v2-link v2-small" href={learnHref()}>{text.title}</a>
+        <div class="v2-head__text">
           <h1 tabindex="-1">{lesson.title}</h1>
-          <p class="v2-head__sub">{lesson.intro}</p>
-          <p class="v2-small v2-muted">{text.exampleNote}</p>
+          <p class="v2-head__sub">{#each lesson.intro as part (part)}{#if typeof part === "string"}{part}{:else}<TermLink term={part[0]}>{part[1]}</TermLink>{/if}{/each}</p>
         </div>
+        <p class="learn-example-note v2-small v2-muted">{text.exampleNote}</p>
       </header>
       {#key page}
         <Body />

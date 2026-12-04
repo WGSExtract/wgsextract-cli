@@ -72,7 +72,7 @@
       <text x="36" y="312" class="">Sharing your variants or files takes a separate opt-in.</text>
       <text x="36" y="331" class="">Check what is sent and to whom before you agree.</text>
     </svg>
-    <figcaption>Public-data downloads tell a provider which reference you requested. Sharing genome-derived information is a separate, explicit choice.</figcaption>
+    <figcaption><strong>Illustration.</strong> Public-data downloads tell a provider which reference you requested. Sharing genome-derived information is a separate, explicit choice.</figcaption>
   </figure>
   </section>
   <section class="v2-section" id="sharing" tabindex="-1">

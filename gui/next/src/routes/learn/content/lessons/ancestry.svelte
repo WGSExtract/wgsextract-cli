@@ -96,13 +96,22 @@
       <path d="M450 279 L444 283 L450 287" class="dg-line"></path>
       <text x="18" y="332" class="dg-muted">Each transmitted copy mixes earlier ancestors; the coloured blocks are illustrative.</text>
     </svg>
-    <figcaption>Reginald inherits autosomes from both parents, Y from Gordon, and mtDNA from Helen. A Y or mtDNA haplogroup follows just one ancestral line.</figcaption>
+    <figcaption><strong>Fictional family.</strong> Reginald inherits autosomes from both parents, Y from Gordon, and mtDNA from Helen. A Y or mtDNA haplogroup follows just one ancestral line.</figcaption>
   </figure>
   </section>
   <section class="v2-section" id="autosomal" tabindex="-1">
     <SectionHeading anchor="autosomal" title="Autosomal ancestry percentages" />
     <p><a class="v2-term" href="#learn/glossary/admixture">Ancestry proportions</a> compare shuffled markers across chromosomes 1–22 against <a class="v2-term" href="#learn/glossary/refpop">reference populations</a> from cohorts like the Human Genome Diversity Project (<a class="v2-term" href="#learn/glossary/hgdp">HGDP</a>) and <a class="v2-term" href="#learn/glossary/kg1000">1000 Genomes</a> (2,504–3,202 donors).</p>
-    <p>Reginald’s 52% European / 38% Middle Eastern result shows which blend of modern reference samples best fits his markers; neighboring groups grade into each other and changing the reference panel shifts the numbers.</p>
+    <ExamplePanel id="reference-panel-example" title="Example: reading an ancestry interval"
+      note="In this fictional example, a model estimates 52% for its European component (47–57% resampling interval). That describes a match to this reference panel, not an ethnicity."
+      disclosure="Compare two reference panels">
+      <dl>
+        <dt>Within this panel</dt>
+        <dd>The range describes how the estimate varies when the model resamples the same genome in blocks.</dd>
+        <dt>With a different panel</dt>
+        <dd>A panel with different donors might give 44%. The original range did not account for that change or for ancestry the first panel did not represent.</dd>
+      </dl>
+    </ExamplePanel>
   </section>
   <section class="v2-section" id="relatives" tabindex="-1">
     <SectionHeading anchor="relatives" title="Checking family ties across files on your disk" />
@@ -111,15 +120,6 @@
   <section class="v2-section" id="limits" tabindex="-1">
     <SectionHeading anchor="limits" title="Confidence ranges and reference gaps" />
     <p>A <a class="v2-term" href="#learn/glossary/interval">95% interval</a> measures how much a percentage shifts when chromosome blocks are resampled inside one model. It cannot flag ancestral groups missing from the reference panel altogether. Because these percentages measure marker similarity to modern donor cohorts, family records remain essential for tracing specific places and communities.</p>
-    <ExamplePanel id="reference-panel-example" title="Example: reading an ancestry interval">
-      <p>Fictional figures for one genome: a model assigns 52% to its European component, with a 95% resampling interval of 47–57%.</p>
-      <dl>
-        <dt>Within this panel</dt>
-        <dd>The range describes how the estimate varies when the model resamples the same genome in blocks. It does not measure ethnicity.</dd>
-        <dt>With a different panel</dt>
-        <dd>A panel with different donors might give 44%. The original range did not account for that change or for ancestry the first panel did not represent.</dd>
-      </dl>
-    </ExamplePanel>
   </section>
   <aside class="v2-sheet v2-sheet__pad v2-section" id="try-it" tabindex="-1">
     <SectionHeading anchor="try-it" title="Try it" />
