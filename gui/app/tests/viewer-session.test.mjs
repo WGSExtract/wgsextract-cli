@@ -119,6 +119,45 @@ test("Next contextual viewer distinguishes an absent index, a missing file and a
     }
 });
 
+test("#2064: Next follows only index symlinks to regular files in the same allowed root", {
+    skip: process.platform === "win32" && "File symlinks require additional privileges on Windows.",
+}, async (t) => {
+    const f = await fixture(t);
+    const index = `${f.input}.bai`;
+    const sidecars = path.join(f.library, "indexes");
+    const other = path.join(f.root, "also-allowed");
+    await mkdir(sidecars);
+    await mkdir(other);
+    const localIndex = path.join(sidecars, "reads.bai");
+    const otherIndex = path.join(other, "reads.bai");
+    await rename(index, localIndex);
+    await copyFile(localIndex, otherIndex);
+    await symlink(localIndex, index);
+    const fileId = "a".repeat(64);
+    const next = await contextViewer(t, f, {
+        "/v1/library?include_unlisted=1": { people: [], unassigned: [{ id: fileId, location: f.input, status: "ready" }] },
+    }, [other]);
+    const selection = { source: "library", fileId };
+    const result = await (await next(selection)).json();
+    assert.ok(result.files, result.problem);
+    const [track] = result.files.tracks;
+    const readIndex = () => fetch(`${f.base}${track.indexURL}`, { headers: { ...track.headers, range: "bytes=0-4" } });
+    const read = await readIndex();
+    assert.equal(read.status, 206);
+    assert.equal(await read.text(), "index");
+
+    await rm(index);
+    await symlink(otherIndex, index);
+    assert.equal((await (await next(selection)).json()).problem, "trackDenied");
+    assert.equal((await readIndex()).status, 403);
+
+    await rm(index);
+    await symlink(path.join(sidecars, "missing.bai"), index);
+    const dangling = await (await next(selection)).json();
+    assert.equal(dangling.problem, "indexMissing");
+    assert.equal(dangling.files, undefined);
+});
+
 test("#2064: a legacy viewer receipt cannot follow a retargeted parent into another allowed root", async (t) => {
     const f = await fixture(t);
     const savedDir = path.join(await realpath(f.library), "saved");

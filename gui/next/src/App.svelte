@@ -420,7 +420,8 @@
 <a class="skip" href="#main" onclick={(event) => { event.preventDefault(); main.focus(); }}>{text.skip}</a>
 <div class="app">
   <Sidebar {people} route={viewerEntry ? "viewer" : route} selection={viewerEntry ? null : selection?.id ?? null} {settings} {references} {tools} jobsRoute={!viewerEntry && jobsRoute} {activeJobs}
-    running={runningJob} jobs={jobs.jobs} canAdd={canEdit} learn={!!learn} access={viewerEntry ? "viewer" : access} />
+    running={runningJob} jobs={jobs.jobs} canAdd={canEdit} learn={!!learn} access={viewerEntry ? "viewer" : access}
+    onSameRoute={viewerEntry ? returnFromViewer : undefined} />
   <header class="top">
     <Search {people} canAdd={canEdit} />
     <span class="computer-status"><span class="pip" data-status={loadState === "ready" ? "ready" : "neutral"} aria-hidden="true"></span>{demo && !__WGSE_REAL_PREVIEW__ ? text.preview : text.local}</span>

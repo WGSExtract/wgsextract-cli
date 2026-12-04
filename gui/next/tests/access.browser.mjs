@@ -117,3 +117,34 @@ test("#2064: Viewer and person pages offer View for compressed VCFs only", { tim
     }
   }
 });
+
+test("#2064: activating the current sidebar link closes the viewer without changing the route", { timeout: 45_000 }, async (t) => {
+  const url = await startPreview(t);
+  const systemChromium = "/usr/bin/chromium";
+  const executablePath = !existsSync(chromium.executablePath()) && existsSync(systemChromium) ? systemChromium : undefined;
+  const browser = await chromium.launch({ executablePath });
+  t.after(() => browser.close());
+  const page = await browser.newPage();
+  await page.addInitScript(() => { globalThis.__GFC_API_TOKEN__ = "test-host"; });
+  const file = {
+    id: "c".repeat(64), name: "reads.bam", kind: "BAM", location: "/allowed/reads.bam", size_bytes: 200, status: "ready",
+  };
+  await page.route(/\/v1\/library\?/, (route) => route.fulfill({
+    json: { version: "fixture", people: [{ id: "local-person", name: "Local person", files: [file] }], unassigned: [] },
+  }));
+  await page.route("**/api/manifest", (route) => route.fulfill({ json: { labels: {} } }));
+  await page.route("**/api/viewer/open-context", (route) => route.fulfill({ json: { problem: "trackMissing" } }));
+  for (const [hash, name] of [["#person/local-person", "Local person"], ["#viewer", "Genome viewer"]]) {
+    const location = `${url}/next/${hash}`;
+    await page.goto(location);
+    const opener = page.getByRole("button", { name: "Open reads.bam in genome viewer" });
+    await opener.click();
+    await page.getByRole("alert").getByText(/was moved/).waitFor();
+    const sidebarLink = page.getByRole("navigation", { name: "WGS Extract" }).getByRole("link", { name, exact: true });
+    if (hash === "#viewer") await sidebarLink.press("Enter");
+    else await sidebarLink.click();
+    await opener.waitFor();
+    assert.equal(page.url(), location);
+    assert.equal(await opener.evaluate((element) => element === document.activeElement), true);
+  }
+});
