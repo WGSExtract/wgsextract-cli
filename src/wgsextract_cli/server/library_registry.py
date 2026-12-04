@@ -12,7 +12,7 @@ from uuid import uuid4
 
 from wgsextract_cli.core.atomic_output import atomic_write
 
-from .library import LibraryScan, _id, file_stamp, scan_library
+from .library import LibraryScan, _id, file_order, file_stamp, scan_library
 from .library_browse import GenomeSelection, canonical_library_scope, genome_selection
 from .library_lineage import LibraryIdentity, LibraryResult, relate_library
 from .library_readiness import add_readiness
@@ -88,10 +88,6 @@ class ResolvedScan:
 
 def _encoded(value: object) -> bytes:
     return json.dumps(value, sort_keys=True, separators=(",", ":")).encode()
-
-
-def _file_order(file: LibraryFile) -> tuple[str, str]:
-    return (file["name"].casefold(), file["id"])
 
 
 def _location(root: Path, path: Path) -> Location:
@@ -366,14 +362,14 @@ class LibraryRegistry:
             if not hidden:
                 people[person_id]["files"].append(file)
         for person in people.values():
-            person["files"].sort(key=_file_order)
+            person["files"].sort(key=file_order)
         # Cover both registry edits and an inventory change under the same opaque token.
         library = Library(
             people=sorted(
                 people.values(), key=lambda p: (p["name"].casefold(), p["id"])
             ),
-            unassigned=sorted(unassigned, key=_file_order),
-            unlisted=sorted(unlisted, key=_file_order),
+            unassigned=sorted(unassigned, key=file_order),
+            unlisted=sorted(unlisted, key=file_order),
             truncated=scanned.truncated,
             version="",
         )
