@@ -25,9 +25,10 @@ logic in shared TypeScript or the Node backend, not the Tauri shell.
   [developer setup](devdocs/developer_setup.md) for `make setup`, Windows
   equivalents and worktree caches. Don't change a user's Cargo config.
 - For browser-only changes run `make lint` and `make test` from `gui/`
-  (or `just gui-lint` and `just gui-test` from the root). Use `just gui-ci`
-  for shell or packaging changes. For UI changes, restart
-  and verify with `make run BUNDLE=<path>` or `make tauri`.
+  (or `just gui-lint` and `just gui-test` from the root). For UI changes,
+  restart and verify with `make run BUNDLE=<path>` or `make tauri`.
+- After changing the Tauri shell or packaging, run `just gui-ci` from the
+  root and `make build-tauri` from `gui/` to verify the packaged artifact.
 - Verify interactive and non-interactive behavior for scripts and CLIs.
 
 ## TypeScript Standards
