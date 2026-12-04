@@ -4,7 +4,7 @@ type Status = "queued" | "running" | "succeeded" | "failed" | "cancelled" | "int
 export interface AncestryJob {
   id: string;
   status: Status;
-  result?: { metrics?: Record<string, unknown> };
+  result?: { metrics?: Record<string, unknown>; details?: Record<string, unknown> };
 }
 
 export type AncestryRun =
@@ -26,5 +26,5 @@ export function isTerminal(job: AncestryJob | undefined) {
   return job !== undefined && job.status !== "queued" && job.status !== "running";
 }
 
-export const jobMetrics = (run: AncestryRun | undefined) =>
-  run?.state === "submitted" && run.job?.status === "succeeded" ? run.job.result?.metrics : undefined;
+export const runResult = (run: AncestryRun | undefined) =>
+  run?.state === "submitted" && run.job?.status === "succeeded" ? run.job.result : undefined;

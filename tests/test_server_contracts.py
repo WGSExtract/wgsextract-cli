@@ -568,6 +568,7 @@ def test_2000_bulk_details_keep_result_counts_without_copying_manifests(
     save_record(saved, job.record())
     with _serve(tmp_path, [tmp_path]) as client:
         _, compact = client.request("GET", "/jobs")
+        assert client.request("GET", "/jobs?status=&detail=") == (200, compact)
         status, detailed = client.request("GET", "/jobs?detail=1&status=succeeded")
         assert status == 200
         validate(detailed, "DetailedJobs")

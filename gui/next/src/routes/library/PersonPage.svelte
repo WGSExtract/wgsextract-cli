@@ -1,21 +1,39 @@
 <script lang="ts">
   import { ArrowRightLeft, ChevronLeft, ChevronRight, Dna, Ellipsis, Gauge, SlidersHorizontal, Table2, Workflow } from "@lucide/svelte";
+  import { SvelteSet } from "svelte/reactivity";
   import GenomeTable from "../../GenomeTable.svelte";
   import type { Job } from "../../jobs/api.ts";
-  import { jobHref } from "../../jobs/format.ts";
+  import { jobHref, time } from "../../jobs/format.ts";
+  import { ancestrySource } from "../../guided/ancestry.ts";
+  import { conversions } from "../../guided/convert.ts";
+  import { localPath } from "../../guided/operations.ts";
+  import { useSavedResults } from "../../guided/saved-results.svelte.ts";
   import { initials, type GenomeFile, type JobUpdate, type Person } from "../../library.ts";
   import { text } from "../../strings.ts";
   import { learnHref } from "../learn/routes.ts";
   import { addHref, canMakeDna, derivedFiles, jobFor } from "./model.ts";
   import PersonAction from "./PersonAction.svelte";
+  import PersonAncestry from "./PersonAncestry.svelte";
   import ViewerButton from "../access/ViewerButton.svelte";
   import { libraryViewerEntry, viewerFormat, type OpenViewer } from "../access/viewer.ts";
 
-  let { person, inventory, jobs, progress, unlist, review, edit, openViewer }: {
+  let { person, inventory, jobs, progress, unlist, review, edit, installed, historyRevision, openViewer }: {
     person: Person; inventory: GenomeFile[]; jobs: ReadonlyMap<string, Job>; progress: Record<string, JobUpdate>;
     unlist?: (file: GenomeFile) => void; review: (files: GenomeFile[]) => void; edit?: () => void; openViewer?: OpenViewer;
+    installed: boolean; historyRevision: string;
   } = $props();
-  const results = $derived(derivedFiles(person, inventory));
+  const sources = $derived(person.files.filter((file) => file.status === "ready" && file.path && localPath(file.path) && ancestrySource(file.path)));
+  const history = useSavedResults(() => sources.flatMap(({ path }) => path ? [path] : []), () => historyRevision, () => installed);
+  const lookups = $derived(sources.flatMap((file) => file.path ? [{ file, lookup: history.forSource(file.path) }] : []));
+  const saved = $derived(lookups.flatMap(({ file, lookup }) => lookup.state === "ready" ? lookup.jobs.map((job) => ({ file, job })) : [])
+    .sort((a, b) => (b.job.finished ?? "").localeCompare(a.job.finished ?? "")));
+  const savedConversions = $derived(saved.flatMap(({ file, job }) => {
+    const format = conversions.find(({ op }) => op === job.op);
+    return format ? [{ file, job, format }] : [];
+  }));
+  const savedPaths = $derived(new SvelteSet(savedConversions.flatMap(({ job }) => (job.result?.outputs ?? []).map(({ path }) => path))));
+  const derivedOutputs = $derived(derivedFiles(person, inventory));
+  const results = $derived(derivedOutputs.filter((file) => !file.path || !savedPaths.has(file.path)));
   const fileNames = $derived(new Map(person.files.map((file) => [file.id, file.name])));
   const kinds = $derived(new Set(person.files.map((file) => file.tag)));
   const sourceTypes = $derived([
@@ -59,6 +77,11 @@
 
 <div class="person-body">
 <div class="person-content">
+{#if installed && sources.length}
+  <PersonAncestry {person} {sources} results={saved}
+    loading={lookups.some(({ lookup }) => lookup.state === "checking")}
+    unavailable={lookups.some(({ lookup }) => lookup.state === "unavailable")} retry={history.retry} />
+{/if}
 <section class="person-section">
   <div class="section-head">
     <h2>{text.filesHeading}</h2>
@@ -73,8 +96,19 @@
 {#if person.files.length}
   <section class="person-section">
     <div class="section-head"><h2>{text.madeFrom}</h2></div>
-    {#if results.length || failed.length}
+    {#if results.length || failed.length || savedConversions.length}
       <ul class="derived-list">
+        {#each savedConversions as { file, job, format } (job.id)}
+          {@const viewerFile = openViewer && derivedOutputs.find((output) => output.job === job.id && output.status !== "being_made"
+            && viewerFormat(output.name) && job.result?.outputs?.some(({ path }) => path === output.path))}
+          <li>
+            <div><strong>{format.label} conversion</strong><small>From {file.name}{job.finished ? ` · ${time(job.finished, true)}` : ""}</small></div>
+            <div class="derived-actions">
+              {#if openViewer && viewerFile}<ViewerButton entry={libraryViewerEntry(viewerFile, person.name)} open={openViewer} />{/if}
+              <a href={jobHref(job.id)}>{text.viewResult}<ChevronRight size={14} aria-hidden="true" /></a>
+            </div>
+          </li>
+        {/each}
         {#each results as file (file.id)}
           <li>
             <div><strong class="filename">{file.name}</strong><small>{text.derivedFrom((file.source_ids ?? []).map((source) => fileNames.get(source)).filter(Boolean).join(", "))}</small></div>
@@ -108,7 +142,7 @@
       {#if reads.length}
         <a href={toolHref("align", reads)}><Workflow size={16} aria-hidden="true" />{text.alignJob}<ChevronRight size={14} aria-hidden="true" /></a>
       {/if}
-      {#if alignments.length || kinds.has("VCF") || kinds.has("gVCF") || kinds.has("RAW")}
+      {#if sources.length}
         <a href={`#ancestry/${id}`}><Dna size={16} aria-hidden="true" />{text.ancestry}<ChevronRight size={14} aria-hidden="true" /></a>
       {/if}
       <a href="#tools"><SlidersHorizontal size={16} aria-hidden="true" />{text.allTools}<ChevronRight size={14} aria-hidden="true" /></a>

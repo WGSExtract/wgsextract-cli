@@ -15,6 +15,7 @@
     <select id={`${labelId}-file`} value={candidates.some((file) => file.path === input) ? input : ""}
       onchange={(event) => { input = event.currentTarget.value; }}>
       {#if !assignedOnly}<option value="">Enter a local file path</option>{/if}
+      {#if assignedOnly && !candidates.some((file) => file.path === input)}<option value="" disabled>Choose an assigned file</option>{/if}
       {#each candidates as file (file.id)}
         <option value={file.path}>{file.tag} · {file.name}</option>
       {/each}

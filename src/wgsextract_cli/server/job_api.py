@@ -1,23 +1,90 @@
 """Job listing and rerun options for the HTTP transport."""
 
+import os
 from typing import Any
 
+from wgsextract_cli.core.result_files import FileRecord
+
+from .guided_results import GUIDED_OPERATIONS, available
 from .job_record import JobSnapshot, supports_step_resume
 from .job_rerun_plan import check_finished, describe_rerun
 from .jobs import JobManager
+from .library_lineage import lineage_path_resolver
 from .operations import PathGuard, RequestError, find, params_from_json
-from .transport import DetailedJobs, Jobs
+from .transport import DetailedJobs, Jobs, JobSummary
 
 
 def flag(query: dict[str, list[str]], name: str) -> bool:
     return query.get(name, ["0"])[-1].lower() in ("1", "true", "yes")
 
 
-def list_jobs(manager: JobManager, query: dict[str, list[str]]) -> DetailedJobs | Jobs:
-    status = query.get("status", [None])[-1]
-    if flag(query, "detail"):
+def list_jobs(
+    manager: JobManager,
+    query: dict[str, list[str]],
+    *,
+    guard: PathGuard | None,
+    authenticated: bool,
+) -> DetailedJobs | Jobs:
+    if "source" in query:
+        if guard is None:
+            raise RequestError(
+                403, "bad_host", "Source results require a local server."
+            )
+        if not authenticated:
+            raise RequestError(
+                401, "unauthorized", "Source results require a server token."
+            )
+        return source_results(manager, guard, query)
+    filters = {
+        key: nonblank
+        for key, values in query.items()
+        if (nonblank := [value for value in values if value])
+    }
+    status = filters.get("status", [None])[-1]
+    if flag(filters, "detail"):
         return DetailedJobs(jobs=manager.details(status))
     return Jobs(jobs=manager.summaries(status))
+
+
+def source_results(
+    manager: JobManager, guard: PathGuard, query: dict[str, list[str]]
+) -> Jobs:
+    sources = query["source"]
+    if len(sources) != 1 or not sources[0] or set(query) != {"source"}:
+        raise RequestError(400, "usage", "Expected one absolute source path.")
+    resolve = lineage_path_resolver(map(os.fspath, guard.roots))
+    if (path := resolve(sources[0], None)) is None:
+        raise RequestError(
+            403, "path_not_allowed", "Source is outside allowed folders."
+        )
+    candidates = manager.history.guided_candidates(path)
+    source = FileRecord.describe(path, "input") if candidates else None
+    found: list[JobSummary] = []
+    seen: set[str] = set()
+    if source and source.fingerprint:
+        for job_id in candidates:
+            snapshot = manager.get(job_id)
+            if snapshot is None or snapshot.status != "succeeded":
+                continue
+            job = snapshot.view()
+            op = job["op"]
+            if op in seen or not available(
+                job, source, resolve, manager.history.matches_guided_alignment
+            ):
+                continue
+            seen.add(op)
+            found.append(
+                {
+                    "id": job_id,
+                    "op": op,
+                    "status": "succeeded",
+                    "created": job["created"],
+                    "finished": job.get("finished", job["created"]),
+                }
+            )
+            if seen == GUIDED_OPERATIONS:
+                break
+    return Jobs(jobs=found)
 
 
 def rerun(
@@ -134,6 +201,12 @@ def alternate_output_path(
 DETAIL = boolean_query(
     "detail", "Include progress, error and output and warning counts."
 )
+SOURCE = {
+    "name": "source",
+    "in": "query",
+    "schema": {"type": "string"},
+    "description": "Absolute allowed source path. Return the latest compatible saved result per guided operation, without status or detail filters.",
+}
 MAX_WAIT_SECONDS = 600.0
 WAIT = {
     "name": "wait",
@@ -193,3 +266,18 @@ LIST_RESPONSE = {
         }
     },
 }
+
+
+def list_contract(errors: dict[str, Any]) -> dict[str, Any]:
+    return {
+        "get": {
+            "operationId": "list_jobs",
+            "summary": "List jobs; detail=1 adds progress and result summary",
+            "parameters": [
+                {"name": "status", "in": "query", "schema": {"type": "string"}},
+                DETAIL,
+                SOURCE,
+            ],
+            "responses": {"200": LIST_RESPONSE, **errors},
+        }
+    }
