@@ -133,9 +133,11 @@ def write_gvcf(
     baq: bool = False,
     environment: Mapping[str, str] | None = None,
     original_paths: Mapping[str, str] | None = None,
+    tool_ref: str | None = None,
 ) -> str:
     """Write and publish ``bcftools.g.vcf.gz`` (+ .tbi) in ``outdir``, both as
-    result outputs with the provenance as the gVCF's metrics."""
+    result outputs with the provenance as the gVCF's metrics.
+    Compute intervals and provenance from ``ref``, not the tool's working copy."""
     output = str(Path(outdir, GVCF_NAME))
     provenance = _provenance(ref, region, ploidy_args, sex_args)
     call_args = [*ploidy_args, *sex_args, *prior_args]
@@ -169,7 +171,7 @@ def write_gvcf(
         def call(index: int) -> None:
             name, region_args = jobs[index]
             stages = _stages(
-                alignment, ref, "-" if one_part else parts[index],
+                alignment, tool_ref or ref, "-" if one_part else parts[index],
                 region_args, profile, call_args, baq=baq,
             )  # fmt: skip
             if one_part:

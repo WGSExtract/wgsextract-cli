@@ -265,6 +265,10 @@ class _Contents:
     reservations: dict[str, int]
 
 
+class _AdmissionRefused(Exception):
+    """The cache cannot admit the bundle and its disk reservation."""
+
+
 class WorkingCopyCache:
     def __init__(self, base: Path, policy: StorageSettings) -> None:
         # A supplied directory is a parent, never a directory we can empty.
@@ -539,7 +543,7 @@ class WorkingCopyCache:
                             job=job,
                         )
                         if not fits:
-                            return None
+                            raise _AdmissionRefused
                         if existing is None:
                             partial.mkdir(mode=0o700)
                             atomic_write(partial / _META, metadata)
@@ -662,19 +666,29 @@ def working_path(
         if not files or (indexed and len(files) < 2):
             return source
         devices = {file.stat().st_dev for file in files}
+        refused_devices: set[int] = set()
         for base in _directory_candidates(policy):
             base = base.resolve()
             cache = WorkingCopyCache(base, policy)
             if not allow_create and not cache.root.is_dir():
                 continue
-            ancestor = existing_ancestor(base)
-            if ancestor.stat().st_dev in devices or drive_speed(base) != "fast":
+            device = existing_ancestor(base).stat().st_dev
+            if (
+                device in devices
+                or device in refused_devices
+                or drive_speed(base) != "fast"
+            ):
                 continue
             reserve = _reserve(base, disk)
             if reserve is not None:
-                acquired = cache.acquire(
-                    stack, files, reserve, allow_create=allow_create
-                )
+                try:
+                    acquired = cache.acquire(
+                        stack, files, reserve, allow_create=allow_create
+                    )
+                except _AdmissionRefused:
+                    # A second cache on this volume cannot see the first's pins.
+                    refused_devices.add(device)
+                    continue
                 if acquired is not None:
                     return str(acquired)
     except (OSError, WGSExtractError, ValueError) as error:

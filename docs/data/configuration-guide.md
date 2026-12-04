@@ -166,7 +166,8 @@ volume or an unidentified destination. Auto creation needs room for the
 copy and the job's estimated temporary and output files on the SSD, with
 at least 1 GiB or another 10% of that demand free, whichever is greater.
 The job estimate is counted once even when both reads and reference are
-cached. A new copy that cannot fit does not displace usable idle copies.
+cached. A new copy that cannot fit does not displace usable idle copies or
+bypass the refusal through a different cache on the same volume.
 bcftools reads the original alignment when its read groups lack a stable
 sample name, so path-derived sample IDs and ploidy selection do not change.
 Without an explicit directory, the CLI tries `temp_directory`, then `temp/`

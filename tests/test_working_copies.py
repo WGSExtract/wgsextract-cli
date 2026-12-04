@@ -28,6 +28,8 @@ from wgsextract_cli.core.result_files import fingerprint
 from wgsextract_cli.core.settings_schema import StorageSettings
 from wgsextract_cli.core.utils import run_command
 from wgsextract_cli.main import main
+from wgsextract_cli.server.jobs import JobManager
+from wgsextract_cli.server.operations import find
 
 
 @pytest.fixture
@@ -336,6 +338,47 @@ def test_2082_reads_and_reference_share_one_job_disk_reserve(disks):
         ) == str(other)
 
 
+@pytest.mark.parametrize("same_volume", [True, False])
+def test_2082_fallback_cache_does_not_bypass_a_volume_space_refusal(
+    disks, tmp_path, same_volume
+):
+    archive, ssd, volumes, speeds = disks
+    data = _sample(archive)
+    other = _sample(archive, "other")
+    cache_base = ssd / "scratch"
+    fallback = ssd if same_volume else tmp_path / "second-ssd"
+    if not same_volume:
+        fallback.mkdir()
+        volumes.free[fallback] = 100
+        speeds[fallback] = "fast"
+    volumes.free[ssd] = 1.25
+    config = tmp_path / "roots.toml"
+    config.write_text(
+        f'temp_directory = "{cache_base.as_posix()}"\n'
+        f'state_directory = "{(fallback / "state").as_posix()}"\n'
+        '[storage]\nworking_copies = "always"\n',
+        encoding="utf-8",
+    )
+    disk = [(str(ssd / "job-output"), 3 * GIB // 4)]
+    with scoped_config(config), ExitStack() as first, ExitStack() as second:
+        pinned = Path(
+            working_copies.working_alignment(
+                first, str(data), access="sampled", disk=disk
+            )
+        )
+        assert pinned.is_relative_to(cache_base)
+        selected = Path(
+            working_copies.working_alignment(
+                second, str(other), access="sampled", disk=disk
+            )
+        )
+        if same_volume:
+            assert selected == other
+        else:
+            assert selected.is_relative_to(fallback)
+        assert pinned.is_file()
+
+
 @pytest.mark.parametrize("interrupt", ["cancel", "source-changed"])
 def test_2082_failed_copy_is_not_published(disks, interrupt):
     archive, ssd, *_ = disks
@@ -486,6 +529,66 @@ def test_2082_cli_override_and_library_keep_original_cram_and_fasta(
     files = {item["path"]: item["origin"] for item in shown.details["file_list"]}
     assert files[sample.cram] == "lab"
     assert files[str(called)] == "generated"
+
+
+@needs_htslib
+def test_2082_scoped_server_plans_intervals_and_gvcf_with_original_reference(
+    disks, tmp_path
+):
+    archive, ssd, *_ = disks
+    contig = "HLA-A*01:01:01:01"
+    sample = snp_sample(archive, contig=contig)
+    out = tmp_path / "calls"
+    out.mkdir()
+    ploidy = archive / "ploidy.txt"
+    ploidy.write_text(f"{contig}\t1300\t1400\t*\t0\n*\t*\t*\t*\t2\n", encoding="utf-8")
+    # Give the real server worker two volumes without needing two physical disks.
+    worker = """
+import sys
+from pathlib import Path
+from pytest import MonkeyPatch
+from tests.disk_volumes import Volumes
+from wgsextract_cli.core import working_copies
+from wgsextract_cli.server.worker import main
+
+archive, ssd = map(Path, sys.argv[1:])
+with MonkeyPatch.context() as patch:
+    Volumes(patch).free.update({archive: 100, ssd: 100})
+    patch.setattr(working_copies, "drive_speed", lambda path: "fast" if path.is_relative_to(ssd) else "unknown")
+    raise SystemExit(main())
+"""
+    manager = JobManager(
+        tmp_path / "jobs",
+        config_path=_config(tmp_path, ssd, "always"),
+        allowed=[archive, out],
+        worker_command=[sys.executable, "-c", worker, str(archive), str(ssd)],
+    )
+    try:
+        job = manager.submit(
+            find("vcf/snp"),
+            {
+                "input": sample.bam,
+                "ref": sample.ref,
+                "outdir": str(out),
+                "region": f"{{{contig}}}:900-1700",
+                "threads": 1,
+                "ploidy_file": str(ploidy),
+                "reference_evidence": "gvcf",
+            },
+        )
+        done = manager.wait(job.id, 30)
+        assert done is not None and done.status == "succeeded", done and done.error
+    finally:
+        manager.shutdown()
+    assert list(ssd.rglob(Path(sample.ref).name))
+    assert vcf_calls(out / "snps.vcf.gz") == sample.calls
+    gvcf = next(
+        output
+        for output in done.view(full=True)["result"]["outputs"]
+        if output["role"] == "reference_evidence"
+    )
+    assert gvcf["metrics"]["ploidy_zero"] == f"{contig}:1300-1400"
+    assert Path(gvcf["path"]).is_file()
 
 
 @needs_htslib

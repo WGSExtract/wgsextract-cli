@@ -486,7 +486,7 @@ def run_small_variants(
             with publish(out_vcf) as staged:
                 call_small_variants(
                     reads,
-                    tool_ref,
+                    ref,
                     staged,
                     threads=threads,
                     region=region,
@@ -496,6 +496,7 @@ def run_small_variants(
                     baq=bool(params.baq),
                     contigs=contigs,
                     environment=environment,
+                    tool_ref=tool_ref,
                 )
                 if originals:
                     with tempfile.TemporaryDirectory(
@@ -515,7 +516,7 @@ def run_small_variants(
 
             write_gvcf(
                 reads,
-                tool_ref,
+                ref,
                 outdir,
                 threads=threads,
                 region=region,
@@ -527,6 +528,7 @@ def run_small_variants(
                 environment=environment,
                 original_paths=originals,
                 contigs=gvcf_contigs,
+                tool_ref=tool_ref,
             )
 
 
