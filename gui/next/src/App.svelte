@@ -359,7 +359,7 @@
     {#if references}
       {#key examples}
         <References {demo} {examples} {people} {unassigned} downloadsActive={referenceDownloadsActive}
-          requested={requestedReference} revision={referenceRevision} refreshJobs={() => void jobs.refresh()} />
+          requested={requestedReference} revision={referenceRevision} store={jobs} {jobsApi} />
       {/key}
     {:else if jobId}
       <JobResult id={jobId} api={jobsApi} onConversionChanged={refreshAfterConversion} />

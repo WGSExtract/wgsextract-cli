@@ -199,6 +199,11 @@ still be within the listener's allowed roots. The server enforces its own
 network ceiling, checks the plan again before the worker runs, and restricts
 it to the disclosed origins. The desktop additionally
 requires a short-lived, single-use approval tied to current app settings.
+Detailed job listings include `reference_download` (catalog `code` and the
+saved `library`) for compatible catalog reference transfers. Next
+matches those fields against the current inventory to resume a saved attempt
+with `rerun_of`; a partial file with no matching job uses the standalone
+catalog consent flow.
 
 Operation names are the CLI command with `/` between words: `info`,
 `info/chip`, `vcf/snp`, `lineage/mt-haplogroup`, `sample/show`. Parameters

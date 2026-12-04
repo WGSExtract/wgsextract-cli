@@ -320,6 +320,11 @@ class JobDetailRequired(JobRequired):
     warning_count: int
 
 
+class ReferenceDownload(TypedDict):
+    code: str
+    library: str
+
+
 class JobDetail(JobDetailRequired, total=False):
     lane: Literal["download"]
     started: Timestamp
@@ -328,6 +333,7 @@ class JobDetail(JobDetailRequired, total=False):
     progress: JobProgress
     error: JobError
     rerun_of: str
+    reference_download: ReferenceDownload
 
 
 class DetailedJobs(TypedDict):

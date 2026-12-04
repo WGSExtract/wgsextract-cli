@@ -172,6 +172,14 @@ class Job:
         }
         if self.is_download:
             data["lane"] = "download"
+            if self.op == "ref/library" and self.params.get("network") != "off":
+                code, library = self.params.get("install"), self.params.get("ref")
+                if (
+                    isinstance(code, str)
+                    and isinstance(library, str)
+                    and not self.params.get("force")
+                ):
+                    data["reference_download"] = {"code": code, "library": library}
         if self.started is not None:
             data["started"] = self.started
         if self.finished is not None:

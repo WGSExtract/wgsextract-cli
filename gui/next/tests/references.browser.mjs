@@ -212,3 +212,82 @@ test("#1993: fresh folders and known Library references lead to scoped download 
   await page.getByText(/reconnect it and refresh/).waitFor();
   assert.equal(await create.count(), 0);
 });
+
+test("#2060: resuming a reference from References links the interrupted attempt and locks Jobs during submission", {
+  timeout: 45_000,
+}, async (t) => {
+  const url = await startPreview(t);
+  const systemChromium = "/usr/bin/chromium";
+  const executablePath = !existsSync(chromium.executablePath()) && existsSync(systemChromium) ? systemChromium : undefined;
+  const browser = await chromium.launch({ executablePath });
+  t.after(() => browser.close());
+  const page = await browser.newPage();
+  await page.addInitScript(() => { globalThis.__GFC_API_TOKEN__ = "test-shell"; });
+
+  const library = "/fixtures/reference";
+  const parent = {
+    id: "reference-interrupted", op: "ref/library", lane: "download", status: "interrupted",
+    created: "2026-01-01", started: "2026-01-01", output_count: 0,
+    reference_download: { code: "tiny", library },
+    error: { message: "Original reference interruption" },
+  };
+  let jobs = [parent, {
+    ...parent, id: "other-library", created: "2026-01-02",
+    reference_download: { code: "tiny", library: "/fixtures/elsewhere" },
+    error: { message: "Unrelated reference interruption" },
+  }];
+  const row = { code: "tiny", file: "tiny.fa.gz", build: "GRCh38", status: "incomplete", size_bytes: 12 };
+  await page.route("**/api/next/references", (route) => route.fulfill({ json: {
+    status: {
+      referenceLibrary: { path: library, exists: true }, referenceGenomeLibrary: { available: true },
+      genomes: [], annotations: {}, vepCache: { versions: [] },
+    },
+    listing: { genomes: [row] }, downloadsAvailable: true, removalAllowed: false,
+  } }));
+  await page.route("**/api/next/jobs?*", (route) => route.fulfill({ json: { jobs } }));
+  const sent = Promise.withResolvers();
+  const finish = Promise.withResolvers();
+  let submissions = 0;
+  let standalone = 0;
+  await page.route("**/api/next/references/download", (route) => {
+    standalone += 1;
+    return route.fulfill({ status: 500 });
+  });
+  await page.route("**/v1/jobs/*/rerun", async (route) => {
+    assert.match(route.request().url(), /\/reference-interrupted\/rerun$/);
+    const body = route.request().postDataJSON();
+    assert.equal(body.resume, true);
+    if (!body.approval) return route.fulfill({ status: 409, json: { consent: {
+      mode: "low", approval: "resume-ticket", origins: ["https://public.example"], files: ["tiny.fa.gz"], folders: [library],
+    } } });
+    submissions += 1;
+    assert.equal(body.approval, "resume-ticket");
+    sent.resolve();
+    await finish.promise;
+    const child = { ...parent, id: "reference-resumed", status: "succeeded", rerun_of: parent.id, error: undefined };
+    jobs = [...jobs, child];
+    row.status = "installed";
+    await route.fulfill({ status: 202, json: child });
+  });
+  await page.goto(`${url}/next/#references`);
+  await page.getByRole("button", { name: "Resume… for tiny" }).click();
+  const dialog = page.getByRole("dialog", { name: "Resume this public download?" });
+  await dialog.getByText(library, { exact: true }).waitFor();
+  assert.equal(submissions, 0);
+  await dialog.getByRole("button", { name: "Allow and resume" }).click();
+  await sent.promise;
+  try {
+    await page.evaluate(() => { globalThis.location.hash = "jobs"; });
+    const needs = page.getByRole("region", { name: "Needs you" });
+    const original = needs.getByRole("article").filter({ hasText: "Original reference interruption" });
+    await original.waitFor();
+    await original.getByText("Sending rerun request…").waitFor();
+    assert.equal(await original.getByRole("button", { name: "Resume download…" }).count(), 0);
+    assert.equal(submissions, 1);
+    assert.equal(standalone, 0);
+    finish.resolve();
+    await original.waitFor({ state: "hidden" });
+    await page.getByRole("region", { name: "History" }).getByText("Original reference interruption").waitFor();
+    await needs.getByText("Unrelated reference interruption").waitFor();
+  } finally { finish.resolve(); }
+});

@@ -405,6 +405,13 @@ def test_2002_stopped_download_requires_new_consent_and_resumes_partial(
                 release.set()
             del source.body_pauses[path]
 
+            _, snapshot = client.request("GET", "/jobs?detail=1")
+            stopped = next(row for row in snapshot["jobs"] if row["id"] == job["id"])
+            assert stopped["reference_download"] == {
+                "code": "tiny",
+                "library": str(tmp_path),
+            }
+
             before = list(source.requests)
             for query in ("", "?resume=1", "?resume=1&download=1&offline=1"):
                 status, refused = client.request("POST", f"{job_path}/rerun{query}")

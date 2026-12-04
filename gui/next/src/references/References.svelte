@@ -1,19 +1,21 @@
 <script lang="ts">
   import { onMount, tick, untrack } from "svelte";
   import DownloadConsent from "../jobs/DownloadConsent.svelte";
+  import { active, jobMayHaveStarted, JobRequestError, type Job, type JobsApi } from "../jobs/api.ts";
   import type { DownloadConsent as Disclosure } from "../jobs/consent.ts";
+  import type { JobsStore } from "../jobs/store.svelte.ts";
   import type { GenomeFile, Person } from "../library.ts";
   import { desktop } from "../settings/api.ts";
   import { text } from "../strings.ts";
   import { checkReference, createReferenceFolders, downloadReference, readExamples, readReferences, ReferenceRequestError, removeReference,
     type CatalogGenome, type DownloadSelection, type Example, type Inventory, type LocalGenome } from "./api.ts";
   import NeededReferences from "./NeededReferences.svelte";
-  import { namedReference, referenceBuild, referenceCatalog, referenceUsage, transferSizes } from "./model.ts";
+  import { namedReference, referenceAttempt, referenceBuild, referenceCatalog, referenceUsage, transferSizes } from "./model.ts";
   import { referenceSize, referenceText as t } from "./strings.ts";
 
-  let { demo, examples, people, unassigned, downloadsActive, requested, revision, refreshJobs }: {
+  let { demo, examples, people, unassigned, downloadsActive, requested, revision, store, jobsApi }: {
     demo: boolean; examples: boolean; people: Person[]; unassigned: GenomeFile[]; downloadsActive: boolean;
-    requested: string | null; revision: string; refreshJobs: () => void;
+    requested: string | null; revision: string; store: JobsStore; jobsApi: JobsApi;
   } = $props();
   const controller = new AbortController();
   let reloadQueued = false;
@@ -29,6 +31,7 @@
   let reviewing = $state(false);
   let disclosure = $state<Disclosure>();
   let transfer = $state<DownloadSelection>();
+  let retry = $state<Job>();
   let working = $state(false);
   let actionStatus = $state("");
   let actionError = $state("");
@@ -107,14 +110,32 @@
     if (reviewing) return;
     disclosure = undefined;
     transfer = undefined;
+    retry = undefined;
   }
 
-  async function review(item: DownloadSelection, approval?: string) {
+  async function review(item: DownloadSelection, approval?: string, previous?: Job) {
     if (reviewing) return;
+    const reservation = previous && !store.disconnected && !store.snapshot.some((job) => job.rerun_of === previous.id)
+      ? store.reserveRerun(previous.id) : undefined;
+    if (previous && !reservation) {
+      disclosure = undefined;
+      actionError = t.partialActive;
+      return;
+    }
     reviewing = true;
     actionStatus = actionError = "";
     transfer = item;
+    retry = previous;
     try {
+      if (previous && reservation) {
+        const job = await jobsApi.rerun(previous.id, true, approval);
+        if (!job.id || job.rerun_of !== previous.id) throw new Error("Missing resume receipt");
+        reservation.markAccepted(job.id);
+        disclosure = undefined;
+        actionStatus = t.started;
+        void store.refresh();
+        return;
+      }
       const result = await downloadReference(item, approval, controller.signal);
       if (result.kind === "review") {
         disclosure = result.consent;
@@ -122,20 +143,53 @@
         disclosure = undefined;
         if (result.kind === "started") actionStatus = t.started;
         else actionError = t.startUncertain;
-        refreshJobs();
+        void store.refresh();
       }
     } catch (error) {
-      disclosure = undefined;
-      if (!controller.signal.aborted) {
-        const uncertain = approval && !(error instanceof ReferenceRequestError && error.status < 500);
-        actionError = uncertain ? t.startUncertain : approval ? t.startRefused : t.reviewFailed;
-        if (uncertain) refreshJobs();
+      if (previous && error instanceof JobRequestError && error.consent) {
+        disclosure = error.consent;
+        return;
       }
-    } finally { reviewing = false; }
+      disclosure = undefined;
+      const uncertain = approval && (previous ? jobMayHaveStarted(error)
+        : !(error instanceof ReferenceRequestError && error.status < 500));
+      if (uncertain) {
+        reservation?.markUncertain();
+        void store.refresh();
+      }
+      if (!controller.signal.aborted) {
+        actionError = uncertain ? t.startUncertain : approval ? t.startRefused : t.reviewFailed;
+      }
+    } finally {
+      reservation?.release();
+      reviewing = false;
+    }
   }
 
-  function reviewGenome(row: CatalogGenome) {
-    return review({ kind: "reference", id: row.code, label: namedReference(row) });
+  async function reviewGenome(row: CatalogGenome, partial: boolean) {
+    const item = { kind: "reference" as const, id: row.code, label: namedReference(row) };
+    if (!partial) return review(item);
+    if (reviewing || !inventory) return;
+    const library = inventory.status.referenceLibrary.path;
+    reviewing = true;
+    actionStatus = actionError = "";
+    await store.refresh();
+    reviewing = false;
+    if (controller.signal.aborted) return;
+    if (store.disconnected) {
+      actionError = t.reviewFailed;
+      return;
+    }
+    const previous = referenceAttempt(store.snapshot, library, row.code);
+    if (previous && active(previous)) {
+      actionError = t.partialActive;
+      return;
+    }
+    if (previous?.status === "succeeded") {
+      await load();
+      if (controller.signal.aborted || loading || loadError || byFile.get(row.file)?.status !== "incomplete") return;
+    }
+    return review(item, undefined, previous?.started && previous.status !== "succeeded" ? previous : undefined);
   }
 
   function transferSupported(row: CatalogGenome) {
@@ -167,7 +221,7 @@
     try {
       await checkReference(file, action, controller.signal);
       actionStatus = t.started;
-      refreshJobs();
+      void store.refresh();
     } catch {
       if (!controller.signal.aborted) actionError = t.checkFailed;
     } finally { working = false; }
@@ -214,7 +268,7 @@
       <a class="ref-button" href="#jobs" title={t.partialActive}>{t.jobs}</a>
     {:else}
       <button class="ref-button" type="button" disabled={reviewing || loadError}
-        aria-label={t.downloadFor(label, row.code)} onclick={() => reviewGenome(row)}>{label}</button>
+        aria-label={t.downloadFor(label, row.code)} onclick={() => reviewGenome(row, partial)}>{label}</button>
     {/if}
   {:else if inventory?.downloadsAvailable && !transferSupported(row)}
     <small>{t.nonHttp}</small>
@@ -376,8 +430,9 @@
 
 {#if disclosure && transfer}
   {@const item = transfer}
-  <DownloadConsent consent={disclosure} title={t.reviewTitle(item.label)} acceptLabel={t.startDownload} busy={reviewing} {dismiss}
-    accept={(approval) => void review(item, approval)} />
+  <DownloadConsent consent={disclosure} title={retry ? undefined : t.reviewTitle(item.label)}
+    acceptLabel={retry ? undefined : t.startDownload} busy={reviewing} {dismiss}
+    accept={(approval) => void review(item, approval, retry)} />
 {/if}
 
 <dialog bind:this={confirmDialog} aria-labelledby="remove-reference-title">
