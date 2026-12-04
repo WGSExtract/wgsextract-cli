@@ -58,11 +58,13 @@ test("Learn sections and glossary preserve reading position and never call publi
   await bam.waitFor();
   await bam.locator("..").getByRole("link", { name: "Read the lesson" }).click();
   await page.waitForFunction(() => document.activeElement?.id === "bam");
+  const filesTop = await scrollFurther(page);
   await page.goBack();
   await page.waitForFunction(() => document.activeElement?.closest("article")?.id === "term-bam");
   assert.equal(await search.inputValue(), "Binary Alignment Map");
   await page.goForward();
   await page.waitForFunction(() => document.activeElement?.id === "bam");
+  await waitForReadingPosition(page, filesTop);
   await page.reload();
   await page.waitForFunction(() => document.activeElement?.id === "bam");
   await page.route(`${url}/classic/`, (request) => request.fulfill({ contentType: "text/html", body: "<title>Classic</title>" }));
@@ -90,6 +92,12 @@ test("Learn sections and glossary preserve reading position and never call publi
   const example = page.getByRole("link", { name: "Jump to Example: review stars and read support" });
   await example.click();
   await page.waitForFunction(() => document.activeElement?.id === "review-stars-example");
+  const readingTop = await scrollFurther(page);
+  await page.goBack();
+  await page.waitForFunction(() => document.activeElement?.getAttribute("aria-label") === "Jump to Example: review stars and read support");
+  await page.goForward();
+  await page.waitForFunction(() => document.activeElement?.id === "review-stars-example");
+  await waitForReadingPosition(page, readingTop);
   await page.getByRole("link", { name: "read support", exact: true }).click();
   await page.waitForFunction(() => document.activeElement?.id === "read-support-example");
   await page.getByRole("link", { name: "Variant table", exact: true }).click();
@@ -102,3 +110,14 @@ test("Learn sections and glossary preserve reading position and never call publi
   await page.getByRole("status").filter({ hasText: /installed desktop app/ }).waitFor();
   assert.deepEqual(helpRequests, []);
 });
+
+async function scrollFurther(page) {
+  const initialTop = await page.evaluate(() => document.documentElement.scrollTop);
+  await page.mouse.wheel(0, 420);
+  await page.waitForFunction((top) => document.documentElement.scrollTop > top + 300, initialTop);
+  return page.evaluate(() => document.documentElement.scrollTop);
+}
+
+async function waitForReadingPosition(page, top) {
+  await page.waitForFunction((expected) => Math.abs(document.documentElement.scrollTop - expected) <= 2, top, { timeout: 3_000 });
+}

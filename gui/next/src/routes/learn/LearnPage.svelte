@@ -1,5 +1,11 @@
+<script module lang="ts">
+  import { SvelteMap } from "svelte/reactivity";
+
+  const scrollPositions = new SvelteMap<string, number>();
+</script>
+
 <script lang="ts">
-  import { setContext, tick, type Component } from "svelte";
+  import { setContext, tick, untrack, type Component } from "svelte";
   import { ChevronLeft, ChevronRight } from "@lucide/svelte";
   import Index from "./Index.svelte";
   import Glossary from "./Glossary.svelte";
@@ -9,7 +15,7 @@
   import "./learn.css";
   import "./diagrams.css";
 
-  let { page, anchor }: { page: string; anchor?: string } = $props();
+  let { page, anchor, restoreScroll }: { page: string; anchor?: string; restoreScroll: boolean } = $props();
   const bodies = import.meta.glob<Component>("./content/lessons/*.svelte", { import: "default", eager: true });
   const index = $derived(lessons.findIndex((entry) => entry.id === page));
   const lesson = $derived(lessons[index]);
@@ -20,24 +26,42 @@
   let root: HTMLDivElement;
   let glossaryQuery = $state("");
 
+  type Visit = { hash: string; id: string };
   type ReadingPosition = { hash: string; href: string; linkIndex: number; top: number; glossaryQuery: string };
 
   $effect.pre(() => {
     const id = targetFor(page, anchor);
-    const position: ReadingPosition | undefined = history.state?.learnPosition;
-    glossaryQuery = position?.hash === location.hash ? position.glossaryQuery : "";
+    const hash = location.hash;
+    const entry = history.state;
+    const knownVisit: Visit | undefined = entry?.learnVisit;
+    const visit = knownVisit?.hash === hash ? knownVisit : { hash, id: crypto.getRandomValues(new Uint32Array(2)).join("-") };
+    if (visit !== knownVisit) history.replaceState({ ...entry, learnVisit: visit }, "");
+    const position: ReadingPosition | undefined = entry?.learnPosition;
+    const restoring = restoreScroll;
+    const lastTop = restoring ? untrack(() => scrollPositions.get(visit.id)) : undefined;
+    glossaryQuery = position?.hash === hash ? position.glossaryQuery : "";
+    const rememberScroll = () => {
+      if (history.state?.learnVisit?.id === visit.id) scrollPositions.set(visit.id, window.scrollY);
+    };
     let active = true;
     void tick().then(() => {
       if (!active) return;
-      if (position?.hash === location.hash) {
+      if (position?.hash === hash) {
         const origin = linksTo(position.href)[position.linkIndex];
         (origin ?? target(id))?.focus({ preventScroll: true });
-        window.scrollTo(0, position.top);
+        window.scrollTo(0, lastTop ?? position.top);
       } else {
-        focusTarget(id);
+        focusTarget(id, !restoring);
+        // Native restoration may have been clamped by the outgoing page's height.
+        if (lastTop !== undefined) window.scrollTo(0, lastTop);
       }
+      rememberScroll();
+      window.addEventListener("scroll", rememberScroll, { passive: true });
     });
-    return () => { active = false; };
+    return () => {
+      active = false;
+      window.removeEventListener("scroll", rememberScroll);
+    };
   });
 
   function targetFor(page: string, anchor?: string) {
@@ -50,9 +74,10 @@
       || root.querySelector<HTMLElement>("h1");
   }
 
-  function focusTarget(id?: string) {
+  function focusTarget(id: string | undefined, scroll = true) {
     const element = target(id);
     element?.focus({ preventScroll: true });
+    if (!scroll) return;
     if (element?.id) element.scrollIntoView();
     else window.scrollTo(0, 0);
   }
@@ -75,6 +100,8 @@
       const position: ReadingPosition = {
         hash: location.hash, href, linkIndex: linksTo(href).indexOf(link), top: window.scrollY, glossaryQuery,
       };
+      const visit: Visit | undefined = history.state?.learnVisit;
+      if (visit) scrollPositions.set(visit.id, position.top);
       history.replaceState({ ...history.state, learnPosition: position }, "");
     }
   }
