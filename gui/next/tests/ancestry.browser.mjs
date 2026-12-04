@@ -99,3 +99,30 @@ test("a completed lineage job excluded by source lookup remains in Jobs", { time
   assert.equal(await maternal.getByText("H1a1", { exact: true }).count(), 0);
   assert.equal(await maternal.getByRole("link", { name: "View job" }).getAttribute("href"), `#jobs/${id}`);
 });
+
+test("#2091: a missing index blocks new tasks, not verified saved lineage", { timeout: 45_000 }, async (t) => {
+  const url = await startPreview(t);
+  const page = await (await launchBrowser(t)).newPage();
+  const op = "lineage/y-haplogroup";
+  const id = "verified-lineage";
+  await page.addInitScript(() => { globalThis.__GFC_API_TOKEN__ = "fixture-shell-credential"; });
+  await page.route("**/v1/library?include_unlisted=1", (route) => route.fulfill({ json: {
+    people: [{ id: "alice", name: "Alice", files: [
+      { id: "reads", location: "/private/alice/sample.bam", name: "sample.bam", kind: "BAM",
+        size_bytes: 300, status: "ready", folder: "alice", readiness: { index: "missing" } },
+    ] }], unassigned: [],
+  } }));
+  await page.route("**/v1/jobs?source=*", (route) => route.fulfill({ json: { jobs: [{ id, op, status: "succeeded" }] } }));
+  await page.route(`**/v1/jobs/${id}`, (route) => route.fulfill({ json: {
+    id, op, status: "succeeded", result: { metrics: { haplogroup: "J-ZS241", haplogroup_marker: "ZS241", qc_score: 0.9 },
+      outputs: [{ path: "/private/alice/lineage.json" }] },
+  } }));
+  await page.goto(`${url}/next/#person/alice`);
+  await page.getByRole("region", { name: "Ancestry and lineage results" }).getByText("J-ZS241", { exact: true }).waitFor();
+  const result = page.getByRole("row").filter({ hasText: "J-ZS241" });
+  await result.getByText(/Marker: ZS241.*Reported quality: 0.9/).waitFor();
+  assert.equal(await result.getByText("lineage.json", { exact: true }).count(), 0);
+  assert.equal(await page.getByRole("link", { name: "Ancestry and lineage", exact: true }).count(), 0);
+  await page.locator("main").getByText("alice", { exact: true }).waitFor();
+  assert.equal(await page.locator("main").getByText("/private/alice", { exact: false }).count(), 0);
+});

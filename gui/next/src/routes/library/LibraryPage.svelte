@@ -1,21 +1,38 @@
 <script lang="ts">
   import { Wrench } from "@lucide/svelte";
   import GenomeTable from "../../GenomeTable.svelte";
+  import { ancestrySource, lineageOptions, supportsLineage } from "../../guided/ancestry.ts";
+  import { useSavedResults, resultFor } from "../../guided/saved-results.svelte.ts";
   import type { Job } from "../../jobs/api.ts";
   import { bytes } from "../../jobs/format.ts";
-  import { diskSize, type Disk, type GenomeFile, type JobUpdate, type Person } from "../../library.ts";
+  import { diskSize, volumeName, type Disk, type GenomeFile, type JobUpdate, type Person } from "../../library.ts";
   import { referenceText } from "../../references/strings.ts";
   import { text } from "../../strings.ts";
   import { fileIssue, needsReferenceDownload } from "./model.ts";
 
-  let { people, unassigned, unlisted, files, jobs, progress, disks, disksStale, review, unlist, restore }: {
+  let { people, unassigned, unlisted, files, jobs, progress, disks, disksStale, review, unlist, restore, installed, historyRevision }: {
     people: Person[]; unassigned: GenomeFile[]; unlisted: GenomeFile[]; files: GenomeFile[];
     jobs: ReadonlyMap<string, Job>; progress: Record<string, JobUpdate>; disks: Disk[]; disksStale: boolean;
     review: (files: GenomeFile[]) => void; unlist?: (file: GenomeFile) => void; restore?: (file: GenomeFile) => void;
+    installed: boolean; historyRevision: string;
   } = $props();
   const needsFix = $derived(files.filter(fileIssue));
   const singleFix = $derived(needsFix.length === 1 ? needsFix[0] : undefined);
   const downloadSize = $derived(singleFix && needsReferenceDownload(singleFix) ? singleFix.readiness?.reference_download_bytes : undefined);
+  const history = useSavedResults(() => people.flatMap(({ files }) => files.flatMap((file) =>
+    file.status === "ready" && file.path && ancestrySource(file.path) && supportsLineage(file.path, "y") ? [file.path] : [],
+  )), () => historyRevision, () => installed);
+  let details = $state(false);
+
+  function lineage(person: Person, line: "y" | "mt") {
+    const operation = lineageOptions.find(({ key }) => key === line)?.op;
+    if (!operation) return;
+    for (const { path, status } of person.files) {
+      if (status !== "ready" || !path || !supportsLineage(path, line)) continue;
+      const value = resultFor(history.forSource(path), operation)?.result?.metrics?.haplogroup;
+      if (typeof value === "string" && value.trim()) return value;
+    }
+  }
 
   function diskBudget(disk: Disk) {
     if (disk.reserved_gb === null) return disk.known_reserved_gb > 0
@@ -35,16 +52,30 @@
         <strong>{text.reviewCount(needsFix.length)}</strong>
         <span>{singleFix ? `${singleFix.name} · ${fileIssue(singleFix)}` : text.reviewFixHelp}</span>
       </div>
-      <button type="button" class="quiet next-action" onclick={() => review(needsFix)}>
+      <button type="button" class="ui-button" data-size="small" onclick={() => review(needsFix)}>
         {downloadSize ? `${text.reviewFix} · ${bytes(downloadSize)}` : text.reviewFix}
       </button>
+      <button type="button" class="ui-button" data-kind="quiet" data-size="small" aria-expanded={details}
+        aria-controls="library-repair-details" onclick={() => { details = !details; }}>{text.details}</button>
+      <p id="library-repair-details" hidden={!details}>{text.repairDetails}</p>
     </aside>
   {/if}
-  <GenomeTable {people} {unassigned} inventory={files} {jobs} {progress} {review} {unlist} />
+  <GenomeTable {people} {unassigned} inventory={files} {jobs} {progress} {review} {unlist} {lineage} />
 {/if}
-<nav class="library-task-links" aria-label={text.quickTasks}>
-  <a href="#dna-test">{text.dnaTest}</a><a href="#convert">{text.convert}</a><a href="#ancestry">{text.ancestry}</a>
-</nav>
+{#if disks.length || files.length}
+  <ul class="disk-note library-storage" aria-label={text.diskSpace}>
+    {#if files.length}<li>{bytes(files.reduce((sum, file) => sum + file.size_gb, 0) * 1e9)} of genome files</li>{/if}
+    {#each disks as disk (disk.id)}
+      {@const budget = diskBudget(disk)}
+      <li>{text.freeOn(diskSize(disk.free_gb), volumeName(disk.name) || text.local)}{budget ? ` · ${budget}` : ""}</li>
+    {/each}
+  </ul>
+  {#if disksStale}<p class="disk-note">{text.diskEstimateStale}</p>{/if}
+{/if}
+{#if files.length}
+  <p class="disk-note library-file-help"><a href="#learn/files">BAM and CRAM</a> hold reads; FASTQ holds reads not yet aligned.
+    A VCF lists variant calls, and a kit file contains DNA-test data.</p>
+{/if}
 {#if restore && unlisted.length}
   <details class="unlisted-files">
     <summary>{text.unlistedFiles} ({unlisted.length})</summary>
@@ -55,19 +86,10 @@
             <span class="tag">{file.tag}</span> <span class="filename">{file.name}</span>
             {#if file.location}<div class="library-path">{file.location}</div>{/if}
           </div>
-          <button type="button" class="quiet" aria-label={text.restoreNamed(file.name, file.location)}
+          <button type="button" class="ui-button" aria-label={text.restoreNamed(file.name, file.location)}
             onclick={() => restore?.(file)}>{text.restoreFile}</button>
         </li>
       {/each}
     </ul>
   </details>
-{/if}
-{#if disks.length}
-  <ul class="disk-note" aria-label={text.diskSpace}>
-    {#each disks as disk (disk.id)}
-      {@const budget = diskBudget(disk)}
-      <li>{text.freeOn(diskSize(disk.free_gb), disk.name)}{budget ? ` · ${budget}` : ""}</li>
-    {/each}
-  </ul>
-  {#if disksStale}<p class="disk-note">{text.diskEstimateStale}</p>{/if}
 {/if}

@@ -40,6 +40,7 @@ from .job_history import JobHistory, Listing, merge_listings
 from .job_record import FINISHED, Job, JobSnapshot, read_record, save_record
 from .job_record import job_timestamp as _now
 from .job_record import write_private_json as write_private_json
+from .library_active import SourceStamp, preferred_active_sources, realign_source
 from .operations import REFERENCE_REMOVAL, Operation, RequestError, find
 from .shutdown import ServerShutdown, WorkspaceCleanup
 from .transport import JobDetail, JobError, JobEvent, JobProgress, JobSummary, Status
@@ -113,6 +114,7 @@ class JobManager:
         self._launchers: set[str] = set()
         # Folders each queued or running job writes in, for _pump.
         self._writes: dict[str, frozenset[str]] = {}
+        self._realign_inputs: dict[str, SourceStamp] = {}
         self.disk_reservations = ReservationLedger()
         self._workspace_leases: dict[str, WorkspaceLease] = {}
         self._finishing: set[str] = set()
@@ -190,6 +192,10 @@ class JobManager:
     def details(self, status: str | None = None) -> list[JobDetail]:
         return self._list(status, Job.detail, self.history.details)
 
+    def active_library_sources(self) -> dict[SourceStamp, str]:
+        with self._lock:
+            return preferred_active_sources(self._realign_inputs, self._jobs)
+
     def _list(
         self,
         status: str | None,
@@ -223,18 +229,8 @@ class JobManager:
         with self._lock:
             if job is None:
                 return [], True
-            if job.done and not job.events:
-                # The record persists, but its sequence history does not.
-                return [
-                    {
-                        "seq": max(0, after) + 1,
-                        "type": "status",
-                        "time": job.finished or job.created,
-                        "status": job.status,
-                    }
-                ], True
             while True:
-                new = [e.copy() for e in job.events if e["seq"] > after]
+                new = job.events_after(after)
                 remaining = deadline - time.monotonic()
                 if new or job.done or remaining <= 0:
                     return new, job.done
@@ -338,8 +334,11 @@ class JobManager:
                 if self._shutdown.requested.is_set():
                     raise RequestError(503, "stopping", "The server is stopping.")
             self.history.save_admitted(job)
+            source = realign_source(job, self.allowed)
             with self._lock:
                 self._jobs[job.id] = job
+                if source is not None:
+                    self._realign_inputs[job.id] = source
                 self._writes[job.id] = folders
                 self._event(job, "status", status="queued")
                 self._workspace_leases[job.id] = WorkspaceLease(
@@ -774,6 +773,7 @@ class JobManager:
                 "message": error,
             }
         self._writes.pop(job.id, None)
+        self._realign_inputs.pop(job.id, None)
         self.disk_reservations.finish(job.id)
         self.history.note_finished(job)
         self._unsaved[job.id] = None
