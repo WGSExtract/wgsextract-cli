@@ -30,10 +30,9 @@ gvcf` writes it), then converts that, in one run.
 wgsextract raw to-fasta --input sample.cram --ref hs38.fa.gz
 ```
 
-In the desktop app, **Diploid Consensus FASTA (.dfna)** is on the page for the
-file it starts from: **BAM / CRAM: Extract & Transform** (BAM/CRAM to .dfna),
-**VCF / gVCF: Extract & Transform** (gVCF to .dfna) and **RAW: Extract &
-Transform** (.dfna back to a gVCF, under **dFASTA to gVCF**).
+In the desktop app (Advanced mode), **Tasks: Generate dFASTA** makes a .dfna
+from a BAM/CRAM or a gVCF: choose the input type, then the file. **RAW: Extract
+& Transform** turns a .dfna back into a gVCF, under **dFASTA to gVCF**.
 
 ## Encoding table
 

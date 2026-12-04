@@ -182,11 +182,12 @@ test("WGS Extract starts Basic with the common pages and keeps the expert ones f
     visibleSections(manifest.pages.find((page) => page.id === "extract-raw"), "basic").map((s) => s.id),
     ["raw-merge"],
   );
-  for (const pageId of ["extract", "extract-vcf", "extract-raw"]) {
-    const page = manifest.pages.find((p) => p.id === pageId);
-    assert.ok(!visibleSections(page, "basic").some((s) => s.id === "diploid-fasta"), `${pageId} hides diploid-fasta in Basic`);
-    assert.ok(visibleSections(page, "advanced").some((s) => s.id === "diploid-fasta"), `${pageId} shows diploid-fasta in Advanced`);
-  }
+  // Diploid consensus FASTA stays an Advanced task: its own Generate dFASTA page, and dFASTA to gVCF on RAW.
+  assert.ok(!basicPages.includes("dfasta"));
+  assert.ok(visiblePages(manifest, "advanced").some((page) => page.id === "dfasta"));
+  const extractRaw = manifest.pages.find((p) => p.id === "extract-raw");
+  assert.ok(!visibleSections(extractRaw, "basic").some((s) => s.id === "diploid-fasta"));
+  assert.ok(visibleSections(extractRaw, "advanced").some((s) => s.id === "diploid-fasta"));
   for (const pageId of ["info-bam", "extract", "vcf", "extract-vcf"]) {
     const page = manifest.pages.find((p) => p.id === pageId);
     const ids = (page.sections ?? []).flatMap((s) => (s.controls ?? []).map((c) => c.id));

@@ -1,0 +1,153 @@
+{
+  "id": "dfasta",
+  "title": "pages.dfasta.title",
+  "summary": "pages.dfasta.summary",
+  "sidebarGroup": "sidebar.groups.tasks",
+  "advancedOnly": true,
+  "iconName": "fasta",
+  "textIcon": "🧬",
+  "sections": [
+    {
+      "id": "inputs",
+      "collapsible": false,
+      "title": "sections.info-bam.inputs.title",
+      "iconName": "alignment-import",
+      "textIcon": "📥",
+      "controls": [
+        {
+          "id": "dfasta_input_source",
+          "label": "controls.dfasta.source.label",
+          "kind": "dropdown",
+          "value": "bam_path",
+          "options": [
+            {
+              "id": "bam_path",
+              "title": "sidebar.groups.bam"
+            },
+            {
+              "id": "vcf_path",
+              "title": "options.dfasta.source.gvcf.title"
+            }
+          ]
+        },
+        {
+          "id": "bam_path",
+          "label": "controls.info-bam.inputs.bam_path.label",
+          "kind": "path",
+          "defaultDirectory": "{{mygenomes_library}}",
+          "tooltip": "controls.info-bam.inputs.bam_path.tooltip",
+          "visibleWhen": [
+            {
+              "placeholder": "dfasta_input_source",
+              "equals": "bam_path"
+            }
+          ]
+        },
+        {
+          "id": "vcf_path",
+          "label": "controls.dfasta.vcf_path.label",
+          "kind": "path",
+          "multiple": true,
+          "defaultDirectory": "{{mygenomes_library}}",
+          "tooltip": "controls.dfasta.vcf_path.tooltip",
+          "visibleWhen": [
+            {
+              "placeholder": "dfasta_input_source",
+              "equals": "vcf_path"
+            }
+          ]
+        },
+        {
+          "id": "out_dir",
+          "label": "controls.info-bam.inputs.out_dir.label",
+          "kind": "path",
+          "tooltip": "controls.info-bam.inputs.out_dir.tooltip",
+          "advancedOnly": true
+        }
+      ]
+    },
+    {
+      "id": "diploid-fasta",
+      "title": "sections.cli.diploid-fasta.title",
+      "subtitle": "sections.cli.dfna-generate.subtitle",
+      "iconName": "fasta",
+      "textIcon": "🧬",
+      "controls": [
+        {
+          "id": "dfna_region",
+          "label": "controls.cli.dfna_region.label",
+          "kind": "text",
+          "tooltip": "controls.cli.dfna_region.tooltip",
+          "advancedOnly": true
+        },
+        {
+          "id": "dfna_min_dp",
+          "label": "controls.cli.dfna_min_dp.label",
+          "kind": "text",
+          "tooltip": "controls.cli.dfna_min_dp.tooltip",
+          "advancedOnly": true
+        },
+        {
+          "id": "dfna_min_gq",
+          "label": "controls.cli.dfna_min_gq.label",
+          "kind": "text",
+          "tooltip": "controls.cli.dfna_min_gq.tooltip",
+          "advancedOnly": true
+        }
+      ],
+      "actions": [
+        {
+          "id": "generate-dfna",
+          "role": "primary",
+          "resultCard": true,
+          "title": "actions.cli.generate-dfna.title",
+          "tooltip": "actions.cli.generate-dfna.tooltip",
+          "disabledTooltip": "actions.cli.generate-dfna.disabledTooltip",
+          "disabledWhen": [
+            {
+              "placeholder": "selectedPath.dfasta_input_source.pathExtension",
+              "in": [
+                "bai",
+                "crai",
+                "tbi",
+                "csi"
+              ]
+            }
+          ],
+          "command": {
+            "executable": "{{bundleRoot}}/scripts/run-wgsextract.sh",
+            "arguments": [
+              "raw",
+              "to-fasta",
+              "--input",
+              "{{selectedPath.dfasta_input_source}}"
+            ],
+            "optionalArguments": [
+              [
+                "--ref",
+                "{{ref_path}}"
+              ],
+              [
+                "--region",
+                "{{dfna_region}}"
+              ],
+              [
+                "--min-dp",
+                "{{dfna_min_dp}}"
+              ],
+              [
+                "--min-gq",
+                "{{dfna_min_gq}}"
+              ],
+              [
+                "--outdir",
+                "{{out_dir}}"
+              ]
+            ]
+          },
+          "primaryInput": "selectedPath.dfasta_input_source"
+        }
+      ]
+    }
+  ]
+}

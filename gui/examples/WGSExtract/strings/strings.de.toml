@@ -1519,12 +1519,18 @@
 "actions.cli.microarray-merge.tooltip" = "2 bis 10 Consumer-Microarray-RAW-Dateien zu einem Superkit zusammenführen (inkl. diploider XY-PAR und haploider männlicher X/Y/MT-Abstimmung) mit Ergebniskarte, HTML-Bericht und Konflikt-TSV."  # i18n-source-hash:39a222bd
 
 "sections.cli.diploid-fasta.title" = "Diploide Konsens-FASTA (.dfna)"  # i18n-source-hash:d776828b
-"sections.cli.dfna-from-gvcf.subtitle" = "Die gVCF mit IUPAC-Diploid- und BDHV-Het-Deletionscodes sowie nachgestellten Insertions-Contigs in eine koordinatenerhaltende diploide Konsens-FASTA (.dfna.gz) umwandeln. Eine .dfna wird unter RAW: Extrahieren & Umwandeln wieder zur gVCF."  # i18n-source-hash:56b81bb1
-"sections.cli.dfna-from-bam.subtitle" = "Die gVCF der BAM/CRAM aufrufen (bcftools.g.vcf.gz, bleibt im Ausgabeordner) und dann in eine koordinatenerhaltende diploide Konsens-FASTA (.dfna.gz) umwandeln. Ein ganzes Genom dauert Stunden; mit einer Region lässt sich ein Chromosom ausprobieren."  # i18n-source-hash:f60ed088
+"pages.dfasta.title" = "dFASTA erzeugen"  # i18n-source-hash:ac8dd6b5
+"pages.dfasta.summary" = "Eine koordinatenerhaltende diploide Konsens-FASTA (.dfna) Ihres Genoms erstellen. Wählen Sie eine BAM/CRAM oder gVCF als Eingabe."  # i18n-source-hash:f6633ce2
+"controls.dfasta.source.label" = "Art der Eingabedatei"  # i18n-source-hash:bb3503fe
+"options.dfasta.source.gvcf.title" = "gVCF"  # i18n-ignore
+"controls.dfasta.vcf_path.label" = "gVCF"  # i18n-ignore
+"controls.dfasta.vcf_path.tooltip" = "Die umzuwandelnde gVCF (.g.vcf.gz). Eine VCF nur mit Varianten kennzeichnet jede andere Stelle als Referenz."  # i18n-source-hash:1b531e98
+"sections.cli.dfna-generate.subtitle" = "Die BAM/CRAM oder gVCF in eine koordinatenerhaltende diploide Konsens-FASTA (.dfna.gz) umwandeln, mit diploiden IUPAC-Codes, BDHV-Codes für heterozygote Deletionen und angehängten Insertions-Contigs. Bei einer BAM/CRAM wird zuerst ihre gVCF aufgerufen (bcftools.g.vcf.gz, bleibt im Ausgabeordner); ein ganzes Genom dauert Stunden, mit einer Region lässt sich ein Chromosom ausprobieren. Aus einer .dfna wird unter RAW: Extrahieren & Umwandeln wieder eine gVCF."  # i18n-source-hash:634fe3c1
+"actions.cli.generate-dfna.title" = "Diploide FASTA (.dfna.gz) erzeugen"  # i18n-source-hash:5c8f1e28
+"actions.cli.generate-dfna.tooltip" = "Die gewählte BAM/CRAM oder gVCF in eine koordinatenerhaltende diploide Konsens-FASTA (.dfna.gz + .fai/.gzi) umwandeln. Bei einer BAM/CRAM wird zuerst ihre gVCF aufgerufen und daneben behalten."  # i18n-source-hash:0f4149c0
+"actions.cli.generate-dfna.disabledTooltip" = "Wählen Sie die BAM/CRAM oder gVCF selbst, nicht ihren Index."  # i18n-source-hash:669855bc
 "sections.cli.dfna-to-gvcf.title" = "dFASTA zu gVCF"  # i18n-source-hash:a8386f6d
-"sections.cli.dfna-to-gvcf.subtitle" = "Aus einer koordinatenerhaltenden diploiden Konsens-FASTA (.dfna) wieder eine Standard-gVCF erzeugen. Eine .dfna entsteht aus einer gVCF unter VCF / gVCF: Extrahieren & Umwandeln oder aus einer BAM/CRAM unter BAM / CRAM: Extrahieren & Umwandeln."  # i18n-source-hash:99017b74
-"actions.cli.bam-to-dfna.title" = "BAM/CRAM -> Diploide FASTA (.dfna.gz)"  # i18n-source-hash:5d2b5703
-"actions.cli.bam-to-dfna.tooltip" = "Die gVCF der ausgewählten BAM/CRAM aufrufen und in einem Lauf in eine koordinatenerhaltende diploide Konsens-FASTA (.dfna.gz + .fai/.gzi) umwandeln. Die gVCF bleibt daneben erhalten."  # i18n-source-hash:16d43cf6
+"sections.cli.dfna-to-gvcf.subtitle" = "Aus einer koordinatenerhaltenden diploiden Konsens-FASTA (.dfna) wieder eine Standard-gVCF erzeugen. Eine .dfna entsteht aus einer BAM/CRAM oder gVCF unter Aufgaben: dFASTA erzeugen."  # i18n-source-hash:1496c0bb
 "controls.cli.dfna_fasta_input.label" = "Eingabe-Diploid-FASTA (.dfna)"  # i18n-source-hash:07417fdc
 "controls.cli.dfna_fasta_input.tooltip" = "Eingabe-Diploid-Konsens-FASTA-Datei (.dfna oder .dfna.gz) für die Rückwandlung in eine Standard-gVCF."  # i18n-source-hash:55971007
 "controls.cli.dfna_ref.label" = "Referenzgenom-FASTA"  # i18n-source-hash:e290f1d5
@@ -1537,7 +1543,5 @@
 "controls.cli.dfna_min_gq.tooltip" = "Optionale Mindest-Genotypqualität; Positionen darunter gelten als ungelesen ('N')."  # i18n-source-hash:12a28b69
 "controls.cli.dfna_haploid_contigs.label" = "Haploide Contigs (.dfna -> gVCF)"  # i18n-source-hash:ec9349a2
 "controls.cli.dfna_haploid_contigs.tooltip" = "Optionale kommagetrennte Contigs für haploide Genotypen (0/1/.), z. B. chrY,chrM."  # i18n-source-hash:a47c406e
-"actions.cli.raw-to-fasta.title" = "gVCF -> Diploide FASTA (.dfna.gz)"  # i18n-source-hash:8314eb6c
-"actions.cli.raw-to-fasta.tooltip" = "Die ausgewählte gVCF/VCF in eine koordinatenerhaltende diploide Konsens-FASTA (.dfna.gz + .fai/.gzi) umwandeln."  # i18n-source-hash:bb11301d
 "actions.cli.raw-from-fasta.title" = "Diploide FASTA (.dfna) -> gVCF"  # i18n-source-hash:49677d8f
 "actions.cli.raw-from-fasta.tooltip" = "Aus der ausgewählten diploiden Konsens-.dfna-Datei wieder eine bgzip-komprimierte und tabix-indizierte Standard-gVCF (.g.vcf.gz + .tbi) erzeugen."  # i18n-source-hash:59f10515
