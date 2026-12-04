@@ -70,6 +70,8 @@ test("Learn sections and glossary preserve reading position and never call publi
   const focusedReadLesson = readLesson.and(page.locator(":focus"));
   await readLesson.click();
   await page.waitForFunction(() => document.activeElement?.id === "bam");
+  const reading = page.getByRole("button", { name: "Microarray Test Companies" }).locator("..");
+  assert.match(await reading.innerText(), /Microarray Test Companies\.$/);
   const filesTop = await scrollFurther(page);
   await page.goBack();
   await focusedReadLesson.waitFor();
@@ -121,6 +123,8 @@ test("Learn sections and glossary preserve reading position and never call publi
   await page.waitForFunction(() => document.activeElement?.id === "term-align");
 
   await page.goto(`${url}/next/#learn/health/clinvar`);
+  await page.getByRole("heading", { name: "Interpreting health findings", exact: true }).waitFor();
+  assert.match(await page.locator("main .v2-head__sub").innerText(), /drug-response genes\.$/);
   const example = page.getByRole("link", { name: "Jump to Example: review stars and read support" });
   await example.click();
   await page.waitForFunction(() => document.activeElement?.id === "review-stars-example");
@@ -136,7 +140,17 @@ test("Learn sections and glossary preserve reading position and never call publi
   await compareStars.focus();
   await page.keyboard.press("Enter");
   await fictionalRecord.waitFor();
-  await page.getByRole("link", { name: "read support", exact: true }).click();
+  const readSupport = page.getByRole("link", { name: "read support", exact: true });
+  await readSupport.scrollIntoViewIfNeeded();
+  const linkTop = await readSupport.evaluate((link) => link.getBoundingClientRect().top);
+  await readSupport.click();
+  await page.waitForFunction(() => document.activeElement?.id === "read-support-example");
+  await page.goBack();
+  await readSupport.and(page.locator(":focus")).waitFor();
+  const returnedTop = await readSupport.evaluate((link) => link.getBoundingClientRect().top);
+  assert.ok(Math.abs(returnedTop - linkTop) <= 2, `Back should return the focused link to y=${linkTop}, not y=${returnedTop}`);
+  assert.equal(await fictionalRecord.isVisible(), true);
+  await page.goForward();
   await page.waitForFunction(() => document.activeElement?.id === "read-support-example");
   await page.getByText("Compare read patterns", { exact: true }).click();
   await page.getByText("Only one strand", { exact: true }).waitFor();
@@ -149,6 +163,10 @@ test("Learn sections and glossary preserve reading position and never call publi
   await page.waitForFunction(() => document.activeElement?.id === "term-vcf");
   await page.goBack();
   await introVcf.and(page.locator(":focus")).waitFor();
+
+  await page.goto(`${url}/next/#learn/health/try-it`);
+  await page.locator("#try-it").getByRole("link", { name: "ClinVar lookup" }).click();
+  await page.getByRole("heading", { name: "ClinVar", exact: true }).waitFor();
 
   await page.goto(`${url}/next/#learn`);
   await page.getByRole("button", { name: "H600 Project wiki" }).click();

@@ -101,7 +101,7 @@
   </section>
   <aside class="v2-sheet v2-sheet__pad v2-section" id="try-it" tabindex="-1">
     <SectionHeading anchor="try-it" title="Try it" />
-    <p>Open <a class="v2-link" href="#tools/annotate-vcf">Annotate a VCF</a> for a local file, or use <a class="v2-link" href="#tools/clinvar">ClinVar lookup</a> to check what public records are installed. <a class="v2-link" href="#tools/report">Personal report</a> shows the inputs for a research report.</p>
+    <p>Open <a class="v2-link" href="#tools/clinvar">ClinVar lookup</a> to compare a local VCF with clinical records, or <a class="v2-link" href="#tools/report">Personal report</a> to see the inputs for a research report. Check <a class="v2-link" href="#references">Reference data</a> for installed ClinVar releases.</p>
     <h2>Key terms</h2>
     <div class="v2-lesson__terms"><a class="v2-link" href="#learn/glossary/annotation">Annotation</a><a class="v2-link" href="#learn/glossary/vus">VUS</a><a class="v2-link" href="#learn/glossary/gnomad">gnomAD</a><a class="v2-link" href="#learn/glossary/acmg">ACMG</a><a class="v2-link" href="#learn/glossary/pgs">PGS</a></div>
     <h2>Further reading</h2>

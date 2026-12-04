@@ -11,7 +11,7 @@
   import Glossary from "./Glossary.svelte";
   import TermLink from "./TermLink.svelte";
   import { lessons } from "./content/lessons.ts";
-  import { learnHref, lessonPage } from "./routes.ts";
+  import { exampleDisclosures, learnHref, lessonPage, type ExampleDisclosures } from "./routes.ts";
   import { text } from "./text.ts";
   import "./learn.css";
   import "./diagrams.css";
@@ -24,10 +24,16 @@
   const next = $derived(lessons[index + 1]);
   const Body = $derived(lesson && bodies[`./content/lessons/${lesson.id}.svelte`]);
   setContext(lessonPage, () => page);
+  setContext<ExampleDisclosures>(exampleDisclosures, {
+    isOpen: (id) => openExamples.includes(id),
+    setOpen: rememberExample,
+  });
   let root: HTMLDivElement;
   let glossaryQuery = $state("");
+  let openExamples = $state.raw<readonly string[]>([]);
+  let previousPage: string | undefined;
 
-  type Visit = { hash: string; id: string };
+  type Visit = { hash: string; id: string; openExamples?: readonly string[] };
   type ReadingPosition = { hash: string; href: string; entryId?: string; linkIndex: number; top?: number; glossaryQuery: string };
 
   $effect.pre(() => {
@@ -35,7 +41,10 @@
     const hash = location.hash;
     const entry: { learnVisit?: Visit; learnPosition?: ReadingPosition } | null = history.state;
     const { learnVisit: knownVisit, learnPosition: savedPosition, ...otherState } = entry ?? {};
-    const visit = knownVisit?.hash === hash ? knownVisit : { hash, id: crypto.getRandomValues(new Uint32Array(2)).join("-") };
+    const visit = knownVisit?.hash === hash ? knownVisit : {
+      hash, id: crypto.getRandomValues(new Uint32Array(2)).join("-"),
+      openExamples: previousPage === page ? untrack(() => openExamples) : [],
+    };
     const restoring = restoreScroll;
     const position = restoring && savedPosition?.hash === hash ? savedPosition : undefined;
     // Keep the link and search for future traversals, but use the departure offset only once.
@@ -47,6 +56,9 @@
     }
     const lastTop = restoring ? untrack(() => scrollPositions.get(visit.id)) ?? position?.top : undefined;
     glossaryQuery = position?.glossaryQuery ?? "";
+    // Let the article render its saved height before restoring focus and scroll.
+    openExamples = visit.openExamples ?? [];
+    previousPage = page;
     const rememberScroll = (event?: Event) => {
       const currentVisit: Visit | undefined = history.state?.learnVisit;
       // On popstate the URL has changed, but native scroll restoration has not run yet.
@@ -107,6 +119,14 @@
     if (position?.hash === location.hash && position.glossaryQuery !== query) {
       history.replaceState({ ...state, learnPosition: { ...position, glossaryQuery: query } }, "");
     }
+  }
+
+  function rememberExample(id: string, open: boolean) {
+    const state = history.state;
+    const visit: Visit | undefined = state?.learnVisit;
+    if (visit?.hash !== location.hash || open === openExamples.includes(id)) return;
+    openExamples = open ? [...openExamples, id] : openExamples.filter((entry) => entry !== id);
+    history.replaceState({ ...state, learnVisit: { ...visit, openExamples } }, "");
   }
 
   function handleLink(event: MouseEvent) {
