@@ -117,7 +117,7 @@ test("#2062: a saved variant job opens its existing reader instead of starting a
   await page.getByRole("cell", { name: "rs2062" }).waitFor();
 });
 
-test("#2062: report section disclaimers precede their findings", { timeout: 30_000 }, async (t) => {
+test("#2062: report section disclaimers and advisories precede their findings", { timeout: 30_000 }, async (t) => {
   const { page, url } = await openBrowser(t);
   const endpoint = "**/v1/jobs/health-report";
   const reportDisclaimer = "Technical results are not a diagnosis.";
@@ -126,6 +126,9 @@ test("#2062: report section disclaimers precede their findings", { timeout: 30_0
       disclaimer: "Never start, stop, or change medication without professional review.", findings: ["Example medication result."] },
     research_acmg: { status: "completed", summary: "Research classifications available.",
       disclaimer: "Automated ACMG classifications are for research only.", findings: ["Example ACMG result."] },
+    mitochondrial: { status: "ok", summary: "Mitochondrial review available.", findings: ["Example mitochondrial result."],
+      advisory: "Confirm detected variants in an accredited clinical laboratory. Heteroplasmy can differ between tissues.",
+      warnings: [{ code: "newer_attempt_failed", message: "The newer analysis failed; these findings are from an earlier run." }] },
   };
   await page.route(endpoint, (route) => route.fulfill({ json: { id: "health-report", op: "report", status: "succeeded" } }));
   await page.route(`${endpoint}/report?*`, (route) => {
@@ -135,14 +138,19 @@ test("#2062: report section disclaimers precede their findings", { timeout: 30_0
   });
   await page.goto(`${url}/next/#tools/report?op=report&receipt=health-report`);
   const reader = page.getByRole("region", { name: "Read saved report" });
-  for (const [label, { disclaimer, findings }] of [
-    [/^Medication review/i, sections.medication_review], [/^Research acmg/i, sections.research_acmg],
+  for (const [label, section, notices] of [
+    [/^Medication review/i, sections.medication_review, [sections.medication_review.disclaimer]],
+    [/^Research acmg/i, sections.research_acmg, [sections.research_acmg.disclaimer]],
+    [/^Mitochondrial/i, sections.mitochondrial, [sections.mitochondrial.advisory, sections.mitochondrial.warnings[0].message]],
   ]) {
     await reader.getByRole("button", { name: label }).click();
-    await reader.getByText(disclaimer, { exact: true }).waitFor();
+    await reader.getByText(section.findings[0], { exact: true }).waitFor();
     const contents = await reader.innerText();
     assert.ok(contents.includes(reportDisclaimer));
-    assert.ok(contents.indexOf(disclaimer) < contents.indexOf(findings[0]));
+    for (const notice of notices) {
+      assert.equal(await reader.getByText(notice, { exact: true }).count(), 1);
+      assert.ok(contents.indexOf(notice) < contents.indexOf(section.findings[0]));
+    }
   }
 });
 

@@ -124,6 +124,51 @@ test("#2062: directory parameters use the allowed folder picker, even for refere
   }
 });
 
+test("#2062: auxiliary and reference pickers take a filename without offering unrelated genomes", { timeout: 30_000 }, async (t) => {
+  const url = await startPreview(t);
+  const page = await (await openBrowser(t)).newPage();
+  const folder = { root: "fixture", path: "", name: "Allowed", kind: "directory", absolute: "/fixture/allowed" };
+  await page.route("**/v1/browse?*", (route) => route.fulfill({ json: new URL(route.request().url()).searchParams.has("root") ? {
+    folder: folder.absolute,
+    entries: [["reads.bam", "BAM"], ["reads.fq", "FASTQ"], ["calls.vcf", "VCF"]].map(([name, kind]) => ({
+      ...folder, path: name, name, kind, absolute: `${folder.absolute}/${name}`,
+    })),
+  } : { entries: [folder] } }));
+  await page.route("**/api/next/references", (route) => route.fulfill({ json: {
+    status: { genomes: [] }, listing: { genomes: [] },
+  } }));
+  for (const [slug, op, field, label, name] of [
+    ["variant-table", "vcf/table", "bed", "BED regions", "panel.bed"],
+    ["align", "align", "ref", "Reference", "custom.fa"],
+  ]) {
+    const pathField = (label) => ({ type: "string", format: "path", "x-ui-label": label, "x-ui-path-kind": "file" });
+    await page.route(`**/v1/ops/${op}`, (route) => route.fulfill({ json: { op, params: {
+      properties: { [field]: pathField(label), ...(field === "ref" ? { r1: pathField("Read 1") } : {}) },
+      required: [field],
+    } } }));
+    await page.goto(`${url}/next/#tools/${slug}`);
+    const picker = page.getByRole("dialog");
+    await page.getByRole("button", { name: `${field === "ref" ? "Choose" : "Browse for"} ${label}`, exact: true }).click();
+    if (field === "ref") await picker.getByRole("button", { name: "Allowed folders" }).click();
+    await picker.getByRole("button", { name: "Allowed", exact: true }).click();
+    const filename = picker.getByRole("textbox", { name: "File name" });
+    await filename.fill("../outside");
+    const useName = picker.getByRole("button", { name: "Use this file name" });
+    assert.equal(await useName.isDisabled(), true);
+    assert.equal(await picker.getByRole("button", { name: /^(reads|calls)\./ }).count(), 0);
+    await filename.fill(name);
+    await useName.click();
+    assert.equal(await page.getByRole("textbox", { name: label, exact: true }).inputValue(), `${folder.absolute}/${name}`);
+  }
+  await page.getByRole("button", { name: "Browse for Read 1" }).click();
+  const picker = page.getByRole("dialog");
+  await picker.getByRole("button", { name: "Allowed", exact: true }).click();
+  await picker.getByRole("button", { name: "reads.fq" }).waitFor();
+  assert.equal(await picker.getByRole("button", { name: "calls.vcf" }).count(), 0);
+  await picker.getByRole("button", { name: "reads.bam" }).click();
+  assert.equal(await page.getByRole("textbox", { name: "Read 1", exact: true }).inputValue(), `${folder.absolute}/reads.bam`);
+});
+
 async function realFixture(t, { withResult = false, batch = false, overlapping = false } = {}) {
   const token = randomBytes(32).toString("hex");
   const password = randomBytes(32).toString("hex");

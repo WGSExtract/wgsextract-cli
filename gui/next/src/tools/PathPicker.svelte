@@ -18,9 +18,14 @@
   let pending = $state(false);
   let error = $state("");
   let name = $state("");
-  const entries = $derived((listing?.entries ?? []).filter(({ kind, name }) => kind === "directory"
-    || ((mode === "file" || mode === "file-or-folder") && (reference ? /\.(?:fa|fasta|fna)(?:\.gz)?$/i.test(name)
-      : !formats.length || formats.includes(kind.toUpperCase())))));
+  const browseKinds = ["BAM", "CRAM", "VCF", "GVCF", "FASTQ", "RAW"];
+  const browseFiles = $derived(!reference && (mode === "file" || mode === "file-or-folder")
+    ? formats.filter((format) => browseKinds.includes(format)) : []);
+  const selectFolder = $derived(mode === "folder" || mode === "file-or-folder");
+  const enterName = $derived(mode === "output" || ((mode === "file" || mode === "file-or-folder")
+    && (!browseFiles.length || browseFiles.length < formats.length)));
+  const entries = $derived((listing?.entries ?? []).filter(({ kind }) =>
+    kind === "directory" || browseFiles.includes(kind.toUpperCase())));
   const validName = $derived(Boolean(name.trim()) && name !== "." && name !== ".." && !/[\\/:*?"<>|\p{Cc}]/u.test(name));
 
   $effect(() => () => active?.abort());
@@ -89,9 +94,9 @@
     dialog.close();
   }
 
-  function useFolder(folder: string) {
+  function useFilename(folder: string) {
     const separator = folder.includes("\\") && !folder.includes("/") ? "\\" : "/";
-    select(mode === "output" ? `${folder}${folder.endsWith(separator) ? "" : separator}${name}` : folder);
+    select(`${folder}${folder.endsWith(separator) ? "" : separator}${name}`);
   }
 </script>
 
@@ -132,15 +137,24 @@
           </button></li>
         {/each}
       </ul>
-    {:else}
-      <p>{trail.length ? "No matching files listed. You can enter the absolute path instead." : "No folders have been allowed on this server."}</p>
+    {:else if !trail.length}
+      <p>No folders have been allowed on this server.</p>
+    {:else if browseFiles.length}
+      <p>No compatible genome files were listed in this folder.</p>
     {/if}
     {#if listing?.truncated}<p>Only part of this folder was listed. Choose a narrower folder or enter the path.</p>{/if}
-    {#if listing?.folder && mode !== "file"}
+    {#if listing?.folder && enterName}
+      {#if mode !== "output"}<p>Enter the file name in this folder. The browser only lists compatible genome files.</p>{/if}
       <div class="destination">
-        {#if mode === "output"}<label>File name <input class="tool-input" bind:value={name} /></label>{/if}
-        <button type="button" class="primary" disabled={mode === "output" && !validName}
-          onclick={() => listing?.folder && useFolder(listing.folder)}>{mode === "output" ? "Use this file name" : "Use this folder"}</button>
+        <label>File name <input class="tool-input" bind:value={name} /></label>
+        <button type="button" class="primary" disabled={!validName}
+          onclick={() => listing?.folder && useFilename(listing.folder)}>Use this file name</button>
+      </div>
+    {/if}
+    {#if listing?.folder && selectFolder}
+      <div class="destination">
+        <button type="button" class={enterName ? "tool-button" : "primary"}
+          onclick={() => listing?.folder && select(listing.folder)}>Use this folder</button>
       </div>
     {/if}
   {/if}

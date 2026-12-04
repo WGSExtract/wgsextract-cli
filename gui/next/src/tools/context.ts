@@ -35,6 +35,7 @@ export function sourceFormats(op: string, field: string): readonly string[] {
   if (field === "gvcf") return ["GVCF"];
   if (field === "alignment") return alignment;
   if (op === "vcf/trio" && ["proband", "mother", "father"].includes(field)) return alignmentOrVariants;
+  if (op === "align" && field === "r1") return [...reads, ...alignment];
   if (["r1", "r2"].includes(field)) return reads;
   if (op === "sign/create" && field === "paths") return [...alignmentOrVariants, ...kit, ...reads];
   if (field !== "input" && field !== "inputs") return [];

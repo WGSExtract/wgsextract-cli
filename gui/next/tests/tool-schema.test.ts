@@ -58,6 +58,9 @@ test("#2062: prefill distinguishes source alignments, calls and optional FASTQ o
   const alignment = ["input", "r1", "r2"];
   const imputation = ["input", "vcf_input"];
   assert.equal(field("align", "FASTQ", alignment), "r1");
+  assert.equal(field("align", "BAM", alignment), "r1");
+  assert.equal(field("align", "CRAM", alignment), "r1");
+  assert.equal(compatibleFile(file("CRAM"), "align", "r2"), false);
   assert.equal(field("realign", "BAM", alignment), "input");
   assert.equal(field("realign", "FASTQ", alignment), undefined);
   assert.equal(field("vcf/deepvariant", "CRAM"), "input");

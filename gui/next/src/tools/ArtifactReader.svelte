@@ -19,6 +19,8 @@
   let applied = new URLSearchParams();
   const scope = new AbortController();
   const preferred = ["chrom", "pos", "ref", "alt", "rsid", "gene", "genotype", "clinvar_significance"];
+  const noticeKeys = ["disclaimer", "advisory", "note", "unassessed_variant_classes", "error", "warnings"];
+  const separateKeys = ["path", "sample", "generated", ...noticeKeys];
   const columns = $derived.by(() => {
     const keys = [...new Set(variants?.rows.flatMap(Object.keys) ?? [])];
     return [...preferred.filter((key) => keys.includes(key)), ...keys.filter((key) => !preferred.includes(key))];
@@ -61,6 +63,16 @@
     await load(new URLSearchParams({ section: key }));
     await tick();
     sectionHeading?.focus();
+  }
+
+  function noticeText(key: string, value: unknown) {
+    if (key === "warnings" && value && typeof value === "object" && "message" in value) {
+      return formatValue(value.message);
+    }
+    if (key === "unassessed_variant_classes" && value && typeof value === "object") {
+      return `Not assessed even where callable: ${Object.values(value).map(formatValue).join(" ")}`;
+    }
+    return key === "error" ? `Failed: ${formatValue(value)}` : formatValue(value);
   }
 </script>
 
@@ -112,10 +124,14 @@
     {:else}<p>No sections were reported.</p>{/if}
     {#if section}
       <h4 tabindex="-1" bind:this={sectionHeading}>{humanKey(selected)}</h4>
-      {#if section.disclaimer}
-        <p class="notice">{formatValue(section.disclaimer)}</p>
-      {/if}
-      {#each Object.entries(section).filter(([key]) => !["path", "sample", "generated", "disclaimer"].includes(key)) as [key, value] (key)}
+      {#each noticeKeys as key (key)}
+        {@const value = section[key]}
+        {@const notices = Array.isArray(value) ? value : value ? [value] : []}
+        {#each notices as notice, index (index)}
+          <p class="notice">{noticeText(key, notice)}</p>
+        {/each}
+      {/each}
+      {#each Object.entries(section).filter(([key]) => !separateKeys.includes(key)) as [key, value] (key)}
         <div class="finding"><strong>{humanKey(key)}</strong>
           {#if Array.isArray(value)}
             {#if value.length}<ul>{#each value as item, index (index)}<li>{formatValue(item)}</li>{/each}</ul>
