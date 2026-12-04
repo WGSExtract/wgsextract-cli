@@ -90,6 +90,7 @@ class RawToFastaParams(Params):
     sample: str | None = param(
         None,
         help="Sample to use from a multi-sample gVCF/VCF.",
+        sample_role="input_selector",
     )
     region: str | None = param(
         None,
@@ -176,6 +177,7 @@ class RawFromFastaParams(Params):
         None,
         help="Sample name for the VCF genotype column (default: [name=...] "
         "from the .dfna header, else the input file stem).",
+        sample_role="output_label",
     )
     region: str | None = param(
         None,

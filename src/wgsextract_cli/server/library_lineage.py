@@ -21,7 +21,7 @@ from wgsextract_cli.core.result_files import fingerprint
 from .job_record import Job
 from .library import file_stamp
 from .library_browse import canonical_library_scope
-from .operations import PathGuard
+from .operations import PathGuard, operations
 from .transport import LibraryFile
 
 PathResolver = Callable[[str, str | None], str | None]
@@ -214,9 +214,13 @@ def _single_sample(
 
 
 def _selects_sample(job: Job) -> bool:
-    # For these commands --sample only labels the output read group.
-    if job.op not in {"align", "realign"} and job.params.get("sample"):
-        return True
+    if job.params.get("sample"):
+        op = operations().get(job.op)
+        if op is None or not any(
+            field.name == "sample" and field.spec.sample_role == "output_label"
+            for field in op.fields()
+        ):
+            return True
     return any(
         job.params.get(name)
         for name in ("samples", "proband_sample", "mother_sample", "father_sample")
