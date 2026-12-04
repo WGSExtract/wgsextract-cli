@@ -120,7 +120,7 @@ export function groupJobs(jobs: Job[]) {
     downloads: downloads.filter(active),
     attention: ordered.filter(needsAttention).reverse(),
     history: ordered.filter((job) => !active(job) && !needsAttention(job))
-      .sort((a, b) => (a.finished ?? a.created).localeCompare(b.finished ?? b.created)).reverse().slice(0, 50),
+      .sort((a, b) => (a.finished ?? a.created).localeCompare(b.finished ?? b.created)).reverse(),
   };
 }
 

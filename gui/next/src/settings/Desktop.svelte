@@ -1,7 +1,8 @@
 <script lang="ts">
-  import { desktop, type DesktopSettings, type Theme } from "./api.ts";
+  import { bytesPerMiB, desktop, type DesktopSettings, type Theme } from "./api.ts";
   import ThemeControl from "../components/ThemeControl.svelte";
   import AllowedRoots from "./AllowedRoots.svelte";
+  import JobHistory from "./JobHistory.svelte";
   import Network from "./Network.svelte";
   import ProblemReport from "./ProblemReport.svelte";
   import { settingsText as t } from "./strings.ts";
@@ -22,15 +23,22 @@
   const savedTemp = $derived(settings.values.temp_directory);
   const savedAwake = $derived(settings.values.keep_awake);
   const savedMaximum = $derived(settings.values.server_max_jobs);
+  const savedHistoryJobs = $derived(settings.values.server_job_history_min_jobs);
+  const savedHistoryBytes = $derived(settings.values.server_job_history_max_bytes);
   let output = $derived(savedOutput);
   let temp = $derived(savedTemp);
   let awake = $derived(savedAwake);
   let maximum = $derived(savedMaximum);
+  let historyJobs = $derived(savedHistoryJobs);
+  let historyMib = $derived(savedHistoryBytes === undefined ? undefined : savedHistoryBytes / bytesPerMiB);
+  const historyBytes = $derived(historyMib === undefined ? undefined : Math.round(historyMib * bytesPerMiB));
   const patch = $derived({
     ...(output !== savedOutput && { output_directory: output }),
     ...(temp !== savedTemp && { temp_directory: temp }),
     ...(awake !== savedAwake && { keep_awake: awake }),
     ...(maximum !== undefined && maximum !== savedMaximum && { server_max_jobs: maximum }),
+    ...(historyJobs !== undefined && historyJobs !== savedHistoryJobs && { server_job_history_min_jobs: historyJobs }),
+    ...(historyBytes !== undefined && historyBytes !== savedHistoryBytes && { server_job_history_max_bytes: historyBytes }),
   });
   const dirty = $derived(Object.keys(patch).length > 0);
 
@@ -48,6 +56,8 @@
       temp = persisted.temp_directory;
       awake = persisted.keep_awake;
       maximum = persisted.server_max_jobs;
+      historyJobs = persisted.server_job_history_min_jobs;
+      historyMib = persisted.server_job_history_max_bytes === undefined ? undefined : persisted.server_job_history_max_bytes / bytesPerMiB;
       saved = true;
     } catch { error = true; }
     finally { saving = false; }
@@ -108,6 +118,10 @@
         {#if savedMaximum !== undefined}
           <label class="utility-field" for="desktop-concurrency"><span>{t.concurrency}<small>{t.concurrencyHelp}</small></span>
             <input id="desktop-concurrency" type="number" min="1" step="1" required bind:value={maximum} disabled={saving || movePending}></label>
+        {/if}
+        {#if settings.jobHistoryLabels && savedHistoryJobs !== undefined && savedHistoryBytes !== undefined}
+          <JobHistory labels={settings.jobHistoryLabels} bind:historyJobs bind:historyMib
+            maxMib={Number.MAX_SAFE_INTEGER / bytesPerMiB} disabled={saving || movePending} />
         {/if}
         <label class="utility-field" for="desktop-awake"><span>{t.awake}<small>{t.awakeHelp}</small></span>
           <input class="ui-switch" id="desktop-awake" type="checkbox" bind:checked={awake} disabled={saving || movePending}></label>

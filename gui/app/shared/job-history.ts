@@ -24,8 +24,9 @@ export interface JobSummary {
     resultCard?: SavedResultCard;
 }
 
-export const maxSavedJobs = 50;
-export const maxSessionJobs = 200;
+// Classic shell action recall and terminal caps, not CLI job history retention.
+export const maxClassicRecentActions = 50;
+export const maxClassicSessionEntries = 200;
 
 export function actionOutcome(exitCode: number | null, result: ResultDocument | null | undefined, nonzero: "warning" | "error" = "error"): JobOutcome {
     if (exitCode !== 0) return nonzero;

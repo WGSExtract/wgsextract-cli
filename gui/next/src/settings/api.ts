@@ -1,4 +1,5 @@
 export type Theme = "system" | "light" | "dark";
+export const bytesPerMiB = 1024 ** 2;
 export type Mode = "automatic" | "full" | "low" | "off";
 export type Network = {
   consent: "pending" | "accepted" | "deferred";
@@ -10,7 +11,11 @@ export type DesktopSettings = {
   path: string;
   target: string;
   displayPath?: string;
-  values: { output_directory: string; temp_directory: string; keep_awake: boolean; server_max_jobs?: number };
+  values: {
+    output_directory: string; temp_directory: string; keep_awake: boolean; server_max_jobs?: number;
+    server_job_history_min_jobs?: number; server_job_history_max_bytes?: number;
+  };
+  jobHistoryLabels?: Record<string, string>;
   workspace: string;
   workspaceLabel?: string;
   workspaceFreeBytes?: number;
