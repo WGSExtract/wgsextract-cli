@@ -236,6 +236,7 @@ def test_2053_alternate_output_rechecks_folder_aliases_before_start(
         body = {"outdir": str(alternate)}
         status, accepted = http.request("POST", route, body, headers=headers)
         assert status == 202 and accepted["id"] == headers["X-WGSE-Job-ID"]
+        assert accepted["rerun_of"] == interrupted.id
         status, finished = http.request("GET", f"/jobs/{accepted['id']}?wait=30&full=1")
         assert (status, finished["status"], finished["params"]["network"]) == (
             200,
@@ -244,13 +245,22 @@ def test_2053_alternate_output_rechecks_folder_aliases_before_start(
         )
         assert not finished["params"]["allow_large_download"]
         assert any(alternate.glob("*.bam"))
-        status, refused = http.request("POST", route, body, headers=headers)
+        other = work / "another"
+        status, refused = http.request(
+            "POST", route, {"outdir": str(other)}, headers=headers
+        )
         assert (status, refused["error"]["code"]) == (409, "job_id_in_use")
         status, refused = http.request(
             "POST", route, body, headers={"X-WGSE-Job-ID": str(uuid4())}
         )
         assert (status, refused["error"]["code"]) == (409, "output_folder_not_empty")
         assert existing.read_text(encoding="utf-8") == "original data"
+        assert not other.exists()
+    with _serve(tmp_path, [work, bam.parent]) as http:
+        _, listing = http.request("GET", "/jobs?detail=1")
+        rows = {row["id"]: row for row in listing["jobs"]}
+        assert rows[interrupted.id]["status"] == "interrupted"
+        assert rows[accepted["id"]]["rerun_of"] == interrupted.id
 
 
 @needs_tools("bwa", "samtools")

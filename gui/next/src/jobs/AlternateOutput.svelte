@@ -12,17 +12,19 @@
   } = $props();
   const scope = new AbortController();
   const attempt = $derived(store.alternateAttempts.get(job.id));
-  let folder = $state("");
+  const canEdit = $derived(!attempt || attempt.status === "refused");
+  let folder = $state<string>();
+  const destination = $derived((canEdit ? folder ?? attempt?.folder : attempt?.folder) ?? "");
   let plan = $state<Estimate>();
   let checked = $state("");
   let error = $state("");
   let errorCode = $state("");
   let checking = $state(false);
   const busy = $derived(checking || attempt?.status === "sending" || attempt?.status === "finding");
-  let field: HTMLInputElement;
+  let field = $state<HTMLInputElement>();
 
   onMount(() => {
-    if (!attempt) field.focus();
+    if (canEdit) field?.focus();
     return () => scope.abort();
   });
 
@@ -40,31 +42,40 @@
 
   async function check(event: SubmitEvent) {
     event.preventDefault();
-    if (locked || busy || attempt) return;
+    if (locked || busy || !canEdit) return;
     resetCheck();
-    const destination = folder;
+    const selected = destination;
     checking = true;
     try {
-      plan = await api.checkAlternate(job.id, destination, AbortSignal.any([scope.signal, AbortSignal.timeout(20_000)]));
-      if (plan.ready && !plan.diagnostics.some(({ code }) => diskShortfall(code))) checked = destination;
+      plan = await api.checkAlternate(job.id, selected, AbortSignal.any([scope.signal, AbortSignal.timeout(20_000)]));
+      if (plan.ready && !plan.diagnostics.some(({ code }) => diskShortfall(code))) checked = selected;
     } catch (reason) {
       showError(reason, "Couldn’t check the output folder. Try again.");
     } finally { checking = false; }
   }
 
   function accepted(parent: string, current: AlternateAttempt) {
-    store.alternateAttempts.set(parent, { ...current, status: "accepted", error: undefined });
+    store.alternateAttempts.set(parent, { id: current.id, folder: current.folder, status: "accepted" });
     submitted();
   }
 
+  function isAttempt(found: Job, parent: string, op: string, id: string) {
+    return found.id === id && found.op === op && found.rerun_of === parent;
+  }
+
   async function findJob(parent: string, op: string, current: AlternateAttempt) {
-    store.alternateAttempts.set(parent, { ...current, status: "finding", error: undefined });
+    store.alternateAttempts.set(parent, { ...current, collapsed: false, status: "finding", error: undefined });
     try {
       const found = await api.get(current.id, AbortSignal.timeout(20_000));
-      if (found.id === current.id && found.op === op) accepted(parent, current);
+      if (isAttempt(found, parent, op, current.id)) accepted(parent, current);
       else store.alternateAttempts.set(parent, { ...current, status: "pending", error: "The server returned a different job. No new request was sent." });
     } catch (reason) {
       const missing = reason instanceof JobRequestError && reason.code === "unknown_job";
+      if (current.status === "refused") {
+        store.alternateAttempts.set(parent, { ...current, collapsed: false });
+        if (!missing) showError(reason, "Couldn’t confirm the original request.");
+        return;
+      }
       store.alternateAttempts.set(parent, {
         ...current, status: missing ? "resend" : "pending",
         error: missing ? "The server hasn’t recorded this job. You can resend it using the same job ID."
@@ -77,19 +88,25 @@
     const parent = job.id;
     const op = job.op;
     const previous = store.alternateAttempts.get(parent);
-    if (busy || locked || (previous ? previous.status !== "resend" : !checked)) return;
-    const current: AlternateAttempt = { id: previous?.id ?? newJobId(), folder: previous?.folder ?? checked, status: "sending" };
+    const destination = previous?.status === "resend" ? previous.folder : canEdit ? checked : "";
+    if (busy || locked || !destination) return;
+    const current: AlternateAttempt = { id: previous?.id ?? newJobId(), folder: destination, status: "sending" };
     store.alternateAttempts.set(parent, current);
     error = "";
     try {
       const result = await api.startAlternate(parent, current.folder, current.id);
-      if (result.id !== current.id) throw new Error("Unexpected job ID");
+      if (!isAttempt(result, parent, op, current.id)) throw new Error("Unexpected job receipt");
       accepted(parent, current);
     } catch (reason) {
-      if (!previous && !jobMayHaveStarted(reason)) {
-        store.alternateAttempts.delete(parent);
+      if (reason instanceof JobRequestError && !jobMayHaveStarted(reason)) {
         resetCheck();
-        showError(reason, "Couldn’t start a new job.");
+        if (previous) {
+          // A late first request could still win; only this ID may be reused.
+          store.alternateAttempts.set(parent, { ...current, status: "refused", error: reason.message, errorCode: reason.code });
+        } else {
+          store.alternateAttempts.delete(parent);
+          showError(reason, "Couldn’t start a new job.");
+        }
       } else {
         await findJob(parent, op, current);
       }
@@ -97,22 +114,23 @@
   }
 
   function closePanel() {
-    store.alternateAttempts.delete(job.id);
+    if (attempt?.status === "refused") store.alternateAttempts.set(job.id, { ...attempt, collapsed: true });
+    else store.alternateAttempts.delete(job.id);
     close();
   }
 </script>
 
 <form class="alternate" aria-label="Choose another output folder" onsubmit={check}>
-  <p>Check a different folder before starting a new offline job. The original job and files stay where they are.</p>
-  <label>
-    Output folder
-    <input type="text" required bind:this={field} value={attempt?.folder ?? folder} oninput={(event) => {
-      folder = event.currentTarget.value;
-      resetCheck();
-    }} disabled={locked || busy || !!attempt} />
-  </label>
-  <p class="job-muted">Enter the full path of an empty or new folder the server is allowed to use.</p>
-  {#if plan}
+  {#if attempt?.status !== "accepted"}
+    <p>Check a different folder before starting a new offline job. The original job and files stay where they are.</p>
+    <label>
+      Output folder
+      <input type="text" required bind:this={field} value={destination}
+        oninput={(event) => { folder = event.currentTarget.value; resetCheck(); }} disabled={locked || busy || !canEdit} />
+    </label>
+    <p class="job-muted">Enter the full path of an empty or new folder the server is allowed to use.</p>
+  {/if}
+  {#if plan && attempt?.status !== "accepted"}
     <p role="status">{checked ? "Preflight passed. The job still validates paths when it runs." : "Check the problems below before starting."}</p>
     {#if plan.diagnostics.length}
       <ul>
@@ -127,21 +145,30 @@
     {@const link = recoveryLink(errorCode)}
     <p role="alert">{error}{#if link} <a href={link.href}>{link.label}</a>{/if}</p>
   {/if}
-  {#if attempt?.error}<p role="alert">{attempt.error}</p>{/if}
+  {#if attempt?.error && !error && !plan}
+    {@const link = recoveryLink(attempt.errorCode)}
+    <p role="alert">{attempt.error}{#if link} <a href={link.href}>{link.label}</a>{/if}</p>
+  {/if}
+  {#if attempt?.status === "refused"}
+    <p class="job-muted">Check another folder to continue. The app will reuse the same job ID to avoid duplicates.</p>
+  {/if}
   {#if attempt?.status === "sending"}<p role="status">Starting job…</p>{/if}
   {#if attempt?.status === "finding"}<p role="status">Looking for the submitted job…</p>{/if}
   <div class="job-row">
     {#if attempt?.status === "accepted"}
       <a class="job-button" href={jobHref(attempt.id)}>View new job</a>
-    {:else if attempt}
-      <button class="job-button" type="button" disabled={busy || locked}
-        onclick={() => attempt && findJob(job.id, job.op, attempt)}>Find submitted job</button>
-      {#if attempt.status === "resend"}<button class="job-button" type="button" disabled={busy || locked} onclick={run}>Resend with the same job ID</button>{/if}
     {:else}
-      <button class="job-button" type="submit" disabled={busy || locked}>Check folder</button>
-      {#if checked}<button class="job-button" type="button" disabled={busy || locked} onclick={run}>Start offline in this folder</button>{/if}
+      {#if attempt}
+        <button class="job-button" type="button" disabled={busy || locked}
+          onclick={() => attempt && findJob(job.id, job.op, attempt)}>Find submitted job</button>
+        {#if attempt.status === "resend"}<button class="job-button" type="button" disabled={busy || locked} onclick={run}>Resend with the same job ID</button>{/if}
+      {/if}
+      {#if canEdit}
+        <button class="job-button" type="submit" disabled={busy || locked}>Check folder</button>
+        {#if checked}<button class="job-button" type="button" disabled={busy || locked} onclick={run}>Start offline in this folder</button>{/if}
+      {/if}
     {/if}
-    <button class="job-button" type="button" disabled={busy || (!!attempt && attempt.status !== "accepted")}
+    <button class="job-button" type="button" disabled={busy || (!canEdit && attempt?.status !== "accepted")}
       onclick={closePanel}>{attempt?.status === "accepted" ? "Done" : "Close"}</button>
   </div>
 </form>

@@ -150,7 +150,9 @@ For a first-time catalog transfer in Next, the desktop host uses the guarded
 offline; the browser cannot pass a source URL or request a network mode.
 Missing reference folders can be created from Next if the CLI has allowed
 their exact paths and the folders are inside the active users workspace.
-Next does not create missing external locations or replace config values.
+The CLI also allows the missing My Genomes folder inside that workspace so
+an approved example download can create it. Next does not create missing
+external locations or replace config values.
 
 | Request | Does |
 | --- | --- |
@@ -189,9 +191,11 @@ possible source origins, files, destination folders, and a cached byte estimate
 or `null`. It sends no requests to those sources. To start, send the same
 selection with the returned `plan`, `network: "low"` or `"full"`,
 `allow_large_download: true` when in Low mode, and a new UUIDv4 in
-`X-WGSE-Job-ID`. Neither custom URLs nor destinations can be supplied. The
-server enforces its own network ceiling, checks the plan again before the worker
-runs, and restricts it to the disclosed origins. The desktop additionally
+`X-WGSE-Job-ID`. Neither custom URLs nor destinations can be supplied.
+Catalog references go to the active inventory's reference library, not the
+library of a separately configured input FASTA. The server enforces its own
+network ceiling, checks the plan again before the worker runs, and restricts
+it to the disclosed origins. The desktop additionally
 requires a short-lived, single-use approval tied to current app settings.
 
 Operation names are the CLI command with `/` between words: `info`,
@@ -598,8 +602,10 @@ curl -H "Authorization: ******" \
   checks the destination again at
   submission, keeps the saved parameters on the original job, and does not
   copy transfer approval or forced-step options. Preflight starts no job;
-  submission uses a fresh UUIDv4 (`X-WGSE-Job-ID`). After an uncertain response,
-  look up that ID before explicitly resending it.
+  submission uses a fresh UUIDv4 (`X-WGSE-Job-ID`) and records `rerun_of`. After
+  an uncertain response, look up that ID before explicitly resending it. If
+  the resend is refused, changing folders still uses the same ID, so a late
+  original attempt cannot create two jobs.
 
 - **Queries and jobs.** Quick queries (`info`, `info/chip`, `sample/show`,
   `ref/status`, `ref/library-list`) start at once. Analysis jobs and dedicated

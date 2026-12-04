@@ -117,4 +117,6 @@ def alternate_output(
             default_outdir=manager.default_outdir,
         )
     params = guard.check(params_from_json(op, values))
-    return 202, manager.submit(op, op.request_values(params), job_id=job_id).view()
+    return 202, manager.submit(
+        op, op.request_values(params), job_id=job_id, rerun_of=job.id
+    ).view()

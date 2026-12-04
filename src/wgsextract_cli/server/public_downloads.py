@@ -3,7 +3,9 @@
 import re
 from typing import Any
 
+from wgsextract_cli.core.config import settings
 from wgsextract_cli.core.network_options import NETWORK_MODES
+from wgsextract_cli.core.ref_library.assets import configured_reference_library
 
 from . import job_paths
 from .job_rerun_plan import public_download_plan
@@ -56,10 +58,13 @@ def review_or_launch(
                 403, "download_network_blocked", "Network policy blocks this download."
             )
 
+    selection = {field: [identifier] if kind == "example" else identifier}
+    if kind == "reference":
+        selection["ref"] = configured_reference_library(settings)
     values = job_paths.submission_values(
         op,
         {
-            field: [identifier] if kind == "example" else identifier,
+            **selection,
             "network": mode,
             "allow_large_download": not review and body["allow_large_download"],
         },

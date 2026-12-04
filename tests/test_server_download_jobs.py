@@ -3,6 +3,7 @@
 import gzip
 import json
 import random
+import subprocess
 import sys
 import threading
 import time
@@ -13,7 +14,8 @@ from uuid import uuid4
 import pytest
 
 from tests.http_server import RangeServer, serving
-from tests.server_helpers import _serve
+from tests.server_helpers import Client, _serve
+from tests.smoke_utils import get_cli_command
 from tests.test_ref_commands import _genome, needs_library_tools
 from wgsextract_cli.commands.ref import library_commands
 from wgsextract_cli.core.config import get_config_path, reload_settings
@@ -159,10 +161,71 @@ def test_2002_running_transfers_do_not_fill_analysis_slots(tmp_path, reference_a
                 second_release.set()
 
 
+@pytest.mark.parametrize("library", ["implicit", "configured", "external"])
+def test_2060_fresh_workspace_can_review_an_example_before_mygenomes_exists(
+    tmp_path: Path, library: str
+) -> None:
+    config = get_config_path()
+    destination = (
+        config.parent / "mygenomes"
+        if library == "implicit"
+        else (tmp_path if library == "external" else config.parent) / "samples"
+    )
+    if library != "implicit":
+        with config.open("a", encoding="utf-8") as stream:
+            stream.write(f"\nmygenomes_library = {json.dumps(str(destination))}\n")
+    allowed = tmp_path / "allowed"
+    allowed.mkdir()
+    assert not destination.exists()
+    with subprocess.Popen(
+        [
+            *get_cli_command(),
+            "--config",
+            str(config),
+            "serve",
+            "--allow",
+            str(allowed),
+            "--port",
+            "0",
+            "--ready-json",
+        ],
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+        text=True,
+        encoding="utf-8",
+    ) as proc:
+        try:
+            assert proc.stdout is not None
+            ready = json.loads(proc.stdout.readline())
+            request = Client(ready["url"].removesuffix("/v1"))
+            status, plan = request.request(
+                "POST",
+                "/downloads",
+                {"kind": "example", "id": "phase3-chrmt-vcf"},
+                token=ready["token"],
+            )
+            if library == "external":
+                assert (status, plan["error"]["code"]) == (403, "path_not_allowed")
+            else:
+                assert status == 200, plan
+                assert plan["folders"] == [
+                    str(destination / "test-1000genomes" / "phase3-chrmt-vcf")
+                ]
+            assert not destination.exists()
+        finally:
+            proc.terminate()
+            proc.wait(timeout=15)
+
+
 @needs_library_tools
 def test_1993_first_download_is_reviewed_offline_and_cannot_change_selection(
     tmp_path, reference_archive, monkeypatch
 ):
+    input_library = tmp_path / "input-library" / "genomes"
+    input_library.mkdir(parents=True)
+    fasta = input_library / "input.fa"
+    fasta.write_text(">chr1\nACGT\n", encoding="utf-8")
+    genomes = tmp_path / "configured-genomes"
     with serving() as source:
         catalog = [
             _genome(source, key, data=reference_archive) for key in ("first", "second")
@@ -171,7 +234,11 @@ def test_1993_first_download_is_reviewed_offline_and_cannot_change_selection(
             entry.pop("md5")
         monkeypatch.setattr(library_commands, "get_available_genomes", lambda: catalog)
         with get_config_path().open("a", encoding="utf-8") as settings:
-            settings.write(f'\nreference_library = "{tmp_path.as_posix()}"\n')
+            settings.write(
+                f'\nreference_library = "{tmp_path.as_posix()}"\n'
+                f'reference_genome_library = "{genomes.as_posix()}"\n'
+                f'reference_fasta = "{fasta.as_posix()}"\n'
+            )
         reload_settings()
         with _serve(tmp_path, [tmp_path], worker_command=_worker(catalog)) as client:
             selector = {"kind": "reference", "id": "first"}
@@ -179,7 +246,7 @@ def test_1993_first_download_is_reviewed_offline_and_cannot_change_selection(
             assert status == 200
             url = urlsplit(source.url)
             assert plan["origins"] == [f"{url.scheme}://{url.netloc}"]
-            assert plan["folders"] == [str(tmp_path / "genomes")]
+            assert plan["folders"] == [str(genomes)]
             assert plan["files"] == ["first.fa.gz"]
             assert plan["download_bytes"] is None
             assert not client.request("GET", "/jobs")[1]["jobs"]
@@ -227,8 +294,9 @@ def test_1993_first_download_is_reviewed_offline_and_cannot_change_selection(
             assert (status, duplicate["error"]["code"]) == (409, "job_id_in_use")
             _, done = client.request("GET", f"/jobs/{job['id']}?wait=25")
             assert done["status"] == "succeeded", done
-            assert (tmp_path / "genomes" / "first.fa.gz.fai").is_file()
-            assert not (tmp_path / "genomes" / "second.fa.gz").exists()
+            assert (genomes / "first.fa.gz.fai").is_file()
+            assert not (genomes / "second.fa.gz").exists()
+            assert not (input_library / "first.fa.gz").exists()
 
 
 @needs_library_tools
