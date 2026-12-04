@@ -9,3 +9,5 @@
   Start action.
 - Detailed Coverage switches between depth bands and BED targets without
   sending both options together.
+- Scope choices keep their drafts when you switch between them. Annotation
+  chain runs only the selected scope, including a BED panel when chosen.

@@ -1,6 +1,7 @@
 import { combinedScores, recipes, type Recipe, type RecipeField } from "./recipe-data.ts";
 import { fieldType, groupedFields, type Draft, type Field, type InputSchema } from "./schema.ts";
 import { choiceLabel, withRecipeCopy } from "./recipe-copy.ts";
+import { primaryInputs } from "./context.ts";
 
 export const scoresOp = "vcf/chain-annotate";
 const registry: Readonly<Record<string, Recipe | undefined>> = recipes;
@@ -9,15 +10,15 @@ export const recipeFor = (op: string, slug: string): Recipe | undefined =>
 
 export const offlineFields = new Set(["network", "allow_large_download", "download"]);
 const sourceNames = new Set(["input", "inputs", "vcf_input", "vcf_inputs", "r1", "r2", "paths"]);
-export type RegionMode = "whole" | "chromosomes" | "gene" | "coordinates";
+export type RegionMode = "whole" | "chromosomes" | "gene" | "coordinates" | "bed";
 
 const filled = (value: Draft | undefined) => typeof value === "string" && Boolean(value.trim());
 
 export function regionErrors(mode: RegionMode, drafts: Record<string, Draft>): Record<string, string> {
   if (mode === "whole") return {};
-  const name = mode === "gene" ? "gene" : "region";
+  const name = mode === "gene" || mode === "bed" ? mode : "region";
   if (filled(drafts[name])) return {};
-  return { [name]: mode === "gene" ? "Enter a gene symbol." : mode === "chromosomes"
+  return { [name]: mode === "bed" ? "Choose a BED panel." : mode === "gene" ? "Enter a gene symbol." : mode === "chromosomes"
     ? "Enter at least one chromosome." : "Enter region coordinates." };
 }
 
@@ -53,13 +54,18 @@ export function trioErrors(drafts: Record<string, Draft>): Record<string, string
 export function resolveRows(schema: InputSchema, recipe?: Recipe, op?: string) {
   const all = groupedFields(schema).flatMap(({ fields }) => fields).filter(({ name }) => !offlineFields.has(name));
   const rows = new Map(recipe?.rows.map((entry) => typeof entry === "string" ? [entry, { name: entry }] : [entry.name, entry]));
+  const mainSources = new Set(op === "vcf/trio" ? Object.keys(recipe?.sourceRoles ?? {}) : [
+    ...(op ? primaryInputs(op, schema).map(({ name }) => name) : []),
+    ...(op === "align" ? ["r2"] : []),
+  ]);
   return [
     ...[...rows.keys()].flatMap((name) => all.filter((field) => field.name === name)),
     ...all.filter(({ name }) => !rows.has(name)),
   ].map((field) => {
     const row = rows.get(field.name);
-    const copy = row || field.required || (recipe && sourceNames.has(field.name))
-      || recipe?.sourceRoles?.[field.name] || (recipe?.sourceRoles && /^(proband|mother|father)_sample$/.test(field.name))
+    const main = field.required || Boolean(row) || mainSources.has(field.name);
+    const copy = main || (recipe && sourceNames.has(field.name))
+      || (recipe?.sourceRoles && /^(proband|mother|father)_sample$/.test(field.name))
       ? withRecipeCopy(row ?? { name: field.name }, op) : undefined;
     const type = fieldType(field.schema);
     const count = field.schema.enum?.filter((value) => typeof value === "string").length ?? 0;
@@ -69,7 +75,7 @@ export function resolveRows(schema: InputSchema, recipe?: Recipe, op?: string) {
       ...field,
       label: copy?.label ?? field.label,
       presentation: copy ? { ...copy, control } : undefined,
-      advanced: !field.required && !row && (recipe !== undefined || field.advanced),
+      advanced: !main && (recipe !== undefined || field.advanced),
     };
   });
 }

@@ -11,7 +11,7 @@
   const id = $derived(`tool-field-${field.name}`);
   const schema = $derived(field.schema);
   const type = $derived(fieldType(schema));
-  const help = $derived(field.presentation?.help ?? schema["x-ui-help"] ?? schema.description);
+  const help = $derived(field.presentation?.help ?? (field.advanced ? schema["x-ui-help"] ?? schema.description : undefined));
   const custom = $derived(field.presentation?.control && (
     field.presentation.control === "switch" ? type === "boolean"
       : field.presentation.control === "checklist" || field.presentation.control === "ordered"

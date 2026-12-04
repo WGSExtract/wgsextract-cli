@@ -8,7 +8,8 @@
   } = $props();
   let status = $state<Inventory["status"]>();
   const buildKey = $derived(build === "GRCh38" ? "hg38" : build === "GRCh37" ? "hg19" : build);
-  const assembly = $derived(buildKey === "hg38" ? "GRCh38" : buildKey === "hg19" ? "GRCh37" : build);
+  const assembly = $derived(buildKey === "hg38" ? "GRCh38" : buildKey === "hg19" ? "GRCh37"
+    : buildKey === "t2t" ? "T2T-CHM13v2.0" : build);
   const inventoryCache = $derived(status?.vepCache);
   const inventoryEngine = $derived(inventoryCache && "engine" in inventoryCache && typeof inventoryCache.engine === "string"
     ? inventoryCache.engine : undefined);

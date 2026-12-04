@@ -36,6 +36,7 @@
   let job = $state("");
   let dryRunJob = $state("");
   let selectedRegion = $state<RegionMode>();
+  let chromosomeDraft = $state("");
   let sourceEditing = $state<boolean>();
   let sourceToggle = $state<HTMLButtonElement>();
   let initialized = false;
@@ -70,14 +71,16 @@
     && fieldType(field.schema) === "string"));
   const regionGene = $derived(regionChooser && rows.some((field) => field.name === "gene" && !field.advanced
     && !field.required && fieldType(field.schema) === "string"));
+  const panelScope = $derived(regionChooser && recipe?.bedScope ? rows.find((field) => field.name === "bed" && !field.advanced) : undefined);
   const allowWhole = $derived(recipe?.wholeRegion !== false);
-  const regionMode = $derived(selectedRegion ?? (drafts.gene && regionGene ? "gene"
-    : drafts.region || !allowWhole ? "coordinates" : "whole"));
+  const regionMode = $derived(selectedRegion ?? (panelScope && drafts.bed ? "bed" : drafts.gene && regionGene
+    ? "gene" : drafts.region || !allowWhole ? "coordinates" : "whole"));
+  const regionValue = $derived(regionMode === "chromosomes" ? chromosomeDraft : regionMode === "gene" ? drafts.gene : drafts.region);
   const sharedTrio = $derived(trio.length && typeof drafts.proband === "string" && drafts.proband
     && (drafts.proband === drafts.mother || drafts.proband === drafts.father
       || (drafts.mother && drafts.mother === drafts.father)));
   const essentials = $derived(rows.filter((field) => !field.advanced && !sourceFields.has(field.name)
-    && (!regionGene || field.name !== "gene")));
+    && (!regionGene || field.name !== "gene") && field.name !== panelScope?.name));
   const advanced = $derived(rows.filter((field) => field.advanced && !sourceFields.has(field.name)));
   const hasSourceError = $derived(sourceRows.some(({ name }) => errors[name]));
   const showSource = $derived(hasSourceError || (sourceEditing ?? !source));
@@ -191,25 +194,47 @@
   function chooseRegion(mode: RegionMode) {
     if (mode === regionMode) return;
     selectedRegion = mode;
-    if (mode === "whole" || mode === "gene") drafts.region = "";
-    if (regionGene && mode !== "gene") drafts.gene = "";
     delete errors.region;
-    delete errors.gene;
+    if (regionGene) delete errors.gene;
+    if (panelScope) delete errors.bed;
     invalidateCheck();
+  }
+
+  function editRegion(value: string) {
+    if (regionMode === "chromosomes") {
+      chromosomeDraft = value;
+      delete errors.region;
+      invalidateCheck();
+    } else if (regionMode === "coordinates" || regionMode === "gene") {
+      update(regionMode === "gene" ? "gene" : "region", value);
+    }
+  }
+
+  function activeDrafts() {
+    if (!regionChooser) return drafts;
+    const values = { ...drafts };
+    delete values.region;
+    if (regionGene) delete values.gene;
+    if (panelScope) delete values.bed;
+    if (regionMode === "bed") values.bed = drafts.bed ?? "";
+    else if (regionMode === "gene") values.gene = drafts.gene ?? "";
+    else if (regionMode !== "whole") values.region = regionValue ?? "";
+    return values;
   }
 
   async function preflight(event: SubmitEvent) {
     event.preventDefault();
     if (!operation || busy) return;
-    const validated = collectParams(operation.params, drafts);
+    const values = activeDrafts();
+    const validated = collectParams(operation.params, values);
     if (Object.hasOwn(operation.params.properties, "network")) validated.params.network = "off";
     if (Object.hasOwn(operation.params.properties, "allow_large_download")) validated.params.allow_large_download = false;
     if (Object.hasOwn(operation.params.properties, "download")) validated.params.download = false;
     if (op === "vcf/acmg" && operation.params.properties.site_data?.enum?.includes("library")
       && validated.params.site_data !== "auto") validated.params.site_data = "library";
-    errors = { ...validated.errors, ...recipeErrors(op, slug, operation.params, drafts),
-      ...(regionChooser ? regionErrors(regionMode, drafts) : {}),
-      ...(trio.length === 3 ? trioErrors(drafts) : {}) };
+    errors = { ...validated.errors, ...recipeErrors(op, slug, operation.params, values),
+      ...(regionChooser ? regionErrors(regionMode, values) : {}),
+      ...(trio.length === 3 ? trioErrors(values) : {}) };
     plan = undefined;
     checked = undefined;
     message = "";
@@ -400,12 +425,13 @@
           {#if field.name === "region" && regionChooser}
             <div class="region-row">
               <div><strong id="tool-field-region-label">Region</strong><small id="tool-field-region-help">
-                {field.presentation?.help ?? field.schema["x-ui-help"] ?? field.schema.description ?? "Choose which part of the genome to use."}
+                {field.presentation?.help}
               </small></div>
-              <RegionChoice id="tool-field-region" description="tool-field-region-help" region={drafts.region}
-                gene={regionGene ? drafts.gene ?? "" : undefined} mode={regionMode} {allowWhole} error={errors[regionMode === "gene" ? "gene" : "region"]}
-                choose={chooseRegion} disabled={busy} {update} />
+              <RegionChoice id="tool-field-region" description="tool-field-region-help" value={regionValue}
+                allowGene={regionGene} allowBed={Boolean(panelScope)} mode={regionMode} {allowWhole}
+                error={errors[regionMode === "gene" ? "gene" : "region"]} choose={chooseRegion} disabled={busy} update={editRegion} />
             </div>
+            {#if panelScope && regionMode === "bed"}{@render control(panelScope)}{/if}
           {:else}
             {@render control(field)}
           {/if}

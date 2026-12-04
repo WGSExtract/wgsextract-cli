@@ -235,7 +235,7 @@ test("#2074: switching an exclusive option leaves other groups intact", { timeou
   await page.getByText(/Cleared Use calls only.*Assume reference/).waitFor();
 });
 
-test("#2089: choosing a coverage mode clears the other mode and preserves schema help", { timeout: 45_000 }, async (t) => {
+test("#2089: choosing a coverage mode clears the other and limits schema help to More options", { timeout: 45_000 }, async (t) => {
   const url = await startPreview(t);
   const page = await (await openBrowser(t)).newPage();
   await page.route("**/v1/ops/info/calculate-coverage", (route) => route.fulfill({ json: {
@@ -247,12 +247,16 @@ test("#2089: choosing a coverage mode clears the other mode and preserves schema
         with_bins: { type: "boolean", default: false },
         by: { type: "string", format: "path" },
         table_format: { type: "string", enum: ["tsv", "parquet"], description: "File format for saved coverage summaries." },
+        status: { type: "boolean", description: "Report whether the existing coverage reports are current." },
       },
     },
   } }));
   await page.route("**/v1/estimate", (route) => route.fulfill({ json: { ready: true, diagnostics: [], steps: [], uncertainty: [] } }));
   await page.goto(`${url}/next/#tools/coverage`);
-  await page.getByText("File format for saved coverage summaries.").waitFor();
+  await page.getByText(/Choose the format of the depth bands or target table/).waitFor();
+  assert.equal(await page.getByText("File format for saved coverage summaries.").count(), 0);
+  await page.getByText("More options", { exact: true }).click();
+  await page.getByText("Report whether the existing coverage reports are current.").waitFor();
   await page.getByRole("textbox", { name: "Input file" }).fill("/fixture/reads.bam");
   const bands = page.getByRole("checkbox", { name: "Depth bands" });
   const targets = page.getByRole("textbox", { name: "Target regions (BED)" });
@@ -269,6 +273,93 @@ test("#2089: choosing a coverage mode clears the other mode and preserves schema
   await assertMainFits(page);
   await page.setViewportSize({ width: 390, height: 844 });
   await assertMainFits(page);
+});
+
+test("#2089: arrowing through region choices preserves each draft and sends only the selected scope", { timeout: 45_000 }, async (t) => {
+  const url = await startPreview(t);
+  const page = await (await openBrowser(t)).newPage();
+  await page.route("**/v1/ops/extract/custom", (route) => route.fulfill({ json: { op: "extract/custom", params: {
+    required: ["input"], properties: {
+      input: { type: "string", format: "path" }, region: { type: "string" }, gene: { type: "string" },
+    },
+  } } }));
+  await page.route("**/v1/estimate", (route) => route.fulfill({ json: { ready: true, diagnostics: [], steps: [], uncertainty: [] } }));
+  await page.goto(`${url}/next/#tools/region`);
+  const radio = (name) => page.getByRole("radio", { name, exact: true });
+  const input = (name) => page.getByRole("textbox", { name, exact: true });
+  await input("Input file").fill("/fixture/reads.bam");
+  await input("Region coordinates").fill("chr22:1000-2000");
+  await radio("Type it").focus();
+  await page.keyboard.press("ArrowLeft");
+  await input("Gene symbol").fill("BRCA1");
+  await radio("A gene").focus();
+  await page.keyboard.press("ArrowLeft");
+  await input("Chromosome names").fill("chr22");
+  await radio("Chromosomes").focus();
+  await page.keyboard.press("ArrowRight");
+  assert.equal(await input("Gene symbol").inputValue(), "BRCA1");
+  await page.keyboard.press("ArrowRight");
+  assert.equal(await input("Region coordinates").inputValue(), "chr22:1000-2000");
+  await page.keyboard.press("ArrowLeft");
+  await page.keyboard.press("ArrowLeft");
+  assert.equal(await input("Chromosome names").inputValue(), "chr22");
+  const request = page.waitForRequest((request) => request.url().endsWith("/v1/estimate") && request.method() === "POST");
+  await page.getByRole("button", { name: "Check inputs", exact: true }).click();
+  const { params } = (await request).postDataJSON();
+  assert.equal(params.region, "chr22");
+  assert.equal("gene" in params, false);
+});
+
+test("#2089: Whole genome omits the saved BED panel until the panel scope is selected again", { timeout: 45_000 }, async (t) => {
+  const url = await startPreview(t);
+  const page = await (await openBrowser(t)).newPage();
+  await page.route("**/v1/ops/vcf/chain-annotate", (route) => route.fulfill({ json: { op: "vcf/chain-annotate", params: {
+    properties: {
+      vcf_input: { type: "string", format: "path" }, annotations: { type: "string", default: "clinvar" },
+      region: { type: "string" }, bed: { type: "string", format: "path" },
+    },
+  } } }));
+  await page.route("**/v1/estimate", (route) => route.fulfill({ json: { ready: true, diagnostics: [], steps: [], uncertainty: [] } }));
+  await page.goto(`${url}/next/#tools/annotation-chain`);
+  await page.getByRole("textbox", { name: "Variant file" }).fill("/fixture/calls.vcf.gz");
+  await page.getByText("BED panel", { exact: true }).click();
+  const bed = page.getByRole("textbox", { name: "BED panel", exact: true });
+  await bed.fill("/fixture/targets.bed");
+  const check = async () => {
+    const request = page.waitForRequest((request) => request.url().endsWith("/v1/estimate") && request.method() === "POST");
+    await page.getByRole("button", { name: "Check inputs", exact: true }).click();
+    const { params } = (await request).postDataJSON();
+    await page.getByText(/Preflight checks passed/).waitFor();
+    return params;
+  };
+  assert.equal((await check()).bed, "/fixture/targets.bed");
+  await page.getByText("Whole genome", { exact: true }).click();
+  assert.equal(await bed.count(), 0);
+  const whole = await check();
+  assert.equal("bed" in whole || "region" in whole, false);
+  await page.getByText("BED panel", { exact: true }).click();
+  assert.equal(await bed.inputValue(), "/fixture/targets.bed");
+});
+
+test("#2089: VEP finds the installed CHM13 cache from a Library file labelled t2t", { timeout: 30_000 }, async (t) => {
+  const url = await startPreview(t);
+  const page = await (await openBrowser(t)).newPage();
+  await page.route("**/v1/library", (route) => route.fulfill({ json: {
+    people: [{ id: "sample", name: "Example Sample", files: [
+      { id: "chm13", name: "chm13.vcf.gz", kind: "VCF", build: "t2t", location: "/fixture/chm13.vcf.gz", size_bytes: 4096, status: "ready" },
+    ] }], unassigned: [],
+  } }));
+  await page.route("**/v1/ops/vep/run", (route) => route.fulfill({ json: { op: "vep/run", params: {
+    properties: { input: { type: "string", format: "path" } },
+  } } }));
+  await page.route("**/api/next/references", (route) => route.fulfill({ json: {
+    status: { vepCache: { engine: "vep-rs", versions: ["116_GRCh38", "116_T2T-CHM13v2.0"] } },
+  } }));
+  await page.goto(`${url}/next/#tools/vep`);
+  await page.getByRole("combobox", { name: "Library file" }).selectOption("chm13");
+  const readiness = page.getByRole("region", { name: "Local reference data" });
+  await readiness.getByText("116_T2T-CHM13v2.0", { exact: true }).waitFor();
+  assert.equal(await readiness.getByText(/No matching cache|116_GRCh38/).count(), 0);
 });
 
 test("#2089: a restricted region invalidates the previous check and cannot run empty", { timeout: 45_000 }, async (t) => {

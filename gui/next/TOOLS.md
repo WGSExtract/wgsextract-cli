@@ -23,9 +23,10 @@ checkout’s operation schemas and CLI-supported choice values directly. To
 also check the wire schemas, append the URL of an isolated loopback desktop
 host, such as `http://127.0.0.1:8805`.
 
-Recipe labels can use the schema’s help. If a field has a caveat about
-changed behavior, restricted input, or additional output, keep that caveat
-in the recipe help when relabeling it.
+Write desktop help for main and source rows. More options may use the
+schema’s help when no recipe copy is provided. If a field changes behavior,
+restricts inputs, or adds an output, preserve that meaning in its copy and
+pin the important phrases in the recipe contract test.
 
 | v2 page | Operation ID(s) | Status |
 | --- | --- | --- |

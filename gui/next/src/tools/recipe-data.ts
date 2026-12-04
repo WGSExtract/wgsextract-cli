@@ -26,6 +26,7 @@ export interface Recipe {
   dryRun?: boolean;
   sourceRoles?: Readonly<Record<string, string>>;
   wholeRegion?: boolean;
+  bedScope?: boolean;
   action: string;
   output: string;
   lesson: string;
@@ -42,7 +43,7 @@ const field = (name: string, label: string, help?: string): RecipeField => ({ na
 
 const evidence = segments("reference_evidence", "Matching sites too", [
   choice("none", "Variants only"), choice("gvcf", "Also a gVCF"),
-], "A gVCF also records reference evidence, useful for joint analysis.");
+], "Also write a gVCF with reference evidence for joint analysis. The variant VCF stays unchanged.");
 const alignmentFormat = segments("format", "Output", [choice("BAM", "BAM"), choice("CRAM", "CRAM")],
   "CRAM needs the exact reference to open again.");
 const tableFormat = segments("table_format", "Table format", [choice("tsv", "TSV"), choice("parquet", "Parquet")]);
@@ -184,13 +185,14 @@ export const recipes: Readonly<Record<CatalogOperation, Recipe>> = {
     rows: [segments("mode", "Inheritance pattern", [
       choice("denovo", "New in the child"), choice("recessive", "Recessive"),
       choice("comphet", "Compound het."), choice("all", "All"),
-    ]), region, field("min_depth", "Minimum depth"), field("proband_sex", "Child’s sex for ploidy")],
+    ]), region, "min_depth", "proband_sex"],
   },
   "vcf/chain-annotate": {
-    action: "Run chain", output: "One annotated VCF", topic: "health", title: "Annotation recipe", dryRun: true,
+    action: "Run chain", output: "One annotated VCF", topic: "health", title: "Annotation recipe", dryRun: true, bedScope: true,
     summary: "Run annotations in order on one VCF, carrying added columns from one step into the next.",
     lesson: "Check that the data for each step are installed. Continue on error and Keep intermediates apply to the entire chain.",
-    rows: [{ name: "annotations", label: "Steps, in order", control: "ordered", choices: chainSteps, finalExport: gtexExport }, ...chainOptions],
+    rows: [{ name: "annotations", label: "Steps, in order", control: "ordered", choices: chainSteps, finalExport: gtexExport },
+      field("region", "Region", "Annotate the whole input, enter genomic coordinates, or choose a BED panel."), ...chainOptions.slice(1)],
   },
   "vcf/acmg": {
     action: "Classify for research", output: "Research classifications", topic: "health",

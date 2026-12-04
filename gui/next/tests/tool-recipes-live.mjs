@@ -6,6 +6,48 @@ import { recipeFor, resolveRows, scoresOp } from "../src/tools/recipes.ts";
 import { fieldType } from "../src/tools/schema.ts";
 
 const caveat = /\b(?:can change|restrict(?:s|ed|ing)?|also writ(?:e|es|ing)|overrid(?:e|es|ing)|deprecated|ignored)\b/i;
+const cliHelp = /--[a-z]|\x60\x60|\bNone\s/i;
+const extraScoreFile = { label: [/score cutoff.*extra variant file/i], help: [/also write/i, /at or above/i, /separate file/i] };
+const extraGvcf = { label: [/matching sites/i], help: [/also write a gvcf/i, /reference evidence/i, /variant vcf stays unchanged/i] };
+const outputSample = { label: [/output read.group sample/i], help: [/output read group/i, /sample name/i] };
+const buildOverride = { label: [/build override/i], help: [/use the detected build/i] };
+const panelRegion = { help: [/panel/i, /restricts/i] };
+const requiredCopy = {
+  "bam/merge.sample": outputSample,
+  "bam/to-ubam.sample": outputSample,
+  "bam/unalign.se": { label: [/unpaired/i, /file name/i], help: [/output file/i, /without a mate/i] },
+  "extract/unmapped.fastq": { label: [/also write fastq/i], help: [/also write/i, /singletons/i] },
+  "extract/ydna-bam.poz": { label: [/restrict.*bundled y marker/i], help: [/only y reads/i, /combbed/i, /mcdonald/i, /poznik/i] },
+  "info/gene.export": { help: [/also write/i, /tsv/i, /filter/i] },
+  "lineage/y-haplogroup.build": buildOverride,
+  "lineage/y-str.build": buildOverride,
+  "methylation/pileup.context": { help: [/cpg sites or all cytosines/i, /overrides the configured setting/i] },
+  "methylation/pileup.hydroxymethyl": { help: [/also report 5hmc/i, /overriding the configured setting/i] },
+  "methylation/pileup.table_format": { help: [/parquet also saves/i, /separate parquet file/i] },
+  "microarray.call_reasons": { help: [/also write/i, /why markers were left blank/i] },
+  "raw/from-fasta.sample": { label: [/output vcf sample/i], help: [/genotype column/i, /output vcf/i] },
+  "sample/unset.platform": { label: [/clear.*platform override/i], help: [/remove/i] },
+  "sample/unset.sex": { label: [/clear.*sex override/i], help: [/remove/i] },
+  "score/pgs.scoring_file": { help: [/instead of a catalog score/i, /selected build/i] },
+  "vcf/alphamissense.min_score": extraScoreFile,
+  "vcf/cadd.min_score": extraScoreFile,
+  "vcf/call.reference_evidence": { help: [/replaces the separate snp and indel vcfs/i] },
+  "vcf/callability.exons": { label: [/exon model tsv path/i], help: [/override the bundled exon model/i] },
+  "vcf/clair3.model": { help: [/same basecaller/i, /overrides the configured model/i] },
+  "vcf/clair3.reference_evidence": extraGvcf,
+  "vcf/deepvariant.reference_evidence": extraGvcf,
+  "vcf/filter.region": panelRegion,
+  "vcf/gatk.reference_evidence": extraGvcf,
+  "vcf/gatk.scatter": { label: [/ultima flow-mode/i], help: [/opt in/i, /can change genotypes and annotations/i] },
+  "vcf/gerp.min_score": extraScoreFile,
+  "vcf/gnomad.max_af": { label: [/rare-variant file/i], help: [/also write/i, /annotated vcf keeps all calls/i] },
+  "vcf/pharmcat.alignment": { help: [/same sample/i, /replaces any companion gvcf/i] },
+  "vcf/phase.haplotag": { label: [/also export/i], help: [/separate bam or cram/i, /phase-block tags/i] },
+  "vcf/phylop.min_score": extraScoreFile,
+  "vcf/revel.min_score": extraScoreFile,
+  "vcf/table.region": panelRegion,
+  "vcf/trio.proband": { label: [/child/i], help: [/overrides any alternative child input/i] },
+};
 
 // Use the CLI interpreter, and optionally pass an isolated desktop URL to check its wire schema too.
 const cli = `
@@ -68,6 +110,7 @@ test("every Tools recipe uses the CLI’s schema, field types and accepted choic
     input: JSON.stringify(typeof formats === "object" ? formats.choices.map(({ value }) => value) : []),
   }));
   const describe = process.argv[3] ? await desktopSchemas(process.argv[3]) : (op) => operations[op];
+  const expectedCopy = new Set(Object.keys(requiredCopy));
   for (const { slug, ops } of catalog) {
     for (const op of slug === "scores" ? [scoresOp, ...ops] : ops) {
       const recipe = recipeFor(op, slug);
@@ -88,9 +131,18 @@ test("every Tools recipe uses the CLI’s schema, field types and accepted choic
       for (const { name, schema, presentation, advanced } of resolveRows(params, recipe, op)) {
         const key = `${op}.${name}`;
         if (presentation?.label && caveat.test(`${schema.description ?? ""} ${schema["x-ui-help"] ?? ""}`))
-          assert.ok(presentation.help?.trim(), `${key} needs recipe help that preserves the schema caveat`);
+          assert.ok(Object.hasOwn(requiredCopy, key), `${key} needs a copy contract for its schema caveat`);
+        if (Object.hasOwn(requiredCopy, key)) {
+          expectedCopy.delete(key);
+          for (const [part, patterns] of Object.entries(requiredCopy[key])) {
+            for (const pattern of patterns)
+              assert.match(presentation?.[part] ?? "", pattern, `${key} ${part} must keep ${pattern}`);
+          }
+        }
         if (advanced) continue;
         assert.ok(presentation?.label, `${key} needs a main-row label`);
+        assert.ok(presentation.help?.trim(), `${key} needs main-row help`);
+        assert.doesNotMatch(presentation.help, cliHelp, `${key} main-row help must use desktop language`);
         if (presentation.control === "switch") assert.equal(fieldType(schema), "boolean", key);
         if (presentation.control === "segments") {
           assert.equal(fieldType(schema), "string", key);
@@ -102,4 +154,5 @@ test("every Tools recipe uses the CLI’s schema, field types and accepted choic
       }
     }
   }
+  assert.deepEqual([...expectedCopy], [], "Copy contracts must refer to existing recipe fields");
 });
