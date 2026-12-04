@@ -58,7 +58,7 @@ export function createProcessManager(options: ProcessManagerOptions): ProcessMan
                 shell: false,
                 detached: platform() !== "win32",
                 stdio: ["ignore", "pipe", "pipe"],
-                windowsHide: true,
+                windowsHide: !runOptions.showWindow,
             });
             const pid = child.pid;
             const stdout = new CapturedStream(runOptions.maxOutputBytes ?? options.maxOutputBytes, runOptions.onStdout);

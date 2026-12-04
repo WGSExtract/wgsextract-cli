@@ -84,7 +84,8 @@ export function renderActions(
       const precheck = shouldRunPrecheck ? ensureActionPrecheck(precheckKey, reference, resolvedContext) : null;
       const isLoadingPrecheck = precheckKey ? state.loadingActionPrechecks.has(precheckKey) : false;
       const precheckWarning = precheck?.severity === "warning" ? precheck.message : undefined;
-      const disabledText = missing.length && !unavailable
+      // An action's own disabledWhen says best why it is off ("Check files in the list first"), over the inputs it lacks.
+      const disabledText = missing.length && !disabled
         ? formatLabel(state.labels.actionMissingInputsFormat, { inputs: missing.map(actionPlaceholderLabel).join(", ") })
         : disabled ?? precheckWarning;
       const command = action.command ? displayCommand(action.command, resolvedContext) : "";

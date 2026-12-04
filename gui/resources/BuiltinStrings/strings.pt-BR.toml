@@ -105,10 +105,14 @@
 "app.jobs.column.job" = "Tarefa"  # i18n-source-hash:30c8cb83
 "app.jobs.column.started" = "Iniciada"  # i18n-source-hash:faa9e7e7
 "app.jobs.column.status" = "Status"  # i18n-ignore
+"app.jobs.delete.action" = "Excluir"  # i18n-source-hash:f6fdbe48
+"app.jobs.delete.disabled" = "Marque primeiro trabalhos na lista."  # i18n-source-hash:caabd364
+"app.jobs.delete.tooltip" = "Remover os trabalhos marcados da lista. Seus arquivos de saída são mantidos."  # i18n-source-hash:f365c452
 "app.jobs.empty" = "Ainda não há tarefas para exibir."  # i18n-source-hash:93beeadb
 "app.jobs.history" = "Histórico de tarefas"  # i18n-source-hash:476489cf
 "app.jobs.history.cardUnavailable" = "O cartão de resultado desta tarefa não está mais disponível."  # i18n-source-hash:0504c857
 "app.jobs.messages" = "Mensagens"  # i18n-source-hash:f1702b46
+"app.jobs.selectAll.label" = "Marcar todos os trabalhos listados"  # i18n-source-hash:5cd6e490
 "app.jobs.status.cancelled" = "Cancelada"  # i18n-source-hash:a1bf92ef
 "app.jobs.status.failed" = "Falhou"  # i18n-source-hash:09fef5d8
 "app.jobs.status.queued" = "Na fila"  # i18n-source-hash:6a599877
@@ -129,6 +133,7 @@
 "app.library.empty" = "Nenhum item de biblioteca foi definido."  # i18n-source-hash:e9b707e7
 "app.library.filter.label" = "Filtrar por palavra-chave"  # i18n-source-hash:f4fd5788
 "app.library.noMatches" = "Nenhum item corresponde ao filtro."  # i18n-source-hash:05e491f0
+"app.library.selectAll.label" = "Marcar todas as linhas exibidas"  # i18n-source-hash:95ca5002
 "app.library.sort.columnTooltip" = "Ordenar por esta coluna. Clique de novo para inverter a ordem."  # i18n-source-hash:d7da290a
 "app.library.sort.default.title" = "Ordem padrão"  # i18n-source-hash:720bbded
 "app.library.sort.default.tooltip" = "Remover a ordenação por coluna e mostrar as linhas na ordem original."  # i18n-source-hash:9251e8b0

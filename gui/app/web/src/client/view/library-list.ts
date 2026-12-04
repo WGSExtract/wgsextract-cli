@@ -1,4 +1,4 @@
-import { hydrateRows, rowContext, rowMatchesFilter } from "../../../../shared/rendering.js";
+import { hydrateRows, rowContext, rowMatchesFilter, splitPathList } from "../../../../shared/rendering.js";
 import type { BundleManifest, CommandContext, ControlSpec, ManifestLocation, RowColumnSpec, RowSpec } from "../../../../shared/types.js";
 import { actionTitledForUIMode, basicCommandPrefixes, commandRunBy, isShownInUIMode, visibleRows, type UIMode } from "../../../../shared/ui-mode.js";
 import type { ActionInvocations } from "../action-invocations.js";
@@ -22,6 +22,13 @@ export function modeRows(control: ControlSpec, manifest: BundleManifest | null, 
     });
 }
 
+/** A list's rows less those its `selectable.removedField` lists (proposals the user removed from the list). */
+export function withoutRemovedRows<T extends { values?: Record<string, unknown> }>(control: ControlSpec, rows: T[]): T[] {
+    const selectable = control.selectable;
+    const removed = new Set(selectable?.removedField ? splitPathList(state.fieldValues[selectable.removedField]) : []);
+    return removed.size && selectable ? rows.filter((row) => !removed.has(String(row.values?.[selectable.value] ?? ""))) : rows;
+}
+
 /** The tag ids the list's "hide" checkbox covers, when it's checked (as it is until the user unchecks it). */
 export function hiddenRowTags(control: ControlSpec, checked: boolean | undefined): string[] {
     const hide = control.hideRows as { tags?: unknown; checked?: unknown } | undefined;
@@ -32,7 +39,7 @@ export function hiddenRowTags(control: ControlSpec, checked: boolean | undefined
 }
 
 export function renderLibraryList(control: ControlSpec, context: CommandContext, location: ManifestLocation, invocations: ActionInvocations = new Map()) {
-    const listed = modeRows(control, state.manifest, state.uiMode);
+    const listed = withoutRemovedRows(control, modeRows(control, state.manifest, state.uiMode));
     const key = `control:${control.id}`;
     const hiddenTags = hiddenRowTags(control, state.libraryHideRows.get(key));
     const hide = control.hideRows as { label?: unknown } | undefined;
@@ -47,6 +54,17 @@ export function renderLibraryList(control: ControlSpec, context: CommandContext,
       </div>
     `;
     }
+    const selectable = control.selectable;
+    const checked = new Set(selectable ? splitPathList(state.fieldValues[selectable.field]) : []);
+    const rowValue = (row: RowSpec) => selectable ? String(row.values?.[selectable.value] ?? "") : "";
+    const checkCell = (row: RowSpec) => `<td class="row-check"><input type="checkbox" data-library-select="${escapeAttribute(selectable?.field ?? "")}"
+        value="${escapeAttribute(rowValue(row))}" aria-label="${escapeAttribute(row.title ?? row.id)}" ${checked.has(rowValue(row)) ? "checked" : ""}></td>`;
+    const visibleChecked = rows.filter((row) => checked.has(rowValue(row))).length;
+    const rowActions = control.rowActions ?? [];
+    const leadingActions = rowActions.filter((action) => action.placement === "leading");
+    const trailingActions = rowActions.filter((action) => action.placement !== "leading");
+    const actionCell = (actions: typeof rowActions, contextForRow: CommandContext, className: string) =>
+        `<td class="${className}"><div class="row-actions">${renderActions(actions.map((action) => actionTitledForUIMode(action, state.uiMode)), contextForRow, location, true, invocations, undefined, false, true)}</div></td>`;
     const filter = state.libraryFilters.get(key) ?? "";
     const matches = rows.filter((row) => rowMatchesFilter(rowFilterText(row, columns), filter)).length;
     return `
@@ -70,8 +88,12 @@ export function renderLibraryList(control: ControlSpec, context: CommandContext,
       ${listed.length
         ? `<div class="table-wrap" data-scroll-key="${escapeAttribute(key)}" tabindex="0" role="region" aria-label="${escapeAttribute(control.label)}"><table>
               <thead><tr>
+                ${selectable ? `<th class="row-check"><input type="checkbox" data-library-select-all="${escapeAttribute(selectable.field)}"
+                    aria-label="${escapeAttribute(state.labels.librarySelectAllLabel ?? "")}" title="${escapeAttribute(state.labels.librarySelectAllLabel ?? "")}"
+                    ${rows.length && visibleChecked === rows.length ? "checked" : ""}></th>` : ""}
+                ${leadingActions.length ? `<th class="row-actions-leading"><span class="visually-hidden">${escapeHTML(state.labels.actionsColumnTitle)}</span></th>` : ""}
                 ${columns.map((column) => renderSortableHeading(key, column, sort)).join("")}
-                ${(control.rowActions ?? []).length ? `<th>${escapeHTML(state.labels.actionsColumnTitle)}</th>` : ""}
+                ${trailingActions.length ? `<th>${escapeHTML(state.labels.actionsColumnTitle)}</th>` : ""}
               </tr></thead>
               <tbody>
                 ${rows
@@ -79,10 +101,10 @@ export function renderLibraryList(control: ControlSpec, context: CommandContext,
             const contextForRow = rowContext(context, row);
             const filterText = rowFilterText(row, columns);
             return `<tr data-filter-text="${escapeAttribute(filterText)}" ${rowMatchesFilter(filterText, filter) ? "" : "hidden"}>
+                      ${selectable ? checkCell(row) : ""}
+                      ${leadingActions.length ? actionCell(leadingActions, contextForRow, "row-actions-leading") : ""}
                       ${columns.map((column) => `<td>${renderRowCell(row, column)}</td>`).join("")}
-                      ${(control.rowActions ?? []).length
-                ? `<td><div class="row-actions">${renderActions((control.rowActions ?? []).map((action) => actionTitledForUIMode(action, state.uiMode)), contextForRow, location, true, invocations, undefined, false, true)}</div></td>`
-                : ""}
+                      ${trailingActions.length ? actionCell(trailingActions, contextForRow, "") : ""}
                     </tr>`;
         })
             .join("")}
@@ -111,14 +133,18 @@ export function rowFilterText(row: RowSpec, columns: RowColumnSpec[]): string {
         ...(row.tags ?? []).map((tag) => localizedTag(tag)),
         localizedStatus(row.status),
         ...columns.map((column) => column.id === "status" || column.id === "name" ? "" : row.values?.[column.id]),
+        ...columns.map((column) => typeof column.detail === "string" ? row.values?.[column.detail] : ""),
+        ...columns.map((column) => typeof column.valueTooltip === "string" ? row.values?.[column.valueTooltip] : ""),
     ].map((part) => String(part ?? "")).join(" ").toLowerCase();
 }
 
 export function renderRowCell(row: RowSpec, column: RowColumnSpec) {
     const value = column.id === "name" ? row.title ?? row.values?.[column.id] ?? row.id : column.id === "status" ? localizedStatus(row.status ?? row.values?.status ?? "") : row.values?.[column.id] ?? "";
+    const valueTooltip = typeof column.valueTooltip === "string" ? String(row.values?.[column.valueTooltip] ?? "").trim() : "";
+    const hover = valueTooltip ? ` tabindex="0" data-tooltip="${escapeAttribute(valueTooltip)}"` : "";
     if (column.id === "build" || column.id === "tag") {
         const style = buildTagStyle(value);
-        return style ? `<div><span class="pill build ${style}">${escapeHTML(value)}</span></div>` : "<div></div>";
+        return style ? `<div><span class="pill build ${style}"${hover}>${escapeHTML(value)}</span></div>` : "<div></div>";
     }
     const tags = column.id === "name"
         ? [
@@ -126,9 +152,10 @@ export function renderRowCell(row: RowSpec, column: RowColumnSpec) {
             ...(row.tags ?? []).map((tag) => `<span class="pill ${escapeAttribute(tag.style ?? "secondary")}">${escapeHTML(localizedTag(tag))}</span>`),
         ].join("")
         : "";
-    const tooltip = column.id === "name" ? row.tooltip?.trim() : "";
+    const tooltip = column.id === "name" ? row.tooltip?.trim() : valueTooltip;
     const label = tooltip
         ? `<span class="row-name-tooltip" tabindex="0" data-tooltip="${escapeAttribute(tooltip)}">${escapeHTML(value)}</span>`
         : escapeHTML(value);
-    return `<div>${label}${tags ? `<div class="pill-row">${tags}</div>` : ""}</div>`;
+    const detail = typeof column.detail === "string" ? String(row.values?.[column.detail] ?? "").trim() : "";
+    return `<div>${label}${detail ? `<div class="cell-detail">${escapeHTML(detail)}</div>` : ""}${tags ? `<div class="pill-row">${tags}</div>` : ""}</div>`;
 }

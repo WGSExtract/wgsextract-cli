@@ -188,7 +188,8 @@ class Settings:
     reference_genome_library: str | None = setting(
         None,
         "Folder holding only the reference genomes (FASTAs) and the files made "
-        "from them, for reference_library (default: genomes/ in it)",
+        "from them, for reference_library (default: the genomes/ folder beside a "
+        "reference/ library, genomes/ inside any other)",
         path=True,
     )
     mygenomes_library: str | None = setting(

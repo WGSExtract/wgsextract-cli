@@ -67,6 +67,27 @@ test("#1113: opening an external browser does not wait for it to close", async (
   await launchBrowserProcess(process.execPath, ["-e", "setTimeout(() => process.exit(2), 1500)"]);
 });
 
+test("Windows children start hidden unless the caller lets a program show its own window", async (t) => {
+  const spawn = childProcess.spawn;
+  const hidden = [];
+  const recordSpawn = t.mock.method(childProcess, "spawn", (program, args, options) => {
+    hidden.push(options.windowsHide);
+    return spawn(program, args, options);
+  });
+  syncBuiltinESMExports();
+  t.after(() => {
+    recordSpawn.mock.restore();
+    syncBuiltinESMExports();
+  });
+  const manager = createProcessManager({ maxOutputBytes: 1024, maxErrorBytes: 1024 });
+
+  await manager.runProcess(process.execPath, ["-e", ""], { env: process.env });
+  await manager.runProcess(process.execPath, ["-e", ""], { env: process.env, showWindow: true });
+
+  // Explorer obeys SW_HIDE: a hidden start opens the folder in an invisible window.
+  assert.deepEqual(hidden, [true, false]);
+});
+
 test("process manager keeps the tail of buffered stdout and stderr independently", async () => {
   const manager = createProcessManager({ maxOutputBytes: 3, maxErrorBytes: 2 });
   const stdoutChunks = [];

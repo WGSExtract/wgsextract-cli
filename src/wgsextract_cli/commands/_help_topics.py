@@ -73,7 +73,7 @@ in the genome-config.toml it creates in the folder.
 'ref test-genome --install' a small hg19 one to try commands on
 (--genome wgsextract-benchmark-hg19-mini).
 Reference genomes never go there: they live in reference_genome_library
-(default: genomes/ in the reference library).
+(default: the genomes/ folder beside the reference/ library).
 """,
     ),
     "coverage": HelpTopic(

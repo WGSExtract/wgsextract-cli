@@ -134,7 +134,8 @@ export function buildTagStyle(build: unknown): string | undefined {
     if (is38) {
         return "success";
     }
-    if (value.includes("t2t") || value.includes("chm13") || value.includes("pr1") || value.includes("hg002")) {
+    // T1, T2 and T3: the T2T builds' short labels (CHM13, HG002, PR1).
+    if (/^t[123]$/.test(value) || value.includes("t2t") || value.includes("chm13") || value.includes("pr1") || value.includes("hg002")) {
         return "warning";
     }
     return "secondary";

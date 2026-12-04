@@ -383,6 +383,9 @@ class BundleSandbox:
             "fasta_sample": "sample",
             "report_gene_list": "acmg-sf-3.3",
             "sign_identity": "user@example.org",
+            # The rows checked in a selectable list: one value per line.
+            "mygenomes_entry_files_selected.all": f"{bam}\n{vcf}",
+            "mygenomes_proposals_selected.all": "entry:sample\nentry:other",
             "lastResultDocumentPath": str(self.bundle / ".last-results" / "last.json"),
             "lastFailedResultDocumentPath": str(
                 self.bundle / ".last-results" / "last-failed.json"

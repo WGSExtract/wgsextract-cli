@@ -1,5 +1,5 @@
 import { applyDataSourcePayload, conditionMatches, isSectionVisible, withoutDisabledOptions } from "../../../../shared/rendering.js";
-import type { BundlePage, ManifestLocation, PageSection, ValueMap } from "../../../../shared/types.js";
+import type { ActionSpec, BundlePage, ManifestLocation, PageSection, ValueMap } from "../../../../shared/types.js";
 import { visibleActions, visibleControls, visibleSections } from "../../../../shared/ui-mode.js";
 import type { ActionInvocations } from "../action-invocations.js";
 import { escapeAttribute, escapeHTML } from "../dom.js";
@@ -142,7 +142,14 @@ export function renderSection(section: PageSection, page: BundlePage, invocation
     const inlineCheckButtons = endsWithInlineGroup && sectionActions.length > 0 && sectionActions.every(isCheckSelectionAction)
         ? renderInlineCheckSelectionActions(sectionActions, context)
         : "";
-    const remainingActions = inlineCheckButtons ? [] : sectionActions;
+    // Actions placed after a shown control (the field they act on) render there; the rest below the controls.
+    const shownIDs = new Set(renderedControls.filter((control) => control.kind !== "hidden").map((control) => control.id));
+    const placedAt = (action: ActionSpec) => typeof action.afterControl === "string" && shownIDs.has(action.afterControl) ? action.afterControl : undefined;
+    const afterControlHtml = new Map<string, string>();
+    for (const id of new Set(sectionActions.map(placedAt).filter((id): id is string => id !== undefined))) {
+        afterControlHtml.set(id, renderActionRows(sectionActions.filter((action) => placedAt(action) === id), context, location, invocations));
+    }
+    const remainingActions = inlineCheckButtons ? [] : sectionActions.filter((action) => placedAt(action) === undefined);
     // The users workspace heads the section that edits its settings file.
     const workspaceRows = page.id === "settings" && controls.some((control) => control.kind === "configEditor")
         ? renderWorkspaceLocationRows() : "";
@@ -151,7 +158,7 @@ export function renderSection(section: PageSection, page: BundlePage, invocation
       ${controls.length
         ? `<div class="controls">
         ${workspaceRows}
-        ${renderControls(controls, context, location, invocations, reportSetupRequired, inlineCheckButtons)}
+        ${renderControls(controls, context, location, invocations, reportSetupRequired, inlineCheckButtons, afterControlHtml)}
       </div>`
         : ""}
       ${state.loadingDataSources.has(key) ? renderLoadingBox(state.labels.loadingTitle) : ""}

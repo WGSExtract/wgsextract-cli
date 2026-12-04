@@ -34,6 +34,11 @@ export interface ProcessRunOptions {
     env?: Record<string, string | undefined>;
     elevatedEnv?: Record<string, string | undefined>;
     requiresAdmin?: boolean;
+    /**
+     * Let a program that opens its own window show it. Without this a Windows child starts with SW_HIDE, which
+     * hides console windows but also the window a GUI program such as Explorer opens.
+     */
+    showWindow?: boolean;
     signal?: AbortSignal;
     timeoutMs?: number;
     maxOutputBytes?: number;
@@ -215,6 +220,8 @@ export interface TerminalEntry {
     result?: ResultDocument;
     /** Opens the card only while its content still matches this result. */
     historyCardID?: string;
+    /** The run's entry in the saved Run history, which Delete removes with it. */
+    historyJobID?: string;
     /** When a job (an action or setup run) started, in epoch milliseconds. */
     startedAt?: number;
     /** The main input file a job ran on, shown in the Jobs list. */
@@ -362,6 +369,8 @@ export interface WebUIState {
     jobHistory: TerminalEntry[];
     /** Read-only summaries from before this window loaded the bundle. */
     savedJobHistory: JobSummary[];
+    /** Jobs list rows checked for Delete: `live:<id>` for this session's jobs, `saved:<id>` for Run history. */
+    checkedJobs: Set<string>;
     activeTerminalIndex: number;
     aboutDialogVisible: boolean;
     isTerminalVisible: boolean;

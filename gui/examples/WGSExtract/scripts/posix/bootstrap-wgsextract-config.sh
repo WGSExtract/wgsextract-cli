@@ -45,8 +45,9 @@ reference_genome_library_path="$users/genomes"
 if [ -n "$old_reference_library" ] && has_files "$old_reference_library/genomes"; then
   reference_genome_library_path="$old_reference_library/genomes"
 elif [ "$mygenomes_path" = "$users/genomes" ]; then
-  # genomes/ already holds the user's genomes.
-  reference_genome_library_path="${old_reference_library:-$users/reference}/genomes"
+  # genomes/ already holds the user's genomes. Reference genomes still go beside the reference
+  # data, never inside it, so each folder is sized and moved on its own.
+  reference_genome_library_path="$users/reference-genomes"
 fi
 
 json_escape() {

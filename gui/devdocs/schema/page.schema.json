@@ -155,6 +155,17 @@
             "checked": { "type": "boolean", "default": true, "description": "Whether the checkbox starts checked." }
           }
         },
+        "selectable": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["field", "value"],
+          "description": "libraryList: a checkbox on each row, and one in the heading for all the rows shown. The checked rows' value values, one per line, fill the hidden control field, which the section's actions read as {{field.all}}: an argument per checked row. Rows that leave the list leave the selection.",
+          "properties": {
+            "field": { "type": "string", "minLength": 1, "description": "The hidden control holding the checked rows." },
+            "value": { "type": "string", "minLength": 1, "description": "The row value that identifies a checked row (a file's path, say)." },
+            "removedField": { "type": "string", "minLength": 1, "description": "A hidden control listing, one per line, the values of rows taken out of the list (a setFields action adds the checked rows to it). Nothing else changes: a removed row is only not shown. A value the data source no longer returns leaves the field." }
+          }
+        },
         "rowCommandsValue": {
           "type": "string",
           "description": "libraryList: the row value listing, comma-separated, the CLI commands that use the row's item. Basic mode hides a row whose commands only Advanced's actions run."
@@ -227,7 +238,9 @@
         "advancedOnly": { "$ref": "#/$defs/advancedOnly" },
         "id": { "type": "string", "minLength": 1 },
         "title": { "type": "string", "minLength": 1 },
-        "tooltip": { "type": "string" }
+        "tooltip": { "type": "string" },
+        "detail": { "type": "string", "minLength": 1, "description": "A row value shown in small text below the cell's own value. The list's keyword filter searches it too." },
+        "valueTooltip": { "type": "string", "minLength": 1, "description": "A row value shown as the tooltip of the cell's value, such as a build's full name over its short label (T1: T2T-CHM13). The list's keyword filter searches it too." }
       }
     },
     "listRow": {
@@ -431,6 +444,8 @@
         "iconName": { "type": "string" },
         "textIcon": { "$ref": "#/$defs/textIcon" },
         "iconOnly": { "type": "boolean", "default": false },
+        "placement": { "type": "string", "enum": ["leading", "trailing"], "default": "trailing", "description": "A list's row action: leading shows it before the row's first column (a Select button beside the name), trailing in the actions column at the end." },
+        "afterControl": { "type": "string", "minLength": 1, "description": "A section action: the id of the section's control it is shown right after (the field it acts on), instead of below all the controls. While that control is hidden, the action shows below the controls." },
         "row": {
           "type": "integer",
           "minimum": 1,

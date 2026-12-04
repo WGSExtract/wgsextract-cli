@@ -169,16 +169,18 @@ def display_build(build: str | None) -> str | None:
 
 
 def compact_build(build: str | None) -> str | None:
-    """Short Major Build token for Build columns: 37, 38, CHM13, HG002, or PR1."""
+    """Short Major Build token for Build columns: 37, 38, or T1, T2 and T3 for
+    T2T-CHM13 (aka T2T-HS1), T2T-HG002 and T2T-PR1. hg19 (the
+    Yoruba mitochondrion) is a 37 model, not a Major Build of its own."""
     shown = display_build(build)
     if shown is None:
         return None
     return {
         "GRCh37": "37",
         "GRCh38": "38",
-        "T2T CHM13": "CHM13",
-        "T2T HG002": "HG002",
-        "T2T PR1": "PR1",
+        "T2T CHM13": "T1",
+        "T2T HG002": "T2",
+        "T2T PR1": "T3",
     }.get(shown, shown)
 
 

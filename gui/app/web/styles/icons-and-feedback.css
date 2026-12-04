@@ -86,6 +86,12 @@ h2 .icon-title-icon .wgse-icon {
   text-decoration-color: var(--accent);
 }
 
+.cell-detail {
+  margin-top: 2px;
+  color: var(--muted);
+  font-size: 0.8em;
+}
+
 .pill-row {
   display: flex;
   flex-wrap: wrap;

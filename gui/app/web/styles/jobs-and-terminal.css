@@ -269,3 +269,14 @@
   color: var(--muted);
   font-style: italic;
 }
+
+.jobs-table .jobs-check {
+  inline-size: 1%;
+  padding-inline-end: 0;
+}
+
+.jobs-actions {
+  display: flex;
+  justify-content: flex-start;
+  padding: 10px 8px 0;
+}

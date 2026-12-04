@@ -42,7 +42,11 @@ export async function viewerLibraries(context: RequestHandlerContext) {
     };
     const genomes = configured("mygenomes_library", path.join(workspace, "mygenomes"));
     const reference = configured("reference_library", path.join(workspace, "reference"));
-    const referenceGenomes = configured("reference_genome_library", path.join(reference, "genomes"));
+    // As the CLI does: a workspace's reference/ keeps its genomes in the genomes/ folder beside it.
+    const defaultReferenceGenomes = path.basename(reference).toLowerCase() === "reference"
+        ? path.join(path.dirname(reference), "genomes")
+        : path.join(reference, "genomes");
+    const referenceGenomes = configured("reference_genome_library", defaultReferenceGenomes);
     const referenceRoots = [reference, referenceGenomes];
     const roots = [genomes, ...referenceRoots];
     return { config, roots, referenceRoot: reference, referenceRoots, genomeRoots: [genomes], key: JSON.stringify([context.bundleRoot, config, ...roots]) };

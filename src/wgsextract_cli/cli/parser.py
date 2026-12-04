@@ -47,8 +47,9 @@ DEFAULT_CONFIG = """# WGS Extract Configuration
 # Reference library directory (where multiple genomes are stored)
 # reflib = "~/wgse_reference"
 
-# Folder for the reference genomes alone (default: genomes/ in reflib)
-# reference_genome_library = "~/wgse_reference/genomes"
+# Folder for the reference genomes alone (default: the genomes/ folder beside
+# a reflib named reference/, else genomes/ in reflib)
+# reference_genome_library = "~/wgs-extract/genomes"
 
 # My Genomes library, with one subfolder per person/sample
 # (default: mygenomes/ in the users workspace, ~/wgs-extract).

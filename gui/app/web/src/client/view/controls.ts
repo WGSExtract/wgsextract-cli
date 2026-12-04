@@ -22,6 +22,7 @@ export function renderControls(
     invocations: ActionInvocations,
     reportSetupRequired?: ReportSetupRequired,
     trailingInlineHtml = "",
+    afterControlHtml: ReadonlyMap<string, string> = new Map(),
 ): string {
     const isInline = (control: ControlSpec) => control.kind === "checkboxGroup" && control.layout === "inline";
     // A checkbox matrix shows its row groups itself.
@@ -44,6 +45,7 @@ export function renderControls(
         }
         flush();
         html += renderControl(control, context, location, invocations, controls, reportSetupRequired);
+        html += afterControlHtml.get(control.id) ?? "";
     }
     if (row.length && trailingInlineHtml) {
         row.push(trailingInlineHtml);

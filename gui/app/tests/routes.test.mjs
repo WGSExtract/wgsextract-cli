@@ -697,6 +697,17 @@ test("review regression: a listed relative output stays tied to its run's worksp
   assert.equal(otherBundle.status, 403);
 });
 
+test("Open App Data Folder opens the bundle workspace in a window the user can see", async (t) => {
+  const { baseURL, calls, context } = await withTestServer(t);
+
+  const response = await apiFetch(baseURL, "/api/open-bundle-workspace", { body: {} });
+
+  assert.equal(response.status, 200);
+  assert.equal(calls.runProcess.length, 1);
+  assert.deepEqual(calls.runProcess[0].args, [context.bundleRoot]);
+  assert.equal(calls.runProcess[0].options.showWindow, true);
+});
+
 test("POST /api/run/stream rejects command bodies and unknown actions without running anything", async (t) => {
   const { baseURL, calls } = await withTestServer(t);
 
