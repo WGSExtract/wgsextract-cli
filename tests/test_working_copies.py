@@ -4,11 +4,13 @@ import ast
 import json
 import os
 import plistlib
+import stat
 import subprocess
 import sys
 import time
 from contextlib import ExitStack
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
@@ -23,6 +25,7 @@ from wgsextract_cli.core import execution_context, storage_placement, working_co
 from wgsextract_cli.core.config import scoped_config
 from wgsextract_cli.core.operation_signals import Cancelled, CancelToken
 from wgsextract_cli.core.result_files import fingerprint
+from wgsextract_cli.core.settings_schema import StorageSettings
 from wgsextract_cli.core.utils import run_command
 from wgsextract_cli.main import main
 
@@ -95,6 +98,37 @@ def test_2082_stage_only_eligible_source(disks, mode, speed, stages):
             assert staged.stat().st_mtime_ns == source.stat().st_mtime_ns
         else:
             assert not list(ssd.iterdir())
+
+
+@pytest.mark.parametrize(
+    ("attributes", "cached"), [(None, True), (stat.FILE_ATTRIBUTE_REPARSE_POINT, False)]
+)
+def test_2082_cache_checks_optional_windows_directory_attributes(
+    disks, monkeypatch, attributes, cached
+):
+    archive, ssd, *_ = disks
+    source = _sample(archive)
+    root = working_copies.WorkingCopyCache(ssd, StorageSettings()).root
+    real_lstat = Path.lstat
+
+    def lstat(path):
+        info = real_lstat(path)
+        if path == root:
+            return SimpleNamespace(
+                st_mode=info.st_mode, st_uid=info.st_uid, st_file_attributes=attributes
+            )
+        return info
+
+    monkeypatch.setattr(Path, "lstat", lstat)
+    with (
+        working_copies.working_copy_options(
+            working_copy_dir=ssd, working_copies="always"
+        ),
+        ExitStack() as held,
+    ):
+        selected = working_copies.working_alignment(held, str(source), access="sampled")
+        assert (selected != str(source)) is cached
+        assert bool(list(working_copies.working_copy_caches())) is cached
 
 
 @pytest.mark.parametrize(

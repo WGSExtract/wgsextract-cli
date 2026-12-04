@@ -309,7 +309,7 @@ and are disabled on non-loopback listeners.
 
 Jobs can emit `working_copy` progress events while staging or reusing a copy.
 The server checks for expired entries once a minute. Manage policy in the
-[config.toml `[storage]` table](configuration.md#the-storage-table).
+`[storage]` table of the [configuration reference](https://wgse.bio/wgsextract-cli/configuration.html).
 
 ### Remote HTTP access
 

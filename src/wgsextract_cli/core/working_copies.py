@@ -143,12 +143,18 @@ def _directory_candidates(policy: StorageSettings) -> list[Path]:
     ]
 
 
+def _is_plain_directory(info: os.stat_result) -> bool:
+    # A reconstructed Windows stat_result can expose the field as None.
+    attributes = getattr(info, "st_file_attributes", None) or 0
+    return stat.S_ISDIR(info.st_mode) and not (
+        attributes & stat.FILE_ATTRIBUTE_REPARSE_POINT
+    )
+
+
 def _private_directory(path: Path) -> None:
     path.mkdir(mode=0o700, parents=True, exist_ok=True)
     info = path.lstat()
-    if not stat.S_ISDIR(info.st_mode) or (
-        getattr(info, "st_file_attributes", 0) & stat.FILE_ATTRIBUTE_REPARSE_POINT
-    ):
+    if not _is_plain_directory(info):
         raise OSError("Working-copy cache is not a real directory")
     uid = _user_id()
     if uid is not None and (info.st_uid != uid or info.st_mode & 0o077):
@@ -166,9 +172,7 @@ def _regular_directory(path: Path) -> bool:
         info = path.lstat()
     except FileNotFoundError:
         return False
-    return stat.S_ISDIR(info.st_mode) and not (
-        getattr(info, "st_file_attributes", 0) & stat.FILE_ATTRIBUTE_REPARSE_POINT
-    )
+    return _is_plain_directory(info)
 
 
 def _files(path: Path, kind: Kind) -> tuple[Path, ...]:

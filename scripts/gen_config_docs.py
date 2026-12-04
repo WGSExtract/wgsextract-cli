@@ -131,8 +131,8 @@ def render(guide: Path) -> str:
         "",
         "## The [storage] table",
         "",
-        "SSD working copies for selected indexed and multi-pass operations. See "
-        "[SSD working copies](#ssd-working-copies) for admission, reuse, and eviction.",
+        "SSD working copies for selected indexed and multi-pass operations. The "
+        "SSD working copies section above explains admission, reuse, and eviction.",
         "",
         *table(STORAGE_SETTINGS),
         "",
