@@ -36,9 +36,10 @@ from .platform_support import verify_platform_support
 
 # Commands that only report: they mustn't create the configured output folder
 # (it may be on a drive that isn't mounted), check inputs or need a temp dir.
-# `sample` only reads and edits the small workspace file.
+# `sample` only reads and edits the small workspace file; `mygenomes` only
+# its library's catalogs.
 READ_ONLY_COMMANDS = frozenset(
-    {"help", "config", "deps", "report-issue", "sample", "serve"}
+    {"help", "config", "deps", "report-issue", "sample", "mygenomes", "serve"}
 )
 
 
