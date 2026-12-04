@@ -48,7 +48,7 @@ export async function viewerScope(roots: unknown[]) {
         level.push({ root, identity });
         pinned.set(depth, level);
     }
-    return async (file: string) => {
+    return async (file: string, allowIndexSymlink = false) => {
         if (!isLocalViewerPath(file)) throw new HttpError(403, "trackDenied");
         const canonical = await realpath(file);
         if (!isLocalViewerPath(canonical)) throw new HttpError(403, "trackDenied");
@@ -62,7 +62,16 @@ export async function viewerScope(roots: unknown[]) {
                 // Compare native identities, not case-folded strings: APFS and NTFS can be case-sensitive.
                 if (!sameFile(candidate, identity)) continue;
                 const current = await directoryIdentity(root);
-                if (current && sameFile(current, identity) && (await lstat(file)).isFile()) return canonical;
+                if (!current || !sameFile(current, identity)) continue;
+                const link = await lstat(file);
+                if (link.isFile()) return canonical;
+                if (!allowIndexSymlink || !link.isSymbolicLink()) continue;
+                const linkDirectory = await realpath(path.dirname(file));
+                const linkRoot = isLocalViewerPath(linkDirectory) ? directories(linkDirectory).reverse()[depth] : undefined;
+                if (!linkRoot) continue;
+                const linkAncestor = await lstat(linkRoot, { bigint: true });
+                if (linkAncestor.isDirectory() && sameFile(linkAncestor, identity) &&
+                    (await lstat(canonical)).isFile()) return canonical;
             }
         }
         throw new HttpError(403, "trackDenied");
