@@ -9,7 +9,6 @@ import type { Estimate } from "../tools/api.ts";
 import type { InputSchema, Params } from "../tools/schema.ts";
 import type { BatchItem } from "./plan.ts";
 
-type Requirement = "genome" | "ancestry-panel" | "mt-tree" | "y-tree" | "kit-targets";
 interface Analysis {
   op: string;
   title: string;
@@ -18,13 +17,15 @@ interface Analysis {
   preferKnownBuild?: boolean;
   yOnly?: boolean;
   localDataNote?: string;
-  requirements: readonly Requirement[];
+  ancestryPanel?: boolean;
+  needsFasta: (path: string) => boolean;
   params: (input: string) => Params | undefined;
   resultHref: (id: string) => string;
 }
 
 const isAlignment = (path: string) => /\.(bam|cram)$/i.test(path);
 const alignment = (_: GenomeFile, path: string) => isAlignment(path);
+const isCram = (path: string) => /\.cram$/i.test(path);
 const lineage = (line: "mt" | "y") => (_: GenomeFile, path: string) => supportsLineage(path, line);
 const offline = (input: string) => ({ input, download: false });
 const info = (input: string) => ({ input });
@@ -32,21 +33,35 @@ const info = (input: string) => ({ input });
 export const analyses: readonly Analysis[] = [
   { op: "qc/ancestry", title: t.ancestry, accepts: (file, path) => ancestrySource(path) === "genome"
       || (["RAW", "KIT"].includes(file.tag.toUpperCase()) && ancestrySource(path) === "kit"),
-    needsIndex: true, requirements: ["ancestry-panel", "genome"], params: offline, resultHref: jobHref },
+    needsIndex: true, ancestryPanel: true, needsFasta: isAlignment, params: offline, resultHref: jobHref },
   { op: "lineage/mt-haplogroup", title: t.mt, accepts: lineage("mt"), needsIndex: true,
-    requirements: ["mt-tree", "genome"], localDataNote: t.mtData, params: offline, resultHref: jobHref },
+    needsFasta: isAlignment, localDataNote: t.mtData, params: offline, resultHref: jobHref },
   { op: "lineage/y-haplogroup", title: t.y, accepts: lineage("y"), needsIndex: true, yOnly: true,
-    requirements: ["y-tree", "genome"], localDataNote: t.yData, params: offline, resultHref: jobHref },
+    needsFasta: (path) => !/\.bam$/i.test(path), localDataNote: t.yData, params: offline, resultHref: jobHref },
   { op: "info/coverage-sample", title: t.coverage, accepts: alignment, needsIndex: true, preferKnownBuild: true,
-    requirements: ["genome"], params: info, resultHref: jobHref },
-  { op: "info", title: t.fileInfo, accepts: alignment, requirements: [], params: info, resultHref: jobHref },
+    needsFasta: isCram, params: info, resultHref: jobHref },
+  { op: "info", title: t.fileInfo, accepts: alignment, needsFasta: isCram, params: info, resultHref: jobHref },
   { op: "microarray", title: t.kits, accepts: (_, path) => acceptsDna(path), needsIndex: true,
-    requirements: ["kit-targets", "genome"], localDataNote: t.kitData, params: (input) => dnaRequest({ input, ...defaultDnaOptions }),
+    needsFasta: acceptsDna, localDataNote: t.kitData, params: (input) => dnaRequest({ input, ...defaultDnaOptions }),
     resultHref: jobHref },
 ];
 
 const female = (sex?: string) => /^(female|f|xx)$/i.test(sex?.trim() ?? "");
 const male = (sex?: string) => /^(male|m|xy)$/i.test(sex?.trim() ?? "");
+const ineligiblePerson = (analysis: Analysis, person: Person) => analysis.yOnly && person.files.some(({ sex }) => female(sex));
+
+function sourceProblem(analysis: Analysis, file: GenomeFile, path: string) {
+  if (!localPath(path) || !analysis.accepts(file, path) || file.status === "being_made") return t.noCompatible;
+  if (file.readiness?.variant_problem) return file.readiness.variant_problem;
+  if (analysis.needsIndex && isAlignment(path) && file.readiness?.index === "missing") return t.needsIndex;
+}
+
+export function currentAnalysisSource(analysis: Analysis, person: Person, item: BatchItem) {
+  const input = item.eligibility.kind === "eligible" && item.eligibility.params.input;
+  return !person.removed && !ineligiblePerson(analysis, person) && typeof input === "string" &&
+    person.files.some((file) => (file.location ?? file.path) === input && repairKey(file) === item.sourceKey &&
+      !sourceProblem(analysis, file, input));
+}
 
 function rank(file: GenomeFile, path: string) {
   return isAlignment(path) ? file.readiness?.index === "present" ? 0 : 2 : ancestrySource(path) === "kit" ? 3 : 1;
@@ -55,20 +70,20 @@ function rank(file: GenomeFile, path: string) {
 export function analysisPeople(analysis: Analysis, people: Person[]) {
   return orderPeople(people.filter(({ removed }) => !removed)).map((person) => {
     let reason: string = person.files.length ? t.noCompatible : t.noFiles;
-    if (analysis.yOnly && person.files.some(({ sex }) => female(sex))) {
+    if (ineligiblePerson(analysis, person)) {
       return { person, reason: t.yFemale };
     }
     const compatible = person.files.flatMap((file) => {
       const path = file.location ?? file.path;
-      if (!path || !localPath(path) || !analysis.accepts(file, path) || file.status === "being_made") return [];
-      if (file.readiness?.variant_problem) { reason = file.readiness.variant_problem; return []; }
-      if (analysis.needsIndex && isAlignment(path) && file.readiness?.index === "missing") {
-        reason = t.needsIndex;
+      if (!path) return [];
+      const problem = sourceProblem(analysis, file, path);
+      if (problem) {
+        if (problem !== t.noCompatible) reason = problem;
         return [];
       }
       return [{ path, file, name: file.name, person }];
-    }).sort((a, b) => Number(a.file.readiness?.catalog_reference === "missing") -
-      Number(b.file.readiness?.catalog_reference === "missing") || rank(a.file, a.path) - rank(b.file, b.path)
+    }).sort((a, b) => Number(analysis.needsFasta(a.path) && a.file.readiness?.catalog_reference === "missing") -
+      Number(analysis.needsFasta(b.path) && b.file.readiness?.catalog_reference === "missing") || rank(a.file, a.path) - rank(b.file, b.path)
       || (analysis.preferKnownBuild ? Number(!!b.file.build) - Number(!!a.file.build) : 0)
       || a.name.localeCompare(b.name) || a.file.id.localeCompare(b.file.id));
     const source = compatible[0];
@@ -89,8 +104,9 @@ export function analysisItem(analysis: Analysis, { person, source, warning }: An
   };
 }
 
-export function missingGenome(analysis: Analysis, { source }: AnalysisChoice) {
-  if (analysis.requirements.includes("genome") && source?.file.readiness?.catalog_reference === "missing") {
+export function missingGenome(analysis: Analysis, { source }: AnalysisChoice, check: Estimate) {
+  if (source && analysis.needsFasta(source.path) && source.file.readiness?.catalog_reference === "missing" &&
+    check.diagnostics.some(({ code }) => code === "reference_unconfirmed")) {
     return source.file.ref ?? undefined;
   }
 }

@@ -1,6 +1,8 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { analyses, analysisItem, analysisPeople, analysisTotals, currentResult } from "../src/batch/analyses.ts";
+import { analyses, analysisItem, analysisPeople, analysisTotals, currentAnalysisSource, currentResult, missingGenome } from "../src/batch/analyses.ts";
+import { downloadDisclosure } from "../src/batch/consent.ts";
+import { resultHeadline } from "../src/jobs/result-headline.ts";
 import type { GenomeFile, Person } from "../src/library.ts";
 import type { Estimate } from "../src/tools/api.ts";
 
@@ -66,4 +68,59 @@ test("#1993: aggregate estimates sum known bounds and keep unknowns separate", (
   assert.deepEqual(totals.output, { known: 30, count: 2, unknown: 1 });
   assert.deepEqual(totals.temp, { known: 0, count: 1, unknown: 2 });
   assert.deepEqual(totals.time, { lower: 1, upper: 5, count: 2, unknown: 1 });
+});
+
+test("#2110: an uninstalled catalog FASTA doesn't block BAM coverage or Y, or replace a confirmed local FASTA", () => {
+  const unconfirmed: Estimate = {
+    ready: true, diagnostics: [{ code: "reference_unconfirmed", message: "No local FASTA" }], steps: [], uncertainty: [],
+    output_bytes: null, temp_bytes: null, memory_bytes: null, download_bytes: null,
+  };
+  for (const [op, format, needs] of [
+    ["info/coverage-sample", "bam", false], ["lineage/y-haplogroup", "bam", false],
+    ["info/coverage-sample", "cram", true], ["lineage/y-haplogroup", "vcf", true], ["qc/ancestry", "bam", true],
+  ] as const) {
+    const recipe = analysis(op);
+    const [choice] = analysisPeople(recipe, [person("Fixture", file(`genome.${format}`,
+      { ref: "catalog", readiness: { index: "present", catalog_reference: "missing" } }))]);
+    assert.ok(choice.source);
+    assert.equal(missingGenome(recipe, choice, unconfirmed), needs ? "catalog" : undefined);
+    assert.equal(missingGenome(recipe, choice, { ...unconfirmed, diagnostics: [] }), undefined);
+  }
+});
+
+test("#2110: a higher-ranked arrival doesn't invalidate the reviewed source, but a new female fact does", () => {
+  const recipe = analysis("lineage/y-haplogroup");
+  const original = file("z.bam", { generation: "initial", readiness: { index: "present" } });
+  const owner = person("Fixture", original);
+  const [reviewed] = analysisPeople(recipe, [owner]);
+  const item = analysisItem(recipe, reviewed);
+  assert.ok(item);
+  const newcomer = file("a.bam", { readiness: { index: "present" } });
+  const changed = { ...owner, files: [newcomer, original] };
+  assert.equal(analysisPeople(recipe, [changed])[0].source?.name, "a.bam");
+  assert.equal(currentAnalysisSource(recipe, changed, item), true);
+  assert.equal(currentAnalysisSource(recipe, { ...changed, files: [newcomer] }, item), false);
+  assert.equal(currentAnalysisSource(recipe, { ...changed, files: [{ ...newcomer, sex: "Female" }, original] }, item), false);
+  assert.equal(currentAnalysisSource(recipe, { ...changed, files: [{ ...original, generation: "replaced" }] }, item), false);
+});
+
+test("#2110: consent discloses destinations, known bytes, unknown sizes and a Low override", () => {
+  const first = { mode: "low" as const, origins: ["https://public.example"], files: ["panel.npz"],
+    folders: ["/fixtures/panel"], downloadBytes: 120 };
+  const second = { ...first, mode: "full" as const, files: ["genome.fa"], folders: ["/fixtures/genomes"], downloadBytes: 210 };
+  const known = downloadDisclosure([first, second]);
+  assert.match(known, /330 bytes/);
+  assert.match(known, /panel\.npz from https:\/\/public\.example.*\/fixtures\/panel/);
+  assert.match(known, /genome\.fa.*\/fixtures\/genomes/);
+  assert.match(known, /Network mode is Low.*once/);
+  assert.match(downloadDisclosure([first, { ...second, downloadBytes: null }]), /120 bytes.*size unknown for 1/);
+});
+
+test("#2110: shared outcome headlines report measured values and leave absent results blank", () => {
+  const headline = (op: string, metrics: Record<string, unknown>) => resultHeadline({ op, result: { metrics } });
+  assert.equal(headline("lineage/y-haplogroup", { haplogroup: "R-M269" }), "Y haplogroup: R-M269");
+  assert.equal(headline("lineage/mt-haplogroup", { haplogroup: "H1" }), "mtDNA haplogroup: H1");
+  assert.equal(headline("qc/ancestry", { ancestry_k7_a: 0.21, ancestry_k7_b: 0.64, ancestry_k7_a_upper: 0.75 }), "Top component: b (64%)");
+  assert.equal(headline("info/coverage-sample", { ard_mapped: 27.1 }), "27.1× mean depth");
+  assert.equal(headline("lineage/y-haplogroup", {}), undefined);
 });

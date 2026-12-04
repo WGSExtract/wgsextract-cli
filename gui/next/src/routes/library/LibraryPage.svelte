@@ -2,6 +2,7 @@
   import { ListChecks, Wrench } from "@lucide/svelte";
   import BatchAnalysisPicker from "../../batch/BatchAnalysisPicker.svelte";
   import BatchOutcomes from "../../batch/BatchOutcomes.svelte";
+  import { batchText as batchCopy } from "../../batch/strings.ts";
   import type { BatchPlan } from "../../batch/plan.ts";
   import type { createBatchRun } from "../../batch/run.svelte.ts";
   import GenomeTable from "../../GenomeTable.svelte";
@@ -67,9 +68,14 @@
           <span>{singleFix ? `${singleFix.name} · ${fileIssue(singleFix)}` : text.reviewFixHelp}</span>
         {/if}
       </div>
+      {#if batch.progress}
+        <button type="button" class="ui-button" data-size="small" disabled={batch.stopping && !batch.cancelError}
+          onclick={batch.cancel}>{batchCopy.cancelRemaining}</button>
+      {/if}
       {#if quickFix && quickFix.count() && !batch.busy}
         <button type="button" class="ui-button" data-kind="primary" data-size="small" onclick={(event) => quickFix?.open(event.currentTarget)}>{text.quickFix(quickFix.count())}</button>
       {/if}
+      {#if batch.cancelError}<p role="alert">{batch.cancelError}</p>{/if}
       {#if needsFix.length}
         <button type="button" class="ui-button" data-size="small" onclick={() => review(needsFix)}>
           {downloadSize ? `${text.reviewFix} · ${bytes(downloadSize)}` : text.reviewFix}

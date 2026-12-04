@@ -8,12 +8,12 @@ type Snapshot = {
     status?: string;
     finished?: string;
     params?: Record<string, unknown>;
-    result?: { inputs?: FileRecord[]; outputs?: FileRecord[] };
+    result?: { inputs?: FileRecord[]; outputs?: FileRecord[]; provenance?: unknown };
 };
 
-async function matches(record: FileRecord, roots: string[], finished: number, signal: AbortSignal) {
+async function matches(record: FileRecord, roots: string[], finished: number, signal: AbortSignal, reference = false) {
     if (!/^wgse-fp1:[a-f0-9]{64}$/.test(record.fingerprint ?? "")) return false;
-    const file = await checkFile(record, roots, true);
+    const file = await checkFile(record, roots, !reference);
     if (file.state !== "available") return false;
     if (record.index) {
         // The manifest records the index path, but not a fingerprint for this sidecar.
@@ -24,7 +24,8 @@ async function matches(record: FileRecord, roots: string[], finished: number, si
     try {
         const stats = await stream.stat({ bigint: true });
         const size = Number(stats.size);
-        if (!stats.isFile() || size !== record.size_bytes || !matchesRecordedMtime(stats.mtimeNs, recordedTime(record.mtime))) return false;
+        if (!stats.isFile() || !Number.isSafeInteger(size) ||
+            (!reference && (size !== record.size_bytes || !matchesRecordedMtime(stats.mtimeNs, recordedTime(record.mtime))))) return false;
         // Match the CLI's bounded wgse-fp1 format; never read whole genomes.
         const block = 1024 * 1024;
         const length = size <= 3 * block ? size : block;
@@ -50,6 +51,14 @@ export async function currentJobResult({ status, finished, params, result }: Sna
         || !result.inputs.some(({ path, canonical_path }) => input === path || input === canonical_path)) return false;
     const files = [...result.inputs, ...result.outputs.filter((file) => file.artifact?.retained !== false)];
     try {
+        const provenance = result.provenance;
+        const reference = provenance && typeof provenance === "object" && "reference" in provenance ? provenance.reference : null;
+        if (reference == null && typeof params?.ref === "string" && params.ref) return false;
+        if (reference != null) {
+            if (typeof reference !== "object" || !("path" in reference) || typeof reference.path !== "string" ||
+                !("fingerprint" in reference) || typeof reference.fingerprint !== "string" ||
+                !await matches({ path: reference.path, fingerprint: reference.fingerprint }, roots, time, signal, true)) return false;
+        }
         for (const file of files) {
             if (!await matches(file, roots, time, signal)) return false;
         }

@@ -152,12 +152,23 @@ test("batch freshness refuses moved artifacts, changed content and files outside
   };
   const input = await record(path.join(folder, "input.bam"), "fixture");
   const output = await record(path.join(folder, "report.tsv"), "output");
+  const fasta = await record(path.join(folder, "reference.fa"), ">1\nAAAA\n");
+  const reference = { path: fasta.path, fingerprint: fasta.fingerprint };
   const snapshot = {
     status: "succeeded", finished: new Date().toISOString(), params: { input: input.path },
-    result: { inputs: [input], outputs: [output] },
+    result: { inputs: [input], outputs: [output], provenance: { reference } },
   };
   const check = () => currentJobResult(snapshot, [folder], AbortSignal.timeout(5_000));
   assert.equal(await check(), true);
+  await record(fasta.path, ">1\nTTTT\n");
+  assert.equal(await check(), false);
+  await record(fasta.path, ">1\nAAAA\n");
+  snapshot.result.provenance.reference = { path: fasta.path };
+  assert.equal(await check(), false);
+  const outsideFasta = await record(path.join(root, "reference.fa"), ">1\nAAAA\n");
+  snapshot.result.provenance.reference = { path: outsideFasta.path, fingerprint: outsideFasta.fingerprint };
+  assert.equal(await check(), false);
+  snapshot.result.provenance.reference = reference;
   const outside = await record(path.join(root, "outside.tsv"), "output");
   snapshot.result.outputs = [outside];
   assert.equal(await check(), false);

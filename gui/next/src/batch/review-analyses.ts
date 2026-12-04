@@ -5,7 +5,8 @@ import type { DownloadConsent } from "../jobs/consent.ts";
 import { downloadReference, type DownloadSelection } from "../references/api.ts";
 import { describe, estimate, newJobId, type Estimate } from "../tools/api.ts";
 import { analysisItem, analyses, analysisOutput, analysisTotals, currentResult, missingGenome, type AnalysisChoice } from "./analyses.ts";
-import type { BatchItem, BatchPlan } from "./plan.ts";
+import { downloadDisclosure } from "./consent.ts";
+import type { BatchItem, BatchPlan, BatchPreparation } from "./plan.ts";
 import { waitForBatchJob } from "./run.svelte.ts";
 import { batchText as t } from "./strings.ts";
 
@@ -49,17 +50,30 @@ async function mapLimited<T, R>(values: T[], work: (value: T) => Promise<R>) {
   return results;
 }
 
-function install(transfer: Transfer) {
+function install(transfer: Transfer, { signal, track }: BatchPreparation) {
   return transfer.completed ??= (async () => {
-    const result = await downloadReference(transfer.selection, transfer.consent.approval, AbortSignal.timeout(45_000));
+    signal.throwIfAborted();
+    const approval = transfer.consent.approval;
+    const result = await downloadReference(transfer.selection, approval, AbortSignal.timeout(45_000)).catch(async (error: unknown) => {
+      if (approval && signal.aborted) await track(approval);
+      throw error;
+    });
     if (result.kind === "installed") return;
+    if (result.kind === "uncertain" && approval) await track(approval);
     if (result.kind !== "started") throw new Error(t.downloadChanged);
+    await track(result.id);
     try {
-      const finished = await waitForBatchJob(result.id, AbortSignal.timeout(2 * 60 * 60_000));
+      const finished = await waitForBatchJob(result.id, AbortSignal.any([signal, AbortSignal.timeout(2 * 60 * 60_000)]));
       if (finished.status === "succeeded") return;
     } catch { /* A missing terminal receipt is not a successful install. */ }
     throw new Error(t.downloadFailed);
   })();
+}
+
+async function prepareDownloads(transfers: Transfer[], control: BatchPreparation) {
+  const results = await Promise.allSettled(transfers.map((entry) => install(entry, control)));
+  const failure = results.find((result) => result.status === "rejected");
+  if (failure) throw failure.reason as unknown;
 }
 
 export async function reviewAnalyses(analysis: Analysis, choices: AnalysisChoice[], jobs: readonly Job[], rerun: boolean,
@@ -128,7 +142,7 @@ export async function reviewAnalyses(analysis: Analysis, choices: AnalysisChoice
     const params = { ...eligibility.params, network: "off", outdir: analysisOutput(input, jobId, outputRoot) };
     const check = await estimate(analysis.op, params, signal).catch(() => undefined);
     if (!check) return blocked(t.checkFailed);
-    const genome = missingGenome(analysis, choice);
+    const genome = missingGenome(analysis, choice, check);
     if (!check.ready) {
       const errors = check.diagnostics.filter(({ severity }) => severity !== "warning");
       if (!genome || !errors.length || errors.some(({ code }) => code !== "reference_unconfirmed")) {
@@ -137,7 +151,7 @@ export async function reviewAnalyses(analysis: Analysis, choices: AnalysisChoice
     }
     const needs: DownloadSelection[] = [
       ...(genome ? [{ kind: "reference" as const, id: genome, label: genome }] : []),
-      ...(analysis.requirements.includes("ancestry-panel") ? [ancestryPanel] : []),
+      ...(analysis.ancestryPanel ? [ancestryPanel] : []),
     ];
     let transfers: Transfer[];
     try {
@@ -146,7 +160,8 @@ export async function reviewAnalyses(analysis: Analysis, choices: AnalysisChoice
     return {
       item: { ...item, eligibility: {
         ...eligibility, params, jobId, query: schema.kind === "query",
-        prepare: transfers.length ? async () => { await Promise.all(transfers.map(install)); } : undefined,
+        watchForMissingData: ["lineage/mt-haplogroup", "lineage/y-haplogroup", "microarray"].includes(analysis.op),
+        prepare: transfers.length ? (control) => prepareDownloads(transfers, control) : undefined,
       } },
       estimate: check, transfers,
     };
@@ -163,7 +178,6 @@ export async function reviewAnalyses(analysis: Analysis, choices: AnalysisChoice
       { label: t.localOutput, value: formattedTotal(totals.output, bytes) },
       { label: t.localTemp, value: formattedTotal(totals.temp, bytes) },
     ] : undefined,
-    consent: transfers.length ? t.download(transfers.map(({ consent }) =>
-      t.downloadPart(consent.files.join(", "), consent.origins.join(", "))).join("; ")) : undefined,
+    consent: transfers.length ? downloadDisclosure(transfers.map(({ consent }) => consent)) : undefined,
   };
 }

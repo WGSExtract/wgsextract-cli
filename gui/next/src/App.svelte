@@ -2,7 +2,7 @@
   import { onMount, tick, untrack } from "svelte";
   import { resolveWorkspaceDisplayPath } from "../../app/shared/workspace-paths.ts";
   import BatchSheet from "./batch/BatchSheet.svelte";
-  import { analyses, analysisPeople } from "./batch/analyses.ts";
+  import { analyses, currentAnalysisSource } from "./batch/analyses.ts";
   import { eligibleItems, type BatchPlan } from "./batch/plan.ts";
   import { createBatchRun } from "./batch/run.svelte.ts";
   import { SvelteMap, SvelteSet } from "svelte/reactivity";
@@ -185,9 +185,8 @@
     const person = people.find(({ id }) => id === item.person?.id);
     const op = item.eligibility.kind === "eligible" && item.eligibility.op;
     const analysis = analyses.find((recipe) => recipe.op === op);
-    const source = person && analysis && analysisPeople(analysis, [person])[0]?.source;
-    return Boolean(source && repairKey(source.file) === item.sourceKey);
-  });
+    return !!(person && analysis && currentAnalysisSource(analysis, person, item));
+  }, jobsApi.cancel);
   const repairFailures = new SvelteMap<string, string>();
   const repairFailure = (file: GenomeFile) => repairFailures.get(repairKey(file));
   const libraryRepairs = $derived(repairPlan(orderedPeople, unassigned, (file) =>

@@ -81,6 +81,7 @@
           change={(next) => { selected = next; error = ""; }} />
       {/if}
       {#if error}<p class="batch-error" role="alert">{error}</p>{/if}
+      {#if busy}<p class="hint" role="status">{t.batchBusy}</p>{/if}
       <footer>
         {#if analysis}
           <label class="rerun"><input type="checkbox" bind:checked={rerun} disabled={!!controller || busy} />{t.runAgain}</label>

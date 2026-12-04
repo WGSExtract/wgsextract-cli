@@ -280,6 +280,11 @@ warnings describe uncertainty (for example, CRAM may embed its reference).
 An allowlisted `repair_op` identifies a form the client can open; preflight
 never runs it, creates sidecars, or follows a reference URI in a header.
 
+Lineage and microarray preflight also report missing local Haplogrep trees,
+Yleaf data, and the GRCh38-to-GRCh37 chain for kit exports. These are local
+availability checks, not verification of the full asset content. An ordinary
+BAM does not need a FASTA for sampled coverage or Y haplogroup prediction.
+
 For `qc/relate`, set `require_pair` to check for at least two samples, which
 can come from one joint VCF. Leave it omitted for single-sample QC.
 A client can send `pedigree_records` instead of `ped`.

@@ -1,7 +1,13 @@
 import type { Params } from "../tools/schema.ts";
 
+export interface BatchPreparation {
+  signal: AbortSignal;
+  track: (jobId: string) => Promise<void>;
+}
+
 export type BatchEligibility =
-  | { kind: "eligible"; op: string; params: Params; creates: string; jobId?: string; query?: boolean; prepare?: () => Promise<void> }
+  | { kind: "eligible"; op: string; params: Params; creates: string; jobId?: string; query?: boolean;
+    watchForMissingData?: boolean; prepare?: (control: BatchPreparation) => Promise<void> }
   | { kind: "decision" | "redundant"; reason: string };
 
 export interface BatchItem {

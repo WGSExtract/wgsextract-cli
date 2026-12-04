@@ -53,6 +53,10 @@ test("#1993: Library batch analysis checks the best files, confirms once and lin
   await page.route(`${url}/v1/estimate`, (route) => route.fulfill({
     json: { ready: true, diagnostics: [], output_bytes: 10, temp_bytes: null, wall_time_class: "under_hour" },
   }));
+  await page.route(new RegExp(`${url}/v1/jobs/[^/?]+$`), (route) => {
+    const job = jobs.find(({ id }) => route.request().url().endsWith(`/${id}`));
+    return route.fulfill({ json: { ...job, status: "succeeded", result: { metrics: { ard_mapped: 27.1 } } } });
+  });
   await page.route(`${url}/v1/jobs/*?full=1`, (route) => {
     const job = jobs.find(({ id }) => new URL(route.request().url()).pathname.endsWith(`/${id}`));
     return route.fulfill({ json: job ?? {} });
@@ -85,6 +89,7 @@ test("#1993: Library batch analysis checks the best files, confirms once and lin
   await page.getByRole("link", { name: "View job", exact: true }).nth(2).waitFor();
   finished = true;
   await page.getByText("Batch results · 3 of 3 finished").waitFor();
+  await page.getByText("27.1× mean depth", { exact: true }).first().waitFor();
   const links = await page.getByRole("link", { name: "View result", exact: true }).evaluateAll((anchors) => anchors.map((a) => a.hash));
   assert.deepEqual(links, jobs.map(({ id }) => `#jobs/${id}`));
   assert.equal(jobs.length, 3);
@@ -100,7 +105,10 @@ test("#1993: Library batch analysis checks the best files, confirms once and lin
   await assertMainFits(page);
 });
 
-test("#1993: a shared ancestry panel has one disclosed opt-in before any transfer or analysis", { timeout: 45_000 }, async (t) => {
+for (const cancel of [false, true]) test(
+  cancel ? "#2110: cancelling an ancestry batch stops a download whose receipt arrives late"
+    : "#1993: a shared ancestry panel has one disclosed opt-in before any transfer or analysis",
+  { timeout: 45_000 }, async (t) => {
   const url = await startPreview(t);
   const browser = await openBrowser(t);
   const page = await browser.newPage();
@@ -110,6 +118,9 @@ test("#1993: a shared ancestry panel has one disclosed opt-in before any transfe
   const origin = "https://public.example";
   const jobs = [];
   let downloads = 0;
+  const transferRequested = Promise.withResolvers();
+  const transferAccepted = Promise.withResolvers();
+  const transferStopped = Promise.withResolvers();
   await page.route(`${url}/v1/library?include_unlisted=1`, (route) => route.fulfill({ json: {
     version: "fixture", unassigned: [],
     people: ["Alex", "Gordon"].map((name) => ({ id: name, name, files: [{
@@ -118,17 +129,25 @@ test("#1993: a shared ancestry panel has one disclosed opt-in before any transfe
     }] })),
   } }));
   await page.route(`${url}/api/next/jobs?detail=1`, (route) => route.fulfill({ json: { jobs } }));
-  await page.route(`${url}/api/next/references/download`, (route) => {
+  await page.route(`${url}/api/next/references/download`, async (route) => {
     const body = route.request().postDataJSON();
     if (body.approval) {
       downloads++;
+      transferRequested.resolve();
+      if (cancel) await transferAccepted.promise;
       return route.fulfill({ json: { job: { id: "panel-transfer" } } });
     }
     return route.fulfill({ json: {
-      consent: { files: [panel], origins: [origin], folders: ["/fixture/reference"], approval: "panel-ticket", mode: "full" },
+      consent: { files: [panel], origins: [origin], folders: ["/fixture/reference"],
+        approval: "panel-ticket", mode: "low", downloadBytes: 120 },
     } });
   });
   await page.route(`${url}/v1/jobs/panel-transfer`, (route) => route.fulfill({ json: { id: "panel-transfer", status: "succeeded" } }));
+  await page.route(`${url}/api/next/jobs/panel-transfer`, async (route) => {
+    if (route.request().method() !== "DELETE") return route.fallback();
+    await route.fulfill({ status: 200, json: { id: "panel-transfer", status: "cancelled" } });
+    transferStopped.resolve();
+  });
   await page.route(`${url}/v1/estimate`, (route) => route.fulfill({ json: { ready: true, diagnostics: [] } }));
   await page.route(`${url}/v1/ops/${op}`, (route) => {
     if (route.request().method() === "GET") return route.fulfill({ json: {
@@ -149,14 +168,134 @@ test("#1993: a shared ancestry panel has one disclosed opt-in before any transfe
   const approval = confirm.getByRole("checkbox");
   await approval.waitFor();
   assert.equal(await approval.count(), 1);
-  assert.match(await confirm.getByText(/Allow this batch/).innerText(), new RegExp(`${panel} from ${origin}`));
+  const disclosure = await confirm.getByText(/Allow this batch/).innerText();
+  assert.match(disclosure, new RegExp(`${panel} from ${origin}`));
+  assert.match(disclosure, /\/fixture\/reference.*120 bytes.*Network mode is Low/);
   const start = confirm.getByRole("button", { name: "Start 2 jobs" });
   assert.equal(await start.isDisabled(), true);
   assert.equal(downloads + jobs.length, 0);
   await approval.check();
   await start.click();
-  await page.getByText("Batch results · 2 of 2 finished").waitFor();
+  if (cancel) {
+    await transferRequested.promise;
+    await page.getByText("A batch is running.", { exact: false }).waitFor();
+    await page.getByRole("button", { name: "Cancel remaining" }).click();
+    transferAccepted.resolve();
+    await transferStopped.promise;
+    await page.getByText("Batch results · 0 of 2 finished").click();
+    await page.getByText("Gordon · Cancelled").waitFor();
+    assert.equal(jobs.length, 0);
+  } else {
+    await page.getByText("Batch results · 2 of 2 finished").waitFor();
+  }
   assert.equal(downloads, 1);
+});
+
+test("#2110: Cancel remaining stops running and queued jobs without launching unchecked work", { timeout: 45_000 }, async (t) => {
+  const url = await startPreview(t);
+  const browser = await openBrowser(t);
+  const page = await browser.newPage();
+  await page.addInitScript(() => { globalThis.__GFC_API_TOKEN__ = "test-shell"; });
+  const op = "info/coverage-sample";
+  const jobs = [];
+  const thirdCheck = Promise.withResolvers();
+  const finishCheck = Promise.withResolvers();
+  t.after(() => finishCheck.resolve());
+  const people = ["A", "B", "C"].map((name) => ({ id: name, name, files: [{
+    id: `${name}-bam`, name: `${name}.bam`, kind: "BAM", location: `/fixture/${name}.bam`,
+    readiness: { index: "present" }, status: "ready", size_bytes: 4096,
+  }] }));
+  await page.route(`${url}/v1/library?include_unlisted=1`, (route) => route.fulfill({ json: { version: "fixture", unassigned: [], people } }));
+  await page.route(`${url}/api/next/jobs?detail=1`, (route) => route.fulfill({ json: { jobs } }));
+  await page.route(new RegExp(`${url}/api/next/jobs/[^/?]+$`), (route) => {
+    const job = jobs.find(({ id }) => route.request().url().endsWith(`/${id}`));
+    if (!job || route.request().method() !== "DELETE") return route.fallback();
+    job.status = "cancelled";
+    return route.fulfill({ json: job });
+  });
+  await page.route(`${url}/v1/estimate`, async (route) => {
+    if (jobs.length === 2) {
+      thirdCheck.resolve();
+      await finishCheck.promise;
+    }
+    return route.fulfill({ json: { ready: true, diagnostics: [] } }).catch(() => undefined);
+  });
+  await page.route(`${url}/v1/ops/${op}`, (route) => {
+    if (route.request().method() === "GET") return route.fulfill({ json: {
+      op, kind: "job", params: { properties: {
+        input: { type: "string", format: "path" }, outdir: { type: "string", format: "path" },
+      } },
+    } });
+    const id = route.request().headers()["x-wgse-job-id"];
+    jobs.push({ id, op, created: "2026-01-01", status: jobs.length ? "queued" : "running" });
+    return route.fulfill({ status: 202, json: { id } });
+  });
+  await page.goto(`${url}/next/`, { waitUntil: "domcontentloaded" });
+  await page.getByRole("button", { name: "Run for several people…" }).click();
+  await page.getByLabel("Analysis", { exact: true }).selectOption(op);
+  await page.getByRole("button", { name: "Select all", exact: true }).click();
+  await page.getByRole("button", { name: "Review batch" }).click();
+  await page.getByRole("dialog").getByRole("button", { name: "Start 3 jobs" }).click();
+  await thirdCheck.promise;
+  await page.getByRole("button", { name: "Cancel remaining" }).click();
+  finishCheck.resolve();
+  await page.getByText("Batch results · 0 of 3 finished").click();
+  for (const name of ["A", "B", "C"]) await page.getByText(`${name} · Cancelled`, { exact: true }).waitFor();
+  assert.equal(jobs.length, 2);
+});
+
+test("#2110: missing local data needs a decision; a late missing-data failure stops fan-out", { timeout: 45_000 }, async (t) => {
+  const url = await startPreview(t);
+  const browser = await openBrowser(t);
+  const page = await browser.newPage();
+  await page.addInitScript(() => { globalThis.__GFC_API_TOKEN__ = "test-shell"; });
+  const op = "lineage/y-haplogroup";
+  const jobs = [];
+  let preflightMissing = true;
+  const people = ["A", "B", "C"].map((name) => ({ id: name, name, files: [{
+    id: `${name}-bam`, name: `${name}.bam`, kind: "BAM", location: `/fixture/${name}.bam`,
+    readiness: { index: "present", catalog_reference: "missing" }, ref: "catalog",
+    status: "ready", size_bytes: 4096,
+  }] }));
+  await page.route(`${url}/v1/library?include_unlisted=1`, (route) => route.fulfill({ json: { version: "fixture", unassigned: [], people } }));
+  await page.route(`${url}/api/next/jobs?detail=1`, (route) => route.fulfill({ json: { jobs } }));
+  await page.route(`${url}/v1/estimate`, (route) => {
+    const missing = preflightMissing && route.request().postDataJSON().params.input.endsWith("/A.bam");
+    return route.fulfill({ json: { ready: !missing, diagnostics: missing ?
+      [{ code: "analysis_data_missing", severity: "error", message: "Missing local analysis data: Yleaf prediction tables." }] : [] } });
+  });
+  await page.route(new RegExp(`${url}/v1/jobs/[^/?]+$`), (route) => {
+    const job = jobs.find(({ id }) => route.request().url().endsWith(`/${id}`));
+    return route.fulfill({ json: job ?? {} });
+  });
+  await page.route(`${url}/v1/ops/${op}`, (route) => {
+    if (route.request().method() === "GET") return route.fulfill({ json: {
+      op, kind: "job", params: { properties: {
+        input: { type: "string", format: "path" }, outdir: { type: "string", format: "path" },
+      } },
+    } });
+    const id = route.request().headers()["x-wgse-job-id"];
+    const failed = jobs.length > 0;
+    jobs.push({ id, op, created: "2026-01-01", status: failed ? "failed" : "succeeded",
+      error: failed ? { message: "Missing public reference data: Yleaf prediction tables." } : undefined });
+    return route.fulfill({ status: 202, json: { id } });
+  });
+  await page.goto(`${url}/next/`, { waitUntil: "domcontentloaded" });
+  await page.getByRole("button", { name: "Run for several people…" }).click();
+  await page.getByLabel("Analysis", { exact: true }).selectOption(op);
+  await page.getByRole("button", { name: "Select all", exact: true }).click();
+  const review = page.getByRole("button", { name: "Review batch" });
+  const confirm = page.getByRole("dialog");
+  await review.click();
+  await confirm.getByText("Missing local analysis data: Yleaf prediction tables.").waitFor();
+  await confirm.getByRole("button", { name: "Start 2 jobs" }).waitFor();
+  await confirm.getByRole("button", { name: "Cancel" }).click();
+  preflightMissing = false;
+  await review.click();
+  await confirm.getByRole("button", { name: "Start 3 jobs" }).click();
+  await page.getByText("Batch results · 1 of 3 finished").click();
+  await page.getByText("Missing public reference data: Yleaf prediction tables.", { exact: true }).nth(1).waitFor();
+  assert.equal(jobs.length, 2);
 });
 
 test("#1993: Library batch indexes take one confirmation and preserve failures", { timeout: 60_000 }, async (t) => {

@@ -45,6 +45,7 @@ from wgsextract_cli.core.vcf_repair import probe_vcf_header
 from .index_access import index_access_problem
 from .library_variant_facts import VariantVerdicts
 from .operations import PathGuard
+from .preflight_analysis_data import missing_analysis_data
 from .transport import Diagnostic, ReadinessRepair
 
 _CALLERS = frozenset(
@@ -387,7 +388,21 @@ def _check_one(
     needs_reference = name in _REFERENCE and (
         alignment or name in {"vcf/annotate", "vcf/impute", "vep/run"}
     )
-    if needs_reference or (kind == "cram" and name != "bam/index"):
+    analysis_reference = (
+        name == "microarray"
+        or (name in {"qc/ancestry", "lineage/mt-haplogroup"} and alignment)
+        or (
+            name == "lineage/y-haplogroup"
+            and (
+                kind == "cram" or (not alignment and not values.get("no_ref_inference"))
+            )
+        )
+    )
+    if (
+        analysis_reference
+        or needs_reference
+        or (kind == "cram" and name != "bam/index")
+    ):
         rows.extend(
             _reference_diagnostics(
                 name,
@@ -399,6 +414,18 @@ def _check_one(
                 build,
                 params,
                 guard,
+                required=analysis_reference,
+            )
+        )
+    missing = missing_analysis_data(params, build)
+    if missing:
+        rows.append(
+            diagnostic(
+                "analysis_data_missing",
+                field,
+                f"Missing local analysis data: {missing}. Install it first, or explicitly allow public data downloads with "
+                f"'wgsextract {name.replace('/', ' ')} --download' and the input options.",
+                severity="warning" if values.get("download") else "error",
             )
         )
     return rows, build, lengths
@@ -531,6 +558,8 @@ def _reference_diagnostics(
     build: str | None,
     params: Params,
     guard: PathGuard,
+    *,
+    required: bool = False,
 ) -> list[Diagnostic]:
     alignment = kind in {"bam", "cram"}
     requested = (
@@ -568,11 +597,17 @@ def _reference_diagnostics(
         return rows
     sequences = header_sequences(header) if alignment else []
     reference, reference_lengths, dictionary = _local_reference(
-        specified, path, lengths, sequences, guard
+        specified,
+        path,
+        lengths,
+        sequences,
+        guard,
+        allow_subset=required and not alignment,
     )
     if reference is None:
         if (
-            kind == "cram"
+            required
+            or kind == "cram"
             or name in _CALLERS | {"bam/to-cram", "microarray"}
             or (alignment and name == "vep/run")
         ):
@@ -588,6 +623,7 @@ def _reference_diagnostics(
                     message,
                     path=path,
                     repair="ref/library-list",
+                    severity="error" if required else "warning",
                 )
             )
         return rows
@@ -601,9 +637,13 @@ def _reference_diagnostics(
             )
         )
         return rows
-    subset = name.replace("/", " ") in SUBSET_REFERENCE_COMMANDS or (
-        isinstance(params, VcfCallParams)
-        and set(call_types(params.types)) <= {"sv", "cnv"}
+    subset = (
+        (required and not alignment)
+        or name.replace("/", " ") in SUBSET_REFERENCE_COMMANDS
+        or (
+            isinstance(params, VcfCallParams)
+            and set(call_types(params.types)) <= {"sv", "cnv"}
+        )
     )
     reference_build = assembly_of(reference_lengths)
     if reference_build and (
@@ -676,6 +716,8 @@ def _local_reference(
     lengths: dict[str, int],
     sequences: list[dict[str, str]],
     guard: PathGuard,
+    *,
+    allow_subset: bool = False,
 ) -> tuple[Path | None, dict[str, int], list[dict[str, str]]]:
     """Use only readable local metadata, never a CRAM UR, remote cache or faidx."""
     if specified is not None:
@@ -699,8 +741,12 @@ def _local_reference(
                 ):
                     continue
                 known, dictionary = _reference_metadata(candidate, guard)
-                if known == lengths and not _reference_incompatible(
-                    sequences, lengths, known, dictionary
+                if (
+                    (known == lengths or allow_subset)
+                    and known
+                    and not _reference_incompatible(
+                        sequences, lengths, known, dictionary, allow_subset=allow_subset
+                    )
                 ):
                     return candidate, known, dictionary
         except OSError:
