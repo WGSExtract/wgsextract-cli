@@ -6,7 +6,7 @@ from collections.abc import Iterator
 from pathlib import Path
 from typing import NamedTuple
 
-from wgsextract_cli.core import sample_workspace
+from wgsextract_cli.core import read_scope, sample_workspace
 from wgsextract_cli.core.alignment.metadata import (
     get_bam_header,
     get_vcf_build,
@@ -114,6 +114,8 @@ class ReferenceLibrary:
         md5_sig: str | None = None,
         skip_full_search: bool = False,
         input_path: PathInput | None = None,
+        *,
+        verify_download: bool = True,
     ) -> None:
         from wgsextract_cli.core.config import settings
 
@@ -157,6 +159,8 @@ class ReferenceLibrary:
             return
 
         self.fasta = library.fasta
+        if self.fasta and not read_scope.may_follow(self.fasta):
+            self.fasta = None
         self.beside_fasta = library.beside_fasta
 
         explicit_fasta = bool(self.fasta)
@@ -182,9 +186,8 @@ class ReferenceLibrary:
                 self._resolve_annotation_files()
             return
 
-        from .download_manifest import verify_if_recorded
-
-        verify_if_recorded(Path(self.fasta))
+        if verify_download:
+            self.verify_fasta()
         self.fai = self.fasta + ".fai" if Path(self.fasta + ".fai").exists() else None
         dict_file = reference_dict_path(self.fasta)
         self.dict_file = dict_file if Path(dict_file).exists() else None
@@ -197,9 +200,20 @@ class ReferenceLibrary:
 
     # --- FASTA resolution -------------------------------------------------
 
+    def verify_fasta(self) -> None:
+        """Check a resolved managed FASTA before analysis, not during preflight."""
+        from .download_manifest import verify_if_recorded
+
+        if self.fasta:
+            verify_if_recorded(Path(self.fasta))
+
     def _genome_dirs(self) -> list[str]:
         assert self.root is not None
-        return [self.root, reference_genomes_dir(self.root)]
+        return [
+            path
+            for path in (self.root, reference_genomes_dir(self.root))
+            if read_scope.may_follow(path)
+        ]
 
     def matching_alignment_fastas(self, lengths: dict[str, int]) -> list[str]:
         """Find indexed library FASTAs with exactly the alignment's names and lengths."""
@@ -242,7 +256,7 @@ class ReferenceLibrary:
                 continue
             for file_name in REF_GENOME_FILENAMES.values():
                 potential = str(Path(search_dir, file_name))
-                if Path(potential).exists():
+                if read_scope.may_follow(potential) and Path(potential).exists():
                     return potential
         assert self.root is not None
         return (
@@ -282,7 +296,7 @@ class ReferenceLibrary:
                 if build_from_path(f"{key} {file_name}") != target:
                     continue
                 potential = str(Path(search_dir, file_name))
-                if Path(potential).exists():
+                if read_scope.may_follow(potential) and Path(potential).exists():
                     self.fasta = potential
                     return
         logging.warning(

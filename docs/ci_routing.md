@@ -207,6 +207,48 @@ does not promise to make those builds faster. The overall 40% weekly reduction
 depends on the proportion of docs/site/native PR pushes and must be measured
 after deployment.
 
+### PR metadata
+
+The local `commit-msg` hook rejects AI credits and session links without
+rewriting messages or removing human co-authors. In CI, the `changes` job
+checks the title, body, and branch commit messages of PRs from the agent
+account (`theontho`) in one paginated request.
+Collaborators and bots are exempt. Agent PR bodies start with `(AI):` and
+start a line with `Fixes #N`, `Closes #N`, `Resolves #N`, `Refs #N`, or
+`Part of #N`. The reference may follow `(AI):` on the first line and may
+have descriptive text after it. Only maintainers should apply
+`human-authored` to human-written PRs: it skips formatting checks, not
+attribution. Release fragments use their separate validator.
+
+The squash default is **PR title and description**, but GitHub can append
+trailers from branch commits under a `---------` separator. Metadata edits
+do not restart the ready matrix. The merge group checks the whole queued
+squash for attribution, not the current PR description, and does not
+recheck the PR-only prefix or issue line. Its API lookup identifies the
+author, with up to three attempts before failing closed. Neither path
+adds a checkout or allows a certificate bypass.
+
+#### Cleaning legacy agent commits
+
+Remove AI trailers from all branch commits before marking an existing
+agent draft ready, including #2085 (SSD working copies), #2057 (native
+Windows qualification), and #2009 (standalone desktop UI). Editing the PR
+body alone does not remove trailers from the squash. On your own draft
+branch, back it up and reword the affected commits with `git rebase -i`.
+For a branch with many affected messages, use the filter from an updated
+main checkout; substitute its absolute path below:
+
+```sh
+git filter-branch --msg-filter \
+  'python3 "/path/to/main/scripts/ci_pr_metadata.py" strip-attribution' \
+  -- origin/main..HEAD
+```
+
+The filter removes only lines recognized by the attribution checker,
+preserving human co-authors. Review the rewritten messages and obtain
+owner approval before a lease-protected push. Never rewrite another
+contributor's branch.
+
 ## Coverage
 
 ### Cheap optional-tool integrations (#1199)

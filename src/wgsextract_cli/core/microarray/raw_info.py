@@ -24,6 +24,7 @@ from wgsextract_cli.core.microarray.raw_parse import (
     normalize_genotype,
     normalize_strand_for_ref,
     parse_raw_file,
+    parse_rows,
 )
 from wgsextract_cli.core.microarray.ref_bases import (
     PRIMARY_CHROMS,
@@ -31,7 +32,12 @@ from wgsextract_cli.core.microarray.ref_bases import (
     find_local_fasta_for_build,
     load_ref_bases,
 )
-from wgsextract_cli.core.microarray.revisions import Detection
+from wgsextract_cli.core.microarray.revisions import (
+    Detection,
+    declared_raw_build,
+    decode_text,
+    read_raw_bytes,
+)
 from wgsextract_cli.core.microarray.templates import chr_to_int
 
 
@@ -266,6 +272,47 @@ def _infer_sex(per_seq: dict[str, _SeqAccum]) -> str | None:
     if not x_haploid and (y_acc is None or y_acc.num_probes == 0 or y_call_rate < 0.25):
         return "Female (XX)"
     return None
+
+
+def quick_raw_sex(path: Path) -> str | None:
+    """Reuse the kit's sex screen without reference lookups or a full report."""
+    text = decode_text(read_raw_bytes(path, limit=32 << 20))
+    header, _, _, rows = parse_rows(
+        text.splitlines(), path.name, sex_chromosomes_only=True
+    )
+    build = declared_raw_build("\n".join(header))
+    if not build:
+        return None
+    counts = {"X": _SeqAccum(), "Y": _SeqAccum()}
+    seen: set[tuple[str, int]] = set()
+    for _, raw_chrom, chrom, pos, gt in rows:
+        if chrom not in counts or pos < 1 or (chrom, pos) in seen:
+            continue
+        if chrom == "X" and is_x_par(raw_chrom, pos, build):
+            continue
+        seen.add((chrom, pos))
+        acc = counts[chrom]
+        acc.num_probes += 1
+        alleles, missing = normalize_genotype(gt)
+        if missing or not set(alleles) <= SNV_BASES:
+            acc.nocalls += 1
+        elif chrom == "X":
+            acc.non_par_called += 1
+            if len(alleles) == 1:
+                acc.non_par_haploid += 1
+            elif len(alleles) == 2:
+                acc.non_par_diploid += 1
+                acc.non_par_het += alleles[0] != alleles[1]
+    sex = _infer_sex(counts)
+    y = counts["Y"]
+    called_y = y.num_probes - y.nocalls
+    if (
+        not y.num_probes
+        or (sex == "Male (XY)" and called_y < 10)
+        or (sex == "Female (XX)" and called_y)
+    ):
+        return None
+    return sex
 
 
 def _classify_ref(allele: str, ref_base: str, acc: _SeqAccum) -> None:
