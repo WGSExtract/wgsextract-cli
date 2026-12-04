@@ -642,6 +642,31 @@ Coding agents follow [AGENTS.md](../AGENTS.md).
 
 Keep each change small and state how you'll verify it. Most problems show up when the result is checked against real data, not in review.
 
+### Measure agent workflow cost
+
+Run the collector on each host for the same half-open interval. Use local-week
+boundaries with explicit UTC offsets and keep the output in the ignored `out/`
+directory:
+
+```sh
+mkdir -p out/efficiency
+python -m scripts.agent_workflow_usage collect \
+  --start 2026-11-16T00:00:00-08:00 --end 2026-11-23T00:00:00-08:00 \
+  > out/efficiency/host-a.json
+python -m scripts.agent_workflow_usage summarize --merges 219 \
+  out/efficiency/host-a.json out/efficiency/host-b.json
+```
+
+Provide the number of **all** repository PRs merged in that exact interval,
+including PRs from other hosts or people. Use the same denominator when
+reporting one host. The collector reads retained Copilot CLI SQLite accounting
+only, not prompts or transcripts. Tokens include cached prompt plus output;
+root and subagent are role proxies, not verified job titles. Record missing
+hosts or days rather than treating missing records as zero activity. Use
+`pr-coord --project wgsextract-cli report` for workflow, review and polling
+metrics; its weekly windows are UTC, so don't use an unadjusted report as a
+Pacific-week denominator.
+
 ## Retire stale agent worktrees
 
 The Linux `cleanup-worktrees` command, optional activity inspector and

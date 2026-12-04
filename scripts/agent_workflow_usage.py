@@ -1,0 +1,212 @@
+"""Measure retained Copilot CLI accounting without exporting conversation content."""
+
+from __future__ import annotations
+
+import argparse
+import hashlib
+import json
+import math
+import sqlite3
+from collections import Counter
+from collections.abc import Sequence
+from contextlib import closing
+from datetime import datetime, timedelta, timezone
+from pathlib import Path, PurePosixPath
+from typing import TypedDict
+
+ROLES = ("all", "root", "subagent")
+REPOSITORIES = {"wgsextract/wgsextract-cli", "theontho/wgsextract-cli"}
+
+
+class Accounting(TypedDict):
+    calls: int
+    missing_aiu: int
+    missing_prompt: int
+    nano_aiu: int
+    tokens: int
+    prompt_histogram: dict[int | str, int]
+
+
+class Collection(TypedDict):
+    start_utc: str
+    end_utc_exclusive: str
+    session_hashes: list[str]
+    roles: dict[str, Accounting]
+
+
+def _belongs(repo: str | None, cwd: str | None) -> bool:
+    if repo:
+        return repo.strip().casefold().removesuffix(".git") in REPOSITORIES
+    return "wgsextract-cli" in PurePosixPath((cwd or "").replace("\\", "/")).parts
+
+
+def _accounting() -> Accounting:
+    return {
+        "calls": 0,
+        "missing_aiu": 0,
+        "missing_prompt": 0,
+        "nano_aiu": 0,
+        "tokens": 0,
+        "prompt_histogram": {},
+    }
+
+
+def _timestamp(value: str) -> datetime:
+    result = datetime.fromisoformat(
+        value.removesuffix("Z") + ("+00:00" if value.endswith("Z") else "")
+    )
+    if result.tzinfo is None:
+        raise ValueError(f"timestamp must include a UTC offset: {value!r}")
+    return result.astimezone(timezone.utc)
+
+
+def collect(store: Path, start: datetime, end: datetime) -> Collection:
+    """Collect a half-open interval of call-level metadata from one read-only store."""
+    if end <= start:
+        raise ValueError("end must be later than start")
+    start, end = start.astimezone(timezone.utc), end.astimezone(timezone.utc)
+    # Use coarse indexed bounds, then compare actual timestamps across precisions.
+    first_day = start.date().isoformat()
+    after_last_day = (end.date() + timedelta(days=1)).isoformat()
+    roles = {role: _accounting() for role in ROLES}
+    hashes = set()
+    with closing(
+        sqlite3.connect(store.resolve().as_uri() + "?mode=ro", uri=True)
+    ) as db:
+        for sid, repo, cwd in db.execute(
+            "SELECT id, repository, cwd FROM sessions WHERE created_at < ?",
+            (after_last_day,),
+        ):
+            if not _belongs(repo, cwd):
+                continue
+            for stamp, initiator, parent, prompt, output, aiu in db.execute(
+                """SELECT created_at, initiator, parent_tool_call_id, input_tokens,
+                          output_tokens, total_nano_aiu
+                   FROM assistant_usage_events
+                   WHERE session_id = ? AND created_at >= ? AND created_at < ?""",
+                (sid, first_day, after_last_day),
+            ):
+                if not start <= _timestamp(stamp) < end:
+                    continue
+                hashes.add(hashlib.sha256(sid.encode()).hexdigest()[:20])
+                role = "subagent" if initiator == "sub-agent" or parent else "root"
+                for group in (roles["all"], roles[role]):
+                    group["calls"] += 1
+                    group["nano_aiu"] += aiu or 0
+                    group["tokens"] += (prompt or 0) + (output or 0)
+                    group["missing_aiu"] += aiu is None
+                    group["missing_prompt"] += prompt is None
+                    if prompt is not None:
+                        hist = group["prompt_histogram"]
+                        hist[prompt] = hist.get(prompt, 0) + 1
+    return {
+        "start_utc": start.isoformat(),
+        "end_utc_exclusive": end.isoformat(),
+        "session_hashes": sorted(hashes),
+        "roles": roles,
+    }
+
+
+def _quantile(histogram: Counter[int], fraction: float) -> int | None:
+    rank = math.ceil(histogram.total() * fraction)
+    for size, count in sorted(histogram.items()):
+        rank -= count
+        if rank <= 0:
+            return size
+    return None
+
+
+def summarize(hosts: Sequence[Collection], merges: int) -> dict[str, object]:
+    """Pool identical windows against a shared repository-wide merge denominator."""
+    if not hosts or merges < 0:
+        raise ValueError("supply at least one collection and a nonnegative merge count")
+    start, end = hosts[0]["start_utc"], hosts[0]["end_utc_exclusive"]
+    seen: set[str] = set()
+    for host in hosts:
+        if (host["start_utc"], host["end_utc_exclusive"]) != (start, end):
+            raise ValueError("collections do not cover the same interval")
+        if seen.intersection(host["session_hashes"]):
+            raise ValueError(
+                "overlapping sessions across collections; refusing to double count"
+            )
+        seen.update(host["session_hashes"])
+
+    roles = {}
+    for role in ROLES:
+        groups = [host["roles"][role] for host in hosts]
+        histogram: Counter[int] = Counter()
+        for group in groups:
+            histogram.update(
+                {int(size): count for size, count in group["prompt_histogram"].items()}
+            )
+        calls = sum(group["calls"] for group in groups)
+        aiu = sum(group["nano_aiu"] for group in groups) / 1e9
+        tokens = sum(group["tokens"] for group in groups)
+        missing_aiu = sum(group["missing_aiu"] for group in groups)
+        missing_prompt = sum(group["missing_prompt"] for group in groups)
+        roles[role] = {
+            "calls": calls,
+            "aiu": aiu,
+            "tokens": tokens,
+            "missing_aiu": missing_aiu,
+            "missing_prompt": missing_prompt,
+            "aiu_per_merge": aiu / merges
+            if calls and merges and not missing_aiu
+            else None,
+            "tokens_per_merge": tokens / merges
+            if calls and merges and not missing_prompt
+            else None,
+            "prompt_p50": _quantile(histogram, 0.5),
+            "prompt_p90": _quantile(histogram, 0.9),
+        }
+    return {
+        "start_utc": start,
+        "end_utc_exclusive": end,
+        "repo_merges": merges,
+        "roles": roles,
+    }
+
+
+def main(argv: Sequence[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(description=__doc__)
+    commands = parser.add_subparsers(dest="command", required=True)
+    collector = commands.add_parser(
+        "collect", help="read one host's retained call metadata"
+    )
+    collector.add_argument(
+        "--store", type=Path, default=Path.home() / ".copilot/session-store.db"
+    )
+    collector.add_argument(
+        "--start", required=True, help="inclusive timestamp with UTC offset"
+    )
+    collector.add_argument(
+        "--end", required=True, help="exclusive timestamp with UTC offset"
+    )
+    summary = commands.add_parser(
+        "summarize", help="pool metadata from one or more hosts"
+    )
+    summary.add_argument(
+        "--merges", type=int, required=True, help="all repo merges in this exact window"
+    )
+    summary.add_argument("collections", type=Path, nargs="+")
+    args = parser.parse_args(argv)
+    try:
+        result = (
+            collect(args.store, _timestamp(args.start), _timestamp(args.end))
+            if args.command == "collect"
+            else summarize(
+                [
+                    json.loads(path.read_text(encoding="utf-8"))
+                    for path in args.collections
+                ],
+                args.merges,
+            )
+        )
+    except (OSError, sqlite3.Error, ValueError) as exc:
+        parser.exit(2, f"{parser.prog}: {exc}\n")
+    print(json.dumps(result, indent=2))
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
