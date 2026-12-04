@@ -245,7 +245,8 @@
             </div>
             <dl class="review-facts">
               <div><dt>{text.kind}</dt><dd>{file?.kit ?? fileKind(members[0].file.kind)}</dd></div>
-              <div><dt>{text.build} · {text.referenceTerm}</dt><dd>{(file && buildReference(file)) || text.referenceUnknown}</dd></div>
+              <div><dt>{text.build} · {text.referenceTerm}</dt><dd>{members[0].file.kind === "FASTQ" ? text.notAligned
+                : (file && buildReference(file)) || text.referenceUnknown}</dd></div>
               <div><dt>{text.reads}</dt><dd>{members.length === 2 ? text.pairDetected : members[0].file.kind === "FASTQ" ? text.noMateSelected
                 : members[0].file.kind === "BAM" || members[0].file.kind === "CRAM" ? text.notChecked : text.notApplicable}</dd></div>
               <div><dt>{text.depth}</dt><dd>{fileDepth(file) ?? text.notMeasured}</dd></div>

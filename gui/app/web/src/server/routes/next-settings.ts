@@ -1,3 +1,4 @@
+import { statfs } from "node:fs/promises";
 import { hostname } from "node:os";
 import path from "node:path";
 import { displayWorkspacePath, type WorkspaceRoots } from "../../../../shared/workspace-paths.js";
@@ -8,6 +9,7 @@ import { HttpError } from "../errors.js";
 import { findConfigEditorControl } from "../manifest-lookup.js";
 import { readNetworkSettings } from "../network-settings.js";
 import { changeAllowedRoots, readAllowedRoots } from "../next-allowed-roots.js";
+import { nextLocalPath, resolveNextLocalPath } from "../next-local-path.js";
 import { checkNextTools } from "../next-tool-check.js";
 import { configPath } from "../paths.js";
 import { requestObject } from "../request-bodies.js";
@@ -23,7 +25,7 @@ const editable = ["output_directory", "temp_directory", "keep_awake", "server_ma
 function desktopValues(values: Readonly<Record<string, unknown>>, roots: WorkspaceRoots) {
     return Object.fromEntries(editable.filter((key) => Object.hasOwn(values, key)).map((key) => {
         const value = values[key];
-        return [key, typeof value === "string" ? displayWorkspacePath(value, roots) : value];
+        return [key, typeof value === "string" ? nextLocalPath(displayWorkspacePath(value, roots)) : value];
     }));
 }
 
@@ -47,7 +49,7 @@ export function nextSettingsRoutes(context: RequestHandlerContext): PostRoutes {
         const paths = workspaceRoots();
         return {
             allowedRoots: roots,
-            allowedRootLabels: roots.map((root) => displayWorkspacePath(root, paths)),
+            allowedRootLabels: roots.map((root) => nextLocalPath(displayWorkspacePath(root, paths))),
             rootsRestartRequired: rootsNeedingRestart.has(server),
         };
     }
@@ -103,12 +105,15 @@ export function nextSettingsRoutes(context: RequestHandlerContext): PostRoutes {
             const target = await realPathAllowingMissing(path);
             const config = await loadConfigAtPath(controlFor(path), target);
             const roots = workspaceRoots();
+            const space = await statfs(roots.users).catch(() => undefined);
             return {
                 path,
                 target,
-                displayPath: displayWorkspacePath(path, roots),
+                displayPath: nextLocalPath(displayWorkspacePath(path, roots)),
                 values: desktopValues(config.values, roots),
                 workspace: roots.users,
+                workspaceLabel: nextLocalPath(roots.users),
+                workspaceFreeBytes: space && space.bsize * space.bavail,
                 bundleWorkspace: roots.bundle,
                 ...(context.jobServer && usesWorkspaceConfig(path)
                     ? folderPermissions(await readAllowedRoots(target), context.jobServer) : {}),
@@ -130,7 +135,9 @@ export function nextSettingsRoutes(context: RequestHandlerContext): PostRoutes {
                 throw new HttpError(400, "Invalid settings");
             }
             if (Object.keys(values).length) {
-                await saveConfigAtPath(nextControl, path, values, context.bundleRoot, check);
+                const resolved = Object.fromEntries(Object.entries(values)
+                    .map(([key, value]) => [key, typeof value === "string" ? resolveNextLocalPath(value) : value]));
+                await saveConfigAtPath(nextControl, path, resolved, context.bundleRoot, check);
             }
             const config = await loadConfigAtPath(nextControl, target);
             return { values: desktopValues(config.values, workspaceRoots()) };
@@ -143,9 +150,9 @@ export function nextSettingsRoutes(context: RequestHandlerContext): PostRoutes {
             if (changed) rootsNeedingRestart.add(server);
             return folderPermissions(roots, server);
         })),
-        "/api/next/tools": jsonRoute(context, async () => {
+        "/api/next/tools": jsonRoute(context, async (body) => {
             settingsControl();
-            return checkNextTools(context.jobServer);
+            return checkNextTools(context.jobServer, body.diagnostics === true);
         }),
     };
 }

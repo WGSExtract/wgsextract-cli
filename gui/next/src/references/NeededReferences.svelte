@@ -1,19 +1,20 @@
 <script lang="ts">
   import type { Snippet } from "svelte";
+  import Status from "../components/Status.svelte";
   import type { CatalogGenome, LocalGenome } from "./api.ts";
-  import { namedReference, referenceBuild, usedBy, type NeededReference } from "./model.ts";
+  import { namedReference, referenceBuild, usedBy, type NeededReference, type UnmatchedReference } from "./model.ts";
   import { referenceSize, referenceText as t } from "./strings.ts";
 
-  let { needed, local, downloadsActive, action }: {
-    needed: NeededReference[]; local: Map<string, LocalGenome>; downloadsActive: boolean;
+  let { needed, unmatched, local, action }: {
+    needed: NeededReference[]; unmatched: UnmatchedReference[]; local: Map<string, LocalGenome>;
     action: Snippet<[CatalogGenome, boolean]>;
   } = $props();
 </script>
 
 <section aria-labelledby="needed-references">
   <h2 id="needed-references">{t.needed}</h2>
-  {#if needed.length}
-    <ul class="sheet needs-list">
+  {#if needed.length || unmatched.length}
+    <ul class="sheet sheet-rows needs-list">
       {#each needed as { file, row, uses } (file)}
         {@const installed = local.get(file)}
         {@const indexed = installed?.faiIndex && (!/\.(?:gz|bgz)$/i.test(file) || installed.gziIndex)}
@@ -21,8 +22,8 @@
         {@const size = installed?.sizeBytes}
         {@const partial = state === "incomplete"}
         {@const missing = state === "missing" || partial}
-        <li>
-          <div class="need-main">
+        <li class="sheet-row">
+          <div class="sheet-row-main">
             <strong>{namedReference(row) || file}</strong>
             {#if row}<span class="build">{referenceBuild(row)}</span>{/if}
             {#if uses.length === 1}
@@ -40,28 +41,32 @@
             {#if missing && uses.some(({ file }) => file.tag.toLowerCase() === "cram")}<p>{t.matchingCram}</p>{/if}
           </div>
           <div class="need-aside">
-            <span class="status">
-              <span class="pip" data-status={state === "installed" ? "ready" : partial || state === "unindexed" ? "needs_fix" : "unknown"}></span>
-              {partial && !downloadsActive ? t.interrupted : t.status[state]}
-            </span>
+            <Status tone={state === "installed" ? "ready" : partial || state === "unindexed" ? "needs_fix" : "neutral"}>{t.status[state]}</Status>
             {#if row && (missing || state === "unknown")}{@render action(row, partial)}{/if}
           </div>
         </li>
       {/each}
+      {#each unmatched as { key, person, build, reference, uses } (key)}
+        <li class="sheet-row">
+          <div class="sheet-row-main">
+            <strong>{person ?? t.unassigned}</strong><span class="build">{t.buildLabel[build] ?? (build || t.unknownBuild)}</span>
+            <p>{uses.map(({ file }) => file.name).join(" · ")}{#if reference} · {t.reportedReference(reference)}{/if}</p>
+          </div>
+          <div class="need-aside"><Status>{t.exactUnknown}</Status></div>
+        </li>
+      {/each}
     </ul>
   {:else}
-    <p>{t.noKnownReferences}</p>
+    <p>{t.noReferenceFiles}</p>
   {/if}
 </section>
 
 <style>
-  section { margin-block: 24px; }
-  h2 { font-size: 15px; margin: 0 0 8px; }
+  section { margin-block: var(--section-gap); }
+  h2 { margin: 0 0 var(--section-heading-gap); }
   .needs-list { list-style: none; padding: 0; margin: 0; }
-  .needs-list > li { display: flex; align-items: center; justify-content: space-between; gap: 8px 18px; padding: 10px 12px; }
-  .needs-list > li + li { border-top: 1px solid var(--c-border); }
-  .need-main { min-width: 0; overflow-wrap: anywhere; }
-  .need-main p, details { color: var(--c-text-2); margin: 3px 0 0; font-size: 13px; }
+  .sheet-row-main { overflow-wrap: anywhere; }
+  .sheet-row-main p, details { color: var(--c-text-2); margin: 2px 0 0; font-size: var(--fs-sm); }
   summary { cursor: pointer; }
   details ul { padding-inline-start: 1.4em; margin-block: 4px; }
   .build { color: var(--c-text-2); margin-inline-start: 7px; font-size: 13px; font-weight: 600; }

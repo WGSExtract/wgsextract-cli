@@ -617,7 +617,7 @@ test("#2091: Add gives a later FASTQ mate the person from the first mate’s rec
   await button("Review files").click();
   const review = page.getByRole("region", { name: "Review files" });
   await review.getByText("Fixture folder", { exact: false }).waitFor();
-  await review.getByText("Not identified", { exact: true }).waitFor();
+  await review.getByText("Not aligned yet", { exact: true }).waitFor();
   await review.getByLabel("Name of the new person").fill("Dana");
   await page.getByRole("status").getByText("Add 1 file for a new person", { exact: true }).waitFor();
   await button("Add file").click();
