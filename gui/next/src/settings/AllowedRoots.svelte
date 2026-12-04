@@ -43,10 +43,11 @@
     {#if settings.allowedRoots?.length}
       <ul class="roots-list">
         {#each settings.allowedRoots as folder, index (`${index}:${folder}`)}
+          {@const label = settings.allowedRootLabels?.[index] ?? folder}
           <li class="utility-spread">
-            <code title={folder}>{settings.allowedRootLabels?.[index] ?? folder}</code>
+            <code>{label}</code>
             <button type="button" class="utility-button" disabled={busy || disabled || !!pending}
-              aria-label={t.removeRootLabel(folder)} onclick={() => { error = ""; pending = { action: "remove", folder }; }}>{t.removeRoot}</button>
+              aria-label={t.removeRootLabel(label)} onclick={() => { error = ""; pending = { action: "remove", folder }; }}>{t.removeRoot}</button>
           </li>
         {/each}
       </ul>

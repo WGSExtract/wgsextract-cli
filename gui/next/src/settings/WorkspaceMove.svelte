@@ -1,8 +1,10 @@
 <script lang="ts">
+  import { diskSize } from "../library.ts";
   import { DesktopResponseError, moveWorkspace, pickFolder } from "./api.ts";
   import { settingsText as t } from "./strings.ts";
-  let { workspace, revision, label = t.move, disabled = false, onPending }: {
-    workspace: string; revision?: string; label?: string; disabled?: boolean; onPending?: (pending: boolean) => void;
+  let { workspace, workspaceLabel = workspace, freeBytes, revision, label = t.move, disabled = false, onPending }: {
+    workspace: string; workspaceLabel?: string; freeBytes?: number; revision?: string;
+    label?: string; disabled?: boolean; onPending?: (pending: boolean) => void;
   } = $props();
   let picking = $state(false);
   let destination = $state<string>();
@@ -64,7 +66,10 @@
 
 <div class="workspace-action">
   <div class="utility-spread">
-    <code>{workspace}</code>
+    <div class="workspace-location">
+      <code>{workspaceLabel}</code>
+      <small>{freeBytes == null ? t.spaceUnknown : t.spaceFree(diskSize(freeBytes / 1e9))}</small>
+    </div>
     <button class="utility-button" type="button" disabled={picking || moving || disabled || !!notice} onclick={pick}>{label}</button>
   </div>
   {#if destination}

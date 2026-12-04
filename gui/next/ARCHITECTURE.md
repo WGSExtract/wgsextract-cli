@@ -140,9 +140,20 @@ widths. Keep the system font and icons local.
 Use the existing host settings and consent policy shared with setup and
 updates. The installed Phase 0 app makes no automatic network requests.
 The native update menu reuses the shell’s consent-checked updater; Classic
-and Next use the same consent store and setup runner. Next opens Setup when
-network consent is pending, but downloads only when the user explicitly starts
-setup. Its tool check runs the CLI server's `deps/list` operation in Off mode.
+and Next use the same consent store. Next opens a standalone welcome screen
+when network consent is pending. Choosing to stay offline opens the Library
+and Add actions without starting a download or installing any tools.
+Tool inventory checks run the CLI server's `deps/list` operation in Off mode.
+Only the on-device inventory requests diagnostic locations and environment
+metadata. Setup and the copyable problem report use the redacted summary.
+Settings show home-relative workspace labels and local free space; the workspace
+picker and save APIs still use actual paths.
+
+Reference data compares the exact identity returned by the library with the
+local reference inventory. Files with only a detected build get no inferred
+catalog match or file-specific download action. The catalog offers a consent
+review for supported transfers, and Checks and indexes keeps local maintenance
+separate from public downloads.
 Next edits a narrow allowlist in the same TOML settings file as Classic.
 In Phase 1
 the bridge must enforce effective Off/Low/Full settings at dispatch, alongside
