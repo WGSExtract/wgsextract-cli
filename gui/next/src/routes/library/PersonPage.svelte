@@ -10,7 +10,7 @@
   import type { OpenViewer } from "../access/viewer.ts";
   import { learnHref } from "../learn/routes.ts";
   import JobProgress from "./JobProgress.svelte";
-  import { addHref, fileIssue, personJob, referenceHref, referenceIssue } from "./model.ts";
+  import { addHref, derivedFiles, fileIssue, personJob, referenceHref, referenceIssue } from "./model.ts";
   import PersonAncestry from "./PersonAncestry.svelte";
   import PersonResults from "./PersonResults.svelte";
   import PersonSources from "./PersonSources.svelte";
@@ -21,9 +21,13 @@
     unlist?: (file: GenomeFile) => void; review: (files: GenomeFile[]) => void; edit?: () => void; openViewer?: OpenViewer;
     installed: boolean; historyRevision: string;
   } = $props();
-  // Verified derived files belong below the primary sources, except alignments
-  // that are themselves suitable inputs for the next task.
-  const files = $derived(person.files.filter((file) => !file.person_sources_complete || ["BAM", "CRAM", "VCF", "gVCF"].includes(file.tag))
+  const outputs = $derived(derivedFiles(person, inventory).filter((file) => {
+    const job = file.job ? jobs.get(file.job) : undefined;
+    return file.status === "ready" && (!job || job.status === "succeeded");
+  }));
+  const outputIds = $derived(new Set(outputs.map(({ id }) => id)));
+  // Keep alignments and calls available as inputs, even when they are also results.
+  const files = $derived(person.files.filter((file) => !outputIds.has(file.id) || ["BAM", "CRAM", "VCF", "gVCF"].includes(file.tag))
     .sort((left, right) => Number(right.tag === "RAW" && !fileIssue(right)) - Number(left.tag === "RAW" && !fileIssue(left))));
   const savedSources = $derived(person.files.filter((file) => file.status === "ready"
     && file.path && localPath(file.path) && ancestrySource(file.path)));
@@ -105,7 +109,9 @@
         </details>
       {/if}
     </section>
-    {#if files.length && !readsOnly}<PersonResults {person} {inventory} {jobs} {saved} {api} {openViewer} />{/if}
+    {#if outputs.length || saved.length || (files.length && !readsOnly)}
+      <PersonResults {person} {outputs} {jobs} {saved} {api} {openViewer} />
+    {/if}
   </div>
   {#if files.length}
     <PersonTasks {person} {inventory} {sources} {jobs} transition={realign} preferred={alignment} />

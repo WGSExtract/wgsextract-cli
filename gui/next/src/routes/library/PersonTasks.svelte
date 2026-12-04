@@ -11,6 +11,7 @@
   } = $props();
   const alignments = $derived(sources.filter((file) => file.tag === "BAM" || file.tag === "CRAM"));
   const alignmentInputs = $derived(preferred ? [preferred] : alignments);
+  const coverageInputs = $derived(alignmentInputs.filter(({ depth }) => depth == null));
   const blockedAlignment = $derived(!alignments.length && person.files.some((file) =>
     (file.tag === "BAM" || file.tag === "CRAM") && fileIssue(file)));
   const calls = $derived(sources.filter((file) => file.tag === "VCF" || file.tag === "gVCF"));
@@ -50,8 +51,8 @@
       {@render item(guidedFileHref("convert", person.id, alignmentInputs.length === 1 ? alignmentInputs[0].id : undefined),
         "Convert", "Make a BAM, CRAM or FASTQ", ArrowRightLeft)}
       {@render item(toolFileHref("call-variants", person, alignmentInputs), "Call variants", "Make a VCF of where the genome differs", ListFilter)}
-      {#if alignments.every((file) => file.depth == null)}
-        {@render item(toolFileHref("coverage-sample", person, alignmentInputs), text.estimateDepth, "Sample depth across the alignment", Gauge)}
+      {#if coverageInputs.length}
+        {@render item(toolFileHref("coverage-sample", person, coverageInputs), text.estimateDepth, "Sample depth across the alignment", Gauge)}
       {/if}
       {#if !transition}
         {@render item(toolFileHref("realign", person, alignmentInputs), "Realign to another reference", "Align reads against a different reference", Workflow)}
