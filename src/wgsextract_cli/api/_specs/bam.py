@@ -274,6 +274,7 @@ class BamToUbamParams(Params):
     ``platform``, with flowcell and lane parsed from the read names."""
 
     COMMAND = "bam to-ubam"
+    UI_INPUT_ALTERNATIVES = (("input",), ("r1", "r2"))
 
     input: Path | None = optional_input_param(
         "Aligned BAM or CRAM file; set it or r1, not both."

@@ -9,7 +9,7 @@
   import { compatibleFile, libraryChoices, primaryInputs, repairDraft, sourcePath } from "./context.ts";
   import { bytes, duration } from "./estimates.ts";
   import type { Library } from "../library.ts";
-  import { collectParams, groupedFields, type Draft, type Params } from "./schema.ts";
+  import { collectParams, groupedFields, incompatibleInputs, type Draft, type Params } from "./schema.ts";
   import { referenceText } from "../references/strings.ts";
 
   let { op, slug, library, person, file, repair }: {
@@ -22,6 +22,7 @@
   let drafts = $state<Record<string, Draft>>({});
   let errors = $state<Record<string, string>>({});
   let message = $state("");
+  let inputNotice = $state("");
   let loadError = $state("");
   let phase = $state<"idle" | "checking" | "starting" | "recovering">("idle");
   let pending = $state("");
@@ -80,18 +81,36 @@
       : person && choices.length === 1 ? choices[0] : undefined;
     if (entry && !primary.some(({ name }) => Object.hasOwn(drafts, name))) {
       chosen = entry.file.id;
-      drafts[entry.field] = entry.path;
+      update(entry.field, entry.path);
     }
   });
 
   function chooseLibrary(id: string) {
     const picked = choices.find(({ file }) => file.id === id);
-    if (source && source.field !== picked?.field) update(source.field, "");
+    const previous = source;
     if (picked) update(picked.field, picked.path);
+    if (previous && previous.field !== picked?.field && drafts[previous.field] === previous.path) {
+      update(previous.field, "");
+    }
     chosen = id;
   }
 
   function update(name: string, value: Draft) {
+    if (operation && (value === true || (typeof value === "string" && value.trim()))) {
+      const incompatible = incompatibleInputs(operation.params, name);
+      if (incompatible.length) {
+        const fields = groups.flatMap((group) => group.fields);
+        const cleared = fields.filter((field) => incompatible.includes(field.name) && drafts[field.name]);
+        for (const field of cleared) {
+          drafts[field.name] = "";
+          delete errors[field.name];
+        }
+        if (cleared.length) {
+          const label = fields.find((field) => field.name === name)?.label ?? name;
+          inputNotice = `Cleared ${cleared.map((field) => field.label).join(", ")} when you chose ${label}.`;
+        }
+      }
+    }
     drafts[name] = value;
     delete errors[name];
     checked = undefined;
@@ -214,6 +233,7 @@
         {:else if file && !choices.some((item) => item.file.id === file)}<small>The linked file is not available for this operation.</small>{/if}
       </div>
     {/if}
+    {#if inputNotice}<p class="notice" role="status">{inputNotice}</p>{/if}
     {#if groups.some(({ fields }) => fields.some((field) => !field.advanced))}
       <div class="sheet settings">
         {#each groups as group (group.label)}
