@@ -663,7 +663,7 @@
             {installed} {historyRevision} {quickFix} openViewer={installed ? openViewer : undefined} />
         {:else}
           <LibraryPage people={orderedPeople} {unassigned} {unlisted} {files} jobs={jobs.jobs} {progress} {review} {disks} {disksStale} {installed} {historyRevision}
-            canAdd={canEdit} {quickFix} {batch}
+            canAdd={canEdit} {quickFix} {batch} openViewer={installed ? openViewer : undefined}
             unlist={canEdit ? unlist : undefined}
             restore={canEdit ? (file) => openEditor({ kind: "file", file, listed: true }) : undefined} />
         {/if}

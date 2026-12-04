@@ -164,7 +164,9 @@ def ensure_bwa_index(ref: str) -> None:
 
 def ensure_fasta_index(ref: str) -> None:
     if not Path(ref + ".fai").is_file():
-        run_command(["samtools", "faidx", ref])
+        from wgsextract_cli.core.fasta_index import build_fasta_indexes
+
+        build_fasta_indexes(ref)
 
 
 def alt_contigs(ref: str) -> list[str]:

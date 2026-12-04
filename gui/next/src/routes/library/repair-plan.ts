@@ -15,6 +15,13 @@ export function indexRepair(file: GenomeFile): BatchEligibility {
   const recipe = indexRecipes[file.tag as keyof typeof indexRecipes];
   if (facts?.variant_problem) return { kind: "decision", reason: facts.variant_problem };
   if (facts?.index_blocker) return { kind: "decision", reason: facts.index_blocker };
+  if (facts?.quick_compress && file.location) {
+    return {
+      kind: "eligible", op: "vcf/bgzf",
+      params: { input: file.location, new_copy: true },
+      creates: `${file.name}.gz and its index (.tbi or .csi) beside the original`,
+    };
+  }
   if (recipe?.coordinate && facts?.coordinate_sorted !== true) return { kind: "decision", reason: text.addIndexNeedsSort };
   if (facts?.index !== "missing" || !file.location || !recipe) {
     return { kind: "decision", reason: fileIssue(file) ?? text.needsFix };
@@ -44,12 +51,16 @@ function repairItems(file: GenomeFile, failure?: string, person?: Person): Batch
 }
 
 export function repairPlan(people: Person[], unassigned: GenomeFile[], failure: (file: GenomeFile) => string | undefined): BatchPlan {
+  const items = [...people.flatMap((person) => person.files.flatMap((file) => repairItems(file, failure(file), person))),
+    ...unassigned.flatMap((file) => repairItems(file, failure(file)))];
+  const makesCopy = items.some(({ eligibility }) => eligibility.kind === "eligible" && eligibility.op === "vcf/bgzf");
   return {
-    title: "Make Library indexes",
-    activity: "Indexing",
-    explanation: "The indexes stay beside your files. Your genome files aren't changed or uploaded.",
-    items: [...people.flatMap((person) => person.files.flatMap((file) => repairItems(file, failure(file), person))),
-      ...unassigned.flatMap((file) => repairItems(file, failure(file)))],
+    title: makesCopy ? "Fix Library files" : "Make Library indexes",
+    activity: makesCopy ? "Fixing" : "Indexing",
+    explanation: makesCopy
+      ? "New compressed copies and indexes stay beside your files. Your originals aren't changed or uploaded."
+      : "The indexes stay beside your files. Your genome files aren't changed or uploaded.",
+    items,
   };
 }
 

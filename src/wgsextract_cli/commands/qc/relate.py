@@ -268,11 +268,12 @@ def _reference(
     if fasta in prepared:
         return prepared[fasta]
     if fasta.lower().endswith(".gz") and not Path(f"{fasta}.gzi").is_file():
-        # Decompressed once per run, however many inputs share it.
         prepared[fasta] = stack.enter_context(plain_reference(fasta, tmp))
         return prepared[fasta]
     if not Path(f"{fasta}.fai").is_file():
-        run_command(["samtools", "faidx", fasta], capture_output=True)
+        from wgsextract_cli.core.fasta_index import build_fasta_indexes
+
+        build_fasta_indexes(fasta)
     return fasta
 
 

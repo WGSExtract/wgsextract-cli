@@ -14,6 +14,7 @@ from wgsextract_cli.core.atomic_output import publication_lock, publish_output_s
 from wgsextract_cli.core.errors import WGSExtractError
 from wgsextract_cli.core.operation_signals import checkpoint
 from wgsextract_cli.core.paths import PathInput, append_suffix, same_path
+from wgsextract_cli.core.sidecar_permissions import apply_source_read_mode
 
 AlignmentFormat = Literal["bam", "cram"]
 
@@ -185,4 +186,5 @@ def staged_alignment_index(alignment: PathInput) -> Iterator[tuple[str, Path]]:
         ) as work:
             staged = Path(work, f"alignment{final.suffix}")
             yield str(staged), final
+            apply_source_read_mode(staged, file)
             publish_output_set({staged: final}, retire=obsolete, checkpoint=checkpoint)

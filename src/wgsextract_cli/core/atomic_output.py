@@ -16,11 +16,13 @@ from contextvars import ContextVar
 from pathlib import Path
 
 from wgsextract_cli.core.paths import PathInput
+from wgsextract_cli.core.sidecar_permissions import apply_source_read_mode
 
 _enabled: ContextVar[bool | None] = ContextVar("atomic_outputs", default=None)
 _publication_locks: ContextVar[contextlib.ExitStack | None] = ContextVar(
     "publication_locks", default=None
 )
+_INDEX_EXTENSIONS = {".bai", ".crai", ".fai", ".gzi"}
 
 
 @contextlib.contextmanager
@@ -274,6 +276,25 @@ def publish_output_set(
             )
 
 
+def publish_new_output_set(files: Mapping[Path, Path]) -> None:
+    """Publish siblings in order without ever replacing an existing path."""
+    published: list[tuple[Path, Path]] = []
+    try:
+        for staged, final in files.items():
+            published.append((staged, final))
+            try:
+                os.link(staged, final)
+            except OSError:
+                published.pop()
+                raise
+    except BaseException:
+        for staged, final in reversed(published):
+            with contextlib.suppress(FileNotFoundError):
+                if final.samefile(staged):
+                    final.unlink()
+        raise
+
+
 def _preserve_output_permissions(
     final: Path, staged: Path, info: os.stat_result
 ) -> None:
@@ -335,6 +356,14 @@ def _publish_output_set(
         try:
             info = final.lstat()
         except FileNotFoundError:
+            if staged is not None and final.suffix in _INDEX_EXTENSIONS:
+                data = final.with_suffix("")
+                staged_data = sources.get(data)
+                if staged_data is not None and staged_data.is_file():
+                    mode_source = (
+                        data if preserve_permissions and data.is_file() else staged_data
+                    )
+                    apply_source_read_mode(staged, mode_source)
             continue
         if not (stat.S_ISREG(info.st_mode) or stat.S_ISLNK(info.st_mode)):
             raise WGSExtractError(

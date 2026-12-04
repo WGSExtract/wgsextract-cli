@@ -11,6 +11,7 @@
   let uncertain = $state(false);
   let problem = $state("");
   const repair = $derived(indexRepair(file));
+  const copy = $derived(repair.kind === "eligible" && repair.op === "vcf/bgzf");
 
   function confirm() {
     problem = "";
@@ -50,21 +51,21 @@
 </script>
 
 {#if job}
-  <p role="status">{uncertain ? text.indexUncertain : text.indexSubmitted} <a href={`#jobs/${encodeURIComponent(job)}`}>{text.viewIndexJob}</a></p>
-{:else if file.readiness?.index === "missing"}
+  <p role="status">{uncertain ? (copy ? "Copy submission unconfirmed." : text.indexUncertain) : (copy ? "Copy and index queued." : text.indexSubmitted)} <a href={`#jobs/${encodeURIComponent(job)}`}>{copy ? "View job" : text.viewIndexJob}</a></p>
+{:else if file.readiness?.index === "missing" || copy}
   {#if repair.kind === "eligible"}
-    <button class="quiet" type="button" onclick={confirm}>{text.reviewIndex}</button>
-    <dialog bind:this={dialog} class="library-dialog" aria-label={text.indexConfirm}
+    <button class="quiet" type="button" onclick={confirm}>{copy ? "Review compressed copy…" : text.reviewIndex}</button>
+    <dialog bind:this={dialog} class="library-dialog" aria-label={copy ? "Make a compressed copy?" : text.indexConfirm}
       oncancel={(event) => { if (busy) event.preventDefault(); }}>
-      <header><h2>{text.indexConfirm}</h2></header>
+      <header><h2>{copy ? "Make a compressed copy?" : text.indexConfirm}</h2></header>
       <div class="library-dialog-body">
         <p><strong>{file.name}</strong></p>
-        <p>{text.indexHelp}</p>
+        <p>{copy ? `This creates ${repair.creates}. The original isn't changed or uploaded.` : text.indexHelp}</p>
         {#if problem}<p role="alert" class="library-edit-error">{problem}</p>{/if}
       </div>
       <footer>
         <button class="quiet" type="button" disabled={busy} onclick={() => dialog?.close()}>{text.cancel}</button>
-        <button class="primary" type="button" disabled={busy} onclick={submit}>{busy ? text.indexChecking : text.indexRun}</button>
+        <button class="primary" type="button" disabled={busy} onclick={submit}>{busy ? text.indexChecking : copy ? "Make copy and index" : text.indexRun}</button>
       </footer>
     </dialog>
   {:else}

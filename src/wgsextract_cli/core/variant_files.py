@@ -35,6 +35,7 @@ from wgsextract_cli.core.ref_library.resolver import (
 )
 from wgsextract_cli.core.temp_directory import input_scratch_directory
 
+from .sidecar_permissions import apply_source_read_mode
 from .utils import (
     MissingDependencyError,
     UsageError,
@@ -221,7 +222,7 @@ def _publish_vcf_index(source: Path, destination: Path, vcf: Path) -> os.stat_re
         previous_mode = destination.stat().st_mode
     except FileNotFoundError:
         # A new index shouldn't be readable by users who cannot read the VCF.
-        duplicate.chmod(stat.S_IMODE(duplicate.stat().st_mode) & vcf.stat().st_mode)
+        apply_source_read_mode(duplicate, vcf)
     else:
         duplicate.chmod(stat.S_IMODE(previous_mode))
     identity = duplicate.stat()
@@ -291,9 +292,9 @@ def indexed_vcf_publication(
             # The publisher keeps existing modes. New indexes must not reveal
             # positions from a more restrictive VCF they will now describe.
             if not destination.is_file():
-                mode = stat.S_IMODE(index.stat().st_mode)
                 if final_mode is not None:
-                    mode &= final_mode
+                    apply_source_read_mode(index, final)
+                mode = stat.S_IMODE(index.stat().st_mode)
                 for previous in [*aliases, Path(f"{final}.csi"), Path(f"{final}.tbi")]:
                     if previous.is_file():
                         mode &= stat.S_IMODE(previous.stat().st_mode)

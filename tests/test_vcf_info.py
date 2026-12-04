@@ -584,6 +584,34 @@ def test_vcf_bgzf_recompresses_a_vendor_vcf_without_changing_it(tmp_path, vendor
     assert again.error is not None and "BGZF already" in again.error.message
 
 
+@needs_tools("bcftools", "bgzip", "tabix")
+@pytest.mark.skipif(sys.platform == "win32", reason="POSIX read permissions")
+def test_1993_private_staging_does_not_make_an_index_of_a_public_vcf_private(tmp_path):
+    compressed = _gvcf(tmp_path, "<*>", [])
+    source = compressed.with_suffix("")
+    source.chmod(0o600)
+    target = tmp_path / "public.vcf.gz"
+    target.write_bytes(compressed.read_bytes())
+    target.chmod(0o644)
+    subprocess.run(
+        [
+            sys.executable,
+            "-m",
+            "wgsextract_cli.main",
+            "vcf",
+            "bgzf",
+            "--input",
+            source,
+            "--output",
+            target,
+        ],
+        check=True,
+        umask=0o022,
+    )
+    assert target.stat().st_mode & 0o777 == 0o644
+    assert Path(f"{target}.tbi").stat().st_mode & 0o777 == 0o644
+
+
 def test_vcf_index_and_unindex_reserve_the_vcfs_folder(tmp_path):
     # PR #1740 review: the index changes beside the VCF, whatever outdir says.
     vcf = tmp_path / "in" / "s.vcf.gz"

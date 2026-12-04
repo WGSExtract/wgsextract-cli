@@ -78,7 +78,9 @@ def _fasta_chromosomes(ref_fasta: str) -> set[str]:
     fai_path = ref_fasta + ".fai"
     if not Path(fai_path).exists():
         # samtools faidx builds the .fai (and .gzi for bgzipped FASTA).
-        run_command(["samtools", "faidx", ref_fasta])
+        from wgsextract_cli.core.fasta_index import build_fasta_indexes
+
+        build_fasta_indexes(ref_fasta)
     with open(fai_path, encoding="utf-8") as f_fai:
         return {line.split("\t", 1)[0] for line in f_fai}
 

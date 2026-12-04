@@ -10,7 +10,7 @@
   import type { OpenViewer } from "../access/viewer.ts";
   import { learnHref } from "../learn/routes.ts";
   import JobProgress from "./JobProgress.svelte";
-  import { addHref, derivedFiles, fileIssue, personJob, referenceHref, referenceIssue } from "./model.ts";
+  import { addHref, copyIds, derivedFiles, fileIssue, personJob, referenceHref, referenceIssue } from "./model.ts";
   import PersonAncestry from "./PersonAncestry.svelte";
   import PersonResults from "./PersonResults.svelte";
   import PersonSources from "./PersonSources.svelte";
@@ -22,9 +22,10 @@
     unlist?: (file: GenomeFile) => void; review: (files: GenomeFile[]) => void; edit?: () => void; openViewer?: OpenViewer;
     installed: boolean; historyRevision: string; quickFix?: QuickFix;
   } = $props();
+  const copies = $derived(copyIds(person.files));
   const outputs = $derived(derivedFiles(person, inventory).filter((file) => {
     const job = file.job ? jobs.get(file.job) : undefined;
-    return file.status === "ready" && (!job || job.status === "succeeded");
+    return !copies.has(file.id) && file.status === "ready" && (!job || job.status === "succeeded");
   }));
   const outputIds = $derived(new Set(outputs.map(({ id }) => id)));
   // Keep alignments and calls available as inputs, even when they are also results.
@@ -32,7 +33,7 @@
     .sort((left, right) => Number(right.tag === "RAW" && !fileIssue(right)) - Number(left.tag === "RAW" && !fileIssue(left))));
   const savedSources = $derived(person.files.filter((file) => file.status === "ready"
     && file.path && localPath(file.path) && ancestrySource(file.path)));
-  const sources = $derived(files.filter((file) => savedSources.includes(file) && !fileIssue(file)));
+  const sources = $derived(files.filter((file) => !file.compressed_copy_id && savedSources.includes(file) && !fileIssue(file)));
   const history = useSavedResults(() => savedSources.flatMap(({ path }) => path ? [path] : []), () => historyRevision, () => installed);
   const lookups = $derived(savedSources.flatMap((file) => file.path ? [{ file, lookup: history.forSource(file.path) }] : []));
   const saved = $derived(lookups.flatMap(({ file, lookup }) => lookup.state === "ready" ? lookup.jobs.map((job) => ({ file, job })) : [])

@@ -71,7 +71,9 @@ _IUPAC_BASES = {
 def _reference_lengths(ref: str) -> dict[str, int]:
     fai = ref + ".fai"
     if not Path(fai).is_file():
-        run_command(["samtools", "faidx", ref], capture_output=True)
+        from wgsextract_cli.core.fasta_index import build_fasta_indexes
+
+        build_fasta_indexes(ref)
     with open(fai, encoding="utf-8") as f:
         rows = (line.split("\t", 2) for line in f if line.strip())
         return {name: int(length) for name, length, _ in rows}

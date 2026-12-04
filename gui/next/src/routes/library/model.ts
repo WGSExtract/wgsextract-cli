@@ -35,6 +35,7 @@ export function needsReferenceDownload(file: GenomeFile) {
 }
 
 export function fileIssue(file: GenomeFile) {
+  if (file.compressed_copy_id) return;
   if (file.readiness?.possible_source_names?.length) return text.readySourceFiles;
   if (file.readiness?.variant_problem) return text.variantCannotUse;
   const index = file.readiness?.index === "missing";
@@ -44,7 +45,12 @@ export function fileIssue(file: GenomeFile) {
   if (index) return text.needsIndex;
   if (reference) return text.needsReference;
   if (file.readiness?.index_blocker) return text.needsFix;
+  if (file.readiness?.quick_compress) return text.needsCompressedCopy;
   if (file.status === "needs_fix") return text.needsFix;
+}
+
+export function copyIds(files: GenomeFile[]) {
+  return new Set(files.flatMap((file) => file.compressed_copy_id ? [file.compressed_copy_id] : []));
 }
 
 export function buildName(build: string | null | undefined) {
@@ -56,7 +62,7 @@ export function buildName(build: string | null | undefined) {
 }
 
 export function canMakeDna(file: GenomeFile) {
-  return file.status === "ready" && !fileIssue(file) && acceptsDna(file.name);
+  return file.status === "ready" && !file.compressed_copy_id && !fileIssue(file) && acceptsDna(file.name);
 }
 
 export function personJob(person: Person, jobs: ReadonlyMap<string, Job>) {

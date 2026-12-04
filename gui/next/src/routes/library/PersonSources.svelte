@@ -9,7 +9,8 @@
   import { learnHref } from "../learn/routes.ts";
   import TermLink from "../learn/TermLink.svelte";
   import FileActions from "./FileActions.svelte";
-  import { buildReference, fileDepth, fileIssue, fileKind, genomeGroups, guidedFileHref, referenceHref, referenceIssue, sourceFolder } from "./model.ts";
+  import CompressedCopy from "./CompressedCopy.svelte";
+  import { buildReference, copyIds, fileDepth, fileIssue, fileKind, genomeGroups, guidedFileHref, referenceHref, referenceIssue, sourceFolder } from "./model.ts";
 
   let { person, files, review, unlist, openViewer, preferred }: {
     person: Person; files: GenomeFile[]; review: (files: GenomeFile[]) => void;
@@ -18,12 +19,14 @@
   const callsOnly = $derived(files.some((file) => file.tag === "VCF" || file.tag === "gVCF")
     && !files.some((file) => file.tag === "BAM" || file.tag === "CRAM"));
   const mixed = $derived(files.some((file) => file.tag === "RAW") && files.some((file) => file.tag === "BAM" || file.tag === "CRAM"));
+  const copies = $derived(copyIds(files));
 
 </script>
 
 <ul class="sheet sheet-rows source-files">
-  {#each genomeGroups(files) as group (group.files[0].id)}
+  {#each genomeGroups(files.filter((file) => !copies.has(file.id))) as group (group.files[0].id)}
     {@const file = group.files[0]}
+    {@const copy = file.compressed_copy_id ? files.find(({ id }) => id === file.compressed_copy_id) : undefined}
     {@const issue = fileIssue(file)}
     {@const alignment = file.tag === "BAM" || file.tag === "CRAM"}
     {@const building = file.status === "being_made"}
@@ -34,9 +37,11 @@
         <span class="tag">{#if file.tag === "CRAM"}<TermLink term="cram" />{:else}{file.tag === "RAW" ? "KIT" : file.tag}{/if}</span>
         <span class="filename">{group.name}</span>
         {#if folder}<small class="source-folder">{folder}</small>{/if}
-        <Status tone={building ? "being_made" : issue ? "needs_fix" : file.tag === "FASTQ" || unverified ? "neutral" : "ready"}>
+        {#if copy}<CompressedCopy {copy} open={openViewer} person={person.name} />
+          {#if fileIssue(copy)}<Status tone="needs_fix">{fileIssue(copy)}</Status>{/if}
+        {:else}<Status tone={building ? "being_made" : issue ? "needs_fix" : file.tag === "FASTQ" || unverified ? "neutral" : "ready"}>
           {building ? text.beingMade : issue ?? (file.tag === "FASTQ" ? text.needsAligning : unverified ? text.checkBeforeUse : text.ready)}
-        </Status>
+        </Status>{/if}
         {#if unlist}
           <FileActions files={group.files} label={group.name} {review} {unlist} />
         {/if}

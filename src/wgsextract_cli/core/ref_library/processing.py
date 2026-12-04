@@ -128,6 +128,13 @@ def download_gnomad(
                 ):
                     return False
 
+                from wgsextract_cli.core.sidecar_permissions import (
+                    apply_source_read_mode,
+                )
+
+                apply_source_read_mode(
+                    f"{staged}.tbi", dest if dest.exists() else staged
+                )
                 outputs = {Path(f"{staged}.tbi"): Path(f"{dest}.tbi")}
                 digest = recorded_sha256(staged, url=url)
                 if digest is not None:
@@ -205,6 +212,8 @@ def process_reference_file(
     *,
     reference_uri: str | None = None,
 ) -> bool:
+    from wgsextract_cli.core.fasta_index import build_fasta_indexes
+
     logging.info(f"Processing reference: {fasta_path}")
 
     try:
@@ -233,7 +242,9 @@ def process_reference_file(
         logging.info("Indexing FASTA...")
         if status_callback:
             status_callback("Processing: Indexing FASTA...")
-        if not _run_reference_tool(["samtools", "faidx", bgzf_path], cancel_event):
+        if not build_fasta_indexes(
+            bgzf_path, run=lambda command: _run_reference_tool(command, cancel_event)
+        ):
             return False
 
     except (OSError, subprocess.SubprocessError, WGSExtractError) as e:

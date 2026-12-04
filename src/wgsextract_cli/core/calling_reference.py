@@ -14,7 +14,7 @@ from wgsextract_cli.core.ref_library.assets import (
     sequence_signature,
 )
 from wgsextract_cli.core.ref_library.models import identify_reference, sequence_lengths
-from wgsextract_cli.core.utils import WGSExtractError, run_command
+from wgsextract_cli.core.utils import WGSExtractError
 
 
 def validate_calling_reference(
@@ -42,7 +42,9 @@ def validate_calling_reference(
     if not Path(fasta + ".fai").is_file() and not (
         fasta.lower().endswith(".gz") and not is_bgzf(fasta)
     ):
-        run_command(["samtools", "faidx", fasta])
+        from .fasta_index import build_fasta_indexes
+
+        build_fasta_indexes(fasta)
     lengths = read_fai_lengths(fasta)
     reference_sequences = None
     if not lengths and fasta.lower().endswith(".gz"):

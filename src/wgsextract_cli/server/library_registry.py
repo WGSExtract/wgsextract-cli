@@ -20,6 +20,7 @@ from .library_lineage import LibraryIdentity, LibraryResult, relate_library
 from .library_readiness import add_readiness, catalog_sizes
 from .library_variant_facts import VariantVerdicts
 from .library_variant_sources import VariantHeader, relate_variant_sources
+from .library_vcf_copies import relate_vcf_copies
 from .operations import PathGuard, RequestError
 from .transport import (
     LIBRARY_VERSION_PATTERN,
@@ -330,6 +331,11 @@ class LibraryRegistry:
                 ):
                     file["selection"] = selection
         relate_library(identities, results(identities.keys()))
+        for group in (
+            library["unassigned"],
+            *(person["files"] for person in library["people"]),
+        ):
+            relate_vcf_copies(group, resolved.locations, resolved.stamps)
         return library
 
     def _resolve(

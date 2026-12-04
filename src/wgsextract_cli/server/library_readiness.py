@@ -1,5 +1,6 @@
 """Cheap, offline readiness facts, not a substitute for operation preflight."""
 
+import os
 import re
 import stat
 from collections.abc import Mapping
@@ -27,6 +28,13 @@ from wgsextract_cli.core.variant_integrity import (
     variant_end_stamp,
 )
 from wgsextract_cli.core.vcf_headers import AssemblyEvidence
+from wgsextract_cli.core.vcf_repair import (
+    COPY_BYTES,
+    copy_companions,
+    copy_conflict,
+    copy_destination,
+    probe_vcf_header,
+)
 
 from .index_access import index_access_problem
 from .library import file_stamp
@@ -62,7 +70,8 @@ class HeaderFacts(NamedTuple):
     caller: str | None = None
     kit: str | None = None
     variant: VariantHeader | None = None
-    index_blocker: str | None = None
+    variant_problem: str | None = None
+    plain_vcf: bool = False
 
 
 def _caller(header: str) -> str | None:
@@ -103,17 +112,15 @@ def _header_facts(path: Path, kind: str, _stamp: tuple[int, ...]) -> HeaderFacts
         kit = f"{vendor} {chip}" if vendor and chip and len(chip) <= 32 else vendor
         return HeaderFacts(build=build, indexable=False, kit=kit)
     if kind == "vcf":
+        probe = probe_vcf_header(path)
+        if probe.problem or not (header := probe.text):
+            return HeaderFacts(indexable=False, variant_problem=probe.problem)
         try:
             indexable = is_bgzf(str(path))
         except WGSExtractError:
-            return HeaderFacts(indexable=False)
-        header = read_header(path, kind, limit=_HEADER_LIMIT)
-        if not header or not (
-            header.startswith("##fileformat=VCF") and "\n#CHROM\t" in header
-        ):
             return HeaderFacts(
-                indexable=indexable,
-                index_blocker="The Library couldn't verify this VCF's header.",
+                indexable=False,
+                variant_problem="The VCF compression header could not be read.",
             )
         try:
             build = AssemblyEvidence.from_vcf(header, "input").build
@@ -130,6 +137,7 @@ def _header_facts(path: Path, kind: str, _stamp: tuple[int, ...]) -> HeaderFacts
             reference=reference,
             caller=_caller(header),
             variant=variant_header(header),
+            plain_vcf=probe.plain,
         )
     header = (
         read_cram_header(path, limit=_ALIGNMENT_HEADER_LIMIT)
@@ -195,7 +203,10 @@ def add_readiness(
                 blocker := index_access_problem(path, kind, guard)
             ):
                 readiness["index_blocker"] = blocker
-        if (
+        if facts.variant_problem:
+            readiness["variant_problem"] = facts.variant_problem
+            file["status"] = "needs_fix"
+        elif (
             kind == "vcf"
             and facts.indexable
             and variant_end_stamp(path, known_bgzf=True) == stamp
@@ -205,8 +216,26 @@ def add_readiness(
             if cached is None:
                 readiness["variant_check_pending"] = True
             file["status"] = "needs_fix"
-        elif facts.index_blocker:
-            readiness.setdefault("index_blocker", facts.index_blocker)
+        elif kind == "vcf" and facts.plain_vcf and path.name.lower().endswith(".vcf"):
+            readiness["plain_vcf"] = True
+            destination = copy_destination(path)
+            if stamp[2] > COPY_BYTES:
+                readiness["index_blocker"] = (
+                    "Quick compression is limited to 16 MiB. Review this larger VCF separately."
+                )
+            elif not all(
+                guard.allows(item)
+                for item in (destination, *copy_companions(destination))
+            ):
+                readiness["index_blocker"] = (
+                    "The compressed copy's location isn't allowed for writes by this app."
+                )
+            elif problem := copy_conflict(destination):
+                readiness["index_blocker"] = problem
+            elif not os.access(destination.parent, os.W_OK):
+                readiness["index_blocker"] = "The file's folder isn't writable."
+            else:
+                readiness["quick_compress"] = True
         elif kind == "vcf" and not facts.indexable:
             readiness["index_blocker"] = (
                 "This VCF isn't BGZF. Make a separate BGZF copy before indexing it."

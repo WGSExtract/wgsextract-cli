@@ -178,6 +178,54 @@ test("#2104: Library batch reserves unconfirmed writes and does not blame a repl
   assert.equal(streams, 0);
 });
 
+test("#1993: Library batch offers compressed copies and lists each linked pair once", { timeout: 40_000 }, async (t) => {
+  const url = await startPreview(t);
+  const browser = await openBrowser(t);
+  const page = await browser.newPage();
+  await page.addInitScript(() => { globalThis.__GFC_API_TOKEN__ = "test-shell"; });
+  let published = false;
+  const jobs = [];
+  const file = (id, name, readiness, copy) => ({
+    id, name, generation: id, kind: "VCF", status: "ready", location: `/fixture/${name}`, size_bytes: 300,
+    readiness, compressed_copy_id: copy,
+  });
+  const a = file("a", "calls.vcf", { quick_compress: true });
+  const b = file("b", "other.vcf", { quick_compress: true });
+  const empty = file("empty", "empty.vcf.gz", { variant_problem: "This file is empty (0 bytes)." });
+  await page.route(`${url}/v1/library?include_unlisted=1`, (route) => route.fulfill({ json: {
+    version: "fixture",
+    people: [{ id: "ada", name: "Ada", files: published ? [
+      file("a", "calls.vcf", {}, "ac"), file("ac", "calls.vcf.gz", { index: "present" }),
+      file("b", "other.vcf", {}, "bc"), file("bc", "other.vcf.gz", { index: "present" }), empty,
+    ] : [a, b, empty] }],
+    unassigned: [],
+  } }));
+  await page.route(`${url}/api/next/jobs?detail=1`, (route) => route.fulfill({ json: { jobs } }));
+  await page.route(`${url}/v1/estimate`, (route) => route.fulfill({ json: { ready: true, diagnostics: [] } }));
+  await page.route(`${url}/v1/ops/vcf/bgzf`, (route) => {
+    const request = route.request();
+    assert.equal(request.postDataJSON().new_copy, true); // contract: never overwrite existing files.
+    const id = request.headers()["x-wgse-job-id"];
+    jobs.push({ id, op: "vcf/bgzf", status: "succeeded", created: "2026-01-01", finished: "2099-01-01" });
+    if (jobs.length === 2) published = true;
+    return route.fulfill({ status: 202, json: { id } });
+  });
+  await page.goto(`${url}/next/`, { waitUntil: "domcontentloaded" });
+  await page.locator(".library-notice").getByRole("button", { name: "Fix 2 quick ones" }).click();
+  const sheet = page.getByRole("dialog", { name: "Fix Library files" });
+  await sheet.getByText("calls.vcf.gz and its index (.tbi or .csi) beside the original").waitFor();
+  await sheet.getByText("other.vcf.gz and its index (.tbi or .csi) beside the original").waitFor();
+  await sheet.getByRole("button", { name: "Start 2 jobs" }).click();
+  const row = page.getByRole("row").filter({ has: page.getByText("calls.vcf", { exact: true }) });
+  await row.getByRole("button", { name: "View calls.vcf.gz" }).waitFor();
+  assert.equal(await page.getByRole("row").filter({ has: page.getByText("calls.vcf.gz", { exact: true }) }).count(), 0);
+  await page.getByText("1 file can’t be used yet", { exact: true }).waitFor();
+  await page.locator(".library-notice").getByRole("button", { name: "Review fix" }).click();
+  const review = page.getByRole("dialog", { name: "Review fix" });
+  await review.getByText("This file is empty (0 bytes).").waitFor();
+  await review.getByRole("button", { name: "Hide from Library" }).waitFor();
+});
+
 test("#1993: tool output folders and failed receipts keep spaces around their separators", { timeout: 30_000 }, async (t) => {
   const url = await startPreview(t);
   const browser = await openBrowser(t);

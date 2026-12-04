@@ -121,7 +121,9 @@ def populated_contigs(alignment: str, ref: str) -> dict[str, int]:
     if not index:
         return {}
     if not Path(ref + ".fai").is_file():
-        run_command(["samtools", "faidx", ref], capture_output=True)
+        from wgsextract_cli.core.fasta_index import build_fasta_indexes
+
+        build_fasta_indexes(ref)
     reference = read_fai_lengths(ref)
     alignment_contigs = list(header_contig_lengths(get_bam_header(alignment)))
     present = set(alignment_contigs)

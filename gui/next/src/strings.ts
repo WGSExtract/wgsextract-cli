@@ -2,6 +2,8 @@
 export const text = {
   quickFix: (count: number) => `Fix ${count} quick ${count === 1 ? "one" : "ones"}`,
   readySourceFiles: "Ready source files available",
+  compressedCopy: "Compressed copy available",
+  needsCompressedCopy: "Needs a BGZF copy",
   variantCannotUse: "Can't use this VCF",
   possibleVariantSources: (names: string, person?: string) =>
     `This file appears to be made from ${names}, ${person ? `in ${person}’s library` : "in the same person’s library"}. Those files are marked Ready. Use them instead of this copy.`,
