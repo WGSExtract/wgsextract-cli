@@ -11,6 +11,7 @@
   import Ancestry from "./guided/Ancestry.svelte";
   import type { AncestryRun } from "./guided/ancestry-jobs.ts";
   import References from "./references/References.svelte";
+  import { referenceText } from "./references/strings.ts";
   import JobResult from "./jobs/JobResult.svelte";
   import JobsPage from "./jobs/JobsPage.svelte";
   import StatesPage from "./jobs/StatesPage.svelte";
@@ -83,7 +84,9 @@
   const learn = $derived(learnLocation(route));
   const learning = $derived(learn !== null);
   const learnModule = $derived(learning ? import("./routes/learn/LearnPage.svelte") : null);
-  const references = $derived(route === "references");
+  const examples = $derived(route === "references/examples");
+  const references = $derived(examples || route.split("?")[0] === "references");
+  const requestedReference = $derived(new URLSearchParams(route.split("?")[1]).get("genome"));
   const tools = $derived(route === "tools" || route.startsWith("tools/"));
   const guided = $derived(guidedRoute(route));
   const guidedPerson = $derived(people.find((person) => encodeURIComponent(person.id) === guided?.personId));
@@ -136,6 +139,11 @@
   const jobsApi = createJobsApi(demo, localToken);
   const jobs = createJobsStore(jobsApi);
   const activeJobs = $derived(jobs.disconnected ? 0 : [...jobs.jobs.values()].filter(active).length);
+  const referenceRevision = $derived(jobs.snapshot.filter((job) => job.status === "succeeded" &&
+    ["ref/library", "ref/index", "ref/verify", "ref/library-delete"].includes(job.op)).map((job) => job.id).sort().join(","));
+  const referenceDownloadsActive = $derived(jobs.snapshot.some((job) => job.op === "ref/library" && active(job)));
+  const exampleRevision = $derived(jobs.snapshot.filter((job) => job.status === "succeeded" &&
+    job.op === "example-genome/download").map((job) => job.id).sort().join(","));
 
   function localToken() {
     return (window as Window & { __GFC_API_TOKEN__?: string }).__GFC_API_TOKEN__
@@ -161,7 +169,7 @@
   $effect(() => {
     document.documentElement.dataset.theme = theme === "system" ? (systemDark ? "dark" : "light") : theme;
     const title = route === "setup" ? settingsText.setup : route === "install" ? settingsText.tools :
-      settings ? text.settings : references ? text.references : statesRoute ? statesText.title : jobsRoute ? text.jobs : tools ? text.allTools :
+      settings ? text.settings : examples ? referenceText.examples : references ? text.references : statesRoute ? statesText.title : jobsRoute ? text.jobs : tools ? text.allTools :
         guided ? text.dnaTest : ancestry ? text.ancestry : learn ? text.learn :
           access ? accessText[access].title : convert ? text.convert : adding ? text.add : selection?.name ?? text.library;
     document.title = `${title} · ${text.title}`;
@@ -170,6 +178,10 @@
   $effect(() => {
     const followJobs = route === "jobs";
     untrack(() => jobs.setTracking(followJobs));
+  });
+
+  $effect(() => {
+    if (!demo && exampleRevision) untrack(() => void load(false));
   });
 
   async function loadDesktop(initial = false) {
@@ -353,7 +365,10 @@
   <main id="main" tabindex="-1" bind:this={main}>
     {#if updateError}<p role="alert">{text.updateFailed}</p>{/if}
     {#if references}
-      <References {demo} />
+      {#key examples}
+        <References {demo} {examples} {people} {unassigned} downloadsActive={referenceDownloadsActive}
+          requested={requestedReference} revision={referenceRevision} refreshJobs={() => void jobs.refresh()} />
+      {/key}
     {:else if jobId}
       {#key jobId}
         <JobResult id={jobId} api={jobsApi} store={jobs} {people} {demo}
@@ -492,13 +507,14 @@
         {#if needsFix && !selection}
           <aside class="notice">
             <Wrench size={17} aria-hidden="true" />
-            <div><strong>{text.reviewCount(needsFix)}</strong><span>{text.needsReview}</span></div>
+            <div><strong>{text.reviewCount(needsFix)}</strong><span>{text.needsReview}</span>
+              <a href="#references">{referenceText.manage}</a></div>
           </aside>
         {/if}
         {#if selection && !selection.files.length}
           <p>{text.personNoFiles}</p>
         {:else if !people.length && !files.length}
-          <p>{text.noLibrary}</p>
+          <p>{text.noLibrary} <a href="#references/examples">{referenceText.examplesLink}</a></p>
         {:else}
           <GenomeTable people={selection ? [selection] : people} unassigned={selection ? [] : unassigned} {fileNames} {progress} unlist={canEdit ? unlist : undefined} />
         {/if}

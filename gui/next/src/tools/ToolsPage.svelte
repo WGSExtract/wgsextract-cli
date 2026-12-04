@@ -7,7 +7,8 @@
   import { catalog, groupOrder, linksInGroup, operationLabels } from "./catalog.ts";
   import { libraryChoices, sourceFormats } from "./context.ts";
   import { readLibrary, type Library } from "../library.ts";
-  import { desktopToken } from "../references/api.ts";
+  import { desktopToken } from "../settings/api.ts";
+  import { referenceText } from "../references/strings.ts";
   import "./tools.css";
 
   let { route }: { route: string } = $props();
@@ -74,6 +75,7 @@
     <h1>All tools</h1>
     <p>Every operation WGS Extract can run, with all of its options. The common ones are also on each person’s page; this is where to find the rest.</p>
   </div>
+  <a href="#references/examples">{referenceText.examplesLink}</a>
 </header>
 
 <div class="catalog-layout">

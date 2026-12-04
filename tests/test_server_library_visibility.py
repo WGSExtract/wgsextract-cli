@@ -20,8 +20,10 @@ from tests.test_server_contracts import validate
 from tests.test_server_library import _choice, _inventory
 from tests.test_server_library import client as client
 from wgsextract_cli.core.artifact_facts import read_header
+from wgsextract_cli.core.ref_library.assets import sequence_signature
 from wgsextract_cli.core.sample_workspace import SampleWorkspace
 from wgsextract_cli.core.utils import run_command
+from wgsextract_cli.server import library_readiness
 
 pytestmark = pytest.mark.shared_fake_data
 
@@ -333,6 +335,46 @@ def test_1994_library_reads_header_and_checks_index_presence_without_modifying_i
     outside.rename(sidecar)
     assert _library_files(client)[reads.name]["readiness"]["index"] == "present"
     assert reads.read_bytes() == original
+
+
+@needs_tools("samtools")
+def test_1993_library_names_the_reference_only_for_a_unique_dictionary(
+    client: Client, work: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    lengths = {"chr1": 248956422, "chr2": 242193529}
+    signature = sequence_signature(lengths)
+    tied_lengths = {**lengths, "chr3": 198295559}
+    tied = sequence_signature(tied_lengths)
+    monkeypatch.setattr(
+        library_readiness,
+        "get_available_genomes",
+        lambda: [
+            {"md5": signature, "final": "ref.fa", "code": "ref"},
+            {"md5": signature, "final": "ref.fa", "code": "ref"},
+            {"md5": tied, "final": "a.fa", "code": "a"},
+            {"md5": tied, "final": "b.fa", "code": "b"},
+        ],
+    )
+    for name, contigs in (
+        ("known", lengths),
+        ("ambiguous", tied_lengths),
+        ("build-only", {"chr1": lengths["chr1"]}),
+    ):
+        sam = work / f"{name}.sam"
+        sam.write_text(
+            "@HD\tVN:1.6\tSO:coordinate\n"
+            + "".join(
+                f"@SQ\tSN:{chrom}\tLN:{size}\n" for chrom, size in contigs.items()
+            )
+            + ("@CO\t" + "x" * (300 << 10) + "\n" if name == "known" else ""),
+            encoding="utf-8",
+        )
+        run_command(["samtools", "view", "-b", "-o", sam.with_suffix(".bam"), sam])
+    files = _library_files(client)
+    assert files["known.bam"]["ref"] == "ref"
+    assert files["build-only.bam"]["build"] == "hg38"
+    assert "ref" not in files["build-only.bam"]
+    assert "ref" not in files["ambiguous.bam"]
 
 
 def test_1994_damaged_bam_header_does_not_break_library(

@@ -35,6 +35,7 @@ class DownloadRerun(TypedDict):
     origins: list[str]
     files: list[str]
     folders: list[str]
+    download_bytes: int | None
 
 
 class Capabilities(TypedDict):
@@ -117,6 +118,7 @@ class LibraryReadiness(TypedDict, total=False):
 
 class LibraryFile(LibraryFileRequired, total=False):
     build: str
+    ref: str
     depth: float
     sex: str
     location: str

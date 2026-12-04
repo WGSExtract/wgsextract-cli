@@ -10,6 +10,7 @@
   import { bytes, duration } from "./estimates.ts";
   import type { Library } from "../library.ts";
   import { collectParams, groupedFields, type Draft, type Params } from "./schema.ts";
+  import { referenceText } from "../references/strings.ts";
 
   let { op, slug, library, person, file, repair }: {
     op: string; slug: string; library?: Library; person: string | null; file: string | null; repair: string | null;
@@ -196,7 +197,7 @@
     </details>
   {/if}
   {#if operation.params.properties.download}
-    <p class="offline">This tool runs offline. Manage missing public resources in <a href="#references">Reference data</a>.</p>
+    <p class="offline">{referenceText.toolOffline} <a href="#references">{referenceText.manage}</a></p>
   {/if}
   {#if operation.destructive}<p class="warning">Some options can remove existing files. The server requires separate permission for those actions.</p>{/if}
   <form onsubmit={preflight} novalidate>

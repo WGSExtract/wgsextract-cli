@@ -96,10 +96,13 @@ def build_ref_status(params: RefStatusParams) -> dict[str, Any]:
 def _build_ref_status(params: RefStatusParams) -> dict[str, Any]:
     reflib = _resolve_reference_library(params.ref)
     if params.inventory_only:
-        available = read_scope.may_follow(reflib) and Path(reflib).is_dir()
         genomes_dir = Path(reference_genomes_dir(reflib))
-        genomes_available = read_scope.may_follow(genomes_dir) and (
-            genomes_dir.is_dir()
+        annotations_allowed = read_scope.may_follow(reflib)
+        genomes_allowed = read_scope.may_follow(genomes_dir)
+        available = annotations_allowed and Path(reflib).is_dir()
+        genomes_exists = genomes_allowed and genomes_dir.is_dir()
+        genomes_available = genomes_allowed and (
+            genomes_exists
             or (
                 available
                 and genomes_dir == Path(reflib, "genomes")
@@ -107,9 +110,15 @@ def _build_ref_status(params: RefStatusParams) -> dict[str, Any]:
             )
         )
         return {
-            "referenceLibrary": {"path": reflib, "exists": available},
+            "referenceLibrary": {
+                "path": reflib,
+                "exists": available,
+                "allowed": annotations_allowed,
+            },
             "referenceGenomeLibrary": {
                 "path": str(genomes_dir),
+                "exists": genomes_exists,
+                "allowed": genomes_allowed,
                 "available": genomes_available,
             },
             "annotations": _annotation_status(reflib) if available else {},

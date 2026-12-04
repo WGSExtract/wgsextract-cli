@@ -423,7 +423,7 @@ async function diskPathLabel(rawPath: string, bundleRoot: string, runProcess: Ru
     const volumeName = await volumeNameForPath(expanded, bundleRoot, runProcess);
     return volumeName && volumeName !== folderName ? `${folderName} (${volumeName})` : folderName;
 }
-async function volumeNameForPath(rawPath: string, bundleRoot: string, runProcess: RunProcess): Promise<string | undefined> {
+export async function volumeNameForPath(rawPath: string, bundleRoot: string, runProcess: RunProcess): Promise<string | undefined> {
     const probe = await existingAncestor(rawPath, bundleRoot);
     if (platform() === "win32") {
         const root = path.parse(probe).root;
