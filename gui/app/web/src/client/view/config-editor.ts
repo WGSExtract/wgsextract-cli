@@ -63,9 +63,10 @@ export function renderConfigSetting(control: ControlSpec, setting: ConfigSetting
     const advisoryID = `${inputID}-storage-advisory`;
     const advisory = setting.kind === "path" ? renderStorageAdvisory(setting.key ?? setting.id, value, advisoryID) : "";
     const folderKey = setting.key ?? setting.id;
-    const folderUsage = setting.kind === "path" && setting.moveContents === true ? state.storageSummary?.folders?.[folderKey] : undefined;
-    const sizeBadge = folderUsage
-        ? `<span class="storage-size-badge" data-folder-storage-size="${escapeAttribute(folderKey)}" data-tooltip="${escapeAttribute(folderUsage.path)}">${escapeHTML(formatStorageBytes(folderUsage.bytes))}</span>`
+    const isMovableFolder = setting.kind === "path" && setting.moveContents === true;
+    const folderUsage = isMovableFolder ? state.storageSummary?.folders?.[folderKey] : undefined;
+    const sizeBadge = isMovableFolder
+        ? `<span class="storage-size-badge" data-folder-storage-size="${escapeAttribute(folderKey)}"${folderUsage ? ` data-tooltip="${escapeAttribute(folderUsage.path)}"` : " hidden"}>${folderUsage ? escapeHTML(formatStorageBytes(folderUsage.bytes)) : ""}</span>`
         : "";
     return `
     <div class="form-row">

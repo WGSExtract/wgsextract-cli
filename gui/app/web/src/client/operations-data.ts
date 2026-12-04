@@ -36,7 +36,7 @@ export function clearStorageSummaryCache() {
     state.loadingStorageSummary = false;
 }
 
-export function ensureStorageSummary(key: string) {
+export function ensureStorageSummary(key: string, onSettled?: () => void) {
     if (state.storageSummaryKey === key && (state.storageSummary || state.loadingStorageSummary || failedStorageSummaryKey === key)) {
         return;
     }
@@ -65,7 +65,7 @@ export function ensureStorageSummary(key: string) {
         .finally(() => {
             if (generation === storageSummaryGeneration && state.storageSummaryKey === key) {
                 state.loadingStorageSummary = false;
-                scheduleRender();
+                onSettled?.();
             }
         });
 }

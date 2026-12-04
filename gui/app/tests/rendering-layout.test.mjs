@@ -811,9 +811,11 @@ test("Settings renders storage summary and per-folder size badges next to movabl
     else process.env.WGSEXTRACT_APP_DIR = prevAppDir;
   }
 
-  // Verify ensureStorageSummary does not infinite-loop on error, and clears cleanly for retry.
+  // Verify ensureStorageSummary invokes its targeted in-place callback instead of full re-render,
+  // does not infinite-loop on error, and clears cleanly for retry.
   const prevFetch = globalThis.fetch;
   let fetchCalls = 0;
+  let settledCalls = 0;
   globalThis.fetch = async () => {
     fetchCalls += 1;
     throw new Error("offline");
@@ -822,16 +824,19 @@ test("Settings renders storage summary and per-folder size badges next to movabl
     clearStorageSummaryCache();
     state.setupRun = null;
     state.workspaceMove = null;
-    ensureStorageSummary("k1");
+    ensureStorageSummary("k1", () => { settledCalls += 1; });
     await new Promise((resolve) => setTimeout(resolve, 10));
     assert.equal(fetchCalls, 1);
-    ensureStorageSummary("k1");
+    assert.equal(settledCalls, 1);
+    ensureStorageSummary("k1", () => { settledCalls += 1; });
     await new Promise((resolve) => setTimeout(resolve, 10));
     assert.equal(fetchCalls, 1, "a failed key must not re-fetch on re-render");
+    assert.equal(settledCalls, 1);
     clearStorageSummaryCache();
-    ensureStorageSummary("k1");
+    ensureStorageSummary("k1", () => { settledCalls += 1; });
     await new Promise((resolve) => setTimeout(resolve, 10));
     assert.equal(fetchCalls, 2, "clearing the cache allows retrying");
+    assert.equal(settledCalls, 2);
   } finally {
     globalThis.fetch = prevFetch;
   }

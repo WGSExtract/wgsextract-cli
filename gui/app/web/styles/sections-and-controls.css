@@ -479,6 +479,10 @@ input[type="checkbox"] {
   white-space: nowrap;
 }
 
+.storage-size-badge[hidden] {
+  display: none;
+}
+
 .info-grid {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(280px, 1fr));

@@ -16,9 +16,7 @@ export function renderWorkspaceLocationRows() {
     const draft = state.workspaceLocationDraft ?? location.workspaceRoot;
     const changed = draft.trim() !== "" && draft.trim() !== location.workspaceRoot;
     const workspaceBytes = state.storageSummary?.workspace?.bytes;
-    const workspaceSize = typeof workspaceBytes === "number"
-        ? ` <span class="storage-size-badge" data-workspace-storage-size>${escapeHTML(formatStorageBytes(workspaceBytes))}</span>`
-        : "";
+    const workspaceSize = ` <span class="storage-size-badge" data-workspace-storage-size${typeof workspaceBytes === "number" ? "" : " hidden"}>${typeof workspaceBytes === "number" ? escapeHTML(formatStorageBytes(workspaceBytes)) : ""}</span>`;
     return `
         <div class="form-row">
           <span class="row-label">${escapeHTML(state.labels.workspaceLocationCurrentLabel)}</span>
