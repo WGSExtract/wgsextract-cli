@@ -16,11 +16,17 @@ import { requestObject } from "../request-bodies.js";
 import { realPathAllowingMissing } from "../settings-lock.js";
 import { savedAppUI } from "../ui-preference.js";
 import { usersWorkspaceFor } from "../users-workspace.js";
+import { preferredLocales } from "./bundle.js";
 import type { PostRoutes, RequestHandlerContext, RequestRoute } from "./context.js";
 import { jsonRoute } from "./json.js";
 import { withCurrentWorkspace } from "./workspace.js";
 
-const editable = ["output_directory", "temp_directory", "keep_awake", "server_max_jobs"] as const;
+const retentionSettings = [
+    { id: "server_job_history_min_jobs", value: 100 },
+    { id: "server_job_history_max_bytes", value: 64 * 1024 ** 2 },
+] as const;
+const editable = ["output_directory", "temp_directory", "keep_awake", "server_max_jobs",
+    ...retentionSettings.map(({ id }) => id)] as const;
 
 function desktopValues(values: Readonly<Record<string, unknown>>, roots: WorkspaceRoots) {
     return Object.fromEntries(editable.filter((key) => Object.hasOwn(values, key)).map((key) => {
@@ -60,11 +66,11 @@ export function nextSettingsRoutes(context: RequestHandlerContext): PostRoutes {
         return configPath(control, state.configFilePaths[control.id], context.bundleRoot);
     }
 
-    function controlFor(config: string) {
+    function controlFor(config: string): ReturnType<typeof settingsControl> {
         const control = settingsControl();
         // The bundle's CLI wrapper launches the scheduler with the users workspace config.
         if (!context.jobServer || !usesWorkspaceConfig(config)) return control;
-        return { ...control, settings: [...control.settings ?? [], { id: "server_max_jobs", value: 1 }] };
+        return { ...control, settings: [...control.settings ?? [], { id: "server_max_jobs", value: 1 }, ...retentionSettings] };
     }
 
     async function checkedTarget(body: Readonly<Record<string, unknown>>) {
@@ -98,7 +104,7 @@ export function nextSettingsRoutes(context: RequestHandlerContext): PostRoutes {
     }
 
     return {
-        "/api/next/settings": withSettingsReady(jsonRoute(context, async () => {
+        "/api/next/settings": withSettingsReady(jsonRoute(context, async (_body, request) => {
             const control = settingsControl();
             const state = await loadBundleState(context.bundleRoot);
             const path = configPath(control, state.configFilePaths[control.id], context.bundleRoot);
@@ -115,8 +121,12 @@ export function nextSettingsRoutes(context: RequestHandlerContext): PostRoutes {
                 workspaceLabel: nextLocalPath(roots.users),
                 workspaceFreeBytes: space && space.bsize * space.bavail,
                 bundleWorkspace: roots.bundle,
-                ...(context.jobServer && usesWorkspaceConfig(path)
-                    ? folderPermissions(await readAllowedRoots(target), context.jobServer) : {}),
+                ...(context.jobServer && usesWorkspaceConfig(path) ? {
+                    ...folderPermissions(await readAllowedRoots(target), context.jobServer),
+                    jobHistoryLabels: (await context.localizedBundleLoader.load(
+                        context.defaultLocale, preferredLocales(request.headers["accept-language"]),
+                    )).labels?.jobHistoryStrings,
+                } : {}),
                 workspaceRevision: context.workspaceMoveRevision,
                 appVersion: context.appVersion,
                 hostName: hostname(),
@@ -160,5 +170,8 @@ export function nextSettingsRoutes(context: RequestHandlerContext): PostRoutes {
 function validValue(key: string, value: unknown) {
     if (key === "keep_awake") return typeof value === "boolean";
     if (key === "server_max_jobs") return typeof value === "number" && Number.isSafeInteger(value) && value >= 1;
+    if (retentionSettings.some(({ id }) => id === key)) {
+        return typeof value === "number" && Number.isSafeInteger(value) && value >= 0;
+    }
     return typeof value === "string";
 }

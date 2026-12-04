@@ -159,6 +159,7 @@ export function localizationLabels(table: StringMap = {}) {
         certificationStrings: Object.fromEntries(Object.entries(table).filter(([key]) => key.startsWith("certification.")).map(([key, value]) => [key.slice("certification.".length), value])),
         viewerTitle: table["viewer.title"] ?? "Genome viewer",
         viewerStrings: Object.fromEntries(Object.entries(table).filter(([key]) => key.startsWith("viewer.")).map(([key, value]) => [key.slice("viewer.".length), value])),
+        jobHistoryStrings: Object.fromEntries(Object.entries(table).filter(([key]) => key.startsWith("app.jobHistory.")).map(([key, value]) => [key.slice("app.jobHistory.".length), value])),
         geneTitle: table["gene.title"] ?? "Gene page",
         geneStrings: Object.fromEntries(Object.entries(table).filter(([key]) => key.startsWith("gene.")).map(([key, value]) => [key.slice("gene.".length), value])),
         terminalMainTabTitle: table["app.terminal.mainTab.title"] ?? "Jobs",

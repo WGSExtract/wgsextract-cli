@@ -100,6 +100,14 @@
 "app.iconSet.emoji" = "Émojis"  # i18n-source-hash:5090a9e7
 "app.iconSet.label" = "Icônes"  # i18n-source-hash:edb8f6c1
 "app.iconSet.sfSymbols" = "Symboles SF"  # i18n-source-hash:38617e24
+"app.jobHistory.help" = "Les tâches récentes et protégées peuvent occuper plus d’espace. Les modifications s’appliquent au redémarrage du serveur de tâches."  # i18n-source-hash:4f523d4e
+"app.jobHistory.loading" = "Calcul de l’espace utilisé…"  # i18n-source-hash:bb57850d
+"app.jobHistory.maximum" = "Utiliser au plus (Mio)"  # i18n-source-hash:7e7ddd07
+"app.jobHistory.minimum" = "Conserver au moins (tâches)"  # i18n-source-hash:c695d10d
+"app.jobHistory.title" = "Historique des tâches"  # i18n-source-hash:888eaa84
+"app.jobHistory.unavailable" = "L’espace utilisé par l’historique des tâches est indisponible."  # i18n-source-hash:d8824e42
+"app.jobHistory.usageMany" = "%{count} tâches · %{size} Mio"  # i18n-source-hash:b49b0601
+"app.jobHistory.usageOne" = "%{count} tâche · %{size} Mio"  # i18n-source-hash:ac1f8fc4
 "app.jobs.column.actions" = "Actions"  # i18n-ignore
 "app.jobs.column.file" = "Fichier"  # i18n-source-hash:2c3cafa4
 "app.jobs.column.job" = "Tâche"  # i18n-source-hash:30c8cb83

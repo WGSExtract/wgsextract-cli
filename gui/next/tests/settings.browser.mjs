@@ -6,6 +6,67 @@ import { assertMainFits, launchBrowser } from "./browser.mjs";
 import { startPreview } from "./preview.mjs";
 const output = fileURLToPath(new URL("../../../out/p6-settings/browser/", import.meta.url));
 
+test("#2101: Settings shows job history usage and saves a count and byte limit", { timeout: 45_000 }, async (t) => {
+  const url = await startPreview(t);
+  const browser = await launchBrowser(t);
+  const page = await browser.newPage({ viewport: { width: 900, height: 800 }, locale: "en-US" });
+  await page.addInitScript(() => { globalThis.__GFC_API_TOKEN__ = "test-shell"; });
+  const config = "/fixtures/wgs-extract/config.toml";
+  const values = {
+    output_directory: "", temp_directory: "", keep_awake: false,
+    server_job_history_min_jobs: 100, server_job_history_max_bytes: 64 * 1024 ** 2,
+  };
+  let usageAvailable = true;
+  const saves = [];
+  await page.route("**/api/next/settings", (route) => route.fulfill({ json: {
+    ui: "next", workspace: "/fixtures/wgs-extract", bundleWorkspace: "/fixtures/app", path: config, target: config,
+    network: { mode: "off", consent: "deferred", allowUpdateChecks: false },
+    jobHistoryLabels: {
+      title: "Job history", minimum: "Keep at least (jobs)", maximum: "Use up to (MiB)",
+      usageMany: "%{count} jobs · %{size} MiB", loading: "Checking usage…",
+      unavailable: "Job history usage is unavailable.", help: "Recent and protected jobs may use more space.",
+    },
+    values,
+  } }));
+  await page.route("**/v1/job-history", (route) => usageAvailable
+    ? route.fulfill({ json: { jobs: 212, bytes: 380_000_000, min_jobs: 100, max_bytes: 64 * 1024 ** 2 } })
+    : route.fulfill({ status: 503 }));
+  await page.route("**/api/next/settings/save", (route) => {
+    const saved = route.request().postDataJSON();
+    saves.push(saved);
+    Object.assign(values, saved.values);
+    return route.fulfill({ json: { values } });
+  });
+  await page.goto(`${url}/next/#settings`);
+  const row = page.getByRole("group", { name: "Job history", exact: true });
+  await row.getByText("212 jobs · 362.4 MiB").waitFor();
+  const minimum = row.getByRole("spinbutton", { name: "Keep at least (jobs)" });
+  const maximum = row.getByRole("spinbutton", { name: "Use up to (MiB)" });
+  assert.equal(await minimum.inputValue(), "100");
+  assert.equal(await maximum.inputValue(), "64");
+  await minimum.fill("-1");
+  await page.getByRole("button", { name: "Save settings" }).click();
+  assert.equal(saves.length, 0);
+  await minimum.fill("125");
+  await maximum.fill("96.5");
+  await page.getByRole("button", { name: "Save settings" }).click();
+  await page.getByRole("status").filter({ hasText: "Settings saved" }).waitFor();
+  assert.deepEqual(saves, [{
+    path: config, target: config,
+    values: { server_job_history_min_jobs: 125, server_job_history_max_bytes: 101187584 },
+  }]);
+
+  await page.setViewportSize({ width: 420, height: 800 });
+  await assertMainFits(page);
+  await mkdir(output, { recursive: true });
+  await row.screenshot({ path: `${output}/job-history-${browser.browserType().name()}.png` });
+  usageAvailable = false;
+  await page.reload();
+  await row.getByText("Job history usage is unavailable.").waitFor();
+  assert.equal(await minimum.inputValue(), "125");
+  assert.equal(await maximum.inputValue(), "96.5");
+});
+
 test("#2052: Next preserves workspace move recovery details across reloads", { timeout: 45_000 }, async (t) => {
   const url = await startPreview(t);
   const browser = await launchBrowser(t);

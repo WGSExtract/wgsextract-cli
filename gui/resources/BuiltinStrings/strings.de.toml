@@ -100,6 +100,14 @@
 "app.iconSet.emoji" = "Emojis"  # i18n-source-hash:5090a9e7
 "app.iconSet.label" = "Symbole"  # i18n-source-hash:edb8f6c1
 "app.iconSet.sfSymbols" = "SF-Symbole"  # i18n-source-hash:38617e24
+"app.jobHistory.help" = "Neuere und geschützte Aufträge können mehr Speicher belegen. Änderungen gelten nach dem Neustart des Auftragsservers."  # i18n-source-hash:4f523d4e
+"app.jobHistory.loading" = "Speicherbedarf wird ermittelt…"  # i18n-source-hash:bb57850d
+"app.jobHistory.maximum" = "Höchstens verwenden (MiB)"  # i18n-source-hash:7e7ddd07
+"app.jobHistory.minimum" = "Mindestens behalten (Aufträge)"  # i18n-source-hash:c695d10d
+"app.jobHistory.title" = "Auftragsverlauf"  # i18n-source-hash:888eaa84
+"app.jobHistory.unavailable" = "Der Speicherbedarf des Auftragsverlaufs ist nicht verfügbar."  # i18n-source-hash:d8824e42
+"app.jobHistory.usageMany" = "%{count} Aufträge · %{size} MiB"  # i18n-source-hash:b49b0601
+"app.jobHistory.usageOne" = "%{count} Auftrag · %{size} MiB"  # i18n-source-hash:ac1f8fc4
 "app.jobs.column.actions" = "Aktionen"  # i18n-source-hash:c3cd636a
 "app.jobs.column.file" = "Datei"  # i18n-source-hash:2c3cafa4
 "app.jobs.column.job" = "Auftrag"  # i18n-source-hash:30c8cb83

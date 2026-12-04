@@ -938,6 +938,51 @@ test("#1992: Next folder edits preserve other settings and announce that permiss
   assert.equal((await read()).rootsRestartRequired, false);
 });
 
+test("#2101: Next Settings shows German job history labels for German Accept-Language", async (t) => {
+  const manifest = { ...testManifest(), id: "wgs-extract" };
+  manifest.pages[0].sections[0].controls[1].id = "wgs_settings";
+  const jobServer = { activeAddress: () => undefined };
+  const { baseURL, tempRoot, context } = await withTestServer(t, { manifest, jobServer, defaultLocale: undefined });
+  await writeFile(path.join(tempRoot, "manifest.json"), JSON.stringify({
+    ...manifest,
+    summary: "Tests localized settings.",
+    pages: manifest.pages.map((page) => ({ ...page, summary: "Settings." })),
+  }));
+  context.localizedBundleLoader.load = (locale, preferences) =>
+    loadLocalizedBundle(locale, context.repoRoot, tempRoot, tempRoot, preferences);
+
+  const response = await apiFetch(baseURL, "/api/next/settings", {
+    body: {},
+    headers: { "accept-language": "en;q=0.2,de-DE;q=0.9" },
+  });
+  const { jobHistoryLabels, error } = await response.json();
+  assert.equal(response.status, 200, error);
+  assert.equal(jobHistoryLabels.title, "Auftragsverlauf");
+  assert.equal(jobHistoryLabels.usageMany, "%{count} Aufträge · %{size} MiB");
+});
+
+test("#2101: Next saves job history limits as TOML integers without changing other settings", async (t) => {
+  const manifest = { ...testManifest(), id: "wgs-extract" };
+  manifest.pages[0].sections[0].controls[1].id = "wgs_settings";
+  const jobServer = { activeAddress: () => undefined };
+  const { baseURL, tempRoot } = await withTestServer(t, { manifest, jobServer });
+  const config = path.join(tempRoot, "config.toml");
+  await writeFile(config, "threads = 8\n");
+  const read = async () => (await apiFetch(baseURL, "/api/next/settings", { body: {} })).json();
+  const { path: displayed, target } = await read();
+  const save = (values) => apiFetch(baseURL, "/api/next/settings/save", { body: { path: displayed, target, values } });
+  assert.equal((await save({ server_job_history_min_jobs: -1 })).status, 400);
+  assert.equal((await save({ server_job_history_max_bytes: "10" })).status, 400);
+  assert.equal(await readFile(config, "utf8"), "threads = 8\n");
+  assert.equal((await save({ server_job_history_min_jobs: 0, server_job_history_max_bytes: 10485760 })).status, 200);
+  assert.match(await readFile(config, "utf8"), /^server_job_history_min_jobs = 0$/m);
+  assert.match(await readFile(config, "utf8"), /^server_job_history_max_bytes = 10485760$/m);
+  assert.match(await readFile(config, "utf8"), /^threads = 8$/m);
+  const { values } = await read();
+  assert.equal(values.server_job_history_min_jobs, 0);
+  assert.equal(values.server_job_history_max_bytes, 10485760);
+});
+
 test("#2052: tool checks keep reports redacted and show friendly paths only in the local inventory", async (t) => {
   const manifest = { ...testManifest(), id: "wgs-extract" };
   manifest.pages[0].sections[0].controls[1].id = "wgs_settings";
