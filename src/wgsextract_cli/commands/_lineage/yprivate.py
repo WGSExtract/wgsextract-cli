@@ -45,6 +45,7 @@ from wgsextract_cli.core.vcf_samples import (
     vcf_sample_index,
 )
 from wgsextract_cli.core.y_contigs import primary_y
+from wgsextract_cli.core.y_lineage_gate import check_y_lineage
 
 from .._extract_poz import poz_intervals, y_build
 
@@ -436,6 +437,7 @@ def run_y_private(params: YPrivateParams) -> None:
         )
     if not 0 < params.min_af <= 1:
         raise WGSExtractError("--min-af must be above 0 and at most 1.")
+    check_y_lineage(params.input, ref=params.ref, force=params.force)
     tools = ["bcftools", "bgzip", "tabix", *([] if is_vcf else ["samtools"])]
     verify_dependencies(tools)
     log_dependency_info(tools)
@@ -485,14 +487,6 @@ def run_y_private(params: YPrivateParams) -> None:
             build=build,
         )
 
-    from wgsextract_cli.commands.info.metrics import sample_sex
-
-    if is_vcf and sample_sex(input_file, outdir_arg, allow_scan=False) == "Female":
-        # Only a recorded or declared sex: a VCF's lack of Y calls proves nothing.
-        raise WGSExtractError(
-            f"{input_file}'s sample is recorded as female, so there are no Y "
-            "SNPs to report."
-        )
     if not is_vcf:
         from wgsextract_cli.commands.extract import require_reference
 
@@ -506,11 +500,6 @@ def run_y_private(params: YPrivateParams) -> None:
             raise WGSExtractError(
                 f"The reference FASTA's {chr_y} doesn't match the input's "
                 f"({contigs[chr_y]:,} bp); pass the FASTA it was aligned to."
-            )
-        if sample_sex(input_file, outdir_arg, reference=ref) == "Female":
-            raise WGSExtractError(
-                f"{input_file} has almost no chrY reads (the sample appears "
-                "female), so there are no Y SNPs to report."
             )
         warn_low_depth(
             input_file,

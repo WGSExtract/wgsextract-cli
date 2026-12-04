@@ -14,6 +14,7 @@ from wgsextract_cli.core.ref_library.resolver import ReferenceLibrary
 from wgsextract_cli.core.results import current_result, human_output, warn
 from wgsextract_cli.core.utils import WGSExtractError
 from wgsextract_cli.core.variant_files import calculate_bam_md5, verify_paths_exist
+from wgsextract_cli.core.y_lineage_gate import check_y_lineage
 
 from .ydna import _yleaf_build
 
@@ -39,6 +40,7 @@ def run_y_str(params: YStrParams) -> None:
             "Y-STR calling needs reads: pass an indexed BAM or CRAM. "
             "Align FASTQ with `wgsextract align` first."
         )
+    check_y_lineage(params.input, ref=params.ref, force=params.force)
     verify_dependencies(["samtools"])
     log_dependency_info(["samtools"])
 

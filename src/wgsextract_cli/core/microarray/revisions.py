@@ -188,7 +188,7 @@ def decode_text(data: bytes) -> str:
     return data.decode("utf-8-sig")
 
 
-def read_raw_bytes(path: Path) -> bytes:
+def read_raw_bytes(path: Path, *, limit: int | None = None) -> bytes:
     """A raw-data file's bytes; a ZIP must hold one data file."""
     if zipfile.is_zipfile(path):
         with zipfile.ZipFile(path) as archive:
@@ -203,9 +203,22 @@ def read_raw_bytes(path: Path) -> bytes:
                 raise WGSExtractError(
                     "A zipped microarray file must contain exactly one data file."
                 )
-            return archive.read(members[0])
-    data = path.read_bytes()
-    return gzip.decompress(data) if data[:2] == b"\x1f\x8b" else data
+            with archive.open(members[0]) as member:
+                data = member.read(-1 if limit is None else limit + 1)
+    else:
+        with path.open("rb") as probe:
+            compressed = probe.read(2) == b"\x1f\x8b"
+        opener = gzip.open if compressed else open
+        with opener(path, "rb") as stream:
+            data = stream.read(-1 if limit is None else limit + 1)
+    if limit is not None and len(data) > limit:
+        raise WGSExtractError("Microarray file exceeds the quick inspection limit.")
+    return data
+
+
+def declared_raw_build(header: str) -> str | None:
+    """Return only the assembly explicitly stated in the kit header."""
+    return _first(_BUILD_CUES, header)
 
 
 def read_raw_export(path: str | Path) -> RawExport:

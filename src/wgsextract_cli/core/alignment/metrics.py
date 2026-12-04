@@ -4,7 +4,7 @@ import math
 import re
 import subprocess
 import tempfile
-from collections.abc import Mapping, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from pathlib import Path
 from typing import Any, NamedTuple, TypedDict
 
@@ -385,6 +385,7 @@ def infer_sex_call(
     *,
     alignment: str | None = None,
     reference: str | None = None,
+    quick_output: Callable[[list[str]], str] | None = None,
 ) -> SexCall:
     """Screen human non-PAR depth against autosomal depth, with breadth
     gates for sparse/targeted assays. Index counts alone do not settle sex."""
@@ -399,7 +400,9 @@ def infer_sex_call(
         if contig_key(row["name"]) in {"7", "19", "X", "Y"}
     }
     try:
-        depths = sampled_depth(alignment, contigs, reference=reference)
+        depths = sampled_depth(
+            alignment, contigs, reference=reference, output=quick_output
+        )
     except (OSError, subprocess.SubprocessError, WGSExtractError) as e:
         logging.warning(f"Could not measure sex-chromosome depth: {e}")
         return SexCall("Unknown", SEX_MEASUREMENT_UNAVAILABLE, "low")
@@ -411,6 +414,10 @@ def infer_sex_call(
     y, _ = depths["Y"]
     assembly = "CHM13v2.0" if contigs["X"][1] == 154259566 else "GRCh37/38"
     if auto < 3:
+        if quick_output is not None:
+            return SexCall(
+                "Unknown", "thin evidence in the quick non-PAR depth screen", "low"
+            )
         return _low_pass_sex_call(alignment, contigs, reference, assembly)
     if (
         min(b for _, b in autosomes) < 0.5

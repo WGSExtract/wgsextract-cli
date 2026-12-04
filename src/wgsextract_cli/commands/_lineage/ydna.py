@@ -7,7 +7,6 @@ from pathlib import Path
 
 from wgsextract_cli.api._cli import cli_handler
 from wgsextract_cli.api._specs.lineage import YHaplogroupParams
-from wgsextract_cli.commands.info.metrics import sample_sex
 from wgsextract_cli.core.alignment.metadata import get_vcf_build
 from wgsextract_cli.core.builds import (
     build_from_chr1_length,
@@ -39,6 +38,7 @@ from wgsextract_cli.core.variant_files import (
     is_vcf_path,
     verify_paths_exist,
 )
+from wgsextract_cli.core.y_lineage_gate import check_y_lineage
 
 
 def _number(text: str | None) -> float | None:
@@ -146,6 +146,7 @@ def run_y_haplogroup(params: YHaplogroupParams, *, tree_links: bool = False) -> 
             "Native Yleaf accepts BAM, CRAM or single-sample VCF/BCF. "
             "Align FASTQ with `wgsextract align` first."
         )
+    check_y_lineage(params.input, ref=params.ref, force=params.force)
     if params.tree_file and not params.pos_file:
         raise WGSExtractError(
             "--tree-file needs --pos-file, the marker table for that tree."
@@ -176,18 +177,6 @@ def run_y_haplogroup(params: YHaplogroupParams, *, tree_links: bool = False) -> 
         None if is_vcf else calculate_bam_md5(input_file, None),
         input_path=input_file,
     )
-    # Yleaf still "predicts" from a female sample's few mismapped chrY reads
-    # (BT* with hundreds of exclusions, at full QC score); say there's no Y.
-    if (
-        input_lower.endswith((".bam", ".cram"))
-        and sample_sex(input_file, outdir_arg, reference=lib.fasta, allow_scan=False)
-        == "Female"
-    ):
-        raise WGSExtractError(
-            f"{input_file} has almost no chrY reads (the sample appears female), "
-            "so there is no Y haplogroup to predict."
-        )
-
     build = params.build or (get_vcf_build(input_file) if is_vcf else None)
     if not build:
         build = lib.build

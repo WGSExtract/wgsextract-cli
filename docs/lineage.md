@@ -17,6 +17,15 @@ testing. `lineage mt-haplogroup --tree-links` adds the YFull mtDNA branch and
 FTDNA's public mtDNA tree (use its branch search); the corresponding Y command
 adds YFull/FTDNA links.
 
+Y haplogroups, Y-STRs and private-Y variants require a Y chromosome. The CLI
+checks the sample's declaration and available local evidence before running.
+It samples indexed chromosome windows rather than scanning the whole genome
+or creating an index for this check. A variant-only VCF with no chrY records
+doesn't establish the absence of a Y chromosome. A supported female call
+stops the run (`no_y_chromosome`); an inconclusive call warns and continues.
+Use `--force` only if you have evidence of a Y chromosome that this screen
+missed. It does not change the recorded sample fact.
+
 ### Mitochondrial reference coordinates
 
 Haplogrep classifies rCRS coordinates. CHM13v2.0's original chrM has the
