@@ -455,9 +455,9 @@ requested. `sources_complete` indicates that the recorded source identities
 were all matched in this view. It does not prove sample identity.
 `person_sources_complete` marks complete lineage eligible for a person page.
 It is `false` for sample-selected results or when a genomic input or output
-lacks evidence of a single sample. `align` and `realign` use `sample` to name
-the output read group, not select an input sample. Next withholds inferred
-result ownership without changing a file's folder grouping or explicit
+lacks evidence of a single sample. A `sample` value that only labels the
+output (for example, in `bam merge`) is not sample selection. Next withholds
+inferred result ownership without changing a file's folder grouping or explicit
 assignment. Saved alignment sample lists name known samples but do not prove
 every read group has an SM tag. The server checks completeness separately
 from a bounded header after verifying the saved path, file metadata and

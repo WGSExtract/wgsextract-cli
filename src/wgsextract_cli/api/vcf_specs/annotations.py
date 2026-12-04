@@ -48,7 +48,9 @@ class VcfClinvarParams(_AnnotatorParams):
     clinvar_file: Path | None = _resource_param(
         "Path to ClinVar VCF data file.", "clinvar_vcf_path"
     )
-    sample: str | None = param(None, help="VCF sample for confidence outputs.")
+    sample: str | None = param(
+        None, help="VCF sample for confidence outputs.", sample_role="input_selector"
+    )
     annotation_only: bool = param(
         False, help="Skip sample confidence outputs.", action="store_true"
     )
@@ -135,7 +137,9 @@ class VcfGnomadParams(_AnnotatorParams):
         doc="Also write the calls rarer than this gnomAD allele frequency "
         "(or absent from gnomAD), with confidence labels.",
     )
-    sample: str | None = param(None, help="VCF sample for --max-af outputs.")
+    sample: str | None = param(
+        None, help="VCF sample for --max-af outputs.", sample_role="input_selector"
+    )
     confidence_depth: tuple[float, float] | None = confidence_depth_param()
     confidence_gq: tuple[float, float] | None = confidence_gq_param()
 
@@ -160,7 +164,9 @@ class VcfSvFreqParams(_AnnotatorParams):
 
     COMMAND = "vcf sv-freq"
 
-    sample: str | None = param(None, help="VCF sample for the genotype table.")
+    sample: str | None = param(
+        None, help="VCF sample for the genotype table.", sample_role="input_selector"
+    )
     gnomad_sv_file: Path | None = _resource_param(
         "gnomAD-SV table (default: the library's, from 'ref gnomad-sv').",
         "gnomad_sv_path",
@@ -393,7 +399,9 @@ class VcfPharmcatParams(_VcfFileParams, DownloadParams):
 
     COMMAND = "vcf pharmcat"
 
-    sample: str | None = param(None, help="VCF sample name.")
+    sample: str | None = param(
+        None, help="VCF sample name.", sample_role="input_selector"
+    )
     # Local only: <ref>/pharmcat holds the pipeline it runs.
     ref: Path | None = ref_param(local_only=True)
     pharmcat_dir: Path | None = param(
@@ -518,7 +526,9 @@ class VcfChainAnnotateParams(_VcfFileParams):
         help="Also export a variant table and SQLite database.",
         action="store_true",
     )
-    sample: str | None = param(None, help="VCF sample for --to-table.")
+    sample: str | None = param(
+        None, help="VCF sample for --to-table.", sample_role="input_selector"
+    )
     table_format: str | None = param(
         None, help="Format with --to-table (default: tsv).", choices=("tsv", "parquet")
     )

@@ -165,6 +165,7 @@ class MicroarrayParams(DownloadParams):
         None,
         help="Sample to use from a multi-sample VCF (e.g. a joint-called "
         "nf-core/sarek VCF); required when the VCF has more than one",
+        sample_role="input_selector",
     )
     region: str | None = param(
         None, help=SHARED_CLI_HELP["arg_region"], flags=("-r", "--region")
