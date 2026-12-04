@@ -26,7 +26,7 @@ export interface InputSchema {
   properties: Record<string, FieldSchema>;
   required?: string[];
   "x-ui-groups"?: Array<{ id: string; label: string; "label-key"?: string }>;
-  "x-ui-input-alternatives"?: string[][];
+  "x-ui-input-alternatives"?: string[][][];
   "x-certification"?: string;
   "x-certification-evidence"?: Record<string, unknown>;
 }
@@ -80,9 +80,10 @@ export function groupedFields(schema: InputSchema) {
 }
 
 export function incompatibleInputs(schema: InputSchema, name: string) {
-  const choices = schema["x-ui-input-alternatives"] ?? [];
-  const selected = choices.find(([input]) => input === name);
-  return selected ? choices.filter((choice) => choice !== selected).flat() : [];
+  return (schema["x-ui-input-alternatives"] ?? []).flatMap((choices) => {
+    const selected = choices.find(([input]) => input === name);
+    return selected ? choices.filter((choice) => choice !== selected).flat() : [];
+  });
 }
 
 function scalar(schema: FieldSchema, value: Draft): Scalar | undefined {

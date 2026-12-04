@@ -180,7 +180,7 @@ test("#2062: selecting a Library VCF clears manually entered imputation reads be
   } }));
   await page.route("**/v1/ops/vcf/impute", (route) => route.fulfill({ json: {
     op: "vcf/impute", params: {
-      "x-ui-input-alternatives": [["input"], ["vcf_input", "sample"]],
+      "x-ui-input-alternatives": [[["input"], ["vcf_input", "sample"]]],
       properties: {
         input: { type: "string", format: "path", "x-ui-label": "Aligned reads" },
         vcf_input: { type: "string", format: "path", "x-ui-label": "Genotype VCF" },
@@ -211,6 +211,38 @@ test("#2062: selecting a Library VCF clears manually entered imputation reads be
   assert.equal(await sample.inputValue(), "");
   await page.getByText(/Cleared .*Genotype VCF.*Sample name.*Aligned reads/).waitFor();
   assert.ok(await page.getByRole("button", { name: "Start", exact: true }).isDisabled());
+});
+
+test("#2074: switching an exclusive option leaves other groups intact", { timeout: 30_000 }, async (t) => {
+  const url = await startPreview(t);
+  const page = await (await openBrowser(t)).newPage();
+  await page.route("**/v1/ops/lineage/y-haplogroup", (route) => route.fulfill({ json: {
+    op: "lineage/y-haplogroup", params: {
+      "x-ui-input-alternatives": [
+        [["tree"], ["tree_file"]],
+        [["no_ref_inference"], ["assume_reference"]],
+      ],
+      properties: {
+        tree: { type: "string", "x-ui-label": "Named tree" },
+        tree_file: { type: "string", format: "path", "x-ui-label": "Tree file" },
+        no_ref_inference: { type: "boolean", "x-ui-label": "Use calls only" },
+        assume_reference: { type: "boolean", "x-ui-label": "Assume reference" },
+      },
+    },
+  } }));
+  await page.goto(`${url}/next/#tools/y-haplogroup`);
+  const named = page.getByRole("textbox", { name: "Named tree" });
+  const tree = page.getByRole("textbox", { name: "Tree file" });
+  const callsOnly = page.getByRole("combobox", { name: "Use calls only" });
+  await named.fill("yfull");
+  await callsOnly.selectOption("true");
+  await tree.fill("/fixture/custom.json");
+  assert.equal(await named.inputValue(), "");
+  assert.equal(await callsOnly.inputValue(), "true");
+  await page.getByRole("combobox", { name: "Assume reference" }).selectOption("true");
+  assert.equal(await callsOnly.inputValue(), "");
+  assert.equal(await tree.inputValue(), "/fixture/custom.json");
+  await page.getByText(/Cleared Use calls only.*Assume reference/).waitFor();
 });
 
 async function realFixture(t, { withResult = false, batch = false, overlapping = false } = {}) {

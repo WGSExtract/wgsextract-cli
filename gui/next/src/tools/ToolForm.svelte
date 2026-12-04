@@ -96,7 +96,7 @@
   }
 
   function update(name: string, value: Draft) {
-    if (operation && typeof value === "string" && value.trim()) {
+    if (operation && (value === true || (typeof value === "string" && value.trim()))) {
       const incompatible = incompatibleInputs(operation.params, name);
       if (incompatible.length) {
         const fields = groups.flatMap((group) => group.fields);
