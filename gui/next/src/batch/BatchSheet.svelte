@@ -11,9 +11,15 @@
   const decisions = $derived(plan.items.filter(({ eligibility }) => eligibility.kind === "decision"));
   const redundant = $derived(plan.items.filter(({ eligibility }) => eligibility.kind === "redundant"));
   onMount(() => { dialog.showModal(); cancel.focus(); });
+
+  function cancelSheet(event: Event) {
+    // Native dismissal restores focus before its deferred close event.
+    event.preventDefault();
+    close();
+  }
 </script>
 
-<dialog class="library-dialog batch-sheet" bind:this={dialog} onclose={close} aria-labelledby="batch-title" aria-describedby="batch-explanation">
+<dialog class="library-dialog batch-sheet" bind:this={dialog} oncancel={cancelSheet} aria-labelledby="batch-title" aria-describedby="batch-explanation">
   <header><h2 id="batch-title">{plan.title}</h2></header>
   <div class="library-dialog-body">
     <p id="batch-explanation">{plan.explanation}</p>
@@ -48,9 +54,9 @@
     {/if}
   </div>
   <footer>
-    <button class="ui-button" type="button" bind:this={cancel} onclick={() => dialog.close()}>{text.cancel}</button>
+    <button class="ui-button" type="button" bind:this={cancel} onclick={close}>{text.cancel}</button>
     <button class="ui-button" data-kind="primary" type="button" disabled={!quick.length || (!!plan.consent && !consent)}
-      onclick={() => { submit(consent); dialog.close(); }}>Start {quick.length} {quick.length === 1 ? "job" : "jobs"}</button>
+      onclick={() => { submit(consent); close(); }}>Start {quick.length} {quick.length === 1 ? "job" : "jobs"}</button>
   </footer>
 </dialog>
 
