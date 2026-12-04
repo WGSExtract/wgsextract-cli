@@ -137,6 +137,13 @@ class Operation:
             if k in allowed
         }
         schema["x-ui-groups"] = _ui_schema.groups(schema["properties"])
+        alternatives = [
+            [name for name in choice if name in allowed]
+            for choice in self.params.UI_INPUT_ALTERNATIVES
+            if choice[0] in allowed
+        ]
+        if len(alternatives) > 1:
+            schema["x-ui-input-alternatives"] = alternatives
         schema["required"] = [k for k in schema["required"] if k in allowed]
         return schema
 

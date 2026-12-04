@@ -220,7 +220,10 @@ fallback `label` and `label-key`) and field annotations `x-ui-group`,
 `x-ui-label-key` and `x-ui-help-key`. A field with a declared path kind also
 includes `x-ui-path-kind` (`file`, `directory`, or `file_or_directory`), for
 choosing a file or folder picker. For path arrays the hint applies to each
-item. These annotations do not change validation.
+item. `x-ui-input-alternatives` lists mutually exclusive input choices when
+available. Each choice lists its main input first and any settings specific
+to that choice after it. Choosing a main input can clear fields from the
+other choices. These annotations do not change validation.
 Clients can ignore them; put required fields in Essentials and others in
 Options when an annotation or group is unknown.
 
