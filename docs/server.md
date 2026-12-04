@@ -399,9 +399,9 @@ processing or provenance (for example `cram`, `vcf`, `microarray`, `vep_output`,
 that folder (`ken-mcdonald` becomes `Ken McDonald`; mixed-case names keep their
 case). Cache folders and long hexadecimal folder names are also skipped.
 When every candidate is a category folder, the containing folder is used as
-written, except that loose files at the root of a people library and files
-under tool output, cache or digest folders with no person ancestor remain
-unassigned. Reference-library layouts and DNA-test header templates are not
+written, except that files without a person ancestor remain unassigned when
+they sit directly in a people container or inside a tool output, cache or
+digest folder. Reference-library layouts and DNA-test header templates are not
 scanned as personal genomes. A file below the person folder has a `folder` field with that
 subfolder path. An enclosing folder with `wgsextract.sample.toml` groups
 its descendants, until another workspace is found. IDs are opaque and stable
@@ -436,8 +436,8 @@ requested. `sources_complete` indicates that the recorded source identities
 were all matched in this view. It does not prove sample identity.
 `person_sources_complete` marks complete lineage eligible for a person page.
 It is `false` for sample-selected results or when a genomic input or output
-lacks evidence of a single sample. Next lists these files as unassigned
-rather than inferring a person from the folder or source file. The inventory
+lacks evidence of a single sample. Next withholds inferred result ownership
+without changing a file's folder grouping or explicit assignment. The inventory
 does not run tools, scan whole genomes for readiness
 or lineage, create workspaces or indexes, or send file contents anywhere.
 RAW finds `.raw` files, text with a recognizable microarray header and common

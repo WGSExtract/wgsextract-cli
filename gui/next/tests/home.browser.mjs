@@ -132,8 +132,9 @@ async function realFixture(t, { withResult = false, batch = false, overlapping =
     { ...candidate, path: "skip.fq", name: "skip.fq", kind: "FASTQ", file_version: "f".repeat(64) },
   ] : [candidate];
   if (assignable) {
+    people.push({ id: "c".repeat(32), name: "Bob", files: [] });
     const { name, kind, ...selection } = candidate;
-    unassigned.push({ id: candidate.file_version, name, kind, size_bytes: 123, status: "ready", selection });
+    unassigned.push({ id: candidate.file_version, name, kind, size_bytes: 123, status: "ready", selection, person_sources_complete: false });
   }
   const withLocation = (file) => ({ ...file, location: file.id === fileId ? fixtureLocation : `/fixture/sample/${file.name}` });
   const disk = { id: "d1", name: "Fixture disk", free_bytes: 3e9, reserved_bytes: 1e9, known_reserved_bytes: 1e9 };
@@ -180,8 +181,9 @@ async function realFixture(t, { withResult = false, batch = false, overlapping =
         if (!people.includes(person)) people.push(person);
         const id = selected.file_version;
         const unassignedIndex = unassigned.findIndex((file) => file.id === id);
-        if (unassignedIndex >= 0) unassigned.splice(unassignedIndex, 1);
-        person.files.push({ id, name: selected.name, kind: selected.kind, size_bytes: 123, status: "ready" });
+        const assigned = unassignedIndex >= 0 ? unassigned.splice(unassignedIndex, 1)[0] : undefined;
+        person.files.push(assigned ? { ...assigned, selection: undefined }
+          : { id, name: selected.name, kind: selected.kind, size_bytes: 123, status: "ready" });
         body = { person_id: person.id, file_id: id, version: version() };
       } else if (request.url === `/v1/library/people/${personId}`) {
         Object.assign(people[0], { name: data.name, note: data.note, relationship: data.relationship });
@@ -410,19 +412,22 @@ test("#2051: Add counts overlapping roots once and does not offer gVCF compariso
   assert.equal(await gvcf.getByRole("button", { name: "Compare locally" }).count(), 0);
 });
 
-test("#1992: assigning a file keeps the saved receipt after the library refresh", { timeout: 45_000 }, async (t) => {
+test("#2061: a flagged file assigned to Bob keeps its receipt and placement after reload", { timeout: 45_000 }, async (t) => {
   const { discovery } = await realFixture(t, { assignable: true });
   const url = await startPreview(t, ["--api", "real", "--server-json", discovery, "--library-edits"]);
   const browser = await openBrowser(t);
   const page = await browser.newPage();
   await page.goto(`${url}/next/`);
   await page.getByRole("link", { name: "Choose a person", exact: true }).click();
-  await page.getByLabel("Whose is it?").selectOption(personId);
+  await page.getByLabel("Whose is it?").selectOption({ label: "Bob" });
   const inventory = page.waitForResponse((response) =>
     response.url().endsWith("/v1/library?include_unlisted=1"));
   await page.getByRole("button", { name: "Add file", exact: true }).click();
   assert.deepEqual((await (await inventory).json()).unassigned, []);
-  await page.getByRole("link", { name: "Open Example Sample", exact: true }).click();
+  await page.getByRole("link", { name: "Open Bob", exact: true }).click();
+  await page.getByRole("table").getByText("new.vcf", { exact: true }).waitFor();
+  await page.reload();
+  await page.getByRole("heading", { name: "Bob", exact: true }).waitFor();
   await page.getByRole("table").getByText("new.vcf", { exact: true }).waitFor();
 });
 
@@ -503,7 +508,7 @@ test("#1992: library exposes readiness and person pages show only known results"
   await page.getByRole("heading", { name: "Example Sample" }).waitFor();
 });
 
-test("#2066: a sample-selected kit in a shared VCF folder is not shown for either person", { timeout: 45_000 }, async (t) => {
+test("#2061: a sample-selected kit keeps its folder placement without inferred ownership", { timeout: 45_000 }, async (t) => {
   const url = await startPreview(t);
   const browser = await openBrowser(t);
   const page = await browser.newPage();
@@ -522,13 +527,15 @@ test("#2066: a sample-selected kit in a shared VCF folder is not shown for eithe
     { id: "export-bob", op: "microarray", status: "succeeded", created: "2026-01-01T10:00:00Z" },
   ] } }));
   await page.goto(`${url}/next/`);
-  const unassigned = page.locator("tbody").filter({ hasText: "Not assigned" });
-  await unassigned.getByText(kit, { exact: true }).waitFor();
+  const alice = page.locator("tbody").filter({ hasText: "Alice" });
+  await alice.getByText(kit, { exact: true }).waitFor();
   const navigation = page.getByRole("navigation", { name: "WGS Extract" });
   for (const name of ["Alice", "Bob"]) {
-    await navigation.getByRole("link", { name, exact: true }).click();
+    await navigation.getByRole("link", { name: new RegExp(`^${name}\\b`) }).click();
     await page.getByRole("heading", { name, exact: true }).waitFor();
-    assert.equal(await page.locator("main").getByText(kit, { exact: true }).count(), 0);
+    if (name === "Alice") await page.getByRole("table").getByText(kit, { exact: true }).waitFor();
+    else assert.equal(await page.locator("main").getByText(kit, { exact: true }).count(), 0);
+    await page.getByText("No results linked to these files yet.").waitFor();
     assert.equal(await page.getByRole("link", { name: "DNA-test files ready" }).count(), 0);
     assert.equal(await page.getByRole("link", { name: "View result" }).count(), 0);
   }

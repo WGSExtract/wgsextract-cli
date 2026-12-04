@@ -601,19 +601,27 @@ def test_1994_category_subfolders_are_not_people(client: Client, work: Path) -> 
     assert all("location" not in p for p in _inventory(client)["people"])
 
 
-def test_2061_loose_mygenomes_file_is_assignable_under_overlapping_roots(
+def test_2061_nested_people_folders_and_loose_files_keep_their_owners(
     tmp_path: Path, work: Path
 ) -> None:
     data = work / "data"
     mygenomes = data / "mygenomes"
-    alice = mygenomes / "alice"
-    alice.mkdir(parents=True)
-    (alice / "alice.vcf").touch()
-    (mygenomes / "loose.vcf").touch()
+    for relative in (
+        "Alice/samples/alice.vcf",
+        "Bob/people/bob.vcf",
+        "Carol/carol.vcf",
+        "mygenomes/loose.vcf",
+    ):
+        path = data / relative
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.touch()
     with _serve(tmp_path, [data, mygenomes], browse_roots=[data]) as http:
         inventory = _inventory(http, including_unlisted=True)
-        [person] = inventory["people"]
-        assert person["name"] == "Alice"
+        people = {person["name"]: person for person in inventory["people"]}
+        assert {
+            name: [file["name"] for file in person["files"]]
+            for name, person in people.items()
+        } == {"Alice": ["alice.vcf"], "Bob": ["bob.vcf"], "Carol": ["carol.vcf"]}
         [loose] = inventory["unassigned"]
         assert loose["name"] == "loose.vcf"
         status, _ = http.request(
@@ -621,13 +629,15 @@ def test_2061_loose_mygenomes_file_is_assignable_under_overlapping_roots(
             "/library/register",
             {
                 **loose["selection"],
-                "person_id": person["id"],
+                "person_id": people["Alice"]["id"],
                 "version": inventory["version"],
             },
         )
         assert status == 200
-        [person] = _inventory(http)["people"]
-        assert {file["name"] for file in person["files"]} == {"alice.vcf", "loose.vcf"}
+        alice = next(
+            person for person in _inventory(http)["people"] if person["name"] == "Alice"
+        )
+        assert {file["name"] for file in alice["files"]} == {"alice.vcf", "loose.vcf"}
 
 
 @needs_htslib

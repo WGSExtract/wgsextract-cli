@@ -23,7 +23,7 @@ export function jobOwners(people: readonly Person[], includeProvisional = true) 
   const owners = new Map<string, Person | undefined>();
   for (const person of people) {
     for (const { job, status, source_ids, person_sources_complete } of person.files) {
-      if (!job) continue;
+      if (!job || person_sources_complete === false) continue;
       const source = source_ids?.length
         ? person_sources_complete ? files.get(source_ids[0]) : undefined
         : includeProvisional && status === "being_made" ? person : undefined;

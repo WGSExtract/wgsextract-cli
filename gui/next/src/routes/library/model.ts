@@ -8,7 +8,7 @@ export const addHref = (id: string) => `#add/${encodeURIComponent(id)}`;
 export const assignHref = (id: string) => `#add/file/${encodeURIComponent(id)}`;
 export const referenceHref = (code: string) => `#references?genome=${encodeURIComponent(code)}`;
 export const jobFor = (file: GenomeFile, jobs: ReadonlyMap<string, Job>) =>
-  file.job ? jobs.get(file.job) : undefined;
+  file.job && file.person_sources_complete !== false ? jobs.get(file.job) : undefined;
 
 export function referenceIssue(file: GenomeFile) {
   switch (file.readiness?.catalog_reference) {

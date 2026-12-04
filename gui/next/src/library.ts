@@ -85,17 +85,10 @@ export async function readLibrary(signal: AbortSignal, includeUnlisted = false) 
     return null;
   }
   const library = await json<WireLibrary>(libraryResponse);
-  const unassigned = library.unassigned.map(displayFile);
-  const people = library.people.filter((person) => !person.removed).map((person) => ({
-    ...person, files: person.files.map(displayFile).filter((file) => {
-      if (file.person_sources_complete !== false) return true;
-      unassigned.push(file);
-      return false;
-    }),
-  }));
   return {
-    people,
-    unassigned,
+    people: library.people.filter((person) => !person.removed)
+      .map((person) => ({ ...person, files: person.files.map(displayFile) })),
+    unassigned: library.unassigned.map(displayFile),
     unlisted: (library.unlisted ?? []).map(displayFile),
     version: library.version,
     disks: await readDisks(signal, true),
