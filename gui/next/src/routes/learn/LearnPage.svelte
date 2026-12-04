@@ -27,7 +27,7 @@
   let glossaryQuery = $state("");
 
   type Visit = { hash: string; id: string };
-  type ReadingPosition = { hash: string; href: string; linkIndex: number; top?: number; glossaryQuery: string };
+  type ReadingPosition = { hash: string; href: string; entryId?: string; linkIndex: number; top?: number; glossaryQuery: string };
 
   $effect.pre(() => {
     const id = targetFor(page, anchor);
@@ -57,7 +57,7 @@
     void tick().then(() => {
       if (!active) return;
       if (position) {
-        const origin = linksTo(position.href)[position.linkIndex];
+        const origin = linksTo(position.href, position.entryId)[position.linkIndex];
         (origin ?? target(id))?.focus({ preventScroll: true });
       } else {
         focusTarget(id, !restoring);
@@ -93,9 +93,19 @@
     else window.scrollTo(0, 0);
   }
 
-  function linksTo(href: string) {
-    return Array.from(root.querySelectorAll<HTMLAnchorElement>("a[href]"))
+  function linksTo(href: string, entryId?: string) {
+    const scope = entryId ? root.querySelector(`#${CSS.escape(entryId)}`) : root;
+    return Array.from(scope?.querySelectorAll<HTMLAnchorElement>("a[href]") ?? [])
       .filter((link) => link.getAttribute("href") === href);
+  }
+
+  function updateGlossaryQuery(query: string) {
+    glossaryQuery = query;
+    const state = history.state;
+    const position: ReadingPosition | undefined = state?.learnPosition;
+    if (position?.hash === location.hash && position.glossaryQuery !== query) {
+      history.replaceState({ ...state, learnPosition: { ...position, glossaryQuery: query } }, "");
+    }
   }
 
   function handleLink(event: MouseEvent) {
@@ -109,8 +119,9 @@
     } else if (root.contains(link)) {
       // The article may no longer be mounted when native history restores scrolling.
       const top = window.scrollY;
+      const entryId = link.closest("article[id]")?.id;
       const position: ReadingPosition = {
-        hash: location.hash, href, linkIndex: linksTo(href).indexOf(link), top, glossaryQuery,
+        hash: location.hash, href, entryId, linkIndex: linksTo(href, entryId).indexOf(link), top, glossaryQuery,
       };
       const visit: Visit | undefined = history.state?.learnVisit;
       if (visit) scrollPositions.set(visit.id, top);
@@ -124,7 +135,7 @@
 <div class="learn" bind:this={root}>
   {#if page === "index" || page === "glossary"}
     <Index />
-    <Glossary anchor={page === "glossary" ? anchor : undefined} bind:query={glossaryQuery} />
+    <Glossary anchor={page === "glossary" ? anchor : undefined} bind:query={() => glossaryQuery, updateGlossaryQuery} />
     <nav class="v2-lesson__nav" aria-label={text.lessonNav}>
       <a class="v2-link" href="#library" rel="prev"><ChevronLeft size={14} aria-hidden="true" />Back to your library</a>
       <a class="v2-link" href={learnHref("dna")} rel="next">Start: DNA &amp; genomes<ChevronRight size={14} aria-hidden="true" /></a>

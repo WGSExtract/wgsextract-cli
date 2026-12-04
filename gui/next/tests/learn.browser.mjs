@@ -71,6 +71,7 @@ test("Learn sections and glossary preserve reading position and never call publi
   await page.goBack();
   await focusedReadLesson.waitFor();
   assert.equal(await search.inputValue(), "Binary Alignment Map");
+  await search.fill("");
   await page.waitForFunction(() => document.documentElement.scrollTop > 0);
   await page.evaluate(() => { document.documentElement.scrollTop = 0; });
   await waitForReadingPosition(page, 0);
@@ -79,8 +80,15 @@ test("Learn sections and glossary preserve reading position and never call publi
   await waitForReadingPosition(page, filesTop);
   await page.goBack();
   await focusedReadLesson.waitFor({ timeout: 3_000 });
-  assert.equal(await search.inputValue(), "Binary Alignment Map");
+  assert.equal(await search.inputValue(), "");
   await waitForReadingPosition(page, 0);
+  await search.fill("Unaligned BAM");
+  await page.goForward();
+  await page.reload();
+  await page.waitForFunction(() => document.activeElement?.id === "bam");
+  await page.goBack();
+  await page.waitForFunction(() => document.activeElement?.id === "learn-glossary");
+  assert.equal(await search.inputValue(), "Unaligned BAM");
   await page.reload();
   await page.waitForFunction(() => document.activeElement?.id === "learn-glossary");
   assert.equal(await search.inputValue(), "");
