@@ -14,14 +14,19 @@ from types import SimpleNamespace
 
 import pytest
 
-from tests.disk_volumes import GIB, Volumes
+from tests.disk_volumes import GIB, Volumes, fake_mountinfo
 from tests.htslib_helpers import needs_htslib, needs_tools, snp_sample, vcf_calls
 from tests.server_helpers import Client, _serve
 from tests.test_chunked_realign import ont as ont
 from wgsextract_cli.api import align, info, mygenomes, vcf
 from wgsextract_cli.api import sample as sample_api
 from wgsextract_cli.core import drive_speed as drives
-from wgsextract_cli.core import execution_context, storage_placement, working_copies
+from wgsextract_cli.core import (
+    execution_context,
+    storage_placement,
+    working_copies,
+    working_copy_space,
+)
 from wgsextract_cli.core.config import scoped_config
 from wgsextract_cli.core.operation_signals import Cancelled, CancelToken
 from wgsextract_cli.core.result_files import fingerprint
@@ -38,6 +43,7 @@ def disks(tmp_path, monkeypatch):
     source.mkdir()
     ssd.mkdir()
     volumes = Volumes(monkeypatch)
+    fake_mountinfo(monkeypatch)
     volumes.free.update({source: 100, ssd: 100})
     speeds = {source: "slow", ssd: "fast"}
 
@@ -396,6 +402,78 @@ def test_2116_jobs_in_distinct_roots_share_only_their_volume(
         assert pinned.is_relative_to(root_a) and pinned.is_file()
 
 
+def _mount_line(number: int, target: Path, fs: str, source: str) -> str:
+    mount = target.resolve().as_posix().replace(" ", r"\040")
+    source = source.replace(" ", r"\040")
+    return f"{number} 1 0:{number} /@ {mount} rw - {fs} {source} rw\n"
+
+
+@pytest.mark.skipif(os.name == "nt", reason="Linux mount table uses POSIX paths")
+@pytest.mark.parametrize(
+    "layout", ["btrfs", "btrfs-source", "zfs", "distinct-zfs", "malformed"]
+)
+def test_2116_linux_shared_pools_count_other_subvolumes(disks, monkeypatch, layout):
+    archive, ssd, volumes, _ = disks
+    data, other = _sample(archive), _sample(archive, "other")
+    root_a, root_b = ssd / "root A", ssd / "rootB"
+    root_a.mkdir()
+    root_b.mkdir()
+    del volumes.free[ssd]
+    volumes.free.update({root_a: 1.25, root_b: 1.25})
+    monkeypatch.setattr(working_copy_space, "sys", SimpleNamespace(platform="linux"))
+
+    if layout.startswith("btrfs"):
+        disk_a, disk_b = ssd / "block A", ssd / "block-b"
+        sysfs = ssd / "sysfs"
+        if layout == "btrfs":
+            devices = sysfs / "11111111-2222-4333-a444-555555555555" / "devices"
+            for block in (disk_a, disk_b):
+                (devices / block.name).mkdir(parents=True)
+        else:
+            disk_b = disk_a
+        iterdir = Path.iterdir
+        monkeypatch.setattr(
+            Path,
+            "iterdir",
+            lambda path: iterdir(sysfs if path == Path("/sys/fs/btrfs") else path),
+        )
+        table = _mount_line(10, root_a, "btrfs", str(disk_a)) + _mount_line(
+            11, root_b, "btrfs", str(disk_b)
+        )
+    else:
+        second_pool = "other" if layout == "distinct-zfs" else "tank"
+        table = _mount_line(10, root_a, "zfs", "tank/a") + _mount_line(
+            11, root_b, "zfs", f"{second_pool}/b"
+        )
+        if layout == "malformed":
+            table += "not a mountinfo record\n"
+    fake_mountinfo(monkeypatch, table)
+
+    def acquire(stack, base, source, output):
+        with working_copies.working_copy_options(
+            working_copy_dir=base, working_copies="always"
+        ):
+            return Path(
+                working_copies.working_alignment(
+                    stack,
+                    str(source),
+                    access="sampled",
+                    disk=[(str(output / "out"), 3 * GIB // 4)],
+                )
+            )
+
+    with ExitStack() as first, ExitStack() as second:
+        shared = layout in {"btrfs", "btrfs-source", "zfs"}
+        assert acquire(
+            first, root_a, data, root_b if shared else root_a
+        ).is_relative_to(root_a)
+        selected = acquire(second, root_b, other, root_a if shared else root_b)
+        if shared:
+            assert selected == other
+        else:
+            assert selected.is_relative_to(root_b)
+
+
 def test_2116_in_flight_copy_counts_before_writing_to_disk(disks):
     archive, ssd, volumes, _ = disks
     data, other = _sample(archive), _sample(archive, "other")
@@ -431,28 +509,45 @@ def test_2116_in_flight_copy_counts_before_writing_to_disk(disks):
     assert not list((ssd / "rootB").rglob(other.name))
 
 
-@pytest.mark.parametrize("same_volume", [True, False])
-def test_2082_fallback_cache_does_not_bypass_a_volume_space_refusal(
-    disks, tmp_path, same_volume
+@pytest.mark.parametrize("layout", ["same-device", "different", "same-btrfs"])
+def test_2116_fallback_cache_does_not_bypass_a_pool_space_refusal(
+    disks, tmp_path, monkeypatch, layout
 ):
     archive, ssd, volumes, speeds = disks
     data = _sample(archive)
     other = _sample(archive, "other")
     cache_base = ssd / "scratch"
-    fallback = ssd if same_volume else tmp_path / "second-ssd"
-    if not same_volume:
+    fallback = ssd if layout == "same-device" else tmp_path / "second-ssd"
+    if layout != "same-device":
         fallback.mkdir()
         volumes.free[fallback] = 100
         speeds[fallback] = "fast"
     volumes.free[ssd] = 1.25
+    cap = ""
+    disk = [(str(ssd / "job-output"), 3 * GIB // 4)]
+    if layout == "same-btrfs":
+        if os.name == "nt":
+            pytest.skip("Linux mount table uses POSIX paths")
+        monkeypatch.setattr(
+            working_copy_space, "sys", SimpleNamespace(platform="linux")
+        )
+        dev = str(tmp_path / "block")
+        fake_mountinfo(
+            monkeypatch,
+            _mount_line(10, ssd, "btrfs", dev)
+            + _mount_line(11, fallback, "btrfs", dev),
+        )
+        # A local cap would allow the copy in the empty fallback cache.
+        size = data.stat().st_size + data.with_suffix(".bai").stat().st_size
+        cap = f"working_copy_max_size = {size / GIB}\n"
+        disk = []
     config = tmp_path / "roots.toml"
     config.write_text(
         f'temp_directory = "{cache_base.as_posix()}"\n'
         f'state_directory = "{(fallback / "state").as_posix()}"\n'
-        '[storage]\nworking_copies = "always"\n',
+        '[storage]\nworking_copies = "always"\n' + cap,
         encoding="utf-8",
     )
-    disk = [(str(ssd / "job-output"), 3 * GIB // 4)]
     with scoped_config(config), ExitStack() as first, ExitStack() as second:
         pinned = Path(
             working_copies.working_alignment(
@@ -465,10 +560,10 @@ def test_2082_fallback_cache_does_not_bypass_a_volume_space_refusal(
                 second, str(other), access="sampled", disk=disk
             )
         )
-        if same_volume:
-            assert selected == other
-        else:
+        if layout == "different":
             assert selected.is_relative_to(fallback)
+        else:
+            assert selected == other
         assert pinned.is_file()
 
 
@@ -519,12 +614,14 @@ import os, sys
 from contextlib import ExitStack
 from pathlib import Path
 from pytest import MonkeyPatch
-from tests.disk_volumes import Volumes
+from tests.disk_volumes import Volumes, fake_mountinfo
 from wgsextract_cli.core.execution_context import bound
 from wgsextract_cli.core.settings_schema import StorageSettings
 from wgsextract_cli.core.working_copies import WorkingCopyCache
 source, root = map(Path, sys.argv[1:3])
-Volumes(MonkeyPatch()).free.update({source.parent: 100, root.parent: 1.25})
+patch = MonkeyPatch()
+Volumes(patch).free.update({source.parent: 100, root.parent: 1.25})
+fake_mountinfo(patch)
 def progress(event):
     if sys.argv[3] == "partial" and event.stage == "working_copy":
         os._exit(5)
@@ -667,13 +764,14 @@ def test_2082_scoped_server_plans_intervals_and_gvcf_with_original_reference(
 import sys
 from pathlib import Path
 from pytest import MonkeyPatch
-from tests.disk_volumes import Volumes
+from tests.disk_volumes import Volumes, fake_mountinfo
 from wgsextract_cli.core import working_copies
 from wgsextract_cli.server.worker import main
 
 archive, ssd = map(Path, sys.argv[1:])
 with MonkeyPatch.context() as patch:
     Volumes(patch).free.update({archive: 100, ssd: 100})
+    fake_mountinfo(patch)
     patch.setattr(working_copies, "drive_speed", lambda path: "fast" if path.is_relative_to(ssd) else "unknown")
     raise SystemExit(main())
 """
@@ -906,11 +1004,12 @@ def test_2082_serve_explicit_cache_flags_reach_workers_and_janitor(disks, tmp_pa
         f"""
 from pathlib import Path
 from pytest import MonkeyPatch
-from tests.disk_volumes import Volumes
+from tests.disk_volumes import Volumes, fake_mountinfo
 from wgsextract_cli.core import working_copies
 archive, ssd = Path({str(archive)!r}), Path({str(ssd)!r})
 patch = MonkeyPatch()
 Volumes(patch).free.update({{archive: 100, ssd: 100}})
+fake_mountinfo(patch)
 patch.setattr(working_copies, "drive_speed", lambda path: "fast" if path.is_relative_to(ssd) else "unknown")
 """,
         encoding="utf-8",

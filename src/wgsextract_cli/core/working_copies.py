@@ -22,7 +22,7 @@ from typing import Literal, TypedDict
 from wgsextract_cli.core import read_scope
 from wgsextract_cli.core.artifact_facts import index_paths
 from wgsextract_cli.core.atomic_output import atomic_write
-from wgsextract_cli.core.drive_speed import drive_speed, existing_ancestor
+from wgsextract_cli.core.drive_speed import drive_speed
 from wgsextract_cli.core.file_lock import exclusive_lock, try_local_lock
 from wgsextract_cli.core.operation_signals import checkpoint, report
 from wgsextract_cli.core.paths import absolute_path, expand_path
@@ -31,6 +31,7 @@ from wgsextract_cli.core.result_files import fingerprint
 from wgsextract_cli.core.runtime import app_data_root
 from wgsextract_cli.core.settings_schema import StorageSettings
 from wgsextract_cli.core.utils import WGSExtractError
+from wgsextract_cli.core.working_copy_space import SpacePools, locked_registry
 
 Kind = Literal["bam", "cram", "fasta"]
 AccessPattern = Literal[
@@ -296,42 +297,25 @@ class WorkingCopyCache:
         return self.root / key
 
     @contextmanager
-    def _admission(self, *, create: bool) -> Iterator[_Claims | None]:
+    def _admission(
+        self, pools: SpacePools, *, create: bool
+    ) -> Iterator[_Claims | None]:
         if not create and not self.root.exists():
             yield None
             return
         _private_directory(self.root)
         info = self.root.stat()
         # Use per-user state independent of the checkout and configured state/temp.
-        registry = app_data_root() / "state" / "working-copy-reservations-v1"
-        _private_directory(registry)
-        volume = registry / str(info.st_dev)  # Volume serial on Windows.
-        with exclusive_lock(volume, checkpoint=checkpoint):
-            try:
-                document = json.loads(volume.read_bytes())
-            except FileNotFoundError:
-                document = []
-            if not isinstance(document, list):
-                raise ValueError("Invalid working-copy reservation registry")
-            active = {self.root}
+        state = app_data_root() / "state" / "working-copy-reservations-v1"
+        _private_directory(state)
+        key = pools.key(self.root, info)
+        with locked_registry(state / key, self.root) as registry:
+            active: set[Path] = set()
             claims = _Claims()
             # Always take the volume lock first, then at most one cache lock.
             # Without the volume lock other operations can only reduce claims.
-            for name in document:
-                if not isinstance(name, str):
-                    raise ValueError("Invalid working-copy reservation root")
-                root = Path(name)
-                if not root.is_absolute() or root.name != self.root.name:
-                    raise ValueError("Invalid working-copy reservation root")
+            for root in registry.peers(pools, key, info):
                 if root in active:
-                    continue
-                try:
-                    peer_info = root.stat()
-                except FileNotFoundError:
-                    continue
-                if peer_info.st_dev != info.st_dev or (
-                    info.st_ino and peer_info.st_ino == info.st_ino
-                ):
                     continue
                 peer = WorkingCopyCache(root.parent, self.policy)
                 with peer._locked(create=False, cancel=True) as exists:
@@ -344,11 +328,7 @@ class WorkingCopyCache:
                 if not exists:
                     yield None
                     return
-                # Publish the root before it can create a pin. Kernel pin locks
-                # are the source of truth even if the process dies mid-copy.
-                roots = sorted(map(str, active))
-                if roots != document:
-                    atomic_write(volume, json.dumps(roots).encode())
+                registry.publish(active)
                 yield claims
 
     def _partial(self, key: str) -> Path:
@@ -547,6 +527,7 @@ class WorkingCopyCache:
         reserve: int,
         *,
         allow_create: bool,
+        pools: SpacePools | None = None,
     ) -> Path | None:
         source = str(files[0])
         # The same operation holds its alignment and reference on one stack.
@@ -561,10 +542,11 @@ class WorkingCopyCache:
         metadata = bundle.encoded()
         key = hashlib.sha256(metadata).hexdigest()
         entry, partial = self._entry(key), self._partial(key)
+        pools = pools if pools is not None else SpacePools()
         with ExitStack() as pin:
             started = time.monotonic()
             while True:
-                with self._admission(create=allow_create) as volume_claims:
+                with self._admission(pools, create=allow_create) as volume_claims:
                     if volume_claims is None:
                         return None
                     contents = self._contents()
@@ -675,10 +657,10 @@ def _copy(source: Path, target: Path, identity: Identity) -> None:
         raise OSError("Working copy verification failed")
 
 
-def _reserve(device: int, needs: DiskNeeds) -> int | None:
+def _reserve(pools: SpacePools, key: str, needs: DiskNeeds) -> int | None:
     total = 0
     for path, size in needs:
-        if existing_ancestor(absolute_path(path)).stat().st_dev == device:
+        if pools.key(absolute_path(path)) == key:
             if size is None:
                 return None
             total += size
@@ -718,29 +700,30 @@ def working_path(
         files = _files(path, kind)
         if not files or (indexed and len(files) < 2):
             return source
-        devices = {file.stat().st_dev for file in files}
-        refused_devices: set[int] = set()
+        pools = SpacePools()
+        input_pools = {pools.key(file) for file in files}
+        refused_pools: set[str] = set()
         for base in _directory_candidates(policy):
             base = base.resolve()
             cache = WorkingCopyCache(base, policy)
             if not allow_create and not cache.root.is_dir():
                 continue
-            device = existing_ancestor(cache.root).stat().st_dev
+            key = pools.key(cache.root)
             if (
-                device in devices
-                or device in refused_devices
+                key in input_pools
+                or key in refused_pools
                 or drive_speed(base) != "fast"
             ):
                 continue
-            reserve = _reserve(device, disk)
+            reserve = _reserve(pools, key, disk)
             if reserve is not None:
                 try:
                     acquired = cache.acquire(
-                        stack, files, reserve, allow_create=allow_create
+                        stack, files, reserve, allow_create=allow_create, pools=pools
                     )
                 except _AdmissionRefused:
                     # Preserve the volume-wide refusal rather than retrying fallback.
-                    refused_devices.add(device)
+                    refused_pools.add(key)
                     continue
                 if acquired is not None:
                     return str(acquired)
