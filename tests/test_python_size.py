@@ -1,9 +1,12 @@
 """User-visible size-ratchet failures, maintenance and scan boundaries."""
 
+from __future__ import annotations
+
 import json
 import os
 import subprocess
 import sys
+from collections.abc import Iterator
 from pathlib import Path
 
 import pytest
@@ -16,21 +19,21 @@ from scripts.ci_test_dependencies import docs_test_targets
 CHECKER = Path(__file__).resolve().parents[1] / "scripts/check_python_size.py"
 
 
-def baseline(root, ceilings):
+def baseline(root: Path, ceilings: dict[str, int]) -> Path:
     file = root / "scripts/python_size_baseline.json"
     file.parent.mkdir(parents=True, exist_ok=True)
     file.write_text(json.dumps({"version": 1, "files": ceilings}), encoding="utf-8")
     return file
 
 
-def module(root, name, lines):
+def module(root: Path, name: str, lines: int) -> Path:
     file = root / name
     file.parent.mkdir(parents=True, exist_ok=True)
     file.write_text("pass\n" * lines, encoding="utf-8")
     return file
 
 
-def check(root, *args):
+def check(root: Path, *args: str) -> subprocess.CompletedProcess[str]:
     return subprocess.run(
         [sys.executable, str(CHECKER), "--root", str(root), *args],
         capture_output=True,
@@ -39,58 +42,85 @@ def check(root, *args):
     )
 
 
-def test_826_size_guard_rejects_new_megafiles_and_existing_growth(tmp_path):
-    baseline(tmp_path, {"src/existing.py": 920})
-    module(tmp_path, "src/existing.py", 790)
-    file = module(tmp_path, "tests/new.py", 800)
-    assert check(tmp_path).returncode == 0
-    module(tmp_path, "src/existing.py", 920)
-    assert check(tmp_path).returncode == 0
+@pytest.mark.parametrize(
+    ("name", "limit"),
+    [("src/new.py", 1000), ("scripts/new.py", 1000), ("tests/new.py", 1200)],
+)
+def test_1930_review_warning_does_not_block_until_scope_ceiling(
+    tmp_path: Path, name: str, limit: int
+) -> None:
+    baseline(tmp_path, {})
+    module(tmp_path, name, 800)
+    result = check(tmp_path)
+    assert result.returncode == 0
+    assert "python_size_warning" not in result.stdout
 
-    file.write_text(file.read_text(encoding="utf-8") + "pass\n", encoding="utf-8")
+    for count in (801, limit):
+        module(tmp_path, name, count)
+        result = check(tmp_path)
+        assert result.returncode == 0
+        assert name in result.stdout and "python_size_warning" in result.stdout
+
+    module(tmp_path, name, limit + 1)
     result = check(tmp_path)
     assert result.returncode == 1
-    assert "tests/new.py" in result.stdout
-    assert "python_size_exceeded" in result.stdout
-    file.unlink()
+    assert name in result.stdout and "python_size_exceeded" in result.stdout
+    assert f"ceiling {limit}" in result.stdout
 
+
+def test_1930_only_ratchets_above_the_new_ceiling_still_block_growth(
+    tmp_path: Path,
+) -> None:
+    baseline(tmp_path, {"src/existing.py": 920, "tests/legacy.py": 1320})
     module(tmp_path, "src/existing.py", 921)
+    module(tmp_path, "tests/legacy.py", 1320)
+    assert check(tmp_path).returncode == 0
+
+    module(tmp_path, "tests/legacy.py", 1321)
     result = check(tmp_path)
     assert result.returncode == 1
-    assert "src/existing.py" in result.stdout and "ceiling 920" in result.stdout
+    assert "tests/legacy.py: python_size_exceeded" in result.stdout
+    assert "ceiling 1320" in result.stdout
 
 
-def test_826_refresh_lowers_budgets_and_removes_finished_or_deleted_outliers(tmp_path):
+def test_1930_refresh_lowers_budgets_and_retires_entries_at_new_scope_limits(
+    tmp_path: Path,
+) -> None:
     file = baseline(
         tmp_path,
-        {"src/reduced.py": 1000, "tests/split.py": 950, "scripts/deleted.py": 900},
+        {"src/reduced.py": 1100, "tests/split.py": 1300, "scripts/deleted.py": 1100},
     )
-    module(tmp_path, "src/reduced.py", 850)
-    module(tmp_path, "tests/split.py", 500)
+    module(tmp_path, "src/reduced.py", 1050)
+    module(tmp_path, "tests/split.py", 1200)
     stale = check(tmp_path)
     assert stale.returncode == 1
     assert "unrelated ceilings" in stale.stdout
     result = check(tmp_path, "--refresh")
     assert result.returncode == 0, result.stdout
     assert json.loads(file.read_text(encoding="utf-8"))["files"] == {
-        "src/reduced.py": 850
+        "src/reduced.py": 1050
     }
 
-    module(tmp_path, "src/reduced.py", 851)
+    module(tmp_path, "src/reduced.py", 1051)
     assert check(tmp_path).returncode == 1
 
 
-def test_826_refresh_cannot_grandfather_new_or_growing_modules(tmp_path):
-    file = baseline(tmp_path, {"src/existing.py": 900})
+@pytest.mark.parametrize("name", ["src/existing.py", "scripts/new.py"])
+def test_1930_refresh_cannot_raise_a_ratchet_or_grandfather_a_new_megafile(
+    tmp_path: Path, name: str
+) -> None:
+    file = baseline(tmp_path, {"src/existing.py": 1100})
     original = file.read_bytes()
-    module(tmp_path, "src/existing.py", 901)
-    module(tmp_path, "scripts/new.py", 801)
+    module(tmp_path, "src/existing.py", 1050)
+    module(tmp_path, name, 1101)
     assert check(tmp_path, "--refresh").returncode == 1
     assert file.read_bytes() == original
 
 
 @pytest.mark.parametrize("ending", [b"\n", b"\r\n", b"\r"])
-def test_826_size_scan_excludes_gui_and_scratch_and_counts_last_lines(tmp_path, ending):
+def test_1930_size_warning_counts_last_lines_and_ignores_outside_scopes(
+    tmp_path: Path, ending: bytes
+) -> None:
     baseline(tmp_path, {})
     module(tmp_path, "gui/tool.py", 1500)
     module(tmp_path, "out/capture.py", 1500)
@@ -110,14 +140,16 @@ def test_826_size_scan_excludes_gui_and_scratch_and_counts_last_lines(tmp_path, 
         module(tmp_path, f"scripts/{folder}/lib/third_party.py", 1500)
     file = module(tmp_path, "src/portable.py", 0)
     file.write_bytes((b"pass" + ending) * 799 + b"pass")
-    assert check(tmp_path).returncode == 0
+    result = check(tmp_path)
+    assert result.returncode == 0
+    assert "python_size_warning" not in result.stdout
     nested = module(tmp_path, "src/scratch/real_module.py", 801)
     assert "src/scratch/real_module.py" in check(tmp_path).stdout
     nested.unlink()
     file.write_bytes(file.read_bytes() + ending + b"pass")
     result = check(tmp_path)
-    assert result.returncode == 1
-    assert "801 lines" in result.stdout
+    assert result.returncode == 0
+    assert "python_size_warning: 801 lines" in result.stdout
 
 
 @pytest.mark.parametrize(
@@ -130,8 +162,8 @@ def test_826_size_scan_excludes_gui_and_scratch_and_counts_last_lines(tmp_path, 
     ],
 )
 def test_826_malformed_size_baselines_fail_instead_of_disabling_the_guard(
-    tmp_path, content
-):
+    tmp_path: Path, content: str
+) -> None:
     baseline(tmp_path, {}).write_text(content, encoding="utf-8")
     result = check(tmp_path)
     assert result.returncode == 2
@@ -149,7 +181,9 @@ def test_826_malformed_size_baselines_fail_instead_of_disabling_the_guard(
         "tests/test_workflow_paths.py",
     ],
 )
-def test_826_split_policy_and_size_guard_changes_keep_real_ci_coverage(path):
+def test_826_split_policy_and_size_guard_changes_keep_real_ci_coverage(
+    path: str,
+) -> None:
     assert not routes([path])["cli"]
     assert {
         "tests/test_ci_landing.py",
@@ -160,7 +194,7 @@ def test_826_split_policy_and_size_guard_changes_keep_real_ci_coverage(path):
     } <= set(ci_test_targets([path]))
 
 
-def test_826_split_policy_readers_remain_in_the_documentation_lane():
+def test_826_split_policy_readers_remain_in_the_documentation_lane() -> None:
     selected = set(
         docs_test_targets(["scripts/ci_changes.py", ".github/workflows/pr_ci.yml"])
     )
@@ -175,8 +209,12 @@ def test_826_split_policy_readers_remain_in_the_documentation_lane():
 @pytest.mark.parametrize("refresh", [False, True])
 @pytest.mark.parametrize("baselined", [False, True])
 def test_826_unreadable_subtrees_fail_without_rewriting_budgets(
-    tmp_path, monkeypatch, capsys, refresh, baselined
-):
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    refresh: bool,
+    baselined: bool,
+) -> None:
     name = "src/private/large.py"
     file = baseline(tmp_path, {name: 900} if baselined else {})
     original = file.read_bytes()
@@ -184,7 +222,7 @@ def test_826_unreadable_subtrees_fail_without_rewriting_budgets(
     blocked = tmp_path / "src/private"
     real_scandir = os.scandir
 
-    def unreadable(path):
+    def unreadable(path: int | str | os.PathLike[str]) -> Iterator[os.DirEntry[str]]:
         if not isinstance(path, int) and Path(path) == blocked:
             raise PermissionError(f"unreadable_subtree: {blocked}")
         return real_scandir(path)
@@ -205,6 +243,6 @@ def test_826_unreadable_subtrees_fail_without_rewriting_budgets(
         "gui/app/shared/config.ts",
     ],
 )
-def test_826_policy_fixture_paths_do_not_start_gui_only_docs_jobs(path):
+def test_826_policy_fixture_paths_do_not_start_gui_only_docs_jobs(path: str) -> None:
     assert not routes([path])["docs"]
     assert docs_test_targets([path]) == []
