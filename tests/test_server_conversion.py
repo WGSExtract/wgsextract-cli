@@ -6,6 +6,7 @@ import json
 import os
 import subprocess
 from contextlib import ExitStack
+from dataclasses import asdict
 from pathlib import Path
 from uuid import uuid4
 
@@ -19,9 +20,12 @@ from tests.server_helpers import work as work
 from tests.test_server_library_visibility import _library_files
 from wgsextract_cli.api import CancelToken
 from wgsextract_cli.api._server_bam import RemoveSourceParams, remove_source
+from wgsextract_cli.core.artifacts import edge, input_artifact
 from wgsextract_cli.core.dependencies import get_tool_path
 from wgsextract_cli.core.execution_context import bound
+from wgsextract_cli.core.result_files import FileRecord
 from wgsextract_cli.core.utils import run_command
+from wgsextract_cli.server.job_record import Job, save_record
 
 pytestmark = [needs_htslib, pytest.mark.shared_fake_data]
 
@@ -190,6 +194,93 @@ def test_2061_single_sample_cram_lineage_requires_current_saved_identity(
         cram.write_bytes(payload[:-1] + bytes([payload[-1] ^ 1]))
         os.utime(cram, ns=(info.st_atime_ns, info.st_mtime_ns))
         assert _library_files(http)["reads.bam"]["person_sources_complete"] is False
+
+
+def _saved_library_result(
+    tmp_path: Path, op: str, source: FileRecord, output: FileRecord, **params: str
+) -> None:
+    job = Job(
+        str(uuid4()),
+        op,
+        "job",
+        params,
+        status="succeeded",
+        result={"inputs": [asdict(source)], "outputs": [asdict(output)]},
+    )
+    directory = tmp_path / "state" / "jobs"
+    directory.mkdir(parents=True)
+    save_record(directory, job.record())
+
+
+def test_2061_a_bam_with_an_unnamed_read_group_is_not_single_sample(
+    tmp_path: Path, work: Path
+) -> None:
+    bam = sam_to_bam(
+        [
+            "@SQ\tSN:chr1\tLN:100",
+            "@RG\tID:named\tSM:Alice",
+            "@RG\tID:unnamed\tPL:ILLUMINA",
+            "a\t0\tchr1\t1\t60\t4M\t*\t0\t0\tAAAA\tIIII\tRG:Z:named",
+            "b\t0\tchr1\t2\t60\t4M\t*\t0\t0\tAAAA\tIIII\tRG:Z:unnamed",
+        ],
+        work / "mixed.bam",
+    )
+    source = FileRecord.describe(bam, "input")
+    source.artifact = input_artifact(source)
+    assert source.artifact.samples == []
+
+    kit = work / "kit.raw"
+    kit.write_text("rs1\t1\t1\tAA\n", encoding="ascii")
+    # Older manifests recorded the named group without noticing the unnamed one.
+    source.artifact.samples = ["Alice"]
+    _saved_library_result(
+        tmp_path,
+        "microarray",
+        source,
+        FileRecord.describe(kit, "vendor_kit"),
+        input=bam,
+    )
+    with _serve(tmp_path, [work]) as http:
+        files = _library_files(http)
+        assert files[kit.name]["source_ids"] == [files["mixed.bam"]["id"]]
+        assert files[kit.name]["person_sources_complete"] is False
+
+
+@pytest.mark.parametrize("op", ["align", "realign"])
+def test_2061_alignment_output_sample_label_keeps_person_lineage(
+    tmp_path: Path, work: Path, op: str
+) -> None:
+    records = []
+    for name, label in (("original", "Alice"), ("aligned", "output-label")):
+        bam = sam_to_bam(
+            [
+                "@SQ\tSN:chr1\tLN:100",
+                f"@RG\tID:rg\tSM:{label}",
+                "read\t0\tchr1\t1\t60\t4M\t*\t0\t0\tAAAA\tIIII\tRG:Z:rg",
+            ],
+            work / f"{name}.bam",
+        )
+        record = FileRecord.describe(
+            bam, "input" if name == "original" else "alignment"
+        )
+        record.artifact = input_artifact(record)
+        records.append(record)
+    source, output = records
+    assert output.artifact is not None
+    output.artifact.sources = [edge(source)]
+    source_param = "r1" if op == "align" else "input"
+    _saved_library_result(
+        tmp_path,
+        op,
+        source,
+        output,
+        sample="output-label",
+        **{source_param: source.path},
+    )
+    with _serve(tmp_path, [work]) as http:
+        files = _library_files(http)
+        assert files["aligned.bam"]["source_ids"] == [files["original.bam"]["id"]]
+        assert files["aligned.bam"]["person_sources_complete"] is True
 
 
 @pytest.mark.parametrize("enabled", [False, True])

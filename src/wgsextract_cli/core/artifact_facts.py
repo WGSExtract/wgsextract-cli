@@ -147,7 +147,7 @@ def header_samples(
         )
 
         if require_complete and any(
-            not group.get("SM") for group in read_groups(header)
+            not group.get("SM", "").strip() for group in read_groups(header)
         ):
             return []
         return sorted(read_group_samples(header))
@@ -434,6 +434,8 @@ def _read_facts(path: str, kind: str) -> FileFacts:
     return FileFacts(
         lengths,
         assembly_of(lengths) if lengths else None,
-        header_samples(header, kind, require_complete=kind == "cram") if header else [],
+        header_samples(header, kind, require_complete=kind in {"bam", "cram"})
+        if header
+        else [],
         index_state(path, kind, header),
     )

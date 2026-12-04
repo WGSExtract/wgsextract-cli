@@ -440,11 +440,14 @@ requested. `sources_complete` indicates that the recorded source identities
 were all matched in this view. It does not prove sample identity.
 `person_sources_complete` marks complete lineage eligible for a person page.
 It is `false` for sample-selected results or when a genomic input or output
-lacks evidence of a single sample. Next withholds inferred result ownership
-without changing a file's folder grouping or explicit assignment. For older
-jobs without CRAM sample metadata, the server reads the bounded CRAM header
-only after checking the saved path, file metadata and fingerprint. Library
-requests reuse that evidence only while the current file stamp matches. The inventory
+lacks evidence of a single sample. `align` and `realign` use `sample` to name
+the output read group, not select an input sample. Next withholds inferred
+result ownership without changing a file's folder grouping or explicit
+assignment. Saved BAM sample lists do not prove that every read group had an
+SM tag, and older CRAM jobs may lack sample metadata. In either case, the
+server can check the bounded header after verifying the saved path, file
+metadata and fingerprint. Library requests reuse that evidence only while
+the current file stamp matches. The inventory
 does not run tools, scan whole genomes for readiness
 or lineage, create workspaces or indexes, or send file contents anywhere.
 RAW finds `.raw` files, text with a recognizable microarray header and common

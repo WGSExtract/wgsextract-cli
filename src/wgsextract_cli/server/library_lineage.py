@@ -10,7 +10,7 @@ from pathlib import Path
 from typing import NamedTuple
 
 from wgsextract_cli.core.alignment.cram_header import read_cram_header
-from wgsextract_cli.core.artifact_facts import header_samples
+from wgsextract_cli.core.artifact_facts import header_samples, read_header
 from wgsextract_cli.core.result_files import fingerprint
 
 from .job_record import Job
@@ -84,9 +84,10 @@ def _identity(
     return None
 
 
-class LegacyCramEvidence(NamedTuple):
+class AlignmentEvidence(NamedTuple):
     identity: LibraryIdentity
     digest: str
+    kind: str
 
 
 class LibraryResult(NamedTuple):
@@ -96,37 +97,43 @@ class LibraryResult(NamedTuple):
     sources: tuple[LibraryIdentity, ...]
     complete_sources: bool
     person_safe: bool
-    legacy_crams: tuple[LegacyCramEvidence, ...]
+    alignments: tuple[AlignmentEvidence, ...]
 
     def with_verified_person_sources(
         self, visible: Collection[LibraryIdentity], resolve: PathResolver
     ) -> "LibraryResult":
         if self.person_safe and not all(
-            evidence.identity in visible and _saved_cram_sample(evidence, resolve)
-            for evidence in self.legacy_crams
+            evidence.identity in visible and _saved_alignment_sample(evidence, resolve)
+            for evidence in self.alignments
         ):
             return self._replace(person_safe=False)
         return self
 
 
 _GENOTYPE_KINDS = {"bam", "cram", "vcf", "bcf"}
-_SAVED_CRAM_HEADER_LIMIT = 2 << 20
+_SAVED_ALIGNMENT_HEADER_LIMIT = 2 << 20
 
 
 @lru_cache(maxsize=256)
-def _verified_cram_sample(path: Path, stamp: tuple[int, ...], digest: str) -> bool:
+def _verified_alignment_sample(
+    path: Path, stamp: tuple[int, ...], digest: str, kind: str
+) -> bool:
     if fingerprint(path) != digest or file_stamp(path.lstat()) != stamp:
         return False
-    header = read_cram_header(path, limit=_SAVED_CRAM_HEADER_LIMIT)
+    header = (
+        read_cram_header(path, limit=_SAVED_ALIGNMENT_HEADER_LIMIT)
+        if kind == "cram"
+        else read_header(path, kind, limit=_SAVED_ALIGNMENT_HEADER_LIMIT)
+    )
     return bool(
         header
-        and len(header_samples(header, "cram", require_complete=True)) == 1
+        and len(header_samples(header, kind, require_complete=True)) == 1
         and file_stamp(path.lstat()) == stamp
     )
 
 
-def _saved_cram_sample(evidence: LegacyCramEvidence, resolve: PathResolver) -> bool:
-    identity, digest = evidence
+def _saved_alignment_sample(evidence: AlignmentEvidence, resolve: PathResolver) -> bool:
+    identity, digest, kind = evidence
     if resolve(identity.path, None) != identity.path:
         return False
     path = Path(identity.path)
@@ -138,7 +145,7 @@ def _saved_cram_sample(evidence: LegacyCramEvidence, resolve: PathResolver) -> b
             or LibraryIdentity.from_stamp(path, stamp) != identity
         ):
             return False
-        return _verified_cram_sample(path, stamp, digest)
+        return _verified_alignment_sample(path, stamp, digest, kind)
     except OSError:
         return False
 
@@ -146,7 +153,7 @@ def _saved_cram_sample(evidence: LegacyCramEvidence, resolve: PathResolver) -> b
 def _single_sample(
     record: Mapping[str, object],
     resolve: PathResolver,
-    legacy_crams: list[LegacyCramEvidence],
+    alignments: list[AlignmentEvidence],
 ) -> bool:
     kind = record.get("kind")
     if not isinstance(kind, str):
@@ -155,31 +162,31 @@ def _single_sample(
         return True
     artifact = record.get("artifact")
     samples = artifact.get("samples") if isinstance(artifact, dict) else None
-    if kind == "cram" and not samples:
-        identity = _identity(record, resolve)
-        digest = record.get("fingerprint")
-        if identity is None or not isinstance(digest, str) or not digest:
-            return False
-        legacy_crams.append(LegacyCramEvidence(identity, digest))
-        return True
-    return (
+    single = (
         isinstance(samples, list)
         and len(samples) == 1
         and isinstance(samples[0], str)
         and bool(samples[0].strip())
     )
+    # Older BAM receipts could record one SM even when another read group had
+    # none. Without a completeness marker, verify their current headers.
+    if (kind == "bam" and single) or (kind == "cram" and not samples):
+        identity = _identity(record, resolve)
+        digest = record.get("fingerprint")
+        if identity is None or not isinstance(digest, str) or not digest:
+            return False
+        alignments.append(AlignmentEvidence(identity, digest, kind))
+        return True
+    return single
 
 
-def _selects_sample(params: Mapping[str, object]) -> bool:
+def _selects_sample(job: Job) -> bool:
+    # For these commands --sample only labels the output read group.
+    if job.op not in {"align", "realign"} and job.params.get("sample"):
+        return True
     return any(
-        params.get(name)
-        for name in (
-            "sample",
-            "samples",
-            "proband_sample",
-            "mother_sample",
-            "father_sample",
-        )
+        job.params.get(name)
+        for name in ("samples", "proband_sample", "mother_sample", "father_sample")
     )
 
 
@@ -191,9 +198,9 @@ def library_results(job: Job, resolve: PathResolver) -> list[LibraryResult]:
     if not isinstance(inputs, list) or not isinstance(outputs, list):
         return []
     resolve = cache(resolve)
-    input_crams: list[LegacyCramEvidence] = []
-    person_inputs = not _selects_sample(job.params) and all(
-        isinstance(record, dict) and _single_sample(record, resolve, input_crams)
+    input_alignments: list[AlignmentEvidence] = []
+    person_inputs = not _selects_sample(job) and all(
+        isinstance(record, dict) and _single_sample(record, resolve, input_alignments)
         for record in inputs
     )
     # Artifact sources name individual inputs or sibling outputs. Join those
@@ -256,8 +263,8 @@ def library_results(job: Job, resolve: PathResolver) -> list[LibraryResult]:
         else:
             sources = default_sources
             complete = len(sources) == len(inputs)
-        legacy_crams = input_crams.copy()
-        person_safe = person_inputs and _single_sample(record, resolve, legacy_crams)
+        alignments = input_alignments.copy()
+        person_safe = person_inputs and _single_sample(record, resolve, alignments)
         results.append(
             LibraryResult(
                 output,
@@ -266,7 +273,7 @@ def library_results(job: Job, resolve: PathResolver) -> list[LibraryResult]:
                 tuple(sorted(s for s in sources if s.path != output.path)),
                 complete and all(source.path != output.path for source in sources),
                 person_safe,
-                tuple(legacy_crams) if person_safe else (),
+                tuple(alignments) if person_safe else (),
             )
         )
     return results
