@@ -14,6 +14,7 @@ export interface RecipeField {
   help?: string;
   control?: "segments" | "select" | "switch" | "checklist" | "ordered" | "suggest";
   choices?: readonly RecipeChoice[];
+  finalExport?: RecipeChoice;
   unset?: string;
   editList?: string;
 }
@@ -24,11 +25,12 @@ export interface Recipe {
   more?: string;
   dryRun?: boolean;
   sourceRoles?: Readonly<Record<string, string>>;
+  wholeRegion?: boolean;
   action: string;
   output: string;
   lesson: string;
   topic?: "files" | "reference" | "variants" | "health" | "ancestry" | "sequencing" | "privacy";
-  summary?: string;
+  summary: string;
   caveat?: string;
 }
 
@@ -48,6 +50,7 @@ const region = field("region", "Region", "Leave blank for the whole input, or en
 const ref = field("ref", "Reference", "Use a matching local FASTA or the reference library.");
 const targetReference = field("ref", "Target reference", "Choose an installed FASTA or browse an allowed folder.");
 const aligner = field("aligner", "Aligner", "Auto chooses a local aligner for the read type and reference.");
+const faster = toggle("fast", "Faster preset", "Switches to bwa-mem3’s faster preset. Its alignments differ from BWA’s.");
 const yScope = segments("y_scope", "Y-chromosome scope", [
   choice("primary", "Primary chromosome"), choice("associated", "Also associated contigs"),
 ], "Associated contigs depend on the verified reference.");
@@ -68,8 +71,8 @@ const chainSteps = [
   choice("vep", "VEP", "Genes, transcripts and predicted consequences."),
   choice("pharmgkb", "PharmGKB", "Published drug-response annotations."),
   choice("regulatory", "Regulatory annotation", "Local regulatory tracks."),
-  choice("gtex", "GTEx", "Tissue-specific expression associations."),
 ];
+const gtexExport = choice("gtex", "Export GTEx associations last", "Writes a separate TSV after the VCF steps.");
 const scoreCaveat = "Population frequency describes observations. Prediction and conservation scores do not establish whether a variant causes disease.";
 const chainOptions = [
   region, field("bed", "BED panel", "Use a local BED file instead of the region field."),
@@ -88,7 +91,16 @@ export const combinedScores: Recipe = {
 };
 
 const recipe = (action: string, output: string, lesson: string, ...rows: Recipe["rows"]): Recipe =>
-  ({ action, output, lesson, rows });
+  ({ action, output, summary: lesson.split(/(?<=\.)\s+(?=[A-Z])/u, 1)[0], lesson, rows });
+
+const pgsTraits = [
+  choice("height", "Height"), choice("cad", "Coronary artery disease"),
+  choice("t2d", "Type 2 diabetes"), choice("ldl-cholesterol", "LDL cholesterol"),
+  choice("triglycerides", "Triglycerides"), choice("stroke", "Stroke"),
+  choice("breast-cancer", "Breast cancer"), choice("prostate-cancer", "Prostate cancer"),
+  choice("lung-cancer", "Lung cancer"), choice("thyroid-cancer", "Thyroid cancer"),
+  choice("bmi", "Body mass index"),
+];
 
 // Layout and explanation only. The live operation remains the authority for accepted values and defaults.
 export const recipes: Readonly<Record<CatalogOperation, Recipe>> = {
@@ -96,21 +108,21 @@ export const recipes: Readonly<Record<CatalogOperation, Recipe>> = {
     action: "Start realign", output: "Realigned BAM or CRAM", topic: "reference", more: "Aligner and resources",
     summary: "Map an aligned genome to a different reference, keeping the original file.",
     lesson: "Realigning once to the build your downstream tools expect lets you use the same coordinates throughout an analysis.",
-    rows: [targetReference, alignmentFormat, aligner, toggle("fast", "Faster preset", "Use the faster bwa-mem3 preset when applicable.")],
+    rows: [targetReference, alignmentFormat, aligner, faster],
   },
   align: {
     action: "Start aligning", output: "Aligned BAM or CRAM", topic: "sequencing", more: "Aligner and resources",
     summary: "Map raw reads to a reference genome. Your FASTQ files stay as they are.",
     lesson: "Use Read 2 for paired-end data. For single-end reads, leave it blank. A matching reference anchors reads to genome coordinates.",
     rows: [targetReference, alignmentFormat, aligner,
-      toggle("fast", "Faster preset", "Use the faster bwa-mem3 preset when applicable."),
+      faster,
       field("sample", "Sample name", "Written to the read group of the new alignment.")],
   },
   "vcf/call": {
     action: "Call variants", output: "Variant calls (VCF)", topic: "variants", more: "Resources",
     summary: "Find differences from the reference in an aligned BAM or CRAM.",
     lesson: "Choose which changes to call. If your lab already provided a suitable VCF, you can annotate that instead of calling variants again.",
-    rows: [{ name: "types", label: "What to call", control: "checklist", choices: [
+    rows: [{ name: "types", label: "What to call", control: "checklist", help: "Choose one or more types of changes to look for.", choices: [
       choice("snp", "SNPs", "Single-letter changes."), choice("indel", "Indels", "Small insertions and deletions."),
       choice("sv", "Structural variants", "Larger changes such as deletions or rearrangements."),
       choice("cnv", "Copy-number changes", "Gains and losses inferred from sequencing evidence."),
@@ -131,11 +143,13 @@ export const recipes: Readonly<Record<CatalogOperation, Recipe>> = {
     summary: "Label variants with genes, transcripts and predicted consequences using Variant Effect Predictor.",
     lesson: "Consequences describe changes to the sequence, not whether they cause disease. The selected engine and build need a matching local cache.",
     rows: [
-      segments("engine", "Engine", [choice("ensembl", "Ensembl VEP"), choice("vep-rs", "vep-rs")]),
+      segments("engine", "Engine", [choice("ensembl", "Ensembl VEP"), choice("vep-rs", "vep-rs")],
+        "Use the engine that matches your installed annotation cache."),
       field("vep_cache", "Local annotation cache", "Check inputs to resolve and validate the cache for the selected engine and assembly."),
       segments("preset", "What to add", [choice("everything", "Everything"), choice("fast", "Fast")],
         "Fast omits some annotations, including population frequencies and HGVS names."),
-      segments("format", "Output", [choice("vcf", "VCF"), choice("tab", "Table"), choice("json", "JSON")]),
+      segments("format", "Output", [choice("vcf", "VCF"), choice("tab", "Table"), choice("json", "JSON")],
+        "Choose VCF for downstream variant tools, or export the annotations as a table or JSON."),
     ],
   },
   "vcf/table": {
@@ -161,7 +175,7 @@ export const recipes: Readonly<Record<CatalogOperation, Recipe>> = {
   "vcf/trio": {
     action: "Analyse the trio", output: "Candidate inheritance findings", topic: "variants",
     summary: "Compare a child’s variants with both parents to find candidate inheritance patterns.",
-    lesson: "Choose each role explicitly. The files need a shared build and enough calls to compare. For a joint VCF, choose the sample names in More options.",
+    lesson: "The files need a shared build and enough calls to compare. For a joint VCF, use the same file for all three roles and name the samples in More options.",
     sourceRoles: { proband: "Child", mother: "Mother", father: "Father" },
     rows: [segments("mode", "Inheritance pattern", [
       choice("denovo", "New in the child"), choice("recessive", "Recessive"),
@@ -172,7 +186,7 @@ export const recipes: Readonly<Record<CatalogOperation, Recipe>> = {
     action: "Run chain", output: "One annotated VCF", topic: "health", title: "Annotation recipe", dryRun: true,
     summary: "Run annotations in order on one VCF, carrying added columns from one step into the next.",
     lesson: "Check that the data for each step are installed. Continue on error and Keep intermediates apply to the entire chain.",
-    rows: [{ name: "annotations", label: "Steps, in order", control: "ordered", choices: chainSteps }, ...chainOptions],
+    rows: [{ name: "annotations", label: "Steps, in order", control: "ordered", choices: chainSteps, finalExport: gtexExport }, ...chainOptions],
   },
   "vcf/acmg": {
     action: "Classify for research", output: "Research classifications", topic: "health",
@@ -201,6 +215,7 @@ export const recipes: Readonly<Record<CatalogOperation, Recipe>> = {
   "vcf/clair3": recipe("Start Clair3", "Small-variant calls (VCF)", "The trained model must match the long-read platform and sequencing chemistry.", "model", region, evidence, "gpu"),
   "vcf/clinvar": {
     ...recipe("Annotate with ClinVar", "ClinVar-annotated VCF", "ClinVar records submitted interpretations. Review the date, evidence and any conflict between submissions.", field("clinvar_file", "Local ClinVar data"), "sample", "annotation_only"),
+    summary: "Add reported ClinVar classifications and supporting evidence to a copy of your VCF.",
     topic: "health", caveat: "Not a diagnosis. ClinVar entries can disagree or be out of date.",
   },
   "vcf/cnv": recipe("Call copy-number changes", "Copy-number calls (VCF)", "Read depth gives evidence for extra or missing copies. The baseline and reference affect the calls.", region, field("ploidy", "Baseline copies"), field("map", "Mappability map")),
@@ -219,7 +234,11 @@ export const recipes: Readonly<Record<CatalogOperation, Recipe>> = {
   "bam/to-ubam": recipe("Make unaligned BAM", "Unaligned BAM", "An unaligned BAM stores reads and qualities without their mapping coordinates.", "r1", "r2", "sample", "library", "platform"),
   "bam/unalign": recipe("Extract FASTQ", "FASTQ reads", "FASTQ stores reads and qualities rather than coordinates. Choose a subset only if you do not need all reads.", "se", region, "gene"),
   "info/coverage-sample": recipe("Estimate coverage", "Sampled coverage estimate", "Sampled windows give a quick estimate and can miss local gaps. Use detailed coverage for an interval-level view.", region, tableFormat),
-  "info/calculate-coverage": recipe("Calculate coverage", "Coverage table", "Depth counts reads supporting positions; breadth measures how much of a target is covered.", region, "by", "min_depth", tableFormat),
+  "info/calculate-coverage": {
+    ...recipe("Calculate coverage", "Coverage table", "Depth counts reads supporting positions; breadth measures how much of a target is covered.",
+      "with_bins", region, "by", field("min_depth", "Depth threshold for targets", "Flag targets whose average coverage is below this many reads."), tableFormat),
+    summary: "Measure how deeply and how evenly reads cover the genome or a set of targets.",
+  },
   "raw/to-fasta": recipe("Encode diploid FASTA", "Diploid consensus FASTA", "The diploid encoding retains both alleles where represented. It is not a standard phased assembly.", "output", region, "sample", "uncalled", "compress"),
   "raw/from-fasta": recipe("Decode diploid FASTA", "Variant calls (VCF)", "Decode a compatible diploid FASTA against its reference, retaining no-call information where requested.", "input", "output", "sample", "emit_nocall_blocks"),
   info: recipe("Inspect file", "Alignment file facts", "Header facts can identify a reference but do not by themselves prove the whole file is intact.", "detailed", "cache"),
@@ -230,12 +249,14 @@ export const recipes: Readonly<Record<CatalogOperation, Recipe>> = {
   "vcf/freebayes": recipe("Call with FreeBayes", "Small-variant calls (VCF)", "FreeBayes infers variants from read-supported haplotypes. Different callers can disagree.", region, "qc_min_depth"),
   "vcf/gatk": recipe("Call with GATK", "Small-variant calls (VCF)", "HaplotypeCaller assembles candidate haplotypes from reads. Select a gVCF if downstream joint calling needs reference evidence.", region, evidence, "scatter", "gpu"),
   "info/gene": recipe("Look up gene", "Gene summary", "A gene page can summarize local coverage and calls. Missing information is not a negative finding.", "gene", "build", "sample", "export"),
-  "vcf/impute": recipe("Impute genotypes", "Imputed variants", "Imputed genotypes are inferred from a reference panel rather than directly observed.", "chromosomes", "sample", "min_gp", "min_info"),
+  "vcf/impute": recipe("Impute genotypes", "Imputed variants", "Imputed genotypes are inferred from a reference panel rather than directly observed.",
+    field("input", "Aligned reads"), field("vcf_input", "Genotype VCF"), "chromosomes", "sample", "min_gp", "min_info"),
   "bam/merge": recipe("Merge alignments", "Merged alignment", "Merge compatible read files aligned to the same reference. Preserve read groups so downstream tools can distinguish sources.", "output", toggle("cram", "Write CRAM"), "attach_rg", "sample"),
   "vcf/merge": recipe("Merge variant calls", "Merged VCF", "Match reference coordinates first. Missing calls can remain missing even when both files cover the region.", field("extra_vcf", "Other variant files"), "sample", "output"),
   "methylation/pileup": recipe("Summarize methylation", "Methylation table", "Requires reads with modification evidence. The result describes signal at covered sites, not a diagnosis.", region,
     segments("context", "Target cytosines", [choice("cpg", "CpG sites"), choice("all", "All cytosines")]), "hydroxymethyl", "combine_strands", tableFormat),
-  microarray: recipe("Make DNA-test files", "Selected DNA-test exports", "DNA-test exports retain only the markers represented by the chosen format. Review the saved file before sharing it anywhere.",
+  microarray: {
+    ...recipe("Make DNA-test files", "Selected DNA-test exports", "DNA-test exports retain only the markers represented by the chosen format. Review the saved file before sharing it anywhere.",
     { name: "formats", label: "Which files?", control: "checklist", editList: "Other format IDs",
       help: "These files are written locally. WGS Extract does not upload them to these services.",
       choices: [
@@ -243,6 +264,8 @@ export const recipes: Readonly<Record<CatalogOperation, Recipe>> = {
         ...chips.map(({ value, name }) => choice(value, name)),
         choice("aadr_1240k", "AADR 1240K (research)", "Research panel in PLINK and EIGENSTRAT formats."),
       ] }, "strand_ambiguous", "min_gq", "min_dp", "call_reasons", tableFormat),
+    summary: "Export selected markers in formats used by DNA-test services, without uploading them.",
+  },
   "lineage/mt-haplogroup": recipe("Find mtDNA haplogroup", "Maternal haplogroup evidence", "Mitochondrial DNA traces one maternal line. Low coverage or ambiguous markers can limit the result.", "tree", "sample", "contamination"),
   "extract/mito-fasta": recipe("Make mitochondrial FASTA", "Mitochondrial FASTA", "A mitochondrial consensus represents usable base evidence; consult coverage for uncertain positions."),
   "extract/mito-vcf": recipe("Call mitochondrial variants", "Mitochondrial VCF", "Mitochondrial calls cover one genome compartment, not the rest of the chromosomes."),
@@ -252,14 +275,25 @@ export const recipes: Readonly<Record<CatalogOperation, Recipe>> = {
   "panel/audit": recipe("Audit research panel", "Research panel audit", "The audit describes what the available evidence can assess. It is not clinical screening.", "panel", "gvcf", "build", "sample", "research_panel", tableFormat),
   "panel/bed": recipe("Build panel BED", "Gene-panel BED", "BED intervals depend on the selected reference build and any chosen padding.", "genes", "gene_file", "panel", "presets", "build", "pad_kb"),
   "pet-align": recipe("Align pet reads", "Dog or cat alignment", "Use the species-matched reference; human coordinates do not apply.", "species", "r1", "r2", alignmentFormat),
-  "score/pgs": recipe("Calculate scores", "Polygenic score results", "Interpret a score only in the population and method context in which it was validated. It is not a diagnosis.", "build", "pgs_ids", "scoring_file", "sample", "min_match"),
+  "score/pgs": {
+    ...recipe("Calculate scores", "Polygenic score results", "Interpret a score only in the population and method context in which it was validated. It is not a diagnosis.",
+      { name: "trait", label: "Trait", control: "select", unset: "Choose a curated trait", choices: pgsTraits,
+        help: "Choose from the built-in list. This does not check whether its weights are cached." },
+      "pgs_id", "scoring_file", "build", "sample", "min_match"),
+    summary: "Calculate a research score from selected variants and a scoring file for the same reference build.",
+    caveat: "This tool stays offline. A Catalog score needs weights already cached for the selected build, or you can choose a local scoring file.",
+  },
   "vcf/pharmcat": recipe("Run PharmCAT", "Drug-response research report", "Drug-response annotations depend on covered alleles and the interpretation source. Do not use this report to change medication.", "sample", "alignment", "outside_call"),
   "vcf/pharmgkb": recipe("Annotate drug response", "Drug-response annotations", "Published associations are evidence links, not instructions about medication.", field("pharmgkb_file", "Local PharmGKB data")),
   "vcf/phase": recipe("Phase variants", "Phased VCF and optional tagged reads", "Phasing groups variants observed on the same chromosome; gaps in supporting reads can split blocks.", "vcf_input", "sample", "phaser", region, "haplotag"),
   "qc/fastqc": recipe("Run FastQC", "Read-quality report", "FastQC flags patterns to inspect; a warning is not automatically a sequencing failure.", "r2", "multiqc"),
   "qc/fastp": recipe("Run fastp", "Read-quality and processing results", "Use the read pair from the same sequencing run. Check the report before using the processed reads.", "r1", "r2"),
   "extract/bam-subset": recipe("Make read subset", "Smaller alignment", "A random subset is useful for quick trials. Reduced evidence can change coverage and variant calls.", field("fraction", "Fraction to keep"), region, "gene"),
-  "extract/custom": recipe("Extract region", "Regional alignment", "Use coordinates on the source reference or a gene name resolved for that build.", region, "gene"),
+  "extract/custom": {
+    ...recipe("Extract region", "Regional alignment", "Use coordinates on the source reference or a gene name resolved for that build.",
+      field("region", "Region", "Choose chromosomes, a gene, or coordinates on the source reference."), "gene"),
+    wholeRegion: false,
+  },
   "qc/relate": recipe("Compare samples", "Relatedness estimates", "Genetic relatedness estimates are not proof of an exact family relationship. Review coverage and overlap.", "sites", "ped", "ancestry", tableFormat),
   "repair/ftdna-bam": recipe("Repair a copy", "Repaired alignment", "Repair the known FamilyTreeDNA file issue in a new copy. Keep the original for comparison.", "output"),
   "repair/ftdna-vcf": recipe("Repair a copy", "Repaired VCF", "Repair the known FamilyTreeDNA file issue without replacing the input.", "output"),
@@ -285,7 +319,8 @@ export const recipes: Readonly<Record<CatalogOperation, Recipe>> = {
   "extract/ydna-bam": recipe("Extract Y reads", "Y-chromosome alignment", "Y-chromosome coverage and reference choice affect the usefulness of the extract.", yScope, "poz"),
   "extract/ydna-vcf": recipe("Call Y variants", "Y-chromosome VCF", "This calls variants supported by the Y reads, not a haplogroup by itself.", yScope, "ybrowse"),
   "lineage/y-haplogroup": recipe("Find Y haplogroup", "Paternal haplogroup evidence", "Y markers trace one paternal line. Tree version and missing markers affect the resolution.", "tree", "build", "sample", "min_reads"),
-  "lineage/y-str": recipe("Read Y-STR markers", "Y-STR marker results", "The panel identifies which markers were attempted. Do not treat incomplete calls as a complete profile.", "panel", "build", "min_reads", "min_fraction"),
+  "lineage/y-str": recipe("Read Y-STR markers", "Y-STR marker results", "The panel identifies which markers were attempted. Do not treat incomplete calls as a complete profile.",
+    field("input", "Alignment", "Choose a BAM or CRAM to read the markers from."), "panel", "build", "min_reads", "min_fraction"),
   "vcf/gnomad": recipe("Annotate gnomAD", "VCF with population frequencies", scoreCaveat, "gnomad_file", "max_af", "sample"),
   "vcf/revel": recipe("Annotate REVEL", "VCF with REVEL predictions", scoreCaveat, "revel_file", "min_score"),
   "vcf/alphamissense": recipe("Annotate AlphaMissense", "VCF with AlphaMissense predictions", scoreCaveat, "am_file", "min_score"),

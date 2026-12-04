@@ -11,6 +11,8 @@
     disabled: boolean; update: (name: string, value: Draft) => void;
   } = $props();
   const people = $derived(libraryChoices(library, null));
+  const childVcf = $derived(typeof drafts.proband === "string" && /\.(?:bcf|vcf(?:\.(?:gz|bgz))?)$/i.test(drafts.proband) ? drafts.proband : "");
+  const sameVcf = $derived(Boolean(childVcf && drafts.mother === childVcf && drafts.father === childVcf));
 </script>
 
 <section class="sheet trio" aria-label="Family members">
@@ -41,7 +43,16 @@
       </details>
     {/if}
   {/each}
-  <p>For a joint VCF, choose the file and sample names in More options instead. Check inputs to validate the build and sample evidence.</p>
+  {#if childVcf && !sameVcf}
+    <button class="tool-button joint" type="button" {disabled} onclick={() => {
+      update("mother", childVcf);
+      update("father", childVcf);
+      update("proband_sample", "");
+      update("mother_sample", "");
+      update("father_sample", "");
+    }}>Use child’s VCF for all three</button>
+  {/if}
+  <p>Use three variant files or three alignments. For a joint VCF, choose the same file for all three roles and enter each person’s distinct sample name in More options.</p>
 </section>
 
 <style>
@@ -52,4 +63,5 @@
   details { margin: 2px 0 6px; border-bottom: 1px solid var(--c-border); padding-bottom: 6px; }
   summary { color: var(--c-text-2); cursor: pointer; font-size: 13px; }
   p { color: var(--c-text-3); font-size: 13px; margin: 8px 0 0; }
+  .joint { margin-top: 6px; }
 </style>

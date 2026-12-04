@@ -122,6 +122,9 @@ jobs:
       - name: Test the new UI against the mock server
         run: npm --prefix next run test:browser
 
+      - name: Check Tools recipes against this checkout's CLI
+        run: npm --prefix next run test:tools -- python3
+
   test:
     if: ${{ github.event.pull_request.draft != true }}
     name: GUI test (${{ matrix.os }})

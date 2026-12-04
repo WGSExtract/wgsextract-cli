@@ -6,7 +6,7 @@
   import ArtifactReader from "./ArtifactReader.svelte";
   import { formatValue, humanKey } from "./result-values.ts";
 
-  let { id, op, reader = false }: { id: string; op: string; reader?: boolean } = $props();
+  let { id, op, reader = false, dryRun = false }: { id: string; op: string; reader?: boolean; dryRun?: boolean } = $props();
   let job = $state<Awaited<ReturnType<typeof lookupJob>>>();
   let loadState = $state<"loading" | "failure" | "ready">("loading");
   const scope = new AbortController();
@@ -36,8 +36,8 @@
   });
 </script>
 
-<section class="sheet tool-receipt" aria-label="Job receipt">
-  <h3>{job?.status === "succeeded" ? "Result saved" : "Job receipt"}</h3>
+<section class="sheet tool-receipt" aria-label={dryRun ? "Dry-run receipt" : "Job receipt"}>
+  <h3>{dryRun ? "Dry run" : job?.status === "succeeded" ? "Result saved" : "Job receipt"}</h3>
   {#if loadState === "loading"}
     <p role="status">Reading job status…</p>
   {:else if loadState === "failure"}
@@ -46,7 +46,7 @@
   {:else if job}
     <p role="status">{humanKey(job.status)}{#if job.error?.message} · {job.error.message}{/if}</p>
   {/if}
-  <a class="primary" href={`#jobs/${encodeURIComponent(id)}`}>View job <ArrowRight size={16} aria-hidden="true" /></a>
+  <a class="primary" href={`#jobs/${encodeURIComponent(id)}`}>{dryRun ? "View dry run" : "View job"} <ArrowRight size={16} aria-hidden="true" /></a>
   {#if reader && job?.status === "succeeded"}
     {#if resultKind === "variants" || resultKind === "report"}
       <ArtifactReader {id} kind={resultKind} />

@@ -10,6 +10,7 @@
     "lint": "eslint .",
     "typecheck": "svelte-check --tsconfig tsconfig.json",
     "test": "node --disable-warning=ExperimentalWarning --experimental-strip-types --test tests/*.test.*",
+    "test:tools": "node --experimental-strip-types tests/tool-recipes-live.mjs",
     "test:browser": "node --test --test-concurrency=1 \"tests/*.browser.mjs\"",
     "test:browser:webkit": "node --import ./tests/use-webkit.mjs --test --test-concurrency=1 \"tests/*.browser.mjs\""
   },

@@ -12,6 +12,8 @@
   const defaultValue = $derived(typeof field.schema.default === "string" ? field.schema.default : "");
   const selected = $derived(typeof value === "string" ? value || defaultValue : defaultValue);
   const list = $derived(listValue(field, value));
+  const steps = $derived(list.values.filter((value) => value !== presentation.finalExport?.value));
+  const exportSelected = $derived(Boolean(presentation.finalExport && list.values.includes(presentation.finalExport.value)));
   const unused = $derived(choices.filter(({ value }) => !list.values.includes(value)));
   let addition = $state("");
 
@@ -20,9 +22,14 @@
   }
 
   function move(index: number, offset: number) {
-    const values = [...list.values];
+    const values = [...steps];
     [values[index], values[index + offset]] = [values[index + offset], values[index]];
-    setList(values);
+    setSteps(values);
+  }
+
+  function setSteps(values: string[], includeExport = exportSelected) {
+    const exportValue = presentation.finalExport?.value;
+    setList(includeExport && exportValue ? [...values, exportValue] : values);
   }
 </script>
 
@@ -77,17 +84,19 @@
 {:else if presentation.control === "ordered"}
   <div class="recipe-sequence" role="group" aria-labelledby={`${id}-label`} aria-describedby={description}>
     <ol>
-      {#each list.values as step, index (step)}
+      {#each steps as step, index (step)}
         {@const display = choices.find(({ value }) => value === step)}
         <li>
-          <div class="step-copy"><strong>{display?.label ?? step}</strong>{#if display?.help}<small>{display.help}</small>{/if}</div>
-          <div class="step-actions">
-            <button type="button" class="tool-button" disabled={disabled || index === 0}
-              aria-label={`Move ${display?.label ?? step} earlier`} onclick={() => move(index, -1)}><ArrowUp size={14} /></button>
-            <button type="button" class="tool-button" disabled={disabled || index === list.values.length - 1}
-              aria-label={`Move ${display?.label ?? step} later`} onclick={() => move(index, 1)}><ArrowDown size={14} /></button>
-            <button type="button" class="tool-button" {disabled} aria-label={`Remove ${display?.label ?? step}`}
-              onclick={() => setList(list.values.filter((value) => value !== step))}><X size={14} /></button>
+          <div class="step">
+            <div class="step-copy"><strong>{display?.label ?? step}</strong>{#if display?.help}<small>{display.help}</small>{/if}</div>
+            <div class="step-actions">
+              <button type="button" class="tool-button" disabled={disabled || index === 0}
+                aria-label={`Move ${display?.label ?? step} earlier`} onclick={() => move(index, -1)}><ArrowUp size={14} /></button>
+              <button type="button" class="tool-button" disabled={disabled || index === steps.length - 1}
+                aria-label={`Move ${display?.label ?? step} later`} onclick={() => move(index, 1)}><ArrowDown size={14} /></button>
+              <button type="button" class="tool-button" {disabled} aria-label={`Remove ${display?.label ?? step}`}
+                onclick={() => setSteps(steps.filter((value) => value !== step))}><X size={14} /></button>
+            </div>
           </div>
         </li>
       {/each}
@@ -99,9 +108,16 @@
         {#each unused as item (item.value)}<option value={item.value}>{item.label}</option>{/each}
       </select>
       <button type="button" class="tool-button" disabled={disabled || !addition} onclick={() => {
-        setList([...list.values, addition]); addition = "";
+        setSteps([...steps, addition]); addition = "";
       }}><Plus size={14} aria-hidden="true" /> Add step</button>
     </div>
+    {#if presentation.finalExport}
+      <label class="final-export">
+        <input type="checkbox" {disabled} checked={exportSelected}
+          onchange={(event) => setSteps(steps, event.currentTarget.checked)} />
+        <span><strong>{presentation.finalExport.label}</strong><small>{presentation.finalExport.help}</small></span>
+      </label>
+    {/if}
   </div>
 {/if}
 
@@ -125,8 +141,11 @@
   ol { margin: 0 0 8px; padding-inline-start: 24px; }
   li { padding: 5px 0; }
   li::marker { color: var(--c-text-3); font-variant-numeric: tabular-nums; }
-  .step-copy, .step-actions { display: inline-flex; flex-wrap: wrap; gap: 4px; align-items: center; }
-  .step-copy { flex-direction: column; align-items: start; margin-inline-end: 6px; }
-  li .step-actions { vertical-align: middle; }
+  .step { display: grid; grid-template-columns: minmax(0, 1fr) max-content; gap: 8px; align-items: center; }
+  .step-actions { display: flex; flex-wrap: wrap; gap: 4px; align-items: center; }
+  .step-copy { min-width: 0; overflow-wrap: anywhere; }
+  li .step-actions { flex-wrap: nowrap; }
   li .step-actions button { min-height: 26px; padding: 2px 5px; }
+  .final-export { display: flex; align-items: start; gap: 8px; margin-top: 12px; }
+  .final-export input { margin-top: 4px; accent-color: var(--c-primary); }
 </style>

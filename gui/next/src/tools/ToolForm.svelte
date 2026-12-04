@@ -10,7 +10,7 @@
   import { bytes, duration } from "./estimates.ts";
   import type { Library } from "../library.ts";
   import { collectParams, fieldType, incompatibleInputs, type Draft, type Params } from "./schema.ts";
-  import { recipeErrors, recipeFor, resolveRows, scoresOp, type PresentedField } from "./recipes.ts";
+  import { recipeErrors, recipeFor, regionErrors, resolveRows, scoresOp, trioErrors, type PresentedField, type RegionMode } from "./recipes.ts";
   import { referenceText } from "../references/strings.ts";
   import TrioSources from "./TrioSources.svelte";
   import RegionChoice from "./RegionChoice.svelte";
@@ -34,6 +34,8 @@
   let pendingParams = $state<Params>();
   let canReplay = $state(false);
   let job = $state("");
+  let dryRunJob = $state("");
+  let selectedRegion = $state<RegionMode>();
   let sourceEditing = $state<boolean>();
   let sourceToggle = $state<HTMLButtonElement>();
   let initialized = false;
@@ -64,9 +66,16 @@
   const selectedPerson = $derived(library?.people.find(({ id }) => id === person));
   const resultHref = $derived(readerHref(op, job));
   const action = $derived(recipe?.action ?? "Start");
-  const regionGene = $derived(rows.some((field) => field.name === "region" && !field.advanced && !field.required && !errors.region
-    && fieldType(field.schema) === "string")
-    && rows.some((field) => field.name === "gene" && !field.required && !errors.gene && fieldType(field.schema) === "string"));
+  const regionChooser = $derived(rows.some((field) => field.name === "region" && !field.advanced && !field.required
+    && fieldType(field.schema) === "string"));
+  const regionGene = $derived(regionChooser && rows.some((field) => field.name === "gene" && !field.advanced
+    && !field.required && fieldType(field.schema) === "string"));
+  const allowWhole = $derived(recipe?.wholeRegion !== false);
+  const regionMode = $derived(selectedRegion ?? (drafts.gene && regionGene ? "gene"
+    : drafts.region || !allowWhole ? "coordinates" : "whole"));
+  const sharedTrio = $derived(trio.length && typeof drafts.proband === "string" && drafts.proband
+    && (drafts.proband === drafts.mother || drafts.proband === drafts.father
+      || (drafts.mother && drafts.mother === drafts.father)));
   const essentials = $derived(rows.filter((field) => !field.advanced && !sourceFields.has(field.name)
     && (!regionGene || field.name !== "gene")));
   const advanced = $derived(rows.filter((field) => field.advanced && !sourceFields.has(field.name)));
@@ -132,13 +141,25 @@
   }
 
   function update(name: string, value: Draft) {
+    if (recipe?.sourceRoles && Object.hasOwn(recipe.sourceRoles, name) && drafts[name] !== value) {
+      const sampleField = `${name}_sample`;
+      drafts[sampleField] = "";
+      delete errors[sampleField];
+    }
+    if (op === "vcf/chain-annotate" && name === "annotations" && typeof value === "string"
+      && !value.split(",").includes("gtex") && drafts.pairs) {
+      drafts.pairs = "";
+      delete errors.pairs;
+    }
     if (op === "align" && name === "r1" && drafts.r1 && drafts.r1 !== value && drafts.r2) {
       drafts.r2 = "";
       delete errors.r2;
       inputNotice = "Read 2 was cleared when you changed Read 1. Choose the matching mate if these reads are paired.";
     }
     if (operation && (value === true || (typeof value === "string" && value.trim()))) {
-      const incompatible = incompatibleInputs(operation.params, name);
+      const scoreSources = ["trait", "pgs_id", "pgs_ids", "scoring_file"];
+      const incompatible = op === "score/pgs" && scoreSources.includes(name)
+        ? scoreSources.filter((field) => field !== name) : incompatibleInputs(operation.params, name);
       if (incompatible.length) {
         const cleared = incompatible.flatMap((name) => {
           const field = rows.find((row) => row.name === name);
@@ -156,10 +177,24 @@
     }
     drafts[name] = value;
     delete errors[name];
+    invalidateCheck();
+  }
+
+  function invalidateCheck() {
     checked = undefined;
     plan = undefined;
     message = "";
     job = "";
+  }
+
+  function chooseRegion(mode: RegionMode) {
+    if (mode === regionMode) return;
+    selectedRegion = mode;
+    if (mode === "whole" || mode === "gene") drafts.region = "";
+    if (regionGene && mode !== "gene") drafts.gene = "";
+    delete errors.region;
+    delete errors.gene;
+    invalidateCheck();
   }
 
   async function preflight(event: SubmitEvent) {
@@ -171,7 +206,9 @@
     if (Object.hasOwn(operation.params.properties, "download")) validated.params.download = false;
     if (op === "vcf/acmg" && operation.params.properties.site_data?.enum?.includes("library")
       && validated.params.site_data !== "auto") validated.params.site_data = "library";
-    errors = { ...validated.errors, ...recipeErrors(op, slug, operation.params, drafts) };
+    errors = { ...validated.errors, ...recipeErrors(op, slug, operation.params, drafts),
+      ...(regionChooser ? regionErrors(regionMode, drafts) : {}),
+      ...(trio.length === 3 ? trioErrors(drafts) : {}) };
     plan = undefined;
     checked = undefined;
     message = "";
@@ -200,7 +237,7 @@
     phase = "recovering";
     canReplay = false;
     try {
-      submitted((await lookupJob(pending)).id);
+      submitted((await lookupJob(pending)).id, pendingParams?.dry_run === true);
       pending = "";
       pendingParams = undefined;
       message = "";
@@ -217,7 +254,7 @@
     phase = "starting";
     canReplay = false;
     try {
-      submitted((await start(op, pendingParams, pending)).id);
+      submitted((await start(op, pendingParams, pending)).id, pendingParams.dry_run === true);
       pending = "";
       pendingParams = undefined;
       message = "";
@@ -232,12 +269,14 @@
     const params = dryRun ? { ...checked, dry_run: true } : checked;
     phase = "starting";
     message = "";
-    try { submitted((await start(op, params, id)).id); }
+    try { submitted((await start(op, params, id)).id, params.dry_run === true); }
     catch (error) {
       if (error instanceof ApiError && error.status < 500 && error.code !== "job_id_in_use") {
         message = error.message;
-        checked = undefined;
-        plan = undefined;
+        if (params.dry_run !== true) {
+          checked = undefined;
+          plan = undefined;
+        }
       } else {
         pending = id;
         pendingParams = params;
@@ -246,8 +285,9 @@
     } finally { phase = "idle"; }
   }
 
-  function submitted(id: string) {
-    job = id;
+  function submitted(id: string, dryRun: boolean) {
+    if (dryRun) dryRunJob = id;
+    else job = id;
     onSubmitted?.(id);
   }
 
@@ -263,7 +303,7 @@
 {:else if !operation}
   <p role="status">Loading tool options…</p>
 {:else}
-  <p class="summary">{recipe?.summary ?? operation.summary}</p>
+  <p class="summary">{recipe?.summary ?? "Configure the options supported by this server."}</p>
   {#if recipe}
     <details class="tool-disclosure">
       <summary><ChevronRight size={16} aria-hidden="true" /> What is this for?</summary>
@@ -356,11 +396,12 @@
           </div>
         {/if}
         {#each essentials as field (field.name)}
-          {#if field.name === "region" && !field.required && !errors.region && fieldType(field.schema) === "string"}
+          {#if field.name === "region" && regionChooser}
             <div class="region-row">
-              <div><strong id="tool-field-region-label">Region</strong><small id="tool-field-region-help">{field.schema["x-ui-help"] ?? field.schema.description}</small></div>
+              <div><strong id="tool-field-region-label">Region</strong><small id="tool-field-region-help">{field.presentation?.help ?? "Choose which part of the genome to use."}</small></div>
               <RegionChoice id="tool-field-region" description="tool-field-region-help" region={drafts.region}
-                gene={regionGene ? drafts.gene ?? "" : undefined} chromosomes disabled={busy} {update} />
+                gene={regionGene ? drafts.gene ?? "" : undefined} mode={regionMode} {allowWhole} error={errors[regionMode === "gene" ? "gene" : "region"]}
+                choose={chooseRegion} disabled={busy} {update} />
             </div>
           {:else}
             {@render control(field)}
@@ -372,7 +413,7 @@
       <p class="offline">{referenceText.toolOffline} <a href="#references">{referenceText.manage}</a></p>
     {/if}
     {#if advanced.length}
-      <details class="tool-disclosure" open={advanced.some((field) => errors[field.name]) || undefined}>
+      <details class="tool-disclosure" open={Boolean(sharedTrio) || advanced.some((field) => errors[field.name]) || undefined}>
         <summary><ChevronRight size={16} aria-hidden="true" /> {recipe?.more ?? "More options"}</summary>
         <div class="sheet settings">{#each advanced as field (field.name)}{@render control(field)}{/each}</div>
       </details>
@@ -407,6 +448,7 @@
       </div>
     </div>
   </form>
+  {#if dryRunJob}{#key dryRunJob}<JobReceipt id={dryRunJob} {op} dryRun />{/key}{/if}
   {#if job}<JobReceipt id={job} {op} />{/if}
 {/if}
 

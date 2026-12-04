@@ -93,7 +93,7 @@ test("#2062: directory parameters use the allowed folder picker, even for refere
     } : { entries: [folder] } });
   });
   for (const [slug, op, field, label] of [
-    ["batch-file", "analyze/batch-gen", "directory", "Directory"],
+    ["batch-file", "analyze/batch-gen", "directory", "Sample folder"],
     ["callability", "vcf/callability", "ref", "Reference library"],
   ]) {
     await page.route(`**/v1/ops/${op}`, (route) => route.fulfill({ json: { op, params: {
@@ -220,7 +220,7 @@ test("#2074: switching an exclusive option leaves other groups intact", { timeou
     },
   } }));
   await page.goto(`${url}/next/#tools/y-haplogroup`);
-  const named = page.getByRole("textbox", { name: "Named tree" });
+  const named = page.getByRole("textbox", { name: "Reference tree" });
   const tree = page.getByRole("textbox", { name: "Tree file" });
   const callsOnly = page.getByRole("combobox", { name: "Use calls only" });
   await named.fill("yfull");
@@ -233,6 +233,113 @@ test("#2074: switching an exclusive option leaves other groups intact", { timeou
   assert.equal(await callsOnly.inputValue(), "");
   assert.equal(await tree.inputValue(), "/fixture/custom.json");
   await page.getByText(/Cleared Use calls only.*Assume reference/).waitFor();
+});
+
+test("#2089: a restricted region invalidates the previous check and cannot run empty", { timeout: 45_000 }, async (t) => {
+  const url = await startPreview(t);
+  const page = await (await openBrowser(t)).newPage();
+  const button = (name) => page.getByRole("button", { name, exact: true });
+  for (const [op, parameters] of [
+    ["vcf/deepvariant", { input: { type: "string", format: "path" }, region: { type: "string" } }],
+    ["extract/custom", { input: { type: "string", format: "path" }, region: { type: "string" }, gene: { type: "string" } }],
+  ]) {
+    await page.route(`**/v1/ops/${op}`, (route) => route.fulfill({ json: { op, params: {
+      required: ["input"], properties: parameters,
+    } } }));
+  }
+  await page.route("**/v1/estimate", (route) => route.fulfill({ json: { ready: true, diagnostics: [], steps: [], uncertainty: [] } }));
+  await page.goto(`${url}/next/#tools/deepvariant`);
+  await page.getByRole("textbox", { name: "Input file" }).fill("/fixture/reads.bam");
+  await button("Check inputs").click();
+  await page.getByText(/Preflight checks passed/).waitFor();
+  assert.equal(await button("Start DeepVariant").isEnabled(), true);
+  await button("Chromosomes").click();
+  assert.equal(await button("Start DeepVariant").isDisabled(), true);
+  await button("Check inputs").click();
+  await page.getByText("Enter at least one chromosome.").waitFor();
+  await page.getByRole("textbox", { name: "Chromosome names" }).fill("chr22");
+  await button("Check inputs").click();
+  await page.getByText(/Preflight checks passed/).waitFor();
+  await button("Type it").click();
+  assert.equal(await button("Start DeepVariant").isDisabled(), true);
+
+  await page.goto(`${url}/next/#tools/region`);
+  await button("A gene").click();
+  assert.equal(await button("Whole genome").count(), 0);
+  await button("Check inputs").click();
+  await page.getByText("Enter a gene symbol.").waitFor();
+});
+
+test("#2089: GTEx stays last and a dry run still lets the user start the real chain", { timeout: 45_000 }, async (t) => {
+  const url = await startPreview(t);
+  const page = await (await openBrowser(t)).newPage();
+  const button = (name) => page.getByRole("button", { name, exact: true });
+  const op = "vcf/chain-annotate";
+  await page.route(`**/v1/ops/${op}`, (route) => route.request().method() === "GET"
+    ? route.fulfill({ json: { op, params: { properties: {
+      vcf_input: { type: "string", format: "path" },
+      annotations: { type: "string", default: "clinvar,revel" },
+      dry_run: { type: "boolean", default: false },
+    } } } })
+    : route.fulfill({ json: { id: route.request().postDataJSON().dry_run ? "dry-fixture" : "run-fixture" } }));
+  await page.route("**/v1/jobs/*", (route) => route.fulfill({ json: {
+    id: new URL(route.request().url()).pathname.split("/").at(-1), op, status: "succeeded",
+  } }));
+  await page.route("**/v1/estimate", (route) => route.fulfill({ json: { ready: true, diagnostics: [], steps: [], uncertainty: [] } }));
+  await page.goto(`${url}/next/#tools/annotation-chain`);
+  await page.getByRole("textbox", { name: "Variant file" }).fill("/fixture/calls.vcf.gz");
+  await page.getByRole("checkbox", { name: /Export GTEx associations last/ }).check();
+  await button("Move REVEL earlier").click();
+  assert.equal(await page.getByRole("button", { name: /Move GTEx/ }).count(), 0);
+  await button("Check inputs").click();
+  await page.getByText(/Preflight checks passed/).waitFor();
+  const submission = () => page.waitForRequest((request) => request.url().endsWith(`/v1/ops/${op}`) && request.method() === "POST");
+  const dryRun = submission();
+  await button("Dry run").click();
+  const dryParams = (await dryRun).postDataJSON();
+  assert.equal(dryParams.dry_run, true);
+  assert.equal(dryParams.annotations, "revel,clinvar,gtex");
+  await page.getByRole("link", { name: "View dry run" }).waitFor();
+  assert.equal(await button("Check again").isEnabled(), true);
+  const realRun = submission();
+  await button("Run chain").click();
+  assert.notEqual((await realRun).postDataJSON().dry_run, true);
+  await page.getByRole("link", { name: "View job", exact: true }).waitFor();
+});
+
+test("#2089: a joint trio VCF keeps all three explicit roles and requires distinct sample names", { timeout: 45_000 }, async (t) => {
+  const url = await startPreview(t);
+  const page = await (await openBrowser(t)).newPage();
+  const vcf = "/fixture/family.vcf.gz";
+  const file = { type: "string", format: "path" };
+  await page.route("**/v1/library", (route) => route.fulfill({ json: {
+    people: [{ id: "family", name: "Family", files: [
+      { id: "joint", name: "family.vcf.gz", kind: "VCF", location: vcf, size_bytes: 4096, status: "ready" },
+    ] }], unassigned: [],
+  } }));
+  await page.route("**/v1/ops/vcf/trio", (route) => route.fulfill({ json: { op: "vcf/trio", params: { properties: {
+    proband: file, mother: file, father: file,
+    proband_sample: { type: "string" }, mother_sample: { type: "string" }, father_sample: { type: "string" },
+  } } } }));
+  await page.route("**/v1/estimate", (route) => route.fulfill({ json: { ready: true, diagnostics: [], steps: [], uncertainty: [] } }));
+  await page.goto(`${url}/next/#tools/trio`);
+  await page.getByRole("combobox", { name: "Child", exact: true }).selectOption("joint");
+  await page.getByRole("button", { name: "Use child’s VCF for all three" }).click();
+  assert.equal(await page.getByRole("combobox", { name: "Mother", exact: true }).inputValue(), "joint");
+  assert.equal(await page.getByRole("combobox", { name: "Father", exact: true }).inputValue(), "joint");
+  const check = page.getByRole("button", { name: "Check inputs", exact: true });
+  await check.click();
+  await page.getByText(/Enter the mother’s name as it appears/).waitFor();
+  for (const [role, name] of [["Child", "young"], ["Mother", "adult-a"], ["Father", "young"]])
+    await page.getByRole("textbox", { name: `${role}’s VCF sample` }).fill(name);
+  await check.click();
+  await page.getByText("Choose a different VCF sample for each role.").first().waitFor();
+  await page.getByRole("textbox", { name: "Father’s VCF sample" }).fill("adult-b");
+  const request = page.waitForRequest((request) => request.url().endsWith("/v1/estimate") && request.method() === "POST");
+  await check.click();
+  const { params } = (await request).postDataJSON();
+  assert.deepEqual([params.proband, params.mother, params.father], [vcf, vcf, vcf]);
+  assert.deepEqual([params.proband_sample, params.mother_sample, params.father_sample], ["young", "adult-a", "adult-b"]);
 });
 
 async function realFixture(t, { withResult = false, batch = false, overlapping = false, assignable = false } = {}) {

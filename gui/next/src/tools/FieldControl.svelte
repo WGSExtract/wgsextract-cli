@@ -4,13 +4,14 @@
   import { sourceFormats } from "./context.ts";
   import { offeredChoices, type PresentedField } from "./recipes.ts";
   import { fieldType, pathField, pathPicker, type Draft } from "./schema.ts";
+  import { choiceLabel } from "./recipe-copy.ts";
   let { field, op, value, error, disabled, update }: {
     field: PresentedField; op: string; value?: Draft; error?: string; disabled: boolean; update: (value: Draft) => void;
   } = $props();
   const id = $derived(`tool-field-${field.name}`);
   const schema = $derived(field.schema);
   const type = $derived(fieldType(schema));
-  const help = $derived(field.presentation?.help ?? schema["x-ui-help"] ?? schema.description);
+  const help = $derived(field.presentation ? field.presentation.help : schema["x-ui-help"] ?? schema.description);
   const custom = $derived(field.presentation?.control && (
     field.presentation.control === "switch" ? type === "boolean"
       : field.presentation.control === "checklist" || field.presentation.control === "ordered"
@@ -55,9 +56,9 @@
   {:else if schema.enum}
     <select {id} aria-describedby={describedBy} aria-invalid={Boolean(error)} aria-required={field.required} {disabled}
       value={value ?? ""} onchange={(event) => update(event.currentTarget.value)}>
-      <option value="">{field.required ? "Choose an option" : placeholder ? `Default (${placeholder})` : "Use default"}</option>
+      <option value="">{field.required ? "Choose an option" : placeholder ? `Default (${choiceLabel(placeholder)})` : "Use default"}</option>
       {#each schema.enum.filter((item) => item !== null) as option (option)}
-        <option value={String(option)}>{String(option)}</option>
+        <option value={String(option)}>{field.presentation ? choiceLabel(String(option)) : String(option)}</option>
       {/each}
     </select>
   {:else if type === "array" && schema.items?.enum?.length}
