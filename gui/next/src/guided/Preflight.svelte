@@ -11,6 +11,9 @@
   {:else if outcome?.state === "unavailable"}
     <small role="status">Offline estimate unavailable.</small>
     <button class="guided-button" type="button" onclick={check.recheck}>Recheck estimate</button>
+  {:else if outcome?.state === "rejected"}
+    <small role="alert">{outcome.message}</small>
+    <button class="guided-button" type="button" onclick={check.recheck}>Recheck estimate</button>
   {:else if outcome?.state === "checked"}
     {@const estimate = outcome.estimate}
     <small role="status">

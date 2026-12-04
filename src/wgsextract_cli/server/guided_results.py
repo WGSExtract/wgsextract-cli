@@ -27,6 +27,12 @@ GUIDED_OPERATIONS = frozenset(
 def source_path(job: Job, resolve: PathResolver) -> str | None:
     if job.status != "succeeded" or job.op not in GUIDED_OPERATIONS or not job.result:
         return None
+    metrics = job.result.get("metrics")
+    # A filesystem identity does not identify a sample within a shared VCF.
+    if job.params.get("sample") is not None or (
+        isinstance(metrics, dict) and metrics.get("vcf_multisample") is True
+    ):
+        return None
     if job.op in {"bam/to-cram", "bam/to-bam"} and any(
         job.params.get(field) for field in ("region", "gene")
     ):

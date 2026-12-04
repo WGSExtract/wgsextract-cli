@@ -7,7 +7,7 @@
   import { text } from "../strings.ts";
   import { ApiError, describe, estimate, lookupJob, newJobId, start, system, type Capabilities, type Description, type Estimate } from "./api.ts";
   import { catalog } from "./catalog.ts";
-  import { collectParams, groupedFields, type Draft, type Params } from "./schema.ts";
+  import { collectParams, fieldType, groupedFields, type Draft, type Params } from "./schema.ts";
 
   let { op, library, person, file }: { op: string; library?: Library; person: string | null; file: string | null } = $props();
   let operation = $state<Description>();
@@ -30,12 +30,27 @@
     .filter((group) => group.fields.length) : []);
   const busy = $derived(phase !== "idle" || Boolean(pending));
   const jobLink = $derived(`#jobs/${encodeURIComponent(job)}`);
-  const sourceField = $derived(op === "align" ? "r1" : op === "info/coverage-sample" ? "input" : undefined);
-  const choices = $derived((person && sourceField && operation?.params.properties[sourceField]?.format === "path"
+  const alignments = ["BAM", "CRAM"];
+  const sources: Readonly<Record<string, { name: string; formats: readonly string[]; list?: true }>> = {
+    align: { name: "r1", formats: ["FASTQ"] },
+    "info/coverage-sample": { name: "input", formats: alignments },
+    "lineage/y-str": { name: "input", formats: alignments },
+    "qc/relate": { name: "inputs", formats: [...alignments, "VCF", "GVCF", "BCF"], list: true },
+  };
+  const primary = $derived.by(() => {
+    const source = sources[op];
+    const property = source && operation?.params.properties[source.name];
+    if (!property) return;
+    if (source.list
+      ? fieldType(property) === "array" && property.items?.format === "path"
+      : fieldType(property) === "string" && property.format === "path") return source;
+  });
+  const sourceField = $derived(primary?.name);
+  const choices = $derived((person && primary
     ? library?.people.find(({ id }) => id === person)?.files ?? [] : []).flatMap((candidate) => {
     const path = candidate.location ?? candidate.path;
-    const fits = op === "align" ? candidate.tag === "FASTQ" : ["BAM", "CRAM"].includes(candidate.tag);
-    return fits && candidate.status !== "being_made" && path && localPath(path)
+    const fits = primary?.formats.includes(candidate.tag.toUpperCase());
+    return fits && candidate.status !== "being_made" && path && localPath(path) && !(primary?.list && /[\r\n]/.test(path))
       ? [{ id: candidate.id, name: candidate.name, path }] : [];
   }));
   const source = $derived(choices.find((choice) => sourceField && choice.path === drafts[sourceField]));
@@ -72,6 +87,18 @@
     plan = undefined;
     message = "";
     job = "";
+  }
+
+  function chooseLibrary(id: string) {
+    if (!primary) return;
+    const path = choices.find((entry) => entry.id === id)?.path;
+    if (!primary.list) {
+      update(primary.name, path ?? "");
+    } else if (path) {
+      const current = drafts[primary.name];
+      const lines = typeof current === "string" && current ? current.split(/\r?\n/) : [];
+      if (!lines.includes(path)) update(primary.name, [...lines, path].join("\n"));
+    }
   }
 
   async function preflight(event: SubmitEvent) {
@@ -179,9 +206,7 @@
   <form onsubmit={preflight}>
     {#if sourceField && choices.length > 1}
       <label class="operation">{text.librarySource}
-        <select value={source?.id ?? ""} disabled={busy} onchange={(event) => {
-          if (sourceField) update(sourceField, choices.find(({ id }) => id === event.currentTarget.value)?.path ?? "");
-        }}>
+        <select value={source?.id ?? ""} disabled={busy} onchange={(event) => chooseLibrary(event.currentTarget.value)}>
           <option value="">{text.chooseSource}</option>
           {#each choices as choice (choice.id)}<option value={choice.id}>{choice.name}</option>{/each}
         </select>

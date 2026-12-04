@@ -11,6 +11,7 @@ import os
 import shutil
 from pathlib import Path
 from typing import Any
+from urllib.parse import urlencode
 
 import jsonschema
 import numpy as np
@@ -29,6 +30,8 @@ from wgsextract_cli.core import (
     sample_workspace,
 )
 from wgsextract_cli.core.config import read_toml
+from wgsextract_cli.core.utils import run_command
+from wgsextract_cli.server.job_record import Job, save_record
 
 TRUTH = [0.6, 0.3, 0.1, 0.0, 0.0, 0.0, 0.0]
 
@@ -52,10 +55,10 @@ def _genome(tmp_path: Path) -> Path:
     return folder
 
 
-def _run(sample: dict, input: Path, **kwargs):
+def _run(fixture: dict, input: Path, **kwargs):
     params = api.QcAncestryParams(
         input=input,
-        ref=kwargs.pop("ref", sample["fasta"]),
+        ref=kwargs.pop("ref", fixture["fasta"]),
         build=kwargs.pop("build", "hg38"),
         bootstrap=kwargs.pop("bootstrap", 30),
         threads=2,
@@ -196,6 +199,98 @@ def test_all_sites_vcf_and_microarray_file(tmp_path, sample):
     assert result.exit_code == 0, result.error
     assert result.metrics["ancestry_build"] == "hg38"
     _close_to_truth(_k7(tmp_path / "WGSEv6" / "kit.ancestry.tsv"), 0.05)
+
+
+@needs_htslib
+def test_2066_saved_ancestry_does_not_follow_shared_vcf_between_people(
+    tmp_path: Path, sample: dict[str, Any]
+) -> None:
+    data = tmp_path / "data"
+    people = data / "mygenomes"
+    alice = people / "Alice"
+    bob = people / "Bob"
+    alice.mkdir(parents=True)
+    bob.mkdir()
+    single = calls_vcf(sample, bob / "bob.vcf.gz", variants_only=False)
+    plain = alice / "shared.vcf"
+    with (
+        gzip.open(single, "rt", encoding="utf-8") as lines,
+        plain.open("w", encoding="utf-8") as stream,
+    ):
+        for line in lines:
+            if line.startswith("#CHROM"):
+                stream.write(line.rstrip().removesuffix("\tS") + "\tAlice\tBob\n")
+            elif line.startswith("#"):
+                stream.write(line)
+            else:
+                stream.write(line.rstrip() + "\t0/0\n")
+    run_command(["bgzip", "-f", plain])
+    shared = plain.with_suffix(".vcf.gz")
+    run_command(["tabix", "-p", "vcf", shared])
+
+    saved = tmp_path / "state" / "jobs"
+    saved.mkdir(parents=True)
+    cases = [
+        ("alice-selected", shared, "Alice", True),
+        ("bob-multisample", shared, "Bob", False),
+        ("bob-single", single, None, False),
+    ]
+    for job_id, source, who, explicit in cases:
+        result = _run(sample, source, sample=who, bootstrap=0, outdir=data / job_id)
+        assert result.exit_code == 0, result.error
+        assert result.metrics["vcf_multisample"] is (source == shared)
+        if explicit:
+            # A saved job without the newer metric still declares its sample.
+            result.metrics.pop("vcf_multisample")
+        params = {"input": str(source), **({"sample": who} if explicit else {})}
+        job = Job(
+            job_id,
+            "qc/ancestry",
+            "job",
+            params,
+            status="succeeded",
+            result=result.to_dict(),
+        )
+        save_record(saved, job.record())
+
+    def route(path: Path) -> str:
+        return f"/jobs?{urlencode({'source': str(path)})}"
+
+    with _serve(tmp_path, [data], browse_roots=[people]) as client:
+        _, library = client.request("GET", "/library")
+        by_name = {person["name"]: person for person in library["people"]}
+        assert {file["name"] for file in by_name["Alice"]["files"]} == {shared.name}
+        assert client.request("GET", route(shared)) == (200, {"jobs": []})
+        _, listing = client.request("GET", "/browse")
+        root = listing["entries"][0]["root"]
+        _, listing = client.request(
+            "GET", f"/browse?{urlencode({'root': root, 'path': 'Alice'})}"
+        )
+        choice = next(
+            file for file in listing["entries"] if file["name"] == shared.name
+        )
+        status, _ = client.request(
+            "POST",
+            "/library/register",
+            {
+                "root": root,
+                "path": choice["path"],
+                "file_version": choice["file_version"],
+                "version": library["version"],
+                "person_id": by_name["Bob"]["id"],
+            },
+        )
+        assert status == 200
+        _, reassigned = client.request("GET", "/library")
+        bob_files = next(
+            person["files"]
+            for person in reassigned["people"]
+            if person["name"] == "Bob"
+        )
+        assert {file["name"] for file in bob_files} == {shared.name, single.name}
+        assert client.request("GET", route(shared)) == (200, {"jobs": []})
+        _, valid = client.request("GET", route(single))
+        assert [job["id"] for job in valid["jobs"]] == ["bob-single"]
 
 
 @needs_htslib

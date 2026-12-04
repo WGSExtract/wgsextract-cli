@@ -27,10 +27,16 @@ test("conversion preflight rechecks the chosen format and destination before ena
   await page.route(`${url}/v1/estimate`, async (route) => {
     const body = route.request().postDataJSON();
     checks.push(body);
-    const blocked = body.params.outdir.startsWith("/elsewhere/");
+    const errors = [
+      ["/elsewhere/", 403, "Output is outside allowed folders"],
+      ["/invalid/", 400, "The selected settings are invalid"],
+      ["/unavailable/", 503, "Internal service detail"],
+    ];
+    const failure = errors.find(([folder]) => body.params.outdir.startsWith(folder));
+    if (failure) return route.fulfill({ status: failure[1], json: { error: { message: failure[2] } } });
     await route.fulfill({ json: {
-      ready: !blocked,
-      diagnostics: blocked ? [{ code: "path_not_allowed", message: "Output is outside allowed folders" }] : [],
+      ready: true,
+      diagnostics: [],
       output_bytes: body.op === "bam/to-cram" ? 3500 : null,
       temp_bytes: null,
       wall_time_class: null,
@@ -47,6 +53,12 @@ test("conversion preflight rechecks the chosen format and destination before ena
   assert.equal(await convert.isDisabled(), true);
   await page.getByText("Output is outside allowed folders").waitFor();
   assert.equal(await convert.isDisabled(), true);
+  await page.getByLabel("Save under").fill("/invalid");
+  await page.getByText("The selected settings are invalid").waitFor();
+  assert.equal(await convert.isDisabled(), true);
+  await page.getByLabel("Save under").fill("/unavailable");
+  await page.getByText("Offline estimate unavailable.").waitFor();
+  assert.equal(await page.getByText("Internal service detail").count(), 0);
   assert.equal(checks[0].op, "bam/to-cram");
   assert.equal(checks.at(-1).op, "extract/bam-subset");
   assert.equal(checks.at(-1).params.network, "off");

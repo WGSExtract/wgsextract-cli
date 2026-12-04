@@ -301,6 +301,8 @@ lists the latest available successful job per guided ancestry, lineage or
 conversion operation for that source. This query cannot be combined with
 `status` or `detail`. The source and retained outputs must be in allowed
 folders and match the job's recorded file metadata and sampled fingerprints.
+Sample-selected jobs and results marked as multi-sample are not returned by
+this file-only lookup.
 It returns `{"jobs":[]}` when no result matches. The response is a job summary
 list: use `GET /v1/jobs/{id}` for metrics and output details. This is a history
 lookup, not an integrity proof or a receipt for moving a source.

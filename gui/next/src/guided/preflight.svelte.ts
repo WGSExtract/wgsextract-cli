@@ -1,4 +1,4 @@
-import { estimate, type Estimate } from "../tools/api.ts";
+import { ApiError, estimate, type Estimate } from "../tools/api.ts";
 import { bytes } from "../jobs/format.ts";
 import type { Parameters } from "./operations.ts";
 
@@ -9,6 +9,7 @@ type GuidedEstimate = Estimate & {
 
 type Check =
   | { key: string; state: "checking" | "unavailable" }
+  | { key: string; state: "rejected"; message: string }
   | { key: string; state: "checked"; estimate: GuidedEstimate };
 
 export function usePreflight(getOp: () => string, getParams: () => Parameters | undefined) {
@@ -29,8 +30,11 @@ export function usePreflight(getOp: () => string, getParams: () => Parameters | 
           }
           if (!controller.signal.aborted) result = { key: currentKey, state: "checked", estimate: response };
         })
-        .catch(() => {
-          if (!controller.signal.aborted) result = { key: currentKey, state: "unavailable" };
+        .catch((error: unknown) => {
+          if (controller.signal.aborted) return;
+          result = error instanceof ApiError && error.status >= 400 && error.status < 500
+            ? { key: currentKey, state: "rejected", message: error.message }
+            : { key: currentKey, state: "unavailable" };
         });
     }, 250);
     return () => { clearTimeout(timer); controller.abort(); };
