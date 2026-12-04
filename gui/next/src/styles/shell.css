@@ -103,7 +103,8 @@ button:disabled { cursor: not-allowed; }
 .top .computer-status { white-space: nowrap; font-size: 12px; }
 select { padding: 4px 8px; background: var(--c-surface); color: var(--c-text); border: 1px solid var(--c-border-strong); border-radius: var(--r-sm); }
 main { grid-area: content; width: min(100%, 1320px); padding: 26px var(--v2-pad) 40px; }
-main:has(.library-heading, .person-heading) { width: min(100%, 1080px); justify-self: center; }
+main:has(> div:not([hidden]) :is(.library-heading, .person-heading)) { width: min(100%, 1080px); justify-self: center; }
+main:has(> .scoped-viewer) { padding-block-start: 14px; }
 h1 { margin: 0; font-size: 28px; line-height: 1.2; letter-spacing: -.025em; }
 p { max-width: 72ch; color: var(--c-text-2); text-wrap: pretty; }
 .heading { display: flex; justify-content: space-between; align-items: flex-start; gap: 12px; margin-bottom: 18px; }
