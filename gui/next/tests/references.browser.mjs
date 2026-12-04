@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { mkdir } from "node:fs/promises";
 import { fileURLToPath } from "node:url";
 import test from "node:test";
-import { launchBrowser } from "./browser.mjs";
+import { assertMainFits, launchBrowser } from "./browser.mjs";
 import { startPreview } from "./preview.mjs";
 
 const output = fileURLToPath(new URL("../../../out/w4/", import.meta.url));
@@ -58,6 +58,7 @@ test("#1999: reference inventory keeps removal behind opt-in and confirmation, a
   await viewerData.getByText("downloads/genes_hg38.tsv", { exact: true }).waitFor();
   await viewerData.getByText("wgsextract ref cytobands --build hg38 --download", { exact: true }).waitFor();
   assert.doesNotMatch(await viewerData.innerText(), /\/fixtures\/reference|Not installed/);
+  await assertMainFits(page);
   assert.equal(await page.getByRole("row", { name: /hs38d1 .*Unknown/ }).count(), 1);
   const genome = page.getByRole("row", { name: /^hs38 GRCh38/ });
   assert.match(await genome.innerText(), /BGZF \(\.gzi\)/);

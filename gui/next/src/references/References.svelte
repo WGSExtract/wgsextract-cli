@@ -1,5 +1,6 @@
 <script lang="ts">
   import { onMount, tick, untrack } from "svelte";
+  import Status from "../components/Status.svelte";
   import DownloadConsent from "../jobs/DownloadConsent.svelte";
   import { active, jobMayHaveStarted, JobRequestError, type Job, type JobsApi } from "../jobs/api.ts";
   import type { DownloadConsent as Disclosure } from "../jobs/consent.ts";
@@ -298,7 +299,7 @@
         <small>{item.build}{#if !shared} · {t.status[item.state]}{/if}</small>
       {/each}
     </div>
-    {#if shared}<span class="status">{t.status[state]}</span>{/if}
+    {#if shared}<Status tone={state === "installed" ? "ready" : state === "unindexed" ? "needs_fix" : "neutral"}>{t.status[state]}</Status>{/if}
   </li>
 {/snippet}
 
@@ -405,7 +406,9 @@
         {/each}
         <li class="sheet-row"><div class="sheet-row-main"><strong>{t.vep}</strong>
           {#if inventory.status.vepCache.versions.length}<small>{inventory.status.vepCache.versions.join(" · ")}</small>{/if}
-        </div><span class="status">{inventory.status.vepCache.versions.length ? t.status.installed : t.status.missing}</span></li>
+        </div><Status tone={inventory.status.vepCache.versions.length ? "ready" : "neutral"}>
+          {inventory.status.vepCache.versions.length ? t.status.installed : t.status.missing}
+        </Status></li>
         {#if annotationsExpanded}{#each extraAnnotations as row (row.id)}{@render annotationRow(row)}{/each}{/if}
       </ul>
       <p class="note">{t.annotationNote} {t.annotationManage}</p>
@@ -437,7 +440,7 @@
                 <tr>
                   <th scope="row">{row?.code ?? file}</th>
                   <td>{referenceBuild(row) || t.custom}</td>
-                  <td><span class="status"><span class="pip" data-status={state === "installed" ? "ready" : "needs_fix"}></span>{t.status[state]}</span>
+                  <td><Status tone={state === "installed" ? "ready" : "needs_fix"}>{t.status[state]}</Status>
                     {#if installed?.configured}<small>{t.configured}</small>{/if}</td>
                   <td>{indexes(installed)}{#if installed?.indexing}<small>{t.indexing}</small>{/if}</td>
                   <td class="num">{size ? referenceSize(size) : "—"}</td>

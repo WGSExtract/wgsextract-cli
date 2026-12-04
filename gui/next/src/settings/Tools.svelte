@@ -26,7 +26,7 @@
 <div class="utility-page tool-inventory">
   <div class="heading">
     <div><h1>{t.tools}</h1><p>{t.toolsHelp}</p></div>
-    {#if !demo}<button type="button" class="utility-button" disabled={checking} onclick={check}>{t.check}</button>{/if}
+    {#if !demo}<button type="button" class="ui-button" disabled={checking} onclick={check}>{t.check}</button>{/if}
   </div>
   {#if demo}<p>{t.demo}</p>{/if}
   {#if checking}<p role="status">{t.checking}</p>{/if}

@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { mkdir } from "node:fs/promises";
 import { fileURLToPath } from "node:url";
 import test from "node:test";
-import { launchBrowser } from "./browser.mjs";
+import { assertMainFits, launchBrowser } from "./browser.mjs";
 import { startPreview } from "./preview.mjs";
 const output = fileURLToPath(new URL("../../../out/p6-settings/browser/", import.meta.url));
 
@@ -149,6 +149,7 @@ test("first-run Next setup stays offline and job settings require Save", { timeo
   await page.getByText("~/wgs-extract", { exact: true }).waitFor();
   await page.getByText("120 GB free on this volume").waitFor();
   assert.doesNotMatch(await page.getByRole("main").innerText(), /\/home\/fixture/);
+  await assertMainFits(page);
   const snapshot = await passiveJobs;
   assert.equal(snapshot.method(), "GET");
   assert.equal(new URL(snapshot.url()).searchParams.has("connect"), false);

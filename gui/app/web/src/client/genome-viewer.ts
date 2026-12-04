@@ -4,6 +4,7 @@ import type { StringMap } from "../../../shared/types.js";
 import { genomeViewerLabels } from "./genome-viewer-labels.js";
 import { escapeAttribute, escapeHTML } from "./dom.js";
 import { disablePopupLookups, localPopupHTML, type IgvLocalTrack } from "./genome-viewer-privacy.js";
+import { bindScopedViewerControls } from "./genome-viewer-scoped.js";
 import { validatedBedGraphTrack, type ViewerTrackConfig } from "../../../shared/viewer-track-records.js";
 import { viewerGeneLookup, viewerNavigationLocus, type ViewerGene } from "../../../shared/viewer-genes.js";
 import { viewerCytobandSource } from "../../../shared/viewer-cytobands.js";
@@ -19,6 +20,8 @@ interface IgvBrowser {
         | { name: string; type: "annotation"; features: ViewerGene[]; searchable: false }
         | { name: string; type: "annotation"; format: "bed"; url: string; indexURL: string; indexed: true; headers?: Record<string, string>; displayMode: "EXPANDED"; searchable: false }): Promise<IgvLocalTrack | undefined>;
     on(event: "trackclick", handler: typeof localPopupHTML): void;
+    on(event: "locuschange", handler: (frames: { getLocusString(): string }[]) => void): void;
+    removeTrack(track: IgvLocalTrack): void;
     search(locus: string): Promise<boolean>;
     zoomIn(): void;
     zoomOut(): void;
@@ -36,6 +39,7 @@ declare global {
 }
 
 let browser: IgvBrowser | undefined;
+let releaseScopedControls: (() => void) | undefined;
 let remoteActive = false;
 let activeSessionID: string | undefined;
 let rsidSearchAvailable = false;
@@ -145,7 +149,7 @@ try {
     }, true);
     navigation.addEventListener("submit", (event) => {
         event.preventDefault();
-        void goToLocus(navigation);
+        void goToLocus(navigation.querySelector<HTMLInputElement>("input")?.value ?? "");
     });
     navigation.querySelectorAll<HTMLButtonElement>("[data-zoom]").forEach((button) => {
         button.addEventListener("click", () => button.dataset.zoom === "in" ? browser?.zoomIn() : browser?.zoomOut());
@@ -340,20 +344,22 @@ async function openTracks(files: LocalViewerFiles<File | string>, locus: string,
             dispose();
             throw new ViewerFileError("locusNotFound");
         }
-        const loadLocalTrack = async (track: LocalViewerFiles<File | string>["tracks"][number]) => {
-            const loaded = await browser?.loadTrack(validatedBedGraphTrack(track, (error) => {
+        const loadLocalTrack = async (track: LocalViewerFiles<File | string>["tracks"][number], fixed = false) => {
+            const config = validatedBedGraphTrack(track, (error) => {
                 trackProblem = error;
                 status(error.code, true, error.fileName);
-            }));
+            });
+            const loaded = await browser?.loadTrack({ ...config, ...(fixed ? { removable: false } : {}) });
             if (!loaded) {
                 throw new Error("Track could not be loaded.");
             }
             disablePopupLookups(loaded);
+            return loaded;
         };
         const [primaryTrack, ...secondaryTracks] = files.tracks;
-        if (primaryTrack) {
-            await loadLocalTrack(primaryTrack);
-        }
+        const scoped = document.documentElement.hasAttribute("data-viewer-scoped");
+        const loadPrimary = () => primaryTrack ? loadLocalTrack(primaryTrack, scoped) : Promise.resolve(undefined);
+        const primary = await loadPrimary();
         if (files.genes?.features.length) {
             const loaded = await browser.loadTrack({ name: text("geneTrack"), type: "annotation", features: files.genes.features, searchable: false });
             if (!loaded) throw new Error("Gene spans could not be loaded.");
@@ -372,9 +378,17 @@ async function openTracks(files: LocalViewerFiles<File | string>, locus: string,
             await loadLocalTrack(track);
         }
         required<HTMLInputElement>('[data-locus] [name="locus"]').value = locus;
-        navigation.hidden = false;
+        navigation.hidden = scoped;
         readyStatus();
-        if (typeof files.reference.fastaURL === "string" && !document.documentElement.hasAttribute("data-viewer-scoped")) {
+        if (scoped) {
+            releaseScopedControls = bindScopedViewerControls(browser, primary, {
+                locus, label: text(navCopy.labelKey), placeholder: navCopy.placeholder,
+            }, goToLocus, async () => {
+                const loaded = await loadPrimary();
+                if (loaded) readyStatus();
+                return loaded;
+            }, () => status("loadFailed", true));
+        } else if (typeof files.reference.fastaURL === "string") {
             const info = document.createElement("span");
             info.textContent = ` ${text(remoteActive ? "remoteReferenceSelected" : "automaticReference").replace("%{file}", files.reference.name)}`;
             required<HTMLElement>("[data-viewer-status]").append(info);
@@ -392,9 +406,9 @@ async function openTracks(files: LocalViewerFiles<File | string>, locus: string,
     }
 }
 
-async function goToLocus(form: HTMLFormElement) {
+async function goToLocus(value: string) {
     try {
-        const raw = (form.querySelector<HTMLInputElement>("input")?.value ?? "").trim();
+        const raw = value.trim();
         let locus: string;
         if (/^rs\d+$/i.test(raw) && activeSessionID) {
             if (!rsidSearchAvailable) {
@@ -434,6 +448,8 @@ function registerSexChromosomeAliases(chromAlias: IgvChromAlias | undefined) {
 }
 
 function dispose() {
+    releaseScopedControls?.();
+    releaseScopedControls = undefined;
     remoteActive = false;
     activeSessionID = undefined;
     rsidSearchAvailable = false;

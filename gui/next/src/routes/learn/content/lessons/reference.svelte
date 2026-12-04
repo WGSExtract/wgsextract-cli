@@ -81,12 +81,13 @@
       <text x="386" y="283" class="dg-muted">Match the build of calls and annotations.</text>
       <text x="386" y="302" class="dg-muted">v2.0 adds a Y from another donor.</text>
     </svg>
-    <figcaption>Every coordinate belongs to a specific reference build. Moving positions between builds requires mapping the surrounding sequence, because offsets vary along each chromosome.</figcaption>
+    <figcaption><strong>Illustration.</strong> Every coordinate belongs to a specific reference build. Moving positions between builds requires mapping the surrounding sequence, because offsets vary along each chromosome.</figcaption>
   </figure>
   </section>
   <section class="v2-section" id="liftover" tabindex="-1">
     <SectionHeading anchor="liftover" title="Coordinate liftover versus realigning the reads" />
     <p><a class="v2-term" href="#learn/glossary/liftover">Liftover</a> translates VCF or chip coordinates between builds in minutes using a directional <a class="v2-term" href="#learn/glossary/chain">chain file</a>, but sites in reworked patches can fail to map or flip strands. Realigning the original reads (the job running on Gordon’s BAM) takes hours and places reads onto new sequence and decoys directly.</p>
+    <p><strong>Try it:</strong> Open <a class="v2-link" href="#tools/realign">Realign</a> to see which target builds you can choose for an aligned file.</p>
   </section>
   <section class="v2-section" id="cram" tabindex="-1">
     <SectionHeading anchor="cram" title="Why CRAM needs the exact reference bundle" />
@@ -95,7 +96,7 @@
   </section>
   <aside class="v2-sheet v2-sheet__pad v2-section" id="try-it" tabindex="-1">
     <SectionHeading anchor="try-it" title="Try it" />
-    <p>Browse <a class="v2-link" href="#references">Reference data</a> to compare <code>hs37d5</code>, <code>hs38</code> and <code>hs38d1</code>, or see what is needed to <a class="v2-link" href="#tools/align">align FASTQ reads</a>.</p>
+    <p>Browse <a class="v2-link" href="#references?genome=hs38">Reference data</a> to compare <code>hs37d5</code>, <code>hs38</code> and <code>hs38d1</code>, or see what is needed to <a class="v2-link" href="#tools/align">align FASTQ reads</a>.</p>
     <h2>Key terms</h2>
     <div class="v2-lesson__terms"><a class="v2-link" href="#learn/glossary/build">Build</a><a class="v2-link" href="#learn/glossary/t2t">T2T</a><a class="v2-link" href="#learn/glossary/liftover">Liftover</a><a class="v2-link" href="#learn/glossary/chain">Chain file</a></div>
     <h2>Further reading</h2>
