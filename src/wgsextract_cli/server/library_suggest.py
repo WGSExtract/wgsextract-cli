@@ -229,16 +229,29 @@ def _compare(
             preview_allowed=local,
             preview_exclude=reference / "somalier",
         )
+        aliases = _legacy_assignments(records.assignments, browse)
+        candidate_groups = [(person["id"], person["files"]) for person in listed.people]
+        candidate_groups.append(
+            (
+                "",
+                [
+                    item
+                    for item in listed.unassigned
+                    if item["id"] in records.assignments
+                    or str(listed.locations[item["id"]]).casefold() in aliases
+                ],
+            )
+        )
         candidates = sorted(
             (
                 index,
-                person["id"],
+                person,
                 item["id"],
                 listed.locations[item["id"]],
                 item["size_bytes"],
             )
-            for person in listed.people
-            for index, item in enumerate(person["files"])
+            for person, files in candidate_groups
+            for index, item in enumerate(files)
             if listed.locations[item["id"]] != source.path
             and not records.is_hidden(item["id"])
         )
@@ -262,7 +275,6 @@ def _compare(
         )
         panel_version = ":".join(item["sha256"] for item in request["panels"])
         matches: dict[str, LibrarySuggestionEvidence] = {}
-        aliases = _legacy_assignments(records.assignments, browse)
         for _, person, file_id, path, _ in eligible[:MAX_CANDIDATES]:
             if result["compared"] >= MAX_COMPARISONS:
                 break
@@ -310,7 +322,7 @@ def _compare(
                     else:
                         if assigned:
                             person = assigned
-                    if records.people.get(person, {}).get("removed"):
+                    if not person or records.people.get(person, {}).get("removed"):
                         continue
                     key = _key(source, candidate, panel_version)
                     cached = cache.get(key)

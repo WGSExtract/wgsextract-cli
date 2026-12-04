@@ -357,8 +357,10 @@ processing or provenance (for example `cram`, `vcf`, `microarray`, `vep_output`,
 `other`, `*_out`, `work_*`, `original-*`, dates and UUIDs) are skipped, so
 `ladan/cram/ladan.cram` belongs to `ladan`. The person's name is tidied from
 that folder (`ken-mcdonald` becomes `Ken McDonald`; mixed-case names keep their
-case). When every candidate is a category folder, the containing folder is used
-as written. A file below the person folder has a `folder` field with that
+case). Cache folders and long hexadecimal folder names are also skipped.
+When every candidate is a category folder, the containing folder is used as
+written, except that files under a cache or digest folder with no person
+ancestor remain unassigned. A file below the person folder has a `folder` field with that
 subfolder path. An enclosing folder with `wgsextract.sample.toml` groups
 its descendants, until another workspace is found. IDs are opaque and stable
 while the folder or file stays at the same path.

@@ -438,3 +438,43 @@ def test_1994_category_subfolders_are_not_people(client: Client, work: Path) -> 
     ladan = next(person for person in local if person["name"] == "Ladan")
     assert Path(ladan["location"]) == (people_root / "ladan").resolve()
     assert all("location" not in p for p in _inventory(client)["people"])
+
+
+def test_2009_cache_and_digest_folders_do_not_create_people(
+    tmp_path: Path, work: Path
+) -> None:
+    root = work / "people"
+    digest = "d3a9" * 10
+    for relative in (
+        f"Ada/{digest}/derived.vcf",
+        "Ada/browser-cache/other.vcf",
+        f"{digest.upper()}/vcf/orphan.vcf",
+        "cache/cached.vcf",
+    ):
+        genome = root / relative
+        genome.parent.mkdir(parents=True, exist_ok=True)
+        genome.touch()
+    with _serve(tmp_path, [root], browse_roots=[root]) as client:
+        library = _inventory(client)
+        [ada] = library["people"]
+        assert ada["name"] == "Ada"
+        assert {file["name"] for file in ada["files"]} == {"derived.vcf", "other.vcf"}
+        assert [file["name"] for file in library["unassigned"]] == [
+            "cached.vcf",
+            "orphan.vcf",
+        ]
+
+        _, listing = client.request("GET", "/browse")
+        status, saved = client.request(
+            "POST",
+            "/library/register",
+            {
+                **_choice(client, listing["entries"][0]["root"], "cache/cached.vcf"),
+                "version": library["version"],
+                "name": "Registered",
+            },
+        )
+        assert status == 200
+        library = _inventory(client)
+        registered = next(p for p in library["people"] if p["id"] == saved["person_id"])
+        assert [file["name"] for file in registered["files"]] == ["cached.vcf"]

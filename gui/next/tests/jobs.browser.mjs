@@ -8,13 +8,34 @@ import { startPreview } from "./preview.mjs";
 
 const output = fileURLToPath(new URL("../../../out/w2b/", import.meta.url));
 
-test("Jobs renders live mock progress, confirmation, reconnect and saved results", { timeout: 55_000 }, async (t) => {
-  const url = await startPreview(t);
+async function openPage(t) {
   const systemChromium = "/usr/bin/chromium";
   const executablePath = !existsSync(chromium.executablePath()) && existsSync(systemChromium) ? systemChromium : undefined;
   const browser = await chromium.launch({ executablePath });
   t.after(() => browser.close());
-  const page = await browser.newPage({ viewport: { width: 1440, height: 900 }, colorScheme: "light" });
+  return browser.newPage({ viewport: { width: 1440, height: 900 }, colorScheme: "light" });
+}
+
+test("#2009: the installed Library starts the CLI before the first passive Jobs snapshot", { timeout: 30_000 }, async (t) => {
+  const url = await startPreview(t);
+  const page = await openPage(t);
+  await page.addInitScript(() => { globalThis.__GFC_API_TOKEN__ = "test-shell"; });
+  let listening = false;
+  await page.route(`${url}/v1/library`, async (route) => {
+    const response = await route.fetch();
+    listening = true;
+    await route.fulfill({ response });
+  });
+  await page.route(`${url}/api/next/jobs?detail=1`, (route) =>
+    listening ? route.fulfill({ json: { jobs: [] } }) : route.fulfill({ status: 503 }));
+  const snapshot = page.waitForResponse(`${url}/api/next/jobs?detail=1`);
+  await page.goto(`${url}/next/`);
+  assert.equal((await snapshot).status(), 200);
+});
+
+test("Jobs renders live mock progress, confirmation, reconnect and saved results", { timeout: 55_000 }, async (t) => {
+  const url = await startPreview(t);
+  const page = await openPage(t);
   const mutations = [];
   page.on("request", (request) => { if (request.method() !== "GET") mutations.push(request.url()); });
 
