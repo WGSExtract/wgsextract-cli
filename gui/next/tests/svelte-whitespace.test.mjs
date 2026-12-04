@@ -25,7 +25,7 @@ function gluedMiddots(source) {
   function checkBranches({ consequent, alternate }) {
     for (const branch of [consequent, alternate]) {
       const first = branch?.nodes.find((child) => child.type !== "Comment");
-      if (first?.type === "IfBlock" && first.elseif) checkBranches(first);
+      if (first?.type === "IfBlock") checkBranches(first);
       if (first?.type === "Text" && /^[ \t\r\n]+·(?=\s|$)/.test(first.data)) offsets.push(first.start);
     }
   }
@@ -51,7 +51,8 @@ test("#1993: middot guard distinguishes trimmed branches from spaces that surviv
   assert.deepEqual(gluedMiddots(`
     <p>{label}{#if path} · {path}{/if}</p>
     <p>Output{#if path}{path}{:else if loading} · Loading{:else} · Unknown{/if}</p>
-  `), [2, 3, 3]);
+    <p>{label}{#if ready}{#if path} · {path}{:else} · Unknown{/if}{/if}</p>
+  `), [2, 3, 3, 4, 4]);
   assert.deepEqual(gluedMiddots(`
     <!-- title{#if path} · ignored{/if} -->
     <p>{label}{#if path}{\` · \${path}\`}{/if}</p>
