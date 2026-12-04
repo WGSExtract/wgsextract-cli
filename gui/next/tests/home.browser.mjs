@@ -52,7 +52,7 @@ test("#1998: tool preflight does not start a job and blocks Start until a succes
   }
   await page.getByRole("button", { name: "Check inputs" }).click();
   await page.getByText("Reference unavailable.").waitFor();
-  assert.equal(await page.getByRole("button", { name: "Start" }).isDisabled(), true);
+  assert.equal(await page.getByRole("button", { name: "Start realign" }).isDisabled(), true);
   assert.equal(submissions.length, 0);
   await page.getByRole("button", { name: "Check again" }).click();
   await page.getByText(/Preflight checks passed/).waitFor();
@@ -67,7 +67,7 @@ test("#1998: tool preflight does not start a job and blocks Start until a succes
     assert.ok((await route.fetch()).ok());
     await route.abort();
   }, { times: 1 });
-  await page.getByRole("button", { name: "Start" }).click();
+  await page.getByRole("button", { name: "Start realign" }).click();
   await page.getByRole("link", { name: "View job" }).click();
   await page.getByRole("heading", { name: "Realign genome", exact: true }).waitFor();
   assert.equal(submissions.length, 1);
@@ -93,7 +93,7 @@ test("#2062: directory parameters use the allowed folder picker, even for refere
     } : { entries: [folder] } });
   });
   for (const [slug, op, field, label] of [
-    ["batch-file", "analyze/batch-gen", "directory", "Directory"],
+    ["batch-file", "analyze/batch-gen", "directory", "Sample folder"],
     ["callability", "vcf/callability", "ref", "Reference library"],
   ]) {
     await page.route(`**/v1/ops/${op}`, (route) => route.fulfill({ json: { op, params: {
@@ -127,7 +127,7 @@ test("#2062: auxiliary and reference pickers take a filename without offering un
   } }));
   for (const [slug, op, field, label, name] of [
     ["variant-table", "vcf/table", "bed", "BED regions", "panel.bed"],
-    ["align", "align", "ref", "Reference", "custom.fa"],
+    ["align", "align", "ref", "Target reference", "custom.fa"],
   ]) {
     const pathField = (label) => ({ type: "string", format: "path", "x-ui-label": label, "x-ui-path-kind": "file" });
     await page.route(`**/v1/ops/${op}`, (route) => route.fulfill({ json: { op, params: {
@@ -186,6 +186,7 @@ test("#2062: selecting a Library VCF clears manually entered imputation reads be
   const vcfInput = page.getByRole("textbox", { name: "Genotype VCF" });
   await readsInput.fill("/fixture/manual.bam");
   await page.getByRole("combobox", { name: "Library file" }).selectOption("calls");
+  await page.getByRole("button", { name: "Change", exact: true }).click();
   assert.equal(await readsInput.inputValue(), "");
   assert.equal(await vcfInput.inputValue(), calls);
   await page.getByText(/Cleared Aligned reads.*Genotype VCF/).waitFor();
@@ -198,7 +199,7 @@ test("#2062: selecting a Library VCF clears manually entered imputation reads be
   assert.equal(await vcfInput.inputValue(), "");
   assert.equal(await sample.inputValue(), "");
   await page.getByText(/Cleared .*Genotype VCF.*Sample name.*Aligned reads/).waitFor();
-  assert.ok(await page.getByRole("button", { name: "Start", exact: true }).isDisabled());
+  assert.ok(await page.getByRole("button", { name: "Impute genotypes", exact: true }).isDisabled());
 });
 
 test("#2074: switching an exclusive option leaves other groups intact", { timeout: 30_000 }, async (t) => {
@@ -219,10 +220,11 @@ test("#2074: switching an exclusive option leaves other groups intact", { timeou
     },
   } }));
   await page.goto(`${url}/next/#tools/y-haplogroup`);
-  const named = page.getByRole("textbox", { name: "Named tree" });
+  const named = page.getByRole("textbox", { name: "Reference tree" });
   const tree = page.getByRole("textbox", { name: "Tree file" });
   const callsOnly = page.getByRole("combobox", { name: "Use calls only" });
   await named.fill("yfull");
+  await page.getByText("More options", { exact: true }).click();
   await callsOnly.selectOption("true");
   await tree.fill("/fixture/custom.json");
   assert.equal(await named.inputValue(), "");
@@ -231,6 +233,242 @@ test("#2074: switching an exclusive option leaves other groups intact", { timeou
   assert.equal(await callsOnly.inputValue(), "");
   assert.equal(await tree.inputValue(), "/fixture/custom.json");
   await page.getByText(/Cleared Use calls only.*Assume reference/).waitFor();
+});
+
+test("#2089: choosing a coverage mode clears the other and limits schema help to More options", { timeout: 45_000 }, async (t) => {
+  const url = await startPreview(t);
+  const page = await (await openBrowser(t)).newPage();
+  await page.route("**/v1/ops/info/calculate-coverage", (route) => route.fulfill({ json: {
+    op: "info/calculate-coverage", params: {
+      "x-ui-input-alternatives": [[["with_bins"], ["bins"], ["by"]]],
+      required: ["input"],
+      properties: {
+        input: { type: "string", format: "path" },
+        with_bins: { type: "boolean", default: false },
+        by: { type: "string", format: "path" },
+        table_format: { type: "string", enum: ["tsv", "parquet"], description: "File format for saved coverage summaries." },
+        status: { type: "boolean", description: "Report whether the existing coverage reports are current." },
+      },
+    },
+  } }));
+  await page.route("**/v1/estimate", (route) => route.fulfill({ json: { ready: true, diagnostics: [], steps: [], uncertainty: [] } }));
+  await page.goto(`${url}/next/#tools/coverage`);
+  await page.getByText(/Choose the format of the depth bands or target table/).waitFor();
+  assert.equal(await page.getByText("File format for saved coverage summaries.").count(), 0);
+  await page.getByText("More options", { exact: true }).click();
+  await page.getByText("Report whether the existing coverage reports are current.").waitFor();
+  await page.getByRole("textbox", { name: "Input file" }).fill("/fixture/reads.bam");
+  const bands = page.getByRole("checkbox", { name: "Depth bands" });
+  const targets = page.getByRole("textbox", { name: "Target regions (BED)" });
+  await bands.check();
+  await targets.fill("/fixture/targets.bed");
+  assert.equal(await bands.isChecked(), false);
+  await bands.check();
+  assert.equal(await targets.inputValue(), "");
+  const request = page.waitForRequest((request) => request.url().endsWith("/v1/estimate") && request.method() === "POST");
+  await page.getByRole("button", { name: "Check inputs", exact: true }).click();
+  const { params } = (await request).postDataJSON();
+  assert.equal(params.with_bins, true);
+  assert.equal("by" in params, false);
+  await assertMainFits(page);
+  await page.setViewportSize({ width: 390, height: 844 });
+  await assertMainFits(page);
+});
+
+test("#2089: arrowing through region choices preserves each draft and sends only the selected scope", { timeout: 45_000 }, async (t) => {
+  const url = await startPreview(t);
+  const page = await (await openBrowser(t)).newPage();
+  await page.route("**/v1/ops/extract/custom", (route) => route.fulfill({ json: { op: "extract/custom", params: {
+    required: ["input"], properties: {
+      input: { type: "string", format: "path" }, region: { type: "string" }, gene: { type: "string" },
+    },
+  } } }));
+  await page.route("**/v1/estimate", (route) => route.fulfill({ json: { ready: true, diagnostics: [], steps: [], uncertainty: [] } }));
+  await page.goto(`${url}/next/#tools/region`);
+  const radio = (name) => page.getByRole("radio", { name, exact: true });
+  const input = (name) => page.getByRole("textbox", { name, exact: true });
+  await input("Input file").fill("/fixture/reads.bam");
+  await input("Region coordinates").fill("chr22:1000-2000");
+  await radio("Type it").focus();
+  await page.keyboard.press("ArrowLeft");
+  await input("Gene symbol").fill("BRCA1");
+  await radio("A gene").focus();
+  await page.keyboard.press("ArrowLeft");
+  await input("Chromosome names").fill("chr22");
+  await radio("Chromosomes").focus();
+  await page.keyboard.press("ArrowRight");
+  assert.equal(await input("Gene symbol").inputValue(), "BRCA1");
+  await page.keyboard.press("ArrowRight");
+  assert.equal(await input("Region coordinates").inputValue(), "chr22:1000-2000");
+  await page.keyboard.press("ArrowLeft");
+  await page.keyboard.press("ArrowLeft");
+  assert.equal(await input("Chromosome names").inputValue(), "chr22");
+  const request = page.waitForRequest((request) => request.url().endsWith("/v1/estimate") && request.method() === "POST");
+  await page.getByRole("button", { name: "Check inputs", exact: true }).click();
+  const { params } = (await request).postDataJSON();
+  assert.equal(params.region, "chr22");
+  assert.equal("gene" in params, false);
+});
+
+test("#2089: Whole genome omits the saved BED panel until the panel scope is selected again", { timeout: 45_000 }, async (t) => {
+  const url = await startPreview(t);
+  const page = await (await openBrowser(t)).newPage();
+  await page.route("**/v1/ops/vcf/chain-annotate", (route) => route.fulfill({ json: { op: "vcf/chain-annotate", params: {
+    properties: {
+      vcf_input: { type: "string", format: "path" }, annotations: { type: "string", default: "clinvar" },
+      region: { type: "string" }, bed: { type: "string", format: "path" },
+    },
+  } } }));
+  await page.route("**/v1/estimate", (route) => route.fulfill({ json: { ready: true, diagnostics: [], steps: [], uncertainty: [] } }));
+  await page.goto(`${url}/next/#tools/annotation-chain`);
+  await page.getByRole("textbox", { name: "Variant file" }).fill("/fixture/calls.vcf.gz");
+  await page.getByText("BED panel", { exact: true }).click();
+  const bed = page.getByRole("textbox", { name: "BED panel", exact: true });
+  await bed.fill("/fixture/targets.bed");
+  const check = async () => {
+    const request = page.waitForRequest((request) => request.url().endsWith("/v1/estimate") && request.method() === "POST");
+    await page.getByRole("button", { name: "Check inputs", exact: true }).click();
+    const { params } = (await request).postDataJSON();
+    await page.getByText(/Preflight checks passed/).waitFor();
+    return params;
+  };
+  assert.equal((await check()).bed, "/fixture/targets.bed");
+  await page.getByText("Whole genome", { exact: true }).click();
+  assert.equal(await bed.count(), 0);
+  const whole = await check();
+  assert.equal("bed" in whole || "region" in whole, false);
+  await page.getByText("BED panel", { exact: true }).click();
+  assert.equal(await bed.inputValue(), "/fixture/targets.bed");
+});
+
+test("#2089: VEP finds the installed CHM13 cache from a Library file labelled t2t", { timeout: 30_000 }, async (t) => {
+  const url = await startPreview(t);
+  const page = await (await openBrowser(t)).newPage();
+  await page.route("**/v1/library", (route) => route.fulfill({ json: {
+    people: [{ id: "sample", name: "Example Sample", files: [
+      { id: "chm13", name: "chm13.vcf.gz", kind: "VCF", build: "t2t", location: "/fixture/chm13.vcf.gz", size_bytes: 4096, status: "ready" },
+    ] }], unassigned: [],
+  } }));
+  await page.route("**/v1/ops/vep/run", (route) => route.fulfill({ json: { op: "vep/run", params: {
+    properties: { input: { type: "string", format: "path" } },
+  } } }));
+  await page.route("**/api/next/references", (route) => route.fulfill({ json: {
+    status: { vepCache: { engine: "vep-rs", versions: ["116_GRCh38", "116_T2T-CHM13v2.0"] } },
+  } }));
+  await page.goto(`${url}/next/#tools/vep`);
+  await page.getByRole("combobox", { name: "Library file" }).selectOption("chm13");
+  const readiness = page.getByRole("region", { name: "Local reference data" });
+  await readiness.getByText("116_T2T-CHM13v2.0", { exact: true }).waitFor();
+  assert.equal(await readiness.getByText(/No matching cache|116_GRCh38/).count(), 0);
+});
+
+test("#2089: a restricted region invalidates the previous check and cannot run empty", { timeout: 45_000 }, async (t) => {
+  const url = await startPreview(t);
+  const page = await (await openBrowser(t)).newPage();
+  const button = (name) => page.getByRole("button", { name, exact: true });
+  for (const [op, parameters] of [
+    ["vcf/deepvariant", { input: { type: "string", format: "path" }, region: { type: "string" } }],
+    ["extract/custom", { input: { type: "string", format: "path" }, region: { type: "string" }, gene: { type: "string" } }],
+  ]) {
+    await page.route(`**/v1/ops/${op}`, (route) => route.fulfill({ json: { op, params: {
+      required: ["input"], properties: parameters,
+    } } }));
+  }
+  await page.route("**/v1/estimate", (route) => route.fulfill({ json: { ready: true, diagnostics: [], steps: [], uncertainty: [] } }));
+  await page.goto(`${url}/next/#tools/deepvariant`);
+  await page.getByRole("textbox", { name: "Input file" }).fill("/fixture/reads.bam");
+  await button("Check inputs").click();
+  await page.getByText(/Preflight checks passed/).waitFor();
+  assert.equal(await button("Start DeepVariant").isEnabled(), true);
+  await page.getByRole("radio", { name: "Whole genome" }).focus();
+  await page.keyboard.press("ArrowRight");
+  assert.equal(await page.getByRole("radio", { name: "Chromosomes" }).isChecked(), true);
+  assert.equal(await button("Start DeepVariant").isDisabled(), true);
+  await button("Check inputs").click();
+  await page.getByText("Enter at least one chromosome.").waitFor();
+  await page.getByRole("textbox", { name: "Chromosome names" }).fill("chr22");
+  await button("Check inputs").click();
+  await page.getByText(/Preflight checks passed/).waitFor();
+  await page.getByText("Type it", { exact: true }).click();
+  assert.equal(await button("Start DeepVariant").isDisabled(), true);
+
+  await page.goto(`${url}/next/#tools/region`);
+  await page.getByText("A gene", { exact: true }).click();
+  assert.equal(await page.getByRole("radio", { name: "Whole genome" }).count(), 0);
+  await button("Check inputs").click();
+  await page.getByText("Enter a gene symbol.").waitFor();
+});
+
+test("#2089: GTEx stays last and a dry run still lets the user start the real chain", { timeout: 45_000 }, async (t) => {
+  const url = await startPreview(t);
+  const page = await (await openBrowser(t)).newPage();
+  const button = (name) => page.getByRole("button", { name, exact: true });
+  const op = "vcf/chain-annotate";
+  await page.route(`**/v1/ops/${op}`, (route) => route.request().method() === "GET"
+    ? route.fulfill({ json: { op, params: { properties: {
+      vcf_input: { type: "string", format: "path" },
+      annotations: { type: "string", default: "clinvar,revel" },
+      dry_run: { type: "boolean", default: false },
+    } } } })
+    : route.fulfill({ json: { id: route.request().postDataJSON().dry_run ? "dry-fixture" : "run-fixture" } }));
+  await page.route("**/v1/jobs/*", (route) => route.fulfill({ json: {
+    id: new URL(route.request().url()).pathname.split("/").at(-1), op, status: "succeeded",
+  } }));
+  await page.route("**/v1/estimate", (route) => route.fulfill({ json: { ready: true, diagnostics: [], steps: [], uncertainty: [] } }));
+  await page.goto(`${url}/next/#tools/annotation-chain`);
+  await page.getByRole("textbox", { name: "Variant file" }).fill("/fixture/calls.vcf.gz");
+  await page.getByRole("checkbox", { name: /Export GTEx associations last/ }).check();
+  await button("Move REVEL earlier").click();
+  assert.equal(await page.getByRole("button", { name: /Move GTEx/ }).count(), 0);
+  await button("Check inputs").click();
+  await page.getByText(/Preflight checks passed/).waitFor();
+  const submission = () => page.waitForRequest((request) => request.url().endsWith(`/v1/ops/${op}`) && request.method() === "POST");
+  const dryRun = submission();
+  await button("Dry run").click();
+  const dryParams = (await dryRun).postDataJSON();
+  assert.equal(dryParams.dry_run, true);
+  assert.equal(dryParams.annotations, "revel,clinvar,gtex");
+  await page.getByRole("link", { name: "View dry run" }).waitFor();
+  assert.equal(await button("Check again").isEnabled(), true);
+  const realRun = submission();
+  await button("Run chain").click();
+  assert.notEqual((await realRun).postDataJSON().dry_run, true);
+  await page.getByRole("link", { name: "View job", exact: true }).waitFor();
+});
+
+test("#2089: a joint trio VCF keeps all three explicit roles and requires distinct sample names", { timeout: 45_000 }, async (t) => {
+  const url = await startPreview(t);
+  const page = await (await openBrowser(t)).newPage();
+  const vcf = "/fixture/family.vcf.gz";
+  const file = { type: "string", format: "path" };
+  await page.route("**/v1/library", (route) => route.fulfill({ json: {
+    people: [{ id: "family", name: "Family", files: [
+      { id: "joint", name: "family.vcf.gz", kind: "VCF", location: vcf, size_bytes: 4096, status: "ready" },
+    ] }], unassigned: [],
+  } }));
+  await page.route("**/v1/ops/vcf/trio", (route) => route.fulfill({ json: { op: "vcf/trio", params: { properties: {
+    proband: file, mother: file, father: file,
+    proband_sample: { type: "string" }, mother_sample: { type: "string" }, father_sample: { type: "string" },
+  } } } }));
+  await page.route("**/v1/estimate", (route) => route.fulfill({ json: { ready: true, diagnostics: [], steps: [], uncertainty: [] } }));
+  await page.goto(`${url}/next/#tools/trio`);
+  await page.getByRole("combobox", { name: "Child", exact: true }).selectOption("joint");
+  await page.getByRole("button", { name: "Use child’s VCF for all three" }).click();
+  assert.equal(await page.getByRole("combobox", { name: "Mother", exact: true }).inputValue(), "joint");
+  assert.equal(await page.getByRole("combobox", { name: "Father", exact: true }).inputValue(), "joint");
+  const check = page.getByRole("button", { name: "Check inputs", exact: true });
+  await check.click();
+  await page.getByText(/Enter the mother’s name as it appears/).waitFor();
+  for (const [role, name] of [["Child", "young"], ["Mother", "adult-a"], ["Father", "young"]])
+    await page.getByRole("textbox", { name: `${role}’s VCF sample` }).fill(name);
+  await check.click();
+  await page.getByText("Choose a different VCF sample for each role.").first().waitFor();
+  await page.getByRole("textbox", { name: "Father’s VCF sample" }).fill("adult-b");
+  const request = page.waitForRequest((request) => request.url().endsWith("/v1/estimate") && request.method() === "POST");
+  await check.click();
+  const { params } = (await request).postDataJSON();
+  assert.deepEqual([params.proband, params.mother, params.father], [vcf, vcf, vcf]);
+  assert.deepEqual([params.proband_sample, params.mother_sample, params.father_sample], ["young", "adult-a", "adult-b"]);
 });
 
 async function realFixture(t, { withResult = false, batch = false, overlapping = false, assignable = false, paired = false } = {}) {
@@ -672,8 +910,10 @@ test("#1992: person shortcuts prefill tools only from the scoped Library", { tim
   }
   await page.goto(`${url}${personPage}`);
   const coverage = page.getByRole("link", { name: "Estimate coverage" });
+  const changeSource = page.getByRole("button", { name: "Change", exact: true });
   assert.equal(await coverage.getAttribute("href"), `#tools/coverage-sample?person=${personId}&file=${fileId}`);
   await coverage.click();
+  await changeSource.click();
   const input = page.getByRole("textbox", { name: "Input file", exact: true });
   assert.equal(await input.inputValue(), fixtureLocation);
   await page.goto(`${url}/next/#tools/coverage-sample?person=${personId}&file=${foreignId}`);
@@ -681,12 +921,15 @@ test("#1992: person shortcuts prefill tools only from the scoped Library", { tim
   assert.equal(await input.inputValue(), "");
   await page.goto(`${url}${personPage}`);
   await page.getByRole("link", { name: "Align reads" }).click();
+  await changeSource.click();
   assert.equal(await page.getByRole("textbox", { name: "Read 1", exact: true }).inputValue(), readsPath);
   await page.goto(`${url}/next/#ancestry/${personId}/${fileId}`);
   await page.getByRole("link", { name: /Y-STR markers/ }).click();
+  await changeSource.click();
   assert.equal(await page.getByRole("textbox", { name: "Alignment", exact: true }).inputValue(), fixtureLocation);
   await page.goto(`${url}/next/#ancestry/${personId}/${fileId}`);
   await page.getByRole("link", { name: /Relatedness/ }).click();
+  await changeSource.click();
   const inputs = page.getByRole("textbox", { name: "Input files", exact: true });
   assert.equal(await inputs.inputValue(), fixtureLocation);
   await inputs.fill(`${fixtureLocation}\n/fixture/manual.bam`);

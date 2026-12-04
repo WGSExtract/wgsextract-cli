@@ -17,6 +17,17 @@ does not guarantee an installed external engine, access to a reference or
 permission to use a feature. For example, `bam/unindex` requires server
 destructive opt-in; the catalog must not grant it.
 
+Run `npm --prefix gui/next run test:tools -- python3` from the repository root
+with the CLI installed in that Python environment. The test reads the
+checkout’s operation schemas and CLI-supported choice values directly. To
+also check the wire schemas, append the URL of an isolated loopback desktop
+host, such as `http://127.0.0.1:8805`.
+
+Write desktop help for main and source rows. More options may use the
+schema’s help when no recipe copy is provided. If a field changes behavior,
+restricts inputs, or adds an output, preserve that meaning in its copy and
+pin the important phrases in the recipe contract test.
+
 | v2 page | Operation ID(s) | Status |
 | --- | --- | --- |
 | `tools.html` | `realign` | On server |

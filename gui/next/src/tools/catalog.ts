@@ -7,7 +7,7 @@ export interface ToolLink {
   keywords?: string;
 }
 
-export const catalog: readonly ToolLink[] = [
+const entries = [
   { slug: "realign", label: "Realign", ops: ["realign"], group: "Align", keywords: "bwa bwa-mem2 bwa-mem3 minimap2 reference build" },
   { slug: "align", label: "Align FASTQ", ops: ["align"], group: "Align", keywords: "fastq bwa bwa-mem2 bwa-mem3 minimap2" },
   { slug: "ancestry-proportions", label: "Ancestry proportions", ops: ["qc/ancestry"], group: "Lineage", keywords: "admixture k7 k12 hgdp populations" },
@@ -72,7 +72,10 @@ export const catalog: readonly ToolLink[] = [
   { slug: "y-chromosome", label: "Y chromosome", ops: ["extract/ydna-bam", "extract/ydna-vcf"], group: "Extract", keywords: "ydna yfull big y" },
   { slug: "y-haplogroup", label: "Y haplogroup", ops: ["lineage/y-haplogroup"], group: "Lineage", keywords: "yleaf yfull ftdna isogg paternal" },
   { slug: "y-str", label: "Y-STR markers", ops: ["lineage/y-str"], group: "Lineage", keywords: "ftdna yseq y-111 surname" },
-];
+] as const satisfies readonly ToolLink[];
+
+export type CatalogOperation = (typeof entries)[number]["ops"][number];
+export const catalog: readonly ToolLink[] = entries;
 
 export const groupOrder = ["Files", "Align", "Long reads", "Call variants", "Quality", "Annotate", "Reports", "Extract", "Lineage"];
 const pageOrder: Record<string, string[]> = {
@@ -93,31 +96,6 @@ export function linksInGroup(group: string, links: readonly ToolLink[]) {
   };
   return links.filter((item) => item.group === group).sort((a, b) => rank(a.slug) - rank(b.slug));
 }
-
-export const pilotCopy: Record<string, { summary: string; explanation: string }> = {
-  align: {
-    summary: "Map raw reads to a reference genome and write a BAM or CRAM. Your FASTQ files stay as they are.",
-    explanation: "Use Read 2 for paired-end data. For single-end reads, leave it blank. A CRAM needs the exact reference to open again.",
-  },
-  "file-info": {
-    summary: "Identify a file’s format, reference and available sequencing facts.",
-    explanation: "Pick the inspection that matches the file type. A header can identify a reference build, but it does not prove that the entire file is intact.",
-  },
-  "variant-table": {
-    summary: "Export called variants as a table you can search by gene, rsID or region.",
-    explanation: "The table has one row per alternate allele. It reflects the calls and annotations in the input; it does not establish a diagnosis.",
-  },
-  report: {
-    summary: "Collect the results already saved for a sample into a personal report.",
-    explanation: "Choose a named VCF or a sample workspace. If the file does not identify one sample, enter the sample name in More options. An empty report section is not a negative finding.",
-  },
-};
-
-export const pilotBasics: Record<string, readonly string[]> = {
-  info: ["input", "ref", "detailed", "cache"],
-  "vcf/table": ["vcf_input", "sample", "region", "table_format", "no_sqlite"],
-  report: ["input", "gene_list", "table_format"],
-};
 
 export function readerKind(op: string) {
   if (op === "vcf/table") return "variants";
