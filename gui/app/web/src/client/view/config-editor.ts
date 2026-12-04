@@ -1,4 +1,4 @@
-import { configValueKey } from "../../../../shared/rendering.js";
+import { configValueKey, formatStorageBytes } from "../../../../shared/rendering.js";
 import type { ConfigSetting, ControlSpec, ManifestLocation } from "../../../../shared/types.js";
 import { escapeAttribute, escapeHTML } from "../dom.js";
 import { configDataSourceContext, displayOption, renderTooltip } from "../model.js";
@@ -62,12 +62,18 @@ export function renderConfigSetting(control: ControlSpec, setting: ConfigSetting
     const inputID = `setting-${control.id}-${setting.id}`;
     const advisoryID = `${inputID}-storage-advisory`;
     const advisory = setting.kind === "path" ? renderStorageAdvisory(setting.key ?? setting.id, value, advisoryID) : "";
+    const folderKey = setting.key ?? setting.id;
+    const isMovableFolder = setting.kind === "path" && setting.moveContents === true;
+    const folderUsage = isMovableFolder ? state.storageSummary?.folders?.[folderKey] : undefined;
+    const sizeBadge = isMovableFolder
+        ? `<span class="storage-size-badge" data-folder-storage-size="${escapeAttribute(folderKey)}"${folderUsage ? ` data-tooltip="${escapeAttribute(folderUsage.path)}"` : " hidden"}>${folderUsage ? escapeHTML(formatStorageBytes(folderUsage.bytes)) : ""}</span>`
+        : "";
     return `
     <div class="form-row">
       <label class="row-label" for="${escapeAttribute(inputID)}">${escapeHTML(setting.label)}${renderTooltip(setting.tooltip)}</label>
       ${setting.kind === "path"
         ? `<div><span class="input-button-row"><input id="${escapeAttribute(inputID)}" type="text" ${pathInputAttributes(value)} placeholder="${escapeAttribute(setting.placeholder ?? "")}" ${common}${advisory ? ` aria-describedby="${escapeAttribute(advisoryID)}"` : ""}>
-              <button type="button" class="secondary-button" data-config-path-prompt="${escapeAttribute(control.id)}:${escapeAttribute(setting.id)}">${escapeHTML(state.labels.chooseButtonTitle)}</button></span>${advisory}</div>`
+              <button type="button" class="secondary-button" data-config-path-prompt="${escapeAttribute(control.id)}:${escapeAttribute(setting.id)}">${escapeHTML(state.labels.chooseButtonTitle)}</button>${sizeBadge}</span>${advisory}</div>`
         : `<input id="${escapeAttribute(inputID)}" type="text" value="${escapeAttribute(value)}" placeholder="${escapeAttribute(setting.placeholder ?? "")}" ${common}>`}
     </div>
   `;

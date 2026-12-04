@@ -82,7 +82,7 @@ test("WGSExtract release conformance rejects unsupported features without blocki
   assert.doesNotThrow(() => assertWgsExtractReleaseCompatible("v0.7.0", pages));
 });
 
-test("WGSExtract v0.12.0 controls start unset and platform-limited sections hide on Windows", async (t) => {
+test("WGSExtract v0.13.0 controls start unset and platform-limited sections hide on Windows", async (t) => {
   const copy = await exampleBundleCopy(t);
   const bundle = await loadLocalizedBundle("en", repoRoot, copy, copy);
   const pages = bundle.manifest.pages;
@@ -296,8 +296,16 @@ test("WGSExtract exposes My Genomes and reference genome library controls in Typ
   assert.ok(!library.sections.some((section) => section.id === "genome-management"));
   const datasets = bundle.manifest.pages.find((page) => page.id === "datasets");
   assert.equal(datasets.title, "My Genomes");
-  assert.equal(datasets.sidebarPlacement, "bottom");
+  // My Genomes leads the sidebar, and the entry picked there names the selection badge above BASIC/ADVANCED.
+  assert.equal(datasets.sidebarPlacement, "top");
   assert.equal(datasets.advancedOnly, undefined);
+  assert.equal(bundle.manifest.selection.field, "mygenomes_entry_name");
+  assert.equal(bundle.manifest.selection.page, "datasets");
+  assert.deepEqual(bundle.manifest.selection.clearFields, ["mygenomes_entry"]);
+  const selectAction = datasets.sections.find((section) => section.id === "mygenomes-library").controls
+    .find((control) => control.id === "mygenomes_entries").rowActions.find((action) => action.id === "mygenomes-select");
+  assert.deepEqual(Object.keys(selectAction.setFields).filter((id) => !id.startsWith("mygenomes_")).sort(),
+    ["bam_path", "chip_file", "fastq_r1", "fastq_r2", "vcf_path"]);
   const pageOrder = bundle.manifest.pages.map((page) => page.id);
   assert.equal(pageOrder.indexOf("datasets") + 1, pageOrder.indexOf("library"), "Datasets sits just above Reference Data");
   // File-type pairs and task pages come before Explore.
@@ -385,7 +393,7 @@ test("WGSExtract exposes My Genomes and reference genome library controls in Typ
 
   const installStep = bundle.manifest.setup.steps.find((step) => step.id === "install-wgsextract");
   assert.equal(installStep.toolName, "WGS Extract CLI");
-  assert.equal(installStep.toolVersion, "v0.12.0");
+  assert.equal(installStep.toolVersion, "v0.13.0");
   assert.equal(installStep.toolVersionFile, "scripts/wgsextract-release-tag.txt");
   assert.equal(bundle.manifest.setup.initialInstallSizeGB, 6);
 

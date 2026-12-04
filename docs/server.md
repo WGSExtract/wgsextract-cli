@@ -173,6 +173,7 @@ external locations or replace config values.
 | `POST /v1/ops/{op}?wait=S&card=1` | Start the operation as a job; the body is its parameters. `card` asks for its result card (or not), overriding `serve --card` and `result_card` |
 | `GET /v1/jobs?status=&detail=1` | Jobs, newest last; `detail=1` adds lightweight job details |
 | `POST /v1/jobs/analysis-batch` | Queue up to 128 offline mtDNA, Y haplogroup, or microarray jobs of the same operation before any of the batch starts. Body: `{"op": "...", "jobs": [{"id": "<UUIDv4>", "params": {...}}]}`. Returns `{"ids": [...]}`. |
+| `GET /v1/job-history` | Saved job count and bytes, and the server's effective `min_jobs` and `max_bytes` |
 | `GET /v1/jobs/{id}?wait=S&full=1` | A job; with `wait`, block up to S seconds (≤600) for it to finish |
 | `GET /v1/jobs/{id}/events` | Server-sent events: status changes and progress; ends when the job does |
 | `GET /v1/jobs/{id}/log?tail=N` | The last N lines of the job's log (default 200; 0 for all) |
@@ -400,8 +401,9 @@ the client to send the body.
 
 The event stream keeps the latest 1,024 events per job for active jobs and
 the 128 most recently finished jobs. Reconnecting with an older event ID
-returns only the events still in memory. Older job records and logs remain
-available on disk. For those jobs, and after a server restart, the stream
+returns only the events still in memory. Older job records and logs are
+subject to [retention](#job-history-retention). For retained jobs outside
+the event cache, and after a server restart, the stream
 sends just the job's final status, not its original events.
 Job listings use a compact on-disk index rebuilt from the records on startup.
 Event streams and requests waiting for unfinished jobs share at most half the
@@ -880,6 +882,32 @@ the files during verification or removal. If an external change is detected
 while moving the source, the job reports a failure and preserves the moved
 file in the recovery folder, even when it cannot restore the original name.
 
+### Job history retention
+
+The HTTP server checks history at startup and after jobs finish. It keeps
+at least the 100 most recently finished jobs with their logs, even if they
+exceed the 64 MiB storage target. When above the target, it works oldest
+first outside that minimum:
+
+- Keep records for published outputs (including completed files from failed
+  batches and written result cards), Library lineage and guided results,
+  conversion and recovery receipts, linked reruns, analysis batch members,
+  and failed or cancelled downloads that can be resumed.
+  Only their worker logs can be removed; a retained job with no log returns
+  an empty log response.
+- Remove other old records and their logs, including jobs that only return
+  a status or query results. Their job URLs then return `404`.
+- Never prune queued, running or interrupted jobs. The server does not
+  follow result paths or remove output files, manifests, Library entries
+  or working copies.
+
+`GET /v1/job-history` counts saved jobs (including interrupted jobs) and
+the logical file sizes of their records, worker logs and the SQLite summary
+index. It excludes active jobs and their growing logs, caches and user
+outputs. This is a soft budget: history may remain over it if only protected
+data remains. Changes to `config.toml` apply at the next server start.
+MCP has separate, temporary session history and does not use this policy.
+
 ### Remote HTTP access
 
 You choose the listening interface. The HTTP/JSON listener accepts numeric IPv4
@@ -1092,6 +1120,8 @@ running ones and removes the job records, as on stdio.
 | `server_allowed_paths` | `--allow DIR` (adds) | none, plus the library and output folders |
 | `server_max_jobs` | `--max-jobs` | 1 |
 | `server_max_downloads` | `--max-downloads` | 3 |
+| `server_job_history_min_jobs` | `--job-history-min-jobs COUNT` | 100 |
+| `server_job_history_max_bytes` | `--job-history-max-bytes BYTES` | 67108864 (64 MiB, soft limit) |
 | `server_mcp_transport` | `--mcp-transport stdio\|http` (implies `--mcp`) | stdio |
 | `server_mcp_port` | `--port`, for MCP over HTTP | 0: any free port |
 | | `--allow-destructive` | off: requests that delete data are refused |

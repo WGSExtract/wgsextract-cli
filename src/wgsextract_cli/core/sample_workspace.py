@@ -32,6 +32,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Literal, overload
 
 from wgsextract_cli import __version__
+from wgsextract_cli.core import read_scope
 from wgsextract_cli.core.paths import PathInput, absolute_path
 from wgsextract_cli.core.sample_context import (
     active_workspace as active_workspace,
@@ -324,7 +325,8 @@ class SampleWorkspace:
         found = [
             fact
             for key in doc.section("detected")
-            if (fact := self.detected(name, self.file_path(key), doc=doc))
+            if read_scope.may_follow(file := self.file_path(key))
+            and (fact := self.detected(name, file, doc=doc))
         ]
         return sorted(found, key=lambda fact: fact.at or "", reverse=True)
 

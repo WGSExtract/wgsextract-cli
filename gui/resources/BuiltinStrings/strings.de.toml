@@ -234,8 +234,14 @@
 "app.status.actionBlocked" = "Aktion blockiert"  # i18n-source-hash:304a5f14
 "app.status.ready" = "Bereit"  # i18n-source-hash:20c7c552
 "app.status.runningAction.format" = "%{action} wird ausgeführt"  # i18n-source-hash:6d273d1a
+"app.storage.appData" = "GUI-App-Daten"  # i18n-source-hash:fe31ab2b
+"app.storage.calculating" = "Wird berechnet..."  # i18n-source-hash:f7a16dc7
 "app.storage.cloudOutputAdvice" = "Dieser Ordner wird vermutlich mit der Cloud synchronisiert. Speichern Sie die Ausgaben in einem nicht synchronisierten Ordner und kopieren Sie fertige Dateien bei Bedarf hierher."  # i18n-source-hash:34cd4e41
 "app.storage.cloudWorkloadAdvice" = "Dieser Ordner wird vermutlich mit der Cloud synchronisiert. Wählen Sie einen nicht synchronisierten Ordner auf einer lokalen SSD mit ausreichend freiem Speicherplatz."  # i18n-source-hash:43543310
+"app.storage.runtime" = "Pixi & CLI"  # i18n-ignore
+"app.storage.title" = "Belegter Speicher"  # i18n-source-hash:7a86d312
+"app.storage.total" = "Gesamt"  # i18n-source-hash:b25928c6
+"app.storage.workspace" = "Benutzerarbeitsbereich"  # i18n-source-hash:41ba409c
 "app.terminal.autoscroll.label" = "Automatisch scrollen"  # i18n-source-hash:a03e7fab
 "app.terminal.cancelButton.title" = "Abbrechen"  # i18n-source-hash:77dfd213
 "app.terminal.cancellationRequested.line" = "Abbruch angefordert."  # i18n-source-hash:4db8fc7e
@@ -476,6 +482,7 @@
 "library.status.updateAvailable" = "Update verfügbar"  # i18n-source-hash:21f1865b
 "library.tags.mandatory" = "Erforderlich"  # i18n-source-hash:4c2ea2d1
 "library.tags.optional" = "Optional"  # i18n-ignore
+"library.tags.preInstalled" = "Vorinstalliert"  # i18n-source-hash:e3498d75
 "library.tags.recommended" = "Empfohlen"  # i18n-source-hash:9ef93755
 "viewer.ambiguousFile" = "Wählen Sie genau eine Referenz und vermeiden Sie doppelte Dateinamen. Öffnen Sie Dateien aus verschiedenen Ordnern getrennt."  # i18n-source-hash:9fe8a378
 "viewer.automaticReference" = "Passende lokale Referenz: %{file}."  # i18n-source-hash:6e650985

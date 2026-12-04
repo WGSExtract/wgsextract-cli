@@ -40,6 +40,14 @@ _BASE_REQUESTS: dict[str, dict[str, Any]] = {
     "panel/audit": {"research_panel": True},
     "panel/bed": {"genes": ["BRCA1"]},
     "qc/vcf": {"input": _FILE},
+    # The My Genomes library defaults to one in the home folder; add and set
+    # each need one thing to do.
+    **{
+        f"mygenomes/{name}": {"mygenomes_library": _DATA}
+        for name in ("list", "show", "scan", "remove", "import")
+    },
+    "mygenomes/add": {"mygenomes_library": _DATA, "paths": [_FILE]},
+    "mygenomes/set": {"mygenomes_library": _DATA, "name": "Joe Bloggs"},
     "ref/library": {"install": "hs38"},
     "ref/library-delete": {"genome": "hs38", "ref": _DATA},
     "ref/library-list": {"ref": _DATA},

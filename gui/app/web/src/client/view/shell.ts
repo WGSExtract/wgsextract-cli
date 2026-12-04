@@ -82,7 +82,8 @@ function languageOptionLabel(option: LocalizedOption) {
 export function renderNavigation() {
     const manifest = requiredManifest();
     const pages = visiblePages(manifest, state.uiMode);
-    const primaryPages = pages.filter((page) => page.sidebarPlacement !== "bottom");
+    const topPages = pages.filter((page) => page.sidebarPlacement === "top");
+    const primaryPages = pages.filter((page) => page.sidebarPlacement !== "bottom" && page.sidebarPlacement !== "top");
     const bottomPages = pages.filter((page) => page.sidebarPlacement === "bottom");
     const updateItem = renderUpdateNavigationItem();
     const entries: NavigationEntry[] = primaryPages.map((page) => ({ group: String(page.sidebarGroup ?? ""), html: renderPageNavigationItem(page) }));
@@ -95,6 +96,7 @@ export function renderNavigation() {
         });
     }
     return `
+    ${topPages.length ? `<div class="nav-top">${renderNavigationGroups(topPages, false)}</div>` : ""}
     <div class="nav-primary">${renderNavigationEntries(entries)}</div>
     ${bottomPages.length || updateItem ? `<div class="nav-bottom">${updateItem}${renderNavigationGroups(bottomPages, false)}</div>` : ""}
   `;

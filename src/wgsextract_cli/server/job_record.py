@@ -71,6 +71,7 @@ class Job:
     conversion_evidence: dict[str, Any] | None = field(default=None, repr=False)
     approved_download_plan: str | None = field(default=None, repr=False)
     batch: AnalysisBatch | None = field(default=None, repr=False)
+    batch_member: bool = False
     _reference_identity: ReferenceDownload | None = field(
         default=None, init=False, repr=False
     )
@@ -140,6 +141,8 @@ class Job:
         }
         if self.conversion_signature is None:
             data.pop("conversion_signature", None)
+        if not self.batch_member:
+            data.pop("batch_member", None)
         return {"schema": RECORD_SCHEMA, **data}
 
     def summary(self) -> JobSummary:

@@ -38,6 +38,7 @@ Stability: the names exported here and the group modules (``api.extract``,
 ``api.info``, ``api.bam``, ``api.qc``, ``api.align``, ``api.vcf``,
 ``api.lineage``, ``api.methylation``, ``api.microarray``, ``api.panel``, ``api.raw``, ``api.ref``,
 ``api.repair``, ``api.genotyping``, ``api.report``, ``api.lookup``, ``api.sample``,
+``api.mygenomes``,
 ``api.support``, ``api.pet``, ``api.analyze``, ``api.sign``, ``api.deps``,
 ``api.examples``, ``api.vep``, ``api.benchmark``, ``api.score``, ``api.fastq``) follow
 semantic versioning from the 1.0 release; adding fields with defaults is not

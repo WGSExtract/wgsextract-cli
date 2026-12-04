@@ -9,7 +9,6 @@ import sys
 import textwrap
 from collections import Counter
 from pathlib import Path
-from types import SimpleNamespace
 
 import pytest
 
@@ -492,37 +491,32 @@ def test_y_haplogroup_uses_the_vcf_build(tmp_path, monkeypatch):
     [("hg19", False, True), ("hg38", False, False), ("hg19", True, False)],
 )
 def test_y_build_override_cannot_infer_against_an_incompatible_fasta(
-    tmp_path, monkeypatch, reference_build, no_inference, mismatch
-):
-    from wgsextract_cli.commands._lineage import ydna
-    from wgsextract_cli.ydna.yleaf_native import analysis
-
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+    native_tables: Path,
+    reference_build: str,
+    no_inference: bool,
+    mismatch: bool,
+) -> None:
     reference = write_fasta(tmp_path / f"{reference_build}.fa", {"chrY": "A" * 400})
     vcf = _vcf(
         tmp_path / "kit.vcf.gz",
         {"chrY": 400},
-        "chrY\t130\t.\tA\tG\t50\tPASS\t.\tGT\t1\n",
+        "".join(
+            f"chrY\t{pos}\t.\tA\tG\t50\tPASS\t.\tGT:DP\t{gt}:20\n"
+            for pos, gt in ((100, 1), (110, 1), (120, 1), (130, 1), (140, 0), (150, 0))
+        ),
+        '##FORMAT=<ID=DP,Number=1,Type=Integer,Description="Depth">\n',
     )
-    monkeypatch.setattr(
-        ydna,
-        "ReferenceLibrary",
-        lambda *a, **k: SimpleNamespace(fasta=str(reference), build="hg19"),
-    )
-
-    def stop(*args, **kwargs):
-        assert kwargs["build"] == "hg38"
-        assert kwargs["reference"] == reference
-        raise WGSExtractError("analysis reached")
-
-    monkeypatch.setattr(analysis, "analyze", stop)
-    with pytest.raises(
-        WGSExtractError,
-        match="selected reference FASTA is hg19" if mismatch else "analysis reached",
-    ):
-        run_wgsextract(
-            "lineage", "y-haplogroup", "--input", vcf, "--build", "hg38",
-            *(["--no-ref-inference"] if no_inference else []),
-        )  # fmt: skip
+    args = ["lineage", "y-haplogroup", "--input", vcf, "--build", "hg38"]
+    args += ["--ref", str(reference)]
+    if mismatch:
+        with pytest.raises(WGSExtractError, match="selected reference FASTA is hg19"):
+            run_wgsextract(*args)
+        assert not (tmp_path / "yleaf").exists()
+    else:
+        run_wgsextract(*args, *(["--no-ref-inference"] if no_inference else []))
+        assert "R1b1" in capsys.readouterr().out
 
 
 @pytest.mark.parametrize(

@@ -30,6 +30,7 @@ from wgsextract_cli.core.execution_context import bound
 from wgsextract_cli.core.result_files import FileRecord, fingerprint
 from wgsextract_cli.core.utils import run_command
 from wgsextract_cli.server import library_lineage
+from wgsextract_cli.server.job_history import JobHistoryPolicy
 from wgsextract_cli.server.job_record import Job, save_record
 
 pytestmark = [needs_htslib, pytest.mark.shared_fake_data]
@@ -81,7 +82,7 @@ def test_1992_saved_conversion_matches_the_current_source_after_restart(
         people_names = {person["name"] for person in library["people"]}
         assert people_names == {"Alice", "Bob"}
 
-    with _serve(tmp_path, [work]) as http:
+    with _serve(tmp_path, [work], history_policy=JobHistoryPolicy(0, 0)) as http:
         _, found = http.request("GET", route(original))
         assert [job["id"] for job in found["jobs"]] == [job_id]
         for query in ("source=", "source", "source=a&source="):
@@ -585,6 +586,12 @@ def test_2005_verified_roundtrip_preserves_read_groups_and_moves_only_confirmed_
         status, body = client.request("POST", f"/jobs/{removed['id']}/rerun")
         assert status == 409
         assert body["error"]["code"] == "confirmation_required"
+
+    with _serve(tmp_path, [tmp_path], history_policy=JobHistoryPolicy(0, 0)) as client:
+        status, saved = client.request("GET", f"/jobs/{removed['id']}")
+        assert status == 200 and saved["result"]["details"]["removal"][
+            "recovery_path"
+        ] == str(recovery)
 
 
 def test_2005_changed_original_and_failed_verification_never_authorize_removal(

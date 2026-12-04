@@ -88,6 +88,112 @@ def cached_locked_packages(
     return read_locked_packages(path)
 
 
+@lru_cache(maxsize=8)
+def cached_locked_environment_sizes(
+    path: Path, stamp: FileStamp
+) -> dict[tuple[str, str], int]:
+    return read_locked_environment_sizes(path)
+
+
+def clear_lock_caches() -> None:
+    """Clear all in-process Pixi lockfile caches."""
+    cached_locked_packages.cache_clear()
+    cached_locked_environment_sizes.cache_clear()
+
+
+def _load_lockfile_v7(
+    path: Path,
+) -> tuple[dict[object, object], list[object]] | None:
+    try:
+        import yaml
+    except ImportError:
+        return None
+    try:
+        with path.open("rb") as stream:
+            data = yaml.load(
+                stream, Loader=getattr(yaml, "CSafeLoader", yaml.SafeLoader)
+            )
+    except (OSError, ValueError, yaml.YAMLError):
+        return None
+    if not isinstance(data, dict) or data.get("version") != 7:
+        return None
+    environments = data.get("environments")
+    records = data.get("packages")
+    if not isinstance(environments, dict) or not isinstance(records, list):
+        return None
+    return environments, records
+
+
+def read_locked_environment_sizes(path: Path) -> dict[tuple[str, str], int]:
+    """Total compressed package download bytes per (environment, platform) in a Pixi v7 lockfile."""
+    loaded = _load_lockfile_v7(path)
+    if loaded is None:
+        return {}
+    environments, records = loaded
+    pkg_sizes: dict[tuple[str, str], int] = {}
+    for record in records:
+        if not isinstance(record, dict):
+            continue
+        size = record.get("size")
+        if not isinstance(size, int) or isinstance(size, bool) or size <= 0:
+            continue
+        for kind in ("conda", "pypi"):
+            loc = record.get(kind)
+            if isinstance(loc, str):
+                pkg_sizes[(kind, loc)] = size
+    result: dict[tuple[str, str], int] = {}
+    for env, spec in environments.items():
+        platforms = spec.get("packages") if isinstance(spec, dict) else None
+        if not isinstance(env, str) or not isinstance(platforms, dict):
+            continue
+        for platform, entries in platforms.items():
+            if not isinstance(platform, str) or not isinstance(entries, list):
+                continue
+            total = 0
+            for entry in entries:
+                if not isinstance(entry, dict) or len(entry) != 1:
+                    continue
+                kind, loc = next(iter(entry.items()))
+                if isinstance(kind, str) and isinstance(loc, str):
+                    total += pkg_sizes.get((kind, loc), 0)
+            if total > 0:
+                result[(env, platform)] = total
+    return result
+
+
+def locked_environment_download_bytes(env: str, platform: str | None) -> int | None:
+    """Locked download bytes for ``env`` on ``platform`` from the workspace's ``pixi.lock``."""
+    import os
+
+    from wgsextract_cli.core import runtime
+
+    if not platform:
+        return None
+    candidates: list[Path] = []
+    root = runtime.source_checkout_root()
+    if root is not None:
+        candidates.append(root / "pixi.lock")
+    if inherited := os.environ.get("PIXI_PROJECT_MANIFEST"):
+        candidates.append(Path(inherited).parent / "pixi.lock")
+    candidates.append(Path.cwd() / "pixi.lock")
+    lock_path = next((p for p in candidates if p.is_file()), None)
+    if lock_path is None:
+        return None
+    stamp = file_stamp(lock_path)
+    if stamp is None:
+        return None
+    sizes = cached_locked_environment_sizes(lock_path, stamp)
+    platforms = (
+        ("linux-64-cuda", platform)
+        if env == "deepvariant" and platform == "linux-64"
+        else (platform,)
+    )
+    for plat in platforms:
+        if (total := sizes.get((env, plat))) is not None:
+            return total
+    return None
+
+
 def _conda_name(location: str) -> str | None:
     filename = unquote(urlsplit(location).path.rsplit("/", 1)[-1])
     for extension in (".conda", ".tar.bz2"):
@@ -100,24 +206,10 @@ def _conda_name(location: str) -> str | None:
 
 def read_locked_packages(path: Path) -> dict[tuple[str, str], frozenset[str]]:
     """Package names by (environment, platform); omit entries Pixi must handle."""
-    try:
-        import yaml
-    except ImportError:
+    loaded = _load_lockfile_v7(path)
+    if loaded is None:
         return {}
-
-    try:
-        with path.open("rb") as stream:
-            data = yaml.load(
-                stream, Loader=getattr(yaml, "CSafeLoader", yaml.SafeLoader)
-            )
-    except (OSError, ValueError, yaml.YAMLError):
-        return {}
-    if not isinstance(data, dict) or data.get("version") != 7:
-        return {}
-    environments = data.get("environments")
-    records = data.get("packages")
-    if not isinstance(environments, dict) or not isinstance(records, list):
-        return {}
+    environments, records = loaded
     names = {
         (kind, record[kind]): record["name"]
         for record in records

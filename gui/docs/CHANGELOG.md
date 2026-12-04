@@ -5,6 +5,168 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 Unreleased changes are tracked in [fragments](changelog/unreleased/README.md).
 
+## [0.13.0] - 2026-12-04
+
+### Added
+- **RAW: Extract & Transform** now includes **Diploid Consensus FASTA (.dfna)** to convert
+  a gVCF into a coordinate-preserving `.dfna.gz` consensus sequence or
+  reconstruct a standard gVCF from a `.dfna` file
+  ([#1850, diploid consensus FASTA (.dfna)](https://github.com/WGSExtract/wgsextract-cli/pull/1850)).
+- RAW: Extract & Transform has a Change RAW File Build section (Advanced mode) that converts a
+  microarray RAW file to Build 36, 37, 38 or T2T CHM13 v2.0. Builds the file
+  is already on, or that no installed liftOver chain reaches, are greyed out
+  with the reason on hover.
+- **BAM / CRAM: Extract & Transform > Variant Calling** shows a matrix of variant types
+  (SNP, InDel, SV, CNV) against callers, with a run button per caller. Callers
+  that are not installed or cannot run on this platform are greyed out, with a
+  tooltip saying why. Clair3 (long reads), Delly, Sniffles and pbsv have their
+  own rows
+  ([#1868, variant-calling matrix and vcf merge](https://github.com/WGSExtract/wgsextract-cli/pull/1868)).
+- **VCF / gVCF: Extract & Transform > VCF Management** has a **Merge VCFs** button
+  ([#1868, variant-calling matrix and vcf merge](https://github.com/WGSExtract/wgsextract-cli/pull/1868)).
+- The microarray generator has **Select all**, **Deselect all** and
+  **Recommended** buttons and footnotes marking targets that are not Build 37
+  ([#1868, variant-calling matrix and vcf merge](https://github.com/WGSExtract/wgsextract-cli/pull/1868)).
+- Added Advanced-only `Select All` and `Deselect All` buttons next to `Merged`
+  in the Variant Calling caller matrix
+  ([#1969, simplify diploid FASTA encoding and refine GUI tools, variant calling, and realign layouts](https://github.com/WGSExtract/wgsextract-cli/pull/1969)).
+- Added `WGSExtract-cli` as the first mandatory entry on the Tools page and
+  noted that mandatory and pre-installed tool updates are handled in
+  `Settings: Setup`
+  ([#1969, simplify diploid FASTA encoding and refine GUI tools, variant calling, and realign layouts](https://github.com/WGSExtract/wgsextract-cli/pull/1969)).
+- Added a sortable **Size** column on the Tools page showing offline download
+  sizes for Pixi and managed tools
+  ([#2046, Tools size column, storage summaries, and Tools page refinements](https://github.com/WGSExtract/wgsextract-cli/pull/2046)).
+- Added disk-usage summaries at the top of **Reference Data**, **Reference
+  Genomes**, **Tools**, and **Settings** (`Total`, `GUI App Data`, `Pixi & CLI`,
+  and `Users Workspace`), plus inline folder size badges next to the current
+  workspace and movable folder settings
+  ([#2046, Tools size column, storage summaries, and Tools page refinements](https://github.com/WGSExtract/wgsextract-cli/pull/2046)).
+- **My Genomes** is now the first page in the sidebar and lists your library:
+  one row per person tested, with sample ID, sex, build, file count, size and
+  which kinds of results they have (FASTQ, BAM/CRAM, VCF, RAW, FASTA), then
+  **Microarray Singlets**
+  ([#2047, My Genomes library page](https://github.com/WGSExtract/wgsextract-cli/pull/2047)).
+- **Select** on an entry shows its name above **Basic / Advanced** and fills
+  the BAM/CRAM, VCF, FASTQ and RAW file fields of every page with its default
+  files. **×** clears the selection.
+- The selected entry's files are listed with lab originals first. You can
+  make a file the default, remove it from the entry, add a file, and set the
+  entry's name, sex and first test date.
+- **Add Results** scans a folder and proposes entries and singlets; add them
+  one at a time or all at once. Lab folders are never written to.
+- Bundle authors can list a page first with `"sidebarPlacement": "top"`,
+  have an action set fields instead of running a command (`setFields`, with
+  an optional `openPage`), keep such a value in a `hidden` control, and show
+  a field's value above **Basic / Advanced** with a manifest `selection`.
+- **My Genomes** shows each entry's depth, and each file's depth and reads,
+  as measured by **Info**. Outputs made from an entry's files are saved in
+  the entry's folder and listed with it
+  ([#2071, My Genomes outputs and measurements](https://github.com/WGSExtract/wgsextract-cli/pull/2071)).
+
+### Changed
+- Bump the bundled WGSExtract CLI installer target to `v0.13.0` ([release notes](https://github.com/WGSExtract/wgsextract-cli/releases/tag/v0.13.0)).
+- Variant Calling has a single **Skip the GPU memory check** option. The
+  microarray generator names **Nucleus Genomics** and shows **Allow missing**
+  above its buttons. The RAW: Extract & Transform merge and diploid FASTA sections are
+  collapsible, and **Report a problem** says a free GitHub login is needed
+  ([#1868, variant-calling matrix and vcf merge](https://github.com/WGSExtract/wgsextract-cli/pull/1868)).
+- The sidebar groups pages by kind of file, as the CLI groups its commands:
+  **FASTQ**, **BAM / CRAM**, **VCF / gVCF** and **RAW** each have an
+  **Analyze & Report** page and an **Extract & Transform** page, then
+  **Explore**. The pages and their buttons are otherwise unchanged (formerly
+  **Analyze: <type>** and **Extract: <type>**)
+  ([#1937, file-type sidebar and info for any sample file](https://github.com/WGSExtract/wgsextract-cli/pull/1937)).
+- Each Analyze & Report page starts with the CLI's `info`: **FASTQ: Analyze &
+  Report** has a new **FASTQ Info** button (layout, lanes, runs, read counts,
+  read length, base quality and platform), and VCF **Basic Info** and RAW
+  **Identify Chip** and **Detailed Info** now run `info`, which hands the file
+  to `vcf info` or `info chip`.
+- **Nanopore Basecalling** moved from **RAW: Extract & Transform** to **FASTQ:
+  Extract & Transform**: it turns POD5 signal into reads, not microarray RAW
+  data.
+- **Gene Region BED** is now the **Create Gene Region BED** section of
+  **Workflows** instead of a page of its own.
+- **Diploid Consensus FASTA (.dfna)** is on each page by what it starts from:
+  **BAM / CRAM: Extract & Transform** has a new **BAM/CRAM -> Diploid FASTA**
+  button that calls the gVCF and converts it in one run, **VCF / gVCF: Extract
+  & Transform** converts a gVCF, and **RAW: Extract & Transform** keeps
+  turning a .dfna back into a gVCF, in its **dFASTA to gVCF** section.
+- In Advanced mode every collapsible section starts collapsed; **Generate
+  Microarray** and **Change RAW File Build** no longer start open.
+- Marked all three Diploid Consensus FASTA sections as Advanced-only and
+  removed redundant per-page Reference Data Library pickers from BAM and VCF
+  Inputs sections
+  ([#1969, simplify diploid FASTA encoding and refine GUI tools, variant calling, and realign layouts](https://github.com/WGSExtract/wgsextract-cli/pull/1969)).
+- Renamed `wgse-deepvariant` to `deepvariant-WGSE` and `run_deepvariant` to
+  `deepvariant` on the Tools page, treated host-installed non-removable tools
+  such as native `java` and `multiqc` as pre-installed, and sorted optional
+  tools strictly alphabetically without splitting by status
+  ([#1969, simplify diploid FASTA encoding and refine GUI tools, variant calling, and realign layouts](https://github.com/WGSExtract/wgsextract-cli/pull/1969)).
+- Renamed caller-specific Variant Calling option labels across all locales and
+  reordered `Clair3: model (optional)` and `DeepVariant: model` below
+  `CNV baseline ploidy`
+  ([#1969, simplify diploid FASTA encoding and refine GUI tools, variant calling, and realign layouts](https://github.com/WGSExtract/wgsextract-cli/pull/1969)).
+- Moved the Realign / Unalign action buttons onto a single row with the disk
+  space estimate directly above them and grouped Advanced options into an
+  `Additional Refinements` subsection below
+  ([#1969, simplify diploid FASTA encoding and refine GUI tools, variant calling, and realign layouts](https://github.com/WGSExtract/wgsextract-cli/pull/1969)).
+- Basic mode now shows only Experimental labels. It names haplogroup and DNA-testing file actions by what they do, while Advanced mode retains the tool names and all certification labels.
+- The main action in each section stands out from its alternatives. Time estimates use hours and minutes rather than a clock-like display.
+- WGS Extract opens to BAM / CRAM on a fresh launch. First-run network consent
+  uses a shorter summary over the dimmed app, with the same network defaults.
+- Basic opens Jobs when the first job starts and shows the running count when
+  collapsed. Advanced remembers expanded sections, opens sections with filled
+  inputs by default, and adds **Expand all**.
+- Settings uses plain app terminology. The shipped app hides **Load Bundle…**,
+  which remains available for development and other bundles. Realign labels
+  distinguish the option groups, and Subset shows formats before its buttons.
+- **DNA-test files** now has its own sidebar page. Make microarray files for DNA-testing sites from a BAM, CRAM or VCF without scrolling through Extract & Transform. The available formats and export settings are unchanged.
+- Updated the Tools page description and filter/sort tooltip across all four
+  locales, added localized `Pre-Installed` tool group pills, and kept disabled
+  row-action notes (`Install it yourself` / `Not available`) in hover tooltips
+  instead of duplicating text below Actions buttons
+  ([#2046, Tools size column, storage summaries, and Tools page refinements](https://github.com/WGSExtract/wgsextract-cli/pull/2046)).
+
+### Fixed
+- The desktop updater now enforces the saved network consent and Network mode
+  before checking for or downloading updates, even if the request bypasses the
+  web interface.
+- Moving a workspace or library folder to another drive now keeps the original
+  folder on the old drive. The app shows where to look for files that arrived
+  or changed during the copy before you delete the original to free space.
+- Development startup commands now detect missing or incompatible npm dependencies
+  before building and show how to restore the locked dependencies. The check runs
+  offline and never installs packages automatically.
+- Disabled `GATK` and `DeepVariant` action buttons when not installed and
+  disabled Variant Calling buttons when none of their row checkboxes are
+  selected
+  ([#1969, simplify diploid FASTA encoding and refine GUI tools, variant calling, and realign layouts](https://github.com/WGSExtract/wgsextract-cli/pull/1969)).
+- Closing a job’s log tab no longer stops the job. Reopen its log from Jobs, or
+  use **Stop job…** and confirm to stop it. If the server can’t confirm a
+  submission, Jobs shows **Status unknown** instead of reporting a failure.
+  New jobs may queue when several are already running so **Stop job…** stays
+  available.
+- Jobs now counts warnings on completed runs and links to their result cards.
+- Reloading the app keeps the last 50 action summaries for each bundle. Run
+  history does not save terminal output or let you resume a job.
+- Screen readers announce the vendor and version of microarray formats, the file
+  type of sidebar destinations, and the current page.
+- Advanced section headers open and close with a click anywhere on the row or
+  with Enter or Space. Selected sidebar labels meet AA text contrast in both
+  themes. Tab skips certification badges and disabled actions. Disabled reasons
+  appear below their buttons, and the page's **Command certification evidence**
+  section gives keyboard users access to the evidence links.
+- Pages that need the WGS Extract runtime show one setup card instead of repeated
+  script errors. Run Setup opens the setup review without starting a download,
+  and unrelated data errors still appear where they occurred.
+
+### Security
+- Keep extracted executable bundles in a private per-user cache and reject
+  oversized archives or archives with too many entries.
+- Preserve straight and typographic apostrophes as literal text in Windows
+  administrator commands.
+
 ## [0.12.0] - 2026-12-01
 
 ### Added

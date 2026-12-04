@@ -272,6 +272,17 @@ export interface PendingAlreadyRun {
     finishedAt?: string;
 }
 
+export interface StorageUsageEntry {
+    path: string;
+    bytes: number;
+}
+export interface StorageSummaryResponse {
+    appData: StorageUsageEntry;
+    runtime: StorageUsageEntry;
+    workspace: StorageUsageEntry;
+    totalBytes: number;
+    folders: Record<string, StorageUsageEntry>;
+}
 export interface WebUIState {
     manifest: BundleManifest | null;
     uiPreference?: "classic" | "next" | undefined;
@@ -303,6 +314,9 @@ export interface WebUIState {
     appVersion: string;
     appVersionDev: boolean;
     workspaceLocation: WorkspaceLocationInfo | null;
+    storageSummary: StorageSummaryResponse | null;
+    storageSummaryKey: string;
+    loadingStorageSummary: boolean;
     setupRevision: number;
     workspaceLocationDraft: string | null;
     /** A move of the users workspace (`folder` null for its default location) or, with `setting`, of one setting's folder. */

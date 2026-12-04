@@ -59,10 +59,6 @@ def cached_info(
     """`info`'s cached metrics for this very file, if a cache with `key` exists
     in the output folder's ``manifests/`` subfolder (or a legacy beside-file cache)."""
     name = f"{Path(input_path).name}.wgse_info.json"
-    this_file = input_signature(input_path)
-    if this_file is None:
-        return None
-    signature = calculate_bam_md5(input_path, None)
     folders = [
         folder
         for folder in (
@@ -92,9 +88,10 @@ def cached_info(
         # the cache must also be from this very file.
         if (
             isinstance(info, dict)
-            and info.get("md5_signature") == signature
-            and info.get("input_signature") == this_file
             and info.get(key)
+            and (this_file := input_signature(input_path)) is not None
+            and info.get("input_signature") == this_file
+            and info.get("md5_signature") == calculate_bam_md5(input_path, None)
         ):
             return info
     return None

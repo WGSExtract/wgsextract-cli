@@ -19,9 +19,9 @@
     },
     "sidebarPlacement": {
       "type": "string",
-      "enum": ["primary", "bottom"],
+      "enum": ["top", "primary", "bottom"],
       "default": "primary",
-      "description": "Optional sidebar placement. Use bottom for pages that should be pinned below the primary navigation."
+      "description": "Optional sidebar placement. Use top for a page listed first, above the primary navigation, and bottom for pages pinned below it."
     },
     "headerTitle": {
       "type": "string",
@@ -87,8 +87,8 @@
         "label": { "type": "string", "minLength": 1 },
         "kind": {
           "type": "string",
-          "enum": ["heading", "text", "path", "dropdown", "toggle", "checkboxGroup", "checkboxMatrix", "infoGrid", "libraryList", "configEditor"],
-          "description": "A heading displays its label as a subheading among the controls and stores no input."
+          "enum": ["heading", "hidden", "text", "path", "dropdown", "toggle", "checkboxGroup", "checkboxMatrix", "infoGrid", "libraryList", "configEditor"],
+          "description": "A heading displays its label as a subheading among the controls and stores no input. A hidden control shows nothing but keeps a value that actions set (setFields), such as the selected My Genomes entry."
         },
         "value": { "type": "string" },
         "visibleWhen": {
@@ -417,7 +417,8 @@
       "oneOf": [
         { "required": ["command"] },
         { "required": ["viewerInput"] },
-        { "required": ["checkSelection"] }
+        { "required": ["checkSelection"] },
+        { "required": ["setFields"] }
       ],
       "additionalProperties": false,
       "properties": {
@@ -439,6 +440,17 @@
           "type": "string",
           "minLength": 1,
           "description": "Control id whose selected alignment or variant file opens in the built-in genome viewer instead of running a command."
+        },
+        "setFields": {
+          "type": "object",
+          "minProperties": 1,
+          "additionalProperties": { "type": "string" },
+          "description": "Sets these fields (field id to a value that may use placeholders such as {{row.path}}) instead of running a command; an empty value clears a field."
+        },
+        "openPage": {
+          "type": "string",
+          "minLength": 1,
+          "description": "With setFields: the page id to show afterwards."
         },
         "estimatedDurationMinutes": {
           "type": "integer",

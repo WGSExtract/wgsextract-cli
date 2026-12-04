@@ -26,6 +26,14 @@ _REQUIRED = LOG_MESSAGES["input_required"]
 BUILDS = ("hg19", "hg38", "t2t")
 
 
+def _force_y_param() -> Any:
+    return param(
+        False,
+        help="Run Y-DNA analysis even when the sample is declared or detected female.",
+        action="store_true",
+    )
+
+
 def _build_param() -> Any:
     return param(
         None,
@@ -101,6 +109,7 @@ class YHaplogroupParams(DownloadParams):
     sample: str | None = param(
         None, help="VCF sample name.", sample_role="input_selector"
     )
+    force: bool = _force_y_param()
     ref: Path | None = ref_param()
     outdir: Path | None = outdir_param()
     pos_file: Path | None = param(
@@ -165,6 +174,7 @@ class YStrParams(Params):
     COMMAND = "lineage y-str"
 
     input: Path = input_param("Indexed BAM or CRAM.", _REQUIRED)
+    force: bool = _force_y_param()
     ref: Path | None = ref_param()
     outdir: Path | None = outdir_param()
     panel: str = param(
@@ -201,6 +211,7 @@ class YPrivateParams(DownloadParams):
     sample: str | None = param(
         None, help="VCF sample name.", sample_role="input_selector"
     )
+    force: bool = _force_y_param()
     ref: Path | None = ref_param()
     outdir: Path | None = outdir_param()
     build: str | None = param(

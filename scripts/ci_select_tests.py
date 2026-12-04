@@ -27,6 +27,8 @@ CI_TESTS = (
     "tests/test_ci_landing.py",
     "tests/test_ci_required.py",
     "tests/test_ci_selection.py",
+    "tests/test_ci_repository_paths.py",
+    "tests/test_ci_pr_metadata.py",
     "tests/test_github_actions_policy.py",
     "tests/test_ci_installlab_apt.py",
     "tests/test_ci_codeql_scope_policy.py",

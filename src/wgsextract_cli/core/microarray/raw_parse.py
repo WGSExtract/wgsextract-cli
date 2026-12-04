@@ -14,6 +14,7 @@ import zipfile
 import zlib
 from collections.abc import Sequence
 from dataclasses import dataclass
+from itertools import chain
 from pathlib import Path
 
 from wgsextract_cli.core.builds import canonical_build
@@ -186,7 +187,9 @@ def infer_delimiter(body: Sequence[str]) -> str:
     return "\t" if any("\t" in line for line in sample) else ","
 
 
-def parse_rows(lines: list[str], name: str) -> tuple[list[str], str, int, list[RawRow]]:
+def parse_rows(
+    lines: list[str], name: str, *, sex_chromosomes_only: bool = False
+) -> tuple[list[str], str, int, list[RawRow]]:
     """Parse raw microarray lines into ``(header, layout, skipped, rows)``.
 
     Each parsed row is ``(rsid, raw_chrom, norm_chrom, pos, raw_genotype)``.
@@ -199,18 +202,19 @@ def parse_rows(lines: list[str], name: str) -> tuple[list[str], str, int, list[R
     delimiter = infer_delimiter(body)
     has_quotes = any('"' in line for line in body)
     parsed_fields = (
-        list(csv.reader(body, delimiter=delimiter))
+        csv.reader(body, delimiter=delimiter)
         if has_quotes
-        else [line.split(delimiter) for line in body]
+        else (line.split(delimiter) for line in body)
     )
-    if parsed_fields[0] and parsed_fields[0][0].strip().lower() in _COLUMN_LABELS:
-        header.append(delimiter.join(parsed_fields[0]))
+    first = next(parsed_fields)
+    if first and first[0].strip().lower() in _COLUMN_LABELS:
+        header.append(delimiter.join(first))
 
     skipped = 0
     rows: list[RawRow] = []
     first_col_count = 0
 
-    for fields in parsed_fields:
+    for fields in chain((first,), parsed_fields):
         if not fields:
             continue
         first_cell = fields[0].strip().lower()
@@ -218,6 +222,17 @@ def parse_rows(lines: list[str], name: str) -> tuple[list[str], str, int, list[R
             continue
         if len(fields) < 4:
             skipped += 1
+            continue
+        if sex_chromosomes_only and fields[1].strip().lower() not in {
+            "x",
+            "y",
+            "chrx",
+            "chry",
+            "23",
+            "24",
+            "chr23",
+            "chr24",
+        }:
             continue
         rsid = fields[0].strip()
         raw_chrom = fields[1].strip()
@@ -241,7 +256,7 @@ def parse_rows(lines: list[str], name: str) -> tuple[list[str], str, int, list[R
             first_col_count = cols
         rows.append((rsid, raw_chrom, normalize_chrom(raw_chrom), pos, raw_gt))
 
-    if not rows:
+    if not rows and not sex_chromosomes_only:
         raise WGSExtractError(f"{name} contains no valid markers.")
     layout = ("tsv" if delimiter == "\t" else "csv") + str(first_col_count or 4)
     return header, layout, skipped, rows

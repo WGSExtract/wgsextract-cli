@@ -6,6 +6,7 @@ import { normalizeColorTheme, normalizeIconSet } from "./icons.js";
 import { clearDataSourceCache, clearFileStateCache, cancelSetup, openBundleWorkspace, persistBundleState, retryActionPrecheck, retryDataSource, runSetup } from "./operations.js";
 import { currentSetupContextRevision } from "./operations-setup.js";
 import { persistSectionExpansion } from "./operations-state.js";
+import { clearSelection } from "./field-selection.js";
 import { scheduleRender } from "./rerender.js";
 import { state } from "./state.js";
 import { applyUIModeTerminalVisibility } from "./terminal-visibility.js";
@@ -20,6 +21,7 @@ export function bindNavigationEvents(root: HTMLElement, bootstrap: Bootstrap) {
             await persistAndRender();
         },
         "[data-ui-mode]": (button) => selectUIMode(requiredDataset(button, "uiMode")),
+        "[data-selection-clear]": () => clearSelection(),
         "[data-run-setup]": async () => { await runSetup(); },
         "[data-cancel-setup]": () => { cancelSetup(); },
         "[data-setup-global-start], [data-setup-prompt-run]": async () => {

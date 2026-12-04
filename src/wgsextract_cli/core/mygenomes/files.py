@@ -1,0 +1,188 @@
+"""What a file in a lab result folder is: its role (reads, alignment, variants,
+microarray raw data, sequence), whether the lab or WGS Extract made it, and the
+indexes that belong beside it. Classification reads at most a small prefix of
+a file, so scanning a large tree stays quick."""
+
+from __future__ import annotations
+
+import gzip
+import re
+import zipfile
+from pathlib import Path
+from typing import Literal
+
+from wgsextract_cli.core.genome_library import (
+    ALIGNMENT_SUFFIXES,
+    FASTQ_SUFFIXES,
+    GENOME_CONFIG_NAME,
+    VCF_SUFFIXES,
+)
+
+Role = Literal["fastq", "alignment", "vcf", "microarray", "fasta", "other"]
+Origin = Literal["lab", "generated"]
+# The order files are listed in: reads, alignments, variants and raw data first.
+ROLES: tuple[Role, ...] = ("fastq", "alignment", "vcf", "microarray", "fasta", "other")
+MAIN_ROLES = frozenset(ROLES[:-1])
+
+_FASTQ = (*FASTQ_SUFFIXES, ".fastq.bz2", ".fq.bz2", ".fastq.ora")
+_VCF = (*VCF_SUFFIXES, ".bcf", ".gvcf", ".gvcf.gz")
+_FASTA = (".fa", ".fasta", ".fna", ".dfna", ".fa.gz", ".fasta.gz", ".fna.gz")
+_MICROARRAY_CANDIDATES = (".txt", ".csv", ".tsv", ".zip", ".txt.gz", ".csv.gz", ".gz")
+INDEX_SUFFIXES = (".bai", ".crai", ".csi", ".tbi", ".fai", ".gzi")
+# Files this program keeps in a folder: never catalogued as results.
+BOOKKEEPING = frozenset({GENOME_CONFIG_NAME, "wgsextract.sample.toml"})
+
+# Folders WGS Extract writes its outputs to: wgse/, WGSEv6/, WGSEv4p3/, WGSEvexp/.
+_GENERATED_DIR = re.compile(r"^wgse(v[\w.]*)?$", re.IGNORECASE)
+# Name endings of files WGS Extract (any version) writes beside its outputs.
+_GENERATED_NAME = re.compile(
+    r"_(CombinedKit|23andMe_V\d+|Ancestry_V\d+|FTDNA_V\d+|MyHeritage_V\d+|"
+    r"LDNA_V\d+|idxstats|header|wescvg|bincvg|coverage|binstats|wesstats|"
+    r"stats|VarQC|mtdna)(\.|$)|\.wgse_info\.json$|\.result\.json$|"
+    # Older WGS Extract versions named their outputs after themselves: x_WGSEv4_Comb.txt.
+    r"_WGSEv\d+\w*?_",
+    re.IGNORECASE,
+)
+_SNIFF_BYTES = 64 << 10
+_COMMENT = re.compile(r"^\s*#")
+_LABELS = re.compile(r'^"?(#\s*)?(rsid|snp|snp name|name|marker)"?[\t,]', re.I)
+_MARKER_ROW = re.compile(
+    r'^"?[A-Za-z]*[-_]?\w*\d\w*"?[\t,]"?(chr)?(\d{1,2}|X|Y|XY|MT?|PAR)"?[\t,]"?\d+',
+    re.IGNORECASE,
+)
+# A BED or depth table starts with a chromosome, not a marker ID.
+_CHROM_FIRST = re.compile(r'^"?(chr)?(\d{1,2}|X|Y|MT?)"?[\t,]', re.IGNORECASE)
+_VENDORS = (
+    ("23andMe", re.compile(r"23andMe", re.I)),
+    ("AncestryDNA", re.compile(r"AncestryDNA", re.I)),
+    ("MyHeritage", re.compile(r"MyHeritage", re.I)),
+    ("Living DNA", re.compile(r"Living\s?DNA", re.I)),
+    ("FamilyTreeDNA", re.compile(r"Family\s?Tree\s?DNA|FTDNA", re.I)),
+)
+
+
+def _ends(name: str, suffixes: tuple[str, ...]) -> bool:
+    return name.lower().endswith(suffixes)
+
+
+def is_index(path: Path) -> bool:
+    return _ends(path.name, INDEX_SUFFIXES)
+
+
+def is_hidden(path: Path) -> bool:
+    return path.name.startswith(".") or path.name.startswith("~$")
+
+
+def suffix_role(name: str) -> Role | None:
+    """The role a file name alone settles, or None when only its contents can
+    tell (a .txt, .csv or .zip may be microarray raw data or anything else)."""
+    if _ends(name, ALIGNMENT_SUFFIXES + (".sam",)):
+        return "alignment"
+    if _ends(name, _FASTQ):
+        return "fastq"
+    if _ends(name, _VCF):
+        return "vcf"
+    if _ends(name, _FASTA):
+        return "fasta"
+    return None
+
+
+def classify(path: Path) -> tuple[Role, bool]:
+    """The file's role and whether it is an archive (a lab's zipped BAM or VCF
+    download, which tools cannot read until it is unpacked)."""
+    role = suffix_role(path.name)
+    if role is not None:
+        return role, False
+    if not _ends(path.name, _MICROARRAY_CANDIDATES):
+        return "other", False
+    member = _zip_member(path)
+    if member is not None:
+        inner = suffix_role(member)
+        if inner in ("alignment", "vcf", "fastq"):
+            return inner, True
+    return ("microarray" if microarray_vendor(path) is not None else "other"), False
+
+
+def _zip_member(path: Path) -> str | None:
+    """The one data file a ZIP holds (an index beside it aside), else None."""
+    if not path.name.lower().endswith(".zip"):
+        return None
+    try:
+        with zipfile.ZipFile(path) as archive:
+            names = [
+                info.filename
+                for info in archive.infolist()
+                if not info.is_dir()
+                and not Path(info.filename).name.startswith(".")
+                and "__MACOSX" not in info.filename
+                and not _ends(info.filename, INDEX_SUFFIXES)
+            ]
+    except (OSError, zipfile.BadZipFile):
+        return None
+    return names[0] if len(names) == 1 else None
+
+
+def _prefix(path: Path) -> str:
+    """The first few kilobytes of a plain, gzipped or single-file-ZIP text file."""
+    try:
+        member = _zip_member(path)
+        if member is not None:
+            with zipfile.ZipFile(path) as archive, archive.open(member) as stream:
+                data = stream.read(_SNIFF_BYTES)
+            if member.lower().endswith(".gz"):
+                return ""
+        else:
+            with path.open("rb") as stream:
+                data = stream.read(_SNIFF_BYTES)
+            if data[:2] == b"\x1f\x8b":
+                with gzip.open(path, "rb") as unzipped:
+                    data = unzipped.read(_SNIFF_BYTES)
+    except (OSError, EOFError, zipfile.BadZipFile, gzip.BadGzipFile):
+        return ""
+    if data[:2] in (b"\xff\xfe", b"\xfe\xff"):
+        return data.decode("utf-16", "replace")
+    return data.decode("utf-8", "replace").lstrip("﻿")
+
+
+def microarray_vendor(path: Path) -> str | None:
+    """The vendor of a microarray raw-data export ('' when its header doesn't
+    say), or None when the file isn't one: marker rows of ID, chromosome and
+    position, optionally after comment lines and a column-label row."""
+    lines = _prefix(path).splitlines()[:-1] or []
+    comments = [line for line in lines if _COMMENT.match(line)]
+    body = [line for line in lines if line.strip() and not _COMMENT.match(line)]
+    if body and _LABELS.match(body[0]):
+        comments.append(body.pop(0))
+    rows = body[:20]
+    markers = sum(
+        bool(_MARKER_ROW.match(r)) and not _CHROM_FIRST.match(r) for r in rows
+    )
+    if len(rows) < 3 or markers < len(rows) * 0.8:
+        return None
+    text = "\n".join(comments)
+    return next((name for name, cue in _VENDORS if cue.search(text)), "")
+
+
+def generated_folder(folder: Path) -> bool:
+    """Whether the folder is one WGS Extract writes outputs to."""
+    return bool(_GENERATED_DIR.match(folder.name))
+
+
+def generated_origin(path: Path, library: Path | None = None) -> bool:
+    """Whether WGS Extract made the file: it lies in the My Genomes library or
+    an output folder (wgse/, WGSEv6/, ...), or has an output's name ending."""
+    if library is not None and path.is_relative_to(library):
+        return True
+    if any(_GENERATED_DIR.match(part) for part in path.parent.parts[-3:]):
+        return True
+    return bool(_GENERATED_NAME.search(path.name))
+
+
+def indexes_of(path: Path) -> list[Path]:
+    """The index files beside ``path`` that belong to it (x.bam.bai and x.bai)."""
+    found = []
+    for suffix in INDEX_SUFFIXES:
+        for candidate in (Path(f"{path}{suffix}"), path.with_suffix(suffix)):
+            if candidate != path and candidate not in found and candidate.is_file():
+                found.append(candidate)
+    return found
