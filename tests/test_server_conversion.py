@@ -84,6 +84,9 @@ def test_1992_saved_conversion_matches_the_current_source_after_restart(
     with _serve(tmp_path, [work]) as http:
         _, found = http.request("GET", route(original))
         assert [job["id"] for job in found["jobs"]] == [job_id]
+        for query in ("source=", "source", "source=a&source="):
+            status, rejection = http.request("GET", f"/jobs?{query}")
+            assert (status, rejection["error"]["code"]) == (400, "usage")
         assert http.request("GET", route(other)) == (200, {"jobs": []})
         assert http.request("GET", route(tmp_path / "outside.bam"))[0] == 403
         output.rename(output.with_suffix(".missing"))
@@ -395,6 +398,36 @@ def test_2061_alignment_output_sample_label_keeps_person_lineage(
         files = _library_files(http)
         assert files["aligned.bam"]["source_ids"] == [files["original.bam"]["id"]]
         assert files["aligned.bam"]["person_sources_complete"] is True
+
+
+@pytest.mark.parametrize("op", ["bam/merge", "bam/to-ubam"])
+def test_2061_bam_output_sample_label_keeps_person_lineage(
+    tmp_path: Path, work: Path, op: str
+) -> None:
+    sources = [
+        sam_to_bam(
+            [
+                "@HD\tVN:1.6\tSO:coordinate",
+                "@SQ\tSN:chr1\tLN:100",
+                f"@RG\tID:run{index}\tSM:Alice\tPL:ILLUMINA",
+                f"read{index}\t0\tchr1\t{index}\t60\t4M\t*\t0\t0\tAAAA\tIIII\tRG:Z:run{index}",
+            ],
+            work / f"reads-{index}.bam",
+        )
+        for index in range(1, 3 if op == "bam/merge" else 2)
+    ]
+    params = {"inputs": sources} if op == "bam/merge" else {"input": sources[0]}
+    with _serve(tmp_path, [work]) as http:
+        job = _job(
+            http, op, **params, sample="output-label", outdir=str(work), threads=1
+        )
+        assert job["status"] == "succeeded", job
+        files = _library_files(http)
+        [output] = [file for file in files.values() if file.get("job") == job["id"]]
+        assert set(output["source_ids"]) == {
+            files[Path(source).name]["id"] for source in sources
+        }
+        assert output["person_sources_complete"] is True
 
 
 @pytest.mark.parametrize("enabled", [False, True])

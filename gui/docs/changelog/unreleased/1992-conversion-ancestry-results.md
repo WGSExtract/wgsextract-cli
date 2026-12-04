@@ -6,4 +6,5 @@
   file. A DNA-test kit can show ancestry estimates, not haplogroups. A verified
   recovery move keeps the original on the same disk; it is not Trash.
 - Results for samples in a shared VCF stay in Jobs rather than being attributed
-  to a person from the file alone.
+  to a person from the file alone. Older VCF and BCF jobs without recorded
+  single-sample evidence also stay in Jobs.

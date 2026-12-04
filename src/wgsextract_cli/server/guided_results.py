@@ -4,6 +4,7 @@ import os
 from collections.abc import Mapping
 
 from wgsextract_cli.core.result_files import FileRecord
+from wgsextract_cli.core.variant_files import is_vcf_path
 
 from .job_record import Job
 from .library_lineage import PathResolver
@@ -28,17 +29,20 @@ def source_path(job: Job, resolve: PathResolver) -> str | None:
     if job.status != "succeeded" or job.op not in GUIDED_OPERATIONS or not job.result:
         return None
     metrics = job.result.get("metrics")
+    multisample = metrics.get("vcf_multisample") if isinstance(metrics, dict) else None
     # A filesystem identity does not identify a sample within a shared VCF.
-    if job.params.get("sample") is not None or (
-        isinstance(metrics, dict) and metrics.get("vcf_multisample") is True
-    ):
+    if job.params.get("sample") is not None or multisample is True:
         return None
     if job.op in {"bam/to-cram", "bam/to-bam"} and any(
         job.params.get(field) for field in ("region", "gene")
     ):
         return None
     path = job.params.get("input")
-    return resolve(path, None) if isinstance(path, str) else None
+    if not isinstance(path, str) or (source := resolve(path, None)) is None:
+        return None
+    if (is_vcf_path(path) or is_vcf_path(source)) and multisample is not False:
+        return None
+    return source
 
 
 def _matches(record: Mapping[str, object], live: FileRecord) -> bool:

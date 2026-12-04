@@ -139,7 +139,9 @@ class VcfMergeParams(_VcfFileParams):
     COMMAND = "vcf merge"
 
     vcf_input: Path | None = _vcf_input_param(SHARED_CLI_HELP["arg_vcf_input"])
-    sample: str | None = param(None, help="Name in multi-sample inputs.")
+    sample: str | None = param(
+        None, help="Name in multi-sample inputs.", sample_role="input_selector"
+    )
     extra_vcf: tuple[Path, ...] | None = param(
         None,
         help="Another VCF of the same sample to merge in (repeat for each).",
@@ -337,7 +339,9 @@ class VcfTableParams(_VcfSliceParams):
 
     vcf_input: Path | None = _vcf_input_param(SHARED_CLI_HELP["arg_vcf_input"])
     sample: str | None = param(
-        None, help="Sample whose genotypes to use (default: the first)."
+        None,
+        help="Sample whose genotypes to use (default: the first).",
+        sample_role="input_selector",
     )
     all_alleles: bool = param(
         False,
@@ -378,7 +382,9 @@ class VcfCallabilityParams(_VcfFileParams):
     vcf_input: Path | None = _vcf_input_param(
         "Input gVCF, or a VCF whose caller wrote one (--reference-evidence gvcf)."
     )
-    sample: str | None = param(None, help="VCF sample name.")
+    sample: str | None = param(
+        None, help="VCF sample name.", sample_role="input_selector"
+    )
     gene_list: str | None = param(
         None,
         help="Built-in ACMG list, gene TSV or BED (default: config report_gene_list, else acmg-sf-3.3).",
@@ -466,7 +472,11 @@ class VcfToFastaParams(_VcfFileParams):
         "Only build this region (e.g. chr21 or 21:30000000-31000000); "
         "default: the whole reference."
     )
-    sample: str | None = param(None, help="Sample to use from a multi-sample VCF.")
+    sample: str | None = param(
+        None,
+        help="Sample to use from a multi-sample VCF.",
+        sample_role="input_selector",
+    )
     haplotype: str = param(
         "iupac",
         help="How genotypes are applied: iupac (default) writes heterozygous "
@@ -607,7 +617,9 @@ class VcfImputeParams(Params):
         help="Genotype-only VCF (e.g. chip calls) to impute with Beagle instead.",
         path="file",
     )
-    sample: str | None = param(None, help="VCF sample name.")
+    sample: str | None = param(
+        None, help="VCF sample name.", sample_role="input_selector"
+    )
     ref: Path | None = ref_param()
     outdir: Path | None = outdir_param()
     threads: int | None = threads_param()

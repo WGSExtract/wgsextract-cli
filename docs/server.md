@@ -358,7 +358,8 @@ conversion operation for that source. This query cannot be combined with
 `status` or `detail`. The source and retained outputs must be in allowed
 folders and match the job's recorded file metadata and sampled fingerprints.
 Sample-selected jobs and results marked as multi-sample are not returned by
-this file-only lookup.
+this file-only lookup. VCF and BCF jobs are returned only if the result
+explicitly recorded a single-sample input.
 It returns `{"jobs":[]}` when no result matches. The response is a job summary
 list: use `GET /v1/jobs/{id}` for metrics and output details. This is a history
 lookup, not an integrity proof or a receipt for moving a source.
@@ -466,9 +467,9 @@ requested. `sources_complete` indicates that the recorded source identities
 were all matched in this view. It does not prove sample identity.
 `person_sources_complete` marks complete lineage eligible for a person page.
 It is `false` for sample-selected results or when a genomic input or output
-lacks evidence of a single sample. `align` and `realign` use `sample` to name
-the output read group, not select an input sample. Next withholds inferred
-result ownership without changing a file's folder grouping or explicit
+lacks evidence of a single sample. A `sample` value that only labels the
+output (for example, in `bam merge`) is not sample selection. Next withholds
+inferred result ownership without changing a file's folder grouping or explicit
 assignment. Saved alignment sample lists name known samples but do not prove
 every read group has an SM tag. The server checks completeness separately
 from a bounded header after verifying the saved path, file metadata and

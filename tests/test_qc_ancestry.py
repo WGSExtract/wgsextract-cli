@@ -30,6 +30,8 @@ from wgsextract_cli.core import (
     sample_workspace,
 )
 from wgsextract_cli.core.config import read_toml
+from wgsextract_cli.core.result_files import FileRecord
+from wgsextract_cli.core.results import CommandResult
 from wgsextract_cli.core.utils import run_command
 from wgsextract_cli.server.job_record import Job, save_record
 
@@ -253,6 +255,23 @@ def test_2066_saved_ancestry_does_not_follow_shared_vcf_between_people(
         )
         save_record(saved, job.record())
 
+    report = data / "legacy-mt.tsv"
+    report.write_text("Sample\tHaplogroup\nAlice\tH1\nBob\tJ1\n", encoding="utf-8")
+    legacy = Job(
+        "legacy-mt",
+        "lineage/mt-haplogroup",
+        "job",
+        {"input": str(shared)},
+        status="succeeded",
+        result=CommandResult(
+            command="lineage mt-haplogroup",
+            inputs=[FileRecord.describe(shared, "input")],
+            outputs=[FileRecord.describe(report, "haplogroup_report")],
+            metrics={"haplogroup": "H1"},
+        ).to_dict(),
+    )
+    save_record(saved, legacy.record())
+
     def route(path: Path) -> str:
         return f"/jobs?{urlencode({'source': str(path)})}"
 
@@ -289,6 +308,8 @@ def test_2066_saved_ancestry_does_not_follow_shared_vcf_between_people(
         )
         assert {file["name"] for file in bob_files} == {shared.name, single.name}
         assert client.request("GET", route(shared)) == (200, {"jobs": []})
+        _, historical = client.request("GET", f"/jobs/{legacy.id}")
+        assert historical["result"]["metrics"]["haplogroup"] == "H1"
         _, valid = client.request("GET", route(single))
         assert [job["id"] for job in valid["jobs"]] == ["bob-single"]
 

@@ -266,7 +266,8 @@ class Handler(LimitedHandler):
                 url = self._request_url()
                 query = parse_qs(
                     url.query,
-                    keep_blank_values=url.path in (BROWSE_PATH, LIBRARY_PATH)
+                    keep_blank_values=url.path
+                    in (BROWSE_PATH, LIBRARY_PATH, "/v1/jobs")
                     or url.path.startswith(MUTATION_PREFIX),
                 )
                 self._check_request(url.path)

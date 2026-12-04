@@ -35,8 +35,13 @@ def list_jobs(
                 401, "unauthorized", "Source results require a server token."
             )
         return source_results(manager, guard, query)
-    status = query.get("status", [None])[-1]
-    if flag(query, "detail"):
+    filters = {
+        key: nonblank
+        for key, values in query.items()
+        if (nonblank := [value for value in values if value])
+    }
+    status = filters.get("status", [None])[-1]
+    if flag(filters, "detail"):
         return DetailedJobs(jobs=manager.details(status))
     return Jobs(jobs=manager.summaries(status))
 

@@ -191,7 +191,9 @@ class AlignParams(Params):
     gpu: bool = param(False, help=GPU_HELP, action="store_true")
     no_gpu_memory_check: bool = no_gpu_memory_check_param()
     sample: str | None = param(
-        None, help="Sample name for the read group (default: the reads' file name)."
+        None,
+        help="Sample name for the read group (default: the reads' file name).",
+        sample_role="output_label",
     )
     long_read: bool = param(
         False,
@@ -290,7 +292,9 @@ class RealignParams(Params):
         path="file",
     )
     sample: str | None = param(
-        None, help="Sample name to embed in read-group metadata."
+        None,
+        help="Sample name to embed in read-group metadata.",
+        sample_role="output_label",
     )
     long_read: bool = param(
         False, help="Treat input as long-read data (PacBio/ONT).", action="store_true"

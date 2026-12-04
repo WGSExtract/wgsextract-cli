@@ -281,6 +281,7 @@ class QcAncestryParams(DownloadParams):
         None,
         help="The sample of a multi-sample VCF",
         metavar="NAME",
+        sample_role="input_selector",
     )
     build: str | None = param(
         None,
@@ -356,7 +357,10 @@ class QcRohParams(Params):
     )
     outdir: Path | None = outdir_param()
     sample: str | None = param(
-        None, help="The sample of a multi-sample VCF", metavar="NAME"
+        None,
+        help="The sample of a multi-sample VCF",
+        metavar="NAME",
+        sample_role="input_selector",
     )
     build: str | None = param(
         None,
