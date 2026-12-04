@@ -166,6 +166,81 @@ async function browserFixture(t, { cost = "unconstrained", cli = false, deferRen
 
 const browserTestOptions = { timeout: 120_000 };
 
+async function holdFileStateResponse(page, exercise) {
+    const release = Promise.withResolvers();
+    await page.route("**/api/file-state", async (route) => {
+        const response = await route.fetch();
+        await release.promise;
+        await route.fulfill({ response });
+    }, { times: 1 });
+    await page.evaluate(() => {
+        const { promise, resolve } = Promise.withResolvers();
+        window.fileStateFrame = promise;
+        const read = Response.prototype.text;
+        Response.prototype.text = async function () {
+            const text = await read.call(this);
+            if (this.url.endsWith("/api/file-state")) {
+                Response.prototype.text = read;
+                // Give the app a frame after consuming the response while the input is still down.
+                requestAnimationFrame(() => requestAnimationFrame(resolve));
+            }
+            return text;
+        };
+    });
+    try {
+        await exercise(async () => {
+            release.resolve();
+            await page.evaluate(() => window.fileStateFrame);
+        });
+    } finally {
+        release.resolve();
+    }
+}
+
+test("#2112 scheduled redraws preserve pointer and keyboard activation", browserTestOptions, async (t) => {
+    const fixture = await browserFixture(t, { extraPages: [{
+        id: "bam", title: "BAM tools", summary: "BAM formats.", sections: [{
+            id: "formats", title: "Microarray formats",
+            actions: [{ id: "check", title: "Check formats", command: { executable: "run-wgsextract.sh", arguments: ["microarray", "compare"] } }],
+        }],
+    }] });
+    if (!fixture) return;
+    const { page } = fixture;
+    await page.getByRole("button", { name: "Not now" }).click();
+    const advanced = page.getByRole("radio", { name: "Advanced" });
+    const check = page.getByRole("button", { name: "Check formats", exact: true });
+    await holdFileStateResponse(page, async (finishResponse) => {
+        await page.getByRole("button", { name: "BAM tools", exact: true }).click();
+        await check.waitFor();
+        await advanced.hover();
+        await page.mouse.down();
+        await finishResponse();
+        await page.mouse.up();
+    });
+    await page.getByRole("radio", { name: "Advanced", checked: true }).waitFor();
+
+    const header = page.getByRole("button", { name: "Microarray formats", exact: true });
+    await holdFileStateResponse(page, async (finishResponse) => {
+        await header.click();
+        await check.waitFor();
+        await page.keyboard.down("Space");
+        await finishResponse();
+        await page.keyboard.up("Space");
+    });
+    await page.getByRole("button", { name: "Microarray formats", exact: true, expanded: false }).waitFor();
+
+    await advanced.focus();
+    await page.keyboard.down("Enter");
+    await page.evaluate(() => {
+        window.dispatchEvent(new Event("wgsextract-gui-show-about"));
+        return new Promise(resolve => requestAnimationFrame(resolve));
+    });
+    const about = page.getByRole("dialog", { name: /About/ });
+    assert.equal(await about.isVisible(), false);
+    await page.keyboard.up("Enter");
+    await about.and(page.locator(":focus")).waitFor();
+});
+
 test("#1972 screen-reader names, disclosure keys, sidebar contrast and action tab order", browserTestOptions, async (t) => {
     const title = "Extract & Transform";
     const opened = [];
@@ -178,12 +253,7 @@ test("#1972 screen-reader names, disclosure keys, sidebar contrast and action ta
             }], actions: [
                 { id: "generate", title: "Generate", command: { executable: "run-wgsextract.sh", arguments: ["align"] } },
                 { id: "missing", title: "Missing input", command: { executable: "run-wgsextract.sh", arguments: ["bam", "sort", "{{fixture_input}}"] } },
-                {
-                    id: "check", title: "Check formats",
-                    // #2112: Its visibility tells us the file-state response has been rendered.
-                    visibleWhen: [{ placeholder: "fixture_input.exists", equals: "false" }],
-                    command: { executable: "run-wgsextract.sh", arguments: ["microarray", "compare"] },
-                },
+                { id: "check", title: "Check formats", command: { executable: "run-wgsextract.sh", arguments: ["microarray", "compare"] } },
             ],
         }, { id: "refinements", title: "Refinements", subsection: true }] },
     ] });
@@ -192,18 +262,14 @@ test("#1972 screen-reader names, disclosure keys, sidebar contrast and action ta
     await page.getByRole("button", { name: "Not now" }).click();
     const bam = page.getByRole("button", { name: `BAM / CRAM: ${title}`, exact: true });
     const fastq = page.getByRole("button", { name: `FASTQ: ${title}`, exact: true });
-    const check = page.getByRole("button", { name: "Check formats", exact: true });
     await bam.click();
     await bam.and(page.locator('[aria-current="page"]')).waitFor();
     assert.equal(await fastq.getAttribute("aria-current"), null);
     await page.getByRole("checkbox", { name: "MyHeritage v1", exact: true }).waitFor();
-    await check.waitFor();
 
     await page.getByRole("radio", { name: "Advanced" }).click();
-    await page.getByRole("radio", { name: "Advanced", checked: true }).waitFor();
     const header = page.getByRole("button", { name: "Microarray formats", exact: true });
-    await header.waitFor();
-    assert.equal(await header.getAttribute("aria-expanded"), "false");
+    await header.and(page.locator('[aria-expanded="false"]')).waitFor();
     const controlled = (await header.getAttribute("aria-controls")).split(" ");
     const refinements = page.locator(`#${controlled[1]}`);
     await refinements.waitFor({ state: "attached" });
@@ -211,13 +277,13 @@ test("#1972 screen-reader names, disclosure keys, sidebar contrast and action ta
     await header.getByText("Microarray formats", { exact: true }).click();
     await header.and(page.locator('[aria-expanded="true"]')).waitFor();
     await refinements.getByRole("heading", { name: "Refinements" }).waitFor();
-    await check.waitFor();
     await page.keyboard.press("Space");
     await header.and(page.locator('[aria-expanded="false"]')).waitFor();
     await page.keyboard.press("Enter");
     await header.and(page.locator('[aria-expanded="true"]')).waitFor();
 
     const generate = page.getByRole("button", { name: "Generate", exact: true });
+    const check = page.getByRole("button", { name: "Check formats", exact: true });
     const missing = page.getByRole("button", { name: "Missing input", exact: true });
     const description = (button) => button.evaluate(element =>
         element.getAttribute("aria-describedby")?.split(" ").map(id => document.getElementById(id)?.textContent).join(" "));
