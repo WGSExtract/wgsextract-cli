@@ -82,7 +82,7 @@
   </header>
   <section class="guided-section" aria-label="Source file">
     <SourceField {person} bind:input={() => input, chooseInput} {accepts} assignedOnly={Boolean(person)}
-      hint="Absolute path to a BAM, CRAM, VCF or DNA-test file" />
+      hint="Absolute path to a BAM, CRAM, VCF, BCF or DNA-test file" />
     {#if person}
       {#if !selectableFiles.length}<p>No ready genome or DNA-test file is assigned to this person.</p>{/if}
       <a href="#ancestry">{text.useDifferentFile}</a>

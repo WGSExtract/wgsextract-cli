@@ -125,7 +125,7 @@
       {#if reads.length}
         <a href={toolHref("align", reads)}><Workflow size={16} aria-hidden="true" />{text.alignJob}<ChevronRight size={14} aria-hidden="true" /></a>
       {/if}
-      {#if alignments.length || kinds.has("VCF") || kinds.has("gVCF") || kinds.has("RAW")}
+      {#if sources.length}
         <a href={`#ancestry/${id}`}><Dna size={16} aria-hidden="true" />{text.ancestry}<ChevronRight size={14} aria-hidden="true" /></a>
       {/if}
       <a href="#tools"><SlidersHorizontal size={16} aria-hidden="true" />{text.allTools}<ChevronRight size={14} aria-hidden="true" /></a>

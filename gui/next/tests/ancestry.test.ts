@@ -1,6 +1,13 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { ancestryRows, runFolder } from "../src/guided/ancestry.ts";
+import { ancestryRows, ancestrySource, runFolder, supportsLineage } from "../src/guided/ancestry.ts";
+
+test("registered RAW kits are selectable without offering haplogroups", () => {
+  const kit = "/data/DNA-test.RAW.gz";
+  assert.equal(ancestrySource(kit), "kit");
+  assert.equal(supportsLineage(kit, "y"), false);
+  assert.equal(supportsLineage(kit, "mt"), false);
+});
 
 test("ancestry shows only proportions reported for the selected level, without invented intervals", () => {
   const metrics = {
