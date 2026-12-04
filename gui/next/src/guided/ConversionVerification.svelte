@@ -22,13 +22,16 @@
   const recovery = $derived(verificationId && evidence ? readRecovery(movedJob, verificationId, evidence.source.path) : undefined);
   const moveRetry = $derived(move?.state === "refused" && ["busy", "in_use", "workspace_busy", "job_server_unavailable"].includes(move.code));
   const staleReceipt = $derived(move?.state === "refused" && move.code === "verification_required");
+  const unusableConversion = $derived(["conversion_required", "conversion_changed", "conversion_mismatch",
+    "index_mismatch", "reference_mismatch"].includes(
+    (verification?.state === "refused" ? verification.code : verifiedJob?.error) ?? ""));
   const activeVerification = $derived(verification?.state === "tracking" && !verification.unreadable ? verification.id : undefined);
   const activeMove = $derived(move?.state === "tracking" && !move.unreadable ? move.id : undefined);
   type Permission = "checking" | Awaited<ReturnType<typeof permission>>;
   let verifyPermission = $state<Permission>("checking");
   let movePermission = $state<Permission>("checking");
   let permissionRetry = $state(0);
-  const canVerify = $derived(verifyPermission === "allowed"
+  const canVerify = $derived(verifyPermission === "allowed" && !unusableConversion
     && (!verification || verification.state === "refused" || (verification.state === "finished" && !evidence) || staleReceipt));
   const canMove = $derived(movePermission === "allowed" && Boolean(verificationId) && (!move || moveRetry));
   const formatter = new Intl.NumberFormat();
@@ -121,6 +124,7 @@
 
 <section class="guided-output" aria-labelledby={title}>
   <h2 id={title}>{copy.heading}</h2>
+  <p>Only a lossless conversion verified by this server session is eligible for a separately confirmed recovery move.</p>
   <div class="sheet evidence">
     {#if canVerify}
       <button type="button" class="guided-button" onclick={verify}>{verification ? copy.retry : copy.verify}</button>

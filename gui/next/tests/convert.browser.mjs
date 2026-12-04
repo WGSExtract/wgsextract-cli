@@ -17,6 +17,50 @@ async function openPage(t) {
   return browser.newPage({ viewport: { width: 1440, height: 900 }, colorScheme: "light" });
 }
 
+test("conversion preflight rechecks the chosen format and destination before enabling the run", { timeout: 45_000 }, async (t) => {
+  const url = await startPreview(t, ["--mock-guided"]);
+  const page = await openPage(t);
+  const checks = [];
+  await page.route(`${url}/v1/estimate`, async (route) => {
+    const body = route.request().postDataJSON();
+    checks.push(body);
+    const errors = [
+      ["/elsewhere/", 403, "Output is outside allowed folders"],
+      ["/invalid/", 400, "The selected settings are invalid"],
+      ["/unavailable/", 503, "Internal service detail"],
+    ];
+    const failure = errors.find(([folder]) => body.params.outdir.startsWith(folder));
+    if (failure) return route.fulfill({ status: failure[1], json: { error: { message: failure[2] } } });
+    await route.fulfill({ json: {
+      ready: true,
+      diagnostics: [],
+      output_bytes: body.op === "bam/to-cram" ? 3500 : null,
+      temp_bytes: null,
+      wall_time_class: null,
+    } });
+  });
+  await page.goto(`${url}/next/#convert`);
+  await page.getByRole("textbox", { name: "From", exact: true }).fill("/data/fixture.bam");
+  await page.getByText("3.5 kB", { exact: true }).waitFor();
+  await page.getByRole("radio", { name: /Subset reads/ }).check();
+  await page.getByText("Unknown", { exact: true }).first().waitFor();
+  const convert = page.getByRole("button", { name: "Convert", exact: true });
+  await page.getByText("More options", { exact: true }).click();
+  await page.getByLabel("Save under").fill("/elsewhere");
+  assert.equal(await convert.isDisabled(), true);
+  await page.getByText("Output is outside allowed folders").waitFor();
+  assert.equal(await convert.isDisabled(), true);
+  await page.getByLabel("Save under").fill("/invalid");
+  await page.getByText("The selected settings are invalid").waitFor();
+  assert.equal(await convert.isDisabled(), true);
+  await page.getByLabel("Save under").fill("/unavailable");
+  await page.getByText("Offline estimate unavailable.").waitFor();
+  assert.equal(await page.getByText("Internal service detail").count(), 0);
+  assert.equal(checks[0].op, "bam/to-cram");
+  assert.equal(checks.at(-1).op, "extract/bam-subset");
+  assert.equal(checks.at(-1).params.network, "off");
+});
+
 test("guided Convert submits a subset in a separate folder and only shows the job beside the submitted task", { timeout: 45_000 }, async (t) => {
   const url = await startPreview(t, ["--mock-speed", "10", "--mock-guided"]);
   const page = await openPage(t);
@@ -108,6 +152,40 @@ test("guided Convert submits a subset in a separate folder and only shows the jo
   await page.reload();
   await page.getByRole("heading", { name: "Random read subset", exact: true }).waitFor();
   assert.deepEqual(outbound, []);
+});
+
+test("a saved labelled uBAM conversion reopens from Convert and the person page", { timeout: 45_000 }, async (t) => {
+  const url = await startPreview(t);
+  const page = await openPage(t);
+  const input = "/data/Alice/reads.bam";
+  const summary = { id: "labelled-ubam", op: "bam/to-ubam", status: "succeeded", created: "2026-01-01" };
+  await page.addInitScript(() => { globalThis.__GFC_API_TOKEN__ = "fixture-shell-credential"; });
+  await page.route("**/v1/library?include_unlisted=1", (route) => route.fulfill({ json: {
+    people: [{ id: "alice", name: "Alice", files: [
+      { id: "reads", location: input, name: "reads.bam", kind: "BAM", size_bytes: 300, status: "ready" },
+    ] }], unassigned: [],
+  } }));
+  await page.route("**/api/next/jobs?*", (route) => route.fulfill({ json: { jobs: [summary] } }));
+  await page.route("**/v1/jobs?source=*", (route) => route.fulfill({ json: {
+    jobs: new URL(route.request().url()).searchParams.get("source") === input ? [summary] : [],
+  } }));
+  await page.route(`**/v1/jobs/${summary.id}`, (route) => route.fulfill({ json: {
+    ...summary, params: { input, sample: "Alice" },
+    result: { outputs: [{ path: "/data/Alice/WGSEv6/reads.unaligned.bam" }] },
+  } }));
+
+  await page.goto(`${url}/next/#convert/alice/reads`);
+  await page.reload();
+  await page.getByRole("radio", { name: /Unaligned BAM/ }).check();
+  const saved = page.getByRole("link", { name: "View saved result" });
+  await saved.waitFor();
+  assert.equal(await saved.getAttribute("href"), `#jobs/${summary.id}`);
+  assert.equal(await page.getByRole("button", { name: "Verify conversion" }).count(), 0);
+
+  await page.goto(`${url}/next/#person/alice`);
+  const row = page.getByRole("listitem").filter({ hasText: "Unaligned BAM conversion" });
+  await row.waitFor();
+  assert.equal(await row.getByRole("link", { name: "View result" }).getAttribute("href"), `#jobs/${summary.id}`);
 });
 
 test("the read-only preview reports unavailable conversion and never uses an unassigned file for a person", { timeout: 45_000 }, async (t) => {

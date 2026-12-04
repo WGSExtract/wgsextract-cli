@@ -45,7 +45,7 @@ _CATEGORY_PATTERN = re.compile(
 )
 _SEPARATORS = re.compile(r"[\s._-]+")
 _CACHE_OR_DIGEST = re.compile(r"[0-9a-f]{24,}|(?:.*_)?caches?|pycache")
-_TOOL_OUTPUTS = {"pharmcat", "pcat", "vep_output"}
+_TOOL_OUTPUTS = {"pharmcat", "pcat", "vep_output", "wgsev6"}
 _PEOPLE_CONTAINERS = {"people", "persons", "samples", "individuals", "mygenomes"}
 _HEADER_TEMPLATE = re.compile(
     r"(?:23andme|ancestry|ftdna|myheritage|livingdna)_[a-z0-9_]+\.(?:txt|csv)$"

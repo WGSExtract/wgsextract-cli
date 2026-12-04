@@ -70,7 +70,8 @@ export async function openContextViewer(body: LooseRecord, context: RequestHandl
         const requested = await authorize(input);
         const savedTime = recordedTime(output?.mtime);
         const scopedPath = async (file: string) => {
-            const canonical = await authorize(file);
+            // Contextual grants contain one primary file and its discovered index.
+            const canonical = await authorize(file, file !== requested);
             if (file === requested && output) {
                 const info = await stat(canonical, { bigint: true });
                 if (!await sameViewerOutput(output.canonical_path ?? output.path, canonical) ||

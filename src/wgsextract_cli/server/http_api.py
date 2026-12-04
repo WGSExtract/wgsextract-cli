@@ -266,7 +266,8 @@ class Handler(LimitedHandler):
                 url = self._request_url()
                 query = parse_qs(
                     url.query,
-                    keep_blank_values=url.path in (BROWSE_PATH, LIBRARY_PATH)
+                    keep_blank_values=url.path
+                    in (BROWSE_PATH, LIBRARY_PATH, "/v1/jobs")
                     or url.path.startswith(MUTATION_PREFIX),
                 )
                 self._check_request(url.path)
@@ -405,7 +406,14 @@ class Handler(LimitedHandler):
         return job
 
     def list_jobs(self, match: re.Match[str], query: dict[str, list[str]]) -> None:
-        self._send_json(200, job_api.list_jobs(self.server.manager, query))
+        server = self.server
+        jobs = job_api.list_jobs(
+            server.manager,
+            query,
+            guard=server.guard if server.loopback else None,
+            authenticated=bool(server.token),
+        )
+        self._send_json(200, jobs)
 
     def get_job(self, match: re.Match[str], query: dict[str, list[str]]) -> None:
         job = self._job(match)
@@ -649,17 +657,7 @@ def openapi_document(
         }
     paths.update(
         {
-            "/v1/jobs": {
-                "get": {
-                    "operationId": "list_jobs",
-                    "summary": "List jobs; detail=1 adds progress and result summary",
-                    "parameters": [
-                        {"name": "status", "in": "query", "schema": {"type": "string"}},
-                        job_api.DETAIL,
-                    ],
-                    "responses": {"200": job_api.LIST_RESPONSE},
-                }
-            },
+            "/v1/jobs": job_api.list_contract(_errors(400, 401, 403)),
             "/v1/jobs/{id}": {
                 "parameters": [_JOB_ID],
                 "get": {

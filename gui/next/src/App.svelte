@@ -9,6 +9,7 @@
   import type { FollowUp } from "./guided/verification.ts";
   import Ancestry from "./guided/Ancestry.svelte";
   import type { AncestryRun } from "./guided/ancestry-jobs.ts";
+  import { resultRevision } from "./guided/saved-results.svelte.ts";
   import References from "./references/References.svelte";
   import { referenceText } from "./references/strings.ts";
   import JobResult from "./jobs/JobResult.svelte";
@@ -108,8 +109,9 @@
   const assignFile = $derived(unassigned.find((file) => route === `add/file/${encodeURIComponent(file.id)}`));
   const initialFile = $derived(assignFile?.selection && { ...assignFile.selection, name: assignFile.name, kind: assignFile.tag });
   const files = $derived(people.flatMap((person) => person.files).concat(unassigned));
-  const convert = $derived(/^convert(?:\/([^/]+))?$/.exec(route));
+  const convert = $derived(/^convert(?:\/([^/]+)(?:\/([^/]+))?)?$/.exec(route));
   const convertPerson = $derived(people.find((person) => encodeURIComponent(person.id) === convert?.[1]));
+  const convertFile = $derived(convert?.[2]);
   const conversions = new SvelteMap<string, ConvertSubmission>();
   const conversionFollowUps = new SvelteMap<string, FollowUp>();
   const conversionWatchers = new SvelteMap<string, () => void>();
@@ -150,14 +152,16 @@
     }, true));
   }
 
-  const ancestry = $derived(/^ancestry(?:\/([^/]+))?$/.exec(route));
+  const ancestry = $derived(/^ancestry(?:\/([^/]+)(?:\/([^/]+))?)?$/.exec(route));
   const ancestryPerson = $derived(people.find((person) => encodeURIComponent(person.id) === ancestry?.[1]));
+  const ancestryFile = $derived(ancestry?.[2]);
   const ancestryRuns = new SvelteMap<string, AncestryRun>();
   const jobId = $derived(/^jobs\/([A-Za-z0-9-]+)$/.exec(route)?.[1]);
   const statesRoute = $derived(route === "states");
   const jobsRoute = $derived(route === "jobs" || jobId !== undefined || statesRoute);
   const jobsApi = createJobsApi(demo, localToken);
   const jobs = createJobsStore(jobsApi);
+  const historyRevision = $derived(resultRevision(jobs.snapshot));
   const liveJobs = $derived([...jobs.jobs.values()].filter(active));
   const activeJobs = $derived(jobs.disconnected ? 0 : liveJobs.length);
   const runningJob = $derived(jobs.disconnected ? undefined : liveJobs.find((job) => job.status === "running"));
@@ -420,7 +424,8 @@
 <a class="skip" href="#main" onclick={(event) => { event.preventDefault(); main.focus(); }}>{text.skip}</a>
 <div class="app">
   <Sidebar {people} route={viewerEntry ? "viewer" : route} selection={viewerEntry ? null : selection?.id ?? null} {settings} {references} {tools} jobsRoute={!viewerEntry && jobsRoute} {activeJobs}
-    running={runningJob} jobs={jobs.jobs} canAdd={canEdit} learn={!!learn} access={viewerEntry ? "viewer" : access} />
+    running={runningJob} jobs={jobs.jobs} canAdd={canEdit} learn={!!learn} access={viewerEntry ? "viewer" : access}
+    onSameRoute={viewerEntry ? returnFromViewer : undefined} />
   <header class="top">
     <Search {people} canAdd={canEdit} />
     <span class="computer-status"><span class="pip" data-status={loadState === "ready" ? "ready" : "neutral"} aria-hidden="true"></span>{demo && !__WGSE_REAL_PREVIEW__ ? text.preview : text.local}</span>
@@ -481,7 +486,8 @@
         {/if}
       {:else}
         {#key route}
-          <Convert person={convertPerson} submissions={conversions} followUps={conversionFollowUps} {trackConversion} />
+          <Convert person={convertPerson} fileId={convertFile} submissions={conversions} followUps={conversionFollowUps}
+            {trackConversion} {installed} {historyRevision} />
         {/key}
       {/if}
     {:else if access}
@@ -504,7 +510,7 @@
           <a class="back" href="#ancestry">{text.useDifferentFile}</a>
         {/if}
       {:else}
-        {#key route}<Ancestry person={ancestryPerson} runs={ancestryRuns} />{/key}
+        {#key route}<Ancestry person={ancestryPerson} fileId={ancestryFile} runs={ancestryRuns} {installed} {historyRevision} />{/key}
       {/if}
     {:else if route === "install"}
       <Tools {demo} docsAllowed={!!desktopSettings && desktopSettings.network.consent !== "pending" && desktopSettings.network.mode !== "off"} />
@@ -569,7 +575,8 @@
         {#if selection}
           {@const person = selection}
           <PersonPage {person} inventory={files} jobs={jobs.jobs} {progress} {review} unlist={canEdit ? unlist : undefined}
-            edit={canEdit ? () => openEditor({ kind: "person", person }) : undefined} openViewer={installed ? openViewer : undefined} />
+            edit={canEdit ? () => openEditor({ kind: "person", person }) : undefined}
+            {installed} {historyRevision} openViewer={installed ? openViewer : undefined} />
         {:else}
           <LibraryPage {people} {unassigned} {unlisted} {files} jobs={jobs.jobs} {progress} {review} {disks} {disksStale}
             unlist={canEdit ? unlist : undefined}

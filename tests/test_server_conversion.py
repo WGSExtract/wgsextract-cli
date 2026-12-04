@@ -10,6 +10,7 @@ from collections import Counter
 from contextlib import ExitStack
 from dataclasses import asdict
 from pathlib import Path
+from urllib.parse import urlencode
 from uuid import uuid4
 
 import pytest
@@ -32,6 +33,67 @@ from wgsextract_cli.server import library_lineage
 from wgsextract_cli.server.job_record import Job, save_record
 
 pytestmark = [needs_htslib, pytest.mark.shared_fake_data]
+
+
+def test_1992_saved_conversion_matches_the_current_source_after_restart(
+    tmp_path: Path, work: Path
+) -> None:
+    ref = write_fasta(work / "reference.fa", {"chr1": "A" * 200})
+    people = work / "mygenomes"
+    alice = people / "Alice"
+    bob = people / "Bob"
+    alice.mkdir(parents=True)
+    bob.mkdir()
+    original = Path(
+        sam_to_bam(
+            [
+                "@HD\tVN:1.6\tSO:coordinate",
+                "@SQ\tSN:chr1\tLN:200",
+                "read\t0\tchr1\t11\t60\t5M\t*\t0\t0\tAAAAA\tIIIII",
+            ],
+            alice / "same.bam",
+        )
+    )
+    other = bob / original.name
+    other.write_bytes(original.read_bytes())
+
+    def route(source: Path) -> str:
+        return f"/jobs?{urlencode({'source': str(source)})}"
+
+    with _serve(tmp_path, [work]) as http:
+        status, queued = http.request(
+            "POST",
+            "/ops/bam/to-cram",
+            {
+                "input": str(original),
+                "ref": str(ref),
+                "outdir": str(alice / "WGSEv6" / "convert-run"),
+            },
+        )
+        assert status == 202
+        job_id = queued["id"]
+        _, result = http.request("GET", f"/jobs/{job_id}?wait=30")
+        assert result["status"] == "succeeded", result
+        output = Path(result["result"]["outputs"][0]["path"])
+        _, found = http.request("GET", route(original))
+        assert [job["id"] for job in found["jobs"]] == [job_id]
+        _, library = http.request("GET", "/library")
+        people_names = {person["name"] for person in library["people"]}
+        assert people_names == {"Alice", "Bob"}
+
+    with _serve(tmp_path, [work]) as http:
+        _, found = http.request("GET", route(original))
+        assert [job["id"] for job in found["jobs"]] == [job_id]
+        for query in ("source=", "source", "source=a&source="):
+            status, rejection = http.request("GET", f"/jobs?{query}")
+            assert (status, rejection["error"]["code"]) == (400, "usage")
+        assert http.request("GET", route(other)) == (200, {"jobs": []})
+        assert http.request("GET", route(tmp_path / "outside.bam"))[0] == 403
+        output.rename(output.with_suffix(".missing"))
+        assert http.request("GET", route(original)) == (200, {"jobs": []})
+        output.with_suffix(".missing").rename(output)
+        original.write_bytes(b"replacement")
+        assert http.request("GET", route(original)) == (200, {"jobs": []})
 
 
 def test_1992_guided_convert_runs_offline_without_replacing_its_source(
@@ -204,7 +266,7 @@ def test_2061_single_sample_cram_lineage_requires_current_saved_identity(
 
 def _saved_library_result(
     tmp_path: Path, op: str, source: FileRecord, output: FileRecord, **params: str
-) -> None:
+) -> str:
     job = Job(
         str(uuid4()),
         op,
@@ -216,6 +278,77 @@ def _saved_library_result(
     directory = tmp_path / "state" / "jobs"
     directory.mkdir(parents=True, exist_ok=True)
     save_record(directory, job.record())
+    return job.id
+
+
+@pytest.mark.parametrize(
+    ("second_sample", "reusable"), [("Alice", True), ("Bob", False), (None, False)]
+)
+def test_2066_guided_lineage_requires_complete_single_sample_bam(
+    tmp_path: Path, work: Path, second_sample: str | None, reusable: bool
+) -> None:
+    second_group = "@RG\tID:second\tPL:ILLUMINA"
+    if second_sample is not None:
+        second_group += f"\tSM:{second_sample}"
+    bam = sam_to_bam(
+        [
+            "@SQ\tSN:chr1\tLN:100",
+            "@RG\tID:first\tSM:Alice",
+            second_group,
+            "a\t0\tchr1\t1\t60\t4M\t*\t0\t0\tAAAA\tIIII\tRG:Z:first",
+            "b\t0\tchr1\t2\t60\t4M\t*\t0\t0\tAAAA\tIIII\tRG:Z:second",
+        ],
+        work / "reads.bam",
+    )
+    source = FileRecord.describe(bam, "input")
+    source.artifact = input_artifact(source)
+    report = work / "lineage.tsv"
+    report.write_text("Sample\tHaplogroup\nAlice\tH1\n", encoding="utf-8")
+    job = _saved_library_result(
+        tmp_path,
+        "lineage/mt-haplogroup",
+        source,
+        FileRecord.describe(report, "haplogroup_report"),
+        input=source.path,
+    )
+    with _serve(tmp_path, [work]) as http:
+        status, result = http.request(
+            "GET", f"/jobs?{urlencode({'source': source.path})}"
+        )
+        assert status == 200
+        assert [row["id"] for row in result["jobs"]] == ([job] if reusable else [])
+        assert http.request("GET", f"/jobs/{job}")[0] == 200
+
+
+def test_2066_labelled_ubam_reopens_as_saved_conversion(
+    tmp_path: Path, work: Path
+) -> None:
+    bam = sam_to_bam(
+        [
+            "@SQ\tSN:chr1\tLN:100",
+            "read\t0\tchr1\t1\t60\t4M\t*\t0\t0\tAAAA\tIIII",
+        ],
+        work / "reads.bam",
+    )
+    with _serve(tmp_path, [work]) as http:
+        job = _job(
+            http,
+            "bam/to-ubam",
+            input=bam,
+            sample="Alice",
+            platform="ILLUMINA",
+            outdir=str(work / "converted"),
+        )
+        assert job["status"] == "succeeded", job
+        [output] = job["result"]["outputs"]
+        header = run_command(
+            ["samtools", "view", "-H", output["path"]], capture_output=True
+        ).stdout
+        assert "\tSM:Alice" in header
+    with _serve(tmp_path, [work]) as http:
+        status, result = http.request("GET", f"/jobs?{urlencode({'source': bam})}")
+        assert status == 200
+        assert [row["id"] for row in result["jobs"]] == [job["id"]]
 
 
 def test_2061_large_library_does_not_reread_unchanged_alignment_evidence(

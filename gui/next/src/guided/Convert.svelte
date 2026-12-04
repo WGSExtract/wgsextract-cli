@@ -11,9 +11,12 @@
   import { runKey, type ConvertSubmission, type JobStatus } from "./convert-jobs.ts";
   import { isWholeAlignmentConversion, keepFollowUpVisible, type FollowUp } from "./verification.ts";
   import { verificationText } from "./verification-copy.ts";
+  import { jobLink } from "./operations.ts";
+  import { outputName, resultFor, useSavedResults } from "./saved-results.svelte.ts";
   import "./guided.css";
 
-  let { person, submissions, trackConversion, followUps }: {
+  let { person, fileId, submissions, trackConversion, followUps, installed, historyRevision }: {
+    fileId?: string; installed: boolean; historyRevision: string;
     person?: Person; submissions: Map<string, ConvertSubmission>;
     trackConversion: (key: string, id: string, status?: JobStatus) => void;
     followUps: Map<string, FollowUp>;
@@ -40,12 +43,30 @@
   const heading = $derived(person && kind ? `Convert ${person.name}’s ${kind}` : text.convert);
   const outputHint = $derived(validPath(input) ? outputParent(input) : "");
   const submission = $derived(choice && submissions.get(runKey(input, choice.op)));
-  const completedId = $derived(submission?.state === "submitted" && submission.status === "succeeded" ? submission.id : undefined);
-  const followUpLocked = $derived(Boolean(completedId && keepFollowUpVisible(completedId, followUps)));
+  const history = useSavedResults(() => validPath(input) && kind ? [input] : [], () => historyRevision, () => installed);
+  const lookup = $derived(history.forSource(input));
+  const saved = $derived(choice && resultFor(lookup, choice.op));
+  const otherFormats = $derived(choices.flatMap((format) => {
+    const result = resultFor(lookup, format.op);
+    return result && format.op !== choice?.op ? [{ result, label: format.label }] : [];
+  }));
+  const completedId = $derived(submission
+    ? submission.state === "submitted" && submission.status === "succeeded" ? submission.id : undefined
+    : saved?.id);
+  let lastCompleted = $state<{ input: string; op: Conversion; id: string }>();
+  const heldId = $derived(lastCompleted && lastCompleted.input === source && (!choice || choice.op === lastCompleted.op)
+    && keepFollowUpVisible(lastCompleted.id, followUps) ? lastCompleted.id : undefined);
+  const followUpLocked = $derived(Boolean(heldId || (completedId && keepFollowUpVisible(completedId, followUps))));
+  const verificationId = $derived(heldId ?? (choice && isWholeAlignmentConversion(choice.op) ? completedId : undefined));
 
   $effect(() => {
-    const first = sourceFiles[0]?.path;
+    const first = (fileId ? sourceFiles.find((file) => encodeURIComponent(file.id) === fileId) : sourceFiles[0])?.path;
     if (first && !untrack(() => source)) source = first;
+  });
+  $effect(() => {
+    if (completedId && choice && isWholeAlignmentConversion(choice.op)) {
+      lastCompleted = { input, op: choice.op, id: completedId };
+    }
   });
 </script>
 
@@ -64,6 +85,8 @@
         <select value={input} onchange={(event) => {
           source = event.currentTarget.value;
           referenceOverride = undefined;
+          const file = sourceFiles.find((item) => item.path === source);
+          if (file) location.hash = `convert/${encodeURIComponent(person.id)}/${encodeURIComponent(file.id)}`;
         }}>
           {#if !assignedFile}<option value="" disabled>Choose an assigned file</option>{/if}
           {#each sourceFiles as file (file.id)}
@@ -150,22 +173,37 @@
   {/if}
 
   {#if choice && validPath(input)}
-    <div class="guided-action">
-      <div><strong>{choice.label}</strong><br><small>Converting keeps the original.</small></div>
-      {#key JSON.stringify([input, choice.op])}
-        <ConvertRun {input} op={choice.op} {params} {submissions} {trackConversion} {followUpLocked} />
-      {/key}
-    </div>
-    {#if completedId && isWholeAlignmentConversion(choice.op)}
-      {#key completedId}
-        <ConversionVerification conversionId={completedId} {followUps} />
-      {/key}
-    {/if}
+    {#key JSON.stringify([input, choice.op])}
+      <ConvertRun {input} op={choice.op} {params} {submissions} {trackConversion} {followUpLocked} />
+    {/key}
+    <section class="guided-output" aria-labelledby={`${fieldId}-saved`}>
+      <h2 id={`${fieldId}-saved`}>Saved conversion · {choice.label}</h2>
+      {#if saved}
+        <p><a href={jobLink(saved.id)}>View saved result</a></p>
+        <ul>{#each saved.result?.outputs ?? [] as file (file.path)}<li><bdi>{outputName(file.path)}</bdi></li>{/each}</ul>
+      {:else if lookup.state === "checking"}
+        <p role="status">Looking for a saved conversion…</p>
+      {:else if lookup.state === "unavailable"}
+        <p>Saved conversions couldn’t be checked.</p>
+        {#if installed}<button class="guided-button" type="button" onclick={history.retry}>Check saved conversions again</button>{/if}
+      {:else}
+        <p>No saved {choice.label} conversion matches this source.</p>
+      {/if}
+      {#if otherFormats.length}
+        <p>Other saved formats</p>
+        <ul>{#each otherFormats as { result, label } (result.id)}<li><a href={jobLink(result.id)}>{label} result</a></li>{/each}</ul>
+      {/if}
+    </section>
+  {/if}
+  {#if verificationId}
+    {#key verificationId}
+      <ConversionVerification conversionId={verificationId} {followUps} />
+    {/key}
   {/if}
 </article>
 
 <style>
-  .convert { display: grid; gap: 14px; }
+  .convert { display: grid; gap: 14px; max-width: 760px; margin-inline: auto; }
   header p { margin: 6px 0 0; }
   .convert-source { border-top: 1px solid var(--c-border); padding-top: 10px; }
   .convert-source p { margin-block: 4px; }
@@ -173,6 +211,7 @@
   .convert-path, .convert-subset label { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 14px; }
   .convert-subset small { display: block; margin-top: 4px; }
   .guided-choice { min-height: 43px; }
+  .guided-choice:has(input:checked) { background: var(--c-surface-2); }
   .convert-original { padding: 8px 12px; }
   .convert-original p { margin: 2px 0 0; font-size: 13px; }
   .guided-fields input[type="text"] { flex-grow: 0.6; }

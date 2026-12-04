@@ -9,7 +9,7 @@
   import { compatibleFile, libraryChoices, primaryInputs, repairDraft, sourcePath } from "./context.ts";
   import { bytes, duration } from "./estimates.ts";
   import type { Library } from "../library.ts";
-  import { collectParams, groupedFields, incompatibleInputs, type Draft, type Params } from "./schema.ts";
+  import { collectParams, fieldType, groupedFields, incompatibleInputs, type Draft, type Params } from "./schema.ts";
   import { referenceText } from "../references/strings.ts";
 
   let { op, slug, library, person, file, repair, onSubmitted }: {
@@ -44,7 +44,9 @@
   const choices = $derived(libraryChoices(library, person).flatMap((entry) => {
     const field = primary.find(({ name }) => compatibleFile(entry.file, op, name));
     const path = sourcePath(entry.file);
-    return field && path ? [{ ...entry, field: field.name, path }] : [];
+    if (!field || !path) return [];
+    const array = fieldType(field.schema) === "array";
+    return array && /[\r\n]/.test(path) ? [] : [{ ...entry, field: field.name, path, array }];
   }));
   const source = $derived(choices.find(({ file, field, path }) => file.id === chosen && drafts[field] === path));
   const selectedPerson = $derived(library?.people.find(({ id }) => id === person));
@@ -89,8 +91,14 @@
   function chooseLibrary(id: string) {
     const picked = choices.find(({ file }) => file.id === id);
     const previous = source;
-    if (picked) update(picked.field, picked.path);
-    if (previous && previous.field !== picked?.field && drafts[previous.field] === previous.path) {
+    if (picked?.array) {
+      const current = drafts[picked.field];
+      const paths = typeof current === "string" ? current.split(/\r?\n/).filter((line) => line.trim()) : [];
+      if (!paths.includes(picked.path)) update(picked.field, [...paths, picked.path].join("\n"));
+    } else if (picked) {
+      update(picked.field, picked.path);
+    }
+    if (previous && !previous.array && previous.field !== picked?.field && drafts[previous.field] === previous.path) {
       update(previous.field, "");
     }
     chosen = id;

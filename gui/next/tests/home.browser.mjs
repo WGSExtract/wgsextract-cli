@@ -577,11 +577,14 @@ test("#1992: person shortcuts prefill tools only from the scoped Library", { tim
   const page = await browser.newPage();
   const readsId = "c".repeat(64);
   const foreignId = "d".repeat(64);
+  const callsId = "f".repeat(64);
   const readsPath = "/fixture/sample/reads.fq.gz";
+  const callsPath = "/fixture/sample/calls.vcf.gz";
   const inventory = { people: [
     { id: personId, name: "Example Sample", files: [
       { id: fileId, name: "fixture.cram", kind: "CRAM", location: fixtureLocation, size_bytes: 4096, status: "ready" },
       { id: readsId, name: "reads.fq.gz", kind: "FASTQ", location: readsPath, size_bytes: 4096, status: "ready" },
+      { id: callsId, name: "calls.vcf.gz", kind: "VCF", location: callsPath, size_bytes: 4096, status: "ready" },
     ] },
     { id: "e".repeat(32), name: "Another person", files: [
       { id: foreignId, name: "other.bam", kind: "BAM", location: "/fixture/other.bam", size_bytes: 4096, status: "ready" },
@@ -591,11 +594,17 @@ test("#1992: person shortcuts prefill tools only from the scoped Library", { tim
   const ops = [
     { op: "info/coverage-sample", kind: "query", summary: "Coverage" },
     { op: "align", kind: "job", summary: "Align FASTQ" },
+    { op: "lineage/y-str", kind: "job", summary: "Y-STR" },
+    { op: "qc/relate", kind: "job", summary: "Relatedness" },
   ];
   await page.route("**/v1/ops", (route) => route.fulfill({ json: { ops } }));
-  for (const [operation, field, label] of [[ops[0], "input", "Input file"], [ops[1], "r1", "Read 1"]]) {
+  const path = { type: "string", format: "path" };
+  for (const [operation, field, label, schema] of [
+    [ops[0], "input", "Input file", path], [ops[1], "r1", "Read 1", path], [ops[2], "input", "Alignment", path],
+    [ops[3], "inputs", "Input files", { type: "array", items: path }],
+  ]) {
     await page.route(`**/v1/ops/${operation.op}`, (route) => route.fulfill({ json: {
-      ...operation, params: { properties: { [field]: { type: "string", format: "path", "x-ui-label": label } } },
+      ...operation, params: { properties: { [field]: { ...schema, "x-ui-label": label } } },
     } }));
   }
   await page.goto(`${url}${personPage}`);
@@ -609,6 +618,35 @@ test("#1992: person shortcuts prefill tools only from the scoped Library", { tim
   await page.goto(`${url}${personPage}`);
   await page.getByRole("link", { name: "Align reads" }).click();
   assert.equal(await page.getByRole("textbox", { name: "Read 1", exact: true }).inputValue(), readsPath);
+  await page.goto(`${url}/next/#ancestry/${personId}/${fileId}`);
+  await page.getByRole("link", { name: /Y-STR markers/ }).click();
+  assert.equal(await page.getByRole("textbox", { name: "Alignment", exact: true }).inputValue(), fixtureLocation);
+  await page.goto(`${url}/next/#ancestry/${personId}/${fileId}`);
+  await page.getByRole("link", { name: /Relatedness/ }).click();
+  const inputs = page.getByRole("textbox", { name: "Input files", exact: true });
+  assert.equal(await inputs.inputValue(), fixtureLocation);
+  await inputs.fill(`${fixtureLocation}\n/fixture/manual.bam`);
+  const picker = page.getByRole("combobox", { name: /^Library file/ });
+  await picker.selectOption(callsId);
+  assert.equal(await inputs.inputValue(), `${fixtureLocation}\n/fixture/manual.bam\n${callsPath}`);
+  await page.goto(`${url}/next/#tools/relatedness?person=${personId}&file=${foreignId}`);
+  assert.equal(await inputs.inputValue(), "");
+
+  await page.goto(`${url}/next/#tools/relatedness?person=${personId}&file=${fileId}`);
+  const releaseLibrary = Promise.withResolvers();
+  await page.unroute("**/v1/library");
+  await page.route("**/v1/library", async (route) => {
+    await releaseLibrary.promise;
+    await route.fulfill({ json: inventory });
+  });
+  await page.reload();
+  try {
+    await inputs.fill("/fixture/edited-before-library.bam");
+  } finally {
+    releaseLibrary.resolve();
+  }
+  await picker.getByRole("option", { name: /calls\.vcf\.gz/ }).waitFor({ state: "attached" });
+  assert.equal(await inputs.inputValue(), "/fixture/edited-before-library.bam");
 });
 
 test("#1992: library exposes readiness and person pages show only known results", { timeout: 45_000 }, async (t) => {
