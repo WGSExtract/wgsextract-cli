@@ -2,17 +2,21 @@
 
 import gzip
 import hashlib
+import io
 import json
 import platform
 import subprocess
 import sys
+import zipfile
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
+from typing import Any
 
 import pytest
 
 from scripts.ci_github import GitHub
 from scripts.ci_impact_backstop import (
+    attribution,
     failing_targets,
     first_bad,
     green_nightly,
@@ -555,6 +559,82 @@ def test_backstop_requires_a_real_omission_on_identical_pr_tree() -> None:
     assert not verified_omission(
         receipt | {"effective_selected": [path]}, "tested-tree", "pr-head", path, 4
     )
+
+
+@pytest.mark.parametrize(("attempt", "attributed"), [(1, True), (0, False), (3, False)])
+def test_1929_nightly_accepts_linux_receipt_after_a_failed_windows_job_rerun(
+    monkeypatch: pytest.MonkeyPatch, attempt: int, attributed: bool
+) -> None:
+    root = Path(__file__).resolve().parents[1]
+    commit, tree = subprocess.check_output(
+        ["git", "show", "-s", "--format=%H%n%T", "HEAD"], cwd=root, text=True
+    ).splitlines()
+    head = "b" * 40
+    test = "tests/test_text_newlines.py"
+    repository = "owner/repo"
+    receipt = {
+        "schema": 2,
+        "run_id": 4,
+        "attempt": attempt,
+        "pr_head": head,
+        "tested_git_tree": tree,
+        "run_outcome": "success",
+        "gate_mode": "symbol",
+        "legacy_selected": [test],
+        "effective_selected": [],
+    }
+    buffer = io.BytesIO()
+    with zipfile.ZipFile(buffer, "w") as archive:
+        archive.writestr("test-selection-shadow.json", json.dumps(receipt))
+    payload = buffer.getvalue()
+    check_output = subprocess.check_output
+
+    def download_artifact(args: list[str], **kwargs: Any) -> Any:
+        if args == ["gh", "api", f"repos/{repository}/actions/artifacts/12/zip"]:
+            return payload
+        if args[0] == "gh":
+            pytest.fail(f"Unexpected GitHub request: {args}")
+        return check_output(args, **kwargs)
+
+    monkeypatch.setattr(subprocess, "check_output", download_artifact)
+
+    class RunServer(GitHub):
+        def request(self, method: str, path: str, data: object = None) -> object:
+            if path.endswith(f"commits/{commit}/pulls"):
+                return [
+                    {
+                        "number": 20,
+                        "merged_at": "2026-12-03T20:01:00Z",
+                        "merge_commit_sha": commit,
+                        "base": {"ref": "main"},
+                        "head": {"sha": head, "repo": {"full_name": repository}},
+                    }
+                ]
+            if "/actions/workflows/pr_ci.yml/runs?" in path:
+                return {
+                    "workflow_runs": [
+                        {
+                            "id": 4,
+                            "head_sha": head,
+                            "conclusion": "success",
+                            "run_attempt": 2,
+                        }
+                    ]
+                }
+            if path.endswith("actions/runs/4/artifacts?name=test-selection-shadow"):
+                return {
+                    "artifacts": [
+                        {"id": 12, "expired": False, "size_in_bytes": len(payload)}
+                    ]
+                }
+            raise AssertionError(path)
+
+    miss = attribution(RunServer(repository), root, commit, test)
+    if attributed:
+        assert miss is not None
+        assert (miss["pr"], miss["pr_run"], miss["test"]) == (20, 4, test)
+    else:
+        assert miss is None
 
 
 def test_1452_backstop_scores_reproducible_files_only_for_the_exact_pr_receipt(

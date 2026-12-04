@@ -1372,6 +1372,7 @@ It will not automatically attribute skipped cases, a dependency-lock
 change, unobserved trees or an unrelated shared-base failure. To open a
 `ci-automation` miss, the first bad commit must map to a PR whose passing run
 records an enforced symbol omission on the identical Git tree and PR head;
-the legacy selection must have included the test. Receipts in the new format
-must also match the completed attempt. Logs explain unverified outcomes and
-the stable case marker deduplicates a confirmed miss across nights.
+the legacy selection must have included the test. A receipt can come from an
+earlier attempt of the same run when only failed jobs reran. Logs explain
+unverified outcomes and the stable case marker deduplicates a confirmed miss
+across nights.

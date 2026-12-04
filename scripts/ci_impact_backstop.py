@@ -314,8 +314,11 @@ def matching_receipts(
             zipfile.BadZipFile,
         ):
             continue
-        if receipt.get("schema") == 2 and receipt.get("attempt") != run["run_attempt"]:
-            continue
+        if receipt.get("schema") == 2:
+            # Reruns of failed jobs retain receipts from successful Linux jobs.
+            attempt = receipt.get("attempt")
+            if type(attempt) is not int or not 1 <= attempt <= run["run_attempt"]:
+                continue
         yield int(pr["number"]), tree, head, run, receipt
 
 
