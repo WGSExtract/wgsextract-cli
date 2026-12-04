@@ -1,3 +1,4 @@
+import { formatStorageBytes } from "../../../../shared/rendering.js";
 import { escapeAttribute, escapeHTML } from "../dom.js";
 import { formatLabel } from "../model.js";
 import { state } from "../state.js";
@@ -14,10 +15,12 @@ export function renderWorkspaceLocationRows() {
     const label = state.labels.workspaceLocationFolderLabel;
     const draft = state.workspaceLocationDraft ?? location.workspaceRoot;
     const changed = draft.trim() !== "" && draft.trim() !== location.workspaceRoot;
+    const workspaceBytes = state.storageSummary?.workspace?.bytes;
+    const workspaceSize = ` <span class="storage-size-badge" data-workspace-storage-size${typeof workspaceBytes === "number" ? "" : " hidden"}>${typeof workspaceBytes === "number" ? escapeHTML(formatStorageBytes(workspaceBytes)) : ""}</span>`;
     return `
         <div class="form-row">
           <span class="row-label">${escapeHTML(state.labels.workspaceLocationCurrentLabel)}</span>
-          <code data-workspace-location-current>${escapeHTML(location.workspaceRoot)}</code>
+          <span class="workspace-current-value"><code data-workspace-location-current>${escapeHTML(location.workspaceRoot)}</code>${workspaceSize}</span>
         </div>
         <label class="form-row">
           <span class="row-label">${escapeHTML(label)}</span>

@@ -30,6 +30,7 @@ from typing import Any
 from wgsextract_cli.core import managed_binaries, runtime
 from wgsextract_cli.core.managed_binaries import license_fields, managed_binary
 from wgsextract_cli.core.native_support import tool_unsupported_reason
+from wgsextract_cli.core.pixi_lock import locked_environment_download_bytes
 from wgsextract_cli.core.pixi_tools import (
     can_manage_environments,
     is_pixi_tool_command,
@@ -192,6 +193,33 @@ def _from_environment(path: str, env: str) -> bool:
     return prefix is not None and _same_or_inside(Path(path), prefix)
 
 
+def _format_download_size(size_bytes: int) -> str:
+    """Format a download byte count like '~583 MB' or '~1.9 GB'."""
+    if size_bytes >= 1_000_000_000:
+        return f"~{size_bytes / 1_000_000_000:.1f} GB"
+    if size_bytes >= 10_000_000:
+        return f"~{round(size_bytes / 1_000_000)} MB"
+    if size_bytes >= 1_000_000:
+        return f"~{size_bytes / 1_000_000:.1f} MB"
+    if size_bytes >= 1_000:
+        return f"~{round(size_bytes / 1_000)} KB"
+    return f"~{size_bytes} B"
+
+
+def _pixi_host_platform() -> str | None:
+    """Host Pixi platform for lockfile lookups (Windows ARM64 runs win-64 Pixi envs)."""
+    if sys.platform == "win32":
+        return "win-64"
+    return managed_binaries.host_platform()
+
+
+def _download_size_for_pixi_env(env: str | None) -> str | None:
+    if not env:
+        return None
+    size_bytes = locked_environment_download_bytes(env, _pixi_host_platform())
+    return _format_download_size(size_bytes) if size_bytes else None
+
+
 def tool_row(row: dict[str, Any], group: str) -> dict[str, Any]:
     """A ``check_all_dependencies`` row with what ``deps list`` adds: the
     tool's ``group``, ``status``, Pixi ``environment`` (or ``jartools`` for
@@ -224,6 +252,11 @@ def tool_row(row: dict[str, Any], group: str) -> dict[str, Any]:
             "can_install": can_install,
             "can_uninstall": can_uninstall,
             "preinstalled": False,
+            "download_size": (
+                jar_spec.size_label
+                if status != UNAVAILABLE and (can_install or can_uninstall)
+                else None
+            ),
             "note": note,
         }
     binary = managed_binary(tool) if group == "optional" else None
@@ -244,6 +277,11 @@ def tool_row(row: dict[str, Any], group: str) -> dict[str, Any]:
             "can_install": can_install,
             "can_uninstall": can_uninstall,
             "preinstalled": False,
+            "download_size": (
+                binary.size_label
+                if status != UNAVAILABLE and (can_install or can_uninstall)
+                else None
+            ),
             "note": note,
             "license_acceptance_required": can_install and binary.license is not None,
             **license_fields(binary),
@@ -257,6 +295,22 @@ def tool_row(row: dict[str, Any], group: str) -> dict[str, Any]:
     can_uninstall = bool(
         path and env and _from_environment(str(path), env) and not _runs_cli(env)
     )
+    preinstalled = bool(
+        group == "optional" and path and env is None and _preinstalled(str(path))
+    )
+    size_env: str | None = None
+    if status != UNAVAILABLE:
+        if env:
+            size_env = env
+        elif (
+            row.get("runtime") == "pixi"
+            or preinstalled
+            or (
+                not path
+                and (group == "mandatory" or PIXI_TOOL_ENVS.get(tool) == "default")
+            )
+        ):
+            size_env = "default"
     return row | {
         "group": group,
         "status": status,
@@ -264,9 +318,8 @@ def tool_row(row: dict[str, Any], group: str) -> dict[str, Any]:
         "environment_tools": environment_tools(env) if env else [],
         "can_install": can_install,
         "can_uninstall": can_uninstall,
-        "preinstalled": bool(
-            group == "optional" and path and env is None and _preinstalled(str(path))
-        ),
+        "preinstalled": preinstalled,
+        "download_size": _download_size_for_pixi_env(size_env),
         "note": note,
     }
 
@@ -286,6 +339,7 @@ def unavailable_row(tool: str) -> dict[str, Any]:
         "can_install": False,
         "can_uninstall": False,
         "preinstalled": False,
+        "download_size": None,
         "note": unavailable_message(tool),
     }
 
