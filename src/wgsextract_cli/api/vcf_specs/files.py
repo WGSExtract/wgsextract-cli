@@ -597,6 +597,7 @@ class VcfImputeParams(Params):
     """
 
     COMMAND = "vcf impute"
+    UI_INPUT_ALTERNATIVES = (("input",), ("vcf_input", "sample"))
 
     input: Path | None = optional_input_param(
         "Low-coverage BAM or CRAM to impute with GLIMPSE2 (about 0.5-8x)."
