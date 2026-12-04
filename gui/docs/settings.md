@@ -127,6 +127,11 @@ Below that, the card edits your shared `config.toml` directly (see the CLI
   - **Keep awake** (`keep_awake`) — best-effort sleep prevention during long runs.
   - **Allow missing public-data downloads** (`allow_reference_downloads`, **off by default**) — lets CLI commands fetch missing public references/trees automatically without prompting. See [Privacy and network access](privacy.md) for the exact hosts and request metadata before enabling.
 
+Next uses the shared CLI configuration for its Library. It includes your My
+Genomes library and other folders allowed by the local CLI server, not your
+whole home directory. To include a separate collection, list its specific
+folder in `server_allowed_paths` in `config.toml` and restart the app.
+
 Per-command inputs, such as the reference genome or the input, mother and
 father VCFs, are chosen on each command's own page. Haplogrep is part of the
 installed CLI and needs no path.
