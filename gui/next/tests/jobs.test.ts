@@ -1,7 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { decodeEvent, fraction, groupJobs, jobMayHaveStarted, JobRequestError, type Job } from "../src/jobs/api.ts";
-import { summarizeStates } from "../src/jobs/states.ts";
 
 test("#2053: a lost upstream response remains uncertain even with the unavailable code", () => {
   assert.equal(jobMayHaveStarted(new JobRequestError(503, "job_server_unavailable")), false);
@@ -47,19 +46,4 @@ test("Jobs separates active downloads while surfacing a failed download in Needs
   assert.deepEqual(groups.downloads.map((job) => job.id), ["fetch"]);
   assert.deepEqual(groups.attention.map((job) => job.id), ["missing"]);
   assert.deepEqual(groups.history.map((job) => job.id), ["paused"]);
-});
-
-test("States chooses the most recent outcome, not the most recently submitted job", () => {
-  const jobs: Job[] = [
-    { id: "earlier-start", op: "ref/library", status: "failed", created: "2026-01-01", finished: "2026-01-05" },
-    { id: "later-start", op: "ref/index", status: "failed", created: "2026-01-02", finished: "2026-01-03" },
-    { id: "same-finish", op: "ref/gtex", status: "failed", created: "2026-01-03", finished: "2026-01-05" },
-    { id: "still-going", op: "ref/index", status: "running", created: "2026-01-03" },
-  ];
-  const states = summarizeStates(jobs);
-  assert.equal(states.get("failed")?.latest.finished, "2026-01-05");
-  assert.equal(states.get("failed")?.tied, 2);
-  assert.equal(states.get("failed")?.count, 3);
-  assert.equal(states.get("running")?.latest.id, "still-going");
-  assert.equal(states.has("succeeded"), false);
 });

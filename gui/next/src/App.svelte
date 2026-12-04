@@ -22,6 +22,8 @@
   import LibraryPage from "./routes/library/LibraryPage.svelte";
   import PersonPage from "./routes/library/PersonPage.svelte";
   import TopBar from "./components/TopBar.svelte";
+  import StateLoading from "./components/StateLoading.svelte";
+  import StateNotice from "./components/StateNotice.svelte";
   import ThemeControl from "./components/ThemeControl.svelte";
   import { activeWork } from "./jobs/rail.ts";
   import { genomeGroups, personHref } from "./routes/library/model.ts";
@@ -179,8 +181,8 @@
       const t = accessText.viewer;
       return { label: selection ? t.backTo(selection.name) : viewerEntry.source === "result" ? t.backToResult : t.back, href: "" };
     }
-    if (jobId || statesRoute) return { label: text.jobs, href: "#jobs" };
-    if (route === "install") return { label: text.settings, href: "#settings" };
+    if (jobId) return { label: text.jobs, href: "#jobs" };
+    if (statesRoute || route === "install") return { label: text.settings, href: "#settings" };
     if (learn && learn.page !== "index") return { label: text.learn, href: learnHref() };
     const parent = adding ? people.find((person) => person.id === initialPerson) :
       guidedPerson ?? convertPerson ?? ancestryPerson;
@@ -490,9 +492,9 @@
           onConversionChanged={refreshAfterConversion} onNewExport={prepareNewExport} openViewer={installed ? openViewer : undefined} />
       {/key}
     {:else if statesRoute}
-      <StatesPage store={jobs} {people} synthetic={demo && !__WGSE_REAL_PREVIEW__} />
+      <StatesPage canAdd={canEdit} />
     {:else if jobsRoute}
-      <JobsPage store={jobs} api={jobsApi} {people} {demo} />
+      <JobsPage store={jobs} api={jobsApi} {people} inventory={files} {demo} />
     {:else if tools}
       <ToolsPage {route} library={loadState === "ready" ? { people, unassigned, unlisted, version } : undefined}
         onSubmitted={watchLibraryJob} />
@@ -604,13 +606,17 @@
       {/if}
       {#if undoError}<p class="library-edit-error" role="alert">{undoError}</p>{/if}
       {#if loadState === "loading"}
-        <p role="status">{text.loading}</p>
+        <StateLoading label={text.loading} />
       {:else if loadState === "unavailable"}
         <p>{text.installed}</p>
         {#if !demo}<a class="primary classic" href="/classic/">{text.classic}</a>{/if}
       {:else if loadState === "error"}
-        <p role="alert">{text.failed}</p><button type="button" onclick={() => load()}>{text.retry}</button>
-        {#if !demo}<a class="primary classic" href="/classic/">{text.classic}</a>{/if}
+        <StateNotice kind="failed" title={text.failed} announce="status">
+          {#snippet actions()}
+            <button type="button" class="job-button" onclick={() => load()}>{text.retry}</button>
+            {#if !demo}<a class="job-button" href="/classic/">{text.classic}</a>{/if}
+          {/snippet}
+        </StateNotice>
       {:else if route.startsWith("person/") && !selection}
         <p>{text.personUnavailable}</p><a class="back" href="#library">{text.allPeople}</a>
       {:else}
@@ -621,6 +627,7 @@
             {installed} {historyRevision} openViewer={installed ? openViewer : undefined} />
         {:else}
           <LibraryPage people={orderedPeople} {unassigned} {unlisted} {files} jobs={jobs.jobs} {progress} {review} {disks} {disksStale} {installed} {historyRevision}
+            canAdd={canEdit}
             unlist={canEdit ? unlist : undefined}
             restore={canEdit ? (file) => openEditor({ kind: "file", file, listed: true }) : undefined} />
         {/if}

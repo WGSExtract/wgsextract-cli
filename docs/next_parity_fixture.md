@@ -47,7 +47,7 @@ isolated `HOME` and XDG directories.
 | Library and people | Reginald’s indexed CRAM; Gordon’s GRCh37 BAM and an indexed CRAM; Helen’s indexed DeepVariant-shaped VCF; Alex’s GRCh38 BAM without an index and a 23andMe-shaped kit; two unassigned FASTQ mates |
 | Add files | Open `mygenomes` in the allowed-folder picker. Select Alex’s BAM and both FASTQ mates, choose **Review files**, and assign or skip each file. Do this after baseline screenshots if you intend to save changes. |
 | Jobs | A failed index job, a finished DNA-test export, and a realign checkpoint at 47%. The checkpoint displays as Interrupted and offers **Resume offline**, but the fixture does not supply a step journal or start a workload. |
-| Result | Open the saved `parity-export` job from Jobs. Its two local DNA-test artifacts are synthetic; do not upload them. |
+| Result | Open the saved `parity-export` job from Jobs. Its plain-text CombinedKit and MyHeritage-format artifact are synthetic; do not upload them. **Make files for another site** rechecks the local input and prefills it without starting a job. |
 | Ancestry and lineage | Open Reginald’s CRAM or Alex’s kit. Saved synthetic metrics and artifact fingerprints exercise the installed result lookup without running scientific analysis. The illustrative labels and percentages are not inferred from the reads. |
 | Reference data and viewer | The one installed FASTA is a tiny `parity-hs38.fa.gz`, with indexes and a dictionary. Open the CRAM viewer from Reginald’s source row. The viewer can verify that the CRAM matches this FASTA. |
 
