@@ -34,6 +34,11 @@ export interface ProcessRunOptions {
     env?: Record<string, string | undefined>;
     elevatedEnv?: Record<string, string | undefined>;
     requiresAdmin?: boolean;
+    /**
+     * Let a program that opens its own window show it. Without this a Windows child starts with SW_HIDE, which
+     * hides console windows but also the window a GUI program such as Explorer opens.
+     */
+    showWindow?: boolean;
     signal?: AbortSignal;
     timeoutMs?: number;
     maxOutputBytes?: number;

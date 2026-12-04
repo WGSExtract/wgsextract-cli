@@ -49,8 +49,9 @@ $referenceGenomeLibraryPath = Join-Path $users "genomes"
 if ($oldReferenceLibrary -and (Test-HasFiles (Join-Path $oldReferenceLibrary "genomes"))) {
     $referenceGenomeLibraryPath = Join-Path $oldReferenceLibrary "genomes"
 } elseif (Test-SamePath $myGenomesPath (Join-Path $users "genomes")) {
-    # genomes\ already holds the user's genomes.
-    $referenceGenomeLibraryPath = Join-Path $(if ($oldReferenceLibrary) { $oldReferenceLibrary } else { Join-Path $users "reference" }) "genomes"
+    # genomes\ already holds the user's genomes. Reference genomes still go beside the reference
+    # data, never inside it, so each folder is sized and moved on its own.
+    $referenceGenomeLibraryPath = Join-Path $users "reference-genomes"
 }
 
 function ConvertTo-TomlBasicString {

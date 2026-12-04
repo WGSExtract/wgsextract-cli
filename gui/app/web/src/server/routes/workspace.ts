@@ -64,5 +64,5 @@ export function workspaceRoutes(context: RequestHandlerContext): PostRoutes {
 }
 
 async function openPath(filePath: string, runProcess: RunProcess) {
-    await runProcess(systemOpener(), [filePath], { cwd: filePath, env: process.env });
+    await runProcess(systemOpener(), [filePath], { cwd: filePath, env: process.env, showWindow: true });
 }

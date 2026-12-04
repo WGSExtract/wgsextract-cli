@@ -38,13 +38,13 @@ or `config`. Missing-setting defaults and valid values are unchanged.
 
 ```toml
 # Defaults for --input and --outdir
-input = "/data/genomes/joe/joe.cram"
+input = "/data/datasets/joe/joe.cram"
 outdir = "/data/wgse-out"
 
 # FASTA (--ref); reference library; reference genomes only
-ref = "/data/reference/genomes/hs38.fa.gz"
+ref = "/data/genomes/hs38.fa.gz"
 reflib = "/data/reference"
-reference_genome_library = "/data/reference/genomes"
+reference_genome_library = "/data/genomes"  # default: genomes/ beside reference/
 
 # One folder per person/sample, selected by --genome
 dataset_library = "/data/datasets"

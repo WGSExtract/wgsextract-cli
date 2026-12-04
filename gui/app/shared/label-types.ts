@@ -158,6 +158,7 @@ export type LabelTextKey =
     | "loadWebUITitle"
     | "libraryEmptyTitle"
     | "libraryFilterLabel"
+    | "librarySelectAllLabel"
     | "librarySortColumnTooltip"
     | "librarySortDefaultTitle"
     | "librarySortDefaultTooltip"

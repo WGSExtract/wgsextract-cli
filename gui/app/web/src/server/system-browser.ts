@@ -7,7 +7,7 @@ export function openSystemBrowser(url: URL): Promise<void> {
 
 export function launchBrowserProcess(executable: string, args: string[], explorer = false): Promise<void> {
     return new Promise((resolve, reject) => {
-        const child = spawn(executable, args, { detached: true, stdio: "ignore", windowsHide: true });
+        const child = spawn(executable, args, { detached: true, stdio: "ignore", windowsHide: !explorer });
         // xdg-open may stay alive until the browser exits. Catch immediate launcher failures
         // but do not wait for, capture, or terminate an external browser as an app job.
         let timer: ReturnType<typeof setTimeout> | undefined;

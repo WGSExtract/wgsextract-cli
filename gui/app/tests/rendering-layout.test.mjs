@@ -79,6 +79,33 @@ test("a section with only actions has no blank header or controls band", async (
   assert.doesNotMatch(renderSection(untitled, page), /section-header/);
 });
 
+test("a section action placed after a control shows right after it, and below the controls while it is hidden", async () => {
+  // Owner request: My Genomes' entry details (Add a File, then Add File) start the Entry Files pane, above the list.
+  const { state, renderSection } = await clientView();
+  const section = {
+    id: "entry",
+    title: "Entry",
+    controls: [
+      { id: "add_file", kind: "text", label: "Add a File", visibleWhen: [{ placeholder: "view", notEquals: "Singlets" }] },
+      { id: "name", kind: "text", label: "New Name" },
+      { id: "files", kind: "text", label: "Files" },
+    ],
+    actions: [
+      { id: "add", title: "Add File", afterControl: "add_file", command: { executable: "tool" } },
+      { id: "close", title: "Close", setFields: { view: "" } },
+    ],
+  };
+  const page = { id: "page", title: "Page", sections: [section] };
+  state.manifest = { id: "demo", pages: [page] };
+
+  const order = (html) => [...html.matchAll(/data-(?:field|action)-id="([^"]+)"/g)].map((match) => match[1])
+    .filter((id, index, ids) => ids.indexOf(id) === index);
+  state.fieldValues = { view: "AB12345" };
+  assert.deepEqual(order(renderSection(section, page)), ["add_file", "add", "name", "files", "close"]);
+  state.fieldValues = { view: "Singlets" };
+  assert.deepEqual(order(renderSection(section, page)), ["name", "files", "add", "close"]);
+});
+
 test("#1974: action estimates show units and speak the approximate duration in the app language", async () => {
   const { state, renderActions } = await clientView();
   for (const [locale, minutes, visible, spoken] of [
@@ -454,6 +481,105 @@ test("a long library table scrolls under a header row that stays in view", async
   const css = readFileSync(new URL("../web/styles.css", import.meta.url), "utf8");
   assert.match(css, /\.table-wrap \{[^}]*max-height:[^}]*overflow: auto;/);
   assert.match(css, /\.table-wrap thead th \{[^}]*position: sticky;[^}]*top: 0;/);
+});
+
+test("a library row shows a column's detail under its value and a leading action before its first column", async () => {
+  // Owner request: My Genomes lists an entry's file types under its sample ID, with Select left of the name.
+  const { state, renderLibraryList } = await clientView();
+  state.labels = { actionsColumnTitle: "Actions", libraryFilterLabel: "Filter" };
+  const html = renderLibraryList({
+    id: "entries", kind: "libraryList", label: "Entries",
+    columns: [{ id: "name", title: "Name" }, { id: "sample_id", title: "Sample ID", detail: "file_types" }],
+    rowTemplate: { id: "{{id}}", title: "{{id}}", values: { sample_id: "{{sample_id}}", file_types: "{{file_types}}" } },
+    items: [{ id: "joe", sample_id: "AB12345", file_types: "BAM/CRAM · VCF" }],
+    rowActions: [
+      { id: "select", title: "Select", iconOnly: true, placement: "leading", setFields: { entry: "{{row.id}}" } },
+      { id: "remove", title: "Remove", iconOnly: true, command: { executable: "tool", arguments: ["remove", "{{row.id}}"] } },
+    ],
+  }, { fieldValues: {}, checkedOptions: {}, configValues: {}, rowValues: {} }, { pageID: "library", sectionID: "list", controlID: "entries" });
+  const headings = [...html.matchAll(/<th[^>]*>([\s\S]*?)<\/th>/g)].map(([, inner]) => inner.replace(/<[^>]+>/g, "").trim());
+  assert.deepEqual(headings, ["Actions", "Name", "Sample ID", "Actions"]);
+  const row = /<tr data-filter-text="([^"]*)"[^>]*>([\s\S]*?)<\/tr>/.exec(html);
+  const cells = [...row[2].matchAll(/<td[^>]*>([\s\S]*?)<\/td>/g)].map(([, inner]) => inner);
+  assert.equal(cells.length, 4);
+  assert.match(cells[0], /data-action-id="select"/);
+  assert.doesNotMatch(cells[0], /data-action-id="remove"/);
+  assert.match(cells[2], /AB12345<div class="cell-detail">BAM\/CRAM · VCF<\/div>/);
+  assert.match(cells[3], /data-action-id="remove"/);
+  // The keyword filter finds an entry by the file types it holds.
+  assert.match(row[1], /vcf/);
+});
+
+test("a build cell shows its short label colored by major build, its full name on hover", async () => {
+  // Owner request: My Genomes shows 37, 38, T1, T2 or T3 as Reference Data does, with the full name as a tooltip.
+  const { renderRowCell } = await clientView();
+  const column = { id: "build", title: "Build", valueTooltip: "build_name" };
+  const cell = (build, name) => renderRowCell({ id: "a", values: { build, build_name: name } }, column);
+  assert.match(cell("37", "GRCh37"), /class="pill build primary" tabindex="0" data-tooltip="GRCh37">37</);
+  assert.match(cell("38", "GRCh38"), /class="pill build success"[^>]*>38</);
+  for (const label of ["T1", "T2", "T3"]) {
+    assert.match(cell(label, "T2T"), new RegExp(`class="pill build warning"[^>]*>${label}<`));
+  }
+  assert.doesNotMatch(renderRowCell({ id: "a", values: { build: "38" } }, column), /data-tooltip/);
+});
+
+test("a selectable library list checks rows into a field, and rows that leave the list leave it", async () => {
+  // Owner request: My Genomes' entry files are checked, then removed or marked by the buttons below the list.
+  const { state, renderLibraryList } = await clientView();
+  const { keepListedSelection } = await import("../dist/web/src/client/operations-data.js");
+  state.labels = { actionsColumnTitle: "Actions", libraryFilterLabel: "Filter", librarySelectAllLabel: "Check all the rows shown" };
+  const control = {
+    id: "files", kind: "libraryList", label: "Files",
+    selectable: { field: "checked_files", value: "path" },
+    columns: [{ id: "name", title: "Name" }],
+    rowTemplate: { id: "{{path}}", title: "{{name}}", values: { path: "{{path}}" } },
+    items: [{ name: "a.bam", path: "/lab/a.bam" }, { name: "b.vcf", path: "/lab/b.vcf" }],
+  };
+  state.manifest = { id: "demo", pages: [{ id: "library", title: "Library", sections: [{ id: "list", controls: [control] }] }] };
+  const render = () => renderLibraryList(control, { fieldValues: {}, checkedOptions: {}, configValues: {}, rowValues: {} }, { pageID: "library", sectionID: "list", controlID: "files" });
+  const boxes = (html) => [...html.matchAll(/<input type="checkbox" data-library-select="checked_files"\s+value="([^"]*)" aria-label="([^"]*)"\s*(checked)?/g)]
+    .map(([, value, label, checked]) => [value, label, Boolean(checked)]);
+  const all = (html) => /<input type="checkbox" data-library-select-all="checked_files"[^>]*>/.exec(html)?.[0] ?? "";
+
+  state.fieldValues.checked_files = "/lab/b.vcf";
+  let html = render();
+  // A box before each row's name, named for the row; the heading's box checks all the rows shown.
+  assert.deepEqual(boxes(html), [["/lab/a.bam", "a.bam", false], ["/lab/b.vcf", "b.vcf", true]]);
+  assert.match(all(html), /aria-label="Check all the rows shown"/);
+  assert.doesNotMatch(all(html), / checked>/);
+  state.fieldValues.checked_files = "/lab/a.bam\n/lab/b.vcf";
+  assert.match(all(render()), / checked>/);
+
+  // After a removal the list no longer has b.vcf, so it is no longer checked.
+  keepListedSelection("control:files", { items: [{ name: "a.bam", path: "/lab/a.bam" }] });
+  assert.equal(state.fieldValues.checked_files, "/lab/a.bam");
+});
+
+test("a selectable list leaves out the rows its removed field lists, until its data source stops returning them", async () => {
+  // Owner request: Remove from Proposed takes My Genomes proposals off the list and leaves their files as they are.
+  const { state, renderLibraryList } = await clientView();
+  const { keepListedSelection } = await import("../dist/web/src/client/operations-data.js");
+  state.labels = { actionsColumnTitle: "Actions", libraryFilterLabel: "Filter", librarySelectAllLabel: "Check all" };
+  const control = {
+    id: "proposals", kind: "libraryList", label: "Proposed",
+    selectable: { field: "checked", value: "key", removedField: "removed" },
+    columns: [{ id: "name", title: "Name" }],
+    rowTemplate: { id: "{{key}}", title: "{{key}}", values: { key: "{{key}}" } },
+    items: [{ key: "ann" }, { key: "bob" }, { key: "cy" }],
+  };
+  state.manifest = { id: "demo", pages: [{ id: "library", title: "Library", sections: [{ id: "list", controls: [control] }] }] };
+  const shown = () => [...renderLibraryList(control, { fieldValues: {}, checkedOptions: {}, configValues: {}, rowValues: {} }, { pageID: "library", sectionID: "list", controlID: "proposals" })
+    .matchAll(/data-library-select="checked"\s+value="([^"]*)"/g)].map(([, value]) => value);
+
+  state.fieldValues = { checked: "bob\ncy", removed: "ann" };
+  assert.deepEqual(shown(), ["bob", "cy"]);
+  // A reload that still returns ann keeps it removed, and never leaves it checked.
+  state.fieldValues = { checked: "ann\nbob", removed: "ann" };
+  keepListedSelection("control:proposals", { items: [{ key: "ann" }, { key: "bob" }] });
+  assert.deepEqual([state.fieldValues.checked, state.fieldValues.removed], ["bob", "ann"]);
+  // A scan that no longer finds it (another folder) forgets the removal.
+  keepListedSelection("control:proposals", { items: [{ key: "bob" }] });
+  assert.equal(state.fieldValues.removed, "");
 });
 
 test("library table headings sort ascending, then descending, and Default Sort restores the original order", async () => {
@@ -860,6 +986,23 @@ test("Settings renders storage summary and per-folder size badges next to movabl
     if (prevAppDir === undefined) delete process.env.WGSEXTRACT_APP_DIR;
     else process.env.WGSEXTRACT_APP_DIR = prevAppDir;
   }
+
+  // Genomes kept inside the reference data (the WGSE v4 layout) are sized as genomes, not again as reference data.
+  const nestedGenomes = path.join(externalRef, "genomes");
+  mkdirSync(nestedGenomes, { recursive: true });
+  writeFileSync(path.join(nestedGenomes, "hs38.fa.gz"), Buffer.alloc(9000));
+  writeFileSync(
+    path.join(usersWs, "config.toml"),
+    `reference_library = ${JSON.stringify(externalRef)}
+reference_genome_library = ${JSON.stringify(nestedGenomes)}
+`,
+    "utf8",
+  );
+  manifest.pages[0].sections[0].controls[0].settings.push({ id: "genomes", key: "reference_genome_library", kind: "path", moveContents: true });
+  const nested = await computeStorageSummary(manifest, bundleRoot, appSupport);
+  assert.equal(nested.folders.reference_library.bytes, 7000);
+  assert.equal(nested.folders.reference_genome_library.bytes, 9000);
+  assert.equal(nested.totalBytes, nested.appData.bytes + nested.runtime.bytes + nested.workspace.bytes + 7000 + 9000);
 
   // Verify ensureStorageSummary invokes its targeted in-place callback instead of full re-render,
   // does not infinite-loop on error, and clears cleanly for retry.

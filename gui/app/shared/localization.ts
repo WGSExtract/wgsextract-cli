@@ -285,6 +285,7 @@ export function localizationLabels(table: StringMap = {}) {
         loadWebUITitle: table["app.error.loadWebUI.title"] ?? "Could not load Web UI",
         libraryEmptyTitle: table["app.library.empty"] ?? "No library items are defined.",
         libraryFilterLabel: table["app.library.filter.label"] ?? "Filter by keyword",
+        librarySelectAllLabel: table["app.library.selectAll.label"] ?? "Check all the rows shown",
         librarySortColumnTooltip: table["app.library.sort.columnTooltip"] ?? "Sort by this column. Click again to reverse the order.",
         librarySortDefaultTitle: table["app.library.sort.default.title"] ?? "Default Sort",
         librarySortDefaultTooltip: table["app.library.sort.default.tooltip"] ?? "Clear the column sort and show the rows in their original order.",

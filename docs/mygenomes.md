@@ -32,9 +32,9 @@ wgsextract mygenomes scan /data/lab-results --json > plan.json
 wgsextract mygenomes import plan.json
 ```
 
-`mygenomes add PATH...` scans and adds in one step. Add `--only KEY` to add
-only some of the proposals: each has a `key` in the scan (its sample ID or
-name, in lower case), and `--only` may be repeated.
+`mygenomes add PATH...` scans and adds in one step. Add `--only KEY...` to
+add only some of the proposals: each has a `key` in the scan (its sample ID or
+name, in lower case), and `--only` takes several keys and may be repeated.
 `mygenomes add FILE... --entry ID` adds exactly those files to an entry.
 `mygenomes add --name NAME` makes an empty entry.
 
@@ -116,8 +116,13 @@ alignment.
 - `mygenomes set ID --primary FILE` picks the alignment, VCF or FASTQ that
   `--genome ID` uses. On import, the largest complete lab file of each kind
   is chosen; partial VCFs (chrY, CNV, SV) are not.
-- `mygenomes remove ID --file FILE` stops listing a file. Nothing is
+- `mygenomes set ID --lab FILE ...` or `--generated FILE ...` marks files
+  as the lab's originals or as made from them, when the import guessed
+  wrong. A file the entry's folder holds is catalogued as it is marked.
+- `mygenomes remove ID --file FILE ...` stops listing files. Nothing is
   deleted.
+- With `"Microarray Singlets"` as the ID, `--file`, `--lab` and
+  `--generated` change each file in its own tester's entry.
 - `mygenomes remove ID` removes an entry's catalog. If its folder holds
   outputs, add `--delete-outputs` to delete them too. An entry folder that
   holds lab files (an older `--genome` folder) is never deleted.
@@ -127,10 +132,11 @@ Lab files are never deleted by any `mygenomes` command.
 ## In the app
 
 **My Genomes** is the first page in the sidebar. Its table lists the
-library with the same columns as `mygenomes list`, and each row has these
-buttons:
+library as `mygenomes list` does, with the kinds of file each entry holds
+(FASTQ, BAM/CRAM, VCF, RAW, FASTA) in small text under its sample ID, and
+each row has these buttons:
 
-- **Select** makes the entry the one you are working on. Its name shows
+- **Select**, left of the name, makes the entry the one you are working on. Its name shows
   above **Basic / Advanced**, and its default BAM/CRAM, VCF, FASTQ and
   microarray files fill the file fields of every page. **×** beside the name
   clears the selection; the file fields keep their values.
@@ -140,10 +146,18 @@ buttons:
   when its folder holds outputs).
 
 Selecting an entry also lists its files below the table, as `mygenomes show`
-does, with the depth and reads `info` measured. There, **Use by default** makes a file the one `--genome` uses,
-**Remove from entry** stops listing a file, **Add File** adds one, and **Save
-Details** changes the entry's name, sex and first test date.
+does, with the depth and reads `info` measured. Above the files, **Add File**
+adds one, and **Save Details** changes the entry's name, sex and first test
+date. In the list, **Use by default** makes a file the one `--genome` uses. Check files by the box at the left of each (the box in the
+heading checks all the files shown) and act on them with the buttons below
+the list: **Remove** stops listing them, nothing is deleted; **Mark
+Generated** and **Mark Lab** say whether they are the lab's originals; and
+**Close** hides the entry's files.
 
-**Add Results** scans a folder and shows what it proposes, as `mygenomes
-scan` does. **Add** on a row adds just that proposal (`add --only`);
-**Add All Proposed** adds them all.
+**Add Library Entry** scans a folder and lists what it proposes under
+**Proposed Entries**, as `mygenomes scan` does. **Add** on a row adds just
+that proposal (`add --only`). Check proposals by the box at the left of each
+(**Select All** and **Deselect All** check or uncheck them all) and act on
+them with the buttons below the list: **Add Selected** adds them, and
+**Remove from Proposed** takes them off the list without touching their
+files; a later scan that no longer finds them forgets they were removed.

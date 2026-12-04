@@ -22,7 +22,8 @@ from wgsextract_cli.core.settings_schema import SETTINGS
 from wgsextract_cli.core.utils import UsageError
 
 PathKind = Literal["file", "directory", "file_or_directory"]
-Action = Literal["store", "store_true", "append", "boolean_optional"]
+# extend: like append, and one flag may also take several values (--file a b).
+Action = Literal["store", "store_true", "append", "extend", "boolean_optional"]
 
 _SPEC = "wgsextract_param"
 # ParamSpec.safe_value not given: the field's default saves nothing.

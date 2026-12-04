@@ -23,6 +23,7 @@ from wgsextract_cli.core.mygenomes.catalog import (
     create_entry,
     entry,
 )
+from wgsextract_cli.core.mygenomes.files import Origin
 from wgsextract_cli.core.mygenomes.library import entries, entry_files, summary
 from wgsextract_cli.core.mygenomes.plan import (
     add_files,
@@ -210,16 +211,45 @@ def run_add(params: MyGenomesAddParams) -> None:
     _report_changes(apply_plan(plan, params.library))
 
 
-def run_remove(params: MyGenomesRemoveParams) -> None:
-    target = entry(params.entry, params.library)
-    if params.file:
-        removed = remove_files(target, [Path(p) for p in params.file])
-        target.save()
-        current_result().set_details(
-            {"id": target.id, "removed": [str(p) for p in removed]}
+def _file_owners(
+    entry_id: str, paths: list[Path], library: Path | None
+) -> list[tuple[Entry, list[Path]]]:
+    """The entries the files belong to, each with its files: the one entry
+    named, or for the Microarray Singlets each file's own tester."""
+    if entry_id.strip("/") != SINGLETS_FOLDER:
+        return [(entry(entry_id, library), paths)]
+    testers = [e for e in entries(library) if e.kind == "microarray"]
+    owners: dict[str, tuple[Entry, list[Path]]] = {}
+    for path in paths:
+        owner = next(
+            (
+                t
+                for t in testers
+                if t.find(path) or path.absolute().is_relative_to(t.folder)
+            ),
+            None,
         )
-        human_output(f"Removed {len(removed)} file(s) from {target.id}; none deleted.")
+        if owner is None:
+            raise UsageError(f"{path} is not a file of the Microarray Singlets.")
+        owners.setdefault(owner.id, (owner, []))[1].append(path)
+    return list(owners.values())
+
+
+def run_remove(params: MyGenomesRemoveParams) -> None:
+    if params.file:
+        removed: list[Path] = []
+        for target, paths in _file_owners(
+            params.entry, [Path(p) for p in params.file], params.library
+        ):
+            removed += remove_files(target, paths)
+            target.save()
+        shown = params.entry.strip("/")
+        current_result().set_details(
+            {"id": shown, "removed": [str(p) for p in removed]}
+        )
+        human_output(f"Removed {len(removed)} file(s) from {shown}; none deleted.")
         return
+    target = entry(params.entry, params.library)
     deleted = remove_entry(target, delete_outputs=params.delete_outputs)
     current_result().set_details({"id": target.id, "deleted": deleted})
     human_output(
@@ -244,8 +274,48 @@ def _set_primary(target: Entry, path: Path) -> None:
         raise UsageError(f"{path.name} is {f.role}; choose an alignment, VCF or FASTQ.")
 
 
+def _set_origin(target: Entry, path: Path, origin: Origin, library: Path) -> None:
+    f = target.find(path)
+    if f is None:
+        absolute = path.absolute()
+        # A file the entry's folder holds is listed without being catalogued.
+        if not absolute.is_relative_to(target.folder) or target.is_excluded(absolute):
+            raise UsageError(f"{path} is not a file of {target.id}; add it first.")
+        f = catalog_file(absolute, library)
+        target.files.append(f)
+    f.origin = origin
+
+
+def _set_origins(params: MyGenomesSetParams) -> list[Entry]:
+    lab: Origin = "lab"
+    generated: Origin = "generated"
+    marks = [(Path(p), lab) for p in params.lab or ()] + [
+        (Path(p), generated) for p in params.generated or ()
+    ]
+    if not marks:
+        return []
+    library = params.library
+    changed = []
+    for target, paths in _file_owners(
+        params.entry, [path for path, _ in marks], params.library
+    ):
+        for path in paths:
+            origin = next(o for p, o in marks if p == path)
+            _set_origin(target, path, origin, library)
+        target.save()
+        changed.append(target)
+    return changed
+
+
 def run_set(params: MyGenomesSetParams) -> None:
-    target = entry(params.entry, params.library)
+    changed = _set_origins(params)
+    if params.entry.strip("/") == SINGLETS_FOLDER:
+        current_result().set_details(
+            {"id": SINGLETS_FOLDER, "changed": [t.id for t in changed]}
+        )
+        human_output(f"Updated {len(changed)} Microarray Singlets tester(s).")
+        return
+    target = changed[0] if changed else entry(params.entry, params.library)
     if params.name is not None:
         if not params.name.strip():
             raise UsageError("--name can't be empty.")
