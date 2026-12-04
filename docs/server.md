@@ -574,8 +574,10 @@ curl -H "Authorization: ******" \
   checks the destination again at
   submission, keeps the saved parameters on the original job, and does not
   copy transfer approval or forced-step options. Preflight starts no job;
-  submission uses a fresh UUIDv4 (`X-WGSE-Job-ID`). After an uncertain response,
-  look up that ID before explicitly resending it.
+  submission uses a fresh UUIDv4 (`X-WGSE-Job-ID`) and records `rerun_of`. After
+  an uncertain response, look up that ID before explicitly resending it. If
+  the resend is refused, changing folders still uses the same ID, so a late
+  original attempt cannot create two jobs.
 
 - **Queries and jobs.** Quick queries (`info`, `info/chip`, `sample/show`,
   `ref/status`, `ref/library-list`) start at once. Analysis jobs and dedicated

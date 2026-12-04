@@ -5,8 +5,10 @@ import { rememberStep, type Step } from "./details.ts";
 export interface AlternateAttempt {
   id: string;
   folder: string;
-  status: "sending" | "finding" | "pending" | "resend" | "accepted";
+  status: "sending" | "finding" | "pending" | "resend" | "refused" | "accepted";
   error?: string;
+  errorCode?: string;
+  collapsed?: boolean;
 }
 
 export function createJobsStore(api: JobsApi) {

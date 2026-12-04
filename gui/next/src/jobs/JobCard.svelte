@@ -17,7 +17,9 @@
     stop: () => void; rerun: (resume: boolean) => void; refresh: () => void;
   } = $props();
   let alternate = $state(false);
-  const alternateOpen = $derived(alternate || store.alternateAttempts.has(job.id));
+  const alternateAttempt = $derived(store.alternateAttempts.get(job.id));
+  const alternateOpen = $derived(alternate || (!!alternateAttempt && !alternateAttempt.collapsed));
+  const alternateStarted = $derived(alternateOpen || !!alternateAttempt);
   let choose = $state<HTMLButtonElement>();
   const running = $derived(job.status === "running");
   const value = $derived(fraction(progress));
@@ -102,7 +104,9 @@
       {#if recovery}<a class="job-button" href={recovery.href}>{recovery.label}</a>{/if}
       {#if !demo && canRedirect(job)}
         <button type="button" class="job-button" bind:this={choose} aria-expanded={alternateOpen}
-          disabled={locked || alternateOpen || rerunPending} onclick={() => { alternate = true; }}>{text.alternate}</button>
+          disabled={locked || alternateOpen || rerunPending} onclick={() => { alternate = true; }}>
+          {alternateAttempt?.collapsed ? "Continue output recovery" : text.alternate}
+        </button>
       {/if}
       {#if rerunPending}
         <span class="job-muted">Waiting to confirm the new attempt. Check Jobs before starting another.</span>
@@ -112,9 +116,9 @@
         {/if}
       {:else if !["bam/remove-source", "ref/library-delete"].includes(job.op)}
         {#if canResume}
-          <button type="button" class="job-button" disabled={rerunLocked || alternateOpen} onclick={() => rerun(true)}>{text.resume}</button>
+          <button type="button" class="job-button" disabled={rerunLocked || alternateStarted} onclick={() => rerun(true)}>{text.resume}</button>
         {/if}
-        <button type="button" class="job-button" disabled={rerunLocked || alternateOpen} onclick={() => rerun(false)}>{text.startOver}</button>
+        <button type="button" class="job-button" disabled={rerunLocked || alternateStarted} onclick={() => rerun(false)}>{text.startOver}</button>
         {#if canResume}<span class="job-muted">{text.resumeHelp}</span>{/if}
       {/if}
     {/if}
