@@ -77,8 +77,8 @@ Results already in the library are proposed as additions to their entry
 
 ## Listing
 
-`mygenomes list` gives one row per entry: name, sample ID, sex, build, file
-count, disk use (indexes included), and which result kinds it holds (FASTQ,
+`mygenomes list` gives one row per entry: name, sample ID, sex, build, depth,
+file count, disk use (indexes included), and which result kinds it holds (FASTQ,
 BAM/CRAM, VCF, microarray RAW, FASTA). Microarray Singlets are summarized in
 one row.
 
@@ -88,6 +88,26 @@ files. Each row has its index files, the facts read from its header (build,
 sample names, chip vendor) and whether it still exists.
 `mygenomes show "Microarray Singlets"` lists every singlet file with its
 tester.
+
+## Outputs and measurements
+
+When a command's main input (its BAM/CRAM, FASTQ, VCF or microarray file)
+belongs to a genome entry, its outputs go to the entry's folder, unless
+`output_directory` is set in `config.toml` or you give `--outdir`. Inputs
+outside the library keep the usual `WGSEv6/` folder beside them. Microarray
+Singlets keep it too, so the singlets list holds only the testers' raw data.
+
+After each successful run, outputs written outside the entry's folder (with
+`--outdir`, say) are added to the entry's catalog as generated files. Files in
+the entry's folder belong to it already. Run records (`manifests/`) and index
+files are not listed.
+
+`info` keeps its top-level figures with the file it measured: mean depth,
+mapped reads (millions), gigabases, read length, paired, sequencer, reference
+model and sex (`info chip`: probes, no-calls, chip). `mygenomes show` lists
+them under each file's `stats`. `mygenomes list` gives each entry the depth
+and, when no sex is recorded, the sex `info` measured, both from its default
+alignment.
 
 ## Changing and removing
 
@@ -120,7 +140,7 @@ buttons:
   when its folder holds outputs).
 
 Selecting an entry also lists its files below the table, as `mygenomes show`
-does. There, **Use by default** makes a file the one `--genome` uses,
+does, with the depth and reads `info` measured. There, **Use by default** makes a file the one `--genome` uses,
 **Remove from entry** stops listing a file, **Add File** adds one, and **Save
 Details** changes the entry's name, sex and first test date.
 

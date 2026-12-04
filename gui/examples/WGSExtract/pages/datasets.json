@@ -84,6 +84,10 @@
               "title": "columns.mygenomes.entries.build.title"
             },
             {
+              "id": "depth",
+              "title": "columns.mygenomes.entries.depth.title"
+            },
+            {
               "id": "files",
               "title": "columns.mygenomes.entries.files.title"
             },
@@ -299,6 +303,14 @@
             {
               "id": "build",
               "title": "columns.mygenomes.files.build.title"
+            },
+            {
+              "id": "depth",
+              "title": "columns.mygenomes.files.depth.title"
+            },
+            {
+              "id": "reads",
+              "title": "columns.mygenomes.files.reads.title"
             },
             {
               "id": "size",
