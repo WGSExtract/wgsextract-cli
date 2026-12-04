@@ -6,13 +6,15 @@ import gzip
 import json
 import shutil
 import subprocess
-from dataclasses import asdict
 from pathlib import Path
 from zipfile import ZIP_DEFLATED, ZipFile, ZipInfo
 
+from wgsextract_cli.core.artifacts import ArtifactRecord
 from wgsextract_cli.core.result_files import FileRecord
+from wgsextract_cli.core.results import CommandResult, Provenance, Scalar
 from wgsextract_cli.server.job_record import Job, save_record
 from wgsextract_cli.server.library import _id
+from wgsextract_cli.server.operations import find, params_from_json
 
 SEQUENCE = "ACGT" * 25
 CALLS = "# rsid\tchromosome\tposition\tgenotype\nrs1\t1\t101\tAG\nrs2\t1\t129\tCT\n"
@@ -106,11 +108,28 @@ def other_inputs(library: Path) -> tuple[Path, Path]:
     return calls, kit
 
 
-def file_record(path: Path, role: str, sample: str | None = None) -> dict[str, object]:
-    record = asdict(FileRecord.describe(path, role))
+def input_record(path: Path, sample: str | None) -> FileRecord:
+    record = FileRecord.describe(path, "input")
     if sample:
-        record["artifact"] = {"samples": [sample]}
+        record.artifact = ArtifactRecord(origin="external", samples=[sample])
     return record
+
+
+def saved_params(name: str, values: dict[str, object]) -> dict[str, object]:
+    op = find(name)
+    return op.request_values(params_from_json(op, values))
+
+
+def saved_result(
+    op: str, source: FileRecord, outputs: list[FileRecord], **metrics: Scalar
+) -> dict[str, object]:
+    return CommandResult(
+        command=op.replace("/", " "),
+        inputs=[source],
+        outputs=outputs,
+        metrics=metrics,
+        provenance=Provenance(started=CREATED, finished=FINISHED, elapsed_s=180),
+    ).to_dict()
 
 
 def history(directory: Path, paths: dict[str, Path], calls: Path, alex: Path) -> None:
@@ -130,48 +149,49 @@ def history(directory: Path, paths: dict[str, Path], calls: Path, alex: Path) ->
             mtime=0,
         )
     )
-    result = {
-        "schema": "wgsextract.result/1",
-        "op": "microarray",
-        "status": "succeeded",
-        "inputs": [file_record(calls, "input", "Helen")],
-        "outputs": [
-            {
-                **file_record(path, role),
-                "metrics": {"format": fmt},
-            }
-            for path, role, fmt in (
-                (kit, "combined_kit", "all"),
-                (myheritage, "vendor_kit", "myheritage_v2"),
-            )
-        ],
-        "warnings": [],
-        "metrics": {"vcf_multisample": False, "autosomal_called": 2},
-    }
     export = Job(
         "parity-export",
         "microarray",
         "job",
-        {"input": str(calls), "formats": ["all", "myheritage_v2"]},
+        saved_params(
+            "microarray",
+            {
+                "input": str(calls),
+                "formats": "all,myheritage_v2",
+                "outdir": str(run_dir),
+            },
+        ),
         status="succeeded",
         created=CREATED,
         started=CREATED,
         finished=FINISHED,
         exit_code=0,
-        result=result,
+        result=saved_result(
+            "microarray",
+            input_record(calls, "Helen"),
+            [
+                FileRecord.describe(path, role, metrics={"format": fmt})
+                for path, role, fmt in (
+                    (kit, "combined_kit", "all"),
+                    (myheritage, "vendor_kit", "myheritage_v2"),
+                )
+            ],
+            vcf_multisample=False,
+            autosomal_called=2,
+        ),
     )
     failed = Job(
         "parity-failed",
         "bam/index",
         "job",
-        {"input": str(paths["nebula"])},
+        saved_params("bam/index", {"input": str(paths["nebula"])}),
         status="failed",
         created=CREATED,
         started=CREATED,
         finished=FINISHED,
         exit_code=1,
         error={
-            "kind": "tool",
+            "kind": "failure",
             "message": "Synthetic example: index could not be written.",
         },
     )
@@ -179,7 +199,14 @@ def history(directory: Path, paths: dict[str, Path], calls: Path, alex: Path) ->
         "parity-realign",
         "realign",
         "job",
-        {"input": str(paths["father"]), "output": str(paths["aligned"])},
+        saved_params(
+            "realign",
+            {
+                "input": str(paths["father"]),
+                "outdir": str(paths["aligned"].parent),
+                "format": "CRAM",
+            },
+        ),
         status="interrupted",
         created=CREATED,
         started=CREATED,
@@ -237,20 +264,21 @@ def history(directory: Path, paths: dict[str, Path], calls: Path, alex: Path) ->
                 f"parity-{label}",
                 op,
                 "job",
-                {"input": str(source)},
+                saved_params(
+                    op, {"input": str(source), "outdir": str(artifact.parent)}
+                ),
                 status="succeeded",
                 created=CREATED,
                 started=CREATED,
                 finished=FINISHED,
                 exit_code=0,
-                result={
-                    "schema": "wgsextract.result/1",
-                    "op": op,
-                    "status": "succeeded",
-                    "inputs": [file_record(source, "input", sample)],
-                    "outputs": [file_record(artifact, "output")],
-                    "metrics": {"synthetic_preview": True, **metrics},
-                },
+                result=saved_result(
+                    op,
+                    input_record(source, sample),
+                    [FileRecord.describe(artifact, "output")],
+                    synthetic_preview=True,
+                    **metrics,
+                ),
             )
         )
     directory.mkdir(parents=True)
@@ -305,6 +333,12 @@ def build(root: Path, runtime_home: str) -> None:
     history(state / "server" / "jobs", paths, calls, alex)
 
 
+def missing_tools() -> list[str]:
+    return [
+        tool for tool in ("samtools", "bcftools", "bgzip") if not shutil.which(tool)
+    ]
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("destination", type=Path, help="new directory under out/")
@@ -314,9 +348,7 @@ def main() -> None:
         help="use installed-app workspace name (wgs-extract)",
     )
     args = parser.parse_args()
-    missing = [
-        tool for tool in ("samtools", "bcftools", "bgzip") if not shutil.which(tool)
-    ]
+    missing = missing_tools()
     if missing:
         parser.error(f"tools not found on PATH: {', '.join(missing)}")
     root = args.destination.resolve()
