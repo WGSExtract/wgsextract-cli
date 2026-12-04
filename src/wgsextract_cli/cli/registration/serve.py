@@ -34,12 +34,12 @@ def register(
         "serve",
         parents=[base_parser],
         help="Serve CLI operations over HTTP/JSON or MCP.",
-        description="Serve CLI operations as cancellable jobs. HTTP/JSON uses a per-launch token by default. Requests are limited to allowed folders. See docs/server.md for remote access and MCP.",
+        description="Serve CLI operations as cancellable jobs. HTTP/JSON saves a fresh bearer token in the discovery file on each launch. Requests are limited to allowed folders. See docs/server.md for remote access and MCP.",
     )
     parser.add_argument(
         "--listen",
         metavar="ADDRESS[:PORT]",
-        help="HTTP/JSON numeric address[:port] (server.listen; loopback by default). For remote access, configure token auth, allowed hosts and TLS; see docs/server.md.",
+        help="HTTP/JSON numeric address[:port] (server.listen; loopback by default). For remote access, set server.allowed_hosts and provide TLS; see docs/server.md.",
     )
     parser.add_argument(
         "--public-url",

@@ -265,7 +265,8 @@ class RefLibraryDeleteParams(_ConfiguredLibrary):
 def _status_ref_param() -> Any:
     return param(
         None,
-        doc="Library folder or FASTA in it (config: reference_library, then reference_fasta).",
+        doc="Reference library folder or its FASTA. Defaults: reference_library, "
+        "then reference_fasta's library, then the default library.",
         flags=("--ref",),
         path="file_or_directory",
         shared=True,
