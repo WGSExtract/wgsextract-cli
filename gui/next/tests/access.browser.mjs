@@ -65,3 +65,28 @@ test("#1992: a moved Library track can return focus to the same person or open A
   assert.equal(await button.evaluate((element) => element === document.activeElement), true);
   await page.getByRole("heading", { name: "Local person" }).waitFor();
 });
+
+test("#2064: an unindexed Library track opened from Genome viewer can open index repair", { timeout: 45_000 }, async (t) => {
+  const url = await startPreview(t);
+  const systemChromium = "/usr/bin/chromium";
+  const executablePath = !existsSync(chromium.executablePath()) && existsSync(systemChromium) ? systemChromium : undefined;
+  const browser = await chromium.launch({ executablePath });
+  t.after(() => browser.close());
+  const page = await browser.newPage();
+  await page.addInitScript(() => { globalThis.__GFC_API_TOKEN__ = "test-host"; });
+  const file = {
+    id: "b".repeat(64), name: "unindexed.bam", kind: "BAM", location: "/allowed/unindexed.bam",
+    size_bytes: 200, status: "needs_fix", readiness: { index: "missing", coordinate_sorted: true },
+  };
+  await page.route(/\/v1\/library\?/, (route) => route.fulfill({
+    json: { version: "fixture", people: [], unassigned: [file] },
+  }));
+  await page.route("**/api/manifest", (route) => route.fulfill({ json: { labels: {} } }));
+  await page.route("**/api/viewer/open-context", (route) => route.fulfill({ json: { problem: "indexMissing" } }));
+  await page.goto(`${url}/next/#viewer`);
+  await page.getByRole("button", { name: "Open unindexed.bam in genome viewer" }).click();
+  await page.getByRole("button", { name: "Review index repair" }).click();
+  const dialog = page.getByRole("dialog", { name: "Review fix" });
+  await dialog.getByRole("button", { name: /Review missing index/ }).waitFor();
+  assert.equal(new URL(page.url()).hash, "#viewer");
+});

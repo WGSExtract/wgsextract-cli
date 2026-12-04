@@ -537,10 +537,10 @@
         {#if editor}
           <LibraryDialog {...editor} cancel={dismissEditor} reload={refreshLibrary} saved={edited} />
         {/if}
-        {#if fixes}<FixReview files={fixes} canEdit={installed && canEdit} close={() => { fixes = undefined; }} submitted={watchRepair} />{/if}
       {/if}
     {/if}
     </div>
+    {#if fixes}<FixReview files={fixes} canEdit={installed && canEdit} close={() => { fixes = undefined; }} submitted={watchRepair} />{/if}
   </main>
 </div>
 {#if aboutOpen}<AboutDialog version={desktopSettings?.appVersion} close={() => { aboutOpen = false; }} />{/if}

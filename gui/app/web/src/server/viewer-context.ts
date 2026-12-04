@@ -1,24 +1,14 @@
 import { stat } from "node:fs/promises";
-import path from "node:path";
 import type { LooseRecord } from "../../../shared/types.js";
 import { HttpError } from "./errors.js";
 import { localJobServerURL } from "./local-job-server-url.js";
 import type { RequestHandlerContext } from "./routes/context.js";
-import { isMissingViewerPath, localViewerPath, type ViewerFiles } from "./viewer-files.js";
+import { isMissingViewerPath, type ViewerFiles } from "./viewer-files.js";
 import { openLibraryViewer, viewerLibraries } from "./viewer-session.js";
+import { isLocalViewerPath, sameViewerOutput, viewerScope } from "./viewer-scope.js";
 
 type LibraryFile = { id: string; location?: string; status: string };
 type ResultOutput = { path: string; exists?: boolean; size_bytes?: number; mtime?: string; canonical_path?: string };
-
-function localAbsolute(file: unknown): file is string {
-    return typeof file === "string" && path.isAbsolute(file) && !file.includes("\0") &&
-        !/^[/\\]{2}/.test(file) && (process.platform !== "win32" || /^[A-Za-z]:[\\/]/.test(file));
-}
-
-function within(root: string, file: string) {
-    const relative = path.relative(root, file);
-    return relative !== "" && relative !== ".." && !relative.startsWith(`..${path.sep}`) && !path.isAbsolute(relative);
-}
 
 /** Re-read provenance from the local CLI. The caller cannot supply a path, extra tracks or a reference. */
 export async function openContextViewer(body: LooseRecord, context: RequestHandlerContext, files: ViewerFiles, signal: AbortSignal) {
@@ -66,7 +56,7 @@ export async function openContextViewer(body: LooseRecord, context: RequestHandl
             input = output?.exists === false ? undefined : output?.path;
         }
         if (!input) return { problem: "trackMissing" };
-        if (!localAbsolute(input)) return { problem: "trackDenied" };
+        if (!isLocalViewerPath(input)) return { problem: "trackDenied" };
 
         const discovery = await read("");
         if (!discovery.ok) {
@@ -75,19 +65,14 @@ export async function openContextViewer(body: LooseRecord, context: RequestHandl
         }
         const { allowed_paths: roots } = await discovery.json() as { allowed_paths?: unknown };
         if (!Array.isArray(roots)) return { problem: "trackDenied" };
-        const allowed = roots.filter(localAbsolute);
-        const requested = input;
+        const authorize = await viewerScope(roots);
+        const requested = await authorize(input);
         const scopedPath = async (file: string) => {
-            // CLI discovery reports canonical roots; re-resolving a replaced root would widen access.
-            if (!localAbsolute(file) || !allowed.some((root) => within(root, file))) throw new HttpError(403, "trackDenied");
-            const canonical = await localViewerPath(file);
-            if (path.relative(canonical, file) !== "" || !allowed.some((root) => within(root, canonical))) {
-                throw new HttpError(403, "trackDenied");
-            }
+            const canonical = await authorize(file);
             if (file === requested && output) {
                 const info = await stat(canonical);
                 const mtime = Date.parse(output.mtime ?? "");
-                if ((output.canonical_path && path.relative(output.canonical_path, canonical) !== "") ||
+                if ((output.canonical_path && !await sameViewerOutput(output.canonical_path, canonical)) ||
                     (typeof output.size_bytes === "number" && info.size !== output.size_bytes) ||
                     (Number.isFinite(mtime) && Math.abs(info.mtimeMs - mtime) > 1)) {
                     throw new HttpError(409, "trackChanged");
@@ -98,7 +83,7 @@ export async function openContextViewer(body: LooseRecord, context: RequestHandl
         const current = async () => !signal.aborted && !context.setupContextChanging && jobServer === context.jobServer &&
             jobServer.activeAddress() === address && key === (await viewerLibraries(context)).key;
         if (!await current()) return { problem: "libraryUnavailable" };
-        const opened = await openLibraryViewer(input, "", context, files, [], undefined, scopedPath);
+        const opened = await openLibraryViewer(requested, "", context, files, [], undefined, scopedPath);
         if ("id" in opened) {
             try {
                 if (await current()) return opened;

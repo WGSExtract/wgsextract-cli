@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { copyFile, mkdir, mkdtemp, open as openFile, readFile, readdir, rm, symlink, writeFile } from "node:fs/promises";
+import { copyFile, mkdir, mkdtemp, open as openFile, readFile, readdir, realpath, rename, rm, stat, symlink, writeFile } from "node:fs/promises";
 import { createServer } from "node:http";
 import path from "node:path";
 import { DatabaseSync } from "node:sqlite";
@@ -119,13 +119,70 @@ test("Next contextual viewer distinguishes an absent index, a missing file and a
     }
 });
 
+test("Next opens a saved output through an approved root alias but rejects a replaced discovery root", async (t) => {
+    const f = await fixture(t);
+    const alias = path.join(f.root, "approved-alias");
+    const linkType = process.platform === "win32" ? "junction" : "dir";
+    await symlink(f.library, alias, linkType);
+    await writeFile(f.config, `${await readFile(f.config, "utf8")}server_allowed_paths = [${JSON.stringify(alias)}]\n`);
+    const selection = { source: "result", jobId: "viewer-job", outputIndex: 0 };
+    const output = { path: path.join(alias, "sample.bam"), canonical_path: await realpath(f.input), exists: true };
+    const next = await contextViewer(t, f, {
+        "/v1/jobs/viewer-job": { id: "viewer-job", status: "succeeded", result: { outputs: [output] } },
+    });
+    const opened = await (await next(selection)).json();
+    assert.ok(opened.files, opened.problem);
+    const [track] = opened.files.tracks;
+    assert.equal(await (await fetch(`${f.base}${track.url}`, { headers: track.headers })).text(), "reads");
+
+    await rename(f.library, path.join(f.root, "saved-library"));
+    const replacement = path.join(f.root, "replacement");
+    await mkdir(replacement);
+    await writeFile(path.join(replacement, "sample.bam"), "other");
+    await writeFile(path.join(replacement, "sample.bam.bai"), "index");
+    await symlink(replacement, f.library, linkType);
+    assert.deepEqual(await (await next(selection)).json(), { problem: "trackDenied" });
+    assert.equal((await fetch(`${f.base}${track.url}`, { headers: track.headers })).status, 403);
+});
+
+test("Next honors the volume's native case rules and denies traversal even within an allowed root", async (t) => {
+    const f = await fixture(t);
+    const alternateRoot = path.join(path.dirname(f.library), path.basename(f.library).toUpperCase());
+    const caseInsensitive = await stat(alternateRoot).then(() => true, (error) => {
+        if (error.code === "ENOENT") return false;
+        throw error;
+    });
+    if (!caseInsensitive) {
+        await mkdir(alternateRoot);
+        await writeFile(path.join(alternateRoot, "sample.bam"), "other");
+        await writeFile(path.join(alternateRoot, "sample.bam.bai"), "index");
+    }
+    const alternate = path.join(alternateRoot, "sample.bam");
+    const traversal = `${f.library}${path.sep}..${path.sep}${path.basename(f.library)}${path.sep}sample.bam`;
+    const fileId = "a".repeat(64);
+    const next = await contextViewer(t, f, {
+        "/v1/library?include_unlisted=1": { people: [], unassigned: [{ id: fileId, location: alternate, status: "ready" }] },
+        "/v1/jobs/viewer-job": { id: "viewer-job", status: "succeeded", result: { outputs: [{ path: traversal }] } },
+    });
+    const result = await (await next({ source: "library", fileId })).json();
+    if (caseInsensitive) {
+        assert.ok(result.files, result.problem);
+        const [track] = result.files.tracks;
+        assert.equal(await (await fetch(`${f.base}${track.url}`, { headers: track.headers })).text(), "reads");
+    } else {
+        assert.deepEqual(result, { problem: "trackDenied" });
+    }
+    assert.deepEqual(await (await next({ source: "result", jobId: "viewer-job", outputIndex: 0 })).json(), { problem: "trackDenied" });
+});
+
 function nextPost(body) {
     return { method: "POST", headers: { "content-type": "application/json", "x-gfc-token": "viewer-test" }, body: JSON.stringify(body) };
 }
 
 async function contextViewer(t, f, snapshots) {
+    const root = await realpath(f.library);
     const cli = createServer((request, response) => {
-        const body = request.url === "/v1" ? { allowed_paths: [f.library] } : snapshots[request.url];
+        const body = request.url === "/v1" ? { allowed_paths: [root] } : snapshots[request.url];
         response.writeHead(body ? 200 : 404, { "content-type": "application/json" });
         response.end(JSON.stringify(body ?? {}));
     });
