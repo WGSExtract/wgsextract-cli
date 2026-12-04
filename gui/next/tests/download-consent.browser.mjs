@@ -5,14 +5,16 @@ import test from "node:test";
 import { launchBrowser } from "./browser.mjs";
 import { startPreview } from "./preview.mjs";
 
-test("#1992: download consent lists recipients, can be cancelled, and respects Off", { timeout: 55_000 }, async (t) => {
+test("#2093: stopped downloads can resume from History with consent, but unstarted downloads cannot", { timeout: 55_000 }, async (t) => {
   const url = await startPreview(t);
   const browser = await launchBrowser(t);
   const page = await browser.newPage({ viewport: { width: 1440, height: 900 }, colorScheme: "light" });
   await page.addInitScript(() => { globalThis.__GFC_API_TOKEN__ = "fixture-shell-credential"; });
   await page.route("**/api/next/jobs*", (route) => route.fulfill({ json: { jobs: [{
-    id: "public-transfer", op: "ref/library", lane: "download", status: "failed",
+    id: "public-transfer", op: "ref/library", lane: "download", status: "cancelled",
     created: "2026-01-01", started: "2026-01-01", output_count: 0,
+  }, {
+    id: "never-started", op: "ref/library", lane: "download", status: "cancelled", created: "2026-01-01", output_count: 0,
   }] } }));
   const approvals = [];
   let mode = "low";
@@ -29,7 +31,11 @@ test("#1992: download consent lists recipients, can be cancelled, and respects O
     } } });
   });
   await page.goto(`${url}/next/#jobs`);
-  const resume = page.getByRole("button", { name: "Resume download…" });
+  const history = page.getByRole("region", { name: "History" });
+  await history.getByRole("listitem").last().waitFor();
+  assert.equal(await history.getByText("Recovery options").count(), 1);
+  await history.getByText("Recovery options").click();
+  const resume = history.getByRole("button", { name: "Resume download…" });
   const dialog = page.getByRole("dialog", { name: "Resume this public download?" });
   await resume.click();
   await dialog.getByText("https://public.example", { exact: true }).waitFor();

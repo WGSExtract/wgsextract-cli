@@ -1,5 +1,5 @@
 import { SvelteMap, SvelteSet } from "svelte/reactivity";
-import { active, type Job, type JobsApi, type ProgressUpdate } from "./api.ts";
+import { active, userJobs, type Job, type JobsApi, type ProgressUpdate } from "./api.ts";
 import { rememberStep, type ObservedStep } from "./details.ts";
 
 export interface AlternateAttempt {
@@ -83,7 +83,7 @@ export function createJobsStore(api: JobsApi) {
   }
 
   function syncStreams() {
-    const running = tracking && !disconnected ? [...jobs.values()].filter((job) => job.status === "running") : [];
+    const running = tracking && !disconnected ? userJobs(jobs.values()).filter((job) => job.status === "running") : [];
     const analysis = running.filter((job) => job.lane !== "download" && job.kind !== "query");
     const downloads = running.filter((job) => job.lane === "download");
     const queries = running.filter((job) => job.kind === "query" && job.lane !== "download");

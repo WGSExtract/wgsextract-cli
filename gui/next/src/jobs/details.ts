@@ -1,4 +1,4 @@
-import type { Person } from "../library.ts";
+import type { GenomeFile, Person } from "../library.ts";
 import { catalog } from "../tools/catalog.ts";
 import type { Job, Progress, ProgressUpdate } from "./api.ts";
 
@@ -13,34 +13,46 @@ const taskNames = new Map<string, string>([
 ]);
 const toolFor = (op: string) => catalog.find(({ ops }) => ops.includes(op));
 
-export function jobTitle(job: Pick<Job, "op">, person?: string) {
+export function jobTitle(job: Pick<Job, "op" | "reference_download">, person?: string) {
+  if (job.op === "realign" && person) return `Realign ${person}`;
+  if (job.op === "microarray" && person) return `DNA-test files for ${person}`;
+  if (job.reference_download) {
+    const task = `Download reference ${job.reference_download.code}`;
+    return person ? `${task} for ${person}` : task;
+  }
   const task = taskNames.get(job.op) ?? toolFor(job.op)?.label ?? job.op;
   return person ? `${task} for ${person}` : task;
 }
 
-export function jobOwners(people: readonly Person[], includeProvisional = true) {
+export function jobOwners(people: readonly Person[], includeProvisional = true, inventory: readonly GenomeFile[] = []) {
   const files = new Map(people.flatMap((person) => person.files.map(({ id }) => [id, person] as const)));
   const owners = new Map<string, Person | undefined>();
+  const outputs = new Map(inventory.map((file) => [file.id, file]));
+
+  function rememberOwner(job: string, person: Person) {
+    if (!owners.has(job)) owners.set(job, person);
+    else if (owners.get(job)?.id !== person.id) owners.set(job, undefined);
+  }
+
   for (const person of people) {
-    for (const { job, active_job, status, source_ids, person_sources_complete } of person.files) {
-      if (includeProvisional && active_job) {
-        if (!owners.has(active_job)) owners.set(active_job, person);
-        else if (owners.get(active_job)?.id !== person.id) owners.set(active_job, undefined);
-      }
-      if (!job || person_sources_complete === false) continue;
-      const source = source_ids?.length
-        ? person_sources_complete ? files.get(source_ids[0]) : undefined
-        : includeProvisional && status === "being_made" ? person : undefined;
-      if (!source || source_ids?.some((id) => files.get(id)?.id !== source.id)) continue;
-      if (!owners.has(job)) owners.set(job, source);
-      else if (owners.get(job)?.id !== source.id) owners.set(job, undefined);
+    for (const file of person.files) {
+      outputs.set(file.id, file);
+      if (includeProvisional && file.active_job) rememberOwner(file.active_job, person);
     }
+  }
+  for (const { id, job, status, source_ids, person_sources_complete } of outputs.values()) {
+    if (!job || person_sources_complete === false) continue;
+    const source = source_ids?.length
+      ? person_sources_complete ? files.get(source_ids[0]) : undefined
+      : includeProvisional && status === "being_made" ? files.get(id) : undefined;
+    if (!source || source_ids?.some((sourceId) => files.get(sourceId)?.id !== source.id)) continue;
+    rememberOwner(job, source);
   }
   return owners;
 }
 
-export function jobPeople(people: readonly Person[]) {
-  return new Map([...jobOwners(people)].map(([job, owner]) => [job, owner?.name]));
+export function jobPeople(people: readonly Person[], inventory?: readonly GenomeFile[]) {
+  return new Map([...jobOwners(people, true, inventory)].map(([job, owner]) => [job, owner?.name]));
 }
 
 export type Step = { name: string; status: NonNullable<Progress["step_status"]> };
