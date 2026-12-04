@@ -45,8 +45,8 @@
   dismissed = false;
 }} onpointerleave={() => { hovered = false; }}>
   <a class="term-link" href={learnHref("glossary", term)} aria-describedby={tooltipId} bind:this={link}
-    onfocus={() => { focused = true; dismissed = false; }} onblur={() => { focused = false; }}>{#if children}{@render children()}{:else}{glossary[term].term}{/if}</a>
-  <span class="definition" role="tooltip" id={tooltipId} bind:this={tooltip} hidden={!visible}>{glossary[term].short}</span>
+    onfocus={() => { focused = true; dismissed = false; }} onblur={() => { focused = false; }}>{#if children}{@render children()}{:else}{glossary[term].term}{/if}</a><span
+    class="definition" role="tooltip" id={tooltipId} bind:this={tooltip} hidden={!visible}>{glossary[term].short}</span>
 </span>
 
 <style>
