@@ -231,8 +231,14 @@
 "app.status.actionBlocked" = "Action bloquée"  # i18n-source-hash:304a5f14
 "app.status.ready" = "Prêt"  # i18n-source-hash:20c7c552
 "app.status.runningAction.format" = "Exécution de %{action}"  # i18n-source-hash:6d273d1a
+"app.storage.appData" = "Données de l’application GUI"  # i18n-source-hash:fe31ab2b
+"app.storage.calculating" = "Calcul en cours..."  # i18n-source-hash:f7a16dc7
 "app.storage.cloudOutputAdvice" = "Ce dossier semble être synchronisé avec le cloud. Écrivez dans un dossier non synchronisé, puis copiez les fichiers terminés ici si nécessaire."  # i18n-source-hash:34cd4e41
 "app.storage.cloudWorkloadAdvice" = "Ce dossier semble être synchronisé avec le cloud. Choisissez un dossier non synchronisé sur un SSD local avec suffisamment d’espace libre."  # i18n-source-hash:43543310
+"app.storage.runtime" = "Pixi & CLI"  # i18n-ignore
+"app.storage.title" = "Espace utilisé"  # i18n-source-hash:7a86d312
+"app.storage.total" = "Total"  # i18n-ignore
+"app.storage.workspace" = "Espace utilisateur"  # i18n-source-hash:41ba409c
 "app.terminal.autoscroll.label" = "Défilement automatique"  # i18n-source-hash:a03e7fab
 "app.terminal.cancelButton.title" = "Annuler"  # i18n-source-hash:77dfd213
 "app.terminal.cancellationRequested.line" = "Annulation demandée."  # i18n-source-hash:4db8fc7e
@@ -473,6 +479,7 @@
 "library.status.updateAvailable" = "Mise à jour disponible"  # i18n-source-hash:21f1865b
 "library.tags.mandatory" = "Obligatoire"  # i18n-source-hash:4c2ea2d1
 "library.tags.optional" = "Optionnel"  # i18n-source-hash:0c6c4102
+"library.tags.preInstalled" = "Préinstallé"  # i18n-source-hash:e3498d75
 "library.tags.recommended" = "Recommandé"  # i18n-source-hash:9ef93755
 "viewer.ambiguousFile" = "Sélectionnez une seule référence et évitez les noms de fichiers en double. Ouvrez séparément les fichiers de dossiers différents."  # i18n-source-hash:9fe8a378
 "viewer.automaticReference" = "Référence locale correspondante : %{file}."  # i18n-source-hash:6e650985

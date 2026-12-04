@@ -203,6 +203,12 @@ export function localizationLabels(table: StringMap = {}) {
             "This folder appears to sync to the cloud. Write to a non-synced folder, then copy finished files here if needed.",
         cloudWorkloadAdvice: table["app.storage.cloudWorkloadAdvice"] ??
             "This folder appears to sync to the cloud. Choose a non-synced local SSD with plenty of free space.",
+        storageSummaryTitle: table["app.storage.title"] ?? "Storage Used",
+        storageTotalLabel: table["app.storage.total"] ?? "Total",
+        storageAppDataLabel: table["app.storage.appData"] ?? "GUI App Data",
+        storageRuntimeLabel: table["app.storage.runtime"] ?? "Pixi & CLI",
+        storageWorkspaceLabel: table["app.storage.workspace"] ?? "Users Workspace",
+        storageCalculatingLabel: table["app.storage.calculating"] ?? "Calculating...",
         workspaceLocationMoveTitle: table["app.workspaceLocation.move.title"] ?? "Move",
         workspaceLocationMoveConfirm: table["app.workspaceLocation.move.confirm"] ??
             "Move the users workspace and everything in it to %{path}? Running actions are stopped.",
@@ -357,6 +363,7 @@ export function localizationLabels(table: StringMap = {}) {
                 .map(([key, value]) => [key.slice("library.tags.".length), value])),
             recommended: table["library.tags.recommended"] ?? "Recommended",
             mandatory: table["library.tags.mandatory"] ?? "Mandatory",
+            "pre-installed": table["library.tags.preInstalled"] ?? "Pre-Installed",
             optional: table["library.tags.optional"] ?? "Optional",
         },
     };

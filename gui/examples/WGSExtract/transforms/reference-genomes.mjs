@@ -4,6 +4,7 @@
 // owns the catalog and the library's state; only how the app shows them is here.
 import path from "node:path";
 
+import { formatDiskBytes, recursiveDirectoryBytes } from "./disk-usage.mjs";
 import { formatProvenanceTooltip } from "./tooltip-format.mjs";
 
 // Library rows after this catalog entry (THGySeqp from YSEQ) are for the app's Advanced mode only.
@@ -206,7 +207,7 @@ export function options(document) {
 }
 
 /** Every catalog row (one per source), with its status and model tag identifier. */
-export function items(document) {
+export async function items(document) {
     const { genomes, genomesDir } = libraryList(document);
     let advanced = false;
     const rows = genomes.map((genome) => {
@@ -238,7 +239,9 @@ export function items(document) {
         advanced ||= genome.code === advancedAfterCode;
         return row;
     });
-    return { items: rows };
+    const storageBytes = await recursiveDirectoryBytes(genomesDir);
+    const facts = [{ label: "Storage used", value: formatDiskBytes(storageBytes, { showZero: true }) }];
+    return { items: rows, facts };
 }
 
 function libraryList(document) {

@@ -10,7 +10,7 @@ import { captureKeyedScrollStates, captureScrollState, restoreKeyedScrollStates,
 import { runSetup } from "./operations-setup.js";
 import { waitForSectionSaves } from "./operations-state.js";
 import { runAction } from "./operations-actions.js";
-import { beginActionPrecheckRender, clearActionPrecheckCache, endActionPrecheckRender } from "./operations-data.js";
+import { beginActionPrecheckRender, clearActionPrecheckCache, clearStorageSummaryCache, endActionPrecheckRender } from "./operations-data.js";
 import { finishSplitterDrag, refreshSplitterSizes } from "./splitters.js";
 import { state } from "./state.js";
 import { displayedAppVersion } from "./view/app-version.js";
@@ -94,6 +94,7 @@ async function bootstrap(locale?: string) {
         await waitForSectionSaves();
         const bundle = await api<ManifestResponse>(`/api/manifest${locale ? `?locale=${encodeURIComponent(locale)}` : ""}`);
         clearActionPrecheckCache();
+        clearStorageSummaryCache();
         setWorkspaceMoveRevision(bundle.workspaceMoveRevision);
         state.setupRevision = bundle.setupRevision ?? 0;
         state.manifest = bundle.manifest;
