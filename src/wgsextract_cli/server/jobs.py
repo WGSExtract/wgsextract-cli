@@ -128,6 +128,7 @@ class JobManager:
         # disk), in order: kept in memory and retried, never evicted.
         self._unsaved: dict[str, None] = {}
         self._save_requested = False
+        self._prune_blocked: set[str] = set()
         self._writer_closing = False
         self._ephemeral = ephemeral
         self._remove_discovery = remove_discovery
@@ -194,6 +195,7 @@ class JobManager:
                 self._record_readers[job_id] -= 1
                 if not self._record_readers[job_id]:
                     del self._record_readers[job_id]
+                    self._retry_history(job_id)
                     self._lock.notify_all()
 
     def summaries(self, status: str | None = None) -> list[JobSummary]:
@@ -280,6 +282,7 @@ class JobManager:
         *,
         card: bool | None = None,
         job_id: str | None = None,
+        rerun_of: str | None = None,
     ) -> JobSnapshot:
         try:
             workspace = hold_workspace()
@@ -287,7 +290,12 @@ class JobManager:
             raise RequestError(409, "workspace_busy", str(error)) from error
         with workspace.cleanup:
             return self._submit(
-                op, params, card=card, job_id=job_id, workspace=workspace
+                op,
+                params,
+                card=card,
+                job_id=job_id,
+                rerun_of=rerun_of,
+                workspace=workspace,
             )
 
     def _submit(
@@ -297,6 +305,7 @@ class JobManager:
         *,
         card: bool | None,
         job_id: str | None,
+        rerun_of: str | None,
         workspace: WorkspaceLease,
     ) -> JobSnapshot:
         if job_id is not None:
@@ -320,7 +329,8 @@ class JobManager:
             kind=op.kind,
             # Locks and workers see the folders the path checks approved.
             params=expand_paths(op, effective),
-            card=card,
+            card=self.card if card is None else card,
+            rerun_of=rerun_of,
         )
         require_output_folder(op, job.params, self.default_outdir)
         folders = write_folders(op, job.params, self.default_outdir)
@@ -338,7 +348,7 @@ class JobManager:
                 )
                 if self._shutdown.requested.is_set():
                     raise RequestError(503, "stopping", "The server is stopping.")
-            save_record(self.directory, job.record())
+            self._history.save_admitted(job)
             with self._lock:
                 self._jobs[job.id] = job
                 self._writes[job.id] = folders
@@ -544,6 +554,7 @@ class JobManager:
         except RuntimeError as e:
             del self._active[job.id]
             self._launchers.remove(job.id)
+            self._retry_history(job.id)
             job.started = None
             self._finish(job, "failed", error=f"Could not start the job: {e}")
             return False
@@ -635,6 +646,7 @@ class JobManager:
                             self._complete(job, started, code, result, error)
                         finally:
                             self._launchers.remove(job.id)
+                            self._retry_history(job.id)
                             self._lock.notify_all()
 
     def _follow(
@@ -758,6 +770,7 @@ class JobManager:
             def cleanup_done() -> None:
                 with self._lock:
                     self._finishing.remove(job.id)
+                    self._retry_history(job.id)
                     self._lock.notify_all()
 
             self._workspace_cleaner.put(job.id, workspace.cleanup.close, cleanup_done)
@@ -792,6 +805,7 @@ class JobManager:
                     return
                 saving = self._save_requested
                 self._save_requested = False
+                self._prune_requested = False
                 batch = (
                     [self._jobs[job_id] for job_id in self._unsaved] if saving else []
                 )
@@ -799,12 +813,20 @@ class JobManager:
                 if self._history.save(job):
                     with self._lock:
                         del self._unsaved[job.id]
+                        self._retry_history(job.id)
                         self._finished.append(job.id)
                         if len(self._finished) > MAX_FINISHED_JOBS:
                             del self._jobs[self._finished.popleft()]
-            self._prune_requested = not self._ephemeral and self._history.prune(
-                self._release_history
-            )
+            if not self._ephemeral and self._history.prune(self._release_history):
+                with self._lock:
+                    self._prune_requested = True
+
+    def _retry_history(self, job_id: str) -> None:
+        # A release that races a sweep must leave its request set for the next pass.
+        if job_id in self._prune_blocked:
+            self._prune_blocked.remove(job_id)
+            self._prune_requested = True
+            self._lock.notify_all()
 
     def _release_history(self, job_id: str, remove_record: bool) -> bool:
         with self._lock:
@@ -814,6 +836,7 @@ class JobManager:
                 or job_id in self._finishing
                 or job_id in self._unsaved
             ):
+                self._prune_blocked.add(job_id)
                 return False
             if remove_record and job_id in self._finished:
                 self._finished.remove(job_id)

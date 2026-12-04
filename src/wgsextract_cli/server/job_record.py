@@ -43,6 +43,7 @@ class Job:
     progress: JobProgress | None = None
     result: dict[str, Any] | None = None
     cancel_requested: str | None = None
+    rerun_of: str | None = None
     card: bool | None = (
         None  # its result card, as the request asked; None: the server's default
     )
@@ -158,7 +159,7 @@ def read_record(path: Path) -> Job | None:
     try:
         data = json.loads(path.read_text(encoding="utf-8"))
         data.pop("schema", None)
-        return Job(**data)
+        return Job(**data, rerun_of=_rerun_origin(path))
     except FileNotFoundError:
         return None
     except (OSError, ValueError, TypeError, AttributeError) as e:
@@ -166,10 +167,24 @@ def read_record(path: Path) -> Job | None:
         return None
 
 
+def _rerun_origin(path: Path) -> str | None:
+    # Older servers read the job document strictly but ignore sidecars.
+    with contextlib.suppress(OSError, ValueError):
+        body = json.loads(path.with_suffix(".rerun").read_text(encoding="utf-8"))
+        if isinstance(body, dict) and isinstance(origin := body.get("id"), str):
+            return origin
+    return None
+
+
 def save_record(directory: Path, record: Mapping[str, Any]) -> None:
     path = directory / f"{record['id']}.json"
+    data = dict(record)
+    if origin := data.pop("rerun_of", None):
+        write_private_json(path.with_suffix(".rerun"), {"id": origin})
+    else:
+        path.with_suffix(".rerun").unlink(missing_ok=True)
     staged = path.with_suffix(".json.tmp")
-    staged.write_text(json.dumps(record, indent=1), encoding="utf-8", newline="\n")
+    staged.write_text(json.dumps(data, indent=1), encoding="utf-8", newline="\n")
     os.replace(staged, path)
 
 

@@ -12,12 +12,15 @@ from contextlib import closing
 from dataclasses import dataclass
 from pathlib import Path
 
+from wgsextract_cli.core.result_card import CARD_ROLE
 from wgsextract_cli.core.settings_schema import (
     DEFAULT_JOB_HISTORY_MAX_BYTES,
     DEFAULT_JOB_HISTORY_MIN_JOBS,
 )
 
+from .download_jobs import is_download
 from .job_record import Job, job_timestamp, read_record, save_record
+from .operations import RequestError
 from .transport import JobHistoryUsage, JobSummary
 
 _PRUNE_BATCH = 64
@@ -40,12 +43,44 @@ def _file_stat(path: Path) -> os.stat_result | None:
     return info if stat.S_ISREG(info.st_mode) else None
 
 
+def _keep_result(job: Job) -> bool:
+    if job.card is True:
+        return True
+    result = job.result or {}
+    outputs = result.get("outputs")
+    if (
+        isinstance(outputs, list)
+        and outputs
+        and (
+            job.status == "succeeded"
+            or any(
+                isinstance(out, dict) and out.get("role") == CARD_ROLE
+                for out in outputs
+            )
+        )
+    ):
+        return True
+    details = result.get("details")
+    if isinstance(details, dict) and any(
+        isinstance(details.get(key), dict) and details[key]
+        for key in ("conversion", "verification")
+    ):
+        return True
+    return (
+        job.status in {"failed", "cancelled"}
+        and not job.params.get("force")
+        and is_download(job.op, job.params)
+    )
+
+
 class JobHistory:
     def __init__(self, directory: Path, policy: JobHistoryPolicy) -> None:
         self.directory = directory
         self.policy = policy
         self.path = directory / "summaries.sqlite"
         self._lock = threading.Lock()
+        self._rerun_lock = threading.Lock()
+        self._rerun_origins: set[str] = set()
         # The manager holds the folder's exclusive lock during recovery.
         for path in directory.glob("*.json.retired"):
             if _JOB_ID.fullmatch(path.name.removesuffix(".json.retired")):
@@ -91,6 +126,8 @@ class JobHistory:
                 job = read_record(path)
                 if job is None or job.id != path.stem:
                     continue
+                if job.rerun_of is not None:
+                    self._rerun_origins.add(job.rerun_of)
                 if not job.done:
                     job.status = "interrupted"
                     job.finished = job.finished or job_timestamp()
@@ -101,12 +138,31 @@ class JobHistory:
                     }
                     save_record(directory, job.record())
                 self._index(db, job)
+            db.executemany(
+                "UPDATE jobs SET keep_record = 1 WHERE id = ?",
+                ((job_id,) for job_id in self._rerun_origins),
+            )
+
+    def save_admitted(self, job: Job) -> None:
+        if (origin := job.rerun_of) is None:
+            save_record(self.directory, job.record())
+            return
+        with self._rerun_lock:
+            if (
+                not _JOB_ID.fullmatch(origin)
+                or not (self.directory / f"{origin}.json").is_file()
+            ):
+                raise RequestError(
+                    404, "unknown_job", "The previous job is no longer saved."
+                )
+            save_record(self.directory, job.record())
+            self._rerun_origins.add(origin)
 
     def _index(self, db: sqlite3.Connection, job: Job) -> None:
-        record = (self.directory / f"{job.id}.json").stat()
+        path = self.directory / f"{job.id}.json"
+        record = path.stat()
         log = _file_stat(self.directory / f"{job.id}.log")
-        # A job URL can be bookmarked; no complete list of result links exists.
-        keep_record = job.result is not None or job.card is True
+        rerun = _file_stat(path.with_suffix(".rerun"))
         db.execute(
             "INSERT INTO jobs VALUES (?, ?, ?, ?, ?, ?, ?, ?) "
             "ON CONFLICT(id) DO UPDATE SET status = excluded.status, "
@@ -119,9 +175,9 @@ class JobHistory:
                 json.dumps(job.summary()),
                 job.finished or job.created,
                 record.st_mtime_ns,
-                record.st_size,
+                record.st_size + (rerun.st_size if rerun is not None else 0),
                 log.st_size if log is not None else 0,
-                keep_record,
+                rerun is not None or _keep_result(job),
             ),
         )
 
@@ -174,30 +230,34 @@ class JobHistory:
             f"{before_cutoff} ORDER BY {_OLDEST} LIMIT ?",
             (*(cutoff or ()), _PRUNE_BATCH),
         ).fetchall()
-        records = logs = freed = 0
+        records = logs = freed = newly_pinned = 0
         for job_id, record_bytes, log_bytes, keep_record in candidates:
             if size + self.path.stat().st_size <= self.policy.max_bytes:
                 break
-            if not release(job_id, not keep_record):
-                continue
-            try:
-                if log_bytes:
+            with self._rerun_lock:
+                pinned = job_id in self._rerun_origins
+                remove_record = not (keep_record or pinned)
+                if not release(job_id, remove_record):
+                    continue
+                try:
                     (self.directory / f"{job_id}.log").unlink(missing_ok=True)
-                if keep_record:
-                    with db:
-                        db.execute(
-                            "UPDATE jobs SET log_bytes = 0 WHERE id = ?", (job_id,)
-                        )
-                else:
-                    self._retire(db, job_id)
-            except (OSError, sqlite3.Error) as e:
-                logging.warning("Could not prune job %s: %s", job_id, e)
-                break
-            reclaimed = log_bytes + (0 if keep_record else record_bytes)
+                    if remove_record:
+                        self._retire(db, job_id)
+                    else:
+                        with db:
+                            db.execute(
+                                "UPDATE jobs SET keep_record = 1, log_bytes = 0 WHERE id = ?",
+                                (job_id,),
+                            )
+                        newly_pinned += not keep_record
+                except (OSError, sqlite3.Error) as e:
+                    logging.warning("Could not prune job %s: %s", job_id, e)
+                    break
+            reclaimed = log_bytes + (record_bytes if remove_record else 0)
             size -= reclaimed
             freed += reclaimed
             logs += bool(log_bytes)
-            records += not keep_record
+            records += remove_record
         if records or logs:
             logging.info(
                 "Pruned job history: %d records and %d logs (%d bytes).",
@@ -205,7 +265,7 @@ class JobHistory:
                 logs,
                 freed,
             )
-        return len(candidates) == _PRUNE_BATCH and bool(records or logs)
+        return len(candidates) == _PRUNE_BATCH and bool(records or logs or newly_pinned)
 
     def _retire(self, db: sqlite3.Connection, job_id: str) -> None:
         record = self.directory / f"{job_id}.json"

@@ -17,6 +17,7 @@ from tests.server_helpers import work as work
 from wgsextract_cli.core.config import save_config, scoped_config, typed_settings
 from wgsextract_cli.core.file_lock import exclusive_lock
 from wgsextract_cli.core.utils import WGSExtractError
+from wgsextract_cli.core.workspace_activity import desktop_data_dir
 from wgsextract_cli.server import jobs
 from wgsextract_cli.server.job_history import JobHistoryPolicy
 from wgsextract_cli.server.job_record import Job, save_record
@@ -32,15 +33,20 @@ def _saved_job(
     *,
     status: Status = "failed",
     result: dict[str, Any] | None = None,
+    op: str = "example-genome/list",
+    params: dict[str, Any] | None = None,
+    card: bool | None = None,
+    year: int = 2026,
 ) -> None:
-    timestamp = f"2026-01-01T00:00:{order:02}+00:00"
+    timestamp = f"{year}-01-01T00:00:{order:02}+00:00"
     save_record(
         directory,
         Job(
             id=job_id,
-            op="example-genome/list",
+            op=op,
             kind="query",
-            params={},
+            params=params or {},
+            card=card,
             status=status,
             created=timestamp,
             finished=timestamp if status not in {"queued", "running"} else None,
@@ -62,6 +68,7 @@ def test_2101_minimum_and_saved_result_survive_zero_byte_budget(tmp_path: Path) 
     }
     _saved_job(directory, "linked", 0, status="succeeded", result=saved_result)
     _saved_job(directory, "unlinked", 1)
+    (directory / "unlinked.log").write_bytes(b"")
     _saved_job(directory, "latest", 2)
     _saved_job(directory, "resumable", 3, status="running")
     manager = JobManager(
@@ -84,6 +91,138 @@ def test_2101_minimum_and_saved_result_survive_zero_byte_budget(tmp_path: Path) 
         usage = manager.history_usage()
         assert usage["jobs"] == 3 and usage["bytes"] > usage["max_bytes"]
     finally:
+        manager.shutdown()
+
+
+def test_2101_real_worker_status_results_are_prunable_but_linked_reruns_survive(
+    tmp_path: Path,
+) -> None:
+    directory = tmp_path / "jobs"
+    manager = JobManager(directory, config_path=None)
+    listing = find("example-genome/list")
+    params = {"target_root": str(tmp_path)}
+    try:
+        old = [
+            manager.submit(listing, params),
+            manager.submit(listing, params),
+            manager.submit(
+                find("info"),
+                {"input": str(tmp_path / "missing.bam"), "outdir": str(tmp_path)},
+            ),
+        ]
+        for job, status in zip(old, ("succeeded", "succeeded", "failed"), strict=True):
+            done = manager.wait(job.id, 15)
+            assert done is not None and done.status == status
+            assert "result" in done.view()
+        origin = manager.submit(listing, params)
+        retry = manager.submit(listing, params, rerun_of=origin.id)
+        for job in (origin, retry):
+            done = manager.wait(job.id, 15)
+            assert done is not None and done.status == "succeeded"
+    finally:
+        manager.shutdown()
+
+    restarted = JobManager(
+        directory, config_path=None, history_policy=JobHistoryPolicy(0, 0)
+    )
+    try:
+        assert {item["id"] for item in restarted.summaries()} == {origin.id, retry.id}
+        assert all(restarted.get(job.id) is None for job in old)
+    finally:
+        restarted.shutdown()
+
+
+def test_2101_download_resume_card_and_verification_survive_pruning(
+    tmp_path: Path,
+) -> None:
+    directory = tmp_path / "jobs"
+    directory.mkdir()
+    _saved_job(directory, "download-crashed", 0, op="example-genome/download")
+    _saved_job(directory, "download-cancelled", 1, op="ref/library", status="cancelled")
+    _saved_job(directory, "not-resumable", 2, op="ref/library", params={"force": True})
+    _saved_job(directory, "requested-card", 3, card=True)
+    _saved_job(
+        directory,
+        "verification",
+        4,
+        op="bam/verify-conversion",
+        status="succeeded",
+        result={"status": "ok", "details": {"verification": {"removable": True}}},
+    )
+    _saved_job(
+        directory,
+        "saved-card",
+        5,
+        result={"status": "failed", "outputs": [{"role": "result_card"}]},
+    )
+    manager = JobManager(
+        directory, config_path=None, history_policy=JobHistoryPolicy(0, 0)
+    )
+    try:
+        assert {item["id"] for item in manager.summaries()} == {
+            "download-crashed",
+            "download-cancelled",
+            "requested-card",
+            "saved-card",
+            "verification",
+        }
+        assert not list(directory.glob("*.log"))
+    finally:
+        manager.shutdown()
+
+
+def test_2103_pruning_retries_after_workspace_cleanup_without_another_job(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    activity = desktop_data_dir() / "workspace-activity"
+    activity.mkdir(parents=True)
+    directory = tmp_path / "jobs"
+    directory.mkdir()
+    # This candidate sorts after the live job. Its removal proves the sweep
+    # reached and deferred the blocked job before we release workspace cleanup.
+    _saved_job(directory, "younger", 0, year=2099)
+    baseline = JobManager(directory, config_path=None)
+    budget = baseline.history_usage()["bytes"] + 16 * 1024
+    baseline.shutdown()
+    job_id = "86f82f25-86e5-423f-acec-1c996d97e259"
+    cleanup, release, swept, retried = (Event() for _ in range(4))
+    unlink = Path.unlink
+
+    def watch_unlink(path: Path, *args: Any, **kwargs: Any) -> None:
+        if path.parent == activity and path.name.startswith("use-"):
+            cleanup.set()
+            assert release.wait(15)
+        unlink(path, *args, **kwargs)
+        if path == directory / "younger.log":
+            swept.set()
+        elif path == directory / f"{job_id}.log":
+            retried.set()
+
+    monkeypatch.setattr(Path, "unlink", watch_unlink)
+    manager = JobManager(
+        directory,
+        config_path=None,
+        history_policy=JobHistoryPolicy(0, budget),
+        worker_command=[
+            sys.executable,
+            "-c",
+            "import sys; sys.stdin.readline(); print('synthetic log\\n' * 20000)",
+        ],
+    )
+    try:
+        manager.submit(
+            find("example-genome/list"), {"target_root": str(tmp_path)}, job_id=job_id
+        )
+        assert cleanup.wait(10)
+        assert swept.wait(10)
+        assert manager.history_usage()["bytes"] > budget
+        assert manager.get(job_id) is not None
+        release.set()
+        assert retried.wait(10)
+        assert manager.history_usage()["jobs"] == 0
+        assert manager.get(job_id) is None
+    finally:
+        release.set()
         manager.shutdown()
 
 

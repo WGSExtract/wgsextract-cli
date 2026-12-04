@@ -440,7 +440,9 @@ class Handler(LimitedHandler):
         job = self._job(match)
         op = find(job.op)
         params = self.server.guard.check(params_from_json(op, job.params))
-        new = self.server.manager.submit(op, op.request_values(params), card=job.card)
+        new = self.server.manager.submit(
+            op, op.request_values(params), card=job.card, rerun_of=job.id
+        )
         self._send_json(202, job_view(new, query))
 
     def job_log(self, match: re.Match[str], query: dict[str, list[str]]) -> None:
