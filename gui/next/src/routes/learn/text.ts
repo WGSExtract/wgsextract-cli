@@ -20,7 +20,7 @@ export const text = {
   loadFailed: "Couldn’t load the lesson. Return to Learn and try again.",
   missing: "Lesson not found",
   unknownTerm: "Glossary entry not found.",
-  exampleNote: "The people and genome files in these lessons are fictional examples.",
+  exampleNote: "People and files shown here are fictional.",
   previewDocs: "Public documentation opens from the installed desktop app.",
   linkBlocked: "Public links are blocked by your network preferences.",
   openSettings: "Open Settings",

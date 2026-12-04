@@ -79,7 +79,7 @@
       <text x="285" y="425" class="dg-center dg-base">A – T</text>
       <text x="18" y="466" class="dg-muted">Dashes show gaps in this alignment.</text>
     </svg>
-    <figcaption>In a VCF genotype, 0 means REF and 1 means the first ALT. The sequence alignments show how each small change compares with the reference.</figcaption>
+    <figcaption><strong>Illustration.</strong> In a VCF genotype, 0 means REF and 1 means the first ALT. The sequence alignments show how each small change compares with the reference.</figcaption>
   </figure>
   </section>
   <section class="v2-section" id="missing" tabindex="-1">
@@ -114,16 +114,18 @@
       <text x="180" y="382" class="dg-center dg-heading">From absence alone: unknown</text>
       <text x="180" y="403" class="dg-center dg-muted">Do not fill the gap with 0/0.</text>
     </svg>
-    <figcaption>An absent VCF row has several possible explanations. Check suitable read evidence or assessed gVCF blocks before calling it reference.</figcaption>
+    <figcaption><strong>Illustration.</strong> An absent VCF row has several possible explanations. Check suitable read evidence or assessed gVCF blocks before calling it reference.</figcaption>
   </figure>
+    <p><strong>Next:</strong> Compare the <a class="v2-link" href="#learn/variants/read-support-example">read support examples</a>. An empty lookup does not mean <code>0/0</code>.</p>
   </section>
   <section class="v2-section" id="confidence" tabindex="-1">
     <SectionHeading anchor="confidence" title="Checking the reads behind a call" />
     <p>A <code>PASS</code> flag only means routine caller thresholds were met. Before trusting a surprising call, check its depth, mapping quality, genotype quality (GQ) and allele balance: genuine autosomal <code>0/1</code> calls usually split reads near 50/50, not 2 out of 35.</p>
     <p>Reads from repetitive DNA can misalign onto coordinates carrying serious <a class="v2-term" href="#learn/glossary/clinvar">ClinVar</a> (Clinical Variation database) entries, because ClinVar stars rate the published literature on a variant, not whether your reads landed in the right place. Similarly, an apparent <a class="v2-term" href="#learn/glossary/denovo">de novo</a> variant in Reginald that neither Gordon nor Helen shows is most often a missed parent call or repeat artifact, with rare parental mosaicism as another possibility. Research files are not clinical diagnoses, so confirm any medically concerning call with a clinician or genetic counsellor.</p>
     <p>The <a class="v2-link" href="#viewer">Genome viewer</a> lays local reads out under the reference. The <ExternalLink href="https://wgse.bio/wgsextract-cli/docs/variant-confidence.html#inspect-the-reads">guide to inspecting reads</ExternalLink> explains these checks in more detail.</p>
-    <ExamplePanel id="read-support-example" title="Example: three patterns in aligned reads">
-      <p>These invented read patterns illustrate what to inspect. They are not thresholds or results from the viewer.</p>
+    <ExamplePanel id="read-support-example" title="Example: three patterns in aligned reads"
+      note="These invented read patterns illustrate what to inspect. They are not thresholds or results from the viewer."
+      disclosure="Compare read patterns">
       <dl>
         <dt>Only one strand</dt>
         <dd>The alternate base appears in 2 of 35 reads, both on the same strand near the read ends. Look for strand bias or a sequencing error before trusting the call.</dd>
@@ -132,6 +134,9 @@
         <dt>Possible new variant</dt>
         <dd>The child has 16 alternate reads of 34 on both strands. Both parents have usable coverage and only reference reads. That supports a candidate, but it does not prove a new variant.</dd>
       </dl>
+      {#snippet actions()}
+        <p>Use the <a class="v2-link" href="#viewer">Genome viewer</a> to inspect your own aligned reads.</p>
+      {/snippet}
     </ExamplePanel>
   </section>
   <section class="v2-section" id="phasing" tabindex="-1">

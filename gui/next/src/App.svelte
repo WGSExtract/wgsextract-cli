@@ -37,7 +37,7 @@
   import ViewerView from "./routes/access/ViewerView.svelte";
   import type { OpenViewer, ViewerEntry } from "./routes/access/viewer.ts";
   import { accessText } from "./routes/access/text.ts";
-  import { learnLocation } from "./routes/learn/routes.ts";
+  import { learnHref, learnLocation } from "./routes/learn/routes.ts";
   import { text as learnText } from "./routes/learn/text.ts";
   import AboutDialog from "./AboutDialog.svelte";
   import Desktop from "./settings/Desktop.svelte";
@@ -83,6 +83,7 @@
   let viewerOpener: HTMLElement | undefined;
   let viewerScroll = 0;
   let viewerBack = $state<HTMLButtonElement>();
+  let parentLink = $state<HTMLAnchorElement>();
   const watchers = new SvelteMap<string, () => void>();
   const libraryJobWatchers = new SvelteMap<string, () => void>();
   const dnaSubmissions = new SvelteMap<string, DnaSubmission>();
@@ -177,6 +178,7 @@
     }
     if (jobId || statesRoute) return { label: text.jobs, href: "#jobs" };
     if (route === "install") return { label: text.settings, href: "#settings" };
+    if (learn && learn.page !== "index") return { label: text.learn, href: learnHref() };
     const parent = adding ? people.find((person) => person.id === initialPerson) :
       guidedPerson ?? convertPerson ?? ancestryPerson;
     if (parent) return { label: parent.name, href: personHref(parent.id) };
@@ -452,7 +454,7 @@
     onSameRoute={viewerEntry ? returnFromViewer : undefined} />
   <TopBar {back} {people} {unassigned} canAdd={canEdit} ready={loadState === "ready" && !jobs.disconnected}
     computerLabel={demo && !__WGSE_REAL_PREVIEW__ ? text.preview : text.local}
-    onClose={viewerEntry ? returnFromViewer : undefined} bind:closeButton={viewerBack} />
+    onClose={viewerEntry ? returnFromViewer : undefined} bind:closeButton={viewerBack} bind:parentLink />
   <main id="main" tabindex="-1" bind:this={main}>
     {#if viewerEntry}
       {@const file = viewerEntry.file}
@@ -515,7 +517,7 @@
       {#await learnModule}
         <p role="status">{learnText.loading}</p>
       {:then { default: LearnPage }}
-        <LearnPage {...learn} restoreScroll={learnTraversal} scroller={() => main} />
+        <LearnPage {...learn} restoreScroll={learnTraversal} scroller={() => main} backLink={() => parentLink} />
       {:catch}
         <p role="alert">{learnText.loadFailed}</p>
       {/await}

@@ -60,3 +60,20 @@ establish that those files use the exact catalog aliases `hs38`, `hs37d5`, or
 Do not install or substitute a catalog genome merely to make the review labels
 match. The toolchains, free space, and timing estimates shown by the app are
 the current host’s values, not the illustrative values from the mockups.
+
+## Check that reads render
+
+With the development host running on this fixture, run the Chromium check
+from the repository root with `samtools` on `PATH`:
+
+```sh
+node gui/app/scripts/verify-viewer-parity.mjs --url http://127.0.0.1:8803 \
+  --fixture out/next-review --out out/next-review/viewer-proof
+```
+
+The check opens Reginald’s scoped CRAM and clicks its read at `chr1:101–200`.
+It also tests locus navigation, toggling the scoped track, and recovery from
+Alex’s missing BAM index. For a BAM with the same reference dictionary,
+it decodes the CRAM to a BAM in the requested output directory and opens it
+with the viewer’s manual local-file picker. The screenshots and browser
+console/byte-response log stay in that directory.
