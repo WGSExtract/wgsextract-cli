@@ -2,9 +2,80 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { collectParams, groupedFields, type InputSchema } from "../src/tools/schema.ts";
 import { compatibleFile, primaryInputs, repairDraft, repairTarget } from "../src/tools/context.ts";
-import type { GenomeFile } from "../src/library.ts";
+import type { GenomeFile, Person } from "../src/library.ts";
 import { catalog } from "../src/tools/catalog.ts";
 import { recipeErrors, recipeFor, resolveRows, scoresOp } from "../src/tools/recipes.ts";
+import { acceptsPath, addSources, linkedSources, peopleFor, sourceRule } from "../src/tools/multi-sources.ts";
+import { libraryPedigree } from "../src/tools/pedigree.ts";
+
+const paths = { type: "array", items: { type: "string", format: "path" } };
+const relate = sourceRule("qc/relate", { properties: { inputs: paths } });
+const exampleFile = (name: string, tag: string, readiness?: GenomeFile["readiness"]): GenomeFile => ({
+  id: name, name, location: `/example/${name}`, tag, size_gb: 1, status: "ready", readiness,
+});
+
+test("#1993: relatedness prefers an indexed alignment, skips unindexed reads and explains DNA-test-only people", () => {
+  assert.ok(relate);
+  const trio = { people: [{
+    id: "p1", name: "First", files: [exampleFile("calls.vcf.gz", "VCF"), exampleFile("reads.cram", "CRAM", { index: "present" })],
+  }, {
+    id: "p2", name: "Second", files: [
+      exampleFile("bad.bam", "BAM", { index: "missing" }), exampleFile("calls2.vcf.gz", "VCF"),
+      exampleFile("blocks.g.vcf.gz", "VCF"), exampleFile("other.vcf.gz", "gVCF"),
+    ],
+  }, {
+    id: "p3", name: "Third", files: [exampleFile("kit.txt", "KIT")],
+  }], unassigned: [], unlisted: [] };
+  const [first, second, third] = peopleFor(relate, trio);
+  assert.deepEqual(first.files.map(({ name }) => name), ["reads.cram", "calls.vcf.gz"]);
+  assert.deepEqual(second.files.map(({ name }) => name), ["calls2.vcf.gz"]);
+  assert.match(third.reason, /Only DNA-test files/);
+  assert.equal(acceptsPath(relate, "/outside/example.somalier"), true);
+  assert.equal(acceptsPath(relate, "/outside/example.zip"), false);
+  assert.equal(acceptsPath(relate, "/outside/blocks.g.vcf.gz"), false);
+  assert.equal(acceptsPath(relate, "https://example.test/reads.bam"), false);
+  assert.deepEqual(linkedSources(relate, trio, ["calls2.vcf.gz", "calls.vcf.gz"], "p1", "reads.cram")
+    .map(({ name }) => name), ["calls2.vcf.gz", "calls.vcf.gz"]);
+  assert.deepEqual(linkedSources(relate, trio, [], "p1", "reads.cram"), []);
+  assert.deepEqual(linkedSources(relate, trio, undefined, "p1", "calls2.vcf.gz"), []);
+});
+
+for (const [operation, extension, tag, properties] of [
+  ["vcf/merge", "vcf.gz", "VCF", { extra_vcf: paths, vcf_input: { type: "string", format: "path" } }],
+  ["bam/merge", "bam", "BAM", { inputs: paths }],
+] as const) {
+  test(`#1993: ${operation} accepts multiple files from the same person but not another person's files`, () => {
+    const rule = sourceRule(operation, { properties });
+    assert.ok(rule);
+    const first = { id: "first", name: "First", files: [exampleFile(`first.${extension}`, tag), exampleFile(`second.${extension}`, tag)] };
+    const second = { id: "second", name: "Second", files: [exampleFile(`other.${extension}`, tag)] };
+    const people = peopleFor(rule, { people: [first, second], unassigned: [], unlisted: [] });
+    assert.deepEqual(addSources(rule, [], people.flatMap(({ files }) => files)).map(({ name }) => name),
+      [`first.${extension}`, `second.${extension}`]);
+  });
+}
+
+test("#1993: expected family uses only selected, unambiguous parents and actual sex facts", () => {
+  const child: Person = { id: "child", name: "Child", relationship: "daughter", files: [] };
+  const father: Person = { id: "father", name: "Father", relationship: "father", files: [] };
+  const mother: Person = { id: "mother", name: "Mother", relationship: "mother of Child", files: [] };
+  const pick = (person: Person, sex?: string) => {
+    const file = { ...exampleFile(`${person.id}.cram`, "CRAM"), sex };
+    return { person, file, name: file.name, path: file.location ?? "" };
+  };
+  const sketch = { name: "other.somalier", path: "/example/other.somalier" };
+  const selected = [pick(child), sketch, pick(father), pick(mother, "Female")];
+  assert.deepEqual(libraryPedigree([child, father, mother], selected).map(({ record }) => record),
+    ["1,0,4,0", "3,0,0,0", "4,0,0,2"]);
+  const otherDad = { ...father, id: "other", name: "Other" };
+  assert.deepEqual(libraryPedigree([child, father, otherDad, mother], selected.slice(0, 3)).map(({ record }) => record),
+    ["1,0,0,0", "3,0,0,0"]);
+  const bareMother = { ...mother, relationship: "mother" };
+  assert.equal(libraryPedigree([child, father, bareMother], [pick(child), pick(father), pick(bareMother)])[0].record, "1,0,0,0");
+  const self = { ...child, relationship: "self" };
+  assert.equal(libraryPedigree([self, father, mother], [pick(self), ...selected.slice(1)])[0].record, "1,3,4,0");
+  assert.equal(libraryPedigree([self, father, otherDad, mother], [pick(self), ...selected.slice(1)])[0].record, "1,0,4,0");
+});
 
 const schema: InputSchema = {
   required: ["input"],
@@ -32,6 +103,7 @@ test("#2006: defaults stay omitted while explicit false and arrays retain their 
   assert.deepEqual(Object.keys(result.errors), []);
   const invalid = collectParams(schema, { threads: "0", lanes: "/r1" });
   assert.deepEqual(Object.keys(invalid.errors).sort(), ["input", "lanes", "threads"]);
+  assert.ok(collectParams(schema, { input: " " }).errors.input);
 });
 
 test("#1992: a variant table uses the compatible VCF field, not the inherited alignment field", () => {

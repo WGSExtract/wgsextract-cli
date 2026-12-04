@@ -1,11 +1,12 @@
 <script lang="ts">
-  import { onDestroy } from "svelte";
+  import { onDestroy, onMount } from "svelte";
   import type { JobsApi } from "./api.ts";
   import { jobsText as text } from "./text.ts";
 
-  let { id, api }: { id: string; api: JobsApi } = $props();
+  let { id, api, initiallyOpen = false }: { id: string; api: JobsApi; initiallyOpen?: boolean } = $props();
   let log = $state("");
   let logState = $state<"idle" | "loading" | "error" | "ready">("idle");
+  let disclosure: HTMLDetailsElement;
   let request: AbortController | undefined;
 
   async function load() {
@@ -22,12 +23,17 @@
       if (!active.signal.aborted) logState = "error";
     }
   }
+  onMount(() => { if (initiallyOpen) disclosure.open = true; });
   onDestroy(() => request?.abort());
 </script>
 
-<details class="job-log" ontoggle={(event) => {
-  if (event.currentTarget.open) void load();
-  else request?.abort();
+<details class="job-log" bind:this={disclosure} ontoggle={(event) => {
+  if (event.currentTarget.open) {
+    if (logState !== "loading" && (!initiallyOpen || logState === "idle")) void load();
+  } else {
+    request?.abort();
+    if (logState === "loading") logState = "idle";
+  }
 }}>
   <summary>{text.log}</summary>
   {#if logState === "loading"}<p role="status">{text.loadLog}</p>

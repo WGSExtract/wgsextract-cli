@@ -301,7 +301,10 @@ export const recipes: Readonly<Record<CatalogOperation, Recipe>> = {
       field("region", "Region", "Choose chromosomes, a gene, or coordinates on the source reference."), "gene"),
     wholeRegion: false,
   },
-  "qc/relate": recipe("Compare samples", "Relatedness estimates", "Genetic relatedness estimates are not proof of an exact family relationship. Review coverage and overlap.", "sites", "ped", "ancestry", tableFormat),
+  "qc/relate": {
+    ...recipe("Compare samples", "Relatedness estimates", "Genetic relatedness estimates are not proof of an exact family relationship. Review coverage and overlap.", "sites", "ped", "ancestry", tableFormat),
+    summary: "Compare local DNA files to estimate relatedness and help spot possible sample swaps.",
+  },
   "repair/ftdna-bam": recipe("Repair a copy", "Repaired alignment", "Repair the known FamilyTreeDNA file issue in a new copy. Keep the original for comparison.", "output"),
   "repair/ftdna-vcf": recipe("Repair a copy", "Repaired VCF", "Repair the known FamilyTreeDNA file issue without replacing the input.", "output"),
   "sample/show": recipe("Read sample facts", "Current sample facts", "See the facts used for downstream workflows. A configured override is not a new inference.", "workspace"),

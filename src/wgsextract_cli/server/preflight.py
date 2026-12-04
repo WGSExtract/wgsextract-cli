@@ -18,7 +18,7 @@ from wgsextract_cli.core.utils import UsageError, WGSExtractError
 from .job_paths import output_folder, require_output_folder
 from .library_variant_facts import VariantVerdicts
 from .operations import PathGuard, RequestError, expand_paths, find, params_from_json
-from .preflight_readiness import check_inputs, diagnostic
+from .preflight_readiness import check_inputs, diagnostic, has_relatedness_pair
 from .preflight_resources import plan_resources
 from .transport import Capabilities, Diagnostic, Estimate
 
@@ -181,6 +181,19 @@ def estimate(
     diagnostics.extend(
         check_inputs(name, params, values, checked, guard, variant_verdicts)
     )
+    if (
+        name == "qc/relate"
+        and values.get("require_pair")
+        and not any(item["severity"] == "error" for item in diagnostics)
+        and not has_relatedness_pair(checked.get("inputs", []), guard)
+    ):
+        diagnostics.append(
+            _diagnostic(
+                "relatedness_needs_pair",
+                "inputs",
+                "Relatedness comparison needs at least two samples. Choose another input or a joint VCF.",
+            )
+        )
     result: Estimate = {
         "ready": not any(item["severity"] == "error" for item in diagnostics),
         "diagnostics": diagnostics,
