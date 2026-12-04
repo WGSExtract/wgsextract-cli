@@ -64,6 +64,18 @@ def register(
         help="Long jobs that run at once; others wait in a queue (default: config server_max_jobs, else 1). Quick queries never wait.",
     )
     parser.add_argument(
+        "--job-history-min-jobs",
+        type=int,
+        metavar="COUNT",
+        help="Keep at least this many finished HTTP jobs with their logs (default: server_job_history_min_jobs, else 100).",
+    )
+    parser.add_argument(
+        "--job-history-max-bytes",
+        type=int,
+        metavar="BYTES",
+        help="Soft limit for saved HTTP job history (default: server_job_history_max_bytes, else 64 MiB).",
+    )
+    parser.add_argument(
         "--mcp",
         action="store_true",
         help="Speak the Model Context Protocol instead of the HTTP/JSON API: on stdin/stdout, or over HTTP with --mcp-transport http.",

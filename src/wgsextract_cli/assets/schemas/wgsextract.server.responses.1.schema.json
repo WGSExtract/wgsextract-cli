@@ -226,6 +226,29 @@
         "jobs"
       ]
     },
+    "JobHistoryUsage": {
+      "type": "object",
+      "properties": {
+        "jobs": {
+          "type": "integer"
+        },
+        "bytes": {
+          "type": "integer"
+        },
+        "min_jobs": {
+          "type": "integer"
+        },
+        "max_bytes": {
+          "type": "integer"
+        }
+      },
+      "required": [
+        "jobs",
+        "bytes",
+        "min_jobs",
+        "max_bytes"
+      ]
+    },
     "JobProgress": {
       "type": "object",
       "properties": {

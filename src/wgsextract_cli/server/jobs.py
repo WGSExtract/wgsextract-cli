@@ -32,7 +32,7 @@ from wgsextract_cli.core.file_lock import exclusive_lock
 from wgsextract_cli.core.utils import WGSExtractError
 from wgsextract_cli.core.workspace_activity import WorkspaceLease, hold_workspace
 
-from .job_history import JobHistory
+from .job_history import JobHistory, JobHistoryPolicy
 from .job_paths import require_output_folder, write_folders
 from .job_record import FINISHED, Job, JobSnapshot, read_record, save_record
 from .job_record import job_timestamp as _now
@@ -44,7 +44,14 @@ from .operations import (
     params_from_json,
 )
 from .shutdown import ServerShutdown, WorkspaceCleanup
-from .transport import JobError, JobEvent, JobProgress, JobSummary, Status
+from .transport import (
+    JobError,
+    JobEvent,
+    JobHistoryUsage,
+    JobProgress,
+    JobSummary,
+    Status,
+)
 from .worker_process import discard_worker, release_worker, spawn_worker, stop_worker
 
 MAX_FINISHED_JOBS = 128
@@ -78,6 +85,7 @@ class JobManager:
         *,
         config_path: Path | None,
         max_jobs: int = 1,
+        history_policy: JobHistoryPolicy | None = None,
         debug: bool = False,
         default_outdir: str | None = None,
         allowed: Iterable[str | os.PathLike[str]] | None = None,
@@ -136,7 +144,10 @@ class JobManager:
             ) from None
         cleaner = None
         try:
-            self._history = JobHistory(directory)
+            self._history = JobHistory(directory, history_policy or JobHistoryPolicy())
+            self._prune_requested = not ephemeral and self._history.prune(
+                self._release_history
+            )
             self._writer = threading.Thread(target=self._save_finished, daemon=True)
             self._writer.start()
             self._workspace_cleaner = cleaner = WorkspaceCleanup()
@@ -154,6 +165,9 @@ class JobManager:
         return self.directory / f"{job_id}.log"
 
     # Queries ---------------------------------------------------------------
+
+    def history_usage(self) -> JobHistoryUsage:
+        return self._history.usage()
 
     def get(self, job_id: str) -> JobSnapshot | None:
         job = self._get(job_id)
@@ -768,12 +782,19 @@ class JobManager:
         while True:
             with self._lock:
                 self._lock.wait_for(
-                    lambda: self._save_requested or self._writer_closing
+                    lambda: (
+                        self._save_requested
+                        or self._prune_requested
+                        or self._writer_closing
+                    )
                 )
-                if not self._save_requested:
+                if self._writer_closing and not self._save_requested:
                     return
+                saving = self._save_requested
                 self._save_requested = False
-                batch = [self._jobs[job_id] for job_id in self._unsaved]
+                batch = (
+                    [self._jobs[job_id] for job_id in self._unsaved] if saving else []
+                )
             for job in batch:
                 if self._history.save(job):
                     with self._lock:
@@ -781,3 +802,20 @@ class JobManager:
                         self._finished.append(job.id)
                         if len(self._finished) > MAX_FINISHED_JOBS:
                             del self._jobs[self._finished.popleft()]
+            self._prune_requested = not self._ephemeral and self._history.prune(
+                self._release_history
+            )
+
+    def _release_history(self, job_id: str, remove_record: bool) -> bool:
+        with self._lock:
+            if (
+                job_id in self._record_readers
+                or job_id in self._launchers
+                or job_id in self._finishing
+                or job_id in self._unsaved
+            ):
+                return False
+            if remove_record and job_id in self._finished:
+                self._finished.remove(job_id)
+                del self._jobs[job_id]
+            return True
