@@ -938,6 +938,29 @@ test("#1992: Next folder edits preserve other settings and announce that permiss
   assert.equal((await read()).rootsRestartRequired, false);
 });
 
+test("#2101: Next Settings shows German job history labels for German Accept-Language", async (t) => {
+  const manifest = { ...testManifest(), id: "wgs-extract" };
+  manifest.pages[0].sections[0].controls[1].id = "wgs_settings";
+  const jobServer = { activeAddress: () => undefined };
+  const { baseURL, tempRoot, context } = await withTestServer(t, { manifest, jobServer, defaultLocale: undefined });
+  await writeFile(path.join(tempRoot, "manifest.json"), JSON.stringify({
+    ...manifest,
+    summary: "Tests localized settings.",
+    pages: manifest.pages.map((page) => ({ ...page, summary: "Settings." })),
+  }));
+  context.localizedBundleLoader.load = (locale, preferences) =>
+    loadLocalizedBundle(locale, context.repoRoot, tempRoot, tempRoot, preferences);
+
+  const response = await apiFetch(baseURL, "/api/next/settings", {
+    body: {},
+    headers: { "accept-language": "en;q=0.2,de-DE;q=0.9" },
+  });
+  const { jobHistoryLabels, error } = await response.json();
+  assert.equal(response.status, 200, error);
+  assert.equal(jobHistoryLabels.title, "Auftragsverlauf");
+  assert.equal(jobHistoryLabels.usageMany, "%{count} Aufträge · %{size} MiB");
+});
+
 test("#2101: Next saves job history limits as TOML integers without changing other settings", async (t) => {
   const manifest = { ...testManifest(), id: "wgs-extract" };
   manifest.pages[0].sections[0].controls[1].id = "wgs_settings";

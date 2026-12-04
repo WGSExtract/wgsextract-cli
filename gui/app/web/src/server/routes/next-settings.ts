@@ -16,6 +16,7 @@ import { requestObject } from "../request-bodies.js";
 import { realPathAllowingMissing } from "../settings-lock.js";
 import { savedAppUI } from "../ui-preference.js";
 import { usersWorkspaceFor } from "../users-workspace.js";
+import { preferredLocales } from "./bundle.js";
 import type { PostRoutes, RequestHandlerContext, RequestRoute } from "./context.js";
 import { jsonRoute } from "./json.js";
 import { withCurrentWorkspace } from "./workspace.js";
@@ -103,7 +104,7 @@ export function nextSettingsRoutes(context: RequestHandlerContext): PostRoutes {
     }
 
     return {
-        "/api/next/settings": withSettingsReady(jsonRoute(context, async () => {
+        "/api/next/settings": withSettingsReady(jsonRoute(context, async (_body, request) => {
             const control = settingsControl();
             const state = await loadBundleState(context.bundleRoot);
             const path = configPath(control, state.configFilePaths[control.id], context.bundleRoot);
@@ -122,7 +123,9 @@ export function nextSettingsRoutes(context: RequestHandlerContext): PostRoutes {
                 bundleWorkspace: roots.bundle,
                 ...(context.jobServer && usesWorkspaceConfig(path) ? {
                     ...folderPermissions(await readAllowedRoots(target), context.jobServer),
-                    jobHistoryLabels: (await context.localizedBundleLoader.load(context.defaultLocale, [])).labels?.jobHistoryStrings,
+                    jobHistoryLabels: (await context.localizedBundleLoader.load(
+                        context.defaultLocale, preferredLocales(request.headers["accept-language"]),
+                    )).labels?.jobHistoryStrings,
                 } : {}),
                 workspaceRevision: context.workspaceMoveRevision,
                 appVersion: context.appVersion,
