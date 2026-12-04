@@ -83,6 +83,7 @@ export const text = {
   indexRun: "Create index",
   indexChecking: "Checking file…",
   indexStartFailed: "Couldn’t start indexing. Check the file and its folder, then try again.",
+  indexWorkspaceBusy: "The workspace is busy. Wait for the current operation to finish, then try again.",
   indexSubmitted: "Index job submitted.",
   indexUncertain: "Couldn’t confirm the index job started.",
   viewIndexJob: "View index job",

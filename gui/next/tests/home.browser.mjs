@@ -93,7 +93,7 @@ async function openBrowser(t) {
   return browser;
 }
 
-async function realFixture(t, { withResult = false, batch = false } = {}) {
+async function realFixture(t, { withResult = false, batch = false, overlapping = false } = {}) {
   const token = randomBytes(32).toString("hex");
   const password = randomBytes(32).toString("hex");
   const people = [{ id: personId, name: "Example Sample", files: [
@@ -116,6 +116,10 @@ async function realFixture(t, { withResult = false, batch = false } = {}) {
   const version = () => String(generation).padStart(64, "0");
   const directory = { root: "root1", path: "", name: "Fixture folder", kind: "directory" };
   const candidate = { ...directory, path: "new.vcf", name: "new.vcf", kind: "VCF", file_version: "d".repeat(64) };
+  const nested = { ...directory, path: "nested", name: "Nested folder" };
+  const nestedRoot = { ...nested, path: "", root: "root2" };
+  const blockCalls = { ...candidate, root: nestedRoot.root, path: "blocks.g.vcf", name: "blocks.g.vcf", kind: "gVCF",
+    file_version: "9".repeat(64) };
   const files = batch ? [
     candidate,
     { ...candidate, path: "more.vcf", name: "more.vcf", file_version: "e".repeat(64) },
@@ -140,8 +144,10 @@ async function realFixture(t, { withResult = false, batch = false } = {}) {
         unassigned: unassigned.map(withLocation), unlisted: unlisted.map(withLocation), version: version(), truncated: false,
       },
       "/v1/disks": { disks: [disk] },
-      "/v1/browse": { entries: [directory], truncated: false },
-      "/v1/browse?root=root1&path=": { entries: files, truncated: false },
+      "/v1/browse": { entries: overlapping ? [directory, nestedRoot] : [directory], truncated: false },
+      "/v1/browse?root=root1&path=": { entries: overlapping ? [nested] : files, truncated: false },
+      "/v1/browse?root=root1&path=nested": { entries: [{ ...candidate, path: "nested/new.vcf" }], truncated: false },
+      "/v1/browse?root=root2&path=": { entries: [{ ...candidate, root: nestedRoot.root }, blockCalls], truncated: false },
     }[request.url];
     if (request.method === "POST" && request.url !== "/v1/library/suggest") {
       let payload = "";
@@ -361,6 +367,35 @@ test("#1992: Add keeps saved files visible when the next registration is stale",
   await row("more.vcf").getByRole("link", { name: "Open Example New" }).click();
   await page.getByRole("heading", { name: "Example New" }).waitFor();
   assert.equal(await page.getByRole("row").filter({ hasText: "skip.fq" }).count(), 0);
+});
+
+test("#2051: Add counts overlapping roots once and does not offer gVCF comparison", { timeout: 45_000 }, async (t) => {
+  const { discovery } = await realFixture(t, { overlapping: true });
+  const url = await startPreview(t, ["--api", "real", "--server-json", discovery, "--library-edits"]);
+  const browser = await openBrowser(t);
+  const page = await browser.newPage();
+  await page.goto(`${url}/next/`);
+  const button = (name) => page.getByRole("button", { name });
+  await page.getByRole("link", { name: "Add files" }).click();
+  await button("Fixture folder").click();
+  await button("Nested folder").click();
+  await button("new.vcf").click();
+  await button("Up one folder").click();
+  await button("Up one folder").click();
+  await page.getByRole("heading", { name: "Allowed folders" }).waitFor();
+  await button("Nested folder").click();
+  assert.equal(await button("new.vcf").getAttribute("aria-pressed"), "true");
+  await button("new.vcf").click();
+  assert.equal(await button("new.vcf").getAttribute("aria-pressed"), "false");
+  await button("new.vcf").click();
+  await button("Select files in this folder").click();
+  await button("Review files").click();
+  const review = page.getByRole("region", { name: "Review files" });
+  assert.equal(await review.getByRole("listitem").count(), 2);
+  assert.equal(await review.getByRole("listitem").filter({ hasText: "new.vcf" }).count(), 1);
+  const gvcf = review.getByRole("listitem").filter({ hasText: "blocks.g.vcf" });
+  await gvcf.getByText("Comparison is available for small single-sample VCFs", { exact: false }).waitFor();
+  assert.equal(await gvcf.getByRole("button", { name: "Compare locally" }).count(), 0);
 });
 
 test("Library rows show results, sources, subfolders, readiness and the person folder (#1994)", { timeout: 45_000 }, async (t) => {

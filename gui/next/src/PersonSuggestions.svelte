@@ -56,7 +56,7 @@
 </script>
 
 <div class="comparison">
-  {#if file.kind === "VCF" || file.kind === "gVCF"}
+  {#if file.kind === "VCF"}
     <p>{text.comparisonHelp}</p>
     <button type="button" disabled={saving} onclick={() => current ? cancel() : void compare()}>
       {current ? text.cancelComparison : text.comparePeople}

@@ -3,7 +3,7 @@
   import { ChevronLeft, Plus } from "@lucide/svelte";
   import AddFilePicker from "./AddFilePicker.svelte";
   import AddIndex from "./AddIndex.svelte";
-  import { LibraryError, register, type BrowseEntry, type Registration } from "./library-edit.ts";
+  import { LibraryError, register, sameBrowseFile, type BrowseEntry, type Registration } from "./library-edit.ts";
   import PersonSuggestions from "./PersonSuggestions.svelte";
   import type { Library, Person } from "./library.ts";
   import { text } from "./strings.ts";
@@ -41,7 +41,7 @@
   onMount(() => () => scope.abort());
 
   function choose(file: BrowseEntry, toggle = true) {
-    const existing = choices.find((choice) => key(choice.file) === key(file));
+    const existing = choices.find((choice) => sameBrowseFile(choice.file, file));
     if (existing) {
       if (toggle && !existing.receipt && !existing.uncertain) choices = choices.filter((choice) => choice !== existing);
     } else if (file.file_version && choices.length < limit) {

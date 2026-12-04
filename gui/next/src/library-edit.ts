@@ -12,6 +12,12 @@ export interface BrowseEntry extends Location {
   file_version?: string;
 }
 
+export function sameBrowseFile(left: BrowseEntry, right: BrowseEntry): boolean {
+  // Overlapping roots return the same version for the same unchanged local file.
+  return (left.root === right.root && left.path === right.path)
+    || (left.file_version !== undefined && left.file_version === right.file_version);
+}
+
 export interface FolderListing {
   entries: BrowseEntry[];
   truncated: boolean;

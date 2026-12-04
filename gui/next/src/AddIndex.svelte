@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { estimate, lookupJob, newJobId, start } from "./tools/api.ts";
+  import { ApiError, estimate, lookupJob, newJobId, start } from "./tools/api.ts";
   import type { GenomeFile } from "./library.ts";
   import { text } from "./strings.ts";
 
@@ -34,7 +34,12 @@
       const id = newJobId();
       try {
         job = (await start(op, params, id)).id;
-      } catch {
+      } catch (error) {
+        if (error instanceof ApiError && error.status < 500 && error.code !== "job_id_in_use") {
+          problem = error.code === "workspace_busy" || error.message === "workspaceMoveInProgress"
+            ? text.indexWorkspaceBusy : error.message;
+          return;
+        }
         const found = await lookupJob(id, signal).catch(() => undefined);
         uncertain = found?.op !== op;
         job = id;

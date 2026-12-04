@@ -1,7 +1,7 @@
 <script lang="ts">
   import { onMount, tick } from "svelte";
   import { Check, ChevronLeft, File, Folder } from "@lucide/svelte";
-  import { browse, type BrowseEntry, type FolderListing } from "./library-edit.ts";
+  import { browse, sameBrowseFile, type BrowseEntry, type FolderListing } from "./library-edit.ts";
   import { text } from "./strings.ts";
 
   let { signal, trail, selected, limit, navigate, choose, chooseAll, review }: {
@@ -15,7 +15,7 @@
   let heading: HTMLElement;
   let attempted: BrowseEntry[] = [];
   const selectable = $derived((listing?.entries ?? []).filter((entry) => entry.file_version));
-  const alreadySelected = (entry: BrowseEntry) => selected.some(({ root, path }) => root === entry.root && path === entry.path);
+  const alreadySelected = (entry: BrowseEntry) => selected.some((file) => sameBrowseFile(file, entry));
 
   async function open(next: BrowseEntry[], focus = true) {
     pending = true;
