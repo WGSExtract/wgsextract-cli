@@ -175,6 +175,7 @@ def relate_library(
             latest[result.output] = result
     for identity, result in latest.items():
         output = files[identity]
+        output["job"] = result.job_id
         for source_identity in result.sources:
             source = files.get(source_identity)
             if source is not None:

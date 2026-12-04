@@ -2,10 +2,11 @@
   import { onMount } from "svelte";
   import { Search } from "@lucide/svelte";
   import ToolForm from "./ToolForm.svelte";
+  import type { Library } from "../library.ts";
   import { readOperations, type Operation } from "./api.ts";
   import { catalog } from "./catalog.ts";
 
-  let { route }: { route: string } = $props();
+  let { route, library }: { route: string; library?: Library } = $props();
   const [initial] = catalog;
   const groupOrder = ["Align", "Extract", "Call variants", "Annotate", "Lineage", "Quality", "Files", "Long reads", "Reports"];
   let operations = $state<Operation[]>();
@@ -16,7 +17,10 @@
   const tool = $derived(slug ? catalog.find((item) => item.slug === slug) : initial);
   const available = $derived(new Map(operations?.map((op) => [op.op, op])));
   const offered = $derived(tool?.ops.filter((op) => available.has(op)) ?? []);
-  const preferred = $derived(new URLSearchParams(route.split("?")[1]).get("op"));
+  const query = $derived(new URLSearchParams(route.split("?")[1]));
+  const preferred = $derived(query.get("op"));
+  const person = $derived(query.get("person"));
+  const file = $derived(query.get("file"));
   const selected = $derived(preferred === null ? offered[0] : offered.find((name) => name === preferred));
   const filtered = $derived(catalog.filter((item) =>
     [item.label, item.group, item.keywords ?? "", ...item.ops].some((value) => value.toLowerCase().includes(search.trim().toLowerCase()))));
@@ -81,7 +85,7 @@
             </select>
           </label>
         {/if}
-        {#key selected}<ToolForm op={selected} />{/key}
+        {#key `${route}/${selected}`}<ToolForm op={selected} {library} {person} {file} />{/key}
       {/if}
     {:else}
       <h2>Tool not found</h2>

@@ -419,6 +419,22 @@ class Handler(LimitedHandler):
     def rerun_plan(self, match: re.Match[str], query: dict[str, list[str]]) -> None:
         self._send_json(200, describe_rerun(self._job(match), self.server.guard))
 
+    def alternate_output(
+        self, match: re.Match[str], query: dict[str, list[str]]
+    ) -> None:
+        from .job_recovery import alternate_output
+
+        body = read_json_body(self)
+        status, response = alternate_output(
+            self.server.manager,
+            self.server.guard,
+            self._job(match),
+            body,
+            check=_flag(query, "check"),
+            job_id=self.headers.get("X-WGSE-Job-ID"),
+        )
+        self._send_json(status, response)
+
     def job_log(self, match: re.Match[str], query: dict[str, list[str]]) -> None:
         job = self._job(match)
         try:
@@ -495,6 +511,7 @@ ROUTES: list[tuple[str, re.Pattern[str], Route]] = [
         ("DELETE", f"/v1/jobs/{_ID}", Handler.cancel_job),
         ("POST", f"/v1/jobs/{_ID}/rerun", Handler.rerun_job),
         ("GET", f"/v1/jobs/{_ID}/rerun", Handler.rerun_plan),
+        ("POST", f"/v1/jobs/{_ID}/alternate-output", Handler.alternate_output),
         ("GET", f"/v1/jobs/{_ID}/log", Handler.job_log),
         ("GET", f"/v1/jobs/{_ID}/events", Handler.job_events),
         ("GET", "/v1/(?P<route>manifest|variants|report)", Handler.lookup),
@@ -549,6 +566,12 @@ def openapi_document(
     paths["/v1/estimate"] = preflight.openapi_path(
         _response("Readiness and estimates", "Estimate"),
         _errors(400, 401, 403, 404, 411, 413, 415),
+    )
+    paths["/v1/jobs/{id}/alternate-output"] = job_api.alternate_output_path(
+        _JOB_ID,
+        _response("Preflight", "Estimate"),
+        _response("New job", "Job"),
+        _errors(400, 401, 403, 404, 409, 411, 413, 415, 503),
     )
     for op in operations().values():
         name = op.params.__name__

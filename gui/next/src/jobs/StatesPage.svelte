@@ -1,15 +1,18 @@
 <script lang="ts">
   import { onMount } from "svelte";
   import { TriangleAlert, WifiOff } from "@lucide/svelte";
+  import type { Person } from "../library.ts";
   import { active, type JobStatus } from "./api.ts";
+  import { jobPeople, jobTitle, recoveryLink } from "./details.ts";
   import { jobHref, time } from "./format.ts";
   import { resultCounts, stateTime, statesText as text, summarizeStates } from "./states.ts";
   import type { JobsStore } from "./store.svelte.ts";
   import { jobsText, statusLabel } from "./text.ts";
 
-  let { store, synthetic }: { store: JobsStore; synthetic: boolean } = $props();
+  let { store, people, synthetic }: { store: JobsStore; people: Person[]; synthetic: boolean } = $props();
   let checking = $state(true);
   const rows = $derived(summarizeStates(store.snapshot));
+  const owners = $derived(jobPeople(people));
   const groups: { title: string; states: JobStatus[] }[] = [
     { title: text.working, states: ["queued", "running"] },
     { title: text.results, states: ["succeeded", "cancelled"] },
@@ -78,6 +81,8 @@
               {@const row = rows.get(status)}
               {@const job = row?.latest}
               {@const counts = job && resultCounts(job)}
+              {@const title = job && jobTitle(job, owners.get(job.id))}
+              {@const recovery = job && recoveryLink(job.error?.code, job.error?.repair_op)}
               {@const problem = status === "failed" || status === "interrupted"}
               <article class="state-record" data-tone={job && problem ? status : undefined}>
                 <div class="job-grow">
@@ -87,7 +92,7 @@
                     {status === "running" && job?.cancel_requested ? jobsText.stopping : statusLabel[status]}
                   </h3>
                   {#if job && row}
-                    <p class="state-details"><strong>{job.op}</strong> · {text.count(row.count)} · <time datetime={stateTime(job)}>{time(stateTime(job), true)}</time>{#if row.tied > 1} · {text.tied(row.tied)}{/if}</p>
+                    <p class="state-details"><strong>{title}</strong> · {text.count(row.count)} · <time datetime={stateTime(job)}>{time(stateTime(job), true)}</time>{#if row.tied > 1} · {text.tied(row.tied)}{/if}</p>
                     {#if problem || job.error?.message || job.error?.code}
                       <p>{job.error?.message ?? text.noDiagnostic} {#if job.error?.code}<code>{job.error.code}</code>{/if}</p>
                     {/if}
@@ -103,10 +108,14 @@
                   {/if}
                 </div>
                 {#if job}
-                  <a class="job-button" href={active(job) ? "#jobs" : jobHref(job.id)}
-                    aria-label={active(job) ? text.viewJob(job.op) : text.viewResult(job.op)}>
-                    {active(job) ? text.jobLink : jobsText.viewResult}
-                  </a>
+                  <div class="job-row">
+                    {#if recovery}<a class="job-button" href={recovery.href}>{recovery.label}</a>{/if}
+                    <a class="job-button" href={active(job) ? "#jobs" : jobHref(job.id)}
+                      aria-label={active(job) ? text.viewJob(title ?? job.op) : text.viewResult(title ?? job.op)}>
+                      {active(job) ? text.jobLink : jobsText.viewResult}
+                    </a>
+                    {#if problem}<a class="job-button" href="#jobs">{text.jobLink}</a>{/if}
+                  </div>
                 {/if}
               </article>
             {/each}

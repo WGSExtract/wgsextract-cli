@@ -136,6 +136,7 @@ class LibraryFile(LibraryFileRequired, total=False):
     sources_complete: bool
     result_ids: list[str]
     selection: LibrarySelection
+    job: str
 
 
 class LibraryPersonRequired(TypedDict):
