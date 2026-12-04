@@ -462,7 +462,7 @@
     jobs={jobs.jobs} canAdd={canEdit} learn={!!learn} access={viewerEntry ? "viewer" : access}
     onSameRoute={viewerEntry ? returnFromViewer : undefined} />
   <TopBar {back} {people} {unassigned} canAdd={canEdit} ready={loadState === "ready" && !jobs.disconnected}
-    host={desktopSettings?.hostName || (demo && !__WGSE_REAL_PREVIEW__ ? text.preview : text.local)}
+    computerLabel={demo && !__WGSE_REAL_PREVIEW__ ? text.preview : text.local}
     onClose={viewerEntry ? returnFromViewer : undefined} bind:closeButton={viewerBack} />
   <main id="main" tabindex="-1" bind:this={main}>
     {#if viewerEntry}

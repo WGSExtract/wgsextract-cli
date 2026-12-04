@@ -5,9 +5,9 @@
   import { text } from "../strings.ts";
   import Status from "./Status.svelte";
 
-  let { back, people, unassigned, canAdd, host, ready, onClose, closeButton = $bindable() }: {
+  let { back, people, unassigned, canAdd, computerLabel, ready, onClose, closeButton = $bindable() }: {
     back?: { label: string; href: string }; people: Person[]; unassigned: GenomeFile[];
-    canAdd: boolean; host: string; ready: boolean; onClose?: () => void; closeButton?: HTMLButtonElement;
+    canAdd: boolean; computerLabel: string; ready: boolean; onClose?: () => void; closeButton?: HTMLButtonElement;
   } = $props();
 </script>
 
@@ -23,7 +23,7 @@
   {/if}
   <div class="top-spacer"></div>
   <Search {people} {unassigned} {canAdd} />
-  <span class="computer-status" title={ready ? text.connectedTo(host) : text.connectionUnavailable(host)}>
-    <Status tone={ready ? "ready" : "neutral"}><span class="host-name">{host}</span></Status>
+  <span class="computer-status" title={ready ? text.connected : text.connectionUnavailable}>
+    <Status tone={ready ? "ready" : "neutral"}><span class="computer-label">{computerLabel}</span></Status>
   </span>
 </header>

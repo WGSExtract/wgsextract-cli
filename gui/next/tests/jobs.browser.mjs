@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { mkdir } from "node:fs/promises";
 import { fileURLToPath } from "node:url";
 import test from "node:test";
-import { launchBrowser } from "./browser.mjs";
+import { assertMainFits, launchBrowser } from "./browser.mjs";
 import { startPreview } from "./preview.mjs";
 
 const output = fileURLToPath(new URL("../../../out/w2b/", import.meta.url));
@@ -103,7 +103,7 @@ test("#2062: a saved variant job opens its existing reader instead of starting a
   };
   await page.route("**/v1/jobs/saved-variants", (route) => route.fulfill({ json: job }));
   await page.route("**/v1/jobs/saved-variants/variants?*", (route) => route.fulfill({ json: {
-    rows: [{ chrom: "chr1", pos: 8, rsid: "rs2062" }],
+    rows: [{ chrom: "chr1", pos: 8, rsid: "rs2062", alt: "A".repeat(180) }],
   } }));
   await page.goto(`${url}/next/#jobs/saved-variants`);
   assert.ok(!(await page.getByRole("link", { name: "Set up a new run" }).getAttribute("href")).includes("receipt="));
@@ -111,6 +111,14 @@ test("#2062: a saved variant job opens its existing reader instead of starting a
   await page.getByRole("cell", { name: "rs2062" }).waitFor();
   await page.reload();
   await page.getByRole("cell", { name: "rs2062" }).waitFor();
+  await page.setViewportSize({ width: 390, height: 844 });
+  const variantRows = page.getByRole("region", { name: "Variant rows" });
+  await variantRows.focus();
+  assert.ok(await variantRows.evaluate((rows) => {
+    rows.scrollLeft = rows.scrollWidth;
+    return rows.scrollLeft > 0;
+  }), "The wide variant table scrolls inside its own region");
+  await assertMainFits(page);
 });
 
 test("#2062: report section disclaimers and advisories precede their findings", { timeout: 30_000 }, async (t) => {

@@ -307,7 +307,8 @@
       <button class="ref-button" type="button" onclick={loadExamples}>{t.refresh}</button>
     {:else if exampleCatalog}
       {#if !exampleCatalog.downloadsAvailable}<p class="note">{t.upgrade}</p>{/if}
-      <div class="sheet">
+      <!-- svelte-ignore a11y_no_noninteractive_tabindex (Keyboard users can scroll wide reference tables.) -->
+      <div class="sheet table-scroll" tabindex="0" role="region" aria-label={t.examples}>
         <table class="data-table" aria-label={t.examples}>
           <thead><tr><th scope="col">{t.exampleName}</th><th scope="col">{t.dataType}</th><th scope="col">{t.action}</th></tr></thead>
           <tbody>
@@ -343,7 +344,8 @@
     {#if missing.length}
       <section aria-labelledby="reference-catalog">
         <h2 id="reference-catalog">{t.catalog}</h2>
-        <div class="sheet">
+        <!-- svelte-ignore a11y_no_noninteractive_tabindex (Keyboard users can scroll wide reference tables.) -->
+        <div class="sheet table-scroll" tabindex="0" role="region" aria-labelledby="reference-catalog">
           <table class="data-table" aria-labelledby="reference-catalog">
             <thead><tr><th scope="col">{t.catalogName}</th><th scope="col">{t.build}</th><th scope="col">{t.goodFor}</th>
               <th scope="col" class="num">{t.downloadColumn}</th><th scope="col">{t.action}</th></tr></thead>
@@ -365,7 +367,8 @@
     <section aria-labelledby="installed-references">
       <h2 id="installed-references">{t.installed}</h2>
       {#if files.length}
-        <div class="sheet">
+        <!-- svelte-ignore a11y_no_noninteractive_tabindex (Keyboard users can scroll wide reference tables.) -->
+        <div class="sheet table-scroll" tabindex="0" role="region" aria-labelledby="installed-references">
           <table class="data-table" aria-labelledby="installed-references">
             <thead><tr><th scope="col">{t.name}</th><th scope="col">{t.build}</th><th scope="col">{t.state}</th>
               <th scope="col">{t.indexes}</th><th scope="col" class="num">{t.onDisk}</th><th scope="col">{t.action}</th></tr></thead>
@@ -412,7 +415,8 @@
     {#if inventory.status.referenceLibrary.exists}<section aria-labelledby="reference-annotations">
       <h2 id="reference-annotations">{t.annotations}</h2>
       <p class="note">{t.annotationNote} {t.annotationManage}</p>
-      <div class="sheet">
+      <!-- svelte-ignore a11y_no_noninteractive_tabindex (Keyboard users can scroll wide reference tables.) -->
+      <div class="sheet table-scroll" tabindex="0" role="region" aria-labelledby="reference-annotations">
         <table class="data-table" aria-labelledby="reference-annotations">
           <thead><tr><th scope="col">{t.name}</th><th scope="col">{t.build}</th><th scope="col">{t.state}</th></tr></thead>
           <tbody>

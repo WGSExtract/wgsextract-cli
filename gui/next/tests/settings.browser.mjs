@@ -136,7 +136,8 @@ test("first-run Next setup stays offline and job settings require Save", { timeo
   await page.goto(`${url}/next/`);
   await page.getByRole("heading", { name: "Welcome to WGS Extract" }).waitFor();
   const top = page.getByRole("banner");
-  await top.getByText("Example workstation").waitFor();
+  await top.getByText("This computer").waitFor();
+  assert.doesNotMatch(await top.innerHTML(), /Example workstation/);
   assert.equal(await top.getByRole("combobox").count(), 0);
   const snapshot = await passiveJobs;
   assert.equal(snapshot.method(), "GET");
@@ -171,6 +172,24 @@ test("first-run Next setup stays offline and job settings require Save", { timeo
   const tempField = page.getByRole("textbox", { name: /temporary work/i });
   const keepAwake = page.getByRole("checkbox", { name: /keep this computer awake/i });
   const concurrency = page.getByRole("spinbutton", { name: /concurrent analysis jobs/i });
+  for (const colorScheme of ["light", "dark"]) {
+    await page.emulateMedia({ colorScheme });
+    await page.waitForFunction((theme) => document.documentElement.dataset.theme === theme, colorScheme);
+    const ratio = await keepAwake.evaluate((input) => {
+      function luminance(color) {
+        const [r, g, b] = color.match(/\d+/g).map((component) => {
+          const value = Number(component) / 255;
+          return value <= 0.04045 ? value / 12.92 : ((value + 0.055) / 1.055) ** 2.4;
+        });
+        return r * 0.2126 + g * 0.7152 + b * 0.0722;
+      }
+      const track = luminance(globalThis.getComputedStyle(input).backgroundColor);
+      const knob = luminance(globalThis.getComputedStyle(input, "::after").backgroundColor);
+      return (Math.max(track, knob) + 0.05) / (Math.min(track, knob) + 0.05);
+    });
+    assert.ok(ratio >= 3, `The unchecked switch has ${ratio.toFixed(2)}:1 contrast in ${colorScheme}`);
+  }
+  await page.emulateMedia({ colorScheme: "light" });
   await outputField.fill("/fixtures/outputs");
   await tempField.fill("/fixtures/work");
   await keepAwake.check();
@@ -191,7 +210,7 @@ test("first-run Next setup stays offline and job settings require Save", { timeo
   const preview = await report.inputValue();
   assert.match(preview, /samtools: installed \(1\.21\)/);
   assert.match(preview, /Network mode: off/);
-  assert.doesNotMatch(preview, /\/fixtures\//);
+  assert.doesNotMatch(preview, /\/fixtures\/|Example workstation/);
   await page.getByRole("button", { name: "Close preview" }).click();
   assert.equal(await save.isDisabled(), true);
   const theme = page.getByRole("group", { name: "Color theme" });
@@ -210,6 +229,10 @@ test("first-run Next setup stays offline and job settings require Save", { timeo
   await page.reload();
   await page.waitForFunction(() => document.documentElement.dataset.theme === "dark");
   assert.equal(await theme.getByRole("radio", { name: "Dark" }).isChecked(), true);
+  const systemName = page.getByRole("region", { name: "About" }).getByText("Example workstation");
+  assert.equal(await systemName.isVisible(), false);
+  await page.getByText("Computer name", { exact: true }).click();
+  await systemName.waitFor();
   await page.evaluate(() => globalThis.dispatchEvent(new globalThis.Event("wgsextract-gui-show-about")));
   const about = page.getByRole("dialog", { name: "About WGS Extract" });
   await about.getByText("Version 9.8.7").waitFor();
