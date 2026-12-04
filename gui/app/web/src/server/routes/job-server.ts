@@ -14,12 +14,15 @@ import { withCurrentWorkspace } from "./workspace.js";
 const operation = /^\/v1\/ops\/[a-z0-9-]+(?:\/[a-z0-9-]+)*$/;
 const job = /^\/v1\/jobs\/[A-Za-z0-9-]+$/;
 const eventStream = /^\/v1\/jobs\/[A-Za-z0-9-]+\/events$/;
+const workingCopy = /^\/v1\/working-copies\/[a-f0-9]{64}$/;
+const workingCopies = "/v1/working-copies";
 const alternateOutput = /^\/v1\/jobs\/[A-Za-z0-9-]+\/alternate-output$/;
 const libraryPersonEdit = /^\/v1\/library\/people\/(?:[a-f0-9]{32}|[a-f0-9]{64})(?:\/remove)?$/;
 const libraryVisibility = /^\/v1\/library\/files\/[a-f0-9]{64}\/visibility$/;
 const librarySuggest = "/v1/library/suggest";
 const reads = new Set([
     "/v1/ops", "/v1/system", "/v1/library", "/v1/disks", "/v1/browse", "/v1/jobs", "/v1/manifest", "/v1/job-history",
+    workingCopies,
 ]);
 const posts = new Set(["/v1/estimate", "/v1/jobs/analysis-batch", "/v1/library/register", librarySuggest]);
 const verifyConversion = "/v1/ops/bam/verify-conversion";
@@ -34,7 +37,7 @@ function isAllowed(method: string, pathname: string) {
         || eventStream.test(pathname) || /^\/v1\/jobs\/[A-Za-z0-9-]+\/log$/.test(pathname);
     if (method === "POST") return posts.has(pathname) || operation.test(pathname) || jobRerunRoute.test(pathname)
         || alternateOutput.test(pathname) || libraryPersonEdit.test(pathname) || libraryVisibility.test(pathname);
-    return method === "DELETE" && (job.test(pathname) || pathname === librarySuggest);
+    return method === "DELETE" && (job.test(pathname) || pathname === librarySuggest || workingCopy.test(pathname));
 }
 
 function isLoopback(address: string | undefined) {
@@ -56,6 +59,9 @@ export async function serveJobServerBridge(
     }
     const rerun = method === "POST" && jobRerunRoute.test(url.pathname);
     if (rerun && url.search) throw new HttpError(400, "Rerun does not accept query parameters.", "usage");
+    if ((url.pathname === workingCopies || workingCopy.test(url.pathname)) && url.search) {
+        throw new HttpError(400, "Working copies do not accept query parameters.", "usage");
+    }
     if (alternateOutput.test(url.pathname) && url.search && url.search !== "?check=1") {
         throw new HttpError(400, "Alternate output only accepts the preflight flag.", "usage");
     }

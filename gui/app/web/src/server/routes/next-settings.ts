@@ -25,8 +25,15 @@ const retentionSettings = [
     { id: "server_job_history_min_jobs", value: 100 },
     { id: "server_job_history_max_bytes", value: 64 * 1024 ** 2 },
 ] as const;
+const storageSettings = [
+    { id: "working_copies", value: "auto" },
+    { id: "working_copy_dir", value: "", kind: "path" },
+    { id: "working_copy_max_size", value: 250 },
+    { id: "working_copy_idle_hours", value: 24 },
+] as const;
+const storageTable = Object.fromEntries(storageSettings.map(({ id }) => [id, "storage"]));
 const editable = ["output_directory", "temp_directory", "keep_awake", "server_max_jobs",
-    ...retentionSettings.map(({ id }) => id)] as const;
+    ...retentionSettings.map(({ id }) => id), ...storageSettings.map(({ id }) => id)] as const;
 
 function desktopValues(values: Readonly<Record<string, unknown>>, roots: WorkspaceRoots) {
     return Object.fromEntries(editable.filter((key) => Object.hasOwn(values, key)).map((key) => {
@@ -70,7 +77,7 @@ export function nextSettingsRoutes(context: RequestHandlerContext): PostRoutes {
         const control = settingsControl();
         // The bundle's CLI wrapper launches the scheduler with the users workspace config.
         if (!context.jobServer || !usesWorkspaceConfig(config)) return control;
-        return { ...control, settings: [...control.settings ?? [], { id: "server_max_jobs", value: 1 }, ...retentionSettings] };
+        return { ...control, settings: [...control.settings ?? [], { id: "server_max_jobs", value: 1 }, ...retentionSettings, ...storageSettings] };
     }
 
     async function checkedTarget(body: Readonly<Record<string, unknown>>) {
@@ -109,9 +116,12 @@ export function nextSettingsRoutes(context: RequestHandlerContext): PostRoutes {
             const state = await loadBundleState(context.bundleRoot);
             const path = configPath(control, state.configFilePaths[control.id], context.bundleRoot);
             const target = await realPathAllowingMissing(path);
-            const config = await loadConfigAtPath(controlFor(path), target);
+            const config = await loadConfigAtPath(controlFor(path), target, storageTable);
             const roots = workspaceRoots();
             const space = await statfs(roots.users).catch(() => undefined);
+            const labels = context.jobServer && (await context.localizedBundleLoader.load(
+                context.defaultLocale, preferredLocales(request.headers["accept-language"]),
+            )).labels;
             return {
                 path,
                 target,
@@ -121,11 +131,10 @@ export function nextSettingsRoutes(context: RequestHandlerContext): PostRoutes {
                 workspaceLabel: nextLocalPath(roots.users),
                 workspaceFreeBytes: space && space.bsize * space.bavail,
                 bundleWorkspace: roots.bundle,
+                workingCopyLabels: labels ? labels.workingCopyStrings : undefined,
                 ...(context.jobServer && usesWorkspaceConfig(path) ? {
                     ...folderPermissions(await readAllowedRoots(target), context.jobServer),
-                    jobHistoryLabels: (await context.localizedBundleLoader.load(
-                        context.defaultLocale, preferredLocales(request.headers["accept-language"]),
-                    )).labels?.jobHistoryStrings,
+                    jobHistoryLabels: labels ? labels.jobHistoryStrings : undefined,
                 } : {}),
                 workspaceRevision: context.workspaceMoveRevision,
                 appVersion: context.appVersion,
@@ -147,9 +156,9 @@ export function nextSettingsRoutes(context: RequestHandlerContext): PostRoutes {
             if (Object.keys(values).length) {
                 const resolved = Object.fromEntries(Object.entries(values)
                     .map(([key, value]) => [key, typeof value === "string" ? resolveNextLocalPath(value) : value]));
-                await saveConfigAtPath(nextControl, path, resolved, context.bundleRoot, check);
+                await saveConfigAtPath(nextControl, path, resolved, context.bundleRoot, check, storageTable);
             }
-            const config = await loadConfigAtPath(nextControl, target);
+            const config = await loadConfigAtPath(nextControl, target, storageTable);
             return { values: desktopValues(config.values, workspaceRoots()) };
         })),
         "/api/next/settings/allowed-roots": withSettingsReady(jsonRoute(context, async (body) => {
@@ -172,6 +181,11 @@ function validValue(key: string, value: unknown) {
     if (key === "server_max_jobs") return typeof value === "number" && Number.isSafeInteger(value) && value >= 1;
     if (retentionSettings.some(({ id }) => id === key)) {
         return typeof value === "number" && Number.isSafeInteger(value) && value >= 0;
+    }
+    if (key === "working_copies") return value === "auto" || value === "always" || value === "never";
+    if (key === "working_copy_dir") return typeof value === "string" && !value.includes("\0");
+    if (key === "working_copy_max_size" || key === "working_copy_idle_hours") {
+        return typeof value === "number" && Number.isFinite(value) && value >= 0;
     }
     return typeof value === "string";
 }

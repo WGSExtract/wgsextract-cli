@@ -546,6 +546,7 @@
     {:else if jobId}
       {#key jobId}
         <JobResult id={jobId} api={jobsApi} store={jobs} {people} inventory={files} {demo}
+          workingCopyLabels={desktopSettings?.workingCopyLabels}
           onConversionChanged={refreshAfterConversion} onNewExport={prepareNewExport} openViewer={installed ? openViewer : undefined} />
       {/key}
     {:else if statesRoute}

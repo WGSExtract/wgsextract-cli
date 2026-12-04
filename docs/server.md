@@ -920,6 +920,10 @@ missing or out-of-scope copies. Both routes require the usual bearer token
 and are disabled on non-loopback listeners.
 
 Jobs can emit `working_copy` progress events while staging or reusing a copy.
+Once a copy is ready, the event's `working_copy` reports `bytes` across the
+distinct copies used so far and the job's `idle_hours` limit. `GET /v1/jobs/{id}`
+retains this summary after later progress events and after the job finishes.
+It contains no source or cache paths.
 The server checks for expired entries once a minute. Explicit working-copy
 flags on `serve` apply to its jobs and cache management. Manage policy in the
 `[storage]` table of the [configuration reference](https://wgse.bio/wgsextract-cli/configuration.html).

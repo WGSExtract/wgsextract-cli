@@ -1,6 +1,7 @@
 import { desktopFetch } from "../desktop-api.ts";
 import type { Estimate } from "../tools/api.ts";
 import { readDownloadConsent, type DownloadConsent } from "./consent.ts";
+import type { WorkingCopyUsage } from "../working-copies.ts";
 
 export type JobStatus = "queued" | "running" | "succeeded" | "failed" | "cancelled" | "interrupted";
 
@@ -49,6 +50,7 @@ export interface Progress {
   bytes_done?: number;
   bytes_total?: number;
   eta_s?: number;
+  working_copy?: WorkingCopyUsage;
 }
 
 export interface Diagnostic {
@@ -69,6 +71,7 @@ export interface Job {
   started?: string;
   finished?: string;
   progress?: Progress;
+  working_copy?: WorkingCopyUsage;
   queue?: {
     position?: number;
     reason?: string;

@@ -348,6 +348,11 @@ class WorkingCopyRemoved(TypedDict):
     removed: bool
 
 
+class WorkingCopyUsage(TypedDict):
+    bytes: int
+    idle_hours: float
+
+
 class JobRequired(JobSummaryRequired):
     kind: Kind
 
@@ -362,6 +367,7 @@ class JobProgress(TypedDict, total=False):
     bytes_done: int
     bytes_total: int
     eta_s: float
+    working_copy: WorkingCopyUsage
 
 
 class JobEventRequired(TypedDict):
@@ -414,6 +420,7 @@ class Job(JobRequired, total=False):
     exit_code: int
     error: JobError
     progress: JobProgress
+    working_copy: WorkingCopyUsage
     result: dict[str, object]
     cancel_requested: Timestamp
     params: dict[str, object]

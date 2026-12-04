@@ -63,6 +63,21 @@ chevron to open it):
 
 See [Privacy and network access](privacy.md).
 
+## SSD working copies in the New UI
+
+Under **Settings → Storage**, choose a copy policy, an optional local SSD cache
+folder, a size cap in GiB, and how long an unused copy may stay in the cache.
+**Auto** makes a new copy only for whole-input parallel or multi-pass reads from
+a detected slow drive, when the SSD has room for both the copy and the job.
+A size cap of zero stops new copies and evicts existing copies once they are idle.
+
+The list shows the source filename, size, last use, and current use status.
+**Remove now** and **Remove all idle** show the count and total size before you
+confirm. They skip copies that become busy and never remove originals.
+Changing the cache folder switches the list to that folder; remove any unwanted
+copies from the old cache before switching. Job details record the size and idle
+limit of the copies used by that job.
+
 ## Job history in the New UI
 
 Open **Settings → Jobs** to see how much space the CLI's saved job history

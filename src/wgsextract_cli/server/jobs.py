@@ -684,6 +684,8 @@ class JobManager:
                     # Tools often run in many short steps with the same message.
                     if progress != job.progress:
                         job.progress = progress
+                        if "working_copy" in progress:
+                            job.working_copy = progress["working_copy"]
                         self._event(job, "progress", progress=progress)
             elif message["event"] == "result":
                 result = message.get("result")

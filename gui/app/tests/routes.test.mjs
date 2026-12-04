@@ -7,6 +7,7 @@ import { connect } from "node:net";
 import { homedir, tmpdir } from "node:os";
 import path from "node:path";
 import test from "node:test";
+import { parse as parseToml } from "smol-toml";
 import { dataEnvironment } from "./workspace-fixture.mjs";
 
 const { createRequestHandler } = await import("../dist/web/src/server/routes.js");
@@ -981,6 +982,64 @@ test("#2101: Next saves job history limits as TOML integers without changing oth
   const { values } = await read();
   assert.equal(values.server_job_history_min_jobs, 0);
   assert.equal(values.server_job_history_max_bytes, 10485760);
+});
+
+test("#2083: Storage saves only the selected TOML keys and keeps the original cache folder on a bad save", async (t) => {
+  const manifest = { ...testManifest(), id: "wgs-extract" };
+  manifest.pages[0].sections[0].controls[1].id = "wgs_settings";
+  const jobServer = { activeAddress: () => undefined };
+  const { baseURL, tempRoot } = await withTestServer(t, { manifest, jobServer });
+  const config = path.join(tempRoot, "config.toml");
+  const original = 'threads = 8\n[storage]\nworking_copies = "never"\npreserved = true\n';
+  await writeFile(config, original);
+  const read = async () => (await apiFetch(baseURL, "/api/next/settings", { body: {} })).json();
+  const { path: displayed, target, values } = await read();
+  assert.equal(values.working_copies, "never");
+  const save = (values) => apiFetch(baseURL, "/api/next/settings/save", { body: { path: displayed, target, values } });
+  assert.equal((await save({ working_copies: "sometimes" })).status, 400);
+  assert.equal((await save({ working_copy_idle_hours: -1 })).status, 400);
+  assert.equal(await readFile(config, "utf8"), original);
+  const folder = path.join(tempRoot, "ssd");
+  assert.equal((await save({
+    working_copies: "always", working_copy_dir: folder, working_copy_max_size: 12.5, working_copy_idle_hours: 0,
+  })).status, 200);
+  const saved = parseToml(await readFile(config, "utf8"));
+  assert.equal(saved.threads, 8);
+  assert.deepEqual({ ...saved.storage }, {
+    preserved: true, working_copies: "always", working_copy_dir: folder, working_copy_max_size: 12.5, working_copy_idle_hours: 0,
+  });
+  assert.equal((await read()).values.working_copy_idle_hours, 0);
+});
+
+test("#2083: only the authenticated loopback working-copy routes reach the CLI", async (t) => {
+  const copyID = "a".repeat(64);
+  const cliToken = "example-cli-cache-token";
+  const listRoute = "/v1/working-copies";
+  const upstream = createServer((request, response) => {
+    if (request.headers.authorization !== `Bearer ${cliToken}`) return response.writeHead(401).end();
+    response.setHeader("content-type", "application/json");
+    if (request.method === "GET" && request.url === listRoute) {
+      return response.end(JSON.stringify({ idle_hours: 24, copies: [{ id: copyID, in_use: true }] }));
+    }
+    if (request.method === "DELETE" && request.url === `${listRoute}/${copyID}`) {
+      return response.writeHead(409).end(JSON.stringify({ error: {
+        code: "working_copy_busy", message: "Working copy is in use.",
+      } }));
+    }
+    return response.writeHead(418).end("{}");
+  });
+  t.after(() => upstream.close());
+  await new Promise((resolve) => upstream.listen(0, "127.0.0.1", resolve));
+  const address = { url: `http://127.0.0.1:${upstream.address().port}/v1`, token: cliToken };
+  const manifest = { ...testManifest(), id: "wgs-extract" };
+  const { baseURL } = await withTestServer(t, { manifest, jobServer: { address: async () => address } });
+  assert.equal((await fetch(`${baseURL}${listRoute}`)).status, 401);
+  assert.equal((await apiFetch(baseURL, `${listRoute}/all`, { method: "DELETE" })).status, 404);
+  assert.equal((await apiFetch(baseURL, `${listRoute}?cache=/private`)).status, 400);
+  assert.equal((await (await apiFetch(baseURL, listRoute)).json()).copies[0].id, copyID);
+  const deletion = await apiFetch(baseURL, `${listRoute}/${copyID}`, { method: "DELETE" });
+  assert.equal(deletion.status, 409);
+  assert.equal((await deletion.json()).error.code, "working_copy_busy");
 });
 
 test("#2052: tool checks keep reports redacted and show friendly paths only in the local inventory", async (t) => {

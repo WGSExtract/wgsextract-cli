@@ -21,11 +21,13 @@
   import type { GenomeFile, Person } from "../library.ts";
   import { readerHref } from "../tools/catalog.ts";
   import type { OpenViewer } from "../routes/access/viewer.ts";
+  import { copyUsageText } from "../working-copies.ts";
 
-  let { id, api, store, people, inventory, demo, onConversionChanged, onNewExport, openViewer }: {
+  let { id, api, store, people, inventory, demo, onConversionChanged, onNewExport, openViewer, workingCopyLabels }: {
     id: string; api: JobsApi; store: JobsStore; people: Person[]; inventory: GenomeFile[]; demo: boolean;
     onConversionChanged: (id: string) => void; onNewExport: (job: Job, source?: string, person?: Person) => void;
     openViewer?: OpenViewer;
+    workingCopyLabels?: Record<string, string>;
   } = $props();
   let job = $state<Job>();
   let error = $state<"missing" | "other">();
@@ -40,6 +42,8 @@
     ? readerHref(job.op, job.id) : undefined);
   const kitCount = $derived(job?.result?.outputs?.filter(({ role }) => role === "combined_kit" || role === "vendor_kit").length ?? 0);
   const rerunState = $derived(store.rerunState(id));
+  const progress = $derived(job && store.progress(job));
+  const copySummary = $derived(workingCopyLabels && copyUsageText(workingCopyLabels, progress?.working_copy ?? job?.working_copy));
   const alternatePending = $derived(store.alternateAttempts.has(id));
   let rerunButton = $state<HTMLButtonElement>();
   let rerunError = $state("");
@@ -183,6 +187,10 @@
     {/if}
     {#if !active(job)}<ResultOutcome {job} sourceName={source?.name} {sourceFile} />{/if}
     <section class="job-section result-details" aria-label="Details">
+      {#if copySummary}<p>{copySummary}</p>{/if}
+      {#if active(job) && progress?.stage === "working_copy" && !progress.working_copy && workingCopyLabels}
+        <p role="status">{workingCopyLabels.copying}</p>
+      {/if}
       {#if store.steps(job).length && !active(job)}
         <details class="job-log">
           <summary>Reported steps</summary>
