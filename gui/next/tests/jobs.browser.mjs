@@ -311,7 +311,7 @@ test("#2053: a pre-dispatch 503 leaves rerun retryable and Jobs surfaces the rep
   await page.getByText("The server accepted the new job.").waitFor();
 });
 
-test("A pending rerun stays reserved when navigating to its result and back to Jobs", { timeout: 30_000 }, async (t) => {
+test("A rerun stays reserved across navigation until the accepted attempt is listed", { timeout: 30_000 }, async (t) => {
   const { page, url } = await openBrowser(t);
   await page.addInitScript(() => { globalThis.__GFC_API_TOKEN__ = "fixture-shell-credential"; });
   const original = {
@@ -320,10 +320,22 @@ test("A pending rerun stays reserved when navigating to its result and back to J
   };
   let jobs = [original];
   let attempts = 0;
+  let holdListing = false;
   const sent = Promise.withResolvers();
   const release = Promise.withResolvers();
-  t.after(() => release.resolve());
-  await page.route("**/api/next/jobs?*", (route) => route.fulfill({ json: { jobs } }));
+  const successSent = Promise.withResolvers();
+  const releaseSuccess = Promise.withResolvers();
+  const listingStarted = Promise.withResolvers();
+  const releaseListing = Promise.withResolvers();
+  t.after(() => { release.resolve(); releaseSuccess.resolve(); releaseListing.resolve(); });
+  await page.route("**/api/next/jobs?*", async (route) => {
+    const snapshot = jobs;
+    if (holdListing) {
+      listingStarted.resolve();
+      await releaseListing.promise;
+    }
+    return route.fulfill({ json: { jobs: snapshot } });
+  });
   await page.route("**/api/next/jobs/interrupted?connect=1", (route) => route.fulfill({ json: original }));
   await page.route("**/v1/jobs/interrupted/rerun", async (route) => {
     attempts++;
@@ -332,17 +344,21 @@ test("A pending rerun stays reserved when navigating to its result and back to J
       await release.promise;
       return route.fulfill({ status: 503, json: { error: { code: "job_server_unavailable" } } });
     }
+    successSent.resolve();
+    await releaseSuccess.promise;
     const child = { ...original, id: "replacement", status: "queued", rerun_of: original.id };
     jobs = [original, child];
+    holdListing = true;
     return route.fulfill({ status: 202, json: child });
   });
   await page.goto(`${url}/next/#jobs`);
   const card = page.getByRole("region", { name: "Needs you" });
   const resume = card.getByRole("button", { name: "Resume offline" });
+  const back = page.getByRole("main").getByRole("link", { name: "Jobs", exact: true });
   await resume.click();
   await sent.promise;
   await card.getByRole("link", { name: "View result" }).click();
-  await page.getByRole("main").getByRole("link", { name: "Jobs", exact: true }).click();
+  await back.click();
   await card.getByText("Sending rerun request…").waitFor();
   assert.equal(await resume.count(), 0);
   assert.equal(await card.getByRole("button", { name: "Choose another output folder" }).isDisabled(), true);
@@ -351,8 +367,20 @@ test("A pending rerun stays reserved when navigating to its result and back to J
   release.resolve();
   await resume.waitFor();
   await resume.click();
-  await page.getByText("The server accepted the new job.").waitFor();
+  await successSent.promise;
+  await card.getByRole("link", { name: "View result" }).click();
+  await back.waitFor();
+  releaseSuccess.resolve();
+  await listingStarted.promise;
+  await back.click();
+  await card.getByText("Rerun accepted. Waiting for the new job to appear in Jobs.").waitFor();
+  assert.equal(await resume.count(), 0);
+  assert.equal(await card.getByRole("button", { name: "Choose another output folder" }).isDisabled(), true);
   assert.equal(attempts, 2);
+
+  releaseListing.resolve();
+  await page.getByRole("region", { name: "Queued", exact: true }).getByText("Realign genome", { exact: true }).waitFor();
+  await page.getByRole("region", { name: "History" }).getByRole("button", { name: "Resume offline" }).waitFor();
 });
 
 test("An uncertain rerun can be unlocked only after a fresh Jobs snapshot", { timeout: 30_000 }, async (t) => {

@@ -5,4 +5,4 @@
 - If an uncertain rerun is still absent after refreshing Jobs, the user
   can explicitly unlock retry controls without starting another job.
 - Leaving and returning to Jobs no longer lets the same rerun be submitted
-  again while its first request is still in flight.
+  again while its request is in flight or before the accepted attempt is listed.

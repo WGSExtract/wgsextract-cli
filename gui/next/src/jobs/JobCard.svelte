@@ -119,6 +119,8 @@
       {/if}
       {#if rerunState === "sending"}
         <span class="job-muted" role="status">{text.rerunSending}</span>
+      {:else if rerunState === "accepted"}
+        <span class="job-muted" role="status">{text.rerunAccepted}</span>
       {:else if rerunState === "uncertain"}
         {#if store.canAllowRerun(job.id)}
           <button type="button" class="job-button" disabled={locked} onclick={allowRerun}>{text.allowRerun}</button>

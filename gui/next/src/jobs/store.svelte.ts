@@ -12,14 +12,16 @@ export interface AlternateAttempt {
 }
 
 export interface RerunReservation {
-  /** Release the in-flight reservation, leaving uncertain recovery locked. */
+  /** Release a definite refusal without unlocking an accepted or uncertain request. */
   release(): void;
+  /** Keep an accepted retry locked until Jobs lists that exact attempt. */
+  markAccepted(childId: string): void;
   /** Keep the lock until Jobs finds the attempt or the user explicitly unlocks it. */
   markUncertain(): void;
 }
 
-type RerunAttempt = { known: ReadonlySet<string> } &
-  ({ state: "sending" } | { state: "uncertain"; after: number });
+type RerunAttempt = { state: "accepted"; childId: string } |
+  ({ known: ReadonlySet<string> } & ({ state: "sending" } | { state: "uncertain"; after: number }));
 
 export function createJobsStore(api: JobsApi) {
   const jobs = new SvelteMap<string, Job>();
@@ -117,7 +119,8 @@ export function createJobsStore(api: JobsApi) {
           recordStep(job.id, job.progress, observedAt);
           if (!job.rerun_of) continue;
           const attempt = reruns.get(job.rerun_of);
-          if (attempt?.state === "uncertain" && !attempt.known.has(job.id)) reruns.delete(job.rerun_of);
+          if ((attempt?.state === "accepted" && attempt.childId === job.id) ||
+              (attempt?.state === "uncertain" && !attempt.known.has(job.id))) reruns.delete(job.rerun_of);
         }
         snapshot = listed;
         snapshotRevision = observedAt;
@@ -160,6 +163,11 @@ export function createJobsStore(api: JobsApi) {
     return {
       release() {
         if (reruns.get(id) === attempt) reruns.delete(id);
+      },
+      markAccepted(childId) {
+        if (reruns.get(id) !== attempt) return;
+        if (jobs.get(childId)?.rerun_of === id) reruns.delete(id);
+        else reruns.set(id, { state: "accepted", childId });
       },
       markUncertain() {
         if (reruns.get(id) !== attempt) return;

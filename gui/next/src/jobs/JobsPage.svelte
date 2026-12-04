@@ -54,7 +54,12 @@
         message = text.actionDemo;
         return;
       }
-      await run();
+      const result = await run();
+      if (reservation) {
+        if (!result || typeof result !== "object" || !("id" in result) || typeof result.id !== "string" ||
+            !result.id || result.id === job?.id) throw new Error("Missing rerun receipt");
+        reservation.markAccepted(result.id);
+      }
       message = success;
     } catch (error) {
       if (job && error instanceof JobRequestError && error.consent) {
