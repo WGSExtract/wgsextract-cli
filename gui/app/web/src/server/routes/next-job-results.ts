@@ -1,5 +1,5 @@
 import { createHmac } from "node:crypto";
-import { realpath, stat } from "node:fs/promises";
+import { lstat, realpath } from "node:fs/promises";
 import path from "node:path";
 import type { IncomingMessage, ServerResponse } from "node:http";
 import { errnoCode, HttpError } from "../errors.js";
@@ -9,8 +9,9 @@ import { hasLoopbackRequestHost } from "../request-guard.js";
 import { revealResultPath } from "../result-paths.js";
 import type { RequestHandlerContext } from "./context.js";
 
-type Output = {
+type FileRecord = {
     path: string;
+    canonical_path?: string;
     exists?: boolean;
     size_bytes?: number;
     mtime?: string;
@@ -19,7 +20,7 @@ type Output = {
     label?: string;
     metrics?: { format?: string };
 };
-type Result = { outputs?: Output[]; provenance?: unknown };
+type Result = { inputs?: FileRecord[]; outputs?: FileRecord[]; provenance?: unknown };
 type Action = "outputs" | "provenance";
 
 export function nextResultRoute(pathname: string, method: string | undefined) {
@@ -43,28 +44,53 @@ function inside(root: string, file: string) {
     return relative !== "" && relative !== ".." && !relative.startsWith(`..${path.sep}`) && !path.isAbsolute(relative);
 }
 
-function receiptFor(context: RequestHandlerContext, job: string, output: Output) {
+function localAbsolute(file: unknown): file is string {
+    return typeof file === "string" && path.isAbsolute(file) && !file.includes("\0") &&
+        !/^[/\\]{2}/.test(file) && (process.platform !== "win32" || /^[A-Za-z]:[\\/]/.test(file));
+}
+
+function receiptFor(context: RequestHandlerContext, job: string, output: FileRecord) {
     return createHmac("sha256", context.apiToken)
-        .update(JSON.stringify([job, output.path, output.exists, output.mtime, output.size_bytes]))
+        .update(JSON.stringify([job, output.path, output.canonical_path, output.exists, output.mtime, output.size_bytes]))
         .digest("base64url");
 }
 
-async function outputState(output: Output, roots: string[]) {
+type FileCheck = { state: "available"; resolved: string } |
+    { state: "denied" | "changed" | "missing" | "not_saved" };
+
+function recordedTime(mtime?: string) {
+    const millis = Date.parse(mtime ?? "");
+    if (!Number.isFinite(millis)) return;
+    const fraction = /\.(\d{4,6})(?:Z|[+-]\d\d:\d\d)$/.exec(mtime ?? "")?.[1];
+    return BigInt(millis) * 1_000_000n + BigInt(fraction?.padEnd(6, "0").slice(3) ?? "0") * 1_000n;
+}
+
+async function checkFile(output: FileRecord, roots: string[], requireIdentity = false): Promise<FileCheck> {
     const file = output.path;
-    if (!roots.some((root) => inside(root, file))) return "denied";
-    if (output.exists === false) return "not_saved";
+    // Older receipts can reveal an unchanged canonical path, never a new symlink target.
+    const expected = output.canonical_path ?? file;
+    if (!localAbsolute(file) || !localAbsolute(expected) || !roots.some((root) => inside(root, expected))) {
+        return { state: "denied" };
+    }
+    if (output.exists === false) return { state: "not_saved" };
+    const savedTime = recordedTime(output.mtime);
+    const hasSize = typeof output.size_bytes === "number" && Number.isSafeInteger(output.size_bytes);
+    if (requireIdentity && (output.exists !== true || !hasSize || savedTime === undefined)) return { state: "denied" };
     try {
         const resolved = await realpath(file);
-        // Never follow a saved output that now resolves to a different file.
-        if (path.relative(file, resolved) !== "") return "denied";
-        const info = await stat(resolved);
-        if (!info.isFile()) return "denied";
-        const savedTime = output.mtime ? Date.parse(output.mtime) : NaN;
-        if ((typeof output.size_bytes === "number" && output.size_bytes !== info.size)
-            || (Number.isFinite(savedTime) && Math.abs(savedTime - info.mtimeMs) >= 2)) return "changed";
-        return "available";
+        if (path.relative(expected, resolved) !== "" || !roots.some((root) => inside(root, resolved))) {
+            return { state: "denied" };
+        }
+        const info = await lstat(resolved, { bigint: true });
+        if (!info.isFile()) return { state: "denied" };
+        const drift = savedTime === undefined ? 0n : info.mtimeNs - savedTime;
+        // The CLI serializes stat's floating-point timestamp to microseconds.
+        if ((hasSize && output.size_bytes !== Number(info.size)) || drift < -1_000n || drift > 1_000n) {
+            return { state: "changed" };
+        }
+        return { state: "available", resolved };
     } catch (error) {
-        return ["ENOENT", "ENOTDIR"].includes(errnoCode(error) ?? "") ? "missing" : "denied";
+        return { state: ["ENOENT", "ENOTDIR"].includes(errnoCode(error) ?? "") ? "missing" : "denied" };
     }
 }
 
@@ -79,7 +105,7 @@ export async function serveNextJobResult(
         if (snapshot.status === 404) throw new HttpError(404, "This job receipt is no longer available.");
         throw new HttpError(502, "Could not read the saved job receipt.");
     }
-    const job = await snapshot.json() as { id?: string; status?: string; result?: Result };
+    const job = await snapshot.json() as { id?: string; op?: string; status?: string; result?: Result };
     if (job.id !== id || !job.result) throw new HttpError(404, "No result was saved for this job.");
     if (action === "provenance") {
         return json(response, { provenance: job.result.provenance ?? null });
@@ -87,9 +113,7 @@ export async function serveNextJobResult(
     if (job.status === "running" || job.status === "queued") {
         throw new HttpError(409, "This job is still running.");
     }
-    const outputs = (job.result.outputs ?? []).filter(({ path: file }) =>
-        typeof file === "string" && path.isAbsolute(file) && !file.includes("\0") &&
-        (process.platform !== "win32" || /^[A-Za-z]:[\\/]/.test(file)));
+    const outputs = (job.result.outputs ?? []).filter(({ path: file }) => localAbsolute(file));
     const target = receipt && outputs.find((output) => receiptFor(context, id, output) === receipt);
     if (receipt && !target) throw new HttpError(409, "This output receipt is stale. Refresh the result.");
     const discovery = await read("");
@@ -99,24 +123,28 @@ export async function serveNextJobResult(
     }
     const { allowed_paths: allowed } = await discovery.json() as { allowed_paths?: unknown };
     if (!Array.isArray(allowed)) throw new HttpError(502, "The job server did not report its allowed folders.");
-    const roots = allowed.filter((root): root is string => typeof root === "string" && path.isAbsolute(root));
+    // Discovery supplies the CLI's canonical roots. Re-resolving a replaced root would widen its scope.
+    const roots = allowed.filter(localAbsolute);
     if (target) {
-        const state = await outputState(target, roots);
+        const checked = await checkFile(target, roots);
+        const { state } = checked;
         if (state === "missing") throw new HttpError(404, "This file was moved or deleted.");
         if (state === "not_saved") throw new HttpError(404, "This job did not save this file.");
         if (state === "changed") throw new HttpError(409, "This file changed since the job ran.");
         if (state !== "available") throw new HttpError(403, "This file cannot be revealed.");
         signal.throwIfAborted();
-        await revealResultPath(target.path, context.runProcess, context.bundleRoot);
+        await revealResultPath(checked.resolved, context.runProcess, context.bundleRoot);
         return json(response, { ok: true });
     }
     const files = [];
     for (const output of outputs) {
         signal.throwIfAborted();
         files.push({
-            receipt: receiptFor(context, id, output), name: path.basename(output.path), state: await outputState(output, roots),
+            receipt: receiptFor(context, id, output), name: path.basename(output.path), state: (await checkFile(output, roots)).state,
             size_bytes: output.size_bytes, role: output.role, kind: output.kind, label: output.label, format: output.metrics?.format,
         });
     }
-    return json(response, { files });
+    const inputs = job.op === "microarray" ? job.result.inputs?.filter(({ role }) => role === "input") ?? [] : [];
+    const source = inputs.length === 1 && inputs[0] ? await checkFile(inputs[0], roots, true) : undefined;
+    return json(response, { files, source: source?.state === "available" ? source.resolved : undefined });
 }

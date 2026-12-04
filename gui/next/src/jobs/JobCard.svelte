@@ -19,7 +19,7 @@
   let alternate = $state(false);
   const alternateAttempt = $derived(store.alternateAttempts.get(job.id));
   const alternateOpen = $derived(alternate || (!!alternateAttempt && !alternateAttempt.collapsed));
-  const alternateStarted = $derived(alternateOpen || !!alternateAttempt);
+  const alternateStarted = $derived(alternateOpen || store.alternateBlocksRerun(job.id));
   let choose = $state<HTMLButtonElement>();
   const running = $derived(job.status === "running");
   const value = $derived(fraction(progress));

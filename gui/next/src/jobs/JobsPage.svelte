@@ -42,7 +42,7 @@
   }
 
   async function act(run: () => Promise<unknown>, success = "", job?: Job) {
-    if (busy || store.disconnected) return;
+    if (busy || store.disconnected || (job && (store.rerunPending(job.id) || store.alternateBlocksRerun(job.id)))) return;
     const previousAttempts = job ? store.rerunIds(job.id) : [];
     busy = true;
     actionFailed = false;
