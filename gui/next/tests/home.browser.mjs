@@ -632,10 +632,10 @@ test("#1992: person shortcuts prefill tools only from the scoped Library", { tim
   assert.equal(await page.getByRole("textbox", { name: "Read 1", exact: true }).inputValue(), readsPath);
   await page.goto(`${url}/next/#ancestry/${personId}/${fileId}`);
   await page.getByRole("link", { name: /Y-STR markers/ }).click();
-  assert.equal(await page.getByLabel("Alignment").inputValue(), fixtureLocation);
+  assert.equal(await page.getByRole("textbox", { name: "Alignment", exact: true }).inputValue(), fixtureLocation);
   await page.goto(`${url}/next/#ancestry/${personId}/${fileId}`);
   await page.getByRole("link", { name: /Relatedness/ }).click();
-  const inputs = page.getByLabel("Input files");
+  const inputs = page.getByRole("textbox", { name: "Input files", exact: true });
   assert.equal(await inputs.inputValue(), fixtureLocation);
   await inputs.fill(`${fixtureLocation}\n/fixture/manual.bam`);
   const picker = page.getByRole("combobox", { name: /^Library file/ });
