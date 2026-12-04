@@ -21,7 +21,7 @@ from urllib.parse import SplitResult, parse_qs, urlsplit
 
 from wgsextract_cli import __version__
 
-from . import job_api, preflight
+from . import job_api, preflight, public_downloads
 from .http_limits import LimitedHandler, LimitedHTTPServer
 from .http_request import (
     body_length,
@@ -32,6 +32,7 @@ from .http_request import (
     require_empty_body,
     require_json,
 )
+from .job_api import MAX_WAIT_SECONDS as MAX_WAIT_SECONDS
 from .job_logs import read_job_log
 from .job_record import JobSnapshot
 from .job_rerun_plan import describe_rerun
@@ -55,7 +56,6 @@ from .queries import QUERIES
 from .transport import Health, Index, Operations
 from .transport import Job as JobView
 
-MAX_WAIT_SECONDS = 600.0
 SSE_KEEPALIVE_SECONDS = 15.0
 INTERNAL_ERROR = "Internal server error."
 
@@ -387,6 +387,17 @@ class Handler(LimitedHandler):
                 job = self.server.manager.wait(job.id, wait) or job
         self._send_json(200 if job.done else 202, job_view(job, query))
 
+    def public_download(
+        self, match: re.Match[str], query: dict[str, list[str]]
+    ) -> None:
+        status, response = public_downloads.review_or_launch(
+            self.server.manager,
+            self.server.guard,
+            read_json_body(self),
+            self.headers.get("X-WGSE-Job-ID"),
+        )
+        self._send_json(status, response)
+
     def _job(self, match: re.Match[str]) -> JobSnapshot:
         job = self.server.manager.get(match["id"])
         if job is None:
@@ -504,6 +515,7 @@ ROUTES: list[tuple[str, re.Pattern[str], Route]] = [
         ("GET", "/v1/ops", Handler.list_ops),
         ("GET", "/v1/system", Handler.system),
         ("POST", "/v1/estimate", Handler.estimate),
+        ("POST", public_downloads.PATH, Handler.public_download),
         ("GET", f"/v1/ops/{_OP}", Handler.describe_op),
         ("POST", f"/v1/ops/{_OP}", Handler.run_op),
         ("GET", "/v1/jobs", Handler.list_jobs),
@@ -522,25 +534,6 @@ ROUTES: list[tuple[str, re.Pattern[str], Route]] = [
 # OpenAPI ---------------------------------------------------------------------
 
 
-_WAIT = {
-    "name": "wait",
-    "in": "query",
-    "description": "Wait up to this many seconds for the job to finish.",
-    "schema": {"type": "number", "minimum": 0, "maximum": MAX_WAIT_SECONDS},
-}
-_FULL = {
-    "name": "full",
-    "in": "query",
-    "description": "Include the params and the result's provenance.",
-    "schema": {"type": "boolean"},
-}
-_CARD = {
-    "name": "card",
-    "in": "query",
-    "description": "Write this job's result card (<name>.card.html), or not; "
-    "without it, as `serve --card` or result_card says.",
-    "schema": {"type": "boolean"},
-}
 _JOB_ID = {"name": "id", "in": "path", "required": True, "schema": {"type": "string"}}
 
 
@@ -567,6 +560,11 @@ def openapi_document(
         _response("Readiness and estimates", "Estimate"),
         _errors(400, 401, 403, 404, 411, 413, 415),
     )
+    paths[public_downloads.PATH] = public_downloads.openapi_path(
+        _response("Offline public download disclosure", "DownloadRerun"),
+        _response("New download job", "Job"),
+        _errors(400, 401, 403, 409, 411, 413, 415, 503),
+    )
     paths["/v1/jobs/{id}/alternate-output"] = job_api.alternate_output_path(
         _JOB_ID,
         _response("Preflight", "Estimate"),
@@ -591,9 +589,9 @@ def openapi_document(
                 "summary": op.summary,
                 "description": op.describe_run() + (_DELETES if op.may_delete else ""),
                 "parameters": [
-                    _WAIT,
-                    _FULL,
-                    _CARD,
+                    job_api.WAIT,
+                    job_api.FULL,
+                    job_api.CARD,
                     {
                         "name": "X-WGSE-Job-ID",
                         "in": "header",
@@ -667,7 +665,7 @@ def openapi_document(
                 "get": {
                     "operationId": "get_job",
                     "summary": "A job, with its result once finished",
-                    "parameters": [_WAIT, _FULL],
+                    "parameters": [job_api.WAIT, job_api.FULL],
                     "responses": {
                         "200": _response("The job", "Job"),
                         **_errors(400, 401, 404, 503),
@@ -676,7 +674,7 @@ def openapi_document(
                 "delete": {
                     "operationId": "cancel_job",
                     "summary": "Cancel a queued or running job",
-                    "parameters": [_FULL],
+                    "parameters": [job_api.FULL],
                     "responses": {
                         "200": _response("Cancelled", "Job"),
                         "202": _response("Cancelling", "Job"),
@@ -700,7 +698,7 @@ def openapi_document(
                     "from their completed steps",
                     "description": "Send an empty request body.",
                     "parameters": [
-                        _FULL,
+                        job_api.FULL,
                         job_api.RESUME,
                         job_api.OFFLINE,
                         job_api.DOWNLOAD,

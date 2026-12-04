@@ -4,6 +4,7 @@
   import ToolForm from "./ToolForm.svelte";
   import { readOperations, type Operation } from "./api.ts";
   import { catalog } from "./catalog.ts";
+  import { referenceText } from "../references/strings.ts";
 
   let { route }: { route: string } = $props();
   const [initial] = catalog;
@@ -38,6 +39,7 @@
     <h1>All tools</h1>
     <p>Every operation WGS Extract can run, with all of its options. The common ones are also on each person’s page; this is where to find the rest.</p>
   </div>
+  <a href="#references/examples">{referenceText.examplesLink}</a>
 </header>
 
 <div class="catalog-layout">

@@ -16,7 +16,6 @@ from typing import TYPE_CHECKING
 
 from wgsextract_cli.cli.registration.serve import register as register
 from wgsextract_cli.core.config import (
-    configured_mygenomes_library,
     get_config_path,
     mygenomes_library,
     settings,
@@ -24,6 +23,7 @@ from wgsextract_cli.core.config import (
 )
 from wgsextract_cli.core.folder_scope import is_network_path
 from wgsextract_cli.core.results import json_mode
+from wgsextract_cli.core.users_workspace import users_workspace
 from wgsextract_cli.core.utils import UsageError, WGSExtractError
 
 if TYPE_CHECKING:
@@ -52,23 +52,43 @@ def _explicit_roots(extra: Iterable[str]) -> list[Path]:
 def _configured_roots() -> list[Path]:
     """Data folders that operations can use, but that clients can't browse."""
     configured_roots = {
-        "mygenomes_library": configured_mygenomes_library(),
+        "mygenomes_library": mygenomes_library(),
         "reference_library": settings.get("reference_library"),
         "reference_genome_library": settings.get("reference_genome_library"),
         "output_directory": settings.get("output_directory"),
     }
-    # The users workspace folder a command writes to when nothing is set.
-    defaults = [Path(mygenomes_library())]
-    roots = [root for root in defaults if root.is_dir()]
+    roots: list[Path] = []
     for key, value in configured_roots.items():
         if not value:
             continue
         root = Path(os.path.expanduser(str(value)))
-        if root.is_dir():
+        if is_network_path(str(root)):
+            continue
+        workspace = None
+        if key == "mygenomes_library":
+            workspace = users_workspace()
+        elif key in {"reference_library", "reference_genome_library"}:
+            workspace = get_config_path().parent
+        if root.is_dir() or (workspace and _uncreated_workspace_root(root, workspace)):
             roots.append(root)
         else:
             logging.warning(f"Not allowing {key} {root}: it doesn't exist.")
     return roots
+
+
+def _uncreated_workspace_root(root: Path, workspace: Path) -> bool:
+    # A fresh workspace can create these explicitly without restarting the server.
+    # Don't authorize a missing external mount or allow the whole workspace.
+    if not root.is_absolute() or not root.is_relative_to(workspace):
+        return False
+    try:
+        workspace = workspace.resolve(strict=True)
+        name = root.resolve()
+        return (
+            name != workspace and name.is_relative_to(workspace) and not root.exists()
+        )
+    except (OSError, RuntimeError, ValueError):
+        return False
 
 
 def _option_int(
@@ -397,6 +417,7 @@ def _announce(
         address["client_job_ids"] = True
         address["offline_job_rerun"] = True
         address["guarded_job_rerun"] = True
+        address["guarded_public_download"] = True
         address["concurrent_job_events"] = concurrent_job_events
     if reference_removal:
         address["reference_removal"] = True
