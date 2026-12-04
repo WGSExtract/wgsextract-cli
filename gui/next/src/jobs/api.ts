@@ -89,6 +89,12 @@ export function active(job: Job) {
   return job.status === "running" || job.status === "queued";
 }
 
+const backgroundProbes = new Set(["ref/status", "ref/library-list", "example-genome/list", "deps/list"]);
+
+export function userJobs(jobs: Iterable<Job>) {
+  return [...jobs].filter(({ op }) => !backgroundProbes.has(op));
+}
+
 export function fraction(progress: Progress | undefined) {
   // The initial job-wide zero is a boundary, not a measured total.
   const value = progress?.stage === "start" ? undefined : progress?.fraction;
@@ -107,7 +113,8 @@ export function groupJobs(jobs: Job[]) {
     queued: analysis.filter((job) => job.status === "queued"),
     downloads: downloads.filter(active),
     attention: ordered.filter(needsAttention).reverse(),
-    history: ordered.filter((job) => !active(job) && !needsAttention(job)).reverse().slice(0, 50),
+    history: ordered.filter((job) => !active(job) && !needsAttention(job))
+      .sort((a, b) => (a.finished ?? a.created).localeCompare(b.finished ?? b.created)).reverse().slice(0, 50),
   };
 }
 
@@ -168,7 +175,7 @@ export function createJobsApi(demo: boolean, getToken: () => string) {
     async get(id: string, signal: AbortSignal): Promise<Job> {
       return (await send(path(id) + (demo ? "" : "?connect=1"), "GET", signal)).json();
     },
-    async outputs(id: string, signal: AbortSignal): Promise<{ files: SavedOutput[]; source?: string }> {
+    async outputs(id: string, signal: AbortSignal): Promise<{ files: SavedOutput[]; source?: string; commonFolder?: string }> {
       return (await send(`${path(id)}/outputs`, "GET", signal)).json();
     },
     async provenance(id: string, signal: AbortSignal): Promise<JobProvenance | null> {

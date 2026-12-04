@@ -415,7 +415,7 @@ test("Real preview authorizes LAN review without exposing the CLI bearer or muta
   people.length = 0;
   await page.goto(`${url}/next/`);
   await page.reload();
-  await page.getByText("No genome files yet").waitFor();
+  await page.getByRole("heading", { name: "Add your first genome" }).waitFor();
   await page.getByRole("list", { name: "Disk space" }).getByText("1 GB budgeted", { exact: false }).waitFor();
   assert.ok(await page.getByRole("button", { name: "Add files" }).isDisabled());
   assert.deepEqual(exposed, []);
@@ -929,7 +929,7 @@ test("The rail highlights a known person’s running job ahead of background pro
   }], unassigned: [] } }));
   await page.goto(`${url}/next/`);
   const nav = page.getByRole("navigation", { name: "WGS Extract" });
-  const work = nav.getByRole("link", { name: /Realign genome for Example person.*47%/ });
+  const work = nav.getByRole("link", { name: /Realign Example person.*47%/ });
   await work.waitFor();
   assert.equal(await work.getAttribute("href"), "#jobs/known-job");
   await nav.getByRole("link", { name: "Jobs 2 active" }).waitFor();

@@ -4,13 +4,13 @@
   import type { Job } from "../../jobs/api.ts";
   import { bytes } from "../../jobs/format.ts";
   import { diskSize, type Disk, type GenomeFile, type JobUpdate, type Person } from "../../library.ts";
-  import { referenceText } from "../../references/strings.ts";
   import { text } from "../../strings.ts";
+  import LibraryEmpty from "./LibraryEmpty.svelte";
   import { fileIssue, needsReferenceDownload } from "./model.ts";
 
-  let { people, unassigned, unlisted, files, jobs, progress, disks, disksStale, review, unlist, restore }: {
+  let { people, unassigned, unlisted, files, jobs, progress, disks, disksStale, canAdd, review, unlist, restore }: {
     people: Person[]; unassigned: GenomeFile[]; unlisted: GenomeFile[]; files: GenomeFile[];
-    jobs: ReadonlyMap<string, Job>; progress: Record<string, JobUpdate>; disks: Disk[]; disksStale: boolean;
+    jobs: ReadonlyMap<string, Job>; progress: Record<string, JobUpdate>; disks: Disk[]; disksStale: boolean; canAdd: boolean;
     review: (files: GenomeFile[]) => void; unlist?: (file: GenomeFile) => void; restore?: (file: GenomeFile) => void;
   } = $props();
   const needsFix = $derived(files.filter(fileIssue));
@@ -26,7 +26,7 @@
 </script>
 
 {#if !people.length && !files.length}
-  <p>{text.noLibrary} <a href="#references/examples">{referenceText.examplesLink}</a></p>
+  <LibraryEmpty {canAdd} />
 {:else}
   {#if needsFix.length}
     <aside class="notice library-notice">

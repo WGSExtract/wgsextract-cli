@@ -1,158 +1,92 @@
 <script lang="ts">
-  import { onMount } from "svelte";
-  import { TriangleAlert, WifiOff } from "@lucide/svelte";
-  import type { Person } from "../library.ts";
-  import { active, type JobStatus } from "./api.ts";
-  import { jobPeople, jobTitle, recoveryLink } from "./details.ts";
-  import { jobHref, time } from "./format.ts";
-  import { resultCounts, stateTime, statesText as text, summarizeStates } from "./states.ts";
-  import type { JobsStore } from "./store.svelte.ts";
-  import { jobsText, statusLabel } from "./text.ts";
+  import { BookOpen, Eye, HardDrive, LockKeyhole, ShieldCheck, Terminal, TriangleAlert, WifiOff } from "@lucide/svelte";
+  import StateEmpty from "../components/StateEmpty.svelte";
+  import StateLoading from "../components/StateLoading.svelte";
+  import StateNotice from "../components/StateNotice.svelte";
+  import LibraryEmpty from "../routes/library/LibraryEmpty.svelte";
+  import { statesText as text } from "./states.ts";
 
-  let { store, people, synthetic }: { store: JobsStore; people: Person[]; synthetic: boolean } = $props();
-  let checking = $state(true);
-  const rows = $derived(summarizeStates(store.snapshot));
-  const owners = $derived(jobPeople(people));
-  const groups: { title: string; states: JobStatus[] }[] = [
-    { title: text.working, states: ["queued", "running"] },
-    { title: text.results, states: ["succeeded", "cancelled"] },
-    { title: text.problems, states: ["failed", "interrupted"] },
-  ];
-
-  async function refresh() {
-    checking = true;
-    try { await store.connect(); }
-    finally { checking = false; }
-  }
-
-  onMount(() => { void refresh(); });
+  let { canAdd }: { canAdd: boolean } = $props();
+  const examples = [
+    { context: "Adding a file from a folder that isn’t allowed", kind: "failed", icon: LockKeyhole,
+      title: "WGS Extract isn’t allowed to open this folder", description: "It can only read folders you’ve allowed. The file hasn’t been added.",
+      code: "path_not_allowed", action: "Review allowed folders", href: "#settings" },
+    { context: "Starting a realign when the workspace disk is nearly full", kind: "failed", icon: HardDrive,
+      title: "Not enough space to realign", description: "Nothing was started. Choose an allowed output folder with more free space and check the inputs again.",
+      action: "Open Realign", href: "#tools/realign" },
+    { context: "Opening a CRAM", kind: "interrupted", icon: BookOpen,
+      title: "This CRAM needs its matching reference", description: "A CRAM stores differences from its reference. It can’t be read without the matching sequence.",
+      action: "Review reference data", href: "#references" },
+    { context: "Genome viewer, when a file moved or its index is missing", kind: "failed",
+      title: "The viewer couldn’t open a file", description: "If the file moved, add it from the new place. If the index is missing, review the file in Library.",
+      action: "Open Library", href: "#library" },
+    { context: "Any task, when an analysis tool is missing", kind: "info", icon: Terminal,
+      title: "A tool this task needs isn’t installed", description: "Without its required software, this task can’t start. Other tasks still work.",
+      action: "See what’s missing", href: "#install" },
+    { context: "When the connection to the computer is delayed", kind: "delayed",
+      title: "Lost the connection to the server", description: "Job status is unknown while reconnecting." },
+    { context: "On a view-only phone, in place of Start buttons", kind: "info", icon: Eye,
+      title: "This phone can view, not start jobs", description: "Device approval is not available in this app.",
+      action: "Ask on the computer" },
+    { context: "On the computer, when a paired phone asks to delete something", kind: "interrupted", icon: ShieldCheck,
+      title: "A phone asks to remove reference data", description: "Deleting from a phone would need approval here. Phone requests are not available in this app.",
+      action: "Allow once" },
+  ] as const;
 </script>
 
-<div class="jobs-page states-page">
-  <header class="heading">
-    <div>
-      <h1>{text.title}</h1>
-      <p>{synthetic ? text.fixtureIntro : text.intro}</p>
-    </div>
-  </header>
+<div class="jobs-page">
+  <header class="heading"><div><h1>{text.title}</h1><p>{text.intro}</p></div></header>
 
-  <section class="job-section" aria-labelledby="job-list-state">
-    <h2 id="job-list-state">{text.connection}</h2>
-    {#if checking && !store.updated}
-      <div class="job-sheet state-loading" role="status">
-        <strong>{jobsText.loading}</strong>
-        <span aria-hidden="true"></span>
-        <span aria-hidden="true"></span>
-      </div>
-    {:else if store.disconnected}
-      <div class="job-notice" role="status">
-        <WifiOff size={17} aria-hidden="true" />
-        <div class="job-grow">
-          <strong>{store.updated ? jobsText.disconnected : jobsText.unavailable}</strong>
-          {#if store.updated}<p>{jobsText.staleAt(time(store.updated))}</p>{/if}
-          {#if checking}<p>{text.checking}</p>{/if}
-        </div>
-        <button type="button" class="job-button" disabled={checking} onclick={refresh}>{jobsText.retry}</button>
-      </div>
-    {:else}
-      <div class="job-sheet state-record">
-        <div class="job-grow">
-          <strong>{synthetic ? text.fixtureReady : text.ready}</strong>
-          <p class="job-muted">{text.count(store.snapshot.length)}{#if checking} · {text.checking}{/if}</p>
-        </div>
-        <button type="button" class="job-button" disabled={checking} onclick={refresh}>{text.refresh}</button>
-      </div>
-    {/if}
+  <section class="job-section state-example" aria-label="Empty Library example">
+    <p>Library, before anything is added</p>
+    <LibraryEmpty {canAdd} />
   </section>
 
-  {#if store.updated}
-    {#if !store.snapshot.length}
-      <div class="job-empty">
-        <h2>{store.disconnected ? text.staleEmpty : jobsText.empty}</h2>
-        <p>{jobsText.emptyHelp}</p>
-      </div>
-    {:else}
-      {#each groups as group (group.title)}
-        <section class="job-section" aria-label={group.title}>
-          <h2>{group.title}</h2>
-          <div class="job-sheet">
-            {#each group.states as status (status)}
-              {@const row = rows.get(status)}
-              {@const job = row?.latest}
-              {@const counts = job && resultCounts(job)}
-              {@const title = job && jobTitle(job, owners.get(job.id))}
-              {@const recovery = job && recoveryLink(job.error?.code, job.error?.repair_op)}
-              {@const problem = status === "failed" || status === "interrupted"}
-              <article class="state-record" data-tone={job && problem ? status : undefined}>
-                <div class="job-grow">
-                  <h3 class="job-status" data-status={status}>
-                    {#if job && problem}<TriangleAlert size={15} aria-hidden="true" />
-                    {:else if job}<span class="job-dot" aria-hidden="true"></span>{/if}
-                    {status === "running" && job?.cancel_requested ? jobsText.stopping : statusLabel[status]}
-                  </h3>
-                  {#if job && row}
-                    <p class="state-details"><strong>{title}</strong> · {text.count(row.count)} · <time datetime={stateTime(job)}>{time(stateTime(job), true)}</time>{#if row.tied > 1} · {text.tied(row.tied)}{/if}</p>
-                    {#if problem || job.error?.message || job.error?.code}
-                      <p>{job.error?.message ?? text.noDiagnostic} {#if job.error?.code}<code>{job.error.code}</code>{/if}</p>
-                    {/if}
-                    {#if !active(job)}
-                      <p class="job-muted">
-                        {#if counts}
-                          {jobsText.outputCount(counts.outputs)} · {jobsText.warningCount(counts.warnings)}
-                        {:else}{text.resultUnavailable}{/if}
-                      </p>
-                    {/if}
-                  {:else}
-                    <p class="job-muted">{text.absent}</p>
-                  {/if}
-                </div>
-                {#if job}
-                  <div class="job-row">
-                    {#if recovery}<a class="job-button" href={recovery.href}>{recovery.label}</a>{/if}
-                    <a class="job-button" href={active(job) ? "#jobs" : jobHref(job.id)}
-                      aria-label={active(job) ? text.viewJob(title ?? job.op) : text.viewResult(title ?? job.op)}>
-                      {active(job) ? text.jobLink : jobsText.viewResult}
-                    </a>
-                    {#if problem}<a class="job-button" href="#jobs">{text.jobLink}</a>{/if}
-                  </div>
-                {/if}
-              </article>
-            {/each}
-          </div>
-        </section>
-      {/each}
-    {/if}
-  {/if}
+  <section class="job-section state-example" aria-label="Loading example">
+    <p>Adding a file, while WGS Extract reads it</p>
+    <StateLoading example label="Reading the header of example.bam…" />
+  </section>
 
-  <section class="job-section job-muted" aria-labelledby="unrecorded-states">
-    <h2 id="unrecorded-states">{text.notRecorded}</h2>
-    <p>{text.boundaries}</p>
+  <section class="job-section" aria-labelledby="gallery-problems">
+    <h2 id="gallery-problems">Problems</h2>
+    <div class="problem-examples">
+      {#each examples as entry (entry.context)}
+        <div class="state-example">
+          <p>{entry.context}</p>
+          <StateNotice example kind={entry.kind} title={entry.title} recovering={entry.kind === "delayed"}>
+            {#snippet description()}
+              {entry.description}
+              {#if "code" in entry}<code>{entry.code}</code>{/if}
+            {/snippet}
+            {#snippet icon()}
+              {#if "icon" in entry}<entry.icon size={19} />
+              {:else if entry.kind === "delayed"}<WifiOff size={19} />
+              {:else}<TriangleAlert size={19} />{/if}
+            {/snippet}
+            {#snippet actions()}
+              {#if "href" in entry}<a class="job-button" href={entry.href}>{entry.action}</a>
+              {:else if "action" in entry}<button class="job-button" type="button" disabled>{entry.action}</button>{/if}
+            {/snippet}
+          </StateNotice>
+        </div>
+      {/each}
+      <div class="state-example">
+        <p>Jobs, when an operation stops and the server supports resuming it</p>
+        <StateNotice example kind="interrupted" title="Realignment interrupted">
+          {#snippet description()}A supported workflow can reuse steps whose inputs and outputs still match.{/snippet}
+          {#snippet actions()}<a class="job-button" href="#jobs">Review jobs</a>{/snippet}
+        </StateNotice>
+      </div>
+      <div class="state-example">
+        <p>Search, when no Library items match</p>
+        <StateEmpty title="No matching files or people" description="Try a different name or part of the filename." />
+      </div>
+    </div>
   </section>
 </div>
 
 <style>
-  .state-record {
-    display: flex;
-    flex-wrap: wrap;
-    align-items: center;
-    gap: 8px 14px;
-    padding: 10px 12px;
-  }
-  .state-record + .state-record { border-top: 1px solid var(--c-border); }
-  .state-record[data-tone="failed"] { background: var(--c-danger-soft); }
-  .state-record[data-tone="interrupted"] { background: var(--c-warn-soft); }
-  .job-sheet { overflow: clip; }
-  h3 { margin: 0; font-weight: 650; }
-  .state-record p { margin: 4px 0 0; }
-  .state-details { font-variant-numeric: tabular-nums; }
-  .state-loading { padding: 12px; }
-  .state-loading span {
-    display: block;
-    width: 54%;
-    height: 8px;
-    margin-top: 10px;
-    border-radius: var(--r-pill);
-    background: var(--c-surface-3);
-  }
-  .state-loading span:last-child { width: 34%; }
+  .state-example { display: grid; gap: 8px; }
+  .state-example > p { margin: 0; color: var(--c-text-3); font-size: var(--fs-sm); }
+  .problem-examples { display: grid; gap: 20px; margin-block-start: 20px; }
 </style>

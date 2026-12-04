@@ -2,12 +2,14 @@ import { createHmac } from "node:crypto";
 import { lstat, realpath } from "node:fs/promises";
 import path from "node:path";
 import type { IncomingMessage, ServerResponse } from "node:http";
+import { displayWorkspacePath } from "../../../../shared/workspace-paths.js";
 import { errnoCode, HttpError } from "../errors.js";
 import { json } from "../http.js";
 import { isNumericLoopback } from "../local-job-server-url.js";
 import { hasLoopbackRequestHost } from "../request-guard.js";
 import { revealResultPath } from "../result-paths.js";
 import { matchesRecordedMtime, recordedTime } from "../saved-file-mtime.js";
+import { usersWorkspaceFor } from "../users-workspace.js";
 import type { RequestHandlerContext } from "./context.js";
 
 export type FileRecord = {
@@ -129,15 +131,23 @@ export async function serveNextJobResult(
         return json(response, { ok: true });
     }
     const files = [];
+    const folders = [];
     for (const [outputIndex, output] of outputs.entries()) {
         if (!localAbsolute(output.path)) continue;
         signal.throwIfAborted();
+        const checked = await checkFile(output, roots);
+        if (checked.state === "available") folders.push(path.dirname(checked.resolved));
         files.push({
-            receipt: receiptFor(context, id, output), outputIndex, name: path.basename(output.path), state: (await checkFile(output, roots)).state,
+            receipt: receiptFor(context, id, output), outputIndex, name: path.basename(output.path), state: checked.state,
             size_bytes: output.size_bytes, role: output.role, kind: output.kind, label: output.label, format: output.metrics?.format,
         });
     }
+    const folder = folders[0];
+    const commonFolder = folder && folders.length === outputs.length &&
+        folders.every((candidate) => path.relative(folder, candidate) === "")
+        ? displayWorkspacePath(folder, { users: usersWorkspaceFor(context.bundleRoot), bundle: context.bundleRoot })
+        : undefined;
     const inputs = job.op === "microarray" ? job.result.inputs?.filter(({ role }) => role === "input") ?? [] : [];
     const source = inputs.length === 1 && inputs[0] ? await checkFile(inputs[0], roots, true) : undefined;
-    return json(response, { files, source: source?.state === "available" ? source.resolved : undefined });
+    return json(response, { files, commonFolder, source: source?.state === "available" ? source.resolved : undefined });
 }

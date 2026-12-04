@@ -1,18 +1,20 @@
 <script lang="ts">
-  import { Download, ListTodo } from "@lucide/svelte";
   import { tick } from "svelte";
-  import { active, fraction, type Job, type JobsApi, type Progress } from "./api.ts";
+  import StateNotice from "../components/StateNotice.svelte";
+  import Status from "../components/Status.svelte";
+  import { fraction, type Job, type JobsApi, type Progress } from "./api.ts";
   import AlternateOutput from "./AlternateOutput.svelte";
   import { numberReported, recoveryLink, type Step } from "./details.ts";
   import { bytes, duration, jobHref, percent, time } from "./format.ts";
   import JobLog from "./JobLog.svelte";
+  import JobIdentity from "./JobIdentity.svelte";
   import { canRedirect } from "./recovery.ts";
   import StepTimeline from "./StepTimeline.svelte";
   import type { JobsStore } from "./store.svelte.ts";
   import { jobsText as text, statusLabel } from "./text.ts";
 
-  let { job, title, progress, steps, api, store, locked, rerunLocked, stale, demo, stop, rerun, refresh }: {
-    job: Job; title: string; progress?: Progress; steps: readonly Step[]; api: JobsApi;
+  let { job, person, title, progress, steps, api, store, locked, rerunLocked, stale, demo, stop, rerun, refresh }: {
+    job: Job; person?: string; title: string; progress?: Progress; steps: readonly Step[]; api: JobsApi;
     store: JobsStore; locked: boolean; rerunLocked: boolean; stale: boolean; demo: boolean;
     stop: () => void; rerun: (resume: boolean) => void; refresh: () => void;
   } = $props();
@@ -28,11 +30,9 @@
   const canResume = $derived(job.status === "interrupted" && job.supports_step_resume);
   const download = $derived(job.lane === "download");
   const recovery = $derived(recoveryLink(job.error?.code, job.error?.repair_op));
-  const queueReasons = new Map([
-    ["analysis_slot", "Waiting for an analysis slot."],
-    ["download_slot", "Waiting for a download slot."],
-    ["output_folder", "Waiting for another job to release its output folder."],
-  ]);
+  const measuredJob = $derived(progress?.fraction_scope === "job" ? value : undefined);
+  const measuredStep = $derived(!download && steps.some((step) => step.name === progress?.step && step.status === "running") &&
+    progress?.fraction_scope === "step" ? value : undefined);
 
   async function closeAlternate() {
     alternate = false;
@@ -50,65 +50,58 @@
 
 <article class="job-card" aria-label={title}>
   <div class="job-row">
-    {#if download}<Download size={17} aria-hidden="true" />
-    {:else}<ListTodo size={17} aria-hidden="true" />{/if}
+    <JobIdentity {person} {download} />
     <strong class="job-grow">{title}</strong>
-    <span class="job-status" data-status={job.status}>
-      <span class="job-dot" aria-hidden="true"></span>
-      {job.cancel_requested && running ? text.stopping : statusLabel[job.status]}
+    <span class="job-muted">
+      <Status tone={stale && running ? "neutral" : running ? "being_made" : job.status === "failed" ? "failed" : "needs_fix"}>
+        {#if job.cancel_requested && running}{text.stopping}
+        {:else if stale && running}Last reported running
+        {:else if measuredJob !== undefined}
+          {running ? percent(measuredJob) : `${statusLabel[job.status]} at ${percent(measuredJob)}`}
+        {:else}{statusLabel[job.status]}{/if}
+        {#if running && !stale && numberReported(progress?.eta_s)}
+          · {text.estimate(duration(progress.eta_s), progress.fraction_scope === "job")}
+        {/if}
+      </Status>
     </span>
   </div>
-  {#if steps.length}
-    <StepTimeline {steps} {title} />
-  {:else if running && !download}
-    <p class="job-muted">{text.stepsUnknown}</p>
+  {#if steps.length && !download}
+    <StepTimeline {steps} {title} activeStep={running ? progress?.step : undefined} value={measuredStep}
+      showTrack={steps.length > 1 || !running || measuredStep !== undefined} />
   {/if}
   {#if running}
     <div class="job-progress">
-      <div class="job-row job-muted">
-        <span class="job-grow">{progress?.step ?? progress?.stage ?? text.working}</span>
-        {#if value !== undefined}
-          <span>{progress?.fraction_scope === "job" ? percent(value) : text.stepPercent(percent(value))}</span>
+      {#if measuredStep === undefined}
+        {#if !steps.length || download}
+          <div class="job-row job-muted">
+            <span class="job-grow">{progress?.step ?? progress?.stage ?? text.working}</span>
+            {#if value !== undefined && progress?.fraction_scope !== "job"}<span>{text.stepPercent(percent(value))}</span>{/if}
+          </div>
         {/if}
-      </div>
-      <progress aria-label={text.progressFor(title)} max="1" {value}></progress>
-      <p class="job-muted">
+        <progress aria-label={text.progressFor(title)} max="1" {value}></progress>
+      {/if}
+      <div class="job-row job-muted progress-facts">
         {#if numberReported(progress?.bytes_done)}
-          {text.transferred(bytes(progress.bytes_done), progress.bytes_total === undefined ? undefined : bytes(progress.bytes_total))}
-        {:else if progress?.stage !== "start"}{progress?.message ?? ""}{/if}
-      </p>
-      <p class="job-muted">
-        {#if !stale && numberReported(progress?.eta_s)}
-          {text.estimate(duration(progress.eta_s), progress.fraction_scope === "job")}
-        {:else}
-          {text.etaUnknown}
-        {/if}
-        {#if job.started} <span>{text.started(time(job.started))}</span>{/if}
-      </p>
+          <span>{text.transferred(bytes(progress.bytes_done), progress.bytes_total === undefined ? undefined : bytes(progress.bytes_total))}</span>
+        {:else if progress?.stage !== "start" && progress?.message}<span>{progress.message}</span>{/if}
+        {#if !numberReported(progress?.eta_s) || stale}<span>{text.etaUnknown}</span>{/if}
+        {#if job.started}<span>{text.started(time(job.started))}</span>{/if}
+      </div>
     </div>
     <JobLog id={job.id} {api} />
-  {:else if job.status === "queued"}
-    <p class="job-muted">{!stale && job.queue?.reason ? queueReasons.get(job.queue.reason) ?? text.queueReasonUnknown : text.queueReasonUnknown}</p>
-    <p class="job-muted">
-      {!stale && numberReported(job.queue?.position, 1) && Number.isInteger(job.queue.position)
-        ? text.queuePosition(job.queue.position) : text.queuePositionUnknown}
-      · {!stale && numberReported(job.queue?.eta_s) ? text.queueEta(duration(job.queue.eta_s)) : text.queueEtaUnknown}
-    </p>
-  {:else if job.error}
-    <p class="job-muted">{job.error.message ?? text.unknownDiagnostic} {#if job.error.code}<code>{job.error.code}</code>{/if}</p>
-    <JobLog id={job.id} {api} />
-  {/if}
-  {#if !active(job)}
-    <div class="job-row job-muted">
-      {#if job.finished}<time datetime={job.finished}>{time(job.finished, true)}</time>{/if}
-      {#if job.output_count}<span>{text.outputCount(job.output_count)}</span>{/if}
-      {#if job.warning_count}<span class="job-warning">{text.warningCount(job.warning_count)}</span>{/if}
-    </div>
-  {/if}
-  <div class="job-row">
-    {#if active(job)}
+    <div class="job-row job-card-actions">
       <button type="button" class="job-button job-danger" disabled={locked || !!job.cancel_requested} onclick={stop}>{text.stop}</button>
-    {:else}
+    </div>
+  {:else}
+    <StateNotice inline kind={job.status === "interrupted" ? "interrupted" : "failed"}
+      title={job.error?.message ?? text.unknownDiagnostic}>
+      {#snippet description()}
+        {#if job.error?.code}<code>{job.error.code}</code>{job.finished ? " · " : ""}{/if}
+        {#if job.finished}<time datetime={job.finished}>{time(job.finished, true)}</time>{/if}
+      {/snippet}
+    </StateNotice>
+    <JobLog id={job.id} {api} />
+    <div class="job-row job-card-actions">
       <a class="job-button" href={jobHref(job.id)}>{text.viewResult}</a>
       {#if recovery}<a class="job-button" href={recovery.href}>{recovery.label}</a>{/if}
       {#if !demo && canRedirect(job)}
@@ -139,9 +132,14 @@
         <button type="button" class="job-button" bind:this={rerunAction} disabled={rerunLocked || alternateStarted} onclick={() => rerun(false)}>{text.startOver}</button>
         {#if canResume}<span class="job-muted">{text.resumeHelp}</span>{/if}
       {/if}
-    {/if}
-  </div>
+    </div>
+  {/if}
   {#if alternateOpen}
     <AlternateOutput {job} {api} {store} locked={locked || !!rerunState} close={closeAlternate} submitted={refresh} />
   {/if}
 </article>
+
+<style>
+  .progress-facts { margin-top: 7px; }
+  .job-card-actions { padding-top: 9px; border-top: 1px solid var(--c-border); }
+</style>

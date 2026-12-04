@@ -47,7 +47,7 @@
   cursor: not-allowed;
 }
 
-:is(.sheet, .utility-sheet, .job-sheet, .job-empty) {
+:is(.sheet, .utility-sheet, .job-sheet) {
   border: 1px solid var(--c-border);
   border-radius: var(--v2-r-lg);
   background: var(--c-surface);
@@ -62,6 +62,18 @@
   padding: var(--sp-3) var(--sp-4);
 }
 .sheet-row-main { flex: 1; min-width: 0; }
+.state-spinner {
+  display: inline-block;
+  flex: none;
+  width: 13px;
+  height: 13px;
+  border: 2px solid var(--c-border-strong);
+  border-top-color: var(--v2-cyan);
+  border-radius: 50%;
+  animation: state-spin .9s linear infinite;
+}
+@keyframes state-spin { to { transform: rotate(1turn); } }
+@media (prefers-reduced-motion: reduce) { .state-spinner { animation: none; } }
 .table-scroll { overflow-x: auto; }
 .data-table { width: 100%; border-collapse: collapse; text-align: start; font-size: var(--fs-sm); }
 .data-table :is(th, td) { padding: 8px 12px; text-align: start; vertical-align: middle; }

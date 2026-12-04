@@ -1,34 +1,47 @@
 <script lang="ts">
   import { tick } from "svelte";
-  import { WifiOff } from "@lucide/svelte";
-  import type { Person } from "../library.ts";
-  import { groupJobs, jobMayHaveStarted, JobRequestError, type Job, type JobsApi } from "./api.ts";
+  import { SvelteSet } from "svelte/reactivity";
+  import { ChevronRight } from "@lucide/svelte";
+  import StateEmpty from "../components/StateEmpty.svelte";
+  import StateLoading from "../components/StateLoading.svelte";
+  import StateNotice from "../components/StateNotice.svelte";
+  import type { GenomeFile, Person } from "../library.ts";
+  import { groupJobs, jobMayHaveStarted, JobRequestError, userJobs, type Job, type JobsApi } from "./api.ts";
   import { jobPeople, jobTitle, recoveryLink } from "./details.ts";
   import type { DownloadConsent as Consent } from "./consent.ts";
   import DownloadConsent from "./DownloadConsent.svelte";
-  import { time } from "./format.ts";
+  import { jobHref, time } from "./format.ts";
   import JobCard from "./JobCard.svelte";
+  import JobIdentity from "./JobIdentity.svelte";
+  import QueueCard from "./QueueCard.svelte";
   import { statesText } from "./states.ts";
   import type { JobsStore } from "./store.svelte.ts";
-  import { jobsText as text } from "./text.ts";
+  import { jobsText as text, statusLabel } from "./text.ts";
 
-  let { store, api, people, demo }: { store: JobsStore; api: JobsApi; people: Person[]; demo: boolean } = $props();
-  const listed = $derived([...store.jobs.values()]);
+  let { store, api, people, inventory, demo }: {
+    store: JobsStore; api: JobsApi; people: Person[]; inventory: GenomeFile[]; demo: boolean;
+  } = $props();
+  const listed = $derived(userJobs(store.jobs.values()));
   const groups = $derived(groupJobs(listed));
-  const owners = $derived(jobPeople(people));
+  const owners = $derived(jobPeople(people, inventory));
   const sections = $derived([
     { title: text.running, jobs: groups.running, empty: text.nothingRunning },
     { title: text.queued, jobs: groups.queued, empty: text.nothingQueued },
     { title: text.downloads, jobs: groups.downloads, empty: text.noDownloads, note: text.downloadsHelp },
     { title: text.attention, jobs: groups.attention, empty: text.nothingStopped },
-    { title: text.history, jobs: groups.history, empty: text.noHistory, note: text.historyHelp },
   ]);
+  const historyPreviewSize = 5;
+  let showHistory = $state(false);
+  const openedRecovery = new SvelteSet<string>();
+  const history = $derived(showHistory ? groups.history : groups.history.slice(0, historyPreviewSize));
+  const retries = $derived(new Map(listed.flatMap((job) => job.rerun_of ? [[job.rerun_of, job.id] as const] : [])));
   const statusOnly = $derived(!demo && listed.length > 0 && listed.every((job) => job.output_count === undefined));
   let message = $state("");
   let actionFailed = $state(false);
   let actionCode = $state<string>();
   const actionLink = $derived(recoveryLink(actionCode));
   let busy = $state(false);
+  let reconnecting = $state(false);
   let target = $state<Job>();
   let download = $state<{ job: Job; details: Consent }>();
   let confirmation: HTMLDialogElement;
@@ -96,56 +109,66 @@
   function titleFor(job: Job) {
     return jobTitle(job, owners.get(job.id));
   }
+
+  async function reconnect() {
+    reconnecting = true;
+    try { await store.connect(); }
+    finally { reconnecting = false; }
+  }
 </script>
+
+{#snippet workCard(job: Job)}
+  <JobCard {job} person={owners.get(job.id)} title={titleFor(job)} progress={store.progress(job)} steps={store.steps(job)} {api} {demo} {store}
+    stale={store.disconnected} locked={busy || store.disconnected} rerunLocked={busy || store.disconnected || statusOnly}
+    refresh={() => void store.refresh()} stop={() => void askStop(job)}
+    rerun={(resume) => void act(() => api.rerun(job.id, resume), text.queuedNew, job)} />
+{/snippet}
 
 <div class="jobs-page">
   <header class="heading">
     <div>
       <h1>{text.jobs}</h1>
-      <p>{text.intro} {text.stopHelp}</p>
+      <p>{text.intro} Use <strong>{text.stop}</strong> and confirm if you want it to stop.</p>
     </div>
-    <a class="job-button review-states" href="#states">{statesText.link}</a>
   </header>
   {#if store.loading}
-    <p role="status">{text.loading}</p>
+    <StateLoading label={text.loading} />
   {:else}
     {#if store.disconnected}
-      <div class="job-notice" role="status">
-        <WifiOff size={17} aria-hidden="true" />
-        <div>
-          <strong>{store.updated ? text.disconnected : text.unavailable}</strong>
-          {#if store.updated}<p>{text.staleAt(time(store.updated))}</p>{/if}
-        </div>
-        <button type="button" class="job-button" onclick={store.connect}>{text.retry}</button>
-      </div>
+      <StateNotice kind="delayed" title={store.updated ? text.disconnected : text.unavailable} recovering={reconnecting}>
+        {#snippet description()}
+          {#if store.updated}{text.staleAt(time(store.updated))}{/if}
+          {#if reconnecting} Reconnecting…{/if}
+        {/snippet}
+        {#snippet actions()}
+          <button type="button" class="job-button" disabled={reconnecting} onclick={reconnect}>{text.retry}</button>
+        {/snippet}
+      </StateNotice>
     {:else if statusOnly}
       <p class="job-notice" role="status">{text.oldServer}</p>
     {/if}
     {#if message}
-      <p class="job-notice" role={actionFailed ? "alert" : "status"}>
-        {message}
-        {#if actionLink}<a class="job-button" href={actionLink.href}>{actionLink.label}</a>{/if}
-      </p>
+      <StateNotice kind={actionFailed ? "failed" : "info"} title={message}>
+        {#snippet actions()}{#if actionLink}<a class="job-button" href={actionLink.href}>{actionLink.label}</a>{/if}{/snippet}
+      </StateNotice>
     {/if}
     {#if !store.disconnected || store.updated}
       {#if !listed.length}
-        <div class="job-empty">
-          <h2>{text.empty}</h2>
-          <p>{text.emptyHelp}</p>
-        </div>
+        <StateEmpty title={text.empty} description={text.emptyHelp} />
       {:else}
         {#each sections as section (section.title)}
           <section class="job-section" aria-label={section.title}>
             <h2>{section.title}</h2>
             {#if section.note}<p class="job-muted">{section.note}</p>{/if}
             {#if section.jobs?.length}
-              <div class="job-sheet">
+              <div class="sheet sheet-rows">
                 {#each section.jobs as job (job.id)}
-                  <JobCard {job} title={titleFor(job)} progress={store.progress(job)} steps={store.steps(job)} {api} {demo} {store}
-                    stale={store.disconnected} locked={busy || store.disconnected}
-                    rerunLocked={busy || store.disconnected || statusOnly}
-                    refresh={() => void store.refresh()} stop={() => void askStop(job)}
-                    rerun={(resume) => void act(() => api.rerun(job.id, resume), text.queuedNew, job)} />
+                  {#if job.status === "queued"}
+                    <QueueCard {job} person={owners.get(job.id)} title={titleFor(job)} stale={store.disconnected}
+                      locked={busy || store.disconnected} stop={() => void askStop(job)} />
+                  {:else}
+                    {@render workCard(job)}
+                  {/if}
                 {/each}
               </div>
             {:else if section.empty}
@@ -153,9 +176,52 @@
             {/if}
           </section>
         {/each}
+        <section class="job-section" aria-label={text.history}>
+          <h2>{text.history}</h2>
+          <p class="job-muted">{text.historyHelp}</p>
+          {#if groups.history.length}
+            <ul id="job-history-list" class="sheet sheet-rows job-list">
+              {#each history as job (job.id)}
+                {@const retry = retries.get(job.id)}
+                <li class="sheet-row">
+                  <JobIdentity person={owners.get(job.id)} download={job.lane === "download"} />
+                  <div class="sheet-row-main">
+                    <strong>{titleFor(job)}</strong>
+                    <div class="job-muted">
+                      {statusLabel[job.status]}{job.output_count ? ` · ${text.outputCount(job.output_count)}` : ""}
+                      {job.warning_count ? ` · ${text.warningCount(job.warning_count)}` : ""}
+                    </div>
+                    {#if job.error?.message && !openedRecovery.has(job.id)}
+                      <p class="job-muted history-diagnostic">{job.error.message}</p>
+                    {/if}
+                  </div>
+                  {#if retry}<a class="job-button" href={jobHref(retry)}>View new job</a>{/if}
+                  {#if job.finished}<time class="job-muted" datetime={job.finished}>{time(job.finished, true)}</time>{/if}
+                  <a class="history-link" href={jobHref(job.id)} aria-label={`${text.viewResult}: ${titleFor(job)}`} title={text.viewResult}><ChevronRight size={17} aria-hidden="true" /></a>
+                  {#if job.status === "failed" || job.status === "interrupted"}
+                    <details class="history-recovery" open={openedRecovery.has(job.id)} ontoggle={(event) => {
+                      if (event.currentTarget.open) openedRecovery.add(job.id);
+                      else openedRecovery.delete(job.id);
+                    }}>
+                      <summary>Recovery options</summary>
+                      {#if openedRecovery.has(job.id)}{@render workCard(job)}{/if}
+                    </details>
+                  {/if}
+                </li>
+              {/each}
+            </ul>
+            {#if groups.history.length > historyPreviewSize}
+              <button type="button" class="job-button history-more" aria-controls="job-history-list" aria-expanded={showHistory}
+                onclick={() => { showHistory = !showHistory; }}>
+                {showHistory ? "Show fewer jobs" : `Show ${groups.history.length - historyPreviewSize} older jobs`}
+              </button>
+            {/if}
+          {:else}<p class="job-muted">{text.noHistory}</p>{/if}
+        </section>
       {/if}
     {/if}
   {/if}
+  <footer class="job-section job-muted"><a href="#states">{statesText.link}</a></footer>
 </div>
 
 <dialog class="job-dialog" aria-labelledby="job-stop-title" bind:this={confirmation} onclose={() => { target = undefined; }}>
@@ -172,5 +238,12 @@
 {/if}
 
 <style>
-  .review-states { white-space: nowrap; }
+  .job-list li { flex-wrap: wrap; padding: 10px 16px; }
+  .job-list .sheet-row-main { flex-basis: 12rem; }
+  .history-link { display: grid; place-items: center; padding: 5px; border-radius: var(--v2-r); color: var(--c-text-2); }
+  .history-link:hover { background: var(--c-surface-2); }
+  .history-more { margin-top: 10px; }
+  .history-recovery { flex-basis: 100%; color: var(--c-text-2); font-size: var(--fs-sm); }
+  .history-recovery summary { cursor: pointer; }
+  .history-diagnostic { margin: 3px 0 0; }
 </style>

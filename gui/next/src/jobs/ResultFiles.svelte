@@ -1,5 +1,6 @@
 <script lang="ts">
   import { FolderOpen } from "@lucide/svelte";
+  import StateNotice from "../components/StateNotice.svelte";
   import { exportDestination } from "../guided/export-destinations.ts";
   import ViewerButton from "../routes/access/ViewerButton.svelte";
   import { viewerFormat, type OpenViewer } from "../routes/access/viewer.ts";
@@ -13,6 +14,8 @@
   } = $props();
   const recorded = $derived((job.result?.outputs ?? []).map(listedFile));
   let checked = $state<SavedOutput[]>();
+  let commonFolder = $state<string>();
+  const folderFile = $derived(commonFolder ? checked?.find((file) => file.state === "available" && file.receipt) : undefined);
   const files = $derived(checked ?? recorded);
   const guides = $derived(job.op === "microarray" && job.status === "succeeded"
     ? files.flatMap((file) => {
@@ -33,11 +36,13 @@
     if (revision < 0 || demo || (recorded.length === 0 && job.op !== "microarray")) return;
     const controller = scope = new AbortController();
     checked = undefined;
+    commonFolder = undefined;
     source = undefined;
     problem = "";
     void api.outputs(target, controller.signal).then((value) => {
       if (!controller.signal.aborted) {
         checked = value.files;
+        commonFolder = value.commonFolder;
         source = value.source;
       }
     }).catch((failure: unknown) => {
@@ -60,43 +65,52 @@
 </script>
 
 <section class="job-section" aria-labelledby="result-files-heading">
-  <h2 id="result-files-heading">{text.files}</h2>
+  <div class="section-head">
+    <h2 id="result-files-heading">{text.files}</h2>
+    {#if folderFile}
+      <button type="button" class="ui-button" data-size="small" data-kind="primary" disabled={revealing !== undefined}
+        onclick={() => reveal(folderFile)}><FolderOpen size={15} aria-hidden="true" /> Show in folder</button>
+    {/if}
+  </div>
   {#if files.length}
     <ul class="sheet sheet-rows job-list">
       {#each files as file (file)}
         {@const guide = job.op === "microarray" && exportDestination(file)}
         <li class="sheet-row result-file">
-          <div class="sheet-row-main">
-            <samp>{file.name}</samp>
-            {#if guide || file.label || file.kind}
-              <div class="job-muted">{guide ? guide.format : file.label ?? file.kind}</div>
-            {/if}
-          </div>
-          {#if typeof file.size_bytes === "number"}<span class="job-muted">{bytes(file.size_bytes)}</span>{/if}
+          <samp class="sheet-row-main">{file.name}</samp>
+          <span class="job-muted">
+            {#if guide || file.label || file.kind}<strong>{guide ? guide.format : file.label ?? file.kind}</strong>{/if}
+            {#if typeof file.size_bytes === "number"}{guide || file.label || file.kind ? " · " : ""}{bytes(file.size_bytes)}{/if}
+          </span>
           {#if openViewer && file.outputIndex !== undefined && file.state !== "not_saved" && viewerFormat(file.name)}
             <ViewerButton entry={{ source: "result", jobId: job.id, outputIndex: file.outputIndex, name: file.name }} open={openViewer} />
           {/if}
-          {#if file.state === "available"}
+          {#if !folderFile && file.state === "available" && file.receipt}
             <button type="button" class="job-button" disabled={revealing !== undefined} onclick={() => reveal(file)}
               aria-label={`Show ${file.name} in folder`}><FolderOpen size={15} aria-hidden="true" /> Show in folder</button>
-          {:else if file.state}
+          {:else if file.state && file.state !== "available"}
             <span class="job-muted">{unavailable[file.state]}</span>
           {/if}
         </li>
       {/each}
     </ul>
+    {#if folderFile}<p class="job-muted folder-path"><samp>{commonFolder}</samp></p>{/if}
     {#if !demo && !checked && !problem}<p class="job-muted" role="status">Checking saved files…</p>{/if}
-    {#if problem || actionError}
-      <p role="alert">{problem || actionError}</p>
-      <button type="button" class="job-button" onclick={() => { actionError = ""; revision++; }}>Refresh files</button>
-    {/if}
   {:else}
     <p class="job-muted">{text.noFiles}</p>
+  {/if}
+  {#if problem || actionError}
+    <StateNotice kind="failed" title={problem || actionError}>
+      {#snippet actions()}
+        <button type="button" class="job-button" onclick={() => { actionError = ""; revision++; }}>Refresh files</button>
+      {/snippet}
+    </StateNotice>
   {/if}
   {#if guides.length}
     <details class="file-explainer job-log">
       <summary>What are these files?</summary>
-      <p>The DNA-test exports are marker tables, not whole genomes. A matching layout does not guarantee a site accepts the file or can find matches.</p>
+      <p>These are tables of genetic markers, not copies of a whole genome. The CombinedKit brings different chip marker lists together. Sites decide which layouts they accept, and uncalled markers or limited overlap can affect matches.</p>
+      <p><a href="#learn/files">DNA-test exports and their limits</a></p>
     </details>
   {/if}
 </section>
@@ -108,23 +122,35 @@
       {#each guides as { file, guide } (file)}
         <li>
           <h3>{guide.name}</h3>
-          <p>File: <samp>{file.name}</samp></p>
-          <ol>{#each guide.steps as step (step)}<li>{step}</li>{/each}</ol>
+          {#if guide.steps}
+            <p>File: <samp>{file.name}</samp></p>
+            <ol>{#each guide.steps as step (step)}<li>{step}</li>{/each}</ol>
+          {:else}
+            <ol>
+              <li>Sign in at gedmatch.com and review the privacy terms and kit visibility choices.</li>
+              <li>In the DNA upload area, choose the <strong>generic upload</strong> option.</li>
+              <li>If the site still accepts the format, select <samp>{file.name}</samp> as saved. Don’t unzip it.</li>
+            </ol>
+          {/if}
         </li>
       {/each}
     </ul>
-    <p class="job-muted privacy">These are instructions only. Sharing a file with another service discloses genotypes to that service; read its privacy terms first.</p>
+    <p class="job-muted privacy">Uploading shares genotypes with that site. Read its privacy terms first. WGS Extract doesn’t upload these files.</p>
   </section>
 {/if}
 
 <style>
-  .result-file { flex-wrap: wrap; }
-  .job-button { gap: 5px; }
-  .file-explainer { padding-top: 9px; margin-top: 10px; border-top: 1px solid var(--c-border); }
+  .section-head { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: 8px; margin-bottom: 10px; }
+  .section-head h2 { margin: 0; }
+  .result-file { flex-wrap: wrap; padding: 14px 16px; }
+  .result-file samp, .guides samp { font-size: .92em; }
+  .result-file strong { color: var(--c-text); }
+  .folder-path { margin-block: 8px; }
+  .file-explainer { margin-top: 10px; }
   p, .guides ol { margin: 6px 0 0; }
   .guides h3 { margin: 0; font-size: inherit; }
-  .guides > li { padding: 12px 14px; }
+  .guides > li { padding: 16px; }
   .guides ol { padding-inline-start: 1.4em; }
-  .guides ol li { padding: 0; margin-top: 4px; }
-  .job-section .privacy { margin-top: 8px; }
+  .guides ol li { padding: 0; margin-top: 7px; }
+  .job-section .privacy { margin-top: 8px; max-width: none; }
 </style>

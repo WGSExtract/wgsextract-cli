@@ -79,7 +79,6 @@ export const text = {
   fileCount: (count: number) => `${count} ${count === 1 ? "file" : "files"}`,
   libraryHelp: "They stay where they are on your disks; nothing is copied or uploaded.",
   loading: "Loading library…",
-  noLibrary: "No genome files yet",
   failed: "Couldn’t load the library.",
   retry: "Try again",
   allPeople: "Show everyone",

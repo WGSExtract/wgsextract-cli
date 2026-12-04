@@ -1,10 +1,15 @@
 <script lang="ts">
   import { tick } from "svelte";
+  import StateEmpty from "../components/StateEmpty.svelte";
+  import StateLoading from "../components/StateLoading.svelte";
+  import StateNotice from "../components/StateNotice.svelte";
   import { active, jobMayHaveStarted, JobRequestError, type Job, type JobsApi } from "./api.ts";
   import { jobHref, time } from "./format.ts";
   import JobLog from "./JobLog.svelte";
   import ResultFiles from "./ResultFiles.svelte";
+  import ResultOutcome from "./ResultOutcome.svelte";
   import ResultProvenance from "./ResultProvenance.svelte";
+  import StepTimeline from "./StepTimeline.svelte";
   import { resultPerson, resultTitle } from "./result-details.ts";
   import { recoveryLink, toolHref } from "./details.ts";
   import type { JobsStore } from "./store.svelte.ts";
@@ -23,7 +28,6 @@
   let job = $state<Job>();
   let error = $state<"missing" | "other">();
   let request: AbortController | undefined;
-  const diagnostic = $derived(job?.result?.error ?? job?.error);
   let source = $state<string>();
   const person = $derived(job ? resultPerson(job, people, inventory, source) : undefined);
   const exportRun = $derived(job?.op === "microarray");
@@ -31,7 +35,7 @@
     : job && toolHref(job.op));
   const savedReader = $derived(!__WGSE_REAL_PREVIEW__ && job?.status === "succeeded" && job.result
     ? readerHref(job.op, job.id) : undefined);
-  const personHref = $derived(person && `#person/${encodeURIComponent(person.id)}`);
+  const outputCount = $derived(job?.result?.outputs?.length ?? 0);
   const rerunState = $derived(store.rerunState(id));
   const alternatePending = $derived(store.alternateAttempts.has(id));
   let rerunButton = $state<HTMLButtonElement>();
@@ -105,20 +109,27 @@
     <div>
       <h1>{job ? resultTitle(job, person) : text.result}</h1>
       {#if job}
-        <p>{statusLabel[job.status]}{job.finished ? ` · ${time(job.finished, true)}` : ""}
-          {#if exportRun && job.status === "succeeded"} · Saved locally{/if}</p>
-        {#if personHref}<a class="person-return" href={personHref}>Back to {person?.name}</a>{/if}
+        {#if exportRun && job.status === "succeeded" && outputCount}
+          <p>{outputCount === 1 ? "One DNA-test file saved locally." : `${outputCount} DNA-test files saved locally.`} See below which format each file uses and where it can be used.</p>
+        {:else}
+          <p>{statusLabel[job.status]}{job.finished ? ` · ${time(job.finished, true)}` : ""}</p>
+        {/if}
       {/if}
     </div>
   </header>
-  {#if error}
-    <p role="alert">{error === "missing" ? text.resultMissing : text.resultError}</p>
-    {#if error === "other"}<button type="button" class="job-button" onclick={() => load(id)}>{text.retry}</button>{/if}
+  {#if error === "missing"}
+    <StateEmpty title={text.resultMissing}>
+      {#snippet actions()}<a class="job-button" href="#jobs">Open Jobs</a>{/snippet}
+    </StateEmpty>
+  {:else if error}
+    <StateNotice kind="failed" title={text.resultError}>
+      {#snippet actions()}<button type="button" class="job-button" onclick={() => load(id)}>{text.retry}</button>{/snippet}
+    </StateNotice>
   {:else if !job}
-    <p role="status">{text.loading}</p>
+    <StateLoading label="Loading result…" />
   {:else}
     {#if active(job)}
-      <p class="job-muted" role="status">Results appear here when the job finishes.</p>
+      <StateNotice kind="info" title="Results appear here when the job finishes." />
     {:else if job.result}
       {#if savedReader}<p><a class="job-button" href={savedReader}>Open saved tool result</a></p>{/if}
       <ResultFiles {job} {api} {demo} {openViewer} bind:source />
@@ -138,11 +149,13 @@
     {:else}
       <p class="job-muted">{text.unavailableResult}</p>
     {/if}
-    <section class="job-section">
-      <h2>{text.outcome}</h2>
-      {#if diagnostic}<p>{diagnostic.message ?? text.unknownDiagnostic} {#if diagnostic.code}<code>{diagnostic.code}</code>{/if}</p>{/if}
-      {#if exportRun && typeof job.result?.metrics?.autosomal_called === "number"}
-        <p class="job-muted">Autosomal markers called: {job.result.metrics.autosomal_called.toLocaleString()}</p>
+    {#if !active(job)}<ResultOutcome {job} {source} {inventory} />{/if}
+    <section class="job-section result-details" aria-label="Details">
+      {#if store.steps(job).length && !active(job)}
+        <details class="job-log">
+          <summary>Reported steps</summary>
+          <StepTimeline steps={store.steps(job)} title={resultTitle(job, person)} />
+        </details>
       {/if}
       {#if job.result && !active(job)}<ResultProvenance {id} {api} />{/if}
       <JobLog {id} {api} />
@@ -170,13 +183,18 @@
           </div>
         {:else}<p role="status">{text.rerunWaiting}</p>{/if}
       {:else if alternatePending}<p role="status">Check the alternate output attempt in <a href="#jobs">Jobs</a> before running again.</p>
-      {:else if rerunError}<p role="alert">{rerunError} {#if recovery}<a href={recovery.href}>{recovery.label}</a>{/if}</p>{/if}
+      {:else if rerunError}
+        <StateNotice kind="failed" title={rerunError}>
+          {#snippet actions()}{#if recovery}<a class="job-button" href={recovery.href}>{recovery.label}</a>{/if}{/snippet}
+        </StateNotice>
+      {/if}
     {/if}
+    <footer class="job-muted result-footer"><samp>Job {job.id} · {job.op}</samp></footer>
   {/if}
 </div>
 {/if}
 
 <style>
-  .person-return { display: inline-block; margin-top: 5px; font-size: 13px; }
-  .result-actions { border-top: 1px solid var(--c-border); padding-top: 14px; }
+  .result-details { display: grid; gap: 8px; }
+  .result-footer { margin-block-start: 14px; }
 </style>

@@ -256,11 +256,25 @@ test("#1992: Next reveals only current files in a saved job's allowed output rec
 
   const endpoint = "/api/next/jobs/export/outputs";
   assert.equal((await fetch(`${baseURL}${endpoint}`)).status, 401);
-  const { files, source: verified } = await (await apiFetch(baseURL, endpoint)).json();
+  const { files, commonFolder, source: verified } = await (await apiFetch(baseURL, endpoint)).json();
   assert.deepEqual(files.map(({ name, state, outputIndex }) => [name, state, outputIndex]),
     [["export.txt", "available", 1], ["secret.txt", "denied", 2], ["not-saved.txt", "not_saved", 3]]);
   assert.equal(JSON.stringify(files).includes(root), false);
+  assert.equal(commonFolder, undefined);
   assert.equal(verified, source);
+  const sibling = path.join(root, "sibling.txt");
+  await writeFile(sibling, "sibling");
+  const otherFolder = path.join(root, "elsewhere");
+  await mkdir(otherFolder);
+  const otherFile = path.join(otherFolder, "other.txt");
+  await writeFile(otherFile, "other");
+  outputs.push({ path: sibling, exists: true }, { path: otherFile, exists: true });
+  const originalOutputs = outputs.splice(0, 4);
+  outputs.unshift(originalOutputs[1]);
+  assert.equal((await (await apiFetch(baseURL, endpoint)).json()).commonFolder, undefined);
+  outputs.pop();
+  assert.equal((await (await apiFetch(baseURL, endpoint)).json()).commonFolder, "{{bundleWorkspace}}/allowed");
+  outputs.splice(0, outputs.length, ...originalOutputs);
   await writeFile(source, "swap");
   await utimes(source, new Date("2026-01-01T10:00:01Z"), new Date("2026-01-01T10:00:01Z"));
   assert.equal((await (await apiFetch(baseURL, endpoint)).json()).source, undefined);
