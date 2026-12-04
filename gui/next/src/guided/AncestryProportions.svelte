@@ -46,12 +46,12 @@
       <!-- svelte-ignore a11y_no_noninteractive_tabindex (Keyboard users can scroll a wide proportions table.) -->
       <div class="table-scroll" tabindex="0" role="region" aria-label="Ancestry proportions table">
         <table class="data-table guided-proportions">
-          <thead><tr><th>Component</th><th class="share">Share</th><th>95% interval</th></tr></thead>
+          <thead><tr><th>Component</th><th class="num">Share</th><th>95% interval</th></tr></thead>
           <tbody>{#each rows as row, index (row.label)}
             {@const color = ancestryColour(index)}
             <tr>
               <th scope="row"><span class="ancestry-swatch" style:background={color}></span>{row.label}</th>
-              <td class="share">{percent.format(row.share)}</td>
+              <td class="num">{percent.format(row.share)}</td>
               <td>
                 {#if row.interval.length === 2}
                   {@const [lower, upper] = row.interval}

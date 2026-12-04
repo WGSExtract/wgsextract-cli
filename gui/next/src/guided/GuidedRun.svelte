@@ -79,7 +79,7 @@
 </script>
 
 <div class="guided-run">
-  <button class="primary" type="button" disabled={!params || locked || operation !== "ready" || !preflight.ready}
+  <button class="ui-button" data-kind="primary" type="button" disabled={!params || locked || operation !== "ready" || !preflight.ready}
     onclick={submit}>{run?.state === "pending" ? "Starting…" : terminal ? "Run again" : label}</button>
   {#if id}<a href={jobLink(id)}>View job</a>{/if}
   {#if job}<span role="status">{job.status}</span>{/if}

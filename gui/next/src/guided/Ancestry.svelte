@@ -78,11 +78,13 @@
 </script>
 
 <article class="guided guided-ancestry">
-  <header class="guided-head">
-    <h1>{person ? `Ancestry and lineage for ${person.name}` : "Ancestry and lineage"}</h1>
-    <p>{source === "kit"
-      ? "See how the DNA in this kit compares with reference populations."
-      : "Find direct paternal and maternal lines, and see how the genome compares with reference populations."}</p>
+  <header class="heading">
+    <div>
+      <h1>{person ? `Ancestry and lineage for ${person.name}` : "Ancestry and lineage"}</h1>
+      <p>{source === "kit"
+        ? "See how the DNA in this kit compares with reference populations."
+        : "Find direct paternal and maternal lines, and see how the genome compares with reference populations."}</p>
+    </div>
   </header>
   <section class="guided-section" aria-label="Source file">
     <SourceField person={sourcePerson} bind:input={() => input, chooseInput} {accepts}
@@ -98,16 +100,16 @@
           {#if genomeIssue}<bdi>{genome?.name}</bdi>: {genomeIssue}.{/if}</span>
       </div>
       {#if genome?.path && selectableFiles.includes(genome)}
-        <button type="button" class="guided-button" onclick={() => chooseInput(genome?.path ?? "")}>Use {genome.tag} for lineage</button>
+        <button type="button" class="ui-button" data-size="small" onclick={() => chooseInput(genome?.path ?? "")}>Use {genome.tag} for lineage</button>
       {:else if genome && person}
-        <a class="quiet" href={personHref(person.id)}>Review genome file</a>
+        <a class="ui-button" data-kind="quiet" href={personHref(person.id)}>Review genome file</a>
       {/if}
     </aside>
   {/if}
   {#if localPath(input) && source && installed}
     {#if lookup.state === "checking"}<p class="guided-note" role="status">Looking for saved results for this source…</p>
     {:else if lookup.state === "unavailable"}
-      <p class="guided-note">Saved results couldn’t be checked. <button class="guided-button" type="button" onclick={history.retry}>Check again</button></p>
+      <p class="guided-note">Saved results couldn’t be checked. <button class="ui-button" type="button" onclick={history.retry}>Check again</button></p>
     {/if}
   {/if}
 

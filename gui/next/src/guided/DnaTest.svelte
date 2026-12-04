@@ -120,9 +120,11 @@
 </script>
 
 <article class="guided guided-task">
-  <header class="guided-head">
-    <h1>{title}</h1>
-    <p>Make raw-data files in DNA-test formats. WGS Extract saves them locally; check each service’s rules before sharing.</p>
+  <header class="heading">
+    <div>
+      <h1>{title}</h1>
+      <p>Make raw-data files in DNA-test formats. WGS Extract saves them locally; check each service’s rules before sharing.</p>
+    </div>
   </header>
 
   <section aria-label="Source file">
@@ -210,12 +212,12 @@
         {/if}
       </section>
       {#if submission?.state === "submitted"}
-        <a class="primary" href={jobLink(submission.id)}>{submission.terminal === "succeeded" ? "View result" : "View job"}</a>
+        <a class="ui-button" data-kind="primary" href={jobLink(submission.id)}>{submission.terminal === "succeeded" ? "View result" : "View job"}</a>
         {#if submission.terminal}
-          <button type="button" onclick={() => submissions.delete(input.trim())}>Start a new export</button>
+          <button class="ui-button" data-kind="quiet" type="button" onclick={() => submissions.delete(input.trim())}>Start a new export</button>
         {/if}
       {:else}
-        <button class="primary" type="submit" disabled={!params || locked || available !== "ready" || !preflight.ready}>
+        <button class="ui-button" data-kind="primary" type="submit" disabled={!params || locked || available !== "ready" || !preflight.ready}>
           {submission?.state === "pending" ? "Starting…" : "Make the files"}
         </button>
       {/if}

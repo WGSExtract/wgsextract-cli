@@ -12,10 +12,10 @@
     <small role="status">Checking local inputs and disk space…</small>
   {:else if outcome?.state === "unavailable"}
     <small role="status">Offline estimate unavailable.</small>
-    <button class="guided-button" type="button" onclick={check.recheck}>Recheck estimate</button>
+    <button class="ui-button" data-size="small" type="button" onclick={check.recheck}>Recheck estimate</button>
   {:else if outcome?.state === "rejected"}
     <small role="alert">{outcome.message}</small>
-    <button class="guided-button" type="button" onclick={check.recheck}>Recheck estimate</button>
+    <button class="ui-button" data-size="small" type="button" onclick={check.recheck}>Recheck estimate</button>
   {:else if outcome?.state === "checked"}
     {@const estimate = outcome.estimate}
     {#if !compact}<EstimateSummary {check} />{/if}
@@ -30,7 +30,7 @@
         {/each}
       </ul>
     {/if}
-    <button class="guided-button" type="button" onclick={check.recheck}>Recheck estimate</button>
+    <button class="ui-button" data-size="small" type="button" onclick={check.recheck}>Recheck estimate</button>
   {/if}
 </div>
 

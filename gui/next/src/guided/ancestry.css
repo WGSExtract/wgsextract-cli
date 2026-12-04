@@ -27,7 +27,6 @@
 .ancestry-heading { margin-block-end: var(--section-heading-gap); }
 .guided .ancestry-heading h2 { margin: 0; }
 .guided-proportions th[scope="row"] { text-transform: capitalize; }
-.guided-proportions .share { text-align: end; }
 .guided-proportions td, .guided-proportions th { font-variant-numeric: tabular-nums; }
 .ancestry-swatch { margin-inline-end: 8px; }
 .ancestry-chart-pad { padding: var(--sp-4); border-block-end: 1px solid var(--c-border); }

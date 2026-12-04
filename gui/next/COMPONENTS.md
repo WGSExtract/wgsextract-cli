@@ -11,7 +11,8 @@ shell in `App.svelte` and `src/styles/shell.css` owns layout and navigation.
 - Use `.heading` for title, subtitle and optional actions, then
   `--section-gap` between sections and `--section-heading-gap` below headings.
   Add contextual parent links to the shell's `back` mapping instead of
-  inserting a breadcrumb above the page title. Use a generic computer label
+  inserting a breadcrumb above the page title. Learn restores focus to that link
+  on browser Back when the reader followed it. Use a generic computer label
   in the top bar; the actual hostname is disclosed only under Settings → About.
 - Use `.sheet` for a single flat surface; add `.sheet-rows` for direct-child
   hairlines, `.sheet-row` and `.sheet-row-main` for a label/body and trailing

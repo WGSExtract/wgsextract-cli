@@ -133,7 +133,7 @@
     <EstimateSummary check={preflight} />
     <small>New run folder under <code>{params?.outdir ?? "WGSEv6"}</code>{params?.outdir ? "" : " next to the source file"}</small>
   </div>
-  <button class="primary" type="button" disabled={!params || locked || available !== "ready" || !preflight.ready} onclick={start}>
+  <button class="ui-button" data-kind="primary" type="button" disabled={!params || locked || available !== "ready" || !preflight.ready} onclick={start}>
     {submission?.state === "pending" ? "Starting…" : "Convert"}
   </button>
 </div>

@@ -102,11 +102,13 @@
 </script>
 
 <article class="guided guided-task convert">
-  <header class="guided-head">
-    <h1>{heading}</h1>
-    <p>Make a new file from your reads in another format. Converting keeps the original.</p>
-    <p class="convert-tool-links"><a href={toolLink("convert-format")}>All conversion options</a> ·
-      <a href={toolLink("sort-index")}>Sort or index without converting</a></p>
+  <header class="heading">
+    <div>
+      <h1>{heading}</h1>
+      <p>Make a new file from your reads in another format. Converting keeps the original.</p>
+      <p class="convert-tool-links"><a href={toolLink("convert-format")}>All conversion options</a> ·
+        <a href={toolLink("sort-index")}>Sort or index without converting</a></p>
+    </div>
   </header>
 
   <section aria-label="Source file">
@@ -217,7 +219,7 @@
           <p role="status">Looking for a saved conversion…</p>
         {:else if lookup.state === "unavailable"}
           <p>Saved conversions couldn’t be checked.</p>
-          {#if installed}<button class="guided-button" type="button" onclick={history.retry}>Check saved conversions again</button>{/if}
+          {#if installed}<button class="ui-button" type="button" onclick={history.retry}>Check saved conversions again</button>{/if}
         {:else}
           <p>No saved {choice.label} conversion matches this source.</p>
         {/if}
