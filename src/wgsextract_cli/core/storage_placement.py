@@ -18,7 +18,23 @@ StorageKind = Literal["cloud", "network"]
 StorageRole = Literal["scratch", "reference", "output"]
 
 _NETWORK_FILESYSTEMS = frozenset(
-    {"cifs", "smb", "smb2", "smb3", "smbfs", "nfs", "nfs4"}
+    {
+        "afs",
+        "ceph",
+        "cifs",
+        "davfs",
+        "fuse.davfs",
+        "fuse.glusterfs",
+        "fuse.sshfs",
+        "glusterfs",
+        "nfs",
+        "nfs4",
+        "smb",
+        "smb2",
+        "smb3",
+        "smbfs",
+        "sshfs",
+    }
 )
 _CLOUD_FILESYSTEMS = frozenset({"fuse.drivefs"})
 _CLOUD_NAMES = re.compile(

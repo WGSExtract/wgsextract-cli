@@ -94,6 +94,7 @@ class AlignJob:
     resume_chunks: bool = False
     # What the chunks read: r1, or a remote r1 with its local index.
     chunk_input: str | None = None
+    working_copy_disk: tuple[tuple[str, int], ...] = ()
     exact_reads: int | None = None
     read_cleanup: ExitStack | None = None
     retire_fastqs: tuple[str, ...] = ()

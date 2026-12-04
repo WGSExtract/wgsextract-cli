@@ -6,6 +6,7 @@ from typing import Any
 import psutil
 
 from wgsextract_cli.core.benchmark_models import _say
+from wgsextract_cli.core.drive_speed import linux_block_rotational
 
 from .environment import (
     _command_output,
@@ -70,13 +71,7 @@ def _linux_drive_rotational(path: Path) -> bool | None:
     block_name = _linux_sys_block_name(path)
     if not block_name:
         return None
-    rotational_path = Path("/sys/block") / block_name / "queue" / "rotational"
-    if not rotational_path.exists():
-        return None
-    try:
-        return rotational_path.read_text(encoding="utf-8").strip() == "1"
-    except OSError:
-        return None
+    return linux_block_rotational(Path("/sys/block") / block_name)
 
 
 def _drive_speed(path: Path) -> str | None:

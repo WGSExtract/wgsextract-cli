@@ -296,6 +296,21 @@ curl -H "Authorization: ******" \
   step. One HTTP server uses a state folder at a time; a second one refuses
   to start.
 
+### Working copies
+
+With the local HTTP server running, `GET /v1/working-copies` lists verified
+SSD copies whose original sources are inside allowed folders. It returns the
+configured `mode`, `idle_hours`, `max_size_gib`, and `copies`: each copy's `id`,
+original `source`, `bytes`, `last_used` (Unix seconds), and `in_use` status.
+`DELETE /v1/working-copies/{id}` removes only the idle cached data, never the source.
+It returns `409 working_copy_busy` when a job holds a copy and `404` for
+missing or out-of-scope copies. Both routes require the usual bearer token
+and are disabled on non-loopback listeners.
+
+Jobs can emit `working_copy` progress events while staging or reusing a copy.
+The server checks for expired entries once a minute. Manage policy in the
+[config.toml `[storage]` table](configuration.md#the-storage-table).
+
 ### Remote HTTP access
 
 You choose the listening interface. The HTTP/JSON listener accepts numeric IPv4

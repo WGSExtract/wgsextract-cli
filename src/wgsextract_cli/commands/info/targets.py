@@ -391,11 +391,26 @@ def run_target_coverage(
         len(targets),
         f"{sum(e - s for _, s, e in merged):,}",
     )
-    with tempfile.TemporaryDirectory(
-        dir=scratch_parent(outdir), prefix=".by-"
-    ) as scratch:
+    from contextlib import ExitStack
+
+    from wgsextract_cli.core.working_copies import (
+        working_alignment,
+        working_cram_reference,
+    )
+
+    temporary = scratch_parent(outdir)
+    needs = [
+        (temporary, (len(targets) + len(lengths)) * 1024),
+        (outdir, len(targets) * 1024),
+    ]
+    with (
+        ExitStack() as copies,
+        tempfile.TemporaryDirectory(dir=temporary, prefix=".by-") as scratch,
+    ):
+        reads = working_alignment(copies, input_path, disk=needs, indexed=False)
+        tool_ref = working_cram_reference(copies, input_path, reference, disk=needs)
         union = Path(scratch, "targets.bed")
-        on_depths = target_depths(input_path, reference, union, targets, lengths)
+        on_depths = target_depths(reads, tool_ref, union, targets, lengths)
         on_sums = {c: sum(d * n for d, n in h.items()) for c, h in on_depths.items()}
         # The mitochondrial contig is left out of off-target: its copy
         # number isn't the nuclear genome's.
@@ -410,9 +425,7 @@ def run_target_coverage(
         off = 0
         if off_bases:
             logging.info("Summing off-target depth (one pass over the file)...")
-            total = _depth_total(
-                input_path, reference, Path(scratch, "nuclear.bed"), nuclear
-            )
+            total = _depth_total(reads, tool_ref, Path(scratch, "nuclear.bed"), nuclear)
             off = total - sum(on_sums.get(c, 0) for c in nuclear)
 
     on = sum(on_sums.values())

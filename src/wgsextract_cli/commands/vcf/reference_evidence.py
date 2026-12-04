@@ -35,6 +35,7 @@ from wgsextract_cli.core.ref_library.assets import read_fai_lengths
 from wgsextract_cli.core.region_selection import selected_intervals
 from wgsextract_cli.core.results import current_result
 from wgsextract_cli.core.sample_ploidy import sex_dependent_ploidy
+from wgsextract_cli.core.space_free_paths import restore_vcf_paths
 from wgsextract_cli.core.stop import completed
 from wgsextract_cli.core.temp_directory import scratch_parent
 from wgsextract_cli.core.utils import WGSExtractError, popen, run_command, run_pipeline
@@ -130,6 +131,7 @@ def write_gvcf(
     prior_args: list[str],
     baq: bool = False,
     environment: Mapping[str, str] | None = None,
+    original_paths: Mapping[str, str] | None = None,
 ) -> str:
     """Write and publish ``bcftools.g.vcf.gz`` (+ .tbi) in ``outdir``, both as
     result outputs with the provenance as the gVCF's metrics."""
@@ -213,6 +215,13 @@ def write_gvcf(
                 stderr_dir=work,
                 fail_fast=True,
             )
+        if original_paths:
+            with tempfile.TemporaryDirectory(
+                dir=outdir, prefix=".wgse_header_"
+            ) as headers:
+                named = restore_vcf_paths(staged, original_paths, headers)
+                if named != staged:
+                    Path(named).replace(staged)
         ensure_vcf_indexed(staged)
     current_result().add_output(output, evidence.ROLE, metrics=provenance.metrics())
     current_result().add_output(output + ".tbi", evidence.INDEX_ROLE)

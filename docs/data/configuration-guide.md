@@ -106,6 +106,46 @@ network-mounted scratch and references using local system information only.
 The warning codes are `cloud_synced_storage` and `network_storage`. Warnings
 do not block the run or guarantee that an unflagged path is local.
 
+### SSD working copies
+
+Sampled, regional and target coverage, indexed or multi-pass bcftools
+SNP/indel calling, and chunked long-read realignment can read a verified
+copy on a local SSD. The cache keeps
+the original input and sidecar indexes untouched. Results, reference
+provenance and My Genomes still use the original paths. Whole-file streaming
+coverage and alignment extraction do not copy the read file.
+
+```toml
+[storage]
+working_copies = "auto"        # auto, always or never
+working_copy_dir = "/data/ssd" # parent of the private cache; optional
+working_copy_max_size = 250    # GiB per cache; 0 prevents new copies
+working_copy_idle_hours = 24   # since the last job released its copy
+```
+
+In `auto`, a rotational, USB/removable or known network source can be copied;
+an unknown source is left alone. `always` also considers known-fast and
+unknown sources for these operations; `never` reads the original. Neither
+mode copies to the same volume, an unidentified destination, or a destination
+without room for the copy and the job's estimated temporary and output files.
+Without an explicit directory, the CLI tries `temp_directory`, then `temp/`
+under its state directory. Choose a directory private to your account, especially
+on Windows where the cache inherits its parent's access permissions.
+
+For a single run, pass `--working-copies`, `--working-copy-dir`,
+`--working-copy-max-size` or `--working-copy-idle-hours`. Set `--outdir`
+separately if your archive must stay read-only; the cache does not change
+normal output placement or the command's input-index requirements.
+
+Copying the full input can cost more than reading a few regions directly.
+Use `--working-copies never` for one-off reads when copying would cost more.
+An unchanged, verified copy can be reused by concurrent jobs. Active copies
+cannot be removed. Idle copies are dropped oldest-first under space pressure
+or after the idle limit. The HTTP server checks once a minute; without a
+running server, the next cache use performs cleanup. Interrupted copies
+are discarded when the cache is next checked. See the [local server's
+working-copy routes](../server.md#working-copies) to list or remove idle copies.
+
 BWA/bwa-mem2 indexes require all nonempty index files, build under an exclusive
 lock with a staged prefix, and rebuild after interruption rather than trusting
 partial files. See [hardware-specific index requirements](../hardware.md#cpu-aligners)

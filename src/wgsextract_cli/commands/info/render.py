@@ -308,17 +308,40 @@ def run_full_coverage(
 
     logging.info(f"Calculating breadth of coverage... saving to {out_p}")
     tmp_p = out_p + ".tmp"
-    cmd = ["samtools", "coverage", *cram_reference_opts(input_p, ref_p)]
+    from contextlib import ExitStack
+
+    from wgsextract_cli.core.working_copies import (
+        working_alignment,
+        working_cram_reference,
+    )
+
+    region_args: list[str] = []
     if region:
         try:
-            cmd += [
+            region_args = [
                 "-r",
                 normalized_region(region, contig_lengths or None, brace_contigs=True),
             ]
         except ValueError as exc:
             raise WGSExtractError(f"Invalid region: {exc}") from exc
     try:
-        run_command(cmd + ["-o", tmp_p, input_p])
+        with ExitStack() as copies:
+            reads, ref = input_p, ref_p
+            if region:
+                disk = [(str(Path(out_p).parent), 8 * 1024**2)]
+                reads = working_alignment(copies, input_p, disk=disk)
+                ref = working_cram_reference(copies, input_p, ref_p, disk=disk)
+            run_command(
+                [
+                    "samtools",
+                    "coverage",
+                    *cram_reference_opts(reads, ref),
+                    *region_args,
+                    "-o",
+                    tmp_p,
+                    reads,
+                ]
+            )
         Path(tmp_p).replace(out_p)
     except (OSError, subprocess.SubprocessError) as exc:
         raise WGSExtractError(f"samtools coverage failed for {input_p}: {exc}") from exc
@@ -531,13 +554,30 @@ def run_sampled_coverage(
         f"Estimating breadth of coverage from {len(windows)} sampled windows..."
     )
 
+    from contextlib import ExitStack
+
+    from wgsextract_cli.core.working_copies import (
+        working_alignment,
+        working_cram_reference,
+    )
+
     sampled = sampled_bp(targets, windows)
-    covered_bp = {
-        name: covered
-        for name, (covered, _depth) in window_depths(
-            input_p, ref_p, windows, str(absolute_path(out_p).parent)
-        ).items()
-    }
+    output_parent = str(absolute_path(out_p).parent)
+    disk = [
+        (
+            output_parent,
+            sum((end - start) * (len(name) + 32) for name, start, end in windows),
+        )
+    ]
+    with ExitStack() as copies:
+        reads = working_alignment(copies, input_p, disk=disk)
+        reference = working_cram_reference(copies, input_p, ref_p, disk=disk)
+        covered_bp = {
+            name: covered
+            for name, (covered, _depth) in window_depths(
+                reads, reference, windows, output_parent
+            ).items()
+        }
     # Scale each contig's sampled fraction to its full span so the total is
     # length-weighted rather than window-weighted.
     spans = {name: end - start + 1 for name, start, end in targets}

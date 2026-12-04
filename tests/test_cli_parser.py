@@ -17,7 +17,7 @@ from wgsextract_cli.cli import parser
 from wgsextract_cli.cli.dispatch import dispatch_command
 from wgsextract_cli.core import config
 from wgsextract_cli.core.config import settings
-from wgsextract_cli.core.settings_schema import DEV_SETTINGS, SETTINGS
+from wgsextract_cli.core.settings_schema import DEV_SETTINGS, SETTINGS, STORAGE_SETTINGS
 from wgsextract_cli.main import main
 
 
@@ -242,8 +242,9 @@ def test_every_default_config_entry_is_a_setting_once_uncommented():
         if " = " in line or line.startswith("# [")
     ]
     uncommented = tomllib.loads("\n".join(examples))
-    for key in uncommented.pop("dev"):
-        assert key in DEV_SETTINGS, key
+    for table, schema in (("dev", DEV_SETTINGS), ("storage", STORAGE_SETTINGS)):
+        for key in uncommented.pop(table):
+            assert key in schema, key
     for key in uncommented:
         assert config.CONFIG_ALIASES.get(key, key) in SETTINGS, key
 

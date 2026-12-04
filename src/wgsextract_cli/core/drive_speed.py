@@ -1,0 +1,131 @@
+"""Best-effort speed classification of the volume that holds an existing path."""
+
+import json
+import os
+import plistlib
+import re
+import subprocess
+import sys
+from pathlib import Path
+from typing import Literal
+from xml.parsers.expat import ExpatError
+
+from wgsextract_cli.core.storage_placement import StorageInspector
+
+DriveSpeed = Literal["fast", "slow", "unknown"]
+
+
+def command_bytes(*argv: str) -> bytes:
+    """Bounded, local OS storage query."""
+    try:
+        return subprocess.check_output(argv, stderr=subprocess.DEVNULL, timeout=3)
+    except (OSError, subprocess.SubprocessError):
+        return b""
+
+
+def existing_ancestor(path: Path) -> Path:
+    while not path.exists() and path != path.parent:
+        path = path.parent
+    return path
+
+
+def linux_block_rotational(block: Path) -> bool | None:
+    try:
+        raw = (block / "queue/rotational").read_text(encoding="utf-8").strip()
+    except OSError:
+        return None
+    return raw == "1" if raw in {"0", "1"} else None
+
+
+def _linux_speed(path: Path) -> DriveSpeed:
+    source = command_bytes("findmnt", "-n", "-o", "SOURCE,FSTYPE", "-T", str(path))
+    fields = source.decode(errors="replace").strip().split()
+    if len(fields) != 2:
+        return "unknown"
+    device, filesystem = fields
+    if filesystem == "zfs":
+        pool = device.split("/", 1)[0]
+        status = command_bytes("zpool", "status", "-LP", pool).decode(errors="replace")
+        devices = re.findall(r"^\s+(/dev/\S+)\s", status, re.MULTILINE)
+    else:
+        devices = [device.split("[", 1)[0]] if device.startswith("/dev/") else []
+    speeds: list[DriveSpeed] = []
+    for disk in devices:
+        topology = command_bytes("lsblk", "-srn", "-o", "TYPE,ROTA,RM,TRAN", disk)
+        rows = [line.split() for line in topology.decode().splitlines() if line.strip()]
+        if any(len(row) >= 3 and ("1" in row[1:3] or "usb" in row[3:]) for row in rows):
+            speeds.append("slow")
+        elif any(row[0] == "disk" for row in rows) and all(
+            row[1:3] == ["0", "0"] for row in rows
+        ):
+            speeds.append("fast")
+        else:
+            speeds.append("unknown")
+    if "slow" in speeds:
+        return "slow"
+    return "fast" if speeds and all(speed == "fast" for speed in speeds) else "unknown"
+
+
+def _mac_speed(path: Path) -> DriveSpeed:
+    mount = path
+    while mount != mount.parent and not os.path.ismount(mount):
+        mount = mount.parent
+    try:
+        info = plistlib.loads(
+            command_bytes("/usr/sbin/diskutil", "info", "-plist", str(mount))
+        )
+    except (ValueError, TypeError, ExpatError):
+        return "unknown"
+    if not isinstance(info, dict):
+        return "unknown"
+    protocol = str(info.get("BusProtocol", "")).casefold()
+    if (
+        protocol == "usb"
+        or info.get("RemovableMedia") is True
+        or info.get("Removable") is True
+        or info.get("SolidState") is False
+    ):
+        return "slow"
+    return "fast" if info.get("SolidState") is True else "unknown"
+
+
+def _windows_speed(path: Path) -> DriveSpeed:
+    drive = path.drive.rstrip(":")
+    if not re.fullmatch(r"[a-zA-Z]", drive):
+        return "unknown"
+    query = (
+        f"$d = Get-Partition -DriveLetter '{drive}' | Get-Disk; "
+        "$p = @(Get-PhysicalDisk | Where-Object { "
+        "($d.UniqueId -and $_.UniqueId -eq $d.UniqueId) -or "
+        "($d.SerialNumber -and $_.SerialNumber -eq $d.SerialNumber) }); "
+        "@{bus=[string]$d.BusType; media=if ($p.Count -eq 1) "
+        "{[string]$p[0].MediaType} else {''}} | ConvertTo-Json -Compress"
+    )
+    try:
+        info = json.loads(
+            command_bytes(
+                "powershell.exe", "-NoProfile", "-NonInteractive", "-Command", query
+            )
+        )
+    except (ValueError, UnicodeError):
+        return "unknown"
+    if not isinstance(info, dict):
+        return "unknown"
+    if info.get("bus") in {"USB", "SD", "MMC", "iSCSI"} or info.get("media") == "HDD":
+        return "slow"
+    return (
+        "fast" if info.get("media") == "SSD" or info.get("bus") == "NVMe" else "unknown"
+    )
+
+
+def drive_speed(path: Path) -> DriveSpeed:
+    path = existing_ancestor(path)
+    if StorageInspector().classify(path) is not None:
+        return "slow"
+    if sys.platform == "linux":
+        return _linux_speed(path)
+    if sys.platform == "darwin":
+        return _mac_speed(path)
+    if sys.platform == "win32":
+        return _windows_speed(path)
+    return "unknown"

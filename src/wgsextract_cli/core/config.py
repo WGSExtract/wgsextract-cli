@@ -36,6 +36,7 @@ def normalize_config_paths(config: dict[str, Any]) -> dict[str, Any]:
         DEV_PATH_SETTINGS,
         DEV_TABLE,
         PATH_SETTINGS,
+        STORAGE_PATH_SETTINGS,
     )
 
     for key in PATH_SETTINGS:
@@ -45,6 +46,10 @@ def normalize_config_paths(config: dict[str, Any]) -> dict[str, Any]:
     if isinstance(dev, dict):
         for key in DEV_PATH_SETTINGS & dev.keys():
             dev[key] = _normalize_path_setting(dev[key])
+    storage = config.get("storage")
+    if isinstance(storage, dict):
+        for key in STORAGE_PATH_SETTINGS & storage.keys():
+            storage[key] = _normalize_path_setting(storage[key])
     return config
 
 
@@ -94,19 +99,21 @@ def _validate_config_types(
         MOVED_TO_DEV,
         SERVER_SETTINGS,
         SETTINGS,
+        STORAGE_SETTINGS,
         InvalidSetting,
         check_values,
     )
 
-    server = config.get("server", {})
-    if not isinstance(server, Mapping):
-        raise WGSExtractError(f"Invalid [server] table in {config_path}.")
-    try:
-        list(check_values(server, SERVER_SETTINGS))
-    except InvalidSetting as error:
-        raise WGSExtractError(
-            f"Invalid setting 'server.{error.key}' in {config_path}: {error}"
-        ) from None
+    for table, schema in (("server", SERVER_SETTINGS), ("storage", STORAGE_SETTINGS)):
+        values = config.get(table, {})
+        if not isinstance(values, Mapping):
+            raise WGSExtractError(f"Invalid [{table}] table in {config_path}.")
+        try:
+            list(check_values(values, schema))
+        except InvalidSetting as error:
+            raise WGSExtractError(
+                f"Invalid setting '{table}.{error.key}' in {config_path}: {error}"
+            ) from None
     for key, new_key in MOVED_TO_DEV.items():
         if key in config:
             raise WGSExtractError(
@@ -325,6 +332,7 @@ def load_config() -> dict[str, Any]:
         MOVED_TO_DEV,
         SERVER_SETTINGS,
         SETTINGS,
+        STORAGE_SETTINGS,
     )
 
     for legacy_key in LEGACY_SETTINGS & config.keys():
@@ -342,18 +350,19 @@ def load_config() -> dict[str, Any]:
         - SETTINGS.keys()
         - CONFIG_ALIASES.keys()
         - MOVED_TO_DEV.keys()
-        - {DEV_TABLE, "server"},
+        - {DEV_TABLE, "server", "storage"},
         [*SETTINGS, *CONFIG_ALIASES],
         str(config_path),
     )
     dev = config.get(DEV_TABLE)
-    server = config.get("server")
-    if isinstance(server, dict):
-        _warn_unknown(
-            server.keys() - SERVER_SETTINGS.keys(),
-            SERVER_SETTINGS,
-            f"the [server] table of {config_path}",
-        )
+    for table, schema in (("server", SERVER_SETTINGS), ("storage", STORAGE_SETTINGS)):
+        values = config.get(table)
+        if isinstance(values, dict):
+            _warn_unknown(
+                values.keys() - schema.keys(),
+                schema,
+                f"the [{table}] table of {config_path}",
+            )
     if isinstance(dev, dict):
         _warn_unknown(
             dev.keys() - DEV_SETTINGS.keys(),
@@ -474,9 +483,11 @@ def settings_from(values: Mapping[str, object]) -> Settings:
         DEV_TABLE,
         SERVER_SETTINGS,
         SETTINGS,
+        STORAGE_SETTINGS,
         DevSettings,
         ServerSettings,
         Settings,
+        StorageSettings,
         check_values,
     )
 
@@ -506,6 +517,18 @@ def settings_from(values: Mapping[str, object]) -> Settings:
                     for _, name, value in check_values(
                         cast(Mapping[str, object], values.get("server", {})),
                         SERVER_SETTINGS,
+                    )
+                },
+            )
+        ),
+        storage=StorageSettings(
+            **cast(
+                dict[str, Any],
+                {
+                    name: value
+                    for _, name, value in check_values(
+                        cast(Mapping[str, object], values.get("storage", {})),
+                        STORAGE_SETTINGS,
                     )
                 },
             )
@@ -558,17 +581,20 @@ def _apply_config_updates(config: dict[str, Any], updates: dict[str, Any]) -> No
         MOVED_TO_DEV,
         PATH_SETTINGS,
         SETTINGS,
+        STORAGE_PATH_SETTINGS,
     )
 
     for legacy_key in LEGACY_SETTINGS:
         config.pop(legacy_key, None)
     for key, value in updates.items():
-        if key in (DEV_TABLE, "server"):
+        if key in (DEV_TABLE, "server", "storage"):
             _update_table(
                 config,
                 value,
                 key,
-                DEV_PATH_SETTINGS if key == DEV_TABLE else frozenset(),
+                {DEV_TABLE: DEV_PATH_SETTINGS, "storage": STORAGE_PATH_SETTINGS}.get(
+                    key, frozenset()
+                ),
             )
             continue
         if key in MOVED_TO_DEV:

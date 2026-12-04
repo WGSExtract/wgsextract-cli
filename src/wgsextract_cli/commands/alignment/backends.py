@@ -520,6 +520,7 @@ def align_minimap2(
                 reads=["samtools", "fastq", "-n", "-T", LONG_READ_TAGS, "-"],
                 decode=job.input_cram_opt or [],
                 resume=job.resume_chunks,
+                working_copy_disk=job.working_copy_disk,
             ).run(before_write=before_write)
         except (OSError, subprocess.SubprocessError, WGSExtractError) as e:
             raise WGSExtractError(f"{aligner.binary} alignment failed: {e}") from e

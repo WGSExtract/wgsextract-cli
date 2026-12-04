@@ -7,7 +7,7 @@ import shutil
 import subprocess
 import tempfile
 from collections.abc import Callable, Iterator
-from contextlib import contextmanager
+from contextlib import ExitStack, contextmanager
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Literal, Protocol, TypeVar
@@ -20,6 +20,7 @@ from wgsextract_cli.api.vcf_specs.shared import _VcfFileParams
 from wgsextract_cli.core import read_scope, ultima
 from wgsextract_cli.core.alignment.health import warn_about_alignment
 from wgsextract_cli.core.alignment.metadata import get_bam_header
+from wgsextract_cli.core.alignment.samtools_commands import alignment_index
 from wgsextract_cli.core.alignment.sequencing import (
     input_platform,
     warn_mixed_platforms,
@@ -292,7 +293,10 @@ def plain_reference(
 
 
 def run_small_variants(
-    params: VcfSnpParams | VcfIndelParams, *, variants: bool = True
+    params: VcfSnpParams | VcfIndelParams,
+    *,
+    variants: bool = True,
+    multi_pass: bool = False,
 ) -> None:
     """``vcf snp`` / ``vcf indel``: bcftools mpileup | call into the output folder.
 
@@ -333,7 +337,7 @@ def run_small_variants(
         raise UsageError(f"--region: {exc}") from exc
     parallel = int(threads) > 1 if params.parallel is None else params.parallel
     contigs = calling_contigs(input_file, ref, threads, region, parallel)
-    preflight_resources(
+    estimate = preflight_resources(
         lambda: estimate_resources(
             task,
             input_paths=[input_file],
@@ -375,16 +379,56 @@ def run_small_variants(
         setup.lib,
     )
 
-    from wgsextract_cli.core.atomic_output import safe_output
+    from wgsextract_cli.core.atomic_output import atomic_output, safe_output
+    from wgsextract_cli.core.space_free_paths import restore_vcf_paths
+    from wgsextract_cli.core.working_copies import working_alignment, working_path
 
-    with sex_samples_args(
-        input_file, outdir, ploidy, region=region, reference=ref
-    ) as sex_args:
+    gvcf = params.reference_evidence == "gvcf"
+    with (
+        ExitStack() as copies,
+        sex_samples_args(
+            input_file, outdir, ploidy, region=region, reference=ref
+        ) as sex_args,
+    ):
+        reads, tool_ref = input_file, ref
+        if estimate and (
+            region
+            or contigs
+            or multi_pass
+            or (gvcf and (variants or alignment_index(input_file)))
+        ):
+            disk = [
+                (resource.paths[0], resource.estimated_bytes)
+                for resource in estimate.resources
+                if resource.resource == "disk" and resource.paths
+            ]
+            # Reheader needs a second unpublished VCF on the output device.
+            disk += [
+                (
+                    outdir,
+                    sum(
+                        size
+                        for resource in estimate.resources
+                        for part, size in resource.components.items()
+                        if part in {"output", "reference_evidence"}
+                    ),
+                )
+            ]
+            reads = working_alignment(
+                copies, input_file, disk=disk, indexed=bool(region or contigs)
+            )
+            tool_ref = working_path(copies, ref, "fasta", disk=disk)
+        originals = {
+            copy: original
+            for copy, original in ((reads, input_file), (tool_ref, ref))
+            if copy != original
+        }
         if variants:
-            with safe_output(out_vcf) as staged:
+            publish = atomic_output if originals else safe_output
+            with publish(out_vcf) as staged:
                 call_small_variants(
-                    input_file,
-                    ref,
+                    reads,
+                    tool_ref,
                     staged,
                     threads=threads,
                     region=region,
@@ -395,18 +439,25 @@ def run_small_variants(
                     contigs=contigs,
                     environment=environment,
                 )
+                if originals:
+                    with tempfile.TemporaryDirectory(
+                        dir=outdir, prefix=".wgse_header_"
+                    ) as work:
+                        named = restore_vcf_paths(staged, originals, work)
+                        if named != staged:
+                            Path(named).replace(staged)
             ensure_vcf_indexed(out_vcf)
             record_variants(
                 out_vcf,
                 "indels" if indels else "snps",
                 warn_if_no_variants(out_vcf, ref, region),
             )
-        if params.reference_evidence == "gvcf":
+        if gvcf:
             from .reference_evidence import write_gvcf
 
             write_gvcf(
-                input_file,
-                ref,
+                reads,
+                tool_ref,
                 outdir,
                 threads=threads,
                 region=region,
@@ -416,6 +467,7 @@ def run_small_variants(
                 prior_args=prior,
                 baq=bool(params.baq),
                 environment=environment,
+                original_paths=originals,
             )
 
 

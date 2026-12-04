@@ -15,6 +15,7 @@ from wgsextract_cli.commands.registry import (
 from wgsextract_cli.core.config import get_config_path, settings
 from wgsextract_cli.core.messages import CLI_HELP
 from wgsextract_cli.core.network_options import NETWORK_MODES
+from wgsextract_cli.core.storage_options import WORKING_COPY_MODES
 from wgsextract_cli.core.thread_count import parse_thread_count
 
 from .argv import config_path_from_argv as config_path_from_argv
@@ -112,6 +113,13 @@ DEFAULT_CONFIG = """# WGS Extract Configuration
 
 # --- Persistent Run Logs (off by default; a log_dir keeps the newest 100 runs) ---
 # log_dir = "~/wgse_logs"
+
+# --- Verified SSD working copies (keep tables last in this file) ---
+# [storage]
+# working_copies = "auto"  # or "always", "never"
+# working_copy_dir = "~/wgse-temp"
+# working_copy_max_size = 250  # GiB
+# working_copy_idle_hours = 24
 
 # --- Developer and test settings (a table: keep tables last in this file) ---
 # [dev]
@@ -557,6 +565,18 @@ def _walk_commands(
             _walk_commands(subparser, shared_parser, path)
 
 
+def _nonnegative_storage_number(text: str) -> float:
+    import math
+
+    try:
+        number = float(text)
+        if number >= 0 and math.isfinite(number):
+            return number
+    except (ValueError, OverflowError):
+        pass
+    raise argparse.ArgumentTypeError("must be a finite non-negative number")
+
+
 def add_shared_arguments(
     base_parser: argparse.ArgumentParser, *, hidden: bool = False
 ) -> None:
@@ -604,7 +624,29 @@ def add_shared_arguments(
     add(
         "--tmp-dir",
         metavar="DIRECTORY",
-        help="Use an existing writable directory for every temporary file this run makes: sort spills, staging and scratch (overrides temp_directory).",
+        help="Existing writable scratch directory (overrides temp_directory).",
+    )
+    add(
+        "--working-copies",
+        choices=WORKING_COPY_MODES,
+        help="SSD copy mode.",
+    )
+    add(
+        "--working-copy-dir",
+        metavar="DIRECTORY",
+        help="SSD cache parent.",
+    )
+    add(
+        "--working-copy-max-size",
+        metavar="GIB",
+        type=_nonnegative_storage_number,
+        help="SSD cache cap (GiB).",
+    )
+    add(
+        "--working-copy-idle-hours",
+        metavar="HOURS",
+        type=_nonnegative_storage_number,
+        help="SSD cache idle hours.",
     )
     add(
         "--json",
