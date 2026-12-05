@@ -222,6 +222,30 @@ when `gui/` changes; CI (`.github/workflows/gui-*.yml`) runs lint and tests on
 every platform. Run `make build-tauri` after changing the Tauri shell or
 packaging. `make tauri` runs the desktop UI.
 
+### Next UI quality checks
+
+After `npm ci` in `gui/next/`, run `npm --prefix gui/next run format` from the
+repository root before committing. This also formats the Learn lesson templates.
+`just gui-lint`, GUI CI and the `gui-lint` pre-commit hook run these checks:
+
+| Check | Command from `gui/` |
+| --- | --- |
+| Prettier and Svelte formatting | `npm --prefix next run format:check` |
+| Type-aware ESLint for Svelte and TypeScript | `npm --prefix next run lint` |
+| Svelte and TypeScript test types | `npm --prefix next run typecheck` |
+| Copy/paste detection, including `.svelte` | `npx --prefix app jscpd --config .jscpd.json --reporters console .` |
+| Next `.svelte` and `.ts` file sizes | `python tools/check_next_size.py` |
+
+The size check warns above 600 physical lines and fails above 800. Existing
+larger files have a ceiling in `tools/next_size_baseline.json`. When one shrinks,
+lower its ceiling to the new line count or remove the entry once it reaches
+800 lines. Do not add exemptions for new files or raise existing ceilings.
+The duplication check looks for matching blocks of at least 25 lines and
+70 tokens, with a 0.5% GUI-wide duplication budget.
+
+To omit the one-time formatting commit from blame locally, run
+`git config blame.ignoreRevsFile .git-blame-ignore-revs` from the repository root.
+
 ### Next UI browser tests
 
 Run these from `gui/next/` after `npm ci`:

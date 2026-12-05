@@ -152,7 +152,7 @@
               freeBytes={settings.workspaceFreeBytes}
               revision={settings.workspaceRevision}
               disabled={saving || dirty || removingCopies}
-              onPending={(pending) => {
+              onPending={(pending: boolean) => {
                 movePending = pending;
               }}
             />
@@ -325,7 +325,7 @@
       {#if uiError}<p role="alert">{t.saveError}</p>{/if}
     </div>
   </section>
-  <Network network={settings.network} changed={(network) => changed({ network })} />
+  <Network network={settings.network} changed={(network: DesktopSettings["network"]) => changed({ network })} />
   <section class="utility-section" aria-labelledby="diagnostics-title">
     <h2 id="diagnostics-title">{t.diagnostics}</h2>
     <div class="utility-sheet utility-pad">

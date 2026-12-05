@@ -59,7 +59,7 @@
           { value: "12", label: "Regional" },
         ] as const}
         value={level}
-        change={(value) => {
+        change={(value: typeof level) => {
           level = value;
         }}
       />

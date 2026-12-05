@@ -1,0 +1,12 @@
+# npm owns the lockfile.
+package-lock.json
+
+# The desktop host replaces the exact, unslashed API-token meta tag.
+/index.html
+
+# Snapshot of the v2 mock server, kept comparable to the source mockups.
+dev-mock/
+
+# Build artifacts and local test output.
+dist/
+out/

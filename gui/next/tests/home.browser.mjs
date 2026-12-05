@@ -25,6 +25,7 @@ test(
     const url = await startPreview(t);
     const browser = await openBrowser(t);
     const page = await browser.newPage({ viewport: { width: 1400, height: 900 } });
+    await page.clock.install();
     await page.addInitScript(() => {
       globalThis.__GFC_API_TOKEN__ = "test-shell";
     });
@@ -91,7 +92,11 @@ test(
       const job = jobs.find(({ id }) => new URL(route.request().url()).pathname.endsWith(`/${id}/current`));
       return route.fulfill({ json: { ...job, current: true } });
     });
-    await page.goto(`${url}/next/`, { waitUntil: "domcontentloaded" });
+    const [library] = await Promise.all([
+      page.waitForResponse(`${url}/v1/library?include_unlisted=1`),
+      page.goto(`${url}/next/`),
+    ]);
+    assert.ok(library.ok());
     await page.getByRole("button", { name: "Run for several people…" }).click();
     await page.getByLabel("Analysis", { exact: true }).selectOption("lineage/y-haplogroup");
     assert.equal(await page.getByRole("checkbox", { name: "Helen" }).isDisabled(), true);
@@ -117,6 +122,7 @@ test(
     await page.getByText("Batch results · 0 of 3 finished").click();
     await page.getByRole("link", { name: "View job", exact: true }).nth(2).waitFor();
     finished = true;
+    await page.clock.fastForward(5_000);
     await page.getByText("Batch results · 3 of 3 finished").waitFor();
     await page.getByText("27.1× mean depth", { exact: true }).first().waitFor();
     const links = await page

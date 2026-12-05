@@ -1,16 +1,34 @@
 import js from "@eslint/js";
+import { defineConfig } from "eslint/config";
 import svelte from "eslint-plugin-svelte";
 import ts from "typescript-eslint";
+import svelteConfig from "./svelte.config.js";
 
-export default [
+const projectOptions = { projectService: true, extraFileExtensions: [".svelte"] };
+
+export default defineConfig([
   { ignores: ["dist/**", "dev-mock/**", "out/**", "node_modules/**"] },
   js.configs.recommended,
-  ...ts.configs.recommended,
+  {
+    files: ["**/*.ts", "**/*.svelte"],
+    extends: [ts.configs.recommendedTypeChecked],
+    languageOptions: { parserOptions: projectOptions },
+  },
   ...svelte.configs.recommended,
   {
     files: ["**/*.svelte", "**/*.svelte.ts"],
-    languageOptions: { parserOptions: { parser: ts.parser } },
+    languageOptions: { parserOptions: { ...projectOptions, parser: ts.parser, svelteConfig } },
     rules: { "no-undef": "off" },
+  },
+  {
+    files: ["tests/**/*.test.ts"],
+    rules: {
+      // Node's test runner observes failures from registered test callbacks.
+      "@typescript-eslint/no-floating-promises": [
+        "error",
+        { allowForKnownSafeCalls: [{ from: "package", name: "test", package: "@types/node" }] },
+      ],
+    },
   },
   {
     files: ["**/*.mjs"],
@@ -27,4 +45,4 @@ export default [
     },
   },
   { files: ["tests/*.browser.mjs"], languageOptions: { globals: { document: "readonly" } } },
-];
+]);

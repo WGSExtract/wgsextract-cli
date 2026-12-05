@@ -1,0 +1,8 @@
+{
+  "plugins": ["prettier-plugin-svelte"],
+  "printWidth": 120,
+  "singleQuote": false,
+  "semi": true,
+  "trailingComma": "es5",
+  "svelteSortOrder": "none"
+}

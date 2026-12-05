@@ -131,7 +131,7 @@
           fixedPeople={rows}
           {selected}
           disabled={!!controller || busy}
-          change={(next) => {
+          change={(next: PickedSource[]) => {
             selected = next;
             error = "";
           }}

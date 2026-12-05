@@ -694,7 +694,7 @@
     acceptLabel={retry ? undefined : t.startDownload}
     busy={reviewing}
     {dismiss}
-    accept={(approval) => void review(item, approval, retry)}
+    accept={(approval: string) => void review(item, approval, retry)}
   />
 {/if}
 

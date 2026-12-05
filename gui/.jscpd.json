@@ -1,7 +1,7 @@
 {
   "$schema": "https://raw.githubusercontent.com/kucherenko/jscpd/master/packages/jscpd/schema.json",
   "threshold": 0.5,
-  "minLines": 30,
+  "minLines": 25,
   "minTokens": 70,
   "reporters": [
     "console",
@@ -10,7 +10,7 @@
   "output": "./out/jscpd",
   "gitignore": true,
   "absolute": false,
-  "pattern": "**/*.{ts,js,mjs,py,rs}",
+  "pattern": "**/*.{ts,js,mjs,py,rs,svelte}",
   "ignore": [
     "**/node_modules/**",
     "**/dist/**",

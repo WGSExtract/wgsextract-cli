@@ -2,6 +2,7 @@ import { SvelteMap, SvelteSet } from "svelte/reactivity";
 import { request } from "./operations.ts";
 import { conversions } from "./convert.ts";
 import type { YResultJob } from "../sample-sex.ts";
+import { isStringArray } from "../json.ts";
 
 type Summary = { id: string; op: string; status: string };
 export type SavedResult = Summary &
@@ -55,9 +56,10 @@ export function useSavedResults(getSources: () => string[], getRevision: () => s
   const revision = $derived(`${retry}:${getRevision()}`);
   const paths = $derived(JSON.stringify([...new SvelteSet(getSources())]));
   $effect(() => {
-    const sources: string[] = JSON.parse(paths);
+    const parsed: unknown = JSON.parse(paths);
     const version = revision;
-    if (!sources.length || !enabled()) return;
+    if (!isStringArray(parsed) || !parsed.length || !enabled()) return;
+    const sources = parsed;
     const controller = new AbortController();
     const signal = AbortSignal.any([controller.signal, AbortSignal.timeout(20_000)]);
     queries.clear();

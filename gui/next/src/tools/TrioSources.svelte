@@ -67,7 +67,7 @@
           value={drafts[role.name]}
           error={errors[role.name]}
           {disabled}
-          update={(value) => update(role.name, value)}
+          update={(value: Draft) => update(role.name, value)}
         />
       </details>
     {/if}

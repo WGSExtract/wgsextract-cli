@@ -345,20 +345,24 @@ test("#1992: Next reveals only current files in a saved job's allowed output rec
   assert.equal(calls.runProcess.length, 1);
 });
 
-test("#1993: Classic is the default and UI preference survives requests without changing consent", async (t) => {
+test("#1993: Classic is the default and opting into Next serves the real template without changing consent", async (t) => {
   const manifest = { ...testManifest(), id: "wgs-extract" };
   const { baseURL, tempRoot, context } = await withTestServer(t, { manifest });
   assert.equal((await apiFetch(baseURL, "/api/ui-preference", { body: { ui: "next" } })).status, 404);
   const nextRoot = path.join(tempRoot, "next");
   await mkdir(nextRoot);
-  await writeFile(path.join(nextRoot, "index.html"), '<meta name="gfc-api-token" content="">\nNew UI preview');
+  await cp(new URL("../../next/index.html", import.meta.url), path.join(nextRoot, "index.html"));
   const launch = () => fetch(baseURL, { redirect: "manual" });
   assert.equal((await launch()).status, 200);
   assert.equal((await apiFetch(baseURL, "/api/ui-preference", { body: { ui: "next" }, headers: { "x-gfc-token": "" } })).status, 401);
   assert.equal((await apiFetch(baseURL, "/api/ui-preference", { body: { ui: "unknown" } })).status, 400);
   assert.equal((await apiFetch(baseURL, "/api/ui-preference", { body: { ui: "next" } })).status, 200);
   assert.equal((await launch()).headers.get("location"), "/next/");
-  assert.match(await (await fetch(baseURL)).text(), /New UI preview/);
+  const next = await fetch(baseURL);
+  assert.equal(next.status, 200);
+  const html = await next.text();
+  assert.match(html, /<div id="app">/);
+  assert.ok(html.includes(`<meta name="gfc-api-token" content="${apiToken}">`));
   assert.equal((await fetch(`${baseURL}/classic/`)).status, 200);
 
   context.uiOverride = "classic";

@@ -1,5 +1,6 @@
 <script lang="ts">
   import { onMount, tick } from "svelte";
+  import { SvelteURLSearchParams } from "svelte/reactivity";
   import { ChevronDown, Search } from "@lucide/svelte";
   import ToolForm from "./ToolForm.svelte";
   import JobReceipt from "./JobReceipt.svelte";
@@ -72,7 +73,7 @@
   });
 
   function toolRoute(slug: string, op?: string) {
-    const params = new URLSearchParams();
+    const params = new SvelteURLSearchParams();
     if (op) params.set("op", op);
     if (person) params.set("person", person);
     if (file) params.set("file", file);

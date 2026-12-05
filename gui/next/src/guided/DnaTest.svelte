@@ -230,7 +230,7 @@
             label="MyHeritage chip version"
             value={options.chip}
             options={chipOptions}
-            change={(value) => {
+            change={(value: DnaExportOptions["chip"]) => {
               options.chip = value;
             }}
             disabled={!options.selected.includes("myheritage")}
@@ -246,7 +246,7 @@
               { value: "keep", label: "Keep" },
               { value: "no-call", label: "Leave blank" },
             ] as const}
-            change={(value) => {
+            change={(value: DnaExportOptions["strand"]) => {
               options.strand = value;
             }}
           />

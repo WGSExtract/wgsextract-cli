@@ -3,16 +3,20 @@
   "version": "0.0.0",
   "private": true,
   "type": "module",
-  "engines": { "node": "^22.13.0 || >=24" },
+  "engines": {
+    "node": "^22.13.0 || >=24"
+  },
   "scripts": {
     "dev": "node scripts/dev.mjs",
     "build": "vite build",
     "lint": "eslint .",
-    "typecheck": "svelte-check --tsconfig tsconfig.json",
+    "typecheck": "svelte-check --tsconfig tsconfig.json && tsc --project tests/tsconfig.json",
     "test": "node --disable-warning=ExperimentalWarning --experimental-strip-types --test tests/*.test.*",
     "test:tools": "node --experimental-strip-types tests/tool-recipes-live.mjs",
     "test:browser": "node --test --test-concurrency=1 \"tests/*.browser.mjs\"",
-    "test:browser:webkit": "node --import ./tests/use-webkit.mjs --test --test-concurrency=1 \"tests/*.browser.mjs\""
+    "test:browser:webkit": "node --import ./tests/use-webkit.mjs --test --test-concurrency=1 \"tests/*.browser.mjs\"",
+    "format": "prettier --write .",
+    "format:check": "prettier --check ."
   },
   "dependencies": {
     "@lucide/svelte": "^1.86.0",
@@ -21,9 +25,12 @@
   "devDependencies": {
     "@eslint/js": "^10.0.0",
     "@sveltejs/vite-plugin-svelte": "^7.3.2",
+    "@types/node": "22.20.7",
     "eslint": "^10.0.0",
     "eslint-plugin-svelte": "^3.0.0",
     "playwright": "^1.65.1",
+    "prettier": "3.10.2",
+    "prettier-plugin-svelte": "4.2.0",
     "svelte-check": "^4.0.0",
     "typescript": "~5.9.0",
     "typescript-eslint": "^8.0.0",

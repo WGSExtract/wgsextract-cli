@@ -1,4 +1,4 @@
-import { desktopFetch } from "../desktop-api.ts";
+import { desktopFetch, desktopJson } from "../desktop-api.ts";
 import type { RepairHint } from "../repair.ts";
 import type { Estimate } from "../tools/api.ts";
 import { readDownloadConsent, type DownloadConsent } from "./consent.ts";
@@ -186,37 +186,41 @@ export function createJobsApi(demo: boolean, getToken: () => string) {
   return {
     async list(signal: AbortSignal, connect: boolean): Promise<Job[]> {
       const response = await send(connect && !demo ? "?detail=1&connect=1" : "?detail=1", "GET", signal);
-      const data = (await response.json()) as { jobs: Job[] };
+      const data = await desktopJson<{ jobs: Job[] }>(response);
       return data.jobs;
     },
     async get(id: string, signal: AbortSignal): Promise<Job> {
-      return (await send(path(id) + (demo ? "" : "?connect=1"), "GET", signal)).json();
+      return desktopJson<Job>(await send(path(id) + (demo ? "" : "?connect=1"), "GET", signal));
     },
     async outputs(
       id: string,
       signal: AbortSignal
     ): Promise<{ files: SavedOutput[]; source?: SavedSource; folderReceipt?: string }> {
-      return (await send(`${path(id)}/outputs`, "GET", signal)).json();
+      return desktopJson(await send(`${path(id)}/outputs`, "GET", signal));
     },
     async provenance(id: string, signal: AbortSignal): Promise<JobProvenance | null> {
       if (demo) {
-        const data = await (await send(`${path(id)}?full=1`, "GET", signal)).json();
+        const data = await desktopJson<{ result?: { provenance?: JobProvenance } }>(
+          await send(`${path(id)}?full=1`, "GET", signal)
+        );
         return data.result?.provenance ?? null;
       }
-      const data = await (await send(`${path(id)}/provenance`, "GET", signal)).json();
+      const data = await desktopJson<{ provenance: JobProvenance | null }>(
+        await send(`${path(id)}/provenance`, "GET", signal)
+      );
       return data.provenance;
     },
     async reveal(id: string, receipt: string, signal: AbortSignal): Promise<void> {
       await send(`${path(id)}/outputs/${encodeURIComponent(receipt)}/reveal`, "POST", signal);
     },
     async reuseSource(id: string, receipt: string, signal: AbortSignal): Promise<{ path: string }> {
-      return (await send(`${path(id)}/source/${encodeURIComponent(receipt)}/reuse`, "POST", signal)).json();
+      return desktopJson(await send(`${path(id)}/source/${encodeURIComponent(receipt)}/reuse`, "POST", signal));
     },
     async checkAlternate(id: string, outdir: string, signal: AbortSignal): Promise<Estimate> {
-      return (await alternate(id, outdir, signal)).json();
+      return desktopJson<Estimate>(await alternate(id, outdir, signal));
     },
     async startAlternate(id: string, outdir: string, jobId: string): Promise<Job> {
-      return (await alternate(id, outdir, AbortSignal.timeout(20_000), jobId)).json();
+      return desktopJson<Job>(await alternate(id, outdir, AbortSignal.timeout(20_000), jobId));
     },
     async log(id: string, signal: AbortSignal) {
       return (await send(`${path(id)}/log`, "GET", signal)).text();
@@ -231,7 +235,7 @@ export function createJobsApi(demo: boolean, getToken: () => string) {
         signal: typeof AbortSignal.timeout === "function" ? AbortSignal.timeout(20_000) : undefined,
         body: JSON.stringify({ resume, approval }),
       });
-      return (await checked(response)).json();
+      return desktopJson<Job>(await checked(response));
     },
     async follow(id: string, signal: AbortSignal, update: (event: StreamUpdate) => void, after?: number) {
       const response = await send(`${path(id)}/events`, "GET", signal, after);

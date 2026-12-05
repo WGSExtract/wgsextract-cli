@@ -143,7 +143,7 @@ gui-setup *args:
 gui-precheck:
     uv run --locked python tools/tasks.py precheck
 
-# The app's typecheck, bundle validation, locale and Python lint, and duplication check
+# The app's formatting, lint, type, size, bundle, locale, and duplication checks
 [working-directory("gui")]
 gui-lint:
     uv run --locked python tools/tasks.py lint

@@ -156,7 +156,7 @@
     rerunLocked={busy || store.disconnected || statusOnly}
     refresh={() => void store.refresh()}
     stop={() => void askStop(job)}
-    rerun={(resume) => void act(() => api.rerun(job.id, resume), text.queuedNew, job)}
+    rerun={(resume: boolean) => void act(() => api.rerun(job.id, resume), text.queuedNew, job)}
   />
 {/snippet}
 
