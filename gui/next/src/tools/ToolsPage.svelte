@@ -1,7 +1,7 @@
 <script lang="ts">
   import { message } from "../locale.ts";
   import { onMount, tick } from "svelte";
-  import { SvelteURLSearchParams } from "svelte/reactivity";
+  import { MediaQuery, SvelteURLSearchParams } from "svelte/reactivity";
   import { ChevronDown, Search } from "@lucide/svelte";
   import ToolForm from "./ToolForm.svelte";
   import JobReceipt from "./JobReceipt.svelte";
@@ -21,6 +21,11 @@
   import GenePage from "./gene/GenePage.svelte";
   import type { OpenViewer } from "../routes/access/viewer.ts";
   import "./tools.css";
+  // Stack the catalog above the form when the page is narrow, or when the
+  // drawer navigation leaves a wide but touch-sized screen.
+  const drawerLayout = new MediaQuery("(max-width: 800px)");
+  let layoutWidth = $state(0);
+  const stacked = $derived(drawerLayout.current || (layoutWidth > 0 && layoutWidth <= 720));
 
   let {
     route,
@@ -124,7 +129,7 @@
   </div>
 </header>
 
-<div class="catalog-layout">
+<div class="catalog-layout" class:stacked bind:clientWidth={layoutWidth}>
   <nav aria-label={message("next.ui.tools.toolsPage.tool-catalog")} class:expanded>
     <button
       type="button"
@@ -354,30 +359,28 @@
     font-weight: 600;
     margin-bottom: 12px;
   }
-  @container main (max-width: 800px) {
-    .catalog-layout {
-      grid-template-columns: minmax(0, 1fr);
-    }
-    nav {
-      position: static;
-    }
-    .catalog-toggle {
-      display: flex;
-      width: 100%;
-    }
-    .catalog-toggle span {
-      margin-inline-end: auto;
-      text-align: start;
-    }
-    nav:not(.expanded) #tool-catalog {
-      display: none;
-    }
-    #tool-catalog {
-      margin-top: 8px;
-    }
-    .catalog-links {
-      max-block-size: 245px;
-    }
+  .catalog-layout.stacked {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .stacked nav {
+    position: static;
+  }
+  .stacked .catalog-toggle {
+    display: flex;
+    width: 100%;
+  }
+  .stacked .catalog-toggle span {
+    margin-inline-end: auto;
+    text-align: start;
+  }
+  .stacked nav:not(.expanded) #tool-catalog {
+    display: none;
+  }
+  .stacked #tool-catalog {
+    margin-top: 8px;
+  }
+  .stacked .catalog-links {
+    max-block-size: 245px;
   }
   @media (max-width: 800px), (pointer: coarse) {
     li a {

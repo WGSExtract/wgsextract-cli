@@ -726,7 +726,8 @@ test(
     assert.equal(await strip.getByRole("progressbar").getAttribute("value"), null);
     for (const [width, stacked] of [
       [1440, false],
-      [1024, true],
+      [1024, false],
+      [768, true],
     ]) {
       await page.setViewportSize({ width, height: 900 });
       const article = await page.locator("main article").first().boundingBox();
