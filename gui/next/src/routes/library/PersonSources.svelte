@@ -55,6 +55,9 @@
     files.some((file) => file.tag === "RAW") && files.some((file) => file.tag === "BAM" || file.tag === "CRAM")
   );
   const copies = $derived(copyIds(files));
+  const alignmentInUse = $derived(
+    preferred ?? files.find((file) => (file.tag === "BAM" || file.tag === "CRAM") && !fileIssue(file))
+  );
 </script>
 
 <ul class="sheet sheet-rows source-files">
@@ -101,7 +104,7 @@
                     : pending || unverified
                       ? text.checkBeforeUse
                       : file.tag === "FASTQ"
-                        ? text.needsAligning
+                        ? text.rawReads
                         : text.ready))}
           </Status>{/if}
         {#if unlist || (openViewer && !pending && viewerFormat(file.name))}
@@ -178,8 +181,10 @@
           </a>{/if}
       {:else if file.tag === "FASTQ"}
         <p>
-          {group.files.length > 1 ? message("next.intake.namedPair") : text.notAligned}
-          {message("next.ui.routes.personSources.align-reads-before-analysis")}
+          {#if group.files.length > 1}{message("next.intake.namedPair")}{/if}
+          {alignmentInUse
+            ? message("next.ui.routes.personSources.raw-reads-with-alignment", { file: alignmentInUse.name })
+            : message("next.ui.routes.personSources.raw-reads-without-alignment")}
         </p>
       {/if}
       {#if referenceIssue(file) && file.ref}

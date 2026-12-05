@@ -122,7 +122,7 @@
   border-color: var(--c-warn-border);
 }
 .file-overflow {
-  text-align: end;
+  position: relative;
   flex: none;
 }
 .file-overflow summary {
@@ -140,16 +140,38 @@
 .file-overflow summary:hover {
   background: var(--c-surface-3);
 }
-.file-overflow[open] {
+.file-overflow[open] summary {
+  background: var(--c-surface-3);
+}
+/* A floating menu, so opening it never reflows the file row around it. */
+.file-overflow-menu {
+  position: absolute;
+  inset-block-start: calc(100% + 4px);
+  inset-inline-end: 0;
+  z-index: 20;
   display: flex;
   flex-direction: column;
-  align-items: flex-end;
-  gap: 3px;
+  min-width: 11rem;
+  padding: 4px;
+  border: 1px solid var(--c-border);
+  border-radius: var(--r-md);
+  background: var(--c-surface);
+  box-shadow: var(--shadow-2);
 }
-.file-overflow :is(button, a) {
-  white-space: nowrap;
-  z-index: 1;
+.file-overflow-menu :is(button, a) {
+  padding: 6px 10px;
+  border: 0;
+  border-radius: var(--r-sm);
+  background: none;
+  color: var(--c-text);
+  font: inherit;
+  text-align: start;
   text-decoration: none;
+  white-space: nowrap;
+  cursor: pointer;
+}
+.file-overflow-menu :is(button, a):is(:hover, :focus-visible) {
+  background: var(--c-surface-3);
 }
 .library-storage {
   display: flex;

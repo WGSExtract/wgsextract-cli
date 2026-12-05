@@ -212,8 +212,8 @@ export const text = {
   get needsSorting() {
     return message("next.shell.needsSorting");
   },
-  get needsAligning() {
-    return message("next.shell.needsAligning");
+  get rawReads() {
+    return message("next.shell.rawReads");
   },
   get checkBeforeUse() {
     return message("next.shell.checkBeforeUse");
