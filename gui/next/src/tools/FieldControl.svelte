@@ -1,6 +1,8 @@
 <script lang="ts">
   import PathPicker from "./PathPicker.svelte";
   import RecipeChoice from "./RecipeChoice.svelte";
+  import OrderValues from "./OrderValues.svelte";
+  import InstalledReference from "./InstalledReference.svelte";
   import { sourceFormats } from "./context.ts";
   import { offeredChoices, type PresentedField } from "./recipes.ts";
   import { fieldType, pathField, pathPicker, type Draft } from "./schema.ts";
@@ -70,6 +72,9 @@
     {#if help}<small id={`${id}-help`}>{help}</small>{/if}
   </div>
   <div class="control">
+    {#if field.name === "ref" && (op === "align" || op === "realign") && schema.format === "path"}
+      <InstalledReference {value} {disabled} {choose} />
+    {/if}
     {#if custom}
       <RecipeChoice
         {field}
@@ -170,6 +175,9 @@
         disabled={disabled || (type === "array" && lines.length >= (schema.maxItems ?? Infinity))}
         {choose}
       />
+    {/if}
+    {#if field.presentation?.reorder && type === "array" && schema.items?.type === "string" && !custom}
+      <OrderValues values={lines} {disabled} change={(values: string[]) => update(values.join("\n"))} />
     {/if}
     {#if error}<small class="error" id={`${id}-error`}>{error}</small>{/if}
   </div>

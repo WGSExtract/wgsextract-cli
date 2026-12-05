@@ -10,11 +10,12 @@
   import type { GenomeFile, Person } from "../library.ts";
   import { historicYResultNotice, yResultForceNote } from "../sample-sex.ts";
   import type { ToolJob } from "./api.ts";
-  import { readerHref } from "./catalog.ts";
+  import { readerHref } from "./result-readers.ts";
 
   let {
     id,
     op,
+    slug,
     output,
     api,
     again,
@@ -24,6 +25,7 @@
   }: {
     id: string;
     op: string;
+    slug: string;
     output: string;
     api: JobsApi;
     again: () => void;
@@ -171,7 +173,7 @@
   {:else if current.status === "succeeded"}
     <button class="ui-button" type="button" onclick={edit}>Edit inputs</button>
     <button class="ui-button" type="button" onclick={again}>Run again</button>
-    <a class="ui-button" data-kind="primary" href={readerHref(op, id) ?? jobHref(id)}>
+    <a class="ui-button" data-kind="primary" href={readerHref(op, id, slug) ?? jobHref(id)}>
       {historic ? "View anyway" : "View result"}
     </a>
   {:else}

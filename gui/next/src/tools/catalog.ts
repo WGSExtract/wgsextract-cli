@@ -431,15 +431,12 @@ export function linksInGroup(group: string, links: readonly ToolLink[]) {
   return links.filter((item) => item.group === group).sort((a, b) => rank(a.slug) - rank(b.slug));
 }
 
-export function readerKind(op: string) {
-  if (op === "vcf/table") return "variants";
-  if (op === "report") return "report";
-  if (catalog.find(({ slug }) => slug === "file-info")?.ops.includes(op)) return "inspection";
-}
-
-export function readerHref(op: string, receipt: string) {
-  if (!readerKind(op) || !/^[A-Za-z0-9-]{1,64}$/.test(receipt)) return;
-  const tool = catalog.find(({ ops }) => ops.includes(op));
+export function recipeReceiptHref(op: string, receipt: string, slug?: string) {
+  if (!/^[A-Za-z0-9-]{1,64}$/.test(receipt)) return;
+  const tool =
+    slug === "scores" && op === "vcf/chain-annotate"
+      ? catalog.find((item) => item.slug === slug)
+      : catalog.find(({ ops }) => ops.includes(op));
   if (tool) return `#tools/${tool.slug}?${new URLSearchParams({ op, receipt })}`;
 }
 

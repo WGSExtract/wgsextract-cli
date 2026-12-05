@@ -3,7 +3,7 @@
   import { Folder, FolderOpen, File, ArrowLeft } from "@lucide/svelte";
   import type { Location } from "../library-edit.ts";
   import { ApiError, browsePicker, type PickerEntry } from "./api.ts";
-  import { readReferences } from "../references/api.ts";
+  import { installedReferences } from "./installed-references.ts";
 
   let {
     label,
@@ -86,15 +86,8 @@
     const request = begin();
     refs = [];
     try {
-      const { status, listing } = await readReferences(request.signal);
-      const catalog = new Map(listing.genomes.map((item) => [item.file, item]));
-      refs = status.genomes.flatMap((item) => {
-        const path = "path" in item && typeof item.path === "string" ? item.path : undefined;
-        const build = catalog.get(item.name)?.build;
-        return path
-          ? [{ path, label: `${item.name}${build ? ` · ${build}` : ""}${item.configured ? " · Default" : ""}` }]
-          : [];
-      });
+      const references = await installedReferences(request.signal);
+      if (!request.signal.aborted) refs = references;
     } catch {
       if (!request.signal.aborted) error = "Could not read the installed references.";
     } finally {

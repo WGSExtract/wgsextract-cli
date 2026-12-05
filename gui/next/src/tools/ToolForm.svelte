@@ -20,15 +20,7 @@
   import { compatibleFile, libraryChoices, primaryInputs, repairDraft, repairTarget, sourcePath } from "./context.ts";
   import { estimateSummary } from "./estimates.ts";
   import type { Library } from "../library.ts";
-  import {
-    collectParams,
-    fieldType,
-    groupedFields,
-    incompatibleInputs,
-    pathField,
-    type Draft,
-    type Params,
-  } from "./schema.ts";
+  import { collectParams, fieldType, incompatibleInputs, type Draft, type Params } from "./schema.ts";
   import {
     recipeErrors,
     recipeFor,
@@ -41,16 +33,22 @@
   } from "./recipes.ts";
   import { referenceText } from "../references/strings.ts";
   import TrioSources from "./TrioSources.svelte";
-  import RegionChoice from "./RegionChoice.svelte";
+  import RecipeRegion from "./RecipeRegion.svelte";
   import ReferenceReadiness from "./ReferenceReadiness.svelte";
   import MultiSources from "./MultiSources.svelte";
   import LibraryPedigree from "./LibraryPedigree.svelte";
   import { isVariantInput, linkedSources, sourceRule, syncSourcesUrl, type PickedSource } from "./multi-sources.ts";
   import { libraryPedigree } from "./pedigree.ts";
-  import { localPath } from "../guided/operations.ts";
   import ToolRunStrip from "./ToolRunStrip.svelte";
   import type { JobsApi } from "../jobs/api.ts";
   import { onDependencyRecheck } from "../settings/dependency-route.ts";
+  import CompatibilityStrip from "./CompatibilityStrip.svelte";
+  import ModeChooser from "./ModeChooser.svelte";
+  import { activeMode, recipeMode } from "./recipe-modes.ts";
+  import { message as messageText } from "../locale.ts";
+  import { validPgsIds } from "./ordered-values.ts";
+  import AlignMate from "./AlignMate.svelte";
+  import { forceOffline, nonLocalFields } from "./offline-preflight.ts";
 
   let {
     op,
@@ -103,8 +101,12 @@
   let linkedMissing = $state(false);
   let useLibraryPed = $state(false);
   let preflightPanel = $state<HTMLElement>();
+  let selectedMode = $state("");
+  let paired = $state(false);
   const controller = new AbortController();
   const recipe = $derived(recipeFor(op, slug));
+  const mode = $derived(operation && recipeMode(op, operation.params));
+  const modeValue = $derived(selectedMode || (mode && activeMode(mode.options, drafts)));
   const multi = $derived(operation && sourceRule(op, operation.params));
   const familyOption = $derived(op === "qc/relate" && operation?.params.properties.pedigree_records);
   const requirePair = $derived(op === "qc/relate" && operation?.params.properties.require_pair);
@@ -144,6 +146,7 @@
       : rows.filter(({ name }) => primary.some((field) => field.name === name) || (op === "align" && name === "r2"))
   );
   const sourceFields = $derived(new Set([...sourceRows, ...trio].map(({ name }) => name)));
+  const mate = $derived(op === "align" ? sourceRows.find(({ name }) => name === "r2") : undefined);
   const choices = $derived(
     libraryChoices(library, person).flatMap((entry) => {
       const field = primary.find(({ name }) => compatibleFile(entry.file, op, name));
@@ -206,13 +209,14 @@
     rows.filter(
       (field) =>
         !field.advanced &&
+        (!mode?.options.some(({ value }) => field.name === value) || field.name === modeValue) &&
         !sourceFields.has(field.name) &&
         (!regionGene || field.name !== "gene") &&
         field.name !== panelScope?.name
     )
   );
   const advanced = $derived(rows.filter((field) => field.advanced && !sourceFields.has(field.name)));
-  const hasSourceError = $derived(sourceRows.some(({ name }) => errors[name]));
+  const hasSourceError = $derived(sourceRows.some((field) => field !== mate && errors[field.name]));
   const showSource = $derived(hasSourceError || (sourceEditing ?? !source));
   const outdir = $derived(drafts.outdir || drafts.output);
   const output = $derived(
@@ -230,19 +234,8 @@
   const offlineData = $derived(
     op !== "vcf/acmg" && (op.startsWith("vep/") || op.startsWith("vcf/") || ["align", "realign"].includes(op))
   );
-  const extraMate = $derived(op === "align" && typeof drafts.r2 === "string" ? drafts.r2.split(/[/\\]/).at(-1) : "");
-  const mateChoices = $derived(
-    op === "align"
-      ? libraryChoices(library, source?.person || person).filter(
-          (entry) =>
-            entry.person === (source?.person ?? entry.person) &&
-            entry.file.id !== source?.file.id &&
-            compatibleFile(entry.file, op, "r2")
-        )
-      : []
-  );
+  const extraMate = $derived(paired && typeof drafts.r2 === "string" ? drafts.r2.split(/[/\\]/).at(-1) : "");
   const validation = $derived(operation && prepareCheck(operation));
-  const nonlocalDraft = $derived(validation?.paths.some((path) => !localPath(path)));
   const ySource = $derived(
     libraryChoices(library, null).find(({ file }) => sourcePath(file) === validation?.params.input)
   );
@@ -361,12 +354,12 @@
       delete errors.r2;
       inputNotice = "Read 2 was cleared when you changed Read 1. Choose the matching mate if these reads are paired.";
     }
-    if (operation && (value === true || (typeof value === "string" && value.trim()))) {
-      const scoreSources = ["trait", "pgs_id", "pgs_ids", "scoring_file"];
-      const incompatible =
-        op === "score/pgs" && scoreSources.includes(name)
-          ? scoreSources.filter((field) => field !== name)
-          : incompatibleInputs(operation.params, name);
+    if (
+      operation &&
+      !mode?.options.some(({ value }) => value === name) &&
+      (value === true || (typeof value === "string" && value.trim()))
+    ) {
+      const incompatible = incompatibleInputs(operation.params, name);
       if (incompatible.length) {
         const cleared = incompatible.flatMap((name) => {
           const field = rows.find((row) => row.name === name);
@@ -411,6 +404,11 @@
     invalidateCheck();
   }
 
+  function chooseMode(value: string) {
+    selectedMode = value;
+    invalidateCheck();
+  }
+
   function editRegion(value: string) {
     if (regionMode === "chromosomes") {
       chromosomeDraft = value;
@@ -423,6 +421,8 @@
 
   function activeDrafts() {
     const values = { ...drafts };
+    if (mate && !paired) delete values.r2;
+    for (const { value } of mode?.options ?? []) if (value !== modeValue) delete values[value];
     if (multi) {
       const paths = multiSelected.map(({ path }) => path);
       if (multi.primary) values[multi.primary] = paths.shift() ?? "";
@@ -445,15 +445,7 @@
   function prepareCheck(details: Description) {
     const values = activeDrafts();
     const validated = collectParams(details.params, values);
-    const fields = groupedFields(details.params)
-      .flatMap(({ fields }) => fields)
-      .filter(pathField);
-    const paths = fields.flatMap(({ name }) =>
-      [validated.params[name]].flat().filter((value): value is string => typeof value === "string")
-    );
-    if (Object.hasOwn(details.params.properties, "network")) validated.params.network = "off";
-    if (Object.hasOwn(details.params.properties, "allow_large_download")) validated.params.allow_large_download = false;
-    if (Object.hasOwn(details.params.properties, "download")) validated.params.download = false;
+    forceOffline(details.params, validated.params);
     if (requirePair) validated.params.require_pair = true;
     if (
       op === "vcf/acmg" &&
@@ -463,10 +455,22 @@
       validated.params.site_data = "library";
     const problems = {
       ...validated.errors,
+      ...nonLocalFields(details.params, validated.params),
       ...recipeErrors(op, slug, details.params, values),
       ...(regionChooser ? regionErrors(regionMode, values) : {}),
       ...(trio.length === 3 ? trioErrors(values) : {}),
     };
+    if (modeValue && !values[modeValue]) problems[modeValue] = messageText("next.recipe.chooseScore");
+    if (mate && paired && !values.r2) problems.r2 = messageText("next.recipe.chooseMate");
+    if (
+      values.pgs_ids &&
+      !validPgsIds(
+        String(values.pgs_ids)
+          .split(/\r?\n/)
+          .filter((line) => line.trim())
+      )
+    )
+      problems.pgs_ids = messageText("next.recipe.invalidPgsIds");
     if (op === "vcf/bgzf" && repair && values.new_copy !== true && !validated.params.output) {
       problems.output = "Choose a new output file for the compressed copy.";
     }
@@ -491,14 +495,13 @@
     return {
       params: validated.params,
       problems,
-      paths,
       entered: Object.values(values).some((value) => typeof value === "boolean" || Boolean(value.trim())),
     };
   }
 
   $effect(() => {
     const candidate = validation;
-    if (!candidate?.entered || Object.keys(candidate.problems).length || blocked || nonlocalDraft) return;
+    if (!candidate?.entered || Object.keys(candidate.problems).length || blocked) return;
     checkTimer = setTimeout(() => {
       if (!busy && !job && !controller.signal.aborted) void checkInputs(candidate, false);
     }, 400);
@@ -653,7 +656,7 @@
       </p>
     </details>
   {/if}
-  {#if dryRunJob}{#key dryRunJob}<JobReceipt id={dryRunJob} {op} dryRun />{/key}{/if}
+  {#if dryRunJob}{#key dryRunJob}<JobReceipt id={dryRunJob} {op} api={jobsApi} dryRun />{/key}{/if}
   <form onsubmit={preflight} novalidate>
     {#if sourceRows.length}
       <section class="source" aria-label="Source">
@@ -711,28 +714,30 @@
               </select>
             </div>
           {:else}<p class="source-note">No compatible Library files. Browse an allowed folder below.</p>{/if}
-          {#if mateChoices.length}
-            <div class="library-choose">
-              <label for="tool-library-mate">Paired read</label>
-              <select
-                id="tool-library-mate"
-                class="tool-input"
-                disabled={inputsLocked}
-                value={mateChoices.find(({ file }) => sourcePath(file) === drafts.r2)?.file.id ?? ""}
-                onchange={(event) => {
-                  const entry = mateChoices.find(({ file }) => file.id === event.currentTarget.value);
-                  update("r2", entry ? (sourcePath(entry.file) ?? "") : "");
-                }}
-              >
-                <option value="">Choose Read 2 (optional)</option>
-                {#each mateChoices as item (item.file.id)}<option value={item.file.id}>{item.file.name}</option>{/each}
-              </select>
-            </div>
-          {/if}
-          {#each sourceRows as field (field.name)}{@render control(field)}{/each}
+          {#each sourceRows as field (field.name)}
+            {#if field !== mate}{@render control(field)}{/if}
+          {/each}
         </div>
         {#if file && !choices.some((item) => item.file.id === file) && !multiSelected.some((entry) => entry.file?.id === file)}
           <p class="source-note">The linked file is not available for this operation.</p>
+        {/if}
+        {#if mate}
+          <AlignMate
+            field={mate}
+            {library}
+            person={source?.person ?? person}
+            primary={source?.file.id}
+            {paired}
+            value={drafts.r2}
+            error={errors.r2}
+            disabled={inputsLocked}
+            update={(value: Draft) => update("r2", value)}
+            change={(value: boolean) => {
+              paired = value;
+              delete errors.r2;
+              invalidateCheck();
+            }}
+          />
         {/if}
       </section>
     {:else if trio.length && recipe?.sourceRoles}
@@ -770,6 +775,9 @@
       </div>
     {/if}
     {#if recipe?.caveat}<p class="notice tool-caveat">{recipe.caveat}</p>{/if}
+    {#if op === "microarray" && source?.file.coverage}
+      <p class="source-note">{messageText("next.coverage.markerCaveat")}</p>
+    {/if}
     {#if operation.destructive}<p class="notice tool-caveat">
         Some options can remove existing files. The server requires separate permission for those actions.
       </p>{/if}
@@ -782,41 +790,28 @@
         cache={typeof drafts.vep_cache === "string" ? drafts.vep_cache : undefined}
       />
     {/if}
+    <CompatibilityStrip {operation} roles={trio.map(({ name }) => name)} build={source?.file.build} {hardware} />
     {#if essentials.length}
       <section class="sheet sheet-pad sheet-rows settings" aria-label={recipe?.title ?? "Recipe options"}>
         {#if recipe?.title}<h3>{recipe.title}</h3>{/if}
-        {#if op === "vcf/deepvariant"}
-          <div class="region-row">
-            <div><strong>Engine</strong><small>Chosen by the local DeepVariant installation</small></div>
-            <span>
-              {hardware?.gpu && hardware.gpu !== "none"
-                ? `Detected GPU: ${hardware.gpu}`
-                : "Check inputs for tool and accelerator requirements"}
-            </span>
-          </div>
+        {#if mode && modeValue}
+          <ModeChooser {...mode} value={modeValue} change={chooseMode} disabled={inputsLocked} />
         {/if}
         {#each essentials as field (field.name)}
           {#if field.name === "region" && regionChooser}
-            <div class="region-row">
-              <div>
-                <strong id="tool-field-region-label">Region</strong><small id="tool-field-region-help">
-                  {field.presentation?.help}
-                </small>
-              </div>
-              <RegionChoice
-                id="tool-field-region"
-                description="tool-field-region-help"
-                value={regionValue}
-                allowGene={regionGene}
-                allowBed={Boolean(panelScope)}
-                mode={regionMode}
-                {allowWhole}
-                error={errors[regionMode === "gene" ? "gene" : "region"]}
-                choose={chooseRegion}
-                disabled={inputsLocked}
-                update={editRegion}
-              />
-            </div>
+            <RecipeRegion
+              label={field.label}
+              help={field.presentation?.help}
+              value={regionValue}
+              allowGene={regionGene}
+              allowBed={Boolean(panelScope)}
+              mode={regionMode}
+              {allowWhole}
+              error={errors[regionMode === "gene" ? "gene" : "region"]}
+              choose={chooseRegion}
+              disabled={inputsLocked}
+              update={editRegion}
+            />
             {#if panelScope && regionMode === "bed"}{@render control(panelScope)}{/if}
           {:else}
             {@render control(field)}
@@ -860,6 +855,7 @@
             id={job}
             {op}
             {output}
+            {slug}
             api={jobsApi}
             again={runAgain}
             edit={editInputs}
@@ -998,17 +994,6 @@
   .unassigned a {
     text-decoration: none;
   }
-  .region-row {
-    display: grid;
-    grid-template-columns: minmax(0, 0.62fr) minmax(0, 1fr);
-    align-items: center;
-    gap: 8px 18px;
-    padding: 12px 0;
-  }
-  .region-row small {
-    display: block;
-    color: var(--c-text-3);
-  }
   .actionbar {
     justify-content: space-between;
     margin-block-start: var(--sp-4);
@@ -1035,8 +1020,7 @@
     gap: 8px;
   }
   @media (max-width: 650px) {
-    .library-choose,
-    .region-row {
+    .library-choose {
       grid-template-columns: minmax(0, 1fr);
     }
   }

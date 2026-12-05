@@ -5,6 +5,7 @@ import { catalog } from "../src/tools/catalog.ts";
 import { recipeFor, resolveRows, scoresOp } from "../src/tools/recipes.ts";
 import { fieldType } from "../src/tools/schema.ts";
 import { sourceRule } from "../src/tools/multi-sources.ts";
+import { recipeMode } from "../src/tools/recipe-modes.ts";
 
 const caveat = /\b(?:can change|restrict(?:s|ed|ing)?|also writ(?:e|es|ing)|overrid(?:e|es|ing)|deprecated|ignored)\b/i;
 const cliHelp = /--[a-z]|\x60\x60|\bNone\s/i;
@@ -41,6 +42,9 @@ const requiredCopy = {
   "sample/unset.platform": { label: [/clear.*platform override/i], help: [/remove/i] },
   "sample/unset.sex": { label: [/clear.*sex override/i], help: [/remove/i] },
   "score/pgs.scoring_file": { help: [/instead of a catalog score/i, /selected build/i] },
+  "score/pgs.pgs_ids": { label: [/multiple catalog ids/i], help: [/one pgs catalog id per line/i, /order/i] },
+  "score/pgs.keep_ambiguous": { help: [/forward strand was independently verified/i] },
+  "microarray.assume_hom_ref": { help: [/confidently called/i, /leave unreported sites blank/i] },
   "vcf/alphamissense.min_score": extraScoreFile,
   "vcf/cadd.min_score": extraScoreFile,
   "vcf/call.reference_evidence": { help: [/replaces the separate snp and indel vcfs/i] },
@@ -159,6 +163,13 @@ test("every Tools recipe uses the CLI’s schema, field types and accepted choic
       assert.ok(recipe, `${slug} / ${op} has no presentation recipe`);
       assert.ok(recipe.summary.trim(), `${op} has no plain-language summary`);
       const { params } = await describe(op);
+      if (op === "score/pgs") {
+        const options = recipeMode(op, params).options.map(({ value }) => value);
+        for (const name of params["x-ui-input-alternatives"].flat(2)) assert.ok(options.includes(name), name);
+        assert.ok(options.includes("scoring_file"));
+        assert.equal(fieldType(params.properties.pgs_ids), "array");
+        assert.equal(fieldType(params.properties.pgs_ids.items), "string");
+      }
       for (const [name, field] of Object.entries(params.properties)) {
         if (fieldType(field) === "array" && field.items?.format === "path")
           assert.equal(sourceRule(op, params)?.field, name, `${op}.${name} needs a multi-source picker`);
@@ -176,6 +187,11 @@ test("every Tools recipe uses the CLI’s schema, field types and accepted choic
       }
       for (const { name, schema, presentation, advanced } of resolveRows(params, recipe, op)) {
         const key = `${op}.${name}`;
+        if (presentation?.reorder)
+          assert.ok(
+            key === "score/pgs.pgs_ids" || (key === "vcf/chain-annotate.annotations" && slug === "scores"),
+            `${key} needs explicit support for order`
+          );
         const description = `${schema.description ?? ""} ${schema["x-ui-help"] ?? ""}`;
         const contract = Object.hasOwn(requiredCopy, key)
           ? requiredCopy[key]
