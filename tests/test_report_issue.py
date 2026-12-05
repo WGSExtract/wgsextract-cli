@@ -8,6 +8,7 @@ import subprocess
 import sys
 import urllib.parse
 from pathlib import Path
+from uuid import uuid4
 
 import pytest
 
@@ -16,6 +17,7 @@ from tests.fakes.pixi import fake_pixi as fake_pixi
 from wgsextract_cli import api
 from wgsextract_cli.core import issue_report
 from wgsextract_cli.core.issue_report.redaction import Redactor
+from wgsextract_cli.core.last_run import last_run_path, state_directory
 from wgsextract_cli.main import main
 
 USER = "jdoe42"
@@ -89,6 +91,46 @@ def test_failed_run_report_names_the_failure_but_nothing_personal(
     for leak in (str(Path.home()), USER, HOST, "jdoes-macbook", SAMPLE, "genomes"):
         for text in (details["url"], fields["title"], fields["diagnostics"], saved):
             assert leak.lower() not in text.lower(), (leak, text)
+
+
+def test_2009_report_redacts_the_last_failed_scheduled_job(
+    capfd: pytest.CaptureFixture[str], tmp_path: Path
+) -> None:
+    _fail_info(capfd, tmp_path)
+    jobs = state_directory() / "server" / "jobs"
+    jobs.mkdir(parents=True)
+    job = str(uuid4())
+    receipt = {
+        "id": job,
+        "schema": "wgsextract.job/1",
+        "kind": "job",
+        "op": "sort",
+        "status": "failed",
+        "error": {"kind": "tool", "message": f"Could not read {SAMPLE}.bam"},
+        "exit_code": 2,
+    }
+    (jobs / f"{job}.json").write_text(json.dumps(receipt), encoding="utf-8")
+    (jobs / f"{job}.log").write_text(
+        f"sort: invalid header\nsort: authorization={FAKE_TOKEN}\n", encoding="utf-8"
+    )
+    query = str(uuid4())
+    (jobs / f"{query}.json").write_text(
+        json.dumps({**receipt, "id": query, "kind": "query", "op": "deps/list"}),
+        encoding="utf-8",
+    )
+    last_run_path(failed=True).write_text(
+        json.dumps({"schema": "wgsextract.last-run/1", "result": {"command": "serve"}}),
+        encoding="utf-8",
+    )
+
+    code, out, _ = _cli(capfd, "report-issue", "--last-failed", "--json", "--print")
+
+    assert code == 0
+    draft = _issue_fields(json.loads(out)["details"]["url"])
+    assert draft["title"].startswith("sort failed (exit code 2")
+    assert "sort: invalid header" in draft["diagnostics"]
+    assert SAMPLE not in draft["diagnostics"]
+    assert FAKE_TOKEN not in draft["diagnostics"]
 
 
 def test_a_result_file_does_not_garble_the_report(

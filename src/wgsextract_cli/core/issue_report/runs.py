@@ -7,6 +7,7 @@ import itertools
 import json
 import os
 import re
+import stat
 import subprocess
 import sys
 from collections.abc import Collection, Iterable, Mapping
@@ -41,10 +42,13 @@ def load_run(
 ) -> RunRecord | None:
     """The run to report on: ``path`` (a result manifest, a run log or its
     ``.provenance.json``) or else the last (failed) run this computer recorded."""
-    from wgsextract_cli.core.last_run import load_last_run
+    from wgsextract_cli.core.last_run import last_run_path, load_last_run
 
     if path is None:
         document = load_last_run(failed=last_failed)
+        recorded_path = last_run_path(failed=last_failed)
+        if job := _latest_server_run(recorded_path, document is not None, last_failed):
+            return job
         if document is None:
             return None
         source = "last failed run" if last_failed else "last run"
@@ -79,6 +83,63 @@ def load_run(
         f"--run: {name} is not a result manifest (.manifest.json), run log (.log) "
         "or run provenance file (.provenance.json)."
     )
+
+
+def _latest_server_run(
+    recorded_path: Path, recorded: bool, last_failed: bool
+) -> RunRecord | None:
+    """The desktop scheduler retains its own result and log, not last-run.json."""
+    jobs = recorded_path.parent / "server" / "jobs"
+    try:
+        cutoff = recorded_path.stat().st_mtime_ns if recorded else 0
+        candidates = []
+        for file in jobs.glob("*.json"):
+            if not re.fullmatch(r"[a-f0-9-]{36}", file.stem):
+                continue
+            try:
+                info = file.stat(follow_symlinks=False)
+            except OSError:
+                continue
+            if stat.S_ISREG(info.st_mode) and info.st_mtime_ns >= cutoff:
+                candidates.append((info.st_mtime_ns, file))
+        candidates.sort(reverse=True)
+    except OSError:
+        return None
+    statuses = ("failed",) if last_failed else ("succeeded", "failed")
+    for _, file in candidates:
+        try:
+            job = _read_json(file)
+        except UsageError:
+            continue  # History retention may drop a file during the scan.
+        if (
+            job.get("schema") != "wgsextract.job/1"
+            or job.get("id") != file.stem
+            or job.get("kind") != "job"
+            or job.get("status") not in statuses
+        ):
+            continue
+        manifest = job.get("result")
+        if (
+            not isinstance(manifest, dict)
+            or manifest.get("schema") != "wgsextract.result/1"
+        ):
+            if job["status"] != "failed":
+                continue
+            manifest = {
+                "command": str(job.get("op") or "wgsextract").replace("/", " "),
+                "status": "failed",
+                "exit_code": job.get("exit_code") or 1,
+                "error": job.get("error"),
+                "provenance": {"params": job.get("params")},
+            }
+        log = file.with_suffix(".log")
+        name = "last failed scheduled job" if last_failed else "last scheduled job"
+        return RunRecord(
+            name,
+            manifest,
+            _tail_lines(log) if log.is_file() and not log.is_symlink() else [],
+        )
+    return None
 
 
 def _read_json(path: Path) -> dict[str, Any]:
