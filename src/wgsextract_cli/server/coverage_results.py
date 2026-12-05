@@ -232,8 +232,11 @@ def _bands_bytes(record: Mapping[str, object], resolve: PathResolver) -> bytes |
         ):
             return None
         content = stream.read(_MAX_BANDS_BYTES + 1)
+        after = os.fstat(stream.fileno())
         if (
             len(content) != identity.size
+            or file_stamp(after) != stamp
+            or after.st_ctime_ns != info.st_ctime_ns
             or file_stamp(path.lstat()) != stamp
             or resolve(identity.path, None) != identity.path
         ):

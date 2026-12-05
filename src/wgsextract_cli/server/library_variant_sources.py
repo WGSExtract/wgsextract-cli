@@ -37,7 +37,14 @@ def variant_header(header: str) -> VariantHeader | None:
         return VariantHeader(samples)
     operation, command = matches[-1].groups()
     try:
-        tokens = shlex.split(command.split("; Date=", 1)[0].split("; date=", 1)[0])
+        lexer = shlex.shlex(
+            command.split("; Date=", 1)[0].split("; date=", 1)[0], posix=True
+        )
+        # bcftools records argv, not a shell command; Windows separators are literal.
+        lexer.escape = ""
+        lexer.commenters = ""
+        lexer.whitespace_split = True
+        tokens = list(lexer)
     except ValueError:
         return VariantHeader(samples)
     # File lists, regions and other selection are not evidence of equivalent

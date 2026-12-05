@@ -161,12 +161,16 @@ def require_uuid4(job_id: str) -> None:
         raise RequestError(400, "invalid_job_id", "Job ID must be a lowercase UUIDv4.")
 
 
-def folder_key(folder: str) -> str:
+def _canonical_folder(folder: str) -> str:
     folder = os.path.expanduser(folder)
     # Requests were checked, but never open a network path (see PathGuard).
     if not is_network_path(folder):
         folder = os.path.realpath(folder)
-    return os.path.normcase(folder)
+    return folder
+
+
+def folder_key(folder: str) -> str:
+    return os.path.normcase(_canonical_folder(folder))
 
 
 def folders_overlap(left: Collection[str], right: Collection[str]) -> bool:
@@ -236,7 +240,7 @@ def output_folder(
         if any(f.name == "outdir" for f in op.fields()):
             folder = default_outdir
         folder = folder or os.path.dirname(first_input(params))
-    return folder_key(folder) if folder else ""
+    return _canonical_folder(folder) if folder else ""
 
 
 def require_output_folder(
@@ -265,7 +269,7 @@ def write_folders(
     op: Operation, params: Mapping[str, Any], default_outdir: str | None
 ) -> frozenset[str]:
     """All folders the operation may write to, including beside its inputs."""
-    folders = {output_folder(op, params, default_outdir)}
+    folders = {os.path.normcase(output_folder(op, params, default_outdir))}
     try:
         typed_params = params_from_json(op, params)
     except RequestError:

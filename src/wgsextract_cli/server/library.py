@@ -13,6 +13,7 @@ from typing import Literal
 
 from wgsextract_cli.core.alignment.metrics import DEPTH_SAMPLED
 from wgsextract_cli.core.config import settings
+from wgsextract_cli.core.paths import stat_identity_time_ns
 from wgsextract_cli.core.quick_sex import SexEvidence
 from wgsextract_cli.core.sample_state import WorkspaceState
 from wgsextract_cli.core.sample_workspace import SampleWorkspace
@@ -203,7 +204,13 @@ def file_order(file: LibraryFile) -> tuple[int, str, str, str]:
 
 
 def file_stamp(info: os.stat_result) -> tuple[int, ...]:
-    return (info.st_dev, info.st_ino, info.st_size, info.st_mtime_ns, info.st_ctime_ns)
+    return (
+        info.st_dev,
+        info.st_ino,
+        info.st_size,
+        info.st_mtime_ns,
+        stat_identity_time_ns(info),
+    )
 
 
 def _reference_roots() -> tuple[Path, ...]:

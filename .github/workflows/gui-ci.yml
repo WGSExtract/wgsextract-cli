@@ -63,7 +63,8 @@ jobs:
     if: ${{ github.event.pull_request.draft != true }}
     name: GUI lint and test (Linux)
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    # Classic checks and the serial Next browser suite share this runner.
+    timeout-minutes: 22
     steps:
       - name: Checkout code
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -120,6 +121,7 @@ jobs:
         run: node gui/app/scripts/verify-viewer-offline.mjs --memory --out out/viewer-memory-ci
 
       - name: Test the new UI against the mock server
+        timeout-minutes: 15
         run: npm --prefix next run test:browser
 
       - name: Check Tools recipes against this checkout's CLI

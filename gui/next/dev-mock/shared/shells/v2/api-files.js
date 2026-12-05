@@ -99,11 +99,21 @@
   }
 
   function rand(n) {
-    return Math.floor(randomWords(1)[0] / 0x100000000 * n);
+    var mask = 2 ** Math.ceil(Math.log2(n)) - 1;
+    var index;
+    do {
+      index = randomWords(1)[0] & mask;
+    } while (index >= n);
+    return index;
+  }
+
+  function randomString(alphabet, length) {
+    var chars = [];
+    for (var i = 0; i < length; i++) chars.push(alphabet[rand(alphabet.length)]);
+    return chars.join("");
   }
 
   function fill(pattern, who, date) {
-    var hex = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
     function slug(s) {
       return s.normalize ? s.normalize("NFD").replace(/[\u0300-\u036f]/g, "") : s;
     }
@@ -112,10 +122,8 @@
       if (k === "last") return slug(who.last).toLowerCase();
       if (k === "First") return slug(who.first);
       if (k === "Last") return slug(who.last);
-      if (k === "digits") return String(6e13 + rand(1e9) * 1e4 + rand(1e4));
-      if (k === "code") return Array.apply(null, Array(8)).map(function () {
-        return hex[rand(hex.length)];
-      }).join("");
+      if (k === "digits") return ["6", randomString("0123456789", 13)].join("");
+      if (k === "code") return randomString("ABCDEFGHJKLMNPQRSTUVWXYZ23456789", 8);
       if (k === "date") return date;
       if (k === "depth") return String(who.depth);
       return m;
@@ -165,7 +173,7 @@
         return sex === "any" || n[2] === sex;
       });
       var n = pool[rand(pool.length)];
-      return { first: n[0], last: n[1] + (nameTaken(n[0] + " " + n[1]) ? " " + (2 + rand(8)) : ""), sex: n[2] };
+      return { first: n[0], last: n[1] + (nameTaken(n[0] + " " + n[1]) ? " " + "23456789"[rand(8)] : ""), sex: n[2] };
     }
 
     function generated() {

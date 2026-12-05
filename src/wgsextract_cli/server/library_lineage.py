@@ -173,7 +173,9 @@ class AlignmentVerificationCache:
                 return False
             with self._lock:
                 cached = self._entries.get(evidence)
-            if cached and cached[0] == stamp:
+            # Path stat reports creation time on Windows, so a rewrite can
+            # preserve this stamp. Recheck the digest instead of trusting it.
+            if os.name != "nt" and cached and cached[0] == stamp:
                 return cached[1]
             verified = _verified_alignment_sample(path, stamp, digest, kind)
         except OSError:

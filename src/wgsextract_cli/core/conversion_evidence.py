@@ -13,6 +13,7 @@ from typing import TYPE_CHECKING, ClassVar, Protocol, TypedDict
 from wgsextract_cli.core import read_scope
 from wgsextract_cli.core.errors import CodedError
 from wgsextract_cli.core.operation_signals import checkpoint, report
+from wgsextract_cli.core.paths import stat_identity_time_ns
 
 if TYPE_CHECKING:
     from wgsextract_cli.core.results import CommandResult
@@ -60,7 +61,7 @@ def stat_values(info: os.stat_result) -> FileStat:
     return {
         "size": info.st_size,
         "mtime_ns": info.st_mtime_ns,
-        "ctime_ns": info.st_ctime_ns,
+        "ctime_ns": stat_identity_time_ns(info),
         "device": info.st_dev,
         "inode": info.st_ino,
     }
@@ -92,12 +93,14 @@ def identity(path: Path) -> FileIdentity:
         with os.fdopen(
             os.open(path, flags | getattr(os, "O_BINARY", 0)), "rb"
         ) as stream:
-            if stat_values(os.fstat(stream.fileno())) != before:
+            opened = os.fstat(stream.fileno())
+            if stat_values(opened) != before:
                 raise _changed(path)
             while chunk := stream.read(4 << 20):
                 checkpoint()
                 digest.update(chunk)
-            if stat_values(os.fstat(stream.fileno())) != before:
+            after = os.fstat(stream.fileno())
+            if stat_values(after) != before or after.st_ctime_ns != opened.st_ctime_ns:
                 raise _changed(path)
     except OSError as exc:
         raise CodedError("conversion_changed", f"Cannot read {path}: {exc}") from exc

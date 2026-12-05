@@ -369,10 +369,16 @@ def main(source: BinaryIO = sys.stdin.buffer) -> None:
 
         # The parser and state limits also apply on Windows, where RLIMIT_AS
         # is not available. No subprocesses or external tool downloads run.
-        _, hard = resource.getrlimit(resource.RLIMIT_AS)
+        soft, hard = resource.getrlimit(resource.RLIMIT_AS)
         limit = 256 << 20
-        if hard != resource.RLIM_INFINITY:
-            limit = min(limit, hard)
+        if sys.platform == "darwin":
+            import psutil
+
+            # Darwin counts large system mappings already present at startup.
+            # Allow only the same amount of additional address space.
+            limit += psutil.Process().memory_info().vms
+        if soft != resource.RLIM_INFINITY:
+            limit = min(limit, soft)
         resource.setrlimit(resource.RLIMIT_AS, (limit, hard))
     request: ComparisonRequest = json.load(source)
     result = empty_suggestion()
