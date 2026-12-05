@@ -1454,7 +1454,7 @@
 "actions.tools.tool-management.tool-unavailable.title" = "Nicht verfügbar"  # i18n-source-hash:d1a17af1
 "actions.tools.tool-management.tool-unavailable.tooltip" = "Dieses Werkzeug ist auf diesem Computer nicht verfügbar."  # i18n-source-hash:611cdb46
 "prerequisites.kinds.tool" = "%{name} (optionales Werkzeug)"  # i18n-source-hash:c1846e26
-"actions.settings.report-issue.setup-required" = "Schließen Sie die Einrichtung ab, bevor Sie einen CLI-Fehlerbericht erstellen. Kopieren Sie bei Einrichtungsfehlern die Ausgabe der Einrichtung in ein GitHub-Issue."  # i18n-source-hash:c52b8084
+"actions.settings.report-issue.setup-required" = "Dieser Bericht benötigt die WGS Extract CLI, die bei der Einrichtung installiert wird. Bis die Einrichtung abgeschlossen ist, verwenden Sie „Problem melden“ im Abschnitt Einrichtung."  # i18n-source-hash:c2c8baf9
 "pages.fastq.header" = "FASTQ: Analyse & Bericht"  # i18n-source-hash:68e08863
 "sections.info-bam.coverage.title" = "Abdeckungsbreite"  # i18n-source-hash:7f4fadbb
 "pages.info-bam.header" = "BAM / CRAM: Analyse & Bericht"  # i18n-source-hash:545b3484

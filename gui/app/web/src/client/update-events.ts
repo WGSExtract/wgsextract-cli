@@ -20,7 +20,12 @@ export function bindUpdateEvents(root: HTMLElement) {
             event.stopPropagation();
             await installUpdate();
         },
-        "[data-update-retry-check]": (_button, event) => {
+        "[data-update-later]": (_button, event) => {
+            event.preventDefault();
+            event.stopPropagation();
+            dismissUpdatePopover(() => root.querySelector<HTMLElement>("[data-update-toggle]")?.focus());
+        },
+        "[data-update-retry-check]":(_button, event) => {
             event.stopPropagation();
             void checkForUpdates({ revealOnAvailable: true });
         },

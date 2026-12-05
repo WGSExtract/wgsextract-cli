@@ -82,6 +82,11 @@
 "app.desktop.resizeSidebar" = "Redimensionar a barra lateral"  # i18n-source-hash:1b96244f
 "app.desktop.resizeTerminal" = "Redimensionar o painel de saída de comandos"  # i18n-source-hash:324ac5a4
 "app.desktop.savedStateReset" = "O estado salvo foi redefinido"  # i18n-source-hash:f9145c12
+"app.desktop.setupReport.confirmButton" = "Abrir no navegador"  # i18n-source-hash:56c8f9db
+"app.desktop.setupReport.confirmMessage" = "Seu navegador abre uma nova issue do GitHub, preenchida com as versões do app e do sistema e a saída da configuração. Sua pasta pessoal e seu nome de usuário são removidos antes. Nenhuma issue é criada até que você a revise e a envie você mesmo."  # i18n-source-hash:2a397b71
+"app.desktop.setupReport.confirmTitle" = "Relatar este problema de configuração no GitHub?"  # i18n-source-hash:ff1dd0da
+"app.desktop.setupReport.title" = "Relatar um problema"  # i18n-source-hash:acbda9da
+"app.desktop.setupReport.tooltip" = "Abrir uma issue do GitHub pré-preenchida sobre a configuração, sem sua pasta pessoal e seu nome de usuário. Funciona antes de a configuração terminar."  # i18n-source-hash:c518a45a
 "app.desktop.uninstall.action" = "Desinstalar"  # i18n-source-hash:a735da1d
 "app.desktop.uninstall.deleteFolder" = "Excluir pasta"  # i18n-source-hash:28807e56
 "app.desktop.uninstall.error" = "Não foi possível desinstalar completamente %{name}: %{error}."  # i18n-source-hash:6702dca8

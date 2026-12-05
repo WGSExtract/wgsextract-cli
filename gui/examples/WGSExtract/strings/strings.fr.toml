@@ -1454,7 +1454,7 @@
 "actions.tools.tool-management.tool-unavailable.title" = "Non disponible"  # i18n-source-hash:d1a17af1
 "actions.tools.tool-management.tool-unavailable.tooltip" = "Cet outil n’est pas disponible sur cet ordinateur."  # i18n-source-hash:611cdb46
 "prerequisites.kinds.tool" = "%{name} (outil optionnel)"  # i18n-source-hash:c1846e26
-"actions.settings.report-issue.setup-required" = "Terminez la configuration avant de créer un rapport de bogue CLI. En cas d’échec de la configuration, copiez sa sortie dans un ticket GitHub."  # i18n-source-hash:c52b8084
+"actions.settings.report-issue.setup-required" = "Ce rapport nécessite la CLI WGS Extract, installée par la configuration. Tant que la configuration n’est pas terminée, utilisez « Signaler un problème » dans la section Configuration."  # i18n-source-hash:c2c8baf9
 "pages.fastq.header" = "FASTQ : Analyse & rapports"  # i18n-source-hash:68e08863
 "sections.info-bam.coverage.title" = "Étendue de la couverture"  # i18n-source-hash:7f4fadbb
 "pages.info-bam.header" = "BAM / CRAM : Analyse & rapports"  # i18n-source-hash:545b3484

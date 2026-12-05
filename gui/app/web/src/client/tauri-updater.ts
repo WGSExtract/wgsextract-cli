@@ -3,6 +3,7 @@ import { state } from "./state.js";
 import { networkAllowed } from "../../../shared/network-settings.js";
 import { fetchNetworkSettings } from "./network-consent.js";
 import { isTauriRuntime } from "./platform.js";
+import { stopRunningSetup } from "./setup-stop.js";
 
 type TauriInvoke = <T>(command: string, args?: Record<string, unknown>) => Promise<T>;
 type TauriListen = <T>(
@@ -282,6 +283,8 @@ export async function installUpdate() {
     state.update.popoverVisible = true;
     scheduleRender();
     try {
+        const stoppingSetup = stopRunningSetup();
+        if (stoppingSetup) await stoppingSetup;
         await tauri.core.invoke("gfc_update_install", {
             updateRid: state.update.updateRid,
             bytesRid: state.update.bytesRid,
