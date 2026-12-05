@@ -177,7 +177,7 @@
     </div>
   </header>
 
-  <section aria-label={message("next.ui.guided.dnaTest.source-file")}>
+  <section class="sheet sheet-pad guided-source-card" aria-label={message("next.ui.guided.dnaTest.source-file")}>
     {#if person && !selectableFiles.length}<p>
         {message("next.ui.guided.dnaTest.no-ready-genome-file-is-assigned")}
       </p>{/if}

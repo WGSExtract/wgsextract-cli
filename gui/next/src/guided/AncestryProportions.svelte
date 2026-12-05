@@ -145,27 +145,44 @@
         </table>
       </div>
     {/if}
+    <div class="proportions-actions">
+      {#if evidence.length}<p class="guided-note">{evidence.join(" · ")}</p>{/if}
+      {#if saved}
+        <p class="guided-note">
+          <a href={jobLink(saved.id)}>{message("next.ui.guided.ancestryProportions.view-saved-ancestry-result")}</a>
+        </p>
+        <details class="lineage-run">
+          <summary>{message("next.ui.guided.ancestryProportions.run-again")}</summary>
+          <GuidedRun
+            op="qc/ancestry"
+            {params}
+            {runs}
+            label={message("next.ui.guided.ancestryProportions.estimate-ancestry-proportions-again")}
+          />
+        </details>
+      {:else}
+        <GuidedRun
+          op="qc/ancestry"
+          {params}
+          {runs}
+          label={message("next.ui.guided.ancestryProportions.estimate-ancestry-proportions")}
+        />
+      {/if}
+    </div>
   </div>
-  {#if evidence.length}<p class="guided-note">{evidence.join(" · ")}</p>{/if}
-  {#if saved}
-    <p class="guided-note">
-      <a href={jobLink(saved.id)}>{message("next.ui.guided.ancestryProportions.view-saved-ancestry-result")}</a>
-    </p>
-    <details class="lineage-run">
-      <summary>{message("next.ui.guided.ancestryProportions.run-again")}</summary>
-      <GuidedRun
-        op="qc/ancestry"
-        {params}
-        {runs}
-        label={message("next.ui.guided.ancestryProportions.estimate-ancestry-proportions-again")}
-      />
-    </details>
-  {:else}
-    <GuidedRun
-      op="qc/ancestry"
-      {params}
-      {runs}
-      label={message("next.ui.guided.ancestryProportions.estimate-ancestry-proportions")}
-    />
-  {/if}
 </section>
+
+<style>
+  .proportions-actions {
+    display: grid;
+    gap: var(--sp-2);
+    padding: var(--sp-3) var(--sp-4);
+  }
+  .proportions-actions > :global(.guided-run),
+  .proportions-actions > .guided-note {
+    margin: 0;
+  }
+  .table-scroll + .proportions-actions {
+    border-block-start: 1px solid var(--c-border);
+  }
+</style>

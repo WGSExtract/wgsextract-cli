@@ -180,7 +180,7 @@
     </div>
   </header>
 
-  <section aria-label={message("next.ui.guided.convert.source-file")}>
+  <section class="sheet sheet-pad guided-source-card" aria-label={message("next.ui.guided.convert.source-file")}>
     {#if person && !sourceFiles.length}
       <p>{message("next.ui.guided.convert.there-s-no-ready-bam-or")}</p>
     {/if}
