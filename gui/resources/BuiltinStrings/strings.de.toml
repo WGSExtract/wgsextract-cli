@@ -3165,7 +3165,9 @@
 "next.recipe.unavailableMode" = "%{mode} (nicht verfügbar)"  # i18n-source-hash:94811451
 "next.recipe.unverifiedRepeat" = "Zählkonvention nicht verifiziert"  # i18n-source-hash:6dd194ee
 "next.recipe.vepAssembly" = "Wählen Sie eine Assembly, die zur Eingabe und zum lokalen Cache passt."  # i18n-source-hash:a9a44790
+"next.recipe.yAction" = "Y-Haplogruppe bestimmen"  # i18n-source-hash:05f60310
 "next.recipe.yLesson" = "Y-Marker verfolgen eine väterliche Linie. Die Version des Stammbaums und fehlende Marker beeinflussen die Auflösung."  # i18n-source-hash:1411b4f9
+"next.recipe.yOutput" = "Belege für die väterliche Haplogruppe"  # i18n-source-hash:bedf7605
 "next.recipe.ySummary" = "Y-Marker verfolgen eine väterliche Linie."  # i18n-source-hash:738a104d
 "next.references.aadr" = "AADR v66.p1 2M-SNP-Panel"  # i18n-source-hash:bc0476c1
 "next.references.action" = "Aktion"  # i18n-source-hash:97c89a4d

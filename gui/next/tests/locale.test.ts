@@ -37,3 +37,15 @@ test("#2009 review: result fallback values follow the selected language", async 
     ["Unbekannt", "Ja", "Nein", "Nicht angegeben"]
   );
 });
+
+test("#2009 review: the Y haplogroup recipe's action and output follow the selected language", async (t) => {
+  const { activeLocale, setLocale } = await import("../src/locale.ts");
+  const { yHaplogroupRecipe } = await import("../src/tools/lineage-recipes.ts");
+  const previous = activeLocale();
+  t.after(() => setLocale(previous));
+  setLocale("fr");
+  assert.deepEqual(
+    [yHaplogroupRecipe.action, yHaplogroupRecipe.output],
+    ["Trouver l’haplogroupe Y", "Éléments sur l’haplogroupe paternel"]
+  );
+});

@@ -2,8 +2,12 @@ import { message } from "../locale.ts";
 import type { Recipe } from "./recipe-types.ts";
 
 export const yHaplogroupRecipe: Recipe = {
-  action: "Find Y haplogroup",
-  output: "Paternal haplogroup evidence",
+  get action() {
+    return message("next.recipe.yAction");
+  },
+  get output() {
+    return message("next.recipe.yOutput");
+  },
   get summary() {
     return message("next.recipe.ySummary");
   },

@@ -3165,7 +3165,9 @@
 "next.recipe.unavailableMode" = "%{mode} (indisponível)"  # i18n-source-hash:94811451
 "next.recipe.unverifiedRepeat" = "Convenção de contagem não verificada"  # i18n-source-hash:6dd194ee
 "next.recipe.vepAssembly" = "Use uma montagem compatível com a entrada e com o cache local."  # i18n-source-hash:a9a44790
+"next.recipe.yAction" = "Encontrar o haplogrupo Y"  # i18n-source-hash:05f60310
 "next.recipe.yLesson" = "Marcadores do Y rastreiam uma linhagem paterna. A versão da árvore e os marcadores ausentes afetam a resolução."  # i18n-source-hash:1411b4f9
+"next.recipe.yOutput" = "Evidências do haplogrupo paterno"  # i18n-source-hash:bedf7605
 "next.recipe.ySummary" = "Marcadores do Y rastreiam uma linhagem paterna."  # i18n-source-hash:738a104d
 "next.references.aadr" = "Painel de SNPs AADR v66.p1 2M"  # i18n-source-hash:bc0476c1
 "next.references.action" = "Acção"  # i18n-source-hash:97c89a4d
