@@ -1,8 +1,6 @@
 <script lang="ts">
   import { estimatedBytes, type Preflight } from "./preflight.svelte.ts";
-  import { repairTarget } from "../tools/context.ts";
-  import { desktopToken } from "../settings/api.ts";
-  import { dependencyTarget } from "../settings/dependency-route.ts";
+  import FailureNotice from "../jobs/FailureNotice.svelte";
   import EstimateSummary from "./EstimateSummary.svelte";
   import { message } from "../locale.ts";
 
@@ -29,7 +27,7 @@
       <small role="status">{message("next.ui.guided.preflight.offline-estimate-unavailable")}</small>
       {@render recheck()}
     {:else if outcome?.state === "rejected"}
-      <small role="alert">{outcome.message}</small>
+      <FailureNotice diagnostic={outcome.error} {op} announce="alert" inline />
       {@render recheck()}
     {:else if outcome?.state === "checked"}
       {@const estimate = outcome.estimate}
@@ -55,12 +53,8 @@
     {#if checked.diagnostics.length}
       <ul aria-label={message("next.context.checkResults")}>
         {#each checked.diagnostics as item (item)}
-          {@const repair = op ? repairTarget(item, op) : undefined}
-          {@const dependency = desktopToken() && dependencyTarget(item, location.hash.slice(1))}
           <li>
-            {item.message}
-            {#if repair}<a href={repair.href} onclick={repair.remember}>{repair.label}</a>{/if}
-            {#if dependency}<a href={dependency.href}>{dependency.label}</a>{/if}
+            <FailureNotice diagnostic={item} {op} inline kind={item.severity === "warning" ? "info" : "failed"} />
           </li>
         {/each}
       </ul>
@@ -90,9 +84,12 @@
     gap: 4px 10px;
   }
   ul {
-    padding-inline-start: 20px;
+    list-style: none;
+    padding: 0;
     margin: 0;
-    font-size: 13px;
+  }
+  li + li {
+    margin-block-start: 8px;
   }
   .preflight-notices {
     margin-block: 4px;

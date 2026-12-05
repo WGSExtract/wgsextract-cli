@@ -1,5 +1,7 @@
 import { localPath } from "../guided/operations.ts";
 import { message } from "../locale.ts";
+import { ApiError } from "./api.ts";
+import { formText } from "./form-text.ts";
 import { groupedFields, pathField, type InputSchema, type Params } from "./schema.ts";
 
 export function forceOffline(op: string, schema: InputSchema, params: Params) {
@@ -20,4 +22,10 @@ export function nonLocalFields(schema: InputSchema, params: Params) {
       )
       .map(({ name }) => [name, message("next.recipe.localPathsOnly")])
   );
+}
+
+export function preflightFailure(error: unknown): { diagnostic?: ApiError; message: string } {
+  if (!(error instanceof ApiError)) return { message: formText.couldNotCheckTheseSettingsTry };
+  if (error.status === 404) return { message: formText.thisServerDoesNotOfferPreflight };
+  return { diagnostic: error, message: "" };
 }

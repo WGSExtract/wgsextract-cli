@@ -3,10 +3,11 @@
   import { onMount } from "svelte";
   import { SvelteMap, SvelteSet } from "svelte/reactivity";
   import AddIndex from "../../AddIndex.svelte";
+  import FailureNotice from "../../jobs/FailureNotice.svelte";
   import { bytes } from "../../jobs/format.ts";
   import type { GenomeFile } from "../../library.ts";
   import { text } from "../../strings.ts";
-  import { estimate } from "../../tools/api.ts";
+  import { estimate, type Diagnostic } from "../../tools/api.ts";
   import { repairTarget } from "../../tools/context.ts";
   import { fileIssue, needsReferenceDownload, referenceHref, referenceIssue } from "./model.ts";
   import { possibleSources } from "./repair-plan.ts";
@@ -35,7 +36,7 @@
   let dialog: HTMLDialogElement;
   let hide: GenomeFile | undefined;
   const checking = new SvelteSet<string>();
-  const diagnoses = new SvelteMap<string, string>();
+  const diagnoses = new SvelteMap<string, Partial<Diagnostic>>();
 
   async function checkVariants(signal: AbortSignal) {
     const pending = files.filter((file) => file.location && file.readiness?.variant_check_pending);
@@ -51,10 +52,9 @@
         const problem = report.diagnostics.find(
           ({ code }) => code === "variant_truncated" || code === "variant_eof_missing"
         );
-        if (problem) diagnoses.set(id, problem.message);
+        if (problem) diagnoses.set(id, problem);
       } catch {
-        if (!signal.aborted)
-          diagnoses.set(id, "The detailed check couldn't finish. The missing end marker still prevents indexing.");
+        if (!signal.aborted) diagnoses.set(id, { message: message("next.library.repair.endCheckIncomplete") });
       } finally {
         checking.delete(id);
       }
@@ -86,16 +86,16 @@
         {@const sources = possibleSources(file, owner(file.id))}
         <li>
           <strong class="filename">{file.name}</strong>
-          <p>
-            {diagnoses.get(file.id) ??
-              file.readiness?.variant_problem ??
-              file.readiness?.index_blocker ??
-              fileIssue(file)}
-          </p>
+          <FailureNotice
+            inline
+            diagnostic={diagnoses.get(file.id) ?? {
+              message: file.readiness?.variant_problem ?? file.readiness?.index_blocker ?? fileIssue(file),
+            }}
+          />
           {#if checking.has(file.id)}<p role="status">
               {message("next.ui.routes.fixReview.checking-the-last-record-locally")}
             </p>{/if}
-          {#if failure(file)}<p>{failure(file)}</p>{/if}
+          {#if failure(file)}<FailureNotice inline diagnostic={{ message: failure(file) }} />{/if}
           {#if reserved(file.id)}<p>{message("next.ui.routes.fixReview.an-earlier-index-submission-is-still")}</p>{/if}
           {#if sources}
             <p>{sources}</p>
@@ -122,7 +122,7 @@
               </p>
             {/if}
             {#if !canEdit || reserved(file.id) || !file.readiness?.repairs?.some(({ op }) => op === "ref/index" || op === "ref/library")}
-              <a class="quiet next-action" href={referenceHref(file.ref)} onclick={() => dialog.close()}>
+              <a class="ui-button" data-size="small" href={referenceHref(file.ref)} onclick={() => dialog.close()}>
                 {text.references}
               </a>
             {/if}
@@ -132,7 +132,8 @@
               {@const action = repairTarget({ repair }, "")}
               {#if action}
                 <a
-                  class="quiet next-action"
+                  class="ui-button"
+                  data-size="small"
                   href={action.href}
                   onclick={() => {
                     action.remember?.();

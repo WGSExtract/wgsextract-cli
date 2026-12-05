@@ -6,6 +6,7 @@
   import Status from "../components/Status.svelte";
   import { formatValue, humanKey } from "./result-values.ts";
   import { active, type Job, type JobsApi } from "../jobs/api.ts";
+  import JobFailure from "../jobs/JobFailure.svelte";
   import ResultFiles from "../jobs/ResultFiles.svelte";
   import JobCoverage from "../coverage/JobCoverage.svelte";
   import RecipeOutcome from "./RecipeOutcome.svelte";
@@ -84,9 +85,10 @@
               ? "being_made"
               : "neutral"}
       >
-        {humanKey(job.status)}{job.error?.message ? ` · ${job.error.message}` : ""}
+        {humanKey(job.status)}
       </Status>
     </p>
+    {#if job.status === "failed" || job.status === "interrupted"}<JobFailure {job} inline />{/if}
   {/if}
   <a class="ui-button" data-kind="primary" href={`#jobs/${encodeURIComponent(id)}`}>
     {dryRun ? message("next.ui.tools.jobReceipt.view-dry-run") : message("next.ui.tools.jobReceipt.view-job")}

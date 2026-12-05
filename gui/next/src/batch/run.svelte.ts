@@ -79,6 +79,7 @@ export function createBatchRun(
       item,
       state: "failed",
       jobId,
+      job,
       reason: job.error?.message ?? (job.status === "interrupted" ? "Job interrupted." : "The job failed."),
     };
   }

@@ -5,6 +5,10 @@ resource involved. The CLI prints a guide URL for documented messages. In
 the app, the **Troubleshooting guide** link opens the section in your
 browser. Neither displaying the message nor opening the result card loads
 the page. The link contains no sample name, file path or other run data.
+In the New UI, a job or preflight check puts the cause and any recovery
+action first. **Technical details** shows the original diagnostic when it
+adds information. A recovery action that needs a download asks for approval
+again; it does not reuse the failed run’s permissions.
 
 ## Options and tools
 

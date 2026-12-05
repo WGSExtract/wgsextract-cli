@@ -1,6 +1,7 @@
 """Library grouping, readiness, lineage, and file visibility over the HTTP API."""
 
 import gzip
+import hashlib
 import os
 import shutil
 import struct
@@ -237,7 +238,66 @@ def _library_files(
     }
 
 
-@pytest.mark.parametrize("damage", ["body", "trailer", "crc", "isize", "over-budget"])
+@needs_htslib
+@pytest.mark.parametrize("compressed", [False, True], ids=["plain", "gzip"])
+def test_2009_library_queues_vcf_compression_beyond_the_16_mib_dead_end(
+    client: Client, work: Path, compressed: bool
+) -> None:
+    source = work / ("large.vcf.gz" if compressed else "large.vcf")
+    copy = work / ("large_bgzf.vcf.gz" if compressed else "large.vcf.gz")
+    header = (
+        b"##fileformat=VCFv4.2\n##contig=<ID=1,length=1000000>\n"
+        b'##INFO=<ID=NOTE,Number=1,Type=String,Description="Fixture padding">\n'
+        b"#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\n"
+    )
+    record_count = 200_000
+    digest = hashlib.sha256(header)
+    opener = gzip.open if compressed else open
+    with opener(source, "wb") as stream:
+        stream.write(header)
+        for pos in range(1, record_count + 1):
+            row = f"1\t{pos}\t.\tA\tG\t.\tPASS\tNOTE={'x' * 72}\n".encode()
+            stream.write(row)
+            digest.update(row)
+    [hint] = _library_files(client, including_unlisted=True)[source.name]["readiness"][
+        "repairs"
+    ]
+    status, estimate = client.request(
+        "POST", "/estimate", {key: hint[key] for key in ("op", "params")}
+    )
+    assert status == 200 and estimate["ready"], estimate
+    if compressed:
+        assert estimate["output_bytes"] is None
+    else:
+        assert estimate["output_bytes"] > 16 << 20
+    assert estimate["disk"][0]["paths"] == [str(work)]
+    status, result = client.request("POST", "/ops/vcf/bgzf?wait=25", hint["params"])
+    assert status == 200 and result["status"] == "succeeded", result
+    assert all(
+        warning["code"] != "primary_overwrite"
+        for warning in result["result"].get("warnings", [])
+    )
+    with gzip.open(copy, "rb") as stream:
+        assert hashlib.sha256(stream.read()).hexdigest() == digest.hexdigest()
+    with opener(source, "rb") as stream:
+        assert hashlib.sha256(stream.read()).hexdigest() == digest.hexdigest()
+    assert (
+        int(run_command(["bcftools", "index", "-n", copy], capture_output=True).stdout)
+        == record_count
+    )
+    files = _library_files(client, including_unlisted=True)
+    assert files[source.name]["compressed_copy_id"] == files[copy.name]["id"]
+    if compressed:
+        damaged = work / "damaged.vcf.gz"
+        damaged.write_bytes(source.read_bytes()[:-4])
+        status, response = client.request(
+            "POST", "/ops/vcf/bgzf?wait=25", {"input": str(damaged), "new_copy": True}
+        )
+        assert status == 200 and response["status"] == "failed"
+        assert not list(work.glob("damaged_bgzf.vcf.gz*"))
+
+
+@pytest.mark.parametrize("damage", ["body", "trailer", "crc", "isize"])
 def test_2003_gzip_vcf_repairs_require_a_verified_stream(
     client: Client, work: Path, damage: str
 ) -> None:
@@ -252,10 +312,6 @@ def test_2003_gzip_vcf_repairs_require_a_verified_stream(
         data = complete[: len(complete) // 2]
     elif damage == "trailer":
         data = complete[:-4]
-    elif damage == "over-budget":
-        data = gzip.compress(
-            header + row * ((16 << 20) // len(row) + 1), compresslevel=1
-        )
     else:
         offset = len(complete) - (8 if damage == "crc" else 4)
         data = (
@@ -265,20 +321,12 @@ def test_2003_gzip_vcf_repairs_require_a_verified_stream(
 
     facts = _library_files(client, including_unlisted=True)[source.name]["readiness"]
     assert "repairs" not in facts and "quick_compress" not in facts
-    expected = (
-        "variant_not_indexable" if damage == "over-budget" else "variant_truncated"
-    )
-    reason = (
-        "could not be verified"
-        if damage == "over-budget"
-        else "compressed file is cut off or damaged"
-    )
-    assert reason in (facts.get("variant_problem") or facts["index_blocker"])
+    assert "compressed file is cut off or damaged" in facts["variant_problem"]
     request = {"op": "vcf/index", "params": {"input": str(source)}}
     status, result = client.request("POST", "/estimate", request)
     assert status == 200 and not result["ready"]
     [issue] = result["diagnostics"]
-    assert (issue["code"], issue["path"]) == (expected, str(source))
+    assert (issue["code"], issue["path"]) == ("variant_truncated", str(source))
     assert "repair" not in issue and "repair_op" not in issue
     if damage == "crc":
         source.write_bytes(complete)

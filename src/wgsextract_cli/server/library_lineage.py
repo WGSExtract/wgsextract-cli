@@ -103,6 +103,7 @@ class LibraryResult(NamedTuple):
     complete_sources: bool
     person_safe: bool
     alignments: tuple[AlignmentEvidence, ...]
+    exact_copy: bool = False
 
     def with_verified_person_sources(
         self,
@@ -321,6 +322,10 @@ def library_results(job: Job, resolve: PathResolver) -> list[LibraryResult]:
                 complete and all(source.path != output.path for source in sources),
                 person_safe,
                 tuple(alignments) if person_safe else (),
+                job.op == "vcf/bgzf"
+                and job.params.get("new_copy") is True
+                and isinstance(artifact, dict)
+                and record.get("role") == "bgzf_vcf",
             )
         )
     return results
@@ -328,7 +333,8 @@ def library_results(job: Job, resolve: PathResolver) -> list[LibraryResult]:
 
 def relate_library(
     files: dict[LibraryIdentity, LibraryFile], results: Iterable[LibraryResult]
-) -> None:
+) -> set[tuple[str, str]]:
+    exact_copies: set[tuple[str, str]] = set()
     latest: dict[LibraryIdentity, LibraryResult] = {}
     for result in results:
         previous = latest.get(result.output)
@@ -353,6 +359,8 @@ def relate_library(
             and all(source in files for source in result.sources)
         ):
             output["sources_complete"] = True
+            if result.exact_copy and len(result.sources) == 1:
+                exact_copies.add((files[result.sources[0]]["id"], output["id"]))
             if result.person_safe:
                 output["person_sources_complete"] = True
     for file in files.values():
@@ -360,3 +368,4 @@ def relate_library(
             file["source_ids"].sort()
         if "result_ids" in file:
             file["result_ids"].sort()
+    return exact_copies

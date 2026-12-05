@@ -14,11 +14,16 @@ from .variant_integrity import VariantProblem
 
 COPY_BYTES = 16 << 20
 HEADER_BYTES = 16 << 20
+COPY_SUFFIXES = (".vcf", ".vcf.gz", ".vcf.bgz")
 UNSORTED_VCF = "This VCF isn't sorted by position within contiguous contig blocks. Sort it before making an indexed copy."
 _COLUMNS = ["#CHROM", "POS", "ID", "REF", "ALT", "QUAL", "FILTER", "INFO"]
 _GZIP_UNVERIFIED = VariantProblem(
     "variant_not_indexable",
     "The gzip stream's integrity could not be verified by the bounded repair check.",
+)
+GZIP_CHECK_DEFERRED = VariantProblem(
+    "variant_not_indexable",
+    "This gzip VCF can be checked and converted to BGZF in a job.",
 )
 
 
@@ -60,6 +65,9 @@ def probe_vcf_header(path: Path) -> VcfHeader:
 
 
 def copy_destination(path: Path) -> Path:
+    for suffix in COPY_SUFFIXES[1:]:
+        if path.name.lower().endswith(suffix):
+            return path.with_name(f"{path.name[: -len(suffix)]}_bgzf.vcf.gz")
     return path.with_name(path.name + ".gz")
 
 
@@ -78,7 +86,7 @@ def gzip_copy_problem(
 @lru_cache(maxsize=256)
 def _gzip_copy_problem(path: Path, stamp: tuple[int, ...]) -> VariantProblem | None:
     if stamp[2] > COPY_BYTES:
-        return _GZIP_UNVERIFIED
+        return GZIP_CHECK_DEFERRED
     remaining = COPY_BYTES
     try:
         with path.open("rb") as source, _gzip_reader(source, COPY_BYTES) as stream:
@@ -86,7 +94,7 @@ def _gzip_copy_problem(path: Path, stamp: tuple[int, ...]) -> VariantProblem | N
             while block := stream.read(min(1 << 20, remaining + 1)):
                 remaining -= len(block)
                 if remaining < 0:
-                    return _GZIP_UNVERIFIED
+                    return GZIP_CHECK_DEFERRED
     except (EOFError, gzip.BadGzipFile, zlib.error):
         return VariantProblem(
             "variant_truncated",
@@ -97,6 +105,9 @@ def _gzip_copy_problem(path: Path, stamp: tuple[int, ...]) -> VariantProblem | N
 
 @lru_cache(maxsize=256)
 def copy_order_problem(path: Path, _stamp: tuple[int, ...]) -> str | None:
+    """Check small inputs early; indexing checks the complete staged copy."""
+    if _stamp[2] > COPY_BYTES:
+        return None
     seen: set[bytes] = set()
     current: bytes | None = None
     previous = 0
@@ -106,7 +117,7 @@ def copy_order_problem(path: Path, _stamp: tuple[int, ...]) -> str | None:
             while line := stream.readline(remaining + 1):
                 remaining -= len(line)
                 if remaining < 0:
-                    return "Quick compression is limited to 16 MiB of plain VCF."
+                    return None
                 if line.startswith(b"#") or not line.strip():
                     continue
                 contig, _, rest = line.partition(b"\t")
@@ -131,6 +142,18 @@ def copy_order_problem(path: Path, _stamp: tuple[int, ...]) -> str | None:
     except OSError:
         return "The VCF could not be read to check its sort order."
     return None
+
+
+def new_copy_disk_components(path: Path) -> dict[str, int] | None:
+    with path.open("rb") as stream:
+        if stream.read(2) == b"\x1f\x8b":
+            return None  # gzip ISIZE wraps at 4 GiB and covers only the final member.
+    size = path.stat().st_size
+    # Allow for incompressible blocks and a separate index in the staging directory.
+    return {
+        "output": size + (size >> 6) + (64 << 10),
+        "indexes": (size >> 2) + (1 << 20),
+    }
 
 
 def copy_companions(destination: Path) -> tuple[Path, ...]:

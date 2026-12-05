@@ -15,7 +15,8 @@ from wgsextract_cli.api.vcf_specs.calling import (
     VcfGatkParams,
     call_types,
 )
-from wgsextract_cli.api.vcf_specs.files import VcfImputeParams
+from wgsextract_cli.api.vcf_specs.files import VcfBgzfParams, VcfImputeParams
+from wgsextract_cli.core._resource_inputs import _disk_space
 from wgsextract_cli.core.alignment.profiles import resolve_alignment_output
 from wgsextract_cli.core.alignment.samtools_commands import sort_memory
 from wgsextract_cli.core.artifact_facts import header_lengths, read_header
@@ -43,6 +44,7 @@ from wgsextract_cli.core.resource_estimates import (
 from wgsextract_cli.core.resource_policy import get_resource_defaults, stage_thread_plan
 from wgsextract_cli.core.temp_directory import configured_temp_directory
 from wgsextract_cli.core.utils import UsageError, WGSExtractError
+from wgsextract_cli.core.vcf_repair import new_copy_disk_components
 from wgsextract_cli.core.warnings import expected_seconds
 
 from .operations import PathGuard
@@ -56,6 +58,7 @@ _STEPS = {
     "bam/to-cram": ["Convert alignment to CRAM", "Index alignment"],
     "bam/index": ["Index alignment"],
     "vcf/index": ["Index variants"],
+    "vcf/bgzf": ["Compress variants", "Index variants"],
     "vcf/annotate": ["Annotate variants"],
     "vcf/chain-annotate": ["Annotate variants"],
     "vcf/snp": ["Call SNPs", "Index variants"],
@@ -99,6 +102,7 @@ _NO_DOWNLOADS = frozenset(
         "bam/to-cram",
         "bam/index",
         "vcf/index",
+        "vcf/bgzf",
         "vcf/snp",
         "vcf/indel",
         "vcf/annotate",
@@ -125,6 +129,26 @@ def plan_resources(
     thread_plan = stage_thread_plan(getattr(params, "threads", None))
     paths = checked.get("input") or checked.get("vcf_input") or []
     path = paths[0] if paths else None
+    if isinstance(params, VcfBgzfParams):
+        if path is not None and params.new_copy and guard.allows(path.parent):
+            directory = str(path.parent)
+            _, free = _disk_space(directory)
+            components = new_copy_disk_components(path)
+            row = ResourceEstimate(
+                "disk",
+                sum(components.values()) if components else None,
+                free,
+                components or {},
+                (directory,),
+            )
+            notes = (
+                ()
+                if components
+                else ("The expanded size of this gzip file is unknown.",)
+            )
+            _publish(result, [PreflightEstimate("index", (row,), notes)], guard)
+            result["threads"] = 1
+        return
     reference = _reference(getattr(params, "ref", None), guard)
     temp = configured_temp_directory()
     if temp and is_network_path(temp):
@@ -273,8 +297,6 @@ def _publish(
                 continue
             # The core already groups each plan by filesystem. Subplans can
             # touch different directories on the same filesystem.
-            from wgsextract_cli.core._resource_inputs import _disk_space
-
             key = (
                 row.paths
                 if len(plans) == 1 or not row.paths

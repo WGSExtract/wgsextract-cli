@@ -179,7 +179,7 @@ def test_1993_library_quick_copy_publishes_an_index_without_replacing_existing_f
             {
                 "op": "vcf/bgzf",
                 "path": str(zipped),
-                "params": {"input": str(zipped), "new_copy": False},
+                "params": {"input": str(zipped), "new_copy": True},
             }
         ]
         assert (
@@ -768,7 +768,7 @@ def test_2003_preflight_hints_for_bgzip_and_truncated_bcf(tmp_path: Path) -> Non
                 assert body["diagnostics"][0]["repair"] == {
                     "op": repair,
                     "path": str(path),
-                    "params": {"input": str(path), "new_copy": False},
+                    "params": {"input": str(path), "new_copy": True},
                 }
             else:
                 assert "repair" not in body["diagnostics"][0]

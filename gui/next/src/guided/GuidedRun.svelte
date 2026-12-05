@@ -1,6 +1,7 @@
 <script lang="ts">
   import { message } from "../locale.ts";
   import { untrack } from "svelte";
+  import FailureNotice from "../jobs/FailureNotice.svelte";
   import { runFolder } from "./ancestry.ts";
   import { isTerminal, readJob, runKey, type AncestryRun } from "./ancestry-jobs.ts";
   import { makeJobId } from "./convert-jobs.ts";
@@ -151,11 +152,15 @@
       <a href="#jobs">{message("next.ui.guided.guidedRun.open-jobs")}</a>
     </p>
   {:else if run?.state === "rejected"}
-    <p role="alert">
-      {run.pathNotAllowed
-        ? message("next.ui.guided.guidedRun.the-input-or-output-is-outside")
-        : message("next.ui.guided.guidedRun.the-server-rejected-these-settings-check")}
-    </p>
+    <FailureNotice
+      diagnostic={run.pathNotAllowed
+        ? { code: "path_not_allowed", message: message("next.ui.guided.guidedRun.the-input-or-output-is-outside") }
+        : undefined}
+      fallback={message("next.ui.guided.guidedRun.the-server-rejected-these-settings-check")}
+      {op}
+      inline
+      announce="alert"
+    />
   {/if}
 </div>
 {#if !locked}<Preflight check={preflight} {op} />{/if}

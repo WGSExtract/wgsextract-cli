@@ -36,7 +36,12 @@ from wgsextract_cli.core.utils import UsageError, WGSExtractError
 from wgsextract_cli.core.variant_files import is_vcf_path, match_chromosome_name
 from wgsextract_cli.core.variant_integrity import variant_end_problem
 from wgsextract_cli.core.vcf_headers import AssemblyEvidence
-from wgsextract_cli.core.vcf_repair import gzip_copy_problem, probe_vcf_header
+from wgsextract_cli.core.vcf_repair import (
+    COPY_SUFFIXES,
+    GZIP_CHECK_DEFERRED,
+    gzip_copy_problem,
+    probe_vcf_header,
+)
 
 from .index_access import index_access_problem
 from .library_catalog import catalog_readiness, catalog_repair, match_catalog
@@ -543,7 +548,11 @@ def _index_diagnostics(
                     else "Compress this VCF as BGZF before indexing.",
                     path=path,
                     severity="error",
-                    repair=None if problem else bgzf_hint(path),
+                    repair=None
+                    if problem and problem != GZIP_CHECK_DEFERRED
+                    else bgzf_hint(
+                        path, quick=path.name.lower().endswith(COPY_SUFFIXES)
+                    ),
                 )
             ]
     if name == "vcf/index":

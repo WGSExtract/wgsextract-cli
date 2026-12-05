@@ -1,4 +1,5 @@
 import { formatList, message } from "../locale.ts";
+import type { Diagnostic } from "../tools/api.ts";
 
 export type FailureAdvice = {
   reason:
@@ -15,6 +16,88 @@ export type FailureAdvice = {
     | "offline";
   tools?: string[];
 };
+
+const reasons: Partial<Record<string, FailureAdvice["reason"]>> = {
+  missing_dependency: "missing_tool",
+  tool_missing: "missing_tool",
+  reference_missing: "reference_missing",
+  reference_unconfirmed: "reference_missing",
+  reference_metadata_unavailable: "reference_missing",
+  vep_cache_missing: "reference_missing",
+  reference_mismatch: "reference_mismatch",
+  input_unavailable: "input_unreadable",
+  fastq_input_missing: "input_unreadable",
+  missing_input: "input_unreadable",
+  alignment_quickcheck_failed: "input_unreadable",
+  roh_input_unreadable: "input_unreadable",
+  no_y_chromosome: "no_y_markers",
+  disk_full: "disk_full",
+  output_disk_full: "disk_full",
+  public_data_missing: "public_data",
+  analysis_data_missing: "public_data",
+  network_off: "offline",
+  network_disabled: "offline",
+  job_network_disabled: "offline",
+  download_network_blocked: "offline",
+};
+
+export function diagnosticAdvice(diagnostic?: Partial<Diagnostic>, advice?: FailureAdvice) {
+  const code = diagnostic?.code;
+  if (code === "estimated_disk_shortfall") {
+    return { title: message("next.jobs.failure.diskEstimate"), help: message("next.jobs.failure.diskHelp") };
+  }
+  if (code === "path_not_allowed" || code === "index_destination_unavailable") {
+    return {
+      title: message("next.jobs.failure.destination"),
+      href: "#settings",
+      label: message("next.jobs.failure.allowedFolders"),
+    };
+  }
+  if (code === "workspace_busy") {
+    return { title: message("next.shell.indexWorkspaceBusy") };
+  }
+  if (code === "output_exists" || code === "fastq_output_conflict") {
+    return { title: message("next.jobs.failure.outputExists") };
+  }
+  if (code === "assembly_mismatch" && !advice && !diagnostic?.repair) {
+    return { title: message("next.jobs.failure.assemblyMismatch") };
+  }
+  if (code === "index_missing" || code === "index_stale" || code === "index_mismatch") {
+    return {
+      title: message(code === "index_missing" ? "next.jobs.failure.indexMissing" : "next.jobs.failure.indexInvalid"),
+    };
+  }
+  if (code === "alignment_not_coordinate_sorted") {
+    return { title: message("next.jobs.failure.sort") };
+  }
+  if (code === "variant_not_indexable" && diagnostic?.repair) {
+    return { title: message("next.jobs.failure.compress") };
+  }
+  if (code === "variant_truncated" || code === "variant_eof_missing") {
+    return {
+      title: message("next.jobs.failure.variantDamaged"),
+      help: message("next.jobs.failure.variantDamagedHelp"),
+    };
+  }
+  const reason =
+    code === "assembly_mismatch"
+      ? "reference_mismatch"
+      : code && Object.hasOwn(reasons, code)
+        ? reasons[code]
+        : undefined;
+  return explainFailure(
+    advice ?? (reason ? { reason, tools: diagnostic?.tool ? [diagnostic.tool] : undefined } : undefined)
+  );
+}
+
+export function plainFailure(diagnostic?: Partial<Diagnostic>, advice?: FailureAdvice, fallback = "") {
+  return (
+    diagnosticAdvice(diagnostic, advice)?.title ??
+    (diagnostic?.message && !/\b(?:rerun|run|try)\s+['"`]?wgsextract\b/i.test(diagnostic.message)
+      ? diagnostic.message
+      : fallback)
+  );
+}
 
 export function explainFailure(advice?: FailureAdvice) {
   switch (advice?.reason) {
@@ -62,6 +145,11 @@ export function explainFailure(advice?: FailureAdvice) {
         help: message("next.jobs.failure.publicDataHelp"),
       };
     case "offline":
-      return { title: message("next.jobs.failure.offline"), help: message("next.jobs.failure.offlineHelp") };
+      return {
+        title: message("next.jobs.failure.offline"),
+        help: message("next.jobs.failure.offlineHelp"),
+        href: "#settings/network",
+        label: message("next.settings.networkSettings"),
+      };
   }
 }

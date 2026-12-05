@@ -86,7 +86,10 @@
   {:else if setup?.steps.length}
     <p>{t.setupDownload}</p>
     {#if setup.steps.some(({ id }) => id === "xcode-command-line-tools")}<p>{t.setupAppleDownload}</p>{/if}
-    {#if !installAllowed(settings.network)}<p>{t.installOffline} <a href="#settings">{t.networkSettings}</a></p>{/if}
+    {#if !installAllowed(settings.network)}
+      <p>{t.installOffline}</p>
+      <a class="ui-button" data-size="small" href="#settings/network">{t.networkSettings}</a>
+    {/if}
     <details open={!!active || !!error || undefined}>
       <summary>{t.setupSteps}</summary>
       <ul>

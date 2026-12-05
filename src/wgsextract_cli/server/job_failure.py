@@ -36,9 +36,17 @@ def advice_for(
         ]
         if tools:
             return {"reason": "missing_tool", "tools": list(dict.fromkeys(tools))[:8]}
-    if code == "missing_dependency" or error.get("kind") == "missing_dependency":
+    if (
+        code in {"missing_dependency", "tool_missing"}
+        or error.get("kind") == "missing_dependency"
+    ):
         return {"reason": "missing_tool"}
-    if code in {"reference_missing", "vep_cache_missing"}:
+    if code in {
+        "reference_missing",
+        "reference_unconfirmed",
+        "reference_metadata_unavailable",
+        "vep_cache_missing",
+    }:
         return {"reason": "reference_missing"}
     if code in {"reference_mismatch", "assembly_mismatch"}:
         return {"reason": "reference_mismatch"}
@@ -90,7 +98,12 @@ def advice_for(
         or "shut down or restarted" in lower
     ):
         return {"reason": "interrupted"}
-    if any(
+    if code in {
+        "network_off",
+        "network_disabled",
+        "job_network_disabled",
+        "download_network_blocked",
+    } or any(
         phrase in lower
         for phrase in ("network access is off", "network mode is off", "network=off")
     ):

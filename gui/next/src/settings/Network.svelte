@@ -24,7 +24,7 @@
 </script>
 
 <section class="utility-section" aria-labelledby="network-title">
-  <h2 id="network-title">{t.network}</h2>
+  <h2 id="network-title" tabindex="-1">{t.network}</h2>
   <div class="utility-sheet utility-pad">
     {#if network.consent === "pending"}
       <p>{t.consent}</p>

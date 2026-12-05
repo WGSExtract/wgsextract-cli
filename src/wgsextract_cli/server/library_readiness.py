@@ -27,7 +27,8 @@ from wgsextract_cli.core.variant_integrity import (
 )
 from wgsextract_cli.core.vcf_headers import AssemblyEvidence
 from wgsextract_cli.core.vcf_repair import (
-    COPY_BYTES,
+    COPY_SUFFIXES,
+    GZIP_CHECK_DEFERRED,
     copy_companions,
     copy_conflict,
     copy_destination,
@@ -216,31 +217,31 @@ def add_readiness(
             if cached is None:
                 readiness["variant_check_pending"] = True
             file["status"] = "needs_fix"
-        elif kind == "vcf" and facts.plain_vcf and path.name.lower().endswith(".vcf"):
-            readiness["plain_vcf"] = True
-            destination = copy_destination(path)
-            if stamp[2] > COPY_BYTES:
-                readiness["index_blocker"] = (
-                    "Quick compression is limited to 16 MiB. Review this larger VCF separately."
-                )
-            elif not all(
-                guard.allows(item)
-                for item in (destination, *copy_companions(destination))
-            ):
-                readiness["index_blocker"] = (
-                    "The compressed copy's location isn't allowed for writes by this app."
-                )
-            elif problem := copy_conflict(destination):
-                readiness["index_blocker"] = problem
-            elif not os.access(destination.parent, os.W_OK):
-                readiness["index_blocker"] = "The file's folder isn't writable."
-            elif problem := copy_order_problem(path, stamp):
-                readiness["index_blocker"] = problem
-            else:
-                readiness["quick_compress"] = True
         elif kind == "vcf" and not facts.indexable:
             gzip_problem = None if facts.plain_vcf else gzip_copy_problem(path, stamp)
-            if gzip_problem is None:
+            named_copy = path.name.lower().endswith(COPY_SUFFIXES)
+            if facts.plain_vcf and path.name.lower().endswith(".vcf"):
+                readiness["plain_vcf"] = True
+            if named_copy and (
+                gzip_problem is None or gzip_problem == GZIP_CHECK_DEFERRED
+            ):
+                destination = copy_destination(path)
+                if not all(
+                    guard.allows(item)
+                    for item in (destination, *copy_companions(destination))
+                ):
+                    readiness["index_blocker"] = (
+                        "The compressed copy's location isn't allowed for writes by this app."
+                    )
+                elif problem := copy_conflict(destination):
+                    readiness["index_blocker"] = problem
+                elif not os.access(destination.parent, os.W_OK):
+                    readiness["index_blocker"] = "The file's folder isn't writable."
+                elif facts.plain_vcf and (problem := copy_order_problem(path, stamp)):
+                    readiness["index_blocker"] = problem
+                else:
+                    readiness["quick_compress"] = True
+            elif gzip_problem is None:
                 bgzf_copy = True
                 readiness["index_blocker"] = (
                     "This VCF isn't BGZF. Make a separate BGZF copy before indexing it."
@@ -263,7 +264,7 @@ def add_readiness(
         if facts.sorted is not None:
             readiness["coordinate_sorted"] = facts.sorted
         # Summary Library reads intentionally omit the absolute file location.
-        if "location" in file and gzip_problem is None and guard.allows(path):
+        if "location" in file and guard.allows(path):
             repairs: list[RepairHint] = []
             if not readiness.get("variant_problem"):
                 if (

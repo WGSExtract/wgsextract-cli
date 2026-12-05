@@ -21,7 +21,7 @@
     type Estimate,
   } from "./api.ts";
   import { maternalTool, yDnaEligibility } from "../sample-sex.ts";
-  import { compatibleFile, libraryChoices, primaryInputs, repairDraft, repairTarget, sourcePath } from "./context.ts";
+  import { compatibleFile, libraryChoices, primaryInputs, repairDraft, sourcePath } from "./context.ts";
   import { estimateSummary } from "./estimates.ts";
   import type { Library } from "../library.ts";
   import { collectParams, fieldType, incompatibleInputs, type Draft, type Params } from "./schema.ts";
@@ -52,7 +52,7 @@
   import { message as messageText } from "../locale.ts";
   import { validPgsIds } from "./ordered-values.ts";
   import AlignMate from "./AlignMate.svelte";
-  import { forceOffline, nonLocalFields } from "./offline-preflight.ts";
+  import { forceOffline, nonLocalFields, preflightFailure } from "./offline-preflight.ts";
 
   let {
     op,
@@ -105,6 +105,7 @@
   let linkedMissing = $state(false);
   let useLibraryPed = $state(false);
   let preflightPanel = $state<HTMLElement>();
+  let preflightError = $state<ApiError>();
   let selectedMode = $state("");
   let paired = $state(false);
   const controller = new AbortController();
@@ -246,12 +247,6 @@
   const eligibility = $derived(yDnaEligibility(op, ySource?.file, drafts.force === true));
   const blocked = $derived(eligibility.blocked);
   const blockingDiagnostic = $derived(plan?.diagnostics.find(({ severity }) => severity === "error"));
-  const fix = $derived(
-    plan?.diagnostics
-      .filter(({ severity }) => severity === "error")
-      .map((item) => repairTarget(item, op))
-      .find(Boolean)
-  );
   const incomplete = $derived(validation && Object.values(validation.problems)[0]);
   const estimates = $derived(plan && estimateSummary(plan));
   async function load() {
@@ -261,7 +256,8 @@
       Object.assign(drafts, repairDraft(op, repair, operation.params));
       if (op === scoresOp && slug === "scores") drafts.annotations = "";
     } catch (error) {
-      if (!controller.signal.aborted) loadError = readable(error, formText.couldNotLoadThisTool);
+      if (!controller.signal.aborted)
+        loadError = error instanceof ApiError ? error.message : formText.couldNotLoadThisTool;
     }
   }
   onMount(() => {
@@ -279,9 +275,6 @@
       cancelCheck();
     };
   });
-  function readable(error: unknown, fallback: string) {
-    return error instanceof ApiError ? error.message : fallback;
-  }
   $effect(() => {
     if (initialized || !library || !operation || !primary.length) return;
     initialized = true;
@@ -392,6 +385,7 @@
     checked = undefined;
     plan = undefined;
     message = "";
+    preflightError = undefined;
     job = "";
   }
 
@@ -521,6 +515,7 @@
     plan = undefined;
     checked = undefined;
     message = "";
+    preflightError = undefined;
     if (Object.keys(candidate.problems).length) {
       message = formText.checkTheHighlightedFieldsBeforeContinuing;
       await tick();
@@ -537,18 +532,19 @@
       if (token !== checkToken) return;
       plan = result;
       if (result.ready) checked = candidate.params;
-      if (manual) {
-        await tick();
-        if (token === checkToken) preflightPanel?.focus();
-      }
     } catch (error) {
       if (token !== checkToken) return;
-      message =
-        error instanceof ApiError && error.status === 404
-          ? formText.thisServerDoesNotOfferPreflight
-          : readable(error, formText.couldNotCheckTheseSettingsTry);
+      const failure = preflightFailure(error);
+      preflightError = failure.diagnostic;
+      message = failure.message;
     } finally {
-      if (token === checkToken) checking = false;
+      if (token === checkToken) {
+        checking = false;
+        if (manual) {
+          await tick();
+          if (token === checkToken) preflightPanel?.focus();
+        }
+      }
     }
   }
 
@@ -589,7 +585,7 @@
       submitted((await launch(params, id)).id, params.dry_run === true);
     } catch (error) {
       if (error instanceof ApiError && error.status < 500 && error.code !== "job_id_in_use") {
-        message = error.message;
+        preflightError = error;
         if (params.dry_run !== true) {
           checked = undefined;
           plan = undefined;
@@ -608,6 +604,7 @@
     pending = "";
     pendingParams = undefined;
     message = "";
+    preflightError = undefined;
     if (dryRun) dryRunJob = id;
     else job = id;
     onSubmitted?.(id);
@@ -849,7 +846,7 @@
       {:else if eligibility.warning && !plan?.diagnostics.some(({ code }) => code === "y_sex_forced")}
         <p role="status">{eligibility.warning}</p>
       {/if}
-      <Preflight {plan} {hardware} {operation} {blockingDiagnostic} />
+      <Preflight {plan} {hardware} {operation} blocking={blockingDiagnostic} />
     </div>
     <section class="sticky-actions actionbar" aria-label={formText.toolActions}>
       {#if job}
@@ -870,7 +867,7 @@
             ? formText.starting
             : checking
               ? formText.checking
-              : blocked || (plan && !plan.ready) || (message && !incomplete)
+              : blocked || preflightError || (plan && !plan.ready) || (message && !incomplete)
                 ? formText.blocked
                 : plan?.ready
                   ? formText.ready
@@ -879,8 +876,10 @@
                     : formText.readyToCheck}
           {output}
           location={typeof outdir === "string" ? outdir : undefined}
-          detail={blocked || blockingDiagnostic?.message || message || incomplete || estimates || undefined}
+          detail={blocked || message || incomplete || estimates || undefined}
           error={message}
+          diagnostic={blockingDiagnostic ?? preflightError}
+          {op}
         />
         <div class="actions">
           {#if pending}
@@ -891,7 +890,6 @@
                 {formText.resendWithTheSameJobId}
               </button>{/if}
           {:else}
-            {#if fix}<a class="ui-button" href={fix.href} onclick={fix.remember}>{fix.label}</a>{/if}
             <button class="ui-button" type="submit" disabled={busy || checking || !!blocked}>
               {checking ? formText.checking : attempted ? formText.recheck : formText.checkInputs}
             </button>

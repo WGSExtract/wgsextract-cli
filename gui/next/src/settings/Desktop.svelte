@@ -1,5 +1,6 @@
 <script lang="ts">
   import { resolveWorkspaceDisplayPath } from "../../../app/shared/workspace-paths.ts";
+  import { tick } from "svelte";
   import { bytesPerMiB, desktop, saveUIPreference, type DesktopSettings, type Theme } from "./api.ts";
   import ThemeControl from "../components/ThemeControl.svelte";
   import { text } from "../strings.ts";
@@ -18,13 +19,22 @@
     theme,
     changeTheme,
     showAbout,
+    focusNetwork,
   }: {
     settings: DesktopSettings;
     changed: (patch: Partial<DesktopSettings>) => void;
     theme: Theme;
     changeTheme: (theme: Theme) => void;
     showAbout: () => void;
+    focusNetwork?: boolean;
   } = $props();
+  $effect(() => {
+    if (focusNetwork) {
+      void tick().then(() => {
+        if (focusNetwork) document.getElementById("network-title")?.focus();
+      });
+    }
+  });
   let saving = $state(false);
   let saved = $state(false);
   let restartAfterSave = $state(false);

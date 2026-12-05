@@ -15,12 +15,13 @@ from wgsextract_cli.core.config import typed_settings
 from wgsextract_cli.core.ref_library.assets import is_fasta_path
 from wgsextract_cli.core.temp_directory import configured_temp_directory
 from wgsextract_cli.core.utils import UsageError
+from wgsextract_cli.core.vcf_repair import new_copy_disk_components
 
 from .job_paths import output_folder
 from .operations import Operation, is_network_path
 
 VolumeKey = tuple[str, str | int]
-_INLINE_OUTPUT = frozenset({"bam/index", "bam/to-bam", "bam/to-cram"})
+_INLINE_OUTPUT = frozenset({"bam/index", "bam/to-bam", "bam/to-cram", "vcf/bgzf"})
 _LONG_READ_PLATFORMS = frozenset({"hifi", "pacbio", "clr", "ont", "nanopore"})
 _ALIGNMENT_PLANS = frozenset({"align", "realign"})
 
@@ -138,6 +139,19 @@ def _individual_plans(
     temp: str | None,
     volumes: VolumeLookup,
 ) -> DiskPlan | None:
+    if op.name == "vcf/bgzf" and params.get("new_copy") is True:
+        source = params.get("vcf_input") or params.get("input")
+        if isinstance(source, str) and not is_network_path(source):
+            path = Path(source)
+            if (device := volumes.of(path.parent)) is not None:
+                components = new_copy_disk_components(path)
+                amount = (
+                    DiskAmount(sum(components.values()))
+                    if components
+                    else DiskAmount(unknown_jobs=1)
+                )
+                return DiskPlan({device: amount})
+        return None
     name: Literal["sort", "align", "realign", "to-bam", "to-cram"]
     extract_fastq = False
     aligner, preset = "bwa", None

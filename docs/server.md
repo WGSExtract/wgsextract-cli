@@ -319,7 +319,7 @@ For example:
 | --- | --- |
 | `index_missing`, `index_stale`, `index_mismatch` | `bam/index` or `vcf/index` with the alignment or variant file. Not offered for a suspect shared short-name sidecar or an unavailable destination. |
 | `alignment_not_coordinate_sorted` | `bam/sort` with the mapped alignment. |
-| `variant_not_indexable` | `vcf/bgzf` with the non-BGZF VCF. Ask for a new output file unless the hint sets `new_copy: true` for the no-overwrite quick-copy mode. |
+| `variant_not_indexable` | `vcf/bgzf` with the non-BGZF VCF. Ask for a new output file unless the hint sets `new_copy: true` to queue a BGZF copy and index beside the original without overwriting. |
 | `reference_metadata_unavailable` | `ref/index` with the local FASTA and `download: false` when a required `.fai`, `.dict`, or `.gzi` is missing and can be created beside it. This operation also makes an aligner index. |
 | `reference_unconfirmed` | `ref/library` with the catalog `install` code for an identifiable, missing public FASTA; `ref/index` for an identifiable local FASTA that needs indexing; otherwise `ref/library-list` to choose a reference. |
 | `reference_missing`, `reference_mismatch`, `assembly_mismatch` against a selected FASTA | `ref/library-list` to choose a compatible reference. An assembly mismatch between input files has no automated repair. |
@@ -328,6 +328,15 @@ For example:
 not permission to download: clients must use the public-download consent
 flow and its `network` and `allow_large_download` flags before submitting. Preflight never runs repairs,
 creates sidecars, or follows reference URIs in headers.
+
+The `vcf/bgzf --new-copy` repair has no input-size cap. It appends `.gz` to
+a plain VCF or uses `_bgzf.vcf.gz` for an ordinary `.vcf.gz` or `.vcf.bgz`.
+For plain VCFs, preflight estimates space on the input's filesystem and
+the active job reserves that estimate. For gzip inputs, the server reports
+an unknown reservation on that filesystem; the expanded size is not known
+without reading through the stream. The worker checks large inputs during
+compression and must index the staged copy before publication. A damaged
+or unsorted input leaves the source unchanged and publishes neither output.
 
 An unreadable, empty, fragmented or truncated input (`alignment_quickcheck_failed`,
 `variant_header_unreadable`, `variant_eof_missing`, `variant_truncated`) has no

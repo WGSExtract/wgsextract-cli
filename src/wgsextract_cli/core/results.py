@@ -337,12 +337,14 @@ class CommandResult:
         artifact: ArtifactRecord | None = None,
         producer: Producer | None = None,
         omit_sample_names: bool = False,
+        no_overwrite: bool = False,
     ) -> None:
         """Register an output; it is stat'ed and fingerprinted when finalised.
 
         A genomic output defaults to ``final`` with all genomic inputs as sources.
         Set ``lifecycle``, ``sources``, or ``artifact`` to override its lineage.
-        ``producer`` identifies an earlier run; ``omit_sample_names`` hides sample names."""
+        ``producer`` identifies an earlier run; ``omit_sample_names`` hides sample names.
+        Set ``no_overwrite`` only after publishing without replacing an existing file."""
         if not path:
             return
         absolute = str(Path(path).expanduser().absolute())
@@ -364,6 +366,8 @@ class CommandResult:
                 )
             )
             inputs = [record.path for record in self.inputs]
+        if no_overwrite:
+            return
         from wgsextract_cli.core.output_location import primary_overwrite_warning
 
         notice = primary_overwrite_warning(
