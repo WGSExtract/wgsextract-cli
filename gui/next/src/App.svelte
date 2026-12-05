@@ -51,7 +51,7 @@
   import { text } from "./strings.ts";
   import DesktopAccess from "./routes/access/DesktopAccess.svelte";
   import ViewerView from "./routes/access/ViewerView.svelte";
-  import type { OpenViewer, ViewerEntry } from "./routes/access/viewer.ts";
+  import { viewerReturnLabel, type OpenViewer, type ViewerEntry } from "./routes/access/viewer.ts";
   import { accessText } from "./routes/access/text.ts";
   import { learnHref, learnLocation } from "./routes/learn/routes.ts";
   import { learnHistory } from "./routes/learn/history.ts";
@@ -279,13 +279,7 @@
         : "standard"
   );
   const back = $derived.by(() => {
-    if (viewerEntry) {
-      const t = accessText.viewer;
-      return {
-        label: selection ? t.backTo(selection.name) : viewerEntry.source === "result" ? t.backToResult : t.back,
-        href: "",
-      };
-    }
+    if (viewerEntry) return { label: viewerReturnLabel(viewerEntry, selection?.name), href: "" };
     if (jobId) return { label: text.jobs, href: "#jobs" };
     if (statesRoute || route === "install") return { label: text.settings, href: "#settings" };
     if (learn && learn.page !== "index") return { label: text.learn, href: learnHref() };

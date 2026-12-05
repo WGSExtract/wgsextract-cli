@@ -1,11 +1,23 @@
-import type { LibraryViewerSession } from "../../../../app/shared/genome-viewer.js";
+import { ViewerFileError, type ViewerPresentation } from "../../../../app/shared/genome-viewer.js";
+import type { ViewerBuild } from "../../../../app/shared/viewer-rows.js";
 import { desktopFetch } from "../../desktop-api.ts";
 import type { GenomeFile } from "../../library.ts";
+import { accessText } from "./text.ts";
 
-type Selection = { source: "library"; fileId: string } | { source: "result"; jobId: string; outputIndex: number };
-export type ViewerEntry = Selection & { name: string; context?: string; file?: GenomeFile };
+type Selection =
+  | { source: "library"; fileId: string }
+  | { source: "result"; jobId: string; outputIndex: number }
+  | { source: "job-input"; jobId: string };
+export type ViewerEntry = (Selection | { source: "manual"; presentation: ViewerPresentation }) & {
+  name: string;
+  context?: string;
+  file?: GenomeFile;
+  locus?: string;
+  build?: ViewerBuild;
+  backLabel?: string;
+};
 export type OpenViewer = (entry: ViewerEntry, opener: HTMLElement) => void;
-export type ViewerResult = LibraryViewerSession | { problem: string };
+export type ViewerResult = ViewerPresentation | { problem: string };
 export type ViewerLabels = {
   locale: string;
   direction: string;
@@ -23,6 +35,13 @@ export function libraryViewerEntry(file: GenomeFile, context?: string): ViewerEn
   return { source: "library", fileId: file.id, name: file.name, context, file };
 }
 
+export function viewerReturnLabel(entry: ViewerEntry, person?: string) {
+  const t = accessText.viewer;
+  if (entry.backLabel) return entry.backLabel;
+  if (person) return t.backTo(person);
+  return entry.source === "result" || entry.source === "job-input" ? t.backToResult : t.back;
+}
+
 export async function viewerPost<T>(action: "open-context" | "close" | "rsid", body: object, keepalive = false) {
   const response = await desktopFetch(`/api/viewer/${action}`, {
     method: "POST",
@@ -35,15 +54,24 @@ export async function viewerPost<T>(action: "open-context" | "close" | "rsid", b
 }
 
 export function resolveViewer(entry: ViewerEntry) {
+  if (entry.source === "manual") return Promise.resolve(entry.presentation);
   const selection: Selection =
     entry.source === "library"
       ? { source: "library", fileId: entry.fileId }
-      : { source: "result", jobId: entry.jobId, outputIndex: entry.outputIndex };
-  return viewerPost<ViewerResult>("open-context", selection);
+      : entry.source === "result"
+        ? { source: "result", jobId: entry.jobId, outputIndex: entry.outputIndex }
+        : { source: "job-input", jobId: entry.jobId };
+  return viewerPost<ViewerResult>("open-context", { ...selection, locus: entry.locus, build: entry.build });
 }
 
-export async function viewerLabels() {
-  const response = await desktopFetch("/api/manifest");
+export function viewerFileProblem(error: unknown, strings: Record<string, string> | undefined) {
+  const message =
+    error instanceof ViewerFileError ? strings?.[error.code]?.replaceAll("%{file}", error.fileName) : undefined;
+  return message ?? strings?.loadFailed ?? "Could not open the local files.";
+}
+
+export async function viewerLabels(signal?: AbortSignal) {
+  const response = await desktopFetch("/api/manifest", { signal });
   if (!response.ok) throw new Error("Viewer labels unavailable");
   const bundle = (await response.json()) as {
     localizationCode?: string;

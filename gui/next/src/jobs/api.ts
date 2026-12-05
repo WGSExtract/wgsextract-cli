@@ -13,7 +13,7 @@ export interface JobOutput {
   role?: string;
   size_bytes?: number;
   label?: string;
-  metrics?: { format?: string };
+  metrics?: { format?: string; locus?: string };
 }
 
 export interface SavedOutput {
@@ -95,6 +95,8 @@ export interface Job {
   invocation?: JobInvocation;
   reference_download?: { code: string; library: string };
   result?: {
+    inputs?: JobOutput[];
+    details?: Record<string, unknown>;
     outputs?: JobOutput[];
     warnings?: Diagnostic[];
     error?: Diagnostic;

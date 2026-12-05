@@ -745,6 +745,13 @@
 "viewer.navigationHelpWithRsidOnly" = "Digite uma posição inclusiva baseada em 1 (chr1:1000-2000) ou um rsID comum (rs429358). Apenas os rsIDs humanos mais comuns (~37 milhões do dbSNP) estão carregados e disponíveis localmente; sem consulta pública."  # i18n-source-hash:4332d96d
 "viewer.navigationWithRsid" = "Posição, símbolo de gene RefSeq ou rsID comum"  # i18n-source-hash:96b2421c
 "viewer.navigationWithRsidOnly" = "Posição ou rsID comum"  # i18n-source-hash:e7a60b99
+"viewer.nextApplyOverlays" = "Aplicar faixas adicionais"  # i18n-source-hash:90c73b2c
+"viewer.nextAssembly" = "Nome da montagem (opcional)"  # i18n-source-hash:ef455a71
+"viewer.nextClearOverlays" = "Remover faixas adicionais"  # i18n-source-hash:43eb577b
+"viewer.nextOverlayHelp" = "Selecione arquivos BED, BED.gz indexado, bedGraph ou BigWig neste computador."  # i18n-source-hash:1f5a95e6
+"viewer.nextOverlays" = "Faixas adicionais"  # i18n-source-hash:6ada1306
+"viewer.nextUnknownAssembly" = "Não especificado"  # i18n-source-hash:60f1e913
+"viewer.nextViewAt" = "Ver na posição %{locus}"  # i18n-source-hash:2daacfe1
 "viewer.open" = "Abrir arquivos locais"  # i18n-source-hash:71b77366
 "viewer.openLibrary" = "Abrir arquivo da biblioteca"  # i18n-source-hash:a91e3d1e
 "viewer.privacy" = "A visualização local fica neste computador. A visualização remota envia caminhos e solicitações de intervalos de bytes ao servidor escolhido somente após seu consentimento. Não são usadas referências nem buscas públicas."  # i18n-source-hash:da1aeff4

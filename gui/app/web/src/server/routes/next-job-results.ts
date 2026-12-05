@@ -24,7 +24,7 @@ export type FileRecord = {
     role?: string;
     kind?: string;
     label?: string;
-    metrics?: { format?: string };
+    metrics?: { format?: string; locus?: string };
 };
 type Result = { inputs?: FileRecord[]; outputs?: FileRecord[]; provenance?: unknown };
 export function nextResultRoute(pathname: string, method: string | undefined) {
