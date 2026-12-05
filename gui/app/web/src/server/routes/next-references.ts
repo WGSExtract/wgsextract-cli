@@ -61,8 +61,10 @@ export function nextReferenceRoutes(context: RequestHandlerContext): PostRoutes 
             await withCurrentWorkspace(context, () => route(request, response), request);
         },
         "/api/next/references/check": jsonRoute(context, async (body) => {
-            if ((body.action !== "index" && body.action !== "verify") || typeof body.file !== "string" ||
-                Object.keys(body).some((key) => key !== "action" && key !== "file")) {
+            const { action, file, aligner } = body;
+            if ((action !== "index" && action !== "verify" && action !== "count-ns") || typeof file !== "string" ||
+                (aligner !== undefined && (action !== "index" || (aligner !== "bwa" && aligner !== "bwa-mem2"))) ||
+                Object.keys(body).some((key) => !["action", "file", "aligner"].includes(key))) {
                 throw new HttpError(400, "Select a local reference to check.");
             }
             const server = await address();
@@ -70,11 +72,12 @@ export function nextReferenceRoutes(context: RequestHandlerContext): PostRoutes 
             if (!Array.isArray(genomes) || !referenceGenomeLibrary || typeof referenceGenomeLibrary !== "object" ||
                 !("path" in referenceGenomeLibrary) || typeof referenceGenomeLibrary.path !== "string" ||
                 !("available" in referenceGenomeLibrary) || referenceGenomeLibrary.available !== true ||
-                body.file !== path.basename(body.file) || !genomes.some((entry) => entry?.name === body.file && entry.indexing !== true)) {
+                file !== path.basename(file) || !genomes.some((entry) => entry?.name === file && entry.indexing !== true)) {
                 throw new HttpError(409, "The reference is unavailable or already being indexed.");
             }
-            const started = await startJob(server, server.clientJobIDs ? randomUUID() : null, `ref/${body.action}`, {
-                ref: path.join(referenceGenomeLibrary.path, body.file), network: "off",
+            const started = await startJob(server, server.clientJobIDs ? randomUUID() : null, `ref/${action}`, {
+                ref: path.join(referenceGenomeLibrary.path, file), network: "off",
+                ...(aligner ? { aligner } : {}),
             });
             if (started.kind !== "accepted") throw new HttpError(503, "The CLI did not accept the reference check.");
             return { job: { id: started.job.id } };

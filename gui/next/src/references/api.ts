@@ -5,6 +5,9 @@ export type CatalogGenome = {
   code: string;
   file: string;
   build?: string;
+  tag?: string;
+  source?: string;
+  sn_count?: number | null;
   url?: string | null;
   description?: string;
   status: "installed" | "unindexed" | "incomplete" | "missing" | "unknown";
@@ -31,7 +34,7 @@ type Annotation = { installed: boolean; file?: string };
 export type Inventory = {
   status: {
     referenceLibrary: { path: string; exists: boolean };
-    referenceGenomeLibrary: { available: boolean; exists?: boolean };
+    referenceGenomeLibrary: { available: boolean; exists?: boolean; path?: string };
     genomes: LocalGenome[];
     annotations: Record<string, Record<string, Annotation>>;
     ancestry?: Annotation;
@@ -85,8 +88,16 @@ export async function readExamples(signal: AbortSignal) {
   }>;
 }
 
-export async function checkReference(file: string, action: "verify" | "index", signal: AbortSignal) {
-  const result = (await (await request("/check", { action, file }, signal)).json()) as { job: { id: string } };
+export type ReferenceCheck = "verify" | "index" | "count-ns";
+export type ReferenceAligner = "bwa" | "bwa-mem2";
+
+export async function checkReference(
+  file: string,
+  action: ReferenceCheck,
+  signal: AbortSignal,
+  aligner?: ReferenceAligner
+) {
+  const result = (await (await request("/check", { action, file, aligner }, signal)).json()) as { job: { id: string } };
   return result.job.id;
 }
 

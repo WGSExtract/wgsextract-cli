@@ -7,6 +7,53 @@ import { startPreview } from "./preview.mjs";
 
 const output = fileURLToPath(new URL("../../../out/w4/", import.meta.url));
 
+test("reference checks work on an unindexed FASTA and keep the chosen aligner", { timeout: 45_000 }, async (t) => {
+  const url = await startPreview(t);
+  const browser = await launchBrowser(t);
+  const page = await browser.newPage();
+  await page.addInitScript(() => {
+    globalThis.__GFC_API_TOKEN__ = "test-shell";
+  });
+  await page.route("**/api/next/references", (route) =>
+    route.fulfill({
+      json: {
+        status: {
+          referenceLibrary: { path: "/fixtures/ref", exists: true },
+          referenceGenomeLibrary: { path: "/fixtures/genomes", available: true },
+          genomes: [{ name: "custom.fa" }],
+          annotations: {},
+          vepCache: { versions: [] },
+        },
+        listing: { genomes: [] },
+        removalAllowed: false,
+      },
+    })
+  );
+  const requests = [];
+  await page.route("**/api/next/references/check", (route) => {
+    const { action, aligner } = route.request().postDataJSON();
+    requests.push([action, aligner]);
+    return route.fulfill({ json: { job: { id: action } } });
+  });
+  await page.goto(`${url}/next/#references`);
+  await page.getByText("/fixtures/genomes", { exact: true }).waitFor();
+  await page.getByText("Checks and indexes", { exact: true }).click();
+  await page.getByRole("button", { name: "Verify custom.fa" }).click();
+  const result = page.getByRole("link", { name: "View job result" });
+  await result.waitFor();
+  assert.equal(await result.getAttribute("href"), "#jobs/verify");
+  await page.getByRole("combobox", { name: "Aligner for custom.fa" }).selectOption("bwa-mem2");
+  await page.getByRole("button", { name: "Build indexes for custom.fa" }).click();
+  await page.getByRole("button", { name: "Count N bases in custom.fa" }).click();
+  await result.waitFor();
+  assert.equal(await result.getAttribute("href"), "#jobs/count-ns");
+  assert.deepEqual(requests, [
+    ["verify", undefined],
+    ["index", "bwa-mem2"],
+    ["count-ns", undefined],
+  ]);
+});
+
 test(
   "#1999: reference inventory keeps removal behind opt-in and confirmation, and recovers after a conflict",
   { timeout: 45_000 },

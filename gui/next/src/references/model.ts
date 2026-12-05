@@ -91,6 +91,21 @@ export function namedReference(row?: CatalogGenome) {
   return row ? (t.referenceNames[row.code] ?? row.code) : "";
 }
 
+export function referenceIndexes(row?: LocalGenome) {
+  return (
+    [
+      row?.faiIndex && "FASTA (.fai)",
+      row?.gziIndex && "BGZF (.gzi)",
+      row?.dictionary && "Dictionary",
+      row?.bwaIndex && "bwa",
+      row?.bwaMem2Index && "bwa-mem2",
+      row?.bwaMem3Index && "bwa-mem3",
+    ]
+      .filter(Boolean)
+      .join(" · ") || t.noIndexes
+  );
+}
+
 export function referenceBuild(row?: CatalogGenome) {
   const build = row?.build;
   return build ? (t.buildLabel[build] ?? build) : "";
