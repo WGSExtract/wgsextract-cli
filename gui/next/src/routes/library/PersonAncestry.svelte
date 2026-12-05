@@ -42,8 +42,9 @@
           {#if entry && historic}
             <dd>{historic} <a href={jobHref(entry.job.id)}>View anyway</a></dd>
           {:else if entry && typeof haplogroup === "string" && haplogroup}
-            {@const evidence = [reportedTree(entry.job.result?.details), ...lineageEvidence(entry.job.result?.metrics, line.score)].filter(Boolean).join(" · ")}
-            <dd>{#if line.key === "y"}<YHaplogroup value={haplogroup} note={yResultForceNote(entry.job)} />
+            {@const metrics = entry.job.result?.metrics}
+            {@const evidence = [reportedTree(entry.job.result?.details), ...lineageEvidence(metrics, line.key === "mt" ? line.score : undefined)].filter(Boolean).join(" · ")}
+            <dd>{#if line.key === "y"}<YHaplogroup value={haplogroup} note={yResultForceNote(entry.job)} {metrics} mode="compact" />
               {:else}<strong class="lineage-mt">{haplogroup}</strong>{/if}
               <small>From <a href={sources.includes(entry.file) ? guidedFileHref("ancestry", person.id, entry.file.id) : jobHref(entry.job.id)}>{entry.file.name}</a></small>
               {#if evidence}<small>{evidence}</small>{/if}

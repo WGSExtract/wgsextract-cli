@@ -124,6 +124,8 @@ test("#2110: consent discloses destinations, known bytes, unknown sizes and a Lo
 test("#2110: shared outcome headlines report measured values and leave absent results blank", () => {
   const headline = (op: string, metrics: Record<string, unknown>) => resultHeadline({ op, result: { metrics } });
   assert.equal(headline("lineage/y-haplogroup", { haplogroup: "R-M269" }), "Y haplogroup: R-M269");
+  assert.equal(headline("lineage/y-haplogroup", { haplogroup: "R-M269", path_derived_markers: 5, path_ancestral_markers: 3, qc1_score: 1 }),
+    "Y haplogroup: R-M269 · Few supporting markers");
   assert.equal(headline("lineage/mt-haplogroup", { haplogroup: "H1" }), "mtDNA haplogroup: H1");
   assert.equal(headline("qc/ancestry", { ancestry_k7_a: 0.21, ancestry_k7_b: 0.64, ancestry_k7_a_upper: 0.75 }), "Top component: b (64%)");
   assert.equal(headline("info/coverage-sample", { ard_mapped: 27.1 }), "27.1× mean depth");

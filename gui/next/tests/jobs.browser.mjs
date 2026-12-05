@@ -14,6 +14,41 @@ async function openBrowser(t) {
   return { page, url };
 }
 
+test("#2117: the Y job result reports recorded support and keeps QC in the marker disclosure", { timeout: 45_000 }, async (t) => {
+  const { page, url } = await openBrowser(t);
+  await page.addInitScript(() => { globalThis.__GFC_API_TOKEN__ = "test-shell"; });
+  const currentMetrics = {
+    haplogroup: "BT*", path_derived_markers: 12, path_ancestral_markers: 3,
+    terminal_derived_markers: 2, terminal_ancestral_markers: 0,
+    qc1_score: 1, qc2_score: 1, qc3_score: 0.5,
+  };
+  await page.route(/\/api\/next\/jobs\/(?:recorded|legacy)-y\?connect=1$/, (route) => {
+    const legacy = route.request().url().includes("/legacy-y");
+    return route.fulfill({ json: {
+      id: legacy ? "legacy-y" : "recorded-y", op: "lineage/y-haplogroup", status: "succeeded",
+      result: { metrics: legacy ? { haplogroup: "R-M269", qc_score: 1 } : currentMetrics },
+    } });
+  });
+  await page.goto(`${url}/next/#jobs/recorded-y`);
+  const result = page.getByRole("region", { name: "Saved Y haplogroup" });
+  await result.getByText("Supported by 12 derived markers along the path (3 ancestral); 2 on the final branch.").waitFor();
+  await result.getByText("Low confidence: basal call").waitFor();
+  await result.getByText("Few supporting markers").waitFor();
+  await result.getByText("Conflicting markers along the path").waitFor();
+  const qc = result.getByText(/QC1 \(1\): Agreement/);
+  await qc.waitFor({ state: "hidden" });
+  await result.getByText("Marker evidence", { exact: true }).click();
+  await qc.waitFor();
+  await result.getByText(/QC2 \(1\): Share of derived markers on the final branch/).waitFor();
+  await result.getByText(/QC3 \(0.5\): Share of informative ancestor branches/).waitFor();
+  await result.getByText("On the final branch: 0 ancestral.").waitFor();
+  await result.getByText(/QC scores are not confidence estimates/).waitFor();
+
+  await page.goto(`${url}/next/#jobs/legacy-y`);
+  await result.getByText("R-M269", { exact: true }).waitFor();
+  assert.doesNotMatch(await result.innerText(), /Marker evidence|Supported by|Few supporting markers|Conflicting markers|QC/);
+});
+
 test("#2083: Jobs shows working-copy progress and the saved path-free size after reload", { timeout: 45_000 }, async (t) => {
   const { page, url } = await openBrowser(t);
   await page.addInitScript(() => { globalThis.__GFC_API_TOKEN__ = "test-shell"; });

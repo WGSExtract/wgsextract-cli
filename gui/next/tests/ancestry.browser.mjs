@@ -146,13 +146,16 @@ test("#2091: a missing index blocks new tasks, not verified saved lineage", { ti
   } }));
   await page.route("**/v1/jobs?source=*", (route) => route.fulfill({ json: { jobs: [{ id, op, status: "succeeded" }] } }));
   await page.route(`**/v1/jobs/${id}`, (route) => route.fulfill({ json: {
-    id, op, status: "succeeded", result: { metrics: { haplogroup: "J-ZS241", haplogroup_marker: "ZS241", qc_score: 0.9 },
+    id, op, status: "succeeded", result: { metrics: { haplogroup: "J-ZS241", haplogroup_marker: "ZS241", qc_score: 0.9,
+      path_derived_markers: 10, path_ancestral_markers: 2, qc1_score: 1 },
       outputs: [{ path: "/private/alice/lineage.json" }] },
   } }));
   await page.goto(`${url}/next/#person/alice`);
   await page.getByRole("region", { name: "Ancestry and lineage results" }).getByText("J-ZS241", { exact: true }).waitFor();
   const result = page.getByRole("row").filter({ hasText: "J-ZS241" });
-  await result.getByText(/Marker: ZS241.*Reported quality: 0.9/).waitFor();
+  await result.getByText("Marker: ZS241").waitFor();
+  await result.getByText("Few supporting markers").waitFor();
+  assert.doesNotMatch(await result.innerText(), /Reported quality|Conflicting markers|Supported by|QC1/);
   assert.equal(await result.getByText("lineage.json", { exact: true }).count(), 0);
   assert.equal(await page.getByRole("link", { name: "Ancestry and lineage", exact: true }).count(), 0);
   await page.locator("main").getByText("alice", { exact: true }).waitFor();

@@ -1,5 +1,6 @@
 import { ancestryRows } from "../guided/ancestry.ts";
-import { yHaplogroupDisplay } from "../y-result.ts";
+import { text } from "../strings.ts";
+import { yHaplogroupDisplay, yMarkerEvidence } from "../y-result.ts";
 import { percent } from "./format.ts";
 
 type HeadlineJob = { op: string; result?: { metrics?: Record<string, unknown> } | null };
@@ -24,7 +25,8 @@ export function resultHeadline(job?: HeadlineJob) {
     const haplogroup = typeof metrics.haplogroup === "string" ? metrics.haplogroup.trim() : "";
     if (haplogroup && job.op === "lineage/y-haplogroup") {
       const call = yHaplogroupDisplay(haplogroup);
-      return `Y haplogroup: ${call.label}${call.basal ? " · Low confidence: basal call" : ""}`;
+      const { few } = yMarkerEvidence(metrics);
+      return [`Y haplogroup: ${call.label}`, call.basal && text.yBasalCall, few && text.yFewMarkers].filter(Boolean).join(" · ");
     }
     if (haplogroup) return `mtDNA haplogroup: ${haplogroup}`;
   }

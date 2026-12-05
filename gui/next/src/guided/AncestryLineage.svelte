@@ -8,6 +8,7 @@
   import type { GenomeFile, Person } from "../library.ts";
   import { historicYResultNotice, yResultForceNote } from "../sample-sex.ts";
   import { preferredLineage } from "../y-result.ts";
+  import { text } from "../strings.ts";
 
   let { input, installed, lookup, params, runs, yBlocked, person, file }: {
     input: string; installed: boolean; lookup: ResultLookup;
@@ -42,14 +43,14 @@
           {#if historic}
             <p>{historic}</p>
           {:else if typeof haplogroup === "string" && haplogroup}
-            {#if line.key === "y"}<YHaplogroup value={haplogroup} note={yResultForceNote(saved)} />
+            {#if line.key === "y"}<YHaplogroup value={haplogroup} note={yResultForceNote(saved)} metrics={result?.metrics} />
             {:else}<p class="guided-haplogroup"><bdi>{haplogroup}</bdi></p>{/if}
             {#if result?.metrics?.synthetic_preview === true}<p>Synthetic preview result</p>{/if}
-            {#if typeof score === "number" || (typeof score === "string" && score)}
+            {#if line.key === "mt" && (typeof score === "number" || (typeof score === "string" && score))}
               <p><strong>Quality score:</strong> {score}</p>
             {/if}
             {#if typeof marker === "string" && marker}<p><strong>Reported marker:</strong> <code>{marker}</code></p>{/if}
-            {#if validMarkers !== undefined}<p>{validMarkers.toLocaleString()} valid markers reported by Yleaf</p>{/if}
+            {#if validMarkers !== undefined}<p>{text.yPanelMarkers(validMarkers.toLocaleString())}</p>{/if}
             {#if tree}<p><strong>Tree:</strong> {tree}</p>{/if}
           {:else if blocked}
             <p>Y-DNA analysis is unavailable.</p>

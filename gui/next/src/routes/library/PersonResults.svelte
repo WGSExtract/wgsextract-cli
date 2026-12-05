@@ -29,11 +29,11 @@
     const { metrics } = job.result ?? {};
     const lineage = lineageOptions.find(({ op }) => op === job.op);
     if (lineage && typeof metrics?.haplogroup === "string" && metrics.haplogroup.trim()) {
-      return { value: metrics.haplogroup, evidence: lineageEvidence(metrics, lineage.score).join(" · ") };
+      return { value: metrics.haplogroup, evidence: lineageEvidence(metrics, lineage.key === "mt" ? lineage.score : undefined).join(" · "), metrics };
     }
     if (job.op === "qc/ancestry") {
       const shares = ancestryRows(metrics ?? {}, 7).filter(({ share }) => share > 0).slice(0, 3);
-      if (shares.length) return { value: shares.map(({ label, share }) => `${label} ${percent.format(share)}`).join(" · "), evidence: "" };
+      if (shares.length) return { value: shares.map(({ label, share }) => `${label} ${percent.format(share)}`).join(" · "), evidence: "", metrics };
     }
   }
   type ResultRow = {
@@ -118,7 +118,7 @@
                 {#if row.historic}
                   {row.historic}
                 {:else if row.summary}
-                  {#if row.paternal}<YHaplogroup value={row.summary.value} note={row.note} />
+                  {#if row.paternal}<YHaplogroup value={row.summary.value} note={row.note} metrics={row.summary.metrics} mode="compact" />
                   {:else}<strong>{row.summary.value}</strong>{/if}
                   {#if row.summary.evidence}<small>{row.summary.evidence}</small>{/if}
                 {:else}
