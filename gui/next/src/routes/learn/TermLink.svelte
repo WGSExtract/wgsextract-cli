@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { message } from "../../locale.ts";
   import type { Snippet } from "svelte";
   import glossary from "./content/glossary.json";
   import { learnHref } from "./routes.ts";
@@ -63,9 +64,9 @@
       focused = false;
     }}
   >
-    {#if children}{@render children()}{:else}{glossary[term].term}{/if}
+    {#if children}{@render children()}{:else}{message(glossary[term].term)}{/if}
   </a><span class="definition" role="tooltip" id={tooltipId} bind:this={tooltip} hidden={!visible}>
-    {glossary[term].short}
+    {message(glossary[term].short)}
   </span>
 </span>
 

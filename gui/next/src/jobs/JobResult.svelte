@@ -345,7 +345,9 @@
           </StateNotice>
         {/if}
       {/if}
-      <footer class="job-muted result-footer"><samp>Job {job.id} · {job.op}</samp></footer>
+      <footer class="job-muted result-footer">
+        <samp>{message("next.jobs.receiptIdentity", { id: job.id, operation: job.op })}</samp>
+      </footer>
     {/if}
   </div>
 {/if}

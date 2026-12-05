@@ -5,6 +5,7 @@ import {
   type GeneTranscript,
 } from "../../../../app/shared/gene-page.js";
 import { desktopFetch } from "../../desktop-api.ts";
+import { formatNumber } from "../../locale.ts";
 
 export type GeneText = (key: string, values?: Record<string, string | number>) => string;
 export type Filter = GeneFilter | "all";
@@ -43,8 +44,7 @@ export function transcriptExons(document: GeneDocument, transcript: GeneTranscri
   });
 }
 
-export const number = (value: number) => value.toLocaleString(undefined, { maximumFractionDigits: 1 });
-export const percent = (value: number) =>
-  value.toLocaleString(undefined, { style: "percent", maximumFractionDigits: 1 });
+export const number = (value: number) => formatNumber(value, { maximumFractionDigits: 1 });
+export const percent = (value: number) => formatNumber(value, { style: "percent", maximumFractionDigits: 1 });
 export const display = (value: string | number | null | undefined) =>
   value == null || value === "" ? "—" : String(value);

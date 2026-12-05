@@ -4,6 +4,7 @@
   import { geneExportName, type GeneDocument } from "../../../../app/shared/gene-page.js";
   import { isViewerBuild } from "../../../../app/shared/viewer-rows.js";
   import type { GenomeFile, Library } from "../../library.ts";
+  import { message } from "../../locale.ts";
   import { libraryViewerEntry, viewerFormat, type OpenViewer } from "../../routes/access/viewer.ts";
   import ManualViewer from "../../routes/access/ManualViewer.svelte";
   import { compatibleFile, sourcePath } from "../context.ts";
@@ -318,5 +319,5 @@
     {/if}
   {/if}
 {:else if failure}
-  <p role="alert">The local gene page is unavailable.</p>
+  <p role="alert">{message("next.gene.unavailable")}</p>
 {/if}

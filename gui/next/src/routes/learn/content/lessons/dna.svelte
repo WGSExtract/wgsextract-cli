@@ -1,36 +1,44 @@
 <script lang="ts">
+  import { message } from "../../../../locale.ts";
   import SectionHeading from "../../SectionHeading.svelte";
 </script>
 
 <section class="v2-section" id="dna" tabindex="-1">
-  <SectionHeading anchor="dna" title="Four letters arranged in pairs" />
+  <SectionHeading anchor="dna" title={message("next.ui.routes.dna.four-letters-arranged-in-pairs")} />
   <p>
-    <a class="v2-term" href="#learn/glossary/dna">DNA</a> (deoxyribonucleic acid) stores inherited instructions using
-    four chemical bases: A, C, G and T. Two chains twist together like a spiral ladder, with A pairing with T and C
-    pairing with G on the opposite <a class="v2-term" href="#learn/glossary/strand">strand</a>.
+    <a class="v2-term" href="#learn/glossary/dna">{message("next.ui.routes.dna.dna")}</a>
+    {message("next.ui.routes.dna.deoxyribonucleic-acid-stores-inherited-instructions-using")}
+    <a class="v2-term" href="#learn/glossary/strand">{message("next.ui.routes.dna.strand")}</a>.
   </p>
   <p>
-    Each rung is one <a class="v2-term" href="#learn/glossary/bp">base pair (bp)</a>. When a lab reports a 150 bp read,
-    it has read 150 positions along one strand, not 300 separate letters.
+    {message("next.ui.routes.dna.each-rung-is-one")}
+    <a class="v2-term" href="#learn/glossary/bp">{message("next.ui.routes.dna.base-pair-bp")}</a>{message(
+      "next.ui.routes.dna.when-a-lab-reports-a-bp"
+    )}
   </p>
 </section>
 <section class="v2-section" id="chromosomes" tabindex="-1">
-  <SectionHeading anchor="chromosomes" title="Chromosomes and mitochondrial DNA" />
+  <SectionHeading anchor="chromosomes" title={message("next.ui.routes.dna.chromosomes-and-mitochondrial-dna")} />
   <p>
-    Nuclear DNA is packaged into <a class="v2-term" href="#learn/glossary/chromosome">chromosomes</a>. Most human cells
-    carry two copies of chromosomes 1–22 (autosomes), one from each parent, plus sex chromosomes. XX and XY are the most
-    common pairings, and other chromosome combinations and mosaic cell mixtures also occur naturally.
+    {message("next.ui.routes.dna.nuclear-dna-is-packaged-into")}
+    <a class="v2-term" href="#learn/glossary/chromosome">{message("next.learn.glossary.chromosome.alias2")}</a>{message(
+      "next.ui.routes.dna.most-human-cells-carry-two-copies"
+    )}
   </p>
   <p>
-    In this fictional family, Reginald McDonald inherited half his autosomes and his Y chromosome from his father
-    Gordon, and the other half plus his X chromosome from his mother Helen. Outside the nucleus, cell mitochondria carry
-    a separate 16,569-base ring of mitochondrial DNA (<a class="v2-term" href="#learn/glossary/mtdna">mtDNA</a>) passed
-    from Helen to Reginald through the egg cell.
+    {message("next.ui.routes.dna.in-this-fictional-family-reginald-mcdonald")}<a
+      class="v2-term"
+      href="#learn/glossary/mtdna"
+    >
+      {message("next.ui.routes.dna.mtdna")}
+    </a>{message("next.ui.routes.dna.passed-from-helen-to-reginald-through")}
   </p>
   <p>
-    One set of nuclear chromosomes spans roughly 3.1 billion bases. A <a class="v2-term" href="#learn/glossary/genome">
-      whole-genome
-    </a> test reads across nearly all of them, leaving gaps mainly inside dense repeats.
+    {message("next.ui.routes.dna.one-set-of-nuclear-chromosomes-spans")}
+    <a class="v2-term" href="#learn/glossary/genome">
+      {message("next.ui.routes.dna.whole-genome")}
+    </a>
+    {message("next.ui.routes.dna.test-reads-across-nearly-all-of")}
   </p>
   <figure data-diagram="genome-scale" class="v2-diagram">
     <svg
@@ -43,26 +51,23 @@
       aria-describedby="v2-diagram-1-desc"
       focusable="false"
     >
-      <title id="v2-diagram-1-title">From a cell to DNA letters</title>
+      <title id="v2-diagram-1-title">{message("next.ui.routes.dna.from-a-cell-to-dna-letters")}</title>
       <desc id="v2-diagram-1-desc">
-        A typical cell holds a nucleus and mitochondria. An XY nucleus has 22 pairs of autosomes plus X and Y, drawn as
-        23 pairs of rods; XX is also common, and other chromosome sets exist. Mitochondria carry their own circular DNA.
-        Each chromosome is a long DNA double helix with A paired to T and C paired to G. One nuclear chromosome set has
-        roughly 3.1 billion base pairs, and most cells carry two sets.
+        {message("next.ui.routes.dna.a-typical-cell-holds-a-nucleus")}
       </desc>
-      <text x="18" y="27" class="dg-heading">Inside a typical human cell</text>
+      <text x="18" y="27" class="dg-heading">{message("next.ui.routes.dna.inside-a-typical-human-cell")}</text>
       <ellipse cx="98" cy="103" rx="80" ry="56" class="dg-panel"></ellipse>
       <ellipse cx="72" cy="96" rx="35" ry="29" class="dg-emphasis"></ellipse>
-      <text x="72" y="101" class="dg-center">Nucleus</text>
+      <text x="72" y="101" class="dg-center">{message("next.ui.routes.dna.nucleus")}</text>
       <ellipse cx="139" cy="118" rx="25" ry="15" class="dg-organelle"></ellipse>
       <ellipse cx="139" cy="118" rx="9" ry="6" class="dg-ring"></ellipse>
       <path d="M164 112 L190 94" class="dg-line"></path>
-      <text x="198" y="83" class="">Mitochondrion</text>
-      <text x="198" y="102" class="">with circular</text>
-      <text x="198" y="121" class="">mtDNA inside</text>
+      <text x="198" y="83" class="">{message("next.ui.routes.dna.mitochondrion")}</text>
+      <text x="198" y="102" class="">{message("next.ui.routes.dna.with-circular")}</text>
+      <text x="198" y="121" class="">{message("next.ui.routes.dna.mtdna-inside")}</text>
       <path d="M72 126 L72 186" class="dg-line"></path>
       <path d="M68 181 L72 186 L76 181" class="dg-line"></path>
-      <text x="18" y="207" class="dg-heading">23 chromosome pairs · XY example</text>
+      <text x="18" y="207" class="dg-heading">{message("next.ui.routes.dna.chromosome-pairs-xy-example")}</text>
       <rect x="25" y="225" width="7" height="25" rx="5" class="dg-chromosome"></rect>
       <rect x="35" y="225" width="7" height="25" rx="5" class="dg-chromosome"></rect>
       <text x="33" y="269" class="dg-center dg-small">1</text>
@@ -131,12 +136,12 @@
       <text x="285" y="333" class="dg-center dg-small">22</text>
       <rect x="305" y="289" width="7" height="25" rx="5" class="dg-chromosome"></rect>
       <rect x="315" y="289" width="7" height="16" rx="5" class="dg-chromosome"></rect>
-      <text x="313" y="333" class="dg-center dg-small">X/Y</text>
-      <text x="18" y="353" class="dg-muted">22 pairs of autosomes, plus X and Y.</text>
-      <text x="18" y="372" class="dg-muted">XX is also common; other complements exist.</text>
+      <text x="313" y="333" class="dg-center dg-small">{message("next.ui.routes.dna.x-y")}</text>
+      <text x="18" y="353" class="dg-muted">{message("next.ui.routes.dna.pairs-of-autosomes-plus-x-and")}</text>
+      <text x="18" y="372" class="dg-muted">{message("next.ui.routes.dna.xx-is-also-common-other-complements")}</text>
       <path d="M83 385 L83 411" class="dg-line"></path>
       <path d="M79 406 L83 411 L87 406" class="dg-line"></path>
-      <text x="95" y="403" class="dg-muted">Zoom into one DNA molecule</text>
+      <text x="95" y="403" class="dg-muted">{message("next.ui.routes.dna.zoom-into-one-dna-molecule")}</text>
       <path
         d="M35 470 L40 469.7537668119028 L45 469.0211303259031 L50 467.82013048376734 L55 466.180339887499 L60 464.14213562373095 L65 461.7557050458495 L70 459.07980999479093 L75 456.180339887499 L80 453.12868930080464 L85 450 L90 446.87131069919536 L95 443.8196601125011 L100 440.92019000520907 L105 438.2442949541505 L110 435.85786437626905 L115 433.8196601125011 L120 432.17986951623266 L125 430.9788696740969 L130 430.2462331880972 L135 430 L140 430.2462331880972 L145 430.9788696740969 L150 432.17986951623266 L155 433.819660112501 L160 435.85786437626905 L165 438.2442949541505 L170 440.92019000520907 L175 443.819660112501 L180 446.87131069919536 L185 450 L190 453.12868930080464 L195 456.1803398874989 L200 459.07980999479093 L205 461.7557050458495 L210 464.14213562373095 L215 466.1803398874989 L220 467.82013048376734 L225 469.0211303259031 L230 469.7537668119028 L235 470 L240 469.7537668119028 L245 469.0211303259031 L250 467.82013048376734 L255 466.180339887499 L260 464.14213562373095 L265 461.7557050458495 L270 459.07980999479093 L275 456.180339887499 L280 453.12868930080464 L285 450 L290 446.87131069919536 L295 443.8196601125011 L300 440.92019000520907 L305 438.2442949541505 L310 435.85786437626905 L315 433.8196601125011 L320 432.17986951623266 L325 430.9788696740969"
         class="dg-helix"
@@ -159,59 +164,71 @@
       <path d="M265 438.2442949541505 L265 461.7557050458495" class="dg-rung"></path>
       <path d="M285 450 L285 450" class="dg-rung"></path>
       <path d="M305 461.7557050458495 L305 438.2442949541505" class="dg-rung"></path>
-      <text x="18" y="510" class="dg-heading">Base pairs: A–T and C–G</text>
-      <text x="18" y="539" class="dg-muted">~3.1 billion base pairs per nuclear set.</text>
-      <text x="18" y="558" class="dg-muted">Most cells carry two sets.</text>
+      <text x="18" y="510" class="dg-heading">{message("next.ui.routes.dna.base-pairs-a-t-and-c")}</text>
+      <text x="18" y="539" class="dg-muted">{message("next.ui.routes.dna.billion-base-pairs-per-nuclear-set")}</text>
+      <text x="18" y="558" class="dg-muted">{message("next.ui.routes.dna.most-cells-carry-two-sets")}</text>
     </svg>
     <figcaption>
-      <strong>Illustration.</strong> The 3.1 billion figure describes roughly one set of nuclear chromosomes. Mitochondria
-      carry a separate, much smaller circular genome.
+      <strong>{message("next.ui.routes.dna.illustration")}</strong>
+      {message("next.ui.routes.dna.the-billion-figure-describes-roughly-one")}
     </figcaption>
   </figure>
   <p>
-    <strong>Try it:</strong> Open <a class="v2-link" href="#tools/coverage">Detailed Coverage</a> and choose an aligned file
-    to compare depth across chromosomes.
+    <strong>{message("next.ui.routes.dna.try-it")}</strong>
+    {message("next.ui.routes.dna.open")}
+    <a class="v2-link" href="#tools/coverage">{message("next.ui.routes.dna.detailed-coverage")}</a>
+    {message("next.ui.routes.dna.and-choose-an-aligned-file-to")}
   </p>
 </section>
 <section class="v2-section" id="genes" tabindex="-1">
-  <SectionHeading anchor="genes" title="Genes and non-coding DNA" />
+  <SectionHeading anchor="genes" title={message("next.ui.routes.dna.genes-and-non-coding-dna")} />
   <p>
-    A <a class="v2-term" href="#learn/glossary/gene">gene</a> is a stretch of DNA copied into RNA (ribonucleic acid), often
-    as the template for building a protein. Protein-coding segments make up under 2% of human DNA.
+    {message("next.ui.routes.dna.a")}
+    <a class="v2-term" href="#learn/glossary/gene">{message("next.ui.routes.dna.gene")}</a>
+    {message("next.ui.routes.dna.is-a-stretch-of-dna-copied")}
   </p>
   <p>
-    The remaining 98% includes regulatory switches that control when and where genes turn on, plus long stretches of
-    repeated sequence. A change inside a gene can be harmless, and a change in a regulatory region outside a gene can
-    still affect how that gene works.
+    {message("next.ui.routes.dna.the-remaining-includes-regulatory-switches-that")}
   </p>
 </section>
 <section class="v2-section" id="variation" tabindex="-1">
-  <SectionHeading anchor="variation" title="Variants and alleles" />
+  <SectionHeading anchor="variation" title={message("next.ui.routes.dna.variants-and-alleles")} />
   <p>
-    Unrelated people match at about 99.9% of bases, leaving 4 to 5 million small differences per genome. Software spots
-    them by comparing your reads against a <a class="v2-term" href="#learn/glossary/reference">reference genome</a>, a
-    shared coordinate map built from volunteer donors.
+    {message("next.ui.routes.dna.unrelated-people-match-at-about-of")}
+    <a class="v2-term" href="#learn/glossary/reference">{message("next.ui.routes.dna.reference-genome")}</a>{message(
+      "next.ui.routes.dna.a-shared-coordinate-map-built-from"
+    )}
   </p>
   <p>
-    If you carry a G where that map has an A, software records a <a class="v2-term" href="#learn/glossary/variant">
-      variant
-    </a>; the alternative versions found at one site are alleles. Almost all of those millions of variants are ordinary
-    human variation. Naming any single one takes four pieces of information: the reference
-    <a class="v2-term" href="#learn/glossary/build">build</a>, chromosome, position and letter change.
+    {message("next.ui.routes.dna.if-you-carry-a-g-where")}
+    <a class="v2-term" href="#learn/glossary/variant">
+      {message("next.ui.routes.dna.variant")}
+    </a>{message("next.ui.routes.dna.the-alternative-versions-found-at-one")}
+    <a class="v2-term" href="#learn/glossary/build">{message("next.ui.routes.dna.build")}</a>{message(
+      "next.ui.routes.dna.chromosome-position-and-letter-change"
+    )}
   </p>
 </section>
 <aside class="v2-sheet v2-sheet__pad v2-section" id="try-it" tabindex="-1">
-  <SectionHeading anchor="try-it" title="Try it" />
+  <SectionHeading anchor="try-it" title={message("next.ui.routes.dna.try-it-2")} />
   <p>
-    <a class="v2-link" href="#add">Add files</a> to your library, then open
-    <a class="v2-link" href="#tools/file-info">File info &amp; reference</a> to check an aligned file’s build.
+    <a class="v2-link" href="#add">{message("next.ui.routes.dna.add-files")}</a>
+    {message("next.ui.routes.dna.to-your-library-then-open")}
+    <a class="v2-link" href="#tools/file-info">{message("next.ui.routes.dna.file-info-reference")}</a>
+    {message("next.ui.routes.dna.to-check-an-aligned-file-s")}
   </p>
-  <h2>Key terms</h2>
+  <h2>{message("next.ui.routes.dna.key-terms")}</h2>
   <div class="v2-lesson__terms">
-    <a class="v2-link" href="#learn/glossary/dna">DNA</a><a class="v2-link" href="#learn/glossary/chromosome">
-      Chromosome
-    </a><a class="v2-link" href="#learn/glossary/gene">Gene</a><a class="v2-link" href="#learn/glossary/variant">
-      Variant
+    <a class="v2-link" href="#learn/glossary/dna">{message("next.ui.routes.dna.dna")}</a><a
+      class="v2-link"
+      href="#learn/glossary/chromosome"
+    >
+      {message("next.ui.routes.dna.chromosome")}
+    </a><a class="v2-link" href="#learn/glossary/gene">{message("next.ui.routes.dna.gene-2")}</a><a
+      class="v2-link"
+      href="#learn/glossary/variant"
+    >
+      {message("next.ui.routes.dna.variant-2")}
     </a>
   </div>
 </aside>

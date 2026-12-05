@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { message } from "../../locale.ts";
   import { Link2 } from "@lucide/svelte";
   import { getContext } from "svelte";
   import { learnHref, lessonPage } from "./routes.ts";
@@ -9,7 +10,11 @@
 
 <div class="section-heading">
   <svelte:element this={`h${level}`}>{title}</svelte:element>
-  <a class="v2-link section-link" href={learnHref(page(), anchor)} aria-label={`Jump to ${title}`}>
+  <a
+    class="v2-link section-link"
+    href={learnHref(page(), anchor)}
+    aria-label={message("next.ui.routes.sectionHeading.jump-to-title", { title: title })}
+  >
     <Link2 size={15} aria-hidden="true" />
   </a>
 </div>
