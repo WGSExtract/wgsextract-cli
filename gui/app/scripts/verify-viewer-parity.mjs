@@ -20,7 +20,7 @@ const workspace = path.resolve(values.fixture, "home/wgs-extract-dev");
 const fasta = path.join(workspace, "references/genomes/parity-hs38.fa.gz");
 const cram = path.join(workspace, "mygenomes/Reginald/reginald-mcdonald.GRCh38.30x.cram");
 // The fixture's original BAMs describe different reference dictionaries. Derive a matching BAM from the CRAM.
-const bam = values.bam ? path.resolve(values.bam) : path.join(out, "parity-reads.bam");
+const bam = values.bam ? path.resolve(values.bam) : path.join(out, "parity-reads & local.bam");
 if (!values.bam) {
     execFileSync("samtools", ["view", "-b", "-T", fasta, "-o", bam, cram]);
     execFileSync("samtools", ["index", bam]);
@@ -69,6 +69,11 @@ try {
     const viewer = page.frameLocator(".scoped-viewer iframe");
     const position = page.getByRole("searchbox", { name: "Position" });
     await position.waitFor();
+    const alignmentTrack = viewer.locator('[data-track-type="alignment"]');
+    const cramLabel = alignmentTrack.getByText(`Reginald · ${path.basename(cram)}`, { exact: true });
+    await cramLabel.waitFor();
+    const pileup = page.getByRole("link", { name: "Learn about reads and depth" });
+    assert.equal(await pileup.getAttribute("href"), "#learn/sequencing/diagram-read-pileup");
     await clickRead(viewer);
     await page.screenshot({ path: path.join(out, "viewer-cram.png"), fullPage: true, animations: "disabled" });
 
@@ -85,6 +90,7 @@ try {
     await track.uncheck();
     await viewer.locator('[data-track-type="alignment"]').waitFor({ state: "detached" });
     await track.check();
+    await cramLabel.waitFor();
     await clickRead(viewer);
     await page.getByRole("button", { name: "Back to Reginald" }).click();
     assert.equal(await opener.evaluate((button) => button === document.activeElement), true);
@@ -105,6 +111,8 @@ try {
     await page.getByLabel("Position (1-based, inclusive)").fill("chr1:101-200");
     await page.getByRole("button", { name: "Open local files", exact: true }).click();
     await viewer.getByRole("status").getByText(/Local tracks loaded/).waitFor();
+    const bamLabel = alignmentTrack.getByText(path.basename(bam), { exact: true });
+    await bamLabel.waitFor();
     await clickRead(viewer);
     await page.getByText("Supplemental tracks", { exact: true }).click();
     await page.locator(".scoped-viewer").getByLabel(/Select BED, indexed BED.gz/).setInputFiles({
@@ -112,8 +120,11 @@ try {
     });
     await page.getByRole("button", { name: "Apply supplemental tracks" }).click();
     await viewer.locator(".igv-track-label").filter({ hasText: "parity-region.bed" }).waitFor();
+    await bamLabel.waitFor();
     await clickRead(viewer);
     await page.screenshot({ path: path.join(out, "viewer-bam.png"), fullPage: true, animations: "disabled" });
+    await pileup.click();
+    await page.locator("#diagram-read-pileup:focus").waitFor();
     const ranged = byteResponses.filter(({ requestRange }) => requestRange);
     assert.ok(ranged.length, "Scoped CRAM must fetch bytes through the real loopback routes.");
     for (const { status, contentRange, length, encoding } of ranged) {

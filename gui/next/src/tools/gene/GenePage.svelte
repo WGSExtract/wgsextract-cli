@@ -163,7 +163,7 @@
     const build = result.document.build;
     openViewer(
       {
-        ...libraryViewerEntry(result.track, result.document.gene.symbol),
+        ...libraryViewerEntry(result.track),
         locus,
         build: isViewerBuild(build) ? build : undefined,
         backLabel: t("backToGene"),
