@@ -227,11 +227,8 @@ def test_t2t_takes_no_y_scope(tmp_path):
 
 
 @needs_tools("samtools")
-def test_t2t_input_has_its_y_and_mt_extracted_without_realigning(tmp_path, monkeypatch):
-    def unexpected(*_args, **_kwargs):
-        raise AssertionError("a T2T input isn't realigned")
-
-    monkeypatch.setattr(_extract_yfull, "_realigned", unexpected)
+def test_t2t_input_has_its_y_and_mt_extracted_without_realigning(tmp_path):
+    # No T2T reference is installed here, so realigning would fail the command.
     header = [f"@SQ\tSN:{n}\tLN:{length}" for n, length in T2T_CONTIGS.items()]
     reads = [
         f"{c}_r\t0\t{c}\t101\t60\t10M\t*\t0\t0\tAAAAAAAAAA\tIIIIIIIIII"
