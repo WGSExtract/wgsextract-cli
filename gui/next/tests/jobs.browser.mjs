@@ -127,6 +127,19 @@ test(
     const save = page.waitForRequest((request) => request.url().endsWith(`/${reportId}/save`));
     await row.getByRole("button", { name: "Download", exact: true }).click();
     assert.equal((await save).method(), "POST");
+    // #2009 review: only a folder or link at the chosen path gets that message.
+    for (const [code, shown] of [
+      ["source_changed", "Couldn't open or download this file."],
+      ["save_destination_not_file", "Choose a file name: that path is a folder or link."],
+    ]) {
+      await page.route(`**/${reportId}/save`, (route) =>
+        route.fulfill({ status: 409, json: { error: "Conflict", code } })
+      );
+      await row.getByLabel(`Actions for ${report}`).click();
+      await row.getByRole("button", { name: "Download", exact: true }).click();
+      await row.getByRole("alert").getByText(shown, { exact: false }).waitFor();
+      await page.unroute(`**/${reportId}/save`);
+    }
     await page.route("**/api/next/jobs/saved-qc/log", (route) =>
       route.fulfill({ body: "Local log\n", headers: { "x-wgse-full-log": `/next-job-log/saved-qc/${reportId}` } })
     );

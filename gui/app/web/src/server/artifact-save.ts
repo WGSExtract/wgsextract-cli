@@ -32,5 +32,7 @@ async function refuseUnsafeDestination(destination: string) {
         if (errnoCode(error) === "ENOENT") return undefined;
         throw new HttpError(400, "The selected file could not be created.");
     });
-    if (current && !current.isFile()) throw new HttpError(409, "Choose a regular file; that path is a folder or link.");
+    if (current && !current.isFile()) {
+        throw new HttpError(409, "Choose a regular file; that path is a folder or link.", "save_destination_not_file");
+    }
 }

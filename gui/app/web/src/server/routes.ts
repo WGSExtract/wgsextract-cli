@@ -134,6 +134,7 @@ export function createRequestHandler(context: RequestHandlerContext) {
             }
             json(response, {
                 error: errorMessage(error),
+                ...(error instanceof HttpError && error.code ? { code: error.code } : {}),
                 ...(error instanceof DataSourceProcessError ? { dataSourceError: error.diagnostic } : {}),
             }, status);
         }

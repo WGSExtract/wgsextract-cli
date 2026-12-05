@@ -87,7 +87,11 @@
       const href = `/api/next/files/${file.target}/${save ? "save" : action}` as const;
       const response = await desktopFetch(href, { method: "POST", headers: { "content-type": "application/json" } });
       if (!response.ok) {
-        conflict = save && response.status === 409;
+        if (save && response.status === 409) {
+          const body: unknown = await response.json().catch(() => undefined);
+          conflict =
+            typeof body === "object" && body !== null && "code" in body && body.code === "save_destination_not_file";
+        }
         throw new Error("File action failed");
       }
       if (tab) tab.location.replace(href);

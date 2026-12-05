@@ -595,7 +595,9 @@ test("#2009: browser file actions only serve current opaque receipts, with range
     await writeFile(target, "kept");
     savePath = path.join(tempRoot, "linked.log");
     await symlink(target, savePath);
-    assert.equal((await apiFetch(baseURL, "/api/next/files/logs/qc/save", nativeOptions)).status, 409);
+    const refused = await apiFetch(baseURL, "/api/next/files/logs/qc/save", nativeOptions);
+    assert.equal(refused.status, 409);
+    assert.equal((await refused.json()).code, "save_destination_not_file");
     assert.equal(await readFile(target, "utf8"), "kept");
   }
   allowed = [];
