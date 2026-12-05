@@ -1528,7 +1528,7 @@
 "options.dfasta.source.gvcf.title" = "gVCF"
 "controls.dfasta.vcf_path.label" = "gVCF"
 "controls.dfasta.vcf_path.tooltip" = "The gVCF (.g.vcf.gz) to convert. A VCF of variants only marks every other site as the reference."
-"sections.cli.dfna-generate.subtitle" = "Convert the BAM/CRAM or gVCF into a coordinate-preserving diploid consensus FASTA (.dfna.gz) using IUPAC diploid and BDHV het-deletion codes with trailing insertion contigs. A BAM/CRAM's gVCF is called first (bcftools.g.vcf.gz, kept in the output folder); a whole genome takes hours, so set a region to try one chromosome. Turn a .dfna back into a gVCF on RAW: Extract & Transform."
+"sections.cli.dfna-generate.subtitle" = "Convert the BAM/CRAM or gVCF into a coordinate-preserving diploid consensus FASTA (.dfna.gz) using IUPAC diploid and BDHV het-deletion codes with trailing insertion contigs. A BAM/CRAM's gVCF is generated first (.g.vcf.gz) and kept in the output folder. Doing the whole genome takes hours; in Advanced mode you can set a region to try one chromosome first. To turn a .dfna back into a gVCF, see the RAW: Extract & Transform page."
 "actions.cli.generate-dfna.title" = "Generate Diploid FASTA (.dfna.gz)"
 "actions.cli.generate-dfna.tooltip" = "Convert the selected BAM/CRAM or gVCF into a coordinate-preserving diploid consensus FASTA (.dfna.gz + .fai/.gzi). From a BAM/CRAM, its gVCF is called first and kept beside it."
 "actions.cli.generate-dfna.disabledTooltip" = "Choose the BAM/CRAM or gVCF itself, not its index."
