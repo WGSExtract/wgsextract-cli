@@ -27,6 +27,7 @@ _BASE_REQUESTS: dict[str, dict[str, Any]] = {
     "fastq/merge": {"input": _FILE, "merge_lanes": True},
     "fastq/split": {"input": _FILE, "split_pairs": True},
     "extract/custom": {"region": "chrM"},
+    "extract/bam-subset": {"fraction": 0.5},
     "extract/region": {"formats": "bam"},
     "info/chip": {"input": _FILE},
     "info/calculate-coverage": {"input": _FILE},

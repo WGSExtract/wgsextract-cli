@@ -368,6 +368,10 @@ def run_mt_bam(params: MtBamParams) -> None:
 def run_bam_subset(params: BamSubsetParams) -> None:
     base = _setup(params, _SAMTOOLS)
     input_path = str(params.input)
+    if params.wes:
+        _wes_subset(params, base, input_path)
+        return
+    assert params.fraction is not None
     region = region_or_gene(params.region, params.gene, input_path, base.ref)
     bed = is_region_file(region)
     regions = (
@@ -401,6 +405,42 @@ def run_bam_subset(params: BamSubsetParams) -> None:
     except (OSError, subprocess.SubprocessError) as e:
         raise WGSExtractError(f"BAM subsetting failed: {e}") from e
     _published(out_file, "subset_bam")
+
+
+def _wes_subset(params: BamSubsetParams, base: BaseArgs, input_path: str) -> None:
+    """The reads in the library's exome regions, optionally a fraction of them."""
+    from wgsextract_cli.core.wes_regions import wes_bed
+
+    fraction = params.fraction
+    sampled = fraction is not None and fraction < 1
+    suffix = "_WES_subset.bam" if sampled else "_WES.bam"
+    out_file = derive_output_path(input_path, base.outdir, suffix)
+    contigs = sequence_lengths(get_bam_header(input_path, base.cram_opt))
+    logging.info(LOG_MESSAGES["subsetting_wes"].format(output=out_file))
+    try:
+        with wes_bed(contigs, base.outdir, base.ref) as bed:
+            if sampled:
+                guard_alignment_output(out_file, *(p for p in (base.ref, bed) if p))
+                with staged_alignment_output(out_file) as staged:
+                    run_command(
+                        ["samtools", "view", "-bh", "-s", str(fraction)]
+                        + [*base.cram_opt, "-@", base.threads, "-L", bed]
+                        + ["-o", staged, "--", input_path]
+                    )
+                    run_command(get_sam_index_cmd(staged, threads=base.threads))
+                warn_if_no_reads(out_file, "reads in the exome regions")
+            else:
+                _extract_regions(
+                    base,
+                    input_path,
+                    out_file,
+                    [],
+                    bed=bed,
+                    contents="reads in the exome regions",
+                )
+    except (OSError, subprocess.SubprocessError) as e:
+        raise WGSExtractError(f"WES extraction failed: {e}") from e
+    _published(out_file, "wes_bam")
 
 
 def run_ydna_bam(params: YdnaBamParams) -> None:
@@ -485,6 +525,11 @@ def run_y_mt_extract(params: YMtExtractParams) -> None:
 
     print_warning("ButtonYMTBAM", threads=base.threads)
     _warn_if_female(input_path, base.outdir, base.ref)
+    if params.t2t:
+        from ._extract_yfull import y_mt_t2t
+
+        y_mt_t2t(base, input_path, params.threads)
+        return
 
     selection = y_selection(input_path, base, params.y_scope, mt=True)
     out_bam = derive_output_path(

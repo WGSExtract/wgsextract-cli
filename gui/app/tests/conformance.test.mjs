@@ -309,11 +309,11 @@ test("WGSExtract exposes My Genomes and reference genome library controls in Typ
   const pageOrder = bundle.manifest.pages.map((page) => page.id);
   assert.equal(pageOrder.indexOf("datasets") + 1, pageOrder.indexOf("library"), "Datasets sits just above Reference Data");
   // File-type pairs and task pages come before Explore.
-  assert.deepEqual(pageOrder.slice(0, pageOrder.indexOf("datasets")), ["info-bam", "extract", "dna-test-files", "fastq", "extract-fastq", "vcf", "extract-vcf", "raw", "extract-raw", "workflows"]);
+  assert.deepEqual(pageOrder.slice(0, pageOrder.indexOf("datasets")), ["info-bam", "extract", "dna-test-files", "yfull", "fastq", "extract-fastq", "vcf", "extract-vcf", "raw", "extract-raw", "workflows"]);
   const taskAndFilePages = bundle.manifest.pages.slice(0, pageOrder.indexOf("workflows"));
   assert.deepEqual(taskAndFilePages.map((page) => [page.sidebarGroup, page.title]), [
     ["BAM / CRAM", "Analyze & Report"], ["BAM / CRAM", "Extract & Transform"],
-    ["Tasks", "Generate Microarray files"],
+    ["Tasks", "Generate Microarray files"], ["Tasks", "yFull"],
     ["FASTQ", "Analyze & Report"], ["FASTQ", "Extract & Transform"],
     ["VCF / gVCF", "Analyze & Report"], ["VCF / gVCF", "Extract & Transform"],
     ["RAW", "Analyze & Report"], ["RAW", "Extract & Transform"],

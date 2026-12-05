@@ -84,6 +84,23 @@ test("the library lists each entry with the kinds of file it holds, then the Mic
     });
 });
 
+test("an exome (WES) alignment shows its depth over the exome regions, not its low genome-wide depth", () => {
+    const exome = {
+        id: "EF24680", name: "", files: 1, size: 1, folder: "/lib/EF24680", outputs: 0, roles: { alignment: true }, primary: {},
+        depth: "2.4", sequencing_type: "WES", wes_depth: "121.3",
+    };
+    const wgs = { ...exome, id: "GH13579", depth: "3.1", sequencing_type: "WGS", wes_depth: "3.4" };
+    const [wesRow, wgsRow] = entries(result({ entries: [exome, wgs] })).rows;
+    assert.deepEqual([wesRow.values.depth, wgsRow.values.depth], ["121.3x WES", "3.1x"]);
+    const { rows } = files(result({
+        id: "EF24680", kind: "genome", file_list: [{
+            path: "/lab/EF24680.bam", role: "alignment", origin: "lab", size: 1,
+            stats: { depth: 2.4, sequencing_type: "WES", wes_depth: 121.3 },
+        }],
+    }));
+    assert.equal(rows[0].values.depth, "121.3x WES");
+});
+
 test("an entry's files show lab originals and defaults, and singlets name their tester to select", () => {
     const shown = result({
         id: "AB12345", kind: "genome", name: "Joe Bloggs", sample_id: "AB12345", build: "hg38", files: 2, size: 900, folder: "/lib/AB12345",
