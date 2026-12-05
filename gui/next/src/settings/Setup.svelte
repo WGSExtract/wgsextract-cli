@@ -62,6 +62,10 @@
   }
 </script>
 
+{#snippet diagnostics()}
+  <Tools embedded provided={inventory} {settings} {requested} refresh={() => refreshAfterSetup(false)} />
+{/snippet}
+
 <div class="utility-page setup-page">
   {#if returnTo}<a href={returnTo}>{t.returnToTask}</a>{/if}
   <div class="heading">
@@ -113,6 +117,7 @@
           </button>
         </div>
       </div>
+      {#if requested && inventory?.status === "ok"}{@render diagnostics()}{/if}
     </li>
     <li>
       <h2>{t.references}</h2>
@@ -134,17 +139,10 @@
       <a href="#settings">{t.networkSettings}</a>
     </div>
   {/if}
-  {#if inventory?.status === "ok"}
-    {#snippet diagnostics()}
-      <Tools embedded provided={inventory} {settings} {requested} refresh={() => refreshAfterSetup(false)} />
-    {/snippet}
-    {#if requested}
+  {#if inventory?.status === "ok" && !requested}
+    <details class="utility-section utility-disclosure">
+      <summary>{t.diagnostics}</summary>
       {@render diagnostics()}
-    {:else}
-      <details class="utility-section utility-disclosure">
-        <summary>{t.diagnostics}</summary>
-        {@render diagnostics()}
-      </details>
-    {/if}
+    </details>
   {/if}
 </div>

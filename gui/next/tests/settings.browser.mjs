@@ -357,6 +357,15 @@ test("#2009: Setup opens the requested tool in a shared Pixi environment", { tim
   const target = page.getByRole("region", { name: "Set up sniffles" });
   await target.getByText("Install sniffles", { exact: true }).waitFor();
   await target.getByText("locked pacbio Pixi environment", { exact: false }).waitFor();
+  const continueLink = page.getByRole("link", { name: /Add your first genome|Continue to|Library/ }).first();
+  assert.equal(
+    await target.evaluate(
+      (section, next) => Boolean(section.compareDocumentPosition(next) & section.DOCUMENT_POSITION_FOLLOWING),
+      await continueLink.elementHandle()
+    ),
+    true,
+    "the requested tool appears in the Analysis tools step, before the Continue actions"
+  );
   assert.deepEqual(received, []);
   await target.getByRole("button", { name: "Download and install" }).click();
   await page.getByText("Tool changes complete.", { exact: false }).waitFor();
