@@ -995,14 +995,14 @@
     justify-content: space-between;
     margin-block-start: var(--sp-4);
     margin-inline: 0;
-    padding-inline: var(--sp-3);
+    padding-inline: var(--sp-4);
     box-shadow: none;
   }
   .actions {
     display: flex;
     flex-wrap: wrap;
     align-items: center;
-    gap: 8px;
+    gap: var(--sp-2);
   }
   @media (max-width: 650px) {
     .library-choose {
