@@ -440,7 +440,8 @@ try {
 
   await page.evaluate(async () => {
     const { state } = await import("/client/state.js");
-    state.activePageID = "extract-vcf";
+    state.activePageID = "dna-test-files";
+    state.fieldValues.microarray_input_source = "vcf_path";
     state.fieldValues.vcf_path = "/primary.vcf.gz\n/secondary.vcf.gz";
   });
   await redraw();

@@ -55,8 +55,14 @@ export function majorBuild(build) {
     return found ? { label: found.label, name: found.name } : { label: value, name: "" };
 }
 
-/** Mean read depth as measured by `info`: 31.5x; empty when not measured. */
-function depth(value) {
+/**
+ * Mean read depth as measured by `info`: 31.5x; empty when not measured. An exome (WES) alignment shows its
+ * depth over the exome regions, 120x WES, as its genome-wide depth is low by design.
+ */
+function depth(value, sequencingType, wesDepth) {
+    if (sequencingType === "WES" && wesDepth !== undefined && wesDepth !== null && wesDepth !== "") {
+        return `${wesDepth}x WES`;
+    }
     return value === undefined || value === null || value === "" ? "" : `${value}x`;
 }
 
@@ -113,7 +119,7 @@ export function entries(document) {
                 first_tested: entry.first_tested ?? "",
                 build: majorBuild(entry.build).label,
                 build_name: majorBuild(entry.build).name,
-                depth: depth(entry.depth),
+                depth: depth(entry.depth, entry.sequencing_type, entry.wes_depth),
                 files: String(entry.files ?? 0),
                 size: formatSize(entry.size),
                 file_types: fileTypes(roles),
@@ -172,7 +178,7 @@ export function files(document) {
                 entry: file.entry ?? shown.id ?? "",
                 build: majorBuild(file.stats?.build).label,
                 build_name: majorBuild(file.stats?.build).name,
-                depth: depth(file.stats?.depth),
+                depth: depth(file.stats?.depth, file.stats?.sequencing_type, file.stats?.wes_depth),
                 reads: file.stats?.reads_m ? `${file.stats.reads_m} M` : "",
                 vendor: file.stats?.vendor ?? "",
                 size: formatSize(file.size),

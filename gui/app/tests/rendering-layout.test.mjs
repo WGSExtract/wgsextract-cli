@@ -128,14 +128,18 @@ test("#1974: Basic names goals, Advanced names tools, and Haplogroup Analysis ha
   const manifest = localizeManifest(await loadManifestFromRoot(fileURLToPath(root)), table);
   const haplogroups = manifest.pages.find(({ id }) => id === "info-bam").sections.find(({ id }) => id === "haplogroup-analysis");
   const microarray = manifest.pages.find(({ id }) => id === "dna-test-files").sections.find(({ id }) => id === "microarray-formats");
-  for (const [mode, y, mt, dnaFiles] of [
-    ["basic", "Find Y haplogroup", "Find mtDNA haplogroup", "Make files for DNA-testing sites (GEDmatch, MyHeritage, FTDNA…)"],
-    ["advanced", "Run Yleaf", "Run Mito Haplogrep", "Generate Microarray Target Formats"],
+  for (const [mode, admixture, y, mt, dnaFiles] of [
+    ["basic", "Find your Ancestral Roots", "Find Y haplogroup", "Find mtDNA haplogroup", "Generate"],
+    ["advanced", "Run Ancestral Roots", "Run Yleaf", "Run Mito Haplogrep", "Generate"],
   ]) {
     const ancestry = renderActions(visibleActions(haplogroups.actions, mode), {}, { pageID: "info-bam", sectionID: haplogroups.id });
     const formats = renderActions(visibleActions(microarray.actions, mode), {}, { pageID: "dna-test-files", sectionID: microarray.id });
-    assert.match(ancestry, /class="action-button primary[^"]*" data-action-id="run-yleaf"/);
+    // Ancestral Roots (the admixture calculator) leads the pane (owner decision); Yleaf and Haplogrep follow it.
+    assert.match(ancestry, /class="action-button primary[^"]*" data-action-id="run-admixture"/);
+    assert.match(ancestry, /class="action-button secondary[^"]*" data-action-id="run-yleaf"/);
     assert.match(ancestry, /class="action-button secondary[^"]*" data-action-id="run-haplogrep"/);
+    assert.ok(ancestry.indexOf("run-admixture") < ancestry.indexOf("run-yleaf"));
+    assert.ok(ancestry.includes(`<span>${admixture}</span>`));
     assert.ok(ancestry.includes(`<span>${y}</span>`));
     assert.ok(ancestry.includes(`<span>${mt}</span>`));
     assert.ok(formats.includes(`<span>${dnaFiles}</span>`));

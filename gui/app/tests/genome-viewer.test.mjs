@@ -112,8 +112,11 @@ test("#1090: BAM/CRAM inputs omit inline View reads across pages while non-VCF p
   const rendered = renderTextControl({ id: "vcf_path", kind: "path", label: "VCF" });
   assert.match(rendered, /data-view-reads="vcf_path">Voir les lectures/);
   assert.doesNotMatch(rendered, /data-action-id/);
-  state.activePageID = "vcf";
-  assert.doesNotMatch(renderTextControl({ id: "vcf_path", kind: "path", label: "VCF" }), /data-view-reads/);
+  // VCF/gVCF: Analyze & Report has its own viewer; Extract & Transform defers to it.
+  for (const pageID of ["vcf", "extract-vcf"]) {
+    state.activePageID = pageID;
+    assert.doesNotMatch(renderTextControl({ id: "vcf_path", kind: "path", label: "VCF" }), /data-view-reads/);
+  }
   state.activePageID = "extract";
   state.fieldValues.vcf_path = "/genomes/HG002.vcf.gz.tbi";
   assert.doesNotMatch(renderTextControl({ id: "vcf_path", kind: "path" }), /data-view-reads/);

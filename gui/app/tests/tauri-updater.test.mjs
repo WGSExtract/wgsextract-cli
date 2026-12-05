@@ -16,7 +16,7 @@ globalThis.window = Object.assign(new EventTarget(), {
 });
 
 const { createInitialState, state } = await import("../dist/web/src/client/state.js");
-const { applyMenuCheckResult, checkForUpdates, downloadUpdate, initializeTauriUpdater, installUpdate, updateInProgressOrCached } = await import("../dist/web/src/client/tauri-updater.js");
+const { applyMenuCheckResult, checkForUpdates, dismissUpdatePopover, downloadUpdate, initializeTauriUpdater, installUpdate, updateInProgressOrCached } = await import("../dist/web/src/client/tauri-updater.js");
 const { renderUpdatePopover } = await import("../dist/web/src/client/view/update.js");
 globalThis.fetch = async () => Response.json(state.networkSettings);
 const english = parseTomlStrings(await readFile(new URL("../../resources/BuiltinStrings/strings.en.toml", import.meta.url), "utf8"));
@@ -485,4 +485,51 @@ test("File > Check for Updates reports what it found, so the version warning fol
   state.update.availableVersion = "1.1.0";
   applyMenuCheckResult({ currentVersion: "1.0.0", availableVersion: "" });
   assert.equal(state.update.availableVersion, "1.1.0", "an update this window is handling keeps its state");
+});
+
+test("an update offered before setup has finished can wait: Not Now closes it and setup carries on", async () => {
+  // A first launch of an older release offered the newer one with only Download.
+  resetState();
+  setTauriMock(async (command) => {
+    if (command === "gfc_update_check") return { currentVersion: "1.0", availableVersion: "1.2", updateRid: 7 };
+    if (command === "gfc_update_download") return { bytesRid: 8 };
+    throw new Error(`unexpected ${command}`);
+  });
+  await checkForUpdates({ revealOnAvailable: true });
+  assert.equal(state.update.popoverVisible, true);
+  assert.match(renderUpdatePopover(), new RegExp(`data-update-later>${english["app.update.notNow"]}<`));
+  assert.match(renderUpdatePopover(), /data-update-download/);
+
+  dismissUpdatePopover();
+  assert.equal(state.update.popoverVisible, false);
+  assert.equal(state.update.status, "available", "the update stays in the sidebar for later");
+
+  await downloadUpdate();
+  state.update.popoverVisible = true;
+  assert.match(renderUpdatePopover(), /data-update-later/, "a downloaded update can wait too");
+  state.update.status = "installing";
+  assert.doesNotMatch(renderUpdatePopover(), /data-update-later/, "an installing update cannot");
+});
+
+test("installing an update stops a running Setup first and waits for it", async () => {
+  // A Setup the old app left running held the CLI runtime's lock, so the updated app's Setup failed.
+  const { registerSetupStopper } = await import("../dist/web/src/client/setup-stop.js");
+  resetState();
+  const events = [];
+  registerSetupStopper(async () => {
+    events.push("stop setup");
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    events.push("setup stopped");
+  });
+  setTauriMock(async (command) => {
+    events.push(command);
+    if (command === "gfc_update_check") return { currentVersion: "1.0", availableVersion: "1.2", updateRid: 7 };
+    if (command === "gfc_update_download") return { bytesRid: 8 };
+  });
+  await checkForUpdates();
+  await downloadUpdate();
+  await installUpdate();
+  registerSetupStopper(() => undefined);
+
+  assert.deepEqual(events, ["gfc_update_check", "gfc_update_download", "stop setup", "setup stopped", "gfc_update_install"]);
 });

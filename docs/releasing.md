@@ -36,9 +36,9 @@ publishes only after preflight passes.
    the release is public. Those pages say what the release adds only through the
    release notes link, so they need no other edit. The v6 row of
    [wgsextract.github.io](https://wgsextract.github.io/), which sends new
-   users to the app site, moves to the release on its own within the hour
-   once the release carries the app (the *App release watch* workflow; see
-   below).
+   users to the app site, moves to the release as soon as it is published:
+   Release starts the *App release watch* workflow once it publishes (see
+   below), and that workflow's hourly run catches up otherwise.
 
 2. **Write the release notes** in `docs/release-notes/vX.Y.Z.md`, in the same
    PR: what users get, under `## Changed`, `## New` and `## Fixes`, plus
@@ -84,6 +84,10 @@ publishes only after preflight passes.
    git switch --detach vX.Y.Z
    just certify --release-tag vX.Y.Z
    ```
+
+   Before a manual Release dispatch or preflight rerun, use the
+   [macOS dispatch precheck](ci_routing.md#macos-runner-budget) to avoid
+   competing with already-routed hosted jobs.
 
    Prepare the locked environments and reference inputs as in
    [Certifying a PR](ci_routing.md#certifying-a-pr). The tag command runs the
@@ -226,11 +230,12 @@ instead. Apps from v0.8.5 on update from this repository's latest release.
 
 ## 3. Proof it reached users
 
-Within the hour of the app joining the release, *App release watch*
-(`app_release_watch.yml`) starts a full Install Lab run named
+Once Release publishes, it starts *App release watch*
+(`app_release_watch.yml`), which starts a full Install Lab run named
 `Install Lab: app vX.Y.Z`: Linux, macOS and Windows, with the CLI from this
-tree and with the CLI release the app pins, plus the negative controls. To
-start it at once: `gh workflow run app_release_watch.yml`.
+tree and with the CLI release the app pins, plus the negative controls. Its hourly
+run catches a release published another way; to start it by hand:
+`gh workflow run app_release_watch.yml`.
 
 The **pinned** jobs are the ones that matter: they set up the app exactly as a
 user's machine does, with the CLI release it bundles. The Windows app jobs only

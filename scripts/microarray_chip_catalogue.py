@@ -284,9 +284,24 @@ def build(workdir: Path, roots: list[str], spec_path: Path, output: Path) -> Non
             raise SystemExit(f"Template {name} is not installed under {roots}")
         templates[name] = (fp, fp.ids)
 
+    # An entry naming neither a group nor a template (an export layout whose
+    # template was replaced, as SelfDecode's GRCh37 one) keeps its fingerprint.
+    current = (
+        {
+            e["id"]: e
+            for e in json.loads(output.read_text(encoding="utf-8"))["revisions"]
+        }
+        if output.exists()
+        else {}
+    )
     entries = []
     for entry in spec["revisions"]:
         out = {k: v for k, v in entry.items() if k not in {"group", "template"}}
+        if "group" not in entry and "template" not in entry:
+            if entry["id"] not in current:
+                raise SystemExit(f"{entry['id']}: needs a group or a template")
+            entries.append(current[entry["id"]] | out)
+            continue
         if "group" in entry:
             members = groups.get(entry["group"], [])
             if len(members) < MIN_EXPORTS:

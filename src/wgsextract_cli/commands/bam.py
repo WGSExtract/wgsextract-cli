@@ -48,7 +48,7 @@ from wgsextract_cli.core.resource_estimates import (
     estimate_resources,
     preflight_resources,
 )
-from wgsextract_cli.core.results import current_result, warn
+from wgsextract_cli.core.results import current_result, human_output, warn
 from wgsextract_cli.core.temp_directory import (
     configured_temp_directory,
     warn_workload_storage,
@@ -200,6 +200,22 @@ def run_identify(params: BamIdentifyParams) -> None:
     logging.info(
         LOG_MESSAGES["ref_md5_signature"].format(input=input_path, sig=md5_sig)
     )
+    if params.header:
+        _print_header(input_path)
+
+
+def _print_header(input_path: str) -> None:
+    """Print the input's header as stored (v4's Header button): --no-PG keeps
+    samtools from adding its own @PG line for this very view."""
+    # A CRAM header reads without its reference.
+    header = run_command(
+        ["samtools", "view", "-H", "--no-PG", "--", input_path], capture_output=True
+    ).stdout
+    if not header.strip():
+        raise WGSExtractError(
+            LOG_MESSAGES["header_unreadable"].format(input=input_path)
+        )
+    human_output(header.rstrip("\n"))
 
 
 def run_sort(params: BamSortParams) -> None:

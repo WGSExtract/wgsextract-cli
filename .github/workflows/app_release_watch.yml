@@ -3,6 +3,7 @@ name: App release watch
 # After publication, test the installed app with its publicly available pinned
 # CLI as well as with the tree. Preflight tests the candidate before publishing.
 # The same check moves https://wgsextract.github.io/'s v6 row to that release.
+# release.yml also starts it as soon as it publishes a release.
 on:
   schedule:
     - cron: "37 * * * *"

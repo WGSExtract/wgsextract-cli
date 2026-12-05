@@ -54,16 +54,21 @@ export's position).
 | `mthfr` | `MTHFR_V1` | female template (no Y) | 640,418 | GRCh37 | full |
 | `meudna_v1` | `meuDNA_V1` | v1 (2021) | 632,150 | GRCh37 | delta vs `MyHeritage_V3` |
 | `meudna_v2` | `meuDNA_V2` | v2 template (2022) | 654,017 | GRCh37 | delta vs `Genera_V1` |
-| `selfdecode` | `SelfDecode_V1` | 2023 | 686,763 | GRCh37 | full |
+| `selfdecode` | `SelfDecode_V1` | 2023 | 686,779 | GRCh38 | full |
 
 - FTDNA's Y files are delivered on GRCh38 and are never merged with its
   autosomal files. Their markers are lifted to GRCh37 with UCSC's
   `hg38ToHg19.over.chain.gz` (downloaded once into the reference library) to
   find their calls, and written at their GRCh38 positions, like the NCBI36
   `FTDNA_V1_Affy`.
-- The SelfDecode export's header declares GRCh38, but its positions are GRCh37
-  (rs3131972 at 752,721, rs114525117 at 759,036); it was extracted with
-  `--ignore-header-build`.
+- SelfDecode delivers its exports on GRCh38 only, so `SelfDecode_V1` is a
+  GRCh38 template (rs3131972 at 817,341), lifted to GRCh37 like FTDNA's Y files
+  to find its calls and written at its GRCh38 positions; its MT positions are
+  the rCRS's, which GRCh37 shares, and are not lifted. Its head fills in the
+  kit's marker count, sex and date as SelfDecode's header does. An earlier
+  GRCh37 template came from an export whose header declared GRCh38 for GRCh37
+  positions (rs3131972 at 752,721); the chip catalogue keeps its fingerprint
+  (`selfdecode_v1_grch37`) to recognise such files.
 - `23andMe_V4_v3` and `FTDNA_V2_v3` (plus classic `Ancestry_V2` in the
   bootstrap) are internal frozen v0.2.0 marker lists retained solely so
   CombinedKit v3 stays frozen while `--formats 23andme_v4`, `ftdna_v2` and

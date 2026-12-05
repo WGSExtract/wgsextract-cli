@@ -28,13 +28,8 @@
       "id": "unmapped-with-fastqs",
       "kind": "action",
       "pageID": "extract",
-      "sectionID": "extract-more",
+      "sectionID": "extract-inputs",
       "actionID": "unmapped",
-      "inputs": {
-        "checkedOptions": {
-          "extract_unmapped_fastq": ["--fastq"]
-        }
-      },
       "timeoutSeconds": 1800
     },
     {

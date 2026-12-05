@@ -121,6 +121,7 @@ export function renderTextControl(control: ControlSpec) {
     const showInlineViewer = state.manifest?.id === "wgs-extract"
         && control.id === "vcf_path"
         && state.activePageID !== "vcf"
+        && state.activePageID !== "extract-vcf"
         && /\.(g\.?vcf|vcf)\.(gz|bgz)$/i.test(String(firstPathValue(rawValue)));
     const multiList = isMultiPath && paths.length > 1
         ? `<ol class="multi-path-list" data-multi-path-list="${escapeAttribute(control.id)}">${paths.map((entry, index) => {

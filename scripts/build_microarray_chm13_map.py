@@ -84,7 +84,7 @@ def collect_markers(
                     counts["unplaced"] += 1
                     continue
                 if build:
-                    lifted = lift_to_grch37(lifters[build], chrom, pos)
+                    lifted = lift_to_grch37(lifters[build], chrom, pos, build)
                     if lifted is None:
                         counts[f"{build.lower()}_no_hit"] += 1
                         continue

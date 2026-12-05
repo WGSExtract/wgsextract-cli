@@ -677,6 +677,101 @@ def test_ftdna_y_files_find_calls_at_their_grch38_markers_lifted(tmp_path):
     ]
 
 
+def test_selfdecode_is_written_on_grch38_in_the_vendors_layout(tmp_path):
+    import re
+
+    from wgsextract_cli.core.microarray.formats import get_template_format
+    from wgsextract_cli.core.microarray.templates import _PACKAGED_TEMPLATES
+
+    # SelfDecode delivers GRCh38 only: there is no GRCh37 SelfDecode format.
+    assert get_template_format("SelfDecode_V1") == {
+        "suffix": ".txt",
+        "parts": 1,
+        "build": "GRCh38",
+    }
+    head = (_PACKAGED_TEMPLATES / "head" / "SelfDecode_V1.txt").read_text(
+        encoding="utf-8"
+    )
+    root = _templates(
+        tmp_path / "lib",
+        "SelfDecode_V1.txt",
+        head,
+        "rs1\t1\t500\nrsPar\tX\t2700500\nrsY\tY\t3000\n"
+        "MTReverseHPR\tMT\t325\nrsGone\t1\t5000\n",
+    )
+    # GRCh38 -> GRCh37: chr1 [0,1000) -> [100,1100); chrX's PAR1 block moves
+    # 100 kb; chrY is unchanged. No chrM chain: the rCRS MT is not lifted.
+    chain = _chain(
+        tmp_path / "hg38ToHg19.chain",
+        "chain 1 chr1 10000 + 0 1000 chr1 10000 + 100 1100 1\n1000",
+        "chain 1 chrX 200000000 + 2700000 2701000 chrX 200000000 + "
+        "2600000 2601000 2\n1000",
+        "chain 1 chrY 10000 + 0 10000 chrY 10000 + 0 10000 3\n10000",
+    )
+    rows = [
+        ("rs1", "1", "600", "AG"),
+        ("rsPar", "X", "2600500", "CC"),
+        ("rsY", "Y", "3000", "GG"),
+        ("rsMT", "MT", "325", "TT"),
+    ]
+    # Enough homozygous X calls outside the PARs make the kit male.
+    rows += [(f"x{i}", "X", str(10_000_000 + i), "CC") for i in range(200)]
+    out = tmp_path / "out.txt"
+
+    convert_to_vendor_format(
+        "SelfDecode_V1", _kit(tmp_path / "kit.txt", rows), str(out), str(root), chain
+    )
+
+    data = out.read_bytes().decode()
+    assert "\r" not in data
+    lines = data.splitlines()
+    assert lines[:5] == [
+        "# Pipeline Version: 2.00",
+        "# Source: SelfDecode",
+        "# Assembly: GRCh38",
+        "# Chromosomes: 1-22, X, Y, MT",
+        "# SNPs: 5",
+    ]
+    assert lines[5] == "# Sex: M"
+    assert re.fullmatch(r"# Date created: [A-Z][a-z]+ \d{1,2}, \d{4}", lines[6])
+    # GRCh38 positions; a man's whole X, Y and MT as one letter, PARs included.
+    assert lines[7:] == [
+        "# rsid\tchromosome\tposition\tgenotype",
+        "rs1\t1\t500\tAG",
+        "rsPar\tX\t2700500\tC",
+        "rsY\tY\t3000\tG",
+        "MTReverseHPR\tMT\t325\tT",
+        "rsGone\t1\t5000\t--",
+    ]
+    assert not Path(str(out) + ".tmp.body").exists()
+
+
+def test_selfdecode_head_names_the_kits_sex_count_and_date():
+    from datetime import date
+
+    from wgsextract_cli.core.microarray.templates import _fill_head
+
+    head = "# SNPs: {snps}\n# Sex: {sex}\n# Date created: {date}\n"
+    assert _fill_head(head, 686779, False, date(2023, 7, 14)) == (
+        "# SNPs: 686779\n# Sex: F\n# Date created: July 14, 2023\n"
+    )
+
+
+def test_packaged_selfdecode_template_is_on_grch38():
+    from itertools import islice
+
+    from wgsextract_cli.core.microarray.templates import (
+        _PACKAGED_TEMPLATES,
+        template_rows,
+    )
+
+    body = _PACKAGED_TEMPLATES / "body" / "SelfDecode_V1.txt.gz"
+    head_rows = islice(template_rows("SelfDecode_V1", str(body)), 20)
+    rows = {marker: (chrom, pos) for marker, chrom, pos in head_rows}
+    # rs3131972 is at 752,721 on GRCh37.
+    assert rows["rs3131972"] == ("1", "817341")
+
+
 @pytest.mark.parametrize(
     ("name", "suffix", "expected"),
     [
@@ -756,3 +851,38 @@ def test_delta_template_resolves_base_in_reference_library_bootstrap(tmp_path):
     assert body / "Ancestry_V2cd.txt.gz" in template_resource_paths(
         str(tmp_path), "Ancestry_V2ab"
     )
+
+
+def test_an_older_librarys_grch37_selfdecode_body_yields_to_the_packaged_one(
+    tmp_path, monkeypatch
+):
+    import hashlib
+
+    from wgsextract_cli.core.microarray import formats
+    from wgsextract_cli.core.microarray.templates import (
+        _PACKAGED_TEMPLATES,
+        _resolve_templates_for_format,
+    )
+
+    old = tmp_path / "lib/microarray/raw_file_templates/body/SelfDecode_V1.txt.gz"
+    old.parent.mkdir(parents=True)
+    with gzip.open(old, "wt", encoding="utf-8") as handle:
+        handle.write("rs3131972\t1\t752721\n")
+    data = old.read_bytes()
+    # Stands in for the GRCh37 body a v0.4 bootstrap installs.
+    monkeypatch.setitem(
+        formats._SUPERSEDED_BODIES,
+        ("SelfDecode_V1", ".txt.gz"),
+        frozenset({(len(data), hashlib.sha256(data).hexdigest())}),
+    )
+    roots = [str(tmp_path / "lib/microarray"), str(_PACKAGED_TEMPLATES.parent)]
+    root, bodies = _resolve_templates_for_format(
+        roots, "SelfDecode_V1", formats.get_template_format("SelfDecode_V1")
+    )
+    assert Path(root) == _PACKAGED_TEMPLATES
+    # A library body that is not the known GRCh37 one still comes first.
+    old.write_bytes(data + b"\n")
+    root, _ = _resolve_templates_for_format(
+        roots, "SelfDecode_V1", formats.get_template_format("SelfDecode_V1")
+    )
+    assert Path(root) == tmp_path / "lib/microarray/raw_file_templates"

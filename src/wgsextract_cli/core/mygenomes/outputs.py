@@ -40,6 +40,8 @@ _RECORD_SUFFIXES = (".manifest.json", ".wgse_info.json", ".result.json")
 _STATS: dict[str, tuple[tuple[str, str, int | None], ...]] = {
     "info": (
         ("ard_mapped", "depth", 1),
+        ("sequencing_type", "sequencing_type", None),
+        ("ard_wes", "wes_depth", 1),
         ("reads_mapped_m", "reads_m", 1),
         ("gbases_mapped", "gbases", 1),
         ("avg_read_len", "read_length", 0),

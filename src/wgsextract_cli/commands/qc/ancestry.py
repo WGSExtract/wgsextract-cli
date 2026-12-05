@@ -40,6 +40,7 @@ if TYPE_CHECKING:
 from wgsextract_cli.api._cli import cli_handler
 from wgsextract_cli.api._runtime import cancel_event
 from wgsextract_cli.api._specs.qc import QcAncestryParams
+from wgsextract_cli.commands.qc._ancestry_card import render_card_html
 from wgsextract_cli.core import (
     ancestry,
     ancestry_reference,
@@ -68,6 +69,7 @@ from wgsextract_cli.core.reference_resolver import (
     header_contig_lengths,
     read_fai_lengths,
 )
+from wgsextract_cli.core.result_card import set_card_html, set_card_title
 from wgsextract_cli.core.results import current_result, human_output, warn
 from wgsextract_cli.core.temp_directory import scratch_parent
 from wgsextract_cli.core.utils import (
@@ -715,6 +717,19 @@ def run_ancestry(params: QcAncestryParams) -> None:
     result.add_metrics(**metrics)
     result.set_details({"reference_populations": populations})
     _report(projections, reference, genotypes, n)
+    set_card_title(result, "Ancestral Roots")
+    set_card_html(
+        result,
+        render_card_html(
+            projections,
+            {k: reference.components(k) for k in projections},
+            sites=n,
+            sites_available=genotypes.sites_available,
+            build=genotypes.build,
+            depth=genotypes.depth,
+            bootstrap=bool(params.bootstrap),
+        ),
+    )
     value = {
         c.name: round(float(q), 3)
         for c, q in zip(reference.components(7), k7.proportions, strict=True)

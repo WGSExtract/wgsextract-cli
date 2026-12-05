@@ -37,6 +37,7 @@ from .breadth import (
 from .metrics import IdxStat, is_primary_contig
 from .unaligned import file_stats_line, read_length_lines, render_unaligned
 
+_SEX_CHROMOSOMES = frozenset({"chrX", "chrY", "X", "Y"})
 _cram_reference_opts = cram_reference_opts
 _sample_windows = sample_windows
 
@@ -55,6 +56,12 @@ def _health_lines(health: Mapping[str, Any]) -> list[str]:
     if levels:
         kind = "binned" if levels <= 8 else "full resolution"
         lines.append(f"{'Base Quality Values':<28}{levels} ({kind})")
+    if mapq := health.get("map_quality"):
+        lines.append(f"{'Map Quality':<28}Q{mapq[0]:.0f} ± {mapq[1]:.0f}")
+    if baseq := health.get("base_quality"):
+        lines.append(
+            f"{'Base Quality':<28}{baseq[0]:.0f}% >=Q30; {baseq[1]:.0f}% >=Q20"
+        )
     if health.get("alt_aware") is True:
         lines.append(f"{'ALT-aware Mapping':<28}Yes")
     elif health.get("alt_aware") is False:
@@ -70,6 +77,7 @@ def render_info(data: Mapping[str, Any], detailed: bool = False) -> str:
     if (data.get("file_stats") or {}).get("unaligned"):
         return render_unaligned(data, detailed)
     output_lines = []
+    total_breadth = ""
     if detailed and data.get("chrom_table_csv"):
         reader = list(csv.DictReader(io.StringIO(data["chrom_table_csv"])))
 
@@ -97,10 +105,16 @@ def render_info(data: Mapping[str, Any], detailed: bool = False) -> str:
             return f"{val / 1_000:.0f} K" if val >= 1_000 else str(val)
 
         for r in reader:
-            row = f"{r['Seq Name']:<7} {fmt_num(r['Model Len']):>8} {fmt_num(r['Model N Len']):>8} {fmt_num(r['# Segs Map']):>9} {float(r['Map Gbases']):>8.2f} {float(r['Map ARD']):>6.0f} x"
+            # As in v5, the sex chromosomes' depth is starred: expect it lower.
+            sex = "*" if r["Seq Name"] in _SEX_CHROMOSOMES else " "
+            row = f"{r['Seq Name']:<7} {fmt_num(r['Model Len']):>8} {fmt_num(r['Model N Len']):>8} {fmt_num(r['# Segs Map']):>9} {float(r['Map Gbases']):>8.2f} {float(r['Map ARD']):>6.0f} x{sex}"
             if has_coverage:
-                row += f" {r['Breadth Coverage']:>8}"
-            output_lines.append(row)
+                row += f"{r['Breadth Coverage']:>8}"
+                if r["Seq Name"] == "Total":
+                    total_breadth = r["Breadth Coverage"].strip()
+            output_lines.append(row.rstrip())
+        if any(r["Seq Name"] in _SEX_CHROMOSOMES for r in reader):
+            output_lines.append(f"* {LOG_MESSAGES['info_sex_depth_note']}")
         output_lines.append("\n" + "-" * 60 + "\n")
 
     m = data.get("metrics", {})
@@ -111,6 +125,8 @@ def render_info(data: Mapping[str, Any], detailed: bool = False) -> str:
         output_lines.append(
             f"{LOG_MESSAGES['info_avg_read_depth']:<28}{m.get('ard_mapped', 0):.0f} x{'':<11}{m.get('ard_raw', 0):.0f} x"
         )
+        if m.get("ard_wes") is not None:
+            output_lines.append(f"{'ARD (WES)':<28}{m['ard_wes']:.0f} x")
         output_lines.append(
             f"{LOG_MESSAGES['info_gigabases']:<28}{m.get('gbases_mapped', 0):.2f}{'':<11}{m.get('gbases_raw', 0):.2f}"
         )
@@ -118,8 +134,12 @@ def render_info(data: Mapping[str, Any], detailed: bool = False) -> str:
             f"{LOG_MESSAGES['info_read_segs']:<28}{m.get('reads_mapped_m', 0):.0f} M{'':<11}{m.get('reads_raw_m', 0):.0f} M"
         )
         output_lines.append(
-            f"{LOG_MESSAGES['info_reads']:<28}{m.get('reads_mapped_pct', 0):.0f} %{'':<12}{m.get('reads_raw_pct', 100):.0f} %\n"
+            f"{LOG_MESSAGES['info_reads']:<28}{m.get('reads_mapped_pct', 0):.0f} %{'':<12}{m.get('reads_raw_pct', 100):.0f} %"
         )
+        if total_breadth:
+            # v5's Coverage: the Total row's breadth, after Breadth of Coverage.
+            output_lines.append(f"{LOG_MESSAGES['info_coverage']:<28}{total_breadth}")
+        output_lines.append("")
 
     output_lines.append(
         f"{LOG_MESSAGES['info_ref_genome']:<28}{data.get('ref_model_str', 'Unknown')}"
@@ -153,6 +173,14 @@ def render_info(data: Mapping[str, Any], detailed: bool = False) -> str:
         output_lines.append(
             f"{LOG_MESSAGES['info_bio_gender']:<28}{data.get('gender')}"
         )
+    if data.get("sequencing_type"):
+        kind = data["sequencing_type"]
+        shown = (
+            f"{kind} (exome; {m['ard_wes']:.0f} x over the exome regions)"
+            if kind == "WES" and m.get("ard_wes") is not None
+            else kind
+        )
+        output_lines.append(f"{'Sequencing Type':<28}{shown}")
     if data.get("sequencer"):
         if data["sequencer"] != "Unknown":
             output_lines.append(
@@ -192,10 +220,12 @@ def render_info(data: Mapping[str, Any], detailed: bool = False) -> str:
             "  MAPPED          - Statistics for reads aligned to the reference.",
             "  RAW             - Statistics for all reads (aligned + unaligned).",
             "  Avg Read Depth  - Mean depth across all positions.",
-            "  ARD (WES)       - Estimated depth if limited to exome regions.",
+            "  ARD (WES)       - Mean depth over the library's exome regions;",
+            "                    measured when the genome-wide depth is under 10x.",
             "  Gigabases       - Total data volume in billions of base pairs.",
             "  Read Segs       - Total number of reads/segments in millions.",
             "  Reads %         - Percentage of total reads successfully mapped.",
+            "  Coverage        - Total breadth, shown once Breadth of Coverage has run.",
             "",
             "REFERENCE GENOME:",
             "  Build Name      - e.g., hs38DH, hg19. (Chr)=Primary only, (Full)=All.",
@@ -204,6 +234,8 @@ def render_info(data: Mapping[str, Any], detailed: bool = False) -> str:
             "",
             "OTHER:",
             "  Bio Gender      - Non-PAR depth screening; Unknown if insufficient.",
+            "  Map Quality     - Mean ± SD mapping quality of reads near chr1:20 Mb.",
+            "  Base Quality    - % of those reads' bases at Q30 or better; Q20 or better.",
             "  Avg Read Length - Mean base pairs per read (SD = standard deviation).",
             "  Avg Insert Size - Mean fragment length (pair span, or read length for single-end).",
             "  Read N50        - Long reads: half the bases are in reads at least",
@@ -211,6 +243,8 @@ def render_info(data: Mapping[str, Any], detailed: bool = False) -> str:
             "  Mapped Reads    - Long reads: % of reads (not records) that map.",
             "  File Content    - Auto (Autosomes), X/Y, Mito, Other (Alts), Unmap.",
             "  Sequencer       - Identified sequencing platform based on read IDs.",
+            "  Sequencing Type - WES when the exome regions are deep (10x or more)",
+            "                    and 5 times deeper than the genome; else WGS.",
             "  File Stats      - Sorted (by coordinate), Name sorted (mates side by",
             "                    side) or Unsorted; Indexed or not; file size.",
             "=" * 60,

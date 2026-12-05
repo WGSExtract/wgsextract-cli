@@ -357,21 +357,6 @@
       "timeoutSeconds": 900
     },
     {
-      "id": "extract-region-autox",
-      "kind": "action",
-      "pageID": "extract",
-      "sectionID": "extract-inputs",
-      "actionID": "region-autox",
-      "inputs": {
-        "fieldValues": {
-          "ref_path": "{{usersWorkspace}}/mygenomes/wgsextract-benchmark-hg19-mini/hg19-mini.fa.gz"
-        },
-        "checkedOptions": { "extract_formats": ["bam"] }
-      },
-      "expectedResult": { "status": "ok", "outputs": ["autox_bam"] },
-      "timeoutSeconds": 900
-    },
-    {
       "id": "extract-bam-subset",
       "kind": "action",
       "pageID": "extract",
@@ -383,7 +368,7 @@
       "id": "extract-unmapped",
       "kind": "action",
       "pageID": "extract",
-      "sectionID": "extract-more",
+      "sectionID": "extract-inputs",
       "actionID": "unmapped",
       "timeoutSeconds": 600
     },

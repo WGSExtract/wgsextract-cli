@@ -1,0 +1,70 @@
+{
+  "id": "yfull",
+  "title": "pages.yfull.title",
+  "summary": "pages.yfull.summary",
+  "sidebarGroup": "sidebar.groups.tasks",
+  "iconName": "ancestry-tree",
+  "textIcon": "🌳",
+  "sections": [
+    {
+      "id": "inputs",
+      "collapsible": false,
+      "title": "sections.info-bam.inputs.title",
+      "iconName": "alignment-import",
+      "textIcon": "📥",
+      "controls": [
+        {
+          "id": "bam_path",
+          "label": "controls.info-bam.inputs.bam_path.label",
+          "kind": "path",
+          "defaultDirectory": "{{mygenomes_library}}",
+          "tooltip": "controls.info-bam.inputs.bam_path.tooltip"
+        },
+        {
+          "id": "out_dir",
+          "label": "controls.info-bam.inputs.out_dir.label",
+          "kind": "path",
+          "tooltip": "controls.info-bam.inputs.out_dir.tooltip",
+          "advancedOnly": true
+        }
+      ]
+    },
+    {
+      "id": "yfull-bam",
+      "title": "sections.yfull.yfull-bam.title",
+      "subtitle": "sections.yfull.yfull-bam.subtitle",
+      "iconName": "ancestry-tree",
+      "textIcon": "🌳",
+      "actions": [
+        {
+          "id": "yfull-generate",
+          "role": "primary",
+          "resultCard": true,
+          "title": "actions.yfull.yfull-bam.yfull-generate.title",
+          "tooltip": "actions.yfull.yfull-bam.yfull-generate.tooltip",
+          "estimatedDurationMinutes": 30,
+          "command": {
+            "executable": "{{bundleRoot}}/scripts/run-wgsextract.sh",
+            "arguments": [
+              "extract",
+              "y-mt-extract",
+              "--input",
+              "{{bam_path}}",
+              "--t2t"
+            ],
+            "optionalArguments": [
+              [
+                "--ref",
+                "{{ref_path}}"
+              ],
+              [
+                "--outdir",
+                "{{out_dir}}"
+              ]
+            ]
+          }
+        }
+      ]
+    }
+  ]
+}

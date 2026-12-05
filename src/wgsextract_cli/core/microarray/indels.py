@@ -519,7 +519,11 @@ def call_manifest_indels(
                 result *= 2
                 if profile.haploid_style == "single":
                     result = _haploid_letter(
-                        result, vendor_chrom(chrom), position, True
+                        result,
+                        vendor_chrom(chrom),
+                        position,
+                        True,
+                        profile.haploid_x_pars,
                     )
             output[format_name][marker, chrom, position] = result
             counts["called" if result != "--" else "rejected"] += 1

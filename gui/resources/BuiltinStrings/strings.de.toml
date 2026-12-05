@@ -82,6 +82,11 @@
 "app.desktop.resizeSidebar" = "Größe der Seitenleiste ändern"  # i18n-source-hash:1b96244f
 "app.desktop.resizeTerminal" = "Größe der Befehlsausgabe ändern"  # i18n-source-hash:324ac5a4
 "app.desktop.savedStateReset" = "Der gespeicherte Zustand wurde zurückgesetzt"  # i18n-source-hash:f9145c12
+"app.desktop.setupReport.confirmButton" = "Im Browser öffnen"  # i18n-source-hash:56c8f9db
+"app.desktop.setupReport.confirmMessage" = "Ihr Browser öffnet ein neues GitHub-Issue, ausgefüllt mit den Versionen von App und System und der Ausgabe der Einrichtung. Ihr Home-Ordner und Ihr Benutzername werden vorher entfernt. Es wird kein Issue erstellt, bevor Sie es dort geprüft und selbst abgeschickt haben."  # i18n-source-hash:2a397b71
+"app.desktop.setupReport.confirmTitle" = "Dieses Einrichtungsproblem auf GitHub melden?"  # i18n-source-hash:ff1dd0da
+"app.desktop.setupReport.title" = "Problem melden"  # i18n-source-hash:acbda9da
+"app.desktop.setupReport.tooltip" = "Ein vorausgefülltes GitHub-Issue zur Einrichtung öffnen, ohne Ihren Home-Ordner und Benutzernamen. Funktioniert, bevor die Einrichtung abgeschlossen ist."  # i18n-source-hash:c518a45a
 "app.desktop.uninstall.action" = "Deinstallieren"  # i18n-source-hash:a735da1d
 "app.desktop.uninstall.deleteFolder" = "Ordner löschen"  # i18n-source-hash:28807e56
 "app.desktop.uninstall.error" = "%{name} konnte nicht vollständig deinstalliert werden: %{error}."  # i18n-source-hash:6702dca8
