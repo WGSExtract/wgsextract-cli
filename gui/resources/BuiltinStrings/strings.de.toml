@@ -697,7 +697,7 @@
 "next.access.viewer.zoomIn" = "Vergrößern"  # i18n-source-hash:4fc05f27
 "next.access.viewer.zoomOut" = "Verkleinern"  # i18n-source-hash:a4ae4b24
 "next.batch.analysis" = "Analyse"  # i18n-source-hash:62c7fcf4
-"next.batch.ancestry" = "Proportionen der Abstammung"  # i18n-source-hash:0dd951e4
+"next.batch.ancestry" = "Wurzeln der Vorfahren (Admixture)"  # i18n-source-hash:7ae35a02
 "next.batch.atLeast" = "mindestens %{time}"  # i18n-source-hash:d458b9d2
 "next.batch.batchBusy" = "Ein Batch läuft. Beenden oder stornieren Sie es, bevor Sie ein anderes starten."  # i18n-source-hash:b34b30a0
 "next.batch.batchUnavailable" = "Diese CLI-Version kann die Analysen nicht gemeinsam einreihen. Aktualisieren Sie die CLI, bevor Sie den Stapel starten."  # i18n-source-hash:781d6c83
@@ -852,7 +852,7 @@
 "next.coverage.wholeFile" = "Gesamte Datei"  # i18n-source-hash:9d83ec13
 "next.data.catalog.align-fastq" = "Ausrichtung von FASTQ"  # i18n-source-hash:8ccaa8ac
 "next.data.catalog.alignment-file-facts" = "Angaben zur Anpassungsdatei"  # i18n-source-hash:022a2363
-"next.data.catalog.ancestry-proportions" = "Proportionen der Abstammung"  # i18n-source-hash:0dd951e4
+"next.data.catalog.ancestry-proportions" = "Wurzeln der Vorfahren (Admixture)"  # i18n-source-hash:7ae35a02
 "next.data.catalog.annotation-chain" = "Annotationskette"  # i18n-source-hash:39525747
 "next.data.catalog.basecall-nanopore-signal" = "Basecall Nanoporensignal"  # i18n-source-hash:dfe3e597
 "next.data.catalog.checksums-signatures" = "Checksums & Signaturen"  # i18n-source-hash:d8e947ec
@@ -3835,7 +3835,7 @@
 "next.ui.guided.ancestryLineage.view-saved-lineage-result" = "View Saved Lineage Ergebnis"  # i18n-source-hash:38db02cc
 "next.ui.guided.ancestryLineage.what-s-a-haplogroup" = "Was ist eine Haplogruppe?"  # i18n-source-hash:3dc6f4b6
 "next.ui.guided.ancestryLineage.y-dna-analysis-is-unavailable" = "Die Y-DNA-Analyse ist nicht verfügbar."  # i18n-source-hash:a8dcf841
-"next.ui.guided.ancestryProportions.ancestry-proportions" = "Proportionen der Abstammung"  # i18n-source-hash:0dd951e4
+"next.ui.guided.ancestryProportions.ancestry-proportions" = "Wurzeln der Vorfahren (Admixture)"  # i18n-source-hash:7ae35a02
 "next.ui.guided.ancestryProportions.ancestry-proportions-table" = "Tabelle der Abstammungsproportionen"  # i18n-source-hash:37753921
 "next.ui.guided.ancestryProportions.carried-most-by" = "Carried most by"  # i18n-ignore
 "next.ui.guided.ancestryProportions.component" = "Komponente"  # i18n-source-hash:c92c529e
@@ -4488,7 +4488,7 @@
 "next.ui.routes.libraryPage.of-genome-files" = "Genom-Dateien"  # i18n-source-hash:bfe94dfa
 "next.ui.routes.libraryPage.retry-submission" = "Antragsformular"  # i18n-source-hash:4b484541
 "next.ui.routes.personAncestry.ancestry-and-lineage-results" = "Abstammungs- und Abstammungsergebnisse"  # i18n-source-hash:32567e3d
-"next.ui.routes.personAncestry.ancestry-proportions" = "Proportionen der Abstammung"  # i18n-source-hash:0dd951e4
+"next.ui.routes.personAncestry.ancestry-proportions" = "Wurzeln der Vorfahren (Admixture)"  # i18n-source-hash:7ae35a02
 "next.ui.routes.personAncestry.check-saved-results-again" = "Gespeicherte Ergebnisse erneut überprüfen"  # i18n-source-hash:390282bf
 "next.ui.routes.personAncestry.from" = "von"  # i18n-source-hash:3f66052a
 "next.ui.routes.personAncestry.largest-reported-components" = "Größte gemeldete Komponenten"  # i18n-source-hash:2fe497d1
