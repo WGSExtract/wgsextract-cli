@@ -15,7 +15,7 @@ export function fileName(path: string) {
   return pathParts(path).at(-1) ?? path;
 }
 
-function pathKey(path: string) {
+export function pathKey(path: string) {
   return windowsPath.test(path) ? path.replaceAll("\\", "/").toLowerCase() : path;
 }
 

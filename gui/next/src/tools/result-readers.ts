@@ -8,6 +8,7 @@ type Fact = { key: string; type: MetricType; value: string | number };
 type Reader = {
   artifact?: "variants" | "report";
   coverage?: true;
+  relatedness?: true;
   inspection?: true;
   scores?: true;
   metrics?: readonly (readonly [string, MetricType])[];
@@ -104,6 +105,7 @@ const recipes: Readonly<Record<string, Reader>> = {
     ],
   },
   "qc/relate": {
+    relatedness: true,
     metrics: [
       ["samples", "count"],
       ["pairs", "count"],
