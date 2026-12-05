@@ -31,37 +31,33 @@
   position: relative;
 }
 .genome-sheet table {
-  min-width: 680px;
+  min-width: 34rem;
   table-layout: fixed;
 }
 .genome-sheet th,
 .genome-sheet td {
-  padding: 7px 8px;
+  padding: var(--sp-2);
 }
 .genome-sheet .genome-file-title {
   width: 40%;
-  padding-inline-start: 128px;
+  padding-inline-start: var(--sp-4);
 }
 .genome-sheet .build-col {
-  width: 23%;
+  width: 20%;
 }
 .genome-sheet .num {
-  width: 9%;
+  width: 10%;
 }
 .genome-sheet .state-cell {
   width: auto;
 }
 .genome-sheet .person-row th {
-  padding: 11px 16px;
-}
-.genome-sheet .person-row + .genome-row > * {
-  border-top-style: dashed;
+  padding: var(--sp-2) var(--sp-4);
+  background: var(--c-surface-2);
 }
 .genome-sheet .person {
-  column-gap: 8px;
-}
-.genome-sheet .person .avatar {
-  margin-inline-end: 6px;
+  flex-wrap: wrap;
+  column-gap: var(--sp-2);
 }
 .genome-sheet .person-action {
   margin-inline-start: auto;
@@ -96,21 +92,25 @@
   margin-inline-end: auto;
 }
 .genome-row {
-  background: color-mix(in srgb, var(--c-bg) 65%, var(--c-surface));
   color: var(--c-text-2);
+  overflow-wrap: anywhere;
 }
 .genome-row td:first-child {
-  padding-inline-start: 62px;
+  padding-inline-start: var(--sp-4);
   color: var(--c-text);
 }
 .genome-file {
   display: grid;
-  grid-template-columns: 58px minmax(0, 1fr);
+  grid-template-columns: minmax(0, 1fr) max-content;
   align-items: baseline;
-  gap: 8px;
+  gap: var(--sp-2);
 }
 .filename {
   font: var(--fs-xs) var(--font-mono);
+}
+.genome-file .filename {
+  font-size: var(--fs-sm);
+  font-weight: 550;
 }
 .genome-tag {
   width: fit-content;
@@ -184,12 +184,6 @@
 }
 
 @media (max-width: 740px) {
-  .genome-row td:first-child {
-    padding-inline-start: 18px;
-  }
-  .genome-sheet .genome-file-title {
-    padding-inline-start: 84px;
-  }
   .library-notice {
     flex-wrap: wrap;
   }

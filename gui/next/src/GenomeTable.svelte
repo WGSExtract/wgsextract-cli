@@ -75,10 +75,10 @@
     <tr class="genome-row">
       <td class="file">
         <div class="genome-file">
+          <span class="filename" title={group.name}>{group.name}</span>
           <span class="tag genome-tag">
             {#if file.tag === "CRAM"}<TermLink term="cram" />{:else}{file.tag === "RAW" ? "KIT" : file.tag}{/if}
           </span>
-          <span class="filename" title={group.name}>{group.name}</span>
         </div>
       </td>
       <td>

@@ -743,6 +743,7 @@
 "next.batch.sourceChanged" = "A fonte da Biblioteca foi alterada. Veja o arquivo atual antes de executar esta análise."  # i18n-source-hash:40200ea7
 "next.batch.stopping" = "A cancelar o trabalho restante..."  # i18n-source-hash:2b35e712
 "next.batch.timeRange" = "%{low}–%{high}"  # i18n-ignore
+"next.batch.title" = "Análise em lote"  # i18n-source-hash:525bb130
 "next.batch.total" = "%{known} + %{unknown}"  # i18n-ignore
 "next.batch.unknown" = "%{count} desconhecido"  # i18n-source-hash:2ef10dcb
 "next.batch.unknownSizeCount" = "tamanho desconhecido para %{count}"  # i18n-source-hash:cc313009

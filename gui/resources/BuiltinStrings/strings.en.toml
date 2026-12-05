@@ -743,6 +743,7 @@
 "next.batch.sourceChanged" = "The Library source changed. Review the current file before running this analysis."
 "next.batch.stopping" = "Cancelling remaining work…"
 "next.batch.timeRange" = "%{low}–%{high}"
+"next.batch.title" = "Batch analysis"
 "next.batch.total" = "%{known} + %{unknown}"
 "next.batch.unknown" = "%{count} unknown"
 "next.batch.unknownSizeCount" = "size unknown for %{count}"
