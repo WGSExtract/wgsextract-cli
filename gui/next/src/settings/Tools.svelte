@@ -7,41 +7,47 @@
   import ToolHealth from "./ToolHealth.svelte";
   import { appendLog, installAllowed, streamSetup } from "./setup-run.ts";
   import { settingsText as t } from "./strings.ts";
-  import { downloadSource, lifecycleActions } from "./tool-inventory.ts";
+  import { downloadSource, inventoryGroups } from "./tool-inventory.ts";
   let {
     demo = false,
     docsAllowed = false,
     settings,
-    embedded = false,
-    provided,
     requested,
-    refresh,
+    changed,
   }: {
     demo?: boolean;
     docsAllowed?: boolean;
     settings?: DesktopSettings;
-    embedded?: boolean;
-    provided?: Inventory;
     requested?: string;
-    refresh?: () => void;
+    changed: () => void;
   } = $props();
   let inventory = $state<Inventory>();
-  const current = $derived(embedded ? provided : inventory);
   let checking = $state(false);
   let active = $state<AbortController>();
+  let running = $state<{ tool: Tool; action: "install" | "remove" }>();
   let status = $state("");
   let error = $state("");
   let log = $state("");
   const controller = new AbortController();
-  const listed = $derived(current?.status === "ok" ? current.tools : []);
-  const lifecycle = $derived(lifecycleActions(listed));
+  const listed = $derived(inventory?.status === "ok" ? inventory.tools : []);
+  const optional = $derived(inventoryGroups(listed));
   const target = $derived(listed.find(({ name }) => name === requested));
-  const focusedLifecycle = $derived(target && lifecycleActions([target])[0]);
   const canDownload = $derived(installAllowed(settings?.network));
-  let targetRow = $state<HTMLElement>();
+  let filter = $state("all");
+  let table = $state<HTMLTableElement>();
+  const required = $derived(listed.filter((tool) => tool.group === "mandatory" && matchesFilter(tool)));
+  const groups = $derived(optional.filter((group) => group.tools.some(matchesFilter)));
   $effect(() => {
-    if (requested && targetRow) targetRow.focus();
+    const row = requested && table?.querySelector<HTMLElement>("[data-requested]");
+    if (row) {
+      row.focus({ preventScroll: true });
+      row.scrollIntoView({ block: "center", inline: "nearest" });
+    }
   });
+
+  function matchesFilter(tool: Tool) {
+    return filter === "all" || (filter === "installed") === (tool.status === "installed");
+  }
 
   async function check() {
     checking = true;
@@ -59,7 +65,7 @@
     }
   }
   onMount(() => {
-    if (!demo && !embedded) void check();
+    if (!demo) void check();
     return () => {
       controller.abort();
       active?.abort();
@@ -69,6 +75,7 @@
   async function changeTool(tool: Tool, action: "install" | "remove") {
     if (!settings || active || checking || (action === "install" && (!canDownload || !downloadSource(tool)))) return;
     const request = (active = new AbortController());
+    running = { tool, action };
     status = t.installRunning;
     error = log = "";
     try {
@@ -94,148 +101,152 @@
       );
       if (result.exitCode !== 0) throw new Error(t.toolFailed);
       status = t.toolFinished;
+      if (!controller.signal.aborted) changed();
     } catch (cause) {
       status = request.signal.aborted ? t.toolCancelled : "";
       if (!request.signal.aborted) error = cause instanceof Error ? cause.message : t.toolFailed;
     } finally {
-      if (!controller.signal.aborted) {
-        if (refresh) refresh();
-        else await check();
-      }
+      running = undefined;
+      if (!controller.signal.aborted) await check();
       active = undefined;
     }
   }
 </script>
 
-<div class="tool-inventory" class:utility-page={!embedded}>
-  {#if !embedded}
-    <div class="heading">
-      <div>
-        <h1>{t.tools}</h1>
-        <p>{t.toolsHelp}</p>
-      </div>
-      {#if !demo}<button type="button" class="ui-button" disabled={checking || !!active} onclick={check}>
-          {t.check}
-        </button>{/if}
+<div class="tool-inventory utility-page">
+  <div class="heading">
+    <div>
+      <h1>{t.analysisTools}</h1>
+      <p>{t.toolsHelp}</p>
     </div>
-  {/if}
+    {#if !demo}<button type="button" class="ui-button" disabled={checking || !!active} onclick={check}>
+        {t.check}
+      </button>{/if}
+  </div>
   {#if demo}<p>{t.demo}</p>{/if}
   {#if checking}<p role="status">{t.checking}</p>{/if}
   {#if status}<p role="status">{status}</p>{/if}
   {#if error}<p role="alert">{error}</p>{/if}
-  {#if active && status === t.installRunning}
-    <button type="button" class="utility-button" onclick={() => active?.abort()}>{t.cancel}</button>
-  {/if}
   <SetupLog {log} />
-  {#if current?.status === "ok"}
-    {#if !embedded}<div class="setup-tool-check"><ToolHealth tools={listed} /></div>{/if}
-    {#snippet environment(name: string, actions: (typeof lifecycle)[number][1], focused: boolean)}
-      <strong class="sheet-row-main">{name}</strong>
-      <div>
-        {#if actions.install}
-          {@const tool = actions.install}
-          <ToolAction
-            {tool}
-            action="install"
-            {focused}
-            {canDownload}
-            busy={checking || !!active || !settings}
-            run={() => changeTool(tool, "install")}
-          />
-        {/if}
-        {#if actions.remove}
-          {@const tool = actions.remove}
-          <ToolAction
-            {tool}
-            action="remove"
-            busy={checking || !!active || !settings}
-            {canDownload}
-            run={() => changeTool(tool, "remove")}
-          />
-        {/if}
-      </div>
+  {#if inventory?.status === "ok"}
+    {#snippet action(tool: Tool, kind: "install" | "remove", focused = false, members?: string[])}
+      <ToolAction
+        {tool}
+        action={kind}
+        {focused}
+        {members}
+        {canDownload}
+        busy={checking || !!active || !settings}
+        working={running?.tool.name === tool.name && running.action === kind}
+        cancel={() => active?.abort()}
+        run={() => changeTool(tool, kind)}
+      />
     {/snippet}
-    {#if requested}
-      <section class="utility-section" aria-label={t.dependencySetup(requested)} tabindex="-1" bind:this={targetRow}>
-        <h2>{t.dependencySetup(requested)}</h2>
-        {#if focusedLifecycle}
-          <div class="sheet sheet-pad">{@render environment(focusedLifecycle[0], focusedLifecycle[1], true)}</div>
-        {:else if target}
-          <p>{t.toolStatuses[target.status]}{target.note ? ` · ${target.note}` : ""}</p>
-        {:else}
-          <p>{t.environmentEmpty}</p>
-        {/if}
-      </section>
-    {/if}
-    <section class="utility-section">
-      <h2 id="tool-inventory-title">{t.toolInventory}</h2>
-      {#if current.cliVersion}<p class="utility-caption">{t.cliVersion(current.cliVersion)}</p>{/if}
-      <!-- svelte-ignore a11y_no_noninteractive_tabindex (Keyboard users can scroll the tool inventory.) -->
-      <div class="sheet table-scroll" tabindex="0" role="region" aria-labelledby="tool-inventory-title">
-        <table class="data-table" aria-labelledby="tool-inventory-title">
-          <thead>
-            <tr>
-              <th scope="col">{t.toolName}</th><th scope="col">{t.toolStatus}</th>
-              <th scope="col">{t.toolDetails}</th><th scope="col">{t.toolEnvironment}</th>
-            </tr>
-          </thead>
-          <tbody>
-            {#each [...listed.filter((tool) => tool.group === "mandatory"), ...listed.filter((tool) => tool.group === "optional")] as tool (tool.name)}
-              <tr>
-                <th scope="row">
-                  <span class="tool-name">{tool.name}</span>{#if tool.group === "mandatory"}<small>
-                      {` · ${t.mandatory}`}
-                    </small>{/if}
-                </th>
-                <td>{t.toolStatuses[tool.status]}</td>
-                <td>
-                  {#if tool.location || tool.note || tool.provenance}
-                    <details>
-                      <summary>{tool.version ?? t.toolDiagnostic}</summary>
-                      {#if tool.location}<code>{tool.location}</code>{/if}
-                      {#if tool.note}<small>{tool.note}</small>{/if}
-                      {#if tool.provenance}
-                        <small><strong>{t.toolProvenance}</strong></small>
-                        <small>{tool.provenance.summary}</small>
-                        <small>{tool.provenance.organization}</small>
-                        <code>{tool.provenance.source}</code>
-                        <small>{tool.provenance.license}</small>
-                      {/if}
-                    </details>
-                  {:else if tool.status === "installed"}
-                    {tool.version ?? t.toolVersionUnknown}
-                  {:else if tool.status === "missing"}
-                    {t.toolMissing}
-                  {:else}
-                    —
-                  {/if}
-                </td>
-                <td>
-                  {tool.environment ? (tool.environment === "jartools" ? t.managedArtifacts : tool.environment) : "—"}
-                </td>
-              </tr>
-            {/each}
-          </tbody>
-        </table>
+    {#snippet row(tool: Tool, install?: Tool, remove?: Tool)}
+      {@const focused = tool.name === requested}
+      <tr data-requested={focused || undefined} tabindex={focused ? -1 : undefined}>
+        <th scope="row">
+          <span>{tool.name}</span>
+          {#if tool.group === "mandatory"}<span class="tag">{t.mandatory}</span>{/if}
+          {#if focused}<small class="requested-label">{t.dependencySetup(tool.name)}</small>{/if}
+        </th>
+        <td>{t.toolStatuses[tool.status]}</td>
+        <td>{tool.version ?? (tool.status === "installed" ? t.toolVersionUnknown : "—")}</td>
+        <td>
+          {#if install}{@render action(install, "install", focused)}{/if}
+          {#if remove}{@render action(remove, "remove")}{/if}
+          {#if tool.location || tool.note || tool.provenance || (tool.license && !install)}
+            <details class="tool-details">
+              <summary>{t.toolDiagnostic}</summary>
+              {#if tool.location}<code>{tool.location}</code>{/if}
+              {#if tool.note}<p>{tool.note}</p>{/if}
+              {#if tool.provenance}
+                <p><strong>{t.toolProvenance}</strong></p>
+                <p>{tool.provenance.summary}</p>
+                <p>{tool.provenance.organization}</p>
+                <code>{tool.provenance.source}</code>
+                <p>{tool.provenance.license}</p>
+              {/if}
+              {#if tool.license && !install}
+                <p><strong>{tool.license.name}</strong>: {tool.license.terms}</p>
+                <code>{tool.license.url}</code>
+              {/if}
+            </details>
+          {/if}
+        </td>
+      </tr>
+    {/snippet}
+    {#if requested && !target}<p role="status">{t.toolNotListed(requested)}</p>{/if}
+    <div class="setup-tool-check"><ToolHealth tools={listed} /></div>
+    <section class="utility-section" aria-labelledby="tool-inventory-title">
+      <div class="utility-spread inventory-heading">
+        <div>
+          <h2 id="tool-inventory-title">{t.toolInventory}</h2>
+          {#if inventory.cliVersion}<p class="utility-caption">{t.cliVersion(inventory.cliVersion)}</p>{/if}
+        </div>
+        <label class="utility-actions">
+          <span>{t.toolFilter}</span>
+          <select bind:value={filter} disabled={!!active}>
+            <option value="all">{t.toolsAll}</option>
+            <option value="installed">{t.toolStatuses.installed}</option>
+            <option value="not-installed">{t.toolsNotInstalled}</option>
+          </select>
+        </label>
       </div>
-    </section>
-    <section class="utility-section">
-      <h2>{t.environmentLifecycle}</h2>
-      <p class="utility-caption">{t.environmentHelp}</p>
-      {#if lifecycle.length}
-        <ul class="sheet sheet-rows utility-list">
-          {#each lifecycle.filter(([name]) => name !== focusedLifecycle?.[0]) as [name, actions] (name)}
-            <li class="sheet-row">
-              {@render environment(name, actions, false)}
-            </li>
-          {/each}
-        </ul>
+      {#if required.length || groups.length}
+        <!-- svelte-ignore a11y_no_noninteractive_tabindex (Keyboard users can scroll the tool inventory.) -->
+        <div class="sheet table-scroll" tabindex="0" role="region" aria-labelledby="tool-inventory-title">
+          <table bind:this={table} class="data-table" aria-labelledby="tool-inventory-title">
+            <thead>
+              <tr>
+                <th scope="col">{t.toolName}</th>
+                <th scope="col">{t.toolStatus}</th>
+                <th scope="col">{t.toolVersion}</th>
+                <th scope="col">{t.toolActions}</th>
+              </tr>
+            </thead>
+            <tbody>
+              {#each required as tool (tool.name)}
+                {@render row(tool)}
+              {/each}
+            </tbody>
+            {#each groups as group (group.id)}
+              {@const members = group.tools.map(({ name }) => name)}
+              {@const shared = group.tools.length > 1 && !!group.environment}
+              {@const focusedInstall =
+                shared && group.tools.find((tool) => tool === target && tool.canInstall && matchesFilter(tool))}
+              <tbody class:shared-group={shared}>
+                {#if shared}
+                  <tr class="tool-group">
+                    <th scope="rowgroup" colspan="3">{t.toolGroup(group.environment ?? "")}</th>
+                    <td>
+                      {#if group.install && !focusedInstall}{@render action(
+                          group.install,
+                          "install",
+                          false,
+                          members
+                        )}{/if}
+                      {#if group.remove}{@render action(group.remove, "remove", false, members)}{/if}
+                    </td>
+                  </tr>
+                {/if}
+                {#each group.tools.filter(matchesFilter) as tool (tool.name)}
+                  {@render row(
+                    tool,
+                    shared ? (focusedInstall === tool ? tool : undefined) : group.install,
+                    shared ? undefined : group.remove
+                  )}
+                {/each}
+              </tbody>
+            {/each}
+          </table>
+        </div>
       {:else}
-        <p>{t.environmentEmpty}</p>
+        <p role="status">{t.toolsNoMatches}</p>
       {/if}
     </section>
-  {:else if current && !embedded}
-    <p role="alert">{t.checkFailures[current.status]}</p>
+  {:else if inventory}
+    <p role="alert">{t.checkFailures[inventory.status]}</p>
     <a href="#setup">{t.setupLink}</a>
   {/if}
   {#if docsAllowed}
@@ -246,34 +257,55 @@
 </div>
 
 <style>
-  table th:first-child {
-    width: 30%;
+  .inventory-heading {
+    margin-bottom: var(--sp-2);
   }
-  table td:nth-child(3) {
-    width: 32%;
+  .inventory-heading :is(h2, p) {
+    margin: 0;
+  }
+  .data-table {
+    table-layout: fixed;
+    min-width: 32rem;
+  }
+  thead th:nth-child(1) {
+    width: 27%;
+  }
+  thead th:nth-child(2) {
+    width: 21%;
+  }
+  thead th:nth-child(3) {
+    width: 16%;
   }
   .data-table :is(td, th) {
-    padding-block: 6px;
+    padding-block: var(--sp-2);
     vertical-align: top;
+    overflow-wrap: anywhere;
   }
-  .tool-name {
-    display: inline-block;
-    max-width: 100%;
+  .tool-group {
+    background: var(--c-surface-2);
   }
-  th small {
-    white-space: nowrap;
+  .shared-group th[scope="row"] {
+    padding-inline-start: var(--sp-6);
   }
-  table :is(code, td small) {
+  [data-requested] {
+    background: var(--c-surface-2);
+    outline: 1px solid var(--c-accent);
+    outline-offset: -1px;
+  }
+  .requested-label,
+  .tool-details code {
     display: block;
   }
-  table small,
-  table code {
+  .requested-label,
+  .tool-details :is(p, code) {
     color: var(--c-text-2);
     font-weight: 400;
   }
-  table code {
+  .tool-details :is(p, code) {
+    margin: var(--sp-1) 0;
+  }
+  .tool-details code {
     font-size: var(--fs-xs);
-    overflow-wrap: anywhere;
   }
   summary {
     cursor: pointer;

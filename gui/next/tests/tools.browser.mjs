@@ -129,7 +129,7 @@ test("#2009: callers share one input, one batch confirmation, and distinct resul
   await matrix.getByRole("button", { name: "Check callers" }).click();
   const setup = matrix.getByRole("link", { name: /freebayes/i });
   await setup.waitFor();
-  assert.match(await setup.getAttribute("href"), /^#setup\?tool=freebayes&from=tools%2Fcall-variants/);
+  assert.match(await setup.getAttribute("href"), /^#settings\/tools\?tool=freebayes&from=tools%2Fcall-variants/);
   await matrix.getByText("This host has no compatible GPU.").waitFor();
   await matrix.getByText("This alignment is not from Nanopore.").waitFor();
   const review = matrix.getByRole("button", { name: "Review batch" });

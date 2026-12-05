@@ -104,7 +104,7 @@ export function recoveryLink(code?: string, repair?: string) {
   if (code === "reference_missing" || code === "reference_mismatch" || code === "vep_cache_missing") {
     return { href: "#references", label: message("next.settings.reviewReferences") };
   }
-  if (code === "missing_dependency") return { href: "#install", label: "Review analysis tools" };
+  if (code === "missing_dependency") return { href: "#settings/tools", label: message("next.settings.reviewTools") };
   const href = repair && toolHref(repair);
   if (href && (code === "index_missing" || code === "index_stale" || code === "index_mismatch")) {
     return { href, label: "Open index repair tool" };

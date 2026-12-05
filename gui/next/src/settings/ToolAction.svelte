@@ -9,6 +9,9 @@
     canDownload,
     busy,
     focused = false,
+    members,
+    working = false,
+    cancel,
     run,
   }: {
     tool: Tool;
@@ -16,11 +19,22 @@
     canDownload: boolean;
     busy: boolean;
     focused?: boolean;
+    members?: string[];
+    working?: boolean;
+    cancel: () => void;
     run: () => void;
   } = $props();
   let disclosure: HTMLDetailsElement;
   const install = $derived(action === "install");
-  const label = $derived(install ? t.installTool(tool.name) : t.removeTool(tool.name));
+  const label = $derived(
+    members && !focused
+      ? install
+        ? t.installEnvironment
+        : t.confirmRemove
+      : install
+        ? t.installTool(tool.name)
+        : t.removeTool(tool.name)
+  );
   const licensed = $derived(install && tool.licenseAcceptanceRequired);
   const source = $derived(downloadSource(tool));
 </script>
@@ -41,24 +55,34 @@
       {/if}
       {#if !canDownload}<p>{t.installOffline} <a href="#settings">{t.networkSettings}</a></p>{/if}
     {:else}
-      <p>{t.removeIncludes((tool.environmentTools ?? [tool.name]).join(", "))}</p>
+      {#if members}<p>{t.removeEnvironmentTools((tool.environmentTools ?? members).join(", "))}</p>
+      {:else}<p>{t.removeIncludes((tool.environmentTools ?? [tool.name]).join(", "))}</p>{/if}
     {/if}
+    {#if working}<p>{t.installRunning}</p>{/if}
     <div class="utility-actions">
-      <button
-        class="ui-button"
-        data-size="small"
-        type="button"
-        disabled={busy || (install && (!canDownload || !source || (!!licensed && !tool.license)))}
-        onclick={run}
-      >
-        {install ? (licensed ? t.acceptInstall : t.confirmInstall) : t.confirmRemove}
-      </button>
+      {#if !working}
+        <button
+          class="ui-button"
+          data-size="small"
+          type="button"
+          disabled={busy || (install && (!canDownload || !source || (!!licensed && !tool.license)))}
+          onclick={run}
+        >
+          {install
+            ? licensed
+              ? t.acceptInstall
+              : t.confirmInstall
+            : tool.environment === "jartools"
+              ? label
+              : t.confirmRemove}
+        </button>
+      {/if}
       <button
         class="ui-button"
         data-size="small"
         data-kind="quiet"
         type="button"
-        onclick={() => (disclosure.open = false)}
+        onclick={working ? cancel : () => (disclosure.open = false)}
       >
         {t.cancel}
       </button>
@@ -68,7 +92,12 @@
 
 <style>
   summary {
+    color: var(--c-primary);
     cursor: pointer;
+    font-weight: 600;
+  }
+  summary:hover {
+    text-decoration: underline;
   }
   p {
     margin: 4px 0;

@@ -1,19 +1,22 @@
 import type { Tool } from "./api.ts";
 import { setupLabel } from "./setup-labels.ts";
 
-export function lifecycleActions(tools: Tool[]) {
-  const groups = new Map<string, { install?: Tool; remove?: Tool }>();
+export function inventoryGroups(tools: Tool[]) {
+  const groups = new Map<string, { id: string; environment?: string; tools: Tool[]; install?: Tool; remove?: Tool }>();
   for (const tool of tools) {
     const { name, environment, canInstall, canUninstall } = tool;
-    if (tool.group !== "optional" || !environment || (!canInstall && !canUninstall) || !/^[\w.-]+$/.test(name))
-      continue;
-    const key = environment === "jartools" ? name : environment;
-    const entry = groups.get(key) ?? {};
-    if (canInstall) entry.install ??= tool;
-    if (canUninstall) entry.remove ??= tool;
-    groups.set(key, entry);
+    if (tool.group !== "optional") continue;
+    const pixi = environment === "jartools" ? undefined : environment;
+    const id = pixi ? `pixi:${pixi}` : `tool:${name}`;
+    const group = groups.get(id) ?? { id, environment: pixi, tools: [] };
+    group.tools.push(tool);
+    if (environment && /^[\w.-]+$/.test(name)) {
+      if (canInstall) group.install ??= tool;
+      if (canUninstall) group.remove ??= tool;
+    }
+    groups.set(id, group);
   }
-  return [...groups];
+  return [...groups.values()];
 }
 
 export function downloadSource(tool: Tool) {

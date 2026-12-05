@@ -61,7 +61,7 @@
   import SettingsPage from "./settings/SettingsPage.svelte";
   import { useLanguage } from "./settings/language.svelte.ts";
   import ServerRecovery from "./settings/ServerRecovery.svelte";
-  import { dependencyLocation, dependencyRecheck } from "./settings/dependency-route.ts";
+  import * as toolSettingsRoutes from "./settings/dependency-route.ts";
   import { useUpdates } from "./settings/updates.svelte.ts";
   import { desktop, desktopToken, type DesktopSettings, type Theme } from "./settings/api.ts";
   import { settingsText } from "./settings/strings.ts";
@@ -80,8 +80,9 @@
   }
   let systemDark = $state(systemTheme.matches);
   let fragment = $state(location.hash.slice(1) || "library");
-  const dependencySetup = $derived(installed ? dependencyLocation(fragment) : undefined);
-  const route = $derived(dependencySetup?.from ?? (dependencySetup ? "setup" : fragment));
+  const dependency = $derived(installed ? toolSettingsRoutes.dependencyLocation(fragment) : undefined);
+  const toolSettings = $derived(!!dependency || toolSettingsRoutes.isToolSettingsRoute(fragment));
+  const route = $derived(dependency?.from ?? (toolSettings ? toolSettingsRoutes.toolSettingsRoute : fragment));
   let learnTraversal = $state(false);
   let people: Person[] = $state([]);
   let unassigned: GenomeFile[] = $state([]);
@@ -134,8 +135,8 @@
   const tools = $derived(route === "tools" || route.startsWith("tools/"));
   const guided = $derived(guidedRoute(route));
   const guidedPerson = $derived(people.find((person) => encodeURIComponent(person.id) === guided?.personId));
-  const settings = $derived(["settings", "setup", "install"].includes(route));
-  const bareSetup = $derived(!viewerEntry && (route === "setup" || !!dependencySetup));
+  const settings = $derived(["settings", "setup", toolSettingsRoutes.toolSettingsRoute].includes(route));
+  const bareSetup = $derived(!viewerEntry && route === "setup");
   const serverFailed = $derived.by(() => installed && (loadState === "error" || loadState === "unavailable"));
   const canEdit = $derived.by(() => libraryEdits && loadState === "ready" && Boolean(version));
   const adding = $derived(libraryEdits && (route === "add" || route.startsWith("add/")));
@@ -273,7 +274,7 @@
   const back = $derived.by(() => {
     if (viewerEntry) return { label: viewerReturnLabel(viewerEntry, selection?.name), href: "" };
     if (jobId) return { label: text.jobs, href: "#jobs" };
-    if (statesRoute || route === "install") return { label: text.settings, href: "#settings" };
+    if (statesRoute || toolSettings) return { label: text.settings, href: "#settings" };
     if (learn && learn.page !== "index") return { label: text.learn, href: learnHref() };
     const parent = adding
       ? people.find((person) => person.id === initialPerson)
@@ -420,8 +421,8 @@
     const title =
       route === "setup"
         ? settingsText.setup
-        : route === "install"
-          ? settingsText.tools
+        : toolSettings
+          ? settingsText.analysisTools
           : settings
             ? text.settings
             : examples
@@ -613,13 +614,13 @@
       fixes = undefined;
       learnTraversal = traversedLearnHash === location.hash;
       traversedLearnHash = undefined;
-      const returning = dependencySetup?.from === location.hash.slice(1);
+      const returning = dependency?.from === location.hash.slice(1);
       fragment = location.hash.slice(1) || "library";
       if (!learnLocation(route))
         void tick().then(() => {
           main.focus({ preventScroll: true });
           main.scrollTop = route === "library" ? libraryScroll : 0;
-          if (returning) window.dispatchEvent(new Event(dependencyRecheck));
+          if (returning) window.dispatchEvent(new Event(toolSettingsRoutes.dependencyRecheck));
         });
     };
     fragment = location.hash.slice(1) || "library";
@@ -651,7 +652,7 @@
   });
 </script>
 
-{#snippet settingsPage(path: string, returnTo?: string)}
+{#snippet settingsPage(path: string)}
   <SettingsPage
     route={path}
     {demo}
@@ -662,8 +663,8 @@
     {theme}
     {saveTheme}
     {showAbout}
-    requested={dependencySetup?.tool}
-    {returnTo}
+    requested={dependency?.tool}
+    returnTo={dependency?.from && `#${dependency.from}`}
     recovered={afterSetup}
     canAdd={canEdit}
     hasAlignment={files.some((file) => ["BAM", "CRAM"].includes(file.tag.toUpperCase()))}
@@ -686,9 +687,9 @@
       people={orderedPeople}
       route={viewerEntry ? "viewer" : route}
       selection={viewerEntry ? null : (selection?.id ?? null)}
-      {settings}
+      settings={settings || toolSettings}
       {references}
-      {tools}
+      tools={tools && !toolSettings}
       jobsRoute={!viewerEntry && jobsRoute}
       activeJobs={rail.count}
       attentionJobs={rail.attention}
@@ -728,12 +729,10 @@
         />
       </div>
     {/if}
-    {#if dependencySetup?.from}
-      <div class="page" data-width="narrow">
-        {@render settingsPage("setup", `#${dependencySetup.from}`)}
-      </div>
+    {#if dependency?.from}
+      <div class="page" data-width="narrow">{@render settingsPage(toolSettingsRoutes.toolSettingsRoute)}</div>
     {/if}
-    <div class="page" data-width={pageWidth} hidden={!!viewerEntry || !!dependencySetup?.from}>
+    <div class="page" data-width={pageWidth} hidden={!!viewerEntry || !!dependency?.from}>
       {#if updates.failed}<p role="alert">{text.updateFailed}</p>{/if}
       {#if serverFailed && !settings && !learning && !access && (tools || guided || convert || references || jobsRoute)}
         <ServerRecovery retry={() => void load()} />

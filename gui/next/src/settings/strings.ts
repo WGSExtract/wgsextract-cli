@@ -102,14 +102,14 @@ export const settingsText = {
   get analysisTools() {
     return message("next.settings.analysisTools");
   },
-  get tools() {
-    return message("next.settings.tools");
-  },
   get toolsHelp() {
     return message("next.settings.toolsHelp");
   },
   get reviewTools() {
     return message("next.settings.reviewTools");
+  },
+  get manageOptionalTools() {
+    return message("next.settings.manageOptionalTools");
   },
   get checkTools() {
     return message("next.settings.checkTools");
@@ -163,36 +163,36 @@ export const settingsText = {
   get toolStatus() {
     return message("next.settings.toolStatus");
   },
-  get toolDetails() {
-    return message("next.settings.toolDetails");
-  },
   get toolDiagnostic() {
     return message("next.settings.toolDiagnostic");
   },
-  get toolEnvironment() {
-    return message("next.settings.toolEnvironment");
+  get toolVersion() {
+    return message("next.settings.toolVersion");
   },
-  get managedArtifacts() {
-    return message("next.settings.managedArtifacts");
+  get toolActions() {
+    return message("next.settings.toolActions");
   },
   get toolVersionUnknown() {
     return message("next.settings.toolVersionUnknown");
   },
-  get toolMissing() {
-    return message("next.settings.toolMissing");
+  toolGroup: (name: string) => message("next.settings.toolGroup", { name }),
+  get toolFilter() {
+    return message("next.settings.toolFilter");
   },
-  get environmentLifecycle() {
-    return message("next.settings.environmentLifecycle");
+  get toolsAll() {
+    return message("next.settings.toolsAll");
   },
-  get environmentHelp() {
-    return label(
-      "environmentHelp",
-      "Only install tools you need. Removing a shared environment removes all the tools it provides."
-    );
+  get toolsNotInstalled() {
+    return message("next.settings.toolsNotInstalled");
   },
-  get environmentEmpty() {
-    return message("next.settings.environmentEmpty");
+  get toolsNoMatches() {
+    return message("next.settings.toolsNoMatches");
   },
+  toolNotListed: (name: string) => message("next.settings.toolNotListed", { name }),
+  get installEnvironment() {
+    return message("next.settings.installEnvironment");
+  },
+  removeEnvironmentTools: (tools: string) => message("next.settings.removeEnvironmentTools", { tools }),
   reviewToolLicense: (name: string) => message("next.settings.reviewToolLicense", { name }),
   get readToolLicense() {
     return message("next.settings.readToolLicense");

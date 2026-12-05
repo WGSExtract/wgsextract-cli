@@ -156,13 +156,10 @@ test("#2009: core setup is explicit, cancellable and repairs a failed startup", 
   assert.equal(setupRequests[1].setupRevision, 4);
   const continueLink = page.getByRole("link", { name: "Continue to Library" });
   const addLink = page.getByRole("link", { name: "Add your first genome" });
-  const diagnostics = page.getByText("Diagnostics", { exact: true });
-  await diagnostics.waitFor();
   for (const action of [continueLink, addLink]) {
     await action.waitFor();
     const bounds = await action.boundingBox();
     assert.ok(bounds.y >= 0 && bounds.y + bounds.height <= 900, "Setup exit is visible without scrolling");
-    assert.ok(bounds.y < (await diagnostics.boundingBox()).y, "Setup exit precedes tool diagnostics");
   }
   assert.equal(await page.getByRole("table", { name: "Mandatory and optional tools" }).isVisible(), false);
   await page.getByText("Desktop runtime and core tools", { exact: true }).click();
@@ -248,20 +245,23 @@ test(
     await input.fill("/fixture/sample.pod5");
     await page.getByRole("status").filter({ hasText: "Blocked" }).waitFor();
     await page.getByRole("link", { name: "Set up dorado" }).click();
-    const dorado = page.getByRole("region", { name: "Set up dorado" });
+    assert.match(new URL(page.url()).hash, /^#settings\/tools\?tool=dorado&from=tools%2Fbasecall/);
+    await page.getByRole("heading", { name: "Analysis tools", exact: true }).waitFor();
+    const dorado = page.getByRole("row", { name: /^dorado/ });
+    assert.equal(await input.isVisible(), false);
     await dorado.getByText("Oxford Nanopore Technologies (cdn.oxfordnanoportal.com)", { exact: false }).waitFor();
     await dorado.getByText("Research use only", { exact: false }).waitFor();
     assert.deepEqual(actions, []);
     await dorado.getByRole("button", { name: "Accept license and install" }).click();
-    await dorado.getByText("Remove dorado", { exact: true }).waitFor();
+    await dorado.getByText("Remove dorado", { exact: true }).filter({ visible: true }).waitFor();
     assert.equal(actions[0].allowDownload, true);
     assert.equal(actions[0].licenseURL, license.url);
     await page.getByRole("link", { name: "Back to your task" }).click();
     await page.getByText("Preflight checks passed.").waitFor();
     assert.equal(await input.inputValue(), "/fixture/sample.pod5");
-    await page.goto(`${url}/next/#install`);
-    await page.getByText("Remove dorado", { exact: true }).click();
-    await page.getByRole("button", { name: "Remove environment" }).click();
+    await page.goto(`${url}/next/#settings/tools`);
+    await dorado.getByText("Remove dorado", { exact: true }).filter({ visible: true }).click();
+    await dorado.getByRole("button", { name: "Remove dorado" }).click();
     await page.getByText("Review license for dorado").waitFor();
     assert.deepEqual(
       actions.map(({ action }) => action),
@@ -332,8 +332,44 @@ test("#2009: an up-to-date version is shown in About, not the rail", async (t) =
   assert.equal(await rail.getByText("1.0.0", { exact: true }).count(), 0);
 });
 
-test("#2009: Setup opens the requested tool in a shared Pixi environment", { timeout: 45_000 }, async (t) => {
+test("#2009: Settings shows tool health without waiting for the offline check", { timeout: 45_000 }, async (t) => {
+  const { page, url } = await setupBrowser(t, { mode: "off", consent: "deferred", allowUpdateChecks: false });
+  const release = Promise.withResolvers();
+  t.after(() => release.resolve());
+  await page.route("**/api/next/tools", async (route) => {
+    await release.promise;
+    return route.fulfill({
+      json: {
+        status: "ok",
+        tools: [
+          { name: "samtools", group: "mandatory", status: "installed", version: "1.21" },
+          { name: "sniffles", group: "optional", status: "missing" },
+        ],
+      },
+    });
+  });
+  await page.goto(`${url}/next/#settings`);
+  const tools = page.getByRole("region", { name: "Analysis tools" });
+  await tools.getByText("Tools haven’t been checked yet.").waitFor();
+  await tools.getByRole("button", { name: "Check installed tools" }).click();
+  await tools.getByRole("status").getByText("Checking installed tools…").waitFor();
+  await page.getByRole("heading", { name: "Display" }).waitFor();
+  release.resolve();
+  await tools.getByRole("status").getByText("1 of 1 required tools found.").waitFor();
+  await tools.getByText("0 of 1 optional tools found.").waitFor();
+  await tools.getByRole("button", { name: "Check again" }).waitFor();
+  await tools.getByRole("link", { name: "Manage tools" }).click();
+  assert.equal(new URL(page.url()).hash, "#settings/tools");
+  await page.getByRole("table", { name: "Mandatory and optional tools" }).waitFor();
+  const sidebar = page.getByRole("navigation", { name: "WGS Extract" });
+  assert.equal(await sidebar.getByRole("link", { name: "Settings" }).getAttribute("aria-current"), "page");
+  await page.getByRole("banner").getByRole("link", { name: "Settings" }).click();
+  await page.getByRole("heading", { name: "Settings", exact: true }).waitFor();
+});
+
+test("#2009: Analysis tools focuses the requested row in a shared Pixi environment", { timeout: 45_000 }, async (t) => {
   const { page, url } = await setupBrowser(t, { mode: "full", consent: "accepted", allowUpdateChecks: false });
+  let installed = false;
   await page.route("**/api/next/tools", (route) =>
     route.fulfill({
       json: {
@@ -341,35 +377,42 @@ test("#2009: Setup opens the requested tool in a shared Pixi environment", { tim
         tools: ["pbsv", "sniffles"].map((name) => ({
           name,
           group: "optional",
-          status: "missing",
+          status: installed ? "installed" : "missing",
           environment: "pacbio",
-          canInstall: true,
+          canInstall: !installed,
+          canUninstall: installed,
         })),
       },
     })
   );
   const received = [];
   await page.route("**/api/next/setup/tool/stream", (route) => {
-    received.push(route.request().postDataJSON().tool);
+    const { tool, action } = route.request().postDataJSON();
+    received.push({ tool, action });
+    installed = action === "install";
     return setupStream(route, { type: "complete", result: { exitCode: 0 } });
   });
-  await page.goto(`${url}/next/#setup?tool=sniffles`);
-  const target = page.getByRole("region", { name: "Set up sniffles" });
-  await target.getByText("Install sniffles", { exact: true }).waitFor();
+  await page.goto(`${url}/next/#settings/tools?tool=sniffles`);
+  const inventory = page.getByRole("table", { name: "Mandatory and optional tools" });
+  const target = inventory.getByRole("row", { name: /^sniffles/ });
+  await target.getByText("Set up sniffles", { exact: true }).waitFor();
   await target.getByText("locked pacbio Pixi environment", { exact: false }).waitFor();
-  const continueLink = page.getByRole("link", { name: /Add your first genome|Continue to|Library/ }).first();
-  assert.equal(
-    await target.evaluate(
-      (section, next) => Boolean(section.compareDocumentPosition(next) & section.DOCUMENT_POSITION_FOLLOWING),
-      await continueLink.elementHandle()
-    ),
-    true,
-    "the requested tool appears in the Analysis tools step, before the Continue actions"
-  );
+  assert.equal(await target.evaluate((row) => row === document.activeElement), true);
   assert.deepEqual(received, []);
   await target.getByRole("button", { name: "Download and install" }).click();
-  await page.getByText("Tool changes complete.", { exact: false }).waitFor();
-  assert.deepEqual(received, ["sniffles"]);
+  await target.getByRole("cell", { name: "Installed", exact: true }).waitFor();
+  assert.deepEqual(received, [{ tool: "sniffles", action: "install" }]);
+  const environment = inventory.getByRole("row", { name: /pacbio environment/ });
+  await environment.getByText("Remove environment", { exact: true }).filter({ visible: true }).click();
+  await environment.getByText(/removes every tool it provides: pbsv, sniffles/).waitFor();
+  await environment.getByRole("button", { name: "Remove environment" }).click();
+  await target.getByRole("cell", { name: "Missing", exact: true }).waitFor();
+  await page.getByRole("combobox", { name: "Show tools" }).selectOption({ label: "Installed" });
+  await page.getByText("No tools match this filter.").waitFor();
+  assert.deepEqual(
+    received.map(({ action }) => action),
+    ["install", "remove"]
+  );
 });
 
 test("#2083: Storage saves the cache policy and removes only idle working copies", { timeout: 45_000 }, async (t) => {
@@ -712,6 +755,7 @@ test("installation help asks the desktop again before opening a public URL", { t
     return route.fulfill({ status: 403 });
   });
   await page.goto(`${url}/next/#install`);
+  await page.getByRole("heading", { name: "Analysis tools", exact: true }).waitFor();
   await page.getByRole("button", { name: "Tool installation instructions" }).click();
   await page.getByRole("status").filter({ hasText: "Public links are blocked" }).waitFor();
 });
@@ -867,31 +911,24 @@ test("first-run Next setup stays offline and job settings require Save", { timeo
   await summary.getByText("0 of 4 optional tools found.").waitFor();
   await summary.getByText(/bcftools/).waitFor();
   assert.deepEqual(calls, ["/api/next/settings", "/api/network-settings", "/api/next/tools"]);
-  const diagnostics = page.getByText("Diagnostics", { exact: true });
   const toolTable = page.getByRole("table", { name: "Mandatory and optional tools" });
-  assert.equal(await toolTable.isVisible(), false);
-  await diagnostics.click();
-  await toolTable.getByText("1.21", { exact: true }).click();
-  await toolTable.getByText("~/bin/samtools", { exact: true }).waitFor();
-  const blocked = toolTable.getByRole("row", { name: /^bcftools/ });
-  await blocked.getByText("Details", { exact: true }).click();
-  await blocked.getByText("Could not load the shared library.").waitFor();
-  await diagnostics.click();
-  await toolTable.waitFor({ state: "hidden" });
+  assert.equal(await toolTable.count(), 0);
   await page.emulateMedia({ colorScheme: "dark" });
   await page.screenshot({ path: `${output}/setup-dark.png` });
-  await page.getByRole("link", { name: "Tools on this computer" }).click();
+  await page.getByRole("link", { name: "Manage optional tools in Settings" }).click();
   const inventory = page.getByRole("table", { name: "Mandatory and optional tools" });
   const samtools = inventory
     .getByRole("row")
-    .filter({ has: page.getByRole("rowheader", { name: "samtools · Mandatory", exact: true }) });
+    .filter({ has: page.getByRole("rowheader", { name: "samtools Mandatory", exact: true }) });
   assert.match(await samtools.innerText(), /Installed.*1\.21/s);
-  await samtools.getByText("1.21", { exact: true }).click();
+  await samtools.getByText("Details", { exact: true }).click();
   await samtools.getByText("~/bin/samtools", { exact: true }).waitFor();
+  const blocked = inventory.getByRole("row", { name: /^bcftools/ });
+  await blocked.getByText("Details", { exact: true }).click();
+  await blocked.getByText("Could not load the shared library.").waitFor();
   await inventory.getByRole("row", { name: /^vep/ }).getByText("Missing", { exact: true }).waitFor();
   await inventory.getByText("Unavailable on this platform", { exact: true }).waitFor();
-  await page.getByRole("heading", { name: "Environment lifecycle" }).waitFor();
-  await page.getByText("Install vep", { exact: true }).waitFor();
+  await inventory.getByRole("row", { name: /^vep/ }).getByText("Install vep", { exact: true }).waitFor();
   const licensed = page.getByRole("button", { name: "Accept license and install" });
   assert.equal(await licensed.isVisible(), false);
   await page.getByText("Review license for dorado", { exact: true }).click();
