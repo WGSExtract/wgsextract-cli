@@ -1,0 +1,357 @@
+"""Estimate macOS demand before GitHub exposes the routed jobs."""
+
+from __future__ import annotations
+
+import re
+import subprocess
+from collections.abc import Callable
+from dataclasses import dataclass
+from fnmatch import fnmatchcase
+from pathlib import Path
+from typing import Any
+
+from scripts.ci_certifications import certifications
+from scripts.ci_changes import routes
+from scripts.ci_select_tests import os_selection, ready_test_selection, select_tests
+from scripts.ci_test_shards import LANES
+
+AREA = "pr_ci.yml"
+RELEASE = "release.yml"
+AREA_SHARDS = LANES["macos"].max_jobs
+MAC_JOB_STATES = {"queued", "in_progress", "pending", "requested", "waiting"}
+WORKFLOW_DIR = Path(__file__).resolve().parents[1] / ".github" / "workflows"
+MAC_LABEL = re.compile(r"\bmacos-[a-zA-Z0-9][\w-]*")
+LOCAL_CALL = re.compile(
+    r"""\buses['"]?\s*:\s*['"]?\./\.github/workflows/([\w.-]+\.ya?ml)"""
+)
+PENDING_MAC_EXCLUSIONS = {
+    "os_tests.yml": "Reusable-only; the caller supplies and budgets the runner.",
+}
+
+# Keep these filters aligned with the standalone workflows' ready_for_review
+# triggers. The area router doesn't run or certify these jobs.
+READY_MAC = {
+    "gui-ci.yml": (
+        1,
+        (
+            "gui/**",
+            "scripts/gen_server_openapi.py",
+            "scripts/installlab/gui/wgsextract-plan.json",
+            "src/wgsextract_cli/server/http_api.py",
+            "src/wgsextract_cli/server/transport*.py",
+            "src/wgsextract_cli/core/output_schema.py",
+            ".github/workflows/gui-*.yml",
+            ".github/actions/**",
+        ),
+        ("gui/mockups/**", "gui/site_src/**", "gui/site/**"),
+    ),
+    "gui-dev-setup.yml": (
+        1,
+        (
+            "gui/**",
+            ".github/workflows/gui-dev-setup.yml",
+            ".github/actions/apt-install/**",
+        ),
+        ("gui/mockups/**", "gui/site_src/**", "gui/site/**", "gui/scripts/*site*.py"),
+    ),
+    "gui-rust.yml": (
+        1,
+        (
+            "gui/app/web/packagers/tauri/**",
+            "gui/tools/tasks.py",
+            ".github/workflows/gui-rust.yml",
+            ".github/actions/setup-gui/**",
+            ".github/actions/rust-cache/**",
+            ".github/actions/apt-install/**",
+            ".github/actions/download-cache/**",
+        ),
+        (),
+    ),
+    "dev_setup.yml": (
+        1,
+        (
+            "scripts/dev_setup.sh",
+            "scripts/dev_setup.ps1",
+            "scripts/bootstrap_windows_prereqs.ps1",
+            "justfile",
+            "pixi.toml",
+            "pixi.lock",
+            ".pre-commit-config.yaml",
+            ".github/workflows/dev_setup.yml",
+        ),
+        (),
+    ),
+    "glimpse2.yml": (
+        1,
+        (
+            "packaging/glimpse2/**",
+            "packaging/glimpse2-arm64/**",
+            "packaging/windows/**",
+            "tests/fixtures/imputation_hg002/**",
+            "tests/test_imputation.py",
+            ".github/workflows/glimpse2.yml",
+            ".github/actions/setup-pixi/**",
+            ".github/actions/compiler-cache/**",
+            ".github/actions/apt-install/**",
+        ),
+        (),
+    ),
+    **{
+        f"{name}.yml": (
+            slots,
+            (
+                f"packaging/{recipe}/**",
+                f".github/workflows/{name}.yml",
+                ".github/actions/setup-pixi/**",
+            ),
+            (),
+        )
+        for name, recipe, slots in (
+            ("fastvep", "fastvep", 2),
+            ("vep_rs", "vep-rs", 2),
+            ("mimalloc", "mimalloc", 1),
+        )
+    },
+}
+
+
+def workflow_name(run: dict[str, Any]) -> str:
+    return str(run.get("path", "")).split("@", 1)[0].rsplit("/", 1)[-1]
+
+
+def mac_job(job: dict[str, Any]) -> bool:
+    return any(label.startswith("macos-") for label in job.get("labels") or ())
+
+
+@dataclass(frozen=True)
+class WorkflowInventory:
+    known: frozenset[str]
+    mac_capable: frozenset[str]
+
+    def needs_fallback(self, name: str) -> bool:
+        return name not in PENDING_MAC_EXCLUSIONS and (
+            name in self.mac_capable or name not in self.known
+        )
+
+
+def workflow_inventory(directory: Path = WORKFLOW_DIR) -> WorkflowInventory:
+    """Find possible Mac workflows without requiring a YAML package at admission."""
+    calls: dict[str, set[str]] = {}
+    mac_capable: set[str] = set()
+    for path in (*directory.glob("*.yml"), *directory.glob("*.yaml")):
+        text = path.read_text(encoding="utf-8")
+        # A dispatch input, matrix or reusable-workflow argument can supply
+        # runs-on. Treat any mention outside full-line comments as a hint.
+        source = "\n".join(
+            line for line in text.splitlines() if not line.lstrip().startswith("#")
+        )
+        calls[path.name] = set(LOCAL_CALL.findall(source))
+        if MAC_LABEL.search(source):
+            mac_capable.add(path.name)
+    while True:
+        expanded = mac_capable | {
+            name
+            for name, callees in calls.items()
+            if any(callee in mac_capable or callee not in calls for callee in callees)
+        }
+        if expanded == mac_capable:
+            return WorkflowInventory(frozenset(calls), frozenset(expanded))
+        mac_capable = expanded
+
+
+def could_move(files: list[dict[str, Any]]) -> bool:
+    def source(path: str) -> bool:
+        return path.startswith("src/wgsextract_cli/") and path.endswith(".py")
+
+    return any(
+        file["status"] == "renamed"
+        and source(file["previous_filename"])
+        and source(file["filename"])
+        and file.get("changes", 0) == 0
+        for file in files
+    ) or all(
+        any(file["status"] == status and source(file["filename"]) for file in files)
+        for status in ("removed", "added")
+    )
+
+
+def forecast(
+    repository: str,
+    pull: dict[str, Any],
+    api: Callable[[str], Any],
+    *,
+    check_certificate: bool,
+) -> dict[str, int]:
+    """Use the exact base/head diff and the same selector and trust rules as ready CI."""
+    unknown = {AREA: AREA_SHARDS, **{name: spec[0] for name, spec in READY_MAC.items()}}
+    try:
+        base, head = pull["base"]["sha"], pull["head"]["sha"]
+        diff = api(f"repos/{repository}/compare/{base}...{head}?per_page=1")
+        files = diff["files"]
+        # GitHub caps compare at 300 files, including on its first page.
+        if len(files) >= 300:
+            return unknown
+        paths = sorted(
+            {
+                path
+                for file in files
+                for path in (file["filename"], file.get("previous_filename"))
+                if path
+            }
+        )
+        result = {
+            name: slots
+            for name, (slots, includes, excludes) in READY_MAC.items()
+            if pull["base"].get("ref") == "main"
+            and any(
+                not path.endswith(".md")
+                and any(fnmatchcase(path, pattern) for pattern in includes)
+                and not any(fnmatchcase(path, pattern) for pattern in excludes)
+                for path in paths
+            )
+        }
+        cli = routes(paths)["cli"]
+        tests = ready_test_selection(paths, select_tests(paths))
+        lanes = os_selection(paths, tests, cli=cli)
+        if could_move(files):
+            # Only the hosted merge tree can prove a pure move. Never assume
+            # its separate hosted import/collection guard is certified.
+            result[AREA] = AREA_SHARDS
+        elif lanes["macos"] and (
+            not check_certificate
+            or "macos-arm64"
+            not in certifications(repository, {"pull_request": pull}, api)
+        ):
+            result[AREA] = AREA_SHARDS if cli else 1
+        return result
+    except (subprocess.SubprocessError, OSError, ValueError, KeyError, TypeError):
+        return unknown
+
+
+@dataclass(frozen=True)
+class PendingRun:
+    run: dict[str, Any]
+    jobs: list[dict[str, Any]]
+    mac_jobs: list[dict[str, Any]]
+    area_jobs: Callable[[dict[str, Any]], int]
+    slots: int
+
+    def completed(self, name: str) -> bool:
+        return any(
+            job.get("name") == name and job.get("status") == "completed"
+            for job in self.jobs
+        )
+
+    def failed(self, name: str) -> bool:
+        return any(
+            job.get("name") == name
+            and job.get("status") == "completed"
+            and job.get("conclusion") != "success"
+            for job in self.jobs
+        )
+
+
+def unexpanded(count: int) -> Callable[[PendingRun], int]:
+    return lambda state: 0 if state.mac_jobs else count
+
+
+def pending_area(state: PendingRun) -> int:
+    if (
+        not str(state.run.get("display_title", "")).endswith("/ ready")
+        or state.mac_jobs
+        or state.completed("macos")
+        or state.failed("changes")
+        or any(job.get("name") == "Ready PR area checks" for job in state.jobs)
+    ):
+        return 0
+    return state.area_jobs(state.run)
+
+
+def pending_aligner(state: PendingRun) -> int:
+    if state.failed("plan") or any(
+        job.get("name", "").startswith("bench ") or job.get("name") == "bench"
+        for job in state.jobs
+    ):
+        return 0
+    # REST run records don't include the runner, tier or max-parallel inputs.
+    # Budget the pool until the bench matrix (not just the build) is listed.
+    return state.slots
+
+
+def pending_install_lab(state: PendingRun) -> int:
+    direct = int(not any(job.get("name") == "macos" for job in state.jobs))
+    if state.failed("app-source") or any(
+        job.get("name", "").startswith("macos-app") for job in state.jobs
+    ):
+        return direct
+    # Until app-build resolves, the ARM64 installer is still possible.
+    installer = not state.completed("app-build") and not any(
+        job.get("name", "").startswith("app-build / ") for job in state.mac_jobs
+    )
+    return direct + int(installer) + 2
+
+
+def pending_cli_smoke(state: PendingRun) -> int:
+    # The workflow exposes skip-macos in its run-name, even before jobs exist.
+    if (
+        state.run.get("display_title")
+        == "CLI package and benchmark smoke (Linux and Windows)"
+    ):
+        return 0
+    return int(not state.mac_jobs)
+
+
+def pending_glimpse2(state: PendingRun) -> int:
+    return int(not state.mac_jobs and not state.completed("build-arm64"))
+
+
+PENDING_MAC = {
+    **{workflow: unexpanded(slots) for workflow, (slots, _, _) in READY_MAC.items()},
+    AREA: pending_area,
+    "aligner_bench.yml": pending_aligner,
+    "cli_smoke.yml": pending_cli_smoke,
+    "glimpse2.yml": pending_glimpse2,
+    "gui-distribution.yml": unexpanded(2),
+    "install_lab.yml": pending_install_lab,
+    "macos_aligners.yml": unexpanded(1),
+    "macos_ci.yml": unexpanded(AREA_SHARDS),
+    "macos_clair3.yml": unexpanded(1),
+    "macos_deepvariant.yml": unexpanded(1),
+}
+
+
+def may_have_pending_mac(run: dict[str, Any], inventory: WorkflowInventory) -> bool:
+    name = workflow_name(run)
+    return name in PENDING_MAC or name == RELEASE or inventory.needs_fallback(name)
+
+
+def pending_jobs(state: PendingRun, inventory: WorkflowInventory) -> int:
+    name = workflow_name(state.run)
+    rule = PENDING_MAC.get(name)
+    if rule is None:
+        return int(
+            name != RELEASE and not state.mac_jobs and inventory.needs_fallback(name)
+        )
+    event = state.run.get("event")
+    if event == "pull_request":
+        if name != AREA and name not in READY_MAC:
+            return 0
+    elif event not in {"workflow_dispatch", "schedule"}:
+        return 0
+    return rule(state)
+
+
+def release_has_pending_mac(run: dict[str, Any], jobs: list[dict[str, Any]]) -> bool:
+    if workflow_name(run) != RELEASE:
+        return False
+    # Release dispatches several separate Mac-using child runs sequentially.
+    # Reserve the gap between them as well, without changing any release gate.
+    return not any(
+        job.get("status") == "completed"
+        and (
+            job.get("name") == "preflight"
+            or job.get("name") in {"resolve", "verify"}
+            and job.get("conclusion") != "success"
+        )
+        for job in jobs
+    )

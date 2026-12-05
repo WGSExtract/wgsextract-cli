@@ -16,9 +16,11 @@ import gzip
 import itertools
 import logging
 import os
+import shutil
 from collections import Counter
 from collections.abc import Iterable, Iterator, Mapping, Sequence
 from dataclasses import dataclass
+from datetime import date
 from pathlib import Path
 from typing import TextIO
 
@@ -81,6 +83,7 @@ def chr_to_int(chrom: str | int) -> int:
 
 # GRCh37's chrX pseudoautosomal regions, diploid in men too.
 _X_PARS_GRCH37 = ((60001, 2699520), (154931044, 155260560))
+_RCRS_LENGTH = 16569
 _PACKAGED_TEMPLATES = (
     Path(__file__).resolve().parents[2] / "assets" / "microarray" / "raw_file_templates"
 )
@@ -298,13 +301,20 @@ def template_rows(format_name: str, path: str) -> Iterator[tuple[str, str, str]]
 
 
 def lift_to_grch37(
-    lifter: LiftOver, chrom: str, pos: str
+    lifter: LiftOver, chrom: str, pos: str, build: str | None = None
 ) -> tuple[str, str, bool] | None:
     """An NCBI36 or GRCh38 template position on GRCh37 (vendor chromosome
     naming), and whether it lies in a region inverted between the builds; None
-    unless the chain places it exactly once on a primary chromosome."""
+    unless the chain places it exactly once on a primary chromosome.
+
+    A GRCh38 template's MT keeps its position: GRCh37's MT and GRCh38's chrM
+    are both the rCRS, while the UCSC chain maps onto hg19's Yoruba chrM."""
     if not pos.isdigit():
         return None
+    if build == "GRCh38" and _chrom_for_liftover(chrom) == "chrM":
+        if not 1 <= int(pos) <= _RCRS_LENGTH:
+            return None
+        return _chrom_from_liftover("chrM"), pos, False
     hit = sole_placement(
         lifter.convert_coordinate(_chrom_for_liftover(chrom), int(pos) - 1)
     )
@@ -483,6 +493,8 @@ class VendorOutputProfile:
     no_call: str = "--"
     indel_encoding: str = "unknown"
     normalize_mt: bool = False
+    # A man's X is one letter in the PARs too (male kits' X has no hets there).
+    haploid_x_pars: bool = False
 
 
 @functools.cache
@@ -513,7 +525,7 @@ def vendor_output_profile(format_name: str) -> VendorOutputProfile:
         # Genera writes MT and Y calls as one letter, but X as two.
         return VendorOutputProfile(layout="csv", haploid_style="single_ymt")
     if format_name == "SelfDecode_V1":
-        return VendorOutputProfile(haploid_style="single")
+        return VendorOutputProfile(haploid_style="single", haploid_x_pars=True)
     return VendorOutputProfile()
 
 
@@ -600,6 +612,34 @@ def is_autosome(chrom: str) -> bool:
     return key.isdigit() and 1 <= int(key) <= 22
 
 
+_HEAD_FIELDS = ("{snps}", "{sex}", "{date}")
+_MONTHS = (
+    "January",
+    "February",
+    "March",
+    "April",
+    "May",
+    "June",
+    "July",
+    "August",
+    "September",
+    "October",
+    "November",
+    "December",
+)
+
+
+def _fill_head(head: str, rows: int, male: bool, today: date | None = None) -> str:
+    """A head template with the kit's marker count, sex and date filled in, as
+    SelfDecode writes them ("SNPs: 686779", "Sex: M", "July 14, 2023")."""
+    day = today or date.today()
+    return (
+        head.replace("{snps}", str(rows))
+        .replace("{sex}", "M" if male else "F")
+        .replace("{date}", f"{_MONTHS[day.month - 1]} {day.day}, {day.year}")
+    )
+
+
 def _kit_is_male(calls: dict[tuple[str, str], str]) -> bool:
     """Whether the kit's chrX outside the PARs is (nearly) all homozygous, as a
     man's haploid X is; a woman's has thousands of heterozygous chip markers."""
@@ -611,11 +651,14 @@ def _kit_is_male(calls: dict[tuple[str, str], str]) -> bool:
     return x.called >= 100 and x.het < 0.05 * x.called
 
 
-def _haploid_letter(genotype: str, chrom: str, pos: str, male: bool) -> str:
+def _haploid_letter(
+    genotype: str, chrom: str, pos: str, male: bool, x_pars: bool = False
+) -> str:
     """23andMe writes a haploid call as one letter: MT, Y, and a man's X
-    outside the PARs (male is False for vendors writing X with two)."""
+    outside the PARs (male is False for vendors writing X with two); x_pars
+    for vendors writing his whole X so, as SelfDecode does."""
     haploid = chrom in ("MT", "M", "Y") or (
-        chrom == "X" and male and not _in_x_par(pos)
+        chrom == "X" and male and (x_pars or not _in_x_par(pos))
     )
     if haploid and len(genotype) == 2 and genotype[0] == genotype[1] != "-":
         return genotype[0]
@@ -671,6 +714,8 @@ def convert_to_vendor_format(
         )
     called_variants: dict[tuple[str, str], str] = {}
     called_by_rsid: dict[str, str] = {}
+    # The kit's X calls tell its sex, whichever way markers are matched.
+    x_calls: dict[tuple[str, str], str] = {}
     check_rsids = bool(identity and identity.resolve_rsids)
     identity_counts: Counter[str] = Counter()
     with open(combined_kit_txt, encoding="utf-8") as f:
@@ -688,6 +733,8 @@ def convert_to_vendor_format(
                         ] += 1
                         continue
                     canonical_id = source_identity.current
+                if parts[1] == "X":
+                    x_calls[parts[1], parts[2]] = parts[3]
                 if match_rsid:
                     previous = called_by_rsid.get(canonical_id)
                     if check_rsids and previous is not None and previous != parts[3]:
@@ -703,10 +750,9 @@ def convert_to_vendor_format(
                         identity_counts["conflicting_source_rows"] += 1
                     else:
                         called_variants[source_key] = parts[3]
-    haploid_style = vendor_output_profile(format_name).haploid_style
+    profile = vendor_output_profile(format_name)
+    haploid_style = profile.haploid_style
     single_letter_haploid = haploid_style != "doubled"
-    # A man's X counts as haploid only for the vendors writing it as one letter.
-    male = haploid_style == "single" and _kit_is_male(called_variants)
 
     templates_root, body_templates = _resolve_templates_for_format(
         templates_dir, format_name, fmt_info
@@ -716,12 +762,19 @@ def convert_to_vendor_format(
     head = head_template.read_bytes().decode() if head_template.exists() else ""
     # The body's line endings follow the head's (CRLF for 23andMe and AncestryDNA).
     eol = "\r\n" if head.endswith("\r\n") else "\n"
+    # A head naming the kit's marker count, sex or date is written after the body.
+    head_fields = any(field in head for field in _HEAD_FIELDS)
+    # A man's X counts as haploid only for the vendors writing it as one letter.
+    male = (haploid_style == "single" or head_fields) and _kit_is_male(x_calls)
     # Write to a temp name so a failure never leaves a truncated vendor file.
     tmp_path = output_path + ".tmp"
+    body_path = tmp_path + ".body" if head_fields else tmp_path
+    rows = 0
     autosomal = GenotypeTally()
     try:
-        with open(tmp_path, "w", encoding="utf-8", newline="") as f_out:
-            f_out.write(head)
+        with open(body_path, "w", encoding="utf-8", newline="") as f_out:
+            if not head_fields:
+                f_out.write(head)
             for body_template in body_templates:
                 for t_id, t_chrom, t_pos in template_rows(format_name, body_template):
                     target_id = t_id
@@ -740,7 +793,7 @@ def convert_to_vendor_format(
                         key: tuple[str, str] | None = (vendor_chrom(t_chrom), t_pos)
                         inverted = False
                         if lifter:
-                            lifted = lift_to_grch37(lifter, t_chrom, t_pos)
+                            lifted = lift_to_grch37(lifter, t_chrom, t_pos, build)
                             key = lifted[:2] if lifted else None
                             inverted = bool(lifted and lifted[2])
                         result = called_variants.get(key, "--") if key else "--"
@@ -756,11 +809,20 @@ def convert_to_vendor_format(
                         autosomal.add(result)
                     if single_letter_haploid:
                         result = _haploid_letter(
-                            result, vendor_chrom(t_chrom), t_pos, male
+                            result,
+                            vendor_chrom(t_chrom),
+                            t_pos,
+                            male,
+                            profile.haploid_x_pars,
                         )
                     write_formatted_line(
                         f_out, format_name, t_id, t_chrom, t_pos, result, eol
                     )
+                    rows += 1
+        if head_fields:
+            with open(tmp_path, "wb") as f_out, open(body_path, "rb") as f_body:
+                f_out.write(_fill_head(head, rows, male).encode())
+                shutil.copyfileobj(f_body, f_out)
         Path(tmp_path).replace(output_path)
         if quirks == "vendor":
             logging.info(
@@ -774,6 +836,6 @@ def convert_to_vendor_format(
                 "rsID resolution does not infer a probe strand."
             )
     finally:
-        if Path(tmp_path).exists():
-            Path(tmp_path).unlink()
+        for path in {tmp_path, body_path}:
+            Path(path).unlink(missing_ok=True)
     return autosomal

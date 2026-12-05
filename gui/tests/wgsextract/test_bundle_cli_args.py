@@ -219,6 +219,7 @@ class BundleSandbox:
             "reference_genome_library": str(data / "reference" / "genomes"),
             "vcf_path": vcf,
             "selectedPath.microarray_input_source": bam,
+            "selectedPath.dfasta_input_source": bam,
             "vcf_child": vcf,
             "vcf_mother": vcf,
             "vcf_father": vcf,

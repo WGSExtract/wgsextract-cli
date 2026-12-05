@@ -2,8 +2,9 @@
 
 Generated coordinate metadata, not sample genotypes or manufacturer probe
 definitions. The installed marker-only template union and pinned AADR v66.p1
-panels provide 2,992,588 GRCh37/rCRS sites: every CombinedKit v5 template
+panels provide 2,991,108 GRCh37/rCRS sites: every CombinedKit v5 template
 (`CHM13_V2_FORMATS`), with FTDNA_V1_Affy lifted from NCBI36 and FTDNA's Y files
+and SelfDecode (MT excepted: rCRS on both builds)
 from GRCh38. Existing template/AADR provenance
 applies to those inputs; upstream reference, chain and marker checksums are
 recorded in `manifest.json`.
@@ -22,7 +23,7 @@ the public AnVIL HG00096 CRAM. Other reference variants are not interchangeable.
 * `chm13-sites-*.bin.gz`: bounded delta/varint source-sorted coordinates,
   reciprocal status, orientation, REF diagnostics and native lookup permutation.
   Compressed SHA256:
-  `2cf3b12762bd1c0890c34026366d46fa4cb9f604ad704a76be5614d37f502eac`.
+  `77952ecc76b219c8d1bf473a2eed1fddb63debc7baca61ea324c1bb81f6fcae7`.
   The file name's `v1` is the codec version, unchanged since the v1 asset.
 * `mt-alignment-*.fa.gz`: pinned rCRS/original-CHM13 sequences and the
   origin-normalized mitochondrial alignment. Coordinates map back to the real

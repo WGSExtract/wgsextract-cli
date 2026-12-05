@@ -85,6 +85,10 @@ publishes only after preflight passes.
    just certify --release-tag vX.Y.Z
    ```
 
+   Before a manual Release dispatch or preflight rerun, use the
+   [macOS dispatch precheck](ci_routing.md#macos-runner-budget) to avoid
+   competing with already-routed hosted jobs.
+
    Prepare the locked environments and reference inputs as in
    [Certifying a PR](ci_routing.md#certifying-a-pr). The tag command runs the
    full macOS suite, package smoke, and real-data benchmark and tests. The

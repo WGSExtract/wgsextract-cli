@@ -1,12 +1,13 @@
 #!/usr/bin/env python3
-"""Hold `gh pr ready` while hosted runners are needed by the merge queue (#1373).
+"""Budget hosted runners before ready PRs and macOS dispatches (#1373, #1929).
 
 Read-only: inspects this repository's pull requests, workflow runs and jobs
 through `gh api`. Exit 0 means a PR may be marked ready; exit 3 means hold.
 Pass --pr for a priority PR to bypass the gate (hands-off and land-asap
 labels do not change capacity admission). Otherwise hold while a priority PR
-job or any merge_group job is queued for a runner, or more than --max-ready
-ready-PR area matrices are in flight.
+job or any merge_group job is queued for a runner, more than --max-ready
+ready-PR area matrices are in flight, or the PR's macOS fan-out won't fit.
+Use --dispatch-macos before triggering a manual macOS workflow or release.
 """
 
 from __future__ import annotations
@@ -20,13 +21,20 @@ from collections import Counter
 from collections.abc import Callable, Iterator
 from dataclasses import asdict, dataclass, field
 from datetime import datetime, timedelta, timezone
+from pathlib import Path
 from typing import Any, Protocol
+
+if __package__ in {None, ""}:
+    sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+
+from scripts import ci_capacity_macos as macos  # noqa: E402
 
 OK = 0
 ERROR = 1
 HOLD = 3
 AREA_WORKFLOW = ".github/workflows/pr_ci.yml"
 ACTIVE_RUN_STATUSES = ("queued", "in_progress")
+MACOS_SLOTS = 5
 PAGE = 100
 MAX_PAGES = 20
 # A run without jobs this old is a ghost that never started (seen 11 days stuck).
@@ -39,7 +47,9 @@ class Api(Protocol):
 
 def gh_api(path: str, *args: str) -> Any:
     return json.loads(
-        subprocess.check_output(["gh", "api", path, *args], text=True, encoding="utf-8")
+        subprocess.check_output(
+            ["gh", "api", path, *args], text=True, encoding="utf-8", timeout=30
+        )
     )
 
 
@@ -83,6 +93,38 @@ def priority_pulls(repository: str, api: Api) -> Iterator[dict[str, Any]]:
 
 
 @dataclass
+class MacCapacity:
+    slots: int
+    dispatch: bool
+    candidate: dict[str, int] = field(default_factory=dict)
+    in_progress: int = 0
+    queued: int = 0
+    fan_out_pending: int = 0
+    release_pending: bool = False
+
+    @property
+    def reason(self) -> str | None:
+        demand = sum(self.candidate.values())
+        if not (demand or self.dispatch):
+            return None
+        if self.release_pending:
+            return "macOS work reserved for active release preflight"
+        used = self.in_progress + self.queued + self.fan_out_pending
+        # A PR whose own fan-out exceeds the budget can still start on an
+        # empty pool; don't let a large diff wait forever for impossible room.
+        if used and (self.dispatch or used + demand > self.slots):
+            load = (
+                f"macOS runner budget: {self.in_progress} in progress, {self.queued} queued,"
+                f" {self.fan_out_pending} pending fan-out ({self.slots} slots)"
+            )
+            suffix = (
+                "dispatch waits for a gap" if self.dispatch else f"PR needs {demand}"
+            )
+            return f"{load}; {suffix}"
+        return None
+
+
+@dataclass
 class Capacity:
     max_ready: int
     merge_group_queued: int = 0
@@ -93,6 +135,7 @@ class Capacity:
     priority_ci: list[int] = field(default_factory=list)
     priority_queued: list[int] = field(default_factory=list)
     priority_waiting: list[int] = field(default_factory=list)
+    macos: MacCapacity | None = None
 
     @property
     def reasons(self) -> list[str]:
@@ -104,11 +147,14 @@ class Capacity:
             reasons.append(
                 f"{self.merge_group_queued} merge_group job(s) waiting for a runner"
             )
-        if len(self.ready_matrices) > self.max_ready:
+        dispatch = self.macos is not None and self.macos.dispatch
+        if not dispatch and len(self.ready_matrices) > self.max_ready:
             reasons.append(
                 f"{len(self.ready_matrices)} ready-PR matrices in flight"
                 f" (max {self.max_ready})"
             )
+        if self.macos and (reason := self.macos.reason):
+            reasons.append(reason)
         return reasons
 
     @property
@@ -122,7 +168,12 @@ class Capacity:
         if self.priority_bypass is not None:
             return f"OK to mark ready: priority PR #{self.priority_bypass} skips the capacity gate."
         waiting = sum(self.waiting_for_runner.values())
-        state = "OK to mark ready" if self.ok else "HOLD: " + "; ".join(self.reasons)
+        operation = (
+            "dispatch macOS work"
+            if self.macos and self.macos.dispatch
+            else "mark ready"
+        )
+        state = f"OK to {operation}" if self.ok else "HOLD: " + "; ".join(self.reasons)
         return (
             f"{state}. merge_group jobs: {self.merge_group_queued} queued,"
             f" {self.merge_group_in_progress} in progress; jobs waiting for a"
@@ -168,6 +219,8 @@ def measure(
     now: Callable[[], datetime] = lambda: datetime.now(timezone.utc),
     *,
     pr: int | None = None,
+    macos_slots: int = MACOS_SLOTS,
+    dispatch_macos: bool = False,
 ) -> Capacity:
     capacity = Capacity(max_ready=max_ready)
     priority = {}
@@ -186,6 +239,49 @@ def measure(
     priority_waiting: set[int] = set()
     checked = now()
     waiting: Counter[str] = Counter()
+    pull_cache: dict[int, dict[str, Any]] = {}
+    forecast_cache: dict[tuple[str, str, bool], dict[str, int]] = {}
+
+    def pull_info(number: int) -> dict[str, Any]:
+        if number not in pull_cache:
+            pull_cache[number] = api(f"repos/{repository}/pulls/{number}")
+        return pull_cache[number]
+
+    def forecast(pull: dict[str, Any], *, check_certificate: bool) -> dict[str, int]:
+        key = (pull["base"]["sha"], pull["head"]["sha"], check_certificate)
+        if key not in forecast_cache:
+            forecast_cache[key] = macos.forecast(
+                repository, pull, api, check_certificate=check_certificate
+            )
+        return forecast_cache[key]
+
+    def area_jobs(run: dict[str, Any]) -> int:
+        head = run.get("head_sha")
+        try:
+            if head:
+                # GitHub sometimes omits pull_requests on ready-for-review runs.
+                listed = run.get("pull_requests") or []
+                pulls = (
+                    [pull_info(pull["number"]) for pull in listed]
+                    if listed
+                    else api(f"repos/{repository}/commits/{head}/pulls?per_page=100")
+                )
+                for pull in pulls:
+                    if pull["head"]["sha"] == head and not pull.get("draft"):
+                        # The route job may have already read certificates.
+                        # Use observed jobs to release an active reservation.
+                        return forecast(pull, check_certificate=False).get(
+                            macos.AREA, 0
+                        )
+        except (subprocess.SubprocessError, OSError, ValueError, KeyError, TypeError):
+            pass
+        return macos.AREA_SHARDS
+
+    budget = None
+    if macos_slots and (pr is not None or dispatch_macos):
+        budget = capacity.macos = MacCapacity(macos_slots, dispatch_macos)
+        if pr is not None:
+            budget.candidate = forecast(pull_info(pr), check_certificate=True)
     runs = {
         run["id"]: run
         for status in ACTIVE_RUN_STATUSES
@@ -193,10 +289,46 @@ def measure(
             api, f"repos/{repository}/actions/runs?status={status}", "workflow_runs"
         )
     }
-    for run_id, run in sorted(runs.items()):
+    inventory = (
+        macos.workflow_inventory()
+        if budget and (budget.dispatch or budget.candidate)
+        else None
+    )
+    extra_runs = (
+        pages(api, f"repos/{repository}/actions/runs?status=pending", "workflow_runs")
+        if inventory is not None
+        else []
+    )
+    pending = {
+        run["id"]: run
+        for run in extra_runs
+        if inventory is not None
+        and macos.may_have_pending_mac(run, inventory)
+        and run["id"] not in runs
+    }
+    for run_id, run in sorted((runs | pending).items()):
         jobs = pages(
             api, f"repos/{repository}/actions/runs/{run_id}/jobs?filter=latest", "jobs"
         )
+        ghost = run_id not in pending and is_ghost(run, jobs, checked)
+        if budget and not ghost:
+            mac_jobs = [job for job in jobs if macos.mac_job(job)]
+            budget.in_progress += sum(
+                job.get("status") == "in_progress" for job in mac_jobs
+            )
+            budget.queued += sum(
+                job.get("status") in macos.MAC_JOB_STATES - {"in_progress"}
+                for job in mac_jobs
+            )
+            if inventory is not None:
+                budget.fan_out_pending += macos.pending_jobs(
+                    macos.PendingRun(run, jobs, mac_jobs, area_jobs, budget.slots),
+                    inventory,
+                )
+                if macos.release_has_pending_mac(run, jobs):
+                    budget.release_pending = True
+        if run_id in pending:
+            continue
         # Jobs are created once their needs resolve, so "queued" means waiting
         # for a runner. A fresh run may not have listed its jobs yet.
         queued = sum(job.get("status") == "queued" for job in jobs)
@@ -206,7 +338,7 @@ def measure(
         if run.get("event") == "merge_group":
             capacity.merge_group_queued += queued
             capacity.merge_group_in_progress += running
-        if run.get("event") == "pull_request" and not is_ghost(run, jobs, checked):
+        if run.get("event") == "pull_request" and not ghost:
             numbers = run_pr_numbers(run, priority)
             priority_numbers = numbers & priority.keys()
             priority_ci.update(priority_numbers)
@@ -238,7 +370,7 @@ def wait(
     while True:
         try:
             capacity = check()
-        except (subprocess.CalledProcessError, OSError, ValueError, KeyError) as exc:
+        except (subprocess.SubprocessError, OSError, ValueError, KeyError) as exc:
             pause = min(delay, deadline - clock())
             if pause <= 0:
                 raise
@@ -255,7 +387,19 @@ def wait(
 def main(argv: list[str] | None = None, api: Api = gh_api) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--repo", help="OWNER/REPO; defaults to the current repository")
-    parser.add_argument("--pr", type=int, help="PR number; bypass the gate if priority")
+    target = parser.add_mutually_exclusive_group()
+    target.add_argument("--pr", type=int, help="PR number; bypass the gate if priority")
+    target.add_argument(
+        "--dispatch-macos",
+        action="store_true",
+        help="wait for a gap before dispatching manual macOS work or a release",
+    )
+    parser.add_argument(
+        "--macos-slots",
+        type=int,
+        default=MACOS_SLOTS,
+        help="hosted macOS job budget (default: %(default)s); 0 disables the macOS gate",
+    )
     parser.add_argument(
         "--max-ready",
         type=int,
@@ -278,6 +422,8 @@ def main(argv: list[str] | None = None, api: Api = gh_api) -> int:
         parser.error("--pr must be a positive PR number")
     if args.max_ready < 0 or args.timeout < 0 or args.interval <= 0:
         parser.error("--max-ready/--timeout must be >= 0 and --interval > 0")
+    if args.macos_slots < 0 or (args.dispatch_macos and args.macos_slots == 0):
+        parser.error("--macos-slots must be >= 0 and positive with --dispatch-macos")
     try:
         repository = (
             args.repo
@@ -291,7 +437,14 @@ def main(argv: list[str] | None = None, api: Api = gh_api) -> int:
         )
 
         def check() -> Capacity:
-            return measure(repository, args.max_ready, api, pr=args.pr)
+            return measure(
+                repository,
+                args.max_ready,
+                api,
+                pr=args.pr,
+                macos_slots=args.macos_slots,
+                dispatch_macos=args.dispatch_macos,
+            )
 
         capacity = (
             wait(
@@ -304,7 +457,7 @@ def main(argv: list[str] | None = None, api: Api = gh_api) -> int:
             else check()
         )
     except (
-        subprocess.CalledProcessError,
+        subprocess.SubprocessError,
         OSError,
         ValueError,
         KeyError,
