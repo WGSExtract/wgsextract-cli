@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { message } from "../locale.ts";
   import PathPicker from "./PathPicker.svelte";
   import RecipeChoice from "./RecipeChoice.svelte";
   import OrderValues from "./OrderValues.svelte";
@@ -66,7 +67,9 @@
       <strong id={`${id}-label`}>{field.label}</strong>
     {:else}
       <label id={`${id}-label`} for={id}>
-        {field.label}{#if field.required}<span aria-hidden="true"> (required)</span>{/if}
+        {field.label}{#if field.required}<span aria-hidden="true">
+            {message("next.ui.tools.fieldControl.required")}
+          </span>{/if}
       </label>
     {/if}
     {#if help}<small id={`${id}-help`}>{help}</small>{/if}
@@ -98,13 +101,13 @@
       >
         <option value="">
           {field.required
-            ? "Choose an option"
+            ? message("next.ui.tools.fieldControl.choose-an-option")
             : schema.default == null
-              ? "Use default"
-              : `Default (${schema.default ? "Yes" : "No"})`}
+              ? message("next.ui.tools.fieldControl.use-default")
+              : message("next.ui.tools.fieldControl.default-value1", { value1: schema.default ? "Yes" : "No" })}
         </option>
-        <option value="true">Yes</option>
-        <option value="false">No</option>
+        <option value="true">{message("next.ui.tools.fieldControl.yes")}</option>
+        <option value="false">{message("next.ui.tools.fieldControl.no")}</option>
       </select>
     {:else if schema.enum}
       <select
@@ -117,7 +120,11 @@
         onchange={(event) => update(event.currentTarget.value)}
       >
         <option value="">
-          {field.required ? "Choose an option" : placeholder ? `Default (${choiceLabel(placeholder)})` : "Use default"}
+          {field.required
+            ? message("next.ui.tools.fieldControl.choose-an-option")
+            : placeholder
+              ? message("next.ui.tools.fieldControl.default-value1", { value1: choiceLabel(placeholder) })
+              : message("next.ui.tools.fieldControl.use-default")}
         </option>
         {#each schema.enum.filter(isScalar) as option (option)}
           <option value={String(option)}>{field.presentation ? choiceLabel(String(option)) : String(option)}</option>
@@ -147,7 +154,7 @@
         aria-required={field.required}
         {disabled}
         rows="3"
-        placeholder="One value per line"
+        placeholder={message("next.ui.tools.fieldControl.one-value-per-line")}
         value={String(value ?? "")}
         oninput={(event) => update(event.currentTarget.value)}></textarea>
     {:else if numeric || type === "string"}
@@ -165,7 +172,7 @@
         oninput={(event) => update(event.currentTarget.value)}
       />
     {:else}
-      <p {id}>This input type is not supported by this version of the desktop app.</p>
+      <p {id}>{message("next.ui.tools.fieldControl.this-input-type-is-not-supported")}</p>
     {/if}
     {#if pathField(field)}
       <PathPicker

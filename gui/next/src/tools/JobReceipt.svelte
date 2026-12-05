@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { message } from "../locale.ts";
   import { onMount } from "svelte";
   import { ArrowRight } from "@lucide/svelte";
   import ArtifactReader from "./ArtifactReader.svelte";
@@ -10,7 +11,6 @@
   import RecipeOutcome from "./RecipeOutcome.svelte";
   import { resultReader, verifiedReceipt } from "./result-readers.ts";
   import type { OpenViewer } from "../routes/access/viewer.ts";
-  import { message } from "../locale.ts";
 
   let {
     id,
@@ -55,13 +55,24 @@
   });
 </script>
 
-<section class="sheet sheet-pad tool-receipt" aria-label={dryRun ? "Dry-run receipt" : "Job receipt"}>
-  <h3>{dryRun ? "Dry run" : job?.status === "succeeded" ? "Result saved" : "Job receipt"}</h3>
+<section
+  class="sheet sheet-pad tool-receipt"
+  aria-label={dryRun
+    ? message("next.ui.tools.jobReceipt.dry-run-receipt")
+    : message("next.ui.tools.jobReceipt.job-receipt")}
+>
+  <h3>
+    {dryRun
+      ? message("next.ui.tools.jobReceipt.dry-run")
+      : job?.status === "succeeded"
+        ? message("next.ui.tools.jobReceipt.result-saved")
+        : message("next.ui.tools.jobReceipt.job-receipt")}
+  </h3>
   {#if loadState === "loading"}
-    <p role="status">Reading job status…</p>
+    <p role="status">{message("next.ui.tools.jobReceipt.reading-job-status")}</p>
   {:else if loadState === "failure"}
-    <p role="alert">This job receipt is unavailable or belongs to another operation.</p>
-    <button class="ui-button" type="button" onclick={load}>Refresh status</button>
+    <p role="alert">{message("next.ui.tools.jobReceipt.this-job-receipt-is-unavailable-or")}</p>
+    <button class="ui-button" type="button" onclick={load}>{message("next.ui.tools.jobReceipt.refresh-status")}</button>
   {:else if job}
     <p role="status">
       <Status
@@ -78,7 +89,7 @@
     </p>
   {/if}
   <a class="ui-button" data-kind="primary" href={`#jobs/${encodeURIComponent(id)}`}>
-    {dryRun ? "View dry run" : "View job"}
+    {dryRun ? message("next.ui.tools.jobReceipt.view-dry-run") : message("next.ui.tools.jobReceipt.view-job")}
     <ArrowRight size={16} aria-hidden="true" />
   </a>
   {#if reader && job?.status === "succeeded" && outcome}
@@ -98,10 +109,10 @@
               <dd>{formatValue(value)}</dd>
             </div>{/each}
         </dl>
-      {:else}<p>No summary facts reported.</p>{/if}
+      {:else}<p>{message("next.ui.tools.jobReceipt.no-summary-facts-reported")}</p>{/if}
       {#if job.result?.details}
         <details class="tool-disclosure">
-          <summary>All reported details</summary>
+          <summary>{message("next.ui.tools.jobReceipt.all-reported-details")}</summary>
           <pre>{JSON.stringify(job.result.details, null, 2)}</pre>
         </details>
       {/if}

@@ -1,26 +1,28 @@
 import type { Estimate } from "./api.ts";
+import { formatNumber, message } from "../locale.ts";
 
 const durationLabels: Record<string, string> = {
-  under_hour: "Under an hour",
-  one_to_four_hours: "One to four hours",
-  over_four_hours: "Over four hours",
+  under_hour: "next.tools.estimate.underHour",
+  one_to_four_hours: "next.tools.estimate.oneToFourHours",
+  over_four_hours: "next.tools.estimate.overFourHours",
 };
 
 export function duration(plan: Estimate) {
-  return durationLabels[plan.wall_time_class ?? ""] ?? "Unknown";
+  const estimate = plan.wall_time_class ?? "";
+  return message(Object.hasOwn(durationLabels, estimate) ? durationLabels[estimate] : "next.tools.estimate.unknown");
 }
 
 export function bytes(value?: number | null) {
-  if (value == null || !Number.isFinite(value)) return "Unknown";
+  if (value == null || !Number.isFinite(value)) return message("next.tools.estimate.unknown");
   const power = value >= 1 ? Math.min(4, Math.floor(Math.log(value) / Math.log(1024))) : 0;
-  return `${new Intl.NumberFormat(undefined, { maximumFractionDigits: 1 }).format(value / 1024 ** power)} ${["B", "KiB", "MiB", "GiB", "TiB"][power]}`;
+  return `${formatNumber(value / 1024 ** power, { maximumFractionDigits: 1 })} ${["B", "KiB", "MiB", "GiB", "TiB"][power]}`;
 }
 
 export function estimateSummary(plan: Estimate) {
   return [
     plan.wall_time_class && duration(plan),
-    plan.memory_bytes != null && `${bytes(plan.memory_bytes)} peak RAM`,
-    plan.output_bytes != null && `${bytes(plan.output_bytes)} output`,
+    plan.memory_bytes != null && message("next.tools.estimate.memory", { size: bytes(plan.memory_bytes) }),
+    plan.output_bytes != null && message("next.tools.estimate.output", { size: bytes(plan.output_bytes) }),
   ]
     .filter(Boolean)
     .join(" · ");

@@ -1,28 +1,29 @@
 import type { GenomeFile, Person } from "../library.ts";
-import { message } from "../locale.ts";
 import { catalog } from "../tools/catalog.ts";
+import { message } from "../locale.ts";
+import { text } from "../strings.ts";
 import type { Job, Progress, ProgressUpdate } from "./api.ts";
 
-const taskNames = new Map<string, string>([
-  ["align", "Align reads"],
-  ["realign", "Realign genome"],
-  ["microarray", "Make DNA-test files"],
-  ["bam/sort", "Sort alignment"],
-  ["bam/index", "Index alignment"],
-  ["ref/library", "Download reference data"],
-  ["example-genome/download", "Download example genome"],
-]);
+const taskNames: Record<string, () => string> = {
+  align: () => text.alignJob,
+  realign: () => text.realignJob,
+  microarray: () => text.makeDna,
+  "bam/sort": () => message("next.jobs.task.sort"),
+  "bam/index": () => message("next.jobs.task.index"),
+  "ref/library": () => message("next.jobs.task.downloadData"),
+  "example-genome/download": () => message("next.jobs.task.downloadExample"),
+};
 const toolFor = (op: string) => catalog.find(({ ops }) => ops.includes(op));
 
 export function jobTitle(job: Pick<Job, "op" | "reference_download">, person?: string) {
-  if (job.op === "realign" && person) return `Realign ${person}`;
-  if (job.op === "microarray" && person) return `DNA-test files for ${person}`;
+  if (job.op === "realign" && person) return message("next.jobs.task.realignPerson", { person });
+  if (job.op === "microarray" && person) return message("next.jobs.task.dnaPerson", { person });
   if (job.reference_download) {
-    const task = `Download reference ${job.reference_download.code}`;
-    return person ? `${task} for ${person}` : task;
+    const task = message("next.jobs.task.downloadReference", { code: job.reference_download.code });
+    return person ? message("next.jobs.task.forPerson", { task, person }) : task;
   }
-  const task = taskNames.get(job.op) ?? toolFor(job.op)?.label ?? job.op;
-  return person ? `${task} for ${person}` : task;
+  const task = (Object.hasOwn(taskNames, job.op) ? taskNames[job.op]() : toolFor(job.op)?.label) ?? job.op;
+  return person ? message("next.jobs.task.forPerson", { task, person }) : task;
 }
 
 export function jobOwners(people: readonly Person[], includeProvisional = true, inventory: readonly GenomeFile[] = []) {

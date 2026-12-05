@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { formatNumber, message } from "../locale.ts";
   import { isActive, makeJobId } from "./convert-jobs.ts";
   import { jobLink } from "./operations.ts";
   import {
@@ -62,7 +63,6 @@
         staleReceipt)
   );
   const canMove = $derived(movePermission === "allowed" && Boolean(verificationId) && (!move || moveRetry));
-  const formatter = new Intl.NumberFormat();
 
   $effect(() => {
     if (permissionRetry < 0) return;
@@ -140,7 +140,9 @@
     <div class="job-update">
       {#if task.state === "tracking" && task.unreadable}
         <p role="alert">{op === moveOp ? copy.unknownMove : copy.unknownVerification}</p>
-        <button type="button" class="guided-button" onclick={() => refresh(key)}>Check status</button>
+        <button type="button" class="guided-button" onclick={() => refresh(key)}>
+          {message("next.ui.guided.conversionVerification.check-status")}
+        </button>
       {:else}
         {@const job = task.state === "tracking" ? task.job : undefined}
         {@const label =
@@ -152,22 +154,32 @@
               : "Verifying conversion…")}
         <p role="status">{label}</p>
         <progress
-          aria-label={op === moveOp ? "Source move progress" : "Conversion verification progress"}
+          aria-label={op === moveOp
+            ? message("next.ui.guided.conversionVerification.source-move-progress")
+            : message("next.ui.guided.conversionVerification.conversion-verification-progress")}
           max="1"
           value={job?.fraction}
         ></progress>
       {/if}
-      <a href={jobLink(task.id)}>{op === moveOp ? "View move job" : "View verification job"}</a>
+      <a href={jobLink(task.id)}>
+        {op === moveOp
+          ? message("next.ui.guided.conversionVerification.view-move-job")
+          : message("next.ui.guided.conversionVerification.view-verification-job")}
+      </a>
     </div>
   {:else if task?.state === "finished"}
-    <a href={jobLink(task.job.id)}>{op === moveOp ? "View move job" : "View verification job"}</a>
+    <a href={jobLink(task.job.id)}>
+      {op === moveOp
+        ? message("next.ui.guided.conversionVerification.view-move-job")
+        : message("next.ui.guided.conversionVerification.view-verification-job")}
+    </a>
   {/if}
 {/snippet}
 
 <section class="guided-output" aria-labelledby={title}>
   <h2 id={title}>{copy.heading}</h2>
   <p>
-    Only a lossless conversion verified by this server session is eligible for a separately confirmed recovery move.
+    {message("next.ui.guided.conversionVerification.only-a-lossless-conversion-verified-by")}
   </p>
   <div class="sheet evidence">
     {#if canVerify}
@@ -183,7 +195,7 @@
             permissionRetry += 1;
           }}
         >
-          Try again
+          {message("next.ui.guided.conversionVerification.try-again")}
         </button>
       {:else}<p>{copy.unavailable}</p>{/if}
     {/if}
@@ -199,11 +211,11 @@
     {#if evidence}
       <p role="status"><strong>{copy.verified}</strong></p>
       <dl>
-        <dt>File identity</dt>
+        <dt>{message("next.ui.guided.conversionVerification.file-identity")}</dt>
         <dd>
-          Original and converted files matched their recorded SHA-256 identities.
+          {message("next.ui.guided.conversionVerification.original-and-converted-files-matched-their")}
           <details>
-            <summary>Show paths and SHA-256</summary>
+            <summary>{message("next.ui.guided.conversionVerification.show-paths-and-sha")}</summary>
             <ul>
               {#each [evidence.source, evidence.output] as file (file.path)}
                 <li><code><bdi>{visiblePath(file.path)}</bdi></code><br /><code>{file.sha256}</code></li>
@@ -211,29 +223,32 @@
             </ul>
           </details>
         </dd>
-        <dt>Reference MD5</dt>
+        <dt>{message("next.ui.guided.conversionVerification.reference-md5")}</dt>
         <dd>
-          Contig MD5s in both headers matched the local FASTA: <code>
+          {message("next.ui.guided.conversionVerification.contig-md5s-in-both-headers-matched")}
+          <code>
             <bdi>{visiblePath(evidence.reference)}</bdi>
           </code>.
         </dd>
-        <dt>Record counts</dt>
+        <dt>{message("next.ui.guided.conversionVerification.record-counts")}</dt>
         <dd>
-          {formatter.format(evidence.records)} matching alignment records, with the same counts for each SAM flag.
+          {formatNumber(evidence.records)}
+          {message("next.ui.guided.conversionVerification.matching-alignment-records-with-the-same")}
           {#if evidence.flagCounts.length}
             <details>
-              <summary>Show counts by SAM flag</summary>
+              <summary>{message("next.ui.guided.conversionVerification.show-counts-by-sam-flag")}</summary>
               <ul>
                 {#each evidence.flagCounts as [flag, amount] (flag)}
-                  <li>{flag}: {formatter.format(amount)}</li>
+                  <li>{flag}: {formatNumber(amount)}</li>
                 {/each}
               </ul>
             </details>
           {/if}
         </dd>
-        <dt>Index</dt>
+        <dt>{message("next.ui.guided.conversionVerification.index")}</dt>
         <dd>
-          The converted index matched a freshly built index: <code><bdi>{visiblePath(evidence.index.path)}</bdi></code>.
+          {message("next.ui.guided.conversionVerification.the-converted-index-matched-a-freshly")}
+          <code><bdi>{visiblePath(evidence.index.path)}</bdi></code>.
         </dd>
       </dl>
 
@@ -251,10 +266,12 @@
               permissionRetry += 1;
             }}
           >
-            Try again
+            {message("next.ui.guided.conversionVerification.try-again")}
           </button>
         {:else if !move && movePermission === "checking"}
-          <p role="status">Checking whether this server allows the move…</p>
+          <p role="status">
+            {message("next.ui.guided.conversionVerification.checking-whether-this-server-allows-the")}
+          </p>
         {:else if !move}
           <p>{copy.moveUnavailable}</p>
         {/if}

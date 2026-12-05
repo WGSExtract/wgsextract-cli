@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { message } from "../locale.ts";
   import { untrack } from "svelte";
   import { runFolder } from "./ancestry.ts";
   import { isTerminal, readJob, runKey, type AncestryRun } from "./ancestry-jobs.ts";
@@ -110,43 +111,50 @@
     disabled={!params || locked || operation !== "ready" || !preflight.ready}
     onclick={submit}
   >
-    {run?.state === "pending" ? "Starting…" : terminal ? "Run again" : label}
+    {run?.state === "pending"
+      ? message("next.ui.guided.guidedRun.starting")
+      : terminal
+        ? message("next.ui.guided.guidedRun.run-again")
+        : label}
   </button>
-  {#if id}<a href={jobLink(id)}>View job</a>{/if}
+  {#if id}<a href={jobLink(id)}>{message("next.ui.guided.guidedRun.view-job")}</a>{/if}
   {#if job}<span role="status">{job.status}</span>{/if}
-  {#if operation === "checking"}<span role="status">Checking availability…</span>
-  {:else if operation === "missing"}<p role="status">This operation isn’t available on this server.</p>
+  {#if operation === "checking"}<span role="status">{message("next.ui.guided.guidedRun.checking-availability")}</span>
+  {:else if operation === "missing"}<p role="status">
+      {message("next.ui.guided.guidedRun.this-operation-isn-t-available-on")}
+    </p>
   {:else if operation === "error"}
-    <p role="alert">Couldn’t check whether this operation is available.</p>
+    <p role="alert">{message("next.ui.guided.guidedRun.couldn-t-check-whether-this-operation")}</p>
     <button
       type="button"
       onclick={() => {
         check += 1;
       }}
     >
-      Try again
+      {message("next.ui.guided.guidedRun.try-again")}
     </button>
   {/if}
   {#if watchError}
-    <p role="status">Couldn’t refresh the job status.</p>
+    <p role="status">{message("next.ui.guided.guidedRun.couldn-t-refresh-the-job-status")}</p>
     <button
       type="button"
       onclick={() => {
         refreshJob += 1;
       }}
     >
-      Refresh status
+      {message("next.ui.guided.guidedRun.refresh-status")}
     </button>
   {/if}
   {#if run?.state === "uncertain"}
     <p role="alert">
-      Couldn’t confirm the submission. Check Jobs before starting another run. <a href="#jobs">Open Jobs</a>
+      {message("next.ui.guided.guidedRun.couldn-t-confirm-the-submission-check")}
+      <a href="#jobs">{message("next.ui.guided.guidedRun.open-jobs")}</a>
     </p>
   {:else if run?.state === "rejected"}
     <p role="alert">
       {run.pathNotAllowed
-        ? "The input or output is outside the server’s allowed folders."
-        : "The server rejected these settings. Check the source file and options."}
+        ? message("next.ui.guided.guidedRun.the-input-or-output-is-outside")
+        : message("next.ui.guided.guidedRun.the-server-rejected-these-settings-check")}
     </p>
   {/if}
 </div>

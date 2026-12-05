@@ -1,28 +1,76 @@
+import { message } from "../../locale.ts";
 export const text = {
-  title: "Learn",
-  basics: "Genomics basics",
-  glossary: "Glossary",
-  backToLessons: "Back to the lessons",
-  lessonNav: "Lesson navigation",
-  letters: "Glossary letters",
-  search: "Search the full glossary",
-  searchExample: "Try BAM, Binary Alignment Map, or coverage",
-  count: (found: number, total: number) => `${found} of ${total} terms${found ? "" : " · try another search term"}`,
-  readLesson: "Read the lesson",
-  external: "External reference",
-  h600: "Read more on the H600 wiki",
-  format: "Format specification",
-  ncbi: "NCBI reference",
-  position: (number: number, total: number) => `Lesson ${number} of ${total}`,
-  next: (title: string) => `Next: ${title}`,
-  finish: "Finish: explore the glossary",
-  loading: "Loading lesson…",
-  loadFailed: "Couldn’t load the lesson. Return to Learn and try again.",
-  missing: "Lesson not found",
-  unknownTerm: "Glossary entry not found.",
-  exampleNote: "People and files shown here are fictional.",
-  previewDocs: "Public documentation opens from the installed desktop app.",
-  linkBlocked: "Public links are blocked by your network preferences.",
-  openSettings: "Open Settings",
-  linkFailed: "Couldn’t open this page in your browser.",
+  get title() {
+    return message("next.learn.title");
+  },
+  get basics() {
+    return message("next.learn.basics");
+  },
+  get glossary() {
+    return message("next.learn.glossary");
+  },
+  get backToLessons() {
+    return message("next.learn.backToLessons");
+  },
+  get lessonNav() {
+    return message("next.learn.lessonNav");
+  },
+  get letters() {
+    return message("next.learn.letters");
+  },
+  get search() {
+    return message("next.learn.search");
+  },
+  get searchExample() {
+    return message("next.learn.searchExample");
+  },
+  count: (found: number, total: number) =>
+    found ? message("next.learn.count.with", { found, total }) : message("next.learn.count.without", { found, total }),
+  get readLesson() {
+    return message("next.learn.readLesson");
+  },
+  get external() {
+    return message("next.learn.external");
+  },
+  get h600() {
+    return message("next.learn.h600");
+  },
+  get format() {
+    return message("next.learn.format");
+  },
+  get ncbi() {
+    return message("next.learn.ncbi");
+  },
+  position: (number: number, total: number) => message("next.learn.position", { number, total }),
+  next: (title: string) => message("next.learn.next", { title }),
+  get finish() {
+    return message("next.learn.finish");
+  },
+  get loading() {
+    return message("next.learn.loading");
+  },
+  get loadFailed() {
+    return message("next.learn.loadFailed");
+  },
+  get missing() {
+    return message("next.learn.missing");
+  },
+  get unknownTerm() {
+    return message("next.learn.unknownTerm");
+  },
+  get exampleNote() {
+    return message("next.learn.exampleNote");
+  },
+  get previewDocs() {
+    return message("next.learn.previewDocs");
+  },
+  get linkBlocked() {
+    return message("next.learn.linkBlocked");
+  },
+  get openSettings() {
+    return message("next.learn.openSettings");
+  },
+  get linkFailed() {
+    return message("next.learn.linkFailed");
+  },
 };

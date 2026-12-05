@@ -1,6 +1,7 @@
 <script lang="ts">
-  import { untrack } from "svelte";
   import { message } from "../locale.ts";
+  import { text } from "../strings.ts";
+  import { untrack } from "svelte";
   import { watchJob, type Person } from "../library.ts";
   import { fileIssue } from "../routes/library/model.ts";
   import SourceField from "./SourceField.svelte";
@@ -45,7 +46,7 @@
   let options = $state<DnaExportOptions>(untrack(() => savedOptions(initialInput) ?? defaultDnaOptions));
   let available = $state<"checking" | "ready" | "missing" | "error">("checking");
   let checking = $state(0);
-  const title = $derived(person ? `DNA-test files for ${person.name}` : "DNA-test files");
+  const title = $derived(person ? message("next.guided.dna.personTitle", { person: person.name }) : text.dnaTest);
   const selectableFiles = $derived(
     person?.files
       .flatMap((file) => {
@@ -171,48 +172,51 @@
     <div>
       <h1>{title}</h1>
       <p>
-        Make raw-data files in DNA-test formats. WGS Extract saves them locally; check each service’s rules before
-        sharing.
+        {message("next.ui.guided.dnaTest.make-raw-data-files-in-dna")}
       </p>
     </div>
   </header>
 
-  <section aria-label="Source file">
-    {#if person && !selectableFiles.length}<p>No ready genome file is assigned to this person.</p>{/if}
+  <section aria-label={message("next.ui.guided.dnaTest.source-file")}>
+    {#if person && !selectableFiles.length}<p>
+        {message("next.ui.guided.dnaTest.no-ready-genome-file-is-assigned")}
+      </p>{/if}
     <SourceField
       person={sourcePerson}
       bind:input={() => input, setInput}
       accepts={acceptsDna}
-      hint="Absolute path to a BAM, CRAM or VCF"
+      hint={message("next.ui.guided.dnaTest.absolute-path-to-a-bam-cram")}
       manualHref="#dna-test"
     />
     <p class="source-caveat">{message("next.coverage.markerCaveat")}</p>
   </section>
 
   <details class="guided-more">
-    <summary>What are DNA-test files for?</summary>
+    <summary>{message("next.ui.guided.dnaTest.what-are-dna-test-files-for")}</summary>
     <p>
-      Testing companies such as 23andMe, AncestryDNA and MyHeritage use chips to read selected markers rather than your
-      whole genome. Matching sites compare these files to find relatives who share stretches of DNA with you.
+      {message("next.ui.guided.dnaTest.testing-companies-such-as-andme-ancestrydna")}
     </p>
     <p>
-      WGS Extract builds marker tables from usable genotypes and leaves unread or uncertain positions blank. Making a
-      file here does not guarantee a service will accept it or find relatives.
+      {message("next.ui.guided.dnaTest.wgs-extract-builds-marker-tables-from")}
     </p>
-    <p>Uploading shares the person’s genotypes with that company: read its privacy terms first.</p>
+    <p>{message("next.ui.guided.dnaTest.uploading-shares-the-person-s-genotypes")}</p>
   </details>
 
   <form onsubmit={run}>
     <fieldset disabled={locked}>
-      <legend>Which formats do you need?</legend>
+      <legend>{message("next.ui.guided.dnaTest.which-formats-do-you-need")}</legend>
       <div class="sheet guided-choices">
         {#each destinations as item (item.key)}
-          {#if item.key === "23andme_v5"}<div class="guided-divider">Other file formats</div>{/if}
+          {#if item.key === "23andme_v5"}<div class="guided-divider">
+              {message("next.ui.guided.dnaTest.other-file-formats")}
+            </div>{/if}
           <label class="guided-choice">
             <input type="checkbox" bind:group={options.selected} value={item.key} />
             <span class="choice-copy"><strong>{item.name}</strong><small>{item.description}</small></span>
             <small class="choice-meta">
-              {["23andme_v5", "ancestry_v2"].includes(item.key) ? "Tool format" : "1 file"}
+              {["23andme_v5", "ancestry_v2"].includes(item.key)
+                ? message("next.ui.guided.dnaTest.tool-format")
+                : message("next.ui.guided.dnaTest.file")}
             </small>
           </label>
         {/each}
@@ -226,18 +230,18 @@
         }
       </style>
       <p class="guided-note">
-        Each format has its own marker list. This export does not validate whether a service will accept the file.
+        {message("next.ui.guided.dnaTest.each-format-has-its-own-marker")}
       </p>
     </fieldset>
 
     <details class="guided-more">
-      <summary>More options</summary>
+      <summary>{message("next.ui.guided.dnaTest.more-options")}</summary>
       <fieldset class="guided-fields" disabled={locked}>
-        <legend class="guided-visually-hidden">Export options</legend>
+        <legend class="guided-visually-hidden">{message("next.ui.guided.dnaTest.export-options")}</legend>
         <div class="guided-segment">
-          <span>MyHeritage chip version</span>
+          <span>{message("next.ui.guided.dnaTest.myheritage-chip-version")}</span>
           <Segmented
-            label="MyHeritage chip version"
+            label={message("next.ui.guided.dnaTest.myheritage-chip-version")}
             value={options.chip}
             options={chipOptions}
             change={(value: DnaExportOptions["chip"]) => {
@@ -247,9 +251,9 @@
           />
         </div>
         <div class="guided-segment">
-          <span>A/T and C/G markers</span>
+          <span>{message("next.ui.guided.dnaTest.a-t-and-c-g-markers")}</span>
           <Segmented
-            label="A/T and C/G markers"
+            label={message("next.ui.guided.dnaTest.a-t-and-c-g-markers")}
             value={options.strand}
             options={[
               { value: "", label: "Server default" },
@@ -262,68 +266,98 @@
           />
         </div>
         <label>
-          Minimum genotype quality <input type="number" min="0" placeholder="Default" bind:value={options.quality} />
+          {message("next.ui.guided.dnaTest.minimum-genotype-quality")}
+          <input
+            type="number"
+            min="0"
+            placeholder={message("next.ui.guided.dnaTest.default")}
+            bind:value={options.quality}
+          />
         </label>
-        <label>Minimum depth <input type="number" min="0" placeholder="Default" bind:value={options.depth} /></label>
-        <label>Explain blanks <input type="checkbox" bind:checked={options.reasons} /></label>
         <label>
-          Reference FASTA <input
+          {message("next.ui.guided.dnaTest.minimum-depth")}
+          <input
+            type="number"
+            min="0"
+            placeholder={message("next.ui.guided.dnaTest.default")}
+            bind:value={options.depth}
+          />
+        </label>
+        <label>
+          {message("next.ui.guided.dnaTest.explain-blanks")} <input type="checkbox" bind:checked={options.reasons} />
+        </label>
+        <label>
+          {message("next.ui.guided.dnaTest.reference-fasta")}
+          <input
             type="text"
             bind:value={options.reference}
-            placeholder="Automatic unless specified"
+            placeholder={message("next.ui.guided.dnaTest.automatic-unless-specified")}
             spellcheck="false"
           />
         </label>
         {#if isVcf(input)}
           <label>
-            VCF sample <input type="text" bind:value={options.sample} placeholder="Required for multi-sample files" />
+            {message("next.ui.guided.dnaTest.vcf-sample")}
+            <input
+              type="text"
+              bind:value={options.sample}
+              placeholder={message("next.ui.guided.dnaTest.required-for-multi-sample-files")}
+            />
           </label>
         {/if}
       </fieldset>
     </details>
 
     {#if submission?.state === "uncertain"}
-      <p role="alert">Couldn’t confirm the submission. Check for this run before starting another.</p>
-      {#if !demo}<button type="button" onclick={findSubmission}>Find submitted job</button>{/if}
-      <a href="#jobs">Open Jobs</a>
+      <p role="alert">{message("next.ui.guided.dnaTest.couldn-t-confirm-the-submission-check")}</p>
+      {#if !demo}<button type="button" onclick={findSubmission}>
+          {message("next.ui.guided.dnaTest.find-submitted-job")}
+        </button>{/if}
+      <a href="#jobs">{message("next.ui.guided.dnaTest.open-jobs")}</a>
     {:else if submission?.state === "checking"}
-      <p role="status">Looking for the submitted job…</p>
+      <p role="status">{message("next.ui.guided.dnaTest.looking-for-the-submitted-job")}</p>
     {:else if submission?.state === "resend"}
-      <p role="status">The server hasn’t recorded this run. You can resend it using the same job ID.</p>
+      <p role="status">{message("next.ui.guided.dnaTest.the-server-hasn-t-recorded-this")}</p>
       <button
         type="button"
         onclick={() => {
           if (submission?.state === "resend") void submit(input.trim(), submission, true);
         }}
       >
-        Resend export
+        {message("next.ui.guided.dnaTest.resend-export")}
       </button>
     {:else if submission?.state === "rejected"}
       <p role="alert">
         {submission.pathNotAllowed
-          ? "The input or output is outside the server’s allowed folders."
-          : "The server rejected these settings. Check the source file and options."}
+          ? message("next.ui.guided.dnaTest.the-input-or-output-is-outside")
+          : message("next.ui.guided.dnaTest.the-server-rejected-these-settings-check")}
       </p>
     {/if}
     <Preflight check={preflight} op="microarray" part="notices" />
     <div class="guided-action sticky-actions">
-      <section class="guided-action-copy" aria-label="Output preview">
+      <section class="guided-action-copy" aria-label={message("next.ui.guided.dnaTest.output-preview")}>
         <strong>
-          {fileCount ? `${fileCount} ${fileCount === 1 ? "kit file" : "kit files"}` : "Choose at least one format"}
+          {fileCount
+            ? `${fileCount} ${fileCount === 1 ? "kit file" : "kit files"}`
+            : message("next.ui.guided.dnaTest.choose-at-least-one-format")}
         </strong>
         {#if fileCount}
           <small>
             {[...outputFormats, ...(addsCombined ? ["CombinedKit v5"] : [])].join(" · ")}{options.reasons
-              ? " · blank-call table"
+              ? message("next.ui.guided.dnaTest.blank-call-table")
               : ""}
           </small>
           <small class="guided-destination">{message("next.context.exportDestination")}</small>
           {#if !locked}<EstimateSummary check={preflight} />{/if}
         {/if}
-        {#if available === "checking"}<small role="status">Checking export availability…</small>
-        {:else if available === "missing"}<small role="status">DNA-test export isn’t available on this server.</small>
+        {#if available === "checking"}<small role="status">
+            {message("next.ui.guided.dnaTest.checking-export-availability")}
+          </small>
+        {:else if available === "missing"}<small role="status">
+            {message("next.ui.guided.dnaTest.dna-test-export-isn-t-available")}
+          </small>
         {:else if available === "error"}
-          <small role="alert">Couldn’t check whether DNA-test export is available.</small>
+          <small role="alert">{message("next.ui.guided.dnaTest.couldn-t-check-whether-dna-test")}</small>
           <button
             class="ui-button"
             data-size="small"
@@ -332,20 +366,22 @@
               checking += 1;
             }}
           >
-            Try again
+            {message("next.ui.guided.dnaTest.try-again")}
           </button>
         {:else if !locked && fileCount}
           {#if params}<Preflight check={preflight} op="microarray" compact part="summary" />
-          {:else}<small>Check the source and settings before starting.</small>{/if}
+          {:else}<small>{message("next.ui.guided.dnaTest.check-the-source-and-settings-before")}</small>{/if}
         {/if}
       </section>
       {#if submission?.state === "submitted"}
         <a class="ui-button" data-kind="primary" href={jobLink(submission.id)}>
-          {submission.terminal === "succeeded" ? "View result" : "View job"}
+          {submission.terminal === "succeeded"
+            ? message("next.ui.guided.dnaTest.view-result")
+            : message("next.ui.guided.dnaTest.view-job")}
         </a>
         {#if submission.terminal}
           <button class="ui-button" data-kind="quiet" type="button" onclick={() => submissions.delete(input.trim())}>
-            Start a new export
+            {message("next.ui.guided.dnaTest.start-a-new-export")}
           </button>
         {/if}
       {:else}
@@ -355,7 +391,9 @@
           type="submit"
           disabled={!params || locked || available !== "ready" || !preflight.ready}
         >
-          {submission?.state === "pending" ? "Starting…" : "Make the files"}
+          {submission?.state === "pending"
+            ? message("next.ui.guided.dnaTest.starting")
+            : message("next.ui.guided.dnaTest.make-the-files")}
         </button>
       {/if}
     </div>

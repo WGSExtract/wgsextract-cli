@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { message } from "../locale.ts";
   import { recoveryLocation, visiblePath } from "./verification.ts";
   import { verificationText as copy } from "./verification-copy.ts";
 
@@ -11,9 +12,9 @@
 <dialog bind:this={dialog} aria-labelledby={heading}>
   <h2 id={heading}>{copy.move}?</h2>
   <dl>
-    <dt>Move this original</dt>
+    <dt>{message("next.ui.guided.confirmSourceMove.move-this-original")}</dt>
     <dd><code><bdi>{visiblePath(source)}</bdi></code></dd>
-    <dt>To a folder beside it</dt>
+    <dt>{message("next.ui.guided.confirmSourceMove.to-a-folder-beside-it")}</dt>
     <dd><code><bdi>{visiblePath(recoveryLocation(source).pattern)}</bdi></code></dd>
   </dl>
   <p>{copy.suffix}</p>
@@ -21,7 +22,7 @@
   <p>{copy.restore}</p>
   <form method="dialog">
     <!-- svelte-ignore a11y_autofocus (focus the safe action when the modal opens) -->
-    <button class="guided-button" autofocus>Cancel</button>
+    <button class="guided-button" autofocus>{message("next.ui.guided.confirmSourceMove.cancel")}</button>
     <button
       type="button"
       class="guided-button confirm"
@@ -30,7 +31,7 @@
         confirm();
       }}
     >
-      Move original
+      {message("next.ui.guided.confirmSourceMove.move-original")}
     </button>
   </form>
 </dialog>

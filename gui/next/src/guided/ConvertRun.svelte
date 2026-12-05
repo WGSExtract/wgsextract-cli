@@ -127,35 +127,38 @@
   <div class="convert-run">
     {#if jobId && submission?.state === "submitted" && submission.statusUnavailable}
       <p>
-        Couldn’t refresh the job status. <button type="button" onclick={() => trackConversion(key, jobId, jobStatus)}>
-          Refresh status
+        {message("next.ui.guided.convertRun.couldn-t-refresh-the-job-status")}
+        <button type="button" onclick={() => trackConversion(key, jobId, jobStatus)}>
+          {message("next.ui.guided.convertRun.refresh-status")}
         </button>
       </p>
     {/if}
     {#if submission?.state === "uncertain"}
-      <p role="alert">Couldn’t confirm the submission. Check whether the server received it.</p>
-      <button type="button" disabled={checkingSubmission} onclick={checkSubmission}>Check submission</button>
+      <p role="alert">{message("next.ui.guided.convertRun.couldn-t-confirm-the-submission-check")}</p>
+      <button type="button" disabled={checkingSubmission} onclick={checkSubmission}>
+        {message("next.ui.guided.convertRun.check-submission")}
+      </button>
       {#if recoveryMessage}<p role="status">{recoveryMessage}</p>{/if}
       {#if canRetry}<button type="button" disabled={available !== "ready"} onclick={retrySubmission}>
-          Retry this submission
+          {message("next.ui.guided.convertRun.retry-this-submission")}
         </button>{/if}
     {:else if submission?.state === "rejected"}
       {#if submission.code === "path_not_allowed"}
-        <p role="alert">The source, reference or output path is outside the server’s allowed folders.</p>
+        <p role="alert">{message("next.ui.guided.convertRun.the-source-reference-or-output-path")}</p>
       {:else if submission.code === "workspace_busy"}
-        <p role="alert">The workspace is busy. Wait for it to finish changing, then try again.</p>
+        <p role="alert">{message("next.ui.guided.convertRun.the-workspace-is-busy-wait-for")}</p>
       {:else if submission.code === "stopping"}
-        <p role="alert">The server is stopping. Try again after it restarts.</p>
+        <p role="alert">{message("next.ui.guided.convertRun.the-server-is-stopping-try-again")}</p>
       {:else if submission.code === "unknown_op"}
-        <p role="alert">The server no longer offers this conversion.</p>
+        <p role="alert">{message("next.ui.guided.convertRun.the-server-no-longer-offers-this")}</p>
       {:else}
-        <p role="alert">The server rejected the conversion. Check the source file and options.</p>
+        <p role="alert">{message("next.ui.guided.convertRun.the-server-rejected-the-conversion-check")}</p>
       {/if}
     {/if}
   </div>
 {/if}
 <Preflight check={preflight} {op} part="notices" />
-<section class="guided-action sticky-actions" aria-label="Conversion action">
+<section class="guided-action sticky-actions" aria-label={message("next.ui.guided.convertRun.conversion-action")}>
   <div class="guided-action-copy">
     <strong>{message("next.context.conversionFormat", { format })}</strong>
     <small class="guided-destination">
@@ -164,13 +167,15 @@
         : message("next.context.conversionDefault")}
     </small>
     {#if !locked}<EstimateSummary check={preflight} />{/if}
-    {#if jobId}<small role="status">{statusText(jobStatus)} · <a href={jobLink(jobId)}>View job</a></small>{/if}
+    {#if jobId}<small role="status">
+        {statusText(jobStatus)} · <a href={jobLink(jobId)}>{message("next.ui.guided.convertRun.view-job")}</a>
+      </small>{/if}
     {#if available === "checking"}
-      <small role="status">Checking availability…</small>
+      <small role="status">{message("next.ui.guided.convertRun.checking-availability")}</small>
     {:else if available === "missing"}
-      <small role="status">This conversion isn’t available in this preview or on this server.</small>
+      <small role="status">{message("next.ui.guided.convertRun.this-conversion-isn-t-available-in")}</small>
     {:else if available === "error"}
-      <small role="alert">Couldn’t check whether this conversion is available.</small>
+      <small role="alert">{message("next.ui.guided.convertRun.couldn-t-check-whether-this-conversion")}</small>
       <button
         class="ui-button"
         data-size="small"
@@ -179,13 +184,13 @@
           check += 1;
         }}
       >
-        Try again
+        {message("next.ui.guided.convertRun.try-again")}
       </button>
     {:else if followUpLocked}
-      <small role="status">Finish checking the previous conversion before starting another.</small>
+      <small role="status">{message("next.ui.guided.convertRun.finish-checking-the-previous-conversion-before")}</small>
     {:else if !locked && available === "ready"}
       {#if params}<Preflight check={preflight} {op} compact part="summary" />
-      {:else}<small>Check the paths and settings in More options.</small>{/if}
+      {:else}<small>{message("next.ui.guided.convertRun.check-the-paths-and-settings-in")}</small>{/if}
     {/if}
   </div>
   <button
@@ -195,7 +200,9 @@
     disabled={!params || locked || available !== "ready" || !preflight.ready}
     onclick={start}
   >
-    {submission?.state === "pending" ? "Starting…" : "Convert"}
+    {submission?.state === "pending"
+      ? message("next.ui.guided.convertRun.starting")
+      : message("next.ui.guided.convertRun.convert")}
   </button>
 </section>
 

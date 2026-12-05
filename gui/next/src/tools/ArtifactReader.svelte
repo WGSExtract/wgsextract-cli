@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { message } from "../locale.ts";
   import { onMount, tick } from "svelte";
   import { SvelteURLSearchParams } from "svelte/reactivity";
   import { ArrowRight, Search } from "@lucide/svelte";
@@ -79,27 +80,50 @@
   }
 </script>
 
-<section class="reader" aria-label={kind === "variants" ? "Search saved variants" : "Read saved report"}>
-  <h3>{kind === "variants" ? "Search saved variants" : "Read saved report"}</h3>
+<section
+  class="reader"
+  aria-label={kind === "variants"
+    ? message("next.ui.tools.artifactReader.search-saved-variants")
+    : message("next.ui.tools.artifactReader.read-saved-report")}
+>
+  <h3>
+    {kind === "variants"
+      ? message("next.ui.tools.artifactReader.search-saved-variants")
+      : message("next.ui.tools.artifactReader.read-saved-report")}
+  </h3>
   {#if kind === "variants"}
     <form class="filters" onsubmit={search}>
       <label>
-        Filter by <select class="tool-input" bind:value={filter} disabled={loading}>
-          <option value="gene">Gene</option><option value="rsid">rsID</option><option value="region">Region</option>
-          <option value="clinvar">ClinVar significance</option>
+        {message("next.ui.tools.artifactReader.filter-by")}
+        <select class="tool-input" bind:value={filter} disabled={loading}>
+          <option value="gene">{message("next.ui.tools.artifactReader.gene")}</option><option value="rsid">
+            {message("next.ui.tools.artifactReader.rsid")}
+          </option><option value="region">{message("next.ui.tools.artifactReader.region")}</option>
+          <option value="clinvar">{message("next.ui.tools.artifactReader.clinvar-significance")}</option>
         </select>
       </label>
-      <label>Search value <input class="tool-input" bind:value={term} disabled={loading} /></label>
-      <button class="ui-button" type="submit" disabled={loading}><Search size={16} aria-hidden="true" /> Search</button>
+      <label>
+        {message("next.ui.tools.artifactReader.search-value")}
+        <input class="tool-input" bind:value={term} disabled={loading} />
+      </label>
+      <button class="ui-button" type="submit" disabled={loading}>
+        <Search size={16} aria-hidden="true" />
+        {message("next.ui.tools.artifactReader.search")}
+      </button>
     </form>
   {/if}
-  {#if loading}<p role="status">Reading saved artifact…</p>{/if}
+  {#if loading}<p role="status">{message("next.ui.tools.artifactReader.reading-saved-artifact")}</p>{/if}
   {#if error}<p role="alert">{error}</p>{/if}
   {#if kind === "variants" && variants}
     {#if variants.disclaimer}<p>{formatValue(variants.disclaimer)}</p>{/if}
     {#if variants.rows.length}
       <!-- svelte-ignore a11y_no_noninteractive_tabindex (the wide table needs keyboard scrolling) -->
-      <div class="sheet table-scroll" tabindex="0" role="region" aria-label="Variant rows">
+      <div
+        class="sheet table-scroll"
+        tabindex="0"
+        role="region"
+        aria-label={message("next.ui.tools.artifactReader.variant-rows")}
+      >
         <table class="data-table">
           <thead>
             <tr>
@@ -115,7 +139,7 @@
           </tbody>
         </table>
       </div>
-    {:else}<p>No variants match these filters.</p>{/if}
+    {:else}<p>{message("next.ui.tools.artifactReader.no-variants-match-these-filters")}</p>{/if}
     <div class="reader-actions">
       {#if variants.next_cursor}
         <button
@@ -124,7 +148,8 @@
           disabled={loading}
           onclick={() => variants?.next_cursor && next(variants.next_cursor)}
         >
-          Next page <ArrowRight size={16} aria-hidden="true" />
+          {message("next.ui.tools.artifactReader.next-page")}
+          <ArrowRight size={16} aria-hidden="true" />
         </button>
       {/if}
     </div>
@@ -141,11 +166,15 @@
             onclick={() => openSection(key)}
           >
             <span><strong>{humanKey(key)}</strong><small>{formatValue(value.summary)}</small></span>
-            <span>{typeof value.status === "string" ? humanKey(value.status) : "Unknown"}</span>
+            <span>
+              {typeof value.status === "string"
+                ? humanKey(value.status)
+                : message("next.ui.tools.artifactReader.unknown")}
+            </span>
           </button>
         {/each}
       </div>
-    {:else}<p>No sections were reported.</p>{/if}
+    {:else}<p>{message("next.ui.tools.artifactReader.no-sections-were-reported")}</p>{/if}
     {#if section}
       <h4 tabindex="-1" bind:this={sectionHeading}>{humanKey(selected)}</h4>
       {#each noticeKeys as key (key)}
@@ -162,7 +191,7 @@
             {#if value.length}<ul>
                 {#each value as item, index (index)}<li>{formatValue(item)}</li>{/each}
               </ul>
-            {:else}<p>None reported.</p>{/if}
+            {:else}<p>{message("next.ui.tools.artifactReader.none-reported")}</p>{/if}
           {:else}<p>{formatValue(value)}</p>{/if}
         </div>
       {/each}

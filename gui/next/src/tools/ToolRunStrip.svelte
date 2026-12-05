@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { message } from "../locale.ts";
   import { onMount } from "svelte";
   import { fraction, type JobInvocation, type JobsApi } from "../jobs/api.ts";
   import { duration, elapsed, jobHref, percent } from "../jobs/format.ts";
@@ -110,22 +111,22 @@
 <div class="summary">
   <div class="state" role="status" aria-atomic="true">
     {#if unavailable}
-      <strong>Could not refresh job status</strong>
-      <span>Open Jobs to check the latest state.</span>
+      <strong>{message("next.ui.tools.toolRunStrip.could-not-refresh-job-status")}</strong>
+      <span>{message("next.ui.tools.toolRunStrip.open-jobs-to-check-the-latest")}</span>
     {:else if !current}
-      <strong>Reading job status…</strong>
+      <strong>{message("next.ui.tools.toolRunStrip.reading-job-status")}</strong>
       <span>{output}</span>
     {:else if active}
       <strong>
         {stopping || current.cancel_requested || current.status === "cancelling"
-          ? "Stopping…"
+          ? message("next.ui.tools.toolRunStrip.stopping")
           : running
-            ? "Running"
-            : "Queued"}
+            ? message("next.ui.tools.toolRunStrip.running")
+            : message("next.ui.tools.toolRunStrip.queued")}
       </strong>
       <span>{output}</span>
     {:else if current.status === "succeeded"}
-      <strong><Status tone="ready">Done</Status></strong>
+      <strong><Status tone="ready">{message("next.ui.tools.toolRunStrip.done")}</Status></strong>
       {#if historic}<span>{historic}</span>
       {:else if typeof yCall === "string"}<YHaplogroup
           value={yCall}
@@ -136,22 +137,37 @@
     {:else}
       <strong>
         <Status tone={stopped ? "neutral" : "failed"}>
-          {stopped ? "Stopped" : interrupted ? "Interrupted" : "Failed"}
+          {stopped
+            ? message("next.ui.tools.toolRunStrip.stopped")
+            : interrupted
+              ? message("next.ui.tools.toolRunStrip.interrupted")
+              : message("next.ui.tools.toolRunStrip.failed")}
         </Status>
       </strong>
-      <span>{shortReason || (stopped ? "The job was stopped." : "Open the log for details.")}</span>
+      <span>
+        {shortReason ||
+          (stopped
+            ? message("next.ui.tools.toolRunStrip.the-job-was-stopped")
+            : message("next.ui.tools.toolRunStrip.open-the-log-for-details"))}
+      </span>
     {/if}
   </div>
   {#if !unavailable && active}
-    {#if timeRunning}<span>{` · ${timeRunning} elapsed`}</span>{/if}
+    {#if timeRunning}<span>
+        {message("next.ui.tools.toolRunStrip.timerunning-elapsed", { timeRunning: timeRunning })}
+      </span>{/if}
     {#if running}
       <progress
-        aria-label={current?.progress?.fraction_scope === "step" ? "Current step progress" : "Job progress"}
+        aria-label={current?.progress?.fraction_scope === "step"
+          ? message("next.ui.tools.toolRunStrip.current-step-progress")
+          : message("next.ui.tools.toolRunStrip.job-progress")}
         max="1"
         value={measured}
       ></progress>
       {#if measured !== undefined}<span>
-          {percent(measured)}{current?.progress?.fraction_scope === "step" ? " of current step" : ""}
+          {percent(measured)}{current?.progress?.fraction_scope === "step"
+            ? message("next.ui.tools.toolRunStrip.of-current-step")
+            : ""}
         </span>{/if}
     {/if}
   {:else if !unavailable && current?.status === "succeeded" && finishedTime}
@@ -167,29 +183,33 @@
         disabled={unavailable || stopping || !!current?.cancel_requested}
         onclick={() => confirm.showModal()}
       >
-        Stop…
+        {message("next.ui.tools.toolRunStrip.stop")}
       </button>{/if}
-    <a class="ui-button" href={jobHref(id)}>View job</a>
+    <a class="ui-button" href={jobHref(id)}>{message("next.ui.tools.toolRunStrip.view-job")}</a>
   {:else if current.status === "succeeded"}
-    <button class="ui-button" type="button" onclick={edit}>Edit inputs</button>
-    <button class="ui-button" type="button" onclick={again}>Run again</button>
+    <button class="ui-button" type="button" onclick={edit}>{message("next.ui.tools.toolRunStrip.edit-inputs")}</button>
+    <button class="ui-button" type="button" onclick={again}>{message("next.ui.tools.toolRunStrip.run-again")}</button>
     <a class="ui-button" data-kind="primary" href={readerHref(op, id, slug) ?? jobHref(id)}>
-      {historic ? "View anyway" : "View result"}
+      {historic ? message("next.ui.tools.toolRunStrip.view-anyway") : message("next.ui.tools.toolRunStrip.view-result")}
     </a>
   {:else}
-    <button class="ui-button" type="button" onclick={edit}>Edit inputs</button>
+    <button class="ui-button" type="button" onclick={edit}>{message("next.ui.tools.toolRunStrip.edit-inputs")}</button>
   {/if}
 </div>
 <div class="log">
   {#if current?.invocation}<JobCommand invocation={current.invocation} />{/if}
   <JobLog {id} {api} running={!current || active} />
 </div>
-<dialog class="job-dialog" aria-label="Stop this job?" bind:this={confirm}>
-  <h3>Stop this job?</h3>
-  <p>Stopping may leave partial output. This does not remove your input files.</p>
+<dialog class="job-dialog" aria-label={message("next.ui.tools.toolRunStrip.stop-this-job")} bind:this={confirm}>
+  <h3>{message("next.ui.tools.toolRunStrip.stop-this-job")}</h3>
+  <p>{message("next.ui.tools.toolRunStrip.stopping-may-leave-partial-output-this")}</p>
   <div class="actions">
-    <button class="ui-button" type="button" onclick={() => confirm.close()}>Keep running</button>
-    <button class="ui-button" type="button" data-kind="primary" onclick={stop}>Stop job</button>
+    <button class="ui-button" type="button" onclick={() => confirm.close()}>
+      {message("next.ui.tools.toolRunStrip.keep-running")}
+    </button>
+    <button class="ui-button" type="button" data-kind="primary" onclick={stop}>
+      {message("next.ui.tools.toolRunStrip.stop-job")}
+    </button>
   </div>
 </dialog>
 

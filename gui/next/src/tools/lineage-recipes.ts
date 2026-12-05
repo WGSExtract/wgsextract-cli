@@ -1,5 +1,5 @@
 import { message } from "../locale.ts";
-import type { Recipe } from "./recipe-data.ts";
+import type { Recipe } from "./recipe-types.ts";
 
 export const yHaplogroupRecipe: Recipe = {
   action: "Find Y haplogroup",

@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { message } from "../locale.ts";
   import { AlertTriangle, ChevronRight } from "@lucide/svelte";
   import Status from "../components/Status.svelte";
   import { desktopToken } from "../settings/api.ts";
@@ -51,17 +52,22 @@
   const evidence = $derived(operation.params["x-certification-evidence"]);
 </script>
 
-<section class="preflight" aria-label="Before you run">
-  <h3>Before you run</h3>
+<section class="preflight" aria-label={message("next.ui.tools.preflight.before-you-run")}>
+  <h3>{message("next.ui.tools.preflight.before-you-run")}</h3>
   {#if plan}
     <div class="sheet sheet-pad budget">
-      {#if plan.ready}<p role="status"><Status tone="ready">Preflight checks passed.</Status></p>{/if}
+      {#if plan.ready}<p role="status">
+          <Status tone="ready">{message("next.ui.tools.preflight.preflight-checks-passed")}</Status>
+        </p>{/if}
       {#if !resources.some(([label]) => label !== "CPU threads") && !disks.length}
-        <p>No time or space estimate for this tool.</p>
+        <p>{message("next.ui.tools.preflight.no-time-or-space-estimate-for")}</p>
       {/if}
       {#if resources.length || disks.length || plan.steps.length || notes.length || machine}
         <details class="tool-disclosure">
-          <summary><ChevronRight size={16} aria-hidden="true" /> Preflight details</summary>
+          <summary>
+            <ChevronRight size={16} aria-hidden="true" />
+            {message("next.ui.tools.preflight.preflight-details")}
+          </summary>
           {#if resources.length}<dl class="resources">
               {#each resources as [label, value] (label)}<div>
                   <dt>{label}</dt>
@@ -69,7 +75,7 @@
                 </div>{/each}
             </dl>{/if}
           {#if disks.length}
-            <h4>Space by filesystem</h4>
+            <h4>{message("next.ui.tools.preflight.space-by-filesystem")}</h4>
             <ul class="disk">
               {#each disks as row, index (index)}
                 <li>
@@ -94,7 +100,7 @@
             </ul>
           {/if}
           {#if plan.steps.length}
-            <h4>Planned steps</h4>
+            <h4>{message("next.ui.tools.preflight.planned-steps")}</h4>
             <ol>
               {#each plan.steps as step, index (index)}<li>{step}</li>{/each}
             </ol>
@@ -115,8 +121,8 @@
           <div>
             <strong>
               {diagnostic.field ? `${diagnostic.field.replaceAll("_", " ")} · ` : ""}{diagnostic.severity === "error"
-                ? "Needs attention"
-                : "Check this"}
+                ? message("next.ui.tools.preflight.needs-attention")
+                : message("next.ui.tools.preflight.check-this")}
             </strong>
             <span>{diagnostic.message}</span>
             {#if repair}<a href={repair.href} onclick={repair.remember}>{repair.label}</a>{/if}
@@ -126,15 +132,20 @@
       {/if}
     {/each}
   {:else}
-    <p>WGS Extract checks complete inputs offline before you can start.</p>
+    <p>{message("next.ui.tools.preflight.wgs-extract-checks-complete-inputs-offline")}</p>
   {/if}
 </section>
 <details class="tool-disclosure">
-  <summary><ChevronRight size={16} aria-hidden="true" /> Command certification evidence</summary>
+  <summary>
+    <ChevronRight size={16} aria-hidden="true" />
+    {message("next.ui.tools.preflight.command-certification-evidence")}
+  </summary>
   <p>
-    {operation.command ? `Command: ${operation.command}` : `Operation: ${operation.op}`} · {operation.certification ??
+    {operation.command
+      ? message("next.ui.tools.preflight.command-value1", { value1: operation.command })
+      : message("next.ui.tools.preflight.operation-value1", { value1: operation.op })} · {operation.certification ??
       operation.params["x-certification"] ??
-      "No certification reported"}
+      message("next.ui.tools.preflight.no-certification-reported")}
   </p>
   {#if evidence && Object.keys(evidence).length}
     <pre>{JSON.stringify(evidence, null, 2)}</pre>

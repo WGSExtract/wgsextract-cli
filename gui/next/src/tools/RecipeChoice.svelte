@@ -1,8 +1,9 @@
 <script lang="ts">
+  import { message } from "../locale.ts";
   import { ArrowDown, ArrowUp, Plus, X } from "@lucide/svelte";
   import Segmented from "../components/Segmented.svelte";
   import OrderValues from "./OrderValues.svelte";
-  import type { RecipeField } from "./recipe-data.ts";
+  import type { RecipeField } from "./recipe-types.ts";
   import { listValue, offeredChoices } from "./recipes.ts";
   import type { Draft, Field } from "./schema.ts";
 
@@ -81,7 +82,12 @@
     value={value ?? ""}
     onchange={(event) => update(event.currentTarget.value)}
   >
-    <option value="">{presentation.unset ?? (field.required ? "Choose an option" : "Automatic")}</option>
+    <option value="">
+      {presentation.unset ??
+        (field.required
+          ? message("next.ui.tools.recipeChoice.choose-an-option")
+          : message("next.ui.tools.recipeChoice.automatic"))}
+    </option>
     {#each choices as item (item.value)}
       <option value={item.value}>{item.label}</option>
     {/each}
@@ -95,7 +101,7 @@
     aria-invalid={invalid}
     aria-describedby={description}
     value={value ?? ""}
-    placeholder="Use configured list"
+    placeholder={message("next.ui.tools.recipeChoice.use-configured-list")}
     oninput={(event) => update(event.currentTarget.value)}
   />
   <datalist id={`${id}-choices`}>
@@ -126,7 +132,9 @@
     {#if presentation.editList}
       <details class="other-choices">
         <summary>{presentation.editList}</summary>
-        <label for={`${id}-custom`} class="visually-hidden">Comma-separated format IDs</label>
+        <label for={`${id}-custom`} class="visually-hidden">
+          {message("next.ui.tools.recipeChoice.comma-separated-format-ids")}
+        </label>
         <input
           id={`${id}-custom`}
           class="tool-input"
@@ -161,7 +169,9 @@
                 class="ui-button"
                 data-size="small"
                 disabled={disabled || index === 0}
-                aria-label={`Move ${display?.label ?? step} earlier`}
+                aria-label={message("next.ui.tools.recipeChoice.move-value1-earlier", {
+                  value1: display?.label ?? step,
+                })}
                 onclick={() => move(index, -1)}
               >
                 <ArrowUp size={14} />
@@ -171,7 +181,7 @@
                 class="ui-button"
                 data-size="small"
                 disabled={disabled || index === steps.length - 1}
-                aria-label={`Move ${display?.label ?? step} later`}
+                aria-label={message("next.ui.tools.recipeChoice.move-value1-later", { value1: display?.label ?? step })}
                 onclick={() => move(index, 1)}
               >
                 <ArrowDown size={14} />
@@ -181,7 +191,7 @@
                 class="ui-button"
                 data-size="small"
                 {disabled}
-                aria-label={`Remove ${display?.label ?? step}`}
+                aria-label={message("next.ui.tools.recipeChoice.remove-value1", { value1: display?.label ?? step })}
                 onclick={() => setSteps(steps.filter((value) => value !== step))}
               >
                 <X size={14} />
@@ -195,12 +205,12 @@
       <select
         {id}
         class="tool-input"
-        aria-label="Annotation step to add"
+        aria-label={message("next.ui.tools.recipeChoice.annotation-step-to-add")}
         bind:value={addition}
         aria-invalid={invalid}
         disabled={disabled || !unused.length}
       >
-        <option value="">Choose a step</option>
+        <option value="">{message("next.ui.tools.recipeChoice.choose-a-step")}</option>
         {#each unused as item (item.value)}<option value={item.value}>{item.label}</option>{/each}
       </select>
       <button
@@ -212,7 +222,8 @@
           addition = "";
         }}
       >
-        <Plus size={14} aria-hidden="true" /> Add step
+        <Plus size={14} aria-hidden="true" />
+        {message("next.ui.tools.recipeChoice.add-step")}
       </button>
     </div>
     {#if presentation.finalExport}

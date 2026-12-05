@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { message } from "../locale.ts";
   import { visiblePath } from "./verification.ts";
   import { verificationText as copy } from "./verification-copy.ts";
 
@@ -7,9 +8,9 @@
 
 <p role={succeeded ? "status" : "alert"}>{succeeded ? copy.moved : copy.failedWithRecovery}</p>
 <dl>
-  <dt>Original path</dt>
+  <dt>{message("next.ui.guided.recoveryReceipt.original-path")}</dt>
   <dd><code><bdi>{visiblePath(source)}</bdi></code></dd>
-  <dt>Recovery path</dt>
+  <dt>{message("next.ui.guided.recoveryReceipt.recovery-path")}</dt>
   <dd><code><bdi>{visiblePath(recovery)}</bdi></code></dd>
 </dl>
 <p>{copy.restore}</p>

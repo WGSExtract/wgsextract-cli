@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { message } from "../locale.ts";
   import { untrack } from "svelte";
   import { ChevronRight, ScanLine } from "@lucide/svelte";
   import Segmented from "../components/Segmented.svelte";
@@ -119,53 +120,64 @@
 <article class="guided guided-ancestry">
   <header class="heading">
     <div>
-      <h1>{person ? `Ancestry and lineage for ${person.name}` : "Ancestry and lineage"}</h1>
+      <h1>
+        {person
+          ? message("next.ui.guided.ancestry.ancestry-and-lineage-for-value1", { value1: person.name })
+          : message("next.ui.guided.ancestry.ancestry-and-lineage")}
+      </h1>
       <p>
         {source === "kit"
-          ? "See how the DNA in this kit compares with reference populations."
-          : "Find direct paternal and maternal lines, and see how the genome compares with reference populations."}
+          ? message("next.ui.guided.ancestry.see-how-the-dna-in-this")
+          : message("next.ui.guided.ancestry.find-direct-paternal-and-maternal-lines")}
       </p>
     </div>
   </header>
-  <section class="guided-section" aria-label="Source file">
+  <section class="guided-section" aria-label={message("next.ui.guided.ancestry.source-file")}>
     <SourceField
       person={sourcePerson}
       bind:input={() => input, chooseInput}
       {accepts}
-      hint="Absolute path to a BAM, CRAM, VCF, BCF or DNA-test file"
+      hint={message("next.ui.guided.ancestry.absolute-path-to-a-bam-cram")}
       manualHref="#ancestry"
     />
-    {#if person && !selectableFiles.length}<p>No ready genome or DNA-test file is assigned to this person.</p>{/if}
+    {#if person && !selectableFiles.length}<p>{message("next.ui.guided.ancestry.no-ready-genome-or-dna-test")}</p>{/if}
     {#if bcf || isVcf(input)}<p class="guided-note">
-        Use a single-sample variant file here. For a multi-sample file, select the sample and a separate output folder
-        in All tools.
+        {message("next.ui.guided.ancestry.use-a-single-sample-variant-file")}
       </p>{/if}
   </section>
   {#if source === "kit"}
     <aside class="notice ancestry-kit">
       <ScanLine size={17} aria-hidden="true" />
       <div>
-        <strong>From a kit, so less exact than from a genome</strong>
+        <strong>{message("next.ui.guided.ancestry.from-a-kit-so-less-exact")}</strong>
         <span>
-          A kit reads fewer sites. Use a genome file for lineage.
+          {message("next.ui.guided.ancestry.a-kit-reads-fewer-sites-use")}
           {#if genomeIssue}<bdi>{genome?.name}</bdi>: {genomeIssue}.{/if}
         </span>
       </div>
       {#if genomeRepair}
-        <a class="ui-button" data-size="small" href={genomeRepair}>Fix the genome</a>
+        <a class="ui-button" data-size="small" href={genomeRepair}>
+          {message("next.ui.guided.ancestry.fix-the-genome")}
+        </a>
       {:else if genome?.path && selectableFiles.includes(genome)}
         <button type="button" class="ui-button" data-size="small" onclick={() => chooseInput(genome?.path ?? "")}>
-          Use {genome.tag} for {yBlocked ? "mtDNA lineage" : "lineage"}
+          {message("next.ui.guided.ancestry.use")}
+          {genome.tag}
+          {message("next.ui.guided.ancestry.for")}
+          {yBlocked ? message("next.ui.guided.ancestry.mtdna-lineage") : message("next.ui.guided.ancestry.lineage")}
         </button>
       {/if}
     </aside>
   {/if}
   {#if localPath(input) && source && installed}
-    {#if lookup.state === "checking"}<p class="guided-note" role="status">Looking for saved results for this source…</p>
+    {#if lookup.state === "checking"}<p class="guided-note" role="status">
+        {message("next.ui.guided.ancestry.looking-for-saved-results-for-this")}
+      </p>
     {:else if lookup.state === "unavailable"}
       <p class="guided-note">
-        Saved results couldn’t be checked. <button class="ui-button" type="button" onclick={() => history.retry()}>
-          Check again
+        {message("next.ui.guided.ancestry.saved-results-couldn-t-be-checked")}
+        <button class="ui-button" type="button" onclick={() => history.retry()}>
+          {message("next.ui.guided.ancestry.check-again")}
         </button>
       </p>
     {/if}
@@ -184,21 +196,22 @@
     />
   {/key}
   <details class="guided-more guided-section">
-    <summary>More options</summary>
+    <summary>{message("next.ui.guided.ancestry.more-options")}</summary>
     <div class="guided-fields">
       <label>
-        Reference FASTA <input
+        {message("next.ui.guided.ancestry.reference-fasta")}
+        <input
           type="text"
           bind:value={reference}
-          placeholder="Automatic unless specified"
+          placeholder={message("next.ui.guided.ancestry.automatic-unless-specified")}
           spellcheck="false"
         />
       </label>
       {#if source === "kit"}
         <div class="guided-segment">
-          <span>Kit reference build</span>
+          <span>{message("next.ui.guided.ancestry.kit-reference-build")}</span>
           <Segmented
-            label="Kit reference build"
+            label={message("next.ui.guided.ancestry.kit-reference-build")}
             options={[
               { value: "", label: "Detect from file" },
               { value: "hg19", label: "GRCh37 (hg19)" },
@@ -213,34 +226,46 @@
         </div>
       {/if}
       <p class="guided-note">
-        Each job saves to a new run folder under WGSEv6 beside the source. Use All tools to choose another location.
+        {message("next.ui.guided.ancestry.each-job-saves-to-a-new")}
       </p>
     </div>
   </details>
   <section class="guided-section" aria-labelledby="guided-ancestry-more">
-    <h2 id="guided-ancestry-more">{person ? `More you can run for ${person.name}` : "More you can run"}</h2>
+    <h2 id="guided-ancestry-more">
+      {person
+        ? message("next.ui.guided.ancestry.more-you-can-run-for-value1", { value1: person.name })
+        : message("next.ui.guided.ancestry.more-you-can-run")}
+    </h2>
     <div class="sheet ancestry-next">
       {#if acceptsAlignment(input)}
         {#if yBlocked}
           <p class="ancestry-unavailable">
-            <span><strong>Y-STR markers unavailable</strong><small>{yBlocked}</small></span>
+            <span>
+              <strong>{message("next.ui.guided.ancestry.y-str-markers-unavailable")}</strong><small>{yBlocked}</small>
+            </span>
           </p>
         {:else}
           <a href={toolLink("y-str")}>
             <span>
-              <strong>Y-STR markers</strong><small>Call repeat counts from aligned reads on the Y chromosome.</small>
+              <strong>{message("next.ui.guided.ancestry.y-str-markers")}</strong><small>
+                {message("next.ui.guided.ancestry.call-repeat-counts-from-aligned-reads")}
+              </small>
             </span><ChevronRight size={16} aria-hidden="true" />
           </a>
         {/if}
         <a href={toolLink("relatedness")}>
           <span>
-            <strong>Relatedness</strong><small>Compare this alignment with other local samples.</small>
+            <strong>{message("next.ui.guided.ancestry.relatedness")}</strong><small>
+              {message("next.ui.guided.ancestry.compare-this-alignment-with-other-local")}
+            </small>
           </span><ChevronRight size={16} aria-hidden="true" />
         </a>
       {/if}
       <a href="#learn/ancestry">
         <span>
-          <strong>Lineage, ancestry and relatives</strong><small>Learn what each result can tell you.</small>
+          <strong>{message("next.ui.guided.ancestry.lineage-ancestry-and-relatives")}</strong><small>
+            {message("next.ui.guided.ancestry.learn-what-each-result-can-tell")}
+          </small>
         </span><ChevronRight size={16} aria-hidden="true" />
       </a>
     </div>

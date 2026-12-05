@@ -17,14 +17,16 @@
 </script>
 
 {#snippet recheck()}
-  <button class="ui-button" data-size="small" type="button" onclick={() => check.recheck()}>Recheck estimate</button>
+  <button class="ui-button" data-size="small" type="button" onclick={() => check.recheck()}>
+    {message("next.ui.guided.preflight.recheck-estimate")}
+  </button>
 {/snippet}
 
 {#if part !== "notices"}<div class="preflight" class:compact>
     {#if outcome?.state === "checking"}
-      <small role="status">Checking local inputs and disk space…</small>
+      <small role="status">{message("next.ui.guided.preflight.checking-local-inputs-and-disk-space")}</small>
     {:else if outcome?.state === "unavailable"}
-      <small role="status">Offline estimate unavailable.</small>
+      <small role="status">{message("next.ui.guided.preflight.offline-estimate-unavailable")}</small>
       {@render recheck()}
     {:else if outcome?.state === "rejected"}
       <small role="alert">{outcome.message}</small>
@@ -35,10 +37,15 @@
       <div class="space-check">
         {#each estimate.disk ?? [] as disk (disk)}
           <small title={disk.paths.join("\n")}>
-            Disk: {estimatedBytes(disk.available_bytes)} available · {estimatedBytes(disk.estimated_bytes)} needed
+            {message("next.ui.guided.preflight.capacity", {
+              available: estimatedBytes(disk.available_bytes),
+              needed: estimatedBytes(disk.estimated_bytes),
+            })}
           </small>
         {/each}
-        {#if compact && !estimate.disk?.length}<small>Disk space available: Unknown</small>{/if}
+        {#if compact && !estimate.disk?.length}<small>
+            {message("next.ui.guided.preflight.disk-space-available-unknown")}
+          </small>{/if}
         {@render recheck()}
       </div>
     {/if}

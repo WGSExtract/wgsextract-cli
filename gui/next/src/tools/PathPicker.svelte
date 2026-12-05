@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { message } from "../locale.ts";
   import { tick } from "svelte";
   import { Folder, FolderOpen, File, ArrowLeft } from "@lucide/svelte";
   import type { Location } from "../library-edit.ts";
@@ -136,25 +137,32 @@
   onclick={open}
   aria-label={buttonText ?? `${reference ? "Choose" : "Browse for"} ${label}`}
 >
-  <FolderOpen size={16} aria-hidden="true" />{buttonText ?? (reference ? "Choose" : "Browse")}
+  <FolderOpen size={16} aria-hidden="true" />{buttonText ??
+    (reference ? message("next.ui.tools.pathPicker.choose") : message("next.ui.tools.pathPicker.browse"))}
 </button>
-<dialog bind:this={dialog} onclose={dismiss} aria-label={`Choose ${label.toLowerCase()}`}>
+<dialog
+  bind:this={dialog}
+  onclose={dismiss}
+  aria-label={message("next.ui.tools.pathPicker.choose-value1", { value1: label.toLowerCase() })}
+>
   <header>
-    <h3>Choose {label.toLowerCase()}</h3>
-    <button type="button" class="ui-button" onclick={() => dialog.close()}>Cancel</button>
+    <h3>{message("next.ui.tools.pathPicker.choose")} {label.toLowerCase()}</h3>
+    <button type="button" class="ui-button" onclick={() => dialog.close()}>
+      {message("next.ui.tools.pathPicker.cancel")}
+    </button>
   </header>
   {#if reference}
-    <div class="picker-tabs" aria-label="Reference source">
+    <div class="picker-tabs" aria-label={message("next.ui.tools.pathPicker.reference-source")}>
       <button
         type="button"
         class="ui-button"
         aria-pressed={panel === "references"}
         onclick={() => changePanel("references")}
       >
-        Installed references
+        {message("next.ui.tools.pathPicker.installed-references")}
       </button>
       <button type="button" class="ui-button" aria-pressed={panel === "browse"} onclick={() => changePanel("browse")}>
-        Allowed folders
+        {message("next.ui.tools.pathPicker.allowed-folders")}
       </button>
     </div>
   {/if}
@@ -162,15 +170,21 @@
     <div class="location">
       {#if trail.length}
         <button type="button" class="ui-button parent" data-size="small" onclick={() => load(trail.slice(0, -1))}>
-          <ArrowLeft size={15} aria-hidden="true" /> Up
+          <ArrowLeft size={15} aria-hidden="true" />
+          {message("next.ui.tools.pathPicker.up")}
         </button>
         <span>{trail.map(({ name }) => name).join(" / ")}</span>
       {:else}
-        <strong>Allowed folders</strong>
+        <strong>{message("next.ui.tools.pathPicker.allowed-folders")}</strong>
       {/if}
     </div>
   {/if}
-  {#if pending}<p role="status">Reading local {panel === "references" ? "references" : "folders"}…</p>
+  {#if pending}<p role="status">
+      {message("next.ui.tools.pathPicker.reading-local")}
+      {panel === "references"
+        ? message("next.ui.tools.pathPicker.references")
+        : message("next.ui.tools.pathPicker.folders")}…
+    </p>
   {:else if error}<p role="alert">{error}</p>
   {:else if panel === "references"}
     {#if refs.length}
@@ -180,11 +194,9 @@
           </li>{/each}
       </ul>
     {:else}<p>
-        No local references were reported. Browse an allowed folder or review <a
-          href="#references"
-          onclick={() => dialog.close()}
-        >
-          Reference data
+        {message("next.ui.tools.pathPicker.no-local-references-were-reported-browse")}
+        <a href="#references" onclick={() => dialog.close()}>
+          {message("next.ui.tools.pathPicker.reference-data")}
         </a>.
       </p>{/if}
   {:else}
@@ -207,17 +219,17 @@
         {/each}
       </ul>
     {:else if !trail.length}
-      <p>No folders have been allowed on this server.</p>
+      <p>{message("next.ui.tools.pathPicker.no-folders-have-been-allowed-on")}</p>
     {:else if browseFiles.length}
-      <p>No compatible genome files were listed in this folder.</p>
+      <p>{message("next.ui.tools.pathPicker.no-compatible-genome-files-were-listed")}</p>
     {/if}
-    {#if listing?.truncated}<p>Only part of this folder was listed. Choose a narrower folder or enter the path.</p>{/if}
+    {#if listing?.truncated}<p>{message("next.ui.tools.pathPicker.only-part-of-this-folder-was")}</p>{/if}
     {#if listing?.folder && enterName}
       {#if mode !== "output"}<p>
-          Enter the file name in this folder. The browser only lists compatible genome files.
+          {message("next.ui.tools.pathPicker.enter-the-file-name-in-this")}
         </p>{/if}
       <div class="destination">
-        <label>File name <input class="tool-input" bind:value={name} /></label>
+        <label>{message("next.ui.tools.pathPicker.file-name")} <input class="tool-input" bind:value={name} /></label>
         <button
           type="button"
           class="ui-button"
@@ -225,7 +237,7 @@
           disabled={!validName}
           onclick={() => listing?.folder && useFilename(listing.folder)}
         >
-          Use this file name
+          {message("next.ui.tools.pathPicker.use-this-file-name")}
         </button>
       </div>
     {/if}
@@ -237,7 +249,7 @@
           data-kind={enterName ? undefined : "primary"}
           onclick={() => listing?.folder && select(listing.folder)}
         >
-          Use this folder
+          {message("next.ui.tools.pathPicker.use-this-folder")}
         </button>
       </div>
     {/if}

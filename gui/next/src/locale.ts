@@ -70,6 +70,17 @@ export function message(key: string, values?: Values) {
   return translate(catalogues, activeLocale(), key, values);
 }
 
+export function localizedCopy<T>(value: T): T {
+  if (typeof value === "string" && value.startsWith("next.")) return message(value) as T;
+  if (Array.isArray(value)) return value.map((item: unknown) => localizedCopy(item)) as T;
+  if (value && typeof value === "object") {
+    return Object.fromEntries(
+      Object.entries(value as Record<string, unknown>).map(([key, item]) => [key, localizedCopy(item)])
+    ) as T;
+  }
+  return value;
+}
+
 type PluralKeys = Partial<Record<Intl.LDMLPluralRule, string>> & { other: string };
 
 export function translatePlural(

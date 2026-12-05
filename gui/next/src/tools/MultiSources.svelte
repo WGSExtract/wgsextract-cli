@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { message } from "../locale.ts";
   import { ArrowDown, ArrowUp } from "@lucide/svelte";
   import type { Library } from "../library.ts";
   import PathPicker from "./PathPicker.svelte";
@@ -101,7 +102,7 @@
               )
             )}
         >
-          Select all
+          {message("next.ui.tools.multiSources.select-all")}
         </button>
       {/if}
       <button
@@ -112,16 +113,16 @@
         disabled={disabled || !selected.length}
         onclick={() => update([])}
       >
-        Clear
+        {message("next.ui.tools.multiSources.clear")}
       </button>
     </div>
   </header>
   {#if rule.guidance}<p class="hint">{rule.guidance}</p>{/if}
   {#if !library && !fixedPeople}<p class="hint">
-      Library people are not available yet. You can still browse allowed folders.
+      {message("next.ui.tools.multiSources.library-people-are-not-available-yet")}
     </p>{/if}
   {#if people.length}
-    <ul class="people" aria-label="Library people">
+    <ul class="people" aria-label={message("next.ui.tools.multiSources.library-people")}>
       {#each people as { person, files, reason, warning } (person.id)}
         {@const picks = selected.filter((entry) => entry.person?.id === person.id)}
         {@const [first] = picks.length ? picks : files}
@@ -143,11 +144,15 @@
               <strong>{person.name}</strong>
               <span class="hint" id={`${id}-${person.id}`}>
                 {#if !first}{reason}
-                {:else if blocked}Choose files from one person at a time.
+                {:else if blocked}{message("next.ui.tools.multiSources.choose-files-from-one-person-at")}
                 {:else}
-                  {first.name}{picks.length > 1 ? ` · +${picks.length - 1} more` : ""}
+                  {first.name}{picks.length > 1
+                    ? message("next.ui.tools.multiSources.value1-more", { value1: picks.length - 1 })
+                    : ""}
                   {first.file?.build ? ` · ${first.file.build}` : ""}
-                  {rule.primary && selected[0]?.path === first.path ? " · Main VCF" : ""}
+                  {rule.primary && selected[0]?.path === first.path
+                    ? message("next.ui.tools.multiSources.main-vcf")
+                    : ""}
                   {#if warning}<br />{warning}{/if}
                 {/if}
               </span>
@@ -158,7 +163,7 @@
             {#if rule.oneFilePerPerson}
               <select
                 class="tool-input change-file"
-                aria-label={`Change file for ${person.name}`}
+                aria-label={message("next.ui.tools.multiSources.change-file-for-value1", { value1: person.name })}
                 value=""
                 {disabled}
                 onchange={(event) => {
@@ -168,7 +173,7 @@
                   event.currentTarget.value = "";
                 }}
               >
-                <option value="" disabled>Change file</option>
+                <option value="" disabled>{message("next.ui.tools.multiSources.change-file")}</option>
                 {#each files as entry (entry.path)}
                   <option value={entry.file?.id} disabled={selected.some(({ path }) => path === entry.path)}>
                     {entry.name}
@@ -177,7 +182,10 @@
               </select>
             {:else}
               <details class="change-file">
-                <summary>Choose files <span class="visually-hidden">for {person.name}</span></summary>
+                <summary>
+                  {message("next.ui.tools.multiSources.choose-files")}
+                  <span class="visually-hidden">{message("next.ui.tools.multiSources.for")} {person.name}</span>
+                </summary>
                 {#each files as entry (entry.path)}
                   <label>
                     <input
@@ -201,11 +209,11 @@
       {/each}
     </ul>
   {:else if library}
-    <p class="hint">No people in the Library. Add files from an allowed folder below.</p>
+    <p class="hint">{message("next.ui.tools.multiSources.no-people-in-the-library-add")}</p>
   {/if}
   {#if unassigned.length}
     <details class="unassigned">
-      <summary>Unassigned Library files</summary>
+      <summary>{message("next.ui.tools.multiSources.unassigned-library-files")}</summary>
       {#each unassigned as entry (entry.path)}
         <label>
           <input
@@ -224,12 +232,17 @@
     </details>
   {/if}
   {#if listed.length}
-    <ul class="extras" aria-label={rule.priorityOrder ? "Files in priority order" : "Other selected files"}>
+    <ul
+      class="extras"
+      aria-label={rule.priorityOrder
+        ? message("next.ui.tools.multiSources.files-in-priority-order")
+        : message("next.ui.tools.multiSources.other-selected-files")}
+    >
       {#each listed as entry, index (entry.path)}
         <li>
           <span>
             {rule.priorityOrder ? `${index + 1}. ` : ""}{entry.name}{rule.primary && selected[0]?.path === entry.path
-              ? " · Main VCF"
+              ? message("next.ui.tools.multiSources.main-vcf")
               : ""}
           </span>
           <div class="bulk">
@@ -239,7 +252,7 @@
                 class="ui-button"
                 data-size="small"
                 data-kind="quiet"
-                aria-label={`Move ${entry.name} earlier`}
+                aria-label={message("next.ui.tools.multiSources.move-value1-earlier", { value1: entry.name })}
                 disabled={disabled || index === 0}
                 onclick={() => move(index, -1)}
               >
@@ -250,7 +263,7 @@
                 class="ui-button"
                 data-size="small"
                 data-kind="quiet"
-                aria-label={`Move ${entry.name} later`}
+                aria-label={message("next.ui.tools.multiSources.move-value1-later", { value1: entry.name })}
                 disabled={disabled || index === listed.length - 1}
                 onclick={() => move(index, 1)}
               >
@@ -263,10 +276,10 @@
               data-size="small"
               data-kind="quiet"
               {disabled}
-              aria-label={`Remove ${entry.name}`}
+              aria-label={message("next.ui.tools.multiSources.remove-value1", { value1: entry.name })}
               onclick={() => update(selected.filter(({ path }) => path !== entry.path))}
             >
-              Remove
+              {message("next.ui.tools.multiSources.remove")}
             </button>
           </div>
         </li>
@@ -276,7 +289,9 @@
   <footer>
     {#if !fixedPeople}
       <PathPicker
-        label={rule.folders ? "file or folder" : "input file"}
+        label={rule.folders
+          ? message("next.ui.tools.multiSources.file-or-folder")
+          : message("next.ui.tools.multiSources.input-file")}
         buttonText={rule.folders ? "Add a file or folder…" : "Add a file…"}
         mode={rule.folders ? "file-or-folder" : "file"}
         formats={rule.formats}
@@ -285,12 +300,16 @@
         choose={add}
       />
     {/if}
-    <span role="status">{selected.length} {selected.length === 1 ? "file" : "files"} selected</span>
+    <span role="status">
+      {selected.length}
+      {selected.length === 1 ? message("next.ui.tools.multiSources.file") : message("next.ui.tools.multiSources.files")}
+      {message("next.ui.tools.multiSources.selected")}
+    </span>
   </footer>
   {#if selected.some(({ file }) => !file)}<p class="hint">
-      Links restore Library files only. Add other files again after opening a link.
+      {message("next.ui.tools.multiSources.links-restore-library-files-only-add")}
     </p>{/if}
-  {#if linkedMissing}<p class="hint">A linked file is not available for this operation. Review the selection.</p>{/if}
+  {#if linkedMissing}<p class="hint">{message("next.ui.tools.multiSources.a-linked-file-is-not-available")}</p>{/if}
   {#if notice || error}<p class="problem" role="alert">{notice || error}</p>{/if}
 </section>
 

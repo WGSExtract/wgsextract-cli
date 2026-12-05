@@ -92,5 +92,8 @@ function proportion(value: unknown): value is number {
   return typeof value === "number" && value >= 0 && value <= 1;
 }
 
-export const percent = new Intl.NumberFormat(undefined, { style: "percent", maximumFractionDigits: 1 });
+export const percent = {
+  format: (fraction: number) => formatNumber(fraction, { style: "percent", maximumFractionDigits: 1 }),
+};
 export const ancestryColour = (index: number) => `var(--v2-s${(index % 7) + 1})`;
+import { formatNumber } from "../locale.ts";

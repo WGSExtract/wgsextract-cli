@@ -3,6 +3,26 @@ import test from "node:test";
 import { assertMainFits, launchBrowser } from "./browser.mjs";
 import { startPreview } from "./preview.mjs";
 
+test("German tools translate recipe controls without overflowing at 1024px", async (t) => {
+  const url = await startPreview(t);
+  const page = await (await launchBrowser(t)).newPage({ locale: "de-DE", viewport: { width: 1024, height: 800 } });
+  const operation = {
+    op: "fastq/merge",
+    kind: "job",
+    params: {
+      properties: { input: { type: "string", format: "path" }, merge_lanes: { type: "boolean", default: false } },
+    },
+  };
+  await page.route("**/v1/ops", (route) => route.fulfill({ json: { ops: [operation] } }));
+  await page.route("**/v1/ops/fastq/merge", (route) => route.fulfill({ json: operation }));
+  await page.goto(`${url}/next/#tools/merge-fastq`);
+  await page.getByRole("navigation", { name: "Werkzeugkatalog" }).waitFor();
+  await page.getByRole("heading", { name: "FASTQ-Dateien zusammenführen", exact: true }).waitFor();
+  await page.getByText("Sequenzier-Lanes zusammenführen", { exact: true }).waitFor();
+  assert.equal(await page.getByText("Join sequencing lanes", { exact: true }).count(), 0);
+  await assertMainFits(page);
+});
+
 test("#2009: Classic file and quality operations open usable Next recipes", { timeout: 55_000 }, async (t) => {
   const url = await startPreview(t);
   const page = await (await launchBrowser(t)).newPage({ viewport: { width: 1440, height: 900 } });

@@ -1,17 +1,17 @@
 <script lang="ts">
+  import { message } from "../locale.ts";
   import { onMount, tick } from "svelte";
   import { SvelteURLSearchParams } from "svelte/reactivity";
   import { ChevronDown, Search } from "@lucide/svelte";
   import ToolForm from "./ToolForm.svelte";
   import JobReceipt from "./JobReceipt.svelte";
   import { readOperations, type Operation } from "./api.ts";
-  import { catalog, groupOrder, linksInGroup, operationLabels } from "./catalog.ts";
+  import { catalog, groupOrder, linksInGroup, operationLabels, toolGroup } from "./catalog.ts";
   import { recipeFor, scoresOp } from "./recipes.ts";
   import { libraryChoices, sourceFormats } from "./context.ts";
   import type { Library } from "../library.ts";
   import type { JobsApi } from "../jobs/api.ts";
   import { referenceText } from "../references/strings.ts";
-  import { message } from "../locale.ts";
   import ModeChooser from "./ModeChooser.svelte";
   import { compactRecipes } from "./compatibility.ts";
   import GenePage from "./gene/GenePage.svelte";
@@ -59,7 +59,7 @@
   );
   const filtered = $derived(
     catalog.filter((item) =>
-      [item.label, item.group, item.keywords ?? "", ...item.ops].some((value) =>
+      [item.label, toolGroup(item.group), item.group, item.keywords ?? "", ...item.ops].some((value) =>
         value.toLowerCase().includes(search.trim().toLowerCase())
       )
     )
@@ -102,16 +102,15 @@
 
 <header class="heading">
   <div>
-    <h1>All tools</h1>
+    <h1>{message("next.ui.tools.toolsPage.all-tools")}</h1>
     <p>
-      Every operation WGS Extract can run, with all of its options. The common ones are also on each person’s page; this
-      is where to find the rest.
+      {message("next.ui.tools.toolsPage.every-operation-wgs-extract-can-run")}
     </p>
   </div>
 </header>
 
 <div class="catalog-layout">
-  <nav aria-label="Tool catalog" class:expanded>
+  <nav aria-label={message("next.ui.tools.toolsPage.tool-catalog")} class:expanded>
     <button
       type="button"
       class="ui-button catalog-toggle"
@@ -119,22 +118,29 @@
       aria-controls="tool-catalog"
       onclick={() => (expanded = !expanded)}
     >
-      <span>Tool: <strong>{tool?.label ?? "None selected"}</strong></span> Change <ChevronDown
-        size={16}
-        aria-hidden="true"
-      />
+      <span>
+        {message("next.ui.tools.toolsPage.tool")}
+        <strong>{tool?.label ?? message("next.ui.tools.toolsPage.none-selected")}</strong>
+      </span>
+      {message("next.ui.tools.toolsPage.change")}
+      <ChevronDown size={16} aria-hidden="true" />
     </button>
     <div id="tool-catalog">
       <label class="search">
         <Search size={16} aria-hidden="true" />
-        <input type="search" aria-label="Find a tool" placeholder="Filter tools" bind:value={search} />
+        <input
+          type="search"
+          aria-label={message("next.ui.tools.toolsPage.find-a-tool")}
+          placeholder={message("next.ui.tools.toolsPage.filter-tools")}
+          bind:value={search}
+        />
       </label>
       <div class="catalog-links" bind:this={list}>
-        {#if !filtered.length}<p>No tools match this search.</p>{/if}
+        {#if !filtered.length}<p>{message("next.ui.tools.toolsPage.no-tools-match-this-search")}</p>{/if}
         {#each groupOrder as group (group)}
           {@const links = linksInGroup(group, filtered)}
           {#if links.length}
-            <h2 class:current={tool?.group === group}>{group}</h2>
+            <h2 class:current={tool?.group === group}>{toolGroup(group)}</h2>
             <ul>
               {#each links as item (item.slug)}
                 <li>
@@ -163,23 +169,29 @@
       {#if tool.slug === "gene" && openViewer && receipt === null && (!preferred || preferred === "info/gene")}
         {#key route}<GenePage {library} {person} {file} {openViewer} />{/key}
       {:else if failure}
-        <p role="alert">Could not reach the operation catalog.</p>
-        <button type="button" class="ui-button" onclick={load}>Try again</button>
+        <p role="alert">{message("next.ui.tools.toolsPage.could-not-reach-the-operation-catalog")}</p>
+        <button type="button" class="ui-button" onclick={load}>{message("next.ui.tools.toolsPage.try-again")}</button>
       {:else if !operations}
-        <p role="status">Loading the operation catalog…</p>
+        <p role="status">{message("next.ui.tools.toolsPage.loading-the-operation-catalog")}</p>
       {:else if !selected}
         <p>
           {preferred
-            ? `The connected server does not offer ${preferred} for this tool.`
-            : `The connected server does not offer ${tool.ops.join(" or ")}.`}
+            ? message("next.ui.tools.toolsPage.the-connected-server-does-not-offer", { preferred: preferred })
+            : message("next.ui.tools.toolsPage.the-connected-server-does-not-offer-2", {
+                value1: tool.ops.join(" or "),
+              })}
         </p>
-        {#if offered.length}<a href={toolRoute(tool.slug)}>Choose an available operation</a>
-        {:else}<p>Try Classic or update the CLI.</p>{/if}
+        {#if offered.length}<a href={toolRoute(tool.slug)}>
+            {message("next.ui.tools.toolsPage.choose-an-available-operation")}
+          </a>
+        {:else}<p>{message("next.ui.tools.toolsPage.try-classic-or-update-the-cli")}</p>{/if}
       {:else if receipt !== null}
-        <a class="back" href={toolRoute(tool.slug, selected)}>Back to tool options</a>
+        <a class="back" href={toolRoute(tool.slug, selected)}>
+          {message("next.ui.tools.toolsPage.back-to-tool-options")}
+        </a>
         {#if /^[A-Za-z0-9-]{1,64}$/.test(receipt)}
           {#key route}<JobReceipt id={receipt} op={selected} api={jobsApi} {openViewer} reader />{/key}
-        {:else}<p role="alert">This is not a valid job receipt.</p>{/if}
+        {:else}<p role="alert">{message("next.ui.tools.toolsPage.this-is-not-a-valid-job")}</p>{/if}
       {:else}
         {#if toolOps.length > 1}
           <div class="operation">
@@ -220,8 +232,8 @@
         {/key}
       {/if}
     {:else}
-      <h2>Tool not found</h2>
-      <p>Choose an operation from the catalog.</p>
+      <h2>{message("next.ui.tools.toolsPage.tool-not-found")}</h2>
+      <p>{message("next.ui.tools.toolsPage.choose-an-operation-from-the-catalog")}</p>
     {/if}
   </article>
 </div>

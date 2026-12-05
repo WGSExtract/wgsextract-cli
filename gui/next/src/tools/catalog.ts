@@ -1,3 +1,4 @@
+import { message } from "../locale.ts";
 // Navigation only. Operation availability, fields and defaults come from the server.
 import { fileTools } from "./file-catalog.ts";
 
@@ -12,322 +13,551 @@ export interface ToolLink {
 const entries = [
   {
     slug: "realign",
-    label: "Realign",
+    get label() {
+      return message("next.data.catalog.realign");
+    },
     ops: ["realign"],
     group: "Align",
     keywords: "bwa bwa-mem2 bwa-mem3 minimap2 reference build",
   },
   {
     slug: "align",
-    label: "Align FASTQ",
+    get label() {
+      return message("next.data.catalog.align-fastq");
+    },
     ops: ["align"],
     group: "Align",
     keywords: "fastq bwa bwa-mem2 bwa-mem3 minimap2",
   },
   {
     slug: "ancestry-proportions",
-    label: "Ancestry proportions",
+    get label() {
+      return message("next.data.catalog.ancestry-proportions");
+    },
     ops: ["qc/ancestry"],
     group: "Lineage",
     keywords: "admixture k7 k12 hgdp populations",
   },
-  { slug: "annotate-vcf", label: "Copy annotation columns", ops: ["vcf/annotate"], group: "Annotate" },
-  { slug: "annotation-chain", label: "Annotation chain", ops: ["vcf/chain-annotate"], group: "Annotate" },
-  { slug: "basecall", label: "Basecall Nanopore signal", ops: ["basecall"], group: "Long reads" },
-  { slug: "batch-file", label: "Prepare a sample batch", ops: ["analyze/batch-gen"], group: "Reports" },
+  {
+    slug: "annotate-vcf",
+    get label() {
+      return message("next.data.catalog.copy-annotation-columns");
+    },
+    ops: ["vcf/annotate"],
+    group: "Annotate",
+  },
+  {
+    slug: "annotation-chain",
+    get label() {
+      return message("next.data.catalog.annotation-chain");
+    },
+    ops: ["vcf/chain-annotate"],
+    group: "Annotate",
+  },
+  {
+    slug: "basecall",
+    get label() {
+      return message("next.data.catalog.basecall-nanopore-signal");
+    },
+    ops: ["basecall"],
+    group: "Long reads",
+  },
+  {
+    slug: "batch-file",
+    get label() {
+      return message("next.data.catalog.prepare-a-sample-batch");
+    },
+    ops: ["analyze/batch-gen"],
+    group: "Reports",
+  },
   {
     slug: "call-variants",
-    label: "Variant calling",
+    get label() {
+      return message("next.data.catalog.variant-calling");
+    },
     ops: ["vcf/call"],
     group: "Call variants",
     keywords: "bcftools vcf snp indel delly sv cnv",
   },
-  { slug: "callability", label: "VCF gene callability", ops: ["vcf/callability"], group: "Quality" },
+  {
+    slug: "callability",
+    get label() {
+      return message("next.data.catalog.vcf-gene-callability");
+    },
+    ops: ["vcf/callability"],
+    group: "Quality",
+  },
   {
     slug: "chip-info",
-    label: "Identify a DNA-test chip",
+    get label() {
+      return message("next.data.catalog.identify-a-dna-test-chip");
+    },
     ops: ["info/chip"],
     group: "Quality",
     keywords: "microarray vendor revision raw data",
   },
   {
     slug: "chromosome-set",
-    label: "Chromosome sets",
+    get label() {
+      return message("next.data.catalog.chromosome-sets");
+    },
     ops: ["extract/region", "extract/y-mt-extract"],
     group: "Extract",
   },
   {
     slug: "clair3",
-    label: "Clair3",
+    get label() {
+      return message("next.data.catalog.clair3");
+    },
     ops: ["vcf/clair3"],
     group: "Call variants",
     keywords: "nanopore pacbio long read",
   },
   {
     slug: "clinvar",
-    label: "ClinVar",
+    get label() {
+      return message("next.data.catalog.clinvar");
+    },
     ops: ["vcf/clinvar"],
     group: "Annotate",
     keywords: "pathogenic benign clinical significance health",
   },
   {
     slug: "cnv",
-    label: "Copy-number changes",
+    get label() {
+      return message("next.data.catalog.copy-number-changes");
+    },
     ops: ["vcf/cnv"],
     group: "Call variants",
     keywords: "cnv delly copy number",
   },
   {
     slug: "comprehensive",
-    label: "Whole-sample analysis",
+    get label() {
+      return message("next.data.catalog.whole-sample-analysis");
+    },
     ops: ["analyze/comprehensive"],
     group: "Reports",
     keywords: "comprehensive pipeline significant haplogroups",
   },
-  { slug: "consensus", label: "Consensus sequence", ops: ["vcf/to-fasta"], group: "Extract" },
+  {
+    slug: "consensus",
+    get label() {
+      return message("next.data.catalog.consensus-sequence");
+    },
+    ops: ["vcf/to-fasta"],
+    group: "Extract",
+  },
   {
     slug: "contamination",
-    label: "Contamination",
+    get label() {
+      return message("next.data.catalog.contamination");
+    },
     ops: ["qc/contamination"],
     group: "Quality",
     keywords: "verifybamid2 freemix",
   },
   {
     slug: "convert-format",
-    label: "Convert format",
+    get label() {
+      return message("next.data.catalog.convert-format");
+    },
     ops: ["bam/to-cram", "bam/to-bam", "bam/to-ubam", "bam/unalign"],
     group: "Files",
   },
   {
     slug: "coverage-sample",
-    label: "Quick coverage estimate",
+    get label() {
+      return message("next.data.catalog.quick-coverage-estimate");
+    },
     ops: ["info/coverage-sample"],
     group: "Quality",
     keywords: "breadth depth sample windows",
   },
   {
     slug: "coverage",
-    label: "Detailed Coverage",
+    get label() {
+      return message("next.data.catalog.detailed-coverage");
+    },
     ops: ["info/calculate-coverage"],
     group: "Quality",
     keywords: "depth breadth bins targets bed",
   },
   {
     slug: "deepvariant",
-    label: "DeepVariant",
+    get label() {
+      return message("next.data.catalog.deepvariant");
+    },
     ops: ["vcf/deepvariant"],
     group: "Call variants",
     keywords: "google deep learning",
   },
   {
     slug: "diploid-consensus",
-    label: "Diploid consensus FASTA (.dfna)",
+    get label() {
+      return message("next.data.catalog.diploid-consensus-fasta-dfna");
+    },
     ops: ["raw/to-fasta", "raw/from-fasta"],
     group: "Extract",
   },
   {
     slug: "file-info",
-    label: "File info & reference",
+    get label() {
+      return message("next.data.catalog.file-info-reference");
+    },
     ops: ["info", "bam/identify", "fastq/info", "vcf/info", "info/chip"],
     group: "Quality",
     keywords: "identify integrity header md5",
   },
-  { slug: "filter-vcf", label: "Filter variants", ops: ["vcf/filter"], group: "Annotate" },
+  {
+    slug: "filter-vcf",
+    get label() {
+      return message("next.data.catalog.filter-variants");
+    },
+    ops: ["vcf/filter"],
+    group: "Annotate",
+  },
   {
     slug: "freebayes",
-    label: "FreeBayes",
+    get label() {
+      return message("next.data.catalog.freebayes");
+    },
     ops: ["vcf/freebayes"],
     group: "Call variants",
     keywords: "haplotype bayesian",
   },
-  { slug: "gatk", label: "GATK HaplotypeCaller", ops: ["vcf/gatk"], group: "Call variants", keywords: "broad java" },
-  { slug: "gene", label: "Gene page", ops: ["info/gene"], group: "Quality" },
+  {
+    slug: "gatk",
+    get label() {
+      return message("next.data.catalog.gatk-haplotypecaller");
+    },
+    ops: ["vcf/gatk"],
+    group: "Call variants",
+    keywords: "broad java",
+  },
+  {
+    slug: "gene",
+    get label() {
+      return message("next.data.catalog.gene-page");
+    },
+    ops: ["info/gene"],
+    group: "Quality",
+  },
   {
     slug: "impute",
-    label: "Imputation",
+    get label() {
+      return message("next.data.catalog.imputation");
+    },
     ops: ["vcf/impute"],
     group: "Call variants",
     keywords: "glimpse beagle low pass kit",
   },
-  { slug: "merge-reads", label: "Merge read files", ops: ["bam/merge"], group: "Files" },
-  { slug: "merge-vcf", label: "Merge variant calls", ops: ["vcf/merge"], group: "Files" },
+  {
+    slug: "merge-reads",
+    get label() {
+      return message("next.data.catalog.merge-read-files");
+    },
+    ops: ["bam/merge"],
+    group: "Files",
+  },
+  {
+    slug: "merge-vcf",
+    get label() {
+      return message("next.data.catalog.merge-variant-calls");
+    },
+    ops: ["vcf/merge"],
+    group: "Files",
+  },
   {
     slug: "methylation",
-    label: "Methylation",
+    get label() {
+      return message("next.data.catalog.methylation");
+    },
     ops: ["methylation/pileup"],
     group: "Reports",
     keywords: "5mc 5hmc cpg modkit epigenetics nanopore",
   },
-  { slug: "microarray", label: "DNA-test files", ops: ["microarray"], group: "Extract" },
+  {
+    slug: "microarray",
+    get label() {
+      return message("next.data.catalog.dna-test-files");
+    },
+    ops: ["microarray"],
+    group: "Extract",
+  },
   {
     slug: "mt-haplogroup",
-    label: "mtDNA haplogroup",
+    get label() {
+      return message("next.data.catalog.mtdna-haplogroup");
+    },
     ops: ["lineage/mt-haplogroup"],
     group: "Lineage",
     keywords: "haplogrep phylotree mitotree maternal",
   },
   {
     slug: "mtdna",
-    label: "Mitochondrial DNA",
+    get label() {
+      return message("next.data.catalog.mitochondrial-dna");
+    },
     ops: ["extract/mito-fasta", "extract/mito-vcf", "extract/mt-bam"],
     group: "Extract",
     keywords: "mtdna fasta yfull mitochondria",
   },
-  { slug: "multiqc", label: "Combined quality report", ops: ["qc/multiqc", "qc/multiqc-metrics"], group: "Quality" },
-  { slug: "panel-audit", label: "Research panel audit", ops: ["panel/audit"], group: "Reports" },
-  { slug: "panel-bed", label: "Gene-panel BED", ops: ["panel/bed"], group: "Long reads" },
-  { slug: "pet-align", label: "Dog or cat genome", ops: ["pet-align"], group: "Align" },
+  {
+    slug: "multiqc",
+    get label() {
+      return message("next.data.catalog.combined-quality-report");
+    },
+    ops: ["qc/multiqc", "qc/multiqc-metrics"],
+    group: "Quality",
+  },
+  {
+    slug: "panel-audit",
+    get label() {
+      return message("next.data.catalog.research-panel-audit");
+    },
+    ops: ["panel/audit"],
+    group: "Reports",
+  },
+  {
+    slug: "panel-bed",
+    get label() {
+      return message("next.data.catalog.gene-panel-bed");
+    },
+    ops: ["panel/bed"],
+    group: "Long reads",
+  },
+  {
+    slug: "pet-align",
+    get label() {
+      return message("next.data.catalog.dog-or-cat-genome");
+    },
+    ops: ["pet-align"],
+    group: "Align",
+  },
   {
     slug: "pgs",
-    label: "Polygenic scores",
+    get label() {
+      return message("next.data.catalog.polygenic-scores");
+    },
     ops: ["score/pgs"],
     group: "Reports",
     keywords: "prs pgs catalog trait risk",
   },
   {
     slug: "pharmacogenomics",
-    label: "Pharmacogenomics",
+    get label() {
+      return message("next.data.catalog.pharmacogenomics");
+    },
     ops: ["vcf/pharmcat"],
     group: "Annotate",
     keywords: "pharmcat medicines drugs cpic cyp2c19",
   },
-  { slug: "pharmgkb", label: "Drug-response annotations", ops: ["vcf/pharmgkb"], group: "Annotate" },
+  {
+    slug: "pharmgkb",
+    get label() {
+      return message("next.data.catalog.drug-response-annotations");
+    },
+    ops: ["vcf/pharmgkb"],
+    group: "Annotate",
+  },
   {
     slug: "phase",
-    label: "Phase variants",
+    get label() {
+      return message("next.data.catalog.phase-variants");
+    },
     ops: ["vcf/phase"],
     group: "Call variants",
     keywords: "whatshap longphase haplotag",
   },
   {
     slug: "read-quality",
-    label: "Read quality",
+    get label() {
+      return message("next.data.catalog.read-quality");
+    },
     ops: ["qc/fastqc", "qc/fastp"],
     group: "Quality",
     keywords: "fastqc fastp multiqc adapters",
   },
-  { slug: "read-subset", label: "Random read subset", ops: ["extract/bam-subset"], group: "Extract" },
+  {
+    slug: "read-subset",
+    get label() {
+      return message("next.data.catalog.random-read-subset");
+    },
+    ops: ["extract/bam-subset"],
+    group: "Extract",
+  },
   {
     slug: "region",
-    label: "Region or gene",
+    get label() {
+      return message("next.data.catalog.region-or-gene");
+    },
     ops: ["extract/custom"],
     group: "Extract",
     keywords: "gene brca bam subset",
   },
   {
     slug: "relatedness",
-    label: "Relatedness",
+    get label() {
+      return message("next.data.catalog.relatedness");
+    },
     ops: ["qc/relate"],
     group: "Quality",
     keywords: "somalier family sample swap kinship",
   },
   {
     slug: "repair-ftdna",
-    label: "Repair FamilyTreeDNA files",
+    get label() {
+      return message("next.data.catalog.repair-familytreedna-files");
+    },
     ops: ["repair/ftdna-bam", "repair/ftdna-vcf"],
     group: "Files",
     keywords: "ftdna gatk filter",
   },
   {
     slug: "report",
-    label: "Personal report",
+    get label() {
+      return message("next.data.catalog.personal-report");
+    },
     ops: ["report"],
     group: "Reports",
     keywords: "summary findings acmg secondary",
   },
-  { slug: "research-acmg", label: "Research ACMG classes", ops: ["vcf/acmg"], group: "Annotate" },
+  {
+    slug: "research-acmg",
+    get label() {
+      return message("next.data.catalog.research-acmg-classes");
+    },
+    ops: ["vcf/acmg"],
+    group: "Annotate",
+  },
   {
     slug: "sample-facts",
-    label: "Sample facts",
+    get label() {
+      return message("next.data.catalog.sample-facts");
+    },
     ops: ["sample/show", "sample/set", "sample/unset"],
     group: "Files",
     keywords: "overrides sex platform workspace",
   },
   {
     slug: "scores",
-    label: "Frequencies and scores",
+    get label() {
+      return message("next.data.catalog.frequencies-and-scores");
+    },
     ops: ["vcf/gnomad", "vcf/revel", "vcf/alphamissense", "vcf/cadd", "vcf/spliceai", "vcf/gerp", "vcf/phylop"],
     group: "Annotate",
   },
   {
     slug: "sign-verify",
-    label: "Checksums & signatures",
+    get label() {
+      return message("next.data.catalog.checksums-signatures");
+    },
     ops: ["sign/create", "sign/verify"],
     group: "Files",
     keywords: "sha256 sign verify integrity",
   },
   {
     slug: "sort-index",
-    label: "Sort & index",
+    get label() {
+      return message("next.data.catalog.sort-index");
+    },
     ops: ["bam/sort", "bam/index", "bam/unsort", "bam/unindex", "vcf/index", "vcf/bgzf", "ref/index"],
     group: "Files",
   },
   {
     slug: "structural-variants",
-    label: "Structural variants",
+    get label() {
+      return message("next.data.catalog.structural-variants");
+    },
     ops: ["vcf/sv"],
     group: "Call variants",
     keywords: "delly sniffles pbsv large deletions",
   },
-  { slug: "sv-frequency", label: "Structural-variant frequencies", ops: ["vcf/sv-freq"], group: "Annotate" },
+  {
+    slug: "sv-frequency",
+    get label() {
+      return message("next.data.catalog.structural-variant-frequencies");
+    },
+    ops: ["vcf/sv-freq"],
+    group: "Annotate",
+  },
   {
     slug: "trio",
-    label: "Family trio",
+    get label() {
+      return message("next.data.catalog.family-trio");
+    },
     ops: ["vcf/trio"],
     group: "Call variants",
     keywords: "de novo recessive compound heterozygous parents",
   },
   {
     slug: "typing",
-    label: "Gene typing",
+    get label() {
+      return message("next.data.catalog.gene-typing");
+    },
     ops: ["typing/hla", "typing/cyp2d6", "typing/smn", "typing/str"],
     group: "Annotate",
   },
   {
     slug: "unmapped",
-    label: "Unmapped reads",
+    get label() {
+      return message("next.data.catalog.unmapped-reads");
+    },
     ops: ["extract/unmapped"],
     group: "Extract",
     keywords: "microbiome bacteria virus kraken",
   },
   {
     slug: "variant-table",
-    label: "Variant table",
+    get label() {
+      return message("next.data.catalog.variant-table");
+    },
     ops: ["vcf/table"],
     group: "Annotate",
     keywords: "spreadsheet sqlite tsv parquet search",
   },
   {
     slug: "vcf-quality",
-    label: "VCF quality",
+    get label() {
+      return message("next.data.catalog.vcf-quality");
+    },
     ops: ["qc/vcf"],
     group: "Quality",
     keywords: "ti/tv heterozygosity stats",
   },
   {
     slug: "vep",
-    label: "VEP",
+    get label() {
+      return message("next.data.catalog.vep");
+    },
     ops: ["vep/run"],
     group: "Annotate",
     keywords: "variant effect predictor consequence gene transcript ensembl vep-rs",
   },
   {
     slug: "y-chromosome",
-    label: "Y chromosome",
+    get label() {
+      return message("next.data.catalog.y-chromosome");
+    },
     ops: ["extract/ydna-bam", "extract/ydna-vcf"],
     group: "Extract",
     keywords: "ydna yfull big y",
   },
   {
     slug: "y-haplogroup",
-    label: "Y haplogroup",
+    get label() {
+      return message("next.data.catalog.y-haplogroup");
+    },
     ops: ["lineage/y-haplogroup"],
     group: "Lineage",
     keywords: "yleaf yfull ftdna isogg paternal",
   },
   {
     slug: "y-str",
-    label: "Y-STR markers",
+    get label() {
+      return message("next.data.catalog.y-str-markers");
+    },
     ops: ["lineage/y-str"],
     group: "Lineage",
     keywords: "ftdna yseq y-111 surname",
@@ -348,6 +578,18 @@ export const groupOrder = [
   "Extract",
   "Lineage",
 ];
+const groupCopy: Record<string, string> = {
+  Files: "next.tools.groups.files",
+  Align: "next.tools.groups.align",
+  "Long reads": "next.tools.groups.longReads",
+  "Call variants": "next.tools.groups.callVariants",
+  Quality: "next.tools.groups.quality",
+  Annotate: "next.tools.groups.annotate",
+  Reports: "next.tools.groups.reports",
+  Extract: "next.tools.groups.extract",
+  Lineage: "next.tools.groups.lineage",
+};
+export const toolGroup = (group: string) => message(groupCopy[group] ?? group);
 const pageOrder: Record<string, string[]> = {
   Files: [
     "convert-format",
@@ -441,16 +683,40 @@ export function recipeReceiptHref(op: string, receipt: string, slug?: string) {
 }
 
 export const operationLabels: Record<string, string> = {
-  info: "Alignment file facts",
-  "bam/identify": "Identify an alignment’s reference",
-  "fastq/info": "FASTQ file facts",
-  "vcf/info": "Variant file facts",
-  "info/chip": "DNA-test chip facts",
-  "bam/sort": "Coordinate-sort and index",
-  "bam/index": "Index BAM or CRAM",
-  "bam/unsort": "Make an unsorted copy",
-  "bam/unindex": "Remove alignment index",
-  "vcf/index": "Index VCF or BCF",
-  "vcf/bgzf": "Compress VCF with BGZF",
-  "ref/index": "Index reference FASTA",
+  get info() {
+    return message("next.data.catalog.alignment-file-facts");
+  },
+  get "bam/identify"() {
+    return message("next.data.catalog.identify-an-alignment-s-reference");
+  },
+  get "fastq/info"() {
+    return message("next.data.catalog.fastq-file-facts");
+  },
+  get "vcf/info"() {
+    return message("next.data.catalog.variant-file-facts");
+  },
+  get "info/chip"() {
+    return message("next.data.catalog.dna-test-chip-facts");
+  },
+  get "bam/sort"() {
+    return message("next.data.catalog.coordinate-sort-and-index");
+  },
+  get "bam/index"() {
+    return message("next.data.catalog.index-bam-or-cram");
+  },
+  get "bam/unsort"() {
+    return message("next.data.catalog.make-an-unsorted-copy");
+  },
+  get "bam/unindex"() {
+    return message("next.data.catalog.remove-alignment-index");
+  },
+  get "vcf/index"() {
+    return message("next.data.catalog.index-vcf-or-bcf");
+  },
+  get "vcf/bgzf"() {
+    return message("next.data.catalog.compress-vcf-with-bgzf");
+  },
+  get "ref/index"() {
+    return message("next.data.catalog.index-reference-fasta");
+  },
 };

@@ -1,23 +1,83 @@
+import { message } from "../locale.ts";
 import type { GenomeFile, TerminalJobStatus } from "../library.ts";
 import { localPath, type Parameters } from "./operations.ts";
 
 export const destinations = [
   {
     key: "all",
-    name: "GEDmatch · CombinedKit v5",
-    description: "Current combined marker set, including targets mapped to CHM13 v2",
+    get name() {
+      return message("next.data.dna-test.gedmatch-combinedkit-v5");
+    },
+    get description() {
+      return message("next.data.dna-test.current-combined-marker-set-including-targets");
+    },
   },
-  { key: "myheritage", name: "MyHeritage", description: "Chip version selected in More options" },
-  { key: "ftdna_v3", name: "FamilyTreeDNA · v3", description: "Family Finder file layout" },
-  { key: "livingdna_v2", name: "Living DNA · v2", description: "Living DNA raw-data layout" },
-  { key: "23andme_v5", name: "23andMe · v5", description: "For tools that read a 23andMe raw-data file" },
-  { key: "ancestry_v2", name: "AncestryDNA · v2", description: "For tools that read an AncestryDNA raw-data file" },
+  {
+    key: "myheritage",
+    get name() {
+      return message("next.data.dna-test.myheritage");
+    },
+    get description() {
+      return message("next.data.dna-test.chip-version-selected-in-more-options");
+    },
+  },
+  {
+    key: "ftdna_v3",
+    get name() {
+      return message("next.data.dna-test.familytreedna-v3");
+    },
+    get description() {
+      return message("next.data.dna-test.family-finder-file-layout");
+    },
+  },
+  {
+    key: "livingdna_v2",
+    get name() {
+      return message("next.data.dna-test.living-dna-v2");
+    },
+    get description() {
+      return message("next.data.dna-test.living-dna-raw-data-layout");
+    },
+  },
+  {
+    key: "23andme_v5",
+    get name() {
+      return message("next.data.dna-test.andme-v5");
+    },
+    get description() {
+      return message("next.data.dna-test.for-tools-that-read-a-andme");
+    },
+  },
+  {
+    key: "ancestry_v2",
+    get name() {
+      return message("next.data.dna-test.ancestrydna-v2");
+    },
+    get description() {
+      return message("next.data.dna-test.for-tools-that-read-an-ancestrydna");
+    },
+  },
 ] as const;
 
 export const chips = [
-  { value: "myheritage_v2", name: "MyHeritage: v2 (GSA)" },
-  { value: "myheritage_v3", name: "MyHeritage: v3" },
-  { value: "myheritage_v1", name: "MyHeritage: v1" },
+  {
+    value: "myheritage_v2",
+    get name() {
+      return message("next.data.dna-test.myheritage-v2-gsa");
+    },
+  },
+  {
+    value: "myheritage_v3",
+    get name() {
+      return message("next.data.dna-test.myheritage-v3");
+    },
+  },
+  {
+    value: "myheritage_v1",
+    get name() {
+      return message("next.data.dna-test.myheritage-v1");
+    },
+  },
 ] as const;
 
 type Destination = (typeof destinations)[number]["key"];
