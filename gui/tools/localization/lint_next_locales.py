@@ -12,6 +12,15 @@ GUI = Path(__file__).resolve().parents[2]
 LOCALES = ("en", "de", "fr", "pt-BR")
 REFERENCE = re.compile(r"""["'](next\.[\w.-]+)["']""")
 PLACEHOLDER = re.compile(r"%\{(\w+)\}")
+MESSAGE_WITHOUT_VALUES = re.compile(
+    r"""(?<![\w.])message\(\s*(["'`])(next\.[\w.-]+)\1\s*,?\s*\)"""
+)
+# parity-text exposes these templates for callers to interpolate via formatSetting.
+DEFERRED_TEMPLATES = {
+    ("settings/parity-text.ts", "next.storage.changeFolder"),
+    ("settings/parity-text.ts", "next.storage.chooseNamed"),
+    ("settings/parity-text.ts", "next.storage.used"),
+}
 
 
 def catalogue(locale: str) -> dict[str, str]:
@@ -24,15 +33,37 @@ def catalogue(locale: str) -> dict[str, str]:
         }
 
 
+def missing_message_values(
+    path: str, source: str, english: dict[str, str]
+) -> list[str]:
+    errors = []
+    for match in MESSAGE_WITHOUT_VALUES.finditer(source):
+        key = match[2]
+        if (path, key) not in DEFERRED_TEMPLATES and PLACEHOLDER.search(
+            english.get(key, "")
+        ):
+            line = source.count("\n", 0, match.start()) + 1
+            errors.append(f"{path}:{line}: message({key!r}) needs placeholder values")
+    return errors
+
+
 def main() -> int:
-    used = {
-        key
-        for path in (GUI / "next" / "src").rglob("*")
-        if path.suffix in {".ts", ".svelte", ".json"}
-        for key in REFERENCE.findall(path.read_text(encoding="utf-8"))
-    }
     english = catalogue("en")
-    errors = [f"en: unused {key}" for key in sorted(english.keys() - used)]
+    source_root = GUI / "next" / "src"
+    used = set()
+    errors = []
+    for path in sorted(source_root.rglob("*")):
+        if path.suffix not in {".ts", ".svelte", ".json"}:
+            continue
+        source = path.read_text(encoding="utf-8")
+        used.update(REFERENCE.findall(source))
+        if path.suffix != ".json":
+            errors.extend(
+                missing_message_values(
+                    path.relative_to(source_root).as_posix(), source, english
+                )
+            )
+    errors.extend(f"en: unused {key}" for key in sorted(english.keys() - used))
     for locale in LOCALES:
         table = catalogue(locale)
         print(f"Next {locale}: {len(table)} keys")

@@ -3179,6 +3179,7 @@
 "next.references.force" = "Vorhandene Dateien ersetzen"  # i18n-source-hash:a647c8d6
 "next.references.geneMap" = "Genkarten"  # i18n-source-hash:92fef3ca
 "next.references.geneSpans" = "Gene spans:"  # i18n-ignore
+"next.references.genomeRemovalImpact" = "Dabei werden die lokale FASTA-Datei der Referenz und ihre Indizes oder ein verbliebener Teildownload gelöscht. Genomdateien und abgeschlossene Ergebnisse bleiben an ihrem Speicherort. Dateien, die genau diese Referenz benötigen, lassen sich möglicherweise erst nach der erneuten Installation öffnen."  # i18n-source-hash:6b58eb6d
 "next.references.genomeRoot" = "Referenzgenombibliothek"  # i18n-source-hash:158e1aec
 "next.references.goodFor" = "Gut für"  # i18n-source-hash:cc14b8c8
 "next.references.impact" = "Die lokale Ressource wird aus %{folder} entfernt. Aufträge, die sie nutzen, können eine erneute Installation erfordern."  # i18n-source-hash:3c64ccfb

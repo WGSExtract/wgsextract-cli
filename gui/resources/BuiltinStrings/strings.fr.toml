@@ -3179,6 +3179,7 @@
 "next.references.force" = "Remplacer les fichiers existants"  # i18n-source-hash:a647c8d6
 "next.references.geneMap" = "Cartes de gènes"  # i18n-source-hash:92fef3ca
 "next.references.geneSpans" = "Étendue des gènes:"  # i18n-source-hash:89fc02f9
+"next.references.genomeRemovalImpact" = "Cette action supprime le fichier FASTA local de la référence et ses index, ou les fichiers restants d’un téléchargement partiel. Les fichiers de génome et les résultats terminés restent à leur emplacement. Les fichiers qui nécessitent cette référence précise pourraient ne pas s’ouvrir avant sa réinstallation."  # i18n-source-hash:6b58eb6d
 "next.references.genomeRoot" = "Bibliothèque de génomes de référence"  # i18n-source-hash:158e1aec
 "next.references.goodFor" = "C'est bon pour"  # i18n-source-hash:cc14b8c8
 "next.references.impact" = "La ressource locale sera supprimée de %{folder}. Les tâches qui l’utilisent peuvent nécessiter sa réinstallation."  # i18n-source-hash:3c64ccfb

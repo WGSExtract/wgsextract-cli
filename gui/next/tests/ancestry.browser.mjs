@@ -338,10 +338,13 @@ test("#2102: prefer attributable Y results and keep a forced call visible", { ti
     const jobs = [...saved].filter(([, info]) => info.path === source).map(([id, info]) => jobRecord(id, info));
     return route.fulfill({ json: { jobs } });
   });
-  await page.route(/\/v1\/jobs\/(?:old|basal|family|dad|forced)-y$/, (route) => {
-    const id = new URL(route.request().url()).pathname.split("/").at(-1);
-    return route.fulfill({ json: jobRecord(id, saved.get(id)) });
-  });
+  await page.route(
+    ({ pathname }) => /\/(?:v1|api\/next)\/jobs\/(?:old|basal|family|dad|forced)-y$/.test(pathname),
+    (route) => {
+      const id = new URL(route.request().url()).pathname.split("/").at(-1);
+      return route.fulfill({ json: jobRecord(id, saved.get(id)) });
+    }
+  );
   await page.route("**/v1/ops", (route) =>
     route.fulfill({
       json: {

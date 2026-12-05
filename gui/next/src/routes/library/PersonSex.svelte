@@ -32,8 +32,9 @@
       {#each reported as file (file.id)}
         <li>
           <bdi>{file.name}</bdi>: {file.observed_sex?.value} ({sexSource(file.observed_sex)}
-          {#if file.observed_sex?.value !== "Unknown"}; {file.observed_sex?.confidence}
-            {message("next.ui.routes.personSex.confidence")}{/if}).
+          {#if file.observed_sex && file.observed_sex.value !== "Unknown"}; {`${file.observed_sex.confidence} ${message(
+              "next.ui.routes.personSex.confidence"
+            )}`}{/if}).
           {#if file.sex_evidence?.declared}
             {message("next.ui.routes.personSex.declared")} {file.sex_evidence.value}.{/if}
         </li>

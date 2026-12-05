@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { resolveWorkspaceDisplayPath } from "../../../app/shared/workspace-paths.ts";
   import { bytesPerMiB, desktop, type DesktopSettings, type Theme } from "./api.ts";
   import ThemeControl from "../components/ThemeControl.svelte";
   import { text } from "../strings.ts";
@@ -33,19 +34,21 @@
   let movePending = $state(false);
   let removingCopies = $state(false);
   const labels = $derived(parityText(settings.parityLabels));
+  const roots = $derived({ users: settings.workspace, bundle: settings.bundleWorkspace });
+  const configDisplayPath = $derived(resolveWorkspaceDisplayPath(settings.displayPath ?? "", roots));
   const savedAtomic = $derived(settings.values.atomic_outputs);
   const savedAwake = $derived(settings.values.keep_awake);
   const savedMaximum = $derived(settings.values.server_max_jobs);
   const savedHistoryJobs = $derived(settings.values.server_job_history_min_jobs);
   const savedHistoryBytes = $derived(settings.values.server_job_history_max_bytes);
+  const savedCopyFolder = $derived(resolveWorkspaceDisplayPath(settings.values.working_copy_dir ?? "", roots));
   let copyPolicy = $derived(settings.values.working_copies);
-  let copyFolder = $derived(settings.values.working_copy_dir);
+  let copyFolder = $derived(savedCopyFolder);
   let copyCap = $derived(settings.values.working_copy_max_size);
   let copyIdle = $derived(settings.values.working_copy_idle_hours);
   const storagePatch = $derived({
     ...(copyPolicy !== undefined && copyPolicy !== settings.values.working_copies && { working_copies: copyPolicy }),
-    ...(copyFolder !== undefined &&
-      copyFolder !== settings.values.working_copy_dir && { working_copy_dir: copyFolder }),
+    ...(copyFolder !== savedCopyFolder && { working_copy_dir: copyFolder }),
     ...(copyCap !== undefined &&
       copyCap !== settings.values.working_copy_max_size && { working_copy_max_size: copyCap }),
     ...(copyIdle !== undefined &&
@@ -91,7 +94,7 @@
           ? undefined
           : persisted.server_job_history_max_bytes / bytesPerMiB;
       copyPolicy = persisted.working_copies;
-      copyFolder = persisted.working_copy_dir;
+      copyFolder = resolveWorkspaceDisplayPath(persisted.working_copy_dir ?? "", roots);
       copyCap = persisted.working_copy_max_size;
       copyIdle = persisted.working_copy_idle_hours;
       restartAfterSave = requiresRestart;
@@ -123,7 +126,7 @@
       <h1>{t.settings}</h1>
       <p>
         {t.settingsSub}
-        {#if settings.displayPath}<code>{settings.displayPath}</code>{/if}
+        {#if configDisplayPath}<code>{configDisplayPath}</code>{/if}
       </p>
     </div>
   </div>

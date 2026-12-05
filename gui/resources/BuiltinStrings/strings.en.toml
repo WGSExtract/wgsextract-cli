@@ -3179,6 +3179,7 @@
 "next.references.force" = "Replace existing files"
 "next.references.geneMap" = "Gene maps"
 "next.references.geneSpans" = "Gene spans:"
+"next.references.genomeRemovalImpact" = "This deletes the reference’s local FASTA and its indexes, or the leftover partial download. Genome files and completed results stay where they are. Files that need this exact reference may not open until you install it again."
 "next.references.genomeRoot" = "Reference Genome library"
 "next.references.goodFor" = "Good for"
 "next.references.impact" = "This removes the local resource from %{folder}. Jobs that use it may need a fresh install."

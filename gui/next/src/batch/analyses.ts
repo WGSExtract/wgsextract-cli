@@ -33,7 +33,9 @@ const info = (input: string) => ({ input });
 export const analyses: readonly Analysis[] = [
   {
     op: "qc/ancestry",
-    title: t.ancestry,
+    get title() {
+      return t.ancestry;
+    },
     accepts: (file, path) =>
       ancestrySource(path) === "genome" ||
       (["RAW", "KIT"].includes(file.tag.toUpperCase()) && ancestrySource(path) === "kit"),
@@ -45,27 +47,37 @@ export const analyses: readonly Analysis[] = [
   },
   {
     op: "lineage/mt-haplogroup",
-    title: t.mt,
+    get title() {
+      return t.mt;
+    },
     accepts: lineage("mt"),
     needsIndex: true,
     needsFasta: isAlignment,
-    localDataNote: t.mtData,
+    get localDataNote() {
+      return t.mtData;
+    },
     params: offline,
     resultHref: jobHref,
   },
   {
     op: "lineage/y-haplogroup",
-    title: t.y,
+    get title() {
+      return t.y;
+    },
     accepts: lineage("y"),
     needsIndex: true,
     needsFasta: (path) => !/\.bam$/i.test(path),
-    localDataNote: t.yData,
+    get localDataNote() {
+      return t.yData;
+    },
     params: offline,
     resultHref: jobHref,
   },
   {
     op: "info/coverage-sample",
-    title: t.coverage,
+    get title() {
+      return t.coverage;
+    },
     accepts: alignment,
     needsIndex: true,
     preferKnownBuild: true,
@@ -73,14 +85,27 @@ export const analyses: readonly Analysis[] = [
     params: info,
     resultHref: jobHref,
   },
-  { op: "info", title: t.fileInfo, accepts: alignment, needsFasta: isCram, params: info, resultHref: jobHref },
+  {
+    op: "info",
+    get title() {
+      return t.fileInfo;
+    },
+    accepts: alignment,
+    needsFasta: isCram,
+    params: info,
+    resultHref: jobHref,
+  },
   {
     op: "microarray",
-    title: t.kits,
+    get title() {
+      return t.kits;
+    },
     accepts: (_, path) => acceptsDna(path),
     needsIndex: true,
     needsFasta: acceptsDna,
-    localDataNote: t.kitData,
+    get localDataNote() {
+      return t.kitData;
+    },
     params: (input) => dnaRequest({ input, ...defaultDnaOptions }),
     resultHref: jobHref,
   },

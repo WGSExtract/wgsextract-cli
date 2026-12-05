@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { resolveWorkspaceDisplayPath } from "../../../app/shared/workspace-paths.ts";
   import { desktop, pickFolder, type DesktopSettings } from "./api.ts";
   import { settingsText as t } from "./strings.ts";
   let {
@@ -62,7 +63,10 @@
     {#if settings.allowedRoots?.length}
       <ul class="roots-list">
         {#each settings.allowedRoots as folder, index (`${index}:${folder}`)}
-          {@const label = settings.allowedRootLabels?.[index] ?? folder}
+          {@const label = resolveWorkspaceDisplayPath(settings.allowedRootLabels?.[index] ?? folder, {
+            users: settings.workspace,
+            bundle: settings.bundleWorkspace,
+          })}
           <li class="utility-spread">
             <code>{label}</code>
             <button
