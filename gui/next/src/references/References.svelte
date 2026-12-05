@@ -4,9 +4,9 @@
   import DownloadConsent from "../jobs/DownloadConsent.svelte";
   import { active, jobMayHaveStarted, JobRequestError, type Job, type JobsApi } from "../jobs/api.ts";
   import type { DownloadConsent as Disclosure } from "../jobs/consent.ts";
+  import { jobHref } from "../jobs/format.ts";
   import type { JobsStore } from "../jobs/store.svelte.ts";
   import type { GenomeFile, Person } from "../library.ts";
-  import { desktop } from "../settings/api.ts";
   import { text } from "../strings.ts";
   import {
     checkReference,
@@ -20,20 +20,24 @@
     type DownloadSelection,
     type Example,
     type Inventory,
-    type LocalGenome,
+    type ReferenceAligner,
+    type ReferenceCheck,
   } from "./api.ts";
   import NeededReferences from "./NeededReferences.svelte";
+  import OfflineViewerData from "./OfflineViewerData.svelte";
+  import ReferenceLocations from "./ReferenceLocations.svelte";
+  import ReferenceTransfers from "./ReferenceTransfers.svelte";
   import {
     namedReference,
     referenceAttempt,
     referenceBuild,
     referenceCatalog,
+    referenceIndexes,
     referenceUsage,
     transferSizes,
     unmatchedReferences,
   } from "./model.ts";
   import { referenceSize, referenceText as t } from "./strings.ts";
-
   let {
     demo,
     examples,
@@ -72,6 +76,7 @@
   let retry = $state<Job>();
   let working = $state(false);
   let actionStatus = $state("");
+  let checkJob = $state<string>();
   let actionError = $state("");
   let folderStatus = $state("");
   let folderError = $state(false);
@@ -79,6 +84,7 @@
   let catalogExpanded = $state(false);
   let annotationsExpanded = $state(false);
   let confirmDialog: HTMLDialogElement;
+  let aligners = $state<Record<string, ReferenceAligner>>({});
   const byFile = $derived(referenceCatalog(inventory?.listing.genomes ?? []));
   const catalog = $derived([...byFile.values()]);
   const local = $derived(new Map(inventory?.status.genomes.map((row) => [row.name, row]) ?? []));
@@ -139,7 +145,6 @@
   );
   const primaryAnnotations = $derived(annotations.filter(({ id }) => id === "clinvar" || id === "gnomad"));
   const extraAnnotations = $derived(annotations.filter(({ id }) => id !== "clinvar" && id !== "gnomad"));
-
   function catalogPriority(code: string) {
     if (code.toUpperCase() === requested?.toUpperCase()) return -1;
     const position = ["T2Tv20", "hs38DH", "hg38", "hg19", "hs37"].indexOf(code);
@@ -149,7 +154,6 @@
   onMount(() => {
     return () => controller.abort();
   });
-
   $effect(() => {
     // Successful jobs drive a fresh local inventory, including Jobs resumes.
     void revision;
@@ -281,7 +285,6 @@
   function transferSupported(row: CatalogGenome) {
     return !unsupportedSources.has(row.code.toUpperCase());
   }
-
   async function createFolders() {
     if (!inventory?.folders?.canCreate || creating) return;
     creating = true;
@@ -298,17 +301,17 @@
     }
   }
 
-  async function chooseFolder(event: MouseEvent) {
-    event.preventDefault();
-    await desktop("state/save", { state: { selectedPageID: "settings" } }, controller.signal).catch(() => undefined);
-    if (!controller.signal.aborted) location.assign("/classic/");
-  }
-
-  async function check(file: string, action: "verify" | "index") {
+  async function check(file: string, action: ReferenceCheck) {
     working = true;
+    checkJob = undefined;
     actionStatus = actionError = "";
     try {
-      await checkReference(file, action, controller.signal);
+      checkJob = await checkReference(
+        file,
+        action,
+        controller.signal,
+        action === "index" ? (aligners[file] ?? "bwa") : undefined
+      );
       actionStatus = t.started;
       void store.refresh();
     } catch {
@@ -316,21 +319,6 @@
     } finally {
       working = false;
     }
-  }
-
-  function indexes(row?: LocalGenome) {
-    return (
-      [
-        row?.faiIndex && "FASTA (.fai)",
-        row?.gziIndex && "BGZF (.gzi)",
-        row?.dictionary && "Dictionary",
-        row?.bwaIndex && "bwa",
-        row?.bwaMem2Index && "bwa-mem2",
-        row?.bwaMem3Index && "bwa-mem3",
-      ]
-        .filter(Boolean)
-        .join(" · ") || t.noIndexes
-    );
   }
 
   async function confirm(row: CatalogGenome) {
@@ -382,6 +370,12 @@
   {/if}
 {/snippet}
 
+{#snippet catalogIdentity(row: CatalogGenome)}
+  <small>{row.file}</small>
+  <small>{[row.code, row.tag, row.source].filter(Boolean).join(" · ")}</small>
+  {#if row.sn_count != null}<small>{t.contigs(row.sn_count)}</small>{/if}
+{/snippet}
+
 {#snippet annotationRow(row: (typeof annotations)[number])}
   {@const state = row.builds[0]?.state}
   {@const shared = state && row.builds.every((item) => item.state === state)}
@@ -430,8 +424,12 @@
   {#if removing}<p role="status">{t.removing}</p>{/if}
   {#if removalStatus}<p role="status">{removalStatus}</p>{/if}
   {#if removalError}<p role="alert">{removalError}</p>{/if}
-  {#if actionStatus}<p role="status" class="note">{actionStatus} <a href="#jobs">{t.jobs}</a></p>{/if}
+  {#if actionStatus}<p role="status" class="note">
+      {actionStatus}
+      <a href={checkJob ? jobHref(checkJob) : "#jobs"}>{checkJob ? t.result : t.jobs}</a>
+    </p>{/if}
   {#if actionError}<p role="alert" class="note">{actionError} <a href="#jobs">{t.jobs}</a></p>{/if}
+  <ReferenceTransfers {store} {jobsApi} {examples} library={inventory?.status.referenceLibrary.path} />
   {#if examples}
     {#if examplesError}
       <p role="alert" class="note">{t.examplesUnavailable}</p>
@@ -469,6 +467,10 @@
       </div>
     {:else}<p role="status">{t.loadingExamples}</p>{/if}
   {:else if inventory}
+    <ReferenceLocations
+      data={inventory.status.referenceLibrary.path}
+      genomes={inventory.status.referenceGenomeLibrary.path}
+    />
     {#if folderStatus}<p role="status">{folderStatus}</p>{/if}
     {#if folderError}<p role="alert">{t.folderError}</p>{/if}
     {#if inventory.folders && inventory.folders.state !== "ready"}
@@ -489,7 +491,6 @@
             >
               {t.createFolders}
             </button>{/if}
-          <a class="utility-button" href="/classic/" onclick={chooseFolder}>{t.chooseFolder}</a>
         </div>
       </div>
     {:else if !inventory.status.referenceGenomeLibrary.available}
@@ -516,7 +517,9 @@
               {#each catalogExpanded ? missing : missing.slice(0, featuredCount) as row (row.file)}
                 {@const bytes = estimates.get(row.code.toUpperCase())}
                 <tr>
-                  <th scope="row">{namedReference(row)}</th><td>{referenceBuild(row) || "—"}</td>
+                  <th scope="row">{namedReference(row)}{@render catalogIdentity(row)}</th><td>
+                    {referenceBuild(row) || "—"}
+                  </td>
                   <td class="catalog-use">{t.referenceUses[row.code] ?? row.description ?? t.noCatalogContext}</td>
                   <td class="num">{bytes ? referenceSize(bytes) : t.sizeUnknown}</td>
                   <td class="num">{@render downloadAction(row, false)}</td>
@@ -614,22 +617,35 @@
                     <td>
                       <Status tone={state === "installed" ? "ready" : "needs_fix"}>{t.status[state]}</Status>
                       {#if installed?.configured}<small>{t.configured}</small>{/if}
+                      {#if row}{@render catalogIdentity(row)}{/if}
                     </td>
                     <td>
-                      {indexes(installed)}{#if installed?.indexing}<small>{t.indexing}</small>{/if}
+                      {referenceIndexes(installed)}{#if installed?.indexing}<small>{t.indexing}</small>{/if}
                     </td>
                     <td class="num">{size ? referenceSize(size) : "—"}</td>
                     <td>
                       <div class="ref-actions">
                         {#if installed && !installed.indexing}
-                          {#if indexed}<button
-                              class="utility-button"
-                              type="button"
-                              disabled={working || loadError}
-                              onclick={() => check(file, "verify")}
-                            >
-                              {t.verify(name)}
-                            </button>{/if}
+                          <button
+                            class="utility-button"
+                            type="button"
+                            disabled={working || loadError}
+                            onclick={() => check(file, "verify")}
+                          >
+                            {t.verify(name)}
+                          </button>
+                          <button
+                            class="utility-button"
+                            type="button"
+                            disabled={working || loadError}
+                            onclick={() => check(file, "count-ns")}
+                          >
+                            {t.countNs(name)}
+                          </button>
+                          <select aria-label={t.aligner(name)} bind:value={aligners[file]}>
+                            <option value="bwa">bwa</option>
+                            <option value="bwa-mem2">bwa-mem2</option>
+                          </select>
                           <button
                             class="utility-button"
                             type="button"
@@ -667,21 +683,7 @@
           </p>{/if}
       </details>
     {/if}
-    <section class="offline-viewer-data" aria-labelledby="offline-viewer-data">
-      <h2 id="offline-viewer-data">{t.offlineViewerData}</h2>
-      <p>{t.viewerDataIntro}</p>
-      <p>
-        <strong>{t.geneSpans}</strong> <code>downloads/genes_hg19.tsv</code>
-        {t.or} <code>downloads/genes_hg38.tsv</code>.
-        {t.downloadWith} <code>wgsextract ref gene-map</code>.
-      </p>
-      <p>
-        <strong>{t.cytobands}</strong> <code>downloads/cytobands_hg19.tsv</code>
-        {t.or} <code>downloads/cytobands_hg38.tsv</code>.
-        {t.downloadWith} <code>wgsextract ref cytobands --build hg38 --download</code>. {t.cytobandBuild}
-      </p>
-      <p>{t.viewerDataPrivacy}</p>
-    </section>
+    <OfflineViewerData />
     <p class="note"><a href="#references/examples">{t.examplesLink}</a> · {t.offline}</p>
   {/if}
 {/if}
@@ -748,11 +750,6 @@
   }
   .installed-references {
     margin-top: 10px;
-  }
-  .offline-viewer-data p {
-    margin: 0 0 8px;
-    font-size: var(--fs-sm);
-    overflow-wrap: anywhere;
   }
   summary {
     cursor: pointer;

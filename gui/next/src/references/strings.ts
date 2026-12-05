@@ -17,6 +17,14 @@ export const referenceText = {
   learnReference: "Reference genomes, coordinates and liftover",
   installed: "Reference genomes on this computer",
   checks: "Checks and indexes",
+  result: "View job result",
+  contigs: (count: number) => `${count.toLocaleString()} sequences`,
+  countNs: (name: string) => `Count N bases in ${name}`,
+  aligner: (name: string) => `Aligner for ${name}`,
+  dataRoot: "Reference Data library",
+  genomeRoot: "Reference Genome library",
+  activeTransfers: "Active downloads",
+  stopFailed: "Could not stop this download. Check Jobs for its current status.",
   offlineViewerData: "Offline viewer data",
   viewerDataIntro:
     "Local gene spans let you jump to a gene, and cytobands label regions on the chromosome. Paths below are relative to your configured reference library.",
@@ -98,7 +106,7 @@ export const referenceText = {
   createFolders: "Create reference folders",
   createdFolders: "Reference folders created. You can now review a download.",
   folderError: "Couldn’t create the reference folders. Check the workspace and refresh before trying again.",
-  chooseFolder: "Choose a folder in Classic Settings",
+  chooseFolder: "Change library folders in Settings",
   annotationsDisconnected:
     "The annotation library is unavailable. Local genomes are shown, but the rest of the catalog is unchecked and removal is unavailable. Reconnect the library and restart the app.",
   removalDisabled:
