@@ -251,6 +251,9 @@
         },
         "tool": {
           "type": "string"
+        },
+        "environment": {
+          "type": "string"
         }
       },
       "required": [

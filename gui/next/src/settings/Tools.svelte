@@ -35,7 +35,7 @@
   const listed = $derived(current?.status === "ok" ? current.tools : []);
   const lifecycle = $derived(lifecycleActions(listed));
   const target = $derived(listed.find(({ name }) => name === requested));
-  const requestedGroup = $derived(target?.environment === "jartools" ? target.name : target?.environment);
+  const focusedLifecycle = $derived(target && lifecycleActions([target])[0]);
   const canDownload = $derived(installAllowed(settings?.network));
   let targetRow = $state<HTMLElement>();
   $effect(() => {
@@ -154,11 +154,10 @@
       </div>
     {/snippet}
     {#if requested}
-      {@const matching = lifecycle.find(([name]) => name === requestedGroup)}
       <section class="utility-section" aria-label={t.dependencySetup(requested)} tabindex="-1" bind:this={targetRow}>
         <h2>{t.dependencySetup(requested)}</h2>
-        {#if matching}
-          <div class="sheet sheet-pad">{@render environment(matching[0], matching[1], true)}</div>
+        {#if focusedLifecycle}
+          <div class="sheet sheet-pad">{@render environment(focusedLifecycle[0], focusedLifecycle[1], true)}</div>
         {:else if target}
           <p>{t.toolStatuses[target.status]}{target.note ? ` · ${target.note}` : ""}</p>
         {:else}
@@ -225,7 +224,7 @@
       <p class="utility-caption">{t.environmentHelp}</p>
       {#if lifecycle.length}
         <ul class="sheet sheet-rows utility-list">
-          {#each lifecycle.filter(([name]) => !requested || name !== requestedGroup) as [name, actions] (name)}
+          {#each lifecycle.filter(([name]) => name !== focusedLifecycle?.[0]) as [name, actions] (name)}
             <li class="sheet-row">
               {@render environment(name, actions, false)}
             </li>
