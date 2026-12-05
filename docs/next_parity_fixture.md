@@ -80,3 +80,16 @@ Pass `--browser webkit` to repeat the proof in WebKit. If that environment
 does not have samtools, pass `--bam` with the BAM from the first run; its
 index must be beside it. The screenshots and browser console/byte-response
 log stay in the requested output directory.
+
+## Check saved coverage
+
+Run this only against the disposable fixture host. The check runs regional sampled
+coverage and whole-file detailed coverage with depth bands, then checks the saved
+job pages, Reginald’s chart and table, and the Library depth. Pass `--browser webkit`
+to repeat with WebKit.
+
+```sh
+node gui/next/tests/installed-coverage.mjs --url http://127.0.0.1:8803 \
+  --ref out/next-review/home/wgs-extract-dev/references/genomes/parity-hs38.fa.gz \
+  --out out/next-review/coverage-proof
+```

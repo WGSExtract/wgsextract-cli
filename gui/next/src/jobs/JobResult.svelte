@@ -25,6 +25,8 @@
   import { readerHref } from "../tools/catalog.ts";
   import type { OpenViewer } from "../routes/access/viewer.ts";
   import { copyUsageText } from "../working-copies.ts";
+  import JobCoverage from "../coverage/JobCoverage.svelte";
+  import { isCoverageOp } from "../coverage/model.ts";
 
   let {
     id,
@@ -211,6 +213,9 @@
       {#if active(job)}
         <StateNotice kind="info" title={message("next.ui.jobs.jobResult.results-appear-here-when-the-job")} />
       {:else if job.result}
+        {#if !demo && !__WGSE_REAL_PREVIEW__ && job.status === "succeeded" && isCoverageOp(job.op)}
+          {#key id}<JobCoverage {id} {api} />{/key}
+        {/if}
         {#if job.status === "succeeded" && job.op === "lineage/y-haplogroup" && typeof job.result.metrics?.haplogroup === "string"}
           {@const historic = historicYResultNotice(job, person, sourceFile)}
           <section class="job-section" aria-label={message("next.ui.jobs.jobResult.saved-y-haplogroup")}>

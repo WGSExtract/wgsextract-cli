@@ -1,4 +1,5 @@
 import { active, type Job } from "../../jobs/api.ts";
+import { formatDepth } from "../../coverage/model.ts";
 import { acceptsDna } from "../../guided/dna-test.ts";
 import { volumeName, type GenomeFile, type Person } from "../../library.ts";
 import { text } from "../../strings.ts";
@@ -105,9 +106,7 @@ export function fileKind(kind: string) {
 }
 
 export function fileDepth(file: GenomeFile | undefined) {
-  return file?.depth == null
-    ? undefined
-    : `${file.depth_estimated ? "≈ " : ""}${formatNumber(file.depth, { maximumFractionDigits: 1 })}×`;
+  return formatDepth(file?.depth, file?.depth_estimated);
 }
 
 export function lineageEvidence(metrics: Record<string, unknown> | undefined, score?: string) {
@@ -125,4 +124,3 @@ export function derivedFiles(person: Person, inventory: GenomeFile[]) {
     (file) => file.person_sources_complete && file.source_ids?.length && file.source_ids.every((id) => own.has(id))
   );
 }
-import { formatNumber } from "../../locale.ts";

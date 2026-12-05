@@ -3,6 +3,7 @@ import { isRecord } from "./json.ts";
 import { watchServerEvents } from "./server-events.ts";
 import type { SexEvidence } from "./sample-sex.ts";
 import type { RepairHint } from "./repair.ts";
+import type { CoverageSummary } from "./coverage/model.ts";
 
 export interface GenomeFile {
   id: string;
@@ -13,6 +14,7 @@ export interface GenomeFile {
   ref?: string | null;
   depth?: number | null;
   depth_estimated?: boolean;
+  coverage?: CoverageSummary;
   sex?: string;
   sex_evidence?: SexEvidence;
   y_sex_evidence?: SexEvidence;

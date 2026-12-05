@@ -1,4 +1,5 @@
 import { desktopFetch, desktopJson } from "../desktop-api.ts";
+import type { CoverageOutcome } from "../coverage/model.ts";
 import type { RepairHint } from "../repair.ts";
 import type { Estimate } from "../tools/api.ts";
 import { readDownloadConsent, type DownloadConsent } from "./consent.ts";
@@ -201,6 +202,9 @@ export function createJobsApi(demo: boolean, getToken: () => string) {
     },
     async get(id: string, signal: AbortSignal): Promise<Job> {
       return desktopJson<Job>(await send(path(id) + (demo ? "" : "?connect=1"), "GET", signal));
+    },
+    async coverage(id: string, signal: AbortSignal): Promise<CoverageOutcome> {
+      return desktopJson(await send(`${path(id)}/coverage`, "GET", signal));
     },
     async outputs(
       id: string,

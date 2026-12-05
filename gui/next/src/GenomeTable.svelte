@@ -80,7 +80,15 @@
           (fastq ? text.notAligned : file.tag === "CRAM" ? text.referenceUnknown : "—")}
         {#if reference}<span class="tag genome-tag ref-tag">{reference}</span>{/if}
       </td>
-      <td class="num">{fileDepth(file) ?? "—"}</td>
+      <td class="num">
+        {#if fileDepth(file) !== undefined}{fileDepth(file)}
+        {:else if file.tag === "BAM" || file.tag === "CRAM"}
+          <span title={message("next.coverage.libraryUnknown")}>
+            <span aria-hidden="true">—</span>
+            <span class="visually-hidden">{message("next.coverage.libraryUnknown")}</span>
+          </span>
+        {:else}—{/if}
+      </td>
       <td class="num">
         {paired && group.files.every((mate) => mate.size_gb === file.size_gb)
           ? `2 × ${bytes(file.size_gb * 1e9)}`

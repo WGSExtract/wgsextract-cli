@@ -1,17 +1,19 @@
+import { formatDepth, isCoverageOp } from "../coverage/model.ts";
 import { ancestryRows } from "../guided/ancestry.ts";
-import { formatNumber, message, plural } from "../locale.ts";
+import { message, plural } from "../locale.ts";
 import { text } from "../strings.ts";
 import { yHaplogroupDisplay, yMarkerEvidence } from "../y-result.ts";
 import { percent } from "./format.ts";
 
 type HeadlineJob = { op: string; result?: { metrics?: Record<string, unknown> } | null };
+
 export function resultHeadline(job?: HeadlineJob) {
   const metrics = job?.result?.metrics;
   if (!metrics) return;
-  if (job?.op === "info/coverage-sample" || job?.op === "info/calculate-coverage") {
+  if (job && isCoverageOp(job.op)) {
     const depth = metrics.ard_mapped ?? metrics.mean_depth;
-    if (typeof depth === "number" && Number.isFinite(depth) && depth >= 0)
-      return message("next.jobs.headline.depth", { depth: formatNumber(depth, { maximumFractionDigits: 2 }) });
+    const shown = typeof depth === "number" ? formatDepth(depth) : undefined;
+    if (shown) return message("next.coverage.sourceMean", { depth: shown });
   }
   if (job?.op === "qc/relate") {
     const { samples, pairs } = metrics;
