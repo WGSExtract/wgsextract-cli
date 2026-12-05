@@ -9,6 +9,7 @@
   import { jobTitle } from "../../jobs/details.ts";
   import { jobHref, time } from "../../jobs/format.ts";
   import { resultError } from "../../jobs/result-details.ts";
+  import { pathKey } from "../../jobs/subjects.ts";
   import type { GenomeFile, Person } from "../../library.ts";
   import YHaplogroup from "../../components/YHaplogroup.svelte";
   import { historicYResultNotice, yResultForceNote } from "../../sample-sex.ts";
@@ -72,6 +73,20 @@
     paternal?: boolean;
     note?: string;
   };
+  const relatedness = $derived.by(() => {
+    const files = new Map(person.files.flatMap(({ path, name }) => (path ? [[pathKey(path), name]] : [])));
+    return [...jobs.values()]
+      .filter(({ op, status }) => op === "qc/relate" && status === "succeeded")
+      .flatMap((job) => {
+        const inputs = job.inputs?.paths ?? [];
+        const sources = inputs.flatMap((path) => {
+          const name = files.get(pathKey(path));
+          return name ? [name] : [];
+        });
+        return sources.length ? [{ job, sources, count: inputs.length }] : [];
+      })
+      .sort((a, b) => (b.job.finished ?? b.job.created).localeCompare(a.job.finished ?? a.job.created));
+  });
   const rows = $derived.by(() => {
     const records = new SvelteMap<string, ResultRow>();
     for (const { file, job } of saved) {
@@ -97,6 +112,7 @@
     }
     for (const file of outputs) {
       const job = file.job ? jobs.get(file.job) : undefined;
+      if (relatedness.some(({ job: result }) => job?.id === result.id)) continue;
       const key = job?.id ?? file.id;
       const existing = records.get(key);
       const row = existing ?? {
@@ -174,6 +190,24 @@
     {/if}
   </div>
   {#if problem}<p role="alert">{problem}</p>{/if}
+  {#if relatedness.length}
+    <ul class="sheet sheet-rows relatedness-cards">
+      {#each relatedness as { job, sources, count } (job.id)}
+        <li class="sheet-row">
+          <div class="sheet-row-main">
+            <strong>{jobTitle(job)}</strong>
+            <small>
+              {message("next.relatedness.filesCompared", { count })} · {time(job.finished ?? job.created, true)}
+            </small>
+            <small>{text.derivedFrom(sources.join(", "))}</small>
+          </div>
+          <a href={jobHref(job.id)}>
+            {text.viewResult}<ChevronRight size={14} aria-hidden="true" />
+          </a>
+        </li>
+      {/each}
+    </ul>
+  {/if}
   {#if rows.length}
     <div class="sheet">
       <table class="data-table results">
@@ -236,7 +270,7 @@
         </tbody>
       </table>
     </div>
-  {:else}
+  {:else if !relatedness.length}
     <p class="sheet sheet-pad">{text.noResults}</p>
   {/if}
 </section>
@@ -250,11 +284,13 @@
     color: var(--c-text);
     font-weight: 650;
   }
-  .results td small {
+  .results td small,
+  .relatedness-cards small {
     display: block;
     color: var(--c-text-2);
   }
-  .results a {
+  .results a,
+  .relatedness-cards a {
     display: inline-flex;
     align-items: center;
     gap: 4px;
@@ -269,5 +305,11 @@
   .sheet-pad {
     margin: 0;
     max-width: none;
+  }
+  .relatedness-cards {
+    margin-block: 0 var(--sp-2);
+    padding: 0;
+    list-style: none;
+    overflow-wrap: anywhere;
   }
 </style>

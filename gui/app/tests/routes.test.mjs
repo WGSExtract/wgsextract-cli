@@ -378,6 +378,51 @@ test("#1992: Next reveals only current files in a saved job's allowed output rec
   assert.equal(calls.runProcess.length, 1);
 });
 
+test("#2009: Relatedness reads only unchanged, allowed TSVs from a successful job receipt", async (t) => {
+  const token = "fixture-cli-relatedness";
+  const outputs = [];
+  let roots = [];
+  const upstream = createServer((request, response) => {
+    if (request.headers.authorization !== `Bearer ${token}`) return response.writeHead(401).end();
+    const id = request.url.split("/").at(-1);
+    const data = request.url === "/v1" ? { allowed_paths: roots } : {
+      id, op: id === "compare" ? "qc/relate" : "qc/ancestry", status: "succeeded", result: { outputs },
+    };
+    response.writeHead(200, { "content-type": "application/json" }).end(JSON.stringify(data));
+  });
+  t.after(() => {
+    upstream.closeAllConnections();
+    return new Promise((resolve) => upstream.close(resolve));
+  });
+  await new Promise((resolve) => upstream.listen(0, "127.0.0.1", resolve));
+  const { baseURL, tempRoot } = await withTestServer(t, {
+    manifest: { ...testManifest(), id: "wgs-extract" },
+    jobServer: { activeAddress: () => ({ url: `http://127.0.0.1:${upstream.address().port}/v1`, token }) },
+  });
+  const canonical = await realpath(tempRoot);
+  const root = path.join(canonical, "allowed");
+  roots = [root];
+  await mkdir(root);
+  async function save(file, role, text) {
+    const mtime = new Date("2026-12-05T15:04:00Z");
+    await writeFile(file, text);
+    await utimes(file, mtime, mtime);
+    outputs.push({ path: file, role, exists: true, size_bytes: Buffer.byteLength(text), mtime: mtime.toISOString() });
+  }
+  const file = path.join(root, "relate.pairs.tsv");
+  const pairs = "sample_a\tsample_b\trelatedness\nfirst\tsecond\t0.5\n";
+  await save(file, "relate_pairs", pairs);
+  await save(path.join(canonical, "relate.samples.tsv"), "relate_samples", "outside the allowed folder");
+  const endpoint = "/api/next/jobs/compare/relatedness";
+  assert.equal((await fetch(`${baseURL}${endpoint}`)).status, 401);
+  assert.equal((await apiFetch(baseURL, "/api/next/jobs/ancestry/relatedness")).status, 404);
+  assert.equal((await apiFetch(baseURL, `${endpoint}?path=other.tsv`)).status, 400);
+  assert.deepEqual(await (await apiFetch(baseURL, endpoint)).json(), { pairs });
+  await writeFile(file, pairs.replace("0.5", "0.2"));
+  await utimes(file, new Date("2026-12-06"), new Date("2026-12-06"));
+  assert.deepEqual(await (await apiFetch(baseURL, endpoint)).json(), {});
+});
+
 test("#1993: Classic is the default and opting into Next serves the real template without changing consent", async (t) => {
   const manifest = { ...testManifest(), id: "wgs-extract" };
   const { baseURL, tempRoot, context } = await withTestServer(t, { manifest });

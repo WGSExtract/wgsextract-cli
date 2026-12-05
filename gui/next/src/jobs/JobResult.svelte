@@ -29,10 +29,11 @@
   import ConvertJob from "../guided/ConvertJob.svelte";
   import { moveOp, verifyOp } from "../guided/verification.ts";
   import type { GenomeFile, Person } from "../library.ts";
-  import { readerHref } from "../tools/result-readers.ts";
+  import { readerHref, resultReader } from "../tools/result-readers.ts";
   import type { OpenViewer } from "../routes/access/viewer.ts";
   import { copyUsageText } from "../working-copies.ts";
   import JobCoverage from "../coverage/JobCoverage.svelte";
+  import JobRelatedness from "./JobRelatedness.svelte";
   import { isCoverageOp } from "../coverage/model.ts";
 
   let {
@@ -76,8 +77,11 @@
   const newRun = $derived(
     exportRun ? `#dna-test${person ? `/${encodeURIComponent(person.id)}` : ""}` : job && toolHref(job.op)
   );
+  const relatedness = $derived(!demo && !__WGSE_REAL_PREVIEW__ && job && resultReader(job.op)?.relatedness);
   const savedReader = $derived(
-    !__WGSE_REAL_PREVIEW__ && job?.status === "succeeded" && job.result ? readerHref(job.op, job.id) : undefined
+    !__WGSE_REAL_PREVIEW__ && !relatedness && job?.status === "succeeded" && job.result
+      ? readerHref(job.op, job.id)
+      : undefined
   );
   const kitCount = $derived(
     job?.result?.outputs?.filter(({ role }) => role === "combined_kit" || role === "vendor_kit").length ?? 0
@@ -280,6 +284,9 @@
             </a>{/snippet}
         </StateNotice>
       {:else if job.result}
+        {#if relatedness && job.status === "succeeded"}
+          {#key id}<JobRelatedness {job} {api} {people} />{/key}
+        {/if}
         {#if !demo && !__WGSE_REAL_PREVIEW__ && job.status === "succeeded" && isCoverageOp(job.op)}
           {#key id}<JobCoverage {id} {api} />{/key}
         {/if}

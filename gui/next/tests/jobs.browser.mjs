@@ -16,6 +16,7 @@ async function openBrowser(t) {
 
 test("#2009: a reference-blocked job links to recovery without claiming a result", { timeout: 45_000 }, async (t) => {
   const { page, url } = await openBrowser(t);
+  page.setDefaultTimeout(10_000);
   page.setDefaultTimeout(15_000);
   await page.addInitScript(() => {
     globalThis.__GFC_API_TOKEN__ = "test-shell";
@@ -707,6 +708,135 @@ test(
       "The wide variant table scrolls inside its own region"
     );
     await assertMainFits(page);
+  }
+);
+
+test(
+  "#2009: a saved relatedness job compares three people with the expected family",
+  { timeout: 45_000 },
+  async (t) => {
+    const { page, url } = await openBrowser(t);
+    await page.addInitScript(() => {
+      globalThis.__GFC_API_TOKEN__ = "test-shell";
+    });
+    const id = "saved-relatedness";
+    const paths = ["/fixture/finch.cram", "/fixture/reed.cram", "/fixture/fern.cram"];
+    const people = ["Morgan Finch", "Taylor Reed", "Casey Fern"].map((name, i) => ({
+      id: `relative-${i}`,
+      name,
+      ...(i === 1 ? { sex_evidence: { value: "Female", method: "declared", confidence: "high", declared: true } } : {}),
+      files: [
+        {
+          id: `genome-${i}`,
+          name: paths[i].split("/").at(-1),
+          path: paths[i],
+          kind: "CRAM",
+          size_bytes: 1000,
+          status: "ready",
+        },
+      ],
+    }));
+    const job = {
+      id,
+      op: "qc/relate",
+      kind: "job",
+      status: "succeeded",
+      created: "2026-12-05T15:02:00Z",
+      finished: "2026-12-05T15:04:00Z",
+      inputs: { paths },
+      result: {
+        metrics: { samples: 3, pairs: 3, flagged_pairs: 1 },
+        outputs: [
+          { path: "/fixture/relate.pairs.tsv", role: "relate_pairs", kind: "tsv" },
+          { path: "/fixture/relate.samples.tsv", role: "relate_samples", kind: "tsv" },
+          { path: "/fixture/relate.html", role: "somalier_report", kind: "html" },
+        ],
+      },
+    };
+    await page.route("**/v1/library?include_unlisted=1", (route) =>
+      route.fulfill({ json: { people, unassigned: [] } })
+    );
+    await page.route(/\/api\/next\/jobs\?detail=1(?:&connect=1)?$/, (route) =>
+      route.fulfill({ json: { jobs: [job] } })
+    );
+    await page.route(`**/api/next/jobs/${id}?connect=1`, (route) => route.fulfill({ json: job }));
+    await page.route(`**/api/next/jobs/${id}/outputs`, (route) =>
+      route.fulfill({
+        json: {
+          files: job.result.outputs.map(({ path, ...file }, outputIndex) => ({
+            ...file,
+            name: path.split("/").at(-1),
+            outputIndex,
+            receipt: `file-${outputIndex}`,
+            state: "available",
+          })),
+        },
+      })
+    );
+    await page.route(`**/api/next/jobs/${id}/relatedness`, (route) =>
+      route.fulfill({
+        json: {
+          pairs: [
+            "sample_a\tsample_b\trelatedness\trelationship\tibs0\tibs2\tshared_sites\texpected_relatedness\tflagged",
+            "sample-F\tsample-R\t0.506\tparent-child\t3\t12000\t18000\t0.5\tfalse",
+            "sample-F\tsample-C\t0.128\tthird-degree\t987\t10000\t17000\t0.5\ttrue",
+            "sample-R\tsample-C\t0.013\tunrelated\t2100\t9000\t16500\t\tfalse",
+          ].join("\n"),
+          samples: [
+            "sample\tinput\tsex\trecorded_sex\tsuperpopulation\tsuperpopulation_probability\tdepth_mean\tsites_genotyped",
+            `sample-F\t${paths[0]}\tFemale\tFemale\tEUR\t0.98\t31.2\t18500`,
+            `sample-R\t${paths[1]}\tMale\tMale\tEUR\t0.96\t27.8\t18300`,
+            `sample-C\t${paths[2]}\tFemale\t\tAMR\t0.72\t21.4\t17100`,
+          ].join("\n"),
+        },
+      })
+    );
+
+    await page.goto(`${url}/next/#jobs/${id}`);
+    const result = page.getByRole("region", { name: "Relatedness estimates" });
+    const rows = result.getByRole("region", { name: "Pair estimates" }).getByRole("row");
+    const audited = rows.filter({ hasText: "Outside expected range" });
+    await audited.getByText("Morgan Finch").waitFor();
+    await audited.getByText("Casey Fern").waitFor();
+    await audited.getByText("3rd degree").waitFor();
+    await audited.getByRole("cell", { name: "17,000" }).waitFor();
+    assert.equal(await rows.count(), 4);
+    await rows.nth(1).getByText("Parent–child").waitFor();
+    await rows.nth(1).getByText("Within expected range").waitFor();
+    const samples = result.getByRole("region", { name: "Sample checks" });
+    await samples
+      .getByRole("row", { name: /Taylor Reed/ })
+      .getByText("Differs from inferred sex")
+      .waitFor();
+    await samples
+      .getByRole("row", { name: /Casey Fern/ })
+      .getByText("Admixed American (AMR)")
+      .waitFor();
+    assert.equal(
+      await result.getByRole("link", { name: "Ancestry & relatives" }).getAttribute("href"),
+      "#learn/ancestry/relatives"
+    );
+    await page.getByRole("button", { name: "Show relate.html in folder" }).waitFor();
+    await page.getByRole("button", { name: "Show relate.pairs.tsv in folder" }).waitFor();
+
+    const snapshots = fileURLToPath(new URL("../../../out/relatedness-results/", import.meta.url));
+    if (page.context().browser().browserType().name() === "chromium") await mkdir(snapshots, { recursive: true });
+    for (const width of [1440, 900]) {
+      await page.setViewportSize({ width, height: 1200 });
+      await assertMainFits(page);
+      if (page.context().browser().browserType().name() === "chromium") {
+        for (const colorScheme of ["light", "dark"]) {
+          await page.emulateMedia({ colorScheme });
+          await page.waitForFunction((theme) => document.documentElement.dataset.theme === theme, colorScheme);
+          await page.screenshot({ path: `${snapshots}/${width}-${colorScheme}.png`, animations: "disabled" });
+        }
+      }
+    }
+    await page.goto(`${url}/next/#person/relative-0`);
+    const card = page.getByRole("listitem").filter({ hasText: "Input files: 3" });
+    await card.getByText(/finch\.cram/).waitFor();
+    await card.getByRole("link", { name: "View result" }).click();
+    await result.getByText("Parent–child", { exact: true }).waitFor();
   }
 );
 

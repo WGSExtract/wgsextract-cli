@@ -2,7 +2,79 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { decodeEvent, fraction, groupJobs, jobMayHaveStarted, JobRequestError, type Job } from "../src/jobs/api.ts";
 import { readLogSnapshot } from "../src/jobs/log.ts";
+import { relatednessPairs, relatednessPeople, relatednessSamples } from "../src/jobs/relatedness.ts";
+import type { GenomeFile, Person } from "../src/library.ts";
 import { copyInventory, copyUsageText } from "../src/working-copies.ts";
+
+test("#2009: somalier pairs use IBS0 for close relatives and withhold low-site estimates", () => {
+  const pairs = relatednessPairs(
+    [
+      "#sample_a\tsample_b\trelatedness\tibs0\tibs2\tn\thom_concordance\texpected_relatedness",
+      "A\tB\t0.51\t99\t9000\t10000\t0.98\t0.5",
+      "A\tC\t0.49\t100\t8500\t10000\t0.85\t0",
+      "A\tD\t-0.02\t400\t6500\t10000\t0.75\t-1",
+      "B\tE\t0.99\t0\t9950\t10000\t1\t-1",
+      "D\tE\t0.8\t0\t450\t499\t0.96\t0",
+    ].join("\n")
+  );
+  assert.deepEqual(
+    pairs?.map(({ b, estimate, expected, mismatch }) => [b, estimate, expected, mismatch]),
+    [
+      ["E", "same", undefined, false],
+      ["E", "lowSites", 0, false],
+      ["B", "parent", 0.5, false],
+      ["C", "siblings", 0, true],
+      ["D", "unrelated", undefined, false],
+    ]
+  );
+  assert.equal(pairs?.find(({ b }) => b === "B")?.concordance, 0.98);
+});
+
+test("#2009: the saved CLI estimate wins over its rounded coefficient", () => {
+  const pairs = relatednessPairs(
+    [
+      "sample_a\tsample_b\trelatedness\trelationship\tibs0\tibs2\tshared_sites\texpected_relatedness\tflagged",
+      "A\tB\t0.090\tunrelated\t300\t8700\t10000\t0.2\ttrue",
+      "A\tC\t0.810\tuncertain: a VCF's called sites only\t0\t900\t900\t0\tfalse",
+    ].join("\n")
+  );
+  assert.deepEqual(
+    pairs?.map(({ estimate, compared, mismatch }) => [estimate, compared, mismatch]),
+    [
+      ["calledOnly", false, false],
+      ["unrelated", true, true],
+    ]
+  );
+});
+
+test("#2009: names follow Library input paths, without assigning a joint VCF's samples to its owner", () => {
+  const file = (name: string, path: string): GenomeFile => ({
+    id: path,
+    name,
+    path,
+    tag: "CRAM",
+    size_gb: 1,
+    status: "ready",
+  });
+  const people: Person[] = [
+    { id: "ada", name: "Ada", files: [file("dad.cram", "C:\\Genomes\\dad.cram")] },
+    { id: "grace", name: "Grace", files: [file("joint.vcf", "/other/joint.vcf")] },
+    { id: "simone", name: "Simone", files: [file("mom.cram", "/other/mom.cram")] },
+    { id: "idris", name: "Idris", files: [file("mom.cram", "/archive/mom.cram")] },
+  ];
+  const samples =
+    relatednessSamples(
+      "sample\tinput\nRG_A12\tc:/genomes/dad.cram\nB\t/other/joint.vcf\nC\t/other/joint.vcf\nmom\t\n"
+    ) ?? [];
+  const names = relatednessPeople(samples, people, ["C:/genomes/dad.cram", "/other/joint.vcf", "/other/mom.cram"]);
+  assert.deepEqual(
+    [...names].map(([id, { person }]) => [id, person.name]),
+    [
+      ["RG_A12", "Ada"],
+      ["mom", "Simone"],
+    ]
+  );
+});
 
 test("Job output keeps the newest bounded text without splitting a Unicode character", async () => {
   const max = 256 * 1024;

@@ -1,5 +1,6 @@
 import { createHash, createHmac } from "node:crypto";
-import { lstat, realpath } from "node:fs/promises";
+import { constants } from "node:fs";
+import { lstat, open, realpath } from "node:fs/promises";
 import path from "node:path";
 import type { IncomingMessage, ServerResponse } from "node:http";
 import { errnoCode, HttpError } from "../errors.js";
@@ -28,11 +29,11 @@ export type FileRecord = {
 };
 type Result = { inputs?: FileRecord[]; outputs?: FileRecord[]; provenance?: unknown };
 export function nextResultRoute(pathname: string, method: string | undefined) {
-    const match = /^\/jobs\/([A-Za-z0-9-]+)\/(outputs|provenance|source|current)(?:\/([A-Za-z0-9_-]{43})\/(reveal|reuse))?$/.exec(pathname);
+    const match = /^\/jobs\/([A-Za-z0-9-]+)\/(outputs|provenance|source|current|relatedness)(?:\/([A-Za-z0-9_-]{43})\/(reveal|reuse))?$/.exec(pathname);
     if (!match) return;
     const [, id, action, receipt, mutation] = match;
     if (!id || !action) return;
-    if (method === "GET" && !receipt && ["outputs", "provenance", "current"].includes(action)) return { id, action };
+    if (method === "GET" && !receipt && ["outputs", "provenance", "current", "relatedness"].includes(action)) return { id, action };
     if (method === "POST" && receipt && (
         (action === "outputs" && mutation === "reveal") || (action === "source" && mutation === "reuse")
     )) return { id, action, receipt };
@@ -63,7 +64,7 @@ function receiptFor(context: RequestHandlerContext, job: string, output: FileRec
         .digest("base64url");
 }
 
-type FileCheck = { state: "available"; resolved: string } |
+type FileCheck = { state: "available"; resolved: string; device: bigint; inode: bigint } |
     { state: "denied" | "changed" | "missing" | "not_saved" };
 
 export async function checkFile(output: FileRecord, roots: string[], requireIdentity = false): Promise<FileCheck> {
@@ -87,9 +88,40 @@ export async function checkFile(output: FileRecord, roots: string[], requireIden
         if ((hasSize && output.size_bytes !== Number(info.size)) || !matchesRecordedMtime(info.mtimeNs, savedTime)) {
             return { state: "changed" };
         }
-        return { state: "available", resolved };
+        return { state: "available", resolved, device: info.dev, inode: info.ino };
     } catch (error) {
         return { state: ["ENOENT", "ENOTDIR"].includes(errnoCode(error) ?? "") ? "missing" : "denied" };
+    }
+}
+
+const maxRelatednessTableBytes = 4 * 1024 ** 2;
+
+async function relatednessTable(outputs: FileRecord[], role: string, roots: string[], signal: AbortSignal) {
+    const record = outputs.find((file) => file.role === role && /\.tsv$/i.test(file.path));
+    const size = record?.size_bytes;
+    if (!record || size === undefined || size <= 0 || size > maxRelatednessTableBytes) return;
+    const file = await checkFile(record, roots, true);
+    if (file.state !== "available") return;
+    signal.throwIfAborted();
+    const handle = await open(file.resolved, constants.O_RDONLY | constants.O_NONBLOCK | (constants.O_NOFOLLOW ?? 0))
+        .catch(() => undefined);
+    if (!handle) return;
+    try {
+        const before = await handle.stat({ bigint: true });
+        if (!before.isFile() || before.dev !== file.device || before.ino !== file.inode ||
+            before.size !== BigInt(size) || !matchesRecordedMtime(before.mtimeNs, recordedTime(record.mtime))) return;
+        const bytes = Buffer.alloc(size);
+        let offset = 0;
+        while (offset < size) {
+            signal.throwIfAborted();
+            const { bytesRead } = await handle.read(bytes, offset, size - offset, offset);
+            if (!bytesRead) return;
+            offset += bytesRead;
+        }
+        const after = await handle.stat({ bigint: true });
+        if (before.ctimeNs === after.ctimeNs && before.size === after.size) return bytes.toString("utf8");
+    } finally {
+        await handle.close();
     }
 }
 
@@ -115,6 +147,9 @@ export async function serveNextJobResult(
     if (job.status === "running" || job.status === "queued") {
         throw new HttpError(409, "This job is still running.");
     }
+    if (action === "relatedness" && (job.op !== "qc/relate" || job.status !== "succeeded")) {
+        throw new HttpError(404, "This job has no saved relatedness result.");
+    }
     const outputs = job.result.outputs ?? [];
     const inputs = job.op === "microarray" ? job.result.inputs?.filter(({ role }) => role === "input") ?? [] : [];
     const input = inputs.length === 1 ? inputs[0] : undefined;
@@ -132,6 +167,12 @@ export async function serveNextJobResult(
     if (!Array.isArray(allowed)) throw new HttpError(502, "The job server did not report its allowed folders.");
     // Discovery supplies the CLI's canonical roots. Re-resolving a replaced root would widen its scope.
     const roots = allowed.filter(localAbsolute);
+    if (action === "relatedness") {
+        const [pairs, samples] = await Promise.all(
+            ["relate_pairs", "relate_samples"].map((role) => relatednessTable(outputs, role, roots, signal)),
+        );
+        return json(response, { pairs, samples });
+    }
     if (action === "current") {
         // Implicit scientific defaults come from this config. Do not equate older settings with today's defaults.
         const config = await lstat(path.join(usersWorkspaceFor(context.bundleRoot), "config.toml")).catch(() => undefined);
