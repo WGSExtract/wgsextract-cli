@@ -224,6 +224,15 @@
         retry={() => history.retry()}
       />
     {/if}
+    {#if coverageFile}
+      <PersonCoverage
+        {person}
+        files={coverageFiles}
+        file={coverageFile}
+        select={selectCoverage}
+        bind:heading={coverageHeading}
+      />
+    {/if}
     <section class="person-section">
       <div class="person-section-head">
         <h2>{text.filesHeading}</h2>
@@ -263,15 +272,6 @@
         </details>
       {/if}
     </section>
-    {#if coverageFile}
-      <PersonCoverage
-        {person}
-        files={coverageFiles}
-        file={coverageFile}
-        select={selectCoverage}
-        bind:heading={coverageHeading}
-      />
-    {/if}
     {#if outputs.length || saved.length || (files.length && !readsOnly)}
       <PersonResults {person} {outputs} {jobs} {saved} {api} {openViewer} />
     {/if}
