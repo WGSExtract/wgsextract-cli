@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { message } from "../locale.ts";
   import Status from "../components/Status.svelte";
   import type { DownloadSelection, Inventory, ResourceID } from "./api.ts";
   import ResourceAction from "./ResourceAction.svelte";
@@ -54,7 +55,7 @@
         {@const present = builds.some((build) => state(row.id, build) !== "missing")}
         <li class="resource-row">
           <div class="resource-header">
-            <div><strong>{row.label}</strong> <small>{row.source}</small></div>
+            <div class="resource-identity"><strong>{row.label}</strong><small>{row.source}</small></div>
             {#if row.scope !== "build"}
               <div class="resource-actions">
                 {@render install(row.id, row.label)}
@@ -63,6 +64,7 @@
                     action="remove"
                     copy={r}
                     label={row.label}
+                    buttonLabel={message("next.references.removeAction")}
                     selection={{ resource: row.id, expected: library }}
                     {changed}
                   />
@@ -89,6 +91,7 @@
                       action="remove"
                       copy={r}
                       {label}
+                      buttonLabel={message("next.references.removeAction")}
                       selection={{ resource: row.id, expected: library, options: { build } }}
                       {changed}
                     />
@@ -99,6 +102,7 @@
                     action="verify"
                     copy={r}
                     {label}
+                    buttonLabel={message("next.references.verifyAction")}
                     selection={{
                       resource: row.id,
                       expected: library,
@@ -122,9 +126,10 @@
     type="button"
     class="utility-button"
     disabled={!canDownload || busy}
+    aria-label={r.install(label)}
     onclick={() => review({ kind: "resource", id, label, options: build ? { build } : undefined })}
   >
-    {r.install(label)}
+    {message("next.references.installAction")}
   </button>
 {/snippet}
 
@@ -134,7 +139,7 @@
     padding: 0;
   }
   .resource-row {
-    padding: 10px 12px;
+    padding: var(--sp-3) var(--sp-4);
   }
   .resource-row + .resource-row {
     border-top: 1px solid var(--c-border);
@@ -144,18 +149,24 @@
   .resource-actions {
     display: flex;
     flex-wrap: wrap;
-    gap: 6px 10px;
+    gap: var(--sp-1) var(--sp-2);
     align-items: center;
   }
   .resource-header {
     justify-content: space-between;
-    margin-bottom: 4px;
+    margin-block-end: var(--sp-1);
+  }
+  .resource-identity {
+    display: grid;
   }
   .resource-build {
-    margin-block-start: 6px;
+    margin-block-start: var(--sp-2);
   }
   .resource-build > span {
     min-width: 7ch;
+  }
+  .resource-actions {
+    margin-inline-start: auto;
   }
   small {
     color: var(--c-text-2);
