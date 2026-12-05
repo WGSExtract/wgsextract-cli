@@ -94,13 +94,7 @@ export const jobsText = {
     return message("next.jobs.queueReasonUnknown");
   },
   queuePosition: (position: number) => message("next.jobs.queuePosition", { position }),
-  get queuePositionUnknown() {
-    return message("next.jobs.queuePositionUnknown");
-  },
   queueEta: (time: string) => message("next.jobs.queueEta", { time }),
-  get queueEtaUnknown() {
-    return message("next.jobs.queueEtaUnknown");
-  },
   get etaUnknown() {
     return message("next.jobs.etaUnknown");
   },

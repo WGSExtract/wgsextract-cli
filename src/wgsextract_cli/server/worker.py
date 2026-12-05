@@ -65,6 +65,7 @@ def _run(request: dict[str, Any], control_in: TextIO, out: TextIO) -> int:
     )
 
     from .job_invocation import recorded_invocation
+    from .job_origin import log_line
     from .operations import PathGuard, find, params_from_json
     from .repair_hints import failed_job_hint
 
@@ -151,13 +152,22 @@ def _run(request: dict[str, Any], control_in: TextIO, out: TextIO) -> int:
             public_http_origins=origins,
         ),
     ):
-        if invocation := recorded_invocation(
+        invocation = recorded_invocation(
             params,
             request.get("config"),
             debug=bool(request.get("debug")),
             card=request.get("card"),
             working_copy_args=working_copy_args(),
-        ):
+        )
+        if request.get("log_invocation"):
+            command = (
+                log_line(invocation["command"])
+                if invocation
+                else "not available for this operation"
+            )
+            with os.fdopen(os.dup(2), "w", encoding="utf-8", newline="\n") as log:
+                log.write(f"Command: {command}\n")
+        if invocation:
             emit({"event": "invocation", "invocation": invocation})
         boundary("start", 0.0)
         outcome = op.run(params, progress=progress, cancel=token, check=False)

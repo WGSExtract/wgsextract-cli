@@ -23,14 +23,52 @@ from .operations import (
     RequestError,
     expand_paths,
     is_network_path,
+    operations,
     params_from_json,
 )
 from .preflight_sex import sex_diagnostic
 from .repair_hints import safe_ref_index_destination
-from .transport import Diagnostic
+from .transport import Diagnostic, JobInputs
 
 # In precedence order: a trio's proband overrides its other inputs.
 INPUT_NAMES = ("proband", "vcf_input", "input", "inputs", "r1")
+# Main data inputs, not reference assets, output paths, or auxiliary options.
+_DISPLAY_INPUTS = {
+    *INPUT_NAMES,
+    "alignment",
+    "directory",
+    "father",
+    "gvcf",
+    "input2",
+    "mother",
+    "paths",
+    "r2",
+    "vcf_inputs",
+}
+
+
+def display_inputs(op: str, params: Mapping[str, Any]) -> JobInputs | None:
+    operation = operations().get(op)
+    if operation is None:
+        return None
+    paths: dict[str, None] = {}
+    sample_selected = False
+    for field in operation.fields():
+        value = params.get(field.name)
+        if field.spec.sample_role == "input_selector" and value:
+            sample_selected = True
+        if field.name not in _DISPLAY_INPUTS or not field.spec.path:
+            continue
+        for path in value if isinstance(value, list) else (value,):
+            if (
+                isinstance(path, str)
+                and os.path.isabs(path)
+                and not is_network_path(path)
+            ):
+                paths[os.path.normpath(path)] = None
+    if paths:
+        return {"paths": list(paths), "sample_selected": sample_selected}
+    return None
 
 
 @dataclass(frozen=True)

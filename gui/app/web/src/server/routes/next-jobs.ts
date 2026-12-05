@@ -56,10 +56,8 @@ export async function serveNextJobs(
         (method === "GET" && (path === "/jobs" || match)) ||
         (method === "DELETE" && match && !action) || result
     )) throw new HttpError(404, "Not found");
-    if (download) {
-        assertLocalResultRequest(request, "Job logs can only be downloaded on this computer.");
-        if (url.search) throw new HttpError(400, "Log downloads do not accept query parameters.");
-    }
+    if (action === "log") assertLocalResultRequest(request, "Job logs can only be read on this computer.");
+    if (download && url.search) throw new HttpError(400, "Log downloads do not accept query parameters.");
     if (result || action === "coverage") {
         assertLocalResultRequest(request);
         if (url.search) throw new HttpError(400, "Job result routes do not accept query parameters.");
@@ -98,6 +96,9 @@ export async function serveNextJobs(
                 }
             }
             const headers: Record<string, string> = { authorization: `Bearer ${address.token}` };
+            if (method === "GET" && !action && !result && isLocalResultRequest(request)) {
+                headers["x-wgse-job-inputs"] = "1";
+            }
             if (method === "GET" && id && !action && isLocalResultRequest(request)) {
                 headers["x-wgse-job-invocation"] = "1";
             }

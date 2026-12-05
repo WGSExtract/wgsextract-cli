@@ -22,13 +22,17 @@ from wgsextract_cli.core.utils import WGSExtractError
 from wgsextract_cli.core.y_lineage_gate import Y_LINEAGE_COMMANDS
 
 from .download_jobs import is_download
+from .job_failure import advice_for, closing_notes
+from .job_paths import display_inputs
 from .transport import Job as JobView
 from .transport import (
     JobDetail,
     JobError,
     JobEvent,
     JobInvocation,
+    JobOrigin,
     JobProgress,
+    JobQueue,
     JobSummary,
     Kind,
     ReferenceDownload,
@@ -50,6 +54,18 @@ _VERBOSE_RESULT_FIELDS = ("provenance", "schema")
 
 def job_timestamp() -> str:
     return datetime.now(timezone.utc).isoformat(timespec="seconds")
+
+
+def append_log_note(path: Path, message: str) -> None:
+    """End a job log with why the job stopped: a killed worker cannot say so."""
+    with contextlib.suppress(OSError):
+        with open(path, "a", encoding="utf-8", newline="\n") as log:
+            log.write(f"{job_timestamp()} WGS Extract: {message}\n")
+
+
+def append_completion_notes(path: Path, job: Job) -> None:
+    for note in closing_notes(job.status, job.error, job.exit_code, job.op):
+        append_log_note(path, note)
 
 
 @dataclass
@@ -79,6 +95,7 @@ class Job:
     batch: AnalysisBatch | None = field(default=None, repr=False)
     batch_member: bool = False
     invocation: JobInvocation | None = field(default=None, repr=False)
+    origin: JobOrigin | None = None
     _reference_identity: ReferenceDownload | None = field(
         default=None, init=False, repr=False
     )
@@ -127,6 +144,7 @@ class Job:
             "working_copy_overrides": working_copy_overrides,
             "debug": debug,
             "allowed": allowed,
+            "log_invocation": self.origin is not None,
             # A read-only MCP server writes no card, whatever the job asks.
             "card": False
             if card is False
@@ -157,6 +175,8 @@ class Job:
             data.pop("batch_member", None)
         if self.invocation is None:
             data.pop("invocation", None)
+        if self.origin is None:
+            data.pop("origin", None)
         return {"schema": RECORD_SCHEMA, **data}
 
     def summary(self) -> JobSummary:
@@ -205,6 +225,12 @@ class Job:
             data["rerun_of"] = self.rerun_of
         if self.invocation is not None:
             data["invocation"] = self.invocation
+        if self.batch_member:
+            data["batch_member"] = True
+        if self.origin is not None:
+            data["origin"] = self.origin
+        if advice := advice_for(self.status, self.error, self.exit_code, self.op):
+            data["failure"] = advice
         return data if full else _compact_view(data)
 
     def prepare_reference_identity(self, resolve: PathResolver) -> None:
@@ -241,10 +267,21 @@ class Job:
             data["progress"] = deepcopy(self.progress)
         if self.error is not None:
             data["error"] = deepcopy(self.error)
+        if inputs := display_inputs(self.op, self.params):
+            data["inputs"] = inputs
+        if self.batch_member:
+            data["batch_member"] = True
+        if self.origin is not None:
+            data["origin"] = deepcopy(self.origin)
+        if advice := advice_for(self.status, self.error, self.exit_code, self.op):
+            data["failure"] = advice
         return data
 
-    def snapshot(self) -> JobSnapshot:
-        return JobSnapshot(deepcopy(self.view(full=True)), self.card)
+    def snapshot(self, queue: JobQueue | None = None) -> JobSnapshot:
+        data = self.view(full=True)
+        if queue is not None:
+            data["queue"] = queue
+        return JobSnapshot(deepcopy(data), self.card)
 
 
 def supports_step_resume(params: Mapping[str, object]) -> bool:
@@ -351,6 +388,10 @@ class JobSnapshot:
         return deepcopy(self._data.get("params", {}))
 
     @property
+    def origin(self) -> JobOrigin | None:
+        return deepcopy(self._data.get("origin"))
+
+    @property
     def error(self) -> JobError | None:
         return deepcopy(self._data.get("error"))
 
@@ -358,10 +399,18 @@ class JobSnapshot:
     def exit_code(self) -> int | None:
         return self._data.get("exit_code")
 
-    def view(self, *, full: bool = False, invocation: bool = False) -> JobView:
+    def view(
+        self, *, full: bool = False, invocation: bool = False, inputs: bool = False
+    ) -> JobView:
         data = self._data.copy() if full else _compact_view(self._data)
         if not invocation:
             data.pop("invocation", None)
+        if inputs and (files := display_inputs(self.op, self._data.get("params", {}))):
+            data["inputs"] = files
+        if not inputs and "origin" in data:
+            origin = data["origin"].copy()
+            origin.pop("people", None)
+            data["origin"] = origin
         return deepcopy(data)
 
 

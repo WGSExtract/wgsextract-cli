@@ -22,7 +22,13 @@ from wgsextract_cli.core.settings_schema import (
 from .coverage_results import Source, coverage_receipt, current_digest
 from .download_jobs import is_download
 from .guided_results import source_path
-from .job_record import Job, job_timestamp, read_record, save_record
+from .job_record import (
+    Job,
+    append_completion_notes,
+    job_timestamp,
+    read_record,
+    save_record,
+)
 from .library_lineage import (
     AlignmentEvidence,
     AlignmentVerificationCache,
@@ -187,6 +193,7 @@ class JobHistory:
                             "rerun it to resume from its completed steps."
                         ),
                     }
+                    append_completion_notes(directory / f"{job.id}.log", job)
                     save_record(directory, job.record())
                 job.prepare_reference_identity(self._resolve)
                 self._index(db, job, library_results(job, self._resolve))

@@ -127,6 +127,10 @@ async function forward(
     const id = request.headers["x-wgse-job-id"];
     if (method === "POST" && (operation.test(url.pathname) || alternateOutput.test(url.pathname)) &&
         typeof id === "string") headers["x-wgse-job-id"] = id;
+    const origin = request.headers["x-wgse-origin"];
+    if (method === "POST" && operation.test(url.pathname) && typeof origin === "string") {
+        headers["x-wgse-origin"] = origin;
+    }
     const lastEventID = request.headers["last-event-id"];
     if (eventStream.test(url.pathname) && typeof lastEventID === "string") headers["last-event-id"] = lastEventID;
     const upstream = await openJobServerResponse(address, method, target, headers, body, signal)

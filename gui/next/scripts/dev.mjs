@@ -46,10 +46,11 @@ for (const option of ["mock-guided", "mock-tool-jobs"]) {
   }
 }
 const real = values.api === "real" ? await connectRealApi(values, root) : null;
+const loopback = ["127.0.0.1", "::1"].includes(values.host);
 if (!real && (values["server-json"] || values["review-password-file"])) {
   throw new Error("Discovery and review credentials require --api real");
 }
-if (values["library-edits"] && (!real || !["127.0.0.1", "::1"].includes(values.host))) {
+if (values["library-edits"] && (!real || !loopback)) {
   throw new Error("--library-edits requires a loopback real preview");
 }
 
@@ -91,6 +92,7 @@ try {
               values["mock-tool-jobs"] && request.method === "POST" && route !== "/v1/ops" && ops.test(route);
             const knownRead =
               request.method === "GET" &&
+              (!real || loopback || !route.endsWith("/log")) &&
               (request.url === "/v1/library" ||
                 /^\/v1\/(?:disks|jobs(?:\/[A-Za-z0-9-]+(?:\/(?:events|log))?)?)$/.test(route) ||
                 (!real && (ops.test(route) || route === "/v1/system")));

@@ -37,8 +37,22 @@ from .conversion_jobs import ConversionJobs
 from .disk_reservations import ReservationLedger, estimate_job_disk
 from .job_admission import job_admission
 from .job_history import JobHistory, JobHistoryPolicy, Listing, merge_listings
-from .job_queue import AnalysisBatch, cancel_after_missing_data, publish_batch, pump
-from .job_record import FINISHED, Job, JobSnapshot, read_record, save_record
+from .job_origin import start_log
+from .job_queue import (
+    AnalysisBatch,
+    cancel_after_missing_data,
+    describe_queue,
+    publish_batch,
+    pump,
+)
+from .job_record import (
+    FINISHED,
+    Job,
+    JobSnapshot,
+    append_completion_notes,
+    read_record,
+    save_record,
+)
 from .job_record import job_timestamp as _now
 from .job_record import write_private_json as write_private_json
 from .library_active import SourceStamp, preferred_active_sources, realign_source
@@ -50,6 +64,7 @@ from .transport import (
     JobEvent,
     JobHistoryUsage,
     JobInvocation,
+    JobOrigin,
     JobProgress,
     JobSummary,
     Status,
@@ -188,7 +203,11 @@ class JobManager:
     def get(self, job_id: str) -> JobSnapshot | None:
         job = self._get(job_id)
         with self._lock:
-            return job.snapshot() if job is not None else None
+            return self._snapshot(job) if job is not None else None
+
+    def _snapshot(self, job: Job) -> JobSnapshot:
+        queue = describe_queue(self).get(job.id) if job.status == "queued" else None
+        return job.snapshot(queue)
 
     def _get(self, job_id: str) -> Job | None:
         job_id = os.path.normcase(job_id)
@@ -217,7 +236,16 @@ class JobManager:
         return self._list(status, Job.summary, self.history.summaries)
 
     def details(self, status: str | None = None) -> list[JobDetail]:
-        return self._list(status, Job.detail, self.history.details)
+        with self._lock:
+            queue = describe_queue(self)
+            live = [job.detail() for job in self._jobs.values()]
+        for detail in live:
+            if waiting := queue.get(detail["id"]):
+                detail["queue"] = waiting
+        saved = (
+            self.history.details(status) if status is None or status in FINISHED else []
+        )
+        return merge_listings(live, saved, status)
 
     def active_library_sources(self) -> dict[SourceStamp, str]:
         with self._lock:
@@ -244,7 +272,7 @@ class JobManager:
                 if remaining <= 0:
                     break
                 self._lock.wait(remaining)
-            return job.snapshot() if job is not None else None
+            return self._snapshot(job) if job is not None else None
 
     def events(
         self, job_id: str, after: int, timeout: float
@@ -291,6 +319,7 @@ class JobManager:
         rerun_of: str | None = None,
         approved_download_plan: str | None = None,
         batch: AnalysisBatch | None = None,
+        origin: JobOrigin | None = None,
     ) -> JobSnapshot:
         submission = self.prepare_submission(
             op, params, guard, rerun=rerun_of is not None
@@ -303,6 +332,7 @@ class JobManager:
             rerun_of=rerun_of,
             approved_download_plan=approved_download_plan,
             batch=batch,
+            origin=origin,
         )
 
     def submit_prepared(
@@ -315,6 +345,7 @@ class JobManager:
         rerun_of: str | None = None,
         approved_download_plan: str | None = None,
         batch: AnalysisBatch | None = None,
+        origin: JobOrigin | None = None,
     ) -> JobSnapshot:
         submission.require_admissible()
         try:
@@ -331,6 +362,7 @@ class JobManager:
                 rerun_of=rerun_of,
                 approved_download_plan=approved_download_plan,
                 batch=batch,
+                origin=origin,
             )
 
     def prepare_submission(
@@ -363,6 +395,7 @@ class JobManager:
         rerun_of: str | None,
         approved_download_plan: str | None,
         batch: AnalysisBatch | None,
+        origin: JobOrigin | None,
     ) -> JobSnapshot:
         if job_id is not None:
             self.check_job_id(job_id)
@@ -378,6 +411,7 @@ class JobManager:
             approved_download_plan=approved_download_plan,
             batch=batch,
             batch_member=batch is not None,
+            origin=origin,
         )
         folders = job_paths.write_folders(op, job.params, self.default_outdir)
         with self._lock:
@@ -419,7 +453,7 @@ class JobManager:
                 else:
                     self._queue.append(job.id)
                     self._pump()
-                return job.snapshot()
+                return job.snapshot() if batch is not None else self._snapshot(job)
         finally:
             with self._lock:
                 self._submitting.remove(job.id)
@@ -627,6 +661,14 @@ class JobManager:
                 )
                 self.disk_reservations.publish(job.id, budget)
             log = open(self.log_path(job.id), "a", encoding="utf-8", newline="\n")  # noqa: SIM115
+            phase = "write the job log header"
+            start_log(
+                log,
+                job,
+                job_paths.output_folder(find(job.op), job.params, self.default_outdir)
+                if job.origin is not None
+                else "",
+            )
             phase = "start a worker"
             worker = _Worker(
                 spawn_worker(
@@ -843,6 +885,7 @@ class JobManager:
                 "kind": "failure" if status == "failed" else "cancelled",
                 "message": error,
             }
+        append_completion_notes(self.log_path(job.id), job)
         self._writes.pop(job.id, None)
         self._realign_inputs.pop(job.id, None)
         self.disk_reservations.finish(job.id)

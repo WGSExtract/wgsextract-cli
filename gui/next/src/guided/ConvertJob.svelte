@@ -64,7 +64,6 @@
   }
 </script>
 
-<h1>{text.jobs}</h1>
 <p>{message("next.ui.guided.convertJob.job")} {id}</p>
 {#if error}
   <p role="alert">{error}</p>

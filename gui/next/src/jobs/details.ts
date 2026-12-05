@@ -57,10 +57,6 @@ export function jobOwners(people: readonly Person[], includeProvisional = true, 
   return owners;
 }
 
-export function jobPeople(people: readonly Person[], inventory?: readonly GenomeFile[]) {
-  return new Map([...jobOwners(people, true, inventory)].map(([job, owner]) => [job, owner?.name]));
-}
-
 export type Step = { name: string; status: NonNullable<Progress["step_status"]> };
 export type ObservedStep = Step & { revision: number; sequence?: number };
 
@@ -89,6 +85,13 @@ export function rememberStep(
 
 export function numberReported(value?: number, minimum = 0): value is number {
   return typeof value === "number" && Number.isFinite(value) && value >= minimum;
+}
+
+export function stageLabel(stage: string) {
+  if (stage === "tool") return message("next.jobs.working");
+  if (!stage.startsWith("tool:")) return stage;
+  const tool = stage.slice("tool:".length);
+  return tool ? message("next.jobs.runningTool", { tool }) : message("next.jobs.working");
 }
 
 export function toolHref(op: string) {

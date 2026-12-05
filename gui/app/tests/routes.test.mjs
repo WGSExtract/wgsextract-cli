@@ -143,7 +143,7 @@ function apiFetch(baseURL, route, { body, headers = {}, method } = {}) {
   });
 }
 
-test("#2000: passive Next Jobs reads require a token and serialize Stop with snapshots", async (t) => {
+test("#2000: passive Next Jobs reads require a token, request local input paths and serialize Stop with snapshots", async (t) => {
   const cliToken = "example-cli-token";
   const slowList = Promise.withResolvers();
   let delayListing = false;
@@ -155,7 +155,8 @@ test("#2000: passive Next Jobs reads require a token and serialize Stop with sna
     } else if (request.method === "GET" && url.pathname === "/v1/jobs" && url.searchParams.get("detail") === "1") {
       const finish = () => {
         listing = false;
-        response.writeHead(200, { "content-type": "application/json" }).end('{"jobs":[]}');
+        const inputs = request.headers["x-wgse-job-inputs"] === "1" ? { paths: ["/fixture/reads.bam"] } : undefined;
+        response.writeHead(200, { "content-type": "application/json" }).end(JSON.stringify({ jobs: [{ id: "running", inputs }] }));
       };
       if (delayListing) {
         listing = true;
@@ -171,8 +172,9 @@ test("#2000: passive Next Jobs reads require a token and serialize Stop with sna
       const invocation = request.headers["x-wgse-job-invocation"] === "1"
         ? { command: "wgsextract bam sort --input '/fixture/reads with spaces.bam'", shell: "posix" }
         : undefined;
+      const inputs = request.headers["x-wgse-job-inputs"] === "1" ? { paths: ["/fixture/reads.bam"] } : undefined;
       response.writeHead(200, { "content-type": "application/json" });
-      response.end(JSON.stringify({ id: "running", invocation }));
+      response.end(JSON.stringify({ id: "running", invocation, inputs }));
     } else if (url.pathname === "/v1/jobs/running/log") {
       const full = url.searchParams.get("tail") === "0";
       if (!full && url.searchParams.get("max_bytes") !== "262144") return response.writeHead(400).end();
@@ -206,11 +208,13 @@ test("#2000: passive Next Jobs reads require a token and serialize Stop with sna
   });
   assert.equal((await fetch(`${baseURL}/api/next/jobs`)).status, 401);
   assert.equal((await apiFetch(baseURL, "/api/next/jobs")).status, 503);
-  assert.deepEqual(await (await apiFetch(baseURL, "/api/next/jobs?connect=1")).json(), { jobs: [] });
+  const localJobs = await (await apiFetch(baseURL, "/api/next/jobs?connect=1")).json();
+  assert.deepEqual(localJobs.jobs[0].inputs.paths, ["/fixture/reads.bam"]);
   const nextJob = await (await apiFetch(baseURL, "/api/next/jobs/running")).json();
   assert.match(nextJob.invocation.command, /reads with spaces/);
+  assert.deepEqual(nextJob.inputs.paths, ["/fixture/reads.bam"]);
   const genericJob = await (await apiFetch(baseURL, "/v1/jobs/running", {
-    headers: { "x-wgse-job-invocation": "1" },
+    headers: { "x-wgse-job-invocation": "1", "x-wgse-job-inputs": "1" },
   })).json();
   assert.deepEqual(genericJob, { id: "running" });
   assert.equal((await apiFetch(baseURL, "/api/next/jobs/stopped/events")).status, 503);
@@ -705,7 +709,10 @@ test("#1992: Next submissions stay offline before consent and keep CLI path and 
     const chunks = [];
     for await (const chunk of request) chunks.push(chunk);
     const body = Buffer.concat(chunks).toString();
-    submissions.push({ route: request.url, body: body && JSON.parse(body), wire: body, id: request.headers["x-wgse-job-id"] });
+    submissions.push({
+      route: request.url, body: body && JSON.parse(body), wire: body,
+      id: request.headers["x-wgse-job-id"], origin: request.headers["x-wgse-origin"],
+    });
     if (request.url === "/v1/ops") {
       response.writeHead(302, { location: `/v1/jobs?token=${cliBearer}` }).end();
     } else {
@@ -715,8 +722,10 @@ test("#1992: Next submissions stay offline before consent and keep CLI path and 
     }
   });
   const id = "b88856fa-8b78-43c2-908d-ee0ee84dc4a2";
+  const origin = encodeURIComponent(JSON.stringify({ surface: "person", people: ["Example Person"] }));
   assert.equal((await apiFetch(baseURL, "/v1/ops/panel/bed?wait=1", {
-    body: '{"input":"/sample.bam","network":"full","seed":9007199254740993}', headers: { "x-wgse-job-id": id },
+    body: '{"input":"/sample.bam","network":"full","seed":9007199254740993}',
+    headers: { "x-wgse-job-id": id, "x-wgse-origin": origin },
   })).status, 202);
   const estimate = { op: "vcf/snp", params: { input: "/sample.bam", network: "full" } };
   assert.equal((await apiFetch(baseURL, "/v1/estimate", { body: estimate })).status, 202);
@@ -731,6 +740,7 @@ test("#1992: Next submissions stay offline before consent and keep CLI path and 
   assert.equal((await apiFetch(baseURL, "/v1/jobs/job-1", { method: "DELETE" })).status, 202);
   assert.equal(submissions[0].route, "/v1/ops/panel/bed?wait=1");
   assert.equal(submissions[0].id, id);
+  assert.equal(submissions[0].origin, origin);
   assert.equal(submissions[0].body.network, "off");
   assert.match(submissions[0].wire, /"seed":9007199254740993\b/);
   assert.deepEqual(submissions[1].body, { ...estimate, params: { ...estimate.params, network: "off" } });

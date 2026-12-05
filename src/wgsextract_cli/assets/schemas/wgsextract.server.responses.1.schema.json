@@ -1650,6 +1650,109 @@
         "library"
       ]
     },
+    "JobInputs": {
+      "type": "object",
+      "properties": {
+        "paths": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "sample_selected": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "paths",
+        "sample_selected"
+      ]
+    },
+    "JobQueue": {
+      "type": "object",
+      "properties": {
+        "position": {
+          "type": "integer"
+        },
+        "reason": {
+          "enum": [
+            "analysis_slot",
+            "download_slot",
+            "output_folder",
+            "batch_pending",
+            "stopping"
+          ]
+        },
+        "blocking_job": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "position",
+        "reason"
+      ]
+    },
+    "JobOrigin": {
+      "type": "object",
+      "properties": {
+        "surface": {
+          "enum": [
+            "tools",
+            "person",
+            "library",
+            "guided",
+            "references",
+            "batch",
+            "api",
+            "automatic"
+          ]
+        },
+        "people": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "position": {
+          "type": "integer"
+        },
+        "total": {
+          "type": "integer"
+        }
+      },
+      "required": [
+        "surface"
+      ]
+    },
+    "FailureAdvice": {
+      "type": "object",
+      "properties": {
+        "reason": {
+          "enum": [
+            "missing_tool",
+            "reference_missing",
+            "reference_mismatch",
+            "input_unreadable",
+            "no_y_markers",
+            "disk_full",
+            "memory",
+            "killed",
+            "interrupted",
+            "public_data",
+            "offline"
+          ]
+        },
+        "tools": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        }
+      },
+      "required": [
+        "reason"
+      ]
+    },
     "JobDetail": {
       "type": "object",
       "properties": {
@@ -1714,6 +1817,21 @@
         },
         "reference_download": {
           "$ref": "#/$defs/ReferenceDownload"
+        },
+        "inputs": {
+          "$ref": "#/$defs/JobInputs"
+        },
+        "batch_member": {
+          "const": true
+        },
+        "queue": {
+          "$ref": "#/$defs/JobQueue"
+        },
+        "origin": {
+          "$ref": "#/$defs/JobOrigin"
+        },
+        "failure": {
+          "$ref": "#/$defs/FailureAdvice"
         }
       },
       "required": [
@@ -1838,6 +1956,21 @@
         },
         "invocation": {
           "$ref": "#/$defs/JobInvocation"
+        },
+        "inputs": {
+          "$ref": "#/$defs/JobInputs"
+        },
+        "batch_member": {
+          "const": true
+        },
+        "queue": {
+          "$ref": "#/$defs/JobQueue"
+        },
+        "origin": {
+          "$ref": "#/$defs/JobOrigin"
+        },
+        "failure": {
+          "$ref": "#/$defs/FailureAdvice"
         }
       },
       "required": [

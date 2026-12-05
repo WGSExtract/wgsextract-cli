@@ -87,8 +87,18 @@ def submit(handler: Handler, match: re.Match[str], query: dict[str, list[str]]) 
     batch = AnalysisBatch()
     admitted = []
     try:
-        for job_id, (op, submission) in submissions.items():
-            manager.submit_prepared(op, submission, job_id=job_id, batch=batch)
+        for position, (job_id, (op, submission)) in enumerate(submissions.items(), 1):
+            manager.submit_prepared(
+                op,
+                submission,
+                job_id=job_id,
+                batch=batch,
+                origin={
+                    "surface": "batch",
+                    "position": position,
+                    "total": len(submissions),
+                },
+            )
             admitted.append(job_id)
     except Exception:
         for job_id in admitted:

@@ -4,20 +4,23 @@
   import Status from "../components/Status.svelte";
   import { fraction, type Job, type JobsApi, type Progress } from "./api.ts";
   import AlternateOutput from "./AlternateOutput.svelte";
-  import { numberReported, type Step } from "./details.ts";
+  import { numberReported, stageLabel, type Step } from "./details.ts";
   import { bytes, duration, jobHref, percent, time } from "./format.ts";
   import JobLog from "./JobLog.svelte";
   import JobFailure from "./JobFailure.svelte";
   import JobIdentity from "./JobIdentity.svelte";
+  import { originLabel } from "./origin.ts";
   import { canRedirect, canResumeDownload } from "./recovery.ts";
   import StepTimeline from "./StepTimeline.svelte";
   import type { JobsStore } from "./store.svelte.ts";
+  import { jobLabel, type JobSubject } from "./subjects.ts";
   import { jobsText as text, statusLabel } from "./text.ts";
 
   let {
     job,
-    person,
+    subject,
     title,
+    inputs,
     progress,
     steps,
     api,
@@ -31,8 +34,9 @@
     refresh,
   }: {
     job: Job;
-    person?: string;
+    subject: JobSubject;
     title: string;
+    inputs: string;
     progress?: Progress;
     steps: readonly Step[];
     api: JobsApi;
@@ -53,12 +57,16 @@
   let choose = $state<HTMLButtonElement>();
   let rerunAction = $state<HTMLButtonElement>();
   const running = $derived(job.status === "running");
+  const origin = $derived(originLabel(job, subject.people[0]?.name));
+  const download = $derived(job.lane === "download");
+  const stage = $derived(progress?.step ?? progress?.stage);
+  const progressMessage = $derived(progress?.stage !== "start" ? progress?.message : undefined);
+  const showsTimeline = $derived(steps.some((step) => !step.name.startsWith("tool:")) && !download);
   const value = $derived(fraction(progress));
   const canResume = $derived(job.status === "interrupted" && job.supports_step_resume);
-  const download = $derived(job.lane === "download");
   const measuredJob = $derived(progress?.fraction_scope === "job" ? value : undefined);
   const measuredStep = $derived(
-    !download &&
+    showsTimeline &&
       steps.some((step) => step.name === progress?.step && step.status === "running") &&
       progress?.fraction_scope === "step"
       ? value
@@ -79,10 +87,18 @@
   }
 </script>
 
-<article class="job-card" aria-label={title}>
+<article class="job-card" aria-label={jobLabel(title, inputs)}>
   <div class="job-row">
-    <JobIdentity {person} {download} />
-    <strong class="job-grow">{title}</strong>
+    <JobIdentity people={subject.people} {download} />
+    <div class="job-grow">
+      <strong>{title}</strong>
+      {#if inputs || origin}
+        <div class="job-muted">
+          {#if inputs}<span title={subject.paths.join("\n") || undefined}>{inputs}</span>{/if}
+          {inputs && origin ? " · " : ""}{origin}
+        </div>
+      {/if}
+    </div>
     <span class="job-muted">
       <Status
         tone={stale && running ? "neutral" : running ? "being_made" : job.status === "failed" ? "failed" : "needs_fix"}
@@ -98,7 +114,7 @@
       </Status>
     </span>
   </div>
-  {#if steps.length && !download}
+  {#if showsTimeline}
     <StepTimeline
       {steps}
       {title}
@@ -110,12 +126,9 @@
   {#if running}
     <div class="job-progress">
       {#if measuredStep === undefined}
-        {#if !steps.length || download}
+        {#if !showsTimeline && !progressMessage && !numberReported(progress?.bytes_done)}
           <div class="job-row job-muted">
-            <span class="job-grow">{progress?.step ?? progress?.stage ?? text.working}</span>
-            {#if value !== undefined && progress?.fraction_scope !== "job"}<span>
-                {text.stepPercent(percent(value))}
-              </span>{/if}
+            <span>{(stage && stageLabel(stage)) ?? text.working}</span>
           </div>
         {/if}
         <progress aria-label={text.progressFor(title)} max="1" {value}></progress>
@@ -128,12 +141,17 @@
               progress.bytes_total === undefined ? undefined : bytes(progress.bytes_total)
             )}
           </span>
-        {:else if progress?.stage !== "start" && progress?.message}<span>{progress.message}</span>{/if}
+        {:else if progressMessage}
+          <span>{progressMessage}</span>
+        {/if}
+        {#if measuredStep === undefined && value !== undefined && progress?.fraction_scope !== "job"}
+          <span>{text.stepPercent(percent(value))}</span>
+        {/if}
         {#if !numberReported(progress?.eta_s) || stale}<span>{text.etaUnknown}</span>{/if}
         {#if job.started}<span>{text.started(time(job.started))}</span>{/if}
       </div>
     </div>
-    <JobLog id={job.id} {api} {running} />
+    <JobLog id={job.id} {api} {running} showCommand />
     <div class="job-row job-card-actions">
       <button type="button" class="job-button job-danger" disabled={locked || !!job.cancel_requested} onclick={stop}>
         {text.stop}
@@ -142,7 +160,7 @@
     </div>
   {:else}
     <JobFailure {job} inline />
-    <JobLog id={job.id} {api} />
+    <JobLog id={job.id} {api} showCommand />
     <div class="job-row job-card-actions">
       <a class="job-button" href={jobHref(job.id)}>{message("next.context.viewJob")}</a>
       {#if !demo && canRedirect(job)}

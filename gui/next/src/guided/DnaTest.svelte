@@ -132,7 +132,10 @@
   async function submit(source: string, attempt: DnaAttempt, retry = false) {
     submissions.set(source, { ...attempt, state: "pending" });
     try {
-      const id = await startOperation("microarray", attempt.params, demo ? undefined : attempt.id);
+      const id = await startOperation("microarray", attempt.params, demo ? undefined : attempt.id, {
+        surface: "guided",
+        people: person ? [person.name] : undefined,
+      });
       if (!demo && id !== attempt.id) throw new Error("Unexpected job ID");
       submissions.set(source, { state: "submitted", id, options: attempt.options });
     } catch (cause) {

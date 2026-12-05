@@ -1,7 +1,9 @@
 import type { InputSchema, Params } from "./schema.ts";
 import { desktopFetch, desktopJson, desktopProblem } from "../desktop-api.ts";
 import type { BrowseEntry, FolderListing, Location } from "../library-edit.ts";
+import type { Person } from "../library.ts";
 import type { Progress } from "../jobs/api.ts";
+import { originHeader, type SubmissionOrigin } from "../jobs/origin.ts";
 import type { RepairHint } from "../repair.ts";
 
 export interface Operation {
@@ -65,10 +67,17 @@ export class ApiError extends Error {
   }
 }
 
-async function request<T>(path: string, signal?: AbortSignal, body?: unknown, id?: string): Promise<T> {
+async function request<T>(
+  path: string,
+  signal?: AbortSignal,
+  body?: unknown,
+  id?: string,
+  origin?: SubmissionOrigin
+): Promise<T> {
   const headers = new Headers();
   if (body !== undefined) headers.set("content-type", "application/json");
   if (id) headers.set("X-WGSE-Job-ID", id);
+  if (origin) headers.set("X-WGSE-Origin", originHeader(origin));
   const response = await desktopFetch(`/v1/${path}`, {
     method: body === undefined ? "GET" : "POST",
     headers,
@@ -90,8 +99,48 @@ export const estimate = (op: string, params: Params, signal: AbortSignal) =>
   request<Estimate>("estimate", signal, { op, params });
 export const estimateCaller = (op: string, params: Params, signal: AbortSignal) =>
   request<Estimate>("estimate?caller_checks=1", signal, { op, params });
-export const start = (op: string, params: Params, id: string, signal?: AbortSignal) =>
-  request<{ id: string }>(opPath(op), signal, params, id);
+export const start = (
+  op: string,
+  params: Params,
+  id: string,
+  signal?: AbortSignal,
+  origin: SubmissionOrigin = { surface: "tools" }
+) => request<{ id: string }>(opPath(op), signal, params, id, origin);
+
+export function toolStarter(
+  op: string,
+  person: string | null,
+  file: string | null,
+  library: Person[] | undefined,
+  selection: { person?: { name: string } }[]
+) {
+  const selectedName = library?.find(({ id }) => id === person)?.name;
+  const surface = person ? "person" : file ? "library" : "tools";
+  return (params: Params, id: string) => {
+    const fields = [
+      "input",
+      "inputs",
+      "vcf_input",
+      "vcf_inputs",
+      "input2",
+      "r1",
+      "r2",
+      "proband",
+      "mother",
+      "father",
+      "alignment",
+      "gvcf",
+    ];
+    const paths = new Set(fields.flatMap((field) => params[field] ?? []));
+    const matches = library?.filter(({ files }) => files.some(({ path }) => path && paths.has(path))) ?? [];
+    const people = [
+      ...(selectedName ? [selectedName] : []),
+      ...matches.map(({ name }) => name),
+      ...selection.flatMap(({ person }) => (person ? [person.name] : [])),
+    ];
+    return start(op, params, id, undefined, { surface, people });
+  };
+}
 type BatchMemberRequest = { id: string; params: Params };
 type BatchRequest = { op: string; jobs: BatchMemberRequest[] } | { jobs: (BatchMemberRequest & { op: string })[] };
 export const startAnalysisBatch = (batch: BatchRequest, signal: AbortSignal) =>
