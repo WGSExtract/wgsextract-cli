@@ -2,6 +2,7 @@
   import { bytesPerMiB, desktop, type DesktopSettings, type Theme } from "./api.ts";
   import ThemeControl from "../components/ThemeControl.svelte";
   import JobHistory from "./JobHistory.svelte";
+  import LanguageControl from "./LanguageControl.svelte";
   import Network from "./Network.svelte";
   import ProblemReport from "./ProblemReport.svelte";
   import { parityText } from "./parity-text.ts";
@@ -268,6 +269,7 @@
     <h2 id="display-title">{t.display}</h2>
     <div class="utility-sheet utility-pad">
       <ThemeControl {theme} change={changeTheme} />
+      <LanguageControl />
       <label class="utility-field" for="startup-ui">
         <span>{t.startup}</span>
         <select

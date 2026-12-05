@@ -119,14 +119,14 @@ viewer link. The local Next theme and a fixed Back link identify the
 handoff. Phone access only explains the planned pairing safeguards until
 the desktop has a separate gateway and scoped per-device authorization.
 
-Next’s English preview strings are isolated in a small catalog. Before real
-Library ships, extract matching keys from `gui/resources/BuiltinStrings` at
-build time and seed a Next namespace in the same TOML catalogs for new copy;
-reuse the locale resolver and fallback rules, not the page bundle. Put
-locale/number/date/unit formatting behind `Intl` and use proper locale
-plurals. Preserve source-hash validation; user names, paths and CLI diagnostics
-are data, never translation keys. Add pseudo-locale overflow checks before
-expanding the forms.
+Next uses the desktop host’s saved interface language, or the system language
+when there is no saved choice. `strings.ts` and the feature text modules read
+from `next.*` entries in `gui/resources/BuiltinStrings`, compiled into the UI
+with shared desktop labels. Use literal keys so `just gui-lint` can find
+missing or unused entries and mismatched placeholders. Missing translations
+fall back to English at runtime. Format counts, dates and numbers with `Intl`
+using the active language. Names, paths and raw CLI diagnostics are data,
+never translation keys.
 
 Use labelled controls, semantic landmarks and tables, visible keyboard focus,
 text with status indicators, a skip link, and native determinate/indeterminate

@@ -1,4 +1,5 @@
-// Preview catalog. See ARCHITECTURE.md for the translation handoff.
+import { message } from "./locale.ts";
+
 export const text = {
   quickFix: (count: number) => `Fix ${count} quick ${count === 1 ? "one" : "ones"}`,
   readySourceFiles: "Ready source files available",
@@ -7,23 +8,37 @@ export const text = {
   variantCannotUse: "Can't use this VCF",
   possibleVariantSources: (names: string, person?: string) =>
     `This file appears to be made from ${names}, ${person ? `in ${person}’s library` : "in the same person’s library"}. Those files are marked Ready. Use them instead of this copy.`,
-  library: "Library",
+  get library() {
+    return message("next.shell.library");
+  },
   convert: "Convert genome files",
   dnaTest: "DNA-test files",
   personUnavailable: "This person isn’t available in the library.",
   useDifferentFile: "Use a different file",
   title: "WGS Extract",
   people: "People",
-  jobs: "Jobs",
+  get jobs() {
+    return message("next.shell.jobs");
+  },
   allTools: "All tools",
   ancestry: "Ancestry and lineage",
   references: "Reference data",
   learn: "Learn",
-  settings: "Settings",
-  theme: "Color theme",
-  system: "System",
-  light: "Light",
-  dark: "Dark",
+  get settings() {
+    return message("next.shell.settings");
+  },
+  get theme() {
+    return message("next.shell.theme");
+  },
+  get system() {
+    return message("app.colorTheme.system");
+  },
+  get light() {
+    return message("app.colorTheme.light");
+  },
+  get dark() {
+    return message("app.colorTheme.dark");
+  },
   skip: "Skip to content",
   preview: "Demo library",
   local: "This computer",

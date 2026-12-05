@@ -4,11 +4,11 @@
   import Segmented from "./Segmented.svelte";
 
   let { theme, change }: { theme: Theme; change: (next: Theme) => void } = $props();
-  const options = [
+  const options = $derived([
     { value: "system", label: text.system },
     { value: "light", label: text.light },
     { value: "dark", label: text.dark },
-  ] as const;
+  ] as const);
 </script>
 
 <div class="utility-field">

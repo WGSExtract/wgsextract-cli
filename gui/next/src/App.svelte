@@ -58,6 +58,7 @@
   import { text as learnText } from "./routes/learn/text.ts";
   import AboutDialog from "./AboutDialog.svelte";
   import SettingsPage from "./settings/SettingsPage.svelte";
+  import { useLanguage } from "./settings/language.svelte.ts";
   import ServerRecovery from "./settings/ServerRecovery.svelte";
   import { dependencyLocation, dependencyRecheck } from "./settings/dependency-route.ts";
   import { useUpdates } from "./settings/updates.svelte.ts";
@@ -70,8 +71,8 @@
   const libraryEdits = installed || (demo && __WGSE_LIBRARY_EDITS__);
   const systemTheme = matchMedia("(prefers-color-scheme: dark)");
   let theme: Theme = $state("system");
-  let themeChosen = false;
-  let themeWrite = Promise.resolve();
+  let themeChosen = false,
+    themeWrite = Promise.resolve();
   let aboutOpen = $state(false);
   let systemDark = $state(systemTheme.matches);
   let fragment = $state(location.hash.slice(1) || "library");
@@ -98,6 +99,7 @@
   let loadState: "loading" | "error" | "unavailable" | "ready" = $state("loading");
   let desktopSettings = $state<DesktopSettings>();
   let desktopError = $state(false);
+  useLanguage(installed, () => void loadDesktop());
   const updates = useUpdates(installed, () => desktopSettings?.network);
   let main: HTMLElement;
   let libraryScroll = 0;
@@ -110,7 +112,6 @@
   const libraryJobWatchers = new SvelteMap<string, () => void>();
   const dnaSubmissions = new SvelteMap<string, DnaSubmission>();
   const dnaSources = new SvelteMap<string, string>();
-
   function prepareNewExport(job: Job, source?: string, person?: Person) {
     if (!source || !localPath(source) || !acceptsDna(source)) return;
     if (person && !person.files.some((file) => dnaSourcePath(file) === source && file.status === "ready")) return;
@@ -485,7 +486,6 @@
   function patchDesktop(patch: Partial<DesktopSettings>) {
     if (desktopSettings) desktopSettings = { ...desktopSettings, ...patch };
   }
-
   function afterSetup(core: boolean) {
     void load(false);
     if (core) updates.retry();

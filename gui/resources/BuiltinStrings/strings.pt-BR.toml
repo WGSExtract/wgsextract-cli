@@ -636,6 +636,11 @@
 "library.tags.optional" = "Opcional"  # i18n-source-hash:0c6c4102
 "library.tags.preInstalled" = "Pré-instalado"  # i18n-source-hash:e3498d75
 "library.tags.recommended" = "Recomendado"  # i18n-source-hash:9ef93755
+"next.settings.languageSaveError" = "Não foi possível salvar o idioma da interface. Tente novamente."  # i18n-source-hash:ebe72916
+"next.shell.jobs" = "Tarefas"  # i18n-source-hash:437736fd
+"next.shell.library" = "Biblioteca"  # i18n-source-hash:b8100f5b
+"next.shell.settings" = "Configurações"  # i18n-source-hash:c7f73bb5
+"next.shell.theme" = "Tema de cores"  # i18n-source-hash:eb1abcd7
 "viewer.ambiguousFile" = "Selecione exatamente uma referência e evite nomes de arquivo duplicados. Abra separadamente arquivos de pastas diferentes."  # i18n-source-hash:9fe8a378
 "viewer.automaticReference" = "Referência local correspondente: %{file}."  # i18n-source-hash:6e650985
 "viewer.back" = "Voltar ao WGS Extract"  # i18n-source-hash:78623ef3

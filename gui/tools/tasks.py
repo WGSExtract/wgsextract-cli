@@ -91,6 +91,7 @@ def lint(_: str) -> list[Command]:
             *bundle_paths(),
         ],
         python("tools/localization/lint_locales.py", "--strict"),
+        python("tools/localization/lint_next_locales.py"),
         python("-m", "ruff", "check", "tools", "scripts", "tests"),
         [
             "npx",
