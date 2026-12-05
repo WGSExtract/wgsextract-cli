@@ -154,6 +154,37 @@
     return svg;
   }
 
+  // Horizontal layout: one row per chromosome (GEDmatch / DNA Painter style).
+  function chartH(res) {
+    var W = 900, left = 34, right = 48, rowH = 22, top = 6, sc = (W - left - right) / CHR[0].len;
+    var svg = h("svg:svg", { class: "pd-chart pd-chart--h", viewBox: "0 0 " + W + " " + (top + CHR.length * rowH + 4), role: "img", "aria-label": "Shared segments on each chromosome" });
+    function rect(a, title) { var r = h("svg:rect", a); if (title) r.append(h("svg:title", {}, [title])); svg.append(r); }
+    CHR.forEach(function (c, i) {
+      var y = top + i * rowH, r = res[c.chr];
+      var sum = r.segs.reduce(function (a, g) { return a + g.cM; }, 0);
+      svg.append(h("svg:text", { x: left - 8, y: y + 10, class: "pd-chr pd-chr--h" }, [c.chr]));
+      rect({ x: left, y: y + 2, width: c.len * sc, height: 10, rx: 5, class: "pd-chrom" });
+      r.blocks.forEach(function (b) { rect({ x: left + b.s * sc, y: y + 2, width: Math.max(0.6, (b.e - b.s) * sc), height: 10, class: "pd-" + b.type }); });
+      rect({ x: left + c.cs * sc, y: y + 2, width: (c.ce - c.cs) * sc, height: 10, class: "pd-cen" });
+      r.segs.forEach(function (g) {
+        rect({ x: left + g.s * sc, y: y + 14, width: (g.e - g.s) * sc, height: 5, rx: 2, class: "pd-seg" + (g.fullFrac > 0.5 ? " pd-seg--full" : "") },
+          "chr" + c.chr + ": " + fmt(g.s / 1e6, 1) + "–" + fmt(g.e / 1e6, 1) + " Mb · " + fmt(g.cM, 1) + " cM");
+      });
+      svg.append(h("svg:text", { x: W - 4, y: y + 12, class: "pd-cm pd-cm--h" }, [sum ? fmt(sum) + " cM" : "·"]));
+    });
+    return svg;
+  }
+
+  var current = null;
+  function orientation(root) {
+    var on = root.querySelector('[data-seg="orient"] [aria-pressed="true"]');
+    return on ? on.value : "v";
+  }
+  function drawChart(root) {
+    if (!current) return;
+    fill(root.querySelector("[data-pd=chart]"), [orientation(root) === "h" ? chartH(current) : chart(current)]);
+  }
+
   function render(root, key) {
     seed = 11; // same blocks each time a pair is shown
     var pair = PAIRS[key], res = compare(pair);
@@ -174,7 +205,8 @@
     var g = guesses(total, full);
     fill(q("guess"), [h("strong", {}, [g[0]]), g.length > 1 ? h("span", { class: "v2-muted" }, [" · also fits: " + g.slice(1).join(", ")]) : null].filter(Boolean));
     fill(q("truth"), [pair.truth]);
-    fill(q("chart"), [chart(res)]);
+    current = res;
+    drawChart(root);
     var rows = all.slice(0, 12).map(function (g) {
       return h("tr", {}, [h("td", { class: "v2-table__main" }, [g.chr]), h("td", { class: "v2-num" }, [fmt(g.s / 1e6, 1)]), h("td", { class: "v2-num" }, [fmt(g.e / 1e6, 1)]),
         h("td", { class: "v2-num" }, [fmt(g.cM, 1)]), h("td", { class: "v2-num" }, [fmt(g.n)]), h("td", {}, [g.fullFrac > 0.5 ? "Both copies" : "One copy"])]);
@@ -195,6 +227,9 @@
       });
     });
     render(root, start);
+    // The shared data-seg handler flips aria-pressed on click; redraw after it.
+    var seg = root.querySelector('[data-seg="orient"]');
+    if (seg) seg.addEventListener("click", function () { setTimeout(function () { drawChart(root); }, 0); });
   }
   if (document.readyState === "complete") init(); else window.addEventListener("load", init);
 })();

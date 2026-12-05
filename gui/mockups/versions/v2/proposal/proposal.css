@@ -41,3 +41,6 @@
 .yev .neg { color: var(--c-danger); font-weight: 600; }
 .yev .ind { padding-left: calc(6px + var(--d, 0) * 14px); }
 .pp-checks { list-style: none; padding-left: 0; }
+.pd-chart--h { min-width: 560px; max-width: 980px; }
+.pd-chr--h { text-anchor: end; }
+.pd-cm--h { text-anchor: end; }
