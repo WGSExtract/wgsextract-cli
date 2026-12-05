@@ -14,7 +14,7 @@ import { configPath } from "../paths.js";
 import { requestObject } from "../request-bodies.js";
 import { realPathAllowingMissing } from "../settings-lock.js";
 import { savedAppUI } from "../ui-preference.js";
-import { usersWorkspaceFor } from "../users-workspace.js";
+import { usersWorkspaceFor, usersWorkspaceLocationInfo } from "../users-workspace.js";
 import { preferredLocales } from "./bundle.js";
 import type { PostRoutes, RequestHandlerContext, RequestRoute } from "./context.js";
 import { jsonRoute } from "./json.js";
@@ -32,7 +32,8 @@ const storageSettings = [
     { id: "working_copy_idle_hours", value: 24 },
 ] as const;
 const storageTable = Object.fromEntries(storageSettings.map(({ id }) => [id, "storage"]));
-const editable = ["output_directory", "temp_directory", "keep_awake", "server_max_jobs",
+const editable = ["output_directory", "temp_directory", "mygenomes_library", "reference_library",
+    "reference_genome_library", "log_dir", "atomic_outputs", "keep_awake", "server_max_jobs",
     ...retentionSettings.map(({ id }) => id), ...storageSettings.map(({ id }) => id)] as const;
 
 function desktopValues(values: Readonly<Record<string, unknown>>, roots: WorkspaceRoots) {
@@ -119,6 +120,7 @@ export function nextSettingsRoutes(context: RequestHandlerContext): PostRoutes {
             const config = await loadConfigAtPath(controlFor(path), target, storageTable);
             const roots = workspaceRoots();
             const space = await statfs(roots.users).catch(() => undefined);
+            const location = await usersWorkspaceLocationInfo(context.manifest, roots.users);
             const labels = (await context.localizedBundleLoader.load(
                 context.defaultLocale, preferredLocales(request.headers["accept-language"]),
             )).labels;
@@ -130,9 +132,11 @@ export function nextSettingsRoutes(context: RequestHandlerContext): PostRoutes {
                 workspace: roots.users,
                 workspaceLabel: nextLocalPath(roots.users),
                 workspaceFreeBytes: space && space.bsize * space.bavail,
+                workspaceDefault: location && !location.usingDefault ? nextLocalPath(location.defaultRoot) : undefined,
                 bundleWorkspace: roots.bundle,
                 workingCopyLabels: labels?.workingCopyStrings,
                 setupLabels: labels?.nextSetupStrings,
+                parityLabels: labels?.nextSettingsStrings,
                 ...(context.jobServer && usesWorkspaceConfig(path) ? {
                     ...folderPermissions(await readAllowedRoots(target), context.jobServer),
                     jobHistoryLabels: labels ? labels.jobHistoryStrings : undefined,
@@ -150,6 +154,7 @@ export function nextSettingsRoutes(context: RequestHandlerContext): PostRoutes {
             const values = requestObject(body.values, "values");
             const { path, target, check } = await checkedTarget(body);
             const nextControl = controlFor(path);
+            const expected = body.expected === undefined ? undefined : requestObject(body.expected, "expected");
             if (Object.entries(values).some(([key, value]) => !editable.some((allowed) => allowed === key)
                 || !nextControl.settings?.some((setting) => (setting.key ?? setting.id) === key)
                 || !validValue(key, value))) {
@@ -158,7 +163,14 @@ export function nextSettingsRoutes(context: RequestHandlerContext): PostRoutes {
             if (Object.keys(values).length) {
                 const resolved = Object.fromEntries(Object.entries(values)
                     .map(([key, value]) => [key, typeof value === "string" ? resolveNextLocalPath(value) : value]));
-                await saveConfigAtPath(nextControl, path, resolved, context.bundleRoot, check, storageTable);
+                await saveConfigAtPath(nextControl, path, resolved, context.bundleRoot, async (lockedTarget) => {
+                    await check(lockedTarget);
+                    if (!expected) return;
+                    const current = desktopValues((await loadConfigAtPath(nextControl, lockedTarget, storageTable)).values, workspaceRoots());
+                    if (Object.entries(expected).some(([key, value]) => !Object.hasOwn(values, key) || current[key] !== value)) {
+                        throw new HttpError(409, "workspaceMoveStale");
+                    }
+                }, storageTable);
             }
             const config = await loadConfigAtPath(nextControl, target, storageTable);
             return { values: desktopValues(config.values, workspaceRoots()) };
@@ -179,7 +191,7 @@ export function nextSettingsRoutes(context: RequestHandlerContext): PostRoutes {
 }
 
 function validValue(key: string, value: unknown) {
-    if (key === "keep_awake") return typeof value === "boolean";
+    if (key === "keep_awake" || key === "atomic_outputs") return typeof value === "boolean";
     if (key === "server_max_jobs") return typeof value === "number" && Number.isSafeInteger(value) && value >= 1;
     if (retentionSettings.some(({ id }) => id === key)) {
         return typeof value === "number" && Number.isSafeInteger(value) && value >= 0;
@@ -189,5 +201,5 @@ function validValue(key: string, value: unknown) {
     if (key === "working_copy_max_size" || key === "working_copy_idle_hours") {
         return typeof value === "number" && Number.isFinite(value) && value >= 0;
     }
-    return typeof value === "string";
+    return typeof value === "string" && !value.includes("\0");
 }

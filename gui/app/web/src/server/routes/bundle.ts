@@ -5,6 +5,7 @@ import { loadLocaleOptions } from "../bundle-loader.js";
 import { HttpError } from "../errors.js";
 import { json } from "../http.js";
 import { readNetworkSettings } from "../network-settings.js";
+import { resolveNextLocalPath } from "../next-local-path.js";
 import { pickPath } from "../path-picker.js";
 import { requiredString } from "../request-bodies.js";
 import { canUseNextUI, savedAppUI } from "../ui-preference.js";
@@ -22,7 +23,8 @@ export function bundleRoutes(context: RequestHandlerContext): PostRoutes {
     const pickedBundlePaths = new Set<string>();
     return {
         "/api/path/pick": jsonRoute(context, async (body) => {
-            const result = await pickPath({ kind: body.kind, title: body.title, defaultPath: body.defaultPath, multiple: body.multiple, bundleRoot: context.bundleRoot, nativePicker: context.nativePicker });
+            const defaultPath = typeof body.defaultPath === "string" ? resolveNextLocalPath(body.defaultPath) : body.defaultPath;
+            const result = await pickPath({ kind: body.kind, title: body.title, defaultPath, multiple: body.multiple, bundleRoot: context.bundleRoot, nativePicker: context.nativePicker });
             if (!result.cancelled && (result.kind === "directory" || path.basename(result.path).toLowerCase() === "manifest.json" || bundleArchiveFormat(result.path) != null)) {
                 pickedBundlePaths.add(result.path);
                 for (const stale of [...pickedBundlePaths].slice(0, -maxRememberedPicks)) {

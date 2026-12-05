@@ -14,8 +14,10 @@ import { geneRoutes } from "./routes/gene.js";
 import { serveJobServerBridge } from "./routes/job-server.js";
 import { nextReferenceRoutes } from "./routes/next-references.js";
 import { nextFullLog, serveNextJobs } from "./routes/next-jobs.js";
+import { nextProblemReportRoutes } from "./routes/next-problem-report.js";
 import { nextSettingsRoutes } from "./routes/next-settings.js";
 import { nextSetupRoutes } from "./routes/next-setup.js";
+import { nextStorageRoutes } from "./routes/next-storage.js";
 import { settingsRoutes } from "./routes/settings.js";
 import { setupRoutes } from "./routes/setup.js";
 import { viewerRoutes } from "./routes/viewer.js";
@@ -26,7 +28,8 @@ const networkChoiceRoutes = new Set([
     "/api/gene/prerequisites/install/stream", "/api/prerequisites/install/stream",
     "/api/run/stream", "/api/datasource", "/api/precheck",
 ]);
-const externalNetworkRoutes = new Set(["/api/viewer/remote/open", "/api/gene/iobio/open", "/api/certification/open", "/api/docs/open"]);
+const externalNetworkRoutes = new Set(["/api/viewer/remote/open", "/api/gene/iobio/open", "/api/certification/open", "/api/docs/open",
+    "/api/next/problem-report/open"]);
 
 const independentlyGuardedRoutes = new Set([
     "/api/workspace-location/move", "/api/setup/stream", "/api/uninstall/stream",
@@ -51,6 +54,8 @@ export function createRequestHandler(context: RequestHandlerContext) {
         ...nextReferenceRoutes(context),
         ...nextSettingsRoutes(context),
         ...nextSetupRoutes(context),
+        ...nextStorageRoutes(context),
+        ...nextProblemReportRoutes(context),
     };
     return async (request: IncomingMessage, response: ServerResponse) => {
         applySecurityHeaders(response);

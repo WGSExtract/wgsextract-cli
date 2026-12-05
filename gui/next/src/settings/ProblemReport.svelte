@@ -1,46 +1,60 @@
 <script lang="ts">
-  import { desktop, type DesktopSettings, type Inventory } from "./api.ts";
+  import { tick } from "svelte";
+  import { desktop, type DesktopSettings } from "./api.ts";
+  import { parityText } from "./parity-text.ts";
   import { settingsText as t } from "./strings.ts";
   let { settings }: { settings: DesktopSettings } = $props();
-  let preview = $state("");
+  type Draft = { id: string; title: string; description: string | null; diagnostics: string; shortened: boolean };
+  const labels = $derived(parityText(settings.parityLabels));
+  const consentId = $props.id();
+  let lastFailed = $state(false);
+  let title = $state("");
+  let description = $state("");
+  let logLines = $state<number>();
+  let linkLimit = $state<number>();
+  let draft = $state<Draft>();
+  let preview = $derived(
+    draft ? [`# ${draft.title}`, draft.description, draft.diagnostics].filter(Boolean).join("\n\n") : ""
+  );
   let busy = $state(false);
+  let previewError = $state(false);
   let copy = $state<"done" | "failed">();
+  let consent = $state(false);
+  let opening = $state(false);
+  let opened = $state(false);
+  let openError = $state(false);
+  let openButton: HTMLButtonElement | undefined = $state();
+  let confirmBox: HTMLDivElement | undefined = $state();
 
-  async function prepare() {
-    busy = true;
+  function clear() {
+    draft = undefined;
+    consent = opened = openError = previewError = false;
     copy = undefined;
-    let inventory: Inventory;
+  }
+
+  async function prepare(event: SubmitEvent) {
+    event.preventDefault();
+    if (busy || opening) return;
+    clear();
+    busy = true;
     try {
-      inventory = await desktop<Inventory>("next/tools", {}, undefined, settings.workspaceRevision);
+      draft = await desktop<Draft>(
+        "next/problem-report/preview",
+        {
+          lastFailed,
+          title,
+          description,
+          "log-lines": logLines,
+          "max-url-length": linkLimit,
+        },
+        undefined,
+        settings.workspaceRevision
+      );
     } catch {
-      inventory = { status: "check_failed" };
+      previewError = true;
+    } finally {
+      busy = false;
     }
-    const app = settings.appVersion?.match(/^\d+(?:\.\d+){1,3}$/)?.[0] ?? "unknown";
-    preview = [
-      "WGS Extract desktop problem report",
-      `App: ${app} (Next)`,
-      `CLI: ${inventory.status === "ok" ? (inventory.cliVersion ?? "unknown") : "not verified"}`,
-      `Tool check: ${inventory.status}`,
-      `Network choice: ${settings.network.consent}`,
-      `Network mode: ${settings.network.consent === "pending" ? "off (waiting for consent)" : settings.network.mode}`,
-      `Update checks permitted: ${settings.network.consent !== "pending" && settings.network.mode !== "off" && settings.network.allowUpdateChecks}`,
-      `Saved keep awake: ${settings.values.keep_awake}`,
-      `Saved analysis concurrency: ${settings.values.server_max_jobs ?? "not managed here"}`,
-      `Output override: ${settings.values.output_directory ? "set" : "not set"}`,
-      `Temporary folder override: ${settings.values.temp_directory ? "set" : "not set"}`,
-      `Additional allowed folders: ${settings.allowedRoots?.length ?? "not managed here"}`,
-      `Allowed folder changes pending restart: ${settings.rootsRestartRequired ?? false}`,
-      ...(inventory.status === "ok"
-        ? [
-            "",
-            "Offline tool inventory:",
-            ...inventory.tools.map(
-              ({ name, status, version, group }) => `  ${name}: ${status}${version ? ` (${version})` : ""} [${group}]`
-            ),
-          ]
-        : []),
-    ].join("\n");
-    busy = false;
   }
 
   async function copyPreview() {
@@ -51,36 +65,105 @@
       copy = "failed";
     }
   }
+
+  async function ask() {
+    consent = true;
+    openError = false;
+    await tick();
+    confirmBox?.focus();
+  }
+
+  async function cancel() {
+    consent = false;
+    await tick();
+    openButton?.focus();
+  }
+
+  async function openDraft() {
+    if (!draft || !consent || opening) return;
+    opening = true;
+    try {
+      await desktop(
+        "next/problem-report/open",
+        { id: draft.id, confirmed: true },
+        undefined,
+        settings.workspaceRevision
+      );
+      consent = false;
+      opened = true;
+    } catch {
+      openError = true;
+    } finally {
+      opening = false;
+    }
+  }
 </script>
 
-<div class="utility-field">
-  <span>{t.report}<small>{t.reportHelp}</small></span>
-  <div class="utility-actions">
-    <button class="utility-button" type="button" disabled={busy} onclick={prepare}>
-      {preview ? t.refreshReport : t.previewReport}
-    </button>
+<form onsubmit={prepare} oninput={clear}>
+  <div class="utility-field">
+    <span>{t.report}<small>{labels.reportHelp}</small></span>
+    <div class="utility-actions">
+      <button class="utility-button" type="submit" disabled={busy || opening}>
+        {draft ? t.refreshReport : t.previewReport}
+      </button>
+    </div>
   </div>
-</div>
-{#if busy}<p role="status">{t.checking}</p>{/if}
-{#if preview}
+  <fieldset class="utility-advanced" disabled={busy || opening}>
+    <label class="utility-field" for="report-source">
+      <span>{labels.reportSource}</span>
+      <select id="report-source" bind:value={lastFailed}>
+        <option value={false}>{labels.reportLatest}</option>
+        <option value={true}>{labels.reportFailed}</option>
+      </select>
+    </label>
+    <label class="utility-field" for="report-title">
+      <span>{labels.reportTitle}</span>
+      <input id="report-title" bind:value={title} maxlength="250" />
+    </label>
+    <label class="utility-field" for="report-description">
+      <span>{labels.reportDescription}</span>
+      <textarea id="report-description" bind:value={description} maxlength="5000" rows="2"></textarea>
+    </label>
+    <details class="report-options">
+      <summary>{labels.reportOptions}</summary>
+      <label class="utility-field" for="report-log-lines">
+        <span>{labels.reportLogLines}</span>
+        <input id="report-log-lines" type="number" min="0" max="500" placeholder="40" bind:value={logLines} />
+      </label>
+      <label class="utility-field" for="report-link-limit">
+        <span>{labels.reportLinkLimit}</span>
+        <input id="report-link-limit" type="number" min="1000" max="8000" placeholder="8000" bind:value={linkLimit} />
+      </label>
+    </details>
+  </fieldset>
+</form>
+{#if busy}<p role="status">{labels.reportBusy}</p>{/if}
+{#if previewError}<p role="alert">{labels.reportUnavailable}</p>{/if}
+{#if draft}
   <div class="report-preview">
     <label for="report-preview">{t.reportPreview}</label>
+    {#if draft.shortened}<small>{labels.reportShortened}</small>{/if}
     <textarea id="report-preview" readonly rows="9" value={preview}></textarea>
     <div class="utility-actions">
-      <button class="utility-button" type="button" disabled={busy} onclick={copyPreview}>{t.copyReport}</button>
-      <button
-        class="utility-button"
-        type="button"
-        disabled={busy}
-        onclick={() => {
-          preview = "";
-          copy = undefined;
-        }}
-      >
-        {t.closePreview}
+      <button class="utility-button" type="button" disabled={opening} onclick={copyPreview}>{t.copyReport}</button>
+      <button bind:this={openButton} class="utility-button" type="button" disabled={consent || opened} onclick={ask}>
+        {labels.reportOpen}
       </button>
-      {#if copy === "done"}<span role="status">{t.copiedReport}</span>{/if}
-      {#if copy === "failed"}<span role="alert">{t.copyFailed}</span>{/if}
+      <button class="utility-button" type="button" disabled={opening} onclick={clear}>{t.closePreview}</button>
     </div>
+    {#if copy === "done"}<p role="status">{t.copiedReport}</p>{/if}
+    {#if copy === "failed"}<p role="alert">{t.copyFailed}</p>{/if}
+    {#if consent}
+      <div class="workspace-confirm" role="group" aria-labelledby={consentId} tabindex="-1" bind:this={confirmBox}>
+        <strong id={consentId}>{labels.reportConsent}</strong>
+        <p>{labels.reportConsentHelp}</p>
+        <div class="utility-actions">
+          <button type="button" class="primary" disabled={opening} onclick={openDraft}>{labels.reportConfirm}</button>
+          <button type="button" class="utility-button" disabled={opening} onclick={cancel}>{t.cancel}</button>
+        </div>
+      </div>
+    {/if}
+    {#if opened}<p role="status">{labels.reportOpened}</p>{/if}
+    {#if openError}<p role="alert">{labels.reportOpenError}</p>{/if}
   </div>
 {/if}

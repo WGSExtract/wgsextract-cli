@@ -115,6 +115,12 @@ fails and you want to report a bug:
 - In [Advanced mode](modes.md), you can also customize the issue title, number
   of log lines, and maximum URL length.
 
+In **Next → Settings → Diagnostics**, choose the latest or last failed run,
+then **Preview report**. Use **Copy report** to copy the title and redacted
+text that would be shared. **Open a prefilled GitHub issue** asks separately
+before sending that draft to GitHub in the browser. It respects the app’s
+Network mode and does not submit an issue.
+
 ## Users Workspace vs. Bundle Workspace
 
 WGS Extract keeps your data and the app's internal files cleanly separated:
@@ -168,6 +174,15 @@ Folders WGS Extract may read → Add a folder**. **Remove** takes the folder out
 of `server_allowed_paths` in `config.toml` without deleting any files. Restart
 the app to apply either change. Removing a folder does not revoke access
 granted separately through another allowed parent folder or a built-in root.
+
+In **Next → Settings → Folders**, use **Choose folder** beside a setting to
+select the destination. **Move contents** uses the same mover as Classic:
+it renames folders on the same volume and checks free space before copying
+to another volume. **Change setting only** leaves the existing files in
+place; restart the app to apply that change to the running CLI. **Check disk
+use** measures the configured folders. Cloud and network filesystem warnings
+are advisory. The users workspace has its own **Move** and **Use default**
+controls; **Write outputs atomically** is under **Jobs**.
 
 Per-command inputs, such as the reference genome or the input, mother and
 father VCFs, are chosen on each command's own page. Haplogrep is part of the

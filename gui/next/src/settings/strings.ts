@@ -23,10 +23,10 @@ export const settingsText = {
   moveAction: "Move workspace",
   cancel: "Cancel",
   moving: "Moving workspace…",
-  moved: "Workspace moved.",
+  moved: "Move complete.",
   moveRemaining:
-    "The new workspace is in use. The original is still at this recovery folder; check it before deleting anything:",
-  moveRemainingBeforeReload: "The workspace moved. Copy this recovery path before reloading the app:",
+    "The new location is in use. The original is still at this recovery folder; check it before deleting anything:",
+  moveRemainingBeforeReload: "Move complete. Copy this recovery path before reloading the app:",
   reloadWorkspace: "Reload app",
   dismissRecovery: "Dismiss recovery notice",
   pickError: "Couldn’t open the folder picker. Open Settings in the desktop app and try again.",
@@ -241,12 +241,9 @@ export const settingsText = {
   settingsSub: "The app and CLI share your settings file.",
   folders: "Folders",
   jobs: "Jobs",
-  output: "Outputs",
   outputHelp:
     "By default results go in wgse/ beside the lab input, or reuse its wgse/ folder. Lab files stay unchanged except for required adjacent indexes.",
-  temp: "Temporary work",
   tempHelp: "Keep on an SSD, separate from lab inputs and output folders.",
-  defaultTemp: "Default temporary folder",
   roots: "Folders WGS Extract may read",
   rootsHelp:
     "Additional folders for browsing and analysis. Your files stay where they are. Built-in library and output access is separate.",
@@ -301,8 +298,6 @@ export const settingsText = {
   networkError: "Couldn’t save your network choice. Try again.",
   diagnostics: "Diagnostics",
   report: "Problem report",
-  reportHelp:
-    "Preview app and tool versions, offline check results and selected settings. No paths, logs, credentials or genome data.",
   previewReport: "Preview report",
   refreshReport: "Refresh report",
   reportPreview: "Redacted report preview",
