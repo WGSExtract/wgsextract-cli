@@ -175,6 +175,7 @@ const byOperation: Readonly<Record<string, Readonly<Record<string, FieldCopy>>>>
     build: ["Reference build", "The build of the variant file and the scoring weights must match."],
   },
   "vcf/chain-annotate": { table_format: ["Table format", "Choose the format used when you also export a variant table."] },
+  "vcf/impute": { vcf_input: ["Genotype VCF", "Use a genotype-only VCF, such as DNA-test chip calls, instead of an aligned BAM or CRAM."] },
   "vcf/phase": { vcf_input: ["Variant file", "Choose calls to phase together with the aligned reads above."] },
   "vcf/trio": {
     proband: ["Child", "Choose the child’s VCF or alignment. This overrides any alternative child input."],

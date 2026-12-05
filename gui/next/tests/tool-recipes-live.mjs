@@ -47,6 +47,7 @@ const requiredCopy = {
   "vcf/gnomad.max_af": { label: [/rare-variant file/i], help: [/also write/i, /annotated vcf keeps all calls/i] },
   "vcf/pharmcat.alignment": { help: [/same sample/i, /replaces any companion gvcf/i] },
   "vcf/phase.haplotag": { label: [/also export/i], help: [/separate bam or cram/i, /phase-block tags/i] },
+  "vcf/impute.vcf_input": { label: [/genotype vcf/i], help: [/genotype-only vcf/i, /instead of an aligned bam or cram/i] },
   "vcf/phase.vcf_input": { help: [/together with the aligned reads/i] },
   "vcf/phylop.min_score": extraScoreFile,
   "vcf/revel.min_score": extraScoreFile,
