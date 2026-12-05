@@ -33,7 +33,7 @@ def render_card_html(
     """The card's sections; every value is escaped."""
     depth_text = f", mean depth {depth:.1f}x" if depth is not None else ""
     parts = [
-        "<section><h2>Admixture Calculator</h2>"
+        "<section><h2>About these numbers</h2>"
         '<p class="muted-note">'
         f"{sites:,} of {sites_available:,} reference sites have data "
         f"({escape(build)}{escape(depth_text)}). These are shares of reference "

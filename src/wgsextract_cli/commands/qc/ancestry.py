@@ -69,7 +69,7 @@ from wgsextract_cli.core.reference_resolver import (
     header_contig_lengths,
     read_fai_lengths,
 )
-from wgsextract_cli.core.result_card import set_card_html
+from wgsextract_cli.core.result_card import set_card_html, set_card_title
 from wgsextract_cli.core.results import current_result, human_output, warn
 from wgsextract_cli.core.temp_directory import scratch_parent
 from wgsextract_cli.core.utils import (
@@ -713,6 +713,7 @@ def run_ancestry(params: QcAncestryParams) -> None:
             metrics[f"ancestry_pc{i}"] = round(float(value), 4)
     result.add_metrics(**metrics)
     _report(projections, reference, genotypes, n)
+    set_card_title(result, "Admixture Calculator")
     set_card_html(
         result,
         render_card_html(
