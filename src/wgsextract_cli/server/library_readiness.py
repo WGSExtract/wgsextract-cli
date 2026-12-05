@@ -32,6 +32,7 @@ from wgsextract_cli.core.vcf_repair import (
     copy_conflict,
     copy_destination,
     copy_order_problem,
+    gzip_copy_problem,
     probe_vcf_header,
 )
 
@@ -191,6 +192,8 @@ def add_readiness(
         facts = _header_facts(path, kind, stamp)
         reference = facts.reference
         readiness = LibraryReadiness()
+        bgzf_copy = False
+        gzip_problem = None
         if facts.indexable:
             with read_scope.limited_to(
                 lambda p: any(scope.allows(p) for scope in allowed)
@@ -236,9 +239,17 @@ def add_readiness(
             else:
                 readiness["quick_compress"] = True
         elif kind == "vcf" and not facts.indexable:
-            readiness["index_blocker"] = (
-                "This VCF isn't BGZF. Make a separate BGZF copy before indexing it."
-            )
+            gzip_problem = None if facts.plain_vcf else gzip_copy_problem(path, stamp)
+            if gzip_problem is None:
+                bgzf_copy = True
+                readiness["index_blocker"] = (
+                    "This VCF isn't BGZF. Make a separate BGZF copy before indexing it."
+                )
+            elif gzip_problem.code == "variant_truncated":
+                readiness["variant_problem"] = gzip_problem.message
+                file["status"] = "needs_fix"
+            else:
+                readiness["index_blocker"] = gzip_problem.message
         if facts.catalog and ref_root:
             with read_scope.limited_to(
                 lambda p: any(scope.allows(p) for scope in scopes)
@@ -252,7 +263,7 @@ def add_readiness(
         if facts.sorted is not None:
             readiness["coordinate_sorted"] = facts.sorted
         # Summary Library reads intentionally omit the absolute file location.
-        if "location" in file and guard.allows(path):
+        if "location" in file and gzip_problem is None and guard.allows(path):
             repairs: list[RepairHint] = []
             if not readiness.get("variant_problem"):
                 if (
@@ -263,11 +274,7 @@ def add_readiness(
                     repairs.append(sort_hint(path))
                 elif readiness.get("quick_compress"):
                     repairs.append(bgzf_hint(path, quick=True))
-                elif (
-                    kind == "vcf"
-                    and not facts.indexable
-                    and not readiness.get("plain_vcf")
-                ):
+                elif bgzf_copy:
                     repairs.append(bgzf_hint(path))
                 elif (
                     readiness.get("index") == "missing"

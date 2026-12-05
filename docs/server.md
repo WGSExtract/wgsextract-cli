@@ -332,6 +332,11 @@ Editable Library responses can carry the same `repair` objects in
 reference action. Basic Library responses do not disclose the repair's
 absolute path. Opening a repair does not run it.
 
+For an ordinary gzip VCF, Library and preflight offer a BGZF copy only
+after reading through the gzip trailer and verifying its CRC and size.
+A damaged stream reports `variant_truncated`; a stream that exceeds the
+16 MiB inspection budget is unverified. Neither gets a copy hint.
+
 Lineage and microarray preflight also report missing local Haplogrep trees,
 Yleaf data, and the GRCh38-to-GRCh37 chain for kit exports. These are local
 availability checks, not verification of the full asset content. An ordinary

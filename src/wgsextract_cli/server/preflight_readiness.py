@@ -36,7 +36,7 @@ from wgsextract_cli.core.utils import UsageError, WGSExtractError
 from wgsextract_cli.core.variant_files import is_vcf_path, match_chromosome_name
 from wgsextract_cli.core.variant_integrity import variant_end_problem
 from wgsextract_cli.core.vcf_headers import AssemblyEvidence
-from wgsextract_cli.core.vcf_repair import probe_vcf_header
+from wgsextract_cli.core.vcf_repair import gzip_copy_problem, probe_vcf_header
 
 from .index_access import index_access_problem
 from .library_catalog import catalog_readiness, catalog_repair, match_catalog
@@ -399,7 +399,18 @@ def _check_one(
 
     cannot_index = any(row["code"] == "alignment_not_coordinate_sorted" for row in rows)
     if not cannot_index:
-        rows.extend(_index_diagnostics(name, field, path, kind, header, values, guard))
+        rows.extend(
+            _index_diagnostics(
+                name,
+                field,
+                path,
+                kind,
+                header,
+                values,
+                guard,
+                plain_vcf=bool(probe and probe.plain),
+            )
+        )
     needs_reference = name in _REFERENCE and (
         alignment or name in {"vcf/annotate", "vcf/impute", "vep/run"}
     )
@@ -508,6 +519,8 @@ def _index_diagnostics(
     header: str,
     values: Mapping[str, Any],
     guard: PathGuard,
+    *,
+    plain_vcf: bool,
 ) -> list[Diagnostic]:
     if name in {"bam/index", "bam/unindex", "vcf/unindex", "vcf/bgzf"}:
         return []
@@ -518,20 +531,21 @@ def _index_diagnostics(
         except WGSExtractError:
             return []
         if not indexable:
-            return (
-                [
-                    diagnostic(
-                        "variant_not_indexable",
-                        field,
-                        "Compress this VCF as BGZF before indexing.",
-                        path=path,
-                        severity="error",
-                        repair=bgzf_hint(path),
-                    )
-                ]
-                if name in {"vcf/index", "vcf/merge"}
-                else []
-            )
+            if name not in {"vcf/index", "vcf/merge"}:
+                return []
+            problem = None if plain_vcf else gzip_copy_problem(path)
+            return [
+                diagnostic(
+                    problem.code if problem else "variant_not_indexable",
+                    field,
+                    problem.message
+                    if problem
+                    else "Compress this VCF as BGZF before indexing.",
+                    path=path,
+                    severity="error",
+                    repair=None if problem else bgzf_hint(path),
+                )
+            ]
     if name == "vcf/index":
         return []
     needed = alignment and (
