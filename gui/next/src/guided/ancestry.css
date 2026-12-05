@@ -113,6 +113,8 @@
 }
 .ancestry-swatch {
   margin-inline-end: 8px;
+  outline: 1px solid var(--c-text-3);
+  outline-offset: -1px;
 }
 .ancestry-chart-pad {
   padding: var(--sp-4);

@@ -104,8 +104,8 @@
     {#if forced}<p class="notice">{forced}</p>{/if}
     {#if ancestry.length}
       <ul aria-label={message("next.recipe.ancestryEvidence")}>
-        {#each ancestry as { label, share, interval } (label)}
-          {@const populations = reportedPopulations(job.result?.details, 7, label)}
+        {#each ancestry as { key, label, share, interval } (key)}
+          {@const populations = reportedPopulations(job.result?.details, key)}
           <li>
             {label}: {formatNumber(share, { style: "percent", maximumFractionDigits: 1 })}
             {#if interval.length}({interval

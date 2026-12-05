@@ -1,12 +1,12 @@
 <script lang="ts">
-  import { ancestryColour } from "./ancestry.ts";
+  import { ancestryColour } from "./ancestry-colours.ts";
 
-  let { rows }: { rows: { label: string; share: number }[] } = $props();
+  let { rows }: { rows: { key: string; share: number }[] } = $props();
 </script>
 
 <div class="ancestry-chart" aria-hidden="true">
-  {#each rows as row, index (row.label)}
-    {#if row.share > 0}<span style:flex-grow={row.share} style:background={ancestryColour(index)}></span>{/if}
+  {#each rows as row (row.key)}
+    {#if row.share > 0}<span style:flex-grow={row.share} style:background-color={ancestryColour(row.key)}></span>{/if}
   {/each}
 </div>
 

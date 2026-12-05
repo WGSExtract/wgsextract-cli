@@ -3,7 +3,8 @@
   import { message } from "../locale.ts";
   import AncestryBar from "./AncestryBar.svelte";
   import GuidedRun from "./GuidedRun.svelte";
-  import { ancestryColour, ancestryRows, percent, reportedPopulations } from "./ancestry.ts";
+  import { ancestryRows, percent, reportedPopulations } from "./ancestry.ts";
+  import { ancestryColour } from "./ancestry-colours.ts";
   import type { AncestryRun } from "./ancestry-jobs.ts";
   import { jobLink, type Parameters } from "./operations.ts";
   import type { ResultLookup, SavedResult } from "./saved-results.svelte.ts";
@@ -111,17 +112,22 @@
             </tr>
           </thead>
           <tbody>
-            {#each rows as row, index (row.label)}
-              {@const color = ancestryColour(index)}
+            {#each rows as row (row.key)}
+              {@const color = ancestryColour(row.key)}
               <tr>
-                <th scope="row"><span class="ancestry-swatch" style:background={color}></span>{row.label}</th>
+                <th scope="row">
+                  <span class="ancestry-swatch" style:background-color={color} aria-hidden="true"></span>{row.label}
+                </th>
                 <td class="num">{percent.format(row.share)}</td>
                 <td>
                   {#if row.interval.length === 2}
                     {@const [lower, upper] = row.interval}
                     <div class="ancestry-interval">
                       <span class="interval-plot" aria-hidden="true">
-                        <span class="interval-share" style:inline-size={`${row.share * 100}%`} style:background={color}
+                        <span
+                          class="interval-share"
+                          style:inline-size={`${row.share * 100}%`}
+                          style:background-color={color}
                         ></span>
                         <span
                           class="interval-range"
@@ -136,7 +142,7 @@
                   {/if}
                 </td>
                 <td>
-                  {reportedPopulations(details, regionalShown ? 12 : 7, row.label).join(", ") ||
+                  {reportedPopulations(details, row.key).join(", ") ||
                     message("next.ui.guided.ancestryProportions.not-reported")}
                 </td>
               </tr>

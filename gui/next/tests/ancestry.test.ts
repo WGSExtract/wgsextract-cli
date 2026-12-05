@@ -8,6 +8,7 @@ import {
   runFolder,
   supportsLineage,
 } from "../src/guided/ancestry.ts";
+import { ancestryColour } from "../src/guided/ancestry-colours.ts";
 import type { GenomeFile, Person } from "../src/library.ts";
 import { historicYResultNotice, yResultForceNote } from "../src/sample-sex.ts";
 import { preferredLineage, yMarkerEvidence } from "../src/y-result.ts";
@@ -51,10 +52,67 @@ test("ancestry shows only proportions reported for the selected level, without i
     ancestry_k12_west: 0.5,
   };
   assert.deepEqual(ancestryRows(metrics, 7), [
-    { label: "west", share: 0.6, interval: [0.4, 0.7] },
-    { label: "east", share: 0.4, interval: [] },
+    { key: "ancestry_k7_west", label: "west", share: 0.6, interval: [0.4, 0.7] },
+    { key: "ancestry_k7_east", label: "east", share: 0.4, interval: [] },
   ]);
-  assert.deepEqual(ancestryRows(metrics, 12), [{ label: "west", share: 0.5, interval: [] }]);
+  assert.deepEqual(ancestryRows(metrics, 12), [{ key: "ancestry_k12_west", label: "west", share: 0.5, interval: [] }]);
+});
+
+test("ancestry colours follow the reported region when two people's shares sort differently", () => {
+  const alex = ancestryRows(
+    {
+      ancestry_k7_european: 0.468,
+      ancestry_k7_middle_eastern: 0.372,
+      ancestry_k7_central_and_south_asian: 0.135,
+      ancestry_k7_indigenous_american: 0.023,
+    },
+    7
+  );
+  const riley = ancestryRows(
+    {
+      ancestry_k7_middle_eastern: 0.45,
+      ancestry_k7_european: 0.275,
+      ancestry_k7_central_and_south_asian: 0.271,
+      ancestry_k7_indigenous_american: 0.002,
+    },
+    7
+  );
+  const colours = (rows: typeof alex) => Object.fromEntries(rows.map(({ key }) => [key, ancestryColour(key)]));
+  assert.equal(alex[0].label, "european");
+  assert.equal(riley[0].label, "middle eastern");
+  assert.deepEqual(colours(alex), colours(riley));
+  assert.equal(new Set(Object.values(colours(alex))).size, 4);
+  assert.equal(ancestryColour("ancestry_k7_new_component"), ancestryColour("ancestry_k12_new_component"));
+});
+
+test("regional components have distinct shades that stay in their reference region's hue family", () => {
+  const families = {
+    sub_saharan_african: [
+      "west_central_and_east_african",
+      "west_african_senegambia",
+      "central_and_southern_african_forager",
+    ],
+    indigenous_american: ["indigenous_american_north_and_central", "indigenous_american_amazonian"],
+    central_and_south_asian: ["south_asian", "central_asian_and_iranian_plateau"],
+    east_asian: ["southeast_asian", "northeast_asian"],
+    european: ["northern_european"],
+    middle_eastern: ["middle_eastern_and_mediterranean"],
+    oceanian: ["oceanian"],
+  };
+  const unknown = ancestryColour("ancestry_k12_future_component");
+  const continental = new Set([unknown]);
+  const regional = new Set([unknown]);
+  for (const [parent, children] of Object.entries(families)) {
+    const parentColour = ancestryColour(`ancestry_k7_${parent}`);
+    assert.ok(!continental.has(parentColour), parent);
+    continental.add(parentColour);
+    for (const child of children) {
+      const childColour = ancestryColour(`ancestry_k12_${child}`);
+      assert.ok(childColour.includes(parentColour), child);
+      assert.ok(!regional.has(childColour), child);
+      regional.add(childColour);
+    }
+  }
 });
 
 test("guided results use distinct output directories even beside the same source", () => {
@@ -117,7 +175,7 @@ test("#2117: sparse support and conflicting markers are independent flags with s
 
 test("#1992: component populations come only from the saved reference panel at the displayed resolution", () => {
   const details = { reference_populations: { ancestry_k7_west_asia: ["A", "B"], ancestry_k12_west_asia: ["C"] } };
-  assert.deepEqual(reportedPopulations(details, 7, "west asia"), ["A", "B"]);
-  assert.deepEqual(reportedPopulations(details, 12, "west asia"), ["C"]);
-  assert.deepEqual(reportedPopulations(details, 7, "europe"), []);
+  assert.deepEqual(reportedPopulations(details, "ancestry_k7_west_asia"), ["A", "B"]);
+  assert.deepEqual(reportedPopulations(details, "ancestry_k12_west_asia"), ["C"]);
+  assert.deepEqual(reportedPopulations(details, "ancestry_k7_european"), []);
 });

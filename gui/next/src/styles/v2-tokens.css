@@ -1,8 +1,8 @@
 /* v2 tokens. Ink on warm paper with a navy sidebar; the two strands of the
  * logo's helix carry meaning: cyan for the paternal line (Y), magenta for
  * the maternal line (mtDNA), and the two together for work in progress.
- * Status colours are reserved for status, and the chart series (validated
- * categorical order, light and dark steps) for ancestry components. */
+ * Status colours are reserved for status. The ancestry colour mapping uses
+ * the chart series as theme-specific hue families. */
 :root,
 [data-theme="light"] {
   --c-bg: #f6f5f1;
@@ -53,6 +53,8 @@
   --v2-s5: #e87ba4;
   --v2-s6: #008300;
   --v2-s7: #6250d6;
+  --v2-ancestry-shade-ink: #000000;
+  --v2-ancestry-unknown: #626262;
 
   --v2-r: 8px;
   --v2-r-lg: 12px;
@@ -110,4 +112,6 @@
   --v2-s5: #d55181;
   --v2-s6: #0ca30c;
   --v2-s7: #9085e9;
+  --v2-ancestry-shade-ink: #ffffff;
+  --v2-ancestry-unknown: #a0a0a0;
 }

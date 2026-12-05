@@ -135,10 +135,10 @@
   <div class="sheet empty">
     {#if proportions && rows.length}
       <div class="proportions">
-        <AncestryBar rows={rows.filter(({ share }) => share > 0)} />
+        <AncestryBar {rows} />
       </div>
       <ul class="shares" aria-label={message("next.ui.routes.personAncestry.largest-reported-components")}>
-        {#each rows.filter(({ share }) => share > 0).slice(0, 4) as row (row.label)}
+        {#each rows.filter(({ share }) => share > 0).slice(0, 4) as row (row.key)}
           <li>{row.label} <strong>{percent.format(row.share)}</strong></li>
         {/each}
       </ul>
