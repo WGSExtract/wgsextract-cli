@@ -2657,7 +2657,7 @@ test("Person edits use the version opened, and removing needs confirmation (#199
   await dialog.getByRole("heading", { name: "Remove this person from the library?" }).waitFor();
   await page.keyboard.press("Escape");
   await page.getByRole("heading", { name: "Current name" }).waitFor();
-  await page.locator("main").getByText("fixture.cram", { exact: true }).waitFor();
+  await page.getByRole("listitem").getByText("fixture.cram", { exact: true }).waitFor();
   await page.emulateMedia({ colorScheme: "dark" });
   await page.waitForFunction(() => document.documentElement.dataset.theme === "dark");
   await edit(page);
