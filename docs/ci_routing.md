@@ -1228,11 +1228,54 @@ the capacity gate. For other PRs, the gate exits 3 (hold) while any job for a
 priority PR or any `merge_group` job is queued for a runner, or more than
 `--max-ready` (default 6) ready-PR area matrices are in flight. Jobs already
 running, possible future jobs, and a priority PR's merge queue entry alone
-do not trigger a priority hold. `--wait` polls with
+do not trigger a priority hold. Those rules and the merge queue are independent
+of the macOS budget below. `--wait` polls with
 exponential backoff, polling a last time at `--timeout` seconds; `--json`
 prints the counts. The check reserves nothing: each supervisor waits until
 its previous admission is visible before checking the next one. Concurrent
 supervisors can overshoot `--max-ready` by at most one run each.
+
+#### macOS runner budget
+
+With `--pr N`, the check estimates the PR's macOS fan-out from its exact
+base/head diff: a regular CLI lane can use two slots, a CLI smoke lane one,
+and standalone GUI, setup and native checks are counted separately. It adds
+the new demand to actual queued and running macOS jobs in this repository
+and to estimated fan-out from active workflows that have not listed those
+jobs yet. Once the jobs appear, their actual states take over. Truncated or
+unavailable diffs reserve a conservative forecast rather than assuming no
+Mac work. The default budget is five (`--macos-slots`); a PR that by itself
+needs more than five can start on an empty pool. A Linux-only PR does not wait
+for macOS. Neither the shard planner nor its parallelism changes.
+
+A valid `local-ci/macos-arm64` status on the current head removes the regular
+CLI macOS lane from the forecast, as it does from hosted PR area checks. The
+check uses the existing writer verifier (same-repository head, unchanged base
+verifier, latest successful exact-head status from a writer). It does not
+credit missing, invalid or pending certificates or assume a pure move's
+hosted guard is covered. Separate GUI, setup and native jobs still count.
+Prefer existing exact-head evidence or an immediately available native slot;
+do not wait for a busy Mac or change the hosted fallback.
+
+Stagger owner-triggered Mac work: run `python scripts/ci_capacity.py --wait
+--dispatch-macos` immediately before dispatching a Mac-using workflow or
+rerunning a release preflight. Dispatch one at a time and wait until it is
+visible before admitting more work. This pre-dispatch check waits for the Mac
+pool to drain, including pending fan-out; it does not wait on Linux-only
+ready matrices. An active Release preflight also holds new Mac admissions
+between its tagged child dispatches. For example:
+
+```sh
+python scripts/ci_capacity.py --wait --dispatch-macos &&
+  gh workflow run macos_ci.yml --ref main
+```
+
+This is an operator-side check, not a workflow lock: separately triggered
+jobs and collaborators can still arrive concurrently. For two weeks after
+rollout, track ready-to-`required` p90, never-assigned Mac jobs and confirmed
+selector misses. Roll back with `--macos-slots 0` for ready admissions and
+stop using the dispatch precheck if it worsens waits without reducing
+unassigned work; revert the change if gate or receipt coverage falls.
 
 #### Fast path for collaborators
 
@@ -1382,7 +1425,7 @@ because the receipt remains. No gating coverage is removed.
 For the first two weeks after rollout, compare ready-to-`required` p90,
 never-assigned macOS jobs and confirmed selector misses against the audit.
 Revert the selector consolidation if its receipts or test gates lose coverage.
-Workflow entry-point consolidation and macOS admission changes are follow-ups.
+The [macOS runner budget](#macos-runner-budget) uses the same follow-up measures.
 
 #### Linux symbol gate and daily failure replay
 

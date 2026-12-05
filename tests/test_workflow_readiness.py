@@ -558,6 +558,35 @@ def test_1929_keeps_nightly_replay_without_hosted_advisory_arms() -> None:
     assert "ci_impact_lines" not in suite
 
 
+@pytest.mark.parametrize(
+    ("mac_certificate", "move_modules", "runs_hosted"),
+    [(True, "[]", False), (False, "[]", True), (True, '["old.module"]', True)],
+)
+def test_1929_trusted_mac_certification_replaces_only_the_regular_hosted_lane(
+    mac_certificate: bool, move_modules: str, runs_hosted: bool
+) -> None:
+    jobs = yaml.safe_load((WORKFLOWS / "pr_ci.yml").read_text(encoding="utf-8"))["jobs"]
+    macos_arm64 = render_concurrency_group(
+        jobs["changes"]["outputs"]["macos_arm64"],
+        {
+            "steps.diff.outputs.move_modules": move_modules,
+            "steps.cert.outputs.macos_arm64": "true" if mac_certificate else "",
+        },
+    ).lower()
+    condition = render_concurrency_group(
+        "${{ " + jobs["macos"]["if"] + " }}",
+        {
+            "github.event.pull_request.draft": False,
+            "github.event_name": "pull_request",
+            "needs.changes.outputs.macos_arm64": macos_arm64,
+            "needs.changes.outputs.macos_tests": '["tests/test_table_writer.py"]',
+            "needs.changes.result": "success",
+            "true": True,
+        },
+    )
+    assert condition == str(runs_hosted)
+
+
 def test_1045_move_import_collection_cannot_be_skipped_by_writer_certificates() -> None:
     source = (WORKFLOWS / "pr_ci.yml").read_text(encoding="utf-8")
     for platform in ("linux_x64", "linux_arm64", "macos_arm64", "windows_x64"):

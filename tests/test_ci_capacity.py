@@ -5,13 +5,17 @@ from __future__ import annotations
 import json
 import subprocess
 from datetime import datetime, timedelta, timezone
+from pathlib import Path
 from typing import Any
 
 import pytest
+import yaml
 
-from scripts import ci_capacity
+from scripts import ci_capacity, ci_capacity_macos
 
 REPO = "WGSExtract/wgsextract-cli"
+PR_HEAD = "a" * 40
+PR_BASE = "b" * 40
 
 
 def run(
@@ -60,7 +64,24 @@ class FakeActions:
             return {"data": {"repository": {"pullRequests": pulls}}}
         if "status=queued" in path:
             self.polls += 1
-        current = self.snapshots[min(self.polls, len(self.snapshots)) - 1]
+        current = self.snapshots[max(0, min(self.polls, len(self.snapshots)) - 1)]
+        if path in current["endpoints"]:
+            return current["endpoints"][path]
+        if "/pulls/" in path:
+            return {
+                "base": {"sha": PR_BASE, "ref": "main"},
+                "head": {"sha": PR_HEAD, "repo": {"full_name": REPO}},
+                "draft": True,
+            }
+        if "/compare/" in path:
+            return {
+                "files": [
+                    {
+                        "filename": ".github/workflows/ubuntu_ci.yml",
+                        "status": "modified",
+                    }
+                ]
+            }
         if "/jobs?" in path:
             run_id = int(path.split("/runs/")[1].split("/")[0])
             return {"jobs": current["jobs"].get(run_id, [])}
@@ -71,11 +92,13 @@ class FakeActions:
 def snapshot(
     *entries: tuple[dict[str, Any], str, list[dict[str, Any]]],
     pulls: tuple[dict[str, Any], ...] = (),
+    endpoints: dict[str, Any] | None = None,
 ) -> Any:
     return {
         "runs": [{**r, "status": status} for r, status, _ in entries],
         "jobs": {r["id"]: job_list for r, _, job_list in entries},
         "pulls": pulls,
+        "endpoints": endpoints or {},
     }
 
 
@@ -343,3 +366,108 @@ def test_1373_api_failure_is_an_error_not_an_admission(capsys: Any) -> None:
 
     assert ci_capacity.main(["--repo", REPO], api=broken) == ci_capacity.ERROR
     assert "Cannot read Actions capacity" in capsys.readouterr().err
+
+
+def mac_jobs(*states: str) -> list[dict[str, Any]]:
+    return [{**job, "labels": ["macos-latest"]} for job in jobs(*states)]
+
+
+def mac_route(certificate: str) -> dict[str, Any]:
+    repo = f"repos/{REPO}"
+    verifier = f"{repo}/contents/scripts/ci_certifications.py"
+    return {
+        f"{repo}/compare/{PR_BASE}...{PR_HEAD}?per_page=1": {
+            "files": [{"filename": "tests/test_table_writer.py", "status": "modified"}]
+        },
+        f"{verifier}?ref={PR_BASE}": {"sha": "trusted"},
+        f"{verifier}?ref={PR_HEAD}": {"sha": "trusted"},
+        f"{repo}/commits/{PR_HEAD}/status?per_page=100": {"sha": PR_HEAD},
+        f"{repo}/commits/{PR_HEAD}/statuses?per_page=100&page=1": [
+            {
+                "context": "local-ci/macos-arm64",
+                "state": certificate,
+                "creator": {"login": "certifier"},
+                "url": f"https://api.github.com/{repo}/statuses/{PR_HEAD}",
+            }
+        ],
+        f"{repo}/collaborators/certifier/permission": {"permission": "write"},
+    }
+
+
+@pytest.mark.parametrize(
+    ("route", "existing_states", "admitted"),
+    [
+        ("linux-only", ("in_progress", "in_progress", "queued"), True),
+        ("pending", ("in_progress", "in_progress", "queued"), False),
+        ("success", ("in_progress", "in_progress", "queued"), True),
+        ("pending", ("in_progress",), True),
+        ("priority", ("in_progress", "in_progress", "queued"), True),
+    ],
+)
+def test_1929_mac_budget_uses_existing_and_unexpanded_jobs(
+    route: str, existing_states: tuple[str, ...], admitted: bool, capsys: Any
+) -> None:
+    fake = FakeActions(
+        snapshot(
+            (area(3), "in_progress", mac_jobs(*existing_states)),
+            (area(4), "queued", []),
+            endpoints=mac_route(route) if route != "linux-only" else {},
+            pulls=(priority_pr(2),) if route == "priority" else (),
+        )
+    )
+    code, report, _ = invoke(fake, "--pr", "2", capsys=capsys)
+    assert code == (ci_capacity.OK if admitted else ci_capacity.HOLD)
+    if route == "priority":
+        assert report["priority_bypass"] == 2
+        assert report["macos"] is None
+    elif route in {"success", "linux-only"}:
+        # A writer's exact-head success keeps regular hosted CLI Mac out of
+        # the forecast; a Linux-only route needs no certificate at all.
+        assert not report["macos"]["candidate"]
+    else:
+        assert report["macos"]["fan_out_pending"] == 2
+        if not admitted:
+            assert "macOS runner budget" in report["reasons"][0]
+            assert "2 pending fan-out" in report["reasons"][0]
+
+
+def test_1929_manual_macos_dispatch_waits_for_routed_work(capsys: Any) -> None:
+    fake = FakeActions(
+        snapshot((area(4), "queued", [])),
+        snapshot((area(4), "in_progress", mac_jobs("completed"))),
+    )
+    code, report, err = invoke(
+        fake, "--dispatch-macos", "--wait", "--interval", "0.01", capsys=capsys
+    )
+    assert code == ci_capacity.OK
+    assert report["macos"]["fan_out_pending"] == 0
+    assert "dispatch waits for a gap" in err
+
+
+def test_1929_release_reserves_mac_between_child_dispatches(capsys: Any) -> None:
+    release = run(3, "workflow_dispatch", path=".github/workflows/release.yml")
+    check = FakeActions(
+        snapshot(
+            (release, "in_progress", jobs("in_progress")),
+            endpoints=mac_route("pending"),
+        )
+    )
+    code, report, _ = invoke(check, "--pr", "2", capsys=capsys)
+    assert code == ci_capacity.HOLD
+    assert "release preflight" in report["reasons"][0]
+    check = FakeActions(snapshot((release, "in_progress", jobs("in_progress"))))
+    code, _, _ = invoke(check, "--pr", "2", capsys=capsys)
+    assert code == ci_capacity.OK
+
+
+def test_1929_standalone_mac_forecasts_follow_ready_workflow_path_filters() -> None:
+    for workflow, (_, includes, excludes) in ci_capacity_macos.READY_MAC.items():
+        path = Path(".github/workflows") / workflow
+        events = yaml.safe_load(path.read_text(encoding="utf-8"))[True]
+        pr = events["pull_request"]
+        assert "ready_for_review" in pr["types"], workflow
+        assert set(pr["paths"]) == {
+            *includes,
+            "!**/*.md",
+            *(f"!{p}" for p in excludes),
+        }, workflow
