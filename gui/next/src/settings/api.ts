@@ -43,6 +43,7 @@ export type DesktopSettings = {
   hostName?: string;
   ui: "classic" | "next";
   colorTheme?: Theme;
+  dismissedJobIDs?: string[];
   network: Network;
 };
 

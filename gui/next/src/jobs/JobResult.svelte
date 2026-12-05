@@ -12,7 +12,10 @@
   import JobCommand from "./JobCommand.svelte";
   import JobFailure from "./JobFailure.svelte";
   import JobIdentity from "./JobIdentity.svelte";
-  import { originLabel } from "./origin.ts";
+  import JobSubline from "./JobSubline.svelte";
+  import DownloadConsent from "./DownloadConsent.svelte";
+  import type { DownloadConsent as Consent } from "./consent.ts";
+  import { canReviewDownload, needsPublicData } from "./recovery.ts";
   import ResultFiles from "./ResultFiles.svelte";
   import ResultFindingTracks from "./ResultFindingTracks.svelte";
   import ResultOutcome from "./ResultOutcome.svelte";
@@ -70,7 +73,6 @@
     job && subject ? (savedExport ? resultTitle(job, person) : subjectTitle(job, subject)) : text.result
   );
   const inputs = $derived(inputLabel(subject?.paths ?? [], job?.batch_member));
-  const origin = $derived(job ? originLabel(job, headingPeople[0]?.name) : "");
   const newRun = $derived(
     exportRun ? `#dna-test${person ? `/${encodeURIComponent(person.id)}` : ""}` : job && toolHref(job.op)
   );
@@ -87,6 +89,8 @@
   );
   const alternatePending = $derived(store.alternateAttempts.has(id));
   let rerunButton = $state<HTMLButtonElement>();
+  let reviewButton = $state<HTMLButtonElement>();
+  let download = $state<{ id: string; details: Consent }>();
   let rerunError = $state("");
   let reusePending = $state(false);
   let reuseFailed = $state(false);
@@ -151,7 +155,7 @@
     }
   }
 
-  async function rerun() {
+  async function rerun(review = false, approval?: string) {
     if (!job || active(job) || alternatePending || demo) return;
     const target = job.id;
     const reservation = store.reserveRerun(target);
@@ -160,11 +164,15 @@
     rerunError = "";
     recovery = undefined;
     try {
-      const next = await api.rerun(target, false);
+      const next = await api.rerun(target, false, approval, review);
       if (typeof next?.id !== "string" || !next.id || next.id === target) throw new Error("Missing rerun receipt");
       reservation.markAccepted(next.id);
       if (!signal?.aborted) location.hash = jobHref(next.id);
     } catch (failure) {
+      if (review && !signal?.aborted && failure instanceof JobRequestError && failure.consent) {
+        download = { id: target, details: failure.consent };
+        return;
+      }
       if (jobMayHaveStarted(failure)) reservation.markUncertain();
       const code = failure instanceof JobRequestError ? failure.code : undefined;
       recovery = recoveryLink(code);
@@ -185,7 +193,7 @@
     rerunError = "";
     recovery = undefined;
     await tick();
-    rerunButton?.focus();
+    (reviewButton ?? rerunButton)?.focus();
   }
 </script>
 
@@ -198,11 +206,14 @@
         {/if}
         <h1>{title}</h1>
       </div>
-      {#if inputs || origin}
-        <p>
-          {#if inputs}<span title={subject?.paths.join("\n") || undefined}>{inputs}</span>{/if}
-          {inputs && origin ? " · " : ""}{origin}
-        </p>
+      {#if job}
+        <JobSubline
+          {job}
+          {inputs}
+          paths={subject?.paths}
+          person={headingPeople[0]?.name}
+          parent={job.rerun_of ? store.jobs.get(job.rerun_of) : undefined}
+        />
       {/if}
       {#if subject?.paths.length}
         <details class="result-inputs job-muted">
@@ -336,16 +347,29 @@
             </a>
           {/if}
           {#if !demo && job.kind !== "query" && job.op !== "ref/library-delete"}
-            <button
-              type="button"
-              class="ui-button"
-              data-kind="quiet"
-              bind:this={rerunButton}
-              disabled={!!rerunState || alternatePending}
-              onclick={rerun}
-            >
-              {text.startOver}
-            </button>
+            {#if canReviewDownload(job)}
+              <button
+                type="button"
+                class="ui-button"
+                bind:this={reviewButton}
+                disabled={!!rerunState || alternatePending}
+                onclick={() => rerun(true)}
+              >
+                {message("next.jobs.reviewDownloadRetry")}
+              </button>
+            {:else if needsPublicData(job)}
+              <a class="ui-button" href="#references">{message("next.settings.reviewReferences")}</a>
+            {/if}
+            {#if !needsPublicData(job) || !canReviewDownload(job)}<button
+                type="button"
+                class="ui-button"
+                data-kind="quiet"
+                bind:this={rerunButton}
+                disabled={!!rerunState || alternatePending}
+                onclick={() => rerun()}
+              >
+                {needsPublicData(job) ? message("next.jobs.retryAfterDownload") : text.startOver}
+              </button>{/if}
           {/if}
         </div>
         {#if reuseFailed}
@@ -388,6 +412,20 @@
       </footer>
     {/if}
   </div>
+{/if}
+
+{#if download?.id === id}
+  <DownloadConsent
+    consent={download.details}
+    analysis
+    dismiss={() => {
+      download = undefined;
+    }}
+    accept={(approval: string) => {
+      download = undefined;
+      void rerun(true, approval);
+    }}
+  />
 {/if}
 
 <style>

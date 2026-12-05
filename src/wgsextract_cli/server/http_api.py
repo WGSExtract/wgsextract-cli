@@ -539,7 +539,12 @@ class Handler(LimitedHandler):
         self._send_json(202, job_view(new, query))
 
     def rerun_plan(self, match: re.Match[str], query: dict[str, list[str]]) -> None:
-        self._send_json(200, describe_rerun(self._job(match), self.server.guard))
+        self._send_json(
+            200,
+            describe_rerun(
+                self._job(match), self.server.guard, review=_flag(query, "download")
+            ),
+        )
 
     def alternate_output(
         self, match: re.Match[str], query: dict[str, list[str]]
@@ -871,6 +876,7 @@ def openapi_document(
                 "get": {
                     "operationId": "rerun_plan",
                     "summary": "Describe a guarded public download or offline rerun",
+                    "parameters": [job_api.REVIEW_DOWNLOAD],
                     "responses": {
                         "200": job_api.PLAN_RESPONSE,
                         **_errors(401, 403, 404, 409),

@@ -19,8 +19,7 @@ export function originHeader(origin: SubmissionOrigin) {
   return header.length <= 2048 ? header : encodeURIComponent(JSON.stringify({ surface: origin.surface }));
 }
 
-export function originLabel(job: { origin?: JobOrigin; rerun_of?: string }, name?: string) {
-  if (job.rerun_of) return message("next.jobs.origin.rerun", { id: job.rerun_of });
+export function originLabel(job: { origin?: JobOrigin }, name?: string) {
   const origin = job.origin;
   if (!origin) return "";
   switch (origin.surface) {

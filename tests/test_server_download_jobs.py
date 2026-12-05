@@ -38,6 +38,84 @@ def _worker(catalog: list[dict[str, str]]) -> list[str]:
     ]
 
 
+def test_2009_pgs_retry_discloses_catalog_data_without_reusing_approval(tmp_path):
+    source = tmp_path / "sample.vcf"
+    source.write_text("##fileformat=VCFv4.2\n", encoding="utf-8")
+    saved = tmp_path / "state" / "jobs"
+    saved.mkdir(parents=True)
+    original = Job(
+        id="interrupted-pgs",
+        op="score/pgs",
+        kind="job",
+        status="interrupted",
+        params={
+            "input": str(source),
+            "outdir": str(tmp_path),
+            "build": "GRCh37",
+            "trait": "height",
+            "network": "full",
+            "download": True,
+            "allow_large_download": True,
+        },
+    )
+    save_record(saved, original.record())
+    # Keep the subprocess boundary but never contact the real PGS Catalog.
+    worker = [
+        sys.executable,
+        "-c",
+        'import sys; sys.stdin.readline(); print(\'{"event":"result","result":{"status":"ok"}}\')',
+    ]
+    with _serve(tmp_path, [tmp_path], worker_command=worker) as client:
+        path = f"/jobs/{original.id}/rerun"
+        assert client.request("GET", path) == (200, {"kind": "offline"})
+        status, review = client.request("GET", f"{path}?download=1")
+        assert status == 200 and review["kind"] == "public-download"
+        assert set(review["origins"]) == {
+            "https://www.pgscatalog.org",
+            "https://ftp.ebi.ac.uk",
+        }
+        assert set(review["files"]) == {"PGS000297.json", "PGS000297_GRCh37.txt.gz"}
+        assert not (tmp_path / "pgs_catalog").exists()
+        assert client.request("POST", f"{path}?download=1")[0] == 400
+        assert (
+            client.request("POST", f"{path}?download=1&network=full&plan={'a' * 64}")[0]
+            == 409
+        )
+
+        status, offline = client.request("POST", f"{path}?full=1")
+        assert status == 202
+        assert (
+            offline["params"]["network"],
+            offline["params"]["download"],
+            offline["params"]["allow_large_download"],
+        ) == (
+            "off",
+            False,
+            False,
+        )
+        status, approved = client.request(
+            "POST", f"{path}?download=1&network=full&plan={review['plan']}&full=1"
+        )
+        assert status == 202 and approved["rerun_of"] == original.id
+        assert approved["params"]["trait"] == "height" and approved["params"][
+            "input"
+        ] == str(source)
+        assert (
+            approved["params"]["download"] and approved["params"]["network"] == "full"
+        )
+        assert not approved["params"]["allow_large_download"]
+        _, finished = client.request("GET", f"/jobs/{approved['id']}?wait=10")
+        assert finished["status"] == "succeeded"
+        rows = client.request(
+            "GET", "/jobs?detail=1", headers={"X-WGSE-Job-Inputs": "1"}
+        )[1]["jobs"]
+        found = {row["id"]: row for row in rows}
+        assert found[original.id]["review_download"]
+        assert (
+            found[original.id]["analysis_key"] == found[approved["id"]]["analysis_key"]
+        )
+
+
 def _pause(
     server: RangeServer, name: str, prefix: int = 512 * 1024
 ) -> tuple[threading.Event, threading.Event]:

@@ -13,6 +13,7 @@ from wgsextract_cli.core.ref_library.assets import reference_genomes_dir
 from wgsextract_cli.core.resource_mirrors import mirror_for
 from wgsextract_cli.core.utils import WGSExtractError
 
+from .analysis_downloads import analysis_files, can_review
 from .catalog_sizes import catalog_sizes, transfer_bytes
 from .job_record import JobSnapshot
 from .operations import (
@@ -26,13 +27,18 @@ from .reference_resources import resource_download_files, resource_transfer_size
 from .transport import DownloadRerun, OfflineRerun
 
 
-def describe_rerun(job: JobSnapshot, guard: PathGuard) -> DownloadRerun | OfflineRerun:
+def describe_rerun(
+    job: JobSnapshot, guard: PathGuard, *, review: bool = False
+) -> DownloadRerun | OfflineRerun:
     check_finished(job)
     values = job.params
     if not job.is_download:
-        # A manual resubmission must perform any operation-specific disclosure.
-        if values.get("download") and values.get("network") != "off":
-            raise _original_tool()
+        if review:
+            if job.status not in {"failed", "interrupted"} or not can_review(
+                job.op, values
+            ):
+                raise _original_tool()
+            return public_download_plan(params_from_json(find(job.op), values), guard)
         return OfflineRerun(kind="offline")
     if (
         job.status not in {"cancelled", "interrupted", "failed"}
@@ -47,7 +53,8 @@ def describe_rerun(job: JobSnapshot, guard: PathGuard) -> DownloadRerun | Offlin
 def public_download_plan(params: Params, guard: PathGuard) -> DownloadRerun:
     params = guard.check(params)
     try:
-        files = catalog_files(params)
+        analysis = analysis_files(params)
+        files = analysis or catalog_files(params)
         if not files:
             raise _original_tool()
         for _, destination in files:
@@ -65,7 +72,7 @@ def public_download_plan(params: Params, guard: PathGuard) -> DownloadRerun:
             ["https://api.github.com", "https://release-assets.githubusercontent.com"]
         )
     # Use only offline metadata. A reference can fall back to another mirror.
-    size = resource_transfer_size(params, files)
+    size = None if analysis else resource_transfer_size(params, files)
     selection: object = None
     if isinstance(params, RefLibraryParams):
         selection = params.install

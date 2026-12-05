@@ -291,6 +291,116 @@ test("Jobs renders live mock progress, confirmation, reconnect and saved results
   await verifyJobsWorkflow(page, url, mutations);
 });
 
+test("#2009: PGS recovery reviews downloads and Needs you remembers dismissals", { timeout: 60_000 }, async (t) => {
+  const { page, url } = await openBrowser(t);
+  const originalID = "aecc8e89-0591-4de8-b19e-c36eb4f2c5d5";
+  const jobs = [
+    { id: originalID, op: "score/pgs", status: "interrupted", created: "2026-01-01T04:20:00Z", review_download: true },
+    {
+      id: "pgs-needs-catalog",
+      op: "score/pgs",
+      status: "failed",
+      created: "2026-01-01T04:21:00Z",
+      rerun_of: originalID,
+      review_download: true,
+      error: { code: "public_data_missing", message: "Missing public reference data" },
+    },
+    {
+      id: "index-first",
+      op: "bam/index",
+      status: "failed",
+      created: "2026-01-01T04:22:00Z",
+      analysis_key: "index-input",
+    },
+    {
+      id: "index-second",
+      op: "bam/index",
+      status: "succeeded",
+      created: "2026-01-01T04:24:00Z",
+      analysis_key: "index-input",
+    },
+    { id: "sort-dismiss", op: "bam/sort", status: "failed", created: "2026-01-01T04:25:00Z" },
+  ].map((job) => ({ kind: "job", output_count: 0, ...job }));
+  const dismissedJobIDs = [];
+  await page.addInitScript(() => {
+    globalThis.__GFC_API_TOKEN__ = "test-shell";
+  });
+  await page.route(/\/api\/next\/jobs\?detail=1(?:&connect=1)?$/, (route) => route.fulfill({ json: { jobs } }));
+  await page.route("**/api/next/jobs/pgs-needs-catalog?connect=1", (route) =>
+    route.fulfill({ json: jobs.find(({ id }) => id === "pgs-needs-catalog") })
+  );
+  await page.route("**/api/next/settings", (route) =>
+    route.fulfill({
+      json: { dismissedJobIDs, network: { mode: "full", consent: "accepted" } },
+    })
+  );
+  await page.route("**/api/state/save", (route) => {
+    const id = route.request().postDataJSON().state.dismissJobID;
+    if (id !== "sort-dismiss") return route.fulfill({ status: 400, json: {} });
+    dismissedJobIDs.push(id);
+    return route.fulfill({ json: { dismissedJobIDs } });
+  });
+  await page.route("**/v1/jobs/pgs-needs-catalog/rerun", (route) => {
+    const { approval, resume, review } = route.request().postDataJSON();
+    if (!review || resume) return route.fulfill({ status: 400, json: {} });
+    if (approval === "fresh-review") {
+      jobs.push({
+        id: "approved-pgs",
+        op: "score/pgs",
+        status: "succeeded",
+        created: "2026-01-01T04:26:00Z",
+        rerun_of: "pgs-needs-catalog",
+        kind: "job",
+        output_count: 1,
+      });
+      return route.fulfill({ status: 202, json: { id: "approved-pgs" } });
+    }
+    return route.fulfill({
+      status: 409,
+      json: {
+        error: { code: "job_network_consent_required" },
+        consent: {
+          mode: "full",
+          approval: "fresh-review",
+          origins: ["https://www.pgscatalog.org"],
+          files: ["PGS000297.json"],
+          folders: ["/fixtures/catalog"],
+        },
+      },
+    });
+  });
+  await page.goto(`${url}/next/#jobs`, { waitUntil: "domcontentloaded" });
+  const attention = page.getByRole("region", { name: "Needs you" });
+  const history = page.getByRole("region", { name: "History" });
+  const pgs = attention.getByRole("article", { name: "Polygenic scores" });
+  const previous = pgs.getByRole("link", { name: /Run again of the .+ run/ });
+  assert.equal(await previous.getAttribute("href"), `#jobs/${originalID}`);
+  assert.equal(await pgs.getByText(originalID, { exact: false }).count(), 0);
+  assert.equal(await pgs.getByRole("button", { name: "Run again offline" }).count(), 0);
+  await history.getByText("Failed · Resolved").waitFor();
+  await pgs.getByRole("link", { name: "View job" }).click();
+  await page.getByRole("heading", { name: "Polygenic scores", exact: true }).waitFor();
+  await page.getByRole("button", { name: "Review download and run again" }).click();
+  const resultConsent = page.getByRole("dialog");
+  await resultConsent.getByText("https://www.pgscatalog.org").waitFor();
+  await resultConsent.getByRole("button", { name: "Cancel", exact: true }).click();
+  await page.goto(`${url}/next/#jobs`, { waitUntil: "domcontentloaded" });
+  await pgs.getByRole("button", { name: "Review download and run again" }).click();
+  const consent = page.getByRole("dialog");
+  await consent.getByRole("heading", { name: "Review download and run again" }).waitFor();
+  await consent.getByText("https://www.pgscatalog.org").waitFor();
+  await consent.getByRole("button", { name: "Allow download and run again" }).click();
+  await pgs.waitFor({ state: "hidden" });
+  await attention
+    .getByRole("article", { name: "Sort alignment" })
+    .getByRole("button", { name: "Dismiss from Needs you" })
+    .click();
+  await history.getByText("Failed · Dismissed").waitFor();
+  await page.reload({ waitUntil: "domcontentloaded" });
+  await history.getByText("Failed · Dismissed").waitFor();
+  assert.equal(await attention.getByRole("article").count(), 0);
+});
+
 test(
   "Jobs names known people and never infers queue position, timing or unreported steps",
   { timeout: 30_000 },

@@ -4,11 +4,16 @@ import { jobSubjects, type JobSubject } from "./subjects.ts";
 
 export type RailJob = { job: Job; subject: JobSubject };
 
-export function activeWork(jobs: Iterable<Job>, people: Person[], inventory: GenomeFile[]) {
+export function activeWork(
+  jobs: Iterable<Job>,
+  people: Person[],
+  inventory: GenomeFile[],
+  dismissed?: ReadonlySet<string>
+) {
   const visible = userJobs(jobs);
   const subjectFor = jobSubjects(people, inventory);
   const activeJobs = visible.filter(active);
-  const { attention } = groupJobs(visible);
+  const { attention } = groupJobs(visible, dismissed);
   const live = activeJobs.filter(({ status }) => status === "running");
   const running =
     live.find((job) => subjectFor(job).people.length) ?? live.find(({ kind }) => kind !== "query") ?? live[0];

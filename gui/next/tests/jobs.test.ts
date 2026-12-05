@@ -68,6 +68,28 @@ test("Jobs keeps unexplained failures separate from attempts already rerun (#200
   );
 });
 
+test("#2009: only later, matching successes resolve independent attempts", () => {
+  const created = "2026-01-01T04:20:00Z";
+  const later = "2026-01-01T04:25:00Z";
+  const jobs: Job[] = [
+    { id: "resolved", op: "score/pgs", status: "failed", created, analysis_key: "height" },
+    { id: "different-score", op: "score/pgs", status: "failed", created, analysis_key: "bmi" },
+    { id: "newer-failure", op: "score/pgs", status: "failed", created: later, analysis_key: "height" },
+    { id: "success", op: "score/pgs", status: "succeeded", created: later, analysis_key: "height" },
+    { id: "dismissed", op: "bam/index", status: "failed", created },
+    { id: "ancestor", op: "bam/index", status: "failed", created },
+    { id: "retry", op: "bam/index", status: "failed", created, rerun_of: "ancestor" },
+    { id: "success-after-retry", op: "bam/index", status: "succeeded", created: later, rerun_of: "retry" },
+  ];
+  const { attention, history, resolved } = groupJobs(jobs, new Set(["dismissed"]));
+  assert.deepEqual(
+    attention.map(({ id }) => id),
+    ["newer-failure", "different-score"]
+  );
+  assert.deepEqual([...resolved].sort(), ["ancestor", "resolved", "retry"]);
+  assert.ok(history.some(({ id }) => id === "dismissed"));
+});
+
 test("A replayed measured step advances the bar, but a job boundary does not (#2001)", () => {
   const event = decodeEvent(
     'id: 42\r\nevent: progress\r\ndata: {"step":"align","fraction":0.6,"fraction_scope":"step"}'

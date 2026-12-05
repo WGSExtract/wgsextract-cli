@@ -100,6 +100,8 @@ export interface Job {
   warning_count?: number;
   output_count?: number;
   rerun_of?: string;
+  review_download?: boolean;
+  analysis_key?: string;
   invocation?: JobInvocation;
   reference_download?: { code: string; library: string };
   result?: {
@@ -132,14 +134,30 @@ export function fraction(progress: Progress | undefined) {
   return typeof value === "number" && Number.isFinite(value) && value >= 0 && value <= 1 ? value : undefined;
 }
 
-export function groupJobs(jobs: Job[]) {
+export function groupJobs(jobs: Job[], dismissed: ReadonlySet<string> = new Set()) {
   const ordered = [...jobs].sort((a, b) => a.created.localeCompare(b.created));
   const analysis = ordered.filter((job) => job.lane !== "download");
   const downloads = ordered.filter((job) => job.lane === "download");
   const handled = new Set(jobs.flatMap((job) => (job.rerun_of ? [job.rerun_of] : [])));
+  const byID = new Map(jobs.map((job) => [job.id, job]));
+  const resolved = new Set<string>();
+  const latestSuccess = new Map<string, Job>();
+  for (const job of ordered) {
+    if (job.status !== "succeeded") continue;
+    if (job.analysis_key) latestSuccess.set(`${job.op}:${job.analysis_key}`, job);
+    for (let id = job.rerun_of; id && !resolved.has(id); id = byID.get(id)?.rerun_of) resolved.add(id);
+  }
+  for (const job of ordered) {
+    const later = job.analysis_key && latestSuccess.get(`${job.op}:${job.analysis_key}`);
+    if (later && later.created > job.created) resolved.add(job.id);
+  }
   const needsAttention = (job: Job) =>
-    (job.status === "failed" || job.status === "interrupted") && !handled.has(job.id);
+    (job.status === "failed" || job.status === "interrupted") &&
+    !handled.has(job.id) &&
+    !resolved.has(job.id) &&
+    !dismissed.has(job.id);
   return {
+    resolved,
     running: analysis.filter((job) => job.status === "running"),
     queued: analysis.filter((job) => job.status === "queued"),
     downloads: downloads.filter(active),
@@ -258,12 +276,12 @@ export function createJobsApi(demo: boolean, getToken: () => string) {
     async cancel(id: string) {
       return send(path(id), "DELETE");
     },
-    async rerun(id: string, resume: boolean, approval?: string): Promise<Job> {
+    async rerun(id: string, resume: boolean, approval?: string, review = false): Promise<Job> {
       const response = await desktopFetch(`/v1/jobs${path(id)}/rerun`, {
         method: "POST",
         headers: { "content-type": "application/json" },
         signal: typeof AbortSignal.timeout === "function" ? AbortSignal.timeout(20_000) : undefined,
-        body: JSON.stringify({ resume, approval }),
+        body: JSON.stringify({ resume, approval, ...(review ? { review } : {}) }),
       });
       return desktopJson<Job>(await checked(response));
     },

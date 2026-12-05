@@ -7,7 +7,7 @@ import { openJobServerResponse, type JobServerAddress } from "../job-server-clie
 import { withCurrentNetworkMode } from "../network-settings.js";
 
 export const jobRerunRoute = /^\/v1\/jobs\/[A-Za-z0-9-]+\/rerun$/;
-type Approval = { path: string; plan: string; mode: NetworkMode; expires: number };
+type Approval = { path: string; plan: string; mode: NetworkMode; expires: number; review: boolean };
 const approvals = new WeakMap<JobServerAddress, Map<string, Approval>>();
 const approvalLifetimeMs = 5 * 60_000;
 
@@ -15,10 +15,11 @@ export async function guardedRerun(
     address: JobServerAddress, path: string, input: Record<string, unknown>, response: ServerResponse, signal: AbortSignal,
     dispatch: (target: string) => Promise<void>,
 ) {
-    const { resume, approval } = input;
-    if (Object.keys(input).some((key) => key !== "resume" && key !== "approval") ||
+    const { resume, approval, review = false } = input;
+    if (Object.keys(input).some((key) => !["resume", "approval", "review"].includes(key)) ||
         typeof resume !== "boolean" ||
-        (approval !== undefined && (typeof approval !== "string" || !resume))) {
+        typeof review !== "boolean" || (review && resume) ||
+        (approval !== undefined && (typeof approval !== "string" || (!resume && !review)))) {
         throw new HttpError(400, "Invalid job rerun request.", "usage");
     }
     if (!address.offlineJobRerun) throw new HttpError(503, "Reruns need a newer CLI.", "job_rerun_unsupported");
@@ -27,19 +28,19 @@ export async function guardedRerun(
     const approved = typeof approval === "string" ? pending.get(approval) : undefined;
     if (typeof approval === "string") pending.delete(approval);
     const offline = `${path}?offline=1${resume ? "&resume=1" : ""}`;
-    if (!address.guardedJobRerun && approval === undefined) return dispatch(offline);
-    const plan = await readPlan(address, path, signal);
-    if (plan.kind === "offline" && approval === undefined) return dispatch(offline);
-    if (plan.kind !== "public-download" || !resume) {
+    if (!address.guardedJobRerun && approval === undefined && !review) return dispatch(offline);
+    const plan = await readPlan(address, review ? `${path}?download=1` : path, signal);
+    if (plan.kind === "offline" && approval === undefined && !review) return dispatch(offline);
+    if (plan.kind !== "public-download" || (!resume && !review)) {
         throw new HttpError(409, "Open the original tool to review this job.", "job_rerun_original_tool");
     }
     await withCurrentNetworkMode(async (mode) => {
         signal.throwIfAborted();
         if (mode === "off") return reply(response, plan, "blocked");
         if (approved?.path === path && approved.plan === plan.plan &&
-            approved.mode === mode && approved.expires > Date.now()) {
+            approved.mode === mode && approved.review === review && approved.expires > Date.now()) {
             const query = new URLSearchParams({
-                resume: "1", download: "1", network: mode, plan: plan.plan,
+                ...(resume ? { resume: "1" } : {}), download: "1", network: mode, plan: plan.plan,
                 ...(mode === "low" ? { allow_large_download: "1" } : {}),
             });
             return dispatch(`${path}?${query}`);
@@ -49,7 +50,7 @@ export async function guardedRerun(
             const oldest = pending.keys().next().value;
             if (oldest) pending.delete(oldest);
         }
-        pending.set(ticket, { path, plan: plan.plan, mode, expires: Date.now() + approvalLifetimeMs });
+        pending.set(ticket, { path, plan: plan.plan, mode, review, expires: Date.now() + approvalLifetimeMs });
         return reply(response, plan, mode, ticket);
     });
 }

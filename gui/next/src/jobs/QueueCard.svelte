@@ -4,12 +4,13 @@
   import { duration } from "./format.ts";
   import JobIdentity from "./JobIdentity.svelte";
   import { message } from "../locale.ts";
-  import { originLabel } from "./origin.ts";
+  import JobSubline from "./JobSubline.svelte";
   import { jobLabel, type JobSubject } from "./subjects.ts";
   import { jobsText as text } from "./text.ts";
 
   let {
     job,
+    parent,
     subject,
     title,
     inputs,
@@ -19,6 +20,7 @@
     stop,
   }: {
     job: Job;
+    parent?: Job;
     subject: JobSubject;
     title: string;
     inputs: string;
@@ -28,7 +30,6 @@
     stop: () => void;
   } = $props();
   const queue = $derived(stale ? undefined : job.queue);
-  const origin = $derived(originLabel(job, subject.people[0]?.name));
   const reason = $derived(queueReason(queue?.reason));
   const position = $derived(
     numberReported(queue?.position, 1) && Number.isInteger(queue.position) ? text.queuePosition(queue.position) : ""
@@ -59,12 +60,7 @@
   <JobIdentity people={subject.people} download={job.lane === "download"} />
   <div class="sheet-row-main">
     <strong>{title}</strong>
-    {#if inputs || origin}
-      <p class="job-muted">
-        {#if inputs}<span title={subject.paths.join("\n") || undefined}>{inputs}</span>{/if}
-        {inputs && origin ? " · " : ""}{origin}
-      </p>
-    {/if}
+    <JobSubline {job} {parent} {inputs} paths={subject.paths} person={subject.people[0]?.name} />
     <p class="job-muted">{[reason, position, eta].filter(Boolean).join(" · ")}</p>
   </div>
   <button type="button" class="job-button" disabled={locked || !!job.cancel_requested} onclick={stop}>

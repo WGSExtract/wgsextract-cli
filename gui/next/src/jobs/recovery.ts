@@ -1,5 +1,17 @@
 import type { Job } from "./api.ts";
 
+export function needsPublicData(job: Job) {
+  return (
+    job.error?.code === "public_data_missing" ||
+    job.failure?.reason === "public_data" ||
+    job.failure?.reason === "offline"
+  );
+}
+
+export function canReviewDownload(job: Job) {
+  return job.review_download && (job.status === "failed" || job.status === "interrupted");
+}
+
 export function canResumeDownload(job: Job) {
   return (
     job.lane === "download" &&
