@@ -125,6 +125,8 @@ def test_bam_identify_header(fake_data_dir, name):
     lines = stdout.splitlines()
     assert any(line.startswith("@HD\t") for line in lines)
     assert sum(line.startswith("@SQ\tSN:") for line in lines) >= 24
+    # samtools adds no @PG line of its own for this view.
+    assert not any("view -H" in line for line in lines)
 
 
 def test_extract_mito_vcf(fake_data_dir):

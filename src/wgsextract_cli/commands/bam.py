@@ -205,9 +205,12 @@ def run_identify(params: BamIdentifyParams) -> None:
 
 
 def _print_header(input_path: str) -> None:
-    """Print the input's header as samtools writes it (v4's Header button)."""
+    """Print the input's header as stored (v4's Header button): --no-PG keeps
+    samtools from adding its own @PG line for this very view."""
     # A CRAM header reads without its reference.
-    header = get_bam_header(input_path)
+    header = run_command(
+        ["samtools", "view", "-H", "--no-PG", "--", input_path], capture_output=True
+    ).stdout
     if not header.strip():
         raise WGSExtractError(
             LOG_MESSAGES["header_unreadable"].format(input=input_path)
