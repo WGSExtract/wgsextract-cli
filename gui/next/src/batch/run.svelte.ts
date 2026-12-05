@@ -24,8 +24,8 @@ interface BatchScope {
   ids: Set<string>;
   stops: Map<string, Promise<void>>;
 }
-type Member = { item: BatchItem; id: string; params: Params };
-type Admission = { op: string; members: Member[]; run: BatchScope };
+type Member = { item: BatchItem; id: string; op: string; params: Params };
+type Admission = { op?: string; members: Member[]; run: BatchScope };
 
 export function createBatchRun(
   jobs: () => ReadonlyMap<string, Job>,
@@ -149,10 +149,14 @@ export function createBatchRun(
   async function sendGroup(batch: Admission) {
     let confirmed = false;
     try {
-      const request = batch.members.map(({ id, params }) => ({ id, params }));
-      const { ids } = await startAnalysisBatch(batch.op, request, AbortSignal.timeout(30_000));
+      const request = batch.op
+        ? { op: batch.op, jobs: batch.members.map(({ id, params }) => ({ id, params })) }
+        : { jobs: batch.members.map(({ id, op, params }) => ({ id, op, params })) };
+      const { ids } = await startAnalysisBatch(request, AbortSignal.timeout(batch.op ? 30_000 : 60_000));
       confirmed =
-        Array.isArray(ids) && ids.length === request.length && request.every(({ id }, index) => ids[index] === id);
+        Array.isArray(ids) &&
+        ids.length === request.jobs.length &&
+        request.jobs.every(({ id }, index) => ids[index] === id);
     } catch (error) {
       if (error instanceof ApiError && error.status < 500 && error.code !== "job_id_in_use") {
         for (const { item } of batch.members)
@@ -171,7 +175,8 @@ export function createBatchRun(
   async function submit(next: BatchPlan, consent: boolean) {
     if (busy || (next.consent && !consent)) return;
     const candidates = eligibleItems(next).filter((item) => !isReserved(item.id));
-    if (!candidates.length) return;
+    if (!candidates.length || (next.durableCallers && candidates.length !== next.items.length)) return;
+    const durable = next.durableAnalysis || next.durableCallers;
     const run: BatchScope = { controller: new AbortController(), ids: new SvelteSet(), stops: new SvelteMap() };
     scope = run;
     const signal = run.controller.signal;
@@ -226,7 +231,7 @@ export function createBatchRun(
           const prepared = await preparations.get(id);
           if (prepared && !prepared.ok) throw prepared.error;
           signal.throwIfAborted();
-          if (!next.durableAnalysis || eligibility.prepare) {
+          if (!durable || eligibility.prepare) {
             const check = await estimate(op, params, AbortSignal.any([signal, AbortSignal.timeout(15_000)]));
             signal.throwIfAborted();
             if (!check.ready) {
@@ -239,8 +244,8 @@ export function createBatchRun(
           }
           if (isCurrent(item)) {
             const jobId = eligibility.jobId ?? newJobId();
-            if (next.durableAnalysis) {
-              ready.push({ item, id: jobId, params });
+            if (durable) {
+              ready.push({ item, id: jobId, op, params });
               continue;
             }
             await send(item, jobId, run);
@@ -265,13 +270,15 @@ export function createBatchRun(
       if (signal.aborted) {
         for (const { item } of ready) submissions.set(item.id, { state: "cancelled" });
         await Promise.all(preparations.values());
-      } else if (next.durableAnalysis) {
+      } else if (durable) {
         const members = ready.filter(({ item }) => {
           if (isCurrent(item)) return true;
           failed(item, new Error(next.staleReason ?? t.sourceChanged));
           return false;
         });
-        if (members.length) await sendGroup({ op: next.durableAnalysis, members, run });
+        if (next.durableCallers && members.length !== candidates.length) {
+          for (const { item } of members) failed(item, new Error(next.staleReason ?? t.sourceChanged));
+        } else if (members.length) await sendGroup({ op: next.durableAnalysis, members, run });
       }
     } finally {
       submissionsPending = false;

@@ -23,6 +23,143 @@ test("German tools translate recipe controls without overflowing at 1024px", asy
   await assertMainFits(page);
 });
 
+test("#2009: callers share one input, one batch confirmation, and distinct results", { timeout: 60_000 }, async (t) => {
+  const url = await startPreview(t);
+  const page = await (await launchBrowser(t)).newPage({ viewport: { width: 1280, height: 900 } });
+  page.setDefaultTimeout(12_000);
+  await page.addInitScript(() => {
+    globalThis.__GFC_API_TOKEN__ = "test-shell";
+  });
+  const recipes = [
+    "vcf/call",
+    "vcf/snp",
+    "vcf/indel",
+    "vcf/deepvariant",
+    "vcf/gatk",
+    "vcf/clair3",
+    "vcf/freebayes",
+    "vcf/sv",
+    "vcf/cnv",
+  ].map((op) => ({
+    op,
+    kind: "job",
+    params: { properties: { input: { type: "string", format: "path" } } },
+  }));
+  const reads = "/fixture/synthetic.bam";
+  const reference = "/fixture/reference.fa";
+  const receipts = [];
+  await page.route("**/v1/library?include_unlisted=1", (route) =>
+    route.fulfill({
+      json: {
+        people: [
+          {
+            id: "fixture",
+            name: "Fixture",
+            files: [{ id: "alignment", tag: "BAM", name: "synthetic.bam", location: reads, status: "ready" }],
+          },
+        ],
+        unassigned: [],
+      },
+    })
+  );
+  await page.route("**/v1/ops", (route) => route.fulfill({ json: { ops: recipes } }));
+  await page.route("**/v1/ops/**", (route) =>
+    route.fulfill({ json: recipes.find(({ op }) => route.request().url().endsWith(`/ops/${op}`)) })
+  );
+  await page.route("**/v1/estimate?caller_checks=1", (route) => {
+    const { op, params } = route.request().postDataJSON();
+    assert.equal(params.input, reads);
+    assert.equal(params.ref, reference);
+    const diagnostics =
+      op === "vcf/freebayes"
+        ? [{ code: "tool_missing", severity: "error", tool: "freebayes", message: "FreeBayes is not installed." }]
+        : op === "vcf/deepvariant" && params.gpu
+          ? [{ code: "caller_backend_incompatible", severity: "error", message: "This host has no compatible GPU." }]
+          : op === "vcf/clair3"
+            ? [
+                {
+                  code: "caller_input_incompatible",
+                  severity: "error",
+                  message: "This alignment is not from Nanopore.",
+                },
+              ]
+            : [];
+    return route.fulfill({ json: { ready: !diagnostics.length, diagnostics } });
+  });
+  await page.route("**/api/next/jobs?detail=1", (route) => route.fulfill({ json: { jobs: receipts } }));
+  let submissions = 0;
+  await page.route("**/v1/jobs/analysis-batch", (route) => {
+    submissions++;
+    const { op, jobs } = route.request().postDataJSON();
+    assert.equal(op, undefined);
+    assert.deepEqual(
+      jobs.map(({ op }) => op),
+      ["vcf/snp", "vcf/gatk", "vcf/sv"]
+    );
+    for (const { id, op, params } of jobs) {
+      assert.equal(params.input, reads);
+      assert.equal(params.ref, reference);
+      assert.equal(params.network, "off");
+      assert.equal(params.download, undefined);
+      assert.ok(params.outdir.startsWith("/fixture/results/WGSEv6/") && params.outdir.endsWith(id));
+      if (op === "vcf/sv") assert.equal(params.caller, "sniffles");
+      receipts.push({ id, op, created: "2026-01-01", status: "succeeded" });
+    }
+    assert.equal(new Set(jobs.map(({ params }) => params.outdir)).size, 3);
+    return route.fulfill({ status: 202, json: { ids: receipts.map(({ id }) => id) } });
+  });
+
+  for (const slug of ["deepvariant", "gatk", "clair3"]) {
+    await page.goto(`${url}/next/#tools/${slug}`);
+    await page.getByRole("link", { name: "Run several callers" }).click();
+    await page.waitForURL(new RegExp(`#tools/${slug}\\?.*callers=several$`));
+    await page.getByRole("table", { name: "Run several callers" }).waitFor();
+    await page.getByRole("link", { name: "Back to single-recipe options" }).click();
+    await page.getByRole("link", { name: "Run several callers" }).waitFor();
+  }
+  await page.goto(`${url}/next/#tools/call-variants?person=fixture&file=alignment`);
+  await page.getByRole("link", { name: "Run several callers" }).click();
+  const matrix = page.getByRole("region", { name: "Run several callers" });
+  assert.equal(await matrix.getByRole("textbox", { name: "Alignment (BAM or CRAM)" }).inputValue(), reads);
+  await matrix.getByRole("textbox", { name: "Reference FASTA or library (optional)" }).fill(reference);
+  await matrix.getByRole("textbox", { name: "Output folder" }).fill("/fixture/results");
+  await matrix.getByRole("button", { name: "Select all" }).click();
+  await matrix.getByText("10 selected").waitFor();
+  await matrix.getByRole("checkbox", { name: "Use GPU for DeepVariant" }).check();
+  await matrix.getByRole("button", { name: "Check callers" }).click();
+  const setup = matrix.getByRole("link", { name: /freebayes/i });
+  await setup.waitFor();
+  assert.match(await setup.getAttribute("href"), /^#setup\?tool=freebayes&from=tools%2Fcall-variants/);
+  await matrix.getByText("This host has no compatible GPU.").waitFor();
+  await matrix.getByText("This alignment is not from Nanopore.").waitFor();
+  const review = matrix.getByRole("button", { name: "Review batch" });
+  assert.ok(await review.isDisabled());
+  await matrix.getByRole("button", { name: "Select none" }).click();
+  await matrix.getByText("0 selected").waitFor();
+  for (const name of ["bcftools · SNPs", "GATK HaplotypeCaller · SNPs + indels", "Sniffles · SVs"])
+    await matrix.getByRole("checkbox", { name, exact: true }).check();
+  await review.click();
+  const confirm = page.getByRole("dialog", { name: "Review variant calls" });
+  await confirm.getByText("synthetic.bam").waitFor();
+  assert.equal(submissions, 0);
+  await confirm.getByRole("button", { name: "Start 3 jobs" }).click();
+  await page.getByText("Batch results · 3 of 3 finished").click();
+  for (const [index, label] of [
+    "bcftools · SNPs",
+    "GATK HaplotypeCaller · SNPs + indels",
+    "Sniffles · SVs",
+  ].entries()) {
+    const outcome = page.getByRole("listitem").filter({ hasText: label });
+    assert.equal(
+      await outcome.getByRole("link", { name: "View result" }).getAttribute("href"),
+      `#jobs/${receipts[index].id}`
+    );
+  }
+  assert.equal(submissions, 1);
+  await page.setViewportSize({ width: 680, height: 900 });
+  await assertMainFits(page);
+});
+
 test("#2009: Classic file and quality operations open usable Next recipes", { timeout: 55_000 }, async (t) => {
   const url = await startPreview(t);
   const page = await (await launchBrowser(t)).newPage({ viewport: { width: 1440, height: 900 } });

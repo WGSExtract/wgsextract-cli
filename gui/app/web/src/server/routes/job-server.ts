@@ -97,7 +97,9 @@ export async function serveJobServerBridge(
                 const target = await savedArtifact(address, url, signal);
                 await forward(request, response, method, url, target, address, undefined, signal);
             } else {
-                const search = url.pathname === "/v1/estimate" ? "?check_dependencies=1" : url.search;
+                const search = url.pathname === "/v1/estimate"
+                    ? `?check_dependencies=1${url.searchParams.get("caller_checks") === "1" ? "&caller_checks=1" : ""}`
+                    : url.search;
                 await forward(request, response, method, url, `${url.pathname}${search}`, address, body, signal);
             }
         }, request);

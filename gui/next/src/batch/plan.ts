@@ -37,20 +37,22 @@ export interface BatchPlan {
   estimates?: { label: string; value: string }[];
   notes?: string[];
   skippedLabel?: string;
+  ungroupedLabel?: string;
   staleReason?: string;
   durableAnalysis?: string;
+  durableCallers?: true;
 }
 
 export const eligibleItems = (plan: BatchPlan) =>
   plan.items.filter(({ eligibility }) => eligibility.kind === "eligible");
 
-export function groupItems(items: BatchItem[]) {
+export function groupItems(items: BatchItem[], ungroupedLabel = "Not assigned") {
   const groups = new Map<string, { name: string; items: BatchItem[] }>();
   for (const item of items) {
     const key = item.person?.id ?? "";
     let group = groups.get(key);
     if (!group) {
-      group = { name: item.person?.name ?? "Not assigned", items: [] };
+      group = { name: item.person?.name ?? ungroupedLabel, items: [] };
       groups.set(key, group);
     }
     group.items.push(item);
