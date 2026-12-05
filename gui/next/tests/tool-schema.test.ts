@@ -73,6 +73,7 @@ test("#1993: relatedness prefers an indexed alignment, skips unindexed reads and
 for (const [operation, extension, tag, properties] of [
   ["vcf/merge", "vcf.gz", "VCF", { extra_vcf: paths, vcf_input: { type: "string", format: "path" } }],
   ["bam/merge", "bam", "BAM", { inputs: paths }],
+  ["microarray/merge", "txt.gz", "RAW", { inputs: paths }],
 ] as const) {
   test(`#1993: ${operation} accepts multiple files from the same person but not another person's files`, () => {
     const rule = sourceRule(operation, { properties });
@@ -94,6 +95,17 @@ for (const [operation, extension, tag, properties] of [
     );
   });
 }
+
+test("#2009: FASTQ recipes need a chosen operation and liftover needs a target", () => {
+  const schema = { properties: {} };
+  assert.match(recipeErrors("fastq/merge", "merge-fastq", schema, {}).merge_lanes, /choose at least one/i);
+  assert.deepEqual(recipeErrors("fastq/merge", "merge-fastq", schema, { interleave: true }), {});
+  assert.match(recipeErrors("fastq/split", "split-fastq", schema, {}).split_pairs, /choose at least one/i);
+  assert.deepEqual(recipeErrors("fastq/split", "split-fastq", schema, { split_runs: true }), {});
+  const input = "/allowed/kit.txt";
+  assert.match(recipeErrors("microarray/liftover", "liftover-raw", schema, { input }).target, /target build/i);
+  assert.deepEqual(recipeErrors("microarray/liftover", "liftover-raw", schema, { input, target: "38" }), {});
+});
 
 test("#1993: expected family uses only selected, unambiguous parents and actual sex facts", () => {
   const child: Person = { id: "child", name: "Child", relationship: "daughter", files: [] };

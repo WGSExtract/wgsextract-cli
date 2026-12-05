@@ -65,6 +65,7 @@ test(
     assert.match(await output.textContent(), /First pass 0/);
     await follow.click();
     await output.getByText(/A new line from stderr/).waitFor();
+    await assertMainFits(page);
     await page.getByText(/Earlier output isn’t shown/).waitFor();
     assert.equal(await page.getByRole("link", { name: "Download full log" }).getAttribute("href"), full);
     await page.getByRole("button", { name: "Copy visible log" }).click();

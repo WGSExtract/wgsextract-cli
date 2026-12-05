@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { ArrowDown, ArrowUp } from "@lucide/svelte";
   import type { Library } from "../library.ts";
   import PathPicker from "./PathPicker.svelte";
   import {
@@ -36,12 +37,18 @@
   const all = $derived(people.flatMap(({ files }) => files.slice(0, 1)));
   const allSelected = $derived(all.every(({ person }) => selected.some((item) => item.person?.id === person?.id)));
   const id = $derived(`tool-field-${rule.field}`);
-  const extras = $derived(selected.filter(({ person }) => !person));
+  const listed = $derived(rule.priorityOrder ? selected : selected.filter(({ person }) => !person));
   let notice = $state("");
 
   function update(next: PickedSource[]) {
     notice = "";
     change(next);
+  }
+
+  function move(index: number, offset: number) {
+    const next = [...selected];
+    [next[index], next[index + offset]] = [next[index + offset], next[index]];
+    update(next);
   }
 
   function add(path: string) {
@@ -216,22 +223,52 @@
       {/each}
     </details>
   {/if}
-  {#if extras.length}
-    <ul class="extras" aria-label="Other selected files">
-      {#each extras as entry (entry.path)}
+  {#if listed.length}
+    <ul class="extras" aria-label={rule.priorityOrder ? "Files in priority order" : "Other selected files"}>
+      {#each listed as entry, index (entry.path)}
         <li>
-          <span>{entry.name}{rule.primary && selected[0]?.path === entry.path ? " · Main VCF" : ""}</span>
-          <button
-            type="button"
-            class="ui-button"
-            data-size="small"
-            data-kind="quiet"
-            {disabled}
-            aria-label={`Remove ${entry.name}`}
-            onclick={() => update(selected.filter(({ path }) => path !== entry.path))}
-          >
-            Remove
-          </button>
+          <span>
+            {rule.priorityOrder ? `${index + 1}. ` : ""}{entry.name}{rule.primary && selected[0]?.path === entry.path
+              ? " · Main VCF"
+              : ""}
+          </span>
+          <div class="bulk">
+            {#if rule.priorityOrder}
+              <button
+                type="button"
+                class="ui-button"
+                data-size="small"
+                data-kind="quiet"
+                aria-label={`Move ${entry.name} earlier`}
+                disabled={disabled || index === 0}
+                onclick={() => move(index, -1)}
+              >
+                <ArrowUp size={16} aria-hidden="true" />
+              </button>
+              <button
+                type="button"
+                class="ui-button"
+                data-size="small"
+                data-kind="quiet"
+                aria-label={`Move ${entry.name} later`}
+                disabled={disabled || index === listed.length - 1}
+                onclick={() => move(index, 1)}
+              >
+                <ArrowDown size={16} aria-hidden="true" />
+              </button>
+            {/if}
+            <button
+              type="button"
+              class="ui-button"
+              data-size="small"
+              data-kind="quiet"
+              {disabled}
+              aria-label={`Remove ${entry.name}`}
+              onclick={() => update(selected.filter(({ path }) => path !== entry.path))}
+            >
+              Remove
+            </button>
+          </div>
         </li>
       {/each}
     </ul>

@@ -3,6 +3,113 @@ import test from "node:test";
 import { assertMainFits, launchBrowser } from "./browser.mjs";
 import { startPreview } from "./preview.mjs";
 
+test("#2009: Classic file and quality operations open usable Next recipes", { timeout: 55_000 }, async (t) => {
+  const url = await startPreview(t);
+  const page = await (await launchBrowser(t)).newPage({ viewport: { width: 1440, height: 900 } });
+  const path = { type: "string", format: "path" };
+  const paths = { type: "array", items: path };
+  const toggle = { type: "boolean", default: false };
+  const cases = [
+    ["merge-fastq", "fastq/merge", "Merge FASTQ files", "Join sequencing lanes", { input: path, merge_lanes: toggle }],
+    ["split-fastq", "fastq/split", "Split FASTQ file", "Separate paired reads", { input: path, split_pairs: toggle }],
+    [
+      "compare-raw",
+      "microarray/compare",
+      "Compare DNA-test files",
+      "Second DNA-test file",
+      { input: path, input2: path },
+    ],
+    [
+      "liftover-raw",
+      "microarray/liftover",
+      "Change DNA-test reference build",
+      "Target build",
+      { input: path, target: { type: "string" } },
+    ],
+    ["merge-raw", "microarray/merge", "Merge DNA-test files", "DNA-test files to merge", { inputs: paths }],
+    ["unindex-vcf", "vcf/unindex", "Remove variant index", "This deletes the index file.", { vcf_input: path }],
+    ["gvcf-to-vcf", "vcf/gvcf-to-vcf", "Convert gVCF to VCF", "Variant VCF to save", { vcf_input: path, output: path }],
+    [
+      "variantqc",
+      "vcf/variantqc",
+      "DISCVRSeq VariantQC",
+      "Variant files to check",
+      { vcf_input: path, extra_vcf: paths },
+    ],
+    [
+      "granite-qc",
+      "vcf/granite-qc",
+      "Granite QC",
+      "Count trio inheritance errors",
+      { vcf_input: path, trio_errors: toggle },
+    ],
+    ["reference-n-counts", "ref/count-ns", "Reference N counts", "Reference FASTA", { ref: path }],
+  ];
+  const describe = Object.fromEntries(
+    cases.map(([, op, , , fields]) => [
+      op,
+      { op, kind: "job", destructive: op === "vcf/unindex", params: { properties: { ...fields, outdir: path } } },
+    ])
+  );
+  await page.route("**/v1/library", (route) =>
+    route.fulfill({
+      json: {
+        people: [],
+        unassigned: ["first.txt", "second.txt"].map((name) => ({
+          id: name,
+          kind: "RAW",
+          name,
+          location: `/allowed/${name}`,
+          status: "ready",
+          size_bytes: 30,
+        })),
+      },
+    })
+  );
+  await page.route("**/v1/ops", (route) => route.fulfill({ json: { ops: Object.values(describe) } }));
+  await page.route("**/v1/ops/**", (route) => {
+    const op = route.request().url().split("/v1/ops/")[1];
+    return route.fulfill({ json: describe[op] });
+  });
+  await page.route("**/v1/estimate", (route) =>
+    route.fulfill({
+      status: 403,
+      json: { error: { code: "destructive", message: "Destructive actions are disabled." } },
+    })
+  );
+  await page.goto(`${url}/next/#tools`);
+  const nav = page.getByRole("navigation", { name: "Tool catalog" });
+  const actions = page.getByRole("region", { name: "Tool actions" });
+  for (const [slug, , name, option] of cases) {
+    const tool = nav.getByRole("link", { name, exact: true });
+    await tool.click();
+    await page.waitForURL(`**/#tools/${slug}`);
+    await page.getByText(option).first().waitFor();
+    await actions.getByRole("button", { name: "Check inputs" }).waitFor();
+    if (slug === "liftover-raw") {
+      await page.getByLabel("Target build").selectOption("38");
+      assert.equal(await page.getByLabel("Target build").inputValue(), "38");
+    }
+    if (slug === "merge-raw") {
+      await page.getByText("Unassigned Library files", { exact: true }).click();
+      await page.getByRole("checkbox", { name: "first.txt", exact: true }).check();
+      await page.getByRole("checkbox", { name: "second.txt", exact: true }).check();
+      const priority = page.getByRole("list", { name: "Files in priority order" });
+      await priority.getByRole("button", { name: "Move second.txt earlier" }).click();
+      assert.match(await priority.getByRole("listitem").first().textContent(), /1\. second\.txt/);
+    }
+    if (slug === "unindex-vcf") {
+      const input = page.locator("#tool-field-vcf_input");
+      if (!(await input.isVisible())) await page.getByRole("button", { name: "Change", exact: true }).click();
+      await input.fill("/allowed/calls.vcf.gz");
+      const refusal = actions.getByRole("alert");
+      await refusal.waitFor();
+      assert.match(await refusal.textContent(), /destructive actions are disabled/i);
+      assert.ok(await actions.getByRole("button", { name }).isDisabled());
+    }
+  }
+});
+
 test(
   "#1993: relatedness links restore three Library people and preflight accepts a browsed sketch separately",
   { timeout: 45_000 },

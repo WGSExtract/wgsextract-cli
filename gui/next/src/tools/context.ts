@@ -66,6 +66,7 @@ const variantInputs = new Set([
   "vcf/filter",
   "vcf/gerp",
   "vcf/gnomad",
+  "vcf/granite-qc",
   "vcf/index",
   "vcf/info",
   "vcf/merge",
@@ -78,6 +79,8 @@ const variantInputs = new Set([
   "vcf/table",
   "vcf/to-fasta",
   "vcf/trio",
+  "vcf/unindex",
+  "vcf/variantqc",
   "qc/vcf",
   "repair/ftdna-vcf",
   "score/pgs",
@@ -94,7 +97,11 @@ const mixedInputs = new Set([
 ]);
 
 export function sourceFormats(op: string, field: string): readonly string[] {
-  if (op === "vcf/bgzf" && (field === "input" || field === "vcf_input")) return ["VCF", "GVCF"];
+  if (field === "input" || field === "vcf_input") {
+    if (op === "vcf/bgzf") return ["VCF", "GVCF"];
+    if (op === "vcf/gvcf-to-vcf") return ["GVCF"];
+  }
+  if (op === "microarray/compare" && field === "input2") return kit;
   if (["vcf_input", "vcf_inputs", "extra_vcf", "ann_vcf", "sites"].includes(field)) return variants;
   if (field === "gvcf") return ["GVCF"];
   if (field === "alignment") return alignment;
@@ -109,8 +116,8 @@ export function sourceFormats(op: string, field: string): readonly string[] {
   if (["sample/set", "sample/show", "sample/unset"].includes(op)) return [...alignmentOrVariants, ...kit];
   if (op === "qc/ancestry") return [...alignmentOrVariants, ...kit];
   if (op === "qc/fastqc") return ["FASTQ", "BAM", "SAM"];
-  if (op === "info/chip") return kit;
-  if (op === "fastq/info") return reads;
+  if (["info/chip", "microarray/compare", "microarray/liftover", "microarray/merge"].includes(op)) return kit;
+  if (["fastq/info", "fastq/merge", "fastq/split"].includes(op)) return reads;
   return [];
 }
 
