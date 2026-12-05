@@ -161,14 +161,14 @@
           value={job?.fraction}
         ></progress>
       {/if}
-      <a href={jobLink(task.id)}>
+      <a class="ui-button" data-size="small" href={jobLink(task.id)}>
         {op === moveOp
           ? message("next.ui.guided.conversionVerification.view-move-job")
           : message("next.ui.guided.conversionVerification.view-verification-job")}
       </a>
     </div>
   {:else if task?.state === "finished"}
-    <a href={jobLink(task.job.id)}>
+    <a class="ui-button" data-size="small" href={jobLink(task.job.id)}>
       {op === moveOp
         ? message("next.ui.guided.conversionVerification.view-move-job")
         : message("next.ui.guided.conversionVerification.view-verification-job")}

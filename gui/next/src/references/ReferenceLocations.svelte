@@ -11,7 +11,7 @@
     {#if genomes}<dt>{t.genomeRoot}</dt>
       <dd>{genomes}</dd>{/if}
   </dl>
-  <a href="#settings">{t.chooseFolder}</a>
+  <a class="ui-button" data-size="small" href="#settings">{t.chooseFolder}</a>
 </details>
 
 <style>

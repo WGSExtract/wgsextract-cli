@@ -107,7 +107,7 @@
         </div>
         {#if outcome.jobId}
           {@const result = outcome.state === "succeeded" && outcome.item.resultHref}
-          <a href={result ? result(outcome.jobId) : jobHref(outcome.jobId)}>
+          <a class="ui-button" data-size="small" href={result ? result(outcome.jobId) : jobHref(outcome.jobId)}>
             {historic ? "View anyway" : result ? t.viewResult : "View job"}
           </a>
         {/if}

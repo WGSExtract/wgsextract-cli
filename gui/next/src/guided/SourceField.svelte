@@ -55,7 +55,9 @@
           {/each}
         </fieldset>
       {/if}
-      {#if manualHref}<a href={manualHref}>{message("next.ui.guided.sourceField.use-a-different-file")}</a>{/if}
+      {#if manualHref}<a class="ui-button" data-size="small" href={manualHref}>
+          {message("next.ui.guided.sourceField.use-a-different-file")}
+        </a>{/if}
     </details>
   {/if}
 {:else}

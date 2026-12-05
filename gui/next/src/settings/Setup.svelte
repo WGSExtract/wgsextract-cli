@@ -71,13 +71,14 @@
         revision={settings.workspaceRevision}
         class="setup-tool-check"
       >
-        <a href="#settings/tools">{t.manageOptionalTools}</a>
+        <a class="ui-button" data-size="small" href="#settings/tools">{t.manageOptionalTools}</a>
       </ToolCheck>
     </li>
     <li>
       <h2>{t.references}</h2>
       <p>{t.reference}</p>
-      <p>{t.referenceHelp} <a href="#references">{t.reviewReferences}</a></p>
+      <p>{t.referenceHelp}</p>
+      <a class="ui-button" data-size="small" href="#references">{t.reviewReferences}</a>
     </li>
   </ol>
   {#if settings.network.consent !== "pending"}
@@ -91,7 +92,7 @@
         {#if hasAlignment}<File size={16} aria-hidden="true" />{t.continueAlignment}{:else}{t.library}{/if}
       </a>
       {#if canAdd}<a class="ui-button" data-kind="quiet" href="#add">{t.addFirst}</a>{/if}
-      <a href="#settings">{t.networkSettings}</a>
+      <a class="ui-button" data-kind="quiet" href="#settings">{t.networkSettings}</a>
     </div>
   {/if}
 </div>

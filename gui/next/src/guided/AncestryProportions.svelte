@@ -149,7 +149,9 @@
       {#if evidence.length}<p class="guided-note">{evidence.join(" · ")}</p>{/if}
       {#if saved}
         <p class="guided-note">
-          <a href={jobLink(saved.id)}>{message("next.ui.guided.ancestryProportions.view-saved-ancestry-result")}</a>
+          <a class="ui-button" data-kind="primary" href={jobLink(saved.id)}>
+            {message("next.ui.guided.ancestryProportions.view-saved-ancestry-result")}
+          </a>
         </p>
         <details class="lineage-run">
           <summary>{message("next.ui.guided.ancestryProportions.run-again")}</summary>

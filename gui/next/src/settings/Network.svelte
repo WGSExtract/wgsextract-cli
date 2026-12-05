@@ -85,7 +85,7 @@
         <p>{t.sampleOptIn}</p>
         <div class="utility-field">
           <span>{t.remoteViewer}<small>{t.remoteViewerHelp}</small></span>
-          <a href="/viewer?from=next">{t.openViewer}</a>
+          <a class="ui-button" data-size="small" href="/viewer?from=next">{t.openViewer}</a>
         </div>
       </div>
     {/if}

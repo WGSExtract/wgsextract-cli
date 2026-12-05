@@ -174,7 +174,7 @@
             </ul>
           {/if}
         {/each}
-        <a class="example-link" href="#references/examples">{referenceText.examplesLink}</a>
+        <a class="ui-button example-link" data-size="small" href="#references/examples">{referenceText.examplesLink}</a>
       </div>
     </div>
   </nav>
@@ -201,7 +201,7 @@
                 value1: tool.ops.join(" or "),
               })}
         </p>
-        {#if offered.length}<a href={toolRoute(tool.slug)}>
+        {#if offered.length}<a class="ui-button" data-size="small" href={toolRoute(tool.slug)}>
             {message("next.ui.tools.toolsPage.choose-an-available-operation")}
           </a>
         {:else}<p>{message("next.ui.tools.toolsPage.try-classic-or-update-the-cli")}</p>{/if}
