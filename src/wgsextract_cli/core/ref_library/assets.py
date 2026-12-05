@@ -112,9 +112,9 @@ def n_count_paths(fasta: PathInput, outdir: PathInput | None = None) -> tuple[st
 
 
 def default_reference_library() -> str:
-    from wgsextract_cli.core.runtime import repo_root
+    from wgsextract_cli.core.runtime import shared_data_root
 
-    return str(repo_root() / "reference")
+    return str(shared_data_root() / "reference")
 
 
 def _path_key(path: PathInput) -> str:

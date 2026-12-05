@@ -19,6 +19,8 @@ set "SKIP_CHECKS=0"
 set "DRY_RUN=0"
 set "ALLOW_NONEMPTY_BOOTSTRAP_DIR=0"
 set "WGSE_BOOTSTRAP_SHA256="
+set "WGSE_SCOPE=user"
+set "ENABLE_LONG_PATHS=0"
 
 :parse_args
 set "ARG=%~1"
@@ -32,6 +34,17 @@ if /I "!ARG!"=="--archive-sha256" (
     endlocal
     shift
     goto archive_sha256
+)
+if /I "!ARG!"=="--scope" (
+    endlocal
+    shift
+    goto scope_value
+)
+if /I "!ARG!"=="--enable-long-paths" (
+    endlocal
+    set "ENABLE_LONG_PATHS=1"
+    shift
+    goto parse_args
 )
 if /I "!ARG!"=="--dry-run" (
     endlocal
@@ -103,6 +116,16 @@ if errorlevel 1 goto missing_checksum
 shift
 goto parse_args
 
+:scope_value
+set "WGSE_SCOPE=%~1"
+if /I "%WGSE_SCOPE%"=="user" goto scope_ok
+if /I "%WGSE_SCOPE%"=="machine" goto scope_ok
+echo ERROR: --scope takes user or machine.
+exit /b 2
+:scope_ok
+shift
+goto parse_args
+
 :args_done
 setlocal EnableDelayedExpansion
 rem Do not install the x64 environment under Prism while ARM64 is unqualified.
@@ -114,6 +137,8 @@ if /I "%WGSE_NATIVE_ARCH%"=="ARM64" (
     echo Track native toolchain qualification in issue #236.
     exit /b 1
 )
+if /I "%WGSE_SCOPE%"=="machine" call :machine_paths
+if errorlevel 1 exit /b 1
 if not defined PIXI_CACHE_DIR set "PIXI_CACHE_DIR=%CD%\tmp\pixi-cache\windows"
 if not defined PIXI_PROJECT_ENVIRONMENT_DIR set "PIXI_PROJECT_ENVIRONMENT_DIR=%CD%\tmp\pixi-envs\windows"
 
@@ -121,6 +146,12 @@ echo --- WGS Extract CLI: Windows installer ---
 echo Repository:        !CD!
 echo Pixi cache:        !PIXI_CACHE_DIR!
 echo Pixi envs:         !PIXI_PROJECT_ENVIRONMENT_DIR!
+if /I "%WGSE_SCOPE%"=="machine" (
+    echo Install for:       every user of this computer
+    echo Program folder:    !WGSE_MACHINE_CLI!
+    echo Shared data:       !WGSE_MACHINE_DATA!
+    echo Pixi:              !PIXI_HOME!\bin\pixi.exe
+)
 echo.
 
 if "%DRY_RUN%"=="1" (
@@ -128,6 +159,13 @@ if "%DRY_RUN%"=="1" (
     exit /b 0
 )
 
+if /I "%WGSE_SCOPE%"=="machine" (
+    powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -File "!SCRIPT_DIR!scripts\windows_machine_install.ps1" -Action Prepare -Source "!SCRIPT_DIR:~0,-1!" -InstallDir "!WGSE_MACHINE_CLI!" -DataRoot "!WGSE_MACHINE_DATA!"
+    if errorlevel 1 exit /b 1
+    rem Carry on in the program folder: everything below installs there.
+    set "SCRIPT_DIR=!WGSE_MACHINE_CLI!\"
+    cd /d "!WGSE_MACHINE_CLI!" || exit /b 1
+)
 if exist "%SCRIPT_DIR%.wgse-bootstrap" goto bootstrap_required
 if exist "%SCRIPT_DIR%pixi.toml" goto bootstrap_done
 :bootstrap_required
@@ -141,6 +179,7 @@ if errorlevel 1 exit /b 1
 :bootstrap_done
 set "BOOTSTRAP_PREREQ_ARGS="
 if "%SKIP_PIXI_BOOTSTRAP%"=="1" set "BOOTSTRAP_PREREQ_ARGS=-SkipPixiInstall"
+if /I "%WGSE_SCOPE%"=="machine" set "BOOTSTRAP_PREREQ_ARGS=!BOOTSTRAP_PREREQ_ARGS! -MachineScope"
 if exist "!SCRIPT_DIR!scripts\windows_install_layout.ps1" (
     powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -File "!SCRIPT_DIR!scripts\windows_install_layout.ps1" -Action Record
     if errorlevel 1 exit /b 1
@@ -155,6 +194,7 @@ if errorlevel 1 exit /b 1
 rem Where Pixi is: PIXI_HOME (Pixi's own setting), then Pixi's default, ~\.pixi.
 set "WGSE_PIXI_PATH=%USERPROFILE%\.pixi\bin"
 if defined PIXI_HOME set "WGSE_PIXI_PATH=%PIXI_HOME%\bin;%USERPROFILE%\.pixi\bin"
+if /I "%WGSE_SCOPE%"=="machine" set "WGSE_PIXI_PATH=%PIXI_HOME%\bin"
 set "PATH=!WGSE_PIXI_PATH!;!PATH!"
 where pixi >nul 2>nul
 if errorlevel 1 (
@@ -191,6 +231,20 @@ if "%SKIP_PIXI_INSTALL%"=="0" (
     echo Skipping Pixi install.
 )
 
+if /I "%WGSE_SCOPE%"=="machine" (
+    rem Before the checks: with the install record, their state goes to this
+    rem user's own data folder, not the program folder.
+    set "WGSE_LONG_PATHS_ARG="
+    if "%ENABLE_LONG_PATHS%"=="1" set "WGSE_LONG_PATHS_ARG=-EnableLongPaths"
+    powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -File "!SCRIPT_DIR!scripts\windows_machine_install.ps1" -Action Finalize -InstallDir "!WGSE_MACHINE_CLI!" -DataRoot "!WGSE_MACHINE_DATA!" -PixiExe "!PIXI_HOME!\bin\pixi.exe" !WGSE_LONG_PATHS_ARG!
+    if errorlevel 1 exit /b 1
+    rem Users can't write the program folder: compile Python's cache now.
+    if "%SKIP_PIXI_INSTALL%"=="0" (
+        pixi run --no-install --frozen python -m compileall -q "!WGSE_MACHINE_CLI!\src"
+        if errorlevel 1 exit /b 1
+    )
+)
+
 if "%SKIP_CHECKS%"=="0" (
     echo Checking the installed tools...
     if not exist "%SCRIPT_DIR%tmp" mkdir "%SCRIPT_DIR%tmp"
@@ -207,7 +261,27 @@ if "%SKIP_CHECKS%"=="0" (
 
 echo.
 echo Installation complete.
-echo Run: pixi run wgsextract --help
+if /I "%WGSE_SCOPE%"=="machine" (
+    echo Open a new terminal, then run: wgsextract --help
+) else (
+    echo Run: pixi run wgsextract --help
+)
+exit /b 0
+
+:machine_paths
+rem The machine-wide layout. The current user's own Pixi settings never apply:
+rem every user runs what is installed here.
+set "WGSE_PROGRAM_FILES=%ProgramW6432%"
+if not defined WGSE_PROGRAM_FILES set "WGSE_PROGRAM_FILES=%ProgramFiles%"
+if not defined ProgramData (
+    echo ERROR: ProgramData is not set.
+    exit /b 1
+)
+set "WGSE_MACHINE_CLI=%WGSE_PROGRAM_FILES%\WGSExtract\CLI"
+set "WGSE_MACHINE_DATA=%ProgramData%\WGSExtract"
+set "PIXI_HOME=%WGSE_PROGRAM_FILES%\WGSExtract\pixi"
+set "PIXI_CACHE_DIR=%WGSE_MACHINE_DATA%\pixi\cache"
+set "PIXI_PROJECT_ENVIRONMENT_DIR=%WGSE_MACHINE_DATA%\pixi\envs"
 exit /b 0
 
 :bootstrap_source
@@ -238,6 +312,13 @@ echo   --skip-checks             Do not run the final wgsextract deps check.
 echo   --allow-nonempty-bootstrap-dir
 echo                           Allow standalone source bootstrap without overwriting existing files.
 echo   --archive-sha256 HASH    Verify the standalone ZIP against a trusted SHA-256 digest.
+echo   --scope user^|machine      user (default): install in this folder for you alone.
+echo                           machine: install for every user of this computer, from
+echo                           an administrator's PowerShell: the CLI in
+echo                           %%ProgramFiles%%\WGSExtract\CLI (wgsextract on everyone's PATH),
+echo                           its tools and shared reference library in
+echo                           %%ProgramData%%\WGSExtract.
+echo   --enable-long-paths       With --scope machine: also turn on Windows long paths.
 echo   --dry-run                 Print resolved paths and exit without changing anything.
 echo   --help                    Show this help.
 echo.

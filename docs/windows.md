@@ -59,6 +59,42 @@ Installers before this one set up MSYS2 (by default at `C:\msys64`) for their
 tools. Nothing uses it now; `uninstall_windows.bat --remove-msys2` removes it if
 you have no other use for it.
 
+### Installing for every user of the computer
+
+From PowerShell opened with **Run as administrator**, in the downloaded and
+unpacked CLI folder (a release ZIP or a clone):
+
+```bat
+.\install_windows.bat --scope machine
+```
+
+This installs the CLI like other Windows programs, for every user:
+
+| What | Where | Who can change it |
+| --- | --- | --- |
+| The CLI, with `bin\wgsextract.cmd` on every user's PATH | `%ProgramFiles%\WGSExtract\CLI` | administrators |
+| WGS Extract's own Pixi | `%ProgramFiles%\WGSExtract\pixi\bin\pixi.exe` | administrators |
+| Its Pixi environments, their download cache, and `jartools\` | `%ProgramData%\WGSExtract\pixi`, `%ProgramData%\WGSExtract\jartools` | administrators |
+| The computer's default settings | `%ProgramData%\WGSExtract\config.toml` | administrators |
+| The shared reference library | `%ProgramData%\WGSExtract\reference`, `%ProgramData%\WGSExtract\genomes` | every user |
+| Each user's own settings and My Genomes | `%USERPROFILE%\wgs-extract` | that user |
+| Each user's run records, job history and working copies | `%LOCALAPPDATA%\WGSExtract\wgsextract-cli\state` | that user |
+
+Open a new terminal afterwards and run `wgsextract --help` from any folder.
+A user's own `config.toml` overrides any of the computer's default settings.
+The installer leaves your own Pixi (`%USERPROFILE%\.pixi`, `PIXI_HOME`) and
+PATH alone, and the CLI never changes its Pixi environments while it runs:
+update them by running the installer again as an administrator. Add
+`--enable-long-paths` to also turn on Windows long paths (`LongPathsEnabled`)
+for programs that support them; the install itself keeps its paths short.
+
+`uninstall_windows.bat` does not yet remove a machine-wide install: delete
+`%ProgramFiles%\WGSExtract\CLI`, `%ProgramFiles%\WGSExtract\pixi` and
+`%ProgramData%\WGSExtract\pixi`, and take `...\CLI\bin` off the system PATH.
+
+Without `--scope machine` (or with `--scope user`) the installer works as
+described above, for your user only, and needs no administrator.
+
 ### When Windows blocks an installed tool
 
 Smart App Control or App Control for Business (WDAC) can block an executable

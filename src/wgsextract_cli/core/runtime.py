@@ -175,6 +175,88 @@ def app_data_root() -> Path:
 
 
 def repo_root() -> Path:
-    """Base for default data folders (reference/, jartools/): the
-    source checkout when running from one, else the per-user data directory."""
+    """The source checkout when running from one, else the per-user data
+    directory. Default data folders come from ``shared_data_root`` and
+    ``user_state_root``, which differ from this on a machine-wide install."""
     return source_checkout_root() or app_data_root()
+
+
+# Written by a machine-wide (all users) install into the install folder it
+# runs from (C:\Program Files\WGSExtract\CLI). Never tracked: the install
+# writes it.
+INSTALL_RECORD_NAME = "install.toml"
+
+
+@dataclass(frozen=True)
+class MachineInstall:
+    """A CLI installed for every user of the computer: its program folder is
+    read-only to users, its shared data (reference library, jartools, the
+    machine's default config.toml) is in ``data_root``, and each user's own
+    state stays in their per-user data directory."""
+
+    record: Path
+    data_root: Path
+
+    @property
+    def config_path(self) -> Path:
+        return self.data_root / "config.toml"
+
+
+def _default_machine_data_root() -> Path | None:
+    if sys.platform != "win32":
+        return None
+    program_data = os.environ.get("ProgramData") or os.environ.get("ALLUSERSPROFILE")
+    if not program_data or not Path(program_data).is_absolute():
+        program_data = str(
+            Path(os.environ.get("SystemDrive", "C:") + "\\", "ProgramData")
+        )
+    return Path(program_data, "WGSExtract")
+
+
+@lru_cache(maxsize=1)
+def machine_install() -> MachineInstall | None:
+    """The machine-wide install this CLI runs from, read from its install
+    record; None for a per-user install or a source checkout."""
+    import logging
+
+    root = source_checkout_root()
+    if root is None:
+        return None
+    record = root / INSTALL_RECORD_NAME
+    try:
+        with record.open("rb") as f:
+            values = tomllib.load(f)
+    except FileNotFoundError:
+        return None
+    except (OSError, tomllib.TOMLDecodeError) as e:
+        logging.warning(f"Ignoring unreadable install record {record}: {e}")
+        return None
+    if values.get("scope") != "machine":
+        return None
+    configured = values.get("data_root")
+    if isinstance(configured, str) and Path(configured).is_absolute():
+        data_root: Path | None = Path(configured)
+    else:
+        if configured is not None:
+            logging.warning(
+                f"Ignoring data_root in {record}: it must be an absolute path."
+            )
+        data_root = _default_machine_data_root()
+    if data_root is None:
+        logging.warning(f"Ignoring {record}: it names no data_root.")
+        return None
+    return MachineInstall(record=record, data_root=data_root)
+
+
+def shared_data_root() -> Path:
+    """Base for default shared data folders (reference/, jartools/): the
+    machine install's data folder, else ``repo_root``."""
+    install = machine_install()
+    return install.data_root if install else repo_root()
+
+
+def user_state_root() -> Path:
+    """Base for the user's own state (state/: last-run records, job history,
+    temporary files): the per-user data directory on a machine install, whose
+    folders other users share, else ``repo_root``."""
+    return app_data_root() if machine_install() else repo_root()

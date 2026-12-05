@@ -59,7 +59,7 @@ def get_jar_dir() -> str:
         if Path(expanded_path).is_dir():
             return expanded_path
 
-    return str(runtime.repo_root() / "jartools")
+    return str(runtime.shared_data_root() / "jartools")
 
 
 def _which_tool(tool: str) -> str | None:
@@ -134,6 +134,10 @@ def managed_jar_dir() -> Path:
     configured = settings.get("jar_directory")
     if isinstance(configured, str) and configured.strip():
         return Path(expand_path(configured.strip()))
+    # A machine install keeps them apart from its shared reference library,
+    # which every user may write to: jars are programs.
+    if install := runtime.machine_install():
+        return install.data_root / "jartools"
     reflib = settings.get("reference_library")
     if isinstance(reflib, str) and reflib.strip():
         return Path(expand_path(reflib.strip()), "jartools")
