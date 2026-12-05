@@ -42,6 +42,12 @@ _cram_reference_opts = cram_reference_opts
 _sample_windows = sample_windows
 
 
+def _columns(mapped: str, raw: str, unit: str = "") -> str:
+    """The MAPPED and RAW cells: each number right-aligned, its unit after it."""
+    suffix = f" {unit}" if unit else ""
+    return f"{mapped:>9}{suffix:<2}{raw:>12}{suffix:<2}".rstrip()
+
+
 def _health_lines(health: Mapping[str, Any]) -> list[str]:
     """How the alignment was made: duplicates, quality binning, ALT mapping."""
     lines = []
@@ -120,21 +126,37 @@ def render_info(data: Mapping[str, Any], detailed: bool = False) -> str:
     m = data.get("metrics", {})
     if detailed:
         output_lines.append(
-            f"{data.get('filename', 'Unknown')}\n{'':<28}{'MAPPED':<15}{'RAW'}"
+            f"{data.get('filename', 'Unknown')}\n{'':<28}{'MAPPED':>9}{'RAW':>14}"
         )
         output_lines.append(
-            f"{LOG_MESSAGES['info_avg_read_depth']:<28}{m.get('ard_mapped', 0):.0f} x{'':<11}{m.get('ard_raw', 0):.0f} x"
+            f"{LOG_MESSAGES['info_avg_read_depth']:<28}"
+            + _columns(
+                f"{m.get('ard_mapped', 0):.0f}", f"{m.get('ard_raw', 0):.0f}", "x"
+            )
         )
         if m.get("ard_wes") is not None:
-            output_lines.append(f"{'ARD (WES)':<28}{m['ard_wes']:.0f} x")
+            output_lines.append(f"{'ARD (WES)':<28}{m['ard_wes']:>9.0f} x")
         output_lines.append(
-            f"{LOG_MESSAGES['info_gigabases']:<28}{m.get('gbases_mapped', 0):.2f}{'':<11}{m.get('gbases_raw', 0):.2f}"
+            f"{LOG_MESSAGES['info_gigabases']:<28}"
+            + _columns(
+                f"{m.get('gbases_mapped', 0):.2f}", f"{m.get('gbases_raw', 0):.2f}"
+            )
         )
         output_lines.append(
-            f"{LOG_MESSAGES['info_read_segs']:<28}{m.get('reads_mapped_m', 0):.0f} M{'':<11}{m.get('reads_raw_m', 0):.0f} M"
+            f"{LOG_MESSAGES['info_read_segs']:<28}"
+            + _columns(
+                f"{m.get('reads_mapped_m', 0):.0f}",
+                f"{m.get('reads_raw_m', 0):.0f}",
+                "M",
+            )
         )
         output_lines.append(
-            f"{LOG_MESSAGES['info_reads']:<28}{m.get('reads_mapped_pct', 0):.0f} %{'':<12}{m.get('reads_raw_pct', 100):.0f} %"
+            f"{LOG_MESSAGES['info_reads']:<28}"
+            + _columns(
+                f"{m.get('reads_mapped_pct', 0):.0f}",
+                f"{m.get('reads_raw_pct', 100):.0f}",
+                "%",
+            )
         )
         if total_breadth:
             # v5's Coverage: the Total row's breadth, after Breadth of Coverage.
