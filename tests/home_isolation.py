@@ -19,6 +19,7 @@ def isolated_home_env(home: Path) -> dict[str, str]:
         "USERPROFILE": home,
         "XDG_CONFIG_HOME": home / ".config",
         "XDG_CACHE_HOME": home / ".cache",
+        "XDG_DATA_HOME": home / ".local" / "share",
         "APPDATA": home / "AppData" / "Roaming",
         "LOCALAPPDATA": home / "AppData" / "Local",
     }
