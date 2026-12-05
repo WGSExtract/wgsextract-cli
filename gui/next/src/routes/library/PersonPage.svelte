@@ -228,7 +228,9 @@
             {realignHelp ? message("next.intake.realignChoice") : message("next.intake.keepOriginal")}
           </p>
           <p class="realign-links">
-            <a href={learnHref("reference")}>{message("next.ui.routes.personPage.learn-about-reference-builds")}</a>
+            <a href={learnHref("reference", "liftover")}>
+              {message("next.ui.routes.personPage.learn-about-reference-builds")}
+            </a>
             {#if realign}<a href={jobHref(realign.id)}>{message("next.ui.routes.personPage.view-realign-job")}</a>
             {:else if alignment?.job}<a href={jobHref(alignment.job)}>{text.viewResult}</a>
             {:else if realignHelp}<a href={toolFileHref("realign", person, olderAlignments)}>

@@ -233,3 +233,33 @@ async function waitForReadingPosition(page, top) {
     timeout: 3_000,
   });
 }
+
+test(
+  "Tool help links to the relevant Learn section and the pileup can be focused directly",
+  { timeout: 45_000 },
+  async (t) => {
+    const url = await startPreview(t);
+    const browser = await launchBrowser(t);
+    const page = await browser.newPage({ viewport: { width: 1400, height: 900 } });
+    await page.goto(`${url}/next/#tools/clinvar`);
+    const help = page.getByText("What is this for?", { exact: true });
+    const lesson = page.getByRole("link", { name: "Read the lesson", exact: true });
+    await help.waitFor();
+    await lesson.waitFor({ state: "hidden" });
+    await help.press("Enter");
+    await lesson.click();
+    await page
+      .locator("#clinvar:focus")
+      .getByRole("heading", { name: "Reading ClinVar entries and review stars" })
+      .waitFor();
+
+    await page.goto(`${url}/next/#learn/sequencing/diagram-read-pileup`);
+    const figure = page.locator("#diagram-read-pileup");
+    await figure.and(page.locator(":focus")).waitFor();
+    const inView = await figure.evaluate((element) => {
+      const y = element.getBoundingClientRect().top - element.closest("main").getBoundingClientRect().top;
+      return y >= 20 && y <= 32;
+    });
+    assert.ok(inView, "The pileup opens just below the top of the reading pane");
+  }
+);

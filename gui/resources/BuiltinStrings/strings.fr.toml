@@ -3612,7 +3612,7 @@
 "next.shell.updateFailed" = "Impossible de vérifier les mises à jour. Vérifiez les autorisations de votre réseau dans les paramètres classiques."  # i18n-source-hash:2bbce2f2
 "next.shell.useDifferentFile" = "Utiliser un fichier différent"  # i18n-source-hash:54a39f47
 "next.shell.variantCannotUse" = "Impossible d'utiliser ce VCF"  # i18n-source-hash:6d96740e
-"next.shell.variantSourceHelp" = "Ce qu'un VCF peut vous dire"  # i18n-source-hash:7acb600e
+"next.shell.variantSourceHelp" = "Pourquoi une absence dans un VCF n’est pas un appel de référence"  # i18n-source-hash:7e89cfca
 "next.shell.viewIndexJob" = "Afficher l'emploi de l'index"  # i18n-source-hash:5529fd98
 "next.shell.viewResult" = "Affichage du résultat"  # i18n-source-hash:a4a3e204
 "next.shell.whichFiles" = "Quels fichiers puis-je ajouter ?"  # i18n-source-hash:b05ebd00
@@ -4467,7 +4467,7 @@
 "next.ui.routes.personAncestry.view-anyway" = "Voir quand même"  # i18n-source-hash:bde1767c
 "next.ui.routes.personAncestry.y-dna-analysis-is-unavailable" = "L'analyse de l'ADN-Y n'est pas disponible."  # i18n-source-hash:a8dcf841
 "next.ui.routes.personPage.different-builds-use-different-genome-coordinates" = "Différentes constructions utilisent différentes coordonnées du génome. Remaniement cartographie les lectures originales à une autre référence."  # i18n-source-hash:e14a47d9
-"next.ui.routes.personPage.learn-about-reference-builds" = "Apprenez-en davantage sur les constructions de référence"  # i18n-source-hash:77b6422e
+"next.ui.routes.personPage.learn-about-reference-builds" = "Réalignement ou conversion de coordonnées (liftover)"  # i18n-source-hash:d8383096
 "next.ui.routes.personPage.the-dna-test-kit-can-still" = "· La trousse d'essai ADN peut encore être utilisée pour estimer les proportions."  # i18n-source-hash:7bef249d
 "next.ui.routes.personPage.the-new-alignment-will-be-available" = "Le nouvel alignement sera disponible après la fin de l'emploi et sa sortie sera vérifiée."  # i18n-source-hash:5ba5bd9e
 "next.ui.routes.personPage.view-realign-job" = "Afficher le travail de réalignement"  # i18n-source-hash:985014ac

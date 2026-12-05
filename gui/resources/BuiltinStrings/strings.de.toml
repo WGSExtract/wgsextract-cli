@@ -3612,7 +3612,7 @@
 "next.shell.updateFailed" = "Konnte nicht nach Updates suchen. Überprüfen Sie Ihre Netzwerkberechtigungen in den klassischen Einstellungen."  # i18n-source-hash:2bbce2f2
 "next.shell.useDifferentFile" = "Verwenden Sie eine andere Datei"  # i18n-source-hash:54a39f47
 "next.shell.variantCannotUse" = "Kann dieses VCF nicht verwenden"  # i18n-source-hash:6d96740e
-"next.shell.variantSourceHelp" = "Was ein VCF Ihnen sagen kann"  # i18n-source-hash:7acb600e
+"next.shell.variantSourceHelp" = "Warum ein fehlender VCF-Eintrag kein Referenzallel bestätigt"  # i18n-source-hash:7e89cfca
 "next.shell.viewIndexJob" = "View-Index-Auftrag"  # i18n-source-hash:5529fd98
 "next.shell.viewResult" = "Sichtergebnis"  # i18n-source-hash:a4a3e204
 "next.shell.whichFiles" = "Welche Dateien kann ich hinzufügen?"  # i18n-source-hash:b05ebd00
@@ -4467,7 +4467,7 @@
 "next.ui.routes.personAncestry.view-anyway" = "Siehe sowieso"  # i18n-source-hash:bde1767c
 "next.ui.routes.personAncestry.y-dna-analysis-is-unavailable" = "Die Y-DNA-Analyse ist nicht verfügbar."  # i18n-source-hash:a8dcf841
 "next.ui.routes.personPage.different-builds-use-different-genome-coordinates" = "Unterschiedliche Builds verwenden unterschiedliche Genomkoordinaten. Die Neuausrichtung bildet das Original mit einer anderen Referenz ab."  # i18n-source-hash:e14a47d9
-"next.ui.routes.personPage.learn-about-reference-builds" = "Erfahren Sie mehr über Referenz Builds"  # i18n-source-hash:77b6422e
+"next.ui.routes.personPage.learn-about-reference-builds" = "Neuausrichtung oder Koordinatenumrechnung (Liftover)"  # i18n-source-hash:d8383096
 "next.ui.routes.personPage.the-dna-test-kit-can-still" = "· Der DNA-Test-Kit kann immer noch verwendet werden, um Proportionen abzuschätzen."  # i18n-source-hash:7bef249d
 "next.ui.routes.personPage.the-new-alignment-will-be-available" = "Die neue Ausrichtung wird verfügbar sein, nachdem der Job beendet ist und seine Ausgabe überprüft wird."  # i18n-source-hash:5ba5bd9e
 "next.ui.routes.personPage.view-realign-job" = "View Realign Job"  # i18n-source-hash:985014ac
