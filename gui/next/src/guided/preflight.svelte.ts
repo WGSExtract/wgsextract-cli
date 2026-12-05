@@ -2,6 +2,7 @@ import { untrack } from "svelte";
 import { ApiError, estimate, type Estimate } from "../tools/api.ts";
 import { bytes } from "../jobs/format.ts";
 import type { Parameters } from "./operations.ts";
+import { dependencyRecheck } from "../settings/dependency-route.ts";
 
 type GuidedEstimate = Estimate & {
   wall_time_class?: "under_hour" | "one_to_four_hours" | "over_four_hours" | null;
@@ -16,6 +17,13 @@ type Check =
 export function usePreflight(getOp: () => string, getParams: () => Parameters | undefined) {
   let result = $state.raw<Check>();
   let revision = $state(0);
+  $effect(() => {
+    const recheck = () => {
+      revision += 1;
+    };
+    window.addEventListener(dependencyRecheck, recheck);
+    return () => window.removeEventListener(dependencyRecheck, recheck);
+  });
   const key = $derived(JSON.stringify([getOp(), getParams(), revision]));
   $effect(() => {
     const currentKey = key;

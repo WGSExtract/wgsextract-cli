@@ -30,7 +30,6 @@
   import TopBar from "./components/TopBar.svelte";
   import StateLoading from "./components/StateLoading.svelte";
   import StateNotice from "./components/StateNotice.svelte";
-  import ThemeControl from "./components/ThemeControl.svelte";
   import { activeWork } from "./jobs/rail.ts";
   import { genomeGroups, personHref } from "./routes/library/model.ts";
   import ToolsPage from "./tools/ToolsPage.svelte";
@@ -58,13 +57,14 @@
   import { learnHistory } from "./routes/learn/history.ts";
   import { text as learnText } from "./routes/learn/text.ts";
   import AboutDialog from "./AboutDialog.svelte";
-  import Desktop from "./settings/Desktop.svelte";
-  import Setup from "./settings/Setup.svelte";
-  import Tools from "./settings/Tools.svelte";
+  import SettingsPage from "./settings/SettingsPage.svelte";
+  import ServerRecovery from "./settings/ServerRecovery.svelte";
+  import { dependencyLocation, dependencyRecheck } from "./settings/dependency-route.ts";
+  import { useUpdates } from "./settings/updates.svelte.ts";
   import { desktop, desktopToken, type DesktopSettings, type Theme } from "./settings/api.ts";
   import { settingsText } from "./settings/strings.ts";
+  import { setSetupLabels } from "./settings/setup-labels.ts";
   import "./settings/utility.css";
-
   const installed = Boolean(desktopToken());
   const demo = import.meta.env.DEV && !installed;
   const libraryEdits = installed || (demo && __WGSE_LIBRARY_EDITS__);
@@ -74,7 +74,9 @@
   let themeWrite = Promise.resolve();
   let aboutOpen = $state(false);
   let systemDark = $state(systemTheme.matches);
-  let route = $state(location.hash.slice(1) || "library");
+  let fragment = $state(location.hash.slice(1) || "library");
+  const dependencySetup = $derived(installed ? dependencyLocation(fragment) : undefined);
+  const route = $derived(dependencySetup?.from ?? (dependencySetup ? "setup" : fragment));
   let learnTraversal = $state(false);
   let people: Person[] = $state([]);
   let unassigned: GenomeFile[] = $state([]);
@@ -96,7 +98,7 @@
   let loadState: "loading" | "error" | "unavailable" | "ready" = $state("loading");
   let desktopSettings = $state<DesktopSettings>();
   let desktopError = $state(false);
-  let updateError = $state(false);
+  const updates = useUpdates(installed, () => desktopSettings?.network);
   let main: HTMLElement;
   let libraryScroll = 0;
   let viewerEntry = $state.raw<ViewerEntry>();
@@ -130,7 +132,8 @@
   const guided = $derived(guidedRoute(route));
   const guidedPerson = $derived(people.find((person) => encodeURIComponent(person.id) === guided?.personId));
   const settings = $derived(["settings", "setup", "install"].includes(route));
-  const bareSetup = $derived(!viewerEntry && route === "setup");
+  const bareSetup = $derived(!viewerEntry && (route === "setup" || !!dependencySetup));
+  const serverFailed = $derived.by(() => installed && (loadState === "error" || loadState === "unavailable"));
   const canEdit = $derived.by(() => libraryEdits && loadState === "ready" && Boolean(version));
   const adding = $derived(libraryEdits && (route === "add" || route.startsWith("add/")));
   const initialPerson = $derived(people.find((person) => route === `add/${encodeURIComponent(person.id)}`)?.id);
@@ -469,6 +472,7 @@
     desktopError = false;
     try {
       desktopSettings = await desktop<DesktopSettings>("next/settings", {}, scope.signal);
+      setSetupLabels(desktopSettings.setupLabels);
       if (initial && !themeChosen && desktopSettings.colorTheme) theme = desktopSettings.colorTheme;
       if (initial && route === "library" && desktopSettings.network.consent === "pending") {
         location.replace("#setup");
@@ -480,6 +484,11 @@
 
   function patchDesktop(patch: Partial<DesktopSettings>) {
     if (desktopSettings) desktopSettings = { ...desktopSettings, ...patch };
+  }
+
+  function afterSetup(core: boolean) {
+    void load(false);
+    if (core) updates.retry();
   }
 
   let sexRefresh: ReturnType<typeof setTimeout> | undefined;
@@ -618,28 +627,19 @@
       fixes = undefined;
       learnTraversal = traversedLearnHash === location.hash;
       traversedLearnHash = undefined;
-      route = location.hash.slice(1) || "library";
+      const returning = dependencySetup?.from === location.hash.slice(1);
+      fragment = location.hash.slice(1) || "library";
       if (!learnLocation(route))
         void tick().then(() => {
           main.focus({ preventScroll: true });
           main.scrollTop = route === "library" ? libraryScroll : 0;
+          if (returning) window.dispatchEvent(new Event(dependencyRecheck));
         });
     };
-    route = location.hash.slice(1) || "library";
+    fragment = location.hash.slice(1) || "library";
     systemTheme.addEventListener("change", changeTheme);
     window.addEventListener("popstate", trackTraversal);
     window.addEventListener("hashchange", changeRoute);
-    const updateEvent = "wgsextract-gui-check-for-updates";
-    const checkForUpdates = () => {
-      const tauri = (window as Window & { __TAURI__?: { core: { invoke: (name: string) => Promise<unknown> } } })
-        .__TAURI__;
-      updateError = false;
-      // The shell validates the saved network consent before reaching the network.
-      void tauri?.core.invoke("gfc_update_check_from_menu").catch(() => {
-        updateError = true;
-      });
-    };
-    if (!demo) window.addEventListener(updateEvent, checkForUpdates);
     const aboutEvent = "wgsextract-gui-show-about";
     const showAbout = () => {
       aboutOpen = true;
@@ -656,17 +656,35 @@
       clearTimeout(sexRefresh);
       scope.abort();
       jobs.dispose();
+      updates.dispose();
       for (const stop of watchers.values()) stop();
       for (const stop of libraryJobWatchers.values()) stop();
       for (const stop of conversionWatchers.values()) stop();
       systemTheme.removeEventListener("change", changeTheme);
       window.removeEventListener("popstate", trackTraversal);
       window.removeEventListener("hashchange", changeRoute);
-      window.removeEventListener(updateEvent, checkForUpdates);
       window.removeEventListener(aboutEvent, showAbout);
     };
   });
 </script>
+
+{#snippet settingsPage(path: string, returnTo?: string)}
+  <SettingsPage
+    route={path}
+    {demo}
+    state={desktopSettings}
+    failed={desktopError}
+    retry={() => void loadDesktop()}
+    patch={patchDesktop}
+    {theme}
+    {saveTheme}
+    requested={dependencySetup?.tool}
+    {returnTo}
+    recovered={afterSetup}
+    canAdd={canEdit}
+    hasAlignment={files.some((file) => ["BAM", "CRAM"].includes(file.tag.toUpperCase()))}
+  />
+{/snippet}
 
 <a
   class="skip"
@@ -699,6 +717,11 @@
       access={viewerEntry ? "viewer" : access}
       batchProgress={batch.progress}
       onSameRoute={viewerEntry ? returnFromViewer : undefined}
+      version={updates.visible?.currentVersion || desktopSettings?.appVersion}
+      updateVersion={updates.visible?.availableVersion ?? undefined}
+      showAbout={() => {
+        aboutOpen = true;
+      }}
     />
     <TopBar
       {back}
@@ -723,8 +746,16 @@
         />
       </div>
     {/if}
-    <div class="page" data-width={pageWidth} hidden={!!viewerEntry}>
-      {#if updateError}<p role="alert">{text.updateFailed}</p>{/if}
+    {#if dependencySetup?.from}
+      <div class="page" data-width="narrow">
+        {@render settingsPage("setup", `#${dependencySetup.from}`)}
+      </div>
+    {/if}
+    <div class="page" data-width={pageWidth} hidden={!!viewerEntry || !!dependencySetup?.from}>
+      {#if updates.failed}<p role="alert">{text.updateFailed}</p>{/if}
+      {#if serverFailed && !settings && !learning && !access && (tools || guided || convert || references || jobsRoute)}
+        <ServerRecovery retry={() => void load()} />
+      {/if}
       {#if references}
         {#key examples}
           <References
@@ -836,43 +867,8 @@
               {historyRevision}
             />{/key}
         {/if}
-      {:else if route === "install"}
-        <Tools
-          {demo}
-          docsAllowed={!!desktopSettings &&
-            desktopSettings.network.consent !== "pending" &&
-            desktopSettings.network.mode !== "off"}
-        />
       {:else if settings}
-        {#if demo}
-          <h1>{route === "setup" ? settingsText.setup : text.settings}</h1>
-          <p>{settingsText.demo}</p>
-          {#if route === "settings"}
-            <section class="utility-section">
-              <h2>{settingsText.display}</h2>
-              <div class="sheet utility-pad"><ThemeControl {theme} change={saveTheme} /></div>
-            </section>
-          {/if}
-          <a href="#install">{settingsText.tools}</a>
-        {:else if desktopSettings}
-          {#if route === "setup"}
-            <Setup
-              settings={desktopSettings}
-              changed={patchDesktop}
-              canAdd={canEdit}
-              hasAlignment={files.some((file) => ["BAM", "CRAM"].includes(file.tag.toUpperCase()))}
-            />
-          {:else}
-            {#key JSON.stringify([desktopSettings.path, desktopSettings.target])}
-              <Desktop settings={desktopSettings} changed={patchDesktop} {theme} changeTheme={saveTheme} />
-            {/key}
-          {/if}
-        {:else if desktopError}
-          <p role="alert">{settingsText.loadError}</p>
-          <button type="button" onclick={() => loadDesktop()}>{text.retry}</button>
-        {:else}
-          <p role="status">{settingsText.loading}</p>
-        {/if}
+        {@render settingsPage(route)}
       {:else if adding && version}
         {#key route}
           <AddGenome
@@ -928,14 +924,14 @@
         {#if undoError}<p class="library-edit-error" role="alert">{undoError}</p>{/if}
         {#if loadState === "loading"}
           <StateLoading label={text.loading} />
+        {:else if serverFailed}
+          <ServerRecovery retry={() => void load()} />
         {:else if loadState === "unavailable"}
           <p>{text.installed}</p>
-          {#if !demo}<a class="primary classic" href="/classic/">{text.classic}</a>{/if}
         {:else if loadState === "error"}
           <StateNotice kind="failed" title={text.failed} announce="status">
             {#snippet actions()}
               <button type="button" class="job-button" onclick={() => load()}>{text.retry}</button>
-              {#if !demo}<a class="job-button" href="/classic/">{text.classic}</a>{/if}
             {/snippet}
           </StateNotice>
         {:else if route.startsWith("person/") && !selection}
@@ -1015,7 +1011,9 @@
   </main>
 </div>
 {#if aboutOpen}<AboutDialog
-    version={desktopSettings?.appVersion}
+    version={updates.visible?.currentVersion || desktopSettings?.appVersion}
+    update={updates.visible}
+    checkUpdate={updates.checkManual}
     close={() => {
       aboutOpen = false;
     }}

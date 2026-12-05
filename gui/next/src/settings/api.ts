@@ -35,6 +35,8 @@ export type DesktopSettings = {
   allowedRootLabels?: string[];
   rootsRestartRequired?: boolean;
   workspaceRevision?: string;
+  setupRevision?: number;
+  setupLabels?: Record<string, string>;
   appVersion?: string;
   hostName?: string;
   ui: "classic" | "next";
@@ -134,6 +136,9 @@ export type Tool = {
   canUninstall?: boolean;
   licenseAcceptanceRequired?: boolean;
   license?: { name: string; terms: string; url: string };
+  provenance?: { summary: string; source: string; organization: string; license: string };
+  environmentTools?: string[];
+  downloadSize?: string;
 };
 export type Inventory =
   | { status: "ok"; cliVersion?: string; tools: Tool[] }

@@ -1,3 +1,5 @@
+import { setupLabel as label } from "./setup-labels.ts";
+
 export const settingsText = {
   setup: "Welcome to WGS Extract",
   setupSub: "Review your folders, analysis tools and network choices before you start.",
@@ -71,14 +73,154 @@ export const settingsText = {
   toolVersionUnknown: "Version not reported",
   toolMissing: "Executable not found.",
   environmentLifecycle: "Environment lifecycle",
-  environmentHelp:
-    "Manage tools from your own terminal. An install or removal may affect a whole Pixi environment. Check again here after making changes.",
+  get environmentHelp() {
+    return label(
+      "environmentHelp",
+      "Only install tools you need. Removing a shared environment removes all the tools it provides."
+    );
+  },
   environmentEmpty: "The current check reported no optional environments with lifecycle actions.",
-  environmentInstall: "Install",
-  environmentUninstall: "Remove",
   reviewToolLicense: (name: string) => `Review license for ${name}`,
   readToolLicense: "Read the full license in your browser:",
-  installAfterAcceptance: "If you accept these terms, run:",
+  get coreRuntime() {
+    return label("coreRuntime", "Desktop runtime and core tools");
+  },
+  get setupDownload() {
+    return label(
+      "setupDownload",
+      "Setup may download Pixi and the locked CLI and starter reference data from GitHub, and packages from conda-forge, Bioconda and PyPI. Your genome files are not sent."
+    );
+  },
+  get setupAppleDownload() {
+    return label(
+      "setupAppleDownload",
+      "If Xcode Command Line Tools are missing, macOS asks you to install them from Apple."
+    );
+  },
+  get setupSteps() {
+    return label("setupSteps", "Installation steps");
+  },
+  setupStepStatus: (status: string) =>
+    status === "ok"
+      ? label("stepOk", "Complete")
+      : status === "warning"
+        ? label("stepWarning", "Warning")
+        : label("stepFailed", "Failed"),
+  get setupPlanError() {
+    return label("setupPlanError", "Couldn’t read the desktop setup steps.");
+  },
+  get runSetup() {
+    return label("runSetup", "Run Setup");
+  },
+  get rerunSetup() {
+    return label("rerunSetup", "Rerun Setup");
+  },
+  get cancelSetup() {
+    return label("cancelSetup", "Cancel Setup");
+  },
+  get setupCancelled() {
+    return label("setupCancelled", "Setup cancelled. Check installed tools before continuing.");
+  },
+  get setupDone() {
+    return label("setupDone", "Setup complete.");
+  },
+  get setupWarning() {
+    return label("setupWarning", "Setup completed with warnings. Review the progress log.");
+  },
+  get setupFailed() {
+    return label("setupFailed", "Setup didn’t finish. Review the progress log before trying again.");
+  },
+  get installRunning() {
+    return label("installRunning", "In progress…");
+  },
+  get installOffline() {
+    return label("installOffline", "To download, choose a Network mode other than Off.");
+  },
+  get acceptInstall() {
+    return label("acceptInstall", "Accept license and install");
+  },
+  get confirmInstall() {
+    return label("confirmInstall", "Download and install");
+  },
+  get confirmRemove() {
+    return label("confirmRemove", "Remove environment");
+  },
+  installTool: (name: string) => label("installTool", "Install %{name}", { name }),
+  removeTool: (name: string) => label("removeTool", "Remove %{name}", { name }),
+  removeIncludes: (tools: string) =>
+    label("removeIncludes", "This removes the WGS Extract-managed installation of: %{tools}.", { tools }),
+  toolDownload: (target: string, source: string) =>
+    label("toolDownload", "Downloads %{target} from %{source}. No genome files are sent.", { target, source }),
+  get toolFinished() {
+    return label("toolFinished", "Tool changes complete. Check the inventory below.");
+  },
+  get toolFailed() {
+    return label("toolFailed", "The tool change did not finish. Review the progress log.");
+  },
+  get toolCancelled() {
+    return label("toolCancelled", "Tool change cancelled. Check the inventory before trying again.");
+  },
+  get progressLog() {
+    return label("progressLog", "Installation log");
+  },
+  get copyLog() {
+    return label("copyLog", "Copy log");
+  },
+  get logCopied() {
+    return label("logCopied", "Log copied.");
+  },
+  get logCopyFailed() {
+    return label("logCopyFailed", "Couldn’t copy the log. You can select and copy its text.");
+  },
+  get returnToTask() {
+    return label("returnToTask", "Back to your task");
+  },
+  dependencySetup: (tool: string) => label("dependencySetup", "Set up %{tool}", { tool }),
+  get toolProvenance() {
+    return label("toolProvenance", "License and provenance");
+  },
+  get serverUnavailable() {
+    return label("serverUnavailable", "The local WGS Extract job server is unavailable");
+  },
+  get serverUnavailableHelp() {
+    return label(
+      "serverUnavailableHelp",
+      "Library and analysis jobs need a compatible local CLI runtime. Retry or open Setup to check the installation."
+    );
+  },
+  get serverLog() {
+    return label("serverLog", "View startup log");
+  },
+  get serverNoLog() {
+    return label("serverNoLog", "The desktop host has not reported a startup event.");
+  },
+  get serverEvents(): Record<string, string> {
+    return {
+      starting: label("starting", "Starting the local CLI job server."),
+      ready: label("ready", "The local CLI reported that it was ready."),
+      timed_out: label("timedOut", "The local CLI did not report readiness before the startup deadline."),
+      exited: label("exited", "The local CLI process exited. Check the runtime in Setup, then retry."),
+      refused: label("refused", "The local CLI refused to start. Check the runtime and workspace in Setup."),
+      incompatible: label(
+        "incompatible",
+        "This CLI is too old for the job server. Run Setup to install the bundled runtime."
+      ),
+      failed: label("failed", "The desktop host could not launch the local CLI. Check the runtime in Setup."),
+    };
+  },
+  updateAvailable: (version: string) => label("updateAvailable", "Update available: %{version}", { version }),
+  get updateCurrent() {
+    return label("updateCurrent", "You’re up to date.");
+  },
+  get updateOpenAbout() {
+    return label("updateOpenAbout", "Open About");
+  },
+  get updateCheck() {
+    return label("updateCheck", "Check for Updates…");
+  },
+  get updateNotes() {
+    return label("updateNotes", "Release notes");
+  },
   toolLicenseUnavailable:
     "The CLI did not report the license details. Use the CLI to check the license before installing.",
   optional: "Optional",

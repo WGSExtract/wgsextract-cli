@@ -1,39 +1,63 @@
 <script lang="ts">
   import { File } from "@lucide/svelte";
-  import { tick } from "svelte";
+  import { onDestroy, tick, untrack } from "svelte";
   import Logo from "../logo.svg";
   import { desktop, type DesktopSettings, type Inventory, type Network as NetworkChoice } from "./api.ts";
   import Network from "./Network.svelte";
   import WorkspaceMove from "./WorkspaceMove.svelte";
+  import CoreSetup from "./CoreSetup.svelte";
+  import Tools from "./Tools.svelte";
   import { settingsText as t } from "./strings.ts";
   let {
     settings,
     changed,
     canAdd,
     hasAlignment,
+    requested,
+    returnTo,
+    recovered,
   }: {
     settings: DesktopSettings;
     changed: (patch: Partial<DesktopSettings>) => void;
     canAdd: boolean;
     hasAlignment: boolean;
+    requested?: string;
+    returnTo?: string;
+    recovered: (core: boolean) => void;
   } = $props();
   let checking = $state(false);
   let inventory = $state<Inventory>();
   let continueLink = $state<HTMLAnchorElement>();
+  const scope = new AbortController();
+  let probe: AbortController | undefined;
+  $effect(() => {
+    if (requested || (settings.setupRevision !== undefined && settings.network.consent !== "pending")) {
+      if (!untrack(() => inventory)) untrack(() => void check());
+    }
+  });
+  onDestroy(() => scope.abort());
   async function applyNetwork(network: NetworkChoice) {
     changed({ network });
     await tick();
     continueLink?.focus();
   }
   async function check() {
+    probe?.abort();
+    const request = (probe = new AbortController());
+    const signal = AbortSignal.any([request.signal, scope.signal]);
     checking = true;
     try {
-      inventory = await desktop<Inventory>("next/tools", {}, undefined, settings.workspaceRevision);
+      const result = await desktop<Inventory>("next/tools", { diagnostics: true }, signal, settings.workspaceRevision);
+      if (!signal.aborted) inventory = result;
     } catch {
-      inventory = { status: "check_failed" };
+      if (!signal.aborted) inventory = { status: "check_failed" };
     } finally {
-      checking = false;
+      if (probe === request) checking = false;
     }
+  }
+  function refreshAfterSetup(core: boolean) {
+    recovered(core);
+    void check();
   }
   const mandatory = $derived(
     inventory?.status === "ok"
@@ -44,6 +68,7 @@
 </script>
 
 <div class="utility-page setup-page">
+  {#if returnTo}<a href={returnTo}>{t.returnToTask}</a>{/if}
   <div class="heading">
     <div class="setup-heading">
       <img src={Logo} alt="" width="44" height="44" />
@@ -68,6 +93,9 @@
     <li>
       <h2>{t.analysisTools}</h2>
       <p>{t.toolsHelp}</p>
+      {#if settings.setupRevision !== undefined && !requested}
+        <CoreSetup {settings} finished={() => refreshAfterSetup(true)} />
+      {/if}
       <div class="setup-tool-check utility-spread">
         <div>
           {#if checking}
@@ -91,6 +119,9 @@
             {inventory ? t.check : t.checkTools}
           </button>
         </div>
+        {#if inventory?.status === "ok"}
+          <Tools embedded provided={inventory} {settings} {requested} refresh={() => refreshAfterSetup(false)} />
+        {/if}
       </div>
     </li>
     <li>

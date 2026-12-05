@@ -10,7 +10,6 @@ import { findConfigEditorControl } from "../manifest-lookup.js";
 import { readNetworkSettings } from "../network-settings.js";
 import { changeAllowedRoots, readAllowedRoots } from "../next-allowed-roots.js";
 import { nextLocalPath, resolveNextLocalPath } from "../next-local-path.js";
-import { checkNextTools } from "../next-tool-check.js";
 import { configPath } from "../paths.js";
 import { requestObject } from "../request-bodies.js";
 import { realPathAllowingMissing } from "../settings-lock.js";
@@ -19,6 +18,7 @@ import { usersWorkspaceFor } from "../users-workspace.js";
 import { preferredLocales } from "./bundle.js";
 import type { PostRoutes, RequestHandlerContext, RequestRoute } from "./context.js";
 import { jsonRoute } from "./json.js";
+import { nextToolInventory } from "./next-setup.js";
 import { withCurrentWorkspace } from "./workspace.js";
 
 const retentionSettings = [
@@ -119,7 +119,7 @@ export function nextSettingsRoutes(context: RequestHandlerContext): PostRoutes {
             const config = await loadConfigAtPath(controlFor(path), target, storageTable);
             const roots = workspaceRoots();
             const space = await statfs(roots.users).catch(() => undefined);
-            const labels = context.jobServer && (await context.localizedBundleLoader.load(
+            const labels = (await context.localizedBundleLoader.load(
                 context.defaultLocale, preferredLocales(request.headers["accept-language"]),
             )).labels;
             return {
@@ -131,12 +131,14 @@ export function nextSettingsRoutes(context: RequestHandlerContext): PostRoutes {
                 workspaceLabel: nextLocalPath(roots.users),
                 workspaceFreeBytes: space && space.bsize * space.bavail,
                 bundleWorkspace: roots.bundle,
-                workingCopyLabels: labels ? labels.workingCopyStrings : undefined,
+                workingCopyLabels: labels?.workingCopyStrings,
+                setupLabels: labels?.nextSetupStrings,
                 ...(context.jobServer && usesWorkspaceConfig(path) ? {
                     ...folderPermissions(await readAllowedRoots(target), context.jobServer),
                     jobHistoryLabels: labels ? labels.jobHistoryStrings : undefined,
                 } : {}),
                 workspaceRevision: context.workspaceMoveRevision,
+                setupRevision: context.setupRevision ?? 0,
                 appVersion: context.appVersion,
                 hostName: hostname(),
                 ui: await savedAppUI(),
@@ -171,7 +173,7 @@ export function nextSettingsRoutes(context: RequestHandlerContext): PostRoutes {
         })),
         "/api/next/tools": jsonRoute(context, async (body) => {
             settingsControl();
-            return checkNextTools(context.jobServer, body.diagnostics === true);
+            return nextToolInventory(context, body.diagnostics === true);
         }),
     };
 }

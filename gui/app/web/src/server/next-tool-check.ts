@@ -10,6 +10,7 @@ type Tool = {
     name: string; group: "mandatory" | "optional"; status: ToolStatus; version?: string;
     location?: string; note?: string; environment?: string; canInstall?: boolean; canUninstall?: boolean;
     licenseAcceptanceRequired?: boolean; license?: ToolLicense;
+    environmentTools?: string[]; downloadSize?: string;
 };
 
 function record(value: unknown): Record<string, unknown> {
@@ -49,8 +50,11 @@ function tool(value: unknown, diagnostics: boolean, fallback?: Tool["group"]): T
     const note = typeof row.note === "string" ? row.note : undefined;
     const environment = typeof row.environment === "string" && /^[\w-]+$/.test(row.environment) ? row.environment : undefined;
     const license = toolLicense(row.license);
+    const environmentTools = Array.isArray(row.environment_tools) ? row.environment_tools.flatMap((value) => name(value) ?? []) : undefined;
+    const downloadSize = typeof row.download_size === "string" ? row.download_size : undefined;
     return [{
         ...base, ...(location && { location }), ...(note && { note }), ...(environment && { environment }),
+        ...(environmentTools?.length && { environmentTools }), ...(downloadSize && { downloadSize }),
         canInstall: row.can_install === true, canUninstall: row.can_uninstall === true,
         ...(row.license_acceptance_required === true && { licenseAcceptanceRequired: true }), ...(license && { license }),
     }];
@@ -59,10 +63,10 @@ function tool(value: unknown, diagnostics: boolean, fallback?: Tool["group"]): T
 export async function checkNextTools(server: JobServer | undefined, diagnostics = false) {
     const address = await server?.address().catch(() => undefined);
     if (!address) return { status: "runtime_unavailable" } as const;
-    const started = await startJob(address, address.clientJobIDs ? randomUUID() : null, "deps/list", { network: "off" });
-    if (started.kind !== "accepted") return { status: "check_rejected" } as const;
     const signal = AbortSignal.timeout(45_000);
     try {
+        const started = await startJob(address, address.clientJobIDs ? randomUUID() : null, "deps/list", { network: "off" });
+        if (started.kind !== "accepted") return { status: "check_rejected" } as const;
         await followJob(address, started.job.id, () => {}, signal);
         const job = await getJob(address, started.job.id, signal);
         const result = record(job.result);

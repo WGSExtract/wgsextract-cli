@@ -348,13 +348,21 @@ const TOOL_PROVENANCE = {
     },
 };
 
-function toolTooltip(tool) {
-    const meta = TOOL_PROVENANCE[tool.name] ?? {
+function toolProvenance(tool) {
+    return (Object.hasOwn(TOOL_PROVENANCE, tool.name) ? TOOL_PROVENANCE[tool.name] : undefined) ?? {
         summary: `External bioinformatics tool (${tool.group ?? "optional"}).`,
         source: "https://github.com/WGSExtract/wgsextract-cli",
         organization: "External / Bioconda package",
         license: "See the upstream package documentation for license terms.",
     };
+}
+
+export function provenance(toolNames) {
+    return { tools: Object.fromEntries(toolNames.map((name) => [name, toolProvenance({ name })])) };
+}
+
+function toolTooltip(tool) {
+    const meta = toolProvenance(tool);
     const extras = [];
     if (tool.path) extras.push(["Installed path", tool.path]);
     return formatProvenanceTooltip({ ...meta, extras });
