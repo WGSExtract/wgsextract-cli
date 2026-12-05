@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { message } from "../locale.ts";
   import { onMount, tick, untrack } from "svelte";
   import Status from "../components/Status.svelte";
   import DownloadConsent from "../jobs/DownloadConsent.svelte";
@@ -637,8 +638,8 @@
                             {t.countNs(name)}
                           </button>
                           <select aria-label={t.aligner(name)} bind:value={aligners[file]}>
-                            <option value="bwa">bwa</option>
-                            <option value="bwa-mem2">bwa-mem2</option>
+                            <option value="bwa">{message("next.ui.references.references.bwa")}</option>
+                            <option value="bwa-mem2">{message("next.ui.references.references.bwa-mem2")}</option>
                           </select>
                           <button
                             class="utility-button"

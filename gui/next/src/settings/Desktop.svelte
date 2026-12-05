@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { message } from "../locale.ts";
   import { bytesPerMiB, desktop, type DesktopSettings, type Theme } from "./api.ts";
   import ThemeControl from "../components/ThemeControl.svelte";
   import JobHistory from "./JobHistory.svelte";
@@ -302,7 +303,7 @@
   {#if settings.appVersion || settings.hostName}
     <section class="utility-section" aria-labelledby="settings-about">
       <h2 id="settings-about">{t.about}</h2>
-      {#if settings.appVersion}<p>WGS Extract {settings.appVersion}</p>{/if}
+      {#if settings.appVersion}<p>{message("next.ui.settings.desktop.wgs-extract")} {settings.appVersion}</p>{/if}
       {#if settings.hostName}
         <details>
           <summary>{t.computerName}</summary>

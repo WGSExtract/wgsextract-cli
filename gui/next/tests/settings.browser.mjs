@@ -54,6 +54,7 @@ test("the German interface language applies live at 1024px and shares Classic's 
   await page.goto(`${url}/next/#settings`);
   await page.getByRole("combobox", { name: "Language" }).selectOption("de");
   await page.getByRole("heading", { name: "Einstellungen", exact: true }).waitFor();
+  await page.getByRole("heading", { name: "Anzeige", exact: true }).waitFor();
   await page.getByRole("link", { name: "Bibliothek", exact: true }).waitFor();
   await page.getByRole("link", { name: "Aufträge", exact: true }).waitFor();
   assert.equal(await page.locator("html").getAttribute("lang"), "de");
@@ -68,6 +69,10 @@ test("the German interface language applies live at 1024px and shares Classic's 
   await page.getByRole("heading", { name: "Aufträge", exact: true }).waitFor();
   await page.getByText("Das Schließen eines Protokolls stoppt den Auftrag nicht.").waitFor();
   assert.equal(await page.getByText("Closing a log doesn’t stop its job.").count(), 0);
+  await assertMainFits(page);
+  await page.getByRole("link", { name: "Referenzdaten", exact: true }).click();
+  await page.getByRole("heading", { name: "Referenzdaten", exact: true }).waitFor();
+  assert.equal(await page.getByRole("heading", { name: "Reference data", exact: true }).count(), 0);
   await assertMainFits(page);
   await page.getByRole("link", { name: "Einstellungen", exact: true }).click();
   await page.reload();

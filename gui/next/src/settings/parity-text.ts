@@ -1,55 +1,148 @@
+import { message } from "../locale.ts";
 import type { StoragePlacement } from "./folders.ts";
 
 const fallback = {
-  output_directory: "Outputs",
-  temp_directory: "Temporary work",
-  mygenomes_library: "My Genomes library",
-  reference_library: "Reference Data library",
-  reference_genome_library: "Reference Genome library",
-  log_dir: "Log directory",
-  choose: "Choose folder…",
-  chooseNamed: "Choose folder for %{folder}",
-  folderDefault: "Default location",
-  useDefault: "Use default",
-  changeFolder: "Change %{folder}?",
-  folderDecision: "Move the existing contents, or leave them where they are and only change the setting.",
-  sameVolume: "Moves on the same volume use a rename. Moves to another volume require enough free space for a copy.",
-  moveContents: "Move contents",
-  changeOnly: "Change setting only",
-  resetHelp: "Existing files stay where they are.",
-  movingFolder: "Moving folder…",
-  folderSaved: "Folder saved. Restart WGS Extract to apply it to the running CLI.",
-  folderSaveError: "Couldn’t save the folder. Reload Settings and try again.",
-  cloudWarning: "This folder appears to be cloud-synced. Files here may be uploaded by your sync provider.",
-  networkWarning: "This folder appears to be on a network filesystem. Use a local drive for faster access.",
-  placementUnavailable: "Storage warnings are unavailable until the CLI runtime is ready.",
-  checkUsage: "Check disk use",
-  refreshUsage: "Refresh disk use",
-  checkingUsage: "Measuring folder sizes…",
-  usageUnavailable: "Couldn’t measure folder sizes. Try again.",
-  used: "%{size} used",
-  atomic: "Write outputs atomically",
-  atomicHelp: "Write to temporary files first, then publish completed outputs.",
-  reportHelp:
-    "Build a local report with run diagnostics and selected log lines. Review the redacted text before sharing.",
-  reportSource: "Include diagnostics from",
-  reportLatest: "Latest run",
-  reportFailed: "Last failed run",
-  reportTitle: "Issue title (optional)",
-  reportDescription: "What happened? (optional)",
-  reportOptions: "Report options",
-  reportLogLines: "Log lines to include",
-  reportLinkLimit: "Maximum link length",
-  reportBusy: "Preparing redacted report…",
-  reportUnavailable: "Couldn’t prepare a redacted report. Check the CLI setup and try again.",
-  reportShortened: "This preview was shortened to fit in the GitHub link.",
-  reportOpen: "Open a prefilled GitHub issue",
-  reportConsent: "Send this draft to GitHub?",
-  reportConsentHelp:
-    "Opening the draft sends the title and report shown above to GitHub in your browser. Nothing is submitted automatically. Check the preview for private information before continuing.",
-  reportConfirm: "Open draft on GitHub",
-  reportOpened: "The draft opened in your browser. Review it there before submitting.",
-  reportOpenError: "Couldn’t open the draft. Check Network settings or refresh the preview and try again.",
+  get output_directory() {
+    return message("next.storage.output_directory");
+  },
+  get temp_directory() {
+    return message("next.storage.temp_directory");
+  },
+  get mygenomes_library() {
+    return message("next.storage.mygenomes_library");
+  },
+  get reference_library() {
+    return message("next.storage.reference_library");
+  },
+  get reference_genome_library() {
+    return message("next.storage.reference_genome_library");
+  },
+  get log_dir() {
+    return message("next.storage.log_dir");
+  },
+  get choose() {
+    return message("next.storage.choose");
+  },
+  get chooseNamed() {
+    return message("next.storage.chooseNamed");
+  },
+  get folderDefault() {
+    return message("next.storage.folderDefault");
+  },
+  get useDefault() {
+    return message("next.storage.useDefault");
+  },
+  get changeFolder() {
+    return message("next.storage.changeFolder");
+  },
+  get folderDecision() {
+    return message("next.storage.folderDecision");
+  },
+  get sameVolume() {
+    return message("next.storage.sameVolume");
+  },
+  get moveContents() {
+    return message("next.storage.moveContents");
+  },
+  get changeOnly() {
+    return message("next.storage.changeOnly");
+  },
+  get resetHelp() {
+    return message("next.storage.resetHelp");
+  },
+  get movingFolder() {
+    return message("next.storage.movingFolder");
+  },
+  get folderSaved() {
+    return message("next.storage.folderSaved");
+  },
+  get folderSaveError() {
+    return message("next.storage.folderSaveError");
+  },
+  get cloudWarning() {
+    return message("next.storage.cloudWarning");
+  },
+  get networkWarning() {
+    return message("next.storage.networkWarning");
+  },
+  get placementUnavailable() {
+    return message("next.storage.placementUnavailable");
+  },
+  get checkUsage() {
+    return message("next.storage.checkUsage");
+  },
+  get refreshUsage() {
+    return message("next.storage.refreshUsage");
+  },
+  get checkingUsage() {
+    return message("next.storage.checkingUsage");
+  },
+  get usageUnavailable() {
+    return message("next.storage.usageUnavailable");
+  },
+  get used() {
+    return message("next.storage.used");
+  },
+  get atomic() {
+    return message("next.storage.atomic");
+  },
+  get atomicHelp() {
+    return message("next.storage.atomicHelp");
+  },
+  get reportHelp() {
+    return message("next.storage.reportHelp");
+  },
+  get reportSource() {
+    return message("next.storage.reportSource");
+  },
+  get reportLatest() {
+    return message("next.storage.reportLatest");
+  },
+  get reportFailed() {
+    return message("next.storage.reportFailed");
+  },
+  get reportTitle() {
+    return message("next.storage.reportTitle");
+  },
+  get reportDescription() {
+    return message("next.storage.reportDescription");
+  },
+  get reportOptions() {
+    return message("next.storage.reportOptions");
+  },
+  get reportLogLines() {
+    return message("next.storage.reportLogLines");
+  },
+  get reportLinkLimit() {
+    return message("next.storage.reportLinkLimit");
+  },
+  get reportBusy() {
+    return message("next.storage.reportBusy");
+  },
+  get reportUnavailable() {
+    return message("next.storage.reportUnavailable");
+  },
+  get reportShortened() {
+    return message("next.storage.reportShortened");
+  },
+  get reportOpen() {
+    return message("next.storage.reportOpen");
+  },
+  get reportConsent() {
+    return message("next.storage.reportConsent");
+  },
+  get reportConsentHelp() {
+    return message("next.storage.reportConsentHelp");
+  },
+  get reportConfirm() {
+    return message("next.storage.reportConfirm");
+  },
+  get reportOpened() {
+    return message("next.storage.reportOpened");
+  },
+  get reportOpenError() {
+    return message("next.storage.reportOpenError");
+  },
 };
 
 export function parityText(labels?: Record<string, string>) {

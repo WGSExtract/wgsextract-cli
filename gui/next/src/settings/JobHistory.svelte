@@ -1,5 +1,6 @@
 <script lang="ts">
   import { desktopFetch } from "../desktop-api.ts";
+  import { activeLocale, formatNumber } from "../locale.ts";
   import { bytesPerMiB } from "./api.ts";
 
   let {
@@ -49,9 +50,9 @@
 
   const usageText = $derived(
     usage
-      ? (usage.jobs === 1 ? labels.usageOne : labels.usageMany)
-          .replace("%{count}", usage.jobs.toLocaleString())
-          .replace("%{size}", (usage.bytes / bytesPerMiB).toLocaleString(undefined, { maximumFractionDigits: 2 }))
+      ? (new Intl.PluralRules(activeLocale()).select(usage.jobs) === "one" ? labels.usageOne : labels.usageMany)
+          .replace("%{count}", formatNumber(usage.jobs))
+          .replace("%{size}", formatNumber(usage.bytes / bytesPerMiB, { maximumFractionDigits: 2 }))
       : checking
         ? labels.loading
         : labels.unavailable
