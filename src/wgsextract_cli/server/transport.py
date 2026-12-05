@@ -538,6 +538,8 @@ class JobDetail(JobDetailRequired, total=False):
     queue: JobQueue
     origin: JobOrigin
     failure: FailureAdvice
+    review_download: Literal[True]
+    analysis_key: str
 
 
 class DetailedJobs(TypedDict):
@@ -569,6 +571,7 @@ class Job(JobRequired, total=False):
     queue: JobQueue
     origin: JobOrigin
     failure: FailureAdvice
+    review_download: Literal[True]
 
 
 class VariantPageRequired(TypedDict):

@@ -570,6 +570,7 @@ test("#1992: public download resume needs fresh consent under current desktop se
       url.searchParams.get("download") === "1" && url.searchParams.get("plan") === plan.plan;
     response.writeHead(accepted ? 202 : 500, { "content-type": "application/json" }).end('{"id":"resumed"}');
   });
+
   address.offlineJobRerun = address.guardedJobRerun = true;
   const rerun = (approval) => apiFetch(baseURL, "/v1/jobs/download/rerun", { body: { resume: true, approval } });
   const settings = async (mode) => {
@@ -611,6 +612,42 @@ test("#1992: public download resume needs fresh consent under current desktop se
   assert.equal((await rerun(consent.approval)).status, 202);
   assert.equal((await rerun(consent.approval)).status, 409);
   assert.equal(submissions, 1, "Approval is single-use");
+});
+
+test("#2009: reviewing an analysis download needs a fresh, job-specific approval", async (t) => {
+  const plan = {
+    kind: "public-download", plan: "a".repeat(64), origins: ["https://public.example"],
+    files: ["PGS000297.json"], folders: ["/fixtures/catalog"],
+  };
+  const posts = [];
+  const { baseURL, address } = await bridgeServer(t, (request, response) => {
+    const url = new URL(request.url, "http://localhost");
+    if (request.method === "GET") {
+      response.writeHead(200, { "content-type": "application/json" })
+        .end(JSON.stringify(url.searchParams.get("download") === "1" ? plan : { kind: "offline" }));
+      return;
+    }
+    posts.push(url.searchParams);
+    response.writeHead(202, { "content-type": "application/json" }).end('{"id":"retry"}');
+  });
+  address.offlineJobRerun = address.guardedJobRerun = true;
+  await mkdir(path.dirname(appSettingsPath()), { recursive: true });
+  await writeFile(appSettingsPath(), JSON.stringify({ networkConsent: "accepted", networkMode: "full" }));
+  const retry = (id, approval) => apiFetch(baseURL, `/v1/jobs/${id}/rerun`, {
+    body: { resume: false, review: true, approval },
+  });
+  const review = await retry("pgs");
+  assert.equal(review.status, 409);
+  const { consent } = await review.json();
+  assert.deepEqual(consent.origins, plan.origins);
+  assert.equal((await retry("other", consent.approval)).status, 409);
+  assert.equal(posts.length, 0);
+  const fresh = (await (await retry("pgs")).json()).consent;
+  assert.equal((await retry("pgs", fresh.approval)).status, 202);
+  assert.equal(posts.length, 1);
+  assert.equal(posts[0].get("download"), "1");
+  assert.equal(posts[0].get("resume"), null);
+  assert.equal(posts[0].get("plan"), plan.plan);
 });
 
 test("#1992: desktop Next authenticates catalog and job routes and refuses other writes", async (t) => {

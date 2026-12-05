@@ -1,5 +1,6 @@
 <script lang="ts">
   import { onMount } from "svelte";
+  import { message } from "../locale.ts";
   import { referenceSize, referenceText as t } from "../references/strings.ts";
   import type { DownloadConsent } from "./consent.ts";
   import { jobsText as text } from "./text.ts";
@@ -8,14 +9,16 @@
     consent,
     dismiss,
     accept,
-    title = text.downloadTitle,
-    acceptLabel = text.allowDownload,
+    analysis = false,
+    title = analysis ? message("next.jobs.reviewDownloadRetry") : text.downloadTitle,
+    acceptLabel = analysis ? message("next.jobs.allowAnalysisDownload") : text.allowDownload,
     note,
     busy = false,
   }: {
     consent: DownloadConsent;
     dismiss: () => void;
     accept: (approval: string) => void;
+    analysis?: boolean;
     title?: string;
     acceptLabel?: string;
     note?: string;
@@ -40,7 +43,7 @@
   }}
 >
   <h2 id="job-download-title">{title}</h2>
-  <p id="job-download-copy">{text.downloadDisclosure}</p>
+  <p id="job-download-copy">{analysis ? message("next.jobs.analysisDownloadDisclosure") : text.downloadDisclosure}</p>
   <dl>
     <dt>{text.downloadHosts}</dt>
     {#each consent.origins as origin (origin)}<dd>{origin}</dd>{/each}

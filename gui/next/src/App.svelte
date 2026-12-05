@@ -202,7 +202,7 @@
   const jobId = $derived(/^jobs\/([A-Za-z0-9-]+)$/.exec(route)?.[1]);
   const statesRoute = $derived(route === "states");
   const jobsRoute = $derived(route === "jobs" || jobId !== undefined || statesRoute);
-  const jobsApi = createJobsApi(demo, localToken);
+  const jobsApi = createJobsApi(demo, desktopToken);
   const jobs = createJobsStore(jobsApi);
   const batch = createBatchRun(
     () => jobs.jobs,
@@ -263,7 +263,7 @@
   );
 
   const historyRevision = $derived(resultRevision(jobs.snapshot));
-  const rail = $derived(activeWork(jobs.disconnected ? [] : jobs.jobs.values(), people, files));
+  const rail = $derived(activeWork(jobs.disconnected ? [] : jobs.jobs.values(), people, files, jobs.dismissed));
   const pageWidth = $derived(
     viewerEntry || access === "viewer"
       ? "wide"
@@ -380,14 +380,6 @@
     );
   }
 
-  function localToken() {
-    return (
-      (window as Window & { __GFC_API_TOKEN__?: string }).__GFC_API_TOKEN__ ??
-      document.querySelector<HTMLMetaElement>('meta[name="gfc-api-token"]')?.content ??
-      ""
-    );
-  }
-
   function readTheme(): Theme {
     try {
       const saved = localStorage.getItem("wgse-next-theme");
@@ -461,6 +453,7 @@
     try {
       desktopSettings = await desktop<DesktopSettings>("next/settings", {}, scope.signal);
       setSetupLabels(desktopSettings.setupLabels);
+      jobs.restoreDismissals(desktopSettings.dismissedJobIDs);
       if (initial && !themeChosen && desktopSettings.colorTheme) theme = desktopSettings.colorTheme;
       if (initial && route === "library" && desktopSettings.network.consent === "pending") {
         location.replace("#setup");

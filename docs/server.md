@@ -849,9 +849,10 @@ curl -H "Authorization: ******" \
   folders before starting and rejects queued or running jobs with
   `active_job`. `resume=1` is available only for interrupted workflows that
   support step resume; it clears the saved restart and forced-step options.
-  Other requests retain their saved parameters and can still reuse steps under
-  those parameters. `offline=1` sets the new job's network mode to `off`,
-  without altering the original parameters or server settings. Desktop
+  Other requests retain their analysis parameters and can still reuse steps
+  under those parameters. Analysis reruns start offline unless the caller
+  explicitly approves a fresh, scoped download plan. No saved network mode,
+  download flag, or large-transfer approval is reused. Desktop
   clients can check for `"offline_job_rerun": true` in HTTP discovery and
   `--ready-json` before sending offline reruns. Rerun lineage is kept beside
   the job record so older versions still read both attempts if you roll back.
@@ -902,6 +903,12 @@ curl -H "Authorization: ******" \
   `plan` ID and the current `network=low` or `network=full` to the explicit
   download-resume request. The server rejects a changed plan and restricts
   the worker to public reads at the disclosed origins, including redirects.
+  For failed or interrupted Polygenic scores or Ancestry analyses, use
+  `GET /v1/jobs/{id}/rerun?download=1` to review the possible catalog and
+  reference downloads. After fresh consent, submit `download=1` with the
+  current `network` and plan ID, without `resume=1`. This starts the saved
+  analysis again; it does not promise to resume partial downloads. Other
+  analyses may require installing the reference data separately.
   The caller still enforces consent and supplies `allow_large_download=1`
   when approved in Low mode; a plan ID is not a credential.
 - **Isolation.** Each job runs the API function in its own worker process.

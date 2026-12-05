@@ -1864,10 +1864,12 @@
 "next.jobs.actionUnavailable" = "O servidor de trabalho estava indisponível e não recebeu o pedido. Tente novamente quando estiver disponível."  # i18n-source-hash:91d83d22
 "next.jobs.activeCount.one" = "Trabalho %{count} em execução ou em fila de espera"  # i18n-source-hash:60f00fd3
 "next.jobs.activeCount.other" = "Trabalhos %{count} em execução ou em fila de espera"  # i18n-source-hash:9099f933
+"next.jobs.allowAnalysisDownload" = "Permitir o download e executar novamente"  # i18n-source-hash:9d2b5b95
 "next.jobs.allowDownload" = "Permitir e retomar"  # i18n-source-hash:5fab0716
 "next.jobs.allowRerun" = "Não apareceu nenhum novo trabalho — permitir repetir"  # i18n-source-hash:b0849011
 "next.jobs.allowRerunHelp" = "Isto só desbloqueia os controlos. Poderá ainda aparecer um pedido atrasado no Jobs."  # i18n-source-hash:3b40fccc
 "next.jobs.alternate" = "Escolha outra pasta de saída"  # i18n-source-hash:f9a0e81d
+"next.jobs.analysisDownloadDisclosure" = "Esta execução pode solicitar os arquivos públicos listados usando o proxy configurado. Nenhuma amostra ou resultado será enviado."  # i18n-source-hash:0d0846e7
 "next.jobs.attention" = "Requer atenção"  # i18n-source-hash:0d9d0df1
 "next.jobs.batchMember" = "Tarefa em lote"  # i18n-source-hash:d27e7be9
 "next.jobs.cancel" = "Cancelar"  # i18n-source-hash:77dfd213
@@ -1880,6 +1882,10 @@
 "next.jobs.copyLog" = "Copiar o registo visível"  # i18n-source-hash:584a9fb7
 "next.jobs.countInRail" = "%{count} ativo"  # i18n-source-hash:15362f4e
 "next.jobs.disconnected" = "Perdeu a ligação ao servidor"  # i18n-source-hash:9badcd1a
+"next.jobs.dismissAttention" = "Dispensar dos itens que precisam de atenção"  # i18n-source-hash:19f6970d
+"next.jobs.dismissFailed" = "Não foi possível salvar a dispensa."  # i18n-source-hash:17f7ca07
+"next.jobs.dismissed" = "Dispensado"  # i18n-source-hash:e8db5f45
+"next.jobs.dismissedNotice" = "Movido para o histórico."  # i18n-source-hash:f402b143
 "next.jobs.downloadBlocked" = "As configurações atuais da sua rede bloqueiam esta transferência. Revise- as antes de tentar de novo."  # i18n-source-hash:20dd4543
 "next.jobs.downloadDisclosure" = "O WGS Extract solicitará arquivos públicos dos servidores abaixo, usando seu proxy de rede se configurado. Ele não enviará suas amostras ou resultados. Um download parcial correspondente é reutilizado."  # i18n-source-hash:4494f58e
 "next.jobs.downloadFiles" = "Arquivos públicos (%{count})"  # i18n-source-hash:e5e1cd9b
@@ -1964,12 +1970,13 @@
 "next.jobs.origin.automatic" = "Iniciado automaticamente"  # i18n-source-hash:26a2b8ef
 "next.jobs.origin.batch" = "Da preparação de um lote"  # i18n-source-hash:3642e73c
 "next.jobs.origin.batchPosition" = "Preparação de um lote (%{position} de %{total})"  # i18n-source-hash:72ba4fd3
+"next.jobs.origin.earlierRun" = "Nova execução de uma tarefa anterior"  # i18n-source-hash:4c2acc45
 "next.jobs.origin.guided" = "De um fluxo guiado"  # i18n-source-hash:6ef77452
 "next.jobs.origin.library" = "Da biblioteca"  # i18n-source-hash:ac6ac474
 "next.jobs.origin.namedPerson" = "Da página de %{person}"  # i18n-source-hash:23789677
 "next.jobs.origin.person" = "Da página de uma pessoa"  # i18n-source-hash:66faece5
 "next.jobs.origin.references" = "Dos dados de referência"  # i18n-source-hash:3a09dc20
-"next.jobs.origin.rerun" = "Nova execução de %{id}"  # i18n-source-hash:0606d721
+"next.jobs.origin.rerun" = "Nova execução da tarefa das %{time}"  # i18n-source-hash:32e84724
 "next.jobs.origin.tools" = "De Todas as ferramentas"  # i18n-source-hash:a76512f2
 "next.jobs.outcome" = "Como foi?"  # i18n-source-hash:a517e5b7
 "next.jobs.outputCount.one" = "Saída do %{count}"  # i18n-source-hash:4b4c576d
@@ -1998,6 +2005,7 @@
 "next.jobs.rerunAccepted" = "Repetição aceita. Esperando que o novo trabalho apareça em Jobs."  # i18n-source-hash:2fd8a31f
 "next.jobs.rerunSending" = "Enviando reprise..."  # i18n-source-hash:e64e19b7
 "next.jobs.rerunWaiting" = "À espera de uma lista de novos trabalhos antes de permitir a repetição."  # i18n-source-hash:badf944b
+"next.jobs.resolved" = "Resolvido"  # i18n-source-hash:d999aeb0
 "next.jobs.result" = "Resultado"  # i18n-source-hash:5faa59d4
 "next.jobs.resultError" = "Não podia carregar este trabalho."  # i18n-source-hash:cad6bbd1
 "next.jobs.resultMissing" = "Este trabalho não foi encontrado."  # i18n-source-hash:216d52ba
@@ -2005,6 +2013,8 @@
 "next.jobs.resumeDownload" = "Continuar a transferência..."  # i18n-source-hash:6ec53551
 "next.jobs.resumeHelp" = "O servidor reutiliza as etapas cujas entradas e saídas ainda correspondem."  # i18n-source-hash:e889c469
 "next.jobs.retry" = "Tentar novamente"  # i18n-source-hash:042c862e
+"next.jobs.retryAfterDownload" = "Executar novamente offline após instalar os dados"  # i18n-source-hash:cc2ab148
+"next.jobs.reviewDownloadRetry" = "Revisar o download e executar novamente"  # i18n-source-hash:f779ae51
 "next.jobs.running" = "Executando"  # i18n-source-hash:73989d9c
 "next.jobs.runningTool" = "Executando %{tool}"  # i18n-source-hash:b22a5ceb
 "next.jobs.staleAt" = "O estado da tarefa é desconhecido durante a reconexão. Última atualização: %{time}."  # i18n-source-hash:c0b45429

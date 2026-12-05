@@ -51,6 +51,8 @@ DISCLAIMER = (
 )
 # The PGS Catalog's licence for a score whose authors set no terms of their own.
 CATALOG_DEFAULT_LICENSE = "PGS obtained from the Catalog should be cited appropriately"
+CATALOG_ORIGIN = "https://www.pgscatalog.org"
+WEIGHTS_ROOT = "https://ftp.ebi.ac.uk/pub/databases/spot/pgs/scores"
 # An authors' licence that is CC BY 4.0 alone, however it is spelled, only
 # asks for attribution (the citation `score pgs` reports), so it restricts no
 # use. Licences with NC, ND or SA terms, or any further text, don't match.
@@ -107,13 +109,11 @@ def catalog_file(pgs_id: str, build: str, folder: Path) -> Path:
     refresh = current().allow_downloads is True
     if refresh or not metadata.is_file():
         require_download(f"PGS Catalog metadata for {pgs_id}")
-        _download(
-            f"https://www.pgscatalog.org/rest/score/{pgs_id}/", metadata, large=False
-        )
+        _download(f"{CATALOG_ORIGIN}/rest/score/{pgs_id}/", metadata, large=False)
     try:
         info = json.loads(metadata.read_text(encoding="utf-8"))
         url = info["ftp_harmonized_scoring_files"][build]["positions"]
-        expected = f"https://ftp.ebi.ac.uk/pub/databases/spot/pgs/scores/{pgs_id}/"
+        expected = f"{WEIGHTS_ROOT}/{pgs_id}/"
         if not isinstance(url, str) or not url.startswith(expected):
             raise ValueError("unexpected scoring-file host")
     except (ValueError, KeyError, TypeError) as exc:

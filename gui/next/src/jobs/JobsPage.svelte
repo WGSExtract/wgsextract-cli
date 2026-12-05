@@ -16,7 +16,7 @@
   import JobCard from "./JobCard.svelte";
   import JobIdentity from "./JobIdentity.svelte";
   import { canResumeDownload } from "./recovery.ts";
-  import { originLabel } from "./origin.ts";
+  import JobSubline from "./JobSubline.svelte";
   import QueueCard from "./QueueCard.svelte";
   import { statesText } from "./states.ts";
   import type { JobsStore } from "./store.svelte.ts";
@@ -37,7 +37,7 @@
     demo: boolean;
   } = $props();
   const listed = $derived(userJobs(store.jobs.values()));
-  const groups = $derived(groupJobs(listed));
+  const groups = $derived(groupJobs(listed, store.dismissed));
   const subjectFor = $derived(jobSubjects(people, inventory));
   const nameFor = $derived(inputNames(listed.flatMap((job) => subjectFor(job).paths)));
   const sections = $derived([
@@ -59,7 +59,7 @@
   let busy = $state(false);
   let reconnecting = $state(false);
   let target = $state<Job>();
-  let download = $state<{ job: Job; details: Consent }>();
+  let download = $state<{ job: Job; details: Consent; review: boolean }>();
   let confirmation: HTMLDialogElement;
   let keep: HTMLButtonElement;
 
@@ -70,7 +70,7 @@
     keep.focus();
   }
 
-  async function act(run: () => Promise<unknown>, success = "", job?: Job) {
+  async function act(run: () => Promise<unknown>, success = "", job?: Job, review = false) {
     if (busy || store.disconnected || (job && store.alternateAttempts.has(job.id))) return;
     const reservation = job && !demo ? store.reserveRerun(job.id) : undefined;
     if (job && !demo && !reservation) return;
@@ -99,7 +99,7 @@
       message = success;
     } catch (error) {
       if (job && error instanceof JobRequestError && error.consent) {
-        download = { job, details: error.consent };
+        download = { job, details: error.consent, review };
         return;
       }
       actionFailed = true;
@@ -127,9 +127,31 @@
   }
 
   function confirmDownload(approval: string) {
-    const job = download?.job;
+    const request = download;
     download = undefined;
-    if (job) void act(() => api.rerun(job.id, true, approval), text.queuedNew, job);
+    if (request) {
+      const { job, review } = request;
+      void act(() => api.rerun(job.id, !review, approval, review), text.queuedNew, job, review);
+    }
+  }
+
+  async function dismiss(job: Job) {
+    if (busy) return;
+    busy = true;
+    actionFailed = false;
+    actionCode = undefined;
+    message = "";
+    try {
+      await store.dismiss(job.id, demo);
+      message = uiText("next.jobs.dismissedNotice");
+      await tick();
+      document.getElementById("job-attention-heading")?.focus();
+    } catch {
+      actionFailed = true;
+      message = uiText("next.jobs.dismissFailed");
+    } finally {
+      busy = false;
+    }
   }
 
   function titleFor(job: Job) {
@@ -152,7 +174,7 @@
   }
 </script>
 
-{#snippet workCard(job: Job)}
+{#snippet workCard(job: Job, inAttention = false)}
   {@const subject = subjectFor(job)}
   <JobCard
     {job}
@@ -169,7 +191,9 @@
     rerunLocked={busy || store.disconnected || statusOnly}
     refresh={() => void store.refresh()}
     stop={() => void askStop(job)}
-    rerun={(resume: boolean) => void act(() => api.rerun(job.id, resume), text.queuedNew, job)}
+    dismiss={inAttention ? () => void dismiss(job) : undefined}
+    rerun={(resume: boolean, review = false) =>
+      void act(() => api.rerun(job.id, resume, undefined, review), text.queuedNew, job, review)}
   />
 {/snippet}
 
@@ -219,7 +243,9 @@
       {:else}
         {#each sections as section (section.title)}
           <section class="job-section" aria-label={section.title}>
-            <h2>{section.title}</h2>
+            <h2 id={section.title === text.attention ? "job-attention-heading" : undefined} tabindex="-1">
+              {section.title}
+            </h2>
             {#if section.note}<p class="job-muted">{section.note}</p>{/if}
             {#if section.jobs?.length}
               <div class="sheet sheet-rows">
@@ -228,6 +254,7 @@
                     {@const subject = subjectFor(job)}
                     <QueueCard
                       {job}
+                      parent={job.rerun_of ? store.jobs.get(job.rerun_of) : undefined}
                       {subject}
                       inputs={inputLabel(subject.paths, job.batch_member, nameFor)}
                       title={titleFor(job)}
@@ -237,7 +264,7 @@
                       stop={() => void askStop(job)}
                     />
                   {:else}
-                    {@render workCard(job)}
+                    {@render workCard(job, section.title === text.attention)}
                   {/if}
                 {/each}
               </div>
@@ -256,20 +283,25 @@
                 {@const action = job.status === "succeeded" ? text.viewResult : uiText("next.context.viewJob")}
                 {@const subject = subjectFor(job)}
                 {@const inputs = inputLabel(subject.paths, job.batch_member, nameFor)}
-                {@const origin = originLabel(job, subject.people[0]?.name)}
+                {@const attentionJob = job.status === "failed" || job.status === "interrupted"}
                 <li class="sheet-row">
                   <JobIdentity people={subject.people} download={job.lane === "download"} />
                   <div class="sheet-row-main">
                     <strong>{titleFor(job)}</strong>
-                    {#if inputs || origin}
-                      <div class="job-muted">
-                        {#if inputs}<span title={subject.paths.join("\n") || undefined}>{inputs}</span>{/if}
-                        {inputs && origin ? " · " : ""}{origin}
-                      </div>
-                    {/if}
+                    <JobSubline
+                      {job}
+                      {inputs}
+                      paths={subject.paths}
+                      person={subject.people[0]?.name}
+                      parent={job.rerun_of ? store.jobs.get(job.rerun_of) : undefined}
+                    />
                     <div class="job-muted">
                       {statusLabel[job.status]}{job.output_count ? ` · ${text.outputCount(job.output_count)}` : ""}
                       {job.warning_count ? ` · ${text.warningCount(job.warning_count)}` : ""}
+                      {#if attentionJob && groups.resolved.has(job.id)}
+                        · {uiText("next.jobs.resolved")}
+                      {:else if attentionJob && store.dismissed.has(job.id)}
+                        · {uiText("next.jobs.dismissed")}{/if}
                     </div>
                     {#if job.error?.message && !openedRecovery.has(job.id)}
                       <p class="job-muted history-diagnostic">
@@ -351,6 +383,7 @@
 {#if download}
   <DownloadConsent
     consent={download.details}
+    analysis={download.review}
     dismiss={() => {
       download = undefined;
     }}

@@ -9,8 +9,8 @@
   import JobLog from "./JobLog.svelte";
   import JobFailure from "./JobFailure.svelte";
   import JobIdentity from "./JobIdentity.svelte";
-  import { originLabel } from "./origin.ts";
-  import { canRedirect, canResumeDownload } from "./recovery.ts";
+  import JobSubline from "./JobSubline.svelte";
+  import { canRedirect, canResumeDownload, canReviewDownload, needsPublicData } from "./recovery.ts";
   import StepTimeline from "./StepTimeline.svelte";
   import type { JobsStore } from "./store.svelte.ts";
   import { jobLabel, type JobSubject } from "./subjects.ts";
@@ -31,6 +31,7 @@
     demo,
     stop,
     rerun,
+    dismiss,
     refresh,
   }: {
     job: Job;
@@ -46,7 +47,8 @@
     stale: boolean;
     demo: boolean;
     stop: () => void;
-    rerun: (resume: boolean) => void;
+    rerun: (resume: boolean, review?: boolean) => void;
+    dismiss?: () => void;
     refresh: () => void;
   } = $props();
   let alternate = $state(false);
@@ -56,8 +58,8 @@
   const rerunState = $derived(store.rerunState(job.id));
   let choose = $state<HTMLButtonElement>();
   let rerunAction = $state<HTMLButtonElement>();
+  let reviewAction = $state<HTMLButtonElement>();
   const running = $derived(job.status === "running");
-  const origin = $derived(originLabel(job, subject.people[0]?.name));
   const download = $derived(job.lane === "download");
   const stage = $derived(progress?.step ?? progress?.stage);
   const progressMessage = $derived(progress?.stage !== "start" ? progress?.message : undefined);
@@ -82,7 +84,7 @@
   async function allowRerun() {
     if (!locked && store.allowRerun(job.id)) {
       await tick();
-      rerunAction?.focus();
+      (reviewAction ?? rerunAction)?.focus();
     }
   }
 </script>
@@ -92,12 +94,13 @@
     <JobIdentity people={subject.people} {download} />
     <div class="job-grow">
       <strong>{title}</strong>
-      {#if inputs || origin}
-        <div class="job-muted">
-          {#if inputs}<span title={subject.paths.join("\n") || undefined}>{inputs}</span>{/if}
-          {inputs && origin ? " · " : ""}{origin}
-        </div>
-      {/if}
+      <JobSubline
+        {job}
+        {inputs}
+        paths={subject.paths}
+        person={subject.people[0]?.name}
+        parent={job.rerun_of ? store.jobs.get(job.rerun_of) : undefined}
+      />
     </div>
     <span class="job-muted">
       <Status
@@ -163,6 +166,11 @@
     <JobLog id={job.id} {api} showCommand />
     <div class="job-row job-card-actions">
       <a class="job-button" href={jobHref(job.id)}>{message("next.context.viewJob")}</a>
+      {#if dismiss}
+        <button type="button" class="job-button" disabled={locked} onclick={dismiss}>
+          {message("next.jobs.dismissAttention")}
+        </button>
+      {/if}
       {#if !demo && canRedirect(job)}
         <button
           type="button"
@@ -201,7 +209,20 @@
           </button>
         {/if}
       {:else if !["bam/remove-source", "ref/library-delete"].includes(job.op)}
-        {#if canResume}
+        {#if canReviewDownload(job)}
+          <button
+            type="button"
+            class="job-button"
+            bind:this={reviewAction}
+            disabled={rerunLocked || alternateStarted}
+            onclick={() => rerun(false, true)}
+          >
+            {message("next.jobs.reviewDownloadRetry")}
+          </button>
+        {:else if needsPublicData(job)}
+          <a class="job-button" href="#references">{message("next.settings.reviewReferences")}</a>
+        {/if}
+        {#if canResume && !needsPublicData(job)}
           <button
             type="button"
             class="job-button"
@@ -211,16 +232,18 @@
             {text.resume}
           </button>
         {/if}
-        <button
-          type="button"
-          class="job-button"
-          bind:this={rerunAction}
-          disabled={rerunLocked || alternateStarted}
-          onclick={() => rerun(false)}
-        >
-          {text.startOver}
-        </button>
-        {#if canResume}<span class="job-muted">{text.resumeHelp}</span>{/if}
+        {#if !needsPublicData(job) || !canReviewDownload(job)}
+          <button
+            type="button"
+            class="job-button"
+            bind:this={rerunAction}
+            disabled={rerunLocked || alternateStarted}
+            onclick={() => rerun(false)}
+          >
+            {needsPublicData(job) ? message("next.jobs.retryAfterDownload") : text.startOver}
+          </button>
+        {/if}
+        {#if canResume && !needsPublicData(job)}<span class="job-muted">{text.resumeHelp}</span>{/if}
       {/if}
     </div>
   {/if}

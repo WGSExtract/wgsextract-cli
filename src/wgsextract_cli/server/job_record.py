@@ -21,8 +21,10 @@ from wgsextract_cli.core.ref_library.assets import reference_library_of
 from wgsextract_cli.core.utils import WGSExtractError
 from wgsextract_cli.core.y_lineage_gate import Y_LINEAGE_COMMANDS
 
+from .analysis_downloads import can_review
 from .download_jobs import is_download
 from .job_failure import advice_for, closing_notes
+from .job_identity import analysis_key
 from .job_paths import display_inputs
 from .transport import Job as JobView
 from .transport import (
@@ -211,6 +213,8 @@ class Job:
             "created": self.created,
         }
         data["params"] = self.params
+        if not self.is_download and can_review(self.op, self.params):
+            data["review_download"] = True
         if self.is_download:
             data["lane"] = "download"
         if self.started is not None:
@@ -277,6 +281,11 @@ class Job:
             data["error"] = deepcopy(self.error)
         if inputs := display_inputs(self.op, self.params):
             data["inputs"] = inputs
+        if not self.is_download and self.kind == "job":
+            if can_review(self.op, self.params):
+                data["review_download"] = True
+            if self.done and (key := analysis_key(self.op, self.params)):
+                data["analysis_key"] = key
         if self.batch_member:
             data["batch_member"] = True
         if self.origin is not None:

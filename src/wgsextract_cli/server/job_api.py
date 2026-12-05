@@ -47,6 +47,7 @@ def list_jobs(
         if not (include_inputs and guard is not None and authenticated):
             for job in jobs:
                 job.pop("inputs", None)
+                job.pop("analysis_key", None)
                 if origin := job.get("origin"):
                     origin.pop("people", None)
         return DetailedJobs(jobs=jobs)
@@ -106,13 +107,13 @@ def rerun(
     plan = query.get("plan", [None])[-1]
     mode = query.get("network", [None])[-1]
     if plan is not None or mode is not None:
-        if not (job.is_download and resume and download and not offline and plan) or (
+        if not (resume == job.is_download and download and not offline and plan) or (
             mode not in {"low", "full"}
         ):
             raise RequestError(
                 400, "usage", "Expected an approved public download plan."
             )
-        current = describe_rerun(job, guard)
+        current = describe_rerun(job, guard, review=not job.is_download)
         if current["kind"] != "public-download" or current["plan"] != plan:
             raise RequestError(
                 409, "download_plan_changed", "Review the download again."
@@ -136,14 +137,23 @@ def rerun(
                 "start a new forced download to replace them all.",
             )
         values["allow_large_download"] = flag(query, "allow_large_download")
-    elif download or flag(query, "allow_large_download"):
-        raise RequestError(400, "usage", "This is not a dedicated download job.")
-    elif resume:
-        if job.status != "interrupted" or not supports_step_resume(values):
+    else:
+        if (download or flag(query, "allow_large_download")) and not plan:
             raise RequestError(
-                409, "resume_unavailable", "This job does not support step resume."
+                400, "usage", "Expected an approved public download plan."
             )
-        values.update(restart=False, force_steps=[])
+        values["network"] = mode if plan else "off"
+        values["allow_large_download"] = bool(
+            plan and flag(query, "allow_large_download")
+        )
+        if "download" in values or plan:
+            values["download"] = bool(plan)
+        if resume:
+            if job.status != "interrupted" or not supports_step_resume(values):
+                raise RequestError(
+                    409, "resume_unavailable", "This job does not support step resume."
+                )
+            values.update(restart=False, force_steps=[])
     if offline:
         values["network"] = "off"
     return manager.submit(
@@ -164,6 +174,11 @@ def boolean_query(name: str, description: str) -> dict[str, Any]:
         "schema": {"type": "boolean"},
         "description": description,
     }
+
+
+REVIEW_DOWNLOAD = boolean_query(
+    "download", "Review public data for a failed or interrupted analysis."
+)
 
 
 def alternate_output_path(

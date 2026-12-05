@@ -1832,6 +1832,12 @@
         },
         "failure": {
           "$ref": "#/$defs/FailureAdvice"
+        },
+        "review_download": {
+          "const": true
+        },
+        "analysis_key": {
+          "type": "string"
         }
       },
       "required": [
@@ -1971,6 +1977,9 @@
         },
         "failure": {
           "$ref": "#/$defs/FailureAdvice"
+        },
+        "review_download": {
+          "const": true
         }
       },
       "required": [

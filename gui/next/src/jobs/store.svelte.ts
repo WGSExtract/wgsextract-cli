@@ -1,4 +1,5 @@
 import { SvelteMap, SvelteSet } from "svelte/reactivity";
+import { desktop } from "../settings/api.ts";
 import { active, userJobs, type Job, type JobsApi, type ProgressUpdate } from "./api.ts";
 import { rememberStep, type ObservedStep } from "./details.ts";
 
@@ -32,6 +33,7 @@ export function createJobsStore(api: JobsApi) {
   const steps = new SvelteMap<string, readonly ObservedStep[]>();
   const reruns = new SvelteMap<string, RerunAttempt>();
   const alternateAttempts = new SvelteMap<string, AlternateAttempt>();
+  const dismissed = new SvelteSet<string>();
   const scope = new AbortController();
   let snapshot = $state.raw<readonly Job[]>([]);
   let loading = $state(true);
@@ -202,6 +204,21 @@ export function createJobsStore(api: JobsApi) {
 
   return {
     jobs,
+    dismissed,
+    restoreDismissals(ids: string[] | undefined) {
+      for (const id of ids ?? []) dismissed.add(id);
+    },
+    async dismiss(id: string, demo: boolean) {
+      if (!demo) {
+        const state = await desktop<{ dismissedJobIDs?: string[] }>(
+          "state/save",
+          { state: { dismissJobID: id } },
+          scope.signal
+        );
+        if (!state?.dismissedJobIDs?.includes(id)) throw new Error("Missing dismissal receipt");
+      }
+      dismissed.add(id);
+    },
     alternateAttempts,
     reserveRerun,
     rerunState: (id: string) => reruns.get(id)?.state,

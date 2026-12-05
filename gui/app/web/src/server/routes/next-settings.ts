@@ -147,6 +147,7 @@ export function nextSettingsRoutes(context: RequestHandlerContext): PostRoutes {
                 hostName: hostname(),
                 ui: await savedAppUI(),
                 colorTheme: state.colorTheme,
+                dismissedJobIDs: state.dismissedJobIDs,
                 network: await readNetworkSettings(),
             };
         })),
