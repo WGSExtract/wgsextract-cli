@@ -164,8 +164,14 @@
 "app.network.saveError" = "Impossible d’enregistrer les paramètres réseau. Réessayez."  # i18n-source-hash:7eecfa8b
 "app.network.title" = "Réseau et confidentialité"  # i18n-source-hash:ac0186fe
 "app.next.classic" = "Classique"  # i18n-source-hash:130cd7fe
-"app.next.interface" = "Interface au prochain démarrage"  # i18n-source-hash:76db50b1
+"app.next.interface" = "Interface"  # i18n-ignore
 "app.next.preview" = "Nouvelle interface (aperçu)"  # i18n-source-hash:e6b4790a
+"app.next.switchBusy" = "Terminez la configuration en cours ou attendez le démarrage des tâches avant de changer d’interface."  # i18n-source-hash:f7d09a77
+"app.next.switchDetachError" = "Impossible de changer d’interface sans interrompre les tâches en cours. Réessayez."  # i18n-source-hash:63622353
+"app.next.switchHelp" = "Les tâches en cours continuent."  # i18n-source-hash:b81cbf84
+"app.next.switchNew" = "Passer à la nouvelle interface"  # i18n-source-hash:b8eb5f1d
+"app.next.switchOnce" = "Changer pour cette session"  # i18n-source-hash:7cdcc396
+"app.next.switchSaveError" = "La préférence d’interface n’a pas été enregistrée."  # i18n-source-hash:95e49ed9
 "app.nextSettings.atomic" = "Écrire les résultats de manière atomique"  # i18n-source-hash:3c35adbd
 "app.nextSettings.atomicHelp" = "Écrire d’abord dans des fichiers temporaires, puis publier les résultats terminés."  # i18n-source-hash:66d8db69
 "app.nextSettings.changeFolder" = "Modifier %{folder} ?"  # i18n-source-hash:9dd8cfc1
@@ -3441,7 +3447,7 @@
 "next.settings.setupWorkspace" = "Où conserver vos bibliothèques et paramètres"  # i18n-source-hash:31899ada
 "next.settings.spaceFree" = "%{size} gratuit sur ce volume"  # i18n-source-hash:4a2aa253
 "next.settings.spaceUnknown" = "Espace libre non disponible"  # i18n-source-hash:696f7d73
-"next.settings.startup" = "Interface au prochain démarrage"  # i18n-source-hash:76db50b1
+"next.settings.startup" = "Interface"  # i18n-ignore
 "next.settings.stayOffline" = "Restez hors ligne"  # i18n-source-hash:0b6be233
 "next.settings.tempHelp" = "Conservez sur un SSD, séparément des entrées de laboratoire et des dossiers de sortie."  # i18n-source-hash:9973f329
 "next.settings.toolActions" = "Actions"  # i18n-ignore
@@ -3708,6 +3714,7 @@
 "next.shell.skipReport" = "Non ajouté : un rapport PDF n'est pas un fichier de génome."  # i18n-source-hash:fdf88079
 "next.shell.state" = "État"  # i18n-source-hash:a7250206
 "next.shell.supportedFiles" = "Choisissez BAM, CRAM, FASTQ, VCF ou des fichiers d'essai ADN bruts. Les rapports et les PDF ne sont pas ajoutés."  # i18n-source-hash:70881e96
+"next.shell.switchClassic" = "Passer à l’interface classique"  # i18n-source-hash:baca24e4
 "next.shell.switchFailed" = "Impossible d'enregistrer votre choix d'interface. Réessayez."  # i18n-source-hash:68e56c4e
 "next.shell.theme" = "Thème de couleurs"  # i18n-source-hash:eb1abcd7
 "next.shell.thenReviewFixes.with" = "puis examiner la correction pour %{file}"  # i18n-source-hash:8a5cf3c0

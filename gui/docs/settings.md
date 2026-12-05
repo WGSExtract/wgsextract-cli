@@ -9,6 +9,14 @@ when it is out of date: when a newer release is available, and always in a
 development run (a server started from a source checkout), which shows the
 latest release's version followed by **Dev**.
 
+## Desktop interface
+
+Use **Switch to new** in the Classic sidebar or **Switch to classic** in the
+New UI sidebar to switch without restarting the app. Running analysis jobs
+keep going. The app remembers the interface you switch to. To change only the
+next launch, use **Interface** in Settings. If the sidebar switch can't save
+your preference, **Switch once** changes the current window only.
+
 ## Setup
 
 The **Setup** card at the top of Settings installs and verifies the bundled

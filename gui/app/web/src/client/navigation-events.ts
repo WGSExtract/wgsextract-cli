@@ -3,6 +3,7 @@ import { api } from "./api.js";
 import { installGlobalBundleLoadHandler, loadBundleFromPicker, type Bootstrap } from "./bundle-loading.js";
 import { delegateControls, requiredDataset } from "./delegated-controls.js";
 import { normalizeColorTheme, normalizeIconSet } from "./icons.js";
+import { runningJobControls } from "./job-controls.js";
 import { clearDataSourceCache, clearFileStateCache, cancelSetup, openBundleWorkspace, persistBundleState, retryActionPrecheck, retryDataSource, runSetup } from "./operations.js";
 import { currentSetupContextRevision } from "./operations-setup.js";
 import { persistSectionExpansion } from "./operations-state.js";
@@ -21,6 +22,8 @@ export function bindNavigationEvents(root: HTMLElement, bootstrap: Bootstrap) {
             await persistAndRender();
         },
         "[data-ui-mode]": (button) => selectUIMode(requiredDataset(button, "uiMode")),
+        "[data-ui-switch]": () => switchToNewUI(false),
+        "[data-ui-switch-once]": () => switchToNewUI(true),
         "[data-selection-clear]": () => clearSelection(),
         "[data-run-setup]": async () => { await runSetup(); },
         "[data-cancel-setup]": () => { cancelSetup(); },
@@ -115,6 +118,45 @@ export function bindNavigationEvents(root: HTMLElement, bootstrap: Bootstrap) {
             await persistAndRender();
         },
     });
+}
+
+async function switchToNewUI(once: boolean) {
+    if (state.uiPreference === undefined || state.savingUIPreference) return;
+    if ([...runningJobControls.values()].some((run) => !run.canDetach)) {
+        state.uiSwitchError = "busy";
+        scheduleRender();
+        return;
+    }
+    state.savingUIPreference = true;
+    state.uiSwitchError = undefined;
+    scheduleRender();
+    try {
+        if (!once) {
+            try {
+                const { ui } = await api<{ ui: "classic" | "next" }>("/api/ui-preference", { body: { ui: "next" } });
+                state.uiPreference = ui;
+            } catch {
+                state.uiSwitchError = "save";
+                return;
+            }
+        }
+        const runIDs = [...runningJobControls].filter(([, run]) => run.canDetach).map(([id]) => id);
+        if (runIDs.length) {
+            await api("/api/run/detach", { body: { runIDs } });
+        }
+        if ([...runningJobControls.keys()].some((id) => !runIDs.includes(id))) {
+            state.uiSwitchError = "busy";
+            return;
+        }
+        location.replace("/next/");
+    } catch {
+        state.uiSwitchError = "detach";
+    } finally {
+        if (state.uiSwitchError) {
+            state.savingUIPreference = false;
+            scheduleRender();
+        }
+    }
 }
 
 /** Switches between Basic and Advanced and saves the choice, so the app restarts in the same mode. */

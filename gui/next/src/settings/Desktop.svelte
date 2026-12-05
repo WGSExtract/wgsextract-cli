@@ -1,6 +1,6 @@
 <script lang="ts">
   import { resolveWorkspaceDisplayPath } from "../../../app/shared/workspace-paths.ts";
-  import { bytesPerMiB, desktop, type DesktopSettings, type Theme } from "./api.ts";
+  import { bytesPerMiB, desktop, saveUIPreference, type DesktopSettings, type Theme } from "./api.ts";
   import ThemeControl from "../components/ThemeControl.svelte";
   import { text } from "../strings.ts";
   import JobHistory from "./JobHistory.svelte";
@@ -110,7 +110,7 @@
     uiBusy = true;
     uiError = false;
     try {
-      await desktop("ui-preference", { ui });
+      await saveUIPreference(ui);
       changed({ ui });
     } catch {
       uiError = true;

@@ -37,6 +37,34 @@ async function setupBrowser(t, network, options = {}) {
   return { page, url };
 }
 
+for (const saveFails of [false, true]) {
+  test(`#2009: Next switches to Classic ${saveFails ? "for this session after a failed save" : "after saving"}`, async (t) => {
+    const { page, url } = await setupBrowser(t, { mode: "off", consent: "deferred", allowUpdateChecks: false });
+    await page.route("**/api/ui-preference", (route) =>
+      route.fulfill(
+        saveFails ? { status: 500, json: { error: "Could not write settings" } } : { json: { ui: "classic" } }
+      )
+    );
+    await page.route("**/classic/", (route) =>
+      route.fulfill({ body: "<h1>Classic fixture</h1>", contentType: "text/html" })
+    );
+    await page.goto(`${url}/next/#settings`);
+    const save = page.waitForResponse((response) => response.url() === `${url}/api/ui-preference`);
+    await page.getByRole("button", { name: "Switch to classic", exact: true }).click();
+    const request = (await save).request();
+    assert.equal(request.method(), "POST");
+    assert.deepEqual(request.postDataJSON(), { ui: "classic" });
+    assert.equal((await request.allHeaders())["x-gfc-token"], "test-shell");
+    if (saveFails) {
+      await page.getByText("The interface preference wasn’t saved.").waitFor();
+      assert.equal(page.url(), `${url}/next/#settings`);
+      await page.getByRole("link", { name: "Switch once" }).click();
+    }
+    await page.waitForURL(`${url}/classic/`);
+    await page.getByRole("heading", { name: "Classic fixture" }).waitFor();
+  });
+}
+
 test("the German interface language applies live at 1024px and shares Classic's saved preference", async (t) => {
   const { page, url } = await setupBrowser(
     t,
@@ -984,7 +1012,7 @@ test("first-run Next setup stays offline and job settings require Save", { timeo
   await atomic.check();
   await keepAwake.check();
   await concurrency.fill("2");
-  await page.getByRole("combobox", { name: /interface on next launch/i }).selectOption("next");
+  await page.getByRole("combobox", { name: "Interface", exact: true }).selectOption("next");
   await page.waitForFunction(() => document.querySelector("#startup-ui")?.value === "next");
   assert.equal(await atomic.isChecked(), true);
   assert.equal(await keepAwake.isChecked(), true);

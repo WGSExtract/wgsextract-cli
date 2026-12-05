@@ -86,6 +86,7 @@ export function renderNavigation() {
     const primaryPages = pages.filter((page) => page.sidebarPlacement !== "bottom" && page.sidebarPlacement !== "top");
     const bottomPages = pages.filter((page) => page.sidebarPlacement === "bottom");
     const updateItem = renderUpdateNavigationItem();
+    const uiSwitch = renderUISwitch();
     const entries: NavigationEntry[] = primaryPages.map((page) => ({ group: String(page.sidebarGroup ?? ""), html: renderPageNavigationItem(page) }));
     if (manifest.id === "wgs-extract") {
         entries.splice(viewerNavigationIndex(manifest.pages, primaryPages), 0, {
@@ -98,8 +99,24 @@ export function renderNavigation() {
     return `
     ${topPages.length ? `<div class="nav-top">${renderNavigationGroups(topPages, false)}</div>` : ""}
     <div class="nav-primary">${renderNavigationEntries(entries)}</div>
-    ${bottomPages.length || updateItem ? `<div class="nav-bottom">${updateItem}${renderNavigationGroups(bottomPages, false)}</div>` : ""}
+    ${bottomPages.length || updateItem || uiSwitch ? `<div class="nav-bottom">${updateItem}${renderNavigationGroups(bottomPages, false)}${uiSwitch}</div>` : ""}
   `;
+}
+
+function renderUISwitch() {
+    if (state.uiPreference === undefined) return "";
+    const { labels, savingUIPreference, uiSwitchError } = state;
+    const error = uiSwitchError === "save" ? labels.uiSwitchSaveError
+        : uiSwitchError === "busy" ? labels.uiSwitchBusyLabel
+        : uiSwitchError === "detach" ? labels.uiSwitchDetachError : undefined;
+    return `
+      <button type="button" class="nav-item" data-ui-switch title="${escapeAttribute(labels.uiSwitchHelp ?? "")}"${savingUIPreference ? " disabled" : ""}>
+        <span class="nav-icon" aria-hidden="true"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 8H3m0 0 4-4M3 8l4 4m-4 4h18m0 0-4-4m4 4-4 4"/></svg></span>
+        <span>${escapeHTML(labels.uiSwitchNewLabel ?? "")}</span>
+      </button>
+      ${error ? `<p class="nav-switch-error" role="alert">${escapeHTML(error)}</p>` : ""}
+      ${uiSwitchError === "save" ? `<button type="button" class="nav-item nav-switch-once" data-ui-switch-once>${escapeHTML(labels.uiSwitchOnceLabel ?? "")}</button>` : ""}
+    `;
 }
 type NavigationEntry = { group: string; html: string };
 /**

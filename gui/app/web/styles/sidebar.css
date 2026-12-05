@@ -246,6 +246,18 @@
   text-align: center;
 }
 
+.nav-switch-error {
+  margin: 4px 8px;
+  color: var(--text);
+  font-size: 0.8rem;
+  overflow-wrap: anywhere;
+}
+
+.nav-switch-once {
+  display: block;
+  text-decoration: underline;
+}
+
 [data-gene-page-open] > span:last-child {
   min-width: 0;
   overflow: hidden;
