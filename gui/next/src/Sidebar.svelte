@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { localWorkBusy } from "./settings/local-work.ts";
   import {
     ArrowRightLeft,
     BookOpen,
@@ -70,6 +71,7 @@
   let switchError = $state(false);
 
   async function switchUI() {
+    if ($localWorkBusy) return;
     switching = true;
     switchError = false;
     try {
@@ -188,12 +190,14 @@
         type="button"
         class="nav rail-button"
         title={message("app.next.switchHelp")}
-        disabled={switching}
+        disabled={switching || $localWorkBusy}
         onclick={switchUI}
       >
         <ArrowRightLeft size={17} aria-hidden="true" />{message("next.shell.switchClassic")}
       </button>
-      {#if switchError}
+      {#if $localWorkBusy}
+        <p class="rail-switch-error" role="status">{message("app.next.switchBusy")}</p>
+      {:else if switchError}
         <p class="rail-switch-error" role="alert">{message("app.next.switchSaveError")}</p>
         <a class="nav" href="/classic/">{message("app.next.switchOnce")}</a>
       {/if}
