@@ -5,6 +5,63 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 Unreleased changes are tracked in [fragments](changelog/unreleased/README.md).
 
+## [0.14.0] - 2026-12-05
+
+### Added
+- BAM/CRAM: Analyze & Report has a **Header** button again, as in v4: it shows the selected file's full header in a card, with long `@PG` lines wrapped.
+- A new **yFull** task makes the Y chromosome and mtDNA BAM on T2T CHM13 that yFull asks for, from any BAM or CRAM.
+- BAM / CRAM: Analyze & Report's Breadth of Coverage has a **Detailed WES Coverage** button: the depth over each exome region, as in WGS Extract v4.
+- Subset BAM/CRAM has a **WES Regions** checkbox: BAM Subset then keeps the reads in the exome regions, or a fraction of them.
+- **Tasks: Ancestral Roots**, an admixture calculator, runs `qc ancestry` on a
+  BAM/CRAM, VCF or microarray RAW file in Basic and Advanced mode: your
+  shares of 7 continental and 12 sub-continental HGDP + 1000 Genomes
+  reference components, shown as a result card with a bar for each. Its
+  build, VCF sample and bootstrap overrides are Advanced.
+- **Reference Data** lists the **Ancestral Roots Reference** with Install and
+  Delete.
+
+### Changed
+- Bump the bundled WGSExtract CLI installer target to `v0.14.0` ([release notes](https://github.com/WGSExtract/wgsextract-cli/releases/tag/v0.14.0)).
+- My Genomes lists each entry's file types under its sample ID, with Select
+  before the name. Entry files and proposed entries have a checkbox on each
+  row and buttons below the list: Remove, Mark Generated, Mark Lab and Close
+  for files; Add Selected and Remove from Proposed for proposals ([#2111](https://github.com/WGSExtract/wgsextract-cli/pull/2111)).
+- My Genomes shows builds as 37, 38, T1, T2 or T3 with the full name on
+  hover, and file kinds as BAM, CRAM, SAM or Report. Entry Files is now
+  Library Entry Content, starting with the entry's details (Update saves
+  them) and Add a File. Add Results is now Add Library Entry ([#2111](https://github.com/WGSExtract/wgsextract-cli/pull/2111)).
+- The My Genomes Files tooltip explains that the keyword filter matches part
+  of a name, a file extension, or a tag such as "missing" ([#2111](https://github.com/WGSExtract/wgsextract-cli/pull/2111)).
+- The DNA-test files page is now Generate Microarray files
+  ([#2111](https://github.com/WGSExtract/wgsextract-cli/pull/2111)).
+- The Jobs list has a checkbox on each job, one in its header to check them
+  all, and a Delete button below that takes the checked jobs off the list
+  (their output files are kept). The Actions column shows only while a job
+  can be stopped ([#2111](https://github.com/WGSExtract/wgsextract-cli/pull/2111)).
+- **Diploid Consensus FASTA (.dfna)** has its own task, **Tasks: Generate
+  dFASTA**, in Basic and Advanced mode, with a BAM/CRAM or gVCF as its input.
+  It is no longer on **BAM / CRAM: Extract & Transform** or **VCF / gVCF:
+  Extract & Transform**; **RAW: Extract & Transform** still turns a .dfna back
+  into a gVCF.
+- Subset BAM/CRAM's **Unmapped** button sits beside MT only and Y only, in Basic mode too, and always writes FASTQ files with the unmapped BAM.
+- **BAM / CRAM: Analyze & Report: Haplogroup Analysis** starts with
+  Ancestral Roots. In Advanced mode each button follows its own settings:
+  Ancestral Roots, then Yleaf, then Haplogrep, with the shared download,
+  tree-link and minimum-depth settings at the top.
+
+### Removed
+- **VCF/gVCF: Extract & Transform** no longer shows a **View reads** button
+  beside its VCF input; the viewer on **VCF/gVCF: Analyze & Report** replaces
+  it.
+- Subset BAM/CRAM's **Autosomes and X** button, offered by mistake. `wgsextract extract region --target autox` still works.
+
+### Fixed
+- Open App Data Folder, and other buttons that open a folder or file, now show
+  the window on native Windows installs ([#2111](https://github.com/WGSExtract/wgsextract-cli/pull/2111)).
+- Storage sizes no longer count the reference genomes folder in the reference
+  library's size ([#2111](https://github.com/WGSExtract/wgsextract-cli/pull/2111)).
+- Clicks and keyboard presses on buttons and toggles are no longer lost when the desktop app redraws while loading data.
+
 ## [0.13.0] - 2026-12-04
 
 ### Added
