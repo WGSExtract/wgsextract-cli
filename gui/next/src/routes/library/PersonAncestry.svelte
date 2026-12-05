@@ -42,7 +42,11 @@
 <section class="summary" aria-label={message("next.ui.routes.personAncestry.ancestry-and-lineage-results")}>
   <div class="summary-head">
     <h2>{message("next.ui.routes.personAncestry.lineage")}</h2>
-    {#if lineageSource}<a href={guidedFileHref("ancestry", person.id, lineageSource.id)}>
+    {#if lineageSource}<a
+        class="ui-button"
+        data-size="small"
+        href={guidedFileHref("ancestry", person.id, lineageSource.id)}
+      >
         {message("next.ui.routes.personAncestry.lineage-details")}
       </a>{/if}
   </div>
@@ -109,7 +113,11 @@
           {#if line.key === "y" && yBlocked}
             <dd>
               {#if !historic}{yBlocked}
-              {/if}{#if lineageSource}<a href={maternalTool(person.id, lineageSource.id)}>
+              {/if}{#if lineageSource}<a
+                  class="ui-button"
+                  data-size="small"
+                  href={maternalTool(person.id, lineageSource.id)}
+                >
                   {message("next.ui.routes.personAncestry.use-mtdna-instead")}
                 </a>{/if}
             </dd>
@@ -120,7 +128,7 @@
   {/if}
   <div class="summary-head">
     <h2>{message("next.ui.routes.personAncestry.ancestry-proportions")}</h2>
-    {#if proportionsHref}<a href={proportionsHref}>
+    {#if proportionsHref}<a class="ui-button" data-size="small" href={proportionsHref}>
         {savedOnly ? "View result" : rows.length ? "Intervals and regions" : "Estimate proportions"}
       </a>{/if}
   </div>
@@ -155,14 +163,14 @@
     display: flex;
     flex-wrap: wrap;
     justify-content: space-between;
-    align-items: baseline;
+    align-items: center;
     gap: 8px;
     margin: var(--section-gap) 0 var(--section-heading-gap);
   }
   h2 {
     margin: 0;
   }
-  a {
+  a:not(.ui-button) {
     color: var(--c-primary);
     font-size: 13px;
     overflow-wrap: anywhere;

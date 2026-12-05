@@ -247,7 +247,7 @@
     </section>
   {:else if inventory}
     <p role="alert">{t.checkFailures[inventory.status]}</p>
-    <a href="#setup">{t.setupLink}</a>
+    <a class="ui-button" data-size="small" href="#setup">{t.setupLink}</a>
   {/if}
   {#if docsAllowed}
     <p>

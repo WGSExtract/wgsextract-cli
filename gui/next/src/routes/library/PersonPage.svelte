@@ -100,7 +100,7 @@
   const kinds = $derived(new Set(files.map((file) => file.tag)));
   const sourceTypes = $derived([
     ...(kinds.has("BAM") || kinds.has("CRAM") ? [text.alignmentSource] : []),
-    ...(kinds.has("VCF") || kinds.has("gVCF") ? [text.callsSource] : []),
+    ...(kinds.has("VCF") || kinds.has("gVCF") || kinds.has("BCF") ? [text.callsSource] : []),
     ...(kinds.has("RAW") ? [text.chipSource] : []),
     ...(kinds.has("FASTQ") ? [text.readsSource] : []),
   ]);
@@ -233,7 +233,9 @@
     <section class="person-section">
       <div class="person-section-head">
         <h2>{text.filesHeading}</h2>
-        {#if edit && files.length}<a href={addHref(person.id)}>{text.addFor(person.name)}</a>{/if}
+        {#if edit && files.length}<a class="ui-button" data-kind="primary" data-size="small" href={addHref(person.id)}>
+            <Plus size={15} aria-hidden="true" />{text.addFor(person.name)}
+          </a>{/if}
       </div>
       {#if files.length}
         <PersonSources {person} {files} {review} {unlist} {openViewer} {work} {showCoverage} preferred={alignment} />
@@ -256,16 +258,26 @@
             {message("next.ui.routes.personPage.different-builds-use-different-genome-coordinates")}
             {realignHelp ? message("next.intake.realignChoice") : message("next.intake.keepOriginal")}
           </p>
-          <p class="realign-links">
+          <p>
             <a href={learnHref("reference", "liftover")}>
               {message("next.ui.routes.personPage.learn-about-reference-builds")}
             </a>
-            {#if realign}<a href={jobHref(realign.id)}>{message("next.ui.routes.personPage.view-realign-job")}</a>
-            {:else if alignment?.job}<a href={jobHref(alignment.job)}>{text.viewResult}</a>
-            {:else if realignHelp}<a href={toolFileHref("realign", person, olderAlignments)}>
+          </p>
+          <div class="realign-links">
+            {#if realign}<a class="ui-button" data-size="small" href={jobHref(realign.id)}>
+                {message("next.ui.routes.personPage.view-realign-job")}
+              </a>
+            {:else if alignment?.job}<a class="ui-button" data-size="small" href={jobHref(alignment.job)}>
+                {text.viewResult}
+              </a>
+            {:else if realignHelp}<a
+                class="ui-button"
+                data-size="small"
+                href={toolFileHref("realign", person, olderAlignments)}
+              >
                 {message("next.intake.planRealign")}
               </a>{/if}
-          </p>
+          </div>
         </details>
       {/if}
     </section>
@@ -279,7 +291,7 @@
     <section class="person-section">
       <div class="person-section-head">
         <h2>{message("next.ui.routes.personPage.what-you-can-do")}</h2>
-        <a href="#tools">{text.allTools}</a>
+        <a class="ui-button" data-size="small" href="#tools">{text.allTools}</a>
       </div>
     </section>
   {/if}
@@ -357,6 +369,7 @@
   .realign-links {
     display: flex;
     flex-wrap: wrap;
+    align-items: center;
     gap: 6px 14px;
   }
 </style>

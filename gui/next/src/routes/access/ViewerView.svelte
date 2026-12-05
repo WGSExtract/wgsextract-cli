@@ -305,17 +305,17 @@
         <div class="viewer-recovery">
           {#if problem === "indexMissing"}
             {#if repair}<button class="quiet" type="button" onclick={repair}>{t.repair}</button>{/if}
-            <a class="quiet" href={indexHref}>{t.indexTool}</a>
+            <a class="ui-button" data-size="small" href={indexHref}>{t.indexTool}</a>
           {:else if problem.startsWith("reference")}
-            <a class="quiet" href="#references">{t.references}</a>
+            <a class="ui-button" data-size="small" href="#references">{t.references}</a>
           {:else if problem === "trackMissing"}
-            <a class="quiet" href="#add">{t.add}</a>
+            <a class="ui-button" data-size="small" href="#add">{t.add}</a>
           {:else if problem === "trackDenied"}
-            <a class="quiet" href="#settings">{text.settings}</a>
+            <a class="ui-button" data-size="small" href="#settings">{text.settings}</a>
           {:else if problem === "headerToolMissing"}
-            <a class="quiet" href="#settings/tools">{t.setupTools}</a>
+            <a class="ui-button" data-size="small" href="#settings/tools">{t.setupTools}</a>
           {:else if problem === "trackChanged" || problem === "unsupportedFile"}
-            <a class="quiet" href="#library">{t.library}</a>
+            <a class="ui-button" data-size="small" href="#library">{t.library}</a>
           {/if}
           <button class="quiet" type="button" onclick={load}>{t.retry}</button>
         </div>

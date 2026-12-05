@@ -174,8 +174,12 @@
       <h1>{heading}</h1>
       <p>{message("next.ui.guided.convert.make-a-new-file-from-your")}</p>
       <p class="convert-tool-links">
-        <a href={toolLink("convert-format")}>{message("next.ui.guided.convert.all-conversion-options")}</a> ·
-        <a href={toolLink("sort-index")}>{message("next.ui.guided.convert.sort-or-index-without-converting")}</a>
+        <a class="ui-button" data-size="small" href={toolLink("convert-format")}>
+          {message("next.ui.guided.convert.all-conversion-options")}
+        </a>
+        <a class="ui-button" data-size="small" href={toolLink("sort-index")}>
+          {message("next.ui.guided.convert.sort-or-index-without-converting")}
+        </a>
       </p>
     </div>
   </header>
@@ -372,7 +376,11 @@
       <section class="guided-output" aria-labelledby={`${fieldId}-saved`}>
         <h2 id={`${fieldId}-saved`}>{message("next.ui.guided.convert.saved-conversion")} {choice.label}</h2>
         {#if saved}
-          <p><a href={jobLink(saved.id)}>{message("next.ui.guided.convert.view-saved-result")}</a></p>
+          <p>
+            <a class="ui-button" data-size="small" href={jobLink(saved.id)}>
+              {message("next.ui.guided.convert.view-saved-result")}
+            </a>
+          </p>
           <ul>
             {#each saved.result?.outputs ?? [] as file (file.path)}<li><bdi>{outputName(file.path)}</bdi></li>{/each}
           </ul>
@@ -439,7 +447,9 @@
     border-start-end-radius: inherit;
   }
   .convert-tool-links {
-    font-size: 13px;
+    display: flex;
+    flex-wrap: wrap;
+    gap: var(--sp-2);
   }
   .guided-fields input[type="text"] {
     flex-grow: 0.6;

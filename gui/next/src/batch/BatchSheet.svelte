@@ -44,7 +44,9 @@
                 <span class="filename">{item.label}</span>
                 <span>{item.eligibility.kind === "eligible" ? item.eligibility.creates : item.eligibility.reason}</span>
                 {#if item.warning}<span>{item.warning}</span>{/if}
-                {#if item.savedHref}<a href={item.savedHref} onclick={close}>{t.viewResult}</a>{/if}
+                {#if item.savedHref}<a class="ui-button" data-size="small" href={item.savedHref} onclick={close}>
+                    {t.viewResult}
+                  </a>{/if}
               </li>
             {/each}
           </ul>

@@ -54,9 +54,18 @@
     {/if}
     <div class="coverage-actions">
       <span>{status}</span>
-      <a href={toolFileHref("coverage", person, [file])}>{message("next.coverage.detailAction")}</a>
+      <a
+        class="ui-button"
+        data-size="small"
+        data-kind={coverage ? undefined : "primary"}
+        href={toolFileHref("coverage", person, [file])}
+      >
+        {message("next.coverage.detailAction")}
+      </a>
       {#if coverage}
-        <a href={jobHref(coverage.job_id)}>{message("next.coverage.openResult")}</a>
+        <a class="ui-button" data-kind="primary" data-size="small" href={jobHref(coverage.job_id)}>
+          {message("next.coverage.openResult")}
+        </a>
       {/if}
     </div>
     <CoverageFacts
@@ -88,7 +97,7 @@
   .coverage-actions {
     display: flex;
     flex-wrap: wrap;
-    align-items: baseline;
+    align-items: center;
     gap: 4px 12px;
     font-size: 13px;
     color: var(--c-text-2);

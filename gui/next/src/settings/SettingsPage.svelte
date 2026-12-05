@@ -45,7 +45,7 @@
 </script>
 
 {#if route === toolSettingsRoute}
-  {#if returnTo}<a href={returnTo}>{t.returnToTask}</a>{/if}
+  {#if returnTo}<a class="ui-button" data-size="small" href={returnTo}>{t.returnToTask}</a>{/if}
   {#key requested}
     <Tools
       {demo}
@@ -64,7 +64,7 @@
       <div class="sheet utility-pad"><ThemeControl {theme} change={saveTheme} /><LanguageControl /></div>
     </section>
   {/if}
-  <a href="#settings/tools">{t.analysisTools}</a>
+  <a class="ui-button" href="#settings/tools">{t.analysisTools}</a>
 {:else if state}
   {#if route === "setup"}
     <Setup settings={state} changed={patch} {canAdd} {hasAlignment} {recovered} />

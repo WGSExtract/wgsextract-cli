@@ -325,7 +325,7 @@
     <h2 id="diagnostics-title">{t.diagnostics}</h2>
     <div class="utility-sheet utility-pad">
       <ProblemReport {settings} />
-      <a href="#setup">{t.setupLink}</a>
+      <a class="ui-button" data-size="small" href="#setup">{t.setupLink}</a>
     </div>
   </section>
   <section class="utility-section" aria-labelledby="settings-about">
