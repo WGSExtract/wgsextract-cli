@@ -30,7 +30,8 @@ shell in `App.svelte` and `src/styles/shell.css` owns layout and navigation.
   Keep identity first, then build, reference, size and format-specific facts.
   Put the readiness label and any reason together; keep file actions in the
   trailing group. A coverage measurement is a reference to the Coverage section,
-  not the row's primary action.
+  not the row's primary action. Use outlined buttons for repeated row actions;
+  reserve the filled action for the section header or a single focused task.
 - `Segmented.svelte` takes a label, a readonly list of `{ value, label }`,
   the current value and a `change` callback. Its radio group supports Tab,
   arrow keys, and disabled options. Use it for a few short choices; keep a

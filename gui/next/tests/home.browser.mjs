@@ -2550,8 +2550,8 @@ test(
                   depth: 33.6,
                   readiness: { coordinate_sorted: true },
                 }),
-                fixture("r1", "reads_R1.fq.gz", "FASTQ"),
-                fixture("r2", "reads_R2.fq.gz", "FASTQ"),
+                fixture("r1", "reads.1.fq.gz", "FASTQ"),
+                fixture("r2", "reads.2.fq.gz", "FASTQ"),
                 fixture("calls", "calls.g.vcf.gz", "gVCF", { caller: "bcftools" }),
                 fixture("merged", "merged.vcf.gz", "VCF", { readiness: { possible_source_names: ["calls.g.vcf.gz"] } }),
                 fixture("original", "original.vcf", "VCF", { compressed_copy_id: "compressed" }),
@@ -2580,7 +2580,7 @@ test(
       for (const [name, status, facts] of [
         ["genotyping.txt", "Ready", /GRCh37 · 16 MB · Illumina GSA/],
         ["aligned.cram", "Ready", /GRCh38 · hs38DH · 16 MB · 33.6× mean depth/],
-        ["reads_R1/R2.fq.gz", "Raw reads", /32 MB · Paired R1\/R2/],
+        ["reads.1/2.fq.gz", "Raw reads", /32 MB · Paired R1\/R2/],
         ["calls.g.vcf.gz", "Ready", /16 MB · Caller: bcftools/],
         ["merged.vcf.gz", "Needs a fix", /16 MB/],
         ["original.vcf", "Ready", /16 MB/],
@@ -2594,7 +2594,7 @@ test(
         assert.match((await row.locator(".file-metadata").textContent()).replace(/\s+/g, " "), facts);
         await row.getByLabel(`Actions for ${name}`, { exact: true }).waitFor();
       }
-      assert.equal(await page.getByText("reads_R2.fq.gz", { exact: true }).count(), 0, "FASTQ mates share one row");
+      assert.equal(await page.getByText("reads.2.fq.gz", { exact: true }).count(), 0, "FASTQ mates share one row");
       assert.equal(await page.getByText("original.vcf.gz", { exact: true }).count(), 0, "Copy stays with its source");
       assert.equal(await page.getByText(/not sequencing reads/i).count(), 0);
       await fileRow("original.vcf").getByRole("button", { name: "Open original.vcf.gz in genome viewer" }).waitFor();
@@ -2627,9 +2627,11 @@ test(
           ),
           "none"
         );
-        assert.ok((await kit.boundingBox()).height >= 24, "Primary CTA has a keyboard-focusable button-sized target");
+        assert.ok((await kit.boundingBox()).height >= 24, "The CTA has a keyboard-focusable button-sized target");
         assert.match(await kit.getAttribute("class"), /\bui-button\b/);
-        await fileRow("reads_R1/R2.fq.gz")
+        assert.equal(await page.locator(".source-files [data-kind='primary']").count(), 0);
+        assert.equal(await page.getByRole("link", { name: "Add a file for Ada" }).getAttribute("data-kind"), "primary");
+        await fileRow("reads.1/2.fq.gz")
           .getByText(/Analyses use aligned\.cram/)
           .waitFor();
         await fileRow("unverified.bam").getByRole("button", { name: "View coverage" }).press("Enter");
@@ -2759,6 +2761,7 @@ test(
                 size_bytes: 4096,
                 status: "ready",
                 build: "GRCh38",
+                ref: "hs38DH",
                 depth: 34.1,
                 coverage: {
                   job_id: "original-coverage",
@@ -2767,7 +2770,7 @@ test(
                   depth_method: "sampled_windows",
                   mean_depth: 34.1,
                   mapped_pct: 97.8,
-                  read_length: 150,
+                  read_length: 148.8,
                   paired: true,
                   chromosomes: [
                     ...Array.from({ length: 22 }, (_, i) => ({ name: `chr${i + 1}`, depth: 34 + ((i * 13) % 9) - 4 })),
@@ -2819,7 +2822,22 @@ test(
     assert.ok(await coverage.getByRole("heading").evaluate((h) => h === document.activeElement));
     await coverage.getByText("Mitochondrial DNA (MT)").waitFor();
     await coverage.getByRole("figure").getByText("≈ 2,140×", { exact: true }).waitFor();
-    await coverage.getByText("Paired · 2 × 150 bp", { exact: true }).waitFor();
+    const assertFactsFit = async () => {
+      for (const value of ["Paired · 2 × 148.8 bp", "GRCh38 · hs38DH"]) {
+        const fact = coverage.getByText(value, { exact: true });
+        assert.equal(
+          await fact.evaluate((element) => {
+            const range = element.ownerDocument.createRange();
+            range.selectNodeContents(element);
+            return range.getClientRects().length;
+          }),
+          1,
+          `${value} stays on one line`
+        );
+      }
+    };
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await assertFactsFit();
     assert.equal(await action.getAttribute("href"), "#tools/coverage?person=alice&file=original");
     assert.equal(
       await coverage.getByRole("link", { name: "View saved result" }).getAttribute("href"),
@@ -2841,6 +2859,7 @@ test(
 
     await page.setViewportSize({ width: 900, height: 900 });
     await assertMainFits(page);
+    await assertFactsFit();
     const axis = coverage.getByRole("region", { name: "Nuclear chromosomes" });
     assert.ok(await axis.evaluate((plot) => plot.scrollWidth <= plot.clientWidth));
     await file.selectOption("aligned");

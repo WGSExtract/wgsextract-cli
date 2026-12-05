@@ -46,7 +46,7 @@
       type="button"
       class="ui-button"
       data-size="small"
-      data-kind="primary"
+      data-kind={inline ? undefined : "primary"}
       bind:this={reviewButton}
       disabled={reviewDisabled}
       onclick={review}
