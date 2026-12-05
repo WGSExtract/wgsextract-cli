@@ -12,7 +12,12 @@ def partial_paths(destination: PurePath) -> tuple[Path, ...]:
     """Files a resumable transfer can write beside its target."""
     return tuple(
         Path(f"{destination}{suffix}")
-        for suffix in (".partial", ".partial.source", ".partial.segments")
+        for suffix in (
+            ".partial",
+            ".partial.source",
+            ".partial.segments",
+            ".partial.segments.tmp",
+        )
     )
 
 
