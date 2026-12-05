@@ -32,6 +32,39 @@ def release_worker(worker: subprocess.Popen[str]) -> None:
         _windows_workers.unregister_process("server-worker", worker)
 
 
+# Signals another process sends to stop work, such as a service manager stopping the
+# app: the job did not fail and can run again.
+_STOP_SIGNALS = {
+    int(getattr(signal, name))
+    for name in ("SIGTERM", "SIGHUP", "SIGINT")
+    if hasattr(signal, name)
+}
+
+
+def unexpected_exit(code: int | None) -> tuple[bool, str]:
+    """Describe a worker that exited without a result: (interrupted, message)."""
+    if code is None or code >= 0:
+        return (
+            False,
+            f"The worker exited ({code}) without a result; its log has details.",
+        )
+    try:
+        name = signal.Signals(-code).name
+    except ValueError:
+        name = f"signal {-code}"
+    if -code in _STOP_SIGNALS:
+        return True, (
+            f"Stopped by {name} before writing a result, for example because "
+            "WGS Extract or the computer shut down. Run it again."
+        )
+    if -code == getattr(signal, "SIGKILL", None):
+        return False, (
+            "The worker was killed (SIGKILL) before writing a result, possibly "
+            "because the computer ran out of memory; its log has details."
+        )
+    return False, f"The worker stopped on {name} without a result; its log has details."
+
+
 def kill_tree(pid: int) -> None:
     import psutil
 

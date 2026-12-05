@@ -57,10 +57,18 @@ def job_timestamp() -> str:
 
 
 def append_log_note(path: Path, message: str) -> None:
-    """End a job log with why the job stopped: a killed worker cannot say so."""
-    with contextlib.suppress(OSError):
-        with open(path, "a", encoding="utf-8", newline="\n") as log:
+    """End a job log with why the job stopped: a killed worker cannot say so.
+
+    Best effort: a note that cannot be written must never keep a job from finishing.
+    """
+    try:
+        log = open(path, "a", encoding="utf-8", newline="\n")  # noqa: SIM115
+        try:
             log.write(f"{job_timestamp()} WGS Extract: {message}\n")
+        finally:
+            log.close()
+    except Exception as e:
+        logging.warning("Could not add a note to %s: %s", path, e)
 
 
 def append_completion_notes(path: Path, job: Job) -> None:

@@ -114,6 +114,8 @@ def test_jobs_outlive_the_server_and_can_be_rerun(
         _, listed = client.request("GET", "/jobs")
         statuses = {job["id"]: job["status"] for job in listed["jobs"]}
         assert statuses == {done["id"]: "succeeded", running["id"]: "interrupted"}
+        _, log = client.request("GET", f"/jobs/{running['id']}/log")
+        assert "Stopped because WGS Extract shut down or restarted" in log
         _, job = client.request("GET", f"/jobs/{done['id']}")
         assert job["result"]["metrics"]["sorted"] is True
 
