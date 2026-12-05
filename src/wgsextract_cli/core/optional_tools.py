@@ -641,7 +641,9 @@ def command_tools(
     return list(dict.fromkeys(TOOL_ALIASES.get(t, t) for t in wanted))
 
 
-def missing_tools(args: argparse.Namespace, tools: Iterable[str]) -> list[str]:
+def missing_tools(
+    args: argparse.Namespace, tools: Iterable[str], *, fresh: bool = False
+) -> list[str]:
     """The optional tools of ``command_tools`` that aren't installed. Tools
     this platform can't have, and tools whose executable the user named, are
     left to the command."""
@@ -654,6 +656,6 @@ def missing_tools(args: argparse.Namespace, tools: Iterable[str]) -> list[str]:
         if tool in OPTIONAL_TOOLS
         and tool not in unavailable
         and not executable_override(tool, args)
-        and not get_tool_path(tool)
+        and not get_tool_path(tool, fresh=fresh)
         and not _unavailable_reason(tool)
     ]
