@@ -4,7 +4,7 @@
   import BatchOutcomes from "../../batch/BatchOutcomes.svelte";
   import { batchText as batchCopy } from "../../batch/strings.ts";
   import type { BatchPlan } from "../../batch/plan.ts";
-  import type { createBatchRun } from "../../batch/run.svelte.ts";
+  import type { BatchOutcome, createBatchRun } from "../../batch/run.svelte.ts";
   import GenomeTable from "../../GenomeTable.svelte";
   import { ancestrySource, lineageOptions, supportsLineage } from "../../guided/ancestry.ts";
   import { useSavedResults, type SavedResult } from "../../guided/saved-results.svelte.ts";
@@ -183,7 +183,7 @@
   {/if}
   {#if batch.outcomes.length}
     <BatchOutcomes outcomes={batch.outcomes} succeeded={batch.succeeded} {people}>
-      {#snippet action(outcome)}
+      {#snippet action(outcome: BatchOutcome)}
         {@const file = !outcome.item.resultHref && needsFix.find((file) => repairKey(file) === outcome.item.sourceKey)}
         {#if file && outcome.state === "failed"}
           <button type="button" class="ui-button" data-size="small" onclick={() => review([file])}>

@@ -13,5 +13,5 @@ export function formatValue(value: unknown): string {
         .map(([key, item]) => `${humanKey(key)}: ${formatValue(item)}`)
         .join(" · ") || "Not reported"
     );
-  return String(value);
+  return typeof value === "string" || typeof value === "number" ? String(value) : "Not reported";
 }

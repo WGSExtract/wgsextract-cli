@@ -1,5 +1,6 @@
 <script lang="ts">
   import { onMount, tick } from "svelte";
+  import { SvelteURLSearchParams } from "svelte/reactivity";
   import { ArrowRight, Search } from "@lucide/svelte";
   import { ApiError, readArtifact } from "./api.ts";
   import { formatValue, humanKey } from "./result-values.ts";
@@ -54,7 +55,7 @@
   }
 
   function next(cursor: string) {
-    const query = new URLSearchParams(applied);
+    const query = new SvelteURLSearchParams(applied);
     query.set("cursor", cursor);
     void load(query);
   }

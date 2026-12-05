@@ -1,4 +1,4 @@
-import { desktopFetch } from "./desktop-api.ts";
+import { desktopFetch, desktopJson, desktopProblem } from "./desktop-api.ts";
 import type { GenomeFile, Person } from "./library.ts";
 
 export interface Location {
@@ -59,10 +59,10 @@ async function request<T>(path: `/v1/${string}`, signal: AbortSignal, data?: obj
     ...(data ? { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(data) } : {}),
   });
   if (!response.ok) {
-    const body: { error?: { code?: string } } | null = await response.json().catch(() => null);
-    throw new LibraryError(response.status, body?.error?.code);
+    const { code } = await desktopProblem(response);
+    throw new LibraryError(response.status, code);
   }
-  return response.json();
+  return desktopJson<T>(response);
 }
 
 export function browse(location: Location | undefined, signal: AbortSignal) {

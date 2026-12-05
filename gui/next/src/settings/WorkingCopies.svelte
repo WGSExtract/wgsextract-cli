@@ -1,6 +1,6 @@
 <script lang="ts">
   import { tick } from "svelte";
-  import { desktopFetch } from "../desktop-api.ts";
+  import { desktopFetch, desktopJson } from "../desktop-api.ts";
   import { bytes, time } from "../jobs/format.ts";
   import { copyInventory, idleText, type WorkingCopy } from "../working-copies.ts";
 
@@ -59,7 +59,7 @@
     try {
       const response = await fetchCopies("/v1/working-copies", signal);
       if (!response.ok) throw new Error();
-      const next = copyInventory(await response.json());
+      const next = copyInventory(await desktopJson(response));
       if (!signal.aborted) inventory = next;
     } catch {
       if (!signal.aborted) inventory = undefined;

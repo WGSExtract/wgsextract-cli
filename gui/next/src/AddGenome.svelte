@@ -333,11 +333,11 @@
       bind:heading={pickerHeading}
       folderMode={pickerMode === "folder"}
       locked={saving || refreshing}
-      navigate={(next) => {
+      navigate={(next: BrowseEntry[]) => {
         trail = next;
       }}
-      choose={(entry) => choose(entry)}
-      chooseAll={(entries) => {
+      choose={(entry: BrowseEntry) => choose(entry)}
+      chooseAll={(entries: BrowseEntry[]) => {
         for (const entry of entries) choose(entry, false);
       }}
       {review}
@@ -481,7 +481,7 @@
                       file={choice.file}
                       {people}
                       saving={saving || refreshing}
-                      choosePerson={(id) => {
+                      choosePerson={(id: string) => {
                         choice.personId = id;
                       }}
                     />

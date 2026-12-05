@@ -164,7 +164,7 @@
     {#if lookup.state === "checking"}<p class="guided-note" role="status">Looking for saved results for this source…</p>
     {:else if lookup.state === "unavailable"}
       <p class="guided-note">
-        Saved results couldn’t be checked. <button class="ui-button" type="button" onclick={history.retry}>
+        Saved results couldn’t be checked. <button class="ui-button" type="button" onclick={() => history.retry()}>
           Check again
         </button>
       </p>
@@ -206,7 +206,7 @@
               { value: "t2t", label: "CHM13 (T2T)" },
             ] as const}
             value={build}
-            change={(value) => {
+            change={(value: typeof build) => {
               build = value;
             }}
           />

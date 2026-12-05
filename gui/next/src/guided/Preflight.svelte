@@ -8,7 +8,7 @@
 </script>
 
 {#snippet recheck()}
-  <button class="ui-button" data-size="small" type="button" onclick={check.recheck}>Recheck estimate</button>
+  <button class="ui-button" data-size="small" type="button" onclick={() => check.recheck()}>Recheck estimate</button>
 {/snippet}
 
 <div class="preflight" class:compact>

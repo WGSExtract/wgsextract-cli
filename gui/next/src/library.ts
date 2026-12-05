@@ -1,4 +1,5 @@
-import { desktopFetch } from "./desktop-api.ts";
+import { desktopFetch, desktopJson } from "./desktop-api.ts";
+import { isRecord } from "./json.ts";
 import { watchServerEvents } from "./server-events.ts";
 import type { SexEvidence } from "./sample-sex.ts";
 import type { RepairHint } from "./repair.ts";
@@ -96,7 +97,7 @@ function displayFile(file: WireFile): GenomeFile {
 
 async function json<T>(response: Response): Promise<T> {
   if (!response.ok) throw new Error(`Library request returned ${response.status}`);
-  return response.json();
+  return desktopJson<T>(response);
 }
 
 export async function readLibrary(signal: AbortSignal, includeUnlisted = false) {
@@ -178,7 +179,8 @@ export function watchJob(
       try {
         if (event === "progress") update(readProgress(data));
         if (event === "status") {
-          const { status } = JSON.parse(data);
+          const value: unknown = JSON.parse(data);
+          const status = isRecord(value) ? value.status : undefined;
           if (status === "succeeded" || status === "failed" || status === "cancelled" || status === "interrupted") {
             stop();
             finished(status);

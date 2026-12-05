@@ -1,5 +1,5 @@
 import type { InputSchema, Params } from "./schema.ts";
-import { desktopFetch } from "../desktop-api.ts";
+import { desktopFetch, desktopJson, desktopProblem } from "../desktop-api.ts";
 import type { BrowseEntry, FolderListing, Location } from "../library-edit.ts";
 import type { Progress } from "../jobs/api.ts";
 import type { RepairHint } from "../repair.ts";
@@ -74,14 +74,10 @@ async function request<T>(path: string, signal?: AbortSignal, body?: unknown, id
     body: body === undefined ? undefined : JSON.stringify(body),
   });
   if (!response.ok) {
-    const details: { error?: { code?: string; message?: string } } = await response.json().catch(() => ({}));
-    throw new ApiError(
-      response.status,
-      details.error?.code ?? "request_failed",
-      details.error?.message ?? "Could not reach the operation."
-    );
+    const { code, message } = await desktopProblem(response);
+    throw new ApiError(response.status, code ?? "request_failed", message ?? "Could not reach the operation.");
   }
-  return (await response.json()) as T;
+  return desktopJson<T>(response);
 }
 
 const opPath = (op: string) => `ops/${op.split("/").map(encodeURIComponent).join("/")}`;

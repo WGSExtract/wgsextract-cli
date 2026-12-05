@@ -243,7 +243,7 @@
         buttonText={rule.folders ? "Add a file or folder…" : "Add a file…"}
         mode={rule.folders ? "file-or-folder" : "file"}
         formats={rule.formats}
-        matchesPath={(path) => acceptsPath(rule, path)}
+        matchesPath={(path: string) => acceptsPath(rule, path)}
         {disabled}
         choose={add}
       />

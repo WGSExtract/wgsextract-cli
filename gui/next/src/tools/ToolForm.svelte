@@ -633,7 +633,7 @@
     value={drafts[field.name]}
     error={errors[field.name]}
     disabled={inputsLocked}
-    update={(value) => update(field.name, value)}
+    update={(value: Draft) => update(field.name, value)}
   />
 {/snippet}
 

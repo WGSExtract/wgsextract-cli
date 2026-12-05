@@ -1,5 +1,6 @@
 <script lang="ts">
   import { Search, X } from "@lucide/svelte";
+  import { SvelteURLSearchParams } from "svelte/reactivity";
   import type { GenomeFile, Person } from "../library.ts";
   import { catalog } from "../tools/catalog.ts";
   import { compatibleFile } from "../tools/context.ts";
@@ -48,7 +49,7 @@
       .filter(
         (entry) =>
           entry.href &&
-          `${entry.name} ${entry.detail ?? ""} ${"keywords" in entry ? (entry.keywords ?? "") : ""}`
+          `${entry.name} ${entry.detail ?? ""} ${"keywords" in entry && typeof entry.keywords === "string" ? entry.keywords : ""}`
             .toLocaleLowerCase()
             .includes(term)
       )
@@ -59,7 +60,7 @@
     const inspect = catalog
       .find(({ slug }) => slug === "file-info")
       ?.ops.some((op) => compatibleFile(file, op, "input"));
-    const query = new URLSearchParams({ file: file.id });
+    const query = new SvelteURLSearchParams({ file: file.id });
     if (person) query.set("person", person.id);
     return {
       key: `file:${file.id}`,

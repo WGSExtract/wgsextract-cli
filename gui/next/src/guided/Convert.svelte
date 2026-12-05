@@ -316,7 +316,7 @@
               label="CRAM version"
               options={cramVersions}
               value={version}
-              change={(next) => {
+              change={(next: string) => {
                 version = next;
               }}
             />
@@ -363,7 +363,7 @@
           <p role="status">Looking for a saved conversion…</p>
         {:else if lookup.state === "unavailable"}
           <p>Saved conversions couldn’t be checked.</p>
-          {#if installed}<button class="ui-button" type="button" onclick={history.retry}>
+          {#if installed}<button class="ui-button" type="button" onclick={() => history.retry()}>
               Check saved conversions again
             </button>{/if}
         {:else}

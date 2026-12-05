@@ -12,6 +12,7 @@
   import TermLink from "./TermLink.svelte";
   import { lessons } from "./content/lessons.ts";
   import { exampleDisclosures, learnHref, lessonPage, type ExampleDisclosures } from "./routes.ts";
+  import { learnHistory, type ReadingPosition } from "./history.ts";
   import { text } from "./text.ts";
   import "./learn.css";
   import "./diagrams.css";
@@ -45,23 +46,11 @@
   let openExamples = $state.raw<readonly string[]>([]);
   let previousPage: string | undefined;
 
-  type Visit = { hash: string; id: string; openExamples?: readonly string[] };
-  type ReadingPosition = {
-    hash: string;
-    href: string;
-    entryId?: string;
-    linkIndex: number;
-    top?: number;
-    glossaryQuery: string;
-    fromShell?: boolean;
-  };
-
   $effect.pre(() => {
     const viewport = scroller();
     const id = targetFor(page, anchor);
     const hash = location.hash;
-    const entry: { learnVisit?: Visit; learnPosition?: ReadingPosition } | null = history.state;
-    const { learnVisit: knownVisit, learnPosition: savedPosition, ...otherState } = entry ?? {};
+    const { learnVisit: knownVisit, learnPosition: savedPosition, ...otherState } = learnHistory();
     const visit =
       knownVisit?.hash === hash
         ? knownVisit
@@ -89,7 +78,7 @@
     openExamples = visit.openExamples ?? [];
     previousPage = page;
     const rememberScroll = (event?: Event) => {
-      const currentVisit: Visit | undefined = history.state?.learnVisit;
+      const { learnVisit: currentVisit } = learnHistory();
       // On popstate the URL has changed, but native scroll restoration has not run yet.
       if (currentVisit?.id === visit.id || (event?.type === "popstate" && currentVisit?.hash === location.hash)) {
         scrollPositions.set(visit.id, viewport.scrollTop);
@@ -146,16 +135,16 @@
 
   function updateGlossaryQuery(query: string) {
     glossaryQuery = query;
-    const state = history.state;
-    const position: ReadingPosition | undefined = state?.learnPosition;
+    const state = learnHistory();
+    const position = state.learnPosition;
     if (position?.hash === location.hash && position.glossaryQuery !== query) {
       history.replaceState({ ...state, learnPosition: { ...position, glossaryQuery: query } }, "");
     }
   }
 
   function rememberExample(id: string, open: boolean) {
-    const state = history.state;
-    const visit: Visit | undefined = state?.learnVisit;
+    const state = learnHistory();
+    const visit = state.learnVisit;
     if (visit?.hash !== location.hash || open === openExamples.includes(id)) return;
     openExamples = open ? [...openExamples, id] : openExamples.filter((entry) => entry !== id);
     history.replaceState({ ...state, learnVisit: { ...visit, openExamples } }, "");
@@ -184,9 +173,10 @@
         glossaryQuery,
         fromShell,
       };
-      const visit: Visit | undefined = history.state?.learnVisit;
+      const state = learnHistory();
+      const visit = state.learnVisit;
       if (visit) scrollPositions.set(visit.id, top);
-      history.replaceState({ ...history.state, learnPosition: position }, "");
+      history.replaceState({ ...state, learnPosition: position }, "");
     }
   }
 </script>

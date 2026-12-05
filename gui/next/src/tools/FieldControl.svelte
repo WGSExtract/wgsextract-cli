@@ -40,8 +40,11 @@
     custom?.control === "segments" || custom?.control === "checklist" || custom?.control === "ordered"
   );
   const numeric = $derived(type === "number" || type === "integer");
+  function isScalar(value: unknown): value is string | number | boolean {
+    return typeof value === "string" || typeof value === "number" || typeof value === "boolean";
+  }
   const placeholder = $derived(
-    schema.default !== undefined && schema.default !== null && schema.default !== ""
+    isScalar(schema.default) && schema.default !== ""
       ? String(schema.default)
       : schema.format === "path"
         ? "Absolute path on this computer"
@@ -111,7 +114,7 @@
         <option value="">
           {field.required ? "Choose an option" : placeholder ? `Default (${choiceLabel(placeholder)})` : "Use default"}
         </option>
-        {#each schema.enum.filter((item) => item !== null) as option (option)}
+        {#each schema.enum.filter(isScalar) as option (option)}
           <option value={String(option)}>{field.presentation ? choiceLabel(String(option)) : String(option)}</option>
         {/each}
       </select>
@@ -127,7 +130,7 @@
         value={lines}
         onchange={(event) => update([...event.currentTarget.selectedOptions].map((option) => option.value).join("\n"))}
       >
-        {#each schema.items.enum.filter((item) => item !== null) as option (option)}
+        {#each schema.items.enum.filter(isScalar) as option (option)}
           <option value={String(option)}>{String(option)}</option>
         {/each}
       </select>

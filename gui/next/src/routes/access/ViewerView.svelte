@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { isRecord } from "../../json.ts";
   import { onMount } from "svelte";
   import { TriangleAlert } from "@lucide/svelte";
   import { text } from "../../strings.ts";
@@ -69,9 +70,10 @@
     frame?.contentWindow?.postMessage(message, location.origin);
   }
 
-  function receive(event: MessageEvent) {
+  function receive(event: MessageEvent<unknown>) {
     if (event.origin !== location.origin || event.source !== frame?.contentWindow || !session) return;
-    const { type, id, requestID, rsid, height, locus, label, placeholder, visible } = event.data ?? {};
+    if (!isRecord(event.data)) return;
+    const { type, id, requestID, rsid, height, locus, label, placeholder, visible } = event.data;
     if (type === "genomeViewerReady") {
       send({
         type: "genomeViewerLabels",
@@ -80,7 +82,7 @@
         session,
         theme,
       });
-    } else if (type === "genomeViewerSize" && Number.isFinite(height)) {
+    } else if (type === "genomeViewerSize" && typeof height === "number" && Number.isFinite(height)) {
       frameHeight = Math.max(220, Math.min(height + 2, 20_000));
     } else if (
       type === "genomeViewerControls" &&

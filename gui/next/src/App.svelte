@@ -55,6 +55,7 @@
   import type { OpenViewer, ViewerEntry } from "./routes/access/viewer.ts";
   import { accessText } from "./routes/access/text.ts";
   import { learnHref, learnLocation } from "./routes/learn/routes.ts";
+  import { learnHistory } from "./routes/learn/history.ts";
   import { text as learnText } from "./routes/learn/text.ts";
   import AboutDialog from "./AboutDialog.svelte";
   import Desktop from "./settings/Desktop.svelte";
@@ -214,7 +215,7 @@
       const analysis = analyses.find((recipe) => recipe.op === op);
       return !!(person && analysis && currentAnalysisSource(analysis, person, item));
     },
-    jobsApi.cancel
+    (id) => jobsApi.cancel(id)
   );
   const repairFailures = new SvelteMap<string, string>();
   const repairFailure = (file: GenomeFile) => repairFailures.get(repairKey(file));
@@ -239,7 +240,7 @@
           busy: batch.busy,
           count: (person) =>
             eligibleItems(libraryRepairs).filter((item) => person === undefined || item.person?.id === person).length,
-          open: (opener, person) => {
+          open: (opener: HTMLElement, person?: string) => {
             if (batch.busy || batchSheet) return;
             batchOpener = opener;
             batchSheet = {
@@ -348,14 +349,15 @@
     fixes = files;
   }
 
-  const openViewer: OpenViewer = async (entry, opener) => {
+  const openViewer: OpenViewer = (entry, opener) => {
     if (!installed || viewerEntry) return;
     viewerScroll = main.scrollTop;
     viewerOpener = opener;
     viewerEntry = entry;
-    await tick();
-    main.scrollTop = 0;
-    viewerBack?.focus({ preventScroll: true });
+    void tick().then(() => {
+      main.scrollTop = 0;
+      viewerBack?.focus({ preventScroll: true });
+    });
   };
 
   async function returnFromViewer() {
@@ -606,7 +608,7 @@
     let traversedLearnHash: string | undefined;
     const trackTraversal = ({ state }: PopStateEvent) => {
       // A new fragment can also emit popstate, but it does not have a visited entry.
-      traversedLearnHash = state?.learnVisit?.hash === location.hash ? location.hash : undefined;
+      traversedLearnHash = learnHistory(state).learnVisit?.hash === location.hash ? location.hash : undefined;
     };
     const changeRoute = () => {
       if (route === "library" && !viewerEntry) libraryScroll = main.scrollTop;
@@ -979,7 +981,7 @@
                   bundle: desktopSettings.bundleWorkspace,
                 })}
               unlist={canEdit ? unlist : undefined}
-              restore={canEdit ? (file) => openEditor({ kind: "file", file, listed: true }) : undefined}
+              restore={canEdit ? (file: GenomeFile) => openEditor({ kind: "file", file, listed: true }) : undefined}
             />
           {/if}
           {#if editor}
@@ -1006,7 +1008,7 @@
     {#if batchSheet}<BatchSheet
         plan={batchSheet}
         close={closeBatchSheet}
-        submit={(consent) => {
+        submit={(consent: boolean) => {
           if (batchSheet) void batch.submit(batchSheet, consent);
         }}
       />{/if}

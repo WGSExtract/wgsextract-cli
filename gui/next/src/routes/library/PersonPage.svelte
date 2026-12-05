@@ -167,7 +167,7 @@
         results={saved}
         loading={lookups.some(({ lookup }) => lookup.state === "checking")}
         unavailable={lookups.some(({ lookup }) => lookup.state === "unavailable")}
-        retry={history.retry}
+        retry={() => history.retry()}
       />
     {/if}
     <section class="person-section">
