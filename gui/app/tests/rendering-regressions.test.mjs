@@ -432,7 +432,7 @@ test("WGSExtract Library install buttons become confirmed deletes once installed
     .controls.find((control) => control.id === "reference_data");
   const rowActions = refDataTable.rowActions;
   const rowMatch = (action, placeholder) => (action.visibleWhen ?? []).find((rule) => rule.placeholder === placeholder)?.equals;
-  const deletableRows = ["gene-map", "dbsnp-hg38", "dbsnp-hg19", "annotation-vcf", "aadr-2m", "ybrowse", "vep", "spliceai", "alphamissense", "pharmgkb"];
+  const deletableRows = ["gene-map", "dbsnp-hg38", "dbsnp-hg19", "annotation-vcf", "aadr-2m", "ancestry-reference", "ybrowse", "vep", "spliceai", "alphamissense", "pharmgkb"];
   for (const rowID of deletableRows) {
     const install = rowActions.find((action) => rowMatch(action, "row.id") === rowID && rowMatch(action, "row.status") === "missing");
     assert.ok(install, `${rowID} has an install/download row action`);

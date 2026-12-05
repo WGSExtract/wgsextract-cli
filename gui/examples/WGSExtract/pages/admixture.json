@@ -1,0 +1,211 @@
+{
+  "id": "admixture",
+  "title": "pages.admixture.title",
+  "summary": "pages.admixture.summary",
+  "sidebarGroup": "sidebar.groups.tasks",
+  "iconName": "ancestry",
+  "textIcon": "🧑‍🤝‍🧑",
+  "sections": [
+    {
+      "id": "inputs",
+      "collapsible": false,
+      "title": "sections.info-bam.inputs.title",
+      "iconName": "alignment-import",
+      "textIcon": "📥",
+      "controls": [
+        {
+          "id": "admixture_input_source",
+          "label": "controls.admixture.source.label",
+          "kind": "dropdown",
+          "value": "bam_path",
+          "options": [
+            {
+              "id": "bam_path",
+              "title": "sidebar.groups.bam"
+            },
+            {
+              "id": "vcf_path",
+              "title": "sidebar.groups.vcf"
+            },
+            {
+              "id": "chip_file",
+              "title": "options.admixture.source.chip.title"
+            }
+          ]
+        },
+        {
+          "id": "bam_path",
+          "label": "controls.info-bam.inputs.bam_path.label",
+          "kind": "path",
+          "defaultDirectory": "{{mygenomes_library}}",
+          "tooltip": "controls.info-bam.inputs.bam_path.tooltip",
+          "visibleWhen": [
+            {
+              "placeholder": "admixture_input_source",
+              "equals": "bam_path"
+            }
+          ]
+        },
+        {
+          "id": "vcf_path",
+          "label": "controls.vcf.vcf-inputs.vcf_path.label",
+          "kind": "path",
+          "multiple": true,
+          "defaultDirectory": "{{mygenomes_library}}",
+          "tooltip": "controls.admixture.vcf_path.tooltip",
+          "visibleWhen": [
+            {
+              "placeholder": "admixture_input_source",
+              "equals": "vcf_path"
+            }
+          ]
+        },
+        {
+          "id": "chip_file",
+          "label": "controls.cli.chip_file.label",
+          "kind": "path",
+          "pathType": "file",
+          "defaultDirectory": "{{mygenomes_library}}",
+          "tooltip": "controls.cli.chip_file.tooltip",
+          "visibleWhen": [
+            {
+              "placeholder": "admixture_input_source",
+              "equals": "chip_file"
+            }
+          ]
+        },
+        {
+          "id": "out_dir",
+          "label": "controls.info-bam.inputs.out_dir.label",
+          "kind": "path",
+          "tooltip": "controls.info-bam.inputs.out_dir.tooltip",
+          "advancedOnly": true
+        }
+      ]
+    },
+    {
+      "id": "admixture-calculator",
+      "title": "sections.admixture.calculator.title",
+      "subtitle": "sections.admixture.calculator.subtitle",
+      "iconName": "ancestry",
+      "textIcon": "🧑‍🤝‍🧑",
+      "controls": [
+        {
+          "id": "lineage_download",
+          "label": "controls.settings.privacy.downloads.label",
+          "kind": "checkboxGroup",
+          "tooltip": "controls.admixture.download.tooltip",
+          "options": [
+            {
+              "id": "--download",
+              "title": "controls.settings.privacy.downloads.label"
+            }
+          ]
+        },
+        {
+          "id": "admixture_build",
+          "label": "controls.admixture.build.label",
+          "kind": "dropdown",
+          "options": [
+            {
+              "id": "",
+              "title": "options.cli.default.title"
+            },
+            {
+              "id": "hg19",
+              "title": "options.cli.value.hg19.title"
+            },
+            {
+              "id": "hg38",
+              "title": "options.cli.value.hg38.title"
+            },
+            {
+              "id": "t2t",
+              "title": "options.cli.value.t2t.title"
+            }
+          ],
+          "tooltip": "controls.admixture.build.tooltip",
+          "advancedOnly": true
+        },
+        {
+          "id": "admixture_sample",
+          "label": "controls.admixture.sample.label",
+          "kind": "text",
+          "tooltip": "controls.admixture.sample.tooltip",
+          "advancedOnly": true,
+          "visibleWhen": [
+            {
+              "placeholder": "admixture_input_source",
+              "equals": "vcf_path"
+            }
+          ]
+        },
+        {
+          "id": "admixture_bootstrap",
+          "label": "controls.admixture.bootstrap.label",
+          "kind": "text",
+          "tooltip": "controls.admixture.bootstrap.tooltip",
+          "advancedOnly": true
+        }
+      ],
+      "actions": [
+        {
+          "id": "run-admixture",
+          "role": "primary",
+          "iconName": "ancestry",
+          "resultCard": true,
+          "title": "actions.admixture.run.title",
+          "advancedTitle": "actions.admixture.run.advancedTitle",
+          "tooltip": "actions.admixture.run.tooltip",
+          "command": {
+            "executable": "{{bundleRoot}}/scripts/run-wgsextract.sh",
+            "arguments": [
+              "qc",
+              "ancestry",
+              "--input",
+              "{{selectedPath.admixture_input_source}}"
+            ],
+            "optionalArguments": [
+              [
+                "{{lineage_download}}"
+              ],
+              [
+                "--ref",
+                "{{ref_path}}"
+              ],
+              [
+                "--build",
+                "{{admixture_build}}"
+              ],
+              [
+                "--bootstrap",
+                "{{admixture_bootstrap}}"
+              ],
+              [
+                "--sample",
+                "{{admixture_sample}}"
+              ],
+              [
+                "--outdir",
+                "{{out_dir}}"
+              ]
+            ]
+          },
+          "disabledTooltip": "actions.admixture.run.disabledTooltip",
+          "disabledWhen": [
+            {
+              "placeholder": "selectedPath.admixture_input_source.pathExtension",
+              "in": [
+                "bai",
+                "crai",
+                "tbi",
+                "csi"
+              ]
+            }
+          ],
+          "primaryInput": "selectedPath.admixture_input_source"
+        }
+      ]
+    }
+  ]
+}

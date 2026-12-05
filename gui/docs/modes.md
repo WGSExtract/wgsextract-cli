@@ -25,6 +25,12 @@ The sidebar includes both file-type groups and task pages:
 - **Generate dFASTA** makes a diploid consensus FASTA (.dfna) from a
   BAM/CRAM or gVCF; choose the input type the same way. **RAW: Extract &
   Transform** turns a .dfna back into a gVCF.
+- **Ancestral Roots**, an admixture calculator, estimates your shares of 7 continental and 12
+  sub-continental reference components from a BAM/CRAM, VCF or microarray
+  RAW file (the CLI's `qc ancestry`). The result opens as a card. It needs
+  the **Ancestral Roots Reference** from **Reference Data**, or allow its download
+  on the page. **BAM / CRAM: Analyze & Report: Haplogroup Analysis** runs it
+  too, before the Y and mtDNA haplogroups.
 - **Explore:** **Genome viewer** and **Gene page**, then, in Advanced mode,
   **Workflows**, which also writes gene-region BEDs.
 

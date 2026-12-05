@@ -27,6 +27,7 @@ from wgsextract_cli.core import (
     sample_workspace,
 )
 from wgsextract_cli.core.config import read_toml
+from wgsextract_cli.core.result_card import render_card
 
 TRUTH = [0.6, 0.3, 0.1, 0.0, 0.0, 0.0, 0.0]
 
@@ -187,6 +188,18 @@ def test_all_sites_vcf_and_microarray_file(tmp_path, sample):
     # #617: the PCA projection polygenic scores use, from every site.
     assert result.metrics["ancestry_pca_sites_fraction"] == 1.0
     assert "ancestry_pc1" in result.metrics
+    # The GUI's Ancestral Roots shows the result card: a bar per component.
+    card = render_card(result)
+    # Named as the app names the task, with the CLI command in the footer.
+    assert "<h1>Ancestral Roots</h1>" in card
+    assert "<title>Ancestral Roots · WGS Extract</title>" in card
+    assert "<code>wgsextract qc ancestry</code>" in card
+    assert "<h1><code>qc ancestry</code></h1>" not in card
+    assert "<h2>About these numbers</h2>" in card
+    assert "<h2>K=7 (continental)</h2>" in card
+    assert "<h2>K=12 (sub-continental)</h2>" in card
+    assert card.count("background:var(--accent)") >= 2
+    assert "95% interval" in card
 
     raw = raw_23andme(sample, tmp_path / "kit.txt")
     # The build of a microarray file is found from its positions.
