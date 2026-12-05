@@ -136,12 +136,7 @@
     </div>
     <div class="file-actions">
       {#if person && ancestry && !issue && !pending}
-        <a
-          class="ui-button"
-          data-kind="primary"
-          data-size="small"
-          href={guidedFileHref("ancestry", person.id, file.id)}
-        >
+        <a class="ui-button" data-size="small" href={guidedFileHref("ancestry", person.id, file.id)}>
           {message(file.tag === "RAW" ? "next.files.estimateProportions" : "next.files.useForAncestry")}
         </a>
       {/if}

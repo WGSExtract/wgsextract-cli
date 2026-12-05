@@ -62,10 +62,15 @@
 
 <style>
   .coverage-facts {
-    display: grid;
-    grid-template-columns: repeat(auto-fit, minmax(min(100%, 96px), 1fr));
+    display: flex;
+    flex-wrap: wrap;
     gap: 8px 12px;
     margin: 0;
+  }
+  .coverage-facts > div {
+    flex: 1 1 max-content;
+    min-inline-size: 0;
+    max-inline-size: 100%;
   }
   dt {
     color: var(--c-text-2);
@@ -76,6 +81,5 @@
     font-weight: 650;
     font-variant-numeric: tabular-nums;
     overflow-wrap: anywhere;
-    text-wrap: balance;
   }
 </style>

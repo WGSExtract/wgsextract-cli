@@ -422,6 +422,9 @@ test("#2009: missing PGS data on a person offers download review", { timeout: 60
   const attention = page.getByRole("region", { name: "Needs you" });
   const history = page.getByRole("region", { name: "History" });
   const pgs = attention.getByRole("article", { name: "Polygenic scores" });
+  const reviewRow = pgs.getByRole("button", { name: "Review download and run again" });
+  await reviewRow.waitFor();
+  assert.equal(await reviewRow.getAttribute("data-kind"), null, "Jobs rows use secondary recovery buttons");
   const previous = pgs.getByRole("link", { name: /Run again of the .+ run/ });
   assert.equal(await previous.getAttribute("href"), `#jobs/${originalID}`);
   assert.equal(await pgs.getByText(originalID, { exact: false }).count(), 0);
@@ -434,7 +437,7 @@ test("#2009: missing PGS data on a person offers download review", { timeout: 60
   await resultConsent.getByText("https://www.pgscatalog.org").waitFor();
   await resultConsent.getByRole("button", { name: "Cancel", exact: true }).click();
   await page.goto(`${url}/next/#jobs`, { waitUntil: "domcontentloaded" });
-  await pgs.getByRole("button", { name: "Review download and run again" }).click();
+  await reviewRow.click();
   const consent = page.getByRole("dialog");
   await consent.getByRole("heading", { name: "Review download and run again" }).waitFor();
   await consent.getByText("https://www.pgscatalog.org").waitFor();

@@ -23,7 +23,12 @@ export const isAlignment = ({ tag }: GenomeFile) => tag === "BAM" || tag === "CR
 export const isVariant = ({ tag }: GenomeFile) => tag === "VCF" || tag === "gVCF" || tag === "BCF";
 
 export const genomeGroups = (files: GenomeFile[]) =>
-  readGroups(files, (file) => (file.tag === "FASTQ" && file.path ? parentPath(file.path) : undefined));
+  readGroups(files, ({ tag, location, path, selection }) => {
+    if (tag !== "FASTQ") return;
+    const folder = parentPath(location ?? "") || parentPath(path ?? "");
+    if (folder) return folder;
+    if (selection) return JSON.stringify([selection.root, parentPath(selection.path)]);
+  });
 
 export function assignmentFiles(unassigned: GenomeFile[], selected?: GenomeFile) {
   if (!selected) return [];
