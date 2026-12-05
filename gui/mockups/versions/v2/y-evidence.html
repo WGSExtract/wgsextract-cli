@@ -85,19 +85,22 @@
               <tr><td class="v2-mono">JQ7xxxxx</td><td class="v2-num">3</td><td>K1a1b1a2</td></tr>
             </tbody>
           </table>
-          <p class="v2-muted">Compared offline against a downloaded set of NCBI mitogenomes (a one-time download in Reference data, with its own consent line).</p>
+          <p class="v2-muted">Compared offline with 61,295 published NCBI mitogenomes from the mitoLEAF table (Huber et al. 2025, CC BY 4.0; 3.8 MB, a one-time download in Reference data). Same idea as YSEQ’s mt Clade Finder, without aligning 1 GB of sequences.</p>
         </div></div>
       </section>
 
       <section class="v2-section" data-annot-id="indel">
-        <div class="v2-section__head"><h2>mtDNA length variants</h2><span class="v2-dim v2-small">indel-analyzer definitions</span></div>
+        <div class="v2-section__head"><h2>Y-STR second opinion</h2><span class="v2-dim v2-small">indel-analyzer definitions</span></div>
         <div class="v2-sheet"><div class="v2-sheet__pad v2-small">
-          <dl class="v2-kv">
-            <div><dt>309.1C</dt><dd>2 C <small>63 reads</small></dd></div>
-            <div><dt>315.1C</dt><dd>1 C <small>71 reads</small></dd></div>
-            <div><dt>16193.1C</dt><dd>none <small>58 reads</small></dd></div>
-          </dl>
-          <p class="v2-muted">Poly-C lengths that mtDNA callers often skip; shown for completeness, not used for the haplogroup.</p>
+          <table class="v2-table" aria-label="Y-STR agreement">
+            <thead><tr><th>Marker</th><th class="v2-num">Ours</th><th class="v2-num">indel-analyzer</th><th class="v2-num">Lab agreement</th></tr></thead>
+            <tbody>
+              <tr><td>DYS513</td><td class="v2-num">12</td><td class="v2-num">12</td><td class="v2-num">100%</td></tr>
+              <tr><td>DYS717</td><td class="v2-num">19</td><td class="v2-num">19</td><td class="v2-num">92%</td></tr>
+              <tr><td>CDY</td><td class="v2-num">34-37</td><td class="v2-num">35-38</td><td class="v2-num">16% <span class="v2-pip" data-state="warn"></span></td></tr>
+            </tbody>
+          </table>
+          <p class="v2-muted">“Lab agreement” is indel-analyzer’s own check against YSEQ capillary results on 874 genomes: a hint which markers WGS reads well. Multi-copy markers like CDY rarely agree.</p>
         </div></div>
       </section>
     </div>

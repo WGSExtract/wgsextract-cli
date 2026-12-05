@@ -101,13 +101,21 @@
     return out;
   }
 
+  // Shared cM Project v4 (Bettinger, March 2020, CC BY 4.0): observed ranges.
   var RANGES = [
-    ["Parent or child", 3330, 3720], ["Full sibling", 2209, 3384], ["Grandparent, aunt or uncle, half sibling", 1156, 2311],
-    ["First cousin", 396, 1397], ["First cousin once removed", 102, 980], ["Second cousin", 41, 592], ["Third cousin", 0, 234],
+    ["Parent or child", 2376, 3720], ["Full sibling", 1613, 3488], ["Half sibling", 1160, 2436],
+    ["Grandparent or grandchild", 984, 2462], ["Aunt, uncle, niece or nephew", 1201, 2282],
+    ["First cousin", 396, 1397], ["First cousin once removed", 102, 980], ["Second cousin", 41, 592],
+    ["Second cousin once removed", 0, 316], ["Third cousin", 0, 234],
   ];
-  function guesses(cM) {
+  // Full siblings share both copies over about a quarter of the genome; a
+  // total in their range with almost no fully identical DNA rules them out.
+  function guesses(cM, fullcM) {
     if (cM < 20) return ["Not related, or more distant than a fourth cousin"];
-    return RANGES.filter(function (r) { return cM >= r[1] && cM <= r[2]; }).map(function (r) { return r[0]; });
+    return RANGES.filter(function (r) {
+      if (r[0] === "Full sibling" && fullcM < 200) return false;
+      return cM >= r[1] && cM <= r[2];
+    }).map(function (r) { return r[0]; });
   }
 
   var SVGNS = "http://www.w3.org/2000/svg";
@@ -163,7 +171,7 @@
     fill(q("full"), [fmt(full) + " cM ", small("both copies match: high for full siblings, near zero for cousins")]);
     fill(q("x"), [fmt(xcM) + " cM ", small("shown, not in the total")]);
     fill(q("sites"), [fmt(sites) + " ", small(pair.dens > 100 ? "two genomes overlap almost everywhere" : "only the positions the kit tests")]);
-    var g = guesses(total);
+    var g = guesses(total, full);
     fill(q("guess"), [h("strong", {}, [g[0]]), g.length > 1 ? h("span", { class: "v2-muted" }, [" · also fits: " + g.slice(1).join(", ")]) : null].filter(Boolean));
     fill(q("truth"), [pair.truth]);
     fill(q("chart"), [chart(res)]);

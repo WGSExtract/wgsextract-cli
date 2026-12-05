@@ -22,7 +22,7 @@
   <div class="v2-notice" data-tone="info" role="status" data-annot-id="status">
     <i data-icon="info"></i>
     <div class="v2-notice__text"><strong>Status: draft for owner review · Dec 5</strong>
-      <span>Independent of the New UI work in PR #2009 (gui/next, still in progress). The screens reuse the v2 mockup design so they drop into that UI later; issues are filed only after approval.</span></div>
+      <span>Updated with research findings for every tool (below). Independent of the New UI work in PR #2009 (gui/next, still in progress). The screens reuse the v2 mockup design so they drop into that UI later; issues are filed only after approval.</span></div>
   </div>
 
   <section class="v2-section" data-annot-id="ask">
@@ -38,7 +38,8 @@
     <div class="pp-shots">
       <a href="shared-dna.html" data-annot-id="shot-result"><strong>Shared DNA result</strong><span class="v2-small v2-muted">Vertical chromosome chart, cM total, relationship range, segment table. Five simulated pairs from one family.</span></a>
       <a href="tool-shared-dna.html" data-annot-id="shot-tool"><strong>Compare with a relative</strong><span class="v2-small v2-muted">Pick two people, or drop a relative’s kit file without adding it to the Library. Preflight.</span></a>
-      <a href="y-evidence.html" data-annot-id="shot-y"><strong>Lineage evidence</strong><span class="v2-small v2-muted">Clade Finder path next to Yleaf, STR→haplogroup check, closest mitogenomes, mtDNA poly-C lengths.</span></a>
+      <a href="y-evidence.html" data-annot-id="shot-y"><strong>Lineage evidence</strong><span class="v2-small v2-muted">Clade Finder path next to Yleaf, STR→haplogroup check, closest published mitogenomes, Y-STR second opinion.</span></a>
+      <a href="traits-export.html" data-annot-id="shot-traits"><strong>Eye, hair and skin SNPs</strong><span class="v2-small v2-muted">First step from Phenotype Predictor: export the HIrisPlex-S CSV for Erasmus MC’s calculator; no in-app prediction.</span></a>
       <a href="tool-relatedness.html" data-annot-id="shot-relate"><strong>Existing: Relatedness</strong><span class="v2-small v2-muted">Today’s somalier tool. Each pair would get a “Shared DNA” link to the result page.</span></a>
     </div>
   </section>
@@ -60,19 +61,19 @@
           <tr data-annot-id="t-mtcf"><td class="v2-table__main">mt Clade Finder</td>
             <td class="v2-small">FASTA → closest NCBI mitogenomes, mapped to YFull MTree. Python (in the clade-finder repo). <strong>MIT</strong>.</td>
             <td class="v2-small">HaploGrep 3 haplogroup, haplocheck, <span class="v2-mono">extract mito-fasta</span>.</td>
-            <td><span class="pp-verdict" data-v="research">Research first</span><p class="v2-small">Needs an NCBI mitogenome set: size, refresh and rights. Offline after an explicit download.</p></td></tr>
+            <td><span class="pp-verdict" data-v="adapt">Adapt, data found</span><p class="v2-small">Use the mitoLEAF haplotype table (61,295 NCBI mitogenomes, CC BY 4.0, 3.8 MB) instead of 1 GB of FASTA and minimap2. See findings.</p></td></tr>
           <tr data-annot-id="t-str"><td class="v2-table__main">Haplogroup Predictor</td>
             <td class="v2-small">Random forest: Y-STR alleles → likely haplogroup and YSEQ panel. Python 3 + sklearn + PHP. <strong>MIT</strong>.</td>
             <td class="v2-small"><span class="v2-mono">lineage y-str</span> calls Y-12…Y-111 and forensic kits. No prediction.</td>
-            <td><span class="pp-verdict" data-v="research">Research first</span><p class="v2-small">Code is MIT; the trained model and its YSEQ/project training data are the question. Ask Hunter for a redistributable model.</p></td></tr>
+            <td><span class="pp-verdict" data-v="research">Research first</span><p class="v2-small">No model in the repo: it is trained on private YSEQ samples and saved as Python pickles. Retrain on public 1000 Genomes males, or ask Hunter for a safe export.</p></td></tr>
           <tr data-annot-id="t-indel"><td class="v2-table__main">indel-analyzer</td>
             <td class="v2-small">Y-STR, autosomal STR and mtDNA indel counts from a BAM via <span class="v2-mono">samtools tview</span> + Perl. GitHub says <strong>MIT</strong>, README says GPL v3.</td>
             <td class="v2-small">Own Y-STR counter; Y-STR Kit windows have unresolved rights (docs/data-source-rights.md).</td>
-            <td><span class="pp-verdict" data-v="adapt">Benchmark, take definitions</span><p class="v2-small">Cross-check our Y-STR calls; its marker definitions may clear the open rights row; add mtDNA poly-C lengths.</p></td></tr>
+            <td><span class="pp-verdict" data-v="adapt">Benchmark, take definitions</span><p class="v2-small">183 Y-STR and 52 autosomal STR intervals, with per-marker concordance against YSEQ lab results. Use as a second opinion and a confidence prior. No mtDNA definitions actually ship.</p></td></tr>
           <tr data-annot-id="t-pheno"><td class="v2-table__main">Phenotype Predictor</td>
             <td class="v2-small">HIrisPlex-style eye/hair/skin probabilities from SNPs, rendered as an avatar. PHP + React. <strong>GPL-3.0</strong>.</td>
             <td class="v2-small">None.</td>
-            <td><span class="pp-verdict" data-v="research">Research first, later</span><p class="v2-small">Licence fits, but model coefficients, accuracy across ancestries and how trait predictions are framed need owner sign-off.</p></td></tr>
+            <td><span class="pp-verdict" data-v="research">Export now, predict later</span><p class="v2-small">First step: export the HIrisPlex-S input CSV for Erasmus MC’s own calculator (as Hunter’s tool does). In-app prediction stays research-first.</p></td></tr>
           <tr data-annot-id="t-hras"><td class="v2-table__main">HRAS, PhyloGeographer, STR Match Finder</td>
             <td class="v2-small">Online haplogroup frequency maps, migration paths, STR matching against YSEQ projects. HRAS repo has only a licence file; PhyloGeographer has no licence and is not reusable.</td>
             <td class="v2-small">YFull/FTDNA tree links on lineage results.</td>
@@ -81,6 +82,42 @@
       </table>
     </div>
     <p class="v2-section__note">WGS Extract is GPL-3.0, so MIT, Apache-2.0 and GPL-3.0 code can come in with attribution. dna-p2p (GPL-2.0) and keras-experiments are out of scope.</p>
+  </section>
+
+  <section class="v2-section" data-annot-id="findings">
+    <h2>Research findings</h2>
+    <p class="v2-section__note">From reading each repository, its data files and the upstream sources, Dec 5. Each card says what changes in the plan.</p>
+    <div class="v2-sheet"><div class="v2-sheet__pad v2-section v2-small">
+      <div class="pp-issue" data-annot-id="f-chromato"><h3>Chromato: what’s really in it</h3><ul>
+        <li><strong>Backend:</strong> <span class="v2-mono">VCF_match_binner.pl</span> converts both files to VCF (bcftools), compares genotypes at shared positions and writes one record per 100 kb block: type (full/half/mismatch), mismatch rate, number of positions. That is the whole server-side contract, so the Python port is small.</li>
+        <li><strong>Front end:</strong> hard blocks (≥100 positions matching, or ≥3% opposite homozygotes), then a binomial score decides gaps between hard blocks; defaults expect 12% mismatch in unshared and 1% in shared DNA. Six settings sliders. ~1,600 lines of JS.</li>
+        <li><strong>cM is linear</strong> (segment length ÷ chromosome length × chromosome cM). Fine for long segments; wrong near telomeres and recombination hot spots. WGS Extract already pins GLIMPSE’s GRCh38 genetic maps for <span class="v2-mono">vcf impute</span>, so <span class="v2-mono">qc segments</span> can reuse that download. The rights register lists those maps as needing a per-component grant; one entry covers both uses.</li>
+        <li><strong>Relationships:</strong> Chromato compares the total with theoretical averages that halve each degree (parent 3,400 cM, sibling 2,550, …). The <a class="v2-link" href="https://dnapainter.com/tools/sharedcmv4">Shared cM Project v4</a> (Bettinger, March 2020, 60,000+ submissions) publishes observed <em>ranges</em> under CC BY 4.0, so we can ship them with credit. That settles decision 5.</li>
+        <li><strong>X and full/half:</strong> the backend lumps half and full matches; its own notes say separating them would help low-coverage and ancient samples. Our port records both, which also gives fully identical regions (siblings).</li>
+        <li><strong>Licence:</strong> MIT, but the copyright line is still the template. Ask Hunter to fill it in; we credit “Hunter Provyn, YSEQ” meanwhile.</li></ul></div>
+      <div class="pp-issue" data-annot-id="f-cladefinder"><h3>Y Clade Finder</h3><ul>
+        <li>Python 3, about 2,400 lines; core scoring in <span class="v2-mono">Common/CommonMethods.py</span>. Path score per branch = (positives − negatives)/total, with conflicts flagged and a “basal” check when every child is negative.</li>
+        <li>Data it needs: the YFull tree (we pin it, CC BY 4.0) and SNP positions on hg19/hg38 (we have the YFull-YBrowse positions module). It uses pytabix and CrossMap; our port reads the pinned files directly.</li>
+        <li><span class="v2-mono">autoSNPPanel</span> recommends YSEQ products to test next: a shop feature, not proposed.</li></ul></div>
+      <div class="pp-issue" data-annot-id="f-mt"><h3>mt Clade Finder → closest published mitogenomes</h3><ul>
+        <li>Hunter’s version runs minimap2 against NCBI mitogenomes that are on the YFull MTree and reports differences per hit. MITOMAP counts about 62,500 full-length human mitogenomes in GenBank (July 2025): about 1 GB of FASTA to download and index.</li>
+        <li><strong>Better source:</strong> the <a class="v2-link" href="https://doi.org/10.5281/zenodo.15124030">mitoLEAF table</a> (Huber et al. 2025, NAR Genom Bioinform; CC BY 4.0) lists 61,295 NCBI mitogenomes with accession, haplogroup and an aligned, filtered haplotype. 3.8 MB. Comparing our HaploGrep variant list with those haplotypes gives “closest published mitogenomes” offline, without minimap2. Moves from research to buildable.</li></ul></div>
+      <div class="pp-issue" data-annot-id="f-str"><h3>Haplogroup Predictor (Y-STR → haplogroup)</h3><ul>
+        <li>The repo has training and prediction scripts only. Models are trained on YSEQ’s private customer STR+SNP results and stored as sklearn <span class="v2-mono">pickle</span> files, which we must not load from outside (a pickle can run code).</li>
+        <li>Classes are top-level haplogroups (A, B, C, … with a few splits), configurable in <span class="v2-mono">defaultPanelConfig.txt</span>.</li>
+        <li><strong>Option:</strong> train our own on public data: run <span class="v2-mono">lineage y-str</span> and <span class="v2-mono">lineage y-haplogroup</span> on the ~1,600 males of the 1000 Genomes 30× set (IGSR data policy), export the model as plain JSON trees. Coarse but redistributable. Accuracy unknown until tried; stays research-first.</li></ul></div>
+      <div class="pp-issue" data-annot-id="f-indel"><h3>indel-analyzer</h3><ul>
+        <li>Definitions: 183 Y-STR intervals (159 markers, multi-copy ones split) and 52 autosomal forensic STRs, hg38 only. Calls come from parsing <span class="v2-mono">samtools tview</span> text.</li>
+        <li>It ships a validation against YSEQ capillary results: Y-STRs on 874 WGS BAMs, 123 markers, mean 84% agreement (19 markers ≥ 95%, 62 below 80%); autosomal on 10 BAMs, mean 73%. Useful as a per-marker confidence prior and to test our <span class="v2-mono">lineage y-str</span> against the same markers.</li>
+        <li>The README mentions mtDNA output, but the config points the chrM definitions at the Y-STR file and no mtDNA definitions ship. <strong>Dropped mtDNA poly-C lengths from the plan</strong> (the mock card is marked accordingly).</li>
+        <li>Licence: GitHub file says MIT (2026, Provyn and Krahn), README says GPL v3. Either works for us; ask which is meant.</li></ul></div>
+      <div class="pp-issue" data-annot-id="f-pheno"><h3>Phenotype Predictor</h3><ul>
+        <li>84 SNPs: the HIrisPlex-S set plus skin SNPs from a Polish study (Zaorska et al. 2019). Eye, hair colour and shade coefficients are typed in from the HIrisPlex papers (Walsh 2014, Walsh 2017, Chaitanya 2018), with a hand-tuned “blonde correction”.</li>
+        <li>It also writes the CSV that Erasmus MC’s <a class="v2-link" href="https://hirisplex.erasmusmc.nl">HIrisPlex-S web tool</a> accepts. Exporting that CSV ourselves is safe and useful: the person chooses to upload it; we predict nothing.</li>
+        <li>Avatars use avataaars (MIT) and icons8 icons (licence requires a link or a paid plan): skip the avatar.</li></ul></div>
+      <div class="pp-issue" data-annot-id="f-hras"><h3>HRAS and PhyloGeographer</h3><ul>
+        <li>HRAS draws on YFull’s self-reported ancestor origins (~42,000 Y and ~80,000 mt samples) and YFull’s TMRCA estimates. Its code is Apache-2.0 but not published (the repo holds only the licence). PhyloGeographer has no licence. Link out, don’t rebuild.</li></ul></div>
+    </div></div>
   </section>
 
   <section class="v2-section" data-annot-id="cli">
@@ -108,9 +145,11 @@ wgsextract lineage y-str ... --predict-haplogroup             # only if a model 
       <div class="pp-decision" data-annot-id="d2"><b class="n">2</b><div><strong>Command name:</strong> <span class="v2-mono">qc segments</span> (next to <span class="v2-mono">qc relate</span>) vs <span class="v2-mono">relate segments</span> vs <span class="v2-mono">microarray segments</span>. <em>Default: qc segments.</em></div></div>
       <div class="pp-decision" data-annot-id="d3"><b class="n">3</b><div><strong>cM model:</strong> genetic map by default (more accurate, needs a reference-data download) vs Chromato’s linear cM (no download, matches Chromato). <em>Default: map when installed, else linear with a note.</em></div></div>
       <div class="pp-decision" data-annot-id="d4"><b class="n">4</b><div><strong>Chart:</strong> vertical like Chromato everywhere, with a horizontal layout for phones in portrait. <em>Default: vertical, horizontal on narrow screens only.</em></div></div>
-      <div class="pp-decision" data-annot-id="d5"><b class="n">5</b><div><strong>Relationship ranges table:</strong> Chromato’s averages vs a published shared-cM table (rights to check). <em>Default: Chromato’s table until rights are clear.</em></div></div>
+      <div class="pp-decision" data-annot-id="d5"><b class="n">5</b><div><strong>Relationship ranges:</strong> Shared cM Project v4 ranges (CC BY 4.0, credited) instead of Chromato’s theoretical averages; Chromato’s table stays for <span class="v2-mono">--cm-model linear</span> parity runs. <em>Default: Shared cM Project v4.</em></div></div>
       <div class="pp-decision" data-annot-id="d6"><b class="n">6</b><div><strong>Contact Hunter</strong> (credit, filled-in copyright line on Chromato, indel-analyzer licence mismatch, a redistributable STR model). <em>Default: you or Randy reach out; we don’t file anything in his repos.</em></div></div>
-      <div class="pp-decision" data-annot-id="d7"><b class="n">7</b><div><strong>Order:</strong> segments CLI → segments UI → Clade Finder engine → indel-analyzer benchmark; research items in parallel. Traits (phenotype) after everything else.</div></div>
+      <div class="pp-decision" data-annot-id="d7"><b class="n">7</b><div><strong>Order:</strong> segments CLI → segments UI → Clade Finder engine → closest mitogenomes → indel-analyzer benchmark; STR model research in parallel. Traits after everything else.</div></div>
+      <div class="pp-decision" data-annot-id="d8"><b class="n">8</b><div><strong>Traits, first step:</strong> only export the HIrisPlex-S input CSV for Erasmus MC’s calculator, clearly labelled as sending nothing by itself. <em>Default: yes; in-app prediction waits for research.</em></div></div>
+      <div class="pp-decision" data-annot-id="d9"><b class="n">9</b><div><strong>STR→haplogroup model:</strong> train our own on 1000 Genomes males vs ask Hunter for a JSON export of YSEQ’s model. <em>Default: ask first; train our own only if that fails.</em></div></div>
     </div></div>
   </section>
 
@@ -135,11 +174,15 @@ wgsextract lineage y-str ... --predict-haplogroup             # only if a model 
       <div class="pp-issue" data-annot-id="i5"><h3>5 · Lineage: Clade Finder engine for Y haplogroups</h3><ul>
         <li><span class="v2-mono">--engine cladefinder</span>, default for RAW kits; scoring parity with Clade Finder on fixtures; pinned YFull tree reused.</li>
         <li>Result lists the path with positive/negative counts, conflicts and why it stopped; genome runs record agreement with Yleaf.</li></ul></div>
-      <div class="pp-issue" data-annot-id="i6"><h3>6 · Benchmark indel-analyzer against <span class="v2-mono">lineage y-str</span>; mtDNA poly-C lengths</h3><ul>
-        <li>Concordance on GIAB/1000G samples; adopt definitions where they clear the open Y-STR Kit rights row; licence mismatch resolved first.</li></ul></div>
-      <div class="pp-issue" data-annot-id="i7"><h3>7 · Research: closest published mitogenomes (mt Clade Finder)</h3><ul><li>Dataset size, refresh, NCBI terms; offline design. <span class="v2-mono">research-first</span>.</li></ul></div>
-      <div class="pp-issue" data-annot-id="i8"><h3>8 · Research: Y-STR → haplogroup prediction</h3><ul><li>Can a trained model ship (training data rights, size, accuracy)? <span class="v2-mono">research-first</span>.</li></ul></div>
-      <div class="pp-issue" data-annot-id="i9"><h3>9 · Research: visible-trait prediction (Phenotype Predictor)</h3><ul><li>Model source and rights, accuracy across ancestries, framing. <span class="v2-mono">research-first</span>, <span class="v2-mono">Later</span> milestone.</li></ul></div>
+      <div class="pp-issue" data-annot-id="i6"><h3>6 · Benchmark <span class="v2-mono">lineage y-str</span> against indel-analyzer’s definitions and validation</h3><ul>
+        <li>Run both on GIAB/1000G males; report per-marker agreement next to indel-analyzer’s published lab concordance.</li>
+        <li>Adopt definitions or per-marker confidence where they help and clear the open Y-STR Kit rights row; licence wording resolved first.</li></ul></div>
+      <div class="pp-issue" data-annot-id="i7"><h3>7 · Lineage: closest published mitogenomes</h3><ul>
+        <li>mitoLEAF table (61,295 NCBI mitogenomes, CC BY 4.0) as installable reference data with its DOI and credit.</li>
+        <li><span class="v2-mono">lineage mt-haplogroup --closest N</span>: distance from the sample’s variants to each haplotype, ignoring the same hotspots HaploGrep does; result table with accession, haplogroup and differences.</li></ul></div>
+      <div class="pp-issue" data-annot-id="i8"><h3>8 · Research: Y-STR → haplogroup prediction</h3><ul><li>Ask Hunter for a non-pickle export; else prototype a model trained on 1000 Genomes males and measure held-out accuracy per class. Never load pickles. <span class="v2-mono">research-first</span>.</li></ul></div>
+      <div class="pp-issue" data-annot-id="i9"><h3>9 · Export HIrisPlex-S input for Erasmus MC’s calculator</h3><ul><li>Read the 41 HIrisPlex-S SNPs from a genome, VCF, .dfna or kit; write the calculator’s CSV; say which SNPs are missing. No prediction in-app.</li></ul></div>
+      <div class="pp-issue" data-annot-id="i9b"><h3>9b · Research: in-app trait prediction</h3><ul><li>Coefficient rights, accuracy across ancestries, framing. <span class="v2-mono">research-first</span>, <span class="v2-mono">Later</span> milestone.</li></ul></div>
       <div class="pp-issue" data-annot-id="i10"><h3>10 · Link-outs to HRAS and YFull from lineage results</h3><ul><li>User-clicked links only; no sample data in URLs beyond the haplogroup name; documented in privacy notes.</li></ul></div>
     </div></div>
   </section>
@@ -147,6 +190,7 @@ wgsextract lineage y-str ... --predict-haplogroup             # only if a model 
   <section class="v2-section" data-annot-id="sources">
     <h2>Sources checked</h2>
     <ul class="v2-small">
+      <li>Shared cM Project v4 (DNA Painter, CC BY 4.0); MITOMAP update history (62,556 full-length sequences, Jul 2025); mitoLEAF table on Zenodo (CC BY 4.0); HRAS documentation page; HIrisPlex papers cited in Phenotype Predictor</li>
       <li>github.com/hprovyn: chromato, clade-finder (+ mtcladefinder), str-to-haplogroup-predictor, indel-analyzer, phenotype-predictor, hras, frequency-heatmap, phylogeographer (cloned, licences read)</li>
       <li>yseq.net/tools.php; genomes.yseq.net/WGS/docker-containers/ (chromato-docker.tar, 1.7 GB, Jun 17)</li>
       <li>WGS Extract: docs/relate.md, docs/microarray.md (compare), docs/diploid-consensus-fasta.md, docs/lineage.md, docs/data-source-rights.md; gui/next TOOLS.md on PR #2009; v2 mockups</li>

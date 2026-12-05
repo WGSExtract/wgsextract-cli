@@ -1,0 +1,66 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Eye, hair and skin colour SNPs · proposal · v2 · WGS Extract mockups</title>
+<link rel="stylesheet" href="../../design-system/wgse.css">
+<link rel="stylesheet" href="../../shared/mockup.css">
+<link rel="stylesheet" href="v2.css">
+<link rel="stylesheet" href="proposal/proposal.css">
+<script src="../../shared/boot.js" defer></script>
+</head>
+<body data-page-id="v2-proposal-traits-export" data-shell="v2" data-nav="tools" data-title="HIrisPlex-S export" data-parent="Proposal|proposal-yseq.html">
+<div class="v2-page v2-page--narrow" data-annot-id="page">
+  <header class="v2-head" data-annot-id="header">
+    <div class="v2-head__text">
+      <h1>Eye, hair and skin colour SNPs</h1>
+      <p class="v2-head__sub">Makes the input file for the HIrisPlex-S calculator run by Erasmus MC. WGS Extract doesn’t predict anything itself; you decide whether to upload the file there.</p>
+    </div>
+    <div class="v2-head__actions"><span class="pd-sim">Proposal</span></div>
+  </header>
+
+  <section class="v2-section" data-annot-id="from">
+    <h2>From</h2>
+    <div class="v2-sheet"><div class="v2-sheet__pad">
+      <select class="v2-select"><option>Reginald McDonald · 30× genome (GRCh38)</option><option>Alex Moreno · 23andMe kit</option><option>Helen McDonald · VCF</option></select>
+    </div></div>
+  </section>
+
+  <section class="v2-section" data-annot-id="read">
+    <div class="v2-section__head"><h2>What was read</h2><span class="v2-dim v2-small">Reginald’s genome</span></div>
+    <div class="v2-sheet"><div class="v2-sheet__pad v2-small">
+      <dl class="v2-kv">
+        <div><dt>HIrisPlex-S SNPs</dt><dd>41 of 41 <small>all covered by 20 or more reads</small></dd></div>
+        <div><dt>From a DNA-test kit</dt><dd>fewer <small>chips miss some of the 41; the CSV marks them missing and the calculator allows that</small></dd></div>
+      </dl>
+      <p class="v2-muted">Example rows (illustrative): rs12913832 (HERC2) A/G, rs16891982 (SLC45A2) G/G, rs1805007 (MC1R) C/C.</p>
+    </div></div>
+  </section>
+
+  <section class="v2-section" data-annot-id="send">
+    <h2>Then</h2>
+    <div class="v2-sheet"><div class="v2-sheet__pad v2-section v2-small">
+      <ol class="v2-steps-list">
+        <li>Save <span class="v2-mono">reginald_hirisplex-s.csv</span> (41 rows, no name in it).</li>
+        <li>Open hirisplex.erasmusmc.nl and upload it. That sends these 41 genotypes to Erasmus MC; read their terms first.</li>
+        <li>Their page shows eye, hair and skin colour probabilities with the published model.</li>
+      </ol>
+      <div class="v2-row v2-row--wrap">
+        <button class="v2-btn v2-btn--primary v2-btn--sm" type="button" data-toast="Saved reginald_hirisplex-s.csv">Save the CSV</button>
+        <button class="v2-btn v2-btn--sm v2-btn--quiet" type="button" data-toast="Opens hirisplex.erasmusmc.nl in your browser. Nothing is sent until you upload.">Open the calculator ↗</button>
+      </div>
+    </div></div>
+  </section>
+
+  <section class="v2-section" data-annot-id="why">
+    <details class="v2-more"><summary>Why not predict in the app?</summary>
+      <div class="v2-more__body v2-small">
+        <p>The model is accurate for some colours (brown and blue eyes, red hair) and much less for others (intermediate eyes, light-brown hair), and it was validated mostly on Europeans. YSEQ’s Phenotype Predictor runs it in-app with its own adjustments; doing the same here needs a decision about rights to the coefficients and how to show uncertainty. Tracked as a research issue.</p>
+        <p class="v2-muted">After YSEQ’s Phenotype Predictor (Provyn, Krahn 2021) and the HIrisPlex-S system (Chaitanya et al. 2018).</p>
+      </div>
+    </details>
+  </section>
+</div>
+</body>
+</html>
