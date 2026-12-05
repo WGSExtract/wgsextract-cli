@@ -483,6 +483,52 @@ float32 variables in the port's `.dvw` layout and the small model's dense
 layers as `.npy` files. The conversion is deterministic; the release build
 checks its output against `weights-sha256.txt`.
 
+### Local ONNX export for inference experiments
+
+The WGS and ONT_R104 large classifiers can also be exported as FP32 ONNX
+graphs with opset 17. These graphs do not replace the `.dvw` files above.
+They do not include the small model, `make_examples`, or `postprocess_variants`.
+**They do not enable BAM-to-VCF calling on native Windows.**
+
+On Linux x86-64, use TensorFlow 2.16.1 from the official DeepVariant image and
+install `tf2onnx==1.17.0` and `onnx==1.17.0` into a local target directory.
+The image pull and dependency installation contact Docker Hub and PyPI;
+the export itself runs with networking disabled. No sample data is needed.
+From the repository root:
+
+```bash
+(
+    set -e
+    image=google/deepvariant:1.10.0@sha256:962e5a83b1d76aae6990625d47102785f791603f2138aa1fa9aa4fb6a2eecbe6
+    work="$PWD/out/deepvariant-onnx"
+    mkdir -p "$work/tmp"
+    docker pull "$image"
+
+    export_container() {
+        docker run --rm --pull=never --cpus=1 --user "$(id -u):$(id -g)" \
+            --mount "type=bind,source=$work,target=/work" --workdir /work \
+            --env HOME=/work/tmp --env TMPDIR=/work/tmp \
+            --env TF_NUM_INTEROP_THREADS=1 --env TF_NUM_INTRAOP_THREADS=1 \
+            --env PYTHONPATH=/work/converter --entrypoint python3 "$@"
+    }
+
+    export_container "$image" -m pip install --no-cache-dir --no-deps \
+        --target /work/converter tf2onnx==1.17.0 onnx==1.17.0
+    for model in wgs ont_r104; do
+        export_container --network none "$image" -m tf2onnx.convert \
+            --saved-model "/opt/models/$model" --tag serve \
+            --signature_def serving_default --opset 17 --output "$model.onnx"
+        export_container --network none "$image" -c \
+            'import sys; import onnx; onnx.checker.check_model(sys.argv[1], full_check=True)' \
+            "$model.onnx"
+    done
+)
+```
+
+The classifiers take NHWC FP32 tensors. For DeepVariant pileup image bytes,
+use `(float32(image) - 128) / 128`. Keep the graphs local: the source licence
+does not identify the exact checkpoint grant (see [Licences](#licences)).
+
 ## Building
 
 The build downloads and checks each dependency (abseil, protobuf, re2, htslib

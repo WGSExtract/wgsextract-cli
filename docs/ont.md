@@ -573,8 +573,11 @@ without a pin, such as a custom one, runs with a warning.
 The experimental ONNX commands support only Clair3 2.0.5's ONT
 `r1041_e82_400bps_sup_v400` checkpoints. Get the two `.pt` files from HKU
 using the explicit download above, substituting `v400` for `v420` in the
-model name. The model is subject to the research-only ONT Public License
-1.0. WGS Extract does not distribute the checkpoint or its ONNX export.
+model name. The checkpoints are HKU's PyTorch conversions of research-only
+[ONT Rerio models](https://github.com/nanoporetech/rerio#clair3-models).
+HKU does not identify a separate grant for those exact files. WGS Extract
+does not distribute the checkpoints or their ONNX exports. Local conversion
+does not change the applicable terms.
 
 On Linux x64, install the optional environment, then export the local files:
 
