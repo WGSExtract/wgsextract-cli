@@ -199,11 +199,18 @@ class BamUnalignParams(_ConvertParams):
 @dataclass(frozen=True, kw_only=True)
 class BamIdentifyParams(_InputParams):
     """Identify the reference the input was aligned to: the ``reference_md5_signature``
-    metric is the MD5 of its sequence names and lengths."""
+    metric is the MD5 of its sequence names and lengths. With ``header`` the
+    full header is also printed."""
 
     COMMAND = "bam identify"
 
     ref: Path | None = ref_param()
+    header: bool = param(
+        False,
+        help="Also print the full header (samtools view -H): its @HD, @SQ, @RG, "
+        "@PG and @CO lines.",
+        action="store_true",
+    )
 
 
 @dataclass(frozen=True, kw_only=True)

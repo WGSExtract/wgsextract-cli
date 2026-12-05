@@ -38,6 +38,8 @@
 "actions.info-bam.info-commands.basic-info.tooltip" = "Execute a verificação rápida de informações de BAM/CRAM sem as métricas detalhadas extras."  # i18n-source-hash:a78201e6
 "actions.info-bam.info-commands.detailed-info.title" = "Informações detalhadas"  # i18n-source-hash:f59644e8
 "actions.info-bam.info-commands.detailed-info.tooltip" = "Realize uma análise rápida do seu arquivo BAM/CRAM para identificar a build do genoma de referência, a integridade do arquivo e as métricas de sequenciamento."  # i18n-source-hash:270435bd
+"actions.info-bam.info-commands.show-header.title" = "Cabeçalho"  # i18n-source-hash:31341c6f
+"actions.info-bam.info-commands.show-header.tooltip" = "Mostre o cabeçalho completo do arquivo BAM/CRAM selecionado (suas linhas @HD, @SQ, @RG, @PG e @CO) em um cartão. Linhas longas são quebradas; o cartão rola."  # i18n-source-hash:64f88019
 "actions.info-bam.info-commands.view-bam.title" = "Visualizador"  # i18n-source-hash:dbad9f12
 "actions.info-bam.info-commands.view-bam.tooltip" = "Abra o visualizador de genoma IGV integrado para o arquivo BAM/CRAM selecionado com seu genoma de referência correspondente, com zoom em uma região mapeada de 100 pb e todas as anotações disponíveis."  # i18n-source-hash:9ba3ca31
 "actions.info-bam.info-commands.clear-cache.title" = "Limpar cache de informações"  # i18n-source-hash:fd26fce5

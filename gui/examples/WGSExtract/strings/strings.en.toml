@@ -39,6 +39,8 @@
 "actions.info-bam.info-commands.basic-info.tooltip" = "Run the quick BAM/CRAM information scan without the extra detailed metrics."
 "actions.info-bam.info-commands.detailed-info.title" = "Detailed Info"
 "actions.info-bam.info-commands.detailed-info.tooltip" = "Perform a rapid analysis of your BAM/CRAM file to identify the reference genome build, file integrity, and sequencing metrics."
+"actions.info-bam.info-commands.show-header.title" = "Header"
+"actions.info-bam.info-commands.show-header.tooltip" = "Show the selected BAM/CRAM file's full header (its @HD, @SQ, @RG, @PG and @CO lines) in a card. Long lines wrap; the card scrolls."
 "actions.info-bam.info-commands.view-bam.title" = "Viewer"
 "actions.info-bam.info-commands.view-bam.tooltip" = "Open the built-in IGV genome viewer for the selected BAM/CRAM file with its matching reference genome, zoomed to a 100 bp mapped region with any available annotations."
 "actions.info-bam.info-commands.clear-cache.title" = "Clear Info Cache"

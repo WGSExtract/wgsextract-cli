@@ -113,6 +113,20 @@ def test_bam_identify(fake_data_dir):
     rc, stdout, stderr = run_cli(["bam", "identify", "--input", cram_path])
     assert rc == 0, f"STDOUT: {stdout}\nSTDERR: {stderr}"
     assert "MD5 Signature" in stdout or "MD5 Signature" in stderr
+    assert "@SQ\t" not in stdout
+
+
+@pytest.mark.parametrize("name", ["fake.bam", "fake.cram"])
+def test_bam_identify_header(fake_data_dir, name):
+    """--header prints the whole header, a CRAM's without its reference."""
+    path = os.path.join(fake_data_dir, name)
+    rc, stdout, stderr = run_cli(["bam", "identify", "--input", path, "--header"])
+    assert rc == 0, f"STDOUT: {stdout}\nSTDERR: {stderr}"
+    lines = stdout.splitlines()
+    assert any(line.startswith("@HD\t") for line in lines)
+    assert sum(line.startswith("@SQ\tSN:") for line in lines) >= 24
+    # samtools adds no @PG line of its own for this view.
+    assert not any("view -H" in line for line in lines)
 
 
 def test_extract_mito_vcf(fake_data_dir):

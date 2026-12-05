@@ -67,7 +67,7 @@ tasks, Advanced adds every CLI option. Pages are named as in the app.
 | --- | --- | --- | --- |
 | Select BAM, Stats | BAM / CRAM: Analyze & Report: Detailed Info | `info --detailed` | Placed-unmapped reads are no longer counted as mapped |
 | Stats: WGS/WES/Poz coverage bins | BAM / CRAM: Analyze & Report: Detailed Coverage; Detailed WES Coverage | `info calculate-coverage`, `--wes`, `--by BED` | Bins and denominators differ; WES reports depth per exome target |
-| Header (view, save) | BAM / CRAM: Analyze & Report: Basic Info | `bam identify`, `info` | No header-text export |
+| Header (view, save) | BAM / CRAM: Analyze & Report: Header | `bam identify --header` | Save the printed header from the CLI |
 | Index, Sort, To BAM/CRAM | BAM / CRAM: Extract & Transform: BAM / CRAM Management | `bam index`, `bam sort`, `bam to-cram`, `bam to-bam` | |
 | Realign | BAM / CRAM: Extract & Transform: Realign BAM/CRAM | `realign` | |
 | Extract WES (TruSeq/xGen BED) | BAM / CRAM: Extract & Transform: BAM Subset with WES Regions | `extract bam-subset --wes` | The library's TruSeq (GRCh37) or xGen (GRCh38) BED, matched to the BAM's chromosome names |
@@ -164,7 +164,7 @@ wgsextract vcf indel --input sample.cram --outdir new_outputs
 | --- | --- |
 | Y and Y+MT BAMs keep `chrY_KI270740v1_random` reads on GRCh38 | Not kept; #1184 (reference-aware Y-associated contigs) |
 | Poz coverage bins | Supply the BED to `info calculate-coverage --by`; `--poz` exists for Y extraction |
-| Header text export, Save Window image, Finnish translation | Not available |
+| Header text export from the app, Save Window image, Finnish translation | Not available; `bam identify --header > header.sam` saves the header |
 | Haplogrep 2.4.0 / v4's Yleaf payload | Haplogrep 3 and a Yleaf 4.1.6-derived engine: haplogroups can differ, especially on older trees |
 
 Of the genealogy follow-ups from #994, #1185 (FTDNA VCF FILTER repair) and
