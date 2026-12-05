@@ -277,6 +277,49 @@ def test_machine_uninstall_needs_an_install_record(tmp_path):
 
 
 @windows_only
+@pytest.mark.parametrize("succeeds", [True, False])
+def test_machine_uninstall_run_from_the_folder_it_removes(tmp_path, succeeds):
+    # The uninstaller deletes its own folder: cmd must not read it again after.
+    install = tmp_path / "PF" / "WGSExtract" / "CLI"
+    (install / "scripts").mkdir(parents=True)
+    shutil.copy(ROOT / "uninstall_windows.bat", install)
+    (install / "install.toml").write_text('scope = "machine"\n', encoding="utf-8")
+    # Stands in for the elevated step: removes the program folder, or fails.
+    (install / "scripts" / "windows_machine_install.ps1").write_text(
+        "param($Action, $InstallDir, $DataRoot)\n"
+        + (
+            "Remove-Item -LiteralPath $InstallDir -Recurse -Force\n"
+            if succeeds
+            else "[Console]::Error.WriteLine('ERROR: it failed'); exit 1\n"
+        ),
+        encoding="utf-8",
+    )
+    result = subprocess.run(
+        ["cmd.exe", "/d", "/c", str(install / "uninstall_windows.bat"), "--yes"],
+        cwd=tmp_path,
+        env={
+            **os.environ,
+            "ProgramW6432": str(tmp_path / "PF"),
+            "ProgramData": str(tmp_path / "PD"),
+        },
+        capture_output=True,
+        text=True,
+        check=False,
+        timeout=60,
+    )
+    output = result.stdout + result.stderr
+    assert "cannot find the path" not in output
+    if succeeds:
+        assert result.returncode == 0, output
+        assert "Uninstall complete." in output
+        assert not install.exists()
+    else:
+        assert result.returncode == 1, output
+        assert "Uninstall complete." not in output
+        assert install.exists()
+
+
+@windows_only
 def test_machine_uninstall_dry_run_lists_what_it_removes_and_keeps(tmp_path):
     result = subprocess.run(
         [

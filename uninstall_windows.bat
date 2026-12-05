@@ -292,17 +292,12 @@ if "%ASSUME_YES%"=="0" (
         exit /b 0
     )
 )
-rem One block, read whole before it runs: run from the program folder, this
-rem file is gone once the uninstall has removed that folder. The folder can't
-rem be removed while it is this window's current folder either.
-(
-    cd /d "%SystemRoot%"
-    powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -File "!WGSE_MACHINE_SCRIPT!" -Action Uninstall -InstallDir "!WGSE_MACHINE_CLI!" -DataRoot "!WGSE_MACHINE_DATA!" !WGSE_MACHINE_ARGS!
-    if errorlevel 1 exit /b 1
-    echo.
-    echo Uninstall complete. Open a new terminal: wgsextract is no longer on PATH.
-    exit /b 0
-)
+rem Run from the program folder, this file is gone once the uninstall has removed
+rem that folder, and cmd reads a script again after each line or block it runs.
+rem "(goto)" ends this script first, so cmd never comes back to it; the rest of
+rem the line, expanded as it is read, still runs. The folder can't be removed
+rem while it is this window's current folder either.
+(goto) 2>nul & cd /d "%SystemRoot%" & (powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -File "%WGSE_MACHINE_SCRIPT%" -Action Uninstall -InstallDir "%WGSE_MACHINE_CLI%" -DataRoot "%WGSE_MACHINE_DATA%" %WGSE_MACHINE_ARGS%) && (echo.& echo Uninstall complete. Open a new terminal: wgsextract is no longer on PATH.& cmd /d /c exit 0) || cmd /d /c exit 1
 
 :clear_legacy_runtime_config
 rem Settings of the old WSL/MSYS2 tool runtimes, which earlier installers wrote.
