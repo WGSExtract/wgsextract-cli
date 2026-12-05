@@ -1,0 +1,119 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Shared DNA · proposal · v2 · WGS Extract mockups</title>
+<link rel="stylesheet" href="../../design-system/wgse.css">
+<link rel="stylesheet" href="../../shared/mockup.css">
+<link rel="stylesheet" href="v2.css">
+<link rel="stylesheet" href="proposal/proposal.css">
+<script src="../../shared/boot.js" defer></script>
+<script src="proposal/shared-dna.js" defer></script>
+</head>
+<body data-page-id="v2-proposal-shared-dna" data-shell="v2" data-nav="result" data-title="Shared DNA" data-parent="Proposal|proposal-yseq.html">
+<div class="v2-page" data-annot-id="page" data-shared-dna="reginald-fiona">
+  <header class="v2-head" data-annot-id="header">
+    <div class="v2-head__text">
+      <h1>Shared DNA: <span data-pd="title">…</span></h1>
+      <p class="v2-head__sub">Where two people carry the same stretches of DNA, inherited from the same ancestors. Compared on this computer; nothing was uploaded.</p>
+    </div>
+    <div class="v2-head__actions"><span class="pd-sim" data-annot-id="sim-flag">Proposal · simulated family</span></div>
+  </header>
+
+  <section class="v2-section" data-annot-id="pairs">
+    <div class="pd-pairs" role="group" aria-label="Pair">
+      <button type="button" data-pair="reginald-fiona">Reginald · Fiona’s kit</button>
+      <button type="button" data-pair="gordon-fiona">Gordon · Fiona’s kit</button>
+      <button type="button" data-pair="reginald-gordon">Reginald · Gordon</button>
+      <button type="button" data-pair="gordon-helen">Gordon · Helen</button>
+      <button type="button" data-pair="reginald-alex">Reginald · Alex’s 23andMe kit</button>
+    </div>
+    <p class="v2-section__note">Mock only: switch pairs to see parent/child, cousins and unrelated. In the app this page opens from a Relatedness result row, a person’s page, or “Compare with a relative’s kit”.</p>
+  </section>
+
+  <div class="v2-cols">
+    <div class="v2-stack">
+      <section class="v2-section" data-annot-id="summary">
+        <div class="v2-section__head"><h2>What the comparison says</h2></div>
+        <div class="v2-sheet"><div class="v2-sheet__pad v2-section">
+          <p data-pd="guess" data-annot-id="guess">…</p>
+          <dl class="v2-kv">
+            <div><dt>Shared</dt><dd data-pd="total"></dd></div>
+            <div><dt>Segments ≥ 7 cM</dt><dd data-pd="segs"></dd></div>
+            <div><dt>Fully identical</dt><dd data-pd="full"></dd></div>
+            <div><dt>X chromosome</dt><dd data-pd="x"></dd></div>
+            <div><dt>Positions compared</dt><dd data-pd="sites"></dd></div>
+          </dl>
+          <p class="v2-small v2-muted" data-annot-id="ranges"><strong>A range, not a verdict.</strong> Relationships overlap: 900 cM fits a first cousin and a great-aunt. Ranges from published shared-cM tables; the exact source still needs a rights check (see the proposal).</p>
+          <p class="v2-small v2-dim">Mock ground truth: <span data-pd="truth"></span></p>
+        </div></div>
+      </section>
+
+      <section class="v2-section" data-annot-id="chart">
+        <div class="v2-section__head"><h2>Chromosome by chromosome</h2>
+          <div class="v2-seg" data-seg="orient" role="group" aria-label="Layout"><button type="button" value="v" aria-pressed="true">Vertical</button><button type="button" value="h">Horizontal</button></div>
+        </div>
+        <div class="v2-sheet"><div class="v2-sheet__pad">
+          <div class="pd-key" data-annot-id="legend">
+            <span><i style="background:#3aa76d"></i>Both copies match</span>
+            <span><i style="background:#e8c33a"></i>One copy matches</span>
+            <span><i style="background:#d9534f"></i>Opposite (can’t be shared)</span>
+            <span><i style="background:var(--c-primary)"></i>Shared segment</span>
+            <span><i style="background:var(--v2-s7)"></i>Shared on both copies</span>
+          </div>
+          <div class="pd-chartwrap" data-pd="chart"></div>
+          <p class="v2-small v2-muted" data-when="orient:h">Horizontal layout (one row per chromosome, like GEDmatch and DNA Painter) would be offered for phones in portrait; this mock draws only the vertical one.</p>
+          <p class="v2-small v2-muted">The coloured column is every 100 kb block of the comparison; the bar beside it is a segment the caller keeps. Bars above count cM per chromosome. Click a segment to open it in the Genome viewer for both people.</p>
+        </div></div>
+      </section>
+
+      <section class="v2-section" data-annot-id="segments">
+        <div class="v2-section__head"><h2>Longest segments</h2><button class="v2-btn v2-btn--sm" type="button" data-toast="Saved shared-segments.csv (DNA Painter format)"><i data-icon="download"></i>Save for DNA Painter</button></div>
+        <div class="v2-sheet v2-scroll">
+          <table class="v2-table" aria-label="Shared segments">
+            <thead><tr><th>Chr</th><th class="v2-num">Start Mb</th><th class="v2-num">End Mb</th><th class="v2-num">cM</th><th class="v2-num">Positions</th><th>Match</th></tr></thead>
+            <tbody data-pd="rows"></tbody>
+          </table>
+        </div>
+        <p class="v2-section__note" data-pd="more"></p>
+      </section>
+    </div>
+
+    <div class="v2-stack">
+      <section class="v2-section" data-annot-id="files">
+        <div class="v2-section__head"><h2>Compared</h2></div>
+        <div class="v2-sheet"><div class="v2-sheet__pad"><ul class="v2-plain-list v2-small" data-pd="files"></ul></div></div>
+        <p class="v2-section__note">A genome can be compared with a DNA-test kit: only the kit’s positions count, so the result is as good as two kits, not two genomes. Diploid FASTA (.dfna) and VCF work too.</p>
+      </section>
+
+      <section class="v2-section" data-annot-id="settings">
+        <details class="v2-more">
+          <summary>Settings</summary>
+          <div class="v2-more__body v2-small">
+            <dl class="v2-kv">
+              <div><dt>Smallest segment</dt><dd>7 cM <code class="v2-cmd">--min-cm</code></dd></div>
+              <div><dt>Block size</dt><dd>100 kb <code class="v2-cmd">--block-size</code></dd></div>
+              <div><dt>Gap allowed in a segment</dt><dd>500 kb <code class="v2-cmd">--max-gap</code></dd></div>
+              <div><dt>cM from</dt><dd>Genetic map (HapMap II, GRCh38) <code class="v2-cmd">--cm-model map|linear</code></dd></div>
+              <div><dt>Ancient DNA</dt><dd>Off: ignore C→T and G→A <code class="v2-cmd">--ignore-deamination</code></dd></div>
+            </dl>
+            <p class="v2-muted">Chromato’s defaults; <span class="v2-mono">--cm-model linear</span> reproduces Chromato’s numbers exactly.</p>
+          </div>
+        </details>
+        <details class="v2-more">
+          <summary>Details</summary>
+          <div class="v2-more__body">
+            <pre class="v2-code v2-cmd">wgsextract qc segments \
+  --input reginald.cram --input2 fiona_ancestry.txt \
+  --outdir reginald/segments/</pre>
+            <p class="v2-small v2-muted">Writes <span class="v2-mono">segments.tsv</span>, <span class="v2-mono">blocks.tsv.gz</span>, <span class="v2-mono">summary.json</span> and a Result Card.</p>
+            <p class="v2-small v2-muted">Segment caller ported from <a class="v2-link" href="https://github.com/hprovyn/chromato">Chromato</a> by Hunter Provyn (YSEQ), MIT licence.</p>
+          </div>
+        </details>
+      </section>
+    </div>
+  </div>
+</div>
+</body>
+</html>

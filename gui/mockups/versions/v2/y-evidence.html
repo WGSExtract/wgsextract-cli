@@ -1,0 +1,107 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Paternal line evidence · proposal · v2 · WGS Extract mockups</title>
+<link rel="stylesheet" href="../../design-system/wgse.css">
+<link rel="stylesheet" href="../../shared/mockup.css">
+<link rel="stylesheet" href="v2.css">
+<link rel="stylesheet" href="proposal/proposal.css">
+<script src="../../shared/boot.js" defer></script>
+</head>
+<body data-page-id="v2-proposal-y-evidence" data-shell="v2" data-nav="p-reginald" data-title="Reginald · lineage evidence" data-parent="Proposal|proposal-yseq.html">
+<div class="v2-page" data-annot-id="page">
+  <header class="v2-head" data-annot-id="header">
+    <div class="v2-head__who">
+      <span class="v2-avatar v2-avatar--lg">RM</span>
+      <div class="v2-head__text">
+        <h1>Reginald’s lineage: the evidence</h1>
+        <p class="v2-head__sub">How each line was placed, which markers agree and which don’t, and what would settle it.</p>
+      </div>
+    </div>
+    <div class="v2-head__actions"><span class="pd-sim">Proposal · illustrative tree path</span></div>
+  </header>
+
+  <div class="v2-cols">
+    <div class="v2-stack">
+      <section class="v2-section" data-annot-id="y">
+        <div class="v2-section__head"><h2>Paternal line · J-ZS241</h2><span class="v2-dim v2-small">YFull YTree (pinned)</span></div>
+        <div class="v2-sheet"><div class="v2-sheet__pad v2-section">
+          <div class="v2-notice" data-tone="info" role="status" data-annot-id="agree">
+            <i data-icon="check"></i>
+            <div class="v2-notice__text"><strong>Two methods agree</strong><span>Yleaf (reads at each tree marker) and Clade Finder (best path through positive and negative SNPs) both place Reginald at J-ZS241.</span></div>
+          </div>
+          <table class="yev" aria-label="Markers along the path">
+            <thead><tr><th style="text-align:left">Branch</th><th>Positive</th><th>Negative</th><th style="text-align:left">Clade Finder score</th></tr></thead>
+            <tbody>
+              <tr><td class="ind" style="--d:0">CT-M168</td><td class="pos">312</td><td>0</td><td>1.00</td></tr>
+              <tr><td class="ind" style="--d:1">F-M89</td><td class="pos">421</td><td>0</td><td>1.00</td></tr>
+              <tr><td class="ind" style="--d:2">J-M304</td><td class="pos">188</td><td>0</td><td>1.00</td></tr>
+              <tr><td class="ind" style="--d:3">J-M267</td><td class="pos">96</td><td class="neg">1</td><td>0.98 <span class="v2-dim v2-small">· 1 conflict, read depth 2</span></td></tr>
+              <tr><td class="ind" style="--d:4">J-P58</td><td class="pos">41</td><td>0</td><td>1.00</td></tr>
+              <tr><td class="ind" style="--d:5"><strong>J-ZS241</strong></td><td class="pos">3</td><td>0</td><td>1.00 <span class="v2-dim v2-small">· terminal</span></td></tr>
+              <tr><td class="ind v2-muted" style="--d:6">J-ZS241 › next branches</td><td>0</td><td class="neg">14</td><td class="v2-muted">negative for all four sub-branches</td></tr>
+            </tbody>
+          </table>
+          <p class="v2-small v2-muted">Path counts as Clade Finder reports them (YSEQ, MIT). “Negative for all sub-branches” is what makes J-ZS241 the end, not a coverage gap.</p>
+          <div class="v2-row v2-row--wrap">
+            <a class="v2-btn v2-btn--sm" href="viewer.html?spot=y">See a marker in the viewer</a>
+            <button class="v2-btn v2-btn--sm v2-btn--quiet" type="button" data-toast="Opens yfull.com/tree/J-ZS241 in your browser (a link only; nothing is sent)">Open on YFull ↗</button>
+            <button class="v2-btn v2-btn--sm v2-btn--quiet" type="button" data-toast="Opens hras.yseq.net for J-ZS241 (a link only; nothing is sent)">Where it’s found (HRAS) ↗</button>
+          </div>
+        </div></div>
+      </section>
+
+      <section class="v2-section" data-annot-id="kit-case">
+        <div class="v2-section__head"><h2>Same tool on a DNA-test kit</h2><span class="v2-dim v2-small">e.g. a 23andMe file for a man with no genome</span></div>
+        <div class="v2-sheet"><div class="v2-sheet__pad v2-small">
+          <p>Kits test about 2,000 Y SNPs. Yleaf needs reads; Clade Finder only needs positive and negative calls, so it’s the engine for kits. Typical result: <strong>J-P58</strong>, “stopped here: the kit tests no SNPs below this branch”, with a hint that a genome or a Y extract would go further.</p>
+        </div></div>
+      </section>
+
+      <section class="v2-section" data-annot-id="str">
+        <div class="v2-section__head"><h2>From Y-STR markers</h2><span class="v2-dim v2-small">Haplogroup Predictor (YSEQ)</span></div>
+        <div class="v2-sheet"><div class="v2-sheet__pad v2-small">
+          <dl class="v2-kv">
+            <div><dt>Y-111 STRs called</dt><dd>109 of 111</dd></div>
+            <div><dt>Predicted from STRs alone</dt><dd>J-P58 <small>92% · random forest</small></dd></div>
+          </dl>
+          <p class="v2-muted">Useful for relatives who only ever did an FTDNA Y-37 test: import their STR CSV and get a likely haplogroup, plus a check that STRs and SNPs tell the same story.</p>
+        </div></div>
+      </section>
+    </div>
+
+    <div class="v2-stack">
+      <section class="v2-section" data-annot-id="mt">
+        <div class="v2-section__head"><h2>Maternal line · K1a1b1a</h2><span class="v2-dim v2-small">HaploGrep 3</span></div>
+        <div class="v2-sheet"><div class="v2-sheet__pad v2-small">
+          <p><strong>Closest published mitogenomes</strong> <span class="v2-dim">(mt Clade Finder)</span></p>
+          <table class="v2-table" aria-label="Closest mitogenomes">
+            <thead><tr><th>GenBank</th><th class="v2-num">Differences</th><th>Branch</th></tr></thead>
+            <tbody>
+              <tr><td class="v2-mono">MK0xxxxx</td><td class="v2-num">1</td><td>K1a1b1a</td></tr>
+              <tr><td class="v2-mono">KY4xxxxx</td><td class="v2-num">2</td><td>K1a1b1a</td></tr>
+              <tr><td class="v2-mono">JQ7xxxxx</td><td class="v2-num">3</td><td>K1a1b1a2</td></tr>
+            </tbody>
+          </table>
+          <p class="v2-muted">Compared offline against a downloaded set of NCBI mitogenomes (a one-time download in Reference data, with its own consent line).</p>
+        </div></div>
+      </section>
+
+      <section class="v2-section" data-annot-id="indel">
+        <div class="v2-section__head"><h2>mtDNA length variants</h2><span class="v2-dim v2-small">indel-analyzer definitions</span></div>
+        <div class="v2-sheet"><div class="v2-sheet__pad v2-small">
+          <dl class="v2-kv">
+            <div><dt>309.1C</dt><dd>2 C <small>63 reads</small></dd></div>
+            <div><dt>315.1C</dt><dd>1 C <small>71 reads</small></dd></div>
+            <div><dt>16193.1C</dt><dd>none <small>58 reads</small></dd></div>
+          </dl>
+          <p class="v2-muted">Poly-C lengths that mtDNA callers often skip; shown for completeness, not used for the haplogroup.</p>
+        </div></div>
+      </section>
+    </div>
+  </div>
+</div>
+</body>
+</html>

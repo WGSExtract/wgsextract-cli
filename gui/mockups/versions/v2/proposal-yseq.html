@@ -1,0 +1,157 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Proposal: YSEQ / Hunter Provyn tools in WGS Extract · v2 · WGS Extract mockups</title>
+<link rel="stylesheet" href="../../design-system/wgse.css">
+<link rel="stylesheet" href="../../shared/mockup.css">
+<link rel="stylesheet" href="v2.css">
+<link rel="stylesheet" href="proposal/proposal.css">
+<script src="../../shared/boot.js" defer></script>
+</head>
+<body data-page-id="v2-proposal-yseq" data-shell="v2" data-nav="tools" data-title="Proposal: Hunter’s tools">
+<div class="v2-page v2-page--narrow pp" data-annot-id="page">
+  <header class="v2-head" data-annot-id="header">
+    <div class="v2-head__text">
+      <h1>Proposal: bring Hunter Provyn’s YSEQ tools into WGS Extract</h1>
+      <p class="v2-head__sub">Mockup proposal for review. Leave notes with <strong>Annotate</strong> (key A) on any part; when the open notes are settled, approve and the draft issues below get filed. Nothing here changes the app, the CLI or the New UI branch.</p>
+    </div>
+  </header>
+
+  <div class="v2-notice" data-tone="info" role="status" data-annot-id="status">
+    <i data-icon="info"></i>
+    <div class="v2-notice__text"><strong>Status: draft for owner review · Dec 5</strong>
+      <span>Independent of the New UI work in PR #2009 (gui/next, still in progress). The screens reuse the v2 mockup design so they drop into that UI later; issues are filed only after approval.</span></div>
+  </div>
+
+  <section class="v2-section" data-annot-id="ask">
+    <h2>What prompted this</h2>
+    <div class="v2-sheet"><div class="v2-sheet__pad v2-small">
+      <p>Randy pointed at <a class="v2-link" href="https://github.com/hprovyn/chromato">Chromato</a> (live at <span class="v2-mono">lab.yseq.net/chromato</span>, Docker image on <span class="v2-mono">genomes.yseq.net/WGS/docker-containers/</span>): a two-file autosomal comparison with a <em>vertical</em> per-chromosome chart. His suggestion: rewrite it in Python and let it take dFASTA (<span class="v2-mono">.dfna</span>) as well as microarray files. He also pointed at Hunter’s other tools on <a class="v2-link" href="https://www.yseq.net/tools.php">yseq.net/tools.php</a>, most MIT-licensed, some early ones still Python 2.</p>
+      <p>A working Chromato demo with its unmodified JavaScript on simulated pairs was shown earlier; the screens below are the WGS Extract version of it.</p>
+    </div></div>
+  </section>
+
+  <section class="v2-section" data-annot-id="screens">
+    <h2>Mock screens</h2>
+    <div class="pp-shots">
+      <a href="shared-dna.html" data-annot-id="shot-result"><strong>Shared DNA result</strong><span class="v2-small v2-muted">Vertical chromosome chart, cM total, relationship range, segment table. Five simulated pairs from one family.</span></a>
+      <a href="tool-shared-dna.html" data-annot-id="shot-tool"><strong>Compare with a relative</strong><span class="v2-small v2-muted">Pick two people, or drop a relative’s kit file without adding it to the Library. Preflight.</span></a>
+      <a href="y-evidence.html" data-annot-id="shot-y"><strong>Lineage evidence</strong><span class="v2-small v2-muted">Clade Finder path next to Yleaf, STR→haplogroup check, closest mitogenomes, mtDNA poly-C lengths.</span></a>
+      <a href="tool-relatedness.html" data-annot-id="shot-relate"><strong>Existing: Relatedness</strong><span class="v2-small v2-muted">Today’s somalier tool. Each pair would get a “Shared DNA” link to the result page.</span></a>
+    </div>
+  </section>
+
+  <section class="v2-section" data-annot-id="inventory">
+    <h2>Hunter’s tools, one by one</h2>
+    <div class="v2-sheet v2-scroll">
+      <table class="v2-table v2-table--wide" aria-label="Tool inventory">
+        <thead><tr><th>Tool</th><th>What it does · stack · licence</th><th>WGS Extract today</th><th>Proposal</th></tr></thead>
+        <tbody>
+          <tr data-annot-id="t-chromato"><td class="v2-table__main">Chromato</td>
+            <td class="v2-small">Two-sample autosomal comparison: Perl bins full/half/mismatch counts into 100 kb blocks; JS calls segments (hard blocks + binomial partition), sums cM (linear per chromosome), guesses relationship, draws vertical chart. PHP site. <strong>MIT</strong> (copyright line left as a template).</td>
+            <td class="v2-small"><span class="v2-mono">qc relate</span> (somalier: one coefficient per pair); <span class="v2-mono">microarray compare</span> (same-sample concordance). No segments.</td>
+            <td><span class="pp-verdict" data-v="port">Port to Python</span><p class="v2-small">New <span class="v2-mono">qc segments</span>; RAW kits, VCF/gVCF, .dfna and BAM/CRAM (genotyped at the other file’s sites). Add genetic-map cM, X handling, half vs full identical. Chart rebuilt in the New UI. <strong>First priority.</strong></p></td></tr>
+          <tr data-annot-id="t-cladefinder"><td class="v2-table__main">Y Clade Finder</td>
+            <td class="v2-small">Best YFull branch from positive/negative SNPs, with conflicts and per-branch scores; parses 23andMe/Ancestry and VCF. Python 3 + pytabix + PHP. <strong>MIT</strong>.</td>
+            <td class="v2-small"><span class="v2-mono">lineage y-haplogroup</span> via native Yleaf v4.1.6 on reads/VCF, YFull tree pinned.</td>
+            <td><span class="pp-verdict" data-v="adapt">Adapt algorithm</span><p class="v2-small">Add as a second engine: default for kits, cross-check for genomes; reuse the pinned YFull tree (CC-BY-4.0). Evidence path in the UI.</p></td></tr>
+          <tr data-annot-id="t-mtcf"><td class="v2-table__main">mt Clade Finder</td>
+            <td class="v2-small">FASTA → closest NCBI mitogenomes, mapped to YFull MTree. Python (in the clade-finder repo). <strong>MIT</strong>.</td>
+            <td class="v2-small">HaploGrep 3 haplogroup, haplocheck, <span class="v2-mono">extract mito-fasta</span>.</td>
+            <td><span class="pp-verdict" data-v="research">Research first</span><p class="v2-small">Needs an NCBI mitogenome set: size, refresh and rights. Offline after an explicit download.</p></td></tr>
+          <tr data-annot-id="t-str"><td class="v2-table__main">Haplogroup Predictor</td>
+            <td class="v2-small">Random forest: Y-STR alleles → likely haplogroup and YSEQ panel. Python 3 + sklearn + PHP. <strong>MIT</strong>.</td>
+            <td class="v2-small"><span class="v2-mono">lineage y-str</span> calls Y-12…Y-111 and forensic kits. No prediction.</td>
+            <td><span class="pp-verdict" data-v="research">Research first</span><p class="v2-small">Code is MIT; the trained model and its YSEQ/project training data are the question. Ask Hunter for a redistributable model.</p></td></tr>
+          <tr data-annot-id="t-indel"><td class="v2-table__main">indel-analyzer</td>
+            <td class="v2-small">Y-STR, autosomal STR and mtDNA indel counts from a BAM via <span class="v2-mono">samtools tview</span> + Perl. GitHub says <strong>MIT</strong>, README says GPL v3.</td>
+            <td class="v2-small">Own Y-STR counter; Y-STR Kit windows have unresolved rights (docs/data-source-rights.md).</td>
+            <td><span class="pp-verdict" data-v="adapt">Benchmark, take definitions</span><p class="v2-small">Cross-check our Y-STR calls; its marker definitions may clear the open rights row; add mtDNA poly-C lengths.</p></td></tr>
+          <tr data-annot-id="t-pheno"><td class="v2-table__main">Phenotype Predictor</td>
+            <td class="v2-small">HIrisPlex-style eye/hair/skin probabilities from SNPs, rendered as an avatar. PHP + React. <strong>GPL-3.0</strong>.</td>
+            <td class="v2-small">None.</td>
+            <td><span class="pp-verdict" data-v="research">Research first, later</span><p class="v2-small">Licence fits, but model coefficients, accuracy across ancestries and how trait predictions are framed need owner sign-off.</p></td></tr>
+          <tr data-annot-id="t-hras"><td class="v2-table__main">HRAS, PhyloGeographer, STR Match Finder</td>
+            <td class="v2-small">Online haplogroup frequency maps, migration paths, STR matching against YSEQ projects. HRAS repo has only a licence file; PhyloGeographer has no licence and is not reusable.</td>
+            <td class="v2-small">YFull/FTDNA tree links on lineage results.</td>
+            <td><span class="pp-verdict" data-v="link">Link out</span><p class="v2-small">User-clicked links from lineage results (no data sent). STR Match Finder would need sample data: not proposed.</p></td></tr>
+        </tbody>
+      </table>
+    </div>
+    <p class="v2-section__note">WGS Extract is GPL-3.0, so MIT, Apache-2.0 and GPL-3.0 code can come in with attribution. dna-p2p (GPL-2.0) and keras-experiments are out of scope.</p>
+  </section>
+
+  <section class="v2-section" data-annot-id="cli">
+    <h2>CLI and server shape</h2>
+    <div class="v2-sheet"><div class="v2-sheet__pad v2-small v2-section">
+      <pre class="v2-code v2-cmd">wgsextract qc segments --input A --input2 B [--min-cm 7] [--cm-model map|linear]
+    A, B: BAM/CRAM, VCF/gVCF, .dfna(.gz), or a 23andMe/Ancestry/MyHeritage/FTDNA/LivingDNA raw file
+    → segments.tsv, blocks.tsv.gz, summary.json, Result Card; serve op qc/segments
+wgsextract qc relate ... --segments          # also run qc segments for every pair
+wgsextract lineage y-haplogroup --engine yleaf|cladefinder   # cladefinder default for kits
+wgsextract lineage y-str ... --predict-haplogroup             # only if a model can ship</pre>
+      <ul>
+        <li><strong>Inputs go through code we already have:</strong> RAW parsing and build detection (<span class="v2-mono">microarray compare</span>), .dfna decoding (<span class="v2-mono">raw from-fasta</span>), genotyping a BAM/CRAM at given sites (the <span class="v2-mono">microarray</span> path), liftover.</li>
+        <li><strong>Missing VCF records</strong> follow the <span class="v2-mono">qc relate</span> rule: hom-ref only for whole-genome variants-only VCFs, otherwise unknown.</li>
+        <li><strong>Parity mode:</strong> <span class="v2-mono">--cm-model linear</span> plus Chromato’s defaults give Chromato’s numbers on its own test VCF; that is the regression test.</li>
+        <li><strong>Offline:</strong> the genetic map is reference data with an explicit install; nothing is uploaded; DNA Painter is an export file, not an upload.</li>
+      </ul>
+    </div></div>
+  </section>
+
+  <section class="v2-section" data-annot-id="decisions">
+    <h2>Decisions for you</h2>
+    <div class="v2-sheet"><div class="v2-sheet__pad v2-section v2-small">
+      <div class="pp-decision" data-annot-id="d1"><b class="n">1</b><div><strong>Rewrite in Python inside the CLI</strong> rather than shipping Chromato’s Perl/PHP/JS or its Docker image. <em>Default: yes.</em> Alternative: vendor the JS chart as-is in the New UI. Blocks: the <span class="v2-mono">qc segments</span> issue.</div></div>
+      <div class="pp-decision" data-annot-id="d2"><b class="n">2</b><div><strong>Command name:</strong> <span class="v2-mono">qc segments</span> (next to <span class="v2-mono">qc relate</span>) vs <span class="v2-mono">relate segments</span> vs <span class="v2-mono">microarray segments</span>. <em>Default: qc segments.</em></div></div>
+      <div class="pp-decision" data-annot-id="d3"><b class="n">3</b><div><strong>cM model:</strong> genetic map by default (more accurate, needs a reference-data download) vs Chromato’s linear cM (no download, matches Chromato). <em>Default: map when installed, else linear with a note.</em></div></div>
+      <div class="pp-decision" data-annot-id="d4"><b class="n">4</b><div><strong>Chart:</strong> vertical like Chromato everywhere, with a horizontal layout for phones in portrait. <em>Default: vertical, horizontal on narrow screens only.</em></div></div>
+      <div class="pp-decision" data-annot-id="d5"><b class="n">5</b><div><strong>Relationship ranges table:</strong> Chromato’s averages vs a published shared-cM table (rights to check). <em>Default: Chromato’s table until rights are clear.</em></div></div>
+      <div class="pp-decision" data-annot-id="d6"><b class="n">6</b><div><strong>Contact Hunter</strong> (credit, filled-in copyright line on Chromato, indel-analyzer licence mismatch, a redistributable STR model). <em>Default: you or Randy reach out; we don’t file anything in his repos.</em></div></div>
+      <div class="pp-decision" data-annot-id="d7"><b class="n">7</b><div><strong>Order:</strong> segments CLI → segments UI → Clade Finder engine → indel-analyzer benchmark; research items in parallel. Traits (phenotype) after everything else.</div></div>
+    </div></div>
+  </section>
+
+  <section class="v2-section" data-annot-id="issues">
+    <h2>Issues to file after approval</h2>
+    <p class="v2-section__note">Drafts. Each becomes a GitHub issue with these acceptance criteria; the UI issues target the New UI once PR #2009 lands.</p>
+    <div class="v2-sheet"><div class="v2-sheet__pad v2-section v2-small">
+      <div class="pp-issue" data-annot-id="i1"><h3>1 · CLI: <span class="v2-mono">qc segments</span>, a Python port of Chromato’s segment caller</h3><ul>
+        <li>Inputs: RAW kits (all vendors <span class="v2-mono">microarray compare</span> reads), VCF/gVCF, .dfna(.gz), BAM/CRAM genotyped at the other input’s sites; build mismatch lifted or refused clearly.</li>
+        <li>Outputs <span class="v2-mono">segments.tsv</span>, <span class="v2-mono">blocks.tsv.gz</span>, <span class="v2-mono">summary.json</span>, Result Card; typed serve op <span class="v2-mono">qc/segments</span>.</li>
+        <li>Parity: linear mode within 1% of Chromato’s total cM and the same segment boundaries (±1 block) on its test VCF and two synthetic pairs.</li>
+        <li>Attribution in NOTICE and the docs; offline; small and full-data qualification.</li></ul></div>
+      <div class="pp-issue" data-annot-id="i2"><h3>2 · CLI: genetic-map cM, X chromosome and half/full identical regions</h3><ul>
+        <li>GRCh37/GRCh38 genetic map as installable reference data (source and licence recorded); T2T via liftover or refused.</li>
+        <li>Separate FIR (both copies) and HIR totals; X reported separately with male hemizygosity handled.</li>
+        <li>Relationship ranges with source and rights recorded; ancient-DNA deamination filter.</li></ul></div>
+      <div class="pp-issue" data-annot-id="i3"><h3>3 · New UI: Shared DNA result and “Compare with a relative”</h3><ul>
+        <li>Result page as mocked: vertical chart, summary, segment table, settings, DNA Painter CSV export.</li>
+        <li>Entry points: Relatedness rows, person page, All tools, batch sheet; a one-off kit file without adding it to the Library.</li>
+        <li>Phone layout, accessibility (chart has a table equivalent), localisation; after PR #2009 lands.</li></ul></div>
+      <div class="pp-issue" data-annot-id="i4"><h3>4 · <span class="v2-mono">qc relate --segments</span></h3><ul><li>Runs segments for every pair; relatedness table links to each pair’s result.</li></ul></div>
+      <div class="pp-issue" data-annot-id="i5"><h3>5 · Lineage: Clade Finder engine for Y haplogroups</h3><ul>
+        <li><span class="v2-mono">--engine cladefinder</span>, default for RAW kits; scoring parity with Clade Finder on fixtures; pinned YFull tree reused.</li>
+        <li>Result lists the path with positive/negative counts, conflicts and why it stopped; genome runs record agreement with Yleaf.</li></ul></div>
+      <div class="pp-issue" data-annot-id="i6"><h3>6 · Benchmark indel-analyzer against <span class="v2-mono">lineage y-str</span>; mtDNA poly-C lengths</h3><ul>
+        <li>Concordance on GIAB/1000G samples; adopt definitions where they clear the open Y-STR Kit rights row; licence mismatch resolved first.</li></ul></div>
+      <div class="pp-issue" data-annot-id="i7"><h3>7 · Research: closest published mitogenomes (mt Clade Finder)</h3><ul><li>Dataset size, refresh, NCBI terms; offline design. <span class="v2-mono">research-first</span>.</li></ul></div>
+      <div class="pp-issue" data-annot-id="i8"><h3>8 · Research: Y-STR → haplogroup prediction</h3><ul><li>Can a trained model ship (training data rights, size, accuracy)? <span class="v2-mono">research-first</span>.</li></ul></div>
+      <div class="pp-issue" data-annot-id="i9"><h3>9 · Research: visible-trait prediction (Phenotype Predictor)</h3><ul><li>Model source and rights, accuracy across ancestries, framing. <span class="v2-mono">research-first</span>, <span class="v2-mono">Later</span> milestone.</li></ul></div>
+      <div class="pp-issue" data-annot-id="i10"><h3>10 · Link-outs to HRAS and YFull from lineage results</h3><ul><li>User-clicked links only; no sample data in URLs beyond the haplogroup name; documented in privacy notes.</li></ul></div>
+    </div></div>
+  </section>
+
+  <section class="v2-section" data-annot-id="sources">
+    <h2>Sources checked</h2>
+    <ul class="v2-small">
+      <li>github.com/hprovyn: chromato, clade-finder (+ mtcladefinder), str-to-haplogroup-predictor, indel-analyzer, phenotype-predictor, hras, frequency-heatmap, phylogeographer (cloned, licences read)</li>
+      <li>yseq.net/tools.php; genomes.yseq.net/WGS/docker-containers/ (chromato-docker.tar, 1.7 GB, Jun 17)</li>
+      <li>WGS Extract: docs/relate.md, docs/microarray.md (compare), docs/diploid-consensus-fasta.md, docs/lineage.md, docs/data-source-rights.md; gui/next TOOLS.md on PR #2009; v2 mockups</li>
+    </ul>
+  </section>
+</div>
+</body>
+</html>

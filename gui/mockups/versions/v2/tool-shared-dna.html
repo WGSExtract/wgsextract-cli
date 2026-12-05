@@ -1,0 +1,74 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Compare with a relative · proposal · v2 · WGS Extract mockups</title>
+<link rel="stylesheet" href="../../design-system/wgse.css">
+<link rel="stylesheet" href="../../shared/mockup.css">
+<link rel="stylesheet" href="v2.css">
+<link rel="stylesheet" href="proposal/proposal.css">
+<script src="../../shared/boot.js" defer></script>
+</head>
+<body data-page-id="v2-proposal-tool-shared-dna" data-shell="v2" data-nav="tools" data-title="Shared DNA segments" data-parent="Proposal|proposal-yseq.html">
+<div class="v2-page v2-page--narrow" data-annot-id="page">
+  <header class="v2-head" data-annot-id="header">
+    <div class="v2-head__text">
+      <h1>Shared DNA segments</h1>
+      <p class="v2-head__sub">Compare two people and see, chromosome by chromosome, what DNA they share. Works with genomes, VCFs, diploid FASTA and DNA-test kits, including a kit a relative sent you.</p>
+    </div>
+    <div class="v2-head__actions"><span class="pd-sim">Proposal</span></div>
+  </header>
+
+  <section class="v2-section" data-annot-id="who">
+    <h2>Who</h2>
+    <div class="v2-sheet">
+      <div class="v2-sheet__pad v2-section">
+        <div class="v2-field"><span class="v2-field__label">First person</span>
+          <div class="v2-field__control"><select class="v2-select"><option>Reginald McDonald · 30× genome (GRCh38)</option><option>Reginald McDonald · DeepVariant VCF</option><option>Gordon McDonald · 38× genome (GRCh38 copy)</option><option>Helen McDonald · VCF</option><option>Alex Moreno · 23andMe kit</option></select></div></div>
+        <div class="v2-field"><span class="v2-field__label">Compare with<small>Someone in the Library, or a file from outside it</small></span>
+          <div class="v2-field__control">
+            <div class="v2-seg" data-seg="src" role="group" aria-label="Second person from"><button type="button" value="lib">Library</button><button type="button" value="file" aria-pressed="true">A relative’s kit file</button></div>
+          </div></div>
+        <div data-when="src:lib" class="v2-field"><span class="v2-field__label">Person</span><div class="v2-field__control"><select class="v2-select"><option>Gordon McDonald</option><option>Helen McDonald</option><option>Alex Moreno</option></select></div></div>
+        <div data-when="src:file" class="v2-drop" data-annot-id="drop" data-dropzone="#read">
+          <i data-icon="upload"></i>
+          <div class="v2-drop__text"><strong>Drop the raw-data file</strong><p class="v2-small v2-muted">23andMe, AncestryDNA, MyHeritage, FTDNA Family Finder, LivingDNA, VCF or .dfna. It stays on this computer and isn’t added to the Library unless you choose to.</p></div>
+        </div>
+        <div id="read" hidden class="v2-notice" data-tone="info" role="status">
+          <i data-icon="check"></i>
+          <div class="v2-notice__text"><strong>Fiona_AncestryDNA.txt</strong><span>AncestryDNA v2 · GRCh37 · 668,942 markers · female. Will be lifted to GRCh38 in memory to match Reginald’s genome.</span></div>
+          <div class="v2-notice__actions"><label class="v2-check v2-small"><input type="checkbox"> Also add Fiona to the Library</label></div>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <section class="v2-section" data-annot-id="preflight">
+    <h2>Before it runs</h2>
+    <div class="v2-sheet"><div class="v2-sheet__pad">
+      <ul class="v2-plain-list v2-small pp-checks">
+        <li><span class="v2-status"><span class="v2-pip" data-state="ok"></span>About 650,000 positions in common: enough for segments down to about 7 cM</span></li>
+        <li><span class="v2-status"><span class="v2-pip" data-state="ok"></span>Genotypes for Reginald read from his genome at the kit’s positions (no new VCF needed) · about 4 min</span></li>
+        <li><span class="v2-status"><span class="v2-pip" data-state="ok"></span>Genetic map for GRCh38 installed (Reference data)</span></li>
+        <li><span class="v2-status"><span class="v2-pip" data-state="warn"></span>Different builds: the kit is GRCh37, lifted to GRCh38 while comparing</span></li>
+      </ul>
+    </div></div>
+  </section>
+
+  <details class="v2-more" data-annot-id="more">
+    <summary>More options</summary>
+    <div class="v2-more__body v2-small">
+      <p>Smallest segment (7 cM), block size (100 kb), gap allowed (500 kb), cM model (genetic map or Chromato’s linear), ignore C→T/G→A for ancient DNA. Same names as the CLI flags.</p>
+    </div>
+  </details>
+
+  <div class="v2-actionbar" data-annot-id="run">
+    <div class="v2-actionbar__sum v2-small">Compares on this computer · about 5 min · writes to Reginald’s folder</div>
+    <div class="v2-actionbar__btns"><a class="v2-btn v2-btn--primary" href="shared-dna.html?pair=reginald-fiona">Compare</a></div>
+  </div>
+
+  <p class="v2-section__note">Where it shows up besides All tools: a <strong>Shared DNA</strong> link on each pair in the Relatedness result, “Compare with a relative’s kit” on a person’s page, and the batch “Run for several people…” sheet (all pairs).</p>
+</div>
+</body>
+</html>

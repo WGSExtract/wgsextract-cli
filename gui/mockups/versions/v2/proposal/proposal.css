@@ -1,0 +1,43 @@
+/* Proposal-only styles for the shared-DNA chart and the proposal document. */
+.pd-chartwrap { overflow-x: auto; padding: 8px 4px 4px; }
+.pd-chart { display: block; width: 100%; min-width: 640px; max-width: 900px; height: auto; font: 10px var(--font-sans, system-ui); }
+.pd-chrom { fill: var(--c-surface-2); stroke: var(--c-border-strong); stroke-width: .5; }
+.pd-full { fill: #3aa76d; }
+.pd-half { fill: #e8c33a; }
+.pd-mis { fill: #d9534f; }
+.pd-cen { fill: var(--c-surface); stroke: var(--c-border-strong); stroke-width: .5; }
+.pd-seg { fill: var(--c-primary); }
+.pd-seg--full { fill: var(--v2-s7); }
+.pd-cmbar { fill: var(--c-primary); opacity: .55; }
+.pd-cm, .pd-chr { text-anchor: middle; fill: var(--c-text-2); }
+.pd-chr { font-weight: 600; fill: var(--c-text); font-size: 11px; }
+.pd-key { display: flex; flex-wrap: wrap; gap: 6px 16px; font-size: 12px; color: var(--c-text-2); }
+.pd-key i { display: inline-block; width: 10px; height: 10px; border-radius: 2px; margin-right: 5px; vertical-align: -1px; }
+.pd-pairs { display: flex; flex-wrap: wrap; gap: 6px; }
+.pd-pairs button { font: inherit; font-size: 13px; padding: 5px 10px; border-radius: 999px; border: 1px solid var(--c-border); background: var(--c-surface); color: var(--c-text-2); cursor: pointer; }
+.pd-pairs button[aria-pressed="true"] { background: var(--c-primary-soft); color: var(--c-primary-soft-text); border-color: var(--c-primary); }
+.pd-sim { font-size: 12px; color: var(--c-warn); background: var(--c-warn-soft); border: 1px solid var(--c-warn-border); border-radius: 6px; padding: 4px 8px; }
+
+/* Proposal document */
+.pp h2 { margin-top: 0; }
+.pp table.v2-table td, .pp table.v2-table th { vertical-align: top; }
+.pp-verdict { display: inline-block; font-size: 11px; font-weight: 600; padding: 2px 7px; border-radius: 999px; white-space: nowrap; }
+.pp-verdict[data-v="port"] { background: var(--c-success-soft); color: var(--c-success); }
+.pp-verdict[data-v="adapt"] { background: var(--c-primary-soft); color: var(--c-primary-soft-text); }
+.pp-verdict[data-v="research"] { background: var(--c-warn-soft); color: var(--c-warn); }
+.pp-verdict[data-v="link"] { background: var(--c-surface-2); color: var(--c-text-2); }
+.pp-issue { border-left: 3px solid var(--c-border-strong); padding: 2px 0 2px 12px; }
+.pp-issue h3 { margin: 0 0 4px; font-size: 14px; }
+.pp-issue ul { margin: 4px 0 0; padding-left: 18px; }
+.pp-decision { display: grid; grid-template-columns: 28px 1fr; gap: 4px 10px; }
+.pp-decision b.n { font-size: 18px; color: var(--c-primary); }
+.pp-shots { display: grid; grid-template-columns: repeat(auto-fill, minmax(220px, 1fr)); gap: 12px; }
+.pp-shots a { display: block; text-decoration: none; color: inherit; border: 1px solid var(--c-border); border-radius: 8px; padding: 10px 12px; background: var(--c-surface); }
+.pp-shots a:hover { border-color: var(--c-primary); }
+.pp-shots strong { display: block; color: var(--c-primary); }
+.yev { width: 100%; border-collapse: collapse; font-size: 13px; }
+.yev td { padding: 4px 6px; border-bottom: 1px solid var(--c-border); }
+.yev .pos { color: var(--c-success); font-weight: 600; }
+.yev .neg { color: var(--c-danger); font-weight: 600; }
+.yev .ind { padding-left: calc(6px + var(--d, 0) * 14px); }
+.pp-checks { list-style: none; padding-left: 0; }
