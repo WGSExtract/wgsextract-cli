@@ -366,6 +366,13 @@ def test_1993_first_download_is_reviewed_offline_and_cannot_change_selection(
             assert plan["folders"] == [str(genomes)]
             assert plan["files"] == ["first.fa.gz"]
             assert plan["download_bytes"] is None
+            request = {
+                "op": "ref/library",
+                "params": {"install": "first", "ref": str(tmp_path)},
+            }
+            status, estimate = client.request("POST", "/estimate", request)
+            assert status == 200 and estimate["download_bytes"] is None
+            assert "download_bytes" in estimate["unknown"]
             assert not client.request("GET", "/jobs")[1]["jobs"]
             (tmp_path / CACHE_FILE).write_text(
                 json.dumps(
@@ -380,6 +387,11 @@ def test_1993_first_download_is_reviewed_offline_and_cannot_change_selection(
             )
             status, plan = client.request("POST", "/downloads", selector)
             assert status == 200 and plan["download_bytes"] == len(reference_archive)
+            status, estimate = client.request("POST", "/estimate", request)
+            assert (
+                status == 200 and estimate["download_bytes"] == plan["download_bytes"]
+            )
+            assert source.requests == [] and not genomes.exists()
             headers = {"X-WGSE-Job-ID": str(uuid4())}
             launch = {
                 **selector,
@@ -841,3 +853,17 @@ def test_2002_failed_forced_download_is_not_replayed_as_a_non_forced_resume(tmp_
             f"/jobs/{refused['id']}/rerun?resume=1&download=1",
         )
         assert (status, response["error"]["code"]) == (409, "resume_unavailable")
+
+
+def test_1998_estimate_sizes_pinned_annotations_without_installing(tmp_path):
+    library = tmp_path / "new-library"
+    with _serve(tmp_path, [tmp_path], network="off") as client:
+        status, estimate = client.request(
+            "POST",
+            "/estimate",
+            {"op": "ref/clinvar", "params": {"ref": str(library)}},
+        )
+        assert status == 200
+        assert estimate["download_bytes"] == 403_173_321
+        assert client.request("GET", "/jobs")[1]["jobs"] == []
+        assert not library.exists()

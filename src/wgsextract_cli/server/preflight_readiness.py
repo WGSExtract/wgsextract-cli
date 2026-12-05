@@ -8,7 +8,7 @@ from itertools import islice
 from pathlib import Path
 from typing import Any, Literal
 
-from wgsextract_cli.api._params import Params, with_config_defaults
+from wgsextract_cli.api._params import Params
 from wgsextract_cli.api.vcf_specs.calling import VcfCallParams, call_types
 from wgsextract_cli.core import read_scope
 from wgsextract_cli.core.alignment.cram_header import read_cram_header
@@ -32,6 +32,7 @@ from wgsextract_cli.core.ref_library.assets import (
     reference_dict_path,
     reference_genomes_dir,
     resolve_reference_library,
+    sequence_signature,
 )
 from wgsextract_cli.core.ref_library.lookup import restricted_hts_env
 from wgsextract_cli.core.reference_evidence_records import header_declares_gvcf
@@ -41,12 +42,12 @@ from wgsextract_cli.core.variant_files import is_vcf_path, match_chromosome_name
 from wgsextract_cli.core.variant_integrity import variant_end_problem
 from wgsextract_cli.core.vcf_headers import AssemblyEvidence
 from wgsextract_cli.core.vcf_repair import probe_vcf_header
-from wgsextract_cli.core.y_lineage_gate import Y_LINEAGE_COMMANDS, y_lineage_diagnostic
 
 from .index_access import index_access_problem
+from .library_catalog import match_catalog
 from .library_variant_facts import VariantVerdicts
 from .operations import PathGuard
-from .preflight_analysis_data import missing_analysis_data
+from .preflight_analysis_data import Asset, missing_analysis_data
 from .transport import Diagnostic, ReadinessRepair
 
 _CALLERS = frozenset(
@@ -112,10 +113,10 @@ def check_inputs(
     values: Mapping[str, Any],
     checked: Mapping[str, list[Path]],
     guard: PathGuard,
+    prerequisites: set[Asset],
     variant_verdicts: VariantVerdicts | None = None,
 ) -> list[Diagnostic]:
     result: list[Diagnostic] = []
-    selected = with_config_defaults(params, only=_REFERENCE_FIELDS)
     seen: set[Path] = set()
     builds: set[str] = set()
     merge_lengths: dict[str, int] = {}
@@ -137,44 +138,16 @@ def check_inputs(
                     )
                     return result
                 seen.add(path)
-                if field == "input" and name.replace("/", " ") in Y_LINEAGE_COMMANDS:
-                    ref = getattr(selected, "ref", None)
-                    outdir = getattr(selected, "outdir", None)
-                    sample = values.get("sample")
-                    try:
-                        sex = y_lineage_diagnostic(
-                            path,
-                            ref=ref if isinstance(ref, Path) else None,
-                            outdir=outdir if isinstance(outdir, Path) else None,
-                            force=values.get("force") is True,
-                            sample=sample if isinstance(sample, str) else None,
-                            full_alignment=False,
-                        )
-                    except UsageError as error:
-                        result.append(
-                            diagnostic(
-                                "sample_mismatch",
-                                "sample",
-                                str(error),
-                                severity="error",
-                                path=path,
-                            )
-                        )
-                        continue
-                    if sex:
-                        result.append(
-                            diagnostic(
-                                sex.code,
-                                field,
-                                sex.message,
-                                path=path,
-                                severity="error" if sex.blocked else "warning",
-                            )
-                        )
-                        if sex.blocked:
-                            continue
                 rows, build, lengths = _check_one(
-                    name, field, path, kind, selected, values, guard, variant_verdicts
+                    name,
+                    field,
+                    path,
+                    kind,
+                    params,
+                    values,
+                    guard,
+                    prerequisites,
+                    variant_verdicts,
                 )
                 result.extend(rows)
                 contig_conflict = name == "vcf/merge" and any(
@@ -253,6 +226,7 @@ def _check_one(
     params: Params,
     values: Mapping[str, Any],
     guard: PathGuard,
+    prerequisites: set[Asset],
     variant_verdicts: VariantVerdicts | None,
 ) -> tuple[list[Diagnostic], str | None, dict[str, int]]:
     rows: list[Diagnostic] = []
@@ -440,29 +414,50 @@ def _check_one(
         or needs_reference
         or (kind == "cram" and name != "bam/index")
     ):
-        rows.extend(
-            _reference_diagnostics(
-                name,
-                field,
-                path,
-                kind,
-                header,
-                lengths,
-                build,
-                params,
-                guard,
-                required=analysis_reference,
-            )
+        reference_rows = _reference_diagnostics(
+            name,
+            field,
+            path,
+            kind,
+            header,
+            lengths,
+            build,
+            params,
+            guard,
+            required=analysis_reference,
         )
+        rows.extend(reference_rows)
+        if any(row["code"] == "reference_unconfirmed" for row in reference_rows):
+            match = (
+                match_catalog(sequence_signature(lengths), header)
+                if alignment
+                else None
+            )
+            genome = match.named if match else None
+            prerequisites.add(
+                Asset(genome.code, genome.urls) if genome else Asset("Reference FASTA")
+            )
     missing = missing_analysis_data(params, build)
     if missing:
+        prerequisites.update(missing)
+        names = ", ".join(asset.describe() for asset in missing)
+        can_download = values.get("download") and (
+            values.get("network") == "full"
+            or (values.get("network") == "low" and values.get("allow_large_download"))
+        )
+        if values.get("download") and not can_download:
+            hint = "The effective network policy blocks bulk downloads."
+        else:
+            hint = (
+                "Install it first, or explicitly allow public data downloads with "
+                f"'wgsextract {name.replace('/', ' ')} --download' and the input options."
+            )
         rows.append(
             diagnostic(
                 "analysis_data_missing",
                 field,
-                f"Missing local analysis data: {missing}. Install it first, or explicitly allow public data downloads with "
-                f"'wgsextract {name.replace('/', ' ')} --download' and the input options.",
-                severity="warning" if values.get("download") else "error",
+                f"Missing local analysis data: {names}. {hint}",
+                severity="warning" if can_download else "error",
             )
         )
     return rows, build, lengths

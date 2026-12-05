@@ -7,10 +7,9 @@ from wgsextract_cli.core.config import scoped_config, settings
 from wgsextract_cli.core.network_options import NETWORK_MODES
 from wgsextract_cli.core.ref_library.assets import configured_reference_library
 
-from . import job_paths
 from .job_rerun_plan import public_download_plan
 from .jobs import JobManager
-from .operations import PathGuard, RequestError, find, params_from_json
+from .operations import PathGuard, RequestError, find
 from .transport import DownloadRerun, Job
 
 PATH = "/v1/downloads"
@@ -63,20 +62,16 @@ def review_or_launch(
         selection = {field: [identifier] if kind == "example" else identifier}
         if kind == "reference":
             selection["ref"] = configured_reference_library(settings)
-        values = job_paths.submission_values(
+        submission = manager.prepare_submission(
             op,
             {
                 **selection,
                 "network": mode,
                 "allow_large_download": not review and body["allow_large_download"],
             },
-            allowed=manager.allowed,
-            network=manager.network,
-            allow_large_download=False,
-            rerun=False,
-            default_outdir=manager.default_outdir,
+            guard,
         )
-        plan = public_download_plan(params_from_json(op, values), guard)
+        plan = public_download_plan(submission.params, guard)
         if review:
             return 200, plan
         if plan["plan"] != body["plan"]:
@@ -84,7 +79,11 @@ def review_or_launch(
                 409, "download_plan_changed", "Review the download again."
             )
         return 202, manager.submit(
-            op, values, job_id=job_id, approved_download_plan=plan["plan"]
+            op,
+            submission.values,
+            guard=guard,
+            job_id=job_id,
+            approved_download_plan=plan["plan"],
         ).view()
 
 

@@ -70,6 +70,8 @@ class DiskEstimate(TypedDict):
 
 class Estimate(TypedDict):
     ready: bool
+    params: dict[str, object]
+    working_copy_mode: str
     diagnostics: list[Diagnostic]
     steps: list[str]
     memory_bytes: int | None

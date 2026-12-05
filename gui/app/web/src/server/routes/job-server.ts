@@ -73,8 +73,7 @@ export async function serveJobServerBridge(
     response.once("close", disconnect);
     try {
         const parameters = method === "POST" ? requestObject(await readJSONBody(request, context.maxBodyBytes, preserveJSONNumber)) : undefined;
-        // New submissions stay offline; the CLI's batch endpoint also enforces this for each member.
-        const body = parameters && JSON.stringify(operation.test(url.pathname) ? { ...parameters, network: "off" } : parameters);
+        const body = parameters && JSON.stringify(offlineParameters(url.pathname, parameters));
         if (controller.signal.aborted) return;
         await withCurrentWorkspace(context, async () => {
             if (context.jobServer !== jobServer || context.setupContextChanging) throw unavailable();
@@ -104,6 +103,17 @@ export async function serveJobServerBridge(
     } finally {
         response.removeListener("close", disconnect);
     }
+}
+
+function offlineParameters(pathname: string, parameters: Record<string, unknown>) {
+    if (operation.test(pathname)) return { ...parameters, network: "off" };
+    if (pathname === "/v1/estimate") {
+        const params = parameters.params;
+        if (typeof params === "object" && params !== null && !Array.isArray(params)) {
+            return { ...parameters, params: { ...params, network: "off" } };
+        }
+    }
+    return parameters;
 }
 
 async function forward(

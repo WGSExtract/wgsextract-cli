@@ -1,0 +1,51 @@
+"""Bounded Y-lineage admission; the worker can still check deeper evidence."""
+
+from pathlib import Path
+
+from wgsextract_cli.api._params import Params
+from wgsextract_cli.core import read_scope
+from wgsextract_cli.core.utils import UsageError
+from wgsextract_cli.core.variant_files import is_vcf_path
+from wgsextract_cli.core.y_lineage_gate import Y_LINEAGE_COMMANDS, y_lineage_diagnostic
+
+from .operations import PathGuard
+from .transport import Diagnostic
+
+
+def sex_diagnostic(params: Params, guard: PathGuard) -> Diagnostic | None:
+    if params.COMMAND not in Y_LINEAGE_COMMANDS:
+        return None
+    path = getattr(params, "input", None)
+    if not isinstance(path, Path) or not (
+        path.suffix.casefold() in {".bam", ".cram"} or is_vcf_path(path)
+    ):
+        return None
+    with read_scope.limited_to(guard.allows):
+        if not path.is_file():
+            return None
+        try:
+            sex = y_lineage_diagnostic(
+                path,
+                ref=getattr(params, "ref", None),
+                outdir=getattr(params, "outdir", None),
+                force=getattr(params, "force", False),
+                sample=getattr(params, "sample", None),
+                full_alignment=False,
+            )
+        except UsageError as error:
+            return Diagnostic(
+                code="sample_mismatch",
+                field="sample",
+                message=str(error),
+                severity="error",
+                path=str(path),
+            )
+    if sex is None:
+        return None
+    return Diagnostic(
+        code=sex.code,
+        field="input",
+        message=sex.message,
+        severity="error" if sex.blocked else "warning",
+        path=str(path),
+    )

@@ -1,9 +1,9 @@
 """Cheap, offline availability checks; each runner still verifies asset content."""
 
 from pathlib import Path
-from typing import Any
+from typing import Any, NamedTuple
 
-from wgsextract_cli.api._params import Params, with_config_defaults
+from wgsextract_cli.api._params import Params
 from wgsextract_cli.api._specs.lineage import MtHaplogroupParams, YHaplogroupParams
 from wgsextract_cli.api._specs.microarray import MicroarrayParams
 from wgsextract_cli.core import haplogrep_trees, read_scope
@@ -14,6 +14,15 @@ from wgsextract_cli.core.ref_library.assets import resolve_reference_library
 from wgsextract_cli.core.ref_library.layout import DOWNLOAD_DIRS
 from wgsextract_cli.core.ref_library.resolver import library_roots
 from wgsextract_cli.core.utils import WGSExtractError
+
+
+class Asset(NamedTuple):
+    label: str
+    urls: tuple[str, ...] = ()
+    cache_root: str | Path | None = None
+
+    def describe(self) -> str:
+        return f"{self.label} ({self.urls[0]})" if self.urls else self.label
 
 
 def _present(path: Path, size: int | None = None) -> bool:
@@ -33,7 +42,7 @@ def _cached(root: Path, files: dict[str, Any]) -> bool:
     return all(_present(root / name, meta["size"]) for name, meta in files.items())
 
 
-def _yleaf_missing(params: YHaplogroupParams, build: str | None) -> list[str]:
+def _yleaf_missing(params: YHaplogroupParams, build: str | None) -> list[Asset]:
     from wgsextract_cli.ydna.yleaf_native import custom_trees, data, trees
 
     library = Path(resolve_reference_library())
@@ -53,9 +62,9 @@ def _yleaf_missing(params: YHaplogroupParams, build: str | None) -> list[str]:
         if use_panel and build in tables:
             selected.append(tables[build])
         elif use_panel:
-            return [f"{tree} positions for {build}"]
+            return [Asset(f"{tree} positions for {build}")]
         names = [
-            "custom Y tree file"
+            Asset("custom Y tree file")
             for entry in selected
             if not _present(
                 library
@@ -71,47 +80,58 @@ def _yleaf_missing(params: YHaplogroupParams, build: str | None) -> list[str]:
         if spec.qc != "none" and not _cached(
             root, archives["hg_prediction_tables"]["files"]
         ):
-            names.append("Yleaf prediction tables")
+            names.append(
+                Asset(
+                    "Yleaf prediction tables",
+                    (archives["hg_prediction_tables"]["url"],),
+                    library,
+                )
+            )
         return list(dict.fromkeys(names))
     meta = trees.tree_metadata(tree)
     missing = []
     if not _cached(root, archives["hg_prediction_tables"]["files"]):
         missing.append(
-            f"Yleaf prediction tables ({archives['hg_prediction_tables']['url']})"
+            Asset(
+                "Yleaf prediction tables",
+                (archives["hg_prediction_tables"]["url"],),
+                library,
+            )
         )
     if meta["data"] == "modules":
         for module, asset in meta["modules"].items():
             if (module == "tree" or use_panel) and not _cached(
                 trees.module_root(tree, module, library), asset["files"]
             ):
-                missing.append(f"{tree} {module} ({asset['url']})")
+                missing.append(Asset(f"{tree} {module}", (asset["url"],), library))
     elif build in ("hg19", "hg38", "t2t") and not _cached(
         root, archives[build]["files"]
     ):
-        missing.append(f"Yleaf {build} tables ({archives[build]['url']})")
+        missing.append(
+            Asset(f"Yleaf {build} tables", (archives[build]["url"],), library)
+        )
     return missing
 
 
-def missing_analysis_data(params: Params, build: str | None) -> str | None:
+def missing_analysis_data(params: Params, build: str | None) -> list[Asset]:
     """Name prerequisites that can be detected without opening sample reads."""
     if isinstance(params, MtHaplogroupParams):
-        selected = with_config_defaults(params, only={"tree", "ref"})
-        ref = selected.ref
+        ref = params.ref
+        library = resolve_reference_library(
+            ref if ref and read_scope.may_follow(ref) and ref.is_dir() else None
+        )
         tree = haplogrep_trees.tree_location(
-            selected.tree or haplogrep_trees.DEFAULT_TREE,
-            resolve_reference_library(ref if ref and ref.is_dir() else None),
+            params.tree or haplogrep_trees.DEFAULT_TREE,
+            library,
         )
         meta = haplogrep_trees.MANIFEST["trees"][tree.id]
         if not _cached(tree.path.parent, meta["files"]):
-            return f"Haplogrep tree {tree.spec} ({meta['url']})"
+            return [Asset(f"Haplogrep tree {tree.spec}", (meta["url"],), library)]
     elif isinstance(params, YHaplogroupParams):
-        y_params = with_config_defaults(params, only={"tree"})
         try:
-            missing = _yleaf_missing(y_params, build)
+            return _yleaf_missing(params, build)
         except WGSExtractError as error:
-            return str(error)
-        if missing:
-            return ", ".join(missing)
+            return [Asset(str(error))]
     elif isinstance(params, MicroarrayParams) and build == "hg38":
         from wgsextract_cli.core.microarray.aadr import aadr_panel
 
@@ -124,5 +144,5 @@ def missing_analysis_data(params: Params, build: str | None) -> str | None:
                 if folder
                 for sub in ("", *DOWNLOAD_DIRS, "microarray")
             ):
-                return f"{resource.name} ({resource.urls[0]})"
-    return None
+                return [Asset(resource.name, tuple(resource.urls), roots.root)]
+    return []

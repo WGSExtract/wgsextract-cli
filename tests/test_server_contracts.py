@@ -26,6 +26,7 @@ from tests.htslib_helpers import (
 )
 from tests.server_helpers import Mcp, _serve
 from tests.yleaf_helpers import make_data
+from wgsextract_cli.core.config import get_config_path, reload_settings
 from wgsextract_cli.core.output_schema import Constraints
 from wgsextract_cli.core.utils import run_command
 from wgsextract_cli.server.http_api import openapi_document
@@ -403,6 +404,120 @@ def test_1998_stat_estimate_checks_inputs_without_preparing_output_or_job(
         assert client.request("POST", "/estimate", body)[1]["error"]["code"] == (
             "destructive"
         )
+
+
+@needs_htslib
+@pytest.mark.parametrize(
+    "op",
+    [
+        "info/coverage-sample",
+        "vcf/snp",
+        "lineage/y-haplogroup",
+        "example-genome/download",
+        "microarray",
+    ],
+)
+def test_1998_estimate_and_job_admission_use_the_same_params(
+    tmp_path: Path, op: str
+) -> None:
+    allowed = tmp_path / "allowed"
+    allowed.mkdir()
+    ref = write_fasta(allowed / "ref.fa", {"chr1": "A" * 1000})
+    bam = allowed / "sample.bam"
+    sam_to_bam(
+        [
+            "@HD\tVN:1.6\tSO:coordinate",
+            "@SQ\tSN:chr1\tLN:1000",
+            "read\t0\tchr1\t1\t60\t4M\t*\t0\t0\tAAAA\tIIII",
+        ],
+        bam,
+    )
+    run_command(["samtools", "index", bam])
+    out = allowed / "new-output"
+    collection = allowed / "examples"
+    with get_config_path().open("a", encoding="utf-8") as config:
+        config.write(
+            f"\nreference_fasta = {json.dumps(str(ref))}\n"
+            f"output_directory = {json.dumps(str(out))}\n"
+            f"mygenomes_library = {json.dumps(str(collection))}\n"
+            '\n[storage]\nworking_copies = "never"\n'
+        )
+    reload_settings()
+    params: dict[str, Any] = {"input": str(bam), "network": "full"}
+    destination_field, destination = "outdir", out
+    if op == "lineage/y-haplogroup":
+        assets = make_data(allowed / "lineage")
+        params.update(
+            tree_file=str(assets / "tree.json"),
+            pos_file=str(assets / "hg38/new_positions.txt"),
+        )
+    if op == "example-genome/download":
+        params = {"example_ids": ["phase3-chrmt-vcf"], "network": "full"}
+        destination_field, destination = "target_root", collection
+
+    with _serve(
+        tmp_path, [allowed], network="off", allow_large_download=True
+    ) as client:
+        outside = {**params, destination_field: str(tmp_path / "outside")}
+        for path, body in (
+            ("/estimate", {"op": op, "params": outside}),
+            (f"/ops/{op}", outside),
+        ):
+            status, refused = client.request("POST", path, body)
+            assert (status, refused["error"]["code"]) == (403, "path_not_allowed")
+
+        status, estimate = client.request(
+            "POST", "/estimate", {"op": op, "params": params}
+        )
+        assert status == 200 and estimate["ready"], estimate
+        validate(estimate, "Estimate")
+        assert estimate["params"][destination_field] == str(destination)
+        assert estimate["params"]["network"] == "off"
+        assert estimate["params"]["allow_large_download"] is True
+        assert estimate["working_copy_mode"] == "never"
+        assert client.request("GET", "/jobs")[1]["jobs"] == []
+        assert not destination.exists()
+
+        status, job = client.request("POST", f"/ops/{op}?wait=15&full=1", params)
+        assert status == 200, job
+        assert estimate["params"] == job["params"]
+
+
+@needs_htslib
+@pytest.mark.parametrize("op", ["info/coverage-sample", "bam/to-cram", "vcf/snp"])
+def test_2128_configured_reference_outside_allowed_roots_does_not_block_jobs(
+    tmp_path: Path, op: str
+) -> None:
+    allowed = tmp_path / "allowed"
+    allowed.mkdir()
+    ref = write_fasta(tmp_path / "configured.fa", {"chr1": "A" * 1000})
+    bam = allowed / "sample.bam"
+    sam_to_bam(
+        [
+            "@HD\tVN:1.6\tSO:coordinate",
+            "@SQ\tSN:chr1\tLN:1000",
+            "read\t0\tchr1\t1\t60\t4M\t*\t0\t0\tAAAA\tIIII",
+        ],
+        bam,
+    )
+    run_command(["samtools", "index", bam])
+    with get_config_path().open("a", encoding="utf-8") as config:
+        config.write(f"\nreference_fasta = {json.dumps(str(ref))}\n")
+    reload_settings()
+    params = {"input": str(bam)}
+    with _serve(tmp_path, [allowed]) as client:
+        assert (
+            client.request("POST", "/estimate", {"op": op, "params": params})[0] == 200
+        )
+        outside = {**params, "ref": str(ref)}
+        for route, body in (
+            ("/estimate", {"op": op, "params": outside}),
+            (f"/ops/{op}", outside),
+        ):
+            status, refused = client.request("POST", route, body)
+            assert (status, refused["error"]["code"]) == (403, "path_not_allowed")
+        status, job = client.request("POST", f"/ops/{op}", params)
+        assert status == 202, job
 
 
 @needs_htslib

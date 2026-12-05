@@ -686,7 +686,7 @@ test("#1992: Next submissions stay offline before consent and keep CLI path and 
   assert.equal((await apiFetch(baseURL, "/v1/ops/panel/bed?wait=1", {
     body: '{"input":"/sample.bam","network":"full","seed":9007199254740993}', headers: { "x-wgse-job-id": id },
   })).status, 202);
-  const estimate = { op: "vcf/snp", params: { input: "/sample.bam" } };
+  const estimate = { op: "vcf/snp", params: { input: "/sample.bam", network: "full" } };
   assert.equal((await apiFetch(baseURL, "/v1/estimate", { body: estimate })).status, 202);
   for (const [route, body, code] of [
     ["/v1/ops/bam/unindex", { input: "/sample.bam" }, "destructive"],
@@ -701,7 +701,7 @@ test("#1992: Next submissions stay offline before consent and keep CLI path and 
   assert.equal(submissions[0].id, id);
   assert.equal(submissions[0].body.network, "off");
   assert.match(submissions[0].wire, /"seed":9007199254740993\b/);
-  assert.deepEqual(submissions[1].body, estimate);
+  assert.deepEqual(submissions[1].body, { ...estimate, params: { ...estimate.params, network: "off" } });
   const refusedRedirect = await apiFetch(baseURL, "/v1/ops");
   assert.equal(refusedRedirect.status, 502);
   assert.equal(refusedRedirect.headers.get("location"), null);

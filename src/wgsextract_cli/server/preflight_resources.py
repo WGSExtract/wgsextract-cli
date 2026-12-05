@@ -7,7 +7,7 @@ from dataclasses import replace
 from pathlib import Path
 from typing import Any
 
-from wgsextract_cli.api._params import Params, with_config_defaults
+from wgsextract_cli.api._params import Params
 from wgsextract_cli.api.vcf_specs.calling import (
     VcfCallParams,
     VcfClair3Params,
@@ -106,15 +106,6 @@ _NO_DOWNLOADS = frozenset(
         "vep/run",
     }
 )
-_CONFIG = {
-    "threads",
-    "memory",
-    "parallel",
-    "engine",
-    "vep_cache",
-    "ref",
-    "reference_evidence",
-}
 
 
 def plan_resources(
@@ -131,7 +122,6 @@ def plan_resources(
     if name in _NO_DOWNLOADS:
         result["download_bytes"] = 0
     result["steps"] = list(_STEPS.get(name, ()))
-    params = with_config_defaults(params, only=_CONFIG)
     thread_plan = stage_thread_plan(getattr(params, "threads", None))
     paths = checked.get("input") or checked.get("vcf_input") or []
     path = paths[0] if paths else None

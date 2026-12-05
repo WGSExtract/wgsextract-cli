@@ -9,7 +9,7 @@ from . import preflight
 from .job_paths import folder_key
 from .job_record import JobSnapshot
 from .jobs import JobManager
-from .operations import PathGuard, RequestError, find, params_from_json
+from .operations import PathGuard, RequestError, find
 from .transport import Estimate, Job
 
 _REDIRECTABLE = frozenset({"align", "realign", "bam/sort", "microarray"})
@@ -114,9 +114,9 @@ def alternate_output(
         return 200, preflight.estimate(
             {"op": job.op, "params": values},
             guard,
-            default_outdir=manager.default_outdir,
+            manager,
+            rerun=True,
         )
-    params = guard.check(params_from_json(op, values))
     return 202, manager.submit(
-        op, op.request_values(params), job_id=job_id, rerun_of=job.id
+        op, values, guard=guard, job_id=job_id, rerun_of=job.id
     ).view()

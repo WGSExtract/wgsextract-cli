@@ -1,11 +1,14 @@
 """Operation-specific FASTA and support-data checks through HTTP preflight."""
 
 import json
+import time
 from pathlib import Path
 
 from tests.htslib_helpers import needs_htslib, needs_tools, sam_to_bam, write_fasta
 from tests.server_helpers import _serve
-from wgsextract_cli.core.config import get_config_path, scoped_config
+from wgsextract_cli.core import haplogrep_trees
+from wgsextract_cli.core.config import get_config_path, reload_settings
+from wgsextract_cli.core.ref_library.remote_sizes import CACHE_FILE
 from wgsextract_cli.core.utils import run_command
 
 
@@ -49,6 +52,7 @@ def test_2110_preflight_identifies_missing_batch_assets_without_installing_them(
     config.write_text(
         f"reference_library = {json.dumps(str(library))}\n", encoding="utf-8"
     )
+    reload_settings()
     calls = tmp_path / "calls.vcf"
     calls.write_text(
         "##fileformat=VCFv4.2\n##contig=<ID=1,length=248956422,assembly=GRCh38>\n"
@@ -56,7 +60,7 @@ def test_2110_preflight_identifies_missing_batch_assets_without_installing_them(
         "1\t2\t.\tA\tG\t.\tPASS\t.\n",
         encoding="utf-8",
     )
-    with scoped_config(config), _serve(tmp_path, [tmp_path]) as client:
+    with _serve(tmp_path, [tmp_path], network="off") as client:
         for op, name in (
             ("lineage/mt-haplogroup", "Haplogrep tree"),
             ("lineage/y-haplogroup", "Yleaf"),
@@ -71,6 +75,42 @@ def test_2110_preflight_identifies_missing_batch_assets_without_installing_them(
             errors = {r["code"]: r["message"] for r in body["diagnostics"]}
             assert name in errors["analysis_data_missing"]
         assert not list(library.iterdir())
+        tree = haplogrep_trees.DEFAULT_TREE.split("@", 1)[0]
+        source = haplogrep_trees.MANIFEST["trees"][tree]["url"]
+        (library / CACHE_FILE).write_text(
+            json.dumps({source: {"bytes": 9182, "fetched_at": time.time()}}),
+            encoding="utf-8",
+        )
+        status, body = client.request(
+            "POST",
+            "/estimate",
+            {
+                "op": "lineage/mt-haplogroup",
+                "params": {"input": str(calls), "network": "full", "download": True},
+            },
+        )
+        assert status == 200 and not body["ready"]
+        assert (
+            body["download_bytes"] == 9182 and "download_bytes" not in body["unknown"]
+        )
+        assert body["params"]["network"] == "off"
+        assert list(library.iterdir()) == [library / CACHE_FILE]
+
+        selected = tmp_path / "other-reference"
+        selected.mkdir()
+        (selected / CACHE_FILE).write_text(
+            json.dumps({source: {"bytes": 14520, "fetched_at": time.time()}}),
+            encoding="utf-8",
+        )
+        status, body = client.request(
+            "POST",
+            "/estimate",
+            {
+                "op": "lineage/mt-haplogroup",
+                "params": {"input": str(calls), "ref": str(selected)},
+            },
+        )
+        assert status == 200 and body["download_bytes"] == 14520
         assert client.request("GET", "/jobs")[1]["jobs"] == []
 
 

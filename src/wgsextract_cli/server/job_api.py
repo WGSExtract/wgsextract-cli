@@ -10,7 +10,7 @@ from .job_record import JobSnapshot, supports_step_resume
 from .job_rerun_plan import check_finished, describe_rerun
 from .jobs import JobManager
 from .library_lineage import lineage_path_resolver
-from .operations import PathGuard, RequestError, find, params_from_json
+from .operations import PathGuard, RequestError, find
 from .transport import DetailedJobs, Jobs, JobSummary
 
 
@@ -139,10 +139,10 @@ def rerun(
         values.update(restart=False, force_steps=[])
     if offline:
         values["network"] = "off"
-    params = guard.check(params_from_json(op, values))
     return manager.submit(
         op,
-        op.request_values(params),
+        values,
+        guard=guard,
         card=job.card,
         rerun_of=job.id,
         approved_download_plan=plan,
