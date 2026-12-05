@@ -94,8 +94,12 @@
     return { templates: out, errors: errors };
   }
 
+  function randomWords(length) {
+    return (M.crypto || root.crypto).getRandomValues(new Uint32Array(length));
+  }
+
   function rand(n) {
-    return Math.floor(Math.random() * n);
+    return Math.floor(randomWords(1)[0] / 0x100000000 * n);
   }
 
   function fill(pattern, who, date) {
@@ -240,7 +244,9 @@
         var name = fill(t.name, who, date);
         var kind = FORMATS[t.format];
         var big = t.size_gb >= 20;
-        var key = "gen-" + Date.now().toString(36).slice(-4) + Math.random().toString(36).slice(2, 6);
+        var key = "gen-" + Array.from(randomWords(4), function (word) {
+          return word.toString(16).padStart(8, "0");
+        }).join("");
         var fastq = t.format === "FASTQ";
         var file = {
           person: who.id, kind: kind, tag: t.format, name: name, stem: name.replace(/(_R1\/R2_001)?\..*$/, ""),

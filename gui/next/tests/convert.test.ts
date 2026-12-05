@@ -71,7 +71,7 @@ test("guided Convert displays a recoverable path only for the matching original 
   const source = "C:\\samples\\fixture.bam";
   const { pattern } = recoveryLocation(source);
   assert.equal(pattern, "C:\\samples\\.wgse-removed-*\\fixture.bam");
-  const recovery = pattern.replace("*", "1234567890abcdef");
+  const recovery = "C:\\samples\\.wgse-removed-1234567890abcdef\\fixture.bam";
   const job: FollowUpJob = {
     id: "move-1",
     status: "failed",

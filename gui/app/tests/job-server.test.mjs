@@ -128,7 +128,10 @@ test("first public download needs current desktop consent for the exact selectio
   const parent = file("references");
   const { consent } = await ancestry(parent);
   assert.ok(consent.files.includes(path.basename(parent.file)));
-  assert.ok(consent.origins.includes("https://github.com"));
+  assert.ok(consent.origins.some((origin) => {
+    const url = new URL(origin);
+    return url.protocol === "https:" && url.host === "github.com";
+  }));
   const changed = await ancestry(file("changed"), consent.approval);
   assert.ok(changed.consent.approval);
   assert.equal(launches.length, 1);

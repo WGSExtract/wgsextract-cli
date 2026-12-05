@@ -1332,7 +1332,7 @@ test("#1992: Next folder edits preserve other settings and announce that permiss
   assert.equal((await change("add", config, initial.allowedRoots)).status, 400);
   assert.equal((await change("add", folder, initial.allowedRoots)).status, 200);
   const added = await read();
-  assert.deepEqual(added.allowedRoots, [folder]);
+  assert.deepEqual(added.allowedRoots, [await realpath(folder)]);
   assert.equal(added.rootsRestartRequired, true);
   assert.equal((await change("remove", folder, initial.allowedRoots)).status, 409);
 
@@ -1341,7 +1341,7 @@ test("#1992: Next folder edits preserve other settings and announce that permiss
   });
   assert.equal((await concurrency(1.5)).status, 400);
   assert.equal((await concurrency(2)).status, 200);
-  assert.equal((await change("remove", folder, added.allowedRoots)).status, 200);
+  assert.equal((await change("remove", added.allowedRoots[0], added.allowedRoots)).status, 200);
   assert.deepEqual((await read()).allowedRoots, []);
   assert.equal((await read()).values.server_max_jobs, 2);
   assert.match(await readFile(config, "utf8"), /threads = 8/);

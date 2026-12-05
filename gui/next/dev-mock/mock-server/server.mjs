@@ -7,6 +7,7 @@
  *
  * Open a mockup page with ?api=http://HOST:8767 (or from serve.py on port
  * 8765, which finds it on its own). See gui/mockups/MOCK_API.md. */
+import { webcrypto } from "node:crypto";
 import fs from "node:fs";
 import http from "node:http";
 import path from "node:path";
@@ -54,7 +55,9 @@ export function loadCore() {
     const file = path.join(SHELL, name + ".js");
     vm.runInThisContext(fs.readFileSync(file, "utf8"), { filename: file });
   }
-  return globalThis.WGSMMock;
+  const core = globalThis.WGSMMock;
+  core.crypto = webcrypto;
+  return core;
 }
 
 /* The demo's people, files and computers come from the mockup's own
