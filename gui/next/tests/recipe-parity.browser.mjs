@@ -218,6 +218,10 @@ test(
     await chooseRadio(page, "3.1");
     await chooseRadio(page, "Make BAM");
     await page.waitForURL(/op=bam%2Fto-bam/);
+    await page
+      .getByRole("region", { name: "Tool actions" })
+      .getByRole("button", { name: "Make BAM", exact: true })
+      .waitFor();
     assert.equal(await page.getByRole("radio", { name: "3.1" }).count(), 0);
     await go("mtdna");
     await chooseRadio(page, "Call mitochondrial variants");
