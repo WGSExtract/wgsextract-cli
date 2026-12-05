@@ -154,10 +154,12 @@
 </script>
 
 <section class="caller-matrix" aria-labelledby="caller-matrix-title">
-  <h3 id="caller-matrix-title">{label("mode")}</h3>
-  <p>{label("intro")}</p>
+  <header>
+    <h3 id="caller-matrix-title">{label("mode")}</h3>
+    <p>{label("intro")}</p>
+  </header>
 
-  <div class="inputs">
+  <div class="sheet sheet-pad inputs">
     {#if paths.length}
       <label>
         {label("library")}
@@ -213,116 +215,120 @@
       />
     </div>
   </div>
-  <div class="matrix-actions">
-    <button
-      type="button"
-      class="ui-button"
-      disabled={!offered.length}
-      onclick={() => offered.forEach(({ id }) => selection.add(id))}
-    >
-      {label("selectAll")}
-    </button>
-    <button type="button" class="ui-button" disabled={!selected.length} onclick={() => selection.clear()}>
-      {label("selectNone")}
-    </button>
-    <span>{message("next.callers.selected", { count: selected.length })}</span>
-  </div>
+  <div class="sheet matrix-panel">
+    <div class="matrix-actions selection-actions">
+      <button
+        type="button"
+        class="ui-button"
+        disabled={!offered.length}
+        onclick={() => offered.forEach(({ id }) => selection.add(id))}
+      >
+        {label("selectAll")}
+      </button>
+      <button type="button" class="ui-button" disabled={!selected.length} onclick={() => selection.clear()}>
+        {label("selectNone")}
+      </button>
+      <span>{message("next.callers.selected", { count: selected.length })}</span>
+    </div>
 
-  <div class="matrix-actions">
-    <button type="button" class="ui-button" onclick={check} disabled={!canCheck}>
-      {checking ? label("checking") : label("check")}
-    </button>
-    <button
-      type="button"
-      class="ui-button"
-      data-kind="primary"
-      disabled={!canReview}
-      onclick={(event) => review(event.currentTarget)}
-    >
-      {label("review")}
-    </button>
-    <span role="status">
-      {#if checking}{label("checking")}
-      {:else if selected.some(({ id }) => checks.get(id)?.ready === false)}{label("selectionBlocked")}
-      {:else if checks.size}{label("checked")}
-      {/if}
-    </span>
-  </div>
-
-  <div class="matrix-table">
-    <table aria-labelledby="caller-matrix-title">
-      <thead>
-        <tr>
-          <th scope="col">{label("caller")}</th>
-          {#each columns as column (column)}<th scope="col">{variantType(column)}</th>{/each}
-          <th scope="col">{label("gpu")}</th>
-        </tr>
-      </thead>
-      <tbody>
-        {#each callers as caller (caller.name)}
-          {@const offeredCells = caller.cells.filter(({ op }) => available.has(op))}
-          {@const rows = offeredCells.flatMap(({ id }) => checks.get(id) ?? [])}
-          {@const accelerated = caller.gpu && offeredCells[0]}
-          {@const callerLabel = `matrix-${caller.cells[0].id}`}
+    <!-- svelte-ignore a11y_no_noninteractive_tabindex (Keyboard users can scroll the caller matrix.) -->
+    <div class="table-scroll matrix-table" role="region" aria-label={label("caller")} tabindex="0">
+      <table class="data-table" aria-labelledby="caller-matrix-title">
+        <thead>
           <tr>
-            <th id={callerLabel} scope="row">{caller.name}</th>
-            {#each columns as column (column)}
-              {@const cell = offeredCells.find(({ type }) => type === column)}
+            <th scope="col">{label("caller")}</th>
+            {#each columns as column (column)}<th scope="col">{variantType(column)}</th>{/each}
+            <th scope="col">{label("gpu")}</th>
+          </tr>
+        </thead>
+        <tbody>
+          {#each callers as caller (caller.name)}
+            {@const offeredCells = caller.cells.filter(({ op }) => available.has(op))}
+            {@const rows = offeredCells.flatMap(({ id }) => checks.get(id) ?? [])}
+            {@const accelerated = caller.gpu && offeredCells[0]}
+            {@const callerLabel = `matrix-${caller.cells[0].id}`}
+            <tr>
+              <th id={callerLabel} scope="row">{caller.name}</th>
+              {#each columns as column (column)}
+                {@const cell = offeredCells.find(({ type }) => type === column)}
+                <td>
+                  {#if cell}
+                    <input
+                      type="checkbox"
+                      aria-label={cellLabel(caller, cell)}
+                      checked={selection.has(cell.id)}
+                      onchange={(event) =>
+                        event.currentTarget.checked ? selection.add(cell.id) : selection.delete(cell.id)}
+                    />
+                  {:else}
+                    <span aria-hidden="true">—</span>
+                  {/if}
+                </td>
+              {/each}
               <td>
-                {#if cell}
+                {#if accelerated}
                   <input
                     type="checkbox"
-                    aria-label={cellLabel(caller, cell)}
-                    checked={selection.has(cell.id)}
+                    aria-label={message("next.callers.gpuFor", { caller: caller.name })}
+                    checked={gpu.has(accelerated.id)}
                     onchange={(event) =>
-                      event.currentTarget.checked ? selection.add(cell.id) : selection.delete(cell.id)}
+                      event.currentTarget.checked ? gpu.add(accelerated.id) : gpu.delete(accelerated.id)}
                   />
+                {:else}<span aria-hidden="true">—</span>{/if}
+              </td>
+            </tr>
+            <tr class="readiness">
+              <td headers={callerLabel} colspan={columns.length + 2}>
+                {#if !offeredCells.length}
+                  {label("notOffered")}
+                {:else if rows.length}
+                  <ul>
+                    {#each rows as { candidate, diagnostics, ready } (candidate.cell.id)}
+                      {@const missing = diagnostics.some(({ code }) => code === "tool_missing")}
+                      <li>
+                        {#if offeredCells.length > 1}<strong>{variantType(candidate.cell.type)}:</strong>{/if}
+                        {ready ? label("ready") : missing ? label("missing") : label("blocked")}
+                        {#each diagnostics as diagnostic, index (index)}
+                          {@const target = dependencyTarget(diagnostic, route)}
+                          <div>
+                            {diagnostic.message}{#if target}
+                              <a href={target.href}>{target.label}</a>{/if}
+                          </div>
+                        {/each}
+                      </li>
+                    {/each}
+                  </ul>
                 {:else}
-                  <span aria-hidden="true">—</span>
+                  {checking ? label("checking") : label("unchecked")}
                 {/if}
               </td>
-            {/each}
-            <td>
-              {#if accelerated}
-                <input
-                  type="checkbox"
-                  aria-label={message("next.callers.gpuFor", { caller: caller.name })}
-                  checked={gpu.has(accelerated.id)}
-                  onchange={(event) =>
-                    event.currentTarget.checked ? gpu.add(accelerated.id) : gpu.delete(accelerated.id)}
-                />
-              {:else}<span aria-hidden="true">—</span>{/if}
-            </td>
-          </tr>
-          <tr class="readiness">
-            <td headers={callerLabel} colspan={columns.length + 2}>
-              {#if !offeredCells.length}
-                {label("notOffered")}
-              {:else if rows.length}
-                <ul>
-                  {#each rows as { candidate, diagnostics, ready } (candidate.cell.id)}
-                    {@const missing = diagnostics.some(({ code }) => code === "tool_missing")}
-                    <li>
-                      {#if offeredCells.length > 1}<strong>{variantType(candidate.cell.type)}:</strong>{/if}
-                      {ready ? label("ready") : missing ? label("missing") : label("blocked")}
-                      {#each diagnostics as diagnostic, index (index)}
-                        {@const target = dependencyTarget(diagnostic, route)}
-                        <div>
-                          {diagnostic.message}{#if target}
-                            <a href={target.href}>{target.label}</a>{/if}
-                        </div>
-                      {/each}
-                    </li>
-                  {/each}
-                </ul>
-              {:else}
-                {checking ? label("checking") : label("unchecked")}
-              {/if}
-            </td>
-          </tr>
-        {/each}
-      </tbody>
-    </table>
+            </tr>
+          {/each}
+        </tbody>
+      </table>
+    </div>
+    <div class="matrix-footer">
+      <span role="status">
+        {#if checking}{label("checking")}
+        {:else if selected.some(({ id }) => checks.get(id)?.ready === false)}{label("selectionBlocked")}
+        {:else if checks.size}{label("checked")}
+        {/if}
+      </span>
+      <div class="matrix-actions">
+        <button type="button" class="ui-button" onclick={check} disabled={!canCheck}>
+          {checking ? label("checking") : label("check")}
+        </button>
+        <button
+          type="button"
+          class="ui-button"
+          data-kind="primary"
+          disabled={!canReview}
+          onclick={(event) => review(event.currentTarget)}
+        >
+          {label("review")}
+        </button>
+      </div>
+    </div>
   </div>
 </section>
 
@@ -355,13 +361,16 @@
   p {
     margin: 0;
   }
+  header p {
+    margin-block-start: var(--sp-1);
+  }
   .inputs,
   .inputs label {
     display: grid;
     gap: var(--sp-2);
   }
   .inputs {
-    grid-template-columns: repeat(auto-fit, minmax(min(100%, 20rem), 1fr));
+    grid-template-columns: repeat(auto-fit, minmax(min(100%, 18rem), 1fr));
     align-items: end;
   }
   .path-field {
@@ -381,39 +390,52 @@
     color: var(--c-text);
     font: inherit;
   }
-  .matrix-actions {
+  .matrix-actions,
+  .matrix-footer {
     display: flex;
     align-items: center;
     flex-wrap: wrap;
     gap: var(--sp-2);
   }
+  .selection-actions,
+  .matrix-footer {
+    padding: var(--sp-3) var(--sp-4);
+  }
+  .matrix-footer {
+    position: sticky;
+    inset-block-end: 0;
+    z-index: 1;
+    justify-content: space-between;
+    border-block-start: 1px solid var(--c-border);
+    border-end-start-radius: inherit;
+    border-end-end-radius: inherit;
+    background: var(--c-surface);
+  }
+  .matrix-footer .matrix-actions {
+    margin-inline-start: auto;
+  }
   .matrix-actions span,
+  .matrix-footer > span,
   .readiness {
     color: var(--c-text-2);
   }
   .matrix-table {
-    overflow-x: auto;
+    border-block-start: 1px solid var(--c-border);
   }
   table {
-    border-collapse: collapse;
-    min-width: 29rem;
-    width: 100%;
+    min-inline-size: 29rem;
   }
-  th,
-  td {
-    padding: 6px 8px;
+  table :is(th, td) {
     text-align: center;
   }
-  th:first-child,
+  table th:first-child,
   .readiness td {
     text-align: start;
   }
-  thead,
-  tbody tr:not(.readiness) {
-    border-block-end: 1px solid var(--c-border);
-  }
   .readiness td {
-    padding-block-end: 12px;
+    border-block-start: 0;
+    padding-block: 0 var(--sp-3);
+    padding-inline: var(--sp-3);
     overflow-wrap: anywhere;
   }
   ul {
