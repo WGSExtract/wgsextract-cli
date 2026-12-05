@@ -510,16 +510,21 @@ class Handler(LimitedHandler):
         job = self._job(match)
         try:
             tail = int(query.get("tail", ["200"])[-1])
-            if tail < 0:
+            max_bytes = int(query.get("max_bytes", ["0"])[-1])
+            if tail < 0 or max_bytes < 0:
                 raise ValueError
         except ValueError:
             raise RequestError(
-                400, "usage", "tail must be a nonnegative integer."
+                400, "usage", "tail and max_bytes must be nonnegative integers."
             ) from None
-        with read_job_log(self.server.manager.log_path(job.id), tail) as chunks:
+        with read_job_log(self.server.manager.log_path(job.id), tail, max_bytes) as (
+            chunks,
+            truncated,
+        ):
             self.send_response(200)
             self.send_header("Content-Type", "text/plain; charset=utf-8")
             self.send_header("Cache-Control", "no-store")
+            self.send_header("X-WGSE-Log-Truncated", "1" if truncated else "0")
             self.send_header("Connection", "close")
             self.end_headers()
             for chunk in chunks:
@@ -842,6 +847,12 @@ def openapi_document(
                         "description": "Number of lines to return; 0 returns the full log.",
                         "schema": {"type": "integer", "minimum": 0, "default": 200},
                     },
+                    {
+                        "name": "max_bytes",
+                        "in": "query",
+                        "description": "Limit source bytes read from the end; 0 means no limit.",
+                        "schema": {"type": "integer", "minimum": 0, "default": 0},
+                    },
                 ],
                 "get": {
                     "operationId": "job_log",
@@ -850,6 +861,12 @@ def openapi_document(
                         "200": {
                             "description": "Log text",
                             "content": {"text/plain": {}},
+                            "headers": {
+                                "X-WGSE-Log-Truncated": {
+                                    "description": "1 when earlier log output was omitted; 0 otherwise.",
+                                    "schema": {"type": "string", "enum": ["0", "1"]},
+                                }
+                            },
                         },
                         **_errors(400, 401, 403, 404),
                     },

@@ -649,12 +649,18 @@ def test_1209_job_log_tails_text_and_disallows_caching(client, tmp_path, work):
     path = f"/jobs/{job_id}/log"
 
     assert client.request("GET", f"{path}?tail=-1")[0] == 400
+    assert client.request("GET", f"{path}?max_bytes=-1")[0] == 400
     request = urllib.request.Request(
         client.url + path + "?tail=2", headers={"Authorization": f"Bearer {TOKEN}"}
     )
     with urllib.request.urlopen(request, timeout=10) as response:
         assert response.headers["Cache-Control"] == "no-store"
+        assert response.headers["X-WGSE-Log-Truncated"] == "1"
         assert response.read() == b"x" * 65_530 + b"\nend\n"
+    assert client.request("GET", f"{path}?tail=2&max_bytes=8") == (
+        200,
+        "xxx\nend\n",
+    )
     assert client.request("GET", f"{path}?tail=0") == (
         200,
         content.decode().replace("\r\n", "\n") + "\n",

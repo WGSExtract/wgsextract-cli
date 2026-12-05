@@ -13,7 +13,7 @@ import { docsRoutes } from "./routes/docs.js";
 import { geneRoutes } from "./routes/gene.js";
 import { serveJobServerBridge } from "./routes/job-server.js";
 import { nextReferenceRoutes } from "./routes/next-references.js";
-import { serveNextJobs } from "./routes/next-jobs.js";
+import { nextFullLog, serveNextJobs } from "./routes/next-jobs.js";
 import { nextSettingsRoutes } from "./routes/next-settings.js";
 import { settingsRoutes } from "./routes/settings.js";
 import { setupRoutes } from "./routes/setup.js";
@@ -63,7 +63,7 @@ export function createRequestHandler(context: RequestHandlerContext) {
             }
             const method = request.method ?? "GET";
             const headOnly = method === "HEAD";
-            if (url.pathname === "/api/next/jobs" || url.pathname.startsWith("/api/next/jobs/")) {
+            if (url.pathname === "/api/next/jobs" || url.pathname.startsWith("/api/next/jobs/") || nextFullLog.test(url.pathname)) {
                 await serveNextJobs(request, response, url, context);
                 return;
             }

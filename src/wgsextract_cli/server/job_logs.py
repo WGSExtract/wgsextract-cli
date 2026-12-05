@@ -14,11 +14,11 @@ _BLOCK_BYTES = 64 * 1024
 _NEWLINES = re.compile(rb"\r\n?|\n")
 
 
-def _tail_start(log: BinaryIO, size: int, tail: int) -> int:
+def _tail_start(log: BinaryIO, size: int, tail: int, floor: int) -> int:
     end = size
     next_starts_with_lf = False
-    while end:
-        start = max(0, end - _BLOCK_BYTES)
+    while end > floor:
+        start = max(floor, end - _BLOCK_BYTES)
         log.seek(start)
         block = log.read(end - start)
         # A CRLF split between blocks was already counted in the later block.
@@ -31,7 +31,7 @@ def _tail_start(log: BinaryIO, size: int, tail: int) -> int:
                     return offset
         next_starts_with_lf = block.startswith(b"\n")
         end = start
-    return 0
+    return floor
 
 
 def _chunks(log: BinaryIO, remaining: int) -> Iterator[bytes]:
@@ -54,8 +54,10 @@ def _chunks(log: BinaryIO, remaining: int) -> Iterator[bytes]:
 
 
 @contextmanager
-def read_job_log(path: Path, tail: int) -> Iterator[Iterator[bytes]]:
-    """Yield UTF-8 log chunks, starting at the last ``tail`` lines (0: all)."""
+def read_job_log(
+    path: Path, tail: int, max_bytes: int = 0
+) -> Iterator[tuple[Iterator[bytes], bool]]:
+    """Yield UTF-8 log chunks and whether the snapshot omits earlier output."""
     log: BinaryIO
     try:
         log = path.open("rb")
@@ -63,6 +65,15 @@ def read_job_log(path: Path, tail: int) -> Iterator[Iterator[bytes]]:
         log = io.BytesIO()
     with log:
         size = log.seek(0, io.SEEK_END)
-        start = _tail_start(log, size, tail) if tail else 0
+        # Limit the backward scan too: a tool can write arbitrarily long lines.
+        floor = max(0, size - max_bytes) if max_bytes else 0
+        start = _tail_start(log, size, tail, floor) if tail else floor
         log.seek(start)
-        yield _chunks(log, size - start)
+        if start == floor and start:
+            # Skip any UTF-8 continuation bytes where the byte cap cut a character.
+            for _ in range(3):
+                if not (byte := log.read(1)) or byte[0] & 0xC0 != 0x80:
+                    break
+                start += 1
+            log.seek(start)
+        yield (_chunks(log, size - start) if start < size else iter(()), start > 0)

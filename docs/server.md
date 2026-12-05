@@ -176,7 +176,7 @@ external locations or replace config values.
 | `GET /v1/job-history` | Saved job count and bytes, and the server's effective `min_jobs` and `max_bytes` |
 | `GET /v1/jobs/{id}?wait=S&full=1` | A job; with `wait`, block up to S seconds (≤600) for it to finish |
 | `GET /v1/jobs/{id}/events` | Server-sent events: status changes and progress; ends when the job does |
-| `GET /v1/jobs/{id}/log?tail=N` | The last N lines of the job's log (default 200; 0 for all) |
+| `GET /v1/jobs/{id}/log?tail=N&max_bytes=B` | The last N lines of the job's log (default 200; 0 for all), optionally limited to the last B source bytes (default 0: no byte limit). `X-WGSE-Log-Truncated: 1` means earlier text was omitted. |
 | `DELETE /v1/jobs/{id}` | Cancel a queued or running job |
 | `POST /v1/jobs/{id}/rerun?resume=1&offline=1` | Start a new job with the same parameters; optional resume and offline restrictions. To resume a download, use `resume=1&download=1` instead. No request body. |
 | `GET /v1/jobs/{id}/rerun` | Inspect an offline rerun or guarded public download plan without starting a job |

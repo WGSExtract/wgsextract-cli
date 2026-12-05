@@ -250,7 +250,7 @@
           </details>
         {/if}
         {#if job.result && !active(job)}<ResultProvenance {id} {api} />{/if}
-        <JobLog {id} {api} />
+        {#key id}<JobLog {id} {api} running={active(job)} />{/key}
         {#if job.rerun_of}<p><a href={jobHref(job.rerun_of)}>{text.previousJob}</a></p>{/if}
       </section>
       {#if !active(job) && job.lane !== "download" && job.op !== verifyOp}

@@ -167,6 +167,11 @@ test("#2000: passive Next Jobs reads require a token and serialize Stop with sna
     } else if (request.method === "DELETE" && url.pathname === "/v1/jobs/running") {
       if (listing) request.socket.destroy();
       else response.writeHead(202).end();
+    } else if (url.pathname === "/v1/jobs/running/log") {
+      const full = url.searchParams.get("tail") === "0";
+      if (!full && url.searchParams.get("max_bytes") !== "262144") return response.writeHead(400).end();
+      response.writeHead(200, { "content-type": "text/plain", "x-wgse-log-truncated": full ? "0" : "1" });
+      response.end(full ? "older\nlatest\n" : "latest\n");
     } else {
       response.writeHead(404).end();
     }
@@ -197,6 +202,17 @@ test("#2000: passive Next Jobs reads require a token and serialize Stop with sna
   assert.equal((await apiFetch(baseURL, "/api/next/jobs")).status, 503);
   assert.deepEqual(await (await apiFetch(baseURL, "/api/next/jobs?connect=1")).json(), { jobs: [] });
   assert.equal((await apiFetch(baseURL, "/api/next/jobs/stopped/events")).status, 503);
+  assert.equal((await fetch(`${baseURL}/api/next/jobs/running/log`)).status, 401);
+  const log = await apiFetch(baseURL, "/api/next/jobs/running/log");
+  assert.equal(log.headers.get("x-wgse-log-truncated"), "1");
+  assert.equal(await log.text(), "latest\n");
+  const fullLog = new URL(log.headers.get("x-wgse-full-log"), baseURL);
+  const download = await fetch(fullLog);
+  assert.match(download.headers.get("content-disposition"), /^attachment;/);
+  assert.equal(await download.text(), "older\nlatest\n");
+  const otherJob = new URL(fullLog.pathname.replace("/running/", "/stopped/"), baseURL);
+  assert.equal((await fetch(otherJob)).status, 404);
+  assert.equal((await fetch(fullLog, { headers: { origin: "http://example.test" } })).status, 403);
   const removedRerun = await apiFetch(baseURL, "/api/next/jobs/stopped/rerun?resume=1&offline=0", {
     method: "POST",
     headers: { "content-type": "application/json" },

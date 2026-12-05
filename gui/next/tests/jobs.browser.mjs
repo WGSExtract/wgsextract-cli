@@ -15,6 +15,56 @@ async function openBrowser(t) {
 }
 
 test(
+  "#2009: live job output pauses scrollback and exposes a bounded copy and full log",
+  { timeout: 30_000 },
+  async (t) => {
+    const { page, url } = await openBrowser(t);
+    await page.addInitScript(() => {
+      globalThis.__GFC_API_TOKEN__ = "test-shell";
+      Object.defineProperty(globalThis.navigator, "clipboard", {
+        value: {
+          async writeText(value) {
+            globalThis.sessionStorage.setItem("clipboard", value);
+          },
+        },
+      });
+    });
+    const job = { id: "live-output", op: "bam/sort", status: "running", created: "2026-12-04T00:00:00Z" };
+    await page.route("**/api/next/jobs?detail=1", (route) => route.fulfill({ json: { jobs: [job] } }));
+    await page.route("**/api/next/jobs/live-output?connect=1", (route) => route.fulfill({ json: job }));
+    await page.route("**/api/next/jobs/live-output/events", (route) => route.fulfill({ status: 503 }));
+    const lines = Array.from({ length: 60 }, (_, n) => `First pass ${n}\n`).join("");
+    const full = `/next-job-log/${job.id}/${"A".repeat(43)}`;
+    let body = lines;
+    await page.route("**/api/next/jobs/live-output/log", (route) =>
+      route.fulfill({ body, headers: { "x-wgse-full-log": full } })
+    );
+    await page.goto(`${url}/next/#jobs/${job.id}`);
+    await page.getByText("Log", { exact: true }).click();
+    const output = page.getByRole("region", { name: "Job output" });
+    await output.getByText(/First pass 59/).waitFor();
+    await page.waitForFunction(() => document.querySelector("pre[aria-label='Job output']").scrollTop > 0);
+    await output.evaluate((node) => {
+      node.scrollTop = 0;
+    });
+    const follow = page.getByRole("button", { name: "Jump to latest output" });
+    await follow.waitFor();
+    body = "Older text".repeat(35_000) + "\nA new line from stderr\n";
+    await page.waitForResponse("**/api/next/jobs/live-output/log");
+    assert.match(await output.textContent(), /First pass 0/);
+    await follow.click();
+    await output.getByText(/A new line from stderr/).waitFor();
+    await page.getByText(/Earlier output isn’t shown/).waitFor();
+    assert.equal(await page.getByRole("link", { name: "Download full log" }).getAttribute("href"), full);
+    await page.getByRole("button", { name: "Copy visible log" }).click();
+    await page.getByText("Log copied.").waitFor();
+    const copied = await page.evaluate(() => globalThis.sessionStorage.getItem("clipboard"));
+    assert.ok(copied.length <= 256 * 1024);
+    assert.match(copied, /A new line from stderr\n$/);
+  }
+);
+
+test(
   "#2117: the Y job result reports recorded support and keeps QC in the marker disclosure",
   { timeout: 45_000 },
   async (t) => {
