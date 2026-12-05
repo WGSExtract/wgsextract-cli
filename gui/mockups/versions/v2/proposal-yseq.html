@@ -44,40 +44,40 @@
     </div>
   </section>
 
-  <section class="v2-section" data-annot-id="inventory">
+  <section class="v2-section pp-inventory" data-annot-id="inventory">
     <h2>Hunter’s tools, one by one</h2>
     <div class="v2-sheet v2-scroll">
       <table class="v2-table v2-table--wide" aria-label="Tool inventory">
         <thead><tr><th>Tool</th><th>What it does · stack · licence</th><th>WGS Extract today</th><th>Proposal</th></tr></thead>
         <tbody>
           <tr data-annot-id="t-chromato"><td class="v2-table__main">Chromato</td>
-            <td class="v2-small">Two-sample autosomal comparison: Perl bins full/half/mismatch counts into 100 kb blocks; JS calls segments (hard blocks + binomial partition), sums cM (linear per chromosome), guesses relationship, draws vertical chart. PHP site. <strong>MIT</strong> (copyright line left as a template).</td>
-            <td class="v2-small"><span class="v2-mono">qc relate</span> (somalier: one coefficient per pair); <span class="v2-mono">microarray compare</span> (same-sample concordance). No segments.</td>
-            <td><span class="pp-verdict" data-v="port">Port to Python</span><p class="v2-small">New <span class="v2-mono">qc segments</span>; RAW kits, VCF/gVCF, .dfna and BAM/CRAM (genotyped at the other file’s sites). Add genetic-map cM, X handling, half vs full identical. Chart rebuilt in the New UI. <strong>First priority.</strong></p></td></tr>
+            <td data-label="What it does · stack · licence" class="v2-small">Two-sample autosomal comparison: Perl bins full/half/mismatch counts into 100 kb blocks; JS calls segments (hard blocks + binomial partition), sums cM (linear per chromosome), guesses relationship, draws vertical chart. PHP site. <strong>MIT</strong> (copyright line left as a template).</td>
+            <td data-label="WGS Extract today" class="v2-small"><span class="v2-mono">qc relate</span> (somalier: one coefficient per pair); <span class="v2-mono">microarray compare</span> (same-sample concordance). No segments.</td>
+            <td data-label="Proposal"><span class="pp-verdict" data-v="port">Port to Python</span><p class="v2-small">New <span class="v2-mono">qc segments</span>; RAW kits, VCF/gVCF, .dfna and BAM/CRAM (genotyped at the other file’s sites). Add genetic-map cM, X handling, half vs full identical. Chart rebuilt in the New UI. <strong>First priority.</strong></p></td></tr>
           <tr data-annot-id="t-cladefinder"><td class="v2-table__main">Y Clade Finder</td>
-            <td class="v2-small">Best YFull branch from positive/negative SNPs, with conflicts and per-branch scores; parses 23andMe/Ancestry and VCF. Python 3 + pytabix + PHP. <strong>MIT</strong>.</td>
-            <td class="v2-small"><span class="v2-mono">lineage y-haplogroup</span> via native Yleaf v4.1.6 on reads/VCF, YFull tree pinned.</td>
-            <td><span class="pp-verdict" data-v="adapt">Adapt algorithm</span><p class="v2-small">Add as a second engine: default for kits, cross-check for genomes; reuse the pinned YFull tree (CC-BY-4.0). Evidence path in the UI.</p></td></tr>
+            <td data-label="What it does · stack · licence" class="v2-small">Best YFull branch from positive/negative SNPs, with conflicts and per-branch scores; parses 23andMe/Ancestry and VCF. Python 3 + pytabix + PHP. <strong>MIT</strong>.</td>
+            <td data-label="WGS Extract today" class="v2-small"><span class="v2-mono">lineage y-haplogroup</span> via native Yleaf v4.1.6 on reads/VCF, YFull tree pinned.</td>
+            <td data-label="Proposal"><span class="pp-verdict" data-v="adapt">Adapt algorithm</span><p class="v2-small">Add as a second engine: default for kits, cross-check for genomes; reuse the pinned YFull tree (CC-BY-4.0). Evidence path in the UI.</p></td></tr>
           <tr data-annot-id="t-mtcf"><td class="v2-table__main">mt Clade Finder</td>
-            <td class="v2-small">FASTA → closest NCBI mitogenomes, mapped to YFull MTree. Python (in the clade-finder repo). <strong>MIT</strong>.</td>
-            <td class="v2-small">HaploGrep 3 haplogroup, haplocheck, <span class="v2-mono">extract mito-fasta</span>.</td>
-            <td><span class="pp-verdict" data-v="adapt">Adapt, data found</span><p class="v2-small">Use the mitoLEAF haplotype table (61,295 NCBI mitogenomes, CC BY 4.0, 3.8 MB) instead of 1 GB of FASTA and minimap2. See findings.</p></td></tr>
+            <td data-label="What it does · stack · licence" class="v2-small">FASTA → closest NCBI mitogenomes, mapped to YFull MTree. Python (in the clade-finder repo). <strong>MIT</strong>.</td>
+            <td data-label="WGS Extract today" class="v2-small">HaploGrep 3 haplogroup, haplocheck, <span class="v2-mono">extract mito-fasta</span>.</td>
+            <td data-label="Proposal"><span class="pp-verdict" data-v="adapt">Adapt, data found</span><p class="v2-small">Use the mitoLEAF haplotype table (61,295 NCBI mitogenomes, CC BY 4.0, 3.8 MB) instead of 1 GB of FASTA and minimap2. See findings.</p></td></tr>
           <tr data-annot-id="t-str"><td class="v2-table__main">Haplogroup Predictor</td>
-            <td class="v2-small">Random forest: Y-STR alleles → likely haplogroup and YSEQ panel. Python 3 + sklearn + PHP. <strong>MIT</strong>.</td>
-            <td class="v2-small"><span class="v2-mono">lineage y-str</span> calls Y-12…Y-111 and forensic kits. No prediction.</td>
-            <td><span class="pp-verdict" data-v="research">Research first</span><p class="v2-small">No model in the repo: it is trained on private YSEQ samples and saved as Python pickles. Retrain on public 1000 Genomes males, or ask Hunter for a safe export.</p></td></tr>
+            <td data-label="What it does · stack · licence" class="v2-small">Random forest: Y-STR alleles → likely haplogroup and YSEQ panel. Python 3 + sklearn + PHP. <strong>MIT</strong>.</td>
+            <td data-label="WGS Extract today" class="v2-small"><span class="v2-mono">lineage y-str</span> calls Y-12…Y-111 and forensic kits. No prediction.</td>
+            <td data-label="Proposal"><span class="pp-verdict" data-v="research">Research first</span><p class="v2-small">No model in the repo: it is trained on private YSEQ samples and saved as Python pickles. Retrain on public 1000 Genomes males, or ask Hunter for a safe export.</p></td></tr>
           <tr data-annot-id="t-indel"><td class="v2-table__main">indel-analyzer</td>
-            <td class="v2-small">Y-STR, autosomal STR and mtDNA indel counts from a BAM via <span class="v2-mono">samtools tview</span> + Perl. GitHub says <strong>MIT</strong>, README says GPL v3.</td>
-            <td class="v2-small">Own Y-STR counter; Y-STR Kit windows have unresolved rights (docs/data-source-rights.md).</td>
-            <td><span class="pp-verdict" data-v="adapt">Benchmark, take definitions</span><p class="v2-small">183 Y-STR and 52 autosomal STR intervals, with per-marker concordance against YSEQ lab results. Use as a second opinion and a confidence prior. No mtDNA definitions actually ship.</p></td></tr>
+            <td data-label="What it does · stack · licence" class="v2-small">Y-STR, autosomal STR and mtDNA indel counts from a BAM via <span class="v2-mono">samtools tview</span> + Perl. GitHub says <strong>MIT</strong>, README says GPL v3.</td>
+            <td data-label="WGS Extract today" class="v2-small">Own Y-STR counter; Y-STR Kit windows have unresolved rights (docs/data-source-rights.md).</td>
+            <td data-label="Proposal"><span class="pp-verdict" data-v="adapt">Benchmark, take definitions</span><p class="v2-small">183 Y-STR and 52 autosomal STR intervals, with per-marker concordance against YSEQ lab results. Use as a second opinion and a confidence prior. No mtDNA definitions actually ship.</p></td></tr>
           <tr data-annot-id="t-pheno"><td class="v2-table__main">Phenotype Predictor</td>
-            <td class="v2-small">HIrisPlex-style eye/hair/skin probabilities from SNPs, rendered as an avatar. PHP + React. <strong>GPL-3.0</strong>.</td>
-            <td class="v2-small">None.</td>
-            <td><span class="pp-verdict" data-v="research">Export now, predict later</span><p class="v2-small">First step: export the HIrisPlex-S input CSV for Erasmus MC’s own calculator (as Hunter’s tool does). In-app prediction stays research-first.</p></td></tr>
+            <td data-label="What it does · stack · licence" class="v2-small">HIrisPlex-style eye/hair/skin probabilities from SNPs, rendered as an avatar. PHP + React. <strong>GPL-3.0</strong>.</td>
+            <td data-label="WGS Extract today" class="v2-small">None.</td>
+            <td data-label="Proposal"><span class="pp-verdict" data-v="research">Export now, predict later</span><p class="v2-small">First step: export the HIrisPlex-S input CSV for Erasmus MC’s own calculator (as Hunter’s tool does). In-app prediction stays research-first.</p></td></tr>
           <tr data-annot-id="t-hras"><td class="v2-table__main">HRAS, PhyloGeographer, STR Match Finder</td>
-            <td class="v2-small">Online haplogroup frequency maps, migration paths, STR matching against YSEQ projects. HRAS repo has only a licence file; PhyloGeographer has no licence and is not reusable.</td>
-            <td class="v2-small">YFull/FTDNA tree links on lineage results.</td>
-            <td><span class="pp-verdict" data-v="link">Link out</span><p class="v2-small">User-clicked links from lineage results (no data sent). STR Match Finder would need sample data: not proposed.</p></td></tr>
+            <td data-label="What it does · stack · licence" class="v2-small">Online haplogroup frequency maps, migration paths, STR matching against YSEQ projects. HRAS repo has only a licence file; PhyloGeographer has no licence and is not reusable.</td>
+            <td data-label="WGS Extract today" class="v2-small">YFull/FTDNA tree links on lineage results.</td>
+            <td data-label="Proposal"><span class="pp-verdict" data-v="link">Link out</span><p class="v2-small">User-clicked links from lineage results (no data sent). STR Match Finder would need sample data: not proposed.</p></td></tr>
         </tbody>
       </table>
     </div>

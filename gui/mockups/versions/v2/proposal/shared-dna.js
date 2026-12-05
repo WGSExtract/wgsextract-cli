@@ -131,14 +131,15 @@
   function fmt(x, d) { return x.toLocaleString(undefined, { maximumFractionDigits: d || 0, minimumFractionDigits: d || 0 }); }
   function small(t) { return h("small", {}, [t]); }
 
-  function chart(res) {
-    var H = 420, maxLen = CHR[0].len, colW = 30, W = CHR.length * colW + 10, top = 74, sc = H / maxLen;
+  function chart(res, avail) {
+    var colW = Math.min(36, Math.max(16, Math.floor((avail - 10) / CHR.length)));
+    var H = 420, maxLen = CHR[0].len, W = CHR.length * colW + 10, top = 74, sc = H / maxLen;
     var maxcM = 0;
     CHR.forEach(function (c) { var t = res[c.chr].segs.reduce(function (a, g) { return a + g.cM; }, 0); res[c.chr].cMsum = t; if (c.chr !== "X") maxcM = Math.max(maxcM, t); });
-    var svg = h("svg:svg", { class: "pd-chart", viewBox: "0 0 " + W + " " + (H + 92), role: "img", "aria-label": "Shared segments on each chromosome" });
+    var svg = h("svg:svg", { class: "pd-chart", width: W, height: H + 92, viewBox: "0 0 " + W + " " + (H + 92), role: "img", "aria-label": "Shared segments on each chromosome" });
     function rect(a, title) { var r = h("svg:rect", a); if (title) r.append(h("svg:title", {}, [title])); svg.append(r); }
     CHR.forEach(function (c, i) {
-      var x = 8 + i * colW, r = res[c.chr];
+      var x = 8 + i * colW + (colW - 30) / 2, r = res[c.chr];
       var barH = maxcM ? 40 * r.cMsum / maxcM : 0;
       rect({ x: x + 8, y: 48 - barH, width: 8, height: barH, class: "pd-cmbar" }, fmt(r.cMsum, 1) + " cM");
       svg.append(h("svg:text", { x: x + 12, y: 60, class: "pd-cm" }, [r.cMsum ? String(Math.round(r.cMsum)) : "·"]));
@@ -155,14 +156,15 @@
   }
 
   // Horizontal layout: one row per chromosome (GEDmatch / DNA Painter style).
-  function chartH(res) {
-    var W = 900, left = 34, right = 48, rowH = 22, top = 6, sc = (W - left - right) / CHR[0].len;
-    var svg = h("svg:svg", { class: "pd-chart pd-chart--h", viewBox: "0 0 " + W + " " + (top + CHR.length * rowH + 4), role: "img", "aria-label": "Shared segments on each chromosome" });
+  function chartH(res, avail) {
+    var W = Math.max(280, Math.min(980, avail)), left = 24, right = 52, rowH = 22, top = 6, sc = (W - left - right) / CHR[0].len;
+    var Hh = top + CHR.length * rowH + 4;
+    var svg = h("svg:svg", { class: "pd-chart pd-chart--h", width: W, height: Hh, viewBox: "0 0 " + W + " " + Hh, role: "img", "aria-label": "Shared segments on each chromosome" });
     function rect(a, title) { var r = h("svg:rect", a); if (title) r.append(h("svg:title", {}, [title])); svg.append(r); }
     CHR.forEach(function (c, i) {
       var y = top + i * rowH, r = res[c.chr];
       var sum = r.segs.reduce(function (a, g) { return a + g.cM; }, 0);
-      svg.append(h("svg:text", { x: left - 8, y: y + 10, class: "pd-chr pd-chr--h" }, [c.chr]));
+      svg.append(h("svg:text", { x: left - 6, y: y + 11, class: "pd-chr pd-chr--h" }, [c.chr]));
       rect({ x: left, y: y + 2, width: c.len * sc, height: 10, rx: 5, class: "pd-chrom" });
       r.blocks.forEach(function (b) { rect({ x: left + b.s * sc, y: y + 2, width: Math.max(0.6, (b.e - b.s) * sc), height: 10, class: "pd-" + b.type }); });
       rect({ x: left + c.cs * sc, y: y + 2, width: (c.ce - c.cs) * sc, height: 10, class: "pd-cen" });
@@ -180,9 +182,17 @@
     var on = root.querySelector('[data-seg="orient"] [aria-pressed="true"]');
     return on ? on.value : "v";
   }
+  // Both layouts are drawn at the width available, so nothing scrolls
+  // sideways. Vertical needs 16 px per chromosome; below that it would be
+  // unreadable, so narrow screens get the horizontal layout.
   function drawChart(root) {
     if (!current) return;
-    fill(root.querySelector("[data-pd=chart]"), [orientation(root) === "h" ? chartH(current) : chart(current)]);
+    var wrap = root.querySelector("[data-pd=chart]");
+    var avail = wrap.clientWidth || 600;
+    var vertical = orientation(root) === "v" && avail >= CHR.length * 16 + 10;
+    var note = root.querySelector("[data-pd=narrow]");
+    if (note) note.hidden = vertical || orientation(root) === "h";
+    fill(wrap, [vertical ? chart(current, avail) : chartH(current, avail)]);
   }
 
   function render(root, key) {
@@ -209,7 +219,7 @@
     drawChart(root);
     var rows = all.slice(0, 12).map(function (g) {
       return h("tr", {}, [h("td", { class: "v2-table__main" }, [g.chr]), h("td", { class: "v2-num" }, [fmt(g.s / 1e6, 1)]), h("td", { class: "v2-num" }, [fmt(g.e / 1e6, 1)]),
-        h("td", { class: "v2-num" }, [fmt(g.cM, 1)]), h("td", { class: "v2-num" }, [fmt(g.n)]), h("td", {}, [g.fullFrac > 0.5 ? "Both copies" : "One copy"])]);
+        h("td", { class: "v2-num" }, [fmt(g.cM, 1)]), h("td", { class: "v2-num pd-col-pos" }, [fmt(g.n)]), h("td", {}, [g.fullFrac > 0.5 ? "Both" : "One"])]);
     });
     fill(q("rows"), rows.length ? rows : [h("tr", {}, [h("td", { colspan: "6", class: "v2-muted" }, ["No segment reaches 7 cM."])])]);
     fill(q("more"), [all.length > 12 ? "and " + (all.length - 12) + " shorter segments in the TSV" : ""]);
@@ -230,6 +240,11 @@
     // The shared data-seg handler flips aria-pressed on click; redraw after it.
     var seg = root.querySelector('[data-seg="orient"]');
     if (seg) seg.addEventListener("click", function () { setTimeout(function () { drawChart(root); }, 0); });
+    var lastW = 0;
+    if (window.ResizeObserver) new ResizeObserver(function (entries) {
+      var w = Math.round(entries[0].contentRect.width);
+      if (w !== lastW) { lastW = w; drawChart(root); }
+    }).observe(root.querySelector("[data-pd=chart]"));
   }
   if (document.readyState === "complete") init(); else window.addEventListener("load", init);
 })();

@@ -63,6 +63,7 @@
             <span><i style="background:var(--v2-s7)"></i>Shared on both copies</span>
           </div>
           <div class="pd-chartwrap" data-pd="chart"></div>
+          <p class="v2-small v2-muted" data-pd="narrow" hidden>Showing one row per chromosome: the screen is too narrow for the vertical layout.</p>
           <p class="v2-small v2-muted" data-when="orient:h">One row per chromosome, like GEDmatch and DNA Painter; the default on phones in portrait.</p>
           <p class="v2-small v2-muted">The coloured strip is every 100 kb block of the comparison; the blue bar next to it is a segment the caller keeps. The numbers count shared cM per chromosome. Click a segment to open it in the Genome viewer for both people.</p>
         </div></div>
@@ -71,8 +72,8 @@
       <section class="v2-section" data-annot-id="segments">
         <div class="v2-section__head"><h2>Longest segments</h2><button class="v2-btn v2-btn--sm" type="button" data-toast="Saved shared-segments.csv (DNA Painter format)"><i data-icon="download"></i>Save for DNA Painter</button></div>
         <div class="v2-sheet v2-scroll">
-          <table class="v2-table" aria-label="Shared segments">
-            <thead><tr><th>Chr</th><th class="v2-num">Start Mb</th><th class="v2-num">End Mb</th><th class="v2-num">cM</th><th class="v2-num">Positions</th><th>Match</th></tr></thead>
+          <table class="v2-table pd-segtable" aria-label="Shared segments">
+            <thead><tr><th>Chr</th><th class="v2-num">Start Mb</th><th class="v2-num">End Mb</th><th class="v2-num">cM</th><th class="v2-num pd-col-pos">Positions</th><th>Copies shared</th></tr></thead>
             <tbody data-pd="rows"></tbody>
           </table>
         </div>
