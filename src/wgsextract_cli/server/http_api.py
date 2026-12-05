@@ -473,7 +473,12 @@ class Handler(LimitedHandler):
         if wait and not job.done:
             with self.server.wait_slot():
                 job = self.server.manager.wait(job.id, wait) or job
-        self._send_json(200, job_view(job, query))
+        local_invocation = (
+            self.server.loopback and self.headers.get("X-WGSE-Job-Invocation") == "1"
+        )
+        self._send_json(
+            200, job.view(full=_flag(query, "full"), invocation=local_invocation)
+        )
 
     def cancel_job(self, match: re.Match[str], query: dict[str, list[str]]) -> None:
         job = self.server.manager.cancel(match["id"], strict=True)
@@ -769,7 +774,16 @@ def openapi_document(
                 "get": {
                     "operationId": "get_job",
                     "summary": "A job, with its result once finished",
-                    "parameters": [job_api.WAIT, job_api.FULL],
+                    "parameters": [
+                        job_api.WAIT,
+                        job_api.FULL,
+                        {
+                            "name": "X-WGSE-Job-Invocation",
+                            "in": "header",
+                            "description": "Set to 1 on loopback to include the recorded CLI invocation, if available.",
+                            "schema": {"type": "string", "enum": ["1"]},
+                        },
+                    ],
                     "responses": {
                         "200": _response("The job", "Job"),
                         **_errors(400, 401, 404, 503),

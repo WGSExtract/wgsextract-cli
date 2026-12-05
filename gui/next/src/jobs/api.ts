@@ -63,6 +63,12 @@ export interface Diagnostic {
   repair?: RepairHint;
 }
 
+export interface JobInvocation {
+  argv: string[];
+  shell: "posix" | "powershell";
+  command: string;
+}
+
 export interface Job {
   id: string;
   op: string;
@@ -86,6 +92,7 @@ export interface Job {
   warning_count?: number;
   output_count?: number;
   rerun_of?: string;
+  invocation?: JobInvocation;
   reference_download?: { code: string; library: string };
   result?: {
     outputs?: JobOutput[];

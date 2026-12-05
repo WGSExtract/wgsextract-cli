@@ -49,6 +49,7 @@ from .transport import (
     JobError,
     JobEvent,
     JobHistoryUsage,
+    JobInvocation,
     JobProgress,
     JobSummary,
     Status,
@@ -725,6 +726,9 @@ class JobManager:
                         self._event(job, "progress", progress=progress)
             elif message["event"] == "result":
                 result = message.get("result")
+            elif message["event"] == "invocation":
+                with self._lock:
+                    job.invocation = cast(JobInvocation, message["invocation"])
         return result
 
     def _complete(

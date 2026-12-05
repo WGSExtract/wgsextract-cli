@@ -167,6 +167,12 @@ test("#2000: passive Next Jobs reads require a token and serialize Stop with sna
     } else if (request.method === "DELETE" && url.pathname === "/v1/jobs/running") {
       if (listing) request.socket.destroy();
       else response.writeHead(202).end();
+    } else if (url.pathname === "/v1/jobs/running") {
+      const invocation = request.headers["x-wgse-job-invocation"] === "1"
+        ? { command: "wgsextract bam sort --input '/fixture/reads with spaces.bam'", shell: "posix" }
+        : undefined;
+      response.writeHead(200, { "content-type": "application/json" });
+      response.end(JSON.stringify({ id: "running", invocation }));
     } else if (url.pathname === "/v1/jobs/running/log") {
       const full = url.searchParams.get("tail") === "0";
       if (!full && url.searchParams.get("max_bytes") !== "262144") return response.writeHead(400).end();
@@ -201,6 +207,12 @@ test("#2000: passive Next Jobs reads require a token and serialize Stop with sna
   assert.equal((await fetch(`${baseURL}/api/next/jobs`)).status, 401);
   assert.equal((await apiFetch(baseURL, "/api/next/jobs")).status, 503);
   assert.deepEqual(await (await apiFetch(baseURL, "/api/next/jobs?connect=1")).json(), { jobs: [] });
+  const nextJob = await (await apiFetch(baseURL, "/api/next/jobs/running")).json();
+  assert.match(nextJob.invocation.command, /reads with spaces/);
+  const genericJob = await (await apiFetch(baseURL, "/v1/jobs/running", {
+    headers: { "x-wgse-job-invocation": "1" },
+  })).json();
+  assert.deepEqual(genericJob, { id: "running" });
   assert.equal((await apiFetch(baseURL, "/api/next/jobs/stopped/events")).status, 503);
   assert.equal((await fetch(`${baseURL}/api/next/jobs/running/log`)).status, 401);
   const log = await apiFetch(baseURL, "/api/next/jobs/running/log");

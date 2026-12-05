@@ -27,6 +27,7 @@ from .transport import (
     JobDetail,
     JobError,
     JobEvent,
+    JobInvocation,
     JobProgress,
     JobSummary,
     Kind,
@@ -77,6 +78,7 @@ class Job:
     approved_download_plan: str | None = field(default=None, repr=False)
     batch: AnalysisBatch | None = field(default=None, repr=False)
     batch_member: bool = False
+    invocation: JobInvocation | None = field(default=None, repr=False)
     _reference_identity: ReferenceDownload | None = field(
         default=None, init=False, repr=False
     )
@@ -153,6 +155,8 @@ class Job:
             data.pop("working_copy", None)
         if not self.batch_member:
             data.pop("batch_member", None)
+        if self.invocation is None:
+            data.pop("invocation", None)
         return {"schema": RECORD_SCHEMA, **data}
 
     def summary(self) -> JobSummary:
@@ -199,6 +203,8 @@ class Job:
             data["result"] = self.result
         if self.rerun_of is not None:
             data["rerun_of"] = self.rerun_of
+        if self.invocation is not None:
+            data["invocation"] = self.invocation
         return data if full else _compact_view(data)
 
     def prepare_reference_identity(self, resolve: PathResolver) -> None:
@@ -352,8 +358,11 @@ class JobSnapshot:
     def exit_code(self) -> int | None:
         return self._data.get("exit_code")
 
-    def view(self, *, full: bool = False) -> JobView:
-        return deepcopy(self._data if full else _compact_view(self._data))
+    def view(self, *, full: bool = False, invocation: bool = False) -> JobView:
+        data = self._data.copy() if full else _compact_view(self._data)
+        if not invocation:
+            data.pop("invocation", None)
+        return deepcopy(data)
 
 
 def _compact_view(data: JobView) -> JobView:

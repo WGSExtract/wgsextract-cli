@@ -8,6 +8,7 @@
   import { active, jobMayHaveStarted, JobRequestError, type Job, type JobsApi, type SavedSource } from "./api.ts";
   import { jobHref, time } from "./format.ts";
   import JobLog from "./JobLog.svelte";
+  import JobCommand from "./JobCommand.svelte";
   import ResultFiles from "./ResultFiles.svelte";
   import ResultOutcome from "./ResultOutcome.svelte";
   import ResultProvenance from "./ResultProvenance.svelte";
@@ -250,6 +251,7 @@
           </details>
         {/if}
         {#if job.result && !active(job)}<ResultProvenance {id} {api} />{/if}
+        {#if job.invocation}{#key id}<JobCommand invocation={job.invocation} />{/key}{/if}
         {#key id}<JobLog {id} {api} running={active(job)} />{/key}
         {#if job.rerun_of}<p><a href={jobHref(job.rerun_of)}>{text.previousJob}</a></p>{/if}
       </section>

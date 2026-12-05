@@ -2,6 +2,8 @@
 
 import gzip
 import json
+import os
+import shlex
 import subprocess
 import sys
 from pathlib import Path
@@ -35,6 +37,42 @@ from wgsextract_cli.server.operations import operations
 
 ROOT = Path(__file__).resolve().parents[1]
 SCHEMAS = ROOT / "src/wgsextract_cli/assets/schemas"
+
+
+def test_2009_job_command_uses_worker_arguments_and_survives_restart(
+    tmp_path: Path,
+) -> None:
+    reads = tmp_path / "O'Brien $sample.fastq"
+    reads.write_text("@read1\nACTG\n+\nIIII\n", encoding="utf-8")
+    opt_in = {"X-WGSE-Job-Invocation": "1"}
+    with _serve(tmp_path, [tmp_path]) as client:
+        status, job = client.request(
+            "POST", "/ops/fastq/info?wait=10", {"input": str(reads), "network": "off"}
+        )
+        assert (status, job["status"]) == (200, "succeeded")
+        path = f"/jobs/{job['id']}"
+        assert "invocation" not in client.request("GET", f"{path}?full=1")[1]
+        status, recorded = client.request("GET", path, headers=opt_in)
+        assert status == 200
+        validate(recorded, "Job")
+        assert not any("invocation" in event for event in client.events(job["id"]))
+        invocation = recorded["invocation"]
+        assert str(reads.resolve()) in invocation["argv"]
+        if os.name == "nt":
+            assert invocation["shell"] == "powershell"
+            assert "O''Brien $sample.fastq" in invocation["command"]
+        else:
+            assert shlex.split(invocation["command"]) == invocation["argv"]
+        replay = subprocess.run(
+            [sys.executable, "-m", "wgsextract_cli", "--json", *invocation["argv"][1:]],
+            capture_output=True,
+            check=True,
+        )
+        assert json.loads(replay.stdout)["metrics"] == job["result"]["metrics"]
+    with _serve(tmp_path, [tmp_path]) as client:
+        assert (
+            client.request("GET", path, headers=opt_in)[1]["invocation"] == invocation
+        )
 
 
 def test_1992_library_reports_declared_kit_and_vcf_caller_header_facts(
