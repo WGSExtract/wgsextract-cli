@@ -1,3 +1,4 @@
+import { text } from "../strings.ts";
 import { setupLabel as label } from "./setup-labels.ts";
 
 export const settingsText = {
@@ -237,7 +238,9 @@ export const settingsText = {
   continueAlignment: "Continue to BAM / CRAM",
   addFirst: "Add your first genome",
   networkSettings: "Network settings",
-  settings: "Settings",
+  get settings() {
+    return text.settings;
+  },
   settingsSub: "The app and CLI share your settings file.",
   folders: "Folders",
   jobs: "Jobs",

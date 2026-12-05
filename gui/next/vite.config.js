@@ -1,8 +1,9 @@
 import { defineConfig } from "vite";
 import { svelte } from "@sveltejs/vite-plugin-svelte";
+import { localeCatalogues } from "./scripts/locale-catalogues.mjs";
 
 export default defineConfig({
   base: "/next/",
   define: { __WGSE_LIBRARY_EDITS__: "false", __WGSE_REAL_PREVIEW__: "false", __WGSE_MOCK_GUIDED__: "false" },
-  plugins: [svelte()],
+  plugins: [svelte(), localeCatalogues()],
 });

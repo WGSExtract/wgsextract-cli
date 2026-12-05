@@ -3,6 +3,7 @@
   import { text } from "../strings.ts";
   import type { DesktopSettings, Theme } from "./api.ts";
   import Desktop from "./Desktop.svelte";
+  import LanguageControl from "./LanguageControl.svelte";
   import Setup from "./Setup.svelte";
   import Tools from "./Tools.svelte";
   import { settingsText as t } from "./strings.ts";
@@ -47,7 +48,7 @@
   {#if route === "settings"}
     <section class="utility-section">
       <h2>{t.display}</h2>
-      <div class="sheet utility-pad"><ThemeControl {theme} change={saveTheme} /></div>
+      <div class="sheet utility-pad"><ThemeControl {theme} change={saveTheme} /><LanguageControl /></div>
     </section>
   {/if}
   <a href="#install">{t.tools}</a>

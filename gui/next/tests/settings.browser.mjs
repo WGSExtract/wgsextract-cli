@@ -7,10 +7,10 @@ import { startPreview } from "./preview.mjs";
 const output = fileURLToPath(new URL("../../../out/p6-settings/browser/", import.meta.url));
 const parityOutput = fileURLToPath(new URL("../../../out/1993-setup/browser/", import.meta.url));
 
-async function setupBrowser(t, network) {
+async function setupBrowser(t, network, options = {}) {
   const url = await startPreview(t);
   const browser = await launchBrowser(t);
-  const page = await browser.newPage({ viewport: { width: 900, height: 800 } });
+  const page = await browser.newPage({ viewport: { width: 900, height: 800 }, ...options });
   await page.addInitScript(() => {
     globalThis.__GFC_API_TOKEN__ = "test-shell";
   });
@@ -36,6 +36,37 @@ async function setupBrowser(t, network) {
   );
   return { page, url };
 }
+
+test("the German interface language applies live at 1024px and shares Classic's saved preference", async (t) => {
+  const { page, url } = await setupBrowser(
+    t,
+    { mode: "off", consent: "deferred", allowUpdateChecks: false },
+    { locale: "fr-FR", viewport: { width: 1024, height: 800 } }
+  );
+  let saved = "en";
+  await page.route("**/api/manifest", (route) =>
+    route.fulfill({ json: { localizationCode: saved ?? "fr", bundleState: { localizationCode: saved } } })
+  );
+  await page.route("**/api/state/save", (route) => {
+    saved = route.request().postDataJSON().state.localizationCode;
+    return route.fulfill({ json: {} });
+  });
+  await page.goto(`${url}/next/#settings`);
+  await page.getByRole("combobox", { name: "Language" }).selectOption("de");
+  await page.getByRole("heading", { name: "Einstellungen", exact: true }).waitFor();
+  await page.getByRole("link", { name: "Bibliothek", exact: true }).waitFor();
+  await page.getByRole("link", { name: "Aufträge", exact: true }).waitFor();
+  assert.equal(await page.locator("html").getAttribute("lang"), "de");
+  assert.equal(await page.getByRole("heading", { name: "Settings", exact: true }).count(), 0);
+  await assertMainFits(page);
+  await page.reload();
+  const germanPicker = page.getByRole("combobox", { name: "Sprache" });
+  assert.equal(await germanPicker.inputValue(), "de");
+  await germanPicker.selectOption("");
+  await page.getByRole("heading", { name: "Paramètres", exact: true }).waitFor();
+  assert.equal(await page.locator("html").getAttribute("lang"), "fr");
+  assert.equal(saved, null);
+});
 
 const setupStream = (route, ...events) =>
   route.fulfill({
