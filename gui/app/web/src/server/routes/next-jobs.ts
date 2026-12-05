@@ -60,7 +60,7 @@ export async function serveNextJobs(
         (method === "GET" && (path === "/jobs" || match)) ||
         (method === "DELETE" && match && !action) || result || reader
     )) throw new HttpError(404, "Not found");
-    if (download) assertLocalResultRequest(request);
+    if (action === "log") assertLocalResultRequest(request, "Job logs are only available on this computer.");
     if (download && url.search) throw new HttpError(400, "Log downloads do not accept query parameters.");
     if (!download && request.url?.split("?", 1)[0] !== url.pathname) throw new HttpError(404, "Not found");
     if (result || action === "coverage") {

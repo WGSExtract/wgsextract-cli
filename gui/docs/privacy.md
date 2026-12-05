@@ -43,6 +43,12 @@ with access to the app may be able to read the files it serves. Native pickers,
 Where server paths are accepted, enter a path on that computer, not on the
 device you're browsing from. Phone pairing is not available yet.
 
+Job logs may include full file paths and run details, so read or save them on
+the computer running the app. In the desktop app, **Download** opens a native
+save dialog; choose a new filename rather than overwriting an existing file.
+Do not use a reverse proxy that forwards through loopback and rewrites `Host`
+to a loopback name. Use the app's directly bound address instead.
+
 ## First launch and Network mode
 
 On a fresh install, the app makes no outbound requests before your first

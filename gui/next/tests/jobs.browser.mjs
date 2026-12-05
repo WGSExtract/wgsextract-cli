@@ -90,6 +90,9 @@ test(
     assert.equal(await nativeFolder.count(), 0);
     assert.equal(await region.getByRole("button", { name: /^Open:/ }).count(), 0);
     await page.getByText("Connected to the app", { exact: true }).waitFor();
+    await page.getByText("Log", { exact: true }).click();
+    await page.getByText(/Job logs can contain private paths/).waitFor();
+    assert.equal(await page.getByRole("link", { name: "Download full log" }).count(), 0);
     await page.screenshot({ path: `${shots}remote-job-result.png`, fullPage: true });
     const popup = page.waitForEvent("popup");
     await view.click();
@@ -109,6 +112,29 @@ test(
     await nativeFolder.waitFor();
     await assertMainFits(page);
     await page.screenshot({ path: `${shots}local-job-result.png`, fullPage: true });
+
+    await page.addInitScript(() => {
+      globalThis.__WGSEXTRACT_GUI_TAURI__ = true;
+      globalThis.window.open = () => {
+        throw new Error("The webview does not support browser tabs");
+      };
+    });
+    await page.reload();
+    const row = region.getByRole("listitem").filter({ hasText: report });
+    await row.getByRole("button", { name: `Open: ${report}` }).waitFor();
+    await row.getByLabel(`Actions for ${report}`).click();
+    assert.equal(await row.getByRole("button", { name: "View", exact: true }).count(), 0);
+    const save = page.waitForRequest((request) => request.url().endsWith(`/${reportId}/save`));
+    await row.getByRole("button", { name: "Download", exact: true }).click();
+    assert.equal((await save).method(), "POST");
+    await page.route("**/api/next/jobs/saved-qc/log", (route) =>
+      route.fulfill({ body: "Local log\n", headers: { "x-wgse-full-log": `/next-job-log/saved-qc/${reportId}` } })
+    );
+    await page.route("**/api/next/files/logs/saved-qc/save", (route) => route.fulfill({ json: { ok: true } }));
+    await page.getByText("Log", { exact: true }).click();
+    const saveLog = page.waitForRequest((request) => request.url().endsWith("/logs/saved-qc/save"));
+    await page.getByRole("button", { name: "Download full log" }).click();
+    assert.equal((await saveLog).method(), "POST");
   }
 );
 

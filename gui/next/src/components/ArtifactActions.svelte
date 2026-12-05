@@ -1,7 +1,7 @@
 <script lang="ts">
   import { Download, Ellipsis, ExternalLink, Eye, FolderOpen } from "@lucide/svelte";
   import { desktopFetch } from "../desktop-api.ts";
-  import { desktopLocation } from "../desktop-location.ts";
+  import { desktopLocation, desktopWebview } from "../desktop-location.ts";
   import { message } from "../locale.ts";
   import { text } from "../strings.ts";
 
@@ -16,6 +16,7 @@
     read,
     viewer,
     extra = [],
+    downloadLabel,
   }: {
     name: string;
     target: string;
@@ -26,15 +27,18 @@
     read?: (opener: HTMLButtonElement) => void;
     viewer?: (opener: HTMLButtonElement) => void;
     extra?: { name: string; target: string }[];
+    downloadLabel?: string;
   } = $props();
   const { remote } = desktopLocation();
   const local = $derived(!remote());
+  const nativeSave = $derived(local && desktopWebview());
   const actions = $derived<Action[]>([
-    ...(local && nativeOpen && openFirst ? (["open"] as const) : []),
-    ...(viewable || read ? (["view"] as const) : []),
+    ...(local && nativeOpen && (openFirst || nativeSave) ? (["open"] as const) : []),
+    ...(nativeSave && !nativeOpen && reveal ? (["reveal"] as const) : []),
+    ...(read || (viewable && !nativeSave) ? (["view"] as const) : []),
     "download",
-    ...(local && nativeOpen && !openFirst ? (["open"] as const) : []),
-    ...(local && reveal ? (["reveal"] as const) : []),
+    ...(local && nativeOpen && !openFirst && !nativeSave ? (["open"] as const) : []),
+    ...(local && reveal && (!nativeSave || nativeOpen) ? (["reveal"] as const) : []),
     ...(local && viewer ? (["viewer"] as const) : []),
   ]);
   const icons = { view: Eye, download: Download, open: ExternalLink, reveal: FolderOpen, viewer: Eye };
@@ -45,6 +49,7 @@
     reveal: "next.ui.jobs.resultFiles.show-in-folder",
     viewer: "next.access.viewer.title",
   } as const;
+  const label = (action: Action) => (action === "download" ? downloadLabel : undefined) ?? message(labels[action]);
   let details = $state<HTMLDetailsElement>();
   let primary = $state<HTMLButtonElement>();
   let working = $state(false);
@@ -68,6 +73,7 @@
     error = false;
     if (action === "viewer") return viewer?.(primary ?? opener);
     if (action === "view" && read) return read(primary ?? opener);
+    const save = action === "download" && nativeSave;
     // Reserve the tab during the user gesture, then navigate after the authenticated request grants access.
     const tab = action === "view" ? window.open("about:blank", "_blank") : null;
     if (action === "view" && !tab) {
@@ -77,11 +83,11 @@
     if (tab) tab.opener = null;
     working = true;
     try {
-      const href = `/api/next/files/${file.target}/${action}` as const;
+      const href = `/api/next/files/${file.target}/${save ? "save" : action}` as const;
       const response = await desktopFetch(href, { method: "POST", headers: { "content-type": "application/json" } });
       if (!response.ok) throw new Error("File action failed");
       if (tab) tab.location.replace(href);
-      else if (action === "download") {
+      else if (action === "download" && !save) {
         const anchor = document.createElement("a");
         anchor.href = href;
         anchor.download = file.name;
@@ -112,10 +118,12 @@
       data-kind="primary"
       data-size="small"
       disabled={working}
-      aria-label={message("next.files.namedAction", { action: message(labels[action]), name })}
+      aria-label={downloadLabel && action === "download"
+        ? downloadLabel
+        : message("next.files.namedAction", { action: label(action), name })}
       onclick={(event) => void act(action, event.currentTarget)}
     >
-      <Icon size={15} aria-hidden="true" />{message(labels[action])}
+      <Icon size={15} aria-hidden="true" />{label(action)}
     </button>
   {/if}
   {#if actions.length > 1 || extra.length}
@@ -130,7 +138,7 @@
             disabled={working}
             onclick={(event) => void act(action, event.currentTarget)}
           >
-            {message(labels[action])}
+            {label(action)}
           </button>
         {/each}
         {#each extra as file (file.target)}

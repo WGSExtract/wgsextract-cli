@@ -13,16 +13,18 @@ export const artifactPolicy = [
     "base-uri 'none'", "form-action 'none'", "frame-ancestors 'none'",
 ].join("; ");
 
+export function artifactFilename(name: string) {
+    return Array.from(name.replace(/[\p{C}\\/:*?"<>|]/gu, "_")).slice(-150).join("");
+}
+
 export function artifactDisposition(action: "inline" | "attachment", name: string) {
-    const safe = Array.from(name.replace(/[\p{C}\\/:*?"<>|]/gu, "_")).slice(-150).join("");
+    const safe = artifactFilename(name);
     const ascii = safe.replace(/[^ -~]/g, "_");
     return `${action}; filename="${ascii}"; filename*=UTF-8''${encodeURIComponent(safe).replace(/['()*]/g,
         (character) => `%${character.charCodeAt(0).toString(16).toUpperCase()}`)}`;
 }
 
-export async function streamArtifact(request: IncomingMessage, response: ServerResponse,
-    file: string, identity: BigIntStats, contentType: string, view: boolean, name: string,
-) {
+export async function openCheckedArtifact(file: string, identity: BigIntStats) {
     const handle = await open(file, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK).catch(() => {
         throw new HttpError(409, "The file is no longer available. Refresh and try again.");
     });
@@ -32,6 +34,19 @@ export async function streamArtifact(request: IncomingMessage, response: ServerR
             info.mtimeNs !== identity.mtimeNs || info.ctimeNs !== identity.ctimeNs || await realpath(file).catch(() => "") !== file) {
             throw new HttpError(409, "The file changed. Refresh and try again.");
         }
+        return handle;
+    } catch (error) {
+        await handle.close();
+        throw error;
+    }
+}
+
+export async function streamArtifact(request: IncomingMessage, response: ServerResponse,
+    file: string, identity: BigIntStats, contentType: string, view: boolean, name: string,
+) {
+    const handle = await openCheckedArtifact(file, identity);
+    try {
+        const info = identity;
         const size = Number(info.size);
         if (!Number.isSafeInteger(size)) throw new HttpError(413, "This file is too large to serve.");
         const etag = `"${createHash("sha256")
