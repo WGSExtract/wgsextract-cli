@@ -80,6 +80,7 @@ if sys.platform == "win32":
         directory: bool,
         ignore_case: bool = False,
         pin: bool = False,
+        share_write: bool = False,
     ) -> int:
         buffer = ctypes.create_unicode_buffer(name)
         length = len(buffer) * ctypes.sizeof(ctypes.c_wchar)
@@ -106,7 +107,7 @@ if sys.platform == "win32":
         # Windows can defer the write timestamp until the writer closes.
         sharing = (
             _FILE_SHARE_READ | _FILE_SHARE_WRITE
-            if directory and not pin
+            if share_write or (directory and not pin)
             else _FILE_SHARE_READ
         )
         status = _open_file(
@@ -148,13 +149,21 @@ if sys.platform == "win32":
             yield parent
 
     @contextmanager
-    def open_windows_viewer(root: Path, parts: tuple[str, ...]) -> Iterator[BinaryIO]:
+    def open_windows_viewer(
+        root: Path, parts: tuple[str, ...], *, share_write: bool = False
+    ) -> Iterator[BinaryIO]:
         if not parts or any(":" in part for part in parts):
             raise ValueError(
                 "Viewer paths must name a file, not a directory or stream."
             )
         with windows_directory(root, parts[:-1]) as parent:
-            handle = _open(parts[-1], parent, directory=False, ignore_case=True)
+            handle = _open(
+                parts[-1],
+                parent,
+                directory=False,
+                ignore_case=True,
+                share_write=share_write,
+            )
             try:
                 descriptor = msvcrt.open_osfhandle(handle, os.O_RDONLY | os.O_BINARY)
             except BaseException:

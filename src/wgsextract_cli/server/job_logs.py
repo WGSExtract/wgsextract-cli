@@ -70,7 +70,7 @@ def _open_log(path: Path) -> Iterator[BinaryIO]:
     with ExitStack() as stack:
         try:
             log = stack.enter_context(
-                open_viewer_file(str(path), PathGuard([path.parent]))
+                open_viewer_file(str(path), PathGuard([path.parent]), share_write=True)
             )
         except RequestError as error:
             if error.status != 404:
@@ -81,12 +81,13 @@ def _open_log(path: Path) -> Iterator[BinaryIO]:
 
 def serve_raw_log(handler: Handler, path: Path) -> None:
     with _open_log(path) as log:
-        size = log.seek(0, io.SEEK_END)
         if isinstance(log, io.BytesIO):
+            size = 0
             version = (0, 0, 0, 0)
         else:
             info = os.fstat(log.fileno())
-            version = (info.st_dev, info.st_ino, info.st_size, info.st_mtime_ns)
+            size = info.st_size
+            version = (info.st_dev, info.st_ino, size, info.st_mtime_ns)
         etag = '"' + hashlib.sha256(repr(version).encode()).hexdigest() + '"'
         supplied = handler.headers.get("If-Range")
         selection = byte_range(

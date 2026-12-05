@@ -6,3 +6,4 @@
 ## Fixes
 
 - Job log reads reject symlinks outside the log directory and non-regular files.
+- On Windows, job logs can be read and downloaded while a job is writing them.
