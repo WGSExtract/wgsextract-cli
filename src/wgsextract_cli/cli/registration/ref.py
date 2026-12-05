@@ -241,7 +241,7 @@ NEEDS = {
     "ref clair3-onnx": _n(MINUTES, scale=""),
     "ref verify": _n(MINUTES, *_SAM, scale=REFERENCE),
     "ref library": _n(DOWNLOAD, "bcftools", "bgzip", "htsfile", "samtools", "tabix"),
-    "ref status": _n(SECONDS, scale=""),
+    "ref status": _n(SECONDS, optional="tabix", scale=""),
     "ref needs": _n(SECONDS, optional="bcftools tabix", scale=""),
     "ref recheck": _n(SECONDS, scale=""),
     "ref test-genome": _n(DOWNLOAD),
