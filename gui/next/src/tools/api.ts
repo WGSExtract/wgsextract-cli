@@ -26,6 +26,7 @@ export interface Diagnostic {
   repair?: RepairHint;
   path?: string;
   tool?: string;
+  environment?: string;
 }
 
 export interface Estimate {

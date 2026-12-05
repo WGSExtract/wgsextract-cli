@@ -145,7 +145,8 @@ test(
             ? []
             : [
                 {
-                  code: "missing_dependency",
+                  code: "tool_missing",
+                  environment: "jartools",
                   severity: "error",
                   tool: "dorado",
                   message: "dorado is not installed.",
@@ -224,6 +225,7 @@ test("#2009: Next shows native update results only while opted in", { timeout: 4
       },
     };
   });
+
   await page.route("**/api/network-settings", (route) => {
     if (route.request().method() === "POST") Object.assign(network, route.request().postDataJSON());
     return route.fulfill({ json: network });
@@ -243,6 +245,37 @@ test("#2009: Next shows native update results only while opted in", { timeout: 4
   await page.getByRole("button", { name: "Open About" }).click();
   assert.equal(await about.getByText("Update available: 1.1.0").count(), 0);
   assert.deepEqual(await page.evaluate(() => globalThis.updateChecks), ["gfc_update_check"]);
+});
+
+test("#2009: Setup opens the requested tool in a shared Pixi environment", { timeout: 45_000 }, async (t) => {
+  const { page, url } = await setupBrowser(t, { mode: "full", consent: "accepted", allowUpdateChecks: false });
+  await page.route("**/api/next/tools", (route) =>
+    route.fulfill({
+      json: {
+        status: "ok",
+        tools: ["pbsv", "sniffles"].map((name) => ({
+          name,
+          group: "optional",
+          status: "missing",
+          environment: "pacbio",
+          canInstall: true,
+        })),
+      },
+    })
+  );
+  const received = [];
+  await page.route("**/api/next/setup/tool/stream", (route) => {
+    received.push(route.request().postDataJSON().tool);
+    return setupStream(route, { type: "complete", result: { exitCode: 0 } });
+  });
+  await page.goto(`${url}/next/#setup?tool=sniffles`);
+  const target = page.getByRole("region", { name: "Set up sniffles" });
+  await target.getByText("Install sniffles", { exact: true }).waitFor();
+  await target.getByText("locked pacbio Pixi environment", { exact: false }).waitFor();
+  assert.deepEqual(received, []);
+  await target.getByRole("button", { name: "Download and install" }).click();
+  await page.getByText("Tool changes complete.", { exact: false }).waitFor();
+  assert.deepEqual(received, ["sniffles"]);
 });
 
 test("#2083: Storage saves the cache policy and removes only idle working copies", { timeout: 45_000 }, async (t) => {

@@ -15,7 +15,7 @@ from typing import Any
 from wgsextract_cli.api._params import param_fields
 from wgsextract_cli.commands._readiness_tools import command_tools
 from wgsextract_cli.core.alignment.memory import total_memory
-from wgsextract_cli.core.optional_tools import missing_tools
+from wgsextract_cli.core.optional_tools import install_environment, missing_tools
 from wgsextract_cli.core.utils import UsageError, WGSExtractError
 from wgsextract_cli.core.working_copies import working_copy_options, working_copy_policy
 
@@ -219,16 +219,17 @@ def estimate(
         and not any(item["severity"] == "error" for item in diagnostics)
     ):
         options = Namespace(**params.to_dict(), _command=params.COMMAND)
-        diagnostics.extend(
-            Diagnostic(
-                code="missing_dependency",
+        for tool in missing_tools(options, command_tools(options), fresh=True):
+            issue = Diagnostic(
+                code="tool_missing",
                 field="tool",
                 message=f"{tool} is not installed.",
                 severity="error",
                 tool=tool,
             )
-            for tool in missing_tools(options, command_tools(options), fresh=True)
-        )
+            if environment := install_environment(tool):
+                issue["environment"] = environment
+            diagnostics.append(issue)
     with working_copy_options(**manager.working_copy_overrides):
         working_copy_mode = working_copy_policy().working_copies
     result: Estimate = {

@@ -78,6 +78,7 @@ class Diagnostic(DiagnosticRequired, total=False):
     repair: RepairHint
     path: str
     tool: str
+    environment: str
 
 
 class DiskEstimate(TypedDict):

@@ -5,7 +5,10 @@ import { appendLog } from "../src/settings/setup-run.ts";
 
 test("#2009: dependency setup round-trips the operation and rejects unsafe return links", () => {
   const from = "tools/basecall?op=basecall&file=fixture";
-  const action = dependencyTarget({ code: "missing_dependency", severity: "error", tool: "dorado", message: "" }, from);
+  const action = dependencyTarget(
+    { code: "tool_missing", severity: "error", tool: "dorado", environment: "jartools", message: "" },
+    from
+  );
   assert.ok(action);
   assert.deepEqual(dependencyLocation(action.href.slice(1)), { tool: "dorado", from });
   assert.deepEqual(dependencyLocation("setup?tool=dorado&from=https%3A%2F%2Fexample.org"), {

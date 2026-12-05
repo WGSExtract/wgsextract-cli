@@ -22,6 +22,7 @@ from wgsextract_cli.api import vcf
 from wgsextract_cli.api.vcf_specs.files import VcfIndexParams
 from wgsextract_cli.core import dependencies
 from wgsextract_cli.core.config import get_config_path, reload_settings
+from wgsextract_cli.core.managed_binaries import managed_binary
 from wgsextract_cli.core.paths import file_generation
 from wgsextract_cli.core.ref_library.assets import (
     reference_dict_path,
@@ -37,36 +38,50 @@ _SIMPLE_VCF = (
 )
 
 
-def test_2009_dependency_preflight_reports_missing_dorado_without_installing(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+@pytest.mark.parametrize(
+    ("op", "tool", "environment", "input_name"),
+    [
+        ("basecall", "dorado", "jartools", "reads.pod5"),
+        ("qc/multiqc", "multiqc", "multiqc", "qc-result.json"),
+    ],
+)
+def test_2009_dependency_preflight_identifies_the_exact_optional_install(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    op: str,
+    tool: str,
+    environment: str,
+    input_name: str,
 ) -> None:
-    fixture = tmp_path / "reads.pod5"
+    if tool == "dorado" and managed_binary(tool) is None:
+        pytest.skip("No managed Dorado release on this host.")
+    fixture = tmp_path / input_name
     fixture.touch()
     detected: str | None = None
     original = dependencies.get_tool_path
 
-    def installed(tool: str, *, fresh: bool = False) -> str | None:
-        return detected if tool == "dorado" else original(tool, fresh=fresh)
+    def installed(name: str, *, fresh: bool = False) -> str | None:
+        return detected if name == tool else original(name, fresh=fresh)
 
     monkeypatch.setattr(dependencies, "get_tool_path", installed)
     with _serve(tmp_path, [tmp_path], network="off") as client:
         body = {
-            "op": "basecall",
+            "op": op,
             "params": {"input": str(fixture), "outdir": str(tmp_path)},
         }
         route = "/estimate?check_dependencies=1"
         status, report = client.request("POST", route, body)
         assert status == 200 and not report["ready"], report
         validate(report, "Estimate")
-        assert any(
-            item.get("tool") == "dorado" and item["code"] == "missing_dependency"
-            for item in report["diagnostics"]
-        )
-        detected = str(tmp_path / "dorado")
-        assert not any(
-            item["code"] == "missing_dependency"
-            for item in client.request("POST", route, body)[1]["diagnostics"]
-        )
+        missing = [
+            item for item in report["diagnostics"] if item["code"] == "tool_missing"
+        ]
+        assert [(item["tool"], item["environment"]) for item in missing] == [
+            (tool, environment)
+        ]
+        assert client.request("GET", "/jobs")[1]["jobs"] == []
+        detected = str(tmp_path / tool)
+        assert client.request("POST", route, body)[1]["ready"]
 
 
 @needs_tools("bgzip")

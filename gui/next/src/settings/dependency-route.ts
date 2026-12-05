@@ -10,7 +10,7 @@ export function onDependencyRecheck(signal: AbortSignal, refresh: () => void) {
 
 export function dependencyTarget(diagnostic: Diagnostic, from: string) {
   if (
-    diagnostic.code !== "missing_dependency" ||
+    diagnostic.code !== "tool_missing" ||
     diagnostic.severity !== "error" ||
     !diagnostic.tool ||
     !toolName.test(diagnostic.tool) ||
