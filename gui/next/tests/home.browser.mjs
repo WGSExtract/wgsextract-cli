@@ -2307,8 +2307,10 @@ test("#1992: library exposes readiness and person pages show only known results"
   await page.keyboard.press("Enter");
   await page.getByRole("heading", { name: "Example Sample" }).waitFor();
   const sourceCard = page.getByRole("listitem").filter({ hasText: "fixture.cram" });
-  await sourceCard.getByRole("link", { name: "Detailed coverage", exact: true }).waitFor();
-  await sourceCard.getByText("GRCh38 · hs38", { exact: true }).waitFor();
+  const coverage = page.getByRole("region", { name: "Coverage", exact: true });
+  await coverage.getByText("fixture.cram", { exact: true }).waitFor();
+  await coverage.getByRole("link", { name: "Detailed coverage", exact: true }).waitFor();
+  await coverage.getByText("GRCh38 · hs38", { exact: true }).waitFor();
   await page
     .getByRole("row")
     .filter({ hasText: "dna-test.txt" })
@@ -2322,7 +2324,7 @@ test("#1992: library exposes readiness and person pages show only known results"
     "#jobs/export-fixture"
   );
   assert.equal(
-    await sourceCard.getByRole("link", { name: "reference" }).getAttribute("href"),
+    await coverage.getByRole("link", { name: "reference" }).getAttribute("href"),
     "#learn/glossary/reference"
   );
   const cram = sourceCard.getByRole("link", { name: "CRAM", exact: true });
