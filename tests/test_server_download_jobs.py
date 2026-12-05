@@ -38,9 +38,11 @@ def _worker(catalog: list[dict[str, str]]) -> list[str]:
     ]
 
 
-def _pause(server: RangeServer, name: str) -> tuple[threading.Event, threading.Event]:
+def _pause(
+    server: RangeServer, name: str, prefix: int = 512 * 1024
+) -> tuple[threading.Event, threading.Event]:
     started, release = threading.Event(), threading.Event()
-    server.body_pauses[name] = (512 * 1024, started, release)
+    server.body_pauses[name] = (prefix, started, release)
     return started, release
 
 
@@ -163,6 +165,117 @@ def test_2002_running_transfers_do_not_fill_analysis_slots(tmp_path, reference_a
             finally:
                 first_release.set()
                 second_release.set()
+
+
+@needs_library_tools
+def test_2002_cancelling_one_transfer_keeps_concurrent_progress_separate(
+    tmp_path: Path, reference_archive: bytes
+) -> None:
+    fasta = gzip.decompress(reference_archive)
+    archives = {
+        "stop": gzip.compress(fasta[:3_000_000].rsplit(b"\n", 1)[0] + b"\n"),
+        "keep": reference_archive,
+    }
+    with serving(None) as source:
+        catalog: list[dict[str, str]] = [
+            _genome(source, key, data=data)  # type: ignore[no-untyped-call]
+            for key, data in archives.items()
+        ]
+        for entry in catalog:
+            entry.pop("md5")
+        source.etags = True
+        source.body_chunk_delay = 0.15
+        source.body_pause_timeout = 60
+        keep_prefix = 640 * 1024
+        stopped, stop_release = _pause(source, catalog[0]["description"])
+        kept, keep_release = _pause(source, catalog[1]["description"], keep_prefix)
+        source.resume_body_paths.add(catalog[1]["description"])
+
+        with _serve(
+            tmp_path,
+            [tmp_path],
+            max_downloads=2,
+            worker_command=_worker(catalog),
+            allow_large_download=True,
+        ) as client:
+            ids: dict[str, str] = {}
+            try:
+                for entry in catalog:
+                    key = entry["code"]
+                    library = tmp_path / key
+                    library.mkdir()
+                    status, job = client.request(
+                        "POST",
+                        "/ops/ref/library",
+                        {"install": key, "ref": str(library), "network": "low"},
+                    )
+                    assert status == 202 and job["lane"] == "download"
+                    ids[key] = job["id"]
+                assert stopped.wait(15) and kept.wait(15)
+
+                observed = {}
+                for key, job_id in ids.items():
+                    deadline = time.monotonic() + 5
+                    while True:
+                        _, state = client.request("GET", f"/jobs/{job_id}")
+                        assert state["status"] == "running"
+                        progress = state.get("progress", {})
+                        if progress.get("bytes_done", 0) > 0:
+                            break
+                        assert time.monotonic() < deadline, state
+                        time.sleep(0.02)
+                    assert progress["step"] == f"download:{key}.fa.gz"
+                    assert progress["bytes_total"] == len(archives[key])
+                    assert 0 < progress["bytes_done"] < progress["bytes_total"]
+                    observed[key] = progress["bytes_done"]
+
+                stop_job = f"/jobs/{ids['stop']}"
+                keep_job = f"/jobs/{ids['keep']}"
+                assert client.request("DELETE", stop_job)[0] in (200, 202)
+                assert client.request("GET", f"{stop_job}?wait=10")[1]["status"] == (
+                    "cancelled"
+                )
+                assert client.request("GET", keep_job)[1]["status"] == "running"
+
+                keep_release.set()
+                assert client.request("GET", f"{keep_job}?wait=15")[1]["status"] == (
+                    "succeeded"
+                )
+            finally:
+                stop_release.set()
+                keep_release.set()
+
+            for key, job_id in ids.items():
+                events = client.events(job_id)
+                transfers = [
+                    event for event in events if event.get("stage") == "download"
+                ]
+                assert {event["step"] for event in transfers} == {
+                    f"download:{key}.fa.gz"
+                }
+                total = len(archives[key])
+                assert {event["bytes_total"] for event in transfers} == {total}
+                counts = [event["bytes_done"] for event in transfers]
+                assert counts == sorted(counts)
+                assert 0 <= counts[0] and counts[-1] <= total
+                assert observed[key] in counts
+                assert [event["fraction"] for event in transfers] == pytest.approx(
+                    [count / total for count in counts]
+                )
+                installed = tmp_path / key / "genomes" / f"{key}.fa.gz"
+                partial = installed.with_suffix(".gz.partial")
+                if key == "stop":
+                    assert events[-1]["status"] == "cancelled"
+                    assert not installed.exists()
+                    retained = partial.read_bytes()
+                    assert counts[-1] <= len(retained) < total
+                    assert retained == archives[key][: len(retained)]
+                else:
+                    assert events[-1]["status"] == "succeeded"
+                    assert any(keep_prefix < count < total for count in counts)
+                    assert counts[-1] == total
+                    assert not partial.exists()
+                    assert gzip.decompress(installed.read_bytes()) == fasta
 
 
 @pytest.mark.parametrize("library", ["implicit", "configured", "external"])
