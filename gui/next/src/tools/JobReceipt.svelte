@@ -90,7 +90,7 @@
     {:else if outcome.coverage}
       <JobCoverage {id} {api} />
     {:else if outcome.inspection}
-      <h4>File facts</h4>
+      <h4>{message(op.startsWith("sample/") ? "next.recipe.sampleFacts" : "next.recipe.fileFacts")}</h4>
       {#if facts.length}
         <dl>
           {#each facts as [key, value] (key)}<div>
@@ -106,6 +106,16 @@
         </details>
       {/if}
       {#if job.result?.outputs?.length}<ResultFiles {job} {api} {openViewer} demo={false} />{/if}
+      {#if job.result?.warnings?.some(({ message }) => message)}
+        <details class="tool-disclosure">
+          <summary>{message("next.recipe.resultWarnings")}</summary>
+          <ul>
+            {#each job.result.warnings as warning, index (index)}
+              {#if warning.message}<li>{warning.message}</li>{/if}
+            {/each}
+          </ul>
+        </details>
+      {/if}
     {/if}
   {/if}
 </section>

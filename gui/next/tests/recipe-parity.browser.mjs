@@ -191,3 +191,69 @@ test(
     await page.getByRole("button", { name: /Evidence recorded/ }).waitFor();
   }
 );
+
+test(
+  "#2009: Quality, Files, Extract and Lineage recipes share compact modes and read recorded outcomes",
+  {
+    timeout: 45_000,
+  },
+  async (t) => {
+    const { page, go, url } = await setup(t, {
+      "qc/contamination": { input: path, sites: enumField("100k", "10k") },
+      "bam/to-cram": { input: path, cram_version: enumField("3.0", "3.1") },
+      "bam/to-bam": { input: path },
+      "extract/mito-fasta": { input: path },
+      "extract/mito-vcf": { input: path },
+      "lineage/y-str": { input: path },
+      info: { input: path },
+    });
+    await go("contamination");
+    await chooseRadio(page, "10k");
+    const request = page.waitForRequest(
+      (item) => item.url().endsWith("/v1/estimate") && item.postDataJSON()?.params?.sites === "10k"
+    );
+    await page.locator("#tool-field-input").fill("/allowed/reads.bam");
+    assert.equal((await request).postDataJSON().params.network, "off");
+    await go("convert-format");
+    await chooseRadio(page, "3.1");
+    await chooseRadio(page, "Make BAM");
+    await page.waitForURL(/op=bam%2Fto-bam/);
+    assert.equal(await page.getByRole("radio", { name: "3.1" }).count(), 0);
+    await go("mtdna");
+    await chooseRadio(page, "Call mitochondrial variants");
+    await page.waitForURL(/op=extract%2Fmito-vcf/);
+
+    const outcomes = {
+      ystr: {
+        op: "lineage/y-str",
+        result: {
+          details: {
+            calls: [{ marker: "DYS393", value: 12, status: "called", support: 4, value_verified: false }],
+          },
+        },
+      },
+      chromosomes: {
+        op: "info",
+        result: {
+          details: {
+            chromosomes: [
+              { "Seq Name": "chr1", "Map ARD": "2", "# Segs Map": "4", "Breadth Coverage": "30%" },
+              { "Seq Name": "chr2", "Map ARD": "0", "# Segs Map": "0", "Breadth Coverage": "" },
+            ],
+          },
+        },
+      },
+    };
+    await page.route(/\/v1\/jobs\/(ystr|chromosomes)$/, (route) => {
+      const id = new URL(route.request().url()).pathname.split("/").at(-1);
+      return route.fulfill({ json: { id, status: "succeeded", ...outcomes[id] } });
+    });
+    await page.goto(`${url}/next/#tools/y-str?receipt=ystr`);
+    const marker = page.getByRole("row", { name: /DYS393/ });
+    await marker.getByText("Repeat convention not verified").waitFor();
+    await page.goto(`${url}/next/#tools/file-info?receipt=chromosomes`);
+    const chromosome = page.getByRole("row", { name: /chr2/ });
+    await chromosome.getByText("Not measured").waitFor();
+    assert.match(await chromosome.innerText(), /0×/);
+  }
+);

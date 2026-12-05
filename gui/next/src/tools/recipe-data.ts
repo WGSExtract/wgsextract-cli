@@ -2,6 +2,7 @@ import { chips, destinations } from "../guided/dna-test.ts";
 import type { MockupOperation } from "./catalog.ts";
 import { message } from "../locale.ts";
 import { pgsRecipe } from "./pgs-recipe.ts";
+import { yHaplogroupRecipe } from "./lineage-recipes.ts";
 
 export interface RecipeChoice {
   value: string;
@@ -525,17 +526,16 @@ export const recipes: Readonly<Record<MockupOperation, Recipe>> = {
       "Marker panel",
       [choice("100k", "100k"), choice("10k", "10k")],
       "The smaller panel is faster but has noisier estimates."
-    ),
-    "svd_prefix"
+    )
   ),
   "bam/to-cram": recipe(
     "Make CRAM",
     "CRAM and index",
     "CRAM uses a reference to compress aligned reads. Keep the matching reference.",
+    segments("cram_version", "CRAM version", undefined, "Version 3.0 is the compatibility default."),
     ref,
     region,
-    "gene",
-    segments("cram_version", "CRAM version", undefined, "Version 3.0 is the compatibility default.")
+    "gene"
   ),
   "bam/to-bam": recipe(
     "Make BAM",
@@ -1030,15 +1030,7 @@ export const recipes: Readonly<Record<MockupOperation, Recipe>> = {
     yScope,
     "ybrowse"
   ),
-  "lineage/y-haplogroup": recipe(
-    "Find Y haplogroup",
-    "Paternal haplogroup evidence",
-    "Y markers trace one paternal line. Tree version and missing markers affect the resolution.",
-    "tree",
-    "build",
-    "sample",
-    "min_reads"
-  ),
+  "lineage/y-haplogroup": yHaplogroupRecipe,
   "lineage/y-str": recipe(
     "Read Y-STR markers",
     "Y-STR marker results",

@@ -35,6 +35,14 @@ schema’s help when no recipe copy is provided. If a field changes behavior,
 restricts inputs, or adds an output, preserve that meaning in its copy and
 pin the important phrases in the recipe contract test.
 
+Recipe compatibility combines the live parameter schema with the Library
+picker’s format constraints. It is not a substitute for the offline
+preflight, which checks the selected files and available tools. A saved
+result is read by operation and job ID. Readers use typed manifest fields
+and recorded output roles; they do not infer outcome counts from names.
+Variant search needs a saved index. Annotation-chain steps and explicit
+PGS Catalog ID lists preserve the chosen order.
+
 | v2 page                          | Operation ID(s)                                                                                      | Status    |
 | -------------------------------- | ---------------------------------------------------------------------------------------------------- | --------- |
 | `tools.html`                     | `realign`                                                                                            | On server |

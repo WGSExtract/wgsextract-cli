@@ -13,6 +13,7 @@
   import { referenceText } from "../references/strings.ts";
   import { message } from "../locale.ts";
   import ModeChooser from "./ModeChooser.svelte";
+  import { compactRecipes } from "./compatibility.ts";
   import GenePage from "./gene/GenePage.svelte";
   import type { OpenViewer } from "../routes/access/viewer.ts";
   import "./tools.css";
@@ -183,8 +184,12 @@
         {#if toolOps.length > 1}
           <div class="operation">
             <ModeChooser
-              segmented={false}
-              label={tool.slug === "scores" ? message("next.recipe.annotationMode") : message("next.recipe.operation")}
+              segmented={compactRecipes.has(selected)}
+              label={tool.slug === "scores"
+                ? message("next.recipe.annotationMode")
+                : tool.slug === "convert-format" || tool.slug === "mtdna"
+                  ? message("next.recipe.outputMode")
+                  : message("next.recipe.operation")}
               value={selected}
               options={toolOps.map((op) => ({
                 value: op,

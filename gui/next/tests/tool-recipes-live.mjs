@@ -31,7 +31,7 @@ const requiredCopy = {
     help: [/only y reads/i, /combbed/i, /mcdonald/i, /poznik/i],
   },
   "info/gene.export": { help: [/also write/i, /tsv/i, /filter/i] },
-  "lineage/y-haplogroup.build": buildOverride,
+  "lineage/y-haplogroup.ancient": { help: [/ancient.dna marker tables/i, /low-pass/i] },
   "lineage/y-str.build": buildOverride,
   "methylation/pileup.context": { help: [/cpg sites or all cytosines/i, /overrides the configured setting/i] },
   "methylation/pileup.hydroxymethyl": { help: [/also report 5hmc/i, /overriding the configured setting/i] },

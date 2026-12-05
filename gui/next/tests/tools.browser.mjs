@@ -164,7 +164,7 @@ test(
             },
           })
     );
-    await page.route(/\/v1\/jobs\/relatedness-\d+$/, (route) => {
+    await page.route(/\/api\/next\/jobs\/relatedness-\d+(?:\?connect=1)?$/, (route) => {
       const id = new URL(route.request().url()).pathname.split("/").at(-1);
       return route.fulfill({
         json: {

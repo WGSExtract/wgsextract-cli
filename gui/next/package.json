@@ -12,7 +12,7 @@
     "lint": "eslint .",
     "typecheck": "svelte-check --tsconfig tsconfig.json && tsc --project tests/tsconfig.json",
     "test": "node --disable-warning=ExperimentalWarning --experimental-strip-types --import ./tests/use-catalogues.mjs --test tests/*.test.*",
-    "test:tools": "node --experimental-strip-types tests/tool-recipes-live.mjs",
+    "test:tools": "node --experimental-strip-types --import ./tests/use-catalogues.mjs tests/tool-recipes-live.mjs",
     "test:browser": "node --test --test-concurrency=1 \"tests/*.browser.mjs\"",
     "test:browser:webkit": "node --import ./tests/use-webkit.mjs --test --test-concurrency=1 \"tests/*.browser.mjs\"",
     "format": "prettier --write .",

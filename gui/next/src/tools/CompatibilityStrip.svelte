@@ -2,19 +2,25 @@
   import { formatList, message } from "../locale.ts";
   import type { Description, Capabilities } from "./api.ts";
   import { recipeCompatibility } from "./compatibility.ts";
+  import PreviousRecipeResult from "./PreviousRecipeResult.svelte";
+  import type { GenomeFile } from "../library.ts";
+  import { sourcePath } from "./context.ts";
 
   let {
     operation,
     roles,
-    build,
+    file,
+    revision,
     hardware,
   }: {
     operation: Description;
     roles?: readonly string[];
-    build?: string | null;
+    file?: GenomeFile;
+    revision: string;
     hardware?: Capabilities;
   } = $props();
   const compatibility = $derived(recipeCompatibility(operation.op, operation.params, roles));
+  const build = $derived(file?.build);
   const machine = $derived(hardware?.architecture);
   const gpu = $derived(hardware?.gpu);
 </script>
@@ -56,6 +62,7 @@
     <p>{message("next.recipe.checkCompatibility")}</p>
   </section>
 {/if}
+<PreviousRecipeResult {file} source={file && sourcePath(file)} op={operation.op} refresh={revision} />
 
 <style>
   .compatibility {

@@ -29,3 +29,18 @@ export function recipeMode(op: string, schema: InputSchema) {
 export function activeMode(options: readonly { value: string }[], drafts: Record<string, Draft>) {
   return options.find(({ value }) => Boolean(drafts[value]))?.value ?? options[0]?.value;
 }
+
+export function inactiveFields(op: string, drafts: Record<string, Draft>) {
+  if (op !== "extract/region") return [];
+  const target = drafts.target;
+  const formats = typeof drafts.formats === "string" ? drafts.formats.split(",") : [];
+  return [
+    ...(target === "y" || target === "ymt" ? [] : ["y_scope"]),
+    ...(target === "y" && formats.includes("bam") && drafts.y_scope !== "associated" ? [] : ["poz"]),
+    ...(target === "y" && formats.includes("vcf") && drafts.y_scope !== "associated" ? [] : ["ybrowse"]),
+  ];
+}
+
+export function scoreTracks(value: Draft | undefined) {
+  return typeof value === "string" ? value.split(",").filter(Boolean) : [];
+}
