@@ -7,7 +7,7 @@ from pathlib import Path
 
 import pytest
 
-from wgsextract_cli.core import config, dependencies, runtime
+from wgsextract_cli.core import config, dependencies, install_record, runtime
 from wgsextract_cli.core.ref_library.assets import default_reference_library
 
 
@@ -16,6 +16,7 @@ def install_root(tmp_path, monkeypatch):
     root = tmp_path / "Program Files" / "WGSExtract" / "CLI"
     root.mkdir(parents=True)
     monkeypatch.setattr(runtime, "source_checkout_root", lambda: root)
+    monkeypatch.setattr(install_record, "source_checkout_root", lambda: root)
     monkeypatch.setattr(runtime, "app_data_root", lambda: tmp_path / "user-data")
     runtime.machine_install.cache_clear()
     saved = dict(config.settings)

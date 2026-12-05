@@ -4,17 +4,23 @@ import re
 import subprocess
 import sys
 from dataclasses import dataclass
-from functools import lru_cache
 from pathlib import Path
 
 from platformdirs import user_data_path
 
+from wgsextract_cli.core.install_record import (
+    INSTALL_RECORD_NAME as INSTALL_RECORD_NAME,
+)
+from wgsextract_cli.core.install_record import PROJECT_NAME as PROJECT_NAME
+from wgsextract_cli.core.install_record import MachineInstall as MachineInstall
+from wgsextract_cli.core.install_record import (
+    _default_machine_data_root as _default_machine_data_root,
+)
+from wgsextract_cli.core.install_record import machine_install as machine_install
+from wgsextract_cli.core.install_record import (
+    source_checkout_root as source_checkout_root,
+)
 from wgsextract_cli.core.paths import windows_local_app_dir
-
-if sys.version_info >= (3, 11):
-    import tomllib
-else:
-    import tomli as tomllib
 
 
 @dataclass(frozen=True)
@@ -143,30 +149,6 @@ def default_thread_tuning_profile() -> ThreadTuningProfile:
     )
 
 
-PROJECT_NAME = "wgsextract-cli"
-
-
-@lru_cache(maxsize=1)
-def source_checkout_root() -> Path | None:
-    """Return the wgsextract-cli source tree this package runs from, if any.
-
-    Only the nearest enclosing pyproject.toml is considered, and only when it
-    declares this project, so an installed copy that happens to live inside
-    some other repository never adopts that repository's directories.
-    """
-    for parent in Path(__file__).resolve().parents:
-        pyproject = parent / "pyproject.toml"
-        if not pyproject.is_file():
-            continue
-        try:
-            with pyproject.open("rb") as f:
-                name = tomllib.load(f).get("project", {}).get("name")
-        except (OSError, tomllib.TOMLDecodeError):
-            return None
-        return parent if name == PROJECT_NAME else None
-    return None
-
-
 def app_data_root() -> Path:
     """Per-user data directory used when not running from a source checkout."""
     return windows_local_app_dir(PROJECT_NAME, "WGSExtract") or user_data_path(
@@ -179,73 +161,6 @@ def repo_root() -> Path:
     directory. Default data folders come from ``shared_data_root`` and
     ``user_state_root``, which differ from this on a machine-wide install."""
     return source_checkout_root() or app_data_root()
-
-
-# Written by a machine-wide (all users) install into the install folder it
-# runs from (C:\Program Files\WGSExtract\CLI). Never tracked: the install
-# writes it.
-INSTALL_RECORD_NAME = "install.toml"
-
-
-@dataclass(frozen=True)
-class MachineInstall:
-    """A CLI installed for every user of the computer: its program folder is
-    read-only to users, its shared data (reference library, jartools, the
-    machine's default config.toml) is in ``data_root``, and each user's own
-    state stays in their per-user data directory."""
-
-    record: Path
-    data_root: Path
-
-    @property
-    def config_path(self) -> Path:
-        return self.data_root / "config.toml"
-
-
-def _default_machine_data_root() -> Path | None:
-    if sys.platform != "win32":
-        return None
-    program_data = os.environ.get("ProgramData") or os.environ.get("ALLUSERSPROFILE")
-    if not program_data or not Path(program_data).is_absolute():
-        program_data = str(
-            Path(os.environ.get("SystemDrive", "C:") + "\\", "ProgramData")
-        )
-    return Path(program_data, "WGSExtract")
-
-
-@lru_cache(maxsize=1)
-def machine_install() -> MachineInstall | None:
-    """The machine-wide install this CLI runs from, read from its install
-    record; None for a per-user install or a source checkout."""
-    import logging
-
-    root = source_checkout_root()
-    if root is None:
-        return None
-    record = root / INSTALL_RECORD_NAME
-    try:
-        with record.open("rb") as f:
-            values = tomllib.load(f)
-    except FileNotFoundError:
-        return None
-    except (OSError, tomllib.TOMLDecodeError) as e:
-        logging.warning(f"Ignoring unreadable install record {record}: {e}")
-        return None
-    if values.get("scope") != "machine":
-        return None
-    configured = values.get("data_root")
-    if isinstance(configured, str) and Path(configured).is_absolute():
-        data_root: Path | None = Path(configured)
-    else:
-        if configured is not None:
-            logging.warning(
-                f"Ignoring data_root in {record}: it must be an absolute path."
-            )
-        data_root = _default_machine_data_root()
-    if data_root is None:
-        logging.warning(f"Ignoring {record}: it names no data_root.")
-        return None
-    return MachineInstall(record=record, data_root=data_root)
 
 
 def shared_data_root() -> Path:

@@ -323,7 +323,8 @@ def _machine_defaults() -> dict[str, Any]:
     """A machine-wide install's config.toml (in its shared data folder): the
     defaults every user's own config.toml overrides. ``save_config`` never
     writes it; the install does."""
-    from wgsextract_cli.core.runtime import machine_install
+    # Not core.runtime: this runs on every start, even --version (#1506).
+    from wgsextract_cli.core.install_record import machine_install
 
     install = machine_install()
     return _settings_file(install.config_path) if install else {}

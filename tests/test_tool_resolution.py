@@ -23,6 +23,7 @@ from wgsextract_cli.core import (  # noqa: E402
     config,
     dependencies,
     execution_context,
+    install_record,
     pixi_tools,
     runtime,
 )
@@ -422,7 +423,8 @@ class TestSourceCheckout(unittest.TestCase):
     def _checkout_root_for(self, module_file: Path) -> Path | None:
         runtime.source_checkout_root.cache_clear()
         try:
-            with patch.object(runtime, "__file__", str(module_file)):
+            # source_checkout_root lives in install_record; runtime re-exports it.
+            with patch.object(install_record, "__file__", str(module_file)):
                 return runtime.source_checkout_root()
         finally:
             runtime.source_checkout_root.cache_clear()
