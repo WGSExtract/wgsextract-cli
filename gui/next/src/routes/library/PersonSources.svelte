@@ -2,6 +2,7 @@
   import { message } from "../../locale.ts";
   import { Info } from "@lucide/svelte";
   import Status from "../../components/Status.svelte";
+  import { formatPercent } from "../../coverage/model.ts";
   import type { Job } from "../../jobs/api.ts";
   import { bytes } from "../../jobs/format.ts";
   import { jobsText } from "../../jobs/text.ts";
@@ -13,10 +14,10 @@
   import TermLink from "../learn/TermLink.svelte";
   import FileActions from "./FileActions.svelte";
   import CompressedCopy from "./CompressedCopy.svelte";
-  import PersonQuality from "./PersonQuality.svelte";
   import {
     buildReference,
     copyIds,
+    coverageDepth,
     fileDepth,
     fileIssue,
     fileKind,
@@ -35,6 +36,7 @@
     openViewer,
     preferred,
     work,
+    showCoverage,
   }: {
     person: Person;
     files: GenomeFile[];
@@ -43,6 +45,7 @@
     openViewer?: OpenViewer;
     preferred?: GenomeFile;
     work?: Job;
+    showCoverage: (id: string) => void;
   } = $props();
   const callsOnly = $derived(
     files.some((file) => file.tag === "VCF" || file.tag === "gVCF") &&
@@ -105,7 +108,26 @@
         <div class="source-view"><ViewerButton entry={libraryViewerEntry(file, person.name)} open={openViewer} /></div>
       {/if}
       {#if alignment}
-        <PersonQuality {file} {person} />
+        <div class="source-metadata">
+          <span>{[buildReference(file), bytes(file.size_gb * 1e9)].filter(Boolean).join(" · ")}</span>
+          {#if !pending}
+            {@const depth = coverageDepth(file)}
+            {@const mapped = file.coverage?.mapped_pct}
+            <button
+              type="button"
+              class="source-coverage"
+              aria-controls="person-coverage"
+              onclick={() => showCoverage(file.id)}
+            >
+              {[
+                depth && message("next.coverage.sourceMean", { depth }),
+                mapped !== undefined && message("next.coverage.sourceMapped", { percent: formatPercent(mapped) }),
+              ]
+                .filter(Boolean)
+                .join(" · ") || message("next.coverage.sourceUnmeasured")}
+            </button>
+          {/if}
+        </div>
       {:else}
         <dl class="facts">
           <div>
@@ -228,6 +250,27 @@
     color: var(--c-primary);
     text-decoration: underline;
     font-size: 13px;
+  }
+  .source-metadata {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 4px 12px;
+    margin-block-start: 8px;
+    color: var(--c-text-2);
+    font-size: 13px;
+  }
+  .source-coverage {
+    padding: 0;
+    border: 0;
+    background: none;
+    color: var(--c-primary);
+    font: inherit;
+    text-align: start;
+    text-decoration: underline;
+    cursor: pointer;
+  }
+  .source-coverage:hover {
+    color: var(--c-primary-hover);
   }
   .facts {
     display: grid;

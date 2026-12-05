@@ -18,7 +18,9 @@
     alignment?: boolean;
   } = $props();
   const mean = $derived(
-    formatDepth(summary?.mean_depth ?? depth, summary ? summary.depth_method === "sampled_windows" : estimated)
+    summary?.mean_depth === undefined
+      ? formatDepth(depth, estimated)
+      : formatDepth(summary.mean_depth, summary.depth_method === "sampled_windows")
   );
   const mapped = $derived(summary?.mapped_pct === undefined ? undefined : formatPercent(summary.mapped_pct));
   const reads = $derived(
@@ -64,5 +66,6 @@
     font-weight: 650;
     font-variant-numeric: tabular-nums;
     overflow-wrap: anywhere;
+    text-wrap: balance;
   }
 </style>

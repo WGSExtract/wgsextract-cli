@@ -101,13 +101,14 @@ try {
 
   await go(`#person/${person.id}`);
   await page.getByRole("heading", { name: "Reginald", exact: true }).waitFor();
-  await page.getByRole("link", { name: "Detailed coverage", exact: true }).waitFor();
-  await page.getByText("Measured", { exact: true }).waitFor();
-  await page.getByText("Mean depth by chromosome.", { exact: false }).waitFor();
-  assert.equal(await page.getByText("With male sex evidence", { exact: false }).count(), 0);
+  const coverage = page.getByRole("region", { name: "Coverage", exact: true });
+  await coverage.getByRole("link", { name: "Detailed coverage", exact: true }).waitFor();
+  await coverage.getByText("Measured", { exact: true }).waitFor();
+  await coverage.getByText("Mean depth by chromosome.", { exact: false }).waitFor();
+  assert.equal(await coverage.getByText("With male sex evidence", { exact: false }).count(), 0);
   await shot("person-measured");
-  await page.locator("summary").filter({ hasText: "Chromosome coverage" }).click();
-  const table = page.getByRole("table", { name: "Chromosome coverage" });
+  await coverage.locator("summary").filter({ hasText: "Chromosome coverage" }).click();
+  const table = coverage.getByRole("table", { name: "Chromosome coverage" });
   await table.getByRole("rowheader", { name: "chr1", exact: true }).waitFor();
   assert.equal(await table.getByRole("rowheader", { name: "chrM", exact: true }).count(), 0);
   await shot("person-table");

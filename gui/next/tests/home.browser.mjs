@@ -2528,7 +2528,25 @@ test(
                 location: "/fixture/alice/original.bam",
                 size_bytes: 4096,
                 status: "ready",
-                depth: 30,
+                build: "GRCh38",
+                depth: 34.1,
+                coverage: {
+                  job_id: "original-coverage",
+                  scope: "whole_file",
+                  sampled: true,
+                  depth_method: "sampled_windows",
+                  mean_depth: 34.1,
+                  mapped_pct: 97.8,
+                  read_length: 150,
+                  paired: true,
+                  chromosomes: [
+                    ...Array.from({ length: 22 }, (_, i) => ({ name: `chr${i + 1}`, depth: 34 + ((i * 13) % 9) - 4 })),
+                    { name: "chrX", depth: 17 },
+                    { name: "chrY", depth: 16 },
+                    { name: "chrUn", depth: 1_000 },
+                    { name: "chrM", depth: 2_140 },
+                  ],
+                },
               },
               {
                 id: "aligned",
@@ -2560,6 +2578,45 @@ test(
       await page.getByRole("link", { name: "Ancestry and lineage", exact: true }).getAttribute("href"),
       "#ancestry/alice/aligned"
     );
+    const coverage = page.getByRole("region", { name: "Coverage", exact: true });
+    const file = coverage.getByLabel("Sequencing file");
+    const action = coverage.getByRole("link", { name: "Detailed coverage" });
+    await coverage.getByText("Run Detailed coverage to see depth by chromosome for this file.").waitFor();
+    assert.equal(await file.inputValue(), "aligned");
+    assert.equal(await action.getAttribute("href"), "#tools/coverage?person=alice&file=aligned");
+
+    await page.getByRole("button", { name: "≈ 34.1× mean depth · 97.8% mapped", exact: true }).press("Enter");
+    assert.equal(await file.inputValue(), "original");
+    assert.ok(await coverage.getByRole("heading").evaluate((h) => h === document.activeElement));
+    await coverage.getByText("Mitochondrial DNA (MT)").waitFor();
+    await coverage.getByRole("figure").getByText("≈ 2,140×", { exact: true }).waitFor();
+    await coverage.getByText("Paired · 2 × 150 bp", { exact: true }).waitFor();
+    assert.equal(await action.getAttribute("href"), "#tools/coverage?person=alice&file=original");
+    assert.equal(
+      await coverage.getByRole("link", { name: "View saved result" }).getAttribute("href"),
+      "#jobs/original-coverage"
+    );
+    const height = async (label) =>
+      (await coverage.getByRole("img", { name: label }).locator(".depth-bar").boundingBox())?.height ?? 0;
+    const autosome = await height("chr5: ≈ 37×");
+    const x = await height("chrX: ≈ 17×");
+    const y = await height("chrY: ≈ 16×");
+    const clipped = await height("chrUn: ≈ 1,000× (above chart scale)");
+    assert.ok(autosome > 25 && y > 10 && y < x && x < autosome * 0.6 && clipped > autosome);
+    const disclosure = coverage.locator("summary").filter({ hasText: "Chromosome coverage" });
+    await disclosure.click();
+    const table = coverage.getByRole("table", { name: "Chromosome coverage" });
+    await table.getByRole("row", { name: "chrUn ≈ 1,000×" }).waitFor();
+    await table.getByRole("row", { name: "chrM ≈ 2,140×" }).waitFor();
+    await disclosure.click();
+
+    await page.setViewportSize({ width: 900, height: 900 });
+    await assertMainFits(page);
+    const axis = coverage.getByRole("region", { name: "Nuclear chromosomes" });
+    assert.ok(await axis.evaluate((plot) => plot.scrollWidth <= plot.clientWidth));
+    await file.selectOption("aligned");
+    await coverage.getByText("Run Detailed coverage to see depth by chromosome for this file.").waitFor();
+    assert.equal(await coverage.getByRole("img", { name: "chrX: ≈ 17×" }).count(), 0);
   }
 );
 
