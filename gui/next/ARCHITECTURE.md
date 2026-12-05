@@ -183,11 +183,10 @@ not part of launch or setup.
 
 The existing Tauri installer includes `gui/app/dist`; `npm run build:next`
 builds into `gui/app/dist/next` for the same window and package. No second
-installer or runtime. In Classic, **Settings → Standard UI Options →
-Interface on next launch** persists `ui` in the existing desktop
-`settings.json` without interrupting setup or other work. Next Settings can
-switch back. `--ui next` or `--ui classic`
-overrides that setting only for the current desktop launch; for Tauri
+installer or runtime. Both sidebars can switch interfaces in the current
+window and save `ui` in the desktop `settings.json`. The **Interface** setting
+in either UI only changes the next launch. `--ui next` or `--ui classic`
+overrides the starting page, not explicit sidebar switches; for Tauri
 development use `npm --prefix gui/app run tauri:dev -- -- -- --ui next`
 (npm’s separator followed by Tauri’s runner and application separators).
 

@@ -294,6 +294,7 @@ export interface WebUIState {
     manifest: BundleManifest | null;
     uiPreference?: "classic" | "next" | undefined;
     savingUIPreference?: boolean;
+    uiSwitchError?: "busy" | "detach" | "save" | undefined;
     applicationName: string;
     applicationVersion: string;
     autoUpdate: boolean;

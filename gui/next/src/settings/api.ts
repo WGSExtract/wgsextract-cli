@@ -85,6 +85,16 @@ export async function desktop<T>(path: string, body: object = {}, signal?: Abort
   return (await post(path, body, signal, revision)).json() as Promise<T>;
 }
 
+let uiWrite = Promise.resolve();
+
+export function saveUIPreference(ui: DesktopSettings["ui"]) {
+  const write = uiWrite.then(async () => {
+    await desktop("ui-preference", { ui });
+  });
+  uiWrite = write.catch(() => {});
+  return write;
+}
+
 export async function pickFolder(title: string, defaultPath?: string) {
   const { cancelled, path } = await desktop<{ cancelled: boolean; path?: string }>("path/pick", {
     kind: "directory",

@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { existsSync } from "node:fs";
-import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { cp, mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { createServer } from "node:http";
 import { tmpdir } from "node:os";
 import path from "node:path";
@@ -55,7 +55,7 @@ async function isolatedRoot(t) {
     return root;
 }
 
-async function browserFixture(t, { cost = "unconstrained", cli = false, deferRenderedBindings = false, openBrowser, settingsActions = [], homeSections, extraPages = [] } = {}) {
+async function browserFixture(t, { cost = "unconstrained", cli = false, deferRenderedBindings = false, openBrowser, settingsActions = [], homeSections, extraPages = [], withNext = false } = {}) {
     t.mock.method(systemNetworkCost, "detect", async () => cost);
     const bundleRoot = await mkdtemp(path.join(tmpdir(), "net-consent-"));
     const renderedBindings = deferRenderedBindings ? Promise.withResolvers() : undefined;
@@ -101,9 +101,20 @@ async function browserFixture(t, { cost = "unconstrained", cli = false, deferRen
     const repoRoot = path.dirname(app);
     const load = (locale) => loadLocalizedBundle(locale, repoRoot, bundleRoot, bundleRoot);
     const loaded = await load();
+    let distRoot = path.join(app, "dist");
+    if (withNext) {
+        const compiled = distRoot;
+        distRoot = path.join(bundleRoot, "dist");
+        for (const dir of ["shared", "web/src/client"]) {
+            await cp(path.join(compiled, dir), path.join(distRoot, dir), { recursive: true });
+        }
+        await mkdir(path.join(distRoot, "next"));
+        await writeFile(path.join(distRoot, "next", "index.html"), '<meta name="gfc-api-token" content=""><h1>Next fixture</h1>');
+    }
     const handle = createRequestHandler({
         ...loaded, apiToken: "browser-consent-test", repoRoot, maxBodyBytes: 1048576,
-        distRoot: path.join(app, "dist"), webRoot: path.join(app, "web"), bundleRoot,
+        distRoot, webRoot: path.join(app, "web"), bundleRoot,
+        ...(withNext ? { uiOverride: "classic" } : {}),
         dynamicActions: new Map(), localizedBundleLoader: { load }, runProcess: withCliNetworkPolicy(manager.runProcess), openBrowser,
     });
     server.on("request", (request, response) => {
@@ -165,6 +176,30 @@ async function browserFixture(t, { cost = "unconstrained", cli = false, deferRen
 }
 
 const browserTestOptions = { timeout: 120_000 };
+
+test("#2009: Classic switches to Next even with the Classic launch override", browserTestOptions, async (t) => {
+    const fixture = await browserFixture(t, { withNext: true });
+    if (!fixture) return;
+    const { page } = fixture;
+    await page.getByRole("button", { name: "Not now" }).click();
+    const origin = new URL(page.url()).origin;
+    const switchUI = page.getByRole("button", { name: "Switch to new", exact: true });
+    await page.route("**/api/ui-preference", (route) => route.fulfill({ status: 500, json: {} }), { times: 1 });
+    await switchUI.click();
+    await page.getByText("The interface preference wasn’t saved.").waitFor();
+    assert.equal(page.url(), `${origin}/`);
+    await page.getByRole("button", { name: "Switch once", exact: true }).click();
+    await page.waitForURL(`${origin}/next/`);
+    assert.equal(JSON.parse(await readFile(appSettingsPath(), "utf8")).ui, undefined);
+
+    await page.goto(`${origin}/`);
+    const saved = page.waitForResponse((response) => response.url() === `${origin}/api/ui-preference` && response.ok());
+    await switchUI.click();
+    assert.deepEqual((await saved).request().postDataJSON(), { ui: "next" });
+    await page.waitForURL(`${origin}/next/`);
+    await page.getByRole("heading", { name: "Next fixture" }).waitFor();
+    assert.equal(JSON.parse(await readFile(appSettingsPath(), "utf8")).ui, "next");
+});
 
 async function holdFileStateResponse(page, exercise) {
     const release = Promise.withResolvers();

@@ -164,8 +164,14 @@
 "app.network.saveError" = "Die Netzwerkeinstellungen konnten nicht gespeichert werden. Versuchen Sie es erneut."  # i18n-source-hash:7eecfa8b
 "app.network.title" = "Netzwerk und Datenschutz"  # i18n-source-hash:ac0186fe
 "app.next.classic" = "Klassisch"  # i18n-source-hash:130cd7fe
-"app.next.interface" = "Oberfläche beim nächsten Start"  # i18n-source-hash:76db50b1
+"app.next.interface" = "Oberfläche"  # i18n-source-hash:7b4db7ef
 "app.next.preview" = "Neue Oberfläche (Vorschau)"  # i18n-source-hash:e6b4790a
+"app.next.switchBusy" = "Schließen Sie die Einrichtung ab oder warten Sie, bis die Aufträge gestartet sind, bevor Sie wechseln."  # i18n-source-hash:f7d09a77
+"app.next.switchDetachError" = "Ein Wechsel ohne Unterbrechung laufender Aufträge war nicht möglich. Versuchen Sie es erneut."  # i18n-source-hash:63622353
+"app.next.switchHelp" = "Laufende Aufträge werden fortgesetzt."  # i18n-source-hash:b81cbf84
+"app.next.switchNew" = "Zur neuen Oberfläche wechseln"  # i18n-source-hash:b8eb5f1d
+"app.next.switchOnce" = "Einmalig wechseln"  # i18n-source-hash:7cdcc396
+"app.next.switchSaveError" = "Die bevorzugte Oberfläche wurde nicht gespeichert."  # i18n-source-hash:95e49ed9
 "app.nextSettings.atomic" = "Ausgaben atomar schreiben"  # i18n-source-hash:3c35adbd
 "app.nextSettings.atomicHelp" = "Zuerst in temporäre Dateien schreiben und dann die fertigen Ergebnisse veröffentlichen."  # i18n-source-hash:66d8db69
 "app.nextSettings.changeFolder" = "%{folder} ändern?"  # i18n-source-hash:9dd8cfc1
@@ -3441,7 +3447,7 @@
 "next.settings.setupWorkspace" = "Wo Sie Ihre Bibliotheken und Einstellungen halten"  # i18n-source-hash:31899ada
 "next.settings.spaceFree" = "%{size} frei auf diesem Volume"  # i18n-source-hash:4a2aa253
 "next.settings.spaceUnknown" = "Freier Raum nicht verfügbar"  # i18n-source-hash:696f7d73
-"next.settings.startup" = "Oberfläche beim nächsten Start"  # i18n-source-hash:76db50b1
+"next.settings.startup" = "Oberfläche"  # i18n-source-hash:7b4db7ef
 "next.settings.stayOffline" = "Bleiben Sie offline"  # i18n-source-hash:0b6be233
 "next.settings.tempHelp" = "Halten Sie ein SSD, getrennt von Laboreingaben und Ausgabeordnern."  # i18n-source-hash:9973f329
 "next.settings.toolActions" = "Aktionen"  # i18n-source-hash:c3cd636a
@@ -3708,6 +3714,7 @@
 "next.shell.skipReport" = "Nicht hinzugefügt: Ein PDF-Bericht ist keine Genomdatei."  # i18n-source-hash:fdf88079
 "next.shell.state" = "Staat"  # i18n-source-hash:a7250206
 "next.shell.supportedFiles" = "Wählen Sie BAM, CRAM, FASTQ, VCF oder rohe DNA-Testdateien."  # i18n-source-hash:70881e96
+"next.shell.switchClassic" = "Zur klassischen Oberfläche wechseln"  # i18n-source-hash:baca24e4
 "next.shell.switchFailed" = "Konnte Ihre Schnittstellenwahl nicht speichern. Versuchen Sie es noch einmal."  # i18n-source-hash:68e56c4e
 "next.shell.theme" = "Farbschema"  # i18n-source-hash:eb1abcd7
 "next.shell.thenReviewFixes.with" = "Dann überprüfen Sie den Fix für %{file}"  # i18n-source-hash:8a5cf3c0

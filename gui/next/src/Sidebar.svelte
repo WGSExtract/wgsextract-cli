@@ -1,5 +1,6 @@
 <script lang="ts">
   import {
+    ArrowRightLeft,
     BookOpen,
     CircleArrowUp,
     Database,
@@ -21,6 +22,7 @@
   import { jobsText } from "./jobs/text.ts";
   import JobProgress from "./routes/library/JobProgress.svelte";
   import { fileIssue, personHref } from "./routes/library/model.ts";
+  import { desktopToken, saveUIPreference } from "./settings/api.ts";
   import { settingsText } from "./settings/strings.ts";
 
   let {
@@ -62,6 +64,23 @@
     updateVersion?: string;
     showAbout: () => void;
   } = $props();
+
+  const canSwitchUI = Boolean(desktopToken());
+  let switching = $state(false);
+  let switchError = $state(false);
+
+  async function switchUI() {
+    switching = true;
+    switchError = false;
+    try {
+      await saveUIPreference("classic");
+    } catch {
+      switching = false;
+      switchError = true;
+      return;
+    }
+    location.replace("/classic/");
+  }
 
   function reopen(event: MouseEvent & { currentTarget: HTMLAnchorElement }) {
     if (
@@ -164,16 +183,47 @@
     <a class="nav" href="#settings" aria-current={settings ? "page" : undefined}>
       <Settings size={17} aria-hidden="true" />{text.settings}
     </a>
+    {#if canSwitchUI}
+      <button
+        type="button"
+        class="nav rail-button"
+        title={message("app.next.switchHelp")}
+        disabled={switching}
+        onclick={switchUI}
+      >
+        <ArrowRightLeft size={17} aria-hidden="true" />{message("next.shell.switchClassic")}
+      </button>
+      {#if switchError}
+        <p class="rail-switch-error" role="alert">{message("app.next.switchSaveError")}</p>
+        <a class="nav" href="/classic/">{message("app.next.switchOnce")}</a>
+      {/if}
+    {/if}
   </div>
 </nav>
 
 <style>
-  .rail-update {
+  .rail-update,
+  .rail-button {
     width: 100%;
     border: 0;
     background: transparent;
-    color: var(--v2-side-strong);
+    color: inherit;
     text-align: start;
+    overflow-wrap: anywhere;
+  }
+  .rail-update {
+    color: var(--v2-side-strong);
+  }
+  .rail-button:hover:not(:disabled) {
+    background: var(--v2-side-hover);
+    color: var(--v2-side-strong);
+  }
+  .rail-button:disabled {
+    opacity: 0.65;
+  }
+  .rail-switch-error {
+    margin: 4px 8px;
+    font-size: 13px;
     overflow-wrap: anywhere;
   }
   .attention-count {

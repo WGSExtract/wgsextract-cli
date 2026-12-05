@@ -56,7 +56,7 @@ function testManifest() {
   };
 }
 
-async function withTestServer(t, overrides = {}, { fresh = false, onRequestSettled, detectedCost = "unconstrained" } = {}) {
+async function withTestServer(t, overrides = {}, { fresh = false, onRequestSettled, onRequestClosed, detectedCost = "unconstrained" } = {}) {
   t.mock.method(systemNetworkCost, "detect", async () => detectedCost);
   const tempRoot = await mkdtemp(path.join(tmpdir(), "wgsextract-gui-routes-"));
   for (const [key, value] of Object.entries(dataEnvironment(tempRoot))) {
@@ -114,11 +114,12 @@ async function withTestServer(t, overrides = {}, { fresh = false, onRequestSettl
   };
 
   const handle = createRequestHandler(context);
-  const server = createServer(onRequestSettled ? async (request, response) => {
+  const server = createServer(onRequestSettled || onRequestClosed ? async (request, response) => {
+    if (onRequestClosed) response.once("close", () => onRequestClosed(request.url));
     try {
       await handle(request, response);
     } finally {
-      onRequestSettled(request.url);
+      onRequestSettled?.(request.url);
     }
   } : handle);
   t.after(async () => {
@@ -1684,6 +1685,50 @@ test("#1970: an authenticated Stop reports cancellation in the open stream and s
   const { loadBundleState } = await import("../dist/web/src/server/bundle-state.js");
   const { jobHistory } = await loadBundleState(tempRoot);
   assert.deepEqual(jobHistory.map(({ title, kind }) => ({ title, kind })), [{ title: "Run", kind: "cancelled" }]);
+});
+
+test("#2009: only actions detached for the interface switch finish after the log closes", { timeout: 5_000 }, async (t) => {
+  const interrupted = Promise.withResolvers();
+  const detachedLogClosed = Promise.withResolvers();
+  const finish = Promise.withResolvers();
+  const ordinarySettled = Promise.withResolvers();
+  const saved = Promise.withResolvers();
+  const { baseURL, tempRoot } = await withTestServer(t, {
+    async runProcess(_executable, [name], { signal }) {
+      const stop = new Promise((_, reject) => signal.addEventListener("abort", () => {
+        if (name === "ordinary") interrupted.resolve();
+        reject(new Error("Process cancelled."));
+      }, { once: true }));
+      await Promise.race([stop, finish.promise]);
+      return { exitCode: 0, stdout: "", stderr: "" };
+    },
+  }, {
+    onRequestClosed(url) {
+      if (url === "/api/run/stream?run=switching") detachedLogClosed.resolve();
+    },
+    onRequestSettled(url) {
+      if (url === "/api/run/stream?run=ordinary") ordinarySettled.resolve();
+      if (url === "/api/run/stream?run=switching") saved.resolve();
+    },
+  });
+  const start = (runID) => apiFetch(baseURL, `/api/run/stream?run=${runID}`, {
+    body: { runID, action: { pageID: "main", sectionID: "run", actionID: "run" }, context: {
+      ...runContext, fieldValues: { sample: runID },
+    } },
+  });
+  const [ordinary, switching] = await Promise.all([start("ordinary"), start("switching")]);
+  const body = { runIDs: ["switching"] };
+  assert.equal((await apiFetch(baseURL, "/api/run/detach", { body, headers: { "x-gfc-token": "" } })).status, 401);
+  const detach = await apiFetch(baseURL, "/api/run/detach", { body });
+  assert.equal(detach.status, 200);
+  await ordinary.body.cancel();
+  await switching.body.cancel();
+  await Promise.all([interrupted.promise, detachedLogClosed.promise]);
+  finish.resolve();
+  const { loadBundleState } = await import("../dist/web/src/server/bundle-state.js");
+  await Promise.all([ordinarySettled.promise, saved.promise]);
+  const { jobHistory } = await loadBundleState(tempRoot);
+  assert.equal(jobHistory.filter((job) => job.kind === "success").length, 1);
 });
 
 test("a declared result document is read from stdout, and only its files can be opened", async (t) => {

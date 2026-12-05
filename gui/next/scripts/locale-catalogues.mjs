@@ -7,6 +7,9 @@ const sharedKeys = new Set([
   "app.colorTheme.system",
   "app.colorTheme.light",
   "app.colorTheme.dark",
+  "app.next.switchHelp",
+  "app.next.switchOnce",
+  "app.next.switchSaveError",
   "language.setting.label",
   "language.setting.systemDefault",
 ]);
