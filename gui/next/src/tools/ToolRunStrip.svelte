@@ -11,9 +11,24 @@
   import { lookupJob, type ToolJob } from "./api.ts";
   import { readerHref } from "./catalog.ts";
 
-  let { id, op, output, api, again, edit, person, file }: {
-    id: string; op: string; output: string; api: JobsApi; again: () => void; edit: () => void;
-    person?: Person; file?: GenomeFile;
+  let {
+    id,
+    op,
+    output,
+    api,
+    again,
+    edit,
+    person,
+    file,
+  }: {
+    id: string;
+    op: string;
+    output: string;
+    api: JobsApi;
+    again: () => void;
+    edit: () => void;
+    person?: Person;
+    file?: GenomeFile;
   } = $props();
   const scope = new AbortController();
   let current = $state<ToolJob>();
@@ -36,14 +51,22 @@
   const stopped = $derived(current?.status === "cancelled");
   const interrupted = $derived(current?.status === "interrupted");
   const savedSeconds = $derived(current?.result?.provenance?.elapsed_s);
-  const finishedTime = $derived(current?.finished && timeRunning ? timeRunning
-    : typeof savedSeconds === "number" && Number.isFinite(savedSeconds) && savedSeconds >= 0 ? duration(savedSeconds) : undefined);
+  const finishedTime = $derived(
+    current?.finished && timeRunning
+      ? timeRunning
+      : typeof savedSeconds === "number" && Number.isFinite(savedSeconds) && savedSeconds >= 0
+        ? duration(savedSeconds)
+        : undefined
+  );
   async function load() {
     clearTimeout(timer);
     try {
       const result = await lookupJob(id, scope.signal);
       if (scope.signal.aborted) return;
-      if (result.id !== id || result.op !== op) { unavailable = true; return; }
+      if (result.id !== id || result.op !== op) {
+        unavailable = true;
+        return;
+      }
       current = result;
       unavailable = false;
       if (["queued", "running", "cancelling"].includes(result.status)) timer = setTimeout(load, 1200);
@@ -57,8 +80,14 @@
 
   onMount(() => {
     void load();
-    const clock = setInterval(() => { now = Date.now(); }, 1000);
-    return () => { scope.abort(); clearTimeout(timer); clearInterval(clock); };
+    const clock = setInterval(() => {
+      now = Date.now();
+    }, 1000);
+    return () => {
+      scope.abort();
+      clearTimeout(timer);
+      clearInterval(clock);
+    };
   });
 
   async function stop() {
@@ -85,23 +114,43 @@
       <strong>Reading job status…</strong>
       <span>{output}</span>
     {:else if active}
-      <strong>{stopping || current.cancel_requested || current.status === "cancelling" ? "Stopping…" : running ? "Running" : "Queued"}</strong>
+      <strong>
+        {stopping || current.cancel_requested || current.status === "cancelling"
+          ? "Stopping…"
+          : running
+            ? "Running"
+            : "Queued"}
+      </strong>
       <span>{output}</span>
     {:else if current.status === "succeeded"}
       <strong><Status tone="ready">Done</Status></strong>
       {#if historic}<span>{historic}</span>
-      {:else if typeof yCall === "string"}<YHaplogroup value={yCall} note={forceNote} metrics={current.result?.metrics} />
+      {:else if typeof yCall === "string"}<YHaplogroup
+          value={yCall}
+          note={forceNote}
+          metrics={current.result?.metrics}
+        />
       {:else}<span>{summaryOutput}</span>{#if forceNote}<small>{forceNote}</small>{/if}{/if}
     {:else}
-      <strong><Status tone={stopped ? "neutral" : "failed"}>{stopped ? "Stopped" : interrupted ? "Interrupted" : "Failed"}</Status></strong>
+      <strong>
+        <Status tone={stopped ? "neutral" : "failed"}>
+          {stopped ? "Stopped" : interrupted ? "Interrupted" : "Failed"}
+        </Status>
+      </strong>
       <span>{shortReason || (stopped ? "The job was stopped." : "Open the log for details.")}</span>
     {/if}
   </div>
   {#if !unavailable && active}
     {#if timeRunning}<span>{` · ${timeRunning} elapsed`}</span>{/if}
     {#if running}
-      <progress aria-label={current?.progress?.fraction_scope === "step" ? "Current step progress" : "Job progress"} max="1" value={measured}></progress>
-      {#if measured !== undefined}<span>{percent(measured)}{current?.progress?.fraction_scope === "step" ? " of current step" : ""}</span>{/if}
+      <progress
+        aria-label={current?.progress?.fraction_scope === "step" ? "Current step progress" : "Job progress"}
+        max="1"
+        value={measured}
+      ></progress>
+      {#if measured !== undefined}<span>
+          {percent(measured)}{current?.progress?.fraction_scope === "step" ? " of current step" : ""}
+        </span>{/if}
     {/if}
   {:else if !unavailable && current?.status === "succeeded" && finishedTime}
     <span>{` · ${finishedTime}`}</span>
@@ -110,16 +159,33 @@
 </div>
 <div class="actions">
   {#if unavailable || !current || active}
-    {#if active}<button class="ui-button" type="button" disabled={unavailable || stopping || !!current?.cancel_requested}
-      onclick={() => confirm.showModal()}>Stop…</button>{/if}
+    {#if active}<button
+        class="ui-button"
+        type="button"
+        disabled={unavailable || stopping || !!current?.cancel_requested}
+        onclick={() => confirm.showModal()}
+      >
+        Stop…
+      </button>{/if}
     <a class="ui-button" href={jobHref(id)}>View job</a>
   {:else if current.status === "succeeded"}
     <button class="ui-button" type="button" onclick={edit}>Edit inputs</button>
     <button class="ui-button" type="button" onclick={again}>Run again</button>
-    <a class="ui-button" data-kind="primary" href={readerHref(op, id) ?? jobHref(id)}>{historic ? "View anyway" : "View result"}</a>
+    <a class="ui-button" data-kind="primary" href={readerHref(op, id) ?? jobHref(id)}>
+      {historic ? "View anyway" : "View result"}
+    </a>
   {:else}
     <button class="ui-button" type="button" onclick={edit}>Edit inputs</button>
-    <button class="ui-button" type="button" onclick={() => { showLog = !showLog; }} aria-expanded={showLog}>{showLog ? "Hide log" : "View log"}</button>
+    <button
+      class="ui-button"
+      type="button"
+      onclick={() => {
+        showLog = !showLog;
+      }}
+      aria-expanded={showLog}
+    >
+      {showLog ? "Hide log" : "View log"}
+    </button>
   {/if}
 </div>
 {#if showLog}<div class="log"><JobLog {id} {api} initiallyOpen /></div>{/if}
@@ -133,12 +199,38 @@
 </dialog>
 
 <style>
-  .summary { flex: 1 1 210px; overflow-wrap: anywhere; min-width: 0; }
-  .state { display: inline; }
-  .state strong, .stop-error { display: block; }
-  .summary span { color: var(--c-text-3); font-size: 13px; }
-  .summary progress { display: block; width: min(230px, 100%); margin: 4px 0; }
-  .actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
-  .log { flex-basis: 100%; min-width: 0; }
-  dialog h3 { margin: 0; }
+  .summary {
+    flex: 1 1 210px;
+    overflow-wrap: anywhere;
+    min-width: 0;
+  }
+  .state {
+    display: inline;
+  }
+  .state strong,
+  .stop-error {
+    display: block;
+  }
+  .summary span {
+    color: var(--c-text-3);
+    font-size: 13px;
+  }
+  .summary progress {
+    display: block;
+    width: min(230px, 100%);
+    margin: 4px 0;
+  }
+  .actions {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 8px;
+  }
+  .log {
+    flex-basis: 100%;
+    min-width: 0;
+  }
+  dialog h3 {
+    margin: 0;
+  }
 </style>

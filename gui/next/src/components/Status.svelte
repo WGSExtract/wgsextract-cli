@@ -1,8 +1,12 @@
 <script lang="ts">
   import type { Snippet } from "svelte";
 
-  let { tone = "neutral", children }: {
-    tone?: "ready" | "being_made" | "needs_fix" | "failed" | "neutral"; children: Snippet;
+  let {
+    tone = "neutral",
+    children,
+  }: {
+    tone?: "ready" | "being_made" | "needs_fix" | "failed" | "neutral";
+    children: Snippet;
   } = $props();
 </script>
 

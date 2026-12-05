@@ -37,7 +37,9 @@ export function submitConversion(op: string, params: ConversionParameters, id: s
 export function conversionJobParams(op: string, params: ConversionParameters, id: string) {
   const outdir = runFolder(params.outdir ?? outputParent(params.input), id);
   return {
-    ...params, outdir, ...(op === "bam/unalign" ? { se: childPath(outdir, "unpaired.fastq.gz") } : {}),
+    ...params,
+    outdir,
+    ...(op === "bam/unalign" ? { se: childPath(outdir, "unpaired.fastq.gz") } : {}),
   };
 }
 
@@ -45,7 +47,10 @@ export async function readConversionStatus(id: string, signal: AbortSignal): Pro
   return (await readJob(id, signal)).status;
 }
 
-export async function readJob(id: string, signal: AbortSignal): Promise<Record<string, unknown> & { id: string; status: JobStatus }> {
+export async function readJob(
+  id: string,
+  signal: AbortSignal
+): Promise<Record<string, unknown> & { id: string; status: JobStatus }> {
   const value = await request(`/v1/jobs/${encodeURIComponent(id)}`, {
     signal: AbortSignal.any([signal, AbortSignal.timeout(10_000)]),
   });
@@ -56,8 +61,10 @@ export async function readJob(id: string, signal: AbortSignal): Promise<Record<s
 }
 
 export function watchConversion(
-  id: string, update: (status: JobStatus, snapshot: Awaited<ReturnType<typeof readJob>>) => void,
-  fail: (missing: boolean) => void, retryTemporary = false,
+  id: string,
+  update: (status: JobStatus, snapshot: Awaited<ReturnType<typeof readJob>>) => void,
+  fail: (missing: boolean) => void,
+  retryTemporary = false
 ) {
   const controller = new AbortController();
   let timer: ReturnType<typeof setTimeout>;
@@ -66,26 +73,42 @@ export function watchConversion(
       const snapshot = await readJob(id, controller.signal);
       if (controller.signal.aborted) return;
       update(snapshot.status, snapshot);
-      if (isActive(snapshot.status)) timer = setTimeout(() => { void check(); }, 2_000);
+      if (isActive(snapshot.status))
+        timer = setTimeout(() => {
+          void check();
+        }, 2_000);
     } catch (error) {
       if (controller.signal.aborted) return;
       const missing = error instanceof RequestError && error.status === 404;
       fail(missing);
-      if (retryTemporary && !missing) timer = setTimeout(() => { void check(); }, 5_000);
+      if (retryTemporary && !missing)
+        timer = setTimeout(() => {
+          void check();
+        }, 5_000);
     }
   }
   void check();
-  return () => { controller.abort(); clearTimeout(timer); };
+  return () => {
+    controller.abort();
+    clearTimeout(timer);
+  };
 }
 
 export function statusText(status?: JobStatus) {
   switch (status) {
-    case "queued": return "Queued";
-    case "running": return "Running";
-    case "succeeded": return "Finished";
-    case "failed": return "Failed";
-    case "cancelled": return "Cancelled";
-    case "interrupted": return "Interrupted";
-    default: return "Submitted";
+    case "queued":
+      return "Queued";
+    case "running":
+      return "Running";
+    case "succeeded":
+      return "Finished";
+    case "failed":
+      return "Failed";
+    case "cancelled":
+      return "Cancelled";
+    case "interrupted":
+      return "Interrupted";
+    default:
+      return "Submitted";
   }
 }

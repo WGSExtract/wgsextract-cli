@@ -5,8 +5,20 @@
   import JobIdentity from "./JobIdentity.svelte";
   import { jobsText as text } from "./text.ts";
 
-  let { job, person, title, locked, stale, stop }: {
-    job: Job; person?: string; title: string; locked: boolean; stale: boolean; stop: () => void;
+  let {
+    job,
+    person,
+    title,
+    locked,
+    stale,
+    stop,
+  }: {
+    job: Job;
+    person?: string;
+    title: string;
+    locked: boolean;
+    stale: boolean;
+    stop: () => void;
   } = $props();
   const queueReasons = new Map([
     ["analysis_slot", "Waiting for an analysis slot."],
@@ -23,7 +35,8 @@
     <p class="job-muted">{queueReasons.get(queue?.reason ?? "") ?? text.queueReasonUnknown}</p>
     <p class="job-muted">
       {numberReported(queue?.position, 1) && Number.isInteger(queue.position)
-        ? text.queuePosition(queue.position) : text.queuePositionUnknown}
+        ? text.queuePosition(queue.position)
+        : text.queuePositionUnknown}
       · {numberReported(queue?.eta_s) ? text.queueEta(duration(queue.eta_s)) : text.queueEtaUnknown}
     </p>
   </div>
@@ -33,7 +46,13 @@
 </article>
 
 <style>
-  article { flex-wrap: wrap; }
-  .sheet-row-main { flex-basis: 12rem; }
-  p { margin: 0; }
+  article {
+    flex-wrap: wrap;
+  }
+  .sheet-row-main {
+    flex-basis: 12rem;
+  }
+  p {
+    margin: 0;
+  }
 </style>

@@ -3,8 +3,17 @@
   import { changeVisibility, LibraryError, removePerson, savePerson, type LibraryAction } from "./library-edit.ts";
   import { text } from "./strings.ts";
 
-  let { action, version, cancel, reload, saved }: {
-    action: LibraryAction; version: string; cancel: () => void; reload: () => void;
+  let {
+    action,
+    version,
+    cancel,
+    reload,
+    saved,
+  }: {
+    action: LibraryAction;
+    version: string;
+    cancel: () => void;
+    reload: () => void;
     saved: (message: string, options?: { removed?: boolean; undo?: { fileId: string; version: string } }) => void;
   } = $props();
   const scope = new AbortController();
@@ -17,9 +26,15 @@
   let saving = $state(false);
   let stale = $state(false);
   let error = $state("");
-  const title = $derived(action.kind === "person"
-    ? removing ? text.removePersonTitle : action.person.name
-    : action.listed ? text.restoreFileTitle : text.unlistFileTitle);
+  const title = $derived(
+    action.kind === "person"
+      ? removing
+        ? text.removePersonTitle
+        : action.person.name
+      : action.listed
+        ? text.restoreFileTitle
+        : text.unlistFileTitle
+  );
 
   onMount(() => {
     if (action.kind === "person") {
@@ -68,12 +83,21 @@
       if (scope.signal.aborted) return;
       stale = reason instanceof LibraryError && reason.code === "library_changed";
       error = stale ? text.libraryChanged : text.libraryEditFailed;
-    } finally { saving = false; }
+    } finally {
+      saving = false;
+    }
   }
 </script>
 
-<dialog bind:this={dialog} class="library-dialog" aria-labelledby="library-dialog-title"
-  oncancel={(event) => { event.preventDefault(); if (!saving) dismiss(); }}>
+<dialog
+  bind:this={dialog}
+  class="library-dialog"
+  aria-labelledby="library-dialog-title"
+  oncancel={(event) => {
+    event.preventDefault();
+    if (!saving) dismiss();
+  }}
+>
   <form onsubmit={submit} aria-busy={saving}>
     <header>
       <h2 tabindex="-1" bind:this={confirmTitle} id="library-dialog-title">{title}</h2>
@@ -84,7 +108,9 @@
           <p>{text.removePersonHelp(action.person.name)}</p>
         {:else}
           <label>{text.name}<input bind:value={name} maxlength="120" required disabled={saving || stale} /></label>
-          <label>{text.relationship}<input bind:value={relationship} maxlength="60" disabled={saving || stale} /></label>
+          <label>
+            {text.relationship}<input bind:value={relationship} maxlength="60" disabled={saving || stale} />
+          </label>
           <label>{text.note}<input bind:value={note} maxlength="500" disabled={saving || stale} /></label>
           <p>{text.personEditHelp}</p>
         {/if}
@@ -97,17 +123,38 @@
     </div>
     <footer>
       {#if action.kind === "person" && !removing && !stale}
-        <button type="button" class="quiet danger push-start" disabled={saving} onclick={confirmRemove}>{text.removePersonFlow}</button>
+        <button type="button" class="quiet danger push-start" disabled={saving} onclick={confirmRemove}>
+          {text.removePersonFlow}
+        </button>
       {/if}
       <button type="button" class="quiet" disabled={saving} onclick={dismiss}>{text.cancel}</button>
       {#if stale}
-        <button type="button" class="primary" onclick={() => { dialog.close(); reload(); }}>{text.refreshLibrary}</button>
+        <button
+          type="button"
+          class="primary"
+          onclick={() => {
+            dialog.close();
+            reload();
+          }}
+        >
+          {text.refreshLibrary}
+        </button>
       {:else}
-        <button class="primary" class:danger-action={removing || (action.kind === "file" && !action.listed)}
-          type="submit" disabled={saving || (action.kind === "person" && !removing && !name.trim())}>
-          {saving ? text.saving : action.kind === "file"
-            ? action.listed ? text.restoreFile : text.unlistFile
-            : removing ? text.removePerson : text.done}
+        <button
+          class="primary"
+          class:danger-action={removing || (action.kind === "file" && !action.listed)}
+          type="submit"
+          disabled={saving || (action.kind === "person" && !removing && !name.trim())}
+        >
+          {saving
+            ? text.saving
+            : action.kind === "file"
+              ? action.listed
+                ? text.restoreFile
+                : text.unlistFile
+              : removing
+                ? text.removePerson
+                : text.done}
         </button>
       {/if}
     </footer>

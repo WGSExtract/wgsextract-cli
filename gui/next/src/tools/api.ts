@@ -69,20 +69,27 @@ async function request<T>(path: string, signal?: AbortSignal, body?: unknown, id
   if (id) headers.set("X-WGSE-Job-ID", id);
   const response = await desktopFetch(`/v1/${path}`, {
     method: body === undefined ? "GET" : "POST",
-    headers, signal, body: body === undefined ? undefined : JSON.stringify(body),
+    headers,
+    signal,
+    body: body === undefined ? undefined : JSON.stringify(body),
   });
   if (!response.ok) {
     const details: { error?: { code?: string; message?: string } } = await response.json().catch(() => ({}));
-    throw new ApiError(response.status, details.error?.code ?? "request_failed", details.error?.message ?? "Could not reach the operation.");
+    throw new ApiError(
+      response.status,
+      details.error?.code ?? "request_failed",
+      details.error?.message ?? "Could not reach the operation."
+    );
   }
-  return await response.json() as T;
+  return (await response.json()) as T;
 }
 
 const opPath = (op: string) => `ops/${op.split("/").map(encodeURIComponent).join("/")}`;
 export const readOperations = (signal: AbortSignal) => request<{ ops: Operation[] }>("ops", signal);
 export const describe = (op: string, signal: AbortSignal) => request<Description>(opPath(op), signal);
 export const system = (signal: AbortSignal) => request<Capabilities>("system", signal);
-export const estimate = (op: string, params: Params, signal: AbortSignal) => request<Estimate>("estimate", signal, { op, params });
+export const estimate = (op: string, params: Params, signal: AbortSignal) =>
+  request<Estimate>("estimate", signal, { op, params });
 export const start = (op: string, params: Params, id: string, signal?: AbortSignal) =>
   request<{ id: string }>(opPath(op), signal, params, id);
 export const startAnalysisBatch = (op: string, jobs: { id: string; params: Params }[], signal: AbortSignal) =>
@@ -98,7 +105,8 @@ export interface ToolJob {
   progress?: Progress;
   error?: { message?: string } | null;
   result?: {
-    details?: Record<string, unknown>; metrics?: Record<string, unknown>;
+    details?: Record<string, unknown>;
+    metrics?: Record<string, unknown>;
     provenance?: { elapsed_s?: number; params?: Record<string, unknown> };
   } | null;
 }
@@ -107,8 +115,13 @@ export const lookupJob = (id: string, signal?: AbortSignal) =>
 
 export type PickerEntry = BrowseEntry & { absolute: string };
 export const browsePicker = (location: Location | undefined, signal: AbortSignal) => {
-  const query = new URLSearchParams(location ? { root: location.root, path: location.path, picker: "1" } : { picker: "1" });
-  return request<Omit<FolderListing, "entries"> & { entries: PickerEntry[]; folder?: string }>(`browse?${query}`, signal);
+  const query = new URLSearchParams(
+    location ? { root: location.root, path: location.path, picker: "1" } : { picker: "1" }
+  );
+  return request<Omit<FolderListing, "entries"> & { entries: PickerEntry[]; folder?: string }>(
+    `browse?${query}`,
+    signal
+  );
 };
 
 export const readArtifact = <T>(id: string, kind: "report" | "variants", query: URLSearchParams, signal: AbortSignal) =>

@@ -24,8 +24,11 @@ export function usePreflight(getOp: () => string, getParams: () => Parameters | 
     const controller = new AbortController();
     result = { key: currentKey, state: "checking" };
     const timer = setTimeout(() => {
-      void estimate(op, { ...params, network: "off" },
-        AbortSignal.any([controller.signal, AbortSignal.timeout(15_000)]))
+      void estimate(
+        op,
+        { ...params, network: "off" },
+        AbortSignal.any([controller.signal, AbortSignal.timeout(15_000)])
+      )
         .then((response) => {
           if (typeof response?.ready !== "boolean" || !Array.isArray(response.diagnostics)) {
             throw new Error("Missing preflight");
@@ -34,17 +37,27 @@ export function usePreflight(getOp: () => string, getParams: () => Parameters | 
         })
         .catch((error: unknown) => {
           if (controller.signal.aborted) return;
-          result = error instanceof ApiError && error.status >= 400 && error.status < 500
-            ? { key: currentKey, state: "rejected", message: error.message }
-            : { key: currentKey, state: "unavailable" };
+          result =
+            error instanceof ApiError && error.status >= 400 && error.status < 500
+              ? { key: currentKey, state: "rejected", message: error.message }
+              : { key: currentKey, state: "unavailable" };
         });
     }, 250);
-    return () => { clearTimeout(timer); controller.abort(); };
+    return () => {
+      clearTimeout(timer);
+      controller.abort();
+    };
   });
   return {
-    get current() { return result?.key === key ? result : undefined; },
-    get ready() { return result?.key === key && result.state === "checked" && result.estimate.ready; },
-    recheck() { revision += 1; },
+    get current() {
+      return result?.key === key ? result : undefined;
+    },
+    get ready() {
+      return result?.key === key && result.state === "checked" && result.estimate.ready;
+    },
+    recheck() {
+      revision += 1;
+    },
   };
 }
 
@@ -56,9 +69,13 @@ export function estimatedBytes(value: unknown) {
 
 export function estimatedTime(value: GuidedEstimate["wall_time_class"]) {
   switch (value) {
-    case "under_hour": return "Under an hour";
-    case "one_to_four_hours": return "1–4 hours";
-    case "over_four_hours": return "Over 4 hours";
-    default: return "Unknown";
+    case "under_hour":
+      return "Under an hour";
+    case "one_to_four_hours":
+      return "1–4 hours";
+    case "over_four_hours":
+      return "Over 4 hours";
+    default:
+      return "Unknown";
   }
 }

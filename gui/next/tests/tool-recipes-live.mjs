@@ -8,8 +8,14 @@ import { sourceRule } from "../src/tools/multi-sources.ts";
 
 const caveat = /\b(?:can change|restrict(?:s|ed|ing)?|also writ(?:e|es|ing)|overrid(?:e|es|ing)|deprecated|ignored)\b/i;
 const cliHelp = /--[a-z]|\x60\x60|\bNone\s/i;
-const extraScoreFile = { label: [/score cutoff.*extra variant file/i], help: [/also write/i, /at or above/i, /separate file/i] };
-const extraGvcf = { label: [/matching sites/i], help: [/also write a gvcf/i, /reference evidence/i, /variant vcf stays unchanged/i] };
+const extraScoreFile = {
+  label: [/score cutoff.*extra variant file/i],
+  help: [/also write/i, /at or above/i, /separate file/i],
+};
+const extraGvcf = {
+  label: [/matching sites/i],
+  help: [/also write a gvcf/i, /reference evidence/i, /variant vcf stays unchanged/i],
+};
 const outputSample = { label: [/output read.group sample/i], help: [/output read group/i, /sample name/i] };
 const buildOverride = { label: [/build override/i], help: [/use the detected build/i] };
 const panelRegion = { help: [/panel/i, /restricts/i] };
@@ -19,7 +25,10 @@ const requiredCopy = {
   "bam/to-ubam.sample": outputSample,
   "bam/unalign.se": { label: [/unpaired/i, /file name/i], help: [/output file/i, /without a mate/i] },
   "extract/unmapped.fastq": { label: [/also write fastq/i], help: [/also write/i, /singletons/i] },
-  "extract/ydna-bam.poz": { label: [/restrict.*bundled y marker/i], help: [/only y reads/i, /combbed/i, /mcdonald/i, /poznik/i] },
+  "extract/ydna-bam.poz": {
+    label: [/restrict.*bundled y marker/i],
+    help: [/only y reads/i, /combbed/i, /mcdonald/i, /poznik/i],
+  },
   "info/gene.export": { help: [/also write/i, /tsv/i, /filter/i] },
   "lineage/y-haplogroup.build": buildOverride,
   "lineage/y-str.build": buildOverride,
@@ -38,7 +47,13 @@ const requiredCopy = {
   "vcf/callability.exons": { label: [/exon model tsv path/i], help: [/override the bundled exon model/i] },
   "vcf/clair3.model": { help: [/same basecaller/i, /overrides the configured model/i] },
   "vcf/clair3.reference_evidence": extraGvcf,
-  "vcf/deepvariant.model_type": { help: [/detects ont reads and ultima flow data/i, /otherwise uses wgs/i, /pacbio hifi or exome \(wes\) explicitly for hifi\/ccs reads or exomes/i] },
+  "vcf/deepvariant.model_type": {
+    help: [
+      /detects ont reads and ultima flow data/i,
+      /otherwise uses wgs/i,
+      /pacbio hifi or exome \(wes\) explicitly for hifi\/ccs reads or exomes/i,
+    ],
+  },
   "vcf/deepvariant.reference_evidence": extraGvcf,
   "vcf/filter.region": panelRegion,
   "vcf/gatk.reference_evidence": extraGvcf,
@@ -47,7 +62,10 @@ const requiredCopy = {
   "vcf/gnomad.max_af": { label: [/rare-variant file/i], help: [/also write/i, /annotated vcf keeps all calls/i] },
   "vcf/pharmcat.alignment": { help: [/same sample/i, /replaces any companion gvcf/i] },
   "vcf/phase.haplotag": { label: [/also export/i], help: [/separate bam or cram/i, /phase-block tags/i] },
-  "vcf/impute.vcf_input": { label: [/genotype vcf/i], help: [/genotype-only vcf/i, /instead of an aligned bam or cram/i] },
+  "vcf/impute.vcf_input": {
+    label: [/genotype vcf/i],
+    help: [/genotype-only vcf/i, /instead of an aligned bam or cram/i],
+  },
   "vcf/phase.vcf_input": { help: [/together with the aligned reads/i] },
   "vcf/phylop.min_score": extraScoreFile,
   "vcf/revel.min_score": extraScoreFile,
@@ -110,11 +128,17 @@ async function desktopSchemas(url) {
 }
 
 test("every Tools recipe uses the CLI’s schema, field types and accepted choices", async () => {
-  const formats = recipeFor("microarray", "microarray")?.rows.find((row) => typeof row !== "string" && row.name === "formats");
-  const { operations, tokens } = JSON.parse(execFileSync(process.argv[2] ?? "python3", ["-c", cli], {
-    cwd: new URL("../../../", import.meta.url), encoding: "utf8", maxBuffer: 8 * 1024 * 1024,
-    input: JSON.stringify(typeof formats === "object" ? formats.choices.map(({ value }) => value) : []),
-  }));
+  const formats = recipeFor("microarray", "microarray")?.rows.find(
+    (row) => typeof row !== "string" && row.name === "formats"
+  );
+  const { operations, tokens } = JSON.parse(
+    execFileSync(process.argv[2] ?? "python3", ["-c", cli], {
+      cwd: new URL("../../../", import.meta.url),
+      encoding: "utf8",
+      maxBuffer: 8 * 1024 * 1024,
+      input: JSON.stringify(typeof formats === "object" ? formats.choices.map(({ value }) => value) : []),
+    })
+  );
   const describe = process.argv[3] ? await desktopSchemas(process.argv[3]) : (op) => operations[op];
   const expectedCopy = new Set(Object.keys(requiredCopy));
   for (const { slug, ops } of catalog) {
@@ -141,8 +165,11 @@ test("every Tools recipe uses the CLI’s schema, field types and accepted choic
       for (const { name, schema, presentation, advanced } of resolveRows(params, recipe, op)) {
         const key = `${op}.${name}`;
         const description = `${schema.description ?? ""} ${schema["x-ui-help"] ?? ""}`;
-        const contract = Object.hasOwn(requiredCopy, key) ? requiredCopy[key]
-          : name === "vcf_input" && /\boverrides input\b/i.test(description) ? variantInputOverride : undefined;
+        const contract = Object.hasOwn(requiredCopy, key)
+          ? requiredCopy[key]
+          : name === "vcf_input" && /\boverrides input\b/i.test(description)
+            ? variantInputOverride
+            : undefined;
         if (presentation?.label && caveat.test(description))
           assert.ok(contract, `${key} needs a copy contract for its schema caveat`);
         if (contract) {
@@ -162,7 +189,10 @@ test("every Tools recipe uses the CLI’s schema, field types and accepted choic
           assert.ok(schema.enum?.length, `${key} needs an enum for its segments`);
         }
         const allowed = schema.enum ?? schema.items?.enum ?? tokens[key];
-        const choices = [...(presentation.choices ?? []), ...(presentation.finalExport ? [presentation.finalExport] : [])];
+        const choices = [
+          ...(presentation.choices ?? []),
+          ...(presentation.finalExport ? [presentation.finalExport] : []),
+        ];
         for (const choice of choices) assert.ok(allowed?.includes(choice.value), `${key}: ${choice.value} unavailable`);
       }
     }

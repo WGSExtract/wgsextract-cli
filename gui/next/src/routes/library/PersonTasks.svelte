@@ -1,5 +1,18 @@
 <script lang="ts">
-  import { ArrowRightLeft, ChevronRight, Dna, Gauge, GitFork, Globe, HeartPulse, ListFilter, Pill, SlidersHorizontal, Table2, Workflow } from "@lucide/svelte";
+  import {
+    ArrowRightLeft,
+    ChevronRight,
+    Dna,
+    Gauge,
+    GitFork,
+    Globe,
+    HeartPulse,
+    ListFilter,
+    Pill,
+    SlidersHorizontal,
+    Table2,
+    Workflow,
+  } from "@lucide/svelte";
   import type { Job } from "../../jobs/api.ts";
   import { jobHref } from "../../jobs/format.ts";
   import type { GenomeFile, Person } from "../../library.ts";
@@ -7,25 +20,41 @@
   import { text } from "../../strings.ts";
   import { canMakeDna, derivedFiles, fileIssue, guidedFileHref, toolFileHref } from "./model.ts";
 
-  let { person, inventory, sources, jobs, transition, preferred }: {
-    person: Person; inventory: GenomeFile[]; sources: GenomeFile[]; jobs: ReadonlyMap<string, Job>; transition?: Job; preferred?: GenomeFile;
+  let {
+    person,
+    inventory,
+    sources,
+    jobs,
+    transition,
+    preferred,
+  }: {
+    person: Person;
+    inventory: GenomeFile[];
+    sources: GenomeFile[];
+    jobs: ReadonlyMap<string, Job>;
+    transition?: Job;
+    preferred?: GenomeFile;
   } = $props();
   const alignments = $derived(sources.filter((file) => file.tag === "BAM" || file.tag === "CRAM"));
   const alignmentInputs = $derived(preferred ? [preferred] : alignments);
   const coverageInputs = $derived(alignmentInputs.filter(({ depth }) => depth == null));
-  const blockedAlignment = $derived(!alignments.length && person.files.some((file) =>
-    (file.tag === "BAM" || file.tag === "CRAM") && fileIssue(file)));
+  const blockedAlignment = $derived(
+    !alignments.length && person.files.some((file) => (file.tag === "BAM" || file.tag === "CRAM") && fileIssue(file))
+  );
   const calls = $derived(sources.filter((file) => file.tag === "VCF" || file.tag === "gVCF"));
   const reads = $derived(person.files.filter((file) => file.tag === "FASTQ"));
-  const exports = $derived(derivedFiles(person, inventory).map((file) => file.job ? jobs.get(file.job) : undefined)
-    .find((job) => job?.op === "microarray" && job.status === "succeeded"));
+  const exports = $derived(
+    derivedFiles(person, inventory)
+      .map((file) => (file.job ? jobs.get(file.job) : undefined))
+      .find((job) => job?.op === "microarray" && job.status === "succeeded")
+  );
   const callsOnly = $derived(calls.length > 0 && !alignments.length);
   const id = $derived(encodeURIComponent(person.id));
   const yBlocked = $derived(yDnaEligibility("lineage/y-haplogroup", alignmentInputs[0] ?? calls[0]).blocked);
 </script>
 
 {#snippet item(href: string, label: string, note: string, Icon: typeof Table2)}
-  <a href={href} class="sheet-row" aria-label={label}>
+  <a {href} class="sheet-row" aria-label={label}>
     <Icon size={16} aria-hidden="true" />
     <span><strong>{label}</strong><small>{note}</small></span>
     <ChevronRight size={14} aria-hidden="true" />
@@ -40,42 +69,107 @@
 {/snippet}
 
 <aside class="person-section">
-  <div class="person-section-head"><h2>{callsOnly ? "Do with this VCF" : reads.length && !sources.length && !blockedAlignment ? "What you can do" : text.doWithGenome}</h2></div>
+  <div class="person-section-head">
+    <h2>
+      {callsOnly
+        ? "Do with this VCF"
+        : reads.length && !sources.length && !blockedAlignment
+          ? "What you can do"
+          : text.doWithGenome}
+    </h2>
+  </div>
   <div class="sheet sheet-rows person-options">
     {#if exports}
       {@render item(jobHref(exports.id), text.dnaReady, text.dnaTest, Table2)}
     {/if}
     {#if sources.some(canMakeDna)}
-      {@render item(`#dna-test/${id}`, exports ? "Make another export" : text.dnaTest,
-        transition ? "Use a currently available file" : "Make formats for DNA-testing services", Table2)}
+      {@render item(
+        `#dna-test/${id}`,
+        exports ? "Make another export" : text.dnaTest,
+        transition ? "Use a currently available file" : "Make formats for DNA-testing services",
+        Table2
+      )}
     {/if}
     {#if alignments.length}
-      {@render item(guidedFileHref("convert", person.id, alignmentInputs.length === 1 ? alignmentInputs[0].id : undefined),
-        "Convert", "Make a BAM, CRAM or FASTQ", ArrowRightLeft)}
-      {@render item(toolFileHref("call-variants", person, alignmentInputs), "Call variants", "Make a VCF of where the genome differs", ListFilter)}
+      {@render item(
+        guidedFileHref("convert", person.id, alignmentInputs.length === 1 ? alignmentInputs[0].id : undefined),
+        "Convert",
+        "Make a BAM, CRAM or FASTQ",
+        ArrowRightLeft
+      )}
+      {@render item(
+        toolFileHref("call-variants", person, alignmentInputs),
+        "Call variants",
+        "Make a VCF of where the genome differs",
+        ListFilter
+      )}
       {#if coverageInputs.length}
-        {@render item(toolFileHref("coverage-sample", person, coverageInputs), text.estimateDepth, "Sample depth across the alignment", Gauge)}
+        {@render item(
+          toolFileHref("coverage-sample", person, coverageInputs),
+          text.estimateDepth,
+          "Sample depth across the alignment",
+          Gauge
+        )}
       {/if}
       {#if !transition}
-        {@render item(toolFileHref("realign", person, alignmentInputs), "Realign to another reference", "Align reads against a different reference", Workflow)}
+        {@render item(
+          toolFileHref("realign", person, alignmentInputs),
+          "Realign to another reference",
+          "Align reads against a different reference",
+          Workflow
+        )}
       {/if}
     {/if}
     {#if reads.length}
-      {@render item(toolFileHref("align", person, reads), text.alignJob, "Map the reads to a reference genome", Workflow)}
+      {@render item(
+        toolFileHref("align", person, reads),
+        text.alignJob,
+        "Map the reads to a reference genome",
+        Workflow
+      )}
     {/if}
     {#if sources.length}
-      {@render item(guidedFileHref("ancestry", person.id, sources.length === 1 ? sources[0].id : undefined),
-        text.ancestry, yBlocked ? "mtDNA lineage and reference populations" : "Lineage and reference populations", Globe)}
+      {@render item(
+        guidedFileHref("ancestry", person.id, sources.length === 1 ? sources[0].id : undefined),
+        text.ancestry,
+        yBlocked ? "mtDNA lineage and reference populations" : "Lineage and reference populations",
+        Globe
+      )}
       {#if yBlocked && (alignments.length || calls.length)}
         {@render afterFix("Y-DNA unavailable", yBlocked, Dna)}
-        {@render item(toolFileHref("mt-haplogroup", person, [...alignmentInputs, ...calls]), "Find mtDNA haplogroup", "Use mitochondrial DNA instead", Dna)}
+        {@render item(
+          toolFileHref("mt-haplogroup", person, [...alignmentInputs, ...calls]),
+          "Find mtDNA haplogroup",
+          "Use mitochondrial DNA instead",
+          Dna
+        )}
       {/if}
     {/if}
     {#if callsOnly}
-      {@render item(toolFileHref("clinvar", person, calls), "Health-related variants", "Annotate calls against local ClinVar data", HeartPulse)}
-      {@render item(toolFileHref("pharmacogenomics", person, calls), "Medicines and genes", "Open the pharmacogenomics tool", Pill)}
-      {@render item(toolFileHref("variant-table", person, calls), "Variant table", "Review the calls in a table", Table2)}
-      {@render item(toolFileHref("relatedness", person, calls), "Compare with family", "Start a relatedness comparison", GitFork)}
+      {@render item(
+        toolFileHref("clinvar", person, calls),
+        "Health-related variants",
+        "Annotate calls against local ClinVar data",
+        HeartPulse
+      )}
+      {@render item(
+        toolFileHref("pharmacogenomics", person, calls),
+        "Medicines and genes",
+        "Open the pharmacogenomics tool",
+        Pill
+      )}
+      {@render item(
+        toolFileHref("variant-table", person, calls),
+        "Variant table",
+        "Review the calls in a table",
+        Table2
+      )}
+      {@render item(
+        toolFileHref("relatedness", person, calls),
+        "Compare with family",
+        "Start a relatedness comparison",
+        GitFork
+      )}
     {/if}
     {@render item("#tools", text.allTools, "Quality checks, annotation, extracts", SlidersHorizontal)}
     {#if transition && !exports}
@@ -91,10 +185,33 @@
 </aside>
 
 <style>
-  .person-options .sheet-row { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; align-items: start; gap: 8px 14px; text-decoration: none; font-size: 13px; }
-  .person-options a:hover { background: var(--c-surface-2); }
-  .person-options a > :last-child { align-self: center; }
-  .person-options small { display: block; font-size: 13px; color: var(--c-text-2); margin-block-start: 2px; }
-  .task-after { margin: 0; padding: 6px 12px; background: var(--c-surface-2); font-size: 12px; }
-  .waiting-task { color: var(--c-text-2); }
+  .person-options .sheet-row {
+    display: grid;
+    grid-template-columns: auto minmax(0, 1fr) auto;
+    align-items: start;
+    gap: 8px 14px;
+    text-decoration: none;
+    font-size: 13px;
+  }
+  .person-options a:hover {
+    background: var(--c-surface-2);
+  }
+  .person-options a > :last-child {
+    align-self: center;
+  }
+  .person-options small {
+    display: block;
+    font-size: 13px;
+    color: var(--c-text-2);
+    margin-block-start: 2px;
+  }
+  .task-after {
+    margin: 0;
+    padding: 6px 12px;
+    background: var(--c-surface-2);
+    font-size: 12px;
+  }
+  .waiting-task {
+    color: var(--c-text-2);
+  }
 </style>

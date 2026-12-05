@@ -6,7 +6,7 @@ import { startPreview } from "./preview.mjs";
 
 async function stopsAnswering(url) {
   for (let attempt = 0; attempt < 100; attempt++) {
-    if (!await fetch(`${url}/v1/library`).catch(() => null)) return true;
+    if (!(await fetch(`${url}/v1/library`).catch(() => null))) return true;
     await new Promise((resolve) => setTimeout(resolve, 100));
   }
   return false;
@@ -23,11 +23,19 @@ test("a preview stops as soon as its test aborts (#2011)", { timeout: 30_000 }, 
 
 test("a preview stops when its test runner is killed (#2011)", { timeout: 30_000 }, async () => {
   const helper = new URL("./preview.mjs", import.meta.url).href;
-  const runner = spawn(process.execPath, ["--input-type=module", "-e", `
+  const runner = spawn(
+    process.execPath,
+    [
+      "--input-type=module",
+      "-e",
+      `
     import { startPreview } from ${JSON.stringify(helper)};
     console.log(await startPreview({ signal: new AbortController().signal, after() {} }));
     setInterval(() => {}, 1000);
-  `], { stdio: ["ignore", "pipe", "inherit"] });
+  `,
+    ],
+    { stdio: ["ignore", "pipe", "inherit"] }
+  );
   const [chunk] = await once(runner.stdout, "data");
   runner.kill("SIGKILL");
   assert.equal(await stopsAnswering(chunk.toString().trim()), true);

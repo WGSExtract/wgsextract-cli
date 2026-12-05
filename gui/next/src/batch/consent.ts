@@ -9,9 +9,16 @@ export function downloadDisclosure(transfers: DownloadConsent[]) {
   const unknown = transfers.filter(({ downloadBytes }) => downloadBytes == null).length;
   const total = unknown ? (size ? t.total(bytes(size), t.unknownSizeCount(unknown)) : t.sizeUnknown) : bytes(size);
   return [
-    t.download(transfers.map(({ files, origins, folders }) =>
-      `${t.downloadPart(files.join(", "), origins.join(", "))} → ${folders.join(", ")}`).join("; ")),
-    `${referenceText.transferSize}: ${total}.`, referenceText.transferCost,
+    t.download(
+      transfers
+        .map(
+          ({ files, origins, folders }) =>
+            `${t.downloadPart(files.join(", "), origins.join(", "))} → ${folders.join(", ")}`
+        )
+        .join("; ")
+    ),
+    `${referenceText.transferSize}: ${total}.`,
+    referenceText.transferCost,
     ...(transfers.some(({ mode }) => mode === "low") ? [jobsText.downloadLow] : []),
   ].join(" ");
 }

@@ -3,7 +3,14 @@
   import SectionHeading from "./SectionHeading.svelte";
   import { exampleDisclosures, type ExampleDisclosures } from "./routes.ts";
 
-  let { id, title, note, disclosure, children, actions }: {
+  let {
+    id,
+    title,
+    note,
+    disclosure,
+    children,
+    actions,
+  }: {
     id: string;
     title: string;
     note: string;
@@ -39,9 +46,16 @@
     cursor: pointer;
     font-weight: 600;
   }
-  details :global(dl) { margin: 8px 0 0; max-width: 62ch; }
-  details :global(dt) { font-weight: 650; }
-  details :global(dd) { margin: 2px 0 0; }
+  details :global(dl) {
+    margin: 8px 0 0;
+    max-width: 62ch;
+  }
+  details :global(dt) {
+    font-weight: 650;
+  }
+  details :global(dd) {
+    margin: 2px 0 0;
+  }
   details :global(dd + dt) {
     border-block-start: 1px solid var(--c-border);
     margin-block-start: 8px;

@@ -7,7 +7,7 @@
 </script>
 
 <small role="status">
-  Output: <strong>{estimatedBytes(estimate?.output_bytes)}</strong> ·
-  Temporary space: <strong>{estimatedBytes(estimate?.temp_bytes)}</strong> ·
-  Time: <strong>{estimatedTime(estimate?.wall_time_class)}</strong>
+  Output: <strong>{estimatedBytes(estimate?.output_bytes)}</strong> · Temporary space:
+  <strong>{estimatedBytes(estimate?.temp_bytes)}</strong>
+  · Time: <strong>{estimatedTime(estimate?.wall_time_class)}</strong>
 </small>

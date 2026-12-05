@@ -28,9 +28,16 @@ const speed = Number(values["mock-speed"]);
 if (!Number.isInteger(port) || port < 1 || port > 65535) throw new Error("Invalid --port");
 if (!Number.isFinite(speed) || speed < 0) throw new Error("Invalid --mock-speed");
 const guideOps = new Set([
-  "/v1/ops/microarray", "/v1/ops/qc/ancestry", "/v1/ops/lineage/y-haplogroup", "/v1/ops/lineage/mt-haplogroup",
-  "/v1/ops/bam/to-cram", "/v1/ops/bam/to-bam", "/v1/ops/bam/sort",
-  "/v1/ops/bam/unalign", "/v1/ops/bam/to-ubam", "/v1/ops/extract/bam-subset",
+  "/v1/ops/microarray",
+  "/v1/ops/qc/ancestry",
+  "/v1/ops/lineage/y-haplogroup",
+  "/v1/ops/lineage/mt-haplogroup",
+  "/v1/ops/bam/to-cram",
+  "/v1/ops/bam/to-bam",
+  "/v1/ops/bam/sort",
+  "/v1/ops/bam/unalign",
+  "/v1/ops/bam/to-ubam",
+  "/v1/ops/extract/bam-subset",
 ]);
 if (!["mock", "real"].includes(values.api)) throw new Error("--api must be mock or real");
 for (const option of ["mock-guided", "mock-tool-jobs"]) {
@@ -42,8 +49,7 @@ const real = values.api === "real" ? await connectRealApi(values, root) : null;
 if (!real && (values["server-json"] || values["review-password-file"])) {
   throw new Error("Discovery and review credentials require --api real");
 }
-if (values["library-edits"] &&
-    (!real || !["127.0.0.1", "::1"].includes(values.host))) {
+if (values["library-edits"] && (!real || !["127.0.0.1", "::1"].includes(values.host))) {
   throw new Error("--library-edits requires a loopback real preview");
 }
 
@@ -51,7 +57,8 @@ let mock;
 let target = real?.target;
 if (!target) {
   ({ server: mock } = createMockServer({
-    speed, formatResponse: formatToolResponse,
+    speed,
+    formatResponse: formatToolResponse,
     prepareOperation: values["mock-guided"] ? guidedAncestryBody : undefined,
   }));
   mock.listen(0, "127.0.0.1");
@@ -71,42 +78,58 @@ try {
       __WGSE_REAL_PREVIEW__: JSON.stringify(real !== null),
       __WGSE_MOCK_GUIDED__: JSON.stringify(values["mock-guided"] === true),
     },
-    plugins: [{
-      name: "next-preview-api",
-      configureServer(server) {
-        server.middlewares.use((request, response, next) => {
-          if (real && !real.authorize(request, response)) return;
-          if (!request.url?.startsWith("/v1/")) return next();
-          const route = request.url.split("?")[0];
-          const ops = /^\/v1\/ops(?:\/[a-z0-9-]+(?:\/[a-z0-9-]+)*)?$/;
-          const testJob = values["mock-tool-jobs"] && request.method === "POST" && route !== "/v1/ops" && ops.test(route);
-          const knownRead = request.method === "GET" &&
-            (request.url === "/v1/library" || /^\/v1\/(?:disks|jobs(?:\/[A-Za-z0-9-]+(?:\/(?:events|log))?)?)$/.test(route) ||
-              (!real && (ops.test(route) || route === "/v1/system")));
-          const mockEstimate = !real && request.method === "POST" && route === "/v1/estimate";
-          const guidedOperation = guideOps.has(route);
-          const guided = values["mock-guided"] && request.headers.host === `127.0.0.1:${port}` && (
-            (request.method === "GET" && guidedOperation)
-            || (request.method === "POST" && guidedOperation
-              && request.headers.origin === `http://127.0.0.1:${port}` && request.headers["content-type"] === "application/json")
-          );
-          const mutation = /^\/v1\/library\/(?:register|suggest|people\/[a-f0-9]{32}(?:[a-f0-9]{32})?(?:\/remove)?|files\/[a-f0-9]{64}\/visibility)$/.test(request.url);
-          const libraryWrite = (
-            (request.method === "POST" && mutation &&
-              request.headers["content-type"] === "application/json") ||
-            (request.method === "DELETE" && route === "/v1/library/suggest")
-          ) && request.headers.origin === `http://${request.headers.host}`;
-          const editing = values["library-edits"] && (
-            (request.method === "GET" && (route === "/v1/browse" || request.url === "/v1/library?include_unlisted=1")) ||
-            libraryWrite
-          );
-          if ((knownRead || editing || guided || mockEstimate || testJob) && !request.headers.authorization &&
-              !request.headers.cookie && !request.headers["x-gfc-token"]) return next();
-          response.writeHead(404);
-          response.end();
-        });
+    plugins: [
+      {
+        name: "next-preview-api",
+        configureServer(server) {
+          server.middlewares.use((request, response, next) => {
+            if (real && !real.authorize(request, response)) return;
+            if (!request.url?.startsWith("/v1/")) return next();
+            const route = request.url.split("?")[0];
+            const ops = /^\/v1\/ops(?:\/[a-z0-9-]+(?:\/[a-z0-9-]+)*)?$/;
+            const testJob =
+              values["mock-tool-jobs"] && request.method === "POST" && route !== "/v1/ops" && ops.test(route);
+            const knownRead =
+              request.method === "GET" &&
+              (request.url === "/v1/library" ||
+                /^\/v1\/(?:disks|jobs(?:\/[A-Za-z0-9-]+(?:\/(?:events|log))?)?)$/.test(route) ||
+                (!real && (ops.test(route) || route === "/v1/system")));
+            const mockEstimate = !real && request.method === "POST" && route === "/v1/estimate";
+            const guidedOperation = guideOps.has(route);
+            const guided =
+              values["mock-guided"] &&
+              request.headers.host === `127.0.0.1:${port}` &&
+              ((request.method === "GET" && guidedOperation) ||
+                (request.method === "POST" &&
+                  guidedOperation &&
+                  request.headers.origin === `http://127.0.0.1:${port}` &&
+                  request.headers["content-type"] === "application/json"));
+            const mutation =
+              /^\/v1\/library\/(?:register|suggest|people\/[a-f0-9]{32}(?:[a-f0-9]{32})?(?:\/remove)?|files\/[a-f0-9]{64}\/visibility)$/.test(
+                request.url
+              );
+            const libraryWrite =
+              ((request.method === "POST" && mutation && request.headers["content-type"] === "application/json") ||
+                (request.method === "DELETE" && route === "/v1/library/suggest")) &&
+              request.headers.origin === `http://${request.headers.host}`;
+            const editing =
+              values["library-edits"] &&
+              ((request.method === "GET" &&
+                (route === "/v1/browse" || request.url === "/v1/library?include_unlisted=1")) ||
+                libraryWrite);
+            if (
+              (knownRead || editing || guided || mockEstimate || testJob) &&
+              !request.headers.authorization &&
+              !request.headers.cookie &&
+              !request.headers["x-gfc-token"]
+            )
+              return next();
+            response.writeHead(404);
+            response.end();
+          });
+        },
       },
-    }],
+    ],
     server: {
       host: values.host,
       port,

@@ -11,10 +11,11 @@ export const yDnaOperations = new Set(["lineage/y-haplogroup", "lineage/y-str", 
 
 export function sampleSex(person: Person): SexEvidence | undefined {
   if (person.sex_evidence) return person.sex_evidence;
-  const facts = person.files.flatMap(({ sex_evidence }) => sex_evidence ? [sex_evidence] : []);
+  const facts = person.files.flatMap(({ sex_evidence }) => (sex_evidence ? [sex_evidence] : []));
   const declared = facts.filter((fact) => fact.declared);
-  const credited = declared.length ? declared : facts.filter((fact) =>
-    fact.value !== "Unknown" && ["medium", "high"].includes(fact.confidence));
+  const credited = declared.length
+    ? declared
+    : facts.filter((fact) => fact.value !== "Unknown" && ["medium", "high"].includes(fact.confidence));
   if (new Set(credited.map((fact) => fact.value)).size > 1) {
     return { value: "Unknown", method: "files disagree about sample sex", confidence: "low", declared: false };
   }
@@ -22,8 +23,13 @@ export function sampleSex(person: Person): SexEvidence | undefined {
 }
 
 export function sexSource(fact?: SexEvidence) {
-  return fact?.declared ? "declared" : fact?.value === "Unknown" ? fact.method
-    : fact ? `from ${fact.method}` : "no evidence reported";
+  return fact?.declared
+    ? "declared"
+    : fact?.value === "Unknown"
+      ? fact.method
+      : fact
+        ? `from ${fact.method}`
+        : "no evidence reported";
 }
 
 export function yDnaUnavailable(fact?: SexEvidence) {
@@ -36,8 +42,14 @@ function noYChromosome(fact?: SexEvidence) {
   return `No Y chromosome detected (female, ${sexSource(fact)})`;
 }
 
-export function yDnaEligibility(op: string, file?: GenomeFile, force = false): {
-  blocked?: string; warning?: string; unknown?: boolean;
+export function yDnaEligibility(
+  op: string,
+  file?: GenomeFile,
+  force = false
+): {
+  blocked?: string;
+  warning?: string;
+  unknown?: boolean;
 } {
   if (!yDnaOperations.has(op)) return {};
   const fact = file?.y_sex_evidence ?? file?.sex_evidence;
@@ -61,7 +73,8 @@ export function yResultForceNote(job?: YResultJob) {
 
 export function historicYResultNotice(job: YResultJob, person?: Person, file?: GenomeFile) {
   if (job.op !== "lineage/y-haplogroup") return;
-  if (person && job.result?.metrics?.vcf_multisample === true) return "Not attributed to this person: the source contains multiple samples.";
+  if (person && job.result?.metrics?.vcf_multisample === true)
+    return "Not attributed to this person: the source contains multiple samples.";
   if (yResultForceNote(job)) return;
   const source = file?.y_sex_evidence ?? file?.sex_evidence;
   if (source?.value === "Male" && (source.declared || ["medium", "high"].includes(source.confidence))) return;

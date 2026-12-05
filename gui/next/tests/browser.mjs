@@ -10,16 +10,18 @@ export function useWebKit() {
 
 export async function assertMainFits(page) {
   const { scrollWidth, clientWidth } = await page.getByRole("main").evaluate((main) => ({
-    scrollWidth: main.scrollWidth, clientWidth: main.clientWidth,
+    scrollWidth: main.scrollWidth,
+    clientWidth: main.clientWidth,
   }));
   assert.ok(scrollWidth <= clientWidth, `Main scrolls horizontally: ${scrollWidth}px of content in ${clientWidth}px`);
 }
 
 export async function launchBrowser(t) {
   const systemChromium = "/usr/bin/chromium";
-  const executablePath = engine === chromium && !existsSync(chromium.executablePath()) && existsSync(systemChromium)
-    ? systemChromium
-    : undefined;
+  const executablePath =
+    engine === chromium && !existsSync(chromium.executablePath()) && existsSync(systemChromium)
+      ? systemChromium
+      : undefined;
   const browser = await engine.launch({ executablePath });
   t.after(() => browser.close());
   return browser;

@@ -2,11 +2,25 @@
   import type { Step } from "./details.ts";
   import { percent } from "./format.ts";
 
-  let { steps, title, activeStep, value, showTrack = true }: {
-    steps: readonly Step[]; title: string; activeStep?: string; value?: number; showTrack?: boolean;
+  let {
+    steps,
+    title,
+    activeStep,
+    value,
+    showTrack = true,
+  }: {
+    steps: readonly Step[];
+    title: string;
+    activeStep?: string;
+    value?: number;
+    showTrack?: boolean;
   } = $props();
   const labels = {
-    planned: "Planned", running: "Started", skipped: "Skipped", succeeded: "Done", failed: "Failed",
+    planned: "Planned",
+    running: "Started",
+    skipped: "Skipped",
+    succeeded: "Done",
+    failed: "Failed",
   };
   const stepLabels = new Map([
     ["align", "Align reads"],
@@ -21,7 +35,8 @@
     <li data-status={step.status}>
       <span class="step-label">
         <strong>{stepLabels.get(step.name) ?? step.name}</strong> <span>· {labels[step.status]}</span>
-        {#if step.name === activeStep && value !== undefined} · {percent(value)}{/if}
+        {#if step.name === activeStep && value !== undefined}
+          · {percent(value)}{/if}
       </span>
       {#if step.name === activeStep && value !== undefined}
         <progress aria-label={`Progress for ${stepLabels.get(step.name) ?? step.name}`} max="1" {value}></progress>
@@ -46,7 +61,10 @@
     font-size: var(--fs-xs);
     min-width: 0;
   }
-  .step-label { display: block; min-height: 1.45em; }
+  .step-label {
+    display: block;
+    min-height: 1.45em;
+  }
   .step-track {
     display: block;
     height: 5px;
@@ -54,6 +72,10 @@
     border-radius: var(--r-pill);
     background: var(--c-surface-3);
   }
-  li:is([data-status="succeeded"], [data-status="skipped"]) .step-track { background: var(--c-text-2); }
-  li[data-status="failed"] .step-track { background: var(--c-danger); }
+  li:is([data-status="succeeded"], [data-status="skipped"]) .step-track {
+    background: var(--c-text-2);
+  }
+  li[data-status="failed"] .step-track {
+    background: var(--c-danger);
+  }
 </style>

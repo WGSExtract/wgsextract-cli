@@ -10,10 +10,26 @@
   import { fileIssue, needsReferenceDownload, referenceHref, referenceIssue } from "./model.ts";
   import { possibleSources } from "./repair-plan.ts";
 
-  let { files, canEdit, close, submitted, unlist, failure, owner, reserved, checked }: {
-    files: GenomeFile[]; canEdit: boolean; close: () => void; submitted: (id: string) => void;
-    unlist?: (file: GenomeFile) => void; failure: (file: GenomeFile) => string | undefined; owner: (id: string) => string | undefined;
-    reserved: (id: string) => boolean; checked: () => void;
+  let {
+    files,
+    canEdit,
+    close,
+    submitted,
+    unlist,
+    failure,
+    owner,
+    reserved,
+    checked,
+  }: {
+    files: GenomeFile[];
+    canEdit: boolean;
+    close: () => void;
+    submitted: (id: string) => void;
+    unlist?: (file: GenomeFile) => void;
+    failure: (file: GenomeFile) => string | undefined;
+    owner: (id: string) => string | undefined;
+    reserved: (id: string) => boolean;
+    checked: () => void;
   } = $props();
   let dialog: HTMLDialogElement;
   let hide: GenomeFile | undefined;
@@ -26,12 +42,21 @@
     for (const { id, location } of pending) {
       if (signal.aborted || !location) break;
       try {
-        const report = await estimate("vcf/index", { input: location }, AbortSignal.any([signal, AbortSignal.timeout(45_000)]));
-        const problem = report.diagnostics.find(({ code }) => code === "variant_truncated" || code === "variant_eof_missing");
+        const report = await estimate(
+          "vcf/index",
+          { input: location },
+          AbortSignal.any([signal, AbortSignal.timeout(45_000)])
+        );
+        const problem = report.diagnostics.find(
+          ({ code }) => code === "variant_truncated" || code === "variant_eof_missing"
+        );
         if (problem) diagnoses.set(id, problem.message);
       } catch {
-        if (!signal.aborted) diagnoses.set(id, "The detailed check couldn't finish. The missing end marker still prevents indexing.");
-      } finally { checking.delete(id); }
+        if (!signal.aborted)
+          diagnoses.set(id, "The detailed check couldn't finish. The missing end marker still prevents indexing.");
+      } finally {
+        checking.delete(id);
+      }
     }
     if (pending.length && !signal.aborted) checked();
   }
@@ -44,7 +69,15 @@
   });
 </script>
 
-<dialog class="library-dialog" bind:this={dialog} aria-labelledby="fix-title" onclose={() => { close(); if (hide) unlist?.(hide); }}>
+<dialog
+  class="library-dialog"
+  bind:this={dialog}
+  aria-labelledby="fix-title"
+  onclose={() => {
+    close();
+    if (hide) unlist?.(hide);
+  }}
+>
   <header><h2 id="fix-title">{text.reviewFix}</h2></header>
   <div class="library-dialog-body">
     <ul class="fix-list">
@@ -52,7 +85,12 @@
         {@const sources = possibleSources(file, owner(file.id))}
         <li>
           <strong class="filename">{file.name}</strong>
-          <p>{diagnoses.get(file.id) ?? file.readiness?.variant_problem ?? file.readiness?.index_blocker ?? fileIssue(file)}</p>
+          <p>
+            {diagnoses.get(file.id) ??
+              file.readiness?.variant_problem ??
+              file.readiness?.index_blocker ??
+              fileIssue(file)}
+          </p>
           {#if checking.has(file.id)}<p role="status">Checking the last record locally…</p>{/if}
           {#if failure(file)}<p>{failure(file)}</p>{/if}
           {#if reserved(file.id)}<p>An earlier index submission is still being checked. See Batch results.</p>{/if}
@@ -60,23 +98,46 @@
             <p>{sources}</p>
           {/if}
           {#if unlist && (sources || file.readiness?.variant_problem)}
-            <button type="button" class="ui-button" onclick={() => { hide = file; dialog.close(); }}>Hide from Library</button>
+            <button
+              type="button"
+              class="ui-button"
+              onclick={() => {
+                hide = file;
+                dialog.close();
+              }}
+            >
+              Hide from Library
+            </button>
           {/if}
           {#if referenceIssue(file) && file.ref}
             <p>{text.referenceNeeded(file.ref)} {text.referenceAvailability}</p>
             {#if needsReferenceDownload(file)}
-              <p>{file.readiness?.reference_download_bytes ? text.downloadSize(bytes(file.readiness.reference_download_bytes)) : text.downloadSizeUnknown}</p>
+              <p>
+                {file.readiness?.reference_download_bytes
+                  ? text.downloadSize(bytes(file.readiness.reference_download_bytes))
+                  : text.downloadSizeUnknown}
+              </p>
             {/if}
             {#if !canEdit || reserved(file.id) || !file.readiness?.repairs?.some(({ op }) => op === "ref/index" || op === "ref/library")}
-              <a class="quiet next-action" href={referenceHref(file.ref)} onclick={() => dialog.close()}>{text.references}</a>
+              <a class="quiet next-action" href={referenceHref(file.ref)} onclick={() => dialog.close()}>
+                {text.references}
+              </a>
             {/if}
           {/if}
           {#if canEdit && !reserved(file.id)}
-            {#each file.readiness?.repairs?.filter(({ op, params }) => op === "bam/sort" || op === "ref/index" ||
-              op === "ref/library" || (op === "vcf/bgzf" && !params.new_copy)) ?? [] as repair (repair.op)}
+            {#each file.readiness?.repairs?.filter(({ op, params }) => op === "bam/sort" || op === "ref/index" || op === "ref/library" || (op === "vcf/bgzf" && !params.new_copy)) ?? [] as repair (repair.op)}
               {@const action = repairTarget({ repair }, "")}
               {#if action}
-                <a class="quiet next-action" href={action.href} onclick={() => { action.remember?.(); dialog.close(); }}>{action.label}</a>
+                <a
+                  class="quiet next-action"
+                  href={action.href}
+                  onclick={() => {
+                    action.remember?.();
+                    dialog.close();
+                  }}
+                >
+                  {action.label}
+                </a>
               {/if}
             {/each}
             {#if (file.readiness?.index === "missing" || file.readiness?.quick_compress) && !file.readiness.variant_problem && !file.readiness.index_blocker && !file.readiness.repairs?.some(({ op }) => op === "bam/sort")}
@@ -91,7 +152,17 @@
 </dialog>
 
 <style>
-  .fix-list { list-style: none; margin: 0; padding: 0; }
-  li + li { border-top: 1px solid var(--c-border); padding-top: 12px; margin-top: 12px; }
-  p { margin: 4px 0 8px; }
+  .fix-list {
+    list-style: none;
+    margin: 0;
+    padding: 0;
+  }
+  li + li {
+    border-top: 1px solid var(--c-border);
+    padding-top: 12px;
+    margin-top: 12px;
+  }
+  p {
+    margin: 4px 0 8px;
+  }
 </style>

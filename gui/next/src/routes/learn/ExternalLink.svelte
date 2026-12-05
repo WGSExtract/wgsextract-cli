@@ -31,7 +31,9 @@
   }
 </script>
 
-<button class="v2-link learn-external" type="button" aria-busy={pending} onclick={open}>{@render children()}</button>{#if failure}
+<button class="v2-link learn-external" type="button" aria-busy={pending} onclick={open}>
+  {@render children()}
+</button>{#if failure}
   <small class="learn-link-error" role="status">
     {#if failure === "blocked"}
       {text.linkBlocked} <a class="v2-link" href="#settings">{text.openSettings}</a>

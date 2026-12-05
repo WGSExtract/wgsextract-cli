@@ -5,10 +5,17 @@ import { copyInventory, copyUsageText } from "../src/working-copies.ts";
 
 test("#2083: working-copy names omit source folders on either desktop OS", () => {
   const copies = ["/private/archive/a.cram", "D:\\private\\archive\\b.bam"].map((source) => ({
-    id: source.at(-1) ?? "", source, bytes: 42, last_used: 123, in_use: true,
+    id: source.at(-1) ?? "",
+    source,
+    bytes: 42,
+    last_used: 123,
+    in_use: true,
   }));
   const inventory = copyInventory({ idle_hours: 0, copies });
-  assert.deepEqual(inventory.copies.map(({ name }) => name), ["a.cram", "b.bam"]);
+  assert.deepEqual(
+    inventory.copies.map(({ name }) => name),
+    ["a.cram", "b.bam"]
+  );
   assert.doesNotMatch(JSON.stringify(inventory), /private/);
 });
 
@@ -33,14 +40,28 @@ test("Jobs keeps unexplained failures separate from attempts already rerun (#200
   ];
   const jobs = examples.map((job) => ({ op: "example-genome/list", created: "2026-01-01", ...job }));
   const { running, queued, attention, history } = groupJobs(jobs);
-  assert.deepEqual(running.map((job) => job.id), ["work"]);
-  assert.deepEqual(queued.map((job) => job.id), ["again"]);
-  assert.deepEqual(attention.map((job) => job.id), ["failed"]);
-  assert.deepEqual(history.map((job) => job.id), ["done", "interrupted"]);
+  assert.deepEqual(
+    running.map((job) => job.id),
+    ["work"]
+  );
+  assert.deepEqual(
+    queued.map((job) => job.id),
+    ["again"]
+  );
+  assert.deepEqual(
+    attention.map((job) => job.id),
+    ["failed"]
+  );
+  assert.deepEqual(
+    history.map((job) => job.id),
+    ["done", "interrupted"]
+  );
 });
 
 test("A replayed measured step advances the bar, but a job boundary does not (#2001)", () => {
-  const event = decodeEvent("id: 42\r\nevent: progress\r\ndata: {\"step\":\"align\",\"fraction\":0.6,\"fraction_scope\":\"step\"}");
+  const event = decodeEvent(
+    'id: 42\r\nevent: progress\r\ndata: {"step":"align","fraction":0.6,"fraction_scope":"step"}'
+  );
   assert.equal(event?.type, "progress");
   if (event?.type !== "progress") return;
   assert.equal(event.progress.seq, 42);
@@ -58,16 +79,31 @@ test("Jobs separates active downloads while surfacing a failed download in Needs
     { id: "missing", op: "ref/clinvar", lane: "download", status: "failed", created: "2026-01-03" },
   ];
   const groups = groupJobs(jobs);
-  assert.deepEqual(groups.running.map((job) => job.id), ["local"]);
-  assert.deepEqual(groups.downloads.map((job) => job.id), ["fetch"]);
-  assert.deepEqual(groups.attention.map((job) => job.id), ["missing"]);
-  assert.deepEqual(groups.history.map((job) => job.id), ["paused"]);
+  assert.deepEqual(
+    groups.running.map((job) => job.id),
+    ["local"]
+  );
+  assert.deepEqual(
+    groups.downloads.map((job) => job.id),
+    ["fetch"]
+  );
+  assert.deepEqual(
+    groups.attention.map((job) => job.id),
+    ["missing"]
+  );
+  assert.deepEqual(
+    groups.history.map((job) => job.id),
+    ["paused"]
+  );
 });
 
 test("#2101: older retained job links are still available past the former 50-job cutoff", () => {
   const jobs: Job[] = Array.from({ length: 60 }, (_, index) => ({
-    id: `job-${index}`, op: "bam/to-cram", status: "succeeded",
-    created: "2026-01-01", finished: new Date(Date.UTC(2026, 0, index + 1)).toISOString(),
+    id: `job-${index}`,
+    op: "bam/to-cram",
+    status: "succeeded",
+    created: "2026-01-01",
+    finished: new Date(Date.UTC(2026, 0, index + 1)).toISOString(),
   }));
   const { history } = groupJobs(jobs);
   assert.equal(history.at(-1)?.id, "job-0");

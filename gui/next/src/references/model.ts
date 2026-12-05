@@ -27,9 +27,15 @@ export function unmatchedReferences(people: Person[], unassigned: GenomeFile[], 
 
 export function referenceAttempt(jobs: readonly Job[], library: string, code: string) {
   const handled = new Set(jobs.map((job) => job.rerun_of));
-  return [...jobs].reverse().find((job) => job.reference_download?.library === library &&
-    job.reference_download.code.toUpperCase() === code.toUpperCase() && !handled.has(job.id) &&
-    (active(job) || job.status === "succeeded" || Boolean(job.started)));
+  return [...jobs]
+    .reverse()
+    .find(
+      (job) =>
+        job.reference_download?.library === library &&
+        job.reference_download.code.toUpperCase() === code.toUpperCase() &&
+        !handled.has(job.id) &&
+        (active(job) || job.status === "succeeded" || Boolean(job.started))
+    );
 }
 
 export function referenceCatalog(rows: CatalogGenome[]) {
@@ -38,7 +44,12 @@ export function referenceCatalog(rows: CatalogGenome[]) {
   return catalog;
 }
 
-export function referenceUsage(people: Person[], unassigned: GenomeFile[], catalog: CatalogGenome[], local: Map<string, LocalGenome>) {
+export function referenceUsage(
+  people: Person[],
+  unassigned: GenomeFile[],
+  catalog: CatalogGenome[],
+  local: Map<string, LocalGenome>
+) {
   const known = new Map<string, string>();
   const byFile = referenceCatalog(catalog);
   for (const row of catalog) {
@@ -58,7 +69,7 @@ export function referenceUsage(people: Person[], unassigned: GenomeFile[], catal
   }
   for (const person of people) add(person.files, person.name);
   add(unassigned, null);
-  const rank = ({ file, row }: NeededReference) => local.has(file) ? 0 : row?.status === "incomplete" ? 1 : 2;
+  const rank = ({ file, row }: NeededReference) => (local.has(file) ? 0 : row?.status === "incomplete" ? 1 : 2);
   return [...groups.values()].sort((a, b) => rank(a) - rank(b));
 }
 
@@ -68,19 +79,21 @@ export function transferSizes(catalog: CatalogGenome[]) {
     const key = row.code.toUpperCase();
     const prev = sizes.get(key);
     const bytes = row.remote_bytes;
-    sizes.set(key, prev !== null && bytes != null && Number.isFinite(bytes) && bytes > 0
-      ? Math.max(prev ?? 0, bytes) : null);
+    sizes.set(
+      key,
+      prev !== null && bytes != null && Number.isFinite(bytes) && bytes > 0 ? Math.max(prev ?? 0, bytes) : null
+    );
   }
   return sizes;
 }
 
 export function namedReference(row?: CatalogGenome) {
-  return row ? t.referenceNames[row.code] ?? row.code : "";
+  return row ? (t.referenceNames[row.code] ?? row.code) : "";
 }
 
 export function referenceBuild(row?: CatalogGenome) {
   const build = row?.build;
-  return build ? t.buildLabel[build] ?? build : "";
+  return build ? (t.buildLabel[build] ?? build) : "";
 }
 
 export function usedBy(uses: Use[], needed: boolean) {

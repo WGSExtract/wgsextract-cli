@@ -4,8 +4,20 @@
   import type { DownloadConsent } from "./consent.ts";
   import { jobsText as text } from "./text.ts";
 
-  let { consent, dismiss, accept, title = text.downloadTitle, acceptLabel = text.allowDownload, busy = false }: {
-    consent: DownloadConsent; dismiss: () => void; accept: (approval: string) => void; title?: string; acceptLabel?: string; busy?: boolean;
+  let {
+    consent,
+    dismiss,
+    accept,
+    title = text.downloadTitle,
+    acceptLabel = text.allowDownload,
+    busy = false,
+  }: {
+    consent: DownloadConsent;
+    dismiss: () => void;
+    accept: (approval: string) => void;
+    title?: string;
+    acceptLabel?: string;
+    busy?: boolean;
   } = $props();
   let dialog: HTMLDialogElement;
   let cancel: HTMLButtonElement;
@@ -13,11 +25,18 @@
     dialog.showModal();
     cancel.focus();
   });
-
 </script>
 
-<dialog class="job-dialog download-consent" aria-labelledby="job-download-title" aria-describedby="job-download-copy"
-  bind:this={dialog} onclose={dismiss} oncancel={(event) => { if (busy) event.preventDefault(); }}>
+<dialog
+  class="job-dialog download-consent"
+  aria-labelledby="job-download-title"
+  aria-describedby="job-download-copy"
+  bind:this={dialog}
+  onclose={dismiss}
+  oncancel={(event) => {
+    if (busy) event.preventDefault();
+  }}
+>
   <h2 id="job-download-title">{title}</h2>
   <p id="job-download-copy">{text.downloadDisclosure}</p>
   <dl>
@@ -30,13 +49,17 @@
   </dl>
   <details>
     <summary>{text.downloadFiles(consent.files.length)}</summary>
-    <ul>{#each consent.files as file (file)}<li>{file}</li>{/each}</ul>
+    <ul>
+      {#each consent.files as file (file)}<li>{file}</li>{/each}
+    </ul>
   </details>
   <p>{t.transferCost}</p>
   {#if consent.mode === "blocked"}<p>{text.downloadBlocked}</p>
   {:else if consent.mode === "low"}<p>{text.downloadLow}</p>{/if}
   <div class="job-row job-dialog-actions">
-    <button class="job-button" type="button" bind:this={cancel} disabled={busy} onclick={() => dialog.close()}>{text.cancel}</button>
+    <button class="job-button" type="button" bind:this={cancel} disabled={busy} onclick={() => dialog.close()}>
+      {text.cancel}
+    </button>
     {#if consent.mode === "blocked"}
       <a class="job-button" href="#settings">{text.openSettings}</a>
     {:else if consent.approval}
@@ -47,8 +70,16 @@
 </dialog>
 
 <style>
-  .download-consent { overflow-wrap: anywhere; }
-  dt { font-weight: 600; }
-  dd { margin-inline-start: 0; }
-  dd + dt { margin-block-start: .65rem; }
+  .download-consent {
+    overflow-wrap: anywhere;
+  }
+  dt {
+    font-weight: 600;
+  }
+  dd {
+    margin-inline-start: 0;
+  }
+  dd + dt {
+    margin-block-start: 0.65rem;
+  }
 </style>

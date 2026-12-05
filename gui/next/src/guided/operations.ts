@@ -11,8 +11,9 @@ export function localPath(value: string) {
 }
 
 function headers(): Record<string, string> {
-  const token = (window as Window & { __GFC_API_TOKEN__?: string }).__GFC_API_TOKEN__
-    ?? document.querySelector<HTMLMetaElement>('meta[name="gfc-api-token"]')?.content;
+  const token =
+    (window as Window & { __GFC_API_TOKEN__?: string }).__GFC_API_TOKEN__ ??
+    document.querySelector<HTMLMetaElement>('meta[name="gfc-api-token"]')?.content;
   return token ? { "content-type": "application/json", "x-gfc-token": token } : { "content-type": "application/json" };
 }
 
@@ -32,7 +33,7 @@ async function fetchResponse(path: string, init?: RequestInit): Promise<Response
   for (const [name, value] of Object.entries(headers())) requestHeaders.set(name, value);
   const response = await fetch(path, { ...init, headers: requestHeaders, redirect: "error", cache: "no-store" });
   if (!response.ok) {
-    const body = await response.json().catch(() => undefined) as { error?: { code?: string } } | undefined;
+    const body = (await response.json().catch(() => undefined)) as { error?: { code?: string } } | undefined;
     throw new RequestError(response.status, body?.error?.code);
   }
   return response;
@@ -49,7 +50,8 @@ export async function readJobLog(id: string, signal: AbortSignal) {
 export async function offersOperation(op: string, signal: AbortSignal): Promise<boolean> {
   if (import.meta.env.DEV && !headers()["x-gfc-token"] && !__WGSE_MOCK_GUIDED__) return false;
   try {
-    const value = await request(`/v1/ops/${op}`, { signal }) as { op?: string; params?: { properties?: unknown } } | undefined;
+    const value = (await request(`/v1/ops/${op}`, { signal })) as
+      { op?: string; params?: { properties?: unknown } } | undefined;
     if (value?.op === op && value.params?.properties) return true;
     throw new Error("Missing operation schema");
   } catch (error) {
@@ -60,7 +62,8 @@ export async function offersOperation(op: string, signal: AbortSignal): Promise<
 
 export async function startOperation(op: string, params: Parameters, jobId?: string): Promise<string> {
   const value = await request(`/v1/ops/${op}`, {
-    method: "POST", body: JSON.stringify(params),
+    method: "POST",
+    body: JSON.stringify(params),
     headers: jobId ? { "X-WGSE-Job-ID": jobId } : undefined,
     signal: jobId ? AbortSignal.timeout(30_000) : undefined,
   });

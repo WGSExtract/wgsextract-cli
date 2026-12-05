@@ -9,8 +9,12 @@ export function fileName(path: string) {
 
 export function listedFile(output: JobOutput): SavedOutput {
   return {
-    name: fileName(output.path), kind: output.kind, role: output.role, size_bytes: output.size_bytes,
-    label: output.label, format: output.metrics?.format,
+    name: fileName(output.path),
+    kind: output.kind,
+    role: output.role,
+    size_bytes: output.size_bytes,
+    label: output.label,
+    format: output.metrics?.format,
   };
 }
 
@@ -22,8 +26,9 @@ export function resultPerson(job: Job, people: readonly Person[], inventory: rea
   // attribution (a shared VCF might have supplied another person's sample).
   if (!sourceId) return;
   const outputs = inventory.filter((file) => file.job === job.id);
-  const matches = people.filter((person) => person.files.some((file) => file.id === sourceId)
-    && derivedFiles(person, outputs).length > 0);
+  const matches = people.filter(
+    (person) => person.files.some((file) => file.id === sourceId) && derivedFiles(person, outputs).length > 0
+  );
   if (matches.length !== 1 || (owners.has(job.id) && owner?.id !== matches[0].id)) return;
   return matches[0];
 }

@@ -5,8 +5,15 @@
   import { namedReference, referenceBuild, usedBy, type NeededReference, type UnmatchedReference } from "./model.ts";
   import { referenceSize, referenceText as t } from "./strings.ts";
 
-  let { needed, unmatched, local, action }: {
-    needed: NeededReference[]; unmatched: UnmatchedReference[]; local: Map<string, LocalGenome>;
+  let {
+    needed,
+    unmatched,
+    local,
+    action,
+  }: {
+    needed: NeededReference[];
+    unmatched: UnmatchedReference[];
+    local: Map<string, LocalGenome>;
     action: Snippet<[CatalogGenome, boolean]>;
   } = $props();
 </script>
@@ -18,7 +25,7 @@
       {#each needed as { file, row, uses } (file)}
         {@const installed = local.get(file)}
         {@const indexed = installed?.faiIndex && (!/\.(?:gz|bgz)$/i.test(file) || installed.gziIndex)}
-        {@const state = installed ? (indexed ? "installed" : "unindexed") : row?.status ?? "unknown"}
+        {@const state = installed ? (indexed ? "installed" : "unindexed") : (row?.status ?? "unknown")}
         {@const size = installed?.sizeBytes}
         {@const partial = state === "incomplete"}
         {@const missing = state === "missing" || partial}
@@ -41,7 +48,9 @@
             {#if missing && uses.some(({ file }) => file.tag.toLowerCase() === "cram")}<p>{t.matchingCram}</p>{/if}
           </div>
           <div class="need-aside">
-            <Status tone={state === "installed" ? "ready" : partial || state === "unindexed" ? "needs_fix" : "neutral"}>{t.status[state]}</Status>
+            <Status tone={state === "installed" ? "ready" : partial || state === "unindexed" ? "needs_fix" : "neutral"}>
+              {t.status[state]}
+            </Status>
             {#if row && (missing || state === "unknown")}{@render action(row, partial)}{/if}
           </div>
         </li>
@@ -49,8 +58,12 @@
       {#each unmatched as { key, person, build, reference, uses } (key)}
         <li class="sheet-row">
           <div class="sheet-row-main">
-            <strong>{person ?? t.unassigned}</strong><span class="build">{t.buildLabel[build] ?? (build || t.unknownBuild)}</span>
-            <p>{uses.map(({ file }) => file.name).join(" · ")}{reference ? ` · ${t.reportedReference(reference)}` : ""}</p>
+            <strong>{person ?? t.unassigned}</strong><span class="build">
+              {t.buildLabel[build] ?? (build || t.unknownBuild)}
+            </span>
+            <p>
+              {uses.map(({ file }) => file.name).join(" · ")}{reference ? ` · ${t.reportedReference(reference)}` : ""}
+            </p>
           </div>
           <div class="need-aside"><Status>{t.exactUnknown}</Status></div>
         </li>
@@ -62,16 +75,49 @@
 </section>
 
 <style>
-  section { margin-block: var(--section-gap); }
-  h2 { margin: 0 0 var(--section-heading-gap); }
-  .needs-list { list-style: none; padding: 0; margin: 0; }
-  .sheet-row-main { overflow-wrap: anywhere; }
-  .sheet-row-main p, details { color: var(--c-text-2); margin: 2px 0 0; font-size: var(--fs-sm); }
-  summary { cursor: pointer; }
-  details ul { padding-inline-start: 1.4em; margin-block: 4px; }
-  .build { color: var(--c-text-2); margin-inline-start: 7px; font-size: 13px; font-weight: 600; }
-  .need-aside { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+  section {
+    margin-block: var(--section-gap);
+  }
+  h2 {
+    margin: 0 0 var(--section-heading-gap);
+  }
+  .needs-list {
+    list-style: none;
+    padding: 0;
+    margin: 0;
+  }
+  .sheet-row-main {
+    overflow-wrap: anywhere;
+  }
+  .sheet-row-main p,
+  details {
+    color: var(--c-text-2);
+    margin: 2px 0 0;
+    font-size: var(--fs-sm);
+  }
+  summary {
+    cursor: pointer;
+  }
+  details ul {
+    padding-inline-start: 1.4em;
+    margin-block: 4px;
+  }
+  .build {
+    color: var(--c-text-2);
+    margin-inline-start: 7px;
+    font-size: 13px;
+    font-weight: 600;
+  }
+  .need-aside {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 8px;
+  }
   @media (max-width: 620px) {
-    .needs-list > li { flex-direction: column; align-items: flex-start; }
+    .needs-list > li {
+      flex-direction: column;
+      align-items: flex-start;
+    }
   }
 </style>

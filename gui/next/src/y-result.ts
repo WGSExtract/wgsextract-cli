@@ -7,7 +7,9 @@ export type LineageSummary =
   | { notice: string; href: string; value?: never };
 
 export function preferredLineage<T extends { job: YResultJob; file?: GenomeFile }>(
-  entries: Iterable<T>, person?: Person, checking = false,
+  entries: Iterable<T>,
+  person?: Person,
+  checking = false
 ) {
   let fallback: T | undefined;
   for (const entry of entries) {
@@ -45,22 +47,34 @@ export function yMarkerEvidence(metrics?: Record<string, unknown>) {
 
   let summary: string;
   if (pathDerived !== undefined) {
-    const support = text.yPathDerived(pathDerived, countFormat.format(pathDerived),
-      pathAncestral === undefined ? undefined : countFormat.format(pathAncestral));
-    summary = terminalDerived === undefined ? `${support}.` : text.yPathAndBranch(support, countFormat.format(terminalDerived));
+    const support = text.yPathDerived(
+      pathDerived,
+      countFormat.format(pathDerived),
+      pathAncestral === undefined ? undefined : countFormat.format(pathAncestral)
+    );
+    summary =
+      terminalDerived === undefined ? `${support}.` : text.yPathAndBranch(support, countFormat.format(terminalDerived));
   } else {
     summary = [
       pathAncestral === undefined ? undefined : text.yPathAncestral(countFormat.format(pathAncestral)),
-      terminalDerived === undefined ? undefined : text.yFinalBranchDerived(terminalDerived, countFormat.format(terminalDerived)),
-    ].filter(Boolean).join(" ");
+      terminalDerived === undefined
+        ? undefined
+        : text.yFinalBranchDerived(terminalDerived, countFormat.format(terminalDerived)),
+    ]
+      .filter(Boolean)
+      .join(" ");
   }
 
   return {
     summary,
-    terminalAncestral: terminalAncestral === undefined ? undefined : text.yFinalBranchAncestral(countFormat.format(terminalAncestral)),
+    terminalAncestral:
+      terminalAncestral === undefined ? undefined : text.yFinalBranchAncestral(countFormat.format(terminalAncestral)),
     few: pathDerived !== undefined && pathDerived < 20,
-    conflict: pathDerived !== undefined && pathAncestral !== undefined && pathAncestral > 0
-      && pathAncestral / (pathDerived + pathAncestral) > 0.1,
+    conflict:
+      pathDerived !== undefined &&
+      pathAncestral !== undefined &&
+      pathAncestral > 0 &&
+      pathAncestral / (pathDerived + pathAncestral) > 0.1,
   };
 }
 
@@ -70,6 +84,9 @@ export function yQcDetails(metrics?: Record<string, unknown>) {
     [metrics?.qc2_score, text.yQc2],
     [metrics?.qc3_score, text.yQc3],
   ] as const;
-  return scores.flatMap(([score, label]) => typeof score === "number" && Number.isFinite(score) && score >= 0 && score <= 1
-    ? [label(scoreFormat.format(score))] : []);
+  return scores.flatMap(([score, label]) =>
+    typeof score === "number" && Number.isFinite(score) && score >= 0 && score <= 1
+      ? [label(scoreFormat.format(score))]
+      : []
+  );
 }

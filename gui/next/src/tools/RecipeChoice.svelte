@@ -5,17 +5,36 @@
   import { listValue, offeredChoices } from "./recipes.ts";
   import type { Draft, Field } from "./schema.ts";
 
-  let { field, presentation, value, disabled, update, description, invalid, id }: {
-    field: Field; presentation: RecipeField; value?: Draft; disabled: boolean; update: (value: Draft) => void;
-    description?: string; invalid: boolean; id: string;
+  let {
+    field,
+    presentation,
+    value,
+    disabled,
+    update,
+    description,
+    invalid,
+    id,
+  }: {
+    field: Field;
+    presentation: RecipeField;
+    value?: Draft;
+    disabled: boolean;
+    update: (value: Draft) => void;
+    description?: string;
+    invalid: boolean;
+    id: string;
   } = $props();
   const choices = $derived(offeredChoices(field, presentation));
   const defaultValue = $derived(typeof field.schema.default === "string" ? field.schema.default : "");
   const selected = $derived(typeof value === "string" ? value || defaultValue : defaultValue);
-  const segments = $derived(!field.required && !defaultValue ? [{ value: "", label: "Automatic" }, ...choices] : choices);
+  const segments = $derived(
+    !field.required && !defaultValue ? [{ value: "", label: "Automatic" }, ...choices] : choices
+  );
   const list = $derived(listValue(field, value));
   const steps = $derived(list.values.filter((value) => value !== presentation.finalExport?.value));
-  const exportSelected = $derived(Boolean(presentation.finalExport && list.values.includes(presentation.finalExport.value)));
+  const exportSelected = $derived(
+    Boolean(presentation.finalExport && list.values.includes(presentation.finalExport.value))
+  );
   const unused = $derived(choices.filter(({ value }) => !list.values.includes(value)));
   let addition = $state("");
 
@@ -40,21 +59,44 @@
     <Segmented label={field.label} options={segments} value={selected} change={update} {disabled} />
   </div>
 {:else if presentation.control === "switch"}
-  <input {id} class="ui-switch" type="checkbox" {disabled} aria-invalid={invalid} aria-describedby={description}
+  <input
+    {id}
+    class="ui-switch"
+    type="checkbox"
+    {disabled}
+    aria-invalid={invalid}
+    aria-describedby={description}
     checked={typeof value === "boolean" ? value : field.schema.default === true}
-    onchange={(event) => update(event.currentTarget.checked)} />
+    onchange={(event) => update(event.currentTarget.checked)}
+  />
 {:else if presentation.control === "select"}
-  <select {id} class="tool-input" {disabled} aria-invalid={invalid} aria-describedby={description}
-    aria-required={field.required} value={value ?? ""}
-    onchange={(event) => update(event.currentTarget.value)}>
+  <select
+    {id}
+    class="tool-input"
+    {disabled}
+    aria-invalid={invalid}
+    aria-describedby={description}
+    aria-required={field.required}
+    value={value ?? ""}
+    onchange={(event) => update(event.currentTarget.value)}
+  >
     <option value="">{presentation.unset ?? (field.required ? "Choose an option" : "Automatic")}</option>
     {#each choices as item (item.value)}
       <option value={item.value}>{item.label}</option>
     {/each}
   </select>
 {:else if presentation.control === "suggest"}
-  <input {id} class="tool-input" list={`${id}-choices`} {disabled} aria-invalid={invalid} aria-describedby={description}
-    value={value ?? ""} placeholder="Use configured list" oninput={(event) => update(event.currentTarget.value)} />
+  <input
+    {id}
+    class="tool-input"
+    list={`${id}-choices`}
+    {disabled}
+    aria-invalid={invalid}
+    aria-describedby={description}
+    value={value ?? ""}
+    placeholder="Use configured list"
+    oninput={(event) => update(event.currentTarget.value)}
+  />
   <datalist id={`${id}-choices`}>
     {#each choices as item (item.value)}<option value={item.value}>{item.label}</option>{/each}
   </datalist>
@@ -62,18 +104,35 @@
   <div class="recipe-checklist" role="group" aria-labelledby={`${id}-label`} aria-describedby={description}>
     {#each choices as item, index (item.value)}
       <label class:checked={list.values.includes(item.value)}>
-        <input id={index === 0 ? id : undefined} type="checkbox" {disabled} aria-invalid={invalid}
-          checked={list.values.includes(item.value)} onchange={(event) =>
-            setList(event.currentTarget.checked ? [...list.values, item.value] : list.values.filter((value) => value !== item.value))} />
-        <span><strong>{item.label}</strong>{#if item.help}<small>{item.help}</small>{/if}</span>
+        <input
+          id={index === 0 ? id : undefined}
+          type="checkbox"
+          {disabled}
+          aria-invalid={invalid}
+          checked={list.values.includes(item.value)}
+          onchange={(event) =>
+            setList(
+              event.currentTarget.checked
+                ? [...list.values, item.value]
+                : list.values.filter((value) => value !== item.value)
+            )}
+        />
+        <span>
+          <strong>{item.label}</strong>{#if item.help}<small>{item.help}</small>{/if}
+        </span>
       </label>
     {/each}
     {#if presentation.editList}
       <details class="other-choices">
         <summary>{presentation.editList}</summary>
         <label for={`${id}-custom`} class="visually-hidden">Comma-separated format IDs</label>
-        <input id={`${id}-custom`} class="tool-input" {disabled} value={value ?? list.values.join(list.separator)}
-          oninput={(event) => update(event.currentTarget.value)} />
+        <input
+          id={`${id}-custom`}
+          class="tool-input"
+          {disabled}
+          value={value ?? list.values.join(list.separator)}
+          oninput={(event) => update(event.currentTarget.value)}
+        />
       </details>
     {/if}
   </div>
@@ -84,33 +143,77 @@
         {@const display = choices.find(({ value }) => value === step)}
         <li>
           <div class="step">
-            <div class="step-copy"><strong>{display?.label ?? step}</strong>{#if display?.help}<small>{display.help}</small>{/if}</div>
+            <div class="step-copy">
+              <strong>{display?.label ?? step}</strong>{#if display?.help}<small>{display.help}</small>{/if}
+            </div>
             <div class="step-actions">
-              <button type="button" class="ui-button" data-size="small" disabled={disabled || index === 0}
-                aria-label={`Move ${display?.label ?? step} earlier`} onclick={() => move(index, -1)}><ArrowUp size={14} /></button>
-              <button type="button" class="ui-button" data-size="small" disabled={disabled || index === steps.length - 1}
-                aria-label={`Move ${display?.label ?? step} later`} onclick={() => move(index, 1)}><ArrowDown size={14} /></button>
-              <button type="button" class="ui-button" data-size="small" {disabled} aria-label={`Remove ${display?.label ?? step}`}
-                onclick={() => setSteps(steps.filter((value) => value !== step))}><X size={14} /></button>
+              <button
+                type="button"
+                class="ui-button"
+                data-size="small"
+                disabled={disabled || index === 0}
+                aria-label={`Move ${display?.label ?? step} earlier`}
+                onclick={() => move(index, -1)}
+              >
+                <ArrowUp size={14} />
+              </button>
+              <button
+                type="button"
+                class="ui-button"
+                data-size="small"
+                disabled={disabled || index === steps.length - 1}
+                aria-label={`Move ${display?.label ?? step} later`}
+                onclick={() => move(index, 1)}
+              >
+                <ArrowDown size={14} />
+              </button>
+              <button
+                type="button"
+                class="ui-button"
+                data-size="small"
+                {disabled}
+                aria-label={`Remove ${display?.label ?? step}`}
+                onclick={() => setSteps(steps.filter((value) => value !== step))}
+              >
+                <X size={14} />
+              </button>
             </div>
           </div>
         </li>
       {/each}
     </ol>
     <div class="step-actions">
-      <select {id} class="tool-input" aria-label="Annotation step to add" bind:value={addition}
-        aria-invalid={invalid} disabled={disabled || !unused.length}>
+      <select
+        {id}
+        class="tool-input"
+        aria-label="Annotation step to add"
+        bind:value={addition}
+        aria-invalid={invalid}
+        disabled={disabled || !unused.length}
+      >
         <option value="">Choose a step</option>
         {#each unused as item (item.value)}<option value={item.value}>{item.label}</option>{/each}
       </select>
-      <button type="button" class="ui-button" disabled={disabled || !addition} onclick={() => {
-        setSteps([...steps, addition]); addition = "";
-      }}><Plus size={14} aria-hidden="true" /> Add step</button>
+      <button
+        type="button"
+        class="ui-button"
+        disabled={disabled || !addition}
+        onclick={() => {
+          setSteps([...steps, addition]);
+          addition = "";
+        }}
+      >
+        <Plus size={14} aria-hidden="true" /> Add step
+      </button>
     </div>
     {#if presentation.finalExport}
       <label class="final-export">
-        <input type="checkbox" {disabled} checked={exportSelected}
-          onchange={(event) => setSteps(steps, event.currentTarget.checked)} />
+        <input
+          type="checkbox"
+          {disabled}
+          checked={exportSelected}
+          onchange={(event) => setSteps(steps, event.currentTarget.checked)}
+        />
         <span><strong>{presentation.finalExport.label}</strong><small>{presentation.finalExport.help}</small></span>
       </label>
     {/if}
@@ -118,25 +221,97 @@
 {/if}
 
 <style>
-  .recipe-checklist, .recipe-sequence { flex: 1; min-width: 0; }
-  .recipe-checklist { border: 1px solid var(--c-border); border-radius: var(--v2-r); overflow: clip; }
-  .recipe-checklist label { display: flex; gap: 9px; align-items: start; padding: 10px 12px; }
-  .recipe-checklist label:focus-within { outline: 2px solid var(--c-primary); outline-offset: -2px; }
-  .recipe-checklist .checked { background: var(--c-info-soft); }
-  .recipe-checklist label + label, li + li { border-top: 1px solid var(--c-border); }
-  .recipe-checklist input[type="checkbox"] { flex: none; inline-size: 15px; block-size: 15px; margin: 2px 0; accent-color: var(--c-primary); }
-  .other-choices { padding: 8px 12px; border-top: 1px solid var(--c-border); }
-  .other-choices summary { cursor: pointer; }
-  .other-choices .tool-input { margin-top: 6px; width: 100%; }
-  small { display: block; color: var(--c-text-3); }
-  ol { margin: 0 0 8px; padding-inline-start: 24px; }
-  li { padding: 5px 0; }
-  li::marker { color: var(--c-text-3); font-variant-numeric: tabular-nums; }
-  .step { display: grid; grid-template-columns: minmax(0, 1fr) max-content; gap: 8px; align-items: center; }
-  .step-actions { display: flex; flex-wrap: wrap; gap: 4px; align-items: center; }
-  .step-copy { min-width: 0; overflow-wrap: anywhere; }
-  li .step-actions { flex-wrap: nowrap; }
-  li .step-actions button { min-height: 26px; padding: 2px 5px; }
-  .final-export { display: flex; align-items: start; gap: 8px; margin-top: 12px; }
-  .final-export input { margin-top: 4px; accent-color: var(--c-primary); }
+  .recipe-checklist,
+  .recipe-sequence {
+    flex: 1;
+    min-width: 0;
+  }
+  .recipe-checklist {
+    border: 1px solid var(--c-border);
+    border-radius: var(--v2-r);
+    overflow: clip;
+  }
+  .recipe-checklist label {
+    display: flex;
+    gap: 9px;
+    align-items: start;
+    padding: 10px 12px;
+  }
+  .recipe-checklist label:focus-within {
+    outline: 2px solid var(--c-primary);
+    outline-offset: -2px;
+  }
+  .recipe-checklist .checked {
+    background: var(--c-info-soft);
+  }
+  .recipe-checklist label + label,
+  li + li {
+    border-top: 1px solid var(--c-border);
+  }
+  .recipe-checklist input[type="checkbox"] {
+    flex: none;
+    inline-size: 15px;
+    block-size: 15px;
+    margin: 2px 0;
+    accent-color: var(--c-primary);
+  }
+  .other-choices {
+    padding: 8px 12px;
+    border-top: 1px solid var(--c-border);
+  }
+  .other-choices summary {
+    cursor: pointer;
+  }
+  .other-choices .tool-input {
+    margin-top: 6px;
+    width: 100%;
+  }
+  small {
+    display: block;
+    color: var(--c-text-3);
+  }
+  ol {
+    margin: 0 0 8px;
+    padding-inline-start: 24px;
+  }
+  li {
+    padding: 5px 0;
+  }
+  li::marker {
+    color: var(--c-text-3);
+    font-variant-numeric: tabular-nums;
+  }
+  .step {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) max-content;
+    gap: 8px;
+    align-items: center;
+  }
+  .step-actions {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 4px;
+    align-items: center;
+  }
+  .step-copy {
+    min-width: 0;
+    overflow-wrap: anywhere;
+  }
+  li .step-actions {
+    flex-wrap: nowrap;
+  }
+  li .step-actions button {
+    min-height: 26px;
+    padding: 2px 5px;
+  }
+  .final-export {
+    display: flex;
+    align-items: start;
+    gap: 8px;
+    margin-top: 12px;
+  }
+  .final-export input {
+    margin-top: 4px;
+    accent-color: var(--c-primary);
+  }
 </style>

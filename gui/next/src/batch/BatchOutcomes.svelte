@@ -10,9 +10,21 @@
   import type { BatchOutcome } from "./run.svelte.ts";
   import { batchText as t } from "./strings.ts";
 
-  let { outcomes, succeeded, people, action }: { outcomes: BatchOutcome[]; succeeded: number; people: Person[]; action?: Snippet<[BatchOutcome]> } = $props();
-  const wording = { waiting: "Checking", queued: "Queued", running: "Running", succeeded: "Finished", failed: "Couldn't finish",
-    uncertain: "Submission unconfirmed", cancelled: t.cancelled };
+  let {
+    outcomes,
+    succeeded,
+    people,
+    action,
+  }: { outcomes: BatchOutcome[]; succeeded: number; people: Person[]; action?: Snippet<[BatchOutcome]> } = $props();
+  const wording = {
+    waiting: "Checking",
+    queued: "Queued",
+    running: "Running",
+    succeeded: "Finished",
+    failed: "Couldn't finish",
+    uncertain: "Submission unconfirmed",
+    cancelled: t.cancelled,
+  };
   const reports = new SvelteMap<string, { headline?: string; yCall?: string; job?: YResultJob }>();
   let expanded = $state(false);
   $effect(() => {
@@ -24,12 +36,21 @@
         if (controller.signal.aborted) return;
         if (!jobId || untrack(() => reports.has(jobId))) continue;
         const headline = resultHeadline(job);
-        const saved = headline ? undefined : await lookupJob(jobId,
-          AbortSignal.any([controller.signal, AbortSignal.timeout(10_000)])).catch(() => undefined);
-        if (!controller.signal.aborted && (headline || (saved?.id === jobId && saved.op === job?.op && saved.status === "succeeded"))) {
+        const saved = headline
+          ? undefined
+          : await lookupJob(jobId, AbortSignal.any([controller.signal, AbortSignal.timeout(10_000)])).catch(
+              () => undefined
+            );
+        if (
+          !controller.signal.aborted &&
+          (headline || (saved?.id === jobId && saved.op === job?.op && saved.status === "succeeded"))
+        ) {
           const result = headline ? job : saved;
           const metrics = result?.result?.metrics;
-          const yCall = job?.op === "lineage/y-haplogroup" && typeof metrics?.haplogroup === "string" ? metrics.haplogroup : undefined;
+          const yCall =
+            job?.op === "lineage/y-haplogroup" && typeof metrics?.haplogroup === "string"
+              ? metrics.haplogroup
+              : undefined;
           reports.set(jobId, { headline: headline ?? resultHeadline(saved), yCall, job: result });
         }
       }
@@ -38,7 +59,12 @@
   });
 </script>
 
-<details class="batch-outcomes" ontoggle={(event) => { expanded = event.currentTarget.open; }}>
+<details
+  class="batch-outcomes"
+  ontoggle={(event) => {
+    expanded = event.currentTarget.open;
+  }}
+>
   <summary>Batch results · {succeeded} of {outcomes.length} finished</summary>
   <ul>
     {#each outcomes as outcome (outcome.item.id)}
@@ -46,7 +72,8 @@
       {@const person = people.find(({ id }) => id === outcome.item.person?.id)}
       {@const job = report?.job ?? outcome.job}
       {@const input = outcome.item.eligibility.kind === "eligible" ? outcome.item.eligibility.params.input : undefined}
-      {@const file = typeof input === "string" ? person?.files.find((entry) => (entry.location ?? entry.path) === input) : undefined}
+      {@const file =
+        typeof input === "string" ? person?.files.find((entry) => (entry.location ?? entry.path) === input) : undefined}
       {@const historic = outcome.state === "succeeded" && job && historicYResultNotice(job, person, file)}
       <li>
         <div>
@@ -55,14 +82,21 @@
           {#if historic}
             <div>{historic}</div>
           {:else if outcome.state === "succeeded" && report}
-            {#if report.yCall}<YHaplogroup value={report.yCall} note={yResultForceNote(job)} metrics={job?.result?.metrics} mode="compact" />
+            {#if report.yCall}<YHaplogroup
+                value={report.yCall}
+                note={yResultForceNote(job)}
+                metrics={job?.result?.metrics}
+                mode="compact"
+              />
             {:else if report.headline}<div><bdi>{report.headline}</bdi></div>{/if}
           {/if}
           {#if outcome.reason}<div>{outcome.reason}</div>{/if}
         </div>
         {#if outcome.jobId}
           {@const result = outcome.state === "succeeded" && outcome.item.resultHref}
-          <a href={result ? result(outcome.jobId) : jobHref(outcome.jobId)}>{historic ? "View anyway" : result ? t.viewResult : "View job"}</a>
+          <a href={result ? result(outcome.jobId) : jobHref(outcome.jobId)}>
+            {historic ? "View anyway" : result ? t.viewResult : "View job"}
+          </a>
         {/if}
         {@render action?.(outcome)}
       </li>
@@ -71,10 +105,30 @@
 </details>
 
 <style>
-  .batch-outcomes { margin-block: 0 var(--sp-4); }
-  summary { cursor: pointer; }
-  ul { padding: 0; margin: 6px 0 0; list-style: none; }
-  li { border-block-start: 1px solid var(--c-border); padding-block: 6px; display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 12px; }
-  li > div { flex: 1 1 35ch; overflow-wrap: anywhere; }
-  li > div > div { color: var(--c-text-2); }
+  .batch-outcomes {
+    margin-block: 0 var(--sp-4);
+  }
+  summary {
+    cursor: pointer;
+  }
+  ul {
+    padding: 0;
+    margin: 6px 0 0;
+    list-style: none;
+  }
+  li {
+    border-block-start: 1px solid var(--c-border);
+    padding-block: 6px;
+    display: flex;
+    flex-wrap: wrap;
+    align-items: baseline;
+    gap: 4px 12px;
+  }
+  li > div {
+    flex: 1 1 35ch;
+    overflow-wrap: anywhere;
+  }
+  li > div > div {
+    color: var(--c-text-2);
+  }
 </style>

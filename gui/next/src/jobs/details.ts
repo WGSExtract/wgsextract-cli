@@ -43,8 +43,12 @@ export function jobOwners(people: readonly Person[], includeProvisional = true, 
   for (const { id, job, status, source_ids, person_sources_complete } of outputs.values()) {
     if (!job || person_sources_complete === false) continue;
     const source = source_ids?.length
-      ? person_sources_complete ? files.get(source_ids[0]) : undefined
-      : includeProvisional && status === "being_made" ? files.get(id) : undefined;
+      ? person_sources_complete
+        ? files.get(source_ids[0])
+        : undefined
+      : includeProvisional && status === "being_made"
+        ? files.get(id)
+        : undefined;
     if (!source || source_ids?.some((sourceId) => files.get(sourceId)?.id !== source.id)) continue;
     rememberOwner(job, source);
   }
@@ -58,22 +62,27 @@ export function jobPeople(people: readonly Person[], inventory?: readonly Genome
 export type Step = { name: string; status: NonNullable<Progress["step_status"]> };
 export type ObservedStep = Step & { revision: number; sequence?: number };
 
-export function rememberStep(steps: readonly ObservedStep[], progress: ProgressUpdate | undefined, revision: number): readonly ObservedStep[] {
+export function rememberStep(
+  steps: readonly ObservedStep[],
+  progress: ProgressUpdate | undefined,
+  revision: number
+): readonly ObservedStep[] {
   if (!progress?.step || !progress.step_status) return steps;
   const index = steps.findIndex(({ name }) => name === progress.step);
   const previous = steps[index];
   if (previous && previous.revision >= revision) return steps;
   const sequence = previous?.sequence ?? progress.seq;
   const step = { name: progress.step, status: progress.step_status, revision, sequence };
-  const next = index < 0 ? [...steps, step] : steps.map((entry, i) => i === index ? step : entry);
+  const next = index < 0 ? [...steps, step] : steps.map((entry, i) => (i === index ? step : entry));
   if (sequence === undefined || previous?.sequence !== undefined) return next.slice(-50);
 
   // Replay can give a snapshot-seeded step its first sequence number later.
   // Leave steps with no sequence in their observed slots.
-  const sequenced = next.flatMap((entry) => entry.sequence === undefined ? [] : [{ entry, sequence: entry.sequence }])
+  const sequenced = next
+    .flatMap((entry) => (entry.sequence === undefined ? [] : [{ entry, sequence: entry.sequence }]))
     .sort((a, b) => a.sequence - b.sequence);
   let slot = 0;
-  return next.map((entry) => entry.sequence === undefined ? entry : sequenced[slot++].entry).slice(-50);
+  return next.map((entry) => (entry.sequence === undefined ? entry : sequenced[slot++].entry)).slice(-50);
 }
 
 export function numberReported(value?: number, minimum = 0): value is number {

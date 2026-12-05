@@ -5,10 +5,26 @@
   import { text } from "../strings.ts";
   import Status from "./Status.svelte";
 
-  let { back, people, unassigned, canAdd, computerLabel, ready, onClose, closeButton = $bindable(), parentLink = $bindable() }: {
-    back?: { label: string; href: string }; people: Person[]; unassigned: GenomeFile[];
-    canAdd: boolean; computerLabel: string; ready: boolean; onClose?: () => void;
-    closeButton?: HTMLButtonElement; parentLink?: HTMLAnchorElement;
+  let {
+    back,
+    people,
+    unassigned,
+    canAdd,
+    computerLabel,
+    ready,
+    onClose,
+    closeButton = $bindable(),
+    parentLink = $bindable(),
+  }: {
+    back?: { label: string; href: string };
+    people: Person[];
+    unassigned: GenomeFile[];
+    canAdd: boolean;
+    computerLabel: string;
+    ready: boolean;
+    onClose?: () => void;
+    closeButton?: HTMLButtonElement;
+    parentLink?: HTMLAnchorElement;
   } = $props();
 </script>
 
@@ -19,7 +35,9 @@
         <ChevronLeft size={14} aria-hidden="true" /><span>{back.label}</span>
       </button>
     {:else}
-      <a class="top-back" href={back.href} bind:this={parentLink}><ChevronLeft size={14} aria-hidden="true" /><span>{back.label}</span></a>
+      <a class="top-back" href={back.href} bind:this={parentLink}>
+        <ChevronLeft size={14} aria-hidden="true" /><span>{back.label}</span>
+      </a>
     {/if}
   {/if}
   <div class="top-spacer"></div>

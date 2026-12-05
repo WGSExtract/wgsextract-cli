@@ -1,11 +1,34 @@
 <script lang="ts">
   import type { Library } from "../library.ts";
   import PathPicker from "./PathPicker.svelte";
-  import { acceptsPath, addSources, peopleFor, unassignedFor, type PickedSource, type PeopleSourceRow, type SourceRule } from "./multi-sources.ts";
+  import {
+    acceptsPath,
+    addSources,
+    peopleFor,
+    unassignedFor,
+    type PickedSource,
+    type PeopleSourceRow,
+    type SourceRule,
+  } from "./multi-sources.ts";
 
-  let { rule, library, selected, disabled, error, linkedMissing = false, change, fixedPeople }: {
-    rule: SourceRule; library?: Library; selected: PickedSource[]; fixedPeople?: PeopleSourceRow[];
-    disabled: boolean; error?: string; linkedMissing?: boolean; change: (next: PickedSource[]) => void;
+  let {
+    rule,
+    library,
+    selected,
+    disabled,
+    error,
+    linkedMissing = false,
+    change,
+    fixedPeople,
+  }: {
+    rule: SourceRule;
+    library?: Library;
+    selected: PickedSource[];
+    fixedPeople?: PeopleSourceRow[];
+    disabled: boolean;
+    error?: string;
+    linkedMissing?: boolean;
+    change: (next: PickedSource[]) => void;
   } = $props();
   const people = $derived(fixedPeople ?? peopleFor(rule, library));
   const unassigned = $derived(unassignedFor(rule, library));
@@ -27,33 +50,69 @@
       return;
     }
     const known = [...people.flatMap(({ files }) => files), ...unassigned].find((item) => item.path === path);
-    if (!known && library?.people.some(({ files }) => files.some((file) => (file.location ?? file.path) === path))
-      && rule.formats.length) {
+    if (
+      !known &&
+      library?.people.some(({ files }) => files.some((file) => (file.location ?? file.path) === path)) &&
+      rule.formats.length
+    ) {
       notice = "This Library file is not ready or compatible. Choose another file.";
       return;
     }
     const next = addSources(rule, selected, [known ?? { path, name: path.split(/[/\\]/).at(-1) || path }]);
     if (next.length === selected.length) {
-      notice = selected.some((entry) => entry.path === path) ? "That file is already selected."
+      notice = selected.some((entry) => entry.path === path)
+        ? "That file is already selected."
         : "Use the Library row to change the selection for this person.";
     } else update(next);
   }
 </script>
 
-<section class="sources" class:sheet={!fixedPeople} class:sheet-pad={!fixedPeople} aria-labelledby={`${id}-label`} {id} tabindex="-1">
+<section
+  class="sources"
+  class:sheet={!fixedPeople}
+  class:sheet-pad={!fixedPeople}
+  aria-labelledby={`${id}-label`}
+  {id}
+  tabindex="-1"
+>
   <header>
     <h3 id={`${id}-label`}>{rule.title}</h3>
     <div class="bulk">
       {#if !rule.onePerson && all.length}
-        <button type="button" class="ui-button" data-size="small" data-kind="quiet" disabled={disabled || allSelected}
-          onclick={() => update(addSources(rule, selected, all.filter(({ person }) => !selected.some((entry) => entry.person?.id === person?.id))))}>Select all</button>
+        <button
+          type="button"
+          class="ui-button"
+          data-size="small"
+          data-kind="quiet"
+          disabled={disabled || allSelected}
+          onclick={() =>
+            update(
+              addSources(
+                rule,
+                selected,
+                all.filter(({ person }) => !selected.some((entry) => entry.person?.id === person?.id))
+              )
+            )}
+        >
+          Select all
+        </button>
       {/if}
-      <button type="button" class="ui-button" data-size="small" data-kind="quiet" disabled={disabled || !selected.length}
-        onclick={() => update([])}>Clear</button>
+      <button
+        type="button"
+        class="ui-button"
+        data-size="small"
+        data-kind="quiet"
+        disabled={disabled || !selected.length}
+        onclick={() => update([])}
+      >
+        Clear
+      </button>
     </div>
   </header>
   {#if rule.guidance}<p class="hint">{rule.guidance}</p>{/if}
-  {#if !library && !fixedPeople}<p class="hint">Library people are not available yet. You can still browse allowed folders.</p>{/if}
+  {#if !library && !fixedPeople}<p class="hint">
+      Library people are not available yet. You can still browse allowed folders.
+    </p>{/if}
   {#if people.length}
     <ul class="people" aria-label="Library people">
       {#each people as { person, files, reason, warning } (person.id)}
@@ -62,12 +121,17 @@
         {@const blocked = owner && owner.id !== person.id}
         <li>
           <label class="person">
-            <input type="checkbox" checked={Boolean(picks.length)} disabled={disabled || !first || Boolean(blocked)}
-              aria-label={person.name} aria-describedby={`${id}-${person.id}`}
+            <input
+              type="checkbox"
+              checked={Boolean(picks.length)}
+              disabled={disabled || !first || Boolean(blocked)}
+              aria-label={person.name}
+              aria-describedby={`${id}-${person.id}`}
               onchange={() => {
                 if (picks.length) update(selected.filter((entry) => entry.person?.id !== person.id));
                 else if (first) update(addSources(rule, selected, [first]));
-              }} />
+              }}
+            />
             <span>
               <strong>{person.name}</strong>
               <span class="hint" id={`${id}-${person.id}`}>
@@ -85,15 +149,23 @@
           {#if first?.file && !blocked}<span class="tag">{first.file.tag}</span>{/if}
           {#if picks.length && files.length > 1}
             {#if rule.oneFilePerPerson}
-              <select class="tool-input change-file" aria-label={`Change file for ${person.name}`}
-                value="" {disabled} onchange={(event) => {
+              <select
+                class="tool-input change-file"
+                aria-label={`Change file for ${person.name}`}
+                value=""
+                {disabled}
+                onchange={(event) => {
                   const replacement = files.find((entry) => entry.file?.id === event.currentTarget.value);
-                  if (replacement) update(selected.map((entry) => entry.person?.id === person.id ? replacement : entry));
+                  if (replacement)
+                    update(selected.map((entry) => (entry.person?.id === person.id ? replacement : entry)));
                   event.currentTarget.value = "";
-                }}>
+                }}
+              >
                 <option value="" disabled>Change file</option>
                 {#each files as entry (entry.path)}
-                  <option value={entry.file?.id} disabled={selected.some(({ path }) => path === entry.path)}>{entry.name}</option>
+                  <option value={entry.file?.id} disabled={selected.some(({ path }) => path === entry.path)}>
+                    {entry.name}
+                  </option>
                 {/each}
               </select>
             {:else}
@@ -101,9 +173,17 @@
                 <summary>Choose files <span class="visually-hidden">for {person.name}</span></summary>
                 {#each files as entry (entry.path)}
                   <label>
-                    <input type="checkbox" {disabled} checked={picks.some(({ path }) => path === entry.path)}
-                      onchange={(event) => update(event.currentTarget.checked ? addSources(rule, selected, [entry])
-                        : selected.filter(({ path }) => path !== entry.path))} />
+                    <input
+                      type="checkbox"
+                      {disabled}
+                      checked={picks.some(({ path }) => path === entry.path)}
+                      onchange={(event) =>
+                        update(
+                          event.currentTarget.checked
+                            ? addSources(rule, selected, [entry])
+                            : selected.filter(({ path }) => path !== entry.path)
+                        )}
+                    />
                     {entry.name}
                   </label>
                 {/each}
@@ -120,9 +200,19 @@
     <details class="unassigned">
       <summary>Unassigned Library files</summary>
       {#each unassigned as entry (entry.path)}
-        <label><input type="checkbox" {disabled} checked={selected.some(({ path }) => path === entry.path)}
-          onchange={(event) => update(event.currentTarget.checked ? addSources(rule, selected, [entry])
-            : selected.filter(({ path }) => path !== entry.path))} />{entry.name}</label>
+        <label>
+          <input
+            type="checkbox"
+            {disabled}
+            checked={selected.some(({ path }) => path === entry.path)}
+            onchange={(event) =>
+              update(
+                event.currentTarget.checked
+                  ? addSources(rule, selected, [entry])
+                  : selected.filter(({ path }) => path !== entry.path)
+              )}
+          />{entry.name}
+        </label>
       {/each}
     </details>
   {/if}
@@ -131,50 +221,147 @@
       {#each extras as entry (entry.path)}
         <li>
           <span>{entry.name}{rule.primary && selected[0]?.path === entry.path ? " · Main VCF" : ""}</span>
-          <button type="button" class="ui-button" data-size="small" data-kind="quiet" {disabled}
-            aria-label={`Remove ${entry.name}`} onclick={() => update(selected.filter(({ path }) => path !== entry.path))}>Remove</button>
+          <button
+            type="button"
+            class="ui-button"
+            data-size="small"
+            data-kind="quiet"
+            {disabled}
+            aria-label={`Remove ${entry.name}`}
+            onclick={() => update(selected.filter(({ path }) => path !== entry.path))}
+          >
+            Remove
+          </button>
         </li>
       {/each}
     </ul>
   {/if}
   <footer>
     {#if !fixedPeople}
-      <PathPicker label={rule.folders ? "file or folder" : "input file"} buttonText={rule.folders ? "Add a file or folder…" : "Add a file…"}
-        mode={rule.folders ? "file-or-folder" : "file"} formats={rule.formats} matchesPath={(path) => acceptsPath(rule, path)}
-        {disabled} choose={add} />
+      <PathPicker
+        label={rule.folders ? "file or folder" : "input file"}
+        buttonText={rule.folders ? "Add a file or folder…" : "Add a file…"}
+        mode={rule.folders ? "file-or-folder" : "file"}
+        formats={rule.formats}
+        matchesPath={(path) => acceptsPath(rule, path)}
+        {disabled}
+        choose={add}
+      />
     {/if}
     <span role="status">{selected.length} {selected.length === 1 ? "file" : "files"} selected</span>
   </footer>
-  {#if selected.some(({ file }) => !file)}<p class="hint">Links restore Library files only. Add other files again after opening a link.</p>{/if}
+  {#if selected.some(({ file }) => !file)}<p class="hint">
+      Links restore Library files only. Add other files again after opening a link.
+    </p>{/if}
   {#if linkedMissing}<p class="hint">A linked file is not available for this operation. Review the selection.</p>{/if}
   {#if notice || error}<p class="problem" role="alert">{notice || error}</p>{/if}
 </section>
 
 <style>
-  header, footer, .bulk { display: flex; align-items: center; flex-wrap: wrap; gap: 6px 10px; }
-  header, footer { justify-content: space-between; }
-  .sources { margin-block-start: 14px; }
-  footer { margin-block-start: 10px; }
-  .bulk { gap: 4px; }
-  h3, p { margin: 0; }
-  p.hint { margin-block: 4px 8px; }
-  footer span, .hint { color: var(--c-text-3); font-size: 13px; overflow-wrap: anywhere; }
-  ul { list-style: none; margin: 8px 0 0; padding: 0; }
-  li { border-block-start: 1px solid var(--c-border); padding: 8px 0; }
-  .people li { display: grid; grid-template-columns: minmax(0, 1fr) max-content; align-items: center; gap: 4px 10px; }
-  .people li:has(select) { grid-template-columns: minmax(0, 1fr) max-content minmax(0, 8.5rem); }
-  .people details.change-file { grid-column: 1 / -1; margin-inline-start: 24px; }
-  .person, details label { display: flex; align-items: baseline; gap: 8px; min-width: 0; }
-  .person > span { display: grid; }
-  input { margin-inline: 0; accent-color: var(--c-primary); }
-  .tag { justify-self: end; }
-  summary { cursor: pointer; color: var(--c-text-2); }
-  details label { margin-block: 4px; overflow-wrap: anywhere; }
-  .extras li { display: flex; align-items: center; justify-content: space-between; gap: 10px; overflow-wrap: anywhere; }
-  .extras span { min-width: 0; }
-  .problem { color: var(--c-danger); margin-block-start: 6px; }
+  header,
+  footer,
+  .bulk {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 6px 10px;
+  }
+  header,
+  footer {
+    justify-content: space-between;
+  }
+  .sources {
+    margin-block-start: 14px;
+  }
+  footer {
+    margin-block-start: 10px;
+  }
+  .bulk {
+    gap: 4px;
+  }
+  h3,
+  p {
+    margin: 0;
+  }
+  p.hint {
+    margin-block: 4px 8px;
+  }
+  footer span,
+  .hint {
+    color: var(--c-text-3);
+    font-size: 13px;
+    overflow-wrap: anywhere;
+  }
+  ul {
+    list-style: none;
+    margin: 8px 0 0;
+    padding: 0;
+  }
+  li {
+    border-block-start: 1px solid var(--c-border);
+    padding: 8px 0;
+  }
+  .people li {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) max-content;
+    align-items: center;
+    gap: 4px 10px;
+  }
+  .people li:has(select) {
+    grid-template-columns: minmax(0, 1fr) max-content minmax(0, 8.5rem);
+  }
+  .people details.change-file {
+    grid-column: 1 / -1;
+    margin-inline-start: 24px;
+  }
+  .person,
+  details label {
+    display: flex;
+    align-items: baseline;
+    gap: 8px;
+    min-width: 0;
+  }
+  .person > span {
+    display: grid;
+  }
+  input {
+    margin-inline: 0;
+    accent-color: var(--c-primary);
+  }
+  .tag {
+    justify-self: end;
+  }
+  summary {
+    cursor: pointer;
+    color: var(--c-text-2);
+  }
+  details label {
+    margin-block: 4px;
+    overflow-wrap: anywhere;
+  }
+  .extras li {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+    overflow-wrap: anywhere;
+  }
+  .extras span {
+    min-width: 0;
+  }
+  .problem {
+    color: var(--c-danger);
+    margin-block-start: 6px;
+  }
   @media (max-width: 560px) {
-    .people li:has(select) { grid-template-columns: minmax(0, 1fr) max-content; }
-    .people select.change-file { grid-column: 1 / -1; justify-self: start; margin-inline-start: 24px; width: 8.5rem; }
+    .people li:has(select) {
+      grid-template-columns: minmax(0, 1fr) max-content;
+    }
+    .people select.change-file {
+      grid-column: 1 / -1;
+      justify-self: start;
+      margin-inline-start: 24px;
+      width: 8.5rem;
+    }
   }
 </style>

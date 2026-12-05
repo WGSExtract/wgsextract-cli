@@ -27,14 +27,23 @@
     log = undefined;
     logError = false;
     logLoading = false;
-    const stop = watchConversion(jobId, (value, snapshot) => {
-      status = statusText(value);
-      if (snapshot.op === moveOp) move = parseFollowUp(snapshot);
-      if (value === "succeeded") onSuccess(jobId);
-    }, (missing) => {
-      error = missing ? "This job isn’t available in this preview or on this server." : "Couldn’t read this job’s status.";
-    });
-    return () => { stop(); logRequest?.abort(); };
+    const stop = watchConversion(
+      jobId,
+      (value, snapshot) => {
+        status = statusText(value);
+        if (snapshot.op === moveOp) move = parseFollowUp(snapshot);
+        if (value === "succeeded") onSuccess(jobId);
+      },
+      (missing) => {
+        error = missing
+          ? "This job isn’t available in this preview or on this server."
+          : "Couldn’t read this job’s status.";
+      }
+    );
+    return () => {
+      stop();
+      logRequest?.abort();
+    };
   });
 
   async function loadLog() {
@@ -58,7 +67,14 @@
 <p>Job {id}</p>
 {#if error}
   <p role="alert">{error}</p>
-  <button type="button" onclick={() => { retry += 1; }}>Try again</button>
+  <button
+    type="button"
+    onclick={() => {
+      retry += 1;
+    }}
+  >
+    Try again
+  </button>
 {:else}
   <p role="status">{status || "Reading job status…"}</p>
 {/if}
@@ -68,9 +84,13 @@
   {:else if move.status === "interrupted" || move.status === "cancelled"}
     <p role="alert">{copy.unknownMove}</p>
   {:else if move.status === "succeeded" || move.status === "failed"}
-    <p role="alert">{knownNoMove(move) && move.error === "source_removal_failed" ? copy.notMoved : followUpError(moveOp, move.error)}</p>
+    <p role="alert">
+      {knownNoMove(move) && move.error === "source_removal_failed" ? copy.notMoved : followUpError(moveOp, move.error)}
+    </p>
   {/if}
-  <button type="button" class="guided-button" disabled={logLoading} onclick={loadLog}>{logLoading ? "Reading log…" : "Read move job log"}</button>
+  <button type="button" class="guided-button" disabled={logLoading} onclick={loadLog}>
+    {logLoading ? "Reading log…" : "Read move job log"}
+  </button>
   {#if logError}<p role="alert">Couldn’t read the move job log.</p>{/if}
   {#if log !== undefined}<pre>{log || "The move job log is empty."}</pre>{/if}
 {:else}
@@ -79,5 +99,8 @@
 <a class="back" href="#convert">{text.convert}</a>
 
 <style>
-  pre { white-space: pre-wrap; overflow-wrap: anywhere; }
+  pre {
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+  }
 </style>

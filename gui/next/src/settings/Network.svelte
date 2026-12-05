@@ -1,16 +1,24 @@
 <script lang="ts">
   import { desktop, type Mode, type Network } from "./api.ts";
   import { settingsText as t } from "./strings.ts";
-  let { network, changed, firstRun = false }: { network: Network; changed: (value: Network) => void; firstRun?: boolean } = $props();
+  let {
+    network,
+    changed,
+    firstRun = false,
+  }: { network: Network; changed: (value: Network) => void; firstRun?: boolean } = $props();
   let busy = $state(false);
   let error = $state(false);
   async function save(change: Partial<Pick<Network, "consent" | "mode" | "allowUpdateChecks">>) {
     if (busy) return;
     busy = true;
     error = false;
-    try { changed(await desktop<Network>("network-settings", change)); }
-    catch { error = true; }
-    finally { busy = false; }
+    try {
+      changed(await desktop<Network>("network-settings", change));
+    } catch {
+      error = true;
+    } finally {
+      busy = false;
+    }
   }
   const modes: Mode[] = ["automatic", "full", "low", "off"];
 </script>
@@ -21,35 +29,62 @@
     {#if network.consent === "pending"}
       <p>{t.consent}</p>
       <div class="utility-actions">
-        <button class="primary" type="button" disabled={busy} onclick={() => save({ consent: "deferred", mode: "off" })}>{t.stayOffline}</button>
-        <button class="utility-button" type="button" disabled={busy} onclick={() => save({ consent: "accepted", mode: "automatic" })}>{t.allowUpdates}</button>
+        <button
+          class="primary"
+          type="button"
+          disabled={busy}
+          onclick={() => save({ consent: "deferred", mode: "off" })}
+        >
+          {t.stayOffline}
+        </button>
+        <button
+          class="utility-button"
+          type="button"
+          disabled={busy}
+          onclick={() => save({ consent: "accepted", mode: "automatic" })}
+        >
+          {t.allowUpdates}
+        </button>
       </div>
     {:else}
       <label class="utility-field" for="network-mode">
         <span>{t.mode}<small>{network.mode === "automatic" ? t.detected(network.detectedCost) : ""}</small></span>
-        <select id="network-mode" disabled={busy} value={network.mode} onchange={(e) => {
-          const value = e.currentTarget.value;
-          e.currentTarget.value = network.mode;
-          const mode = modes.find((item) => item === value);
-          if (mode) void save({ mode });
-        }}>
+        <select
+          id="network-mode"
+          disabled={busy}
+          value={network.mode}
+          onchange={(e) => {
+            const value = e.currentTarget.value;
+            e.currentTarget.value = network.mode;
+            const mode = modes.find((item) => item === value);
+            if (mode) void save({ mode });
+          }}
+        >
           {#each modes as mode (mode)}<option value={mode}>{t.modes[mode]}</option>{/each}
         </select>
       </label>
       <label class="utility-field" for="allow-updates">
         <span>{t.allowUpdates}<small>{t.updateDestination}</small></span>
-        <input class="ui-switch" id="allow-updates" type="checkbox" checked={network.allowUpdateChecks} disabled={busy} onchange={(e) => {
-          const checked = e.currentTarget.checked;
-          e.currentTarget.checked = network.allowUpdateChecks;
-          void save({ allowUpdateChecks: checked });
-        }}>
+        <input
+          class="ui-switch"
+          id="allow-updates"
+          type="checkbox"
+          checked={network.allowUpdateChecks}
+          disabled={busy}
+          onchange={(e) => {
+            const checked = e.currentTarget.checked;
+            e.currentTarget.checked = network.allowUpdateChecks;
+            void save({ allowUpdateChecks: checked });
+          }}
+        />
       </label>
     {/if}
     {#if !firstRun}
       <div class="network-summary">
         <p><strong>{t.offline}</strong> {t.publicDownloads}</p>
         <p>{t.sampleOptIn}</p>
-        <div class="utility-field"><span>{t.remoteViewer}<small>{t.remoteViewerHelp}</small></span>
+        <div class="utility-field">
+          <span>{t.remoteViewer}<small>{t.remoteViewerHelp}</small></span>
           <a href="/viewer?from=next">{t.openViewer}</a>
         </div>
       </div>

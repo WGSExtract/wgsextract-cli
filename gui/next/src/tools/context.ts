@@ -10,23 +10,87 @@ const kit = ["RAW", "KIT"];
 const reads = ["FASTQ"];
 const alignmentOrVariants = [...alignment, ...variants];
 const alignmentInputs = new Set([
-  "align", "realign", "info", "info/calculate-coverage", "info/coverage-sample", "info/gene",
-  "vcf/call", "vcf/clair3", "vcf/cnv", "vcf/deepvariant", "vcf/freebayes", "vcf/gatk", "vcf/impute", "vcf/phase", "vcf/sv",
-  "extract/bam-subset", "extract/custom", "extract/mito-fasta", "extract/mito-vcf", "extract/mt-bam",
-  "extract/region", "extract/unmapped", "extract/y-mt-extract", "extract/ydna-bam", "extract/ydna-vcf",
-  "bam/identify", "bam/index", "bam/merge", "bam/sort", "bam/to-bam", "bam/to-cram", "bam/to-ubam", "bam/unalign",
-  "bam/unindex", "bam/unsort", "analyze/comprehensive", "lineage/y-str", "methylation/pileup",
-  "qc/contamination", "repair/ftdna-bam", "typing/cyp2d6", "typing/hla", "typing/smn", "typing/str",
+  "align",
+  "realign",
+  "info",
+  "info/calculate-coverage",
+  "info/coverage-sample",
+  "info/gene",
+  "vcf/call",
+  "vcf/clair3",
+  "vcf/cnv",
+  "vcf/deepvariant",
+  "vcf/freebayes",
+  "vcf/gatk",
+  "vcf/impute",
+  "vcf/phase",
+  "vcf/sv",
+  "extract/bam-subset",
+  "extract/custom",
+  "extract/mito-fasta",
+  "extract/mito-vcf",
+  "extract/mt-bam",
+  "extract/region",
+  "extract/unmapped",
+  "extract/y-mt-extract",
+  "extract/ydna-bam",
+  "extract/ydna-vcf",
+  "bam/identify",
+  "bam/index",
+  "bam/merge",
+  "bam/sort",
+  "bam/to-bam",
+  "bam/to-cram",
+  "bam/to-ubam",
+  "bam/unalign",
+  "bam/unindex",
+  "bam/unsort",
+  "analyze/comprehensive",
+  "lineage/y-str",
+  "methylation/pileup",
+  "qc/contamination",
+  "repair/ftdna-bam",
+  "typing/cyp2d6",
+  "typing/hla",
+  "typing/smn",
+  "typing/str",
 ]);
 const variantInputs = new Set([
-  "vcf/acmg", "vcf/alphamissense", "vcf/annotate", "vcf/cadd", "vcf/callability", "vcf/chain-annotate",
-  "vcf/clinvar", "vcf/filter", "vcf/gerp", "vcf/gnomad", "vcf/index", "vcf/info", "vcf/merge", "vcf/pharmcat",
-  "vcf/pharmgkb", "vcf/phylop", "vcf/revel", "vcf/spliceai", "vcf/sv-freq", "vcf/table", "vcf/to-fasta",
-  "vcf/trio", "qc/vcf", "repair/ftdna-vcf", "score/pgs",
+  "vcf/acmg",
+  "vcf/alphamissense",
+  "vcf/annotate",
+  "vcf/cadd",
+  "vcf/callability",
+  "vcf/chain-annotate",
+  "vcf/clinvar",
+  "vcf/filter",
+  "vcf/gerp",
+  "vcf/gnomad",
+  "vcf/index",
+  "vcf/info",
+  "vcf/merge",
+  "vcf/pharmcat",
+  "vcf/pharmgkb",
+  "vcf/phylop",
+  "vcf/revel",
+  "vcf/spliceai",
+  "vcf/sv-freq",
+  "vcf/table",
+  "vcf/to-fasta",
+  "vcf/trio",
+  "qc/vcf",
+  "repair/ftdna-vcf",
+  "score/pgs",
 ]);
 const mixedInputs = new Set([
-  "lineage/mt-haplogroup", "lineage/y-haplogroup", "lineage/y-private", "microarray", "qc/relate",
-  "raw/to-fasta", "report", "vep/run",
+  "lineage/mt-haplogroup",
+  "lineage/y-haplogroup",
+  "lineage/y-private",
+  "microarray",
+  "qc/relate",
+  "raw/to-fasta",
+  "report",
+  "vep/run",
 ]);
 
 export function sourceFormats(op: string, field: string): readonly string[] {
@@ -51,17 +115,26 @@ export function sourceFormats(op: string, field: string): readonly string[] {
 }
 
 export function primaryInputs(op: string, schema: InputSchema) {
-  const fields = groupedFields(schema).flatMap(({ fields }) => fields)
+  const fields = groupedFields(schema)
+    .flatMap(({ fields }) => fields)
     .filter((field) => pathField(field) && sourceFormats(op, field.name).length);
-  const names = op === "align" ? ["r1"]
-    : op === "realign" || op === "vcf/phase" ? ["input"]
-    : ["vcf_input", "input", "inputs", "vcf_inputs", "r1", "proband", "paths"];
+  const names =
+    op === "align"
+      ? ["r1"]
+      : op === "realign" || op === "vcf/phase"
+        ? ["input"]
+        : ["vcf_input", "input", "inputs", "vcf_inputs", "r1", "proband", "paths"];
   return names.flatMap((name) => fields.filter((field) => field.name === name));
 }
 
 export function compatibleFile(file: GenomeFile, op: string, field: string) {
   const path = sourcePath(file);
-  return !!path && localPath(path) && file.status !== "being_made" && sourceFormats(op, field).includes(file.tag.toUpperCase());
+  return (
+    !!path &&
+    localPath(path) &&
+    file.status !== "being_made" &&
+    sourceFormats(op, field).includes(file.tag.toUpperCase())
+  );
 }
 
 export const sourcePath = (file: GenomeFile) => file.location ?? file.path;
@@ -76,7 +149,11 @@ export function libraryChoices(library: Library | undefined, person: string | nu
 }
 
 const repairFields = new Map([
-  ["bam/index", "input"], ["bam/sort", "input"], ["vcf/index", "vcf_input"], ["vcf/bgzf", "vcf_input"], ["ref/index", "ref"],
+  ["bam/index", "input"],
+  ["bam/sort", "input"],
+  ["vcf/index", "vcf_input"],
+  ["vcf/bgzf", "vcf_input"],
+  ["ref/index", "ref"],
 ]);
 let recentRepair: { op: string; params: Record<string, Draft>; id: string } | undefined;
 
@@ -85,7 +162,10 @@ export function repairTarget(diagnostic: Pick<Diagnostic, "repair" | "repair_op"
   const op = repair?.op ?? diagnostic.repair_op;
   if (op === "ref/library-list") return { href: "#references", label: "Find reference data" };
   if (op === "ref/library" && typeof repair?.params.install === "string") {
-    return { href: `#references?genome=${encodeURIComponent(repair.params.install)}`, label: "Review reference download" };
+    return {
+      href: `#references?genome=${encodeURIComponent(repair.params.install)}`,
+      label: "Review reference download",
+    };
   }
   if (!op || op === from || repair?.requires_consent) return;
   const field = repairFields.get(op);
@@ -99,7 +179,11 @@ export function repairTarget(diagnostic: Pick<Diagnostic, "repair" | "repair_op"
   return {
     href: `#tools/${tool.slug}?${query}`,
     label: op === "bam/sort" ? "Open sort repair" : op === "vcf/bgzf" ? "Open BGZF repair" : "Open index repair",
-    remember: params ? () => { recentRepair = { op, id: marker, params }; } : undefined,
+    remember: params
+      ? () => {
+          recentRepair = { op, id: marker, params };
+        }
+      : undefined,
   };
 }
 

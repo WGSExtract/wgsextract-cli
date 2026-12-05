@@ -8,34 +8,84 @@
 
   let { canAdd }: { canAdd: boolean } = $props();
   const examples = [
-    { context: "Adding a file from a folder that isn’t allowed", kind: "failed", icon: LockKeyhole,
-      title: "WGS Extract isn’t allowed to open this folder", description: "It can only read folders you’ve allowed. The file hasn’t been added.",
-      code: "path_not_allowed", action: "Review allowed folders", href: "#settings" },
-    { context: "Starting a realign when the workspace disk is nearly full", kind: "failed", icon: HardDrive,
-      title: "Not enough space to realign", description: "Nothing was started. Choose an allowed output folder with more free space and check the inputs again.",
-      action: "Open Realign", href: "#tools/realign" },
-    { context: "Opening a CRAM", kind: "interrupted", icon: BookOpen,
-      title: "This CRAM needs its matching reference", description: "A CRAM stores differences from its reference. It can’t be read without the matching sequence.",
-      action: "Review reference data", href: "#references" },
-    { context: "Genome viewer, when a file moved or its index is missing", kind: "failed",
-      title: "The viewer couldn’t open a file", description: "If the file moved, add it from the new place. If the index is missing, review the file in Library.",
-      action: "Open Library", href: "#library" },
-    { context: "Any task, when an analysis tool is missing", kind: "info", icon: Terminal,
-      title: "A tool this task needs isn’t installed", description: "Without its required software, this task can’t start. Other tasks still work.",
-      action: "See what’s missing", href: "#install" },
-    { context: "When the connection to the computer is delayed", kind: "delayed",
-      title: "Lost the connection to the server", description: "Job status is unknown while reconnecting." },
-    { context: "On a view-only phone, in place of Start buttons", kind: "info", icon: Eye,
-      title: "This phone can view, not start jobs", description: "Device approval is not available in this app.",
-      action: "Ask on the computer" },
-    { context: "On the computer, when a paired phone asks to delete something", kind: "interrupted", icon: ShieldCheck,
-      title: "A phone asks to remove reference data", description: "Deleting from a phone would need approval here. Phone requests are not available in this app.",
-      action: "Allow once" },
+    {
+      context: "Adding a file from a folder that isn’t allowed",
+      kind: "failed",
+      icon: LockKeyhole,
+      title: "WGS Extract isn’t allowed to open this folder",
+      description: "It can only read folders you’ve allowed. The file hasn’t been added.",
+      code: "path_not_allowed",
+      action: "Review allowed folders",
+      href: "#settings",
+    },
+    {
+      context: "Starting a realign when the workspace disk is nearly full",
+      kind: "failed",
+      icon: HardDrive,
+      title: "Not enough space to realign",
+      description:
+        "Nothing was started. Choose an allowed output folder with more free space and check the inputs again.",
+      action: "Open Realign",
+      href: "#tools/realign",
+    },
+    {
+      context: "Opening a CRAM",
+      kind: "interrupted",
+      icon: BookOpen,
+      title: "This CRAM needs its matching reference",
+      description: "A CRAM stores differences from its reference. It can’t be read without the matching sequence.",
+      action: "Review reference data",
+      href: "#references",
+    },
+    {
+      context: "Genome viewer, when a file moved or its index is missing",
+      kind: "failed",
+      title: "The viewer couldn’t open a file",
+      description: "If the file moved, add it from the new place. If the index is missing, review the file in Library.",
+      action: "Open Library",
+      href: "#library",
+    },
+    {
+      context: "Any task, when an analysis tool is missing",
+      kind: "info",
+      icon: Terminal,
+      title: "A tool this task needs isn’t installed",
+      description: "Without its required software, this task can’t start. Other tasks still work.",
+      action: "See what’s missing",
+      href: "#install",
+    },
+    {
+      context: "When the connection to the computer is delayed",
+      kind: "delayed",
+      title: "Lost the connection to the server",
+      description: "Job status is unknown while reconnecting.",
+    },
+    {
+      context: "On a view-only phone, in place of Start buttons",
+      kind: "info",
+      icon: Eye,
+      title: "This phone can view, not start jobs",
+      description: "Device approval is not available in this app.",
+      action: "Ask on the computer",
+    },
+    {
+      context: "On the computer, when a paired phone asks to delete something",
+      kind: "interrupted",
+      icon: ShieldCheck,
+      title: "A phone asks to remove reference data",
+      description: "Deleting from a phone would need approval here. Phone requests are not available in this app.",
+      action: "Allow once",
+    },
   ] as const;
 </script>
 
 <div class="jobs-page">
-  <header class="heading"><div><h1>{text.title}</h1><p>{text.intro}</p></div></header>
+  <header class="heading">
+    <div>
+      <h1>{text.title}</h1>
+      <p>{text.intro}</p>
+    </div>
+  </header>
 
   <section class="job-section state-example" aria-label="Empty Library example">
     <p>Library, before anything is added</p>
@@ -86,7 +136,18 @@
 </div>
 
 <style>
-  .state-example { display: grid; gap: 8px; }
-  .state-example > p { margin: 0; color: var(--c-text-3); font-size: var(--fs-sm); }
-  .problem-examples { display: grid; gap: 20px; margin-block-start: 20px; }
+  .state-example {
+    display: grid;
+    gap: 8px;
+  }
+  .state-example > p {
+    margin: 0;
+    color: var(--c-text-3);
+    font-size: var(--fs-sm);
+  }
+  .problem-examples {
+    display: grid;
+    gap: 20px;
+    margin-block-start: 20px;
+  }
 </style>

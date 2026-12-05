@@ -12,9 +12,28 @@
 </div>
 
 <style>
-  .loading-state { display: grid; gap: 10px; }
-  .loading-label { display: flex; align-items: center; gap: 8px; color: var(--c-text-2); font-size: var(--fs-sm); }
-  .skeleton { height: 10px; width: 52%; border-radius: 4px; background: var(--c-surface-3); }
-  .skeleton:nth-child(2) { width: 60%; height: 12px; }
-  .skeleton:nth-child(3) { width: 40%; }
+  .loading-state {
+    display: grid;
+    gap: 10px;
+  }
+  .loading-label {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    color: var(--c-text-2);
+    font-size: var(--fs-sm);
+  }
+  .skeleton {
+    height: 10px;
+    width: 52%;
+    border-radius: 4px;
+    background: var(--c-surface-3);
+  }
+  .skeleton:nth-child(2) {
+    width: 60%;
+    height: 12px;
+  }
+  .skeleton:nth-child(3) {
+    width: 40%;
+  }
 </style>

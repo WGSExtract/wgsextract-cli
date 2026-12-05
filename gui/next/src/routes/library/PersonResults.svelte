@@ -17,9 +17,20 @@
   import { parentPath } from "./read-pairs.ts";
   import { lineageEvidence } from "./model.ts";
 
-  let { person, outputs, jobs, saved, api, openViewer }: {
-    person: Person; outputs: GenomeFile[]; jobs: ReadonlyMap<string, Job>;
-    saved: { file: GenomeFile; job: SavedResult }[]; api?: JobsApi; openViewer?: OpenViewer;
+  let {
+    person,
+    outputs,
+    jobs,
+    saved,
+    api,
+    openViewer,
+  }: {
+    person: Person;
+    outputs: GenomeFile[];
+    jobs: ReadonlyMap<string, Job>;
+    saved: { file: GenomeFile; job: SavedResult }[];
+    api?: JobsApi;
+    openViewer?: OpenViewer;
   } = $props();
   function title(job: Pick<Job, "op">) {
     const format = conversions.find(({ op }) => job.op === op);
@@ -29,37 +40,78 @@
     const { metrics } = job.result ?? {};
     const lineage = lineageOptions.find(({ op }) => op === job.op);
     if (lineage && typeof metrics?.haplogroup === "string" && metrics.haplogroup.trim()) {
-      return { value: metrics.haplogroup, evidence: lineageEvidence(metrics, lineage.key === "mt" ? lineage.score : undefined).join(" · "), metrics };
+      return {
+        value: metrics.haplogroup,
+        evidence: lineageEvidence(metrics, lineage.key === "mt" ? lineage.score : undefined).join(" · "),
+        metrics,
+      };
     }
     if (job.op === "qc/ancestry") {
-      const shares = ancestryRows(metrics ?? {}, 7).filter(({ share }) => share > 0).slice(0, 3);
-      if (shares.length) return { value: shares.map(({ label, share }) => `${label} ${percent.format(share)}`).join(" · "), evidence: "", metrics };
+      const shares = ancestryRows(metrics ?? {}, 7)
+        .filter(({ share }) => share > 0)
+        .slice(0, 3);
+      if (shares.length)
+        return {
+          value: shares.map(({ label, share }) => `${label} ${percent.format(share)}`).join(" · "),
+          evidence: "",
+          metrics,
+        };
     }
   }
   type ResultRow = {
-    key: string; id?: string; title: string; finished?: string; files: Set<string>; sources: Set<string>; paths: Set<string>;
-    summary?: ReturnType<typeof summary>; historic?: string; paternal?: boolean; note?: string;
+    key: string;
+    id?: string;
+    title: string;
+    finished?: string;
+    files: Set<string>;
+    sources: Set<string>;
+    paths: Set<string>;
+    summary?: ReturnType<typeof summary>;
+    historic?: string;
+    paternal?: boolean;
+    note?: string;
   };
   const rows = $derived.by(() => {
     const records = new SvelteMap<string, ResultRow>();
     for (const { file, job } of saved) {
-      const row: ResultRow = records.get(job.id) ?? { key: job.id, id: job.id, title: title(job), finished: job.finished, files: new Set(), sources: new Set(), paths: new Set() };
+      const row: ResultRow = records.get(job.id) ?? {
+        key: job.id,
+        id: job.id,
+        title: title(job),
+        finished: job.finished,
+        files: new Set(),
+        sources: new Set(),
+        paths: new Set(),
+      };
       row.historic ??= historicYResultNotice(job, person, file);
       row.paternal = job.op === "lineage/y-haplogroup";
       row.note ??= yResultForceNote(job);
       if (!row.historic) row.summary ??= summary(job);
       row.sources.add(file.name);
-      for (const { path } of job.result?.outputs ?? []) { row.files.add(outputName(path)); row.paths.add(path); }
+      for (const { path } of job.result?.outputs ?? []) {
+        row.files.add(outputName(path));
+        row.paths.add(path);
+      }
       records.set(job.id, row);
     }
     for (const file of outputs) {
       const job = file.job ? jobs.get(file.job) : undefined;
       const key = job?.id ?? file.id;
       const existing = records.get(key);
-      const row = existing ?? { key, id: job?.id, title: job ? title(job) : file.tag, finished: job?.finished, files: new Set<string>(), sources: new Set<string>(), paths: new Set<string>() };
+      const row = existing ?? {
+        key,
+        id: job?.id,
+        title: job ? title(job) : file.tag,
+        finished: job?.finished,
+        files: new Set<string>(),
+        sources: new Set<string>(),
+        paths: new Set<string>(),
+      };
       if (!existing && job?.status === "succeeded") {
-        const source = file.sources_complete && file.source_ids?.length === 1
-          ? person.files.find(({ id }) => id === file.source_ids?.[0]) : undefined;
+        const source =
+          file.sources_complete && file.source_ids?.length === 1
+            ? person.files.find(({ id }) => id === file.source_ids?.[0])
+            : undefined;
         row.historic = historicYResultNotice(job, person, source);
         row.note = yResultForceNote(job);
       }
@@ -87,12 +139,20 @@
     try {
       const detail = await api.get(id, signal);
       const { files } = await api.outputs(id, signal);
-      const selected = files.find(({ receipt, state, outputIndex }) => receipt && state === "available" && outputIndex !== undefined
-        && row.paths.has(detail.result?.outputs?.[outputIndex]?.path ?? ""));
+      const selected = files.find(
+        ({ receipt, state, outputIndex }) =>
+          receipt &&
+          state === "available" &&
+          outputIndex !== undefined &&
+          row.paths.has(detail.result?.outputs?.[outputIndex]?.path ?? "")
+      );
       if (!selected?.receipt) problem = "No saved file is available to reveal.";
       else await api.reveal(id, selected.receipt, signal);
-    } catch { problem = resultError(); }
-    finally { opening = false; }
+    } catch {
+      problem = resultError();
+    } finally {
+      opening = false;
+    }
   }
 </script>
 
@@ -100,7 +160,14 @@
   <div class="person-section-head">
     <h2>{text.madeFrom}</h2>
     {#if api && sharedFolder?.id}
-      <button type="button" class="ui-button" data-kind="quiet" data-size="small" disabled={opening} onclick={openFolder}>
+      <button
+        type="button"
+        class="ui-button"
+        data-kind="quiet"
+        data-size="small"
+        disabled={opening}
+        onclick={openFolder}
+      >
         <FolderOpen size={15} aria-hidden="true" />Open folder
       </button>
     {/if}
@@ -118,7 +185,12 @@
                 {#if row.historic}
                   {row.historic}
                 {:else if row.summary}
-                  {#if row.paternal}<YHaplogroup value={row.summary.value} note={row.note} metrics={row.summary.metrics} mode="compact" />
+                  {#if row.paternal}<YHaplogroup
+                      value={row.summary.value}
+                      note={row.note}
+                      metrics={row.summary.metrics}
+                      mode="compact"
+                    />
                   {:else}<strong>{row.summary.value}</strong>{/if}
                   {#if row.summary.evidence}<small>{row.summary.evidence}</small>{/if}
                 {:else}
@@ -127,7 +199,9 @@
                 {/if}
                 {#if row.sources.size}<small>{text.derivedFrom([...row.sources].join(", "))}</small>{/if}
                 <div class="result-actions">
-                  {#if row.id}<a href={jobHref(row.id)}>{row.historic ? "View anyway" : text.viewResult}<ChevronRight size={14} aria-hidden="true" /></a>{/if}
+                  {#if row.id}<a href={jobHref(row.id)}>
+                      {row.historic ? "View anyway" : text.viewResult}<ChevronRight size={14} aria-hidden="true" />
+                    </a>{/if}
                   {#if openViewer && row.id && !row.historic}
                     {#each outputs.filter((file) => file.job === row.id && viewerFormat(file.name) && file.path && row.paths.has(file.path)) as output (output.id)}
                       <ViewerButton entry={libraryViewerEntry(output, person.name)} open={openViewer} />
@@ -147,10 +221,32 @@
 </section>
 
 <style>
-  .results :is(th, td) { vertical-align: top; overflow-wrap: anywhere; }
-  .results tbody th { color: var(--c-text); font-weight: 650; }
-  .results td small { display: block; color: var(--c-text-2); }
-  .results a { display: inline-flex; align-items: center; gap: 4px; color: var(--c-primary); }
-  .result-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 7px; }
-  .sheet-pad { margin: 0; max-width: none; }
+  .results :is(th, td) {
+    vertical-align: top;
+    overflow-wrap: anywhere;
+  }
+  .results tbody th {
+    color: var(--c-text);
+    font-weight: 650;
+  }
+  .results td small {
+    display: block;
+    color: var(--c-text-2);
+  }
+  .results a {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    color: var(--c-primary);
+  }
+  .result-actions {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 7px;
+  }
+  .sheet-pad {
+    margin: 0;
+    max-width: none;
+  }
 </style>

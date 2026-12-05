@@ -2,8 +2,16 @@
   import { text } from "../strings.ts";
   import { yHaplogroupDisplay, yMarkerEvidence, yQcDetails } from "../y-result.ts";
 
-  let { value, note, metrics, mode = "disclosure" }: {
-    value: string; note?: string; metrics?: Record<string, unknown>; mode?: "compact" | "disclosure" | "inline";
+  let {
+    value,
+    note,
+    metrics,
+    mode = "disclosure",
+  }: {
+    value: string;
+    note?: string;
+    metrics?: Record<string, unknown>;
+    mode?: "compact" | "disclosure" | "inline";
   } = $props();
   const call = $derived(yHaplogroupDisplay(value));
   const evidence = $derived(yMarkerEvidence(metrics));
@@ -37,9 +45,22 @@
 {/if}
 
 <style>
-  small { display: block; }
-  details { margin-block-start: 4px; font-size: var(--fs-sm, 13px); }
-  summary { cursor: pointer; }
-  p { margin-block: 4px 0; overflow-wrap: anywhere; }
-  ul { margin-block: 4px 0; padding-inline-start: 1.5em; }
+  small {
+    display: block;
+  }
+  details {
+    margin-block-start: 4px;
+    font-size: var(--fs-sm, 13px);
+  }
+  summary {
+    cursor: pointer;
+  }
+  p {
+    margin-block: 4px 0;
+    overflow-wrap: anywhere;
+  }
+  ul {
+    margin-block: 4px 0;
+    padding-inline-start: 1.5em;
+  }
 </style>

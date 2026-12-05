@@ -31,7 +31,14 @@ export function libraryPedigree(people: readonly Person[], selected: readonly Pi
     const mother = parentOf(person, "mother");
     const recorded = file.sex?.trim().toLowerCase();
     const sex = recorded === "male" ? 1 : recorded === "female" ? 2 : 0;
-    return [{ name: person.name, father: selected[father - 1]?.person?.name, mother: selected[mother - 1]?.person?.name,
-      sex, record: [sample, father, mother, sex].join(",") }];
+    return [
+      {
+        name: person.name,
+        father: selected[father - 1]?.person?.name,
+        mother: selected[mother - 1]?.person?.name,
+        sex,
+        record: [sample, father, mother, sex].join(","),
+      },
+    ];
   });
 }

@@ -12,11 +12,22 @@
   let query = $state("");
   const mac = /Mac|iPhone|iPad/.test(navigator.platform);
   const destinations = $derived([
-    ...people.map((person) => ({ key: `person:${person.id}`, name: person.name, detail: person.relationship, href: personHref(person.id) })),
+    ...people.map((person) => ({
+      key: `person:${person.id}`,
+      name: person.name,
+      detail: person.relationship,
+      href: personHref(person.id),
+    })),
     ...[
-      [text.library, "#library"], [text.jobs, "#jobs"], [text.allTools, "#tools"],
-      [text.references, "#references"], [accessText.viewer.title, "#viewer"], [text.learn, "#learn"],
-      [accessText.phone.title, "#phone"], [text.settings, "#settings"], ...(canAdd ? [[text.add, "#add"]] : []),
+      [text.library, "#library"],
+      [text.jobs, "#jobs"],
+      [text.allTools, "#tools"],
+      [text.references, "#references"],
+      [accessText.viewer.title, "#viewer"],
+      [text.learn, "#learn"],
+      [accessText.phone.title, "#phone"],
+      [text.settings, "#settings"],
+      ...(canAdd ? [[text.add, "#add"]] : []),
     ].map(([name, href]) => ({ key: href, name, href, detail: undefined })),
   ]);
   const results = $derived.by(() => {
@@ -26,18 +37,34 @@
       ...people.flatMap((person) => person.files.map((file) => fileEntry(file, person))),
       ...unassigned.map((file) => fileEntry(file)),
     ];
-    const tools = catalog.map(({ slug, label, group, keywords }) =>
-      ({ key: `tool:${slug}`, name: label, detail: group, keywords, href: `#tools/${slug}` }));
-    return [...destinations, ...files, ...tools].filter((entry) => entry.href &&
-      `${entry.name} ${entry.detail ?? ""} ${"keywords" in entry ? entry.keywords ?? "" : ""}`.toLocaleLowerCase().includes(term)).slice(0, 30);
+    const tools = catalog.map(({ slug, label, group, keywords }) => ({
+      key: `tool:${slug}`,
+      name: label,
+      detail: group,
+      keywords,
+      href: `#tools/${slug}`,
+    }));
+    return [...destinations, ...files, ...tools]
+      .filter(
+        (entry) =>
+          entry.href &&
+          `${entry.name} ${entry.detail ?? ""} ${"keywords" in entry ? (entry.keywords ?? "") : ""}`
+            .toLocaleLowerCase()
+            .includes(term)
+      )
+      .slice(0, 30);
   });
 
   function fileEntry(file: GenomeFile, person?: Person) {
-    const inspect = catalog.find(({ slug }) => slug === "file-info")?.ops.some((op) => compatibleFile(file, op, "input"));
+    const inspect = catalog
+      .find(({ slug }) => slug === "file-info")
+      ?.ops.some((op) => compatibleFile(file, op, "input"));
     const query = new URLSearchParams({ file: file.id });
     if (person) query.set("person", person.id);
     return {
-      key: `file:${file.id}`, name: file.name, detail: person?.name ?? text.unassigned,
+      key: `file:${file.id}`,
+      name: file.name,
+      detail: person?.name ?? text.unassigned,
       href: inspect ? `#tools/file-info?${query}` : person ? personHref(person.id) : "#library",
     };
   }
@@ -65,28 +92,50 @@
 </script>
 
 <svelte:window onkeydown={shortcut} />
-<button type="button" class="search-trigger" title={text.searchLabel} aria-label={text.search} aria-haspopup="dialog"
-  aria-keyshortcuts="Meta+K Control+K" onclick={open}>
+<button
+  type="button"
+  class="search-trigger"
+  title={text.searchLabel}
+  aria-label={text.search}
+  aria-haspopup="dialog"
+  aria-keyshortcuts="Meta+K Control+K"
+  onclick={open}
+>
   <Search size={16} aria-hidden="true" />{text.search}<kbd>{mac ? "⌘K" : "Ctrl K"}</kbd>
 </button>
 <dialog class="library-dialog search-dialog" aria-label={text.searchLabel} bind:this={dialog}>
   <div class="search-field">
     <Search size={17} aria-hidden="true" />
     <!-- svelte-ignore a11y_autofocus (The user explicitly opened the search palette.) -->
-    <input autofocus type="search" aria-label={text.searchLabel} placeholder={text.searchLabel} bind:value={query}
+    <input
+      autofocus
+      type="search"
+      aria-label={text.searchLabel}
+      placeholder={text.searchLabel}
+      bind:value={query}
       onkeydown={(event) => {
-        if (event.key === "Enter" && results[0]) { location.hash = results[0].href; dialog.close(); }
+        if (event.key === "Enter" && results[0]) {
+          location.hash = results[0].href;
+          dialog.close();
+        }
         if (event.key === "ArrowDown" && results.length) {
           event.preventDefault();
           dialog.querySelector<HTMLAnchorElement>("li a")?.focus();
         }
-      }} />
-    <button class="quiet" type="button" aria-label={text.close} onclick={() => dialog.close()}><X size={16} aria-hidden="true" /></button>
+      }}
+    />
+    <button class="quiet" type="button" aria-label={text.close} onclick={() => dialog.close()}>
+      <X size={16} aria-hidden="true" />
+    </button>
   </div>
   {#if results.length}
     <ul class="search-results">
       {#each results as result (result.key)}
-        <li><a href={result.href} onkeydown={moveResult} onclick={() => dialog.close()}>{result.name}{#if result.detail}<small>{result.detail}</small>{/if}</a></li>
+        <li>
+          <a href={result.href} onkeydown={moveResult} onclick={() => dialog.close()}>
+            {result.name}{#if result.detail}<small>{result.detail}</small>{/if}
+          </a>
+        </li>
       {/each}
     </ul>
   {:else}
@@ -95,17 +144,79 @@
 </dialog>
 
 <style>
-  .search-trigger, .search-field { display: flex; align-items: center; gap: 8px; }
-  .search-trigger { flex: 0 1 280px; min-width: max-content; height: 30px; border: 1px solid var(--c-border); background: var(--c-surface); color: var(--c-text-3); padding: 0 8px; border-radius: 7px; text-align: start; cursor: pointer; }
-  .search-trigger:hover { border-color: var(--c-border-strong); }
-  kbd { font: 11px var(--font-mono); margin-inline-start: auto; padding: 2px 4px; border: 1px solid var(--c-border-strong); border-radius: 4px; }
-  .search-dialog { margin-block-start: min(20vh, 160px); }
-  .search-field { padding: 9px 14px; border-bottom: 1px solid var(--c-border); }
-  input { flex: 1; min-inline-size: 0; border: 0; background: transparent; color: var(--c-text); font: inherit; padding: 5px; }
-  .search-results { list-style: none; margin: 0; padding: 6px; max-block-size: 45vh; overflow-y: auto; }
-  .search-results a { display: flex; align-items: baseline; gap: 8px; padding: 6px 12px; color: var(--c-text); border-radius: var(--v2-r); text-decoration: none; }
-  .search-results a:hover, .search-results a:focus-visible { background: var(--c-surface-2); }
-  .search-results small { color: var(--c-text-3); }
-  .search-empty { padding-inline: 14px; }
-  @media (max-width: 430px) { kbd { display: none; } }
+  .search-trigger,
+  .search-field {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+  }
+  .search-trigger {
+    flex: 0 1 280px;
+    min-width: max-content;
+    height: 30px;
+    border: 1px solid var(--c-border);
+    background: var(--c-surface);
+    color: var(--c-text-3);
+    padding: 0 8px;
+    border-radius: 7px;
+    text-align: start;
+    cursor: pointer;
+  }
+  .search-trigger:hover {
+    border-color: var(--c-border-strong);
+  }
+  kbd {
+    font: 11px var(--font-mono);
+    margin-inline-start: auto;
+    padding: 2px 4px;
+    border: 1px solid var(--c-border-strong);
+    border-radius: 4px;
+  }
+  .search-dialog {
+    margin-block-start: min(20vh, 160px);
+  }
+  .search-field {
+    padding: 9px 14px;
+    border-bottom: 1px solid var(--c-border);
+  }
+  input {
+    flex: 1;
+    min-inline-size: 0;
+    border: 0;
+    background: transparent;
+    color: var(--c-text);
+    font: inherit;
+    padding: 5px;
+  }
+  .search-results {
+    list-style: none;
+    margin: 0;
+    padding: 6px;
+    max-block-size: 45vh;
+    overflow-y: auto;
+  }
+  .search-results a {
+    display: flex;
+    align-items: baseline;
+    gap: 8px;
+    padding: 6px 12px;
+    color: var(--c-text);
+    border-radius: var(--v2-r);
+    text-decoration: none;
+  }
+  .search-results a:hover,
+  .search-results a:focus-visible {
+    background: var(--c-surface-2);
+  }
+  .search-results small {
+    color: var(--c-text-3);
+  }
+  .search-empty {
+    padding-inline: 14px;
+  }
+  @media (max-width: 430px) {
+    kbd {
+      display: none;
+    }
+  }
 </style>

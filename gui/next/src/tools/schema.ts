@@ -40,7 +40,7 @@ export interface Field {
 }
 
 export function fieldType(schema: FieldSchema): string {
-  return typeof schema.type === "string" ? schema.type : schema.type.find((type) => type !== "null") ?? "";
+  return typeof schema.type === "string" ? schema.type : (schema.type.find((type) => type !== "null") ?? "");
 }
 
 export function pathField(field: Field) {
@@ -49,18 +49,25 @@ export function pathField(field: Field) {
 
 export function pathPicker(op: string, field: Field) {
   const declared = field.schema["x-ui-path-kind"] ?? field.schema.items?.["x-ui-path-kind"];
-  const folder = declared === "directory" || (!declared && (
-    /^(?:directory|outdir|workspace|results|.*_(?:dir|folder))$/.test(field.name)
-    || (op === "vcf/callability" && field.name === "ref")
-  ));
-  const mode = folder ? "folder" : /^output(?:_file)?$/.test(field.name) ? "output"
-    : declared === "file_or_directory" ? "file-or-folder" : "file";
+  const folder =
+    declared === "directory" ||
+    (!declared &&
+      (/^(?:directory|outdir|workspace|results|.*_(?:dir|folder))$/.test(field.name) ||
+        (op === "vcf/callability" && field.name === "ref")));
+  const mode = folder
+    ? "folder"
+    : /^output(?:_file)?$/.test(field.name)
+      ? "output"
+      : declared === "file_or_directory"
+        ? "file-or-folder"
+        : "file";
   return { mode, reference: !folder && ["ref", "input_ref"].includes(field.name) } as const;
 }
 
 export function groupedFields(schema: InputSchema) {
   const declared = schema["x-ui-groups"] ?? [];
-  const groups = declared.some(({ id }) => id === "essentials") ? declared
+  const groups = declared.some(({ id }) => id === "essentials")
+    ? declared
     : [{ id: "essentials", label: "Essentials" }, ...declared];
   const sections = new Map(groups.map(({ id, label }) => [id, { label, fields: [] as Field[] }]));
   if (!sections.has("options")) sections.set("options", { label: "Options", fields: [] });
@@ -68,13 +75,17 @@ export function groupedFields(schema: InputSchema) {
     const required = schema.required?.includes(name) ?? false;
     const group = sections.get(property["x-ui-group"] ?? "") ?? sections.get(required ? "essentials" : "options");
     group?.fields.push({
-      name, required, schema: property, advanced: !required && property["x-ui-advanced"] === true,
+      name,
+      required,
+      schema: property,
+      advanced: !required && property["x-ui-advanced"] === true,
       label: property["x-ui-label"] ?? name.replace(/^./, (c) => c.toUpperCase()).replaceAll("_", " "),
     });
   }
   for (const { fields } of sections.values()) {
-    fields.sort((a, b) => Number(b.required) - Number(a.required)
-      || (a.schema["x-ui-order"] ?? 0) - (b.schema["x-ui-order"] ?? 0));
+    fields.sort(
+      (a, b) => Number(b.required) - Number(a.required) || (a.schema["x-ui-order"] ?? 0) - (b.schema["x-ui-order"] ?? 0)
+    );
   }
   return [...sections.values()].filter(({ fields }) => fields.length);
 }
@@ -93,8 +104,13 @@ function scalar(schema: FieldSchema, value: Draft): Scalar | undefined {
   if (type === "string") return value;
   if (type === "integer" || type === "number") {
     const parsed = Number(value);
-    if (!value.trim() || !Number.isFinite(parsed) || (type === "integer" && !Number.isSafeInteger(parsed))
-      || (schema.minimum !== undefined && parsed < schema.minimum)) return undefined;
+    if (
+      !value.trim() ||
+      !Number.isFinite(parsed) ||
+      (type === "integer" && !Number.isSafeInteger(parsed)) ||
+      (schema.minimum !== undefined && parsed < schema.minimum)
+    )
+      return undefined;
     return parsed;
   }
   return undefined;
@@ -103,30 +119,34 @@ function scalar(schema: FieldSchema, value: Draft): Scalar | undefined {
 export function collectParams(schema: InputSchema, drafts: Record<string, Draft>) {
   const params: Params = Object.create(null) as Params;
   const errors: Record<string, string> = Object.create(null) as Record<string, string>;
-  for (const { fields } of groupedFields(schema)) for (const field of fields) {
-    const { name, label, required, schema: property } = field;
-    const value = Object.hasOwn(drafts, name) ? drafts[name] : undefined;
-    if (value === undefined || value === "" || (required && typeof value === "string" && !value.trim())) {
-      if (required) errors[name] = `Enter ${label.toLowerCase()}.`;
-      continue;
-    }
-    const element = property.items;
-    if (fieldType(property) === "array" && element && typeof value === "string") {
-      const items = value.split(/\r?\n/).filter((line) => line.trim());
-      const parsed = items.map((item) => scalar(element, item));
-      if (parsed.length >= (property.minItems ?? 1) && parsed.length <= (property.maxItems ?? Infinity)
-        && parsed.every((item): item is Scalar => item !== undefined && (!element.enum || element.enum.includes(item)))) {
-        params[name] = parsed;
+  for (const { fields } of groupedFields(schema))
+    for (const field of fields) {
+      const { name, label, required, schema: property } = field;
+      const value = Object.hasOwn(drafts, name) ? drafts[name] : undefined;
+      if (value === undefined || value === "" || (required && typeof value === "string" && !value.trim())) {
+        if (required) errors[name] = `Enter ${label.toLowerCase()}.`;
         continue;
       }
-    } else {
-      const parsed = scalar(property, value);
-      if (parsed !== undefined && (!property.enum || property.enum.includes(parsed))) {
-        params[name] = parsed;
-        continue;
+      const element = property.items;
+      if (fieldType(property) === "array" && element && typeof value === "string") {
+        const items = value.split(/\r?\n/).filter((line) => line.trim());
+        const parsed = items.map((item) => scalar(element, item));
+        if (
+          parsed.length >= (property.minItems ?? 1) &&
+          parsed.length <= (property.maxItems ?? Infinity) &&
+          parsed.every((item): item is Scalar => item !== undefined && (!element.enum || element.enum.includes(item)))
+        ) {
+          params[name] = parsed;
+          continue;
+        }
+      } else {
+        const parsed = scalar(property, value);
+        if (parsed !== undefined && (!property.enum || property.enum.includes(parsed))) {
+          params[name] = parsed;
+          continue;
+        }
       }
+      errors[name] = `Check ${label.toLowerCase()}.`;
     }
-    errors[name] = `Check ${label.toLowerCase()}.`;
-  }
   return { params, errors };
 }
