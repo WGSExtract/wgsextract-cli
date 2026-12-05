@@ -211,7 +211,8 @@
     </ul>
   {/if}
   {#if rows.length}
-    <div class="sheet">
+    <!-- svelte-ignore a11y_no_noninteractive_tabindex (Keyboard users can scroll wide result rows.) -->
+    <div class="sheet table-scroll" role="region" tabindex="0" aria-label={text.madeFrom}>
       <table class="data-table results">
         <thead>
           <tr>
@@ -313,5 +314,16 @@
     padding: 0;
     list-style: none;
     overflow-wrap: anywhere;
+  }
+  @media (max-width: 600px) {
+    .results {
+      min-inline-size: 27rem;
+    }
+  }
+  @media (max-width: 800px), (pointer: coarse) {
+    .results a,
+    .relatedness-cards a {
+      min-block-size: var(--touch-target);
+    }
   }
 </style>

@@ -3704,6 +3704,7 @@
 "next.shell.madeFrom" = "Fait à partir de ces fichiers"  # i18n-source-hash:16c51db8
 "next.shell.makeDna" = "Faire des fichiers d'essai ADN"  # i18n-source-hash:468a4a46
 "next.shell.maternal" = "Maternelle"  # i18n-source-hash:3cc17950
+"next.shell.menu" = "Menu"  # i18n-ignore
 "next.shell.name" = "Nom"  # i18n-source-hash:709a2322
 "next.shell.needsCompressedCopy" = "Besoin d'une copie BGZF"  # i18n-source-hash:c65d0e32
 "next.shell.needsFix" = "Besoin d'attention"  # i18n-source-hash:a126722e

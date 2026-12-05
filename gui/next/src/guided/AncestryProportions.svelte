@@ -187,4 +187,7 @@
   .table-scroll + .proportions-actions {
     border-block-start: 1px solid var(--c-border);
   }
+  .guided-proportions {
+    min-inline-size: 30rem;
+  }
 </style>

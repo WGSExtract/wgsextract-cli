@@ -45,6 +45,7 @@
     batchProgress,
     updateVersion,
     showAbout,
+    compact = false,
   }: {
     people: Person[];
     route: string;
@@ -64,6 +65,7 @@
     batchProgress?: { label: string; complete: number; total: number };
     updateVersion?: string;
     showAbout: () => void;
+    compact?: boolean;
   } = $props();
 
   const canSwitchUI = Boolean(desktopToken());
@@ -101,11 +103,7 @@
   }
 </script>
 
-<nav class="sidebar" aria-label={text.title}>
-  <a class="brand" href="#library"><img src={logo} alt="" width="26" height="26" />{text.title}</a>
-  <a class="nav" href="#library" aria-current={route === "library" ? "page" : undefined}>
-    <LibraryBig size={17} aria-hidden="true" />{text.library}
-  </a>
+{#snippet personLinks()}
   {#each people as person (person.id)}
     {@const work = personWork.get(person.id)}
     {@const runningForPerson = work?.status === "running"}
@@ -140,6 +138,23 @@
       {/if}
     </a>
   {/each}
+{/snippet}
+
+{#snippet liveWork()}
+  {#if batchProgress}
+    <a class="batch-live" href="#library">
+      <strong>{batchProgress.label}</strong>
+      <progress aria-label={batchProgress.label} max={batchProgress.total} value={batchProgress.complete}></progress>
+    </a>
+  {:else if running}<JobProgress {...running} side />{/if}
+{/snippet}
+
+<nav class="sidebar" aria-label={text.title}>
+  <a class="brand" href="#library"><img src={logo} alt="" width="26" height="26" />{text.title}</a>
+  <a class="nav" href="#library" aria-current={route === "library" ? "page" : undefined}>
+    <LibraryBig size={17} aria-hidden="true" />{text.library}
+  </a>
+  {#if !compact}{@render personLinks()}{/if}
   {#if canAdd}<a class="nav" href="#add" aria-current={route.startsWith("add") ? "page" : undefined}>
       <Plus size={17} aria-hidden="true" />{text.add}
     </a>{/if}
@@ -155,6 +170,7 @@
       <span class="visually-hidden"> {message("next.intake.attentionCount", { count: attentionJobs })}</span>
     {/if}
   </a>
+  {#if compact}{@render liveWork()}{/if}
   <a class="nav" href="#tools" aria-current={tools ? "page" : undefined}>
     <SlidersHorizontal size={17} aria-hidden="true" />{text.allTools}
   </a>
@@ -165,14 +181,9 @@
     <Database size={17} aria-hidden="true" />{text.references}
   </a>
   <div class="rail-bottom">
-    {#if batchProgress}
-      <a class="batch-live" href="#library">
-        <strong>{batchProgress.label}</strong>
-        <progress aria-label={batchProgress.label} max={batchProgress.total} value={batchProgress.complete}></progress>
-      </a>
-    {:else if running}<JobProgress {...running} side />{/if}
+    {#if !compact}{@render liveWork()}{/if}
     {#if updateVersion}
-      <button type="button" class="nav rail-update" onclick={showAbout}>
+      <button type="button" class="nav rail-update" aria-haspopup="dialog" onclick={showAbout}>
         <CircleArrowUp size={17} aria-hidden="true" />{settingsText.updateAvailable(updateVersion)}
       </button>
     {/if}
@@ -203,6 +214,10 @@
       {/if}
     {/if}
   </div>
+  {#if compact && people.length}
+    <div class="rail-divider"></div>
+    {@render personLinks()}
+  {/if}
 </nav>
 
 <style>

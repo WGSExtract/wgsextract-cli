@@ -139,6 +139,29 @@
     </div>
     {#if folder}<small class="file-folder"><bdi>{folder}</bdi></small>{/if}
   </div>
+  <div class="file-details">
+    <div class="file-metadata">
+      <span>{metadata}</span>
+      {#if coverage}
+        <span class="file-metric">
+          <span aria-hidden="true"> · </span>
+          {#if showCoverage}
+            <button
+              type="button"
+              class="coverage-link"
+              aria-controls="person-coverage"
+              onclick={() => showCoverage?.(file.id)}
+            >
+              {coverage}
+            </button>
+          {:else}{coverage}{/if}
+        </span>
+      {/if}
+    </div>
+    {#if preferred || helper}
+      <p class="file-helper">{preferred ? message("next.intake.preferredSource") : helper}</p>
+    {/if}
+  </div>
   <div class="file-controls">
     <div class="file-status">
       <Status tone={status}>{statusLabel}</Status>
@@ -195,29 +218,6 @@
         <FileActions files={related} label={group.name} {review} {unlist} />
       {/if}
     </div>
-  </div>
-  <div class="file-details">
-    <div class="file-metadata">
-      <span>{metadata}</span>
-      {#if coverage}
-        <span class="file-metric">
-          <span aria-hidden="true"> · </span>
-          {#if showCoverage}
-            <button
-              type="button"
-              class="coverage-link"
-              aria-controls="person-coverage"
-              onclick={() => showCoverage?.(file.id)}
-            >
-              {coverage}
-            </button>
-          {:else}{coverage}{/if}
-        </span>
-      {/if}
-    </div>
-    {#if preferred || helper}
-      <p class="file-helper">{preferred ? message("next.intake.preferredSource") : helper}</p>
-    {/if}
   </div>
 </div>
 
@@ -291,6 +291,7 @@
     margin-block-start: var(--sp-1);
   }
   .file-controls {
+    grid-area: 1 / 2;
     display: flex;
     flex-wrap: wrap;
     justify-content: flex-end;
@@ -322,17 +323,35 @@
     block-size: var(--sp-1);
     margin-block-start: var(--sp-1);
   }
-  @media (max-width: 520px) {
+  @media (max-width: 600px) {
     .file-row {
+      position: relative;
       grid-template-columns: minmax(0, 1fr);
       row-gap: var(--sp-1);
     }
     .file-controls {
+      grid-area: auto;
       justify-content: space-between;
     }
     .file-status {
       justify-items: start;
       text-align: start;
+    }
+    .file-actions {
+      margin-inline-start: auto;
+    }
+    .file-row :global(.file-overflow) {
+      position: static;
+    }
+    .file-row :global(.file-overflow-menu) {
+      inset-block-start: calc(100% - var(--sp-2));
+      inset-inline-end: var(--sp-4);
+      max-inline-size: min(16rem, calc(100% - 2 * var(--sp-4)));
+    }
+  }
+  @media (max-width: 800px), (pointer: coarse) {
+    .coverage-link {
+      min-block-size: var(--touch-target);
     }
   }
 </style>

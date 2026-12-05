@@ -96,7 +96,10 @@
   text-wrap: pretty;
 }
 .table-scroll {
+  min-inline-size: 0;
+  max-inline-size: 100%;
   overflow-x: auto;
+  overscroll-behavior-inline: contain;
 }
 .data-table {
   width: 100%;
@@ -273,4 +276,51 @@
 }
 .page:has(.sticky-actions) {
   padding-block-end: 0;
+}
+
+@media (max-width: 800px), (pointer: coarse) {
+  :root[data-theme] {
+    --v2-h: var(--touch-target);
+  }
+  :is(.ui-button[data-size="small"], .next-action, .job-button, .utility-button, .segmented label > span) {
+    min-block-size: var(--touch-target);
+  }
+  :is(.ui-button, .primary, .quiet, .utility-button, .job-button, .guided-button) {
+    min-inline-size: var(--touch-target);
+    max-inline-size: 100%;
+    padding-block: var(--sp-1);
+    line-height: 1.25;
+    overflow-wrap: anywhere;
+  }
+  :where(details > summary) {
+    min-block-size: var(--touch-target);
+    align-content: center;
+  }
+  .learn-external {
+    min-block-size: var(--touch-target);
+  }
+  :is(input:not([type="radio"], [type="checkbox"], [type="range"]), select, textarea) {
+    font-size: max(1rem, 16px);
+    min-block-size: var(--touch-target);
+  }
+  dialog:not(.navigation-drawer) {
+    max-inline-size: calc(100% - var(--sp-6) - env(safe-area-inset-left) - env(safe-area-inset-right));
+    max-block-size: calc(100% - var(--sp-6) - env(safe-area-inset-top) - env(safe-area-inset-bottom));
+    overscroll-behavior: contain;
+  }
+  .sticky-actions {
+    padding-block-end: calc(var(--sp-3) + env(safe-area-inset-bottom));
+  }
+}
+
+@media (max-width: 600px) {
+  .heading {
+    row-gap: var(--sp-3);
+  }
+  .heading .library-actions {
+    justify-content: flex-start;
+  }
+  .page :where(p, dd, a, summary) {
+    overflow-wrap: anywhere;
+  }
 }

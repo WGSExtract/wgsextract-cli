@@ -95,7 +95,11 @@
   }
   tbody th {
     color: var(--c-text);
-    overflow-wrap: anywhere;
+    min-inline-size: 10rem;
+    overflow-wrap: break-word;
+  }
+  .data-table {
+    min-inline-size: 36rem;
   }
   small {
     display: block;

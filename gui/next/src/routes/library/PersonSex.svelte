@@ -55,4 +55,11 @@
   li {
     overflow-wrap: anywhere;
   }
+  @media (max-width: 600px) {
+    p > a {
+      display: flex;
+      inline-size: fit-content;
+      margin-block-start: var(--sp-1);
+    }
+  }
 </style>

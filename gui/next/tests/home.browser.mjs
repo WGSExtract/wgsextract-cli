@@ -19,6 +19,191 @@ const personPage = `/next/#person/${personId}`;
 const fixtureLocation = "/fixture/sample/fixture.cram";
 
 test(
+  "#2009: the New UI fits touch viewports and keeps navigation keyboard accessible",
+  { timeout: 90_000 },
+  async (t) => {
+    const url = await startPreview(t);
+    const browser = await openBrowser(t);
+    const alignment = {
+      id: fileId,
+      name: "fixture.cram",
+      location: fixtureLocation,
+      kind: "CRAM",
+      size_bytes: 4096,
+      status: "ready",
+      build: "GRCh38",
+      coverage: {
+        job_id: "mobile-coverage",
+        scope: "whole_file",
+        sampled: true,
+        mean_depth: 32,
+        chromosomes: [
+          ...Array.from({ length: 22 }, (_, index) => ({ name: `chr${index + 1}`, depth: 23 + index })),
+          { name: "chrM", depth: 1150 },
+        ],
+      },
+    };
+    const job = {
+      id: "mobile-running",
+      op: "info/coverage-sample",
+      status: "running",
+      created: "2026-12-05T15:00:00Z",
+      started: "2026-12-05T15:02:00Z",
+    };
+    const coverageJob = {
+      ...job,
+      id: alignment.coverage.job_id,
+      status: "succeeded",
+      result: { metrics: {}, outputs: [] },
+    };
+    const routes = [
+      ["library", "Library"],
+      [`person/${personId}`, "Ada Lovelace"],
+      ["add", "Add files"],
+      ["jobs", "Jobs"],
+      [`jobs/${coverageJob.id}`, /^Quick coverage estimate/],
+      ["tools", "All tools"],
+      [`tools/coverage?person=${personId}&file=${fileId}`, "All tools"],
+      [`ancestry/${personId}`, /^Ancestry and lineage/],
+      [`dna-test/${personId}`, /^DNA-test files/],
+      [`convert/${personId}`, /^Convert/],
+      ["references", "Reference data"],
+      ["references/examples", /datasets/i],
+      ["settings", "Settings"],
+      ["settings/tools", "Analysis tools"],
+      ["setup", "Welcome to WGS Extract"],
+      ["learn", "Understand your genome"],
+      ["learn/glossary", "Glossary", 2],
+      ["viewer", "Genome viewer"],
+      ["phone", "Phone access"],
+    ];
+
+    async function assertTapTarget(locator) {
+      await locator.waitFor();
+      assert.ok((await locator.boundingBox())?.height >= 44, `${await locator.textContent()} needs a 44px tap target`);
+    }
+
+    for (const [width, height] of [
+      [375, 812],
+      [414, 896],
+      [768, 1024],
+    ]) {
+      const page = await browser.newPage({
+        viewport: { width, height },
+        isMobile: true,
+        hasTouch: true,
+        deviceScaleFactor: 2,
+      });
+      try {
+        await page.addInitScript(() => {
+          globalThis.__GFC_API_TOKEN__ = "test-shell";
+        });
+        await page.route("**/v1/library?include_unlisted=1", (route) =>
+          route.fulfill({
+            json: {
+              version: "mobile",
+              people: [{ id: personId, name: "Ada Lovelace", files: [alignment] }],
+              unassigned: [],
+            },
+          })
+        );
+        await page.route("**/api/next/settings", (route) =>
+          route.fulfill({ json: { remote: false, network: { consent: "deferred" }, values: {} } })
+        );
+        await page.route("**/api/next/jobs?detail=1*", (route) =>
+          route.fulfill({ json: { jobs: [job, coverageJob] } })
+        );
+        await page.route(`**/api/next/jobs/${coverageJob.id}?connect=1`, (route) =>
+          route.fulfill({ json: coverageJob })
+        );
+        await page.route(`**/api/next/jobs/${coverageJob.id}/coverage`, (route) =>
+          route.fulfill({ json: { summary: alignment.coverage } })
+        );
+        await page.route(/\/v1\/ops(?:\/[^?]+)?$/, async (route) =>
+          route.fulfill({ response: await page.request.get(route.request().url()) })
+        );
+
+        await page.goto(`${url}/next/#library`);
+        const menu = page.getByRole("button", { name: "Menu", exact: true, includeHidden: true });
+        await assertTapTarget(menu);
+        assert.equal(await menu.getAttribute("aria-expanded"), "false");
+        await menu.press("Enter");
+        const drawer = page.getByRole("dialog", { name: "Menu", exact: true });
+        const close = drawer.getByRole("button", { name: "Close", exact: true });
+        await assertTapTarget(close);
+        assert.equal(await menu.getAttribute("aria-expanded"), "true");
+        await drawer.getByRole("link", { name: /^Jobs/ }).waitFor();
+        await drawer.getByRole("link", { name: /^Quick coverage estimate/ }).waitFor();
+        assert.equal(await close.evaluate((element) => element === document.activeElement), true);
+        await page.keyboard.press("Shift+Tab");
+        assert.equal(await drawer.evaluate((element) => element.contains(document.activeElement)), true);
+        await page.keyboard.press("Tab");
+        assert.equal(await close.evaluate((element) => element === document.activeElement), true);
+        await page.keyboard.press("Escape");
+        await drawer.waitFor({ state: "hidden" });
+        await page.waitForFunction(() => document.activeElement?.getAttribute("aria-expanded") === "false");
+
+        await menu.tap();
+        await drawer.getByRole("link", { name: /^Jobs/ }).tap();
+        await page.waitForURL(/#jobs$/);
+        await drawer.waitFor({ state: "hidden" });
+
+        const search = page.getByRole("button", { name: "Search", exact: true });
+        await assertTapTarget(search);
+        await search.tap();
+        const searchDialog = page.getByRole("dialog", { name: "Search people, files and tools" });
+        const field = searchDialog.getByRole("searchbox");
+        await field.waitFor();
+        assert.ok(await field.evaluate((input) => parseFloat(globalThis.getComputedStyle(input).fontSize) >= 16));
+        await searchDialog.getByRole("button", { name: "Close", exact: true }).tap();
+
+        const main = page.getByRole("main");
+        for (const [hash, title, level = 1] of routes) {
+          await page.goto(`${url}/next/#${hash}`);
+          await main.getByRole("heading", { level, name: title }).waitFor();
+          if (hash === "library") await assertTapTarget(main.getByRole("link", { name: "Add files", exact: true }));
+          if (hash.startsWith("person/")) {
+            await main.getByText("Mitochondrial DNA (MT)", { exact: true }).waitFor();
+            const files = main.getByRole("heading", { name: "Files", exact: true });
+            const tasks = main.getByRole("heading", { name: "Do with this genome", exact: true });
+            assert.ok((await files.boundingBox()).y < (await tasks.boundingBox()).y);
+            const actions = main
+              .getByRole("group")
+              .filter({ hasText: "Unlist…" })
+              .getByLabel("Actions for fixture.cram", { exact: true });
+            await assertTapTarget(actions);
+            await actions.tap();
+            await assertTapTarget(main.getByRole("button", { name: /^Unlist fixture\.cram/ }));
+            await page.keyboard.press("Escape");
+          }
+          if (hash.startsWith("tools/coverage?")) {
+            await main.getByRole("heading", { name: "Before you run" }).waitFor();
+            await main
+              .getByRole("region", { name: "Source" })
+              .getByRole("button", { name: "Change", exact: true })
+              .tap();
+            const input = main.getByRole("textbox", { name: "Input file", exact: true });
+            assert.ok(await input.evaluate((field) => parseFloat(globalThis.getComputedStyle(field).fontSize) >= 16));
+          }
+          if (hash === `jobs/${coverageJob.id}`) {
+            await main.getByRole("region", { name: "Chromosome coverage", exact: true }).waitFor();
+          }
+          assert.ok(
+            await page.evaluate(() => document.documentElement.scrollWidth <= globalThis.innerWidth),
+            `${hash} overflows at ${width}px`
+          );
+          await assertMainFits(page).catch((error) => {
+            throw new Error(`${hash} overflows at ${width}px`, { cause: error });
+          });
+        }
+      } finally {
+        await page.close();
+      }
+    }
+  }
+);
+
+test(
   "#2102: Library batch analysis shares Y eligibility, checks the best files, and links outcomes",
   { timeout: 60_000 },
   async (t) => {
