@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import re
 import subprocess
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
@@ -580,3 +581,118 @@ def test_1929_standalone_mac_forecasts_follow_ready_workflow_path_filters() -> N
             "!**/*.md",
             *(f"!{p}" for p in excludes),
         }, workflow
+
+
+def test_1929_every_macos_workflow_has_a_pending_fan_out_rule() -> None:
+    directory = Path(".github/workflows")
+    calls: dict[str, set[str]] = {}
+    mac_workflows: set[str] = set()
+    prefix = "./.github/workflows/"
+    for path in (*directory.glob("*.yml"), *directory.glob("*.yaml")):
+        workflow = yaml.safe_load(path.read_text(encoding="utf-8"))
+        calls[path.name] = set()
+        triggers = workflow.get(True, workflow.get("on"))
+        dispatch = (
+            (triggers.get("workflow_dispatch"), triggers.get("workflow_call"))
+            if isinstance(triggers, dict)
+            else ()
+        )
+        for job in workflow["jobs"].values():
+            uses = job.get("uses", "")
+            if uses.startswith(prefix):
+                calls[path.name].add(uses.removeprefix(prefix))
+            runners = (
+                job.get("runs-on"),
+                job.get("strategy", {}).get("matrix"),
+                job.get("with") if uses.startswith(prefix) else None,
+                *dispatch,
+            )
+            if re.search(r"\bmacos-[\w-]+", str(runners)):
+                mac_workflows.add(path.name)
+    while callers := {
+        caller
+        for caller, callees in calls.items()
+        if caller not in mac_workflows and callees & mac_workflows
+    }:
+        mac_workflows.update(callers)
+
+    macos = ci_capacity_macos
+    covered = (
+        macos.PENDING_MAC.keys() | {macos.RELEASE} | macos.PENDING_MAC_EXCLUSIONS.keys()
+    )
+    assert not (missing := mac_workflows - covered), (
+        f"Add macOS pending rules or documented exclusions for {sorted(missing)}"
+    )
+    assert not (
+        undetected := mac_workflows - macos.workflow_inventory(directory).mac_capable
+    ), f"Runtime fallback cannot detect {sorted(undetected)}"
+
+
+def test_1929_mac_workflow_inventory_follows_nested_reusable_calls(
+    tmp_path: Path,
+) -> None:
+    for name, body in {
+        "root.yml": "uses: './.github/workflows/intermediate.yml'",
+        "intermediate.yml": "uses: ./.github/workflows/native.yml",
+        "native.yml": "runs-on: macos-latest",
+        "linux.yml": "runs-on: ubuntu-latest",
+    }.items():
+        (tmp_path / name).write_text(f"jobs:\n  check:\n    {body}\n", encoding="utf-8")
+    inventory = ci_capacity_macos.workflow_inventory(tmp_path)
+    assert inventory.needs_fallback("root.yml")
+    assert not inventory.needs_fallback("linux.yml")
+
+
+@pytest.mark.parametrize(
+    ("workflow", "status", "mac_listed", "admitted"),
+    [
+        ("new-workflow.yml", "pending", False, False),
+        ("new-workflow.yml", "in_progress", True, False),
+        ("new-workflow.yml", "completed", True, True),
+        ("ubuntu_ci.yml", "pending", False, True),
+    ],
+)
+def test_1929_unlisted_workflow_reserves_one_slot_until_listing_or_completion(
+    workflow: str, status: str, mac_listed: bool, admitted: bool, capsys: Any
+) -> None:
+    dispatch = run(
+        3,
+        "workflow_dispatch",
+        path=f".github/workflows/{workflow}",
+        age_minutes=90 if status == "pending" else 1,
+    )
+    listed = (
+        mac_jobs("completed" if status == "completed" else "in_progress")
+        if mac_listed
+        else []
+    )
+    check = FakeActions(snapshot((dispatch, status, listed)))
+    code, report, _ = invoke(check, "--dispatch-macos", capsys=capsys)
+    assert code == (ci_capacity.OK if admitted else ci_capacity.HOLD)
+    assert report["macos"]["fan_out_pending"] == int(not admitted and not mac_listed)
+    assert report["macos"]["in_progress"] == int(not admitted and mac_listed)
+
+
+def test_1929_late_certificate_does_not_release_an_active_area_reservation(
+    capsys: Any,
+) -> None:
+    endpoints = mac_route("success")
+    endpoints[f"repos/{REPO}/pulls/4"] = {
+        "base": {"sha": PR_BASE, "ref": "main"},
+        "head": {"sha": PR_HEAD, "repo": {"full_name": REPO}},
+        "draft": False,
+    }
+    active_area = {**area(4), "head_sha": PR_HEAD}
+    check = FakeActions(
+        snapshot(
+            (
+                active_area,
+                "in_progress",
+                [{"name": "changes", "status": "completed", "conclusion": "success"}],
+            ),
+            endpoints=endpoints,
+        )
+    )
+    code, report, _ = invoke(check, "--dispatch-macos", capsys=capsys)
+    assert code == ci_capacity.HOLD
+    assert report["macos"]["fan_out_pending"] == 2

@@ -240,17 +240,19 @@ def measure(
     checked = now()
     waiting: Counter[str] = Counter()
     pull_cache: dict[int, dict[str, Any]] = {}
-    forecast_cache: dict[tuple[str, str], dict[str, int]] = {}
+    forecast_cache: dict[tuple[str, str, bool], dict[str, int]] = {}
 
     def pull_info(number: int) -> dict[str, Any]:
         if number not in pull_cache:
             pull_cache[number] = api(f"repos/{repository}/pulls/{number}")
         return pull_cache[number]
 
-    def forecast(pull: dict[str, Any]) -> dict[str, int]:
-        key = (pull["base"]["sha"], pull["head"]["sha"])
+    def forecast(pull: dict[str, Any], *, check_certificate: bool) -> dict[str, int]:
+        key = (pull["base"]["sha"], pull["head"]["sha"], check_certificate)
         if key not in forecast_cache:
-            forecast_cache[key] = macos.forecast(repository, pull, api)
+            forecast_cache[key] = macos.forecast(
+                repository, pull, api, check_certificate=check_certificate
+            )
         return forecast_cache[key]
 
     def area_jobs(run: dict[str, Any]) -> int:
@@ -266,7 +268,11 @@ def measure(
                 )
                 for pull in pulls:
                     if pull["head"]["sha"] == head and not pull.get("draft"):
-                        return forecast(pull).get(macos.AREA, 0)
+                        # The route job may have already read certificates.
+                        # Use observed jobs to release an active reservation.
+                        return forecast(pull, check_certificate=False).get(
+                            macos.AREA, 0
+                        )
         except (subprocess.SubprocessError, OSError, ValueError, KeyError, TypeError):
             pass
         return macos.AREA_SHARDS
@@ -275,7 +281,7 @@ def measure(
     if macos_slots and (pr is not None or dispatch_macos):
         budget = capacity.macos = MacCapacity(macos_slots, dispatch_macos)
         if pr is not None:
-            budget.candidate = forecast(pull_info(pr))
+            budget.candidate = forecast(pull_info(pr), check_certificate=True)
     runs = {
         run["id"]: run
         for status in ACTIVE_RUN_STATUSES
@@ -283,22 +289,28 @@ def measure(
             api, f"repos/{repository}/actions/runs?status={status}", "workflow_runs"
         )
     }
+    inventory = (
+        macos.workflow_inventory()
+        if budget and (budget.dispatch or budget.candidate)
+        else None
+    )
     extra_runs = (
         pages(api, f"repos/{repository}/actions/runs?status=pending", "workflow_runs")
-        if budget and (budget.dispatch or budget.candidate)
+        if inventory is not None
         else []
     )
     pending = {
         run["id"]: run
         for run in extra_runs
-        if macos.workflow_name(run) in macos.PENDING_MAC.keys() | {macos.RELEASE}
+        if inventory is not None
+        and macos.may_have_pending_mac(run, inventory)
         and run["id"] not in runs
     }
     for run_id, run in sorted((runs | pending).items()):
         jobs = pages(
             api, f"repos/{repository}/actions/runs/{run_id}/jobs?filter=latest", "jobs"
         )
-        ghost = is_ghost(run, jobs, checked)
+        ghost = run_id not in pending and is_ghost(run, jobs, checked)
         if budget and not ghost:
             mac_jobs = [job for job in jobs if macos.mac_job(job)]
             budget.in_progress += sum(
@@ -308,9 +320,10 @@ def measure(
                 job.get("status") in macos.MAC_JOB_STATES - {"in_progress"}
                 for job in mac_jobs
             )
-            if budget.dispatch or budget.candidate:
+            if inventory is not None:
                 budget.fan_out_pending += macos.pending_jobs(
-                    macos.PendingRun(run, jobs, mac_jobs, area_jobs, budget.slots)
+                    macos.PendingRun(run, jobs, mac_jobs, area_jobs, budget.slots),
+                    inventory,
                 )
                 if macos.release_has_pending_mac(run, jobs):
                     budget.release_pending = True

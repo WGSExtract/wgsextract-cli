@@ -2,10 +2,12 @@
 
 from __future__ import annotations
 
+import re
 import subprocess
 from collections.abc import Callable
 from dataclasses import dataclass
 from fnmatch import fnmatchcase
+from pathlib import Path
 from typing import Any
 
 from scripts.ci_certifications import certifications
@@ -17,6 +19,14 @@ AREA = "pr_ci.yml"
 RELEASE = "release.yml"
 AREA_SHARDS = LANES["macos"].max_jobs
 MAC_JOB_STATES = {"queued", "in_progress", "pending", "requested", "waiting"}
+WORKFLOW_DIR = Path(__file__).resolve().parents[1] / ".github" / "workflows"
+MAC_LABEL = re.compile(r"\bmacos-[a-zA-Z0-9][\w-]*")
+LOCAL_CALL = re.compile(
+    r"""\buses['"]?\s*:\s*['"]?\./\.github/workflows/([\w.-]+\.ya?ml)"""
+)
+PENDING_MAC_EXCLUSIONS = {
+    "os_tests.yml": "Reusable-only; the caller supplies and budgets the runner.",
+}
 
 # Keep these filters aligned with the standalone workflows' ready_for_review
 # triggers. The area router doesn't run or certify these jobs.
@@ -113,6 +123,42 @@ def mac_job(job: dict[str, Any]) -> bool:
     return any(label.startswith("macos-") for label in job.get("labels") or ())
 
 
+@dataclass(frozen=True)
+class WorkflowInventory:
+    known: frozenset[str]
+    mac_capable: frozenset[str]
+
+    def needs_fallback(self, name: str) -> bool:
+        return name not in PENDING_MAC_EXCLUSIONS and (
+            name in self.mac_capable or name not in self.known
+        )
+
+
+def workflow_inventory(directory: Path = WORKFLOW_DIR) -> WorkflowInventory:
+    """Find possible Mac workflows without requiring a YAML package at admission."""
+    calls: dict[str, set[str]] = {}
+    mac_capable: set[str] = set()
+    for path in (*directory.glob("*.yml"), *directory.glob("*.yaml")):
+        text = path.read_text(encoding="utf-8")
+        # A dispatch input, matrix or reusable-workflow argument can supply
+        # runs-on. Treat any mention outside full-line comments as a hint.
+        source = "\n".join(
+            line for line in text.splitlines() if not line.lstrip().startswith("#")
+        )
+        calls[path.name] = set(LOCAL_CALL.findall(source))
+        if MAC_LABEL.search(source):
+            mac_capable.add(path.name)
+    while True:
+        expanded = mac_capable | {
+            name
+            for name, callees in calls.items()
+            if any(callee in mac_capable or callee not in calls for callee in callees)
+        }
+        if expanded == mac_capable:
+            return WorkflowInventory(frozenset(calls), frozenset(expanded))
+        mac_capable = expanded
+
+
 def could_move(files: list[dict[str, Any]]) -> bool:
     def source(path: str) -> bool:
         return path.startswith("src/wgsextract_cli/") and path.endswith(".py")
@@ -130,7 +176,11 @@ def could_move(files: list[dict[str, Any]]) -> bool:
 
 
 def forecast(
-    repository: str, pull: dict[str, Any], api: Callable[[str], Any]
+    repository: str,
+    pull: dict[str, Any],
+    api: Callable[[str], Any],
+    *,
+    check_certificate: bool,
 ) -> dict[str, int]:
     """Use the exact base/head diff and the same selector and trust rules as ready CI."""
     unknown = {AREA: AREA_SHARDS, **{name: spec[0] for name, spec in READY_MAC.items()}}
@@ -167,8 +217,10 @@ def forecast(
             # Only the hosted merge tree can prove a pure move. Never assume
             # its separate hosted import/collection guard is certified.
             result[AREA] = AREA_SHARDS
-        elif lanes["macos"] and "macos-arm64" not in certifications(
-            repository, {"pull_request": pull}, api
+        elif lanes["macos"] and (
+            not check_certificate
+            or "macos-arm64"
+            not in certifications(repository, {"pull_request": pull}, api)
         ):
             result[AREA] = AREA_SHARDS if cli else 1
         return result
@@ -268,16 +320,25 @@ PENDING_MAC = {
 }
 
 
-def pending_jobs(state: PendingRun) -> int:
+def may_have_pending_mac(run: dict[str, Any], inventory: WorkflowInventory) -> bool:
+    name = workflow_name(run)
+    return name in PENDING_MAC or name == RELEASE or inventory.needs_fallback(name)
+
+
+def pending_jobs(state: PendingRun, inventory: WorkflowInventory) -> int:
     name = workflow_name(state.run)
+    rule = PENDING_MAC.get(name)
+    if rule is None:
+        return int(
+            name != RELEASE and not state.mac_jobs and inventory.needs_fallback(name)
+        )
     event = state.run.get("event")
     if event == "pull_request":
         if name != AREA and name not in READY_MAC:
             return 0
     elif event not in {"workflow_dispatch", "schedule"}:
         return 0
-    rule = PENDING_MAC.get(name)
-    return rule(state) if rule else 0
+    return rule(state)
 
 
 def release_has_pending_mac(run: dict[str, Any], jobs: list[dict[str, Any]]) -> bool:

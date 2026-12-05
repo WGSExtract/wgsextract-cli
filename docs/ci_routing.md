@@ -1249,12 +1249,20 @@ forecast rather than assuming no Mac work. The default budget is five
 needs more than five can start on an empty pool. A Linux-only PR does not wait
 for macOS. Neither the shard planner nor its parallelism changes.
 
+When adding a workflow that can use a Mac, give it a pending-job rule or
+document why it is excluded. A policy test checks direct runners and local
+reusable calls transitively. Before an unlisted Mac workflow exposes its jobs,
+admission reserves one slot; workflows missing from the local checkout also
+get that fallback because their runner is unknown.
+
 A valid `local-ci/macos-arm64` status on the current head removes the regular
 CLI macOS lane from the forecast, as it does from hosted PR area checks. The
 check uses the existing writer verifier (same-repository head, unchanged base
 verifier, latest successful exact-head status from a writer). It does not
 credit missing, invalid or pending certificates or assume a pure move's
-hosted guard is covered. Separate GUI, setup and native jobs still count.
+hosted guard is covered. A certificate posted after routing started does not
+clear an active run's reservation before its Mac branch is listed. Separate
+GUI, setup and native jobs still count.
 Prefer existing exact-head evidence or an immediately available native slot;
 do not wait for a busy Mac or change the hosted fallback.
 
