@@ -1,6 +1,8 @@
 <script lang="ts">
   import { AlertTriangle, ChevronRight } from "@lucide/svelte";
   import Status from "../components/Status.svelte";
+  import { desktopToken } from "../settings/api.ts";
+  import { dependencyTarget } from "../settings/dependency-route.ts";
   import type { Capabilities, Description, Diagnostic, Estimate } from "./api.ts";
   import { repairTarget } from "./context.ts";
   import { bytes, duration } from "./estimates.ts";
@@ -104,20 +106,24 @@
         </details>
       {/if}
     </div>
-    {#each plan.diagnostics.filter((entry) => entry !== blockingDiagnostic) as diagnostic, index (index)}
+    {#each plan.diagnostics as diagnostic, index (index)}
       {@const repair = repairTarget(diagnostic, operation.op)}
-      <div class="notice" class:problem={diagnostic.severity === "error"}>
-        <AlertTriangle size={16} aria-hidden="true" />
-        <div>
-          <strong>
-            {diagnostic.field ? `${diagnostic.field.replaceAll("_", " ")} · ` : ""}{diagnostic.severity === "error"
-              ? "Needs attention"
-              : "Check this"}
-          </strong>
-          <span>{diagnostic.message}</span>
-          {#if repair}<a href={repair.href} onclick={repair.remember}>{repair.label}</a>{/if}
+      {@const dependency = desktopToken() && dependencyTarget(diagnostic, location.hash.slice(1))}
+      {#if diagnostic !== blockingDiagnostic || dependency}
+        <div class="notice" class:problem={diagnostic.severity === "error"}>
+          <AlertTriangle size={16} aria-hidden="true" />
+          <div>
+            <strong>
+              {diagnostic.field ? `${diagnostic.field.replaceAll("_", " ")} · ` : ""}{diagnostic.severity === "error"
+                ? "Needs attention"
+                : "Check this"}
+            </strong>
+            <span>{diagnostic.message}</span>
+            {#if repair}<a href={repair.href} onclick={repair.remember}>{repair.label}</a>{/if}
+            {#if dependency}<a href={dependency.href}>{dependency.label}</a>{/if}
+          </div>
         </div>
-      </div>
+      {/if}
     {/each}
   {:else}
     <p>WGS Extract checks complete inputs offline before you can start.</p>

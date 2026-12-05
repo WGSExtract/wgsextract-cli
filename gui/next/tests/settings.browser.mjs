@@ -5,6 +5,245 @@ import test from "node:test";
 import { assertMainFits, launchBrowser } from "./browser.mjs";
 import { startPreview } from "./preview.mjs";
 const output = fileURLToPath(new URL("../../../out/p6-settings/browser/", import.meta.url));
+const parityOutput = fileURLToPath(new URL("../../../out/1993-setup/browser/", import.meta.url));
+
+async function setupBrowser(t, network) {
+  const url = await startPreview(t);
+  const browser = await launchBrowser(t);
+  const page = await browser.newPage({ viewport: { width: 900, height: 800 } });
+  await page.addInitScript(() => {
+    globalThis.__GFC_API_TOKEN__ = "test-shell";
+  });
+  await page.route(
+    (address) => address.origin !== new URL(url).origin,
+    (route) => route.abort()
+  );
+  await page.route("**/v1/disks", (route) => route.fulfill({ json: { disks: [] } }));
+  await page.route("**/api/next/settings", (route) =>
+    route.fulfill({
+      json: {
+        ui: "next",
+        appVersion: "1.0.0",
+        setupRevision: 4,
+        workspace: "/fixture",
+        bundleWorkspace: "/fixture/app",
+        path: "/fixture/config.toml",
+        target: "/fixture/config.toml",
+        network,
+        values: { output_directory: "", temp_directory: "", keep_awake: false },
+      },
+    })
+  );
+  return { page, url };
+}
+
+const setupStream = (route, ...events) =>
+  route.fulfill({
+    contentType: "application/x-ndjson",
+    body: `${events.map((event) => JSON.stringify(event)).join("\n")}\n`,
+  });
+
+test("#2009: core setup is explicit, cancellable and repairs a failed startup", { timeout: 45_000 }, async (t) => {
+  const network = { mode: "low", consent: "accepted", allowUpdateChecks: false };
+  const { page, url } = await setupBrowser(t, network);
+  let healthy = false;
+  await page.route(/\/v1\/library(\?|$)/, (route) =>
+    healthy ? route.fulfill({ json: { people: [], unassigned: [], version: "ready" } }) : route.fulfill({ status: 503 })
+  );
+  await page.route("**/api/next/setup/job-server", (route) => route.fulfill({ json: { log: ["starting", "exited"] } }));
+  await page.route("**/api/next/setup", (route) =>
+    route.fulfill({
+      json: {
+        revision: 4,
+        steps: [
+          { id: "pixi", label: "Check Pixi" },
+          { id: "install", label: "Install the locked CLI" },
+        ],
+      },
+    })
+  );
+  await page.route("**/api/next/tools", (route) =>
+    route.fulfill({
+      json: { status: "ok", tools: [{ name: "samtools", group: "mandatory", status: "installed" }] },
+    })
+  );
+  const first = Promise.withResolvers();
+  const finishCancelled = Promise.withResolvers();
+  const setupRequests = [];
+  await page.route("**/api/setup/stream", async (route) => {
+    setupRequests.push(route.request().postDataJSON());
+    if (setupRequests.length === 1) {
+      first.resolve();
+      await finishCancelled.promise;
+      return route.abort().catch(() => {});
+    }
+    healthy = true;
+    return setupStream(
+      route,
+      { type: "step-start", step: { id: "install", label: "Install the locked CLI" } },
+      { type: "output", text: "Verified runtime release\n" },
+      { type: "step-complete", result: { id: "install", status: "ok" } },
+      { type: "complete", result: { status: "ok" } }
+    );
+  });
+  await page.goto(`${url}/next/#library`);
+  await page.getByText("The local WGS Extract job server is unavailable").waitFor();
+  await page.getByText("View startup log").click();
+  await page
+    .getByRole("region", { name: "View startup log" })
+    .getByText("The local CLI process exited.", { exact: false })
+    .waitFor();
+  await page.getByRole("link", { name: "Open setup" }).click();
+  await page.getByText("Setup may download Pixi", { exact: false }).waitFor();
+  const run = page.getByRole("button", { name: "Run Setup", exact: true });
+  await run.waitFor();
+  assert.deepEqual(setupRequests, []);
+  await run.click();
+  await first.promise;
+  await page.getByRole("button", { name: "Cancel Setup" }).click();
+  await page.getByText("Setup cancelled.", { exact: false }).waitFor();
+  finishCancelled.resolve();
+  await run.click();
+  await page.getByText("Setup complete.", { exact: true }).waitFor();
+  assert.equal(setupRequests[1].allowLargeDownload, true);
+  assert.equal(setupRequests[1].setupRevision, 4);
+  await page.getByText("Installation log", { exact: true }).click();
+  await page.getByRole("region", { name: "Installation log" }).getByText("Verified runtime release").waitFor();
+  await page.getByRole("button", { name: "Rerun Setup" }).waitFor();
+  await mkdir(parityOutput, { recursive: true });
+  await page.screenshot({ path: `${parityOutput}/setup-complete.png`, fullPage: true });
+  await page.getByRole("link", { name: "Continue to Library" }).click();
+  await page.getByRole("heading", { name: "Library", exact: true }).waitFor();
+  await page.getByText("The local WGS Extract job server is unavailable").waitFor({ state: "hidden" });
+});
+
+test(
+  "#2009: a blocked tool links to its licensed install and returns to the same inputs",
+  { timeout: 45_000 },
+  async (t) => {
+    const { page, url } = await setupBrowser(t, { mode: "full", consent: "accepted", allowUpdateChecks: false });
+    const license = { name: "Fixture Public License", terms: "Research use only", url: "https://example.org/license" };
+    let installed = false;
+    const actions = [];
+    await page.route("**/v1/ops", (route) => route.fulfill({ json: { ops: [{ op: "basecall", kind: "job" }] } }));
+    await page.route("**/v1/ops/basecall", (route) =>
+      route.fulfill({
+        json: {
+          op: "basecall",
+          kind: "job",
+          params: { required: ["input"], properties: { input: { type: "string", format: "path" } } },
+        },
+      })
+    );
+    await page.route("**/v1/estimate", (route) =>
+      route.fulfill({
+        json: {
+          ready: installed,
+          steps: [],
+          uncertainty: [],
+          diagnostics: installed
+            ? []
+            : [
+                {
+                  code: "missing_dependency",
+                  severity: "error",
+                  tool: "dorado",
+                  message: "dorado is not installed.",
+                },
+              ],
+        },
+      })
+    );
+    await page.route("**/api/next/tools", (route) =>
+      route.fulfill({
+        json: {
+          status: "ok",
+          tools: [
+            {
+              name: "dorado",
+              group: "optional",
+              status: installed ? "installed" : "missing",
+              environment: "jartools",
+              canInstall: !installed,
+              canUninstall: installed,
+              licenseAcceptanceRequired: true,
+              license,
+            },
+          ],
+        },
+      })
+    );
+    await page.route("**/api/next/setup/tool/stream", (route) => {
+      const body = route.request().postDataJSON();
+      actions.push(body);
+      installed = body.action === "install";
+      return setupStream(
+        route,
+        { type: "output", text: "Updated local tool\n" },
+        { type: "complete", result: { exitCode: 0 } }
+      );
+    });
+    await page.goto(`${url}/next/#tools/basecall`);
+    const input = page.locator("#tool-field-input");
+    await input.fill("/fixture/sample.pod5");
+    await page.getByRole("status").filter({ hasText: "Blocked" }).waitFor();
+    await page.getByRole("link", { name: "Set up dorado" }).click();
+    const dorado = page.getByRole("region", { name: "Set up dorado" });
+    await dorado.getByText("Oxford Nanopore Technologies (cdn.oxfordnanoportal.com)", { exact: false }).waitFor();
+    await dorado.getByText("Research use only", { exact: false }).waitFor();
+    assert.deepEqual(actions, []);
+    await dorado.getByRole("button", { name: "Accept license and install" }).click();
+    await dorado.getByText("Remove dorado", { exact: true }).waitFor();
+    assert.equal(actions[0].allowDownload, true);
+    assert.equal(actions[0].licenseURL, license.url);
+    await page.getByRole("link", { name: "Back to your task" }).click();
+    await page.getByText("Preflight checks passed.").waitFor();
+    assert.equal(await input.inputValue(), "/fixture/sample.pod5");
+    await page.goto(`${url}/next/#install`);
+    await page.getByText("Remove dorado", { exact: true }).click();
+    await page.getByRole("button", { name: "Remove environment" }).click();
+    await page.getByText("Review license for dorado").waitFor();
+    assert.deepEqual(
+      actions.map(({ action }) => action),
+      ["install", "remove"]
+    );
+  }
+);
+
+test("#2009: Next shows native update results only while opted in", { timeout: 45_000 }, async (t) => {
+  const network = { mode: "low", consent: "accepted", allowUpdateChecks: false };
+  const { page, url } = await setupBrowser(t, network);
+  await page.addInitScript(() => {
+    globalThis.updateChecks = [];
+    globalThis.__TAURI__ = {
+      core: {
+        invoke: async (name) => {
+          globalThis.updateChecks.push(name);
+          return { currentVersion: "1.0.0", availableVersion: "1.1.0", body: "Fixture release notes." };
+        },
+      },
+    };
+  });
+  await page.route("**/api/network-settings", (route) => {
+    if (route.request().method() === "POST") Object.assign(network, route.request().postDataJSON());
+    return route.fulfill({ json: network });
+  });
+  await page.goto(`${url}/next/#settings`);
+  const allow = page.getByRole("checkbox", { name: "Allow update checks" });
+  await allow.waitFor();
+  assert.deepEqual(await page.evaluate(() => globalThis.updateChecks), []);
+  await allow.click();
+  await page.getByRole("button", { name: "Update available: 1.1.0" }).click();
+  const about = page.getByRole("dialog");
+  await about.getByText("Update available: 1.1.0").waitFor();
+  await about.getByText("Release notes", { exact: true }).click();
+  await about.getByText("Fixture release notes.").waitFor();
+  await about.getByRole("button", { name: "Done" }).click();
+  await allow.click();
+  await page.getByRole("button", { name: "Open About" }).click();
+  assert.equal(await about.getByText("Update available: 1.1.0").count(), 0);
+  assert.deepEqual(await page.evaluate(() => globalThis.updateChecks), ["gfc_update_check"]);
+});
 
 test("#2083: Storage saves the cache policy and removes only idle working copies", { timeout: 45_000 }, async (t) => {
   const url = await startPreview(t);
@@ -483,18 +722,17 @@ test("first-run Next setup stays offline and job settings require Save", { timeo
   await inventory.getByRole("row", { name: /^vep/ }).getByText("Missing", { exact: true }).waitFor();
   await inventory.getByText("Unavailable on this platform", { exact: true }).waitFor();
   await page.getByRole("heading", { name: "Environment lifecycle" }).waitFor();
-  await page.getByText("wgsextract deps install vep", { exact: true }).waitFor();
-  const licensed = page.getByText("wgsextract deps install dorado --accept-license", { exact: true });
+  await page.getByText("Install vep", { exact: true }).waitFor();
+  const licensed = page.getByRole("button", { name: "Accept license and install" });
   assert.equal(await licensed.isVisible(), false);
   await page.getByText("Review license for dorado", { exact: true }).click();
   await licensed.waitFor();
+  assert.equal(await licensed.isDisabled(), true);
   await page.getByText("Example Public License", { exact: true }).waitFor();
   await page.getByText("https://example.org/license", { exact: true }).waitFor();
-  assert.equal(await page.getByText("wgsextract deps install dorado", { exact: true }).count(), 0);
   await page.getByText("Review license for other-tool", { exact: true }).click();
   await page.getByText(/did not report the license details/).waitFor();
-  assert.equal(await page.getByText(/wgsextract deps install other-tool/).count(), 0);
-  assert.equal(await page.getByRole("button", { name: "Install", exact: true }).count(), 0);
+  assert.equal(await page.getByRole("button", { name: "Accept license and install" }).last().isDisabled(), true);
   await page.getByText("Found, but failed to run", { exact: true }).waitFor();
   await page.screenshot({ path: `${output}/install-dark.png` });
   await page.emulateMedia({ colorScheme: "light" });

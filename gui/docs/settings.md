@@ -42,6 +42,13 @@ WGS Extract CLI and its core bioinformatics tools:
 
 WGS Extract cannot run its commands until setup has completed once.
 
+In the New UI, **Setup** uses the same locked installer as Classic. Check
+installed tools without going online or choose **Run Setup** to allow the
+listed downloads. Installation progress can be expanded and copied. If the
+local job server fails to start, try **Retry**, **Open setup**, or
+**View startup log**. An available app update appears below the sidebar name
+and in **About** when **Allow update checks** is on and network access is allowed.
+
 > **Windows note:** Setup installs Pixi tool environments under
 > `%LOCALAPPDATA%\WGSExtractPixi` for the current Windows user account. If you
 > switch Windows user accounts or delete that folder, rerun **Setup**.

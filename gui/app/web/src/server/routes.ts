@@ -15,6 +15,7 @@ import { serveJobServerBridge } from "./routes/job-server.js";
 import { nextReferenceRoutes } from "./routes/next-references.js";
 import { nextFullLog, serveNextJobs } from "./routes/next-jobs.js";
 import { nextSettingsRoutes } from "./routes/next-settings.js";
+import { nextSetupRoutes } from "./routes/next-setup.js";
 import { settingsRoutes } from "./routes/settings.js";
 import { setupRoutes } from "./routes/setup.js";
 import { viewerRoutes } from "./routes/viewer.js";
@@ -49,6 +50,7 @@ export function createRequestHandler(context: RequestHandlerContext) {
         ...settingsRoutes(context),
         ...nextReferenceRoutes(context),
         ...nextSettingsRoutes(context),
+        ...nextSetupRoutes(context),
     };
     return async (request: IncomingMessage, response: ServerResponse) => {
         applySecurityHeaders(response);

@@ -57,3 +57,10 @@ If you run a command that requires an optional tool you have not installed yet,
 the command reports the missing tool rather than silently downloading it during
 an analysis run. Install it here (or via `wgsextract deps install <tool>`) and
 rerun the action.
+
+In the New UI, **Setup** and **Tools on this computer** offer the same
+optional installs and removals. Review what will be downloaded and where
+it comes from before confirming. Removal lists every tool in the selected
+environment. With a CLI that reports missing dependencies during preflight,
+choose **Set up ‹tool›**, then **Back to your task** to recheck without
+re-entering your inputs.

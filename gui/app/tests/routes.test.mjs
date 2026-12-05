@@ -734,6 +734,7 @@ test("#1992: Next submissions stay offline before consent and keep CLI path and 
   assert.equal(submissions[0].body.network, "off");
   assert.match(submissions[0].wire, /"seed":9007199254740993\b/);
   assert.deepEqual(submissions[1].body, { ...estimate, params: { ...estimate.params, network: "off" } });
+  assert.equal(submissions[1].route, "/v1/estimate?check_dependencies=1");
   const refusedRedirect = await apiFetch(baseURL, "/v1/ops");
   assert.equal(refusedRedirect.status, 502);
   assert.equal(refusedRedirect.headers.get("location"), null);
@@ -877,7 +878,7 @@ test("#1999: the desktop confirms a reference entry before requesting offline re
   assert.equal((await disconnected.json()).removalAllowed, false);
 });
 
-test("#1992: Next setup cannot install dependencies and settings write only selected TOML fields", async (t) => {
+test("#1992: Next setup stays offline before consent and settings write only selected TOML fields", async (t) => {
   const manifest = { ...testManifest(), id: "wgs-extract" };
   const control = manifest.pages[0].sections[0].controls[1];
   control.id = "wgs_settings";
@@ -900,9 +901,11 @@ test("#1992: Next setup cannot install dependencies and settings write only sele
   assert.equal(initial.colorTheme, "system");
   await apiFetch(baseURL, "/api/state/save", { body: { state: { colorTheme: "dark" } } });
   assert.equal((await (await read()).json()).colorTheme, "dark", "Next reads the theme Classic and Next share.");
-  const setup = "/api/next/setup/stream";
-  const setupRequest = { setupRevision: 0, allowLargeDownload: true };
-  assert.equal((await apiFetch(baseURL, setup, { body: setupRequest })).status, 404);
+  const setup = "/api/setup/stream";
+  const summary = await (await apiFetch(baseURL, "/api/next/setup", { body: {} })).json();
+  assert.equal(summary.revision, 0);
+  assert.equal(summary.steps[0].id, "node");
+  assert.equal((await apiFetch(baseURL, setup, { body: { allowLargeDownload: true } })).status, 403);
   assert.equal(calls.runProcess.length, 0);
 
   await apiFetch(baseURL, "/api/network-settings", { body: { consent: "deferred", mode: "off" } });
@@ -933,8 +936,11 @@ test("#1992: Next setup cannot install dependencies and settings write only sele
   assert.doesNotMatch(await readFile(alternate, "utf8"), /~\/|%USERPROFILE%/);
 
   await apiFetch(baseURL, "/api/network-settings", { body: { mode: "low" } });
-  assert.equal((await apiFetch(baseURL, setup, { body: setupRequest })).status, 404);
+  assert.equal((await apiFetch(baseURL, setup, { body: {} })).status, 403);
   assert.equal(calls.runProcess.length, 0);
+  const install = await apiFetch(baseURL, setup, { body: { allowLargeDownload: true, persistResult: true } });
+  assert.equal((await readNDJSON(install)).at(-1).result.status, "ok");
+  assert.equal((await (await apiFetch(baseURL, "/api/next/setup", { body: {} })).json()).lastRun, "ok");
 });
 
 test("#1992: Next folder edits preserve other settings and announce that permissions still need a restart", async (t) => {
@@ -1098,6 +1104,58 @@ test("#2052: tool checks keep reports redacted and show friendly paths only in t
         ] },
       },
     }));
+  });
+
+  test("#2009: Next reuses the fixed Classic licensed action only after consent and a fresh CLI tool check", async (t) => {
+    const manifest = { ...testManifest(), id: "wgs-extract" };
+    manifest.pages.push({ id: "tools", sections: [{ id: "tool-management", controls: [{
+      id: "tools", rowActions: [
+        { id: "tool-install-licensed", command: { executable: "fixture-installer", arguments: ["deps", "install", "{{row.tool}}", "--accept-license"] } },
+        { id: "tool-uninstall", command: { executable: "fixture-installer", arguments: ["deps", "uninstall", "{{row.tool}}"] } },
+      ],
+    }] }] });
+    const license = { name: "Fixture license", terms: "Research only", url: "https://example.org/terms" };
+    let installed = false;
+    const fixture = createServer((request, response) => {
+      assert.equal(request.headers.authorization, "Bearer fixture");
+      if (request.url === "/v1/jobs/probe/events") return response.end('event: status\ndata: {"status":"succeeded"}\n\n');
+      response.setHeader("content-type", "application/json");
+      if (request.url === "/v1/ops/deps/list") return response.end('{"id":"probe","status":"running"}');
+      if (request.url !== "/v1/jobs/probe") return response.writeHead(404).end();
+      response.end(JSON.stringify({ id: "probe", status: "succeeded", result: { details: { tools: [{
+        name: "dorado", group: "optional", can_install: !installed, can_uninstall: installed,
+        environment: "jartools", license_acceptance_required: true, license,
+      }] } } }));
+    });
+    t.after(() => fixture.close());
+    await new Promise((resolve) => fixture.listen(0, "127.0.0.1", resolve));
+    const address = { url: `http://127.0.0.1:${fixture.address().port}/v1`, token: "fixture" };
+    const { baseURL, calls } = await withTestServer(t, {
+      manifest, setupRevision: 3, jobServer: { address: async () => address, startupLog: () => ["starting", "ready"] },
+    }, { fresh: true });
+    const route = "/api/next/setup/tool/stream";
+    const body = { setupRevision: 3, tool: "dorado", action: "install", allowDownload: true };
+    const run = (patch = {}) => apiFetch(baseURL, route, { body: { ...body, ...patch } });
+    assert.equal((await run()).status, 403);
+    assert.equal((await run({ tool: "--help" })).status, 400);
+    await apiFetch(baseURL, "/api/network-settings", { body: { consent: "accepted", mode: "low" } });
+    assert.equal((await run({ setupRevision: 2 })).status, 409);
+    assert.equal((await run({ allowDownload: false })).status, 403);
+    assert.equal((await run({ acceptLicense: true, licenseURL: "https://example.org/old" })).status, 403);
+    assert.equal(calls.runProcess.length, 0);
+    const events = await readNDJSON(await run({ acceptLicense: true, licenseURL: license.url, executable: "untrusted" }));
+    assert.equal(events.find(({ type }) => type === "output").text, "hello from process\n");
+    assert.equal(events.at(-1).result.exitCode, 0);
+    assert.equal(calls.runProcess[0].executable, "fixture-installer");
+    assert.deepEqual(calls.runProcess[0].args, ["deps", "install", "dorado", "--accept-license"]);
+    installed = true;
+    assert.equal((await run()).status, 409);
+    await apiFetch(baseURL, "/api/network-settings", { body: { mode: "off" } });
+    assert.equal((await readNDJSON(await run({ action: "remove" }))).at(-1).result.exitCode, 0);
+    assert.deepEqual(calls.runProcess[1].args, ["deps", "uninstall", "dorado"]);
+    const logPath = "/api/next/setup/job-server";
+    assert.equal((await fetch(`${baseURL}${logPath}`, { method: "POST" })).status, 401);
+    assert.deepEqual(await (await apiFetch(baseURL, logPath, { body: {} })).json(), { log: ["starting", "ready"] });
   });
   t.after(() => upstream.close());
   await new Promise((resolve) => upstream.listen(0, "127.0.0.1", resolve));

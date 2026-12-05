@@ -20,7 +20,10 @@ export interface JobServer {
     stop: (onlyAddress?: JobServerAddress) => void;
     /** The current desktop mode for a new WGS Extract job, independent of the listener's lifetime. */
     networkMode?: () => Promise<NetworkMode>;
+    startupLog?: () => readonly StartupEntry[];
 }
+
+type StartupEntry = "starting" | "ready" | "timed_out" | "exited" | "refused" | "incompatible" | "failed";
 
 /**
  * Runs the bundle's job server command through `runProcess`, so shutdown and bundle
@@ -32,6 +35,12 @@ export function createJobServer(spec: JobServerSpec, bundleRoot: string, runProc
     let starting: Promise<JobServerAddress | undefined> | undefined;
     let stopper: AbortController | undefined;
     let currentAddress: JobServerAddress | undefined;
+    const log: StartupEntry[] = [];
+    const record = (entry: StartupEntry) => {
+        if (log.at(-1) === entry) return;
+        log.push(entry);
+        if (log.length > 12) log.shift();
+    };
 
     async function start(env: NodeJS.ProcessEnv): Promise<JobServerAddress | undefined> {
         const controller = new AbortController();
@@ -52,32 +61,34 @@ export function createJobServer(spec: JobServerSpec, bundleRoot: string, runProc
                     currentAddress = undefined;
                 }
             };
-            const fail = (reason: string) => {
+            const fail = (entry: StartupEntry, reason: string) => {
                 clearTimeout(timer);
                 if (!announced) {
                     announced = true;
+                    if (stopper === controller) record(entry);
                     console.warn(`Job server unavailable: ${reason}`);
                     controller.abort();
                     resolve(undefined);
                 }
             };
-            const timer = setTimeout(() => fail(`no ready line within ${timeoutMs / 1000} seconds`), timeoutMs);
+            const timer = setTimeout(() => fail("timed_out", `no ready line within ${timeoutMs / 1000} seconds`), timeoutMs);
             const onStdout = (text: string) => {
                 if (announced || stopper !== controller) {
                     return;
                 }
                 // Wrapper scripts may print other lines first.
                 const lines = (pending + text).split("\n");
-                pending = lines.pop() ?? "";
+                pending = (lines.pop() ?? "").slice(-64 * 1024);
                 for (const line of lines) {
                     const refusal = startupError(line);
                     if (refusal) {
-                        fail(`refused to start: ${refusal}`);
+                        fail("refused", `refused to start: ${refusal}`);
                         return;
                     }
                     const address = readyAddress(line);
                     if (address) {
                         currentAddress = address;
+                        record("ready");
                         announced = true;
                         clearTimeout(timer);
                         resolve(address);
@@ -95,14 +106,15 @@ export function createJobServer(spec: JobServerSpec, bundleRoot: string, runProc
                 maxOutputBytes: 64 * 1024,
                 onStdout,
                 onTerminated: () => {
+                    if (stopper === controller && !controller.signal.aborted) record("exited");
                     announced = true;
                     clearTimeout(timer);
                     clearCurrent();
                     resolve(undefined);
                 },
             })
-                .then((result) => fail(`exited with code ${result.exitCode ?? result.signal}: ${result.stderr.trim().slice(-500)}`))
-                .catch((error: unknown) => fail(errorMessage(error)))
+                .then((result) => fail("exited", `exited with code ${result.exitCode ?? result.signal}: ${result.stderr.trim().slice(-500)}`))
+                .catch((error: unknown) => fail("failed", errorMessage(error)))
                 .finally(clearCurrent);
         });
     }
@@ -110,13 +122,27 @@ export function createJobServer(spec: JobServerSpec, bundleRoot: string, runProc
     return {
         ...(networkMode ? { networkMode } : {}),
         activeAddress: () => currentAddress,
+        startupLog: () => [...log],
         address: () => {
             const env = { ...process.env, ...bundleEnvironment(bundleRoot) };
             // This CLI cannot apply per-job network modes. Use the guarded command fallback.
             if (networkMode && isLegacyBundledCli(spec.command.executable, spec.command.arguments ?? [], env, bundleRoot)) {
+                record("incompatible");
                 return Promise.resolve(undefined);
             }
-            starting ??= start(env);
+            if (!starting) {
+                record("starting");
+                const attempt = start(env).catch((error: unknown) => {
+                    if (starting === attempt) {
+                        starting = undefined;
+                        stopper = undefined;
+                        record("failed");
+                    }
+                    console.warn(`Job server unavailable: ${errorMessage(error)}`);
+                    return undefined;
+                });
+                starting = attempt;
+            }
             return starting;
         },
         stop: (onlyAddress) => {

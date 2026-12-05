@@ -50,6 +50,7 @@
   import { localPath } from "../guided/operations.ts";
   import ToolRunStrip from "./ToolRunStrip.svelte";
   import type { JobsApi } from "../jobs/api.ts";
+  import { onDependencyRecheck } from "../settings/dependency-route.ts";
 
   let {
     op,
@@ -256,7 +257,6 @@
   );
   const incomplete = $derived(validation && Object.values(validation.problems)[0]);
   const estimates = $derived(plan && estimateSummary(plan));
-
   async function load() {
     loadError = "";
     try {
@@ -267,8 +267,10 @@
       if (!controller.signal.aborted) loadError = readable(error, "Could not load this tool.");
     }
   }
-
   onMount(() => {
+    onDependencyRecheck(controller.signal, () => {
+      if (validation && !job && !busy) void checkInputs(validation, false);
+    });
     void load();
     void system(controller.signal)
       .then((value) => {
@@ -280,11 +282,9 @@
       cancelCheck();
     };
   });
-
   function readable(error: unknown, fallback: string) {
     return error instanceof ApiError ? error.message : fallback;
   }
-
   $effect(() => {
     if (initialized || !library || !operation || !primary.length) return;
     initialized = true;

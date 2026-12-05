@@ -1,6 +1,8 @@
 <script lang="ts">
   import { estimatedBytes, type Preflight } from "./preflight.svelte.ts";
   import { repairTarget } from "../tools/context.ts";
+  import { desktopToken } from "../settings/api.ts";
+  import { dependencyTarget } from "../settings/dependency-route.ts";
   import EstimateSummary from "./EstimateSummary.svelte";
 
   let { check, op, compact = false }: { check: Preflight; op?: string; compact?: boolean } = $props();
@@ -41,9 +43,11 @@
       >
         {#each estimate.diagnostics as item (item)}
           {@const repair = op ? repairTarget(item, op) : undefined}
+          {@const dependency = desktopToken() && dependencyTarget(item, location.hash.slice(1))}
           <li>
             {item.message}
             {#if repair}<a href={repair.href} onclick={repair.remember}>{repair.label}</a>{/if}
+            {#if dependency}<a href={dependency.href}>{dependency.label}</a>{/if}
           </li>
         {/each}
       </ul>
