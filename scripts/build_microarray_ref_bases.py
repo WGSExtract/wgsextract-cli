@@ -124,7 +124,7 @@ def _collect_template_sites(
                     if chrom in _PRIMARY_SET:
                         grch38[chrom].add(pos)
                     if lifter_38_19 is not None:
-                        lifted = lift_to_grch37(lifter_38_19, chrom, str(pos))
+                        lifted = lift_to_grch37(lifter_38_19, chrom, str(pos), "GRCh38")
                         if lifted is not None:
                             l_chrom, l_pos, _ = lifted
                             if l_chrom in _PRIMARY_SET and l_pos.isdigit():
