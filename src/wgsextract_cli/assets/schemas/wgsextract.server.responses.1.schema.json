@@ -248,6 +248,9 @@
         },
         "path": {
           "type": "string"
+        },
+        "tool": {
+          "type": "string"
         }
       },
       "required": [
