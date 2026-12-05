@@ -1,5 +1,6 @@
 <script lang="ts">
   import { formatNumber, message } from "../locale.ts";
+  import TermLink from "../routes/learn/TermLink.svelte";
   import { formatDepth, formatPercent, type CoverageSummary } from "./model.ts";
 
   let {
@@ -35,14 +36,23 @@
           { length: formatNumber(summary.read_length, { maximumFractionDigits: 1 }) }
         )
   );
+  const facts = $derived([
+    [message("next.coverage.meanDepth"), mean],
+    [message("next.coverage.mapped"), mapped],
+    [message("next.coverage.reads"), reads],
+    [message("next.coverage.reference"), reference, "reference"],
+    [message("next.coverage.size"), size],
+  ] as const);
 </script>
 
 {#if alignment || mean || mapped || reads}
   <dl class="coverage-facts">
-    {#each [[message("next.coverage.meanDepth"), mean], [message("next.coverage.mapped"), mapped], [message("next.coverage.reads"), reads], [message("next.coverage.reference"), reference], [message("next.coverage.size"), size]] as [label, value] (label)}
+    {#each facts as [label, value, term] (label)}
       {#if value || alignment}
         <div>
-          <dt>{label}</dt>
+          <dt>
+            {#if term}<TermLink {term}>{label}</TermLink>{:else}{label}{/if}
+          </dt>
           <dd>{value ?? message("next.coverage.notMeasured")}</dd>
         </div>
       {/if}

@@ -22,7 +22,6 @@ import { batchText as t } from "./strings.ts";
 type Analysis = (typeof analyses)[number];
 type Receipt = { op: string; params: Record<string, unknown>; current: boolean };
 type Transfer = { selection: DownloadSelection; consent: DownloadConsent; completed?: Promise<void> };
-const ancestryPanel: DownloadSelection = { kind: "ancestry", id: "hgdp1kg-v1", label: t.ancestry };
 class BlockedDownload extends Error {}
 
 function formattedTotal(total: { known: number; count: number; unknown: number }, format: (value: number) => string) {
@@ -102,6 +101,7 @@ export async function reviewAnalyses(
   signal: AbortSignal,
   outputRoot?: string
 ): Promise<BatchPlan> {
+  const ancestryPanel: DownloadSelection = { kind: "ancestry", id: "hgdp1kg-v1", label: t.ancestry };
   const schema = await describe(analysis.op, signal).catch(() => undefined);
   if (!schema?.params?.properties?.input || !schema.params.properties.outdir || schema.op !== analysis.op)
     throw new Error(t.operationUnavailable);

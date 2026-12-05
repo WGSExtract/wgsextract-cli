@@ -323,6 +323,10 @@ test(
 
     await remove.click();
     const confirm = page.getByRole("dialog", { name: "Remove GRCh37 primary assembly?" });
+    const warning = await confirm.innerText();
+    assert.match(warning, /local FASTA and its indexes, or the leftover partial download/);
+    assert.match(warning, /Genome files and completed results stay where they are/);
+    assert.doesNotMatch(warning, /%\{/);
     await confirm.getByRole("button", { name: "Keep it" }).click();
     assert.equal(attempts, 0);
     await remove.click();

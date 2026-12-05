@@ -428,7 +428,7 @@ test("#2083: Storage saves the cache policy and removes only idle working copies
     temp_directory: "",
     keep_awake: false,
     working_copies: "auto",
-    working_copy_dir: "",
+    working_copy_dir: "{{bundleWorkspace}}/cache",
     working_copy_max_size: 250,
     working_copy_idle_hours: 24,
   };
@@ -531,12 +531,19 @@ test("#2083: Storage saves the cache policy and removes only idle working copies
   assert.match(await row("active.cram").innerText(), /4 GB · Last used/);
   assert.doesNotMatch(await inventory.innerText(), /\/private\//);
 
+  const cacheFolder = page.getByLabel("Cache folder", { exact: false });
+  const save = page.getByRole("button", { name: "Save settings" });
+  assert.equal(await cacheFolder.inputValue(), "/fixture/app/cache");
+  assert.equal(await save.isDisabled(), true);
   await policy.selectOption("always");
-  await page.getByLabel("Cache folder", { exact: false }).fill("~/ssd");
+  await save.click();
+  await page.getByText("Settings saved.", { exact: true }).waitFor();
+  assert.equal(values.working_copy_dir, "{{bundleWorkspace}}/cache");
+  await cacheFolder.fill("~/ssd");
   await page.getByLabel("Cache size cap (GiB)", { exact: false }).fill("8.5");
   await page.getByLabel("Remove after (idle hours)", { exact: true }).fill("3.5");
   assert.equal(await remove("recent.bam").isDisabled(), true);
-  await page.getByRole("button", { name: "Save settings" }).click();
+  await save.click();
   await inventory.getByText("Unused copies expire after 3.5 h.", { exact: false }).waitFor();
   await page.getByText("Settings saved.", { exact: true }).waitFor();
   await page.reload();

@@ -1,6 +1,6 @@
 <script lang="ts">
   import { tick } from "svelte";
-  import { displayWorkspacePath } from "../../../app/shared/workspace-paths.ts";
+  import { resolveWorkspaceDisplayPath } from "../../../app/shared/workspace-paths.ts";
   import {
     candidatePlacement,
     desktop,
@@ -34,17 +34,14 @@
     pending: (pending: boolean) => void;
   } = $props();
   const current = $derived(settings.values[setting] ?? "");
+  const roots = $derived({ users: settings.workspace, bundle: settings.bundleWorkspace });
+  const displayCurrent = $derived(resolveWorkspaceDisplayPath(current, roots));
   const titleId = $props.id();
   let chooseButton: HTMLButtonElement;
   let confirmation: HTMLElement | undefined = $state();
   let destination = $state<string>();
   const displayDestination = $derived(
-    destination
-      ? displayWorkspacePath(destination, {
-          users: settings.workspace,
-          bundle: settings.bundleWorkspace,
-        })
-      : labels.folderDefault
+    destination ? resolveWorkspaceDisplayPath(destination, roots) : labels.folderDefault
   );
   let working = $state<"pick" | "save" | "move">();
   let error = $state("");
@@ -147,7 +144,7 @@
   <div class="workspace-action">
     <div class="utility-spread">
       <div class="workspace-location">
-        {#if current}<code>{current}</code>{:else}<small>{labels.folderDefault}</small>{/if}
+        {#if displayCurrent}<code>{displayCurrent}</code>{:else}<small>{labels.folderDefault}</small>{/if}
         {#if usage}<small>{usage}</small>{/if}
         {#if warning}<small class="storage-warning">{warning}</small>{/if}
       </div>

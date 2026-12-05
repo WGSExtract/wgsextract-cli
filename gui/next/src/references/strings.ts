@@ -420,8 +420,8 @@ export const referenceText = {
   },
   remove: (name: string) => message("next.references.remove", { name }),
   confirm: (name: string) => message("next.references.confirm", { name }),
-  get impact() {
-    return message("next.references.impact");
+  get genomeRemovalImpact() {
+    return message("next.references.genomeRemovalImpact");
   },
   get keep() {
     return message("next.references.keep");

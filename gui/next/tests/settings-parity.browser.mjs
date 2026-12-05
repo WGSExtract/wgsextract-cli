@@ -17,10 +17,10 @@ const folders = [
   ["log_dir", "Log directory"],
 ];
 
-async function settingsPage(t, values) {
+async function settingsPage(t, values, locale = "en-US") {
   const url = await startPreview(t);
   const browser = await launchBrowser(t);
-  const page = await browser.newPage({ viewport: { width: 1400, height: 900 }, locale: "en-US" });
+  const page = await browser.newPage({ viewport: { width: 1400, height: 900 }, locale });
   await page.addInitScript(() => {
     globalThis.__GFC_API_TOKEN__ = "test-shell";
   });
@@ -33,6 +33,8 @@ async function settingsPage(t, values) {
         target: config,
         workspaceRevision: "test-move",
         displayPath: "{{usersWorkspace}}/config.toml",
+        allowedRoots: [`${workspace}/samples`],
+        allowedRootLabels: ["{{usersWorkspace}}/samples"],
         values: { keep_awake: false, ...values },
         ui: "next",
         network: { mode: "full", consent: "accepted", allowUpdateChecks: false },
@@ -42,10 +44,29 @@ async function settingsPage(t, values) {
   return { page, url, engine: browser.browserType().name() };
 }
 
+test("#2009: Settings resolves config and folder access paths in every language", async (t) => {
+  for (const locale of ["en-US", "de", "fr", "pt-BR"]) {
+    await t.test(locale, async (t) => {
+      const { page, url } = await settingsPage(t, { output_directory: "{{bundleWorkspace}}/out" }, locale);
+      await page.goto(`${url}/next/#settings`);
+      await page.locator(`html[lang="${locale === "en-US" ? "en" : locale}"]`).waitFor();
+      const configPath = page
+        .getByRole("main")
+        .locator("code")
+        .filter({ hasText: /config\.toml/ });
+      await configPath.waitFor();
+      assert.equal(await configPath.textContent(), config);
+      await page.getByRole("main").getByText(`${workspace}/samples`, { exact: true }).waitFor();
+      await page.getByRole("main").getByText("/fixture/app/out", { exact: true }).waitFor();
+      assert.doesNotMatch(await page.getByRole("main").innerText(), /\{\{/);
+    });
+  }
+});
+
 test("#2009: folder choices show saved paths and only move files after confirmation", async (t) => {
   const values = Object.fromEntries(folders.map(([key]) => [key, `{{usersWorkspace}}/${key}`]));
   const { page, url, engine } = await settingsPage(t, values);
-  let picked = "/fixture/new";
+  let picked = `${workspace}/new`;
   const writes = [];
   let refused = true;
   await page.route("**/api/path/pick", (route) =>
@@ -62,13 +83,15 @@ test("#2009: folder choices show saved paths and only move files after confirmat
     });
   });
   await page.route("**/api/next/settings/save", (route) => {
-    const { values: patch } = route.request().postDataJSON();
+    const { values: patch, expected } = route.request().postDataJSON();
+    assert.deepEqual(expected, { reference_library: "{{usersWorkspace}}/reference_library" });
     writes.push(patch);
     Object.assign(values, patch);
     return route.fulfill({ json: { values } });
   });
   await page.route("**/api/workspace-location/move", (route) => {
-    const { folder, key } = route.request().postDataJSON();
+    const { folder, key, expected } = route.request().postDataJSON();
+    assert.equal(expected.value, "{{usersWorkspace}}/mygenomes_library");
     writes.push({ moved: key, folder });
     const event = refused
       ? { type: "error", error: "Moving needs 2 GB, but only 1 GB is free." }
@@ -92,11 +115,12 @@ test("#2009: folder choices show saved paths and only move files after confirmat
     .waitFor();
   await page.getByRole("button", { name: "Check disk use" }).click();
   for (const [key, title] of folders) {
-    await row(title).getByText(`{{usersWorkspace}}/${key}`, { exact: true }).waitFor();
+    await row(title).getByText(`${workspace}/${key}`, { exact: true }).waitFor();
     await row(title).getByText("2 GB used").waitFor();
     await choose(title).click();
     const review = row(title).getByRole("group", { name: `Change ${title}?` });
     await review.getByText(picked, { exact: true }).waitFor();
+    assert.doesNotMatch(await review.innerText(), /\{\{/);
     await review.getByText(/files here may be uploaded/i).waitFor();
     await review.getByRole("button", { name: "Move contents" }).waitFor();
     await review.getByRole("button", { name: "Cancel" }).click();

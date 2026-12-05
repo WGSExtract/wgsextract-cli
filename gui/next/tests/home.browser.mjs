@@ -109,6 +109,7 @@ test(
     const disabled = page.getByRole("checkbox", { name: "Helen" });
     assert.equal(await disabled.isDisabled(), true);
     await page.getByText("No compatible file for this analysis.").waitFor();
+    await page.getByRole("option", { name: "Quick coverage estimate", exact: true }).waitFor({ state: "attached" });
     for (const name of ["Alex", "Gordon", "Reginald"]) await page.getByRole("checkbox", { name }).check();
     await page.getByRole("button", { name: "Review batch" }).click();
     const confirm = page.getByRole("dialog", { name: /Review batch: Quick coverage/ });
@@ -244,7 +245,7 @@ for (const cancel of [false, true])
       await page.getByLabel("Analysis", { exact: true }).selectOption(op);
       await page.getByRole("button", { name: "Select all", exact: true }).click();
       await page.getByRole("button", { name: "Review batch" }).click();
-      const confirm = page.getByRole("dialog", { name: /Review batch: Ancestry/ });
+      const confirm = page.getByRole("dialog", { name: /^Review batch:/ });
       const approval = confirm.getByRole("checkbox");
       await approval.waitFor();
       assert.equal(await approval.count(), 1);
@@ -2305,8 +2306,8 @@ test("#1992: library exposes readiness and person pages show only known results"
   await page.getByRole("searchbox").fill("son");
   await page.keyboard.press("Enter");
   await page.getByRole("heading", { name: "Example Sample" }).waitFor();
-  await page.getByText("Aligned sequencing reads", { exact: true }).waitFor();
   const sourceCard = page.getByRole("listitem").filter({ hasText: "fixture.cram" });
+  await sourceCard.getByRole("link", { name: "Detailed coverage", exact: true }).waitFor();
   await sourceCard.getByText("GRCh38 · hs38", { exact: true }).waitFor();
   await page
     .getByRole("row")

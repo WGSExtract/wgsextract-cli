@@ -702,7 +702,7 @@
 <dialog bind:this={confirmDialog} aria-labelledby="remove-reference-title">
   {#if selected}
     <h2 id="remove-reference-title">{t.confirm(namedReference(selected))}</h2>
-    <p>{t.impact}</p>
+    <p>{t.genomeRemovalImpact}</p>
     <div class="dialog-actions">
       <button type="button" class="utility-button" onclick={() => confirmDialog.close()}>{t.keep}</button>
       <button type="button" class="utility-button danger" disabled={removing} onclick={remove}>
