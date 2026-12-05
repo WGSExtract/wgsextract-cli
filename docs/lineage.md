@@ -125,6 +125,15 @@ Choose `--tree yfull|yfull_v10|ftdna|isogg`. Default `yfull` pins YFull YTree
 and `--pos-file` replace external-tool passthrough. See
 [native Yleaf documentation and upstream sync](../src/wgsextract_cli/ydna/yleaf_native/README.md).
 
+The [result manifest](result-manifest.md#y-haplogroup-evidence) reports
+`path_derived_markers` and `path_ancestral_markers` for overall support
+along the called lineage. `terminal_derived_markers` and
+`terminal_ancestral_markers` cover only the called branch and are especially
+useful when judging a basal or paragroup call, where a high QC score can
+come from very few markers. The manifest also reports Yleaf's three component
+scores and combined `qc_score`. In older manifests, missing evidence fields
+mean unknown, not zero.
+
 Yleaf credits Arwin Ralf, Diego Montiel Gonzalez, Kaiyin Zhong, Manfred Kayser
 and Bram van Wersch at Erasmus MC. Cite Ralf et al.,
 *Molecular Biology and Evolution* 35(5):1291–1294 (2018),

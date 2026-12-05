@@ -9,6 +9,17 @@ import pytest
 GIB = 1024**3
 
 
+def fake_mountinfo(monkeypatch: pytest.MonkeyPatch, contents: str = "") -> None:
+    read_text = Path.read_text
+
+    def mountinfo(path, *args, **kwargs):
+        if path == Path("/proc/self/mountinfo"):
+            return contents
+        return read_text(path, *args, **kwargs)
+
+    monkeypatch.setattr(Path, "read_text", mountinfo)
+
+
 class Volumes:
     """The OS boundary of a disk preflight: folders on their own fake volumes
     with a set number of free GiB, and inputs that look bigger than they are."""
@@ -16,6 +27,7 @@ class Volumes:
     def __init__(self, monkeypatch: pytest.MonkeyPatch) -> None:
         self.free: dict[Path, float] = {}
         self.sizes: dict[Path, int] = {}
+        self.devices: dict[Path, int] = {}
         real_stat, real_usage = Path.stat, shutil.disk_usage
 
         def stat(path: Path, *, follow_symlinks: bool = True) -> os.stat_result:
@@ -25,7 +37,9 @@ class Volumes:
                 return result
             fields = list(result)
             if volume is not None:
-                fields[2] = result.st_dev + 1 + list(self.free).index(volume)
+                fields[2] = self.devices.get(
+                    volume, result.st_dev + 1 + list(self.free).index(volume)
+                )
             if size is not None:
                 fields[6] = size
             extra = (

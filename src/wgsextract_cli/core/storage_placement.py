@@ -55,21 +55,35 @@ def _unescape_mount_path(value: str) -> str:
     return re.sub(r"\\([0-7]{3})", lambda match: chr(int(match[1], 8)), value)
 
 
+def linux_mounts() -> dict[PurePosixPath, tuple[str, str]]:
+    """Map Linux mount points to filesystem types and decoded mount sources."""
+    try:
+        mountinfo = Path("/proc/self/mountinfo").read_text(
+            encoding="utf-8", errors="surrogateescape"
+        )
+    except OSError:
+        return {}
+    mounts: dict[PurePosixPath, tuple[str, str]] = {}
+    for line in mountinfo.splitlines():
+        prefix, separator, suffix = line.partition(" - ")
+        fields = prefix.split()
+        # A mount source can be empty, so separators after " - " are positional.
+        filesystem = suffix.split(" ", 2)
+        if not separator or len(fields) < 6 or len(filesystem) < 3:
+            continue
+        fstype, source, options = filesystem
+        target = PurePosixPath(_unescape_mount_path(fields[4]))
+        if target.is_absolute() and fstype and options:
+            mounts[target] = fstype, _unescape_mount_path(source)
+    return mounts
+
+
 def _mount_types() -> dict[PurePosixPath, str]:
     """Read the kernel mount list; never query a mount for free space or status."""
     mounts: dict[PurePosixPath, str] = {}
     try:
         if sys.platform == "linux":
-            mountinfo = Path("/proc/self/mountinfo").read_text(
-                encoding="utf-8", errors="surrogateescape"
-            )
-            for line in mountinfo.splitlines():
-                prefix, separator, suffix = line.partition(" - ")
-                fields, filesystem = prefix.split(), suffix.split()
-                if separator and len(fields) >= 5 and filesystem:
-                    mounts[PurePosixPath(_unescape_mount_path(fields[4]))] = filesystem[
-                        0
-                    ]
+            return {target: fs for target, (fs, _) in linux_mounts().items()}
         elif sys.platform == "darwin":
             # With no arguments mount lists the cached kernel mount table.
             listing = subprocess.run(
