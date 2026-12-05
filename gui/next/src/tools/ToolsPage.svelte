@@ -106,7 +106,11 @@
       if (!active || !list.clientHeight) return;
       const box = list.getBoundingClientRect();
       const item = active.getBoundingClientRect();
-      if (item.top < box.top || item.bottom > box.bottom) list.scrollTop += item.top - box.top - list.clientHeight / 3;
+      if (item.top < box.top || item.bottom > box.bottom) {
+        const group = active.closest("ul")?.previousElementSibling?.getBoundingClientRect();
+        const top = group && item.bottom - group.top <= list.clientHeight ? group.top : item.top;
+        list.scrollTop += top - box.top;
+      }
     });
   });
 </script>
@@ -268,11 +272,13 @@
   }
   nav {
     position: sticky;
-    top: 12px;
+    inset-block-start: var(--sp-3);
   }
   .catalog-links {
-    max-height: calc(100dvh - 230px);
+    margin-block-start: var(--sp-2);
+    max-block-size: calc(100dvh - 230px);
     overflow: auto;
+    scrollbar-gutter: stable;
   }
   .catalog-toggle {
     display: none;
@@ -299,9 +305,9 @@
     background: transparent;
   }
   nav h2 {
-    font-size: 12px;
+    font-size: var(--fs-xs);
     color: var(--c-text-3);
-    margin: 14px 0 4px;
+    margin: var(--sp-3) 0 var(--sp-1);
   }
   nav h2.current {
     color: var(--c-primary);
@@ -349,7 +355,7 @@
     font-weight: 600;
     margin-bottom: 12px;
   }
-  @media (max-width: 850px) {
+  @container main (max-width: 720px) {
     .catalog-layout {
       grid-template-columns: minmax(0, 1fr);
     }
@@ -361,7 +367,8 @@
       width: 100%;
     }
     .catalog-toggle span {
-      margin-right: auto;
+      margin-inline-end: auto;
+      text-align: start;
     }
     nav:not(.expanded) #tool-catalog {
       display: none;
@@ -370,7 +377,7 @@
       margin-top: 8px;
     }
     .catalog-links {
-      max-height: 245px;
+      max-block-size: 245px;
     }
   }
 </style>
