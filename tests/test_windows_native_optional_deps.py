@@ -16,6 +16,7 @@ from tests.htslib_helpers import needs_tools
 from tests.http_server import serving
 from tests.test_alignment_commands import _programs, _samtools, _short_reads
 from wgsextract_cli import api
+from wgsextract_cli.core.process_registry import proc_registry
 
 if sys.version_info >= (3, 11):
     import tomllib
@@ -47,16 +48,18 @@ def test_pixi_declares_native_windows_optional_tools() -> None:
 @pytest.mark.skipif(sys.platform != "win32", reason="Windows App Control fallback")
 def test_1356_blocked_samblaster_uses_samtools_markdup(tmp_path, monkeypatch):
     reads = _short_reads(tmp_path)
-    real_popen = subprocess.Popen
+    real_spawn = proc_registry.spawn
 
-    def launch(argv, *args, **kwargs):
-        if Path(argv[0]).stem.lower() == "samblaster":
+    def launch(key, command, *args, **kwargs):
+        if Path(command[0]).stem.lower() == "samblaster":
             raise OSError(
                 0, "An Application Control policy has blocked this file", None, 4551
             )
-        return real_popen(argv, *args, **kwargs)
+        return real_spawn(key, command, *args, **kwargs)
 
-    monkeypatch.setattr(subprocess, "Popen", launch)
+    # Not subprocess.Popen: modules first imported during the run subscript it
+    # (subprocess.Popen[str]), which a replacement function can't take.
+    monkeypatch.setattr(proc_registry, "spawn", launch)
     out = tmp_path / "aligned"
     api.align.align(
         api.AlignParams(
