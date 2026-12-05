@@ -1,5 +1,5 @@
 import { chips, destinations } from "../guided/dna-test.ts";
-import type { CatalogOperation } from "./catalog.ts";
+import type { MockupOperation } from "./catalog.ts";
 
 export interface RecipeChoice {
   value: string;
@@ -151,7 +151,7 @@ const pgsTraits = [
 ];
 
 // Layout and explanation only. The live operation remains the authority for accepted values and defaults.
-export const recipes: Readonly<Record<CatalogOperation, Recipe>> = {
+export const recipes: Readonly<Record<MockupOperation, Recipe>> = {
   realign: {
     action: "Start realign",
     output: "Realigned BAM or CRAM",

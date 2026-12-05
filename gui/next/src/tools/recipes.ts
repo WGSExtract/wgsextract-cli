@@ -2,9 +2,10 @@ import { combinedScores, recipes, type Recipe, type RecipeField } from "./recipe
 import { fieldType, groupedFields, type Draft, type Field, type InputSchema } from "./schema.ts";
 import { choiceLabel, withRecipeCopy } from "./recipe-copy.ts";
 import { primaryInputs } from "./context.ts";
+import { fileRecipeErrors, fileRecipeHidden, fileRecipes } from "./file-recipes.ts";
 
 export const scoresOp = "vcf/chain-annotate";
-const registry: Readonly<Record<string, Recipe | undefined>> = recipes;
+const registry: Readonly<Record<string, Recipe | undefined>> = { ...recipes, ...fileRecipes };
 export const recipeFor = (op: string, slug: string): Recipe | undefined =>
   op === scoresOp && slug === "scores" ? combinedScores : Object.hasOwn(registry, op) ? registry[op] : undefined;
 
@@ -66,7 +67,7 @@ export function trioErrors(drafts: Record<string, Draft>): Record<string, string
 export function resolveRows(schema: InputSchema, recipe?: Recipe, op?: string) {
   const all = groupedFields(schema)
     .flatMap(({ fields }) => fields)
-    .filter(({ name }) => !offlineFields.has(name));
+    .filter(({ name }) => !offlineFields.has(name) && !fileRecipeHidden(op).includes(name));
   const rows = new Map(
     recipe?.rows.map((entry) => (typeof entry === "string" ? [entry, { name: entry }] : [entry.name, entry]))
   );
@@ -138,7 +139,7 @@ export function listValue(field: Field, value?: Draft) {
 }
 
 export function recipeErrors(op: string, slug: string, schema: InputSchema, drafts: Record<string, Draft>) {
-  const errors: Record<string, string> = {};
+  const errors = fileRecipeErrors(op, drafts);
   const recipe = recipeFor(op, slug);
   for (const field of resolveRows(schema, recipe, op)) {
     const control = field.presentation?.control;

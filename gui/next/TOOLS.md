@@ -17,6 +17,13 @@ does not guarantee an installed external engine, access to a reference or
 permission to use a feature. For example, `bam/unindex` requires server
 destructive opt-in; the catalog must not grant it.
 
+Next also exposes ten Classic file and quality operations outside the mockup
+inventory: FASTQ merge and split; DNA-test compare, liftOver and merge;
+VCF/BCF index removal; gVCF to VCF conversion; DISCVRSeq VariantQC; Granite QC;
+and reference FASTA N counts. Index removal remains subject to the job server’s
+destructive policy. The specialist QC reports use tools already installed on
+the computer.
+
 Run `npm --prefix gui/next run test:tools -- python3` from the repository root
 with the CLI installed in that Python environment. The test reads the
 checkout’s operation schemas and CLI-supported choice values directly. To

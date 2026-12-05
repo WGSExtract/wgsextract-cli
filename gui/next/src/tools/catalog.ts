@@ -1,4 +1,6 @@
-// v2 navigation only. Operation availability, fields and defaults come from the server.
+// Navigation only. Operation availability, fields and defaults come from the server.
+import { fileTools } from "./file-catalog.ts";
+
 export interface ToolLink {
   slug: string;
   label: string;
@@ -332,8 +334,8 @@ const entries = [
   },
 ] as const satisfies readonly ToolLink[];
 
-export type CatalogOperation = (typeof entries)[number]["ops"][number];
-export const catalog: readonly ToolLink[] = entries;
+export type MockupOperation = (typeof entries)[number]["ops"][number];
+export const catalog: readonly ToolLink[] = [...entries, ...fileTools];
 
 export const groupOrder = [
   "Files",
@@ -347,7 +349,21 @@ export const groupOrder = [
   "Lineage",
 ];
 const pageOrder: Record<string, string[]> = {
-  Files: ["convert-format", "sort-index", "merge-reads", "repair-ftdna", "sample-facts", "sign-verify", "merge-vcf"],
+  Files: [
+    "convert-format",
+    "sort-index",
+    "merge-reads",
+    "merge-fastq",
+    "split-fastq",
+    "merge-vcf",
+    "gvcf-to-vcf",
+    "unindex-vcf",
+    "liftover-raw",
+    "merge-raw",
+    "repair-ftdna",
+    "sample-facts",
+    "sign-verify",
+  ],
   "Call variants": [
     "call-variants",
     "deepvariant",
@@ -366,6 +382,10 @@ const pageOrder: Record<string, string[]> = {
     "contamination",
     "relatedness",
     "vcf-quality",
+    "variantqc",
+    "granite-qc",
+    "compare-raw",
+    "reference-n-counts",
     "gene",
     "file-info",
     "coverage-sample",

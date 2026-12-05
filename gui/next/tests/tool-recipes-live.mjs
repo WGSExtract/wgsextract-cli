@@ -79,6 +79,8 @@ import json
 import sys
 sys.path.insert(0, "src")
 from wgsextract_cli.api._specs.extract import REGION_FORMATS
+from wgsextract_cli.api._params import param_fields
+from wgsextract_cli.api._specs.microarray import MicroarrayLiftoverParams
 from wgsextract_cli.api.vcf_specs.calling import CALL_TYPES
 from wgsextract_cli.commands.vcf.chain import _VCF_STEPS
 from wgsextract_cli.core.gene_lists import builtin_ids
@@ -98,7 +100,15 @@ def microarray_formats(candidates):
         yield candidate
 
 requested = json.load(sys.stdin)
+build_choices = {
+    f"microarray/liftover.{field.name}": [
+        value for value in ("36", "37", "38", "t2t") if field.spec.cli_type(value) == value
+    ]
+    for field in param_fields(MicroarrayLiftoverParams)
+    if field.name in {"target", "source_build"}
+}
 tokens = {
+    **build_choices,
     "extract/region.formats": REGION_FORMATS,
     "microarray.formats": list(microarray_formats(set(FORMAT_ALIASES) | set(requested))),
     "report.gene_list": list(builtin_ids()),
@@ -140,6 +150,8 @@ test("every Tools recipe uses the CLI’s schema, field types and accepted choic
     })
   );
   const describe = process.argv[3] ? await desktopSchemas(process.argv[3]) : (op) => operations[op];
+  const unindex = await describe("vcf/unindex");
+  assert.equal(unindex.destructive, true, "Removing a variant index must remain a destructive operation");
   const expectedCopy = new Set(Object.keys(requiredCopy));
   for (const { slug, ops } of catalog) {
     for (const op of slug === "scores" ? [scoresOp, ...ops] : ops) {

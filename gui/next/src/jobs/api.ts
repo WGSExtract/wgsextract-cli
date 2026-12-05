@@ -233,8 +233,9 @@ export function createJobsApi(demo: boolean, getToken: () => string) {
     async log(id: string, signal: AbortSignal) {
       const response = await send(`${path(id)}/log${demo ? "?tail=200&max_bytes=262144" : ""}`, "GET", signal);
       const full = response.headers.get("x-wgse-full-log");
+      const grantPath = `/next-job-log${path(id)}/`;
       const fullUrl =
-        full && full.startsWith(`/next-job-log${path(id)}/`) && /^[A-Za-z0-9_-]{43}$/.test(full.split("/").at(-1) ?? "")
+        full && full.startsWith(grantPath) && /^[A-Za-z0-9_-]{43}$/.test(full.slice(grantPath.length))
           ? full
           : demo
             ? `${root}${path(id)}/log?tail=0`

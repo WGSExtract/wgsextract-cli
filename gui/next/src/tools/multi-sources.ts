@@ -10,6 +10,7 @@ export interface SourceRule {
   minimum: number;
   primary?: string;
   onePerson?: boolean;
+  priorityOrder?: boolean;
   oneFilePerPerson?: boolean;
   folders?: boolean;
   indexedReads?: boolean;
@@ -53,6 +54,25 @@ const rules: Readonly<Record<string, SourceRule | undefined>> = {
     minimum: 2,
     onePerson: true,
     guidance: "Choose calls from the same sample and reference build. The first file is the main VCF.",
+  },
+  "vcf/variantqc": {
+    field: "extra_vcf",
+    primary: "vcf_input",
+    title: "Variant files to check",
+    accepts: "a VCF or gVCF",
+    formats: ["VCF", "GVCF"],
+    minimum: 1,
+    guidance: "Choose one or more compatible VCF files on the same reference build. The first is the main VCF.",
+  },
+  "microarray/merge": {
+    field: "inputs",
+    title: "DNA-test files to merge",
+    accepts: "a raw DNA-test file",
+    formats: ["RAW", "KIT"],
+    minimum: 2,
+    onePerson: true,
+    priorityOrder: true,
+    guidance: "Choose two to ten files from one person on the same reference build, in priority order.",
   },
   "analyze/comprehensive": {
     field: "vcf_inputs",
@@ -108,6 +128,7 @@ export interface PeopleSourceRow {
 }
 
 const alignment = /\.(?:bam|cram)$/i;
+const rawKit = /\.(?:raw|txt|tsv|csv)(?:\.(?:gz|zip))?$|\.(?:zip|gz)$/i;
 const pathFormats: Record<string, RegExp> = {
   BAM: /\.bam$/i,
   CRAM: /\.cram$/i,
@@ -115,6 +136,8 @@ const pathFormats: Record<string, RegExp> = {
   GVCF: /(?:\.g\.vcf|\.gvcf)(?:\.(?:gz|bgz))?$|\.g\.bcf$/i,
   BCF: /\.bcf$/i,
   SOMALIER: /\.somalier$/i,
+  RAW: rawKit,
+  KIT: rawKit,
 };
 
 export const isVariantInput = (path: string) => pathFormats.VCF.test(path) || pathFormats.BCF.test(path);
