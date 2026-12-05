@@ -53,7 +53,7 @@
     const notice = historicYResultNotice(saved.job, person, saved.file);
     if (notice) return { notice, href: jobHref(saved.job.id) };
     const value = saved.job.result?.metrics?.haplogroup;
-    if (typeof value === "string") return { value, note: yResultForceNote(saved.job) };
+    if (typeof value === "string") return { value, note: yResultForceNote(saved.job), metrics: saved.job.result?.metrics };
   }
 
   function diskBudget(disk: Disk) {
