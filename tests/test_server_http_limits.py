@@ -727,6 +727,31 @@ def test_2009_raw_job_log_supports_resume_and_refuses_an_external_log(
     assert client.request("GET", path)[0] == 403
 
 
+@pytest.mark.skipif(sys.platform != "win32", reason="native Windows file sharing")
+def test_2009_windows_can_read_and_download_a_log_while_a_writer_holds_it(
+    client: Client, tmp_path: Path, work: Path
+) -> None:
+    status, job = client.request(
+        "POST", "/ops/example-genome/list?wait=10", {"target_root": str(work)}
+    )
+    assert status == 200
+    job_id = job["id"]
+    log = tmp_path / "state" / "jobs" / f"{job_id}.log"
+    path = f"/jobs/{job_id}/log"
+    with log.open("wb") as writer:
+        writer.write(b"live log\r\n")
+        writer.flush()
+        assert client.request("GET", path) == (200, "live log\n")
+        request = urllib.request.Request(
+            client.url + path + "?raw=1", headers={"Authorization": f"Bearer {TOKEN}"}
+        )
+        with urllib.request.urlopen(request, timeout=10) as response:
+            assert response.read() == b"live log\r\n"
+        writer.write(b"more\r\n")
+        writer.flush()
+        assert client.request("GET", path) == (200, "live log\nmore\n")
+
+
 def test_a_client_resetting_its_connection_prints_no_traceback(client, capfd):
     # Issue #554: on Windows, PowerShell's Invoke-RestMethod resets its idle
     # keep-alive connection, and `wgsextract serve` printed a ConnectionResetError
