@@ -170,6 +170,7 @@
     "extract.json",
     "dna-test-files.json",
     "dfasta.json",
+    "yfull.json",
     "admixture.json",
     "fastq.json",
     "extract-fastq.json",

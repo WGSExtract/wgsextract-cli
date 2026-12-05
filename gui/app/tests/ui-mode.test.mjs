@@ -196,6 +196,22 @@ test("WGS Extract starts Basic with the common pages and keeps the expert ones f
   assert.equal(visiblePages(manifest, "advanced").length, manifest.pages.length);
 });
 
+test("WGS Extract's Basic mode offers Unmapped beside the region buttons, Detailed WES Coverage and yFull", () => {
+  const manifest = wgsExtractManifest();
+  const page = (id) => manifest.pages.find((p) => p.id === id);
+  const section = (pageId, id) => page(pageId).sections.find((s) => s.id === id);
+  assert.deepEqual(visibleActions(section("extract", "extract-inputs").actions, "basic").map((a) => a.id),
+    ["region-mt", "region-y", "region-ymt", "unmapped"]);
+  // BAM Subset and its WES Regions checkbox stay in Advanced's second half of the pane.
+  const more = section("extract", "extract-more");
+  assert.equal(more.advancedOnly, true);
+  assert.ok(more.controls.some((control) => control.id === "extract_wes"));
+  assert.ok(!more.actions.some((action) => action.id === "unmapped"));
+  assert.ok(visibleActions(section("info-bam", "coverage").actions, "basic").some((a) => a.id === "detailed-wes-coverage"));
+  assert.ok(visiblePages(manifest, "basic").some((p) => p.id === "yfull"));
+  assert.deepEqual(visibleActions(section("yfull", "yfull-bam").actions, "basic").map((a) => a.id), ["yfull-generate"]);
+});
+
 test("the CLI features added for Advanced mode stay out of Basic", () => {
   const manifest = wgsExtractManifest();
   // Analyze: RAW's chip identification and detailed info were promoted to Basic by the owner's reorganization, To Unaligned BAM

@@ -102,16 +102,25 @@ class CalculateCoverageParams(Params):
         path="file",
         metavar="BED",
     )
+    wes: bool = param(
+        False,
+        help="Report depth per target of the reference library's exome (WES) "
+        "regions for the input's build (GRCh37 or GRCh38), as --by does",
+        action="store_true",
+        doc="Like ``by`` with the reference library's exome (WES) BED for the "
+        "input's build, matched to its contig names.",
+    )
     min_depth: int = param(
         30,
-        help="With --by, list targets whose mean depth is below this (default: 30)",
+        help="With --by or --wes, list targets whose mean depth is below this "
+        "(default: 30)",
         flags=("--min-depth",),
         metavar="N",
         minimum=0,
     )
     table_format: str | None = table_format_param(
-        f"{_TABLES}. With --bins or --by, that table's format instead",
-        doc=f"{_TABLES}; None saves none. With bins or by, that table's "
+        f"{_TABLES}. With --bins, --by or --wes, that table's format instead",
+        doc=f"{_TABLES}; None saves none. With bins, by or wes, that table's "
         "format instead (None: tsv).",
     )
     status: bool = param(
@@ -129,14 +138,22 @@ class CalculateCoverageParams(Params):
 
         if self.input is None and not self.status:
             raise UsageError("--input required.")
-        if self.status and (self.region or self.bins or self.by is not None):
+        if self.status and (
+            self.region or self.bins or self.by is not None or self.wes
+        ):
             raise UsageError(
-                "--status can't be combined with --region, --bins or --by."
+                "--status can't be combined with --region, --bins, --by or --wes."
             )
+        if self.wes and self.by is not None:
+            raise UsageError("--wes can't be combined with --by.")
         if self.by is not None and self.bins:
             raise UsageError("--by can't be combined with --bins.")
-        if self.with_bins and (self.bins or self.by is not None):
-            raise UsageError("--with-bins can't be combined with --bins or --by.")
+        if self.wes and self.bins:
+            raise UsageError("--wes can't be combined with --bins.")
+        if self.with_bins and (self.bins or self.by is not None or self.wes):
+            raise UsageError(
+                "--with-bins can't be combined with --bins, --by or --wes."
+            )
 
 
 @dataclass(frozen=True, kw_only=True)
