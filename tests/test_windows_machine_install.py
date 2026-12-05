@@ -120,6 +120,59 @@ def test_machine_install_record_is_never_tracked():
     assert "/install.toml" in ignored
 
 
+@windows_only
+@pytest.mark.skipif(not POWERSHELL, reason="PowerShell is unavailable")
+def test_copy_source_skips_only_top_level_data_folders(tmp_path):
+    source, install = tmp_path / "src", tmp_path / "PF" / "CLI"
+    for path in (
+        "pixi.toml",
+        "src/wgsextract_cli/core/mygenomes/catalog.py",
+        "src/wgsextract_cli/assets/reference/data.txt",
+        "reference/hg38.fa",
+        "mygenomes/sample.bam",
+        "tmp/scratch.txt",
+        ".pixi/envs/default/python.exe",
+        "gui/app/node_modules/x/index.js",
+    ):
+        (source / path).parent.mkdir(parents=True, exist_ok=True)
+        (source / path).write_text("x", encoding="utf-8")
+    # What an earlier install put in the program folder: kept, except stale files.
+    for path in (".pixi/config.toml", "bin/wgsextract.cmd", "install.toml", "stale.py"):
+        (install / path).parent.mkdir(parents=True, exist_ok=True)
+        (install / path).write_text("x", encoding="utf-8")
+    command = (
+        f". '{MACHINE_SCRIPT}' -Action Prepare -Source '{source}' -InstallDir '{install}' "
+        f"-DataRoot '{tmp_path / 'PD'}'; Copy-Source"
+    )
+    result = subprocess.run(
+        [
+            str(POWERSHELL),
+            "-NoProfile",
+            "-NonInteractive",
+            "-ExecutionPolicy",
+            "Bypass",
+            "-Command",
+            command,
+        ],
+        capture_output=True,
+        text=True,
+        check=False,
+        timeout=60,
+    )
+    assert result.returncode == 0, result.stdout + result.stderr
+    copied = {
+        p.relative_to(install).as_posix() for p in install.rglob("*") if p.is_file()
+    }
+    assert copied == {
+        "pixi.toml",
+        "src/wgsextract_cli/core/mygenomes/catalog.py",
+        "src/wgsextract_cli/assets/reference/data.txt",
+        ".pixi/config.toml",
+        "bin/wgsextract.cmd",
+        "install.toml",
+    }
+
+
 def _fake_machine_install(tmp_path: Path, data_root: Path | None = None):
     vendor = tmp_path / "PF" / "WGSExtract"
     install = vendor / "CLI"

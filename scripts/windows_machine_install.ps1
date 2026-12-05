@@ -98,11 +98,16 @@ function Copy-Source {
     }
     if (Test-SamePath $Source $InstallDir) { return }
     Write-Host "Copying the WGS Extract CLI to $InstallDir..."
-    # Folders of a working copy or of an earlier install that are not the
-    # program: never copied, and never deleted from the program folder.
-    $excluded = @('.git', '.pixi', 'tmp', 'out', 'scratch', 'log', 'external', 'local_bin',
-        'runtime', 'reference', 'reference_bootstrap', 'genomes', 'mygenomes', 'datasets',
-        'state', 'node_modules', 'target', '.venv', '.tmp_home', 'bin')
+    # Build and version-control folders, wherever they are.
+    $excluded = @('.git', 'node_modules', 'target', '.venv')
+    # Top-level folders of a working copy or of an earlier install that are not
+    # the program: never copied, and never deleted from the program folder.
+    # By full path: the source has its own folders named reference and mygenomes.
+    foreach ($name in @('.pixi', 'tmp', 'out', 'scratch', 'log', 'external', 'local_bin',
+            'runtime', 'reference', 'reference_bootstrap', 'genomes', 'mygenomes', 'datasets',
+            'state', '.tmp_home', 'bin')) {
+        $excluded += (Join-Path $Source $name), (Join-Path $InstallDir $name)
+    }
     & robocopy.exe $Source $InstallDir /MIR /NFL /NDL /NJH /NJS /NP /R:2 /W:1 /XJ /XD @excluded /XF install.toml | Out-Null
     # robocopy: 0-7 mean success, 8 and up a failure.
     if ($LASTEXITCODE -ge 8) { throw "Copying the CLI to $InstallDir failed (robocopy $LASTEXITCODE)." }
