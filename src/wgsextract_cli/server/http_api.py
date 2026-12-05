@@ -34,6 +34,7 @@ from .http_request import (
 )
 from .job_api import MAX_WAIT_SECONDS as MAX_WAIT_SECONDS
 from .job_logs import read_job_log
+from .job_origin import ORIGIN_HEADER, submitted_origin
 from .job_record import JobSnapshot
 from .job_rerun_plan import describe_rerun
 from .jobs import JobManager
@@ -426,6 +427,11 @@ class Handler(LimitedHandler):
         wait = _wait(query)
         params = decode_body(raw, self.headers)
         card = _flag(query, "card") if "card" in query else None
+        origin = submitted_origin(
+            self.headers.get("X-WGSE-Origin"),
+            local=self.server.loopback and bool(self.server.token),
+            op=op.name,
+        )
         with self.server.wait_slot(needed=bool(wait)):
             job = self.server.manager.submit(
                 op,
@@ -433,6 +439,7 @@ class Handler(LimitedHandler):
                 guard=self.server.guard,
                 card=card,
                 job_id=job_id,
+                origin=origin,
             )
             if wait:
                 job = self.server.manager.wait(job.id, wait) or job
@@ -462,6 +469,7 @@ class Handler(LimitedHandler):
             query,
             guard=server.guard if server.loopback else None,
             authenticated=bool(server.token),
+            include_inputs=self.headers.get("X-WGSE-Job-Inputs") == "1",
         )
         self._send_json(200, jobs)
 
@@ -480,7 +488,16 @@ class Handler(LimitedHandler):
             self.server.loopback and self.headers.get("X-WGSE-Job-Invocation") == "1"
         )
         self._send_json(
-            200, job.view(full=_flag(query, "full"), invocation=local_invocation)
+            200,
+            job.view(
+                full=_flag(query, "full"),
+                invocation=local_invocation,
+                inputs=(
+                    self.server.loopback
+                    and bool(self.server.token)
+                    and self.headers.get("X-WGSE-Job-Inputs") == "1"
+                ),
+            ),
         )
 
     def job_coverage(self, match: re.Match[str], query: dict[str, list[str]]) -> None:
@@ -542,6 +559,12 @@ class Handler(LimitedHandler):
 
     def job_log(self, match: re.Match[str], query: dict[str, list[str]]) -> None:
         job = self._job(match)
+        if job.origin is not None and not self.server.loopback:
+            raise RequestError(
+                403,
+                "bad_host",
+                "Job logs with local submission details require loopback.",
+            )
         try:
             tail = int(query.get("tail", ["200"])[-1])
             max_bytes = int(query.get("max_bytes", ["0"])[-1])
@@ -702,6 +725,7 @@ def openapi_document(
                 "parameters": [
                     job_api.WAIT,
                     job_api.FULL,
+                    ORIGIN_HEADER,
                     job_api.CARD,
                     {
                         "name": "X-WGSE-Job-ID",
@@ -807,6 +831,7 @@ def openapi_document(
                     "parameters": [
                         job_api.WAIT,
                         job_api.FULL,
+                        job_api.INPUTS_HEADER,
                         {
                             "name": "X-WGSE-Job-Invocation",
                             "in": "header",
@@ -911,7 +936,7 @@ def openapi_document(
                 ],
                 "get": {
                     "operationId": "job_log",
-                    "summary": "The last lines of the job's log",
+                    "summary": "The last lines of the job's log; logs with local submission details require loopback",
                     "responses": {
                         "200": {
                             "description": "Log text",

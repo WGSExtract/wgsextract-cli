@@ -24,6 +24,7 @@ def list_jobs(
     *,
     guard: PathGuard | None,
     authenticated: bool,
+    include_inputs: bool = False,
 ) -> DetailedJobs | Jobs:
     if "source" in query:
         if guard is None:
@@ -42,7 +43,13 @@ def list_jobs(
     }
     status = filters.get("status", [None])[-1]
     if flag(filters, "detail"):
-        return DetailedJobs(jobs=manager.details(status))
+        jobs = manager.details(status)
+        if not (include_inputs and guard is not None and authenticated):
+            for job in jobs:
+                job.pop("inputs", None)
+                if origin := job.get("origin"):
+                    origin.pop("people", None)
+        return DetailedJobs(jobs=jobs)
     return Jobs(jobs=manager.summaries(status))
 
 
@@ -145,6 +152,7 @@ def rerun(
         guard=guard,
         card=job.card,
         rerun_of=job.id,
+        origin=job.origin,
         approved_download_plan=plan,
     )
 
@@ -253,6 +261,13 @@ PLAN_RESPONSE = {
         }
     },
 }
+INPUTS_HEADER = {
+    "name": "X-WGSE-Job-Inputs",
+    "in": "header",
+    "description": "Set to 1 on authenticated loopback reads to include the job's recorded input paths.",
+    "schema": {"type": "string", "enum": ["1"]},
+}
+
 LIST_RESPONSE = {
     "description": "The jobs (DetailedJobs with detail=1).",
     "content": {
@@ -277,6 +292,7 @@ def list_contract(errors: dict[str, Any]) -> dict[str, Any]:
                 {"name": "status", "in": "query", "schema": {"type": "string"}},
                 DETAIL,
                 SOURCE,
+                INPUTS_HEADER,
             ],
             "responses": {"200": LIST_RESPONSE, **errors},
         }

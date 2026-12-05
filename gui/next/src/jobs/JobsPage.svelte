@@ -8,16 +8,19 @@
   import StateNotice from "../components/StateNotice.svelte";
   import type { GenomeFile, Person } from "../library.ts";
   import { groupJobs, jobMayHaveStarted, JobRequestError, userJobs, type Job, type JobsApi } from "./api.ts";
-  import { jobPeople, jobTitle, recoveryLink } from "./details.ts";
+  import { recoveryLink } from "./details.ts";
   import type { DownloadConsent as Consent } from "./consent.ts";
   import DownloadConsent from "./DownloadConsent.svelte";
   import { jobHref, time } from "./format.ts";
+  import { explainFailure } from "./failure-advice.ts";
   import JobCard from "./JobCard.svelte";
   import JobIdentity from "./JobIdentity.svelte";
   import { canResumeDownload } from "./recovery.ts";
+  import { originLabel } from "./origin.ts";
   import QueueCard from "./QueueCard.svelte";
   import { statesText } from "./states.ts";
   import type { JobsStore } from "./store.svelte.ts";
+  import { inputLabel, inputNames, jobLabel, jobSubjects, subjectTitle } from "./subjects.ts";
   import { jobsText as text, statusLabel } from "./text.ts";
 
   let {
@@ -35,7 +38,8 @@
   } = $props();
   const listed = $derived(userJobs(store.jobs.values()));
   const groups = $derived(groupJobs(listed));
-  const owners = $derived(jobPeople(people, inventory));
+  const subjectFor = $derived(jobSubjects(people, inventory));
+  const nameFor = $derived(inputNames(listed.flatMap((job) => subjectFor(job).paths)));
   const sections = $derived([
     { title: text.running, jobs: groups.running, empty: text.nothingRunning },
     { title: text.queued, jobs: groups.queued, empty: text.nothingQueued },
@@ -129,7 +133,13 @@
   }
 
   function titleFor(job: Job) {
-    return jobTitle(job, owners.get(job.id));
+    return subjectTitle(job, subjectFor(job));
+  }
+
+  function blockerFor(job: Job) {
+    const blocker = job.queue?.blocking_job && store.jobs.get(job.queue.blocking_job);
+    if (!blocker || blocker.status !== "running") return;
+    return jobLabel(titleFor(blocker), inputLabel(subjectFor(blocker).paths, blocker.batch_member, nameFor));
   }
 
   async function reconnect() {
@@ -143,9 +153,11 @@
 </script>
 
 {#snippet workCard(job: Job)}
+  {@const subject = subjectFor(job)}
   <JobCard
     {job}
-    person={owners.get(job.id)}
+    {subject}
+    inputs={inputLabel(subject.paths, job.batch_member, nameFor)}
     title={titleFor(job)}
     progress={store.progress(job)}
     steps={store.steps(job)}
@@ -213,10 +225,13 @@
               <div class="sheet sheet-rows">
                 {#each section.jobs as job (job.id)}
                   {#if job.status === "queued"}
+                    {@const subject = subjectFor(job)}
                     <QueueCard
                       {job}
-                      person={owners.get(job.id)}
+                      {subject}
+                      inputs={inputLabel(subject.paths, job.batch_member, nameFor)}
                       title={titleFor(job)}
+                      blocker={blockerFor(job)}
                       stale={store.disconnected}
                       locked={busy || store.disconnected}
                       stop={() => void askStop(job)}
@@ -239,16 +254,27 @@
               {#each history as job (job.id)}
                 {@const retry = retries.get(job.id)}
                 {@const action = job.status === "succeeded" ? text.viewResult : uiText("next.context.viewJob")}
+                {@const subject = subjectFor(job)}
+                {@const inputs = inputLabel(subject.paths, job.batch_member, nameFor)}
+                {@const origin = originLabel(job, subject.people[0]?.name)}
                 <li class="sheet-row">
-                  <JobIdentity person={owners.get(job.id)} download={job.lane === "download"} />
+                  <JobIdentity people={subject.people} download={job.lane === "download"} />
                   <div class="sheet-row-main">
                     <strong>{titleFor(job)}</strong>
+                    {#if inputs || origin}
+                      <div class="job-muted">
+                        {#if inputs}<span title={subject.paths.join("\n") || undefined}>{inputs}</span>{/if}
+                        {inputs && origin ? " · " : ""}{origin}
+                      </div>
+                    {/if}
                     <div class="job-muted">
                       {statusLabel[job.status]}{job.output_count ? ` · ${text.outputCount(job.output_count)}` : ""}
                       {job.warning_count ? ` · ${text.warningCount(job.warning_count)}` : ""}
                     </div>
                     {#if job.error?.message && !openedRecovery.has(job.id)}
-                      <p class="job-muted history-diagnostic">{job.error.message}</p>
+                      <p class="job-muted history-diagnostic">
+                        {explainFailure(job.failure)?.title ?? job.error.message}
+                      </p>
                     {/if}
                   </div>
                   {#if retry}<a class="job-button" href={jobHref(retry)}>

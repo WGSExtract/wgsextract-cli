@@ -14,7 +14,7 @@
     estimate,
     lookupJob,
     newJobId,
-    start,
+    toolStarter,
     system,
     type Capabilities,
     type Description,
@@ -174,6 +174,7 @@
   const [source] = $derived(sources);
   const multipleSources = $derived(sources.filter((entry) => entry.array));
   const selectedPerson = $derived(library?.people.find(({ id }) => id === person));
+  const launch = $derived(toolStarter(op, person, file, library?.people, multiSelected));
   const action = $derived(recipe?.action ?? "Start");
   const regionChooser = $derived(
     rows.some(
@@ -557,9 +558,6 @@
     canReplay = false;
     try {
       submitted((await lookupJob(pending)).id, pendingParams?.dry_run === true);
-      pending = "";
-      pendingParams = undefined;
-      message = "";
     } catch (error) {
       canReplay = error instanceof ApiError && error.code === "unknown_job";
       message = canReplay ? formText.theServerHasNotRecordedThis : formText.couldNotConfirmTheJobCheck;
@@ -573,10 +571,7 @@
     phase = "starting";
     canReplay = false;
     try {
-      submitted((await start(op, pendingParams, pending)).id, pendingParams.dry_run === true);
-      pending = "";
-      pendingParams = undefined;
-      message = "";
+      submitted((await launch(pendingParams, pending)).id, pendingParams.dry_run === true);
     } catch {
       await recover();
     } finally {
@@ -591,7 +586,7 @@
     phase = "starting";
     message = "";
     try {
-      submitted((await start(op, params, id)).id, params.dry_run === true);
+      submitted((await launch(params, id)).id, params.dry_run === true);
     } catch (error) {
       if (error instanceof ApiError && error.status < 500 && error.code !== "job_id_in_use") {
         message = error.message;
@@ -610,6 +605,9 @@
   }
 
   function submitted(id: string, dryRun: boolean) {
+    pending = "";
+    pendingParams = undefined;
+    message = "";
     if (dryRun) dryRunJob = id;
     else job = id;
     onSubmitted?.(id);

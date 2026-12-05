@@ -1,3 +1,5 @@
+import { originHeader, type SubmissionOrigin } from "../jobs/origin.ts";
+
 export type Parameters = Record<string, string | number | boolean>;
 
 export function guidedRoute(route: string): { personId?: string } | undefined {
@@ -60,11 +62,16 @@ export async function offersOperation(op: string, signal: AbortSignal): Promise<
   }
 }
 
-export async function startOperation(op: string, params: Parameters, jobId?: string): Promise<string> {
+export async function startOperation(
+  op: string,
+  params: Parameters,
+  jobId?: string,
+  origin: SubmissionOrigin = { surface: "guided" }
+): Promise<string> {
   const value = await request(`/v1/ops/${op}`, {
     method: "POST",
     body: JSON.stringify(params),
-    headers: jobId ? { "X-WGSE-Job-ID": jobId } : undefined,
+    headers: { "X-WGSE-Origin": originHeader(origin), ...(jobId ? { "X-WGSE-Job-ID": jobId } : {}) },
     signal: jobId ? AbortSignal.timeout(30_000) : undefined,
   });
   if (!value || typeof value !== "object" || !("id" in value) || typeof value.id !== "string" || !value.id) {

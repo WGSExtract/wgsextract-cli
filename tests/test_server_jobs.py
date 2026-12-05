@@ -735,6 +735,12 @@ def test_info_query_waits_and_reports_failures_as_failed_jobs(client, work, fake
     assert (status, job["status"], job["exit_code"]) == (200, "failed", 1)
     JOB_VALIDATOR.validate(job)
     assert "missing.bam" in job["error"]["message"]
+    assert job["failure"]["reason"] == "input_unreadable"
+    status, log = client.request("GET", f"/jobs/{job['id']}/log?tail=0")
+    assert status == 200
+    *details, guidance = log.splitlines()
+    assert "missing.bam" in "\n".join(details)
+    assert "Check the file in Library" in guidance
 
 
 def test_a_manifest_written_into_a_busy_folder_waits(

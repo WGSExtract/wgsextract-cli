@@ -8,6 +8,7 @@ import subprocess
 import sys
 from pathlib import Path
 from typing import Annotated, Any, TypedDict
+from urllib.parse import quote
 
 import pytest
 from jsonschema import Draft202012Validator
@@ -42,12 +43,26 @@ SCHEMAS = ROOT / "src/wgsextract_cli/assets/schemas"
 def test_2009_job_command_uses_worker_arguments_and_survives_restart(
     tmp_path: Path,
 ) -> None:
-    reads = tmp_path / "O'Brien $sample.fastq"
+    reads = tmp_path / "Élodie O'Brien $sample.fastq"
     reads.write_text("@read1\nACTG\n+\nIIII\n", encoding="utf-8")
-    opt_in = {"X-WGSE-Job-Invocation": "1"}
+    opt_in = {"X-WGSE-Job-Invocation": "1", "X-WGSE-Job-Inputs": "1"}
+    params = {"input": str(reads), "network": "off"}
     with _serve(tmp_path, [tmp_path]) as client:
+        invalid = quote(
+            json.dumps({"surface": "person", "people": ["Header\ninjection"]})
+        )
+        assert (
+            client.request(
+                "POST", "/ops/fastq/info", params, headers={"X-WGSE-Origin": invalid}
+            )[0]
+            == 400
+        )
+        origin = {"surface": "person", "people": ["Élodie Example"]}
         status, job = client.request(
-            "POST", "/ops/fastq/info?wait=10", {"input": str(reads), "network": "off"}
+            "POST",
+            "/ops/fastq/info?wait=10",
+            params,
+            headers={"X-WGSE-Origin": quote(json.dumps(origin, ensure_ascii=False))},
         )
         assert (status, job["status"]) == (200, "succeeded")
         path = f"/jobs/{job['id']}"
@@ -55,8 +70,16 @@ def test_2009_job_command_uses_worker_arguments_and_survives_restart(
         status, recorded = client.request("GET", path, headers=opt_in)
         assert status == 200
         validate(recorded, "Job")
+        assert recorded["origin"] == origin
+        assert recorded["inputs"]["paths"] == [str(reads)]
+        assert client.request("GET", path)[1]["origin"] == {"surface": "person"}
         assert not any("invocation" in event for event in client.events(job["id"]))
         invocation = recorded["invocation"]
+        log = client.request("GET", f"{path}/log?tail=0")[1]
+        assert log.startswith(f"Job: {job['id']}\nOperation:")
+        assert "Origin: From Élodie Example's page" in log
+        assert f"Input: {reads}" in log
+        assert f"Command: {invocation['command']}" in log
         assert str(reads.resolve()) in invocation["argv"]
         if os.name == "nt":
             assert invocation["shell"] == "powershell"
@@ -70,9 +93,57 @@ def test_2009_job_command_uses_worker_arguments_and_survives_restart(
         )
         assert json.loads(replay.stdout)["metrics"] == job["result"]["metrics"]
     with _serve(tmp_path, [tmp_path]) as client:
-        assert (
-            client.request("GET", path, headers=opt_in)[1]["invocation"] == invocation
-        )
+        _, saved = client.request("GET", path, headers=opt_in)
+        assert saved["invocation"] == invocation
+        assert saved["origin"] == origin
+
+
+@pytest.mark.parametrize(
+    ("op", "kind", "message", "reason"),
+    [
+        (
+            "qc/relate",
+            "missing_dependency",
+            "Missing required optional tool(s): somalier. Run: /fixture/pixi install",
+            "missing_tool",
+        ),
+        (
+            "lineage/y-haplogroup",
+            "failure",
+            "Yleaf could not predict: no Y-chromosome markers matched.",
+            "no_y_markers",
+        ),
+        (
+            "score/pgs",
+            "failure",
+            "The worker exited (-15) without a result.",
+            "interrupted",
+        ),
+    ],
+)
+def test_2009_saved_job_failures_have_guidance_and_preserve_details(
+    tmp_path: Path, op: str, kind: str, message: str, reason: str
+) -> None:
+    directory = tmp_path / "state" / "jobs"
+    directory.mkdir(parents=True)
+    job = Job(
+        id="saved-failure",
+        op=op,
+        kind="job",
+        params={},
+        status="failed",
+        error={"kind": kind, "message": message},
+    )
+    save_record(directory, job.record())
+    with _serve(tmp_path, [tmp_path]) as client:
+        status, result = client.request("GET", "/jobs?detail=1")
+        assert status == 200
+        validate(result, "DetailedJobs")
+        (listed,) = result["jobs"]
+        assert listed["failure"]["reason"] == reason
+        if reason == "missing_tool":
+            assert listed["failure"]["tools"] == ["somalier"]
+        assert listed["error"]["message"] == message
 
 
 def test_1992_library_reports_declared_kit_and_vcf_caller_header_facts(
@@ -800,9 +871,9 @@ def test_2000_bulk_details_keep_result_counts_without_copying_manifests(
 ) -> None:
     job = Job(
         id="finished-example",
-        op="example-genome/list",
-        kind="query",
-        params={"target_root": str(tmp_path)},
+        op="bam/sort",
+        kind="job",
+        params={"input": str(tmp_path / "input.bam"), "ref": str(tmp_path / "ref.fa")},
         status="succeeded",
         result={
             "status": "ok",
@@ -822,7 +893,15 @@ def test_2000_bulk_details_keep_result_counts_without_copying_manifests(
         assert "output_count" not in compact["jobs"][0]
         (row,) = detailed["jobs"]
         assert row["id"] == job.id and row["output_count"] == row["warning_count"] == 1
-        assert "params" not in row and "result" not in row
+        assert not row.keys() & {"params", "result", "inputs"}
+        status, local = client.request(
+            "GET",
+            "/jobs?detail=1&status=succeeded",
+            headers={"X-WGSE-Job-Inputs": "1"},
+        )
+        assert status == 200
+        validate(local, "DetailedJobs")
+        assert local["jobs"][0]["inputs"]["paths"] == [str(tmp_path / "input.bam")]
         assert client.request("GET", "/jobs?detail=1&status=failed")[1]["jobs"] == []
 
 

@@ -11,6 +11,8 @@
   import JobLog from "./JobLog.svelte";
   import JobCommand from "./JobCommand.svelte";
   import JobFailure from "./JobFailure.svelte";
+  import JobIdentity from "./JobIdentity.svelte";
+  import { originLabel } from "./origin.ts";
   import ResultFiles from "./ResultFiles.svelte";
   import ResultFindingTracks from "./ResultFindingTracks.svelte";
   import ResultOutcome from "./ResultOutcome.svelte";
@@ -19,6 +21,7 @@
   import { resultPerson, resultTitle } from "./result-details.ts";
   import { recoveryLink, toolHref } from "./details.ts";
   import type { JobsStore } from "./store.svelte.ts";
+  import { inputLabel, jobSubjects, subjectTitle } from "./subjects.ts";
   import { jobsText as text, statusLabel } from "./text.ts";
   import ConvertJob from "../guided/ConvertJob.svelte";
   import { moveOp, verifyOp } from "../guided/verification.ts";
@@ -59,6 +62,15 @@
   const sourceFile = $derived(inventory.find((file) => file.id === source?.id));
   const person = $derived(job ? resultPerson(job, people, inventory, source?.id) : undefined);
   const exportRun = $derived(job?.op === "microarray");
+  const savedExport = $derived(exportRun && job?.status === "succeeded");
+  const subjectFor = $derived(jobSubjects(people, inventory));
+  const subject = $derived(job && subjectFor(job));
+  const headingPeople = $derived(savedExport ? (person ? [person] : []) : (subject?.people ?? []));
+  const title = $derived(
+    job && subject ? (savedExport ? resultTitle(job, person) : subjectTitle(job, subject)) : text.result
+  );
+  const inputs = $derived(inputLabel(subject?.paths ?? [], job?.batch_member));
+  const origin = $derived(job ? originLabel(job, headingPeople[0]?.name) : "");
   const newRun = $derived(
     exportRun ? `#dna-test${person ? `/${encodeURIComponent(person.id)}` : ""}` : job && toolHref(job.op)
   );
@@ -177,25 +189,51 @@
   }
 </script>
 
+{#snippet resultHeading()}
+  <header class="heading">
+    <div>
+      <div class="job-row">
+        {#if job && headingPeople.length}
+          <JobIdentity people={headingPeople} download={job.lane === "download"} />
+        {/if}
+        <h1>{title}</h1>
+      </div>
+      {#if inputs || origin}
+        <p>
+          {#if inputs}<span title={subject?.paths.join("\n") || undefined}>{inputs}</span>{/if}
+          {inputs && origin ? " · " : ""}{origin}
+        </p>
+      {/if}
+      {#if subject?.paths.length}
+        <details class="result-inputs job-muted">
+          <summary>{message("next.jobs.inputPaths")}</summary>
+          <ul>
+            {#each subject.paths as path (path)}<li>{path}</li>{/each}
+          </ul>
+        </details>
+      {/if}
+      {#if job}
+        {#if exportRun && job.status === "succeeded" && kitCount}
+          <p>
+            {kitCount === 1 ? "One DNA-test file saved locally." : `${kitCount} DNA-test files saved locally.`}
+            {message("next.ui.jobs.jobResult.see-below-which-format-each-file")}
+          </p>
+        {:else if job.op !== moveOp}
+          <p>{statusLabel[job.status]}{job.finished ? ` · ${time(job.finished, true)}` : ""}</p>
+        {/if}
+      {/if}
+    </div>
+  </header>
+{/snippet}
+
 {#if job?.op === moveOp}
-  <ConvertJob {id} onSuccess={onConversionChanged} />
+  <div class="jobs-page result-page">
+    {@render resultHeading()}
+    <ConvertJob {id} onSuccess={onConversionChanged} />
+  </div>
 {:else}
   <div class="jobs-page result-page">
-    <header class="heading">
-      <div>
-        <h1>{job ? resultTitle(job, person) : text.result}</h1>
-        {#if job}
-          {#if exportRun && job.status === "succeeded" && kitCount}
-            <p>
-              {kitCount === 1 ? "One DNA-test file saved locally." : `${kitCount} DNA-test files saved locally.`}
-              {message("next.ui.jobs.jobResult.see-below-which-format-each-file")}
-            </p>
-          {:else}
-            <p>{statusLabel[job.status]}{job.finished ? ` · ${time(job.finished, true)}` : ""}</p>
-          {/if}
-        {/if}
-      </div>
-    </header>
+    {@render resultHeading()}
     {#if error === "missing"}
       <StateEmpty title={text.resultMissing}>
         {#snippet actions()}<a class="job-button" href="#jobs">
@@ -274,7 +312,7 @@
         {#if store.steps(job).length && !active(job)}
           <details class="job-log">
             <summary>{message("next.ui.jobs.jobResult.reported-steps")}</summary>
-            <StepTimeline steps={store.steps(job)} title={resultTitle(job, person)} />
+            <StepTimeline steps={store.steps(job)} {title} />
           </details>
         {/if}
         {#if job.result && !active(job)}<ResultProvenance {id} {api} />{/if}
@@ -353,6 +391,14 @@
 {/if}
 
 <style>
+  .result-inputs summary {
+    cursor: pointer;
+    width: fit-content;
+  }
+  .result-inputs ul {
+    margin-block: 4px;
+    padding-inline-start: 1.25rem;
+  }
   .result-details {
     display: grid;
     grid-template-columns: minmax(0, 1fr);

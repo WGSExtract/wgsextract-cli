@@ -36,6 +36,7 @@ from wgsextract_cli.core.config import get_config_path
 from wgsextract_cli.server import http_limits
 from wgsextract_cli.server.http_api import Server
 from wgsextract_cli.server.http_limits import LimitedHTTPServer
+from wgsextract_cli.server.job_record import Job, save_record
 from wgsextract_cli.server.jobs import JobManager
 from wgsextract_cli.server.listener import exact_headers
 from wgsextract_cli.server.operations import PathGuard
@@ -465,7 +466,21 @@ def test_1173_review_explicit_cli_port_overrides_saved_listen_port(
 def test_1173_review_advertised_url_connects_through_allowlisted_proxy(
     tmp_path: Path,
 ) -> None:
-    manager = JobManager(tmp_path / "jobs", config_path=get_config_path())
+    directory = tmp_path / "jobs"
+    directory.mkdir()
+    job = Job(
+        id="local-context",
+        op="bam/sort",
+        kind="job",
+        params={},
+        status="succeeded",
+        origin={"surface": "person", "people": ["Example Person"]},
+    )
+    save_record(directory, job.record())
+    (directory / f"{job.id}.log").write_text(
+        "Origin: From Example Person's page\n", encoding="utf-8"
+    )
+    manager = JobManager(directory, config_path=get_config_path())
 
     class Proxy(BaseHTTPRequestHandler):
         def log_message(self, format: str, *args: object) -> None:
@@ -524,6 +539,14 @@ def test_1173_review_advertised_url_connects_through_allowlisted_proxy(
             response = connection.getresponse()
             assert response.status == 200
             assert json.loads(response.read())["ok"]
+            connection.request(
+                "GET",
+                f"/v1/jobs/{job.id}/log",
+                headers={"Authorization": f"Bearer {backend.token}"},
+            )
+            response = connection.getresponse()
+            assert response.status == 403
+            assert "Example Person" not in response.read().decode()
         finally:
             connection.close()
         assert (

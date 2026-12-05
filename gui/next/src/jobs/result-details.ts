@@ -4,10 +4,9 @@ import { text } from "../strings.ts";
 import { derivedFiles } from "../routes/library/model.ts";
 import type { Job, JobOutput, SavedOutput } from "./api.ts";
 import { jobOwners, jobTitle } from "./details.ts";
+import { fileName } from "./subjects.ts";
 
-export function fileName(path: string) {
-  return path.split(/[/\\]/).filter(Boolean).at(-1) ?? "";
-}
+export { fileName };
 
 export function listedFile(output: JobOutput): SavedOutput {
   return {

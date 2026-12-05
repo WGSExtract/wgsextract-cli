@@ -1,9 +1,20 @@
 <script lang="ts">
   import { tick } from "svelte";
-  import type { JobsApi } from "./api.ts";
+  import type { JobInvocation, JobsApi } from "./api.ts";
+  import JobCommand from "./JobCommand.svelte";
   import { jobsText as text } from "./text.ts";
 
-  let { id, api, running = false }: { id: string; api: JobsApi; running?: boolean } = $props();
+  let {
+    id,
+    api,
+    running = false,
+    showCommand = false,
+  }: {
+    id: string;
+    api: JobsApi;
+    running?: boolean;
+    showCommand?: boolean;
+  } = $props();
   let open = $state(false);
   let latest = $state.raw<Awaited<ReturnType<JobsApi["log"]>>>();
   let shown = $state.raw<typeof latest>();
@@ -12,6 +23,7 @@
   let notice = $state("");
   let refresh = $state(0);
   let viewport = $state<HTMLPreElement>();
+  let invocation = $state<JobInvocation>();
 
   function follow() {
     paused = false;
@@ -28,6 +40,14 @@
     const jobApi = api;
     const revision = refresh;
     const request = new AbortController();
+    if (showCommand) {
+      void jobApi
+        .get(jobId, request.signal)
+        .then((job) => {
+          if (!request.signal.aborted) invocation = job.invocation;
+        })
+        .catch(() => undefined);
+    }
     let timer: ReturnType<typeof setTimeout> | undefined;
     if (revision) logState = "loading";
     void tick().then(() => {
@@ -68,6 +88,7 @@
 <details class="job-log" bind:open>
   <summary>{text.log}</summary>
   {#if open}
+    {#if invocation}<JobCommand {invocation} />{/if}
     {#if logState === "loading" && !shown}<p role="status">{text.loadLog}</p>
     {:else if logState === "error"}<p role="alert">{text.logFailed}</p>
     {:else if logState === "ready" && !shown?.text.trim()}<p>{running ? text.waitForLog : text.noLog}</p>{/if}

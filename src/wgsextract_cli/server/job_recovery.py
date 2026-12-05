@@ -118,5 +118,5 @@ def alternate_output(
             rerun=True,
         )
     return 202, manager.submit(
-        op, values, guard=guard, job_id=job_id, rerun_of=job.id
+        op, values, guard=guard, job_id=job_id, rerun_of=job.id, origin=job.origin
     ).view()

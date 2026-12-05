@@ -1,5 +1,5 @@
 <script lang="ts">
-  import type { Step } from "./details.ts";
+  import { stageLabel, type Step } from "./details.ts";
   import { percent } from "./format.ts";
 
   let {
@@ -32,14 +32,15 @@
 
 <ol class="step-timeline" aria-label={`Reported steps for ${title}`} role="list">
   {#each steps as step (step.name)}
+    {@const label = stepLabels.get(step.name) ?? stageLabel(step.name)}
     <li data-status={step.status}>
       <span class="step-label">
-        <strong>{stepLabels.get(step.name) ?? step.name}</strong> <span>· {labels[step.status]}</span>
+        <strong>{label}</strong> <span>· {labels[step.status]}</span>
         {#if step.name === activeStep && value !== undefined}
           · {percent(value)}{/if}
       </span>
       {#if step.name === activeStep && value !== undefined}
-        <progress aria-label={`Progress for ${stepLabels.get(step.name) ?? step.name}`} max="1" {value}></progress>
+        <progress aria-label={`Progress for ${label}`} max="1" {value}></progress>
       {:else if showTrack}
         <span class="step-track" aria-hidden="true"></span>
       {/if}

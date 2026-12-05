@@ -3,6 +3,8 @@ import type { CoverageOutcome } from "../coverage/model.ts";
 import type { RepairHint } from "../repair.ts";
 import type { Estimate } from "../tools/api.ts";
 import { readDownloadConsent, type DownloadConsent } from "./consent.ts";
+import type { FailureAdvice } from "./failure-advice.ts";
+import type { JobOrigin } from "./origin.ts";
 import { readLogSnapshot } from "./log.ts";
 import type { WorkingCopyUsage } from "../working-copies.ts";
 
@@ -82,9 +84,14 @@ export interface Job {
   finished?: string;
   progress?: Progress;
   working_copy?: WorkingCopyUsage;
+  inputs?: { paths: string[]; sample_selected?: boolean };
+  batch_member?: boolean;
+  origin?: JobOrigin;
+  failure?: FailureAdvice;
   queue?: {
     position?: number;
     reason?: string;
+    blocking_job?: string;
     eta_s?: number;
   };
   error?: Diagnostic;

@@ -469,6 +469,61 @@ class ReferenceDownload(TypedDict):
     library: str
 
 
+class JobInputs(TypedDict):
+    paths: list[str]
+    sample_selected: bool
+
+
+class JobQueueRequired(TypedDict):
+    position: int
+    reason: Literal[
+        "analysis_slot", "download_slot", "output_folder", "batch_pending", "stopping"
+    ]
+
+
+class JobQueue(JobQueueRequired, total=False):
+    blocking_job: str
+
+
+class JobOriginRequired(TypedDict):
+    surface: Literal[
+        "tools",
+        "person",
+        "library",
+        "guided",
+        "references",
+        "batch",
+        "api",
+        "automatic",
+    ]
+
+
+class JobOrigin(JobOriginRequired, total=False):
+    people: list[str]
+    position: int
+    total: int
+
+
+class FailureAdviceRequired(TypedDict):
+    reason: Literal[
+        "missing_tool",
+        "reference_missing",
+        "reference_mismatch",
+        "input_unreadable",
+        "no_y_markers",
+        "disk_full",
+        "memory",
+        "killed",
+        "interrupted",
+        "public_data",
+        "offline",
+    ]
+
+
+class FailureAdvice(FailureAdviceRequired, total=False):
+    tools: list[str]
+
+
 class JobDetail(JobDetailRequired, total=False):
     lane: Literal["download"]
     started: Timestamp
@@ -478,6 +533,11 @@ class JobDetail(JobDetailRequired, total=False):
     error: JobError
     rerun_of: str
     reference_download: ReferenceDownload
+    inputs: JobInputs
+    batch_member: Literal[True]
+    queue: JobQueue
+    origin: JobOrigin
+    failure: FailureAdvice
 
 
 class DetailedJobs(TypedDict):
@@ -504,6 +564,11 @@ class Job(JobRequired, total=False):
     y_sex_override: Literal[True]
     rerun_of: str
     invocation: JobInvocation
+    inputs: JobInputs
+    batch_member: Literal[True]
+    queue: JobQueue
+    origin: JobOrigin
+    failure: FailureAdvice
 
 
 class VariantPageRequired(TypedDict):

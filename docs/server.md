@@ -447,6 +447,29 @@ reinstalled. Annotation and non-catalog FASTA removal are not offered here.
 The manifest's `provenance` (tool versions and the full parameters) appears
 only with `full=1`, to keep responses short.
 
+Queued jobs in `GET /v1/jobs?detail=1` and `GET /v1/jobs/{id}` report a `queue`
+with their current one-based `position` within the analysis or download lane,
+their `reason` (slot limit, overlapping output folders, batch preparation or
+shutdown), and a `blocking_job` ID when identifying a running blocker is
+possible. Positions describe the current queue, not a start order or ETA: jobs
+may start out of order if earlier jobs need a busy output folder.
+Authenticated loopback callers may request `X-WGSE-Job-Inputs: 1` on these GETs
+to include the recorded primary input paths and whether a sample was explicitly
+selected. Normal job listings still omit parameters and input paths.
+
+On authenticated loopback submissions, `X-WGSE-Origin` can supply
+percent-encoded JSON with a `surface` (`tools`, `person`, `library`, `guided`,
+`references`, or `batch`) and up to four display names in `people`. The
+origin is optional and is for display, not proof of sample
+identity. The server records batch positions and rerun links itself. Detailed
+reads include the origin; names in it use the same local opt-in as input paths.
+Local job logs start with the operation and submission context, including input
+paths and the recorded command when available. Logs containing this local
+context are not served by a non-loopback listener or the LAN review preview.
+Jobs with a recognized failure
+include a `failure.reason` and, for missing dependencies, any recognized tool
+names. The original diagnostic remains in `error`.
+
 The installed Next UI reads saved job outputs through its authenticated desktop
 host. Reveal accepts a job ID and opaque output receipt, not a path; the host
 checks the current job snapshot, recorded canonical path and allowed folders

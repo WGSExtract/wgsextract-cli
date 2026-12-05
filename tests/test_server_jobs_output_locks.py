@@ -1,5 +1,7 @@
 """Server job locks for writes outside the declared output directory."""
 
+from pathlib import Path
+
 import pytest
 
 from tests.server_data import fake_data as fake_data
@@ -40,6 +42,53 @@ def test_a_job_writing_into_a_busy_folder_waits(
         )
         assert status == 202, second
         assert (first["status"], second["status"]) == ("running", "queued")
+        _, listing = client.request("GET", "/jobs?detail=1&status=queued")
+        (queued,) = listing["jobs"]
+        assert queued["queue"] == {
+            "position": 1,
+            "reason": "output_folder",
+            "blocking_job": first["id"],
+        }
+
+
+def test_2009_quick_coverage_queue_reports_the_running_blocker_and_position(
+    tmp_path: Path, work: Path, fake_data: tuple[Path, Path], slow_coverage: Path
+) -> None:
+    bam, ref = fake_data
+    with _serve(tmp_path, [work, FAKE_DIR]) as client:
+        running = client.request(
+            "POST",
+            "/ops/info/calculate-coverage",
+            {"input": str(bam), "ref": str(ref), "outdir": str(work / "running")},
+        )[1]
+        queued = []
+        for folder in ("first", "second"):
+            status, job = client.request(
+                "POST",
+                "/ops/info/coverage-sample",
+                {"input": str(bam), "ref": str(ref), "outdir": str(work / folder)},
+            )
+            assert status == 202 and job["status"] == "queued", job
+            queued.append(job["id"])
+
+        headers = {"X-WGSE-Job-Inputs": "1"}
+        _, listing = client.request(
+            "GET", "/jobs?detail=1&status=queued", headers=headers
+        )
+        assert [row["id"] for row in listing["jobs"]] == queued
+        for position, row in enumerate(listing["jobs"], start=1):
+            assert row["queue"] == {
+                "position": position,
+                "reason": "analysis_slot",
+                "blocking_job": running["id"],
+            }
+            assert row["inputs"]["paths"] == [str(bam)]
+
+        assert client.request("DELETE", f"/jobs/{queued[0]}")[0] == 200
+        _, remaining = client.request("GET", f"/jobs/{queued[1]}", headers=headers)
+        assert remaining["queue"]["position"] == 1
+        assert remaining["inputs"]["paths"] == [str(bam)]
+        assert "inputs" not in client.request("GET", f"/jobs/{queued[1]}")[1]
 
 
 def test_a_home_relative_folder_input_locks_the_folder_it_names(

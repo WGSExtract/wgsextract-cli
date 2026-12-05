@@ -128,7 +128,10 @@ export function createBatchRun(
     if (item.eligibility.kind !== "eligible") return;
     const { op, params } = item.eligibility;
     try {
-      const receipt = await start(op, params, jobId, AbortSignal.timeout(30_000));
+      const receipt = await start(op, params, jobId, AbortSignal.timeout(30_000), {
+        surface: "batch",
+        people: item.person ? [item.person.name] : undefined,
+      });
       submissions.set(item.id, { state: "submitted", jobId: receipt.id });
       if (run) await track(run, receipt.id);
     } catch (error) {

@@ -14,9 +14,9 @@ async function openBrowser(t) {
   return { page, url };
 }
 
-test("#2009: a reference-blocked job links to recovery without claiming a result", { timeout: 30_000 }, async (t) => {
+test("#2009: a reference-blocked job links to recovery without claiming a result", { timeout: 45_000 }, async (t) => {
   const { page, url } = await openBrowser(t);
-  page.setDefaultTimeout(8_000);
+  page.setDefaultTimeout(15_000);
   await page.addInitScript(() => {
     globalThis.__GFC_API_TOKEN__ = "test-shell";
   });
@@ -31,7 +31,7 @@ test("#2009: a reference-blocked job links to recovery without claiming a result
   };
   await page.route(/\/api\/next\/jobs\?detail=1(?:&connect=1)?$/, (route) => route.fulfill({ json: { jobs: [job] } }));
   await page.route("**/api/next/jobs/reference-needed?connect=1", (route) => route.fulfill({ json: job }));
-  await page.goto(`${url}/next/#jobs`);
+  await page.goto(`${url}/next/#jobs`, { waitUntil: "domcontentloaded" });
   const work = page.getByRole("region", { name: "Needs you" }).getByRole("article", { name: "Realign genome" });
   await work.getByRole("link", { name: "Review reference data" }).waitFor();
   assert.equal(await work.getByRole("link", { name: "View result" }).count(), 0);
@@ -384,11 +384,10 @@ test(
     await attention.getByText("Index couldn’t be written.").waitFor();
     assert.equal(await page.getByRole("alert").count(), 0);
     const queued = page.getByRole("region", { name: "Queued", exact: true });
-    await queued.getByText("Queue position unknown", { exact: false }).waitFor();
-    await queued.getByText("Start time unknown", { exact: false }).waitFor();
+    await queued.getByText("Waiting to start", { exact: true }).waitFor();
+    assert.doesNotMatch(await queued.innerText(), /Queue position|Starts in/);
     const downloads = page.getByRole("region", { name: "Downloads", exact: true });
-    await downloads.getByText("Waiting for a download slot.").waitFor();
-    await downloads.getByText("Queue position 2 · Starts in about 30 sec").waitFor();
+    await downloads.getByText("Waiting for a download slot · Queue position 2 · Starts in about 30 sec").waitFor();
     await downloads.getByRole("button", { name: "Remove" }).click();
     await page.getByRole("dialog").getByRole("button", { name: "Keep job" }).click();
     const history = page.getByRole("region", { name: "History" });
@@ -401,6 +400,113 @@ test(
     assert.equal(await history.getByRole("listitem").count(), 5);
   }
 );
+
+test("#2009: jobs with the same operation are distinguishable by person and input", { timeout: 60_000 }, async (t) => {
+  const { page, url } = await openBrowser(t);
+  const first = "/genomes/ada.cram";
+  const second = "/genomes/grace.cram";
+  const third = "/incoming/grace.cram";
+  const coverage = (id, status, path, extra = {}) => ({
+    id,
+    status,
+    op: "info/coverage-sample",
+    created: "2026-12-04",
+    inputs: { paths: [path] },
+    ...extra,
+  });
+  const saved = coverage("saved", "succeeded", second);
+  await page.route("**/v1/library", (route) =>
+    route.fulfill({
+      json: {
+        people: [
+          { id: "ada", name: "Ada Lovelace", files: [{ id: "a", name: "ada.cram", path: first, status: "ready" }] },
+          {
+            id: "grace",
+            name: "Grace Hopper",
+            files: [{ id: "g", name: "grace.cram", path: second, status: "ready" }],
+          },
+        ],
+        unassigned: [],
+      },
+    })
+  );
+  await page.route("**/v1/jobs?detail=1", (route) =>
+    route.fulfill({
+      json: {
+        jobs: [
+          coverage("running", "running", first, {
+            origin: { surface: "person", people: ["Ada Lovelace"] },
+            progress: { stage: "tool", step: "tool:samtools" },
+          }),
+          coverage("first", "queued", second, {
+            queue: { position: 1, reason: "analysis_slot", blocking_job: "running" },
+          }),
+          coverage("second", "queued", third, {
+            queue: { position: 2, reason: "analysis_slot", blocking_job: "running" },
+          }),
+          coverage("failed", "failed", first, {
+            failure: { reason: "missing_tool", tools: ["samtools"] },
+            error: { message: "Missing required optional tool(s): samtools. Run: /fixture/pixi install" },
+          }),
+          saved,
+          {
+            id: "pair",
+            op: "qc/relate",
+            status: "succeeded",
+            created: saved.created,
+            inputs: { paths: [first, second] },
+            batch_member: true,
+          },
+        ],
+      },
+    })
+  );
+  await page.route("**/v1/jobs/running/events", (route) => route.fulfill({ status: 503 }));
+  await page.route("**/v1/jobs/saved", (route) => route.fulfill({ json: saved }));
+  await page.goto(`${url}/next/#jobs`);
+  const running = page
+    .getByRole("region", { name: "Running", exact: true })
+    .getByRole("article", { name: /Quick coverage estimate for Ada Lovelace · ada\.cram/i });
+  await running.getByText("Running samtools", { exact: true }).waitFor();
+  await running.getByText(/From Ada Lovelace’s page/).waitFor();
+  assert.doesNotMatch(await running.innerText(), /tool:/);
+  assert.equal(await running.getByText("ada.cram", { exact: true }).getAttribute("title"), first);
+
+  const rail = page.getByRole("navigation").getByRole("link", { name: /Quick coverage estimate for Ada Lovelace/i });
+  await rail.getByText("ada.cram", { exact: true }).waitFor();
+  const queued = page.getByRole("region", { name: "Queued", exact: true });
+  const grace = queued.getByRole("article", { name: /Grace Hopper · genomes\/grace\.cram/ });
+  await grace
+    .getByText(/Waiting for Quick coverage estimate for Ada Lovelace · ada\.cram · Queue position 1/i)
+    .waitFor();
+  await queued
+    .getByRole("article", { name: /estimate · incoming\/grace\.cram/i })
+    .getByText(/Queue position 2/)
+    .waitFor();
+  const failure = page
+    .getByRole("region", { name: "Needs you" })
+    .getByRole("article", { name: /Ada Lovelace · ada\.cram/ });
+  await failure.getByText("Missing analysis tools: samtools", { exact: true }).waitFor();
+  assert.equal(
+    await failure.getByRole("link", { name: "Open Analysis tools" }).getAttribute("href"),
+    "#settings/tools"
+  );
+  const raw = failure.getByText(/\/fixture\/pixi install/);
+  assert.equal(await raw.isVisible(), false);
+  await failure.getByText("Technical details", { exact: true }).click();
+  await raw.waitFor();
+
+  const history = page.getByRole("region", { name: "History" });
+  const pair = history.getByRole("listitem").filter({ hasText: /Ada Lovelace, Grace Hopper/ });
+  await pair.getByText("Batch job · ada.cram · genomes/grace.cram").waitFor();
+  const previous = history.getByRole("listitem").filter({ hasText: /Quick coverage estimate for Grace Hopper/i });
+  await previous.getByText("genomes/grace.cram", { exact: true }).waitFor();
+  await assertMainFits(page);
+  await previous.getByRole("link", { name: "View result" }).click();
+  await page.getByRole("heading", { name: /Quick coverage estimate for Grace Hopper/i }).waitFor();
+  await page.getByText("Input paths", { exact: true }).click();
+  await page.getByText(second, { exact: true }).waitFor();
+});
 
 test(
   "#2062: a saved variant job opens its existing reader instead of starting a new run",

@@ -9,6 +9,7 @@ from typing import TYPE_CHECKING
 from wgsextract_cli.core.errors import PUBLIC_DATA_MISSING
 
 from .job_paths import folders_overlap
+from .transport import JobQueue
 
 if TYPE_CHECKING:
     from .job_record import Job
@@ -24,6 +25,55 @@ def publish_batch(manager: JobManager, batch: AnalysisBatch) -> None:
     with manager._lock:
         batch.ready = True
         pump(manager)
+
+
+def describe_queue(manager: JobManager) -> dict[str, JobQueue]:
+    """Explain current blockers and positions within each lane, under the lock."""
+    jobs = manager._jobs
+    active = [jobs[id] for id in manager._active if jobs[id].kind != "query"]
+    analysis = [job for job in active if not job.is_download]
+    downloads = [job for job in active if job.is_download]
+    positions: Counter[bool] = Counter()
+    waiting: dict[str, JobQueue] = {}
+    for job_id in manager._queue:
+        job = jobs[job_id]
+        lane = job.is_download
+        positions[lane] += 1
+        position = positions[lane]
+        if manager._shutdown.requested.is_set():
+            waiting[job_id] = {"position": position, "reason": "stopping"}
+        elif job.batch is not None and not job.batch.ready:
+            waiting[job_id] = {"position": position, "reason": "batch_pending"}
+        else:
+            folders = manager._writes.get(job_id, frozenset())
+            blocker = next(
+                (
+                    other.id
+                    for other in active
+                    if folders_overlap(folders, manager._writes.get(other.id, ()))
+                ),
+                None,
+            )
+            peers, limit = (
+                (downloads, manager.max_downloads)
+                if lane
+                else (analysis, manager.max_jobs)
+            )
+            if blocker is not None:
+                waiting[job_id] = {
+                    "position": position,
+                    "reason": "output_folder",
+                    "blocking_job": blocker,
+                }
+            elif len(peers) >= limit:
+                entry: JobQueue = {
+                    "position": position,
+                    "reason": "download_slot" if lane else "analysis_slot",
+                }
+                if len(peers) == 1:
+                    entry["blocking_job"] = peers[0].id
+                waiting[job_id] = entry
+    return waiting
 
 
 def pump(manager: JobManager) -> None:

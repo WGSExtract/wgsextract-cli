@@ -458,7 +458,15 @@ print(json.dumps({'event': 'result', 'result': {'status': 'ok'}}))
         def __getattr__(self, name):
             return getattr(self.stream, name)
 
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *exc):
+            self.stream.close()
+
         def write(self, text):
+            if text.startswith("Job:"):
+                return self.stream.write(text)
             entered.set()
             assert fail.wait(10)
             raise OSError(errno.ENOSPC, "disk full")
@@ -486,6 +494,7 @@ print(json.dumps({'event': 'result', 'result': {'status': 'ok'}}))
         failed = manager.wait(job_id, 10)
         assert failed is not None and failed.status == "failed"
         assert failed.error and "disk full" in failed.error["message"]
+        assert failed.view()["failure"]["reason"] == "disk_full"
         assert wrapped[0].closed and worker_processes[0].returncode is not None
         assert worker_processes[0].wait(timeout=5) != 0
         done = manager.wait(queued.id, 10)
