@@ -1,7 +1,8 @@
 <script lang="ts">
   import { tick } from "svelte";
   import ArtifactActions from "../components/ArtifactActions.svelte";
-  import { desktopLocation } from "../desktop-location.ts";
+  import { desktopLocation, desktopWebview } from "../desktop-location.ts";
+  import { message } from "../locale.ts";
   import type { JobInvocation, JobsApi } from "./api.ts";
   import JobCommand from "./JobCommand.svelte";
   import { jobsText as text } from "./text.ts";
@@ -37,7 +38,7 @@
   }
 
   $effect(() => {
-    if (!open) return;
+    if (!open || remote()) return;
     const jobId = id;
     const live = running;
     const jobApi = api;
@@ -90,7 +91,9 @@
 
 <details class="job-log" bind:open>
   <summary>{text.log}</summary>
-  {#if open}
+  {#if open && remote()}
+    <p>{message("next.jobs.logOnDesktop")}</p>
+  {:else if open}
     {#if invocation}<JobCommand {invocation} />{/if}
     {#if logState === "loading" && !shown}<p role="status">{text.loadLog}</p>
     {:else if logState === "error"}<p role="alert">{text.logFailed}</p>
@@ -114,8 +117,15 @@
       {#if shown?.text.trim()}
         <button type="button" class="job-button" onclick={copy}>{text.copyLog}</button>
       {/if}
-      {#if remote() && (shown?.truncated || shown?.text.trim())}
-        <ArtifactActions name={`${id}.log`} target={`logs/${id}`} viewable={false} nativeOpen={false} reveal={false} />
+      {#if desktopWebview() && latest?.fullUrl && (shown?.truncated || shown?.text.trim())}
+        <ArtifactActions
+          name={`${id}.log`}
+          target={`logs/${id}`}
+          viewable={false}
+          nativeOpen={false}
+          reveal={false}
+          downloadLabel={text.fullLog}
+        />
       {:else if latest?.fullUrl && (shown?.truncated || shown?.text.trim())}
         <a class="job-button" href={latest.fullUrl} download={`${id}.log`}>{text.fullLog}</a>
       {/if}

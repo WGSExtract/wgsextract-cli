@@ -428,16 +428,21 @@ test("#2009: browser file actions only serve current opaque receipts, with range
   const library = [];
   let allowed = [];
   const report = "<!doctype html><h1>QC report</h1><script>window.fixtureRan = true;</script>";
+  const privateLog = "Input: /private/sample.bam\nOutput folder: /private/results\n";
   const upstream = createServer((request, response) => {
     if (request.headers.authorization !== `Bearer ${apiToken}`) return response.writeHead(401).end();
     const url = new URL(request.url, "http://localhost");
     const job = /^\/v1\/jobs\/(qc|other)$/.exec(url.pathname)?.[1];
-    if (url.pathname === "/v1/jobs/qc/log" && url.search === "?raw=1") {
-      response.writeHead(206, {
-        "content-type": "application/octet-stream", "accept-ranges": "bytes",
-        "content-range": "bytes 1-2/6", "content-length": 2,
+    if (url.pathname === "/v1/jobs/qc/log") {
+      const raw = url.search === "?raw=1";
+      const partial = raw && request.headers.range === "bytes=1-2";
+      const content = partial ? privateLog.slice(1, 3) : privateLog;
+      response.writeHead(partial ? 206 : 200, {
+        "content-type": raw ? "application/octet-stream" : "text/plain",
+        "content-length": content.length,
+        ...(partial ? { "content-range": `bytes 1-2/${privateLog.length}` } : {}),
       });
-      return response.end(request.method === "HEAD" ? undefined : "og");
+      return response.end(request.method === "HEAD" ? undefined : content);
     }
     const data = url.pathname === "/v1" ? { allowed_paths: allowed }
       : url.pathname === "/v1/library" ? {
@@ -452,9 +457,28 @@ test("#2009: browser file actions only serve current opaque receipts, with range
     return new Promise((resolve) => upstream.close(resolve));
   });
   const address = { url: `http://127.0.0.1:${upstream.address().port}/v1`, token: apiToken, concurrentJobEvents: true };
+  let savePath;
+  let pickerCalls = 0;
+  const picker = createServer((request, response) => {
+    const url = new URL(request.url, "http://localhost");
+    if (request.headers["x-gfc-token"] !== apiToken || url.pathname !== "/pick" ||
+        url.searchParams.get("kind") !== "save" || !["QC.html", "qc.log"].includes(url.searchParams.get("filename"))) {
+      return response.writeHead(400, { "content-type": "application/json" }).end("{}");
+    }
+    pickerCalls++;
+    response.writeHead(200, { "content-type": "application/json" }).end(JSON.stringify(
+      savePath ? { path: savePath } : { cancelled: true },
+    ));
+  });
+  await new Promise((resolve) => picker.listen(0, "127.0.0.1", resolve));
+  t.after(() => {
+    picker.closeAllConnections();
+    return new Promise((resolve) => picker.close(resolve));
+  });
   const { baseURL, tempRoot } = await withTestServer(t, {
     manifest: { ...testManifest(), id: "wgs-extract" },
     hostnames: ["review.test"],
+    nativePicker: { port: picker.address().port, token: apiToken },
     jobServer: { activeAddress: () => address, address: async () => address },
   });
   const root = path.join(await realpath(tempRoot), "allowed");
@@ -539,9 +563,35 @@ test("#2009: browser file actions only serve current opaque receipts, with range
   assert.deepEqual(JSON.parse(listed.body), { people: [], unassigned: [{ id: entry.id, name: entry.name }] });
   const lib = await apiFetch(baseURL, `/api/next/files/library/${entry.id}/download`, { headers: { range: "bytes=0-4" } });
   assert.equal(await lib.text(), "bytes");
-  const log = await apiFetch(baseURL, "/api/next/files/logs/qc/download", { headers: { range: "bytes=1-2" } });
+  const logPreview = "/api/next/jobs/qc/log";
+  const logDownload = "/api/next/files/logs/qc/download";
+  const nativeOptions = { method: "POST", headers: { "content-type": "application/json" } };
+  for (const [endpoint, options] of [
+    [logPreview, {}], [logDownload, {}], [logDownload, nativeOptions],
+    ["/api/next/files/logs/qc/save", nativeOptions], [`${view}/save`, nativeOptions],
+  ]) {
+    const rejected = await rawRequest(endpoint, { ...options, headers: { ...options.headers, ...remoteHeaders } });
+    assert.equal(rejected.status, 403);
+    assert.doesNotMatch(rejected.body, /\/private\//);
+  }
+  assert.equal(pickerCalls, 0);
+  const previewLog = await apiFetch(baseURL, logPreview);
+  assert.equal(await previewLog.text(), privateLog);
+  assert.equal(await (await fetch(`${baseURL}${previewLog.headers.get("x-wgse-full-log")}`)).text(), privateLog);
+  assert.equal(await (await apiFetch(baseURL, logDownload)).text(), privateLog);
+  const log = await apiFetch(baseURL, logDownload, { headers: { range: "bytes=1-2" } });
   assert.equal(log.status, 206);
-  assert.equal(await log.text(), "og");
+  assert.equal(await log.text(), "np");
+  assert.deepEqual(await (await apiFetch(baseURL, `${view}/save`, nativeOptions)).json(), { cancelled: true });
+  savePath = path.join(tempRoot, "a saved report.html");
+  assert.equal((await apiFetch(baseURL, `${view}/save`, nativeOptions)).status, 200);
+  assert.equal(await readFile(savePath, "utf8"), report);
+  const savedReport = savePath;
+  assert.equal((await apiFetch(baseURL, "/api/next/files/logs/qc/save", nativeOptions)).status, 409);
+  assert.equal(await readFile(savedReport, "utf8"), report);
+  savePath = path.join(tempRoot, "saved.log");
+  assert.equal((await apiFetch(baseURL, "/api/next/files/logs/qc/save", nativeOptions)).status, 200);
+  assert.equal(await readFile(savePath, "utf8"), privateLog);
   allowed = [];
   assert.equal((await fetch(`${baseURL}${url}`, { headers })).status, 403);
 });

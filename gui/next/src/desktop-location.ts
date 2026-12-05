@@ -1,4 +1,7 @@
 import { getContext, setContext } from "svelte";
+import { isTauriRuntime } from "../../app/web/src/client/platform.ts";
+
+export const desktopWebview = () => isTauriRuntime();
 
 const locationKey = Symbol("desktop location");
 type DesktopLocation = { remote: () => boolean; installed: boolean };

@@ -77,6 +77,7 @@
 "app.desktop.picker.file" = "Escolher arquivo"  # i18n-source-hash:eb7eb7a8
 "app.desktop.picker.files" = "Escolher arquivos"  # i18n-source-hash:5910acf0
 "app.desktop.picker.named" = "Escolher: %{label}"  # i18n-source-hash:7d21e196
+"app.desktop.picker.save" = "Salvar arquivo como"  # i18n-source-hash:615d67b0
 "app.desktop.primaryPath" = "principal"  # i18n-source-hash:e3b7c980
 "app.desktop.removePath" = "Remover %{name}"  # i18n-source-hash:9009b203
 "app.desktop.resizeSidebar" = "Redimensionar a barra lateral"  # i18n-source-hash:1b96244f
@@ -1993,6 +1994,7 @@
 "next.jobs.logCopied" = "Registro copiado."  # i18n-source-hash:acb7a386
 "next.jobs.logCopyFailed" = "Não foi possível copiar o log. Selecione o texto para copiá-lo manualmente."  # i18n-source-hash:3dcd7ee3
 "next.jobs.logFailed" = "Não foi possível carregar o log do trabalho."  # i18n-source-hash:cd032a5b
+"next.jobs.logOnDesktop" = "Abra este trabalho no computador que executa o aplicativo para consultar o log. Os logs podem conter caminhos privados e detalhes da execução."  # i18n-source-hash:2d845782
 "next.jobs.logTruncated" = "A saída anterior não é mostrada. Baixe o log completo para vê-lo."  # i18n-source-hash:d75e9816
 "next.jobs.moreInputs" = "+%{count}"  # i18n-ignore
 "next.jobs.noDownloads" = "Sem downloads em execução ou fila."  # i18n-source-hash:300015ae

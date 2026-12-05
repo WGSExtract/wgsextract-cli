@@ -475,9 +475,14 @@ identity. The server records batch positions and rerun links itself. Detailed
 reads include the origin; names in it use the same local opt-in as input paths.
 Local job logs start with the operation and submission context, including input
 paths and the recorded command when available. Logs containing this local
-context are not served by a non-loopback CLI listener or the Vite review
-preview. The installed desktop host can serve the log of a specific recorded job
-to its authenticated New UI browser session.
+context are not served by a non-loopback CLI listener, the Vite review
+preview, or a remote New UI session. The installed desktop host serves raw
+logs and their previews only to authenticated sessions on the same computer.
+
+Do not put the desktop host behind a reverse proxy that connects over loopback
+and rewrites `Host` to a loopback name. Such a proxy (including a Tailscale
+Serve configuration that does both) can make remote clients look local. Use
+the app's direct, explicitly bound address on a trusted private network.
 Jobs with a recognized failure
 include a `failure.reason` and, for missing dependencies, any recognized tool
 names. The original diagnostic remains in `error`.

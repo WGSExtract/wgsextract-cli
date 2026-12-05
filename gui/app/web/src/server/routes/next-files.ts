@@ -2,11 +2,13 @@ import { createHash, createHmac } from "node:crypto";
 import type { IncomingMessage, ServerResponse } from "node:http";
 import path from "node:path";
 import { pipeline } from "node:stream/promises";
-import { artifactDisposition, streamArtifact } from "../artifact-stream.js";
+import { saveNewArtifact } from "../artifact-save.js";
+import { artifactDisposition, artifactFilename, openCheckedArtifact, streamArtifact } from "../artifact-stream.js";
 import { inlineType, systemOpenable } from "../../../../shared/artifact-type.js";
 import { HttpError } from "../errors.js";
 import { json } from "../http.js";
 import { openJobServerResponse, type JobServerAddress } from "../job-server-client.js";
+import { pickSavePath } from "../path-picker.js";
 import { requireLocalDesktopRequest } from "../request-guard.js";
 import { launchCheckedResultPath } from "../result-paths.js";
 import { tokenMatches } from "../token-comparison.js";
@@ -16,8 +18,8 @@ import { allowedPaths, readJobServerJSON } from "./tool-bridge.js";
 import { withCurrentWorkspace } from "./workspace.js";
 
 const prefix = "/api/next/files/";
-const routePattern = /^\/api\/next\/files\/(?:jobs\/([A-Za-z0-9-]+)\/([A-Za-z0-9_-]{43})|library\/([a-f0-9]{64}))\/(view|download|open|reveal)$/;
-const logPattern = /^\/api\/next\/files\/logs\/([A-Za-z0-9-]+)\/download$/;
+const routePattern = /^\/api\/next\/files\/(?:jobs\/([A-Za-z0-9-]+)\/([A-Za-z0-9_-]{43})|library\/([a-f0-9]{64}))\/(view|download|open|reveal|save)$/;
+const logPattern = /^\/api\/next\/files\/logs\/([A-Za-z0-9-]+)\/(download|save)$/;
 const grantLifetime = 3600;
 const cookieName = "wgse_file";
 type LibraryEntry = { id: string; name: string; location?: string; size_bytes?: number; status?: string };
@@ -51,13 +53,13 @@ function grantNavigation(request: IncomingMessage, response: ServerResponse, pat
     json(response, { ok: true });
 }
 
-async function openRawLog(id: string, address: JobServerAddress, request: IncomingMessage, signal: AbortSignal) {
+async function openRawLog(id: string, address: JobServerAddress, request: IncomingMessage, signal: AbortSignal, save = false) {
     const headers: Record<string, string> = {};
     for (const name of ["range", "if-range"]) {
         const value = request.headers[name];
-        if (typeof value === "string" && value.length <= 128) headers[name] = value;
+        if (!save && typeof value === "string" && value.length <= 128) headers[name] = value;
     }
-    const log = await openJobServerResponse(address, request.method === "GET" ? "GET" : "HEAD",
+    const log = await openJobServerResponse(address, save || request.method === "GET" ? "GET" : "HEAD",
         `/v1/jobs/${id}/log?raw=1`, headers, undefined, signal).catch(() => {
         throw new HttpError(502, "Could not read the saved job log.");
     });
@@ -92,7 +94,7 @@ async function jobOutput(id: string, receipt: string, context: RequestHandlerCon
 
 export async function serveNextFiles(request: IncomingMessage, response: ServerResponse, url: URL, context: RequestHandlerContext) {
     const match = routePattern.exec(url.pathname);
-    const logId = logPattern.exec(url.pathname)?.[1];
+    const [, logId, logAction] = logPattern.exec(url.pathname) ?? [];
     const library = url.pathname === "/api/next/library";
     if (context.manifest.id !== "wgs-extract" || request.url !== url.pathname || (!library && !match && !logId)) {
         throw new HttpError(404, "Not found");
@@ -102,15 +104,24 @@ export async function serveNextFiles(request: IncomingMessage, response: ServerR
         throw new HttpError(400, "File requests do not accept a body.");
     }
     const [, jobId, receipt, libraryId, action] = match ?? [];
-    const native = action === "open" || action === "reveal";
+    const save = action === "save" || logAction === "save";
+    const native = action === "open" || action === "reveal" || save;
     const prepare = request.method === "POST";
-    if (native) requireLocalDesktopRequest(request);
+    if (native || logId) requireLocalDesktopRequest(request);
     if ((library && request.method !== "GET") || (native && !prepare) ||
         (!prepare && request.method !== "HEAD" && request.method !== "GET")) throw new HttpError(405, "Method not allowed.");
     const controller = new AbortController();
     const disconnect = () => controller.abort();
     response.once("close", disconnect);
     try {
+        const picker = context.nativePicker;
+        if (save && !picker) throw new HttpError(404, "Native Save As is not available.");
+        const choose = async (filename: string) => {
+            if (!picker) throw new HttpError(404, "Native Save As is not available.");
+            const destination = await pickSavePath(picker, artifactFilename(filename), controller.signal);
+            controller.signal.throwIfAborted();
+            return destination;
+        };
         const signal = AbortSignal.any([controller.signal, AbortSignal.timeout(15_000)]);
         const checked = await withCurrentWorkspace(context, async () => {
             const server = context.jobServer;
@@ -118,12 +129,32 @@ export async function serveNextFiles(request: IncomingMessage, response: ServerR
             if (!address || context.jobServer !== server || context.setupContextChanging) {
                 throw new HttpError(503, "Job server unavailable.");
             }
+            const ensureCurrentJobServer = () => {
+                if (context.jobServer !== server || context.setupContextChanging || server?.activeAddress() !== address) {
+                    throw new HttpError(409, "The job server changed. Refresh and try again.");
+                }
+            };
             if (library) {
                 const { people, unassigned } = await readJobServerJSON<LibrarySnapshot>(address, "/v1/library", signal);
                 json(response, { people, unassigned });
                 return;
             }
             if (logId) {
+                if (save) {
+                    const { log: probe } = await openRawLog(logId, address, request, signal);
+                    probe.destroy();
+                    const destination = await choose(`${logId}.log`);
+                    if (!destination) return json(response, { cancelled: true });
+                    ensureCurrentJobServer();
+                    const { log } = await openRawLog(logId, address, request, controller.signal, true);
+                    try {
+                        await saveNewArtifact(destination, log, controller.signal);
+                    } finally {
+                        log.destroy();
+                    }
+                    response.setHeader("cache-control", "no-store");
+                    return json(response, { ok: true });
+                }
                 const { log, status } = await openRawLog(logId, address, request, controller.signal);
                 if (prepare) {
                     log.resume();
@@ -134,10 +165,26 @@ export async function serveNextFiles(request: IncomingMessage, response: ServerR
             const file = libraryId ? await libraryEntry(libraryId, address, signal)
                 : jobId && receipt ? await jobOutput(jobId, receipt, context, address, signal) : undefined;
             if (!file) throw new HttpError(404, "No saved file matches this entry.");
-            const checked = await checkFile(file, await allowedPaths(address, signal));
+            const roots = await allowedPaths(address, signal);
+            const checked = await checkFile(file, roots);
             if (checked.state === "changed") throw new HttpError(409, "The file changed. Refresh and try again.");
             if (checked.state === "denied") throw new HttpError(403, "This file is not available in the allowed folders.");
             if (checked.state !== "available") throw new HttpError(404, "This saved file is no longer available.");
+            if (save) {
+                const destination = await choose(path.basename(file.path));
+                if (!destination) return json(response, { cancelled: true });
+                ensureCurrentJobServer();
+                if ((await checkFile(file, roots)).state !== "available") throw new HttpError(409, "The saved file changed.");
+                const handle = await openCheckedArtifact(checked.resolved, checked.identity);
+                const source = handle.createReadStream();
+                try {
+                    await saveNewArtifact(destination, source, controller.signal);
+                } finally {
+                    source.destroy();
+                    await handle.close();
+                }
+                return json(response, { ok: true });
+            }
             const contentType = action === "view" ? inlineType(file.path, Number(checked.identity.size)) : "application/octet-stream";
             if (!contentType) throw new HttpError(415, "Download this file instead of opening it in the browser.");
             if (native) {
