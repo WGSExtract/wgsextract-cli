@@ -110,6 +110,12 @@ export function fileDepth(file: GenomeFile | undefined) {
   return formatDepth(file?.depth, file?.depth_estimated);
 }
 
+export function coverageDepth(file: GenomeFile) {
+  return file.coverage?.mean_depth === undefined
+    ? fileDepth(file)
+    : formatDepth(file.coverage.mean_depth, file.coverage.depth_method === "sampled_windows");
+}
+
 export function lineageEvidence(metrics: Record<string, unknown> | undefined, score?: string) {
   const marker = metrics?.haplogroup_marker;
   const quality = score === undefined ? undefined : metrics?.[score];

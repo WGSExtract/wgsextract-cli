@@ -22,6 +22,7 @@
     toolFileHref,
   } from "./model.ts";
   import PersonAncestry from "./PersonAncestry.svelte";
+  import PersonCoverage from "./PersonCoverage.svelte";
   import PersonResults from "./PersonResults.svelte";
   import PersonSex from "./PersonSex.svelte";
   import PersonSources from "./PersonSources.svelte";
@@ -116,6 +117,28 @@
     )
   );
   const alignment = $derived(alignments.length === 1 ? alignments[0] : undefined);
+  const coverageFiles = $derived(
+    files.filter(({ tag, status }) => (tag === "BAM" || tag === "CRAM") && status !== "being_made")
+  );
+  let coverageSelection = $state<{ person: string; file: string }>();
+  let coverageHeading = $state<HTMLHeadingElement>();
+  const usableCoverageFiles = $derived(coverageFiles.filter((file) => !fileIssue(file)));
+  const coverageFile = $derived(
+    (coverageSelection?.person === person.id && coverageFiles.find(({ id }) => id === coverageSelection?.file)) ||
+      alignment ||
+      usableCoverageFiles.find((file) => file.coverage) ||
+      usableCoverageFiles.find((file) => file.depth != null) ||
+      usableCoverageFiles[0] ||
+      coverageFiles[0]
+  );
+  function selectCoverage(file: string) {
+    coverageSelection = { person: person.id, file };
+  }
+  function showCoverage(file: string) {
+    selectCoverage(file);
+    coverageHeading?.focus({ preventScroll: true });
+    coverageHeading?.scrollIntoView({ block: "start" });
+  }
   const olderAlignments = $derived(
     sources.filter((file) => (file.tag === "BAM" || file.tag === "CRAM") && buildName(file.build) === "GRCh37")
   );
@@ -207,7 +230,7 @@
         {#if edit && files.length}<a href={addHref(person.id)}>{text.addFor(person.name)}</a>{/if}
       </div>
       {#if files.length}
-        <PersonSources {person} {files} {review} {unlist} {openViewer} {work} preferred={alignment} />
+        <PersonSources {person} {files} {review} {unlist} {openViewer} {work} {showCoverage} preferred={alignment} />
       {:else}
         <div class="sheet sheet-pad person-empty">
           <p>{text.personNoFiles}</p>
@@ -240,6 +263,15 @@
         </details>
       {/if}
     </section>
+    {#if coverageFile}
+      <PersonCoverage
+        {person}
+        files={coverageFiles}
+        file={coverageFile}
+        select={selectCoverage}
+        bind:heading={coverageHeading}
+      />
+    {/if}
     {#if outputs.length || saved.length || (files.length && !readsOnly)}
       <PersonResults {person} {outputs} {jobs} {saved} {api} {openViewer} />
     {/if}

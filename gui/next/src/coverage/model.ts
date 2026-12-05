@@ -56,6 +56,30 @@ export function measuredChromosomes(rows: readonly CoverageChromosome[]) {
   return rows.filter((row): row is CoverageChromosome & { depth: number } => validDepth(row.depth));
 }
 
+export function chromosomeDepthScale(rows: readonly CoverageChromosome[]) {
+  const measured = measuredChromosomes(rows);
+  const isMitochondrial = ({ name }: CoverageChromosome) => /^(?:chr)?mt?$/i.test(name);
+  const mitochondrial = measured.filter(isMitochondrial);
+  const nuclear = measured.filter((row) => !isMitochondrial(row));
+  const positive = nuclear
+    .map(({ depth }) => depth)
+    .filter((depth) => depth > 0)
+    .sort((a, b) => a - b);
+  const max = positive.at(-1) ?? 0;
+  // Leave headroom above typical coverage, but don't let a few contigs set the scale.
+  const upperQuartile = positive.length >= 4 ? positive[Math.floor((positive.length - 1) * 0.75)] : max;
+  const ceiling = Math.min(max, 2 * upperQuartile);
+  return {
+    ceiling,
+    mitochondrial,
+    nuclear: nuclear.map((row) => ({
+      ...row,
+      clipped: row.depth > ceiling,
+      fraction: ceiling ? Math.min(1, row.depth / ceiling) : 0,
+    })),
+  };
+}
+
 export function coverageState(depth?: number | null, estimated = false) {
   return !validDepth(depth)
     ? message("next.coverage.notMeasured")
