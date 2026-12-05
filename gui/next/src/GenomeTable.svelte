@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { message } from "./locale.ts";
   import YHaplogroup from "./components/YHaplogroup.svelte";
   import type { LineageSummary } from "./y-result.ts";
   import { User, Wrench } from "@lucide/svelte";
@@ -142,7 +143,9 @@
               {#if person.relationship}<small>{person.relationship}</small>{/if}
               {#if paternal || maternal}
                 <div class="person-lineage">
-                  {#if paternal?.notice}<span>{paternal.notice} <a href={paternal.href}>View anyway</a></span>
+                  {#if paternal?.notice}<span>
+                      {paternal.notice} <a href={paternal.href}>{message("next.ui.shell.genomeTable.view-anyway")}</a>
+                    </span>
                   {:else if paternal?.value}<div class="lineage-y">
                       {text.paternal}
                       <YHaplogroup

@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { formatNumber } from "./locale.ts";
   import { onDestroy } from "svelte";
   import { cancelSuggestion, suggest, type BrowseEntry, type LibrarySuggestion } from "./library-edit.ts";
   import type { Person } from "./library.ts";
@@ -18,15 +19,13 @@
   let current = $state.raw<{ id: string; abort: AbortController }>();
   let report = $state<LibrarySuggestion>();
   let notice = $state("");
-  const count = new Intl.NumberFormat();
-  const score = new Intl.NumberFormat(undefined, { maximumFractionDigits: 2 });
-  const reason = {
+  const reason = $derived({
     unsupported_format: text.comparisonUnsupported,
     panel_unavailable: text.comparisonPanel,
     size_limit: text.comparisonSize,
     time_limit: text.comparisonTime,
     cancelled: text.comparisonCancelled,
-  };
+  });
   const available = $derived(
     report?.matches.flatMap((match) => {
       const person = people.find(({ id }) => id === match.person_id);
@@ -100,10 +99,10 @@
             </button>
             <p>
               {text.comparisonEvidence(
-                score.format(match.relatedness),
-                count.format(match.shared_sites),
-                count.format(match.chromosomes),
-                count.format(match.opposing_genotypes)
+                formatNumber(match.relatedness, { maximumFractionDigits: 2 }),
+                formatNumber(match.shared_sites),
+                formatNumber(match.chromosomes),
+                formatNumber(match.opposing_genotypes)
               )}
             </p>
           </li>

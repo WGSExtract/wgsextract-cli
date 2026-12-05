@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { message } from "../../locale.ts";
   import { onMount } from "svelte";
   import { SvelteMap, SvelteSet } from "svelte/reactivity";
   import AddIndex from "../../AddIndex.svelte";
@@ -91,9 +92,11 @@
               file.readiness?.index_blocker ??
               fileIssue(file)}
           </p>
-          {#if checking.has(file.id)}<p role="status">Checking the last record locally…</p>{/if}
+          {#if checking.has(file.id)}<p role="status">
+              {message("next.ui.routes.fixReview.checking-the-last-record-locally")}
+            </p>{/if}
           {#if failure(file)}<p>{failure(file)}</p>{/if}
-          {#if reserved(file.id)}<p>An earlier index submission is still being checked. See Batch results.</p>{/if}
+          {#if reserved(file.id)}<p>{message("next.ui.routes.fixReview.an-earlier-index-submission-is-still")}</p>{/if}
           {#if sources}
             <p>{sources}</p>
           {/if}
@@ -106,7 +109,7 @@
                 dialog.close();
               }}
             >
-              Hide from Library
+              {message("next.ui.routes.fixReview.hide-from-library")}
             </button>
           {/if}
           {#if referenceIssue(file) && file.ref}

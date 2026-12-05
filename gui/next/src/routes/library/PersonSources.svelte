@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { message } from "../../locale.ts";
   import { Info } from "@lucide/svelte";
   import Status from "../../components/Status.svelte";
   import { bytes } from "../../jobs/format.ts";
@@ -113,29 +114,31 @@
         </div>
       </dl>
       {#if preferred?.id === file.id}<p>
-          This verified realignment is the suggested input for sequencing tasks. The original stays in the Library.
+          {message("next.ui.routes.personSources.this-verified-realignment-is-the-suggested")}
         </p>{/if}
       {#if file.tag === "RAW"}
         <p>
-          A DNA-test kit samples selected markers. It can estimate ancestry proportions; it doesn’t contain sequencing
-          reads.
+          {message("next.ui.routes.personSources.a-dna-test-kit-samples-selected")}
         </p>
-        {#if !issue}<a href={guidedFileHref("ancestry", person.id, file.id)}>Estimate proportions from this kit</a>{/if}
+        {#if !issue}<a href={guidedFileHref("ancestry", person.id, file.id)}>
+            {message("next.ui.routes.personSources.estimate-proportions-from-this-kit")}
+          </a>{/if}
       {:else if file.tag === "FASTQ"}
         <p>
           {group.files.length > 1
             ? "These reads are named as a pair."
-            : "These reads are not aligned to a reference yet."} Align reads before analysis.
+            : "These reads are not aligned to a reference yet."}
+          {message("next.ui.routes.personSources.align-reads-before-analysis")}
         </p>
       {:else if referenceIssue(file) && file.ref}
         <a href={referenceHref(file.ref)}>{text.referenceNeeded(file.ref)}</a>
       {/if}
       {#if mixed && alignment}
         <p>
-          Sequencing reads cover sites a DNA-test kit may not sample.
-          {#if issue}Once this file is fixed, you can rerun lineage and ancestry from it.
+          {message("next.ui.routes.personSources.sequencing-reads-cover-sites-a-dna")}
+          {#if issue}{message("next.ui.routes.personSources.once-this-file-is-fixed-you")}
           {:else if !building}<a href={guidedFileHref("ancestry", person.id, file.id)}>
-              Use this sequencing file for ancestry
+              {message("next.ui.routes.personSources.use-this-sequencing-file-for-ancestry")}
             </a>{/if}
         </p>
       {/if}
@@ -144,10 +147,12 @@
 </ul>
 {#if mixed}
   <details class="source-lesson">
-    <summary>A kit and a genome: what’s the difference?</summary>
+    <summary>{message("next.ui.routes.personSources.a-kit-and-a-genome-what")}</summary>
     <p>
-      A kit checks a fixed set of markers. Sequencing reads stretches of DNA across the genome.
-      <a href={learnHref("sequencing", "sample")}>Microarrays versus sequencing</a>
+      {message("next.ui.routes.personSources.a-kit-checks-a-fixed-set")}
+      <a href={learnHref("sequencing", "sample")}>
+        {message("next.ui.routes.personSources.microarrays-versus-sequencing")}
+      </a>
     </p>
   </details>
 {/if}
@@ -155,15 +160,14 @@
   <aside class="notice calls-note">
     <Info size={19} aria-hidden="true" />
     <div>
-      <strong>A VCF holds variants, not reads</strong>
+      <strong>{message("next.ui.routes.personSources.a-vcf-holds-variants-not-reads")}</strong>
       <p>
-        A missing site isn’t the same as a reference call. Use the calls where present; converting, realigning and
-        calling variants from reads requires a BAM or CRAM.
+        {message("next.ui.routes.personSources.a-missing-site-isn-t-the")}
       </p>
     </div>
   </aside>
   <details class="source-lesson">
-    <summary>What’s a VCF, and when would you want one?</summary>
+    <summary>{message("next.ui.routes.personSources.what-s-a-vcf-and-when")}</summary>
     <p><a href={learnHref("variants", "missing")}>{text.variantSourceHelp}</a></p>
   </details>
 {/if}

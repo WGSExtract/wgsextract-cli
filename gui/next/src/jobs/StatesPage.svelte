@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { message } from "../locale.ts";
   import { BookOpen, Eye, HardDrive, LockKeyhole, ShieldCheck, Terminal, TriangleAlert, WifiOff } from "@lucide/svelte";
   import StateEmpty from "../components/StateEmpty.svelte";
   import StateLoading from "../components/StateLoading.svelte";
@@ -87,18 +88,18 @@
     </div>
   </header>
 
-  <section class="job-section state-example" aria-label="Empty Library example">
-    <p>Library, before anything is added</p>
+  <section class="job-section state-example" aria-label={message("next.ui.jobs.statesPage.empty-library-example")}>
+    <p>{message("next.ui.jobs.statesPage.library-before-anything-is-added")}</p>
     <LibraryEmpty {canAdd} />
   </section>
 
-  <section class="job-section state-example" aria-label="Loading example">
-    <p>Adding a file, while WGS Extract reads it</p>
-    <StateLoading example label="Reading the header of example.bam…" />
+  <section class="job-section state-example" aria-label={message("next.ui.jobs.statesPage.loading-example")}>
+    <p>{message("next.ui.jobs.statesPage.adding-a-file-while-wgs-extract")}</p>
+    <StateLoading example label={message("next.ui.jobs.statesPage.reading-the-header-of-example-bam")} />
   </section>
 
   <section class="job-section" aria-labelledby="gallery-problems">
-    <h2 id="gallery-problems">Problems</h2>
+    <h2 id="gallery-problems">{message("next.ui.jobs.statesPage.problems")}</h2>
     <div class="problem-examples">
       {#each examples as entry (entry.context)}
         <div class="state-example">
@@ -121,15 +122,20 @@
         </div>
       {/each}
       <div class="state-example">
-        <p>Jobs, when an operation stops and the server supports resuming it</p>
-        <StateNotice kind="interrupted" title="Realignment interrupted">
-          {#snippet description()}A supported workflow can reuse steps whose inputs and outputs still match.{/snippet}
-          {#snippet actions()}<a class="job-button" href="#jobs">Review jobs</a>{/snippet}
+        <p>{message("next.ui.jobs.statesPage.jobs-when-an-operation-stops-and")}</p>
+        <StateNotice kind="interrupted" title={message("next.ui.jobs.statesPage.realignment-interrupted")}>
+          {#snippet description()}{message("next.ui.jobs.statesPage.a-supported-workflow-can-reuse-steps")}{/snippet}
+          {#snippet actions()}<a class="job-button" href="#jobs">
+              {message("next.ui.jobs.statesPage.review-jobs")}
+            </a>{/snippet}
         </StateNotice>
       </div>
       <div class="state-example">
-        <p>Search, when no Library items match</p>
-        <StateEmpty title="No matching files or people" description="Try a different name or part of the filename." />
+        <p>{message("next.ui.jobs.statesPage.search-when-no-library-items-match")}</p>
+        <StateEmpty
+          title={message("next.ui.jobs.statesPage.no-matching-files-or-people")}
+          description={message("next.ui.jobs.statesPage.try-a-different-name-or-part")}
+        />
       </div>
     </div>
   </section>

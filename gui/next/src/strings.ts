@@ -1,29 +1,59 @@
-import { message } from "./locale.ts";
+import { message, plural } from "./locale.ts";
 
 export const text = {
-  quickFix: (count: number) => `Fix ${count} quick ${count === 1 ? "one" : "ones"}`,
-  readySourceFiles: "Ready source files available",
-  compressedCopy: "Compressed copy available",
-  needsCompressedCopy: "Needs a BGZF copy",
-  variantCannotUse: "Can't use this VCF",
+  quickFix: (count: number) => plural({ one: "next.shell.quickFix.one", other: "next.shell.quickFix.other" }, count),
+  get readySourceFiles() {
+    return message("next.shell.readySourceFiles");
+  },
+  get compressedCopy() {
+    return message("next.shell.compressedCopy");
+  },
+  get needsCompressedCopy() {
+    return message("next.shell.needsCompressedCopy");
+  },
+  get variantCannotUse() {
+    return message("next.shell.variantCannotUse");
+  },
   possibleVariantSources: (names: string, person?: string) =>
-    `This file appears to be made from ${names}, ${person ? `in ${person}’s library` : "in the same person’s library"}. Those files are marked Ready. Use them instead of this copy.`,
+    person
+      ? message("next.shell.possibleVariantSources.named", { names, person })
+      : message("next.shell.possibleVariantSources.unnamed", { names }),
   get library() {
     return message("next.shell.library");
   },
-  convert: "Convert genome files",
-  dnaTest: "DNA-test files",
-  personUnavailable: "This person isn’t available in the library.",
-  useDifferentFile: "Use a different file",
-  title: "WGS Extract",
-  people: "People",
+  get convert() {
+    return message("next.shell.convert");
+  },
+  get dnaTest() {
+    return message("next.shell.dnaTest");
+  },
+  get personUnavailable() {
+    return message("next.shell.personUnavailable");
+  },
+  get useDifferentFile() {
+    return message("next.shell.useDifferentFile");
+  },
+  get title() {
+    return message("next.shell.title");
+  },
+  get people() {
+    return message("next.shell.people");
+  },
   get jobs() {
     return message("next.shell.jobs");
   },
-  allTools: "All tools",
-  ancestry: "Ancestry and lineage",
-  references: "Reference data",
-  learn: "Learn",
+  get allTools() {
+    return message("next.shell.allTools");
+  },
+  get ancestry() {
+    return message("next.shell.ancestry");
+  },
+  get references() {
+    return message("next.shell.references");
+  },
+  get learn() {
+    return message("next.shell.learn");
+  },
   get settings() {
     return message("next.shell.settings");
   },
@@ -39,261 +69,677 @@ export const text = {
   get dark() {
     return message("app.colorTheme.dark");
   },
-  skip: "Skip to content",
-  preview: "Demo library",
-  local: "This computer",
-  connected: "WGS Extract server connection ready",
-  connectionUnavailable: "WGS Extract server connection is not ready",
-  onComputer: "On this computer",
-  search: "Search",
-  searchLabel: "Search people, files and tools",
-  noSearchResults: "No matches.",
-  timeUnknown: "Time left unknown",
-  progressUnknown: "Progress unknown",
-  downloading: (name: string) => `Downloading ${name}`,
-  jobProgress: "Job progress",
-  running: "Working",
-  queued: "Queued",
-  attention: "Needs attention",
-  relationship: "Relationship (optional)",
-  reviewFix: "Review fix",
-  details: "Details",
-  repairDetails:
-    "An index lets tools read one region at a time. Some files also need an exact reference. Review fixes before starting any work.",
-  paternal: "Paternal",
-  maternal: "Maternal",
-  yBasalCall: "Low confidence: basal call",
-  yFewMarkers: "Few supporting markers",
-  yConflictingMarkers: "Conflicting markers along the path",
-  yExcludedSubclades: "Excluded subclades",
-  yMarkerEvidence: "Marker evidence",
-  yPathDerived: (count: number, formatted: string, ancestral?: string) =>
-    `Supported by ${formatted} derived ${count === 1 ? "marker" : "markers"} along the path${ancestral === undefined ? "" : ` (${ancestral} ancestral)`}`,
-  yPathAncestral: (ancestral: string) => `Along the path: ${ancestral} ancestral.`,
-  yPathAndBranch: (support: string, derived: string) => `${support}; ${derived} on the final branch.`,
+  get skip() {
+    return message("next.shell.skip");
+  },
+  get preview() {
+    return message("next.shell.preview");
+  },
+  get local() {
+    return message("next.shell.local");
+  },
+  get connected() {
+    return message("next.shell.connected");
+  },
+  get connectionUnavailable() {
+    return message("next.shell.connectionUnavailable");
+  },
+  get onComputer() {
+    return message("next.shell.onComputer");
+  },
+  get search() {
+    return message("next.shell.search");
+  },
+  get searchLabel() {
+    return message("next.shell.searchLabel");
+  },
+  get noSearchResults() {
+    return message("next.shell.noSearchResults");
+  },
+  get timeUnknown() {
+    return message("next.shell.timeUnknown");
+  },
+  get progressUnknown() {
+    return message("next.shell.progressUnknown");
+  },
+  downloading: (name: string) => message("next.shell.downloading", { name }),
+  get jobProgress() {
+    return message("next.shell.jobProgress");
+  },
+  get running() {
+    return message("next.shell.running");
+  },
+  get queued() {
+    return message("next.shell.queued");
+  },
+  get attention() {
+    return message("next.shell.attention");
+  },
+  get relationship() {
+    return message("next.shell.relationship");
+  },
+  get reviewFix() {
+    return message("next.shell.reviewFix");
+  },
+  get details() {
+    return message("next.shell.details");
+  },
+  get repairDetails() {
+    return message("next.shell.repairDetails");
+  },
+  get paternal() {
+    return message("next.shell.paternal");
+  },
+  get maternal() {
+    return message("next.shell.maternal");
+  },
+  get yBasalCall() {
+    return message("next.shell.yBasalCall");
+  },
+  get yFewMarkers() {
+    return message("next.shell.yFewMarkers");
+  },
+  get yConflictingMarkers() {
+    return message("next.shell.yConflictingMarkers");
+  },
+  get yExcludedSubclades() {
+    return message("next.shell.yExcludedSubclades");
+  },
+  get yMarkerEvidence() {
+    return message("next.shell.yMarkerEvidence");
+  },
+  yPathDerived: (count: number, formatted: string, ancestral?: string) => {
+    const support = plural({ one: "next.shell.yPathDerived.one", other: "next.shell.yPathDerived.other" }, count, {
+      formatted,
+    });
+    return ancestral === undefined ? support : message("next.shell.yPathDerived.ancestral", { support, ancestral });
+  },
+  yPathAncestral: (ancestral: string) => message("next.shell.yPathAncestral", { ancestral }),
+  yPathAndBranch: (support: string, derived: string) => message("next.shell.yPathAndBranch", { support, derived }),
   yFinalBranchDerived: (count: number, formatted: string) =>
-    `${formatted} derived ${count === 1 ? "marker" : "markers"} on the final branch.`,
-  yFinalBranchAncestral: (ancestral: string) => `On the final branch: ${ancestral} ancestral.`,
-  yPanelMarkers: (formatted: string) => `Valid markers across the Yleaf panel: ${formatted}`,
-  yQc1: (score: string) => `QC1 (${score}): Agreement with expected states in Yleaf’s backbone table.`,
-  yQc2: (score: string) => `QC2 (${score}): Share of derived markers on the final branch.`,
-  yQc3: (score: string) => `QC3 (${score}): Share of informative ancestor branches with at least 60% derived markers.`,
-  yQcCaveat:
-    "QC scores are not confidence estimates. QC1 and QC3 can be 1 even when there was nothing informative to compare.",
-  lineageMarker: (marker: string) => `Marker: ${marker}`,
-  lineageQuality: (quality: string) => `Reported quality: ${quality}`,
-  reviewFixHelp: "Review what each file needs before you start work.",
-  fixCount: (count: number) => `Fix ${count} ${count === 1 ? "file" : "files"}`,
-  reviewCount: (count: number) => `${count} ${count === 1 ? "file can’t" : "files can’t"} be used yet`,
-  choosePerson: "Choose a person",
-  makeDna: "Make DNA-test files",
-  dnaReady: "DNA-test files ready",
-  realignJob: "Realign genome",
-  alignJob: "Align reads",
-  indexJob: "Create file index",
-  referenceJob: "Install reference",
-  close: "Close",
-  needsIndex: "Needs index",
-  needsReference: "Needs reference",
-  needsIndexReference: "Needs index and reference",
-  needsSorting: "Needs coordinate sorting",
-  needsAligning: "Needs aligning",
-  checkBeforeUse: "Check before use",
-  notAligned: "Not aligned yet",
-  notInstalled: "not installed",
-  referenceUnindexed: "not indexed",
-  referenceIncomplete: "download incomplete",
-  referenceNeeded: (name: string) => `Catalog reference ${name} isn’t ready in your reference library.`,
-  referenceAvailability:
-    "Check Reference data for this catalog copy. Preflight can also check a local FASTA you choose.",
-  downloadSize: (size: string) => `Listed download size: ${size}`,
-  downloadSizeUnknown: "Download size unknown",
-  fileActions: (name: string) => `Actions for ${name}`,
-  filesHeading: "Files",
-  addFor: (name: string) => `Add a file for ${name}`,
-  madeFrom: "Made from these files",
-  noResults: "No results linked to these files yet.",
-  viewResult: "View result",
-  jobDidNotFinish: "Job did not finish",
-  doWithGenome: "Do with this genome",
-  estimateDepth: "Estimate coverage",
-  librarySource: "Library source",
-  chooseSource: "Choose a file",
-  quickTasks: "Quick tasks",
-  alignmentSource: "Aligned sequencing reads",
-  callsSource: "Variant calls, not sequencing reads",
-  chipSource: "DNA-test kit data",
-  readsSource: "Raw sequencing reads",
-  fileCount: (count: number) => `${count} ${count === 1 ? "file" : "files"}`,
-  libraryHelp: "They stay where they are on your disks; nothing is copied or uploaded.",
-  loading: "Loading library…",
-  failed: "Couldn’t load the library.",
-  retry: "Try again",
-  allPeople: "Show everyone",
-  unassigned: "Not assigned",
-  unassignedHelp: "Whose reads are these?",
-  needsReview: "Files marked Needs attention aren’t ready to use.",
-  add: "Add files",
-  addLater: "Adding files is not available in this preview.",
-  addHelp: "Choose a genome, raw reads, a VCF or a DNA-test file. It stays where it is; nothing is copied or uploaded.",
-  browseForFiles: "Choose files",
-  browseForFolder: "Choose a folder",
-  dropFiles: "Drop files or a folder here",
-  dropHelp: "Files stay where they are. Choose them from an allowed folder; nothing is copied or uploaded.",
-  droppedHelp: "Confirm the files in an allowed folder below. A drop can’t grant access to new folders.",
-  whichFiles: "Which files can I add?",
-  supportedFiles: "Choose BAM, CRAM, FASTQ, VCF or raw DNA-test files. Reports and PDFs aren't added.",
-  skipReport: "Not added: a PDF report isn’t a genome file.",
-  pairedReads: "Paired reads · two files, one person. Each file is added separately.",
-  pairDetected: "R1 and R2",
-  noMateSelected: "No mate selected",
-  notMeasured: "Not measured",
-  notChecked: "Not checked",
-  notApplicable: "Not applicable",
-  reads: "Reads",
-  sex: "Sex",
-  kind: "Kind",
-  caller: "Caller",
-  newPeopleCount: (count: number) => (count === 1 ? "a new person" : `${count} new people`),
-  addForPeople: (count: number, people: string) => `Add ${count} ${count === 1 ? "file" : "files"} for ${people}`,
-  personRepairFile: (name: string, kind: string) => `${name}’s ${kind}`,
+    plural({ one: "next.shell.yFinalBranchDerived.one", other: "next.shell.yFinalBranchDerived.other" }, count, {
+      formatted,
+    }),
+  yFinalBranchAncestral: (ancestral: string) => message("next.shell.yFinalBranchAncestral", { ancestral }),
+  yPanelMarkers: (formatted: string) => message("next.shell.yPanelMarkers", { formatted }),
+  yQc1: (score: string) => message("next.shell.yQc1", { score }),
+  yQc2: (score: string) => message("next.shell.yQc2", { score }),
+  yQc3: (score: string) => message("next.shell.yQc3", { score }),
+  get yQcCaveat() {
+    return message("next.shell.yQcCaveat");
+  },
+  lineageMarker: (marker: string) => message("next.shell.lineageMarker", { marker }),
+  lineageQuality: (quality: string) => message("next.shell.lineageQuality", { quality }),
+  get reviewFixHelp() {
+    return message("next.shell.reviewFixHelp");
+  },
+  fixCount: (count: number) => plural({ one: "next.shell.fixCount.one", other: "next.shell.fixCount.other" }, count),
+  reviewCount: (count: number) =>
+    plural({ one: "next.shell.reviewCount.one", other: "next.shell.reviewCount.other" }, count),
+  get choosePerson() {
+    return message("next.shell.choosePerson");
+  },
+  get makeDna() {
+    return message("next.shell.makeDna");
+  },
+  get dnaReady() {
+    return message("next.shell.dnaReady");
+  },
+  get realignJob() {
+    return message("next.shell.realignJob");
+  },
+  get alignJob() {
+    return message("next.shell.alignJob");
+  },
+  get indexJob() {
+    return message("next.shell.indexJob");
+  },
+  get referenceJob() {
+    return message("next.shell.referenceJob");
+  },
+  get close() {
+    return message("next.shell.close");
+  },
+  get needsIndex() {
+    return message("next.shell.needsIndex");
+  },
+  get needsReference() {
+    return message("next.shell.needsReference");
+  },
+  get needsIndexReference() {
+    return message("next.shell.needsIndexReference");
+  },
+  get needsSorting() {
+    return message("next.shell.needsSorting");
+  },
+  get needsAligning() {
+    return message("next.shell.needsAligning");
+  },
+  get checkBeforeUse() {
+    return message("next.shell.checkBeforeUse");
+  },
+  get notAligned() {
+    return message("next.shell.notAligned");
+  },
+  get notInstalled() {
+    return message("next.shell.notInstalled");
+  },
+  get referenceUnindexed() {
+    return message("next.shell.referenceUnindexed");
+  },
+  get referenceIncomplete() {
+    return message("next.shell.referenceIncomplete");
+  },
+  referenceNeeded: (name: string) => message("next.shell.referenceNeeded", { name }),
+  get referenceAvailability() {
+    return message("next.shell.referenceAvailability");
+  },
+  downloadSize: (size: string) => message("next.shell.downloadSize", { size }),
+  get downloadSizeUnknown() {
+    return message("next.shell.downloadSizeUnknown");
+  },
+  fileActions: (name: string) => message("next.shell.fileActions", { name }),
+  get filesHeading() {
+    return message("next.shell.filesHeading");
+  },
+  addFor: (name: string) => message("next.shell.addFor", { name }),
+  get madeFrom() {
+    return message("next.shell.madeFrom");
+  },
+  get noResults() {
+    return message("next.shell.noResults");
+  },
+  get viewResult() {
+    return message("next.shell.viewResult");
+  },
+  get jobDidNotFinish() {
+    return message("next.shell.jobDidNotFinish");
+  },
+  get doWithGenome() {
+    return message("next.shell.doWithGenome");
+  },
+  get estimateDepth() {
+    return message("next.shell.estimateDepth");
+  },
+  get librarySource() {
+    return message("next.shell.librarySource");
+  },
+  get chooseSource() {
+    return message("next.shell.chooseSource");
+  },
+  get quickTasks() {
+    return message("next.shell.quickTasks");
+  },
+  get alignmentSource() {
+    return message("next.shell.alignmentSource");
+  },
+  get callsSource() {
+    return message("next.shell.callsSource");
+  },
+  get chipSource() {
+    return message("next.shell.chipSource");
+  },
+  get readsSource() {
+    return message("next.shell.readsSource");
+  },
+  fileCount: (count: number) => plural({ one: "next.shell.fileCount.one", other: "next.shell.fileCount.other" }, count),
+  get libraryHelp() {
+    return message("next.shell.libraryHelp");
+  },
+  get loading() {
+    return message("next.shell.loading");
+  },
+  get failed() {
+    return message("next.shell.failed");
+  },
+  get retry() {
+    return message("next.shell.retry");
+  },
+  get allPeople() {
+    return message("next.shell.allPeople");
+  },
+  get unassigned() {
+    return message("next.shell.unassigned");
+  },
+  get unassignedHelp() {
+    return message("next.shell.unassignedHelp");
+  },
+  get needsReview() {
+    return message("next.shell.needsReview");
+  },
+  get add() {
+    return message("next.shell.add");
+  },
+  get addLater() {
+    return message("next.shell.addLater");
+  },
+  get addHelp() {
+    return message("next.shell.addHelp");
+  },
+  get browseForFiles() {
+    return message("next.shell.browseForFiles");
+  },
+  get browseForFolder() {
+    return message("next.shell.browseForFolder");
+  },
+  get dropFiles() {
+    return message("next.shell.dropFiles");
+  },
+  get dropHelp() {
+    return message("next.shell.dropHelp");
+  },
+  get droppedHelp() {
+    return message("next.shell.droppedHelp");
+  },
+  get whichFiles() {
+    return message("next.shell.whichFiles");
+  },
+  get supportedFiles() {
+    return message("next.shell.supportedFiles");
+  },
+  get skipReport() {
+    return message("next.shell.skipReport");
+  },
+  get pairedReads() {
+    return message("next.shell.pairedReads");
+  },
+  get pairDetected() {
+    return message("next.shell.pairDetected");
+  },
+  get noMateSelected() {
+    return message("next.shell.noMateSelected");
+  },
+  get notMeasured() {
+    return message("next.shell.notMeasured");
+  },
+  get notChecked() {
+    return message("next.shell.notChecked");
+  },
+  get notApplicable() {
+    return message("next.shell.notApplicable");
+  },
+  get reads() {
+    return message("next.shell.reads");
+  },
+  get sex() {
+    return message("next.shell.sex");
+  },
+  get kind() {
+    return message("next.shell.kind");
+  },
+  get caller() {
+    return message("next.shell.caller");
+  },
+  newPeopleCount: (count: number) =>
+    plural({ one: "next.shell.newPeopleCount.one", other: "next.shell.newPeopleCount.other" }, count),
+  addForPeople: (count: number, people: string) =>
+    plural({ one: "next.shell.addForPeople.one", other: "next.shell.addForPeople.other" }, count, { people }),
+  personRepairFile: (name: string, kind: string) => message("next.shell.personRepairFile", { name, kind }),
   thenReviewFixes: (files: string[]) =>
-    files.length === 1 ? `then review the fix for ${files[0]}` : `then review fixes for ${files.length} files`,
-  foundFiles: (count: number) => `Found ${count} ${count === 1 ? "item" : "items"}`,
-  changeSelection: "Change selection",
-  reviewFiles: "Review files",
-  selectFolderFiles: "Select files in this folder",
-  addSelected: (count: number, limit: number) => `${count} of ${limit} files selected. Subfolders aren’t included.`,
-  whoseFile: "Whose is it?",
-  comparePeople: "Compare locally",
-  cancelComparison: "Cancel comparison",
-  comparisonPending: "Comparing with files in your library…",
-  comparisonCancelled: "Comparison cancelled. You can still choose a person.",
-  comparisonFailed: "Couldn’t compare files. Try again or choose a person.",
-  comparisonHelp: "Compare a small sample of genotypes on this computer. Nothing is uploaded.",
-  comparisonLimitations:
-    "This score measures genetic similarity, not the chance that two files belong to one person. Identical twins can look the same, close relatives can look similar, and low coverage can leave too few sites to compare.",
-  comparisonUnsupported:
-    "Comparison is available for small single-sample VCFs with both reference and alternate genotype calls.",
-  comparisonSize: "This file is too large for a quick comparison.",
-  comparisonPanel: "The local Somalier SNP panel is missing or unreadable.",
-  comparisonTime: "The comparison reached its time limit.",
-  comparisonInsufficient: "There weren’t enough usable genotypes to suggest a person.",
-  comparisonNoMatch: "No strong genetic similarity among the files compared.",
-  comparisonIncomplete: "Some library files couldn’t be compared.",
-  comparisonMatch: "Strong genetic similarity",
-  comparisonAmbiguous: "More than one person has strong genetic similarity.",
+    files.length === 1
+      ? message("next.shell.thenReviewFixes.with", { file: files[0] })
+      : message("next.shell.thenReviewFixes.without", { count: files.length }),
+  foundFiles: (count: number) =>
+    plural({ one: "next.shell.foundFiles.one", other: "next.shell.foundFiles.other" }, count),
+  get changeSelection() {
+    return message("next.shell.changeSelection");
+  },
+  get reviewFiles() {
+    return message("next.shell.reviewFiles");
+  },
+  get selectFolderFiles() {
+    return message("next.shell.selectFolderFiles");
+  },
+  addSelected: (count: number, limit: number) => message("next.shell.addSelected", { count, limit }),
+  get whoseFile() {
+    return message("next.shell.whoseFile");
+  },
+  get comparePeople() {
+    return message("next.shell.comparePeople");
+  },
+  get cancelComparison() {
+    return message("next.shell.cancelComparison");
+  },
+  get comparisonPending() {
+    return message("next.shell.comparisonPending");
+  },
+  get comparisonCancelled() {
+    return message("next.shell.comparisonCancelled");
+  },
+  get comparisonFailed() {
+    return message("next.shell.comparisonFailed");
+  },
+  get comparisonHelp() {
+    return message("next.shell.comparisonHelp");
+  },
+  get comparisonLimitations() {
+    return message("next.shell.comparisonLimitations");
+  },
+  get comparisonUnsupported() {
+    return message("next.shell.comparisonUnsupported");
+  },
+  get comparisonSize() {
+    return message("next.shell.comparisonSize");
+  },
+  get comparisonPanel() {
+    return message("next.shell.comparisonPanel");
+  },
+  get comparisonTime() {
+    return message("next.shell.comparisonTime");
+  },
+  get comparisonInsufficient() {
+    return message("next.shell.comparisonInsufficient");
+  },
+  get comparisonNoMatch() {
+    return message("next.shell.comparisonNoMatch");
+  },
+  get comparisonIncomplete() {
+    return message("next.shell.comparisonIncomplete");
+  },
+  get comparisonMatch() {
+    return message("next.shell.comparisonMatch");
+  },
+  get comparisonAmbiguous() {
+    return message("next.shell.comparisonAmbiguous");
+  },
   comparisonEvidence: (score: string, sites: string, chromosomes: string, opposing: string) =>
-    `Similarity score ${score} · ${sites} shared sites across ${chromosomes} chromosomes · ${opposing} opposite genotypes`,
-  chooseSuggestedPerson: (name: string) => `Choose ${name}`,
-  choseSuggestedPerson: (name: string) => `${name} selected. Add the file to confirm.`,
-  newPerson: "New person…",
-  personName: "Name of the new person",
-  skipFile: "Skip this file",
-  addCount: (count: number) => (count === 1 ? "Add file" : `Add ${count} files`),
-  adding: "Adding files…",
+    message("next.shell.comparisonEvidence", { score, sites, chromosomes, opposing }),
+  chooseSuggestedPerson: (name: string) => message("next.shell.chooseSuggestedPerson", { name }),
+  choseSuggestedPerson: (name: string) => message("next.shell.choseSuggestedPerson", { name }),
+  get newPerson() {
+    return message("next.shell.newPerson");
+  },
+  get personName() {
+    return message("next.shell.personName");
+  },
+  get skipFile() {
+    return message("next.shell.skipFile");
+  },
+  addCount: (count: number) => plural({ one: "next.shell.addCount.one", other: "next.shell.addCount.other" }, count),
+  get adding() {
+    return message("next.shell.adding");
+  },
   addSummary: (added: number, pending: number, skipped: number) =>
-    `${added} added · ${pending} to add · ${skipped} skipped`,
-  addSameName: "Files with the same new-person name will go to one new person.",
-  addSaved: "Added.",
-  openPerson: "Open person",
-  openNamedPerson: (name: string) => `Open ${name}`,
-  addFailed: "Couldn’t add the file. Check that the file and person are still available, then try again.",
-  addUnlisted: "This file is unlisted. Restore it from the library before adding it.",
-  addFileChanged: "The genome file changed. Choose it again before adding it.",
-  addOutsideScope: "This file isn’t in an allowed folder. Choose it again or skip it.",
-  addReadOnly: "This library is read-only. Check its allowed folders and local server settings.",
-  addUncertain: "Couldn’t confirm whether this file was added. Check the library before trying again.",
-  addReviewRequired: "Refresh the library and review the remaining files before adding them.",
-  addRefreshFailed: "Couldn’t refresh the library. Files marked Added were saved.",
-  reviewIndex: "Review missing index…",
-  indexConfirm: "Create an index for this file?",
-  indexHelp: "This creates an index beside the file on this computer. It does not change or upload the genome file.",
-  indexRun: "Create index",
-  indexChecking: "Checking file…",
-  indexStartFailed: "Couldn’t start indexing. Check the file and its folder, then try again.",
-  indexWorkspaceBusy: "The workspace is busy. Wait for the current operation to finish, then try again.",
-  indexSubmitted: "Index job submitted.",
-  indexUncertain: "Couldn’t confirm the index job started.",
-  viewIndexJob: "View index job",
-  addIndexNeedsSort: "Index missing. Check the file’s sort order before indexing it.",
-  allowedFolders: "Allowed folders",
-  parentFolder: "Up one folder",
-  browsing: "Loading folder…",
-  browseFailed: "Couldn’t open this folder.",
-  noBrowseEntries: "No folders or supported genome files here.",
-  noBrowseRoots:
-    "No folders are enabled for browsing. Add a local folder to server_allowed_paths in config.toml, then restart WGS Extract.",
-  browseTruncated: "Only part of this folder could be listed.",
-  personNoFiles: "No listed files for this person.",
-  editPerson: "Rename, notes, remove",
-  name: "Name",
-  note: "Note",
-  done: "Done",
-  aboutTitle: "About WGS Extract",
-  aboutLicense: "MIT License",
-  aboutVersion: (version: string) => `Version ${version}`,
-  aboutSource: "Source code: github.com/WGSExtract/wgsextract-cli",
-  cancel: "Cancel",
-  saving: "Saving…",
-  actions: "Actions",
-  personEditHelp: "Removing a person unassigns their files. Genome files and results stay where they are.",
-  removePersonFlow: "Remove from library…",
-  removePersonTitle: "Remove this person from the library?",
-  removePerson: "Remove person",
-  removePersonHelp: (name: string) =>
-    `${name} will no longer appear in People. Their files will be unassigned. Genome files and results will not be deleted.`,
-  personSaved: "Saved",
-  personRemoved: "Removed from the library. The files were not touched.",
-  unlistFileFlow: "Unlist…",
-  unlistNamed: (name: string, location?: string) => (location ? `Unlist ${name} (${location})` : `Unlist ${name}`),
-  unlistFileTitle: "Unlist this file?",
-  unlistFile: "Unlist file",
-  unlistFileHelp: "The file will stay where it is. You can show it in the library again from Unlisted files.",
-  fileUnlisted: "File unlisted. The file was not touched.",
-  unlistedFiles: "Unlisted files",
-  restoreFileTitle: "Restore this file to the library?",
-  restoreFile: "Restore file",
-  restoreNamed: (name: string, location?: string) => (location ? `Restore ${name} (${location})` : `Restore ${name}`),
-  restoreFileHelp: "The file will appear in the library again. Nothing is copied or moved.",
-  fileRestored: "File restored to the library.",
-  undo: "Undo",
-  dismiss: "Dismiss",
-  libraryChanged: "The library changed. Refresh it and review the change before trying again.",
-  refreshLibrary: "Refresh library",
-  libraryEditFailed: "Couldn’t save the change. Check that the library is still available and try again.",
-  file: "File",
-  build: "Build",
-  referenceTerm: "reference",
-  referenceUnknown: "Not identified",
-  variantSourceHelp: "What a VCF can tell you",
-  depth: "Depth",
-  size: "Size",
-  state: "State",
-  ready: "Ready",
-  indexPresent: "Index present",
-  indexMissing: "Index missing",
-  coordinateSorted: "Coordinate sort declared",
-  notCoordinateSorted: "Not coordinate-sorted",
-  derivedFrom: (names: string) => `Derived from: ${names}`,
-  inFolder: (folder: string) => `In ${folder}/`,
-  personFolder: "Folder:",
-  derivedResults: (names: string) => `Results: ${names}`,
-  needsFix: "Needs attention",
-  beingMade: "Being made",
-  freeOn: (size: string, disk: string) => `${size} free on ${disk}`,
-  diskSpace: "Disk space",
-  diskBudget: (size: string) => `${size} budgeted for running jobs`,
-  diskBudgetUnknown: "Job disk estimate unavailable",
-  diskSomeEstimated: (size: string) => `${size} budgeted, with other estimates unavailable`,
-  diskEstimateStale: "Disk information may be out of date.",
-  counts: (people: number, files: number) =>
-    `${people} ${people === 1 ? "person" : "people"}, ${files} ${files === 1 ? "file" : "files"}.`,
-  progress: (name: string) => `Progress for ${name}`,
-  installed: "The local job server doesn’t provide a library yet.",
-  classic: "Open Classic",
-  classicSetting: "Use Classic at startup",
-  demoSettings: "The demo does not change your desktop settings.",
-  switchFailed: "Couldn’t save your interface choice. Try again.",
-  updateFailed: "Couldn’t check for updates. Check your network permissions in Classic Settings.",
+    message("next.shell.addSummary", { added, pending, skipped }),
+  get addSameName() {
+    return message("next.shell.addSameName");
+  },
+  get addSaved() {
+    return message("next.shell.addSaved");
+  },
+  get openPerson() {
+    return message("next.shell.openPerson");
+  },
+  openNamedPerson: (name: string) => message("next.shell.openNamedPerson", { name }),
+  get addFailed() {
+    return message("next.shell.addFailed");
+  },
+  get addUnlisted() {
+    return message("next.shell.addUnlisted");
+  },
+  get addFileChanged() {
+    return message("next.shell.addFileChanged");
+  },
+  get addOutsideScope() {
+    return message("next.shell.addOutsideScope");
+  },
+  get addReadOnly() {
+    return message("next.shell.addReadOnly");
+  },
+  get addUncertain() {
+    return message("next.shell.addUncertain");
+  },
+  get addReviewRequired() {
+    return message("next.shell.addReviewRequired");
+  },
+  get addRefreshFailed() {
+    return message("next.shell.addRefreshFailed");
+  },
+  get reviewIndex() {
+    return message("next.shell.reviewIndex");
+  },
+  get indexConfirm() {
+    return message("next.shell.indexConfirm");
+  },
+  get indexHelp() {
+    return message("next.shell.indexHelp");
+  },
+  get indexRun() {
+    return message("next.shell.indexRun");
+  },
+  get indexChecking() {
+    return message("next.shell.indexChecking");
+  },
+  get indexStartFailed() {
+    return message("next.shell.indexStartFailed");
+  },
+  get indexWorkspaceBusy() {
+    return message("next.shell.indexWorkspaceBusy");
+  },
+  get indexSubmitted() {
+    return message("next.shell.indexSubmitted");
+  },
+  get indexUncertain() {
+    return message("next.shell.indexUncertain");
+  },
+  get viewIndexJob() {
+    return message("next.shell.viewIndexJob");
+  },
+  get addIndexNeedsSort() {
+    return message("next.shell.addIndexNeedsSort");
+  },
+  get allowedFolders() {
+    return message("next.shell.allowedFolders");
+  },
+  get parentFolder() {
+    return message("next.shell.parentFolder");
+  },
+  get browsing() {
+    return message("next.shell.browsing");
+  },
+  get browseFailed() {
+    return message("next.shell.browseFailed");
+  },
+  get noBrowseEntries() {
+    return message("next.shell.noBrowseEntries");
+  },
+  get noBrowseRoots() {
+    return message("next.shell.noBrowseRoots");
+  },
+  get browseTruncated() {
+    return message("next.shell.browseTruncated");
+  },
+  get personNoFiles() {
+    return message("next.shell.personNoFiles");
+  },
+  get editPerson() {
+    return message("next.shell.editPerson");
+  },
+  get name() {
+    return message("next.shell.name");
+  },
+  get note() {
+    return message("next.shell.note");
+  },
+  get done() {
+    return message("next.shell.done");
+  },
+  get aboutTitle() {
+    return message("next.shell.aboutTitle");
+  },
+  get aboutLicense() {
+    return message("next.shell.aboutLicense");
+  },
+  aboutVersion: (version: string) => message("next.shell.aboutVersion", { version }),
+  get aboutSource() {
+    return message("next.shell.aboutSource");
+  },
+  get cancel() {
+    return message("next.shell.cancel");
+  },
+  get saving() {
+    return message("next.shell.saving");
+  },
+  get actions() {
+    return message("next.shell.actions");
+  },
+  get personEditHelp() {
+    return message("next.shell.personEditHelp");
+  },
+  get removePersonFlow() {
+    return message("next.shell.removePersonFlow");
+  },
+  get removePersonTitle() {
+    return message("next.shell.removePersonTitle");
+  },
+  get removePerson() {
+    return message("next.shell.removePerson");
+  },
+  removePersonHelp: (name: string) => message("next.shell.removePersonHelp", { name }),
+  get personSaved() {
+    return message("next.shell.personSaved");
+  },
+  get personRemoved() {
+    return message("next.shell.personRemoved");
+  },
+  get unlistFileFlow() {
+    return message("next.shell.unlistFileFlow");
+  },
+  unlistNamed: (name: string, location?: string) =>
+    location
+      ? message("next.shell.unlistNamed.with", { name, location })
+      : message("next.shell.unlistNamed.without", { name }),
+  get unlistFileTitle() {
+    return message("next.shell.unlistFileTitle");
+  },
+  get unlistFile() {
+    return message("next.shell.unlistFile");
+  },
+  get unlistFileHelp() {
+    return message("next.shell.unlistFileHelp");
+  },
+  get fileUnlisted() {
+    return message("next.shell.fileUnlisted");
+  },
+  get unlistedFiles() {
+    return message("next.shell.unlistedFiles");
+  },
+  get restoreFileTitle() {
+    return message("next.shell.restoreFileTitle");
+  },
+  get restoreFile() {
+    return message("next.shell.restoreFile");
+  },
+  restoreNamed: (name: string, location?: string) =>
+    location
+      ? message("next.shell.restoreNamed.with", { name, location })
+      : message("next.shell.restoreNamed.without", { name }),
+  get restoreFileHelp() {
+    return message("next.shell.restoreFileHelp");
+  },
+  get fileRestored() {
+    return message("next.shell.fileRestored");
+  },
+  get undo() {
+    return message("next.shell.undo");
+  },
+  get dismiss() {
+    return message("next.shell.dismiss");
+  },
+  get libraryChanged() {
+    return message("next.shell.libraryChanged");
+  },
+  get refreshLibrary() {
+    return message("next.shell.refreshLibrary");
+  },
+  get libraryEditFailed() {
+    return message("next.shell.libraryEditFailed");
+  },
+  get file() {
+    return message("next.shell.file");
+  },
+  get build() {
+    return message("next.shell.build");
+  },
+  get referenceTerm() {
+    return message("next.shell.referenceTerm");
+  },
+  get referenceUnknown() {
+    return message("next.shell.referenceUnknown");
+  },
+  get variantSourceHelp() {
+    return message("next.shell.variantSourceHelp");
+  },
+  get depth() {
+    return message("next.shell.depth");
+  },
+  get size() {
+    return message("next.shell.size");
+  },
+  get state() {
+    return message("next.shell.state");
+  },
+  get ready() {
+    return message("next.shell.ready");
+  },
+  get indexPresent() {
+    return message("next.shell.indexPresent");
+  },
+  get indexMissing() {
+    return message("next.shell.indexMissing");
+  },
+  get coordinateSorted() {
+    return message("next.shell.coordinateSorted");
+  },
+  get notCoordinateSorted() {
+    return message("next.shell.notCoordinateSorted");
+  },
+  derivedFrom: (names: string) => message("next.shell.derivedFrom", { names }),
+  inFolder: (folder: string) => message("next.shell.inFolder", { folder }),
+  get personFolder() {
+    return message("next.shell.personFolder");
+  },
+  derivedResults: (names: string) => message("next.shell.derivedResults", { names }),
+  get needsFix() {
+    return message("next.shell.needsFix");
+  },
+  get beingMade() {
+    return message("next.shell.beingMade");
+  },
+  freeOn: (size: string, disk: string) => message("next.shell.freeOn", { size, disk }),
+  get diskSpace() {
+    return message("next.shell.diskSpace");
+  },
+  diskBudget: (size: string) => message("next.shell.diskBudget", { size }),
+  get diskBudgetUnknown() {
+    return message("next.shell.diskBudgetUnknown");
+  },
+  diskSomeEstimated: (size: string) => message("next.shell.diskSomeEstimated", { size }),
+  get diskEstimateStale() {
+    return message("next.shell.diskEstimateStale");
+  },
+  counts: (count: number, files: number) =>
+    message("next.shell.libraryCounts", {
+      people: plural({ one: "next.shell.peopleCount.one", other: "next.shell.peopleCount.other" }, count),
+      files: text.fileCount(files),
+    }),
+  progress: (name: string) => message("next.shell.progress", { name }),
+  get installed() {
+    return message("next.shell.installed");
+  },
+  get classic() {
+    return message("next.shell.classic");
+  },
+  get classicSetting() {
+    return message("next.shell.classicSetting");
+  },
+  get demoSettings() {
+    return message("next.shell.demoSettings");
+  },
+  get switchFailed() {
+    return message("next.shell.switchFailed");
+  },
+  get updateFailed() {
+    return message("next.shell.updateFailed");
+  },
 };

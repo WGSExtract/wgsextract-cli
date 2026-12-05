@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { formatNumber, message } from "../locale.ts";
   import StateNotice from "../components/StateNotice.svelte";
   import type { GenomeFile } from "../library.ts";
   import { repairTarget } from "../tools/context.ts";
@@ -37,17 +38,17 @@
     <dl>
       {#if typeof calls === "number" && numberReported(calls)}
         <div>
-          <dt>Autosomal markers called</dt>
-          <dd>{calls.toLocaleString()}</dd>
+          <dt>{message("next.ui.jobs.resultOutcome.autosomal-markers-called")}</dt>
+          <dd>{formatNumber(calls)}</dd>
         </div>
       {:else}
         <div>
-          <dt>Status</dt>
+          <dt>{message("next.ui.jobs.resultOutcome.status")}</dt>
           <dd>{statusLabel[job.status]}</dd>
         </div>
       {/if}
       {#if numberReported(elapsed)}<div>
-          <dt>Took</dt>
+          <dt>{message("next.ui.jobs.resultOutcome.took")}</dt>
           <dd>{duration(elapsed)}</dd>
         </div>{/if}
       {#if job.finished}<div>
@@ -56,7 +57,7 @@
         </div>{/if}
     </dl>
     {#if sourceName}
-      <p>Made from <samp>{sourceName}</samp>{sourceDetails}.</p>
+      <p>{message("next.ui.jobs.resultOutcome.made-from")} <samp>{sourceName}</samp>{sourceDetails}.</p>
     {/if}
   </div>
 </section>

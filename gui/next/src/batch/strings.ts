@@ -1,62 +1,153 @@
+import { message } from "../locale.ts";
 // Preview catalog. See ARCHITECTURE.md for the translation handoff.
 export const batchText = {
-  open: "Run for several people…",
-  analysis: "Analysis",
-  choose: "Choose an analysis",
-  people: "Choose people",
-  bestFile: "One compatible Library file per person, using the standard settings.",
-  review: "Review batch",
-  checking: "Checking inputs and saved results…",
-  confirm: (title: string) => `Review batch: ${title}`,
-  explanation: "Each person gets a separate job and result. Your files stay on this computer.",
-  ancestry: "Ancestry proportions",
-  mt: "mtDNA haplogroup",
-  y: "Y haplogroup",
-  coverage: "Quick coverage estimate",
-  fileInfo: "File info & reference",
-  kits: "DNA-test files",
-  mtData: "Uses the local Haplogrep tree. Install a missing tree before running this batch.",
-  yData: "Uses local Yleaf tree and marker data. Install missing data before running this batch.",
-  kitData: "Makes CombinedKit and MyHeritage v2 files locally. Any required liftOver chains must already be installed.",
-  noFiles: "No files in the Library.",
-  noCompatible: "No compatible file for this analysis.",
-  needsIndex: "Create an index for this person’s BAM or CRAM first.",
-  yFemale: "Y haplogroup is not available for a person recorded as female.",
-  yUnknown: "Sex is unknown. The job may not have enough Y-DNA to report a haplogroup.",
-  checkFailed: "Couldn’t check this file. Review its inputs in All tools and try again.",
-  operationUnavailable: "This analysis is not available in the local CLI.",
-  savedUnavailable: "Some saved results couldn’t be verified and won’t be skipped.",
-  current: "A current result already exists for this file and settings.",
-  pending: "An earlier job for this source is still being checked. See Batch results.",
-  skipped: (count: number) => `Skipped · ${count} with current results`,
-  runAgain: "Run again anyway",
-  viewResult: "View result",
-  download: (parts: string) =>
-    `Allow this batch to download public reference data only: ${parts}. No sample data is sent.`,
-  downloadPart: (files: string, origins: string) => `${files} from ${origins}`,
-  missingData: "Required public reference data could not be approved. Review Reference data and Network settings.",
-  offlineData: (description: string) => `Network settings block this public download: ${description}.`,
-  downloadFailed: "The public reference download did not finish. Check Jobs and review the batch again.",
-  downloadChanged: "The public reference download changed or the approval expired. Review the batch again.",
-  sourceChanged: "The Library source changed. Review the current file before running this analysis.",
-  waitingForQuery: "An earlier job couldn’t be confirmed. Review the batch again after it finishes.",
-  localTime: "Work-time ranges added together (not time to finish)",
-  localOutput: "Output space",
-  localTemp: "Temporary space (sum, not peak use)",
-  unknown: (count: number) => `${count} unknown`,
-  total: (known: string, unknown: string) => `${known} + ${unknown}`,
-  noneEligible: "No selected jobs can start. See the reasons below.",
-  cancelCheck: "Cancel checks",
-  cancelRemaining: "Cancel remaining",
-  batchBusy: "A batch is running. Finish or cancel it before starting another.",
-  stopping: "Cancelling remaining work…",
-  cancelled: "Cancelled",
-  cancelFailed: "Couldn’t confirm all stops. Check Jobs before starting another batch.",
-  batchUnavailable:
-    "This CLI does not support queuing these analyses together. Update the CLI before starting the batch.",
-  sizeUnknown: "size unknown",
-  unknownSizeCount: (count: number) => `size unknown for ${count}`,
-  atLeast: (time: string) => `At least ${time}`,
-  upTo: (time: string) => `Up to ${time}`,
-  timeRange: (low: string, high: string) => `${low}–${high}`,
+  get open() {
+    return message("next.batch.open");
+  },
+  get analysis() {
+    return message("next.batch.analysis");
+  },
+  get choose() {
+    return message("next.batch.choose");
+  },
+  get people() {
+    return message("next.batch.people");
+  },
+  get bestFile() {
+    return message("next.batch.bestFile");
+  },
+  get review() {
+    return message("next.batch.review");
+  },
+  get checking() {
+    return message("next.batch.checking");
+  },
+  confirm: (title: string) => message("next.batch.confirm", { title }),
+  get explanation() {
+    return message("next.batch.explanation");
+  },
+  get ancestry() {
+    return message("next.batch.ancestry");
+  },
+  get mt() {
+    return message("next.batch.mt");
+  },
+  get y() {
+    return message("next.batch.y");
+  },
+  get coverage() {
+    return message("next.batch.coverage");
+  },
+  get fileInfo() {
+    return message("next.batch.fileInfo");
+  },
+  get kits() {
+    return message("next.batch.kits");
+  },
+  get mtData() {
+    return message("next.batch.mtData");
+  },
+  get yData() {
+    return message("next.batch.yData");
+  },
+  get kitData() {
+    return message("next.batch.kitData");
+  },
+  get noFiles() {
+    return message("next.batch.noFiles");
+  },
+  get noCompatible() {
+    return message("next.batch.noCompatible");
+  },
+  get needsIndex() {
+    return message("next.batch.needsIndex");
+  },
+  get yFemale() {
+    return message("next.batch.yFemale");
+  },
+  get yUnknown() {
+    return message("next.batch.yUnknown");
+  },
+  get checkFailed() {
+    return message("next.batch.checkFailed");
+  },
+  get operationUnavailable() {
+    return message("next.batch.operationUnavailable");
+  },
+  get savedUnavailable() {
+    return message("next.batch.savedUnavailable");
+  },
+  get current() {
+    return message("next.batch.current");
+  },
+  get pending() {
+    return message("next.batch.pending");
+  },
+  skipped: (count: number) => message("next.batch.skipped", { count }),
+  get runAgain() {
+    return message("next.batch.runAgain");
+  },
+  get viewResult() {
+    return message("next.batch.viewResult");
+  },
+  download: (parts: string) => message("next.batch.download", { parts }),
+  downloadPart: (files: string, origins: string) => message("next.batch.downloadPart", { files, origins }),
+  get missingData() {
+    return message("next.batch.missingData");
+  },
+  offlineData: (description: string) => message("next.batch.offlineData", { description }),
+  get downloadFailed() {
+    return message("next.batch.downloadFailed");
+  },
+  get downloadChanged() {
+    return message("next.batch.downloadChanged");
+  },
+  get sourceChanged() {
+    return message("next.batch.sourceChanged");
+  },
+  get waitingForQuery() {
+    return message("next.batch.waitingForQuery");
+  },
+  get localTime() {
+    return message("next.batch.localTime");
+  },
+  get localOutput() {
+    return message("next.batch.localOutput");
+  },
+  get localTemp() {
+    return message("next.batch.localTemp");
+  },
+  unknown: (count: number) => message("next.batch.unknown", { count }),
+  total: (known: string, unknown: string) => message("next.batch.total", { known, unknown }),
+  get noneEligible() {
+    return message("next.batch.noneEligible");
+  },
+  get cancelCheck() {
+    return message("next.batch.cancelCheck");
+  },
+  get cancelRemaining() {
+    return message("next.batch.cancelRemaining");
+  },
+  get batchBusy() {
+    return message("next.batch.batchBusy");
+  },
+  get stopping() {
+    return message("next.batch.stopping");
+  },
+  get cancelled() {
+    return message("next.batch.cancelled");
+  },
+  get cancelFailed() {
+    return message("next.batch.cancelFailed");
+  },
+  get batchUnavailable() {
+    return message("next.batch.batchUnavailable");
+  },
+  get sizeUnknown() {
+    return message("next.batch.sizeUnknown");
+  },
+  unknownSizeCount: (count: number) => message("next.batch.unknownSizeCount", { count }),
+  atLeast: (time: string) => message("next.batch.atLeast", { time }),
+  upTo: (time: string) => message("next.batch.upTo", { time }),
+  timeRange: (low: string, high: string) => message("next.batch.timeRange", { low, high }),
 };

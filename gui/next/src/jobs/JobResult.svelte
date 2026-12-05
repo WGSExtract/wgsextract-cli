@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { message } from "../locale.ts";
   import YHaplogroup from "../components/YHaplogroup.svelte";
   import { historicYResultNotice, yResultForceNote } from "../sample-sex.ts";
   import { tick } from "svelte";
@@ -183,8 +184,8 @@
         {#if job}
           {#if exportRun && job.status === "succeeded" && kitCount}
             <p>
-              {kitCount === 1 ? "One DNA-test file saved locally." : `${kitCount} DNA-test files saved locally.`} See below
-              which format each file uses and where it can be used.
+              {kitCount === 1 ? "One DNA-test file saved locally." : `${kitCount} DNA-test files saved locally.`}
+              {message("next.ui.jobs.jobResult.see-below-which-format-each-file")}
             </p>
           {:else}
             <p>{statusLabel[job.status]}{job.finished ? ` · ${time(job.finished, true)}` : ""}</p>
@@ -194,7 +195,9 @@
     </header>
     {#if error === "missing"}
       <StateEmpty title={text.resultMissing}>
-        {#snippet actions()}<a class="job-button" href="#jobs">Open Jobs</a>{/snippet}
+        {#snippet actions()}<a class="job-button" href="#jobs">
+            {message("next.ui.jobs.jobResult.open-jobs")}
+          </a>{/snippet}
       </StateEmpty>
     {:else if error}
       <StateNotice kind="failed" title={text.resultError} announce="status">
@@ -203,15 +206,15 @@
           </button>{/snippet}
       </StateNotice>
     {:else if !job}
-      <StateLoading label="Loading result…" />
+      <StateLoading label={message("next.ui.jobs.jobResult.loading-result")} />
     {:else}
       {#if active(job)}
-        <StateNotice kind="info" title="Results appear here when the job finishes." />
+        <StateNotice kind="info" title={message("next.ui.jobs.jobResult.results-appear-here-when-the-job")} />
       {:else if job.result}
         {#if job.status === "succeeded" && job.op === "lineage/y-haplogroup" && typeof job.result.metrics?.haplogroup === "string"}
           {@const historic = historicYResultNotice(job, person, sourceFile)}
-          <section class="job-section" aria-label="Saved Y haplogroup">
-            <h2>Saved Y haplogroup</h2>
+          <section class="job-section" aria-label={message("next.ui.jobs.jobResult.saved-y-haplogroup")}>
+            <h2>{message("next.ui.jobs.jobResult.saved-y-haplogroup")}</h2>
             {#if historic}<p>{historic}</p>{/if}
             <YHaplogroup
               value={job.result.metrics.haplogroup}
@@ -221,7 +224,9 @@
             />
           </section>
         {/if}
-        {#if savedReader}<p><a class="job-button" href={savedReader}>Open saved tool result</a></p>{/if}
+        {#if savedReader}<p>
+            <a class="job-button" href={savedReader}>{message("next.ui.jobs.jobResult.open-saved-tool-result")}</a>
+          </p>{/if}
         <ResultFiles {job} {api} {demo} {openViewer} bind:source />
         {#if openViewer && job.status === "succeeded"}
           <ResultFindingTracks {job} open={openViewer} />
@@ -243,14 +248,14 @@
         <p class="job-muted">{text.unavailableResult}</p>
       {/if}
       {#if !active(job)}<ResultOutcome {job} sourceName={source?.name} {sourceFile} />{/if}
-      <section class="job-section result-details" aria-label="Details">
+      <section class="job-section result-details" aria-label={message("next.ui.jobs.jobResult.details")}>
         {#if copySummary}<p>{copySummary}</p>{/if}
         {#if active(job) && progress?.stage === "working_copy" && !progress.working_copy && workingCopyLabels}
           <p role="status">{workingCopyLabels.copying}</p>
         {/if}
         {#if store.steps(job).length && !active(job)}
           <details class="job-log">
-            <summary>Reported steps</summary>
+            <summary>{message("next.ui.jobs.jobResult.reported-steps")}</summary>
             <StepTimeline steps={store.steps(job)} title={resultTitle(job, person)} />
           </details>
         {/if}
@@ -286,8 +291,14 @@
           {/if}
         </div>
         {#if reuseFailed}
-          <StateNotice kind="failed" title="Couldn’t reuse the saved input." announce="alert">
-            {#snippet actions()}<a class="job-button" href="#dna-test">Choose an input</a>{/snippet}
+          <StateNotice
+            kind="failed"
+            title={message("next.ui.jobs.jobResult.couldn-t-reuse-the-saved-input")}
+            announce="alert"
+          >
+            {#snippet actions()}<a class="job-button" href="#dna-test">
+                {message("next.ui.jobs.jobResult.choose-an-input")}
+              </a>{/snippet}
           </StateNotice>
         {/if}
         {#if rerunState === "sending"}<p role="status">{text.rerunSending}</p>
@@ -302,7 +313,9 @@
             </div>
           {:else}<p role="status">{text.rerunWaiting}</p>{/if}
         {:else if alternatePending}<p role="status">
-            Check the alternate output attempt in <a href="#jobs">Jobs</a> before running again.
+            {message("next.ui.jobs.jobResult.check-the-alternate-output-attempt-in")}
+            <a href="#jobs">{message("next.ui.jobs.jobResult.jobs")}</a>
+            {message("next.ui.jobs.jobResult.before-running-again")}
           </p>
         {:else if rerunError}
           <StateNotice kind="failed" title={rerunError} announce="alert">

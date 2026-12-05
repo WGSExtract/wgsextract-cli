@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { message } from "../locale.ts";
   import { untrack, type Snippet } from "svelte";
   import { SvelteMap } from "svelte/reactivity";
   import { jobHref } from "../jobs/format.ts";
@@ -65,7 +66,13 @@
     expanded = event.currentTarget.open;
   }}
 >
-  <summary>Batch results · {succeeded} of {outcomes.length} finished</summary>
+  <summary>
+    {message("next.ui.batch.batchOutcomes.batch-results")}
+    {succeeded}
+    {message("next.ui.batch.batchOutcomes.of")}
+    {outcomes.length}
+    {message("next.ui.batch.batchOutcomes.finished")}
+  </summary>
   <ul>
     {#each outcomes as outcome (outcome.item.id)}
       {@const report = outcome.jobId ? reports.get(outcome.jobId) : undefined}

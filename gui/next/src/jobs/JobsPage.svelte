@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { message as uiText } from "../locale.ts";
   import { tick } from "svelte";
   import { SvelteSet } from "svelte/reactivity";
   import { ChevronRight } from "@lucide/svelte";
@@ -164,7 +165,11 @@
   <header class="heading">
     <div>
       <h1>{text.jobs}</h1>
-      <p>{text.intro} Use <strong>{text.stop}</strong> and confirm if you want it to stop.</p>
+      <p>
+        {text.intro}
+        {uiText("next.ui.jobs.jobsPage.use")} <strong>{text.stop}</strong>
+        {uiText("next.ui.jobs.jobsPage.and-confirm-if-you-want-it")}
+      </p>
     </div>
   </header>
   {#if store.loading}
@@ -180,7 +185,7 @@
         {#snippet description()}
           {#if store.updated}{text.staleAt(time(store.updated))}{/if}
           {#if reconnecting}
-            Reconnecting…{/if}
+            {uiText("next.ui.jobs.jobsPage.reconnecting")}{/if}
         {/snippet}
         {#snippet actions()}
           <button type="button" class="job-button" disabled={reconnecting} onclick={reconnect}>{text.retry}</button>
@@ -245,7 +250,9 @@
                       <p class="job-muted history-diagnostic">{job.error.message}</p>
                     {/if}
                   </div>
-                  {#if retry}<a class="job-button" href={jobHref(retry)}>View new job</a>{/if}
+                  {#if retry}<a class="job-button" href={jobHref(retry)}>
+                      {uiText("next.ui.jobs.jobsPage.view-new-job")}
+                    </a>{/if}
                   {#if job.finished}<time class="job-muted" datetime={job.finished}>
                       {time(job.finished, true)}
                     </time>{/if}
@@ -266,7 +273,7 @@
                         else openedRecovery.delete(job.id);
                       }}
                     >
-                      <summary>Recovery options</summary>
+                      <summary>{uiText("next.ui.jobs.jobsPage.recovery-options")}</summary>
                       {#if openedRecovery.has(job.id)}{@render workCard(job)}{/if}
                     </details>
                   {/if}

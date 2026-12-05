@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { formatList } from "./locale.ts";
   import { onMount, tick, untrack } from "svelte";
   import { Plus, Upload } from "@lucide/svelte";
   import AddFilePicker from "./AddFilePicker.svelte";
@@ -104,9 +105,7 @@
   ]);
   const newPeople = $derived(new Set(wanted.filter(({ personId }) => !personId).map(({ name }) => name.trim())).size);
   const targetSummary = $derived(
-    new Intl.ListFormat(undefined, { type: "conjunction" }).format(
-      newPeople ? [...destinations, text.newPeopleCount(newPeople)] : destinations
-    )
+    formatList(newPeople ? [...destinations, text.newPeopleCount(newPeople)] : destinations, { type: "conjunction" })
   );
   const fixes = $derived(
     wanted.flatMap(({ file, personId }) => {

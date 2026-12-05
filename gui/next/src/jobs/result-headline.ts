@@ -1,19 +1,17 @@
 import { ancestryRows } from "../guided/ancestry.ts";
+import { formatNumber, message, plural } from "../locale.ts";
 import { text } from "../strings.ts";
 import { yHaplogroupDisplay, yMarkerEvidence } from "../y-result.ts";
 import { percent } from "./format.ts";
 
 type HeadlineJob = { op: string; result?: { metrics?: Record<string, unknown> } | null };
-const depthFormat = new Intl.NumberFormat(undefined, { maximumFractionDigits: 2 });
-const countFormat = new Intl.NumberFormat();
-
 export function resultHeadline(job?: HeadlineJob) {
   const metrics = job?.result?.metrics;
   if (!metrics) return;
   if (job?.op === "info/coverage-sample" || job?.op === "info/calculate-coverage") {
     const depth = metrics.ard_mapped ?? metrics.mean_depth;
     if (typeof depth === "number" && Number.isFinite(depth) && depth >= 0)
-      return `${depthFormat.format(depth)}× mean depth`;
+      return message("next.jobs.headline.depth", { depth: formatNumber(depth, { maximumFractionDigits: 2 }) });
   }
   if (job?.op === "qc/relate") {
     const { samples, pairs } = metrics;
@@ -25,7 +23,10 @@ export function resultHeadline(job?: HeadlineJob) {
       Number.isSafeInteger(pairs) &&
       pairs >= 0
     ) {
-      return `${countFormat.format(samples)} ${samples === 1 ? "sample" : "samples"}, ${countFormat.format(pairs)} ${pairs === 1 ? "pair" : "pairs"} compared`;
+      return message("next.jobs.headline.relatedness", {
+        samples: plural({ one: "next.jobs.headline.samples.one", other: "next.jobs.headline.samples.other" }, samples),
+        pairs: plural({ one: "next.jobs.headline.pairs.one", other: "next.jobs.headline.pairs.other" }, pairs),
+      });
     }
   }
   if (job?.op === "lineage/mt-haplogroup" || job?.op === "lineage/y-haplogroup") {
@@ -33,14 +34,18 @@ export function resultHeadline(job?: HeadlineJob) {
     if (haplogroup && job.op === "lineage/y-haplogroup") {
       const call = yHaplogroupDisplay(haplogroup);
       const { few } = yMarkerEvidence(metrics);
-      return [`Y haplogroup: ${call.label}`, call.basal && text.yBasalCall, few && text.yFewMarkers]
+      return [
+        message("next.jobs.headline.y", { haplogroup: call.label }),
+        call.basal && text.yBasalCall,
+        few && text.yFewMarkers,
+      ]
         .filter(Boolean)
         .join(" · ");
     }
-    if (haplogroup) return `mtDNA haplogroup: ${haplogroup}`;
+    if (haplogroup) return message("next.jobs.headline.mt", { haplogroup });
   }
   if (job?.op === "qc/ancestry") {
     const [top] = ancestryRows(metrics, 7);
-    if (top) return `Top component: ${top.label} (${percent(top.share)})`;
+    if (top) return message("next.jobs.headline.ancestry", { label: top.label, share: percent(top.share) });
   }
 }

@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { message } from "../locale.ts";
   import { onMount } from "svelte";
   import { text } from "../strings.ts";
   import { batchText as t } from "./strings.ts";
@@ -54,7 +55,11 @@
     {#if !quick.length && plan.skippedLabel}<p>{t.noneEligible}</p>{/if}
     {#if decisions.length}
       <details open={!!plan.skippedLabel}>
-        <summary>{decisions.length} {decisions.length === 1 ? "needs" : "need"} a decision</summary>
+        <summary>
+          {decisions.length}
+          {decisions.length === 1 ? "needs" : "need"}
+          {message("next.ui.batch.batchSheet.a-decision")}
+        </summary>
         {@render groups(decisions)}
       </details>
     {/if}
@@ -91,7 +96,8 @@
         close();
       }}
     >
-      Start {quick.length}
+      {message("next.ui.batch.batchSheet.start")}
+      {quick.length}
       {quick.length === 1 ? "job" : "jobs"}
     </button>
   </footer>

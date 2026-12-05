@@ -28,14 +28,17 @@ export function yHaplogroupDisplay(value: string) {
   const complete = exclusions?.length && exclusions.every((branch) => branch && !/…|\.{3}/.test(branch));
   const basal = /^(?:BT|CT|A)\*?$/i.test(match?.[1] ?? value.trim());
   return {
-    label: match && complete && value.length > 56 ? `${match[1]} (excluding ${exclusions.length} subclades)` : value,
+    label:
+      match && complete && value.length > 56
+        ? plural({ one: "next.shell.yExclusions.one", other: "next.shell.yExclusions.other" }, exclusions.length, {
+            haplogroup: match[1],
+          })
+        : value,
     exclusions: match && complete && value.length > 56 ? exclusions : undefined,
     basal,
   };
 }
 
-const countFormat = new Intl.NumberFormat();
-const scoreFormat = new Intl.NumberFormat(undefined, { maximumSignificantDigits: 17 });
 const asCount = (value: unknown) =>
   typeof value === "number" && Number.isSafeInteger(value) && value >= 0 ? value : undefined;
 
@@ -49,17 +52,17 @@ export function yMarkerEvidence(metrics?: Record<string, unknown>) {
   if (pathDerived !== undefined) {
     const support = text.yPathDerived(
       pathDerived,
-      countFormat.format(pathDerived),
-      pathAncestral === undefined ? undefined : countFormat.format(pathAncestral)
+      formatNumber(pathDerived),
+      pathAncestral === undefined ? undefined : formatNumber(pathAncestral)
     );
     summary =
-      terminalDerived === undefined ? `${support}.` : text.yPathAndBranch(support, countFormat.format(terminalDerived));
+      terminalDerived === undefined ? `${support}.` : text.yPathAndBranch(support, formatNumber(terminalDerived));
   } else {
     summary = [
-      pathAncestral === undefined ? undefined : text.yPathAncestral(countFormat.format(pathAncestral)),
+      pathAncestral === undefined ? undefined : text.yPathAncestral(formatNumber(pathAncestral)),
       terminalDerived === undefined
         ? undefined
-        : text.yFinalBranchDerived(terminalDerived, countFormat.format(terminalDerived)),
+        : text.yFinalBranchDerived(terminalDerived, formatNumber(terminalDerived)),
     ]
       .filter(Boolean)
       .join(" ");
@@ -68,7 +71,7 @@ export function yMarkerEvidence(metrics?: Record<string, unknown>) {
   return {
     summary,
     terminalAncestral:
-      terminalAncestral === undefined ? undefined : text.yFinalBranchAncestral(countFormat.format(terminalAncestral)),
+      terminalAncestral === undefined ? undefined : text.yFinalBranchAncestral(formatNumber(terminalAncestral)),
     few: pathDerived !== undefined && pathDerived < 20,
     conflict:
       pathDerived !== undefined &&
@@ -86,7 +89,8 @@ export function yQcDetails(metrics?: Record<string, unknown>) {
   ] as const;
   return scores.flatMap(([score, label]) =>
     typeof score === "number" && Number.isFinite(score) && score >= 0 && score <= 1
-      ? [label(scoreFormat.format(score))]
+      ? [label(formatNumber(score, { maximumSignificantDigits: 17 }))]
       : []
   );
 }
+import { formatNumber, plural } from "./locale.ts";

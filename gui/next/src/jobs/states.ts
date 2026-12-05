@@ -1,6 +1,12 @@
+import { message } from "../locale.ts";
 export const statesText = {
-  title: "Empty, loading and error states",
-  link: "Review states",
-  intro:
-    "Examples of empty, loading and error states. Inline notices explain what went wrong, what it affects and what you can do next, without interrupting with pop-ups.",
+  get title() {
+    return message("next.states.title");
+  },
+  get link() {
+    return message("next.states.link");
+  },
+  get intro() {
+    return message("next.states.intro");
+  },
 };

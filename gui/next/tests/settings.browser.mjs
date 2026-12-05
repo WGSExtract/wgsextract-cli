@@ -59,6 +59,17 @@ test("the German interface language applies live at 1024px and shares Classic's 
   assert.equal(await page.locator("html").getAttribute("lang"), "de");
   assert.equal(await page.getByRole("heading", { name: "Settings", exact: true }).count(), 0);
   await assertMainFits(page);
+
+  await page.getByRole("link", { name: "Bibliothek", exact: true }).click();
+  await page.getByRole("heading", { name: "Bibliothek", exact: true }).waitFor();
+  assert.equal(await page.getByRole("heading", { name: "Library", exact: true }).count(), 0);
+  await assertMainFits(page);
+  await page.getByRole("link", { name: "Aufträge", exact: true }).click();
+  await page.getByRole("heading", { name: "Aufträge", exact: true }).waitFor();
+  await page.getByText("Das Schließen eines Protokolls stoppt den Auftrag nicht.").waitFor();
+  assert.equal(await page.getByText("Closing a log doesn’t stop its job.").count(), 0);
+  await assertMainFits(page);
+  await page.getByRole("link", { name: "Einstellungen", exact: true }).click();
   await page.reload();
   const germanPicker = page.getByRole("combobox", { name: "Sprache" });
   assert.equal(await germanPicker.inputValue(), "de");

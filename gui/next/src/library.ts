@@ -241,9 +241,10 @@ export function volumeName(label: string) {
 
 export function diskSize(gb: number) {
   const [size, unit] = gb >= 1000 ? [gb / 1000, "TB"] : gb >= 1 ? [gb, "GB"] : [gb * 1000, "MB"];
-  return new Intl.NumberFormat(undefined, {
+  return formatNumber(size, {
     style: "unit",
     unit: { TB: "terabyte", GB: "gigabyte", MB: "megabyte" }[unit],
     maximumFractionDigits: 1,
-  }).format(size);
+  });
 }
+import { formatNumber } from "./locale.ts";
