@@ -342,7 +342,7 @@ class JobHistory:
             newest = max(
                 (
                     item
-                    for item in (saved.get(source), unpublished.get(source))
+                    for item in (unpublished.get(source), saved.get(source))
                     if item is not None
                 ),
                 key=lambda item: item[0],

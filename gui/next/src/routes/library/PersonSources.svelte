@@ -11,6 +11,7 @@
   import TermLink from "../learn/TermLink.svelte";
   import FileActions from "./FileActions.svelte";
   import CompressedCopy from "./CompressedCopy.svelte";
+  import PersonQuality from "./PersonQuality.svelte";
   import {
     buildReference,
     copyIds,
@@ -87,32 +88,38 @@
       {#if openViewer && !building && viewerFormat(file.name)}
         <div class="source-view"><ViewerButton entry={libraryViewerEntry(file, person.name)} open={openViewer} /></div>
       {/if}
-      <dl class="facts">
-        <div>
-          <dt>{text.kind}</dt>
-          <dd>{file.kit ?? fileKind(file.tag)}</dd>
-        </div>
-        {#if file.depth != null}<div>
-            <dt>{text.depth}</dt>
-            <dd>{fileDepth(file)}</dd>
-          </div>{/if}
-        {#if file.tag === "VCF" || file.tag === "gVCF"}
+      {#if alignment}
+        <PersonQuality {file} {person} />
+      {:else}
+        <dl class="facts">
           <div>
-            <dt>{text.caller}</dt>
-            <dd>{file.caller ?? text.referenceUnknown}</dd>
+            <dt>{text.kind}</dt>
+            <dd>{file.kit ?? fileKind(file.tag)}</dd>
           </div>
-        {/if}
-        {#if alignment || buildReference(file)}
+          {#if fileDepth(file) !== undefined}
+            <div>
+              <dt>{text.depth}</dt>
+              <dd>{fileDepth(file)}</dd>
+            </div>
+          {/if}
+          {#if file.tag === "VCF" || file.tag === "gVCF"}
+            <div>
+              <dt>{text.caller}</dt>
+              <dd>{file.caller ?? text.referenceUnknown}</dd>
+            </div>
+          {/if}
+          {#if buildReference(file)}
+            <div>
+              <dt>{text.build} · <TermLink term="reference">{text.referenceTerm}</TermLink></dt>
+              <dd>{buildReference(file) || text.referenceUnknown}</dd>
+            </div>
+          {/if}
           <div>
-            <dt>{text.build} · <TermLink term="reference">{text.referenceTerm}</TermLink></dt>
-            <dd>{buildReference(file) || text.referenceUnknown}</dd>
+            <dt>{text.size}</dt>
+            <dd>{bytes(group.files.reduce((sum, member) => sum + member.size_gb, 0) * 1e9)}</dd>
           </div>
-        {/if}
-        <div>
-          <dt>{text.size}</dt>
-          <dd>{bytes(group.files.reduce((sum, member) => sum + member.size_gb, 0) * 1e9)}</dd>
-        </div>
-      </dl>
+        </dl>
+      {/if}
       {#if preferred?.id === file.id}<p>
           {message("next.ui.routes.personSources.this-verified-realignment-is-the-suggested")}
         </p>{/if}

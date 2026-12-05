@@ -1,5 +1,6 @@
 <script lang="ts">
   import { untrack } from "svelte";
+  import { message } from "../locale.ts";
   import { watchJob, type Person } from "../library.ts";
   import { fileIssue } from "../routes/library/model.ts";
   import SourceField from "./SourceField.svelte";
@@ -185,6 +186,7 @@
       hint="Absolute path to a BAM, CRAM or VCF"
       manualHref="#dna-test"
     />
+    <p class="source-caveat">{message("next.coverage.markerCaveat")}</p>
   </section>
 
   <details class="guided-more">
@@ -215,6 +217,14 @@
           </label>
         {/each}
       </div>
+
+      <style>
+        .source-caveat {
+          margin-block: 6px 0;
+          color: var(--c-text-2);
+          font-size: 13px;
+        }
+      </style>
       <p class="guided-note">
         Each format has its own marker list. This export does not validate whether a service will accept the file.
       </p>

@@ -328,6 +328,7 @@ def coverage_outcome(job: Job, resolve: PathResolver) -> CoverageOutcome:
         if (
             len(candidates) == 1
             and candidates[0].get("kind") == "tsv"
+            and _data(candidates[0].get("artifact")).get("retained") is not False
             and (bands := _read_bands(candidates[0], resolve, summary.get("region")))
             is not None
         ):

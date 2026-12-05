@@ -207,5 +207,6 @@ test("#2110: shared outcome headlines report measured values and leave absent re
     "Top component: b (64%)"
   );
   assert.equal(headline("info/coverage-sample", { ard_mapped: 27.1 }), "27.1× mean depth");
+  assert.equal(headline("info/calculate-coverage", { ard_mapped: 0.0083 }), "<0.1× mean depth");
   assert.equal(headline("lineage/y-haplogroup", {}), undefined);
 });

@@ -47,7 +47,7 @@ export async function serveNextJobs(
     const download = nextFullLog.exec(url.pathname);
     const attachment = download ? `${download[1]}.log` : undefined;
     const path = download ? `/jobs/${download[1]}/log` : url.pathname.slice("/api/next".length);
-    const match = /^\/jobs\/([A-Za-z0-9-]+)(?:\/(events|log))?$/.exec(path);
+    const match = /^\/jobs\/([A-Za-z0-9-]+)(?:\/(events|log|coverage))?$/.exec(path);
     const method = request.method ?? "";
     const id = match?.[1];
     const action = match?.[2];
@@ -60,7 +60,7 @@ export async function serveNextJobs(
         assertLocalResultRequest(request, "Job logs can only be downloaded on this computer.");
         if (url.search) throw new HttpError(400, "Log downloads do not accept query parameters.");
     }
-    if (result) {
+    if (result || action === "coverage") {
         assertLocalResultRequest(request);
         if (url.search) throw new HttpError(400, "Job result routes do not accept query parameters.");
     }

@@ -1,0 +1,125 @@
+import assert from "node:assert/strict";
+import { mkdir } from "node:fs/promises";
+import { join, resolve } from "node:path";
+import { parseArgs } from "node:util";
+import { chromium, webkit } from "playwright";
+
+const { values } = parseArgs({
+  options: {
+    url: { type: "string" },
+    ref: { type: "string" },
+    out: { type: "string" },
+    browser: { type: "string", default: "chromium" },
+  },
+});
+assert.ok(values.url && values.ref && values.out, "Supply --url, --ref and --out for the disposable parity fixture.");
+const url = new URL("/next/", values.url);
+assert.equal(url.protocol, "http:");
+assert.equal(url.hostname, "127.0.0.1");
+assert.ok(values.browser === "chromium" || values.browser === "webkit");
+const out = resolve(values.out);
+await mkdir(out, { recursive: true });
+const browser = await (values.browser === "webkit" ? webkit : chromium).launch();
+
+try {
+  const page = await browser.newPage({
+    viewport: { width: 1400, height: 900 },
+    colorScheme: "light",
+    locale: "en-US",
+  });
+  await page.route("**/*", (route) =>
+    new URL(route.request().url()).origin === url.origin ? route.continue() : route.abort()
+  );
+  const shot = (name) => page.screenshot({ path: join(out, `${name}.png`), animations: "disabled" });
+  const go = (hash) => page.goto(new URL(hash, url).href);
+
+  async function request(path, data) {
+    const result = await page.evaluate(
+      async ({ path, data }) => {
+        const token =
+          globalThis.__GFC_API_TOKEN__ ?? globalThis.document.querySelector('meta[name="gfc-api-token"]')?.content;
+        const response = await fetch(path, {
+          method: data ? "POST" : "GET",
+          headers: { "x-gfc-token": token, ...(data ? { "content-type": "application/json" } : {}) },
+          body: data ? JSON.stringify(data) : undefined,
+        });
+        return { status: response.status, body: await response.json() };
+      },
+      { path, data }
+    );
+    assert.ok(result.status < 300, `${path}: ${JSON.stringify(result.body)}`);
+    return result.body;
+  }
+
+  await go("#library");
+  const offline = page.getByRole("button", { name: "Stay offline" });
+  await Promise.race([offline.waitFor(), page.getByRole("heading", { name: "Library", exact: true }).waitFor()]);
+  if (await offline.isVisible()) {
+    await offline.click();
+    await offline.waitFor({ state: "hidden" });
+    await go("#library");
+  }
+  const fileRow = page.getByRole("row").filter({ hasText: "reginald-mcdonald.GRCh38.30x.cram" });
+  await fileRow.waitFor();
+  const library = await request("/v1/library?include_unlisted=1");
+  const person = library.people.find(({ name }) => name === "Reginald");
+  const source = person?.files.find(({ kind }) => kind === "CRAM");
+  assert.ok(source?.location);
+  const params = { input: source.location, ref: resolve(values.ref) };
+  const caveat = page.getByText("Average depth does not guarantee usable calls at the selected markers.");
+  await go("#dna-test");
+  await caveat.waitFor();
+
+  async function coverageJob(operation, options) {
+    const { id } = await request(`/v1/ops/info/${operation}`, { ...params, ...options });
+    const deadline = Date.now() + 30_000;
+    while (Date.now() < deadline) {
+      const job = await request(`/api/next/jobs/${id}`);
+      if (job.status === "succeeded") {
+        await go(`#jobs/${id}`);
+        return;
+      }
+      assert.ok(["queued", "running"].includes(job.status), JSON.stringify(job.error));
+      await new Promise((resolve) => setTimeout(resolve, 300));
+    }
+    assert.fail(`Coverage job did not finish: ${operation}`);
+  }
+
+  await coverageJob("coverage-sample", { region: "chr1:101-200", table_format: "tsv" });
+  const result = page.getByRole("region", { name: "Coverage result" });
+  await result.getByText("Region: chr1:101-200 · Sampled").waitFor();
+  await result.getByRole("cell", { name: "≈ 100%" }).waitFor();
+  assert.equal(await result.getByText("Mean depth", { exact: true }).count(), 0);
+  await shot("sampled-job-result");
+
+  await coverageJob("calculate-coverage", { with_bins: true, table_format: "tsv" });
+  await result.getByText("Whole file · Measured").waitFor();
+  await result.getByText("Reference N gaps not excluded", { exact: true }).first().waitFor();
+  await result.getByRole("table", { name: "Chromosome coverage" }).getByRole("cell", { name: "<0.1×" }).waitFor();
+  await result.getByRole("table", { name: "Depth bands" }).getByRole("cell", { name: "99.17%" }).waitFor();
+  await shot("exact-job-result");
+
+  await go(`#person/${person.id}`);
+  await page.getByRole("heading", { name: "Reginald", exact: true }).waitFor();
+  await page.getByRole("link", { name: "Detailed coverage", exact: true }).waitFor();
+  await page.getByText("Measured", { exact: true }).waitFor();
+  await page.getByText("Mean depth by chromosome.", { exact: false }).waitFor();
+  assert.equal(await page.getByText("With male sex evidence", { exact: false }).count(), 0);
+  await shot("person-measured");
+  await page.locator("summary").filter({ hasText: "Chromosome coverage" }).click();
+  const table = page.getByRole("table", { name: "Chromosome coverage" });
+  await table.getByRole("rowheader", { name: "chr1", exact: true }).waitFor();
+  assert.equal(await table.getByRole("rowheader", { name: "chrM", exact: true }).count(), 0);
+  await shot("person-table");
+
+  await go("#library");
+  await fileRow.getByRole("cell", { name: "<0.1×", exact: true }).waitFor();
+  await shot("library-measured");
+
+  await go(`#dna-test/${person.id}`);
+  await caveat.waitFor();
+  await shot("dna-test-measured");
+  console.log(`Installed coverage checks passed in ${values.browser}.`);
+} finally {
+  await browser.close();
+}
