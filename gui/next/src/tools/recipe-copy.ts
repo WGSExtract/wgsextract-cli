@@ -123,7 +123,7 @@ const copy: Readonly<Record<string, FieldCopy>> = {
   to_table: ["Also export a searchable variant table", "Save both a variant table and a SQLite database."],
   tree: ["Reference tree", "Choose the tree used to name the lineage."],
   uncalled: ["Uncalled positions", "Choose how to show missing calls. Automatic writes N for gVCF input and the reference base for variant-only VCF input."],
-  vcf_input: ["Variant file", "Choose the local variant file to use."],
+  vcf_input: ["Variant file", "Choose a local variant file. If you also select variants in Input file, this field takes precedence."],
   vcf_inputs: ["Existing variant files", "Use existing calls instead of calling variants again."],
   with_bins: ["Depth bands", "Show how many non-N bases have 0, 1–3, 4–7, or 8 or more reads instead of the standard coverage table. This cannot be combined with target regions."],
   workspace: ["Sample workspace", "Choose the folder holding this sample’s saved facts."],
@@ -164,6 +164,7 @@ const byOperation: Readonly<Record<string, Readonly<Record<string, FieldCopy>>>>
   "qc/multiqc": { input: ["Report, manifest or folder", "Choose a report or result manifest, or a folder to search for them."] },
   "qc/multiqc-metrics": { input: ["Result manifest or folder", "Choose a result manifest, or a folder to search for manifests."] },
   "raw/from-fasta": { sample: ["Output VCF sample name", "Name the genotype column written to the output VCF."] },
+  "ref/index": { ref: ["Reference FASTA", "Choose the FASTA file to index. The index files are saved alongside it."] },
   "sample/set": { sex: ["Sample sex", "Set this fact for the sample workspace, or for the chosen input when no workspace is given."] },
   "sample/unset": {
     sex: ["Clear the saved sex override", "Remove the saved sex without changing the source file."],
