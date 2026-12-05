@@ -1,12 +1,12 @@
 <script lang="ts">
   import { bytesPerMiB, desktop, type DesktopSettings, type Theme } from "./api.ts";
   import ThemeControl from "../components/ThemeControl.svelte";
-  import AllowedRoots from "./AllowedRoots.svelte";
   import JobHistory from "./JobHistory.svelte";
   import Network from "./Network.svelte";
   import ProblemReport from "./ProblemReport.svelte";
+  import { parityText } from "./parity-text.ts";
+  import StorageFolders from "./StorageFolders.svelte";
   import { settingsText as t } from "./strings.ts";
-  import WorkspaceMove from "./WorkspaceMove.svelte";
   import WorkingCopies from "./WorkingCopies.svelte";
   let {
     settings,
@@ -25,12 +25,10 @@
   let error = $state(false);
   let uiBusy = $state(false);
   let uiError = $state(false);
-  let opening = $state(false);
-  let openError = $state(false);
   let movePending = $state(false);
   let removingCopies = $state(false);
-  const savedOutput = $derived(settings.values.output_directory);
-  const savedTemp = $derived(settings.values.temp_directory);
+  const labels = $derived(parityText(settings.parityLabels));
+  const savedAtomic = $derived(settings.values.atomic_outputs);
   const savedAwake = $derived(settings.values.keep_awake);
   const savedMaximum = $derived(settings.values.server_max_jobs);
   const savedHistoryJobs = $derived(settings.values.server_job_history_min_jobs);
@@ -48,16 +46,14 @@
     ...(copyIdle !== undefined &&
       copyIdle !== settings.values.working_copy_idle_hours && { working_copy_idle_hours: copyIdle }),
   });
-  let output = $derived(savedOutput);
-  let temp = $derived(savedTemp);
+  let atomic = $derived(savedAtomic);
   let awake = $derived(savedAwake);
   let maximum = $derived(savedMaximum);
   let historyJobs = $derived(savedHistoryJobs);
   let historyMib = $derived(savedHistoryBytes === undefined ? undefined : savedHistoryBytes / bytesPerMiB);
   const historyBytes = $derived(historyMib === undefined ? undefined : Math.round(historyMib * bytesPerMiB));
   const patch = $derived({
-    ...(output !== savedOutput && { output_directory: output }),
-    ...(temp !== savedTemp && { temp_directory: temp }),
+    ...(atomic !== savedAtomic && { atomic_outputs: atomic }),
     ...(awake !== savedAwake && { keep_awake: awake }),
     ...(maximum !== undefined && maximum !== savedMaximum && { server_max_jobs: maximum }),
     ...(historyJobs !== undefined && historyJobs !== savedHistoryJobs && { server_job_history_min_jobs: historyJobs }),
@@ -81,8 +77,7 @@
         settings.workspaceRevision
       );
       changed({ values: persisted });
-      output = persisted.output_directory;
-      temp = persisted.temp_directory;
+      atomic = persisted.atomic_outputs;
       awake = persisted.keep_awake;
       maximum = persisted.server_max_jobs;
       historyJobs = persisted.server_job_history_min_jobs;
@@ -100,18 +95,6 @@
       error = true;
     } finally {
       saving = false;
-    }
-  }
-
-  async function openBundle() {
-    opening = true;
-    openError = false;
-    try {
-      await desktop("open-bundle-workspace", {}, undefined, settings.workspaceRevision);
-    } catch {
-      openError = true;
-    } finally {
-      opening = false;
     }
   }
 
@@ -140,48 +123,14 @@
     </div>
   </div>
   <form onsubmit={save}>
-    <section class="utility-section" aria-labelledby="folders-title">
-      <h2 id="folders-title">{t.folders}</h2>
-      <div class="utility-sheet utility-pad">
-        <div class="storage-fields">
-          <div class="utility-field">
-            <span>{t.workspace}<small>{t.workspaceHelp}</small></span>
-            <WorkspaceMove
-              workspace={settings.workspace}
-              workspaceLabel={settings.workspaceLabel}
-              freeBytes={settings.workspaceFreeBytes}
-              revision={settings.workspaceRevision}
-              disabled={saving || dirty || removingCopies}
-              onPending={(pending: boolean) => {
-                movePending = pending;
-              }}
-            />
-          </div>
-          <div class="utility-field">
-            <span>{t.bundle}<small>{t.bundleHelp}</small></span>
-            <div class="workspace-action">
-              <button type="button" class="utility-button" disabled={opening} onclick={openBundle}>
-                {t.openBundle}
-              </button>
-              {#if openError}<p role="alert">{t.openBundleError}</p>{/if}
-            </div>
-          </div>
-          <fieldset class="utility-advanced" disabled={saving || movePending}>
-            <label class="utility-field" for="desktop-output">
-              <span>{t.output}<small>{t.outputHelp}</small></span>
-              <input id="desktop-output" bind:value={output} placeholder="input-folder/wgse/" />
-            </label>
-            <label class="utility-field" for="desktop-temp">
-              <span>{t.temp}<small>{t.tempHelp}</small></span>
-              <input id="desktop-temp" bind:value={temp} placeholder={t.defaultTemp} />
-            </label>
-          </fieldset>
-        </div>
-        {#if settings.allowedRoots}
-          <AllowedRoots {settings} {changed} disabled={saving || movePending} />
-        {/if}
-      </div>
-    </section>
+    <StorageFolders
+      {settings}
+      {changed}
+      disabled={saving || dirty || removingCopies}
+      onPending={(pending: boolean) => {
+        movePending = pending;
+      }}
+    />
     <section class="utility-section" aria-labelledby="jobs-title">
       <h2 id="jobs-title">{t.jobs}</h2>
       <div class="utility-sheet utility-pad">
@@ -218,6 +167,18 @@
             disabled={saving || movePending}
           />
         </label>
+        {#if savedAtomic !== undefined}
+          <label class="utility-field" for="desktop-atomic">
+            <span>{labels.atomic}<small>{labels.atomicHelp}</small></span>
+            <input
+              class="ui-switch"
+              id="desktop-atomic"
+              type="checkbox"
+              bind:checked={atomic}
+              disabled={saving || movePending}
+            />
+          </label>
+        {/if}
       </div>
     </section>
     {#if settings.workingCopyLabels && settings.values.working_copies !== undefined}

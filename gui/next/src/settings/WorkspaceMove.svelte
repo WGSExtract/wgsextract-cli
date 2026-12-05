@@ -1,10 +1,23 @@
 <script lang="ts">
   import { diskSize } from "../library.ts";
-  import { DesktopResponseError, moveWorkspace, pickFolder } from "./api.ts";
+  import {
+    candidatePlacement,
+    DesktopResponseError,
+    moveReceiptKey,
+    moveWorkspace,
+    pickFolder,
+    rememberMoveReceipt,
+  } from "./api.ts";
+  import { storageWarning, type parityText } from "./parity-text.ts";
   import { settingsText as t } from "./strings.ts";
   let {
     workspace,
     workspaceLabel = workspace,
+    defaultLabel,
+    returnLabel,
+    usage,
+    warning,
+    labels,
     freeBytes,
     revision,
     label = t.move,
@@ -13,6 +26,11 @@
   }: {
     workspace: string;
     workspaceLabel?: string;
+    defaultLabel?: string;
+    returnLabel?: string;
+    usage?: string;
+    warning?: string;
+    labels?: ReturnType<typeof parityText>;
     freeBytes?: number;
     revision?: string;
     label?: string;
@@ -20,17 +38,17 @@
     onPending?: (pending: boolean) => void;
   } = $props();
   let picking = $state(false);
-  let destination = $state<string>();
+  let destination = $state<{ folder: string | null; label: string }>();
   let moving = $state(false);
   let percent = $state(0);
   let error = $state("");
-  const noticeKey = "wgse-workspace-move-receipt";
+  let destinationWarning = $state<string>();
   let notice = $state(readNotice());
   let reloadNeeded = $state(false);
   function readNotice() {
     try {
-      const saved = sessionStorage.getItem(noticeKey);
-      if (saved === "") sessionStorage.removeItem(noticeKey);
+      const saved = sessionStorage.getItem(moveReceiptKey);
+      if (saved === "") sessionStorage.removeItem(moveReceiptKey);
       return saved ?? undefined;
     } catch {
       return undefined;
@@ -39,7 +57,7 @@
 
   function dismissNotice() {
     try {
-      sessionStorage.removeItem(noticeKey);
+      sessionStorage.removeItem(moveReceiptKey);
     } catch {
       /* Storage can be disabled. */
     }
@@ -48,37 +66,38 @@
 
   async function pick() {
     picking = true;
+    onPending?.(true);
     notice = undefined;
     error = "";
+    destinationWarning = undefined;
     try {
-      destination = await pickFolder(t.movePicker, workspace);
-      if (destination === workspace) destination = undefined;
-      onPending?.(!!destination);
+      const folder = await pickFolder(t.movePicker, workspace);
+      destination = folder && folder !== workspace ? { folder, label: folder } : undefined;
+      if (labels && destination?.folder) {
+        destinationWarning = storageWarning(labels, await candidatePlacement(destination.folder, revision));
+      }
     } catch {
       error = t.pickError;
     } finally {
       picking = false;
+      onPending?.(!!destination);
     }
   }
 
   async function move() {
-    if (!destination || moving || disabled) return;
+    if (!destination || picking || moving || disabled) return;
     moving = true;
     error = "";
     percent = 0;
     try {
-      const result = await moveWorkspace(destination, revision, (value) => {
+      const result = await moveWorkspace(destination.folder, revision, (value) => {
         percent = value;
       });
-      try {
-        sessionStorage.setItem(noticeKey, result.remainingSource ?? "");
-      } catch {
-        if (result.remainingSource) {
-          notice = result.remainingSource;
-          destination = undefined;
-          reloadNeeded = true;
-          return;
-        }
+      if (!rememberMoveReceipt(result.remainingSource)) {
+        notice = result.remainingSource;
+        destination = undefined;
+        reloadNeeded = true;
+        return;
       }
       location.reload();
     } catch (cause) {
@@ -94,24 +113,51 @@
     <div class="workspace-location">
       <code>{workspaceLabel}</code>
       <small>{freeBytes == null ? t.spaceUnknown : t.spaceFree(diskSize(freeBytes / 1e9))}</small>
+      {#if usage}<small>{usage}</small>{/if}
+      {#if warning}<small class="storage-warning">{warning}</small>{/if}
     </div>
-    <button class="utility-button" type="button" disabled={picking || moving || disabled || !!notice} onclick={pick}>
-      {label}
-    </button>
+    <div class="utility-actions">
+      <button
+        class="utility-button"
+        type="button"
+        disabled={picking || moving || disabled || !!destination || !!notice}
+        onclick={pick}
+      >
+        {label}
+      </button>
+      {#if defaultLabel && returnLabel}
+        <button
+          class="utility-button"
+          type="button"
+          disabled={picking || moving || disabled || !!destination || !!notice}
+          onclick={() => {
+            if (!defaultLabel) return;
+            destination = { folder: null, label: defaultLabel };
+            error = "";
+            destinationWarning = undefined;
+            onPending?.(true);
+          }}
+        >
+          {returnLabel}
+        </button>
+      {/if}
+    </div>
   </div>
   {#if destination}
     <div class="workspace-confirm" role="group" aria-labelledby="workspace-confirm-title">
       <strong id="workspace-confirm-title">{t.moveConfirm}</strong>
-      <code class="workspace-destination">{destination}</code>
+      <code class="workspace-destination">{destination.label}</code>
+      {#if destinationWarning}<p class="storage-warning" role="status">{destinationWarning}</p>{/if}
       <p>{t.moveConfirmHelp}</p>
       {#if moving}
         <p role="status">{t.moving} <progress max="100" value={percent} aria-label={t.moving}></progress></p>
       {:else}
         <div class="utility-actions">
-          <button type="button" class="primary" {disabled} onclick={move}>{t.moveAction}</button>
+          <button type="button" class="primary" disabled={disabled || picking} onclick={move}>{t.moveAction}</button>
           <button
             type="button"
             class="utility-button"
+            disabled={picking}
             onclick={() => {
               destination = undefined;
               error = "";

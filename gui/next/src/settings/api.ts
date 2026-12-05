@@ -1,4 +1,5 @@
 import type { WorkingCopyPolicy } from "../working-copies.ts";
+import type { FolderSetting, StoragePlacement } from "./folders.ts";
 
 export type Theme = "system" | "light" | "dark";
 export const bytesPerMiB = 1024 ** 2;
@@ -13,9 +14,8 @@ export type DesktopSettings = {
   path: string;
   target: string;
   displayPath?: string;
-  values: {
-    output_directory: string;
-    temp_directory: string;
+  values: Partial<Record<FolderSetting, string>> & {
+    atomic_outputs?: boolean;
     keep_awake: boolean;
     server_max_jobs?: number;
     server_job_history_min_jobs?: number;
@@ -27,9 +27,11 @@ export type DesktopSettings = {
   };
   jobHistoryLabels?: Record<string, string>;
   workingCopyLabels?: Record<string, string>;
+  parityLabels?: Record<string, string>;
   workspace: string;
   workspaceLabel?: string;
   workspaceFreeBytes?: number;
+  workspaceDefault?: string;
   bundleWorkspace: string;
   allowedRoots?: string[];
   allowedRootLabels?: string[];
@@ -91,13 +93,37 @@ export async function pickFolder(title: string, defaultPath?: string) {
   return cancelled ? undefined : path;
 }
 
+export async function candidatePlacement(candidate: string, revision?: string) {
+  try {
+    const result = await desktop<{ placement: { candidate: StoragePlacement } }>(
+      "next/settings/storage",
+      { candidate },
+      AbortSignal.timeout(12_000),
+      revision
+    );
+    return result.placement.candidate;
+  } catch {
+    return undefined;
+  }
+}
+
 type MoveEvent =
   | { type: "progress"; percent: number }
   | { type: "error"; error: string }
   | { type: "complete"; remainingSource?: string };
 
-export async function moveWorkspace(folder: string, revision: string | undefined, progress: (percent: number) => void) {
-  const response = await post("workspace-location/move", { folder }, undefined, revision);
+export async function moveWorkspace(
+  folder: string | null,
+  revision: string | undefined,
+  progress: (percent: number) => void,
+  setting?: { key: FolderSetting; expected: { path: string; target: string; value: string } }
+) {
+  const response = await post(
+    "workspace-location/move",
+    { folder, ...(setting && { controlID: "wgs_settings", ...setting }) },
+    undefined,
+    revision
+  );
   if (!response.body) throw new Error("Missing workspace move status");
   const reader = response.body.pipeThrough(new TextDecoderStream()).getReader();
   let buffer = "";
@@ -118,10 +144,22 @@ export async function moveWorkspace(folder: string, revision: string | undefined
       }
     }
   } finally {
+    await reader.cancel().catch(() => undefined);
     reader.releaseLock();
   }
   if (!result) throw new Error("Missing workspace move status");
   return result;
+}
+
+export const moveReceiptKey = "wgse-workspace-move-receipt";
+
+export function rememberMoveReceipt(remainingSource?: string) {
+  try {
+    sessionStorage.setItem(moveReceiptKey, remainingSource ?? "");
+    return true;
+  } catch {
+    return !remainingSource;
+  }
 }
 
 export type Tool = {

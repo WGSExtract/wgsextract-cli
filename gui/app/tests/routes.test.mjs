@@ -887,6 +887,8 @@ test("#1992: Next setup stays offline before consent and settings write only sel
   control.settings.push(
     { id: "output_directory", kind: "path" },
     { id: "temp_directory", kind: "path" },
+    { id: "mygenomes_library", kind: "path", moveContents: true },
+    { id: "atomic_outputs", kind: "toggle", value: false },
     { id: "keep_awake", kind: "toggle", value: false },
   );
   const { baseURL, tempRoot, calls } = await withTestServer(t, { manifest }, { fresh: true });
@@ -934,6 +936,15 @@ test("#1992: Next setup stays offline before consent and settings write only sel
   const paths = await save({ temp_directory: friendlyTemp }, refreshed);
   assert.equal((await paths.json()).values.temp_directory, "{{bundleWorkspace}}/example-work");
   assert.doesNotMatch(await readFile(alternate, "utf8"), /~\/|%USERPROFILE%/);
+  const library = (value) => apiFetch(baseURL, "/api/next/settings/save", { body: {
+    path: refreshed.path, target: refreshed.target, values: { mygenomes_library: value, atomic_outputs: true },
+    expected: { mygenomes_library: "" },
+  } });
+  assert.equal((await library("{{bundleWorkspace}}/My Genomes")).status, 200);
+  assert.equal((await library("{{bundleWorkspace}}/stale")).status, 409);
+  const persisted = parseToml(await readFile(alternate, "utf8"));
+  assert.equal(persisted.mygenomes_library, path.join(tempRoot, "My Genomes"));
+  assert.equal(persisted.atomic_outputs, true);
 
   await apiFetch(baseURL, "/api/network-settings", { body: { mode: "low" } });
   assert.equal((await apiFetch(baseURL, setup, { body: {} })).status, 403);
@@ -941,6 +952,63 @@ test("#1992: Next setup stays offline before consent and settings write only sel
   const install = await apiFetch(baseURL, setup, { body: { allowLargeDownload: true, persistResult: true } });
   assert.equal((await readNDJSON(install)).at(-1).result.status, "ok");
   assert.equal((await (await apiFetch(baseURL, "/api/next/setup", { body: {} })).json()).lastRun, "ok");
+});
+
+test("#2009: Next storage reports saved folder sizes and placement without probing a requested path", async (t) => {
+  const manifest = { ...testManifest(), id: "wgs-extract" };
+  const control = manifest.pages[0].sections[0].controls[1];
+  control.id = "wgs_settings";
+  control.settings.push({ id: "reference_library", kind: "path", moveContents: true });
+  const { baseURL, tempRoot } = await withTestServer(t, {
+    manifest,
+    async runProcess(_script, args) {
+      return { exitCode: 0, stdout: args.at(-1) === folder ? '[null,"cloud"]' : '["network"]', stderr: "" };
+    },
+  });
+  const folder = path.join(tempRoot, "Dropbox");
+  await mkdir(folder);
+  await writeFile(path.join(folder, "synthetic-data"), "6bytes");
+  await writeFile(path.join(tempRoot, "config.toml"), `reference_library = ${JSON.stringify(folder)}\n`);
+  const read = (body) => apiFetch(baseURL, "/api/next/settings/storage", { body });
+  assert.deepEqual(await (await read({ path: "/other-folder" })).json(), { placement: { workspace: null, reference_library: "cloud" } });
+  assert.deepEqual(await (await read({ candidate: path.join(tempRoot, "network") })).json(), { placement: { candidate: "network" } });
+  assert.equal((await read({ candidate: "not-an-absolute-folder" })).status, 400);
+  const usage = await (await read({ usage: true })).json();
+  assert.equal(usage.bytes.reference_library, 6);
+  assert.doesNotMatch(JSON.stringify(usage), /synthetic-data|Dropbox/);
+});
+
+test("#2009: the report bridge only opens the redacted draft after consent and never while offline", async (t) => {
+  const opened = [];
+  const draftURL = new URL("https://github.com/WGSExtract/wgsextract-cli/issues/new");
+  draftURL.search = new URLSearchParams({
+    template: "bug_report.yml", title: "Synthetic failure", "what-happened": "[redacted]", diagnostics: "Offline diagnostics",
+  });
+  const { baseURL } = await withTestServer(t, {
+    manifest: { ...testManifest(), id: "wgs-extract" },
+    async runProcess() {
+      return { exitCode: 0, stdout: JSON.stringify({ details: {
+        url: draftURL.href, diagnostics: "Offline diagnostics", title: "Synthetic failure", description: "[redacted]",
+        file: "/private/local/report.md",
+      } }), stderr: "" };
+    },
+    async openBrowser(url) { opened.push(url.href); },
+  });
+  const send = (action, body) => apiFetch(baseURL, `/api/next/problem-report/${action}`, { body });
+  const setNetwork = (mode) => apiFetch(baseURL, "/api/network-settings", { body: { mode } });
+  await setNetwork("off");
+  const preview = await (await send("preview", { lastFailed: true, "log-lines": 5 })).json();
+  assert.equal(preview.diagnostics, "Offline diagnostics");
+  assert.equal(preview.description, "[redacted]");
+  assert.equal("file" in preview || "url" in preview, false);
+  assert.equal((await send("open", { id: preview.id, confirmed: true })).status, 403);
+  await setNetwork("full");
+  assert.equal((await send("open", { id: preview.id })).status, 400);
+  assert.equal((await send("open", { id: "not-a-preview", confirmed: true })).status, 409);
+  assert.deepEqual(opened, []);
+  assert.equal((await send("open", { id: preview.id, confirmed: true, url: "https://example.org" })).status, 200);
+  assert.equal((await send("open", { id: preview.id, confirmed: true })).status, 409);
+  assert.deepEqual(opened, [draftURL.href]);
 });
 
 test("#1992: Next folder edits preserve other settings and announce that permissions still need a restart", async (t) => {

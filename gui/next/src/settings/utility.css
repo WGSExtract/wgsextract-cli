@@ -75,6 +75,9 @@
 .storage-fields > .utility-field {
   border-bottom: 1px solid var(--c-border);
 }
+.storage-fields > .utility-field:has(.workspace-confirm) {
+  align-items: start;
+}
 .desktop-settings .utility-field:has(> :is(.ui-switch, [type="number"])) {
   grid-template-columns: minmax(0, 1fr) auto;
 }
@@ -157,7 +160,8 @@
   display: block;
   font-weight: 600;
 }
-.report-preview textarea {
+.report-preview textarea,
+#report-description {
   display: block;
   width: 100%;
   margin: 8px 0;
@@ -168,6 +172,14 @@
   border: 1px solid var(--c-border-strong);
   border-radius: var(--r-sm);
   font: inherit;
+}
+.storage-usage,
+.report-options {
+  padding-block: 8px;
+}
+.workspace-location .storage-warning {
+  color: var(--c-text);
+  max-width: 46ch;
 }
 .utility-list {
   list-style: none;

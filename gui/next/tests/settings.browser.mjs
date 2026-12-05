@@ -495,12 +495,14 @@ test("#2052: Next preserves workspace move recovery details across reloads", { t
   const recovery = "/fixtures/workspace-move-recovery-1/wgs-extract";
   const rollback = `The original folder is safe at ${recovery}, but could not be restored to ${original}.`;
   let workspace = original;
+  const targets = [];
   let event = { type: "error", error: rollback };
   await page.route("**/api/next/settings", (route) =>
     route.fulfill({
       json: {
         workspace,
         workspaceLabel: workspace === original ? "~/wgs-extract" : workspace,
+        workspaceDefault: workspace === original ? undefined : "~/wgs-extract",
         bundleWorkspace: "/fixtures/app",
         path: `${workspace}/config.toml`,
         target: `${workspace}/config.toml`,
@@ -513,12 +515,15 @@ test("#2052: Next preserves workspace move recovery details across reloads", { t
     assert.equal(route.request().postDataJSON().defaultPath, original);
     return route.fulfill({ json: { path: destination, cancelled: false } });
   });
-  await page.route("**/api/workspace-location/move", (route) =>
-    route.fulfill({
+  await page.route("**/api/workspace-location/move", (route) => {
+    const { folder } = route.request().postDataJSON();
+    targets.push(folder);
+    if (folder === null) workspace = original;
+    return route.fulfill({
       contentType: "application/x-ndjson",
       body: `${JSON.stringify(event)}\n`,
-    })
-  );
+    });
+  });
   await page.goto(`${url}/next/#settings`);
   const chooseMove = page.getByRole("button", { name: "Move…", exact: true });
   const confirm = page.getByRole("button", { name: "Move workspace", exact: true });
@@ -541,6 +546,15 @@ test("#2052: Next preserves workspace move recovery details across reloads", { t
   await page.reload();
   await chooseMove.waitFor();
   assert.equal(await notice.count(), 0);
+  event = { type: "complete" };
+  await page.getByRole("button", { name: "Use default", exact: true }).click();
+  await page.getByRole("group", { name: "Move the users workspace here?" }).getByText("~/wgs-extract").waitFor();
+  assert.deepEqual(targets, [destination, destination]);
+  await confirm.click();
+  await page.getByRole("button", { name: "Use default", exact: true }).waitFor({ state: "hidden" });
+  await page.getByText("~/wgs-extract", { exact: true }).waitFor();
+  assert.deepEqual(targets, [destination, destination, null]);
+  assert.equal(await page.getByRole("button", { name: "Use default", exact: true }).count(), 0);
 });
 
 test("installation help asks the desktop again before opening a public URL", { timeout: 45_000 }, async (t) => {
@@ -581,7 +595,13 @@ test("first-run Next setup stays offline and job settings require Save", { timeo
   const outbound = [];
   let ui = "classic";
   let colorTheme = "system";
-  let values = { output_directory: "/fixtures/original ", temp_directory: "", keep_awake: false, server_max_jobs: 1 };
+  let values = {
+    output_directory: "/fixtures/original ",
+    temp_directory: "",
+    atomic_outputs: false,
+    keep_awake: false,
+    server_max_jobs: 1,
+  };
   await page.route(
     (target) => target.origin !== new URL(url).origin,
     (route) => {
@@ -747,8 +767,7 @@ test("first-run Next setup stays offline and job settings require Save", { timeo
   await page.screenshot({ path: `${output}/settings-light.png` });
   const save = page.getByRole("button", { name: "Save settings" });
   assert.equal(await save.isDisabled(), true);
-  const outputField = page.getByRole("textbox", { name: /outputs/i });
-  const tempField = page.getByRole("textbox", { name: /temporary work/i });
+  const atomic = page.getByRole("checkbox", { name: /write outputs atomically/i });
   const keepAwake = page.getByRole("checkbox", { name: /keep this computer awake/i });
   const concurrency = page.getByRole("spinbutton", { name: /concurrent analysis jobs/i });
   for (const colorScheme of ["light", "dark"]) {
@@ -769,28 +788,19 @@ test("first-run Next setup stays offline and job settings require Save", { timeo
     assert.ok(ratio >= 3, `The unchecked switch has ${ratio.toFixed(2)}:1 contrast in ${colorScheme}`);
   }
   await page.emulateMedia({ colorScheme: "light" });
-  await outputField.fill("/fixtures/outputs");
-  await tempField.fill("/fixtures/work");
+  await atomic.check();
   await keepAwake.check();
   await concurrency.fill("2");
   await page.getByRole("combobox", { name: /interface on next launch/i }).selectOption("next");
   await page.waitForFunction(() => document.querySelector("#startup-ui")?.value === "next");
-  assert.equal(await outputField.inputValue(), "/fixtures/outputs");
-  assert.equal(await tempField.inputValue(), "/fixtures/work");
+  assert.equal(await atomic.isChecked(), true);
   assert.equal(await keepAwake.isChecked(), true);
   assert.equal(values.server_max_jobs, 1);
   assert.equal(calls.includes("/api/next/settings/save"), false);
   await save.click();
   await page.getByRole("status").filter({ hasText: "Settings saved. Restart WGS Extract" }).waitFor();
   assert.equal(values.server_max_jobs, 2);
-  await page.getByRole("button", { name: "Preview report" }).click();
-  const report = page.getByRole("textbox", { name: "Redacted report preview" });
-  await report.waitFor();
-  const preview = await report.inputValue();
-  assert.match(preview, /samtools: installed \(1\.21\)/);
-  assert.match(preview, /Network mode: off/);
-  assert.doesNotMatch(preview, /\/fixtures\/|Example workstation/);
-  await page.getByRole("button", { name: "Close preview" }).click();
+  assert.equal(values.atomic_outputs, true);
   assert.equal(await save.isDisabled(), true);
   const theme = page.getByRole("group", { name: "Color theme" });
   const system = theme.getByRole("radio", { name: "System" });
