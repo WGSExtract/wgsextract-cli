@@ -167,11 +167,15 @@ def _open_posix_viewer(value: str, guard: PathGuard) -> Iterator[BinaryIO]:
 
 
 def byte_range(
-    header: str | None, size: int, *, bodyless: bool = False
+    header: str | None, size: int, *, bodyless: bool = False, unlimited: bool = False
 ) -> tuple[int, int, bool] | None:
     """Bound ranged bodies; a HEAD can report a file or range of any size."""
     if not header:
-        return (0, size - 1, False) if bodyless or size <= MAX_FALLBACK_BYTES else None
+        return (
+            (0, size - 1, False)
+            if bodyless or unlimited or size <= MAX_FALLBACK_BYTES
+            else None
+        )
     match = re.fullmatch(r"bytes=([0-9]{0,20})-([0-9]{0,20})", header)
     if not match or not any(match.groups()) or size == 0:
         return None
@@ -184,6 +188,10 @@ def byte_range(
     )
     explicit = first is not None and last is not None
     maximum = MAX_CLOSED_RANGE_BYTES if explicit else MAX_FALLBACK_BYTES
-    if start > end or start >= size or (not bodyless and end - start + 1 > maximum):
+    if (
+        start > end
+        or start >= size
+        or (not (bodyless or unlimited) and end - start + 1 > maximum)
+    ):
         return None
     return start, end, True

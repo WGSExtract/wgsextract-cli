@@ -172,6 +172,7 @@ class JobManager:
         self._ephemeral = ephemeral
         self._remove_discovery = remove_discovery
         directory.mkdir(parents=True, exist_ok=True)
+        self.log_root = directory.resolve(strict=True)
         # Job records and logs hold results and paths: this user's only.
         if sys.platform != "win32":
             directory.chmod(0o700)
