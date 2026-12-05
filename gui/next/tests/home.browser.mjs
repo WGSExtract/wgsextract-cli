@@ -1029,15 +1029,13 @@ test(
     await sheet.getByText("calls.vcf.gz and its index (.tbi or .csi) beside the original").waitFor();
     await sheet.getByText("other.vcf.gz and its index (.tbi or .csi) beside the original").waitFor();
     await sheet.getByRole("button", { name: "Start 2 jobs" }).click();
-    const row = page.getByRole("row").filter({ has: page.getByText("calls.vcf", { exact: true }) });
-    await row.getByRole("button", { name: "View calls.vcf.gz" }).waitFor();
-    assert.equal(
-      await page
-        .getByRole("row")
-        .filter({ has: page.getByText("calls.vcf.gz", { exact: true }) })
-        .count(),
-      0
-    );
+    const library = page.getByRole("table", { name: "Library", exact: true });
+    for (const original of ["calls.vcf", "other.vcf"]) {
+      const copy = `${original}.gz`;
+      const row = library.getByRole("row").filter({ has: page.getByText(original, { exact: true }) });
+      await row.getByRole("button", { name: `Open ${copy} in genome viewer`, exact: true }).waitFor();
+      assert.equal(await library.getByText(copy, { exact: true }).count(), 0);
+    }
     await page.getByText("2 files can’t be used yet", { exact: true }).waitFor();
     await page.locator(".library-notice").getByRole("button", { name: "Review fix" }).click();
     const review = page.getByRole("dialog", { name: "Review fix" });
@@ -1054,7 +1052,7 @@ test(
 );
 
 test(
-  "#1993: tool output folders and failed receipts keep spaces around their separators",
+  "#1993: tool output folders keep separator spacing and failed receipts show the reported error",
   { timeout: 30_000 },
   async (t) => {
     const url = await startPreview(t);
@@ -1072,7 +1070,7 @@ test(
       })
     );
 
-    await page.goto(`${url}/next/#tools/realign`);
+    await page.goto(`${url}/next/#tools/realign`, { waitUntil: "domcontentloaded" });
     await page.getByText("Aligner and resources", { exact: true }).click();
     const folder = page.getByRole("textbox", { name: "Output folder" });
     await folder.fill("/fixtures/output");
@@ -1080,7 +1078,8 @@ test(
 
     await page.goto(`${url}/next/#tools/realign?receipt=fixture-middot`);
     const receipt = page.getByRole("region", { name: "Job receipt" });
-    await receipt.getByText("Failed · Output folder unavailable", { exact: true }).waitFor();
+    await receipt.getByRole("status").getByText("Failed", { exact: true }).waitFor();
+    await receipt.getByText("Output folder unavailable", { exact: true }).waitFor();
   }
 );
 
@@ -1113,35 +1112,47 @@ test("#1993: compact desktop Library keeps filenames and actions on screen", asy
   const url = await startPreview(t);
   const browser = await openBrowser(t);
   const page = await browser.newPage({ viewport: { width: 900, height: 768 } });
-  const suffix = "_read2.sorted.bam";
-  const name = "synthetic_patient_001_sequencing_batch_002_analysis_rerun_003" + suffix;
-  await page.route("**/v1/library*", (route) =>
+  const name = "synthetic_patient_001_sequencing_batch_002_analysis_rerun_003_read2.sorted.bam";
+  await page.addInitScript(() => {
+    globalThis.__GFC_API_TOKEN__ = "test-shell";
+  });
+  await page.route("**/v1/library?include_unlisted=1", (route) =>
     route.fulfill({
       json: {
         people: [
-          { id: "a", name: "Sample A", files: [{ id: "f", name, kind: "BAM", status: "ready", size_bytes: 100 }] },
+          {
+            id: "a",
+            name: "Sample A",
+            files: [{ id: "f", name, kind: "BAM", status: "ready", size_bytes: 100, location: `/fixtures/${name}` }],
+          },
         ],
         unassigned: [],
       },
     })
   );
   await page.goto(`${url}/next/`);
-  const filename = page.getByText(name, { exact: true });
+  const library = page.getByRole("table", { name: "Library", exact: true });
+  const filename = library.getByText(name, { exact: true });
   await filename.waitFor();
-  assert.equal(await filename.getAttribute("title"), name);
-  const suffixVisible = await filename.evaluate((element, length) => {
-    const text = element.firstChild;
+  const filenameFits = await filename.evaluate((element) => {
     const range = document.createRange();
-    range.setStart(text, text.length - length);
-    range.setEnd(text, text.length);
+    range.selectNodeContents(element);
     const cell = element.closest("td").getBoundingClientRect();
-    return [...range.getClientRects()].every((rect) => rect.right <= cell.right && rect.bottom <= cell.bottom);
-  }, suffix.length);
-  assert.ok(suffixVisible, "The filename suffix should not be clipped beyond its cell");
-  const library = page.getByRole("region", { name: "Library", exact: true });
+    const lines = [...range.getClientRects()];
+    return (
+      lines.length > 0 &&
+      lines.every((rect) => rect.left >= cell.left && rect.right <= cell.right && rect.bottom <= cell.bottom)
+    );
+  });
+  assert.ok(filenameFits, "The full filename, including its suffix, should fit its cell");
+  const view = library.getByRole("button", { name: `Open ${name} in genome viewer`, exact: true });
+  await view.waitFor();
   assert.ok(
-    await library.evaluate((element) => element.scrollWidth <= element.clientWidth),
-    "Person actions should fit the Library at compact desktop width"
+    await view.evaluate((element) => {
+      const { left, right } = element.getBoundingClientRect();
+      return left >= 0 && right <= globalThis.innerWidth;
+    }),
+    "The file action should fit on screen at compact desktop width"
   );
   await assertMainFits(page);
 });

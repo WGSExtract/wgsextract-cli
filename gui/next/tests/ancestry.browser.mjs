@@ -451,10 +451,11 @@ test("#2102: prefer attributable Y results and keep a forced call visible", { ti
   await history.getByText("R1b-L21", { exact: true }).waitFor();
   assert.equal(await history.getByText(/Not attributed/).count(), 0);
   await page.goto(`${url}/next/#library`);
-  const library = page.getByRole("region", { name: "Library", exact: true });
-  await library.getByText("R1b-L21", { exact: true }).waitFor();
-  await library.getByText("I-M253", { exact: true }).waitFor();
-  await library.getByText(forceNote, { exact: true }).waitFor();
+  const library = page.getByRole("table", { name: "Library", exact: true });
+  const libraryRow = (name) => library.getByRole("row").filter({ has: page.getByRole("link", { name, exact: true }) });
+  await libraryRow("Dad").getByText("R1b-L21", { exact: true }).waitFor();
+  await libraryRow("Alice").getByText("I-M253", { exact: true }).waitFor();
+  await libraryRow("Alice").getByText(forceNote, { exact: true }).waitFor();
   assert.equal(await library.getByText(/Not attributed/).count(), 0);
   await capture(page, "2102-y-dna-forced");
 

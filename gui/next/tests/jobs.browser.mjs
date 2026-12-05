@@ -1488,8 +1488,16 @@ test(
     assert.deepEqual(attempts[2], { id: attempts[0].id, body: { outdir: "/fixtures/fresh" } });
     assert.equal(result, `#jobs/${attempts[0].id}`);
     await page.reload();
-    await history.getByText("Not enough space.").waitFor();
+    const originalRow = history.getByRole("listitem").filter({
+      has: page.getByRole("link", { name: "View new job", exact: true }),
+    });
+    await originalRow.getByText("There may not be enough free space", { exact: true }).waitFor();
     assert.equal(await page.getByRole("region", { name: "Needs you" }).getByRole("article").count(), 0);
+    const originalJob = originalRow.getByRole("link", { name: /^View job:/ });
+    assert.equal(await originalJob.getAttribute("href"), "#jobs/original");
+    await originalJob.click();
+    await page.getByText("Technical details", { exact: true }).click();
+    await page.getByText(/Not enough space\./).waitFor();
   }
 );
 
@@ -1526,7 +1534,7 @@ test(
     await page.goto(`${url}/next/#jobs`);
     const card = page.getByRole("region", { name: "Needs you" });
     assert.match(
-      await card.getByRole("link", { name: "Open index repair tool" }).getAttribute("href"),
+      await card.getByRole("link", { name: "Open index repair", exact: true }).getAttribute("href"),
       /op=bam%2Findex/
     );
     const rerun = card.getByRole("button", { name: "Run again offline" });
