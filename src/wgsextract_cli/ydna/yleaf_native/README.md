@@ -56,9 +56,11 @@ Outputs in `<outdir>/yleaf/`:
 * `<sample>/<sample>.out`, `.fmf`, `.info`: observed/inferred and filtered markers.
 * `run.json`: upstream code/data tag, commit, build, the tree's id, name,
   version, date, license and source, ancient-panel/QC settings, and the selected
-  marker panel's identifier and SHA-256 (including custom panels). Built-in
-  FTDNA/ISOGG runs also record the independently verified polarity module,
-  its SHA-256, correction count and build audit.
+  marker panel's identifier and SHA-256 (including custom panels).
+  `prediction_marker_counts` records derived and ancestral counts for the
+  terminal branch and for the path from that branch to the root (null for no
+  call). Built-in FTDNA/ISOGG runs also record the independently verified
+  polarity module, its SHA-256, correction count and build audit.
 
 Calls and QC values preserve v4.1.6 behavior, including recurrent-site and
 approximate-placement exclusions, 60% node consensus, deepest passing node,

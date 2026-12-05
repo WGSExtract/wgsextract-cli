@@ -37,12 +37,16 @@ def test_1727_linux_decodes_spaces_and_uses_the_most_specific_mount(monkeypatch)
         "\n"
         r"3 2 0:3 / /mnt/Lab\040Share/local rw - ext4 /dev/local rw"
         "\n"
+        r"5 2 0:5 / /mnt/Lab\040Share/scratch rw - tmpfs  rw,size=1024k"
+        "\n"
+        "not a mountinfo record\n"
         "4 1 0:4 / /mnt/google rw - fuse.drivefs drivefs rw\n"
     )
     monkeypatch.setattr(Path, "read_text", lambda *args, **kwargs: mountinfo)
     inspector = StorageInspector()
     assert inspector.classify("/mnt/Lab Share/not-yet-created/run") == "network"
     assert inspector.classify("/mnt/Lab Share/local/run") is None
+    assert inspector.classify("/mnt/Lab Share/scratch/run") is None
     assert inspector.classify("/mnt/Lab Shared/run") is None
     assert inspector.classify("/mnt/google/My Drive") == "cloud"
 

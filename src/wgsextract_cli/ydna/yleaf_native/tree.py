@@ -5,6 +5,7 @@
 """Read Yleaf's JSON haplogroup tree into parent-linked nodes."""
 
 import json
+from collections.abc import Iterator
 from pathlib import Path
 
 
@@ -60,3 +61,9 @@ class Node:
     @property
     def children(self) -> list[str]:
         return self._children
+
+    def ancestors(self) -> "Iterator[Node]":
+        parent = self.parent
+        while parent is not None:
+            yield parent
+            parent = parent.parent

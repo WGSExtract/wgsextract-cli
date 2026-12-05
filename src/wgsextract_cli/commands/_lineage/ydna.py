@@ -248,7 +248,8 @@ def run_y_haplogroup(params: YHaplogroupParams, *, tree_links: bool = False) -> 
     version = manifest()["upstream"]["tag"]
     run_record = Path(yleaf_outdir) / "run.json"
     try:
-        provenance = json.loads(run_record.read_text(encoding="utf-8"))["tree"]
+        run = json.loads(run_record.read_text(encoding="utf-8"))
+        provenance = run["tree"]
     except (OSError, ValueError, KeyError) as e:
         raise WGSExtractError(
             f"Yleaf did not record its tree in {run_record}: {e}"
@@ -275,7 +276,12 @@ def run_y_haplogroup(params: YHaplogroupParams, *, tree_links: bool = False) -> 
         haplogroup=called.get("Hg"),
         haplogroup_marker=called.get("Hg_marker"),
         qc_score=_number(called.get("QC-score")),
+        qc1_score=_number(called.get("QC-1")),
+        qc2_score=_number(called.get("QC-2")),
+        qc3_score=_number(called.get("QC-3")),
     )
+    if marker_counts := run.get("prediction_marker_counts"):
+        result.add_metrics(**marker_counts)
     human_output(
         f"\n🧬 {CREDIT}\nTables {version}; build {yleaf_build}; "
         f"tree {tree_label(provenance)}\n"
