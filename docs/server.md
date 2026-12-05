@@ -183,6 +183,7 @@ external locations or replace config values.
 | `GET /v1/jobs/{id}/coverage` | Loopback only. Coverage statistics from the job receipt and depth bands from its verified TSV, when available. |
 | `GET /v1/jobs/{id}/events` | Server-sent events: status changes and progress; ends when the job does |
 | `GET /v1/jobs/{id}/log?tail=N&max_bytes=B` | The last N lines of the job's log (default 200; 0 for all), optionally limited to the last B source bytes (default 0: no byte limit). `X-WGSE-Log-Truncated: 1` means earlier text was omitted. |
+| `GET`, `HEAD /v1/jobs/{id}/log?raw=1` | The exact saved log bytes or metadata, with optional `Range: bytes=…` for a resumable download. Do not combine `raw` with `tail` or `max_bytes`. |
 | `DELETE /v1/jobs/{id}` | Cancel a queued or running job |
 | `POST /v1/jobs/{id}/rerun?resume=1&offline=1` | Start a new job with the same parameters; optional resume and offline restrictions. To resume a download, use `resume=1&download=1` instead. No request body. |
 | `GET /v1/jobs/{id}/rerun` | Inspect an offline rerun or guarded public download plan without starting a job |
@@ -474,7 +475,9 @@ identity. The server records batch positions and rerun links itself. Detailed
 reads include the origin; names in it use the same local opt-in as input paths.
 Local job logs start with the operation and submission context, including input
 paths and the recorded command when available. Logs containing this local
-context are not served by a non-loopback listener or the LAN review preview.
+context are not served by a non-loopback CLI listener or the Vite review
+preview. The installed desktop host can serve the log of a specific recorded job
+to its authenticated New UI browser session.
 Jobs with a recognized failure
 include a `failure.reason` and, for missing dependencies, any recognized tool
 names. The original diagnostic remains in `error`.

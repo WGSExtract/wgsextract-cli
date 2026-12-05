@@ -33,7 +33,7 @@ from .http_request import (
     require_json,
 )
 from .job_api import MAX_WAIT_SECONDS as MAX_WAIT_SECONDS
-from .job_logs import read_job_log
+from .job_logs import job_log_openapi, read_job_log, serve_raw_log
 from .job_origin import ORIGIN_HEADER, submitted_origin
 from .job_record import JobSnapshot
 from .job_rerun_plan import describe_rerun
@@ -570,6 +570,12 @@ class Handler(LimitedHandler):
                 "bad_host",
                 "Job logs with local submission details require loopback.",
             )
+        path = self.server.manager.log_root / f"{job.id}.log"
+        if "raw" in query or self.command == "HEAD":
+            if query != {"raw": ["1"]}:
+                raise RequestError(400, "usage", "Raw log requests accept only raw=1.")
+            serve_raw_log(self, path)
+            return
         try:
             tail = int(query.get("tail", ["200"])[-1])
             max_bytes = int(query.get("max_bytes", ["0"])[-1])
@@ -579,7 +585,7 @@ class Handler(LimitedHandler):
             raise RequestError(
                 400, "usage", "tail and max_bytes must be nonnegative integers."
             ) from None
-        with read_job_log(self.server.manager.log_path(job.id), tail, max_bytes) as (
+        with read_job_log(path, tail, max_bytes) as (
             chunks,
             truncated,
         ):
@@ -661,6 +667,7 @@ ROUTES: list[tuple[str, re.Pattern[str], Route]] = [
         ("GET", f"/v1/jobs/{_ID}/rerun", Handler.rerun_plan),
         ("POST", f"/v1/jobs/{_ID}/alternate-output", Handler.alternate_output),
         ("GET", f"/v1/jobs/{_ID}/log", Handler.job_log),
+        ("HEAD", f"/v1/jobs/{_ID}/log", Handler.job_log),
         ("GET", f"/v1/jobs/{_ID}/events", Handler.job_events),
         ("GET", "/v1/(?P<route>manifest|variants|report)", Handler.lookup),
     )
@@ -924,40 +931,9 @@ def openapi_document(
                     },
                 },
             },
-            "/v1/jobs/{id}/log": {
-                "parameters": [
-                    _JOB_ID,
-                    {
-                        "name": "tail",
-                        "in": "query",
-                        "description": "Number of lines to return; 0 returns the full log.",
-                        "schema": {"type": "integer", "minimum": 0, "default": 200},
-                    },
-                    {
-                        "name": "max_bytes",
-                        "in": "query",
-                        "description": "Limit source bytes read from the end; 0 means no limit.",
-                        "schema": {"type": "integer", "minimum": 0, "default": 0},
-                    },
-                ],
-                "get": {
-                    "operationId": "job_log",
-                    "summary": "The last lines of the job's log; logs with local submission details require loopback",
-                    "responses": {
-                        "200": {
-                            "description": "Log text",
-                            "content": {"text/plain": {}},
-                            "headers": {
-                                "X-WGSE-Log-Truncated": {
-                                    "description": "1 when earlier log output was omitted; 0 otherwise.",
-                                    "schema": {"type": "string", "enum": ["0", "1"]},
-                                }
-                            },
-                        },
-                        **_errors(400, 401, 403, 404),
-                    },
-                },
-            },
+            "/v1/jobs/{id}/log": job_log_openapi(
+                _JOB_ID, _errors(400, 401, 403, 404, 503)
+            ),
         }
     )
     for path, name, model in (

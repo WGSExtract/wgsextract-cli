@@ -22,7 +22,7 @@ import psutil
 import pytest
 
 from tests.home_isolation import state_directory_setting
-from tests.server_helpers import TOKEN
+from tests.server_helpers import TOKEN, Client
 from tests.server_helpers import client as client
 from tests.server_helpers import work as work
 from tests.smoke_utils import get_cli_command
@@ -688,6 +688,43 @@ def test_1209_job_log_tails_text_and_disallows_caching(client, tmp_path, work):
         200,
         content.decode().replace("\r\n", "\n") + "\n",
     )
+
+
+def test_2009_raw_job_log_supports_resume_and_refuses_an_external_log(
+    client: Client, tmp_path: Path, work: Path
+) -> None:
+    status, job = client.request(
+        "POST", "/ops/example-genome/list?wait=10", {"target_root": str(work)}
+    )
+    assert status == 200
+    job_id = job["id"]
+    log = tmp_path / "state" / "jobs" / f"{job_id}.log"
+    log.write_bytes(b"first\r\nsecond")
+    path = f"/jobs/{job_id}/log"
+    url = client.url + path + "?raw=1"
+    headers = {"Authorization": f"Bearer {TOKEN}", "Range": "bytes=4-8"}
+    with urllib.request.urlopen(
+        urllib.request.Request(url, headers=headers), timeout=10
+    ) as response:
+        assert response.status == 206
+        assert response.headers["Content-Range"] == "bytes 4-8/13"
+        assert response.read() == b"t\r\nse"
+    with urllib.request.urlopen(
+        urllib.request.Request(url, headers=headers, method="HEAD"), timeout=10
+    ) as response:
+        assert response.headers["Content-Length"] == "5"
+        assert response.read() == b""
+    assert client.request("GET", f"{path}?raw=1&tail=2")[0] == 400
+    assert client.request("GET", f"{path}?raw=1", token=None)[0] == 401
+    outside = tmp_path / "outside.log"
+    outside.write_text("private", encoding="utf-8")
+    log.unlink()
+    try:
+        log.symlink_to(outside)
+    except OSError:
+        log.mkdir()
+    assert client.request("GET", f"{path}?raw=1")[0] == 403
+    assert client.request("GET", path)[0] == 403
 
 
 def test_a_client_resetting_its_connection_prints_no_traceback(client, capfd):
