@@ -55,7 +55,7 @@
           {#if historic}
             <div>{historic}</div>
           {:else if outcome.state === "succeeded" && report}
-            {#if report.yCall}<YHaplogroup value={report.yCall} note={yResultForceNote(job)} />
+            {#if report.yCall}<YHaplogroup value={report.yCall} note={yResultForceNote(job)} metrics={job?.result?.metrics} mode="compact" />
             {:else if report.headline}<div><bdi>{report.headline}</bdi></div>{/if}
           {/if}
           {#if outcome.reason}<div>{outcome.reason}</div>{/if}

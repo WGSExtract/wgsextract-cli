@@ -94,7 +94,7 @@
               {#if paternal || maternal}
                 <div class="person-lineage">
                   {#if paternal?.notice}<span>{paternal.notice} <a href={paternal.href}>View anyway</a></span>
-                  {:else if paternal?.value}<div class="lineage-y">{text.paternal} <YHaplogroup value={paternal.value} note={paternal.note} /></div>{/if}
+                  {:else if paternal?.value}<div class="lineage-y">{text.paternal} <YHaplogroup value={paternal.value} note={paternal.note} metrics={paternal.metrics} mode="compact" /></div>{/if}
                   {#if maternal?.value}<span>{text.maternal} <b class="lineage-mt">{maternal.value}</b></span>{/if}
                 </div>
               {/if}

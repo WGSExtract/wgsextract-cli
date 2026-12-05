@@ -98,9 +98,9 @@ export function fileDepth(file: GenomeFile | undefined) {
     : `${file.depth_estimated ? "≈ " : ""}${new Intl.NumberFormat(undefined, { maximumFractionDigits: 1 }).format(file.depth)}×`;
 }
 
-export function lineageEvidence(metrics: Record<string, unknown> | undefined, score: string) {
+export function lineageEvidence(metrics: Record<string, unknown> | undefined, score?: string) {
   const marker = metrics?.haplogroup_marker;
-  const quality = metrics?.[score];
+  const quality = score === undefined ? undefined : metrics?.[score];
   return [
     ...(typeof marker === "string" && marker.trim() ? [text.lineageMarker(marker)] : []),
     ...(typeof quality === "number" && Number.isFinite(quality) ? [text.lineageQuality(String(quality))] : []),

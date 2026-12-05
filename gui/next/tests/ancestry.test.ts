@@ -3,7 +3,7 @@ import test from "node:test";
 import { ancestryRows, ancestrySource, reportedPopulations, reportedYMarkerCount, runFolder, supportsLineage } from "../src/guided/ancestry.ts";
 import type { GenomeFile, Person } from "../src/library.ts";
 import { historicYResultNotice, yResultForceNote } from "../src/sample-sex.ts";
-import { preferredLineage } from "../src/y-result.ts";
+import { preferredLineage, yMarkerEvidence } from "../src/y-result.ts";
 
 test("#2102: archived lineage prefers an attributable result and distinguishes a forced run from a female source", () => {
   const person: Person = { id: "fixture", name: "Fixture", files: [] };
@@ -53,6 +53,37 @@ test("#1992: lineage only shows a valid marker count recorded for the displayed 
   assert.equal(reportedYMarkerCount(details, "J1"), 30);
   assert.equal(reportedYMarkerCount(details, "H1"), undefined);
   assert.equal(reportedYMarkerCount(details, "J2"), undefined);
+});
+
+test("#2117: Y evidence distinguishes path from final branch and preserves a recorded zero", () => {
+  const evidence = yMarkerEvidence({
+    path_derived_markers: 530, path_ancestral_markers: 0,
+    terminal_derived_markers: 2, terminal_ancestral_markers: 0,
+  });
+  assert.equal(evidence.summary, "Supported by 530 derived markers along the path (0 ancestral); 2 on the final branch.");
+  assert.equal(evidence.terminalAncestral, "On the final branch: 0 ancestral.");
+});
+
+test("#2117: missing Y evidence never becomes a zero or a warning", () => {
+  const older = yMarkerEvidence({ qc_score: 1 });
+  assert.deepEqual(older, { summary: "", terminalAncestral: undefined, few: false, conflict: false });
+  const partial = yMarkerEvidence({ path_derived_markers: null, path_ancestral_markers: 5, terminal_derived_markers: 1 });
+  assert.equal(partial.summary, "Along the path: 5 ancestral. 1 derived marker on the final branch.");
+  assert.equal(partial.few || partial.conflict, false);
+  assert.equal(yMarkerEvidence({ path_derived_markers: 1 }).summary, "Supported by 1 derived marker along the path.");
+});
+
+test("#2117: sparse support and conflicting markers are independent flags with strict cutoffs", () => {
+  for (const [derived, ancestral, few, conflict] of [
+    [0, 0, true, false],
+    [18, 2, true, false],
+    [19, 3, true, true],
+    [20, 0, false, false],
+    [30, 10, false, true],
+  ] as const) {
+    const result = yMarkerEvidence({ path_derived_markers: derived, path_ancestral_markers: ancestral, qc1_score: 1 });
+    assert.deepEqual([result.few, result.conflict], [few, conflict], `${derived} derived, ${ancestral} ancestral`);
+  }
 });
 
 test("#1992: component populations come only from the saved reference panel at the displayed resolution", () => {

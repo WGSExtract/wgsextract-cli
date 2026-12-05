@@ -90,7 +90,7 @@
     {:else if current.status === "succeeded"}
       <strong><Status tone="ready">Done</Status></strong>
       {#if historic}<span>{historic}</span>
-      {:else if typeof yCall === "string"}<YHaplogroup value={yCall} note={forceNote} />
+      {:else if typeof yCall === "string"}<YHaplogroup value={yCall} note={forceNote} metrics={current.result?.metrics} />
       {:else}<span>{summaryOutput}</span>{#if forceNote}<small>{forceNote}</small>{/if}{/if}
     {:else}
       <strong><Status tone={stopped ? "neutral" : "failed"}>{stopped ? "Stopped" : interrupted ? "Interrupted" : "Failed"}</Status></strong>

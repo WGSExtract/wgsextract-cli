@@ -164,7 +164,7 @@
         <section class="job-section" aria-label="Saved Y haplogroup">
           <h2>Saved Y haplogroup</h2>
           {#if historic}<p>{historic}</p>{/if}
-          <YHaplogroup value={job.result.metrics.haplogroup} note={yResultForceNote(job)} />
+          <YHaplogroup value={job.result.metrics.haplogroup} note={yResultForceNote(job)} metrics={job.result.metrics} mode="inline" />
         </section>
       {/if}
       {#if savedReader}<p><a class="job-button" href={savedReader}>Open saved tool result</a></p>{/if}
