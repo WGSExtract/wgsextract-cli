@@ -129,8 +129,8 @@ test("#1974: Basic names goals, Advanced names tools, and Haplogroup Analysis ha
   const haplogroups = manifest.pages.find(({ id }) => id === "info-bam").sections.find(({ id }) => id === "haplogroup-analysis");
   const microarray = manifest.pages.find(({ id }) => id === "dna-test-files").sections.find(({ id }) => id === "microarray-formats");
   for (const [mode, admixture, y, mt, dnaFiles] of [
-    ["basic", "Find your Ancestral Roots", "Find Y haplogroup", "Find mtDNA haplogroup", "Make files for DNA-testing sites (GEDmatch, MyHeritage, FTDNA…)"],
-    ["advanced", "Run Ancestral Roots", "Run Yleaf", "Run Mito Haplogrep", "Generate Microarray Target Formats"],
+    ["basic", "Find your Ancestral Roots", "Find Y haplogroup", "Find mtDNA haplogroup", "Generate"],
+    ["advanced", "Run Ancestral Roots", "Run Yleaf", "Run Mito Haplogrep", "Generate"],
   ]) {
     const ancestry = renderActions(visibleActions(haplogroups.actions, mode), {}, { pageID: "info-bam", sectionID: haplogroups.id });
     const formats = renderActions(visibleActions(microarray.actions, mode), {}, { pageID: "dna-test-files", sectionID: microarray.id });

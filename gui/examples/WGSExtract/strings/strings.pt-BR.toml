@@ -82,9 +82,9 @@
 "pages.extract.summary" = "BAM e CRAM são arquivos compactados com sequências de DNA alinhadas a um genoma de referência. Use esta página para extraí-los ou transformá-los: ordenar, indexar ou converter, obter DNA mitocondrial, leituras do cromossomo Y ou não mapeadas, subconjuntos aleatórios ou regiões personalizadas, realinhar a outra referência ou chamar variantes."  # i18n-source-hash:dde3b52d
 "pages.dna-test-files.title" = "Gerar arquivos de microarranjo"  # i18n-source-hash:b6f1bc04
 "sidebar.groups.tasks" = "Tarefas"  # i18n-source-hash:090ec5f5
-"pages.dna-test-files.summary" = "Crie arquivos para sites de testes de DNA como GEDmatch, MyHeritage e FamilyTreeDNA. Escolha um arquivo BAM, CRAM ou VCF."  # i18n-source-hash:e7cb8427
+"pages.dna-test-files.summary" = "Crie arquivos para sites de análise de genótipo como Gene Inspector, Genvue, PatientUser, Genomelink, DNAGenics e GEDmatch. Escolha um arquivo BAM, CRAM ou gVCF. As referências a empresas ou serviços de terceiros são apenas informativas e não constituem endosso nem recomendação."  # i18n-source-hash:9bbb4ca4
 "sections.extract.dna-test-files-link.title" = "Gerar arquivos de microarranjo a partir de BAM, CRAM ou VCF"  # i18n-source-hash:ba7dd778
-"sections.dna-test-files.raw-tools-link.title" = "Já tem um arquivo RAW de teste de DNA? Abra as ferramentas RAW"  # i18n-source-hash:f596dfb4
+"sections.dna-test-files.raw-tools-link.title" = "Já tem um arquivo RAW de microarranjo? Abra as ferramentas RAW"  # i18n-source-hash:bed7ca62
 "pages.yfull.title" = "yFull"  # i18n-ignore
 "pages.yfull.summary" = "Crie o BAM do cromossomo Y e do DNA mitocondrial em T2T CHM13 que o yFull pede, a partir de qualquer BAM ou CRAM."  # i18n-source-hash:76ba4679
 "sections.yfull.yfull-bam.title" = "BAM T2T só com Y e MT para o yFull"  # i18n-source-hash:d556426f
@@ -139,8 +139,7 @@
 "options.microarray.microarray-formats.microarray_formats.aadr-1240k.title" = "AADR 1240K"  # i18n-ignore i18n-source-hash:9ab152e9
 "options.microarray.microarray-formats.microarray_formats.human-origins-v1.title" = "Human Origins v1"  # i18n-ignore i18n-source-hash:ae8f0ce5
 "options.microarray.microarray-formats.microarray_formats.reich-combined.title" = "Reich Combined"  # i18n-ignore i18n-source-hash:8e60210a
-"actions.microarray.microarray-formats.microarray-generate.title" = "Criar arquivos para sites de testes de DNA (GEDmatch, MyHeritage, FTDNA…)"  # i18n-source-hash:68e170b4
-"actions.microarray.microarray-formats.microarray-generate.advancedTitle" = "Gerar formatos de destino de microarray"  # i18n-source-hash:90fd5cda
+"actions.microarray.microarray-formats.microarray-generate.title" = "Gerar"  # i18n-source-hash:fc45f9b7
 "actions.microarray.microarray-formats.microarray-generate.tooltip" = "Simule arquivos de microarray de consumidores a partir de dados WGS para formatos como 23andMe, AncestryDNA e FTDNA."  # i18n-source-hash:d241faa5
 "actions.microarray.microarray-formats.microarray-generate.disabledTooltip" = "Selecione o arquivo de dados BAM ou CRAM, não seu índice .bai ou .crai."  # i18n-source-hash:2d5c2c4d
 "sections.ancestry.haplogroup-analysis.title" = "Análise de haplogrupos"  # i18n-source-hash:0c5dd003
