@@ -13,6 +13,7 @@ const extraGvcf = { label: [/matching sites/i], help: [/also write a gvcf/i, /re
 const outputSample = { label: [/output read.group sample/i], help: [/output read group/i, /sample name/i] };
 const buildOverride = { label: [/build override/i], help: [/use the detected build/i] };
 const panelRegion = { help: [/panel/i, /restricts/i] };
+const variantInputOverride = { help: [/input file/i, /takes precedence/i] };
 const requiredCopy = {
   "bam/merge.sample": outputSample,
   "bam/to-ubam.sample": outputSample,
@@ -27,6 +28,7 @@ const requiredCopy = {
   "methylation/pileup.table_format": { help: [/parquet also saves/i, /separate parquet file/i] },
   "microarray.call_reasons": { help: [/also write/i, /why markers were left blank/i] },
   "raw/from-fasta.sample": { label: [/output vcf sample/i], help: [/genotype column/i, /output vcf/i] },
+  "ref/index.ref": { label: [/reference fasta/i], help: [/index files.*alongside/i] },
   "sample/unset.platform": { label: [/clear.*platform override/i], help: [/remove/i] },
   "sample/unset.sex": { label: [/clear.*sex override/i], help: [/remove/i] },
   "score/pgs.scoring_file": { help: [/instead of a catalog score/i, /selected build/i] },
@@ -45,6 +47,8 @@ const requiredCopy = {
   "vcf/gnomad.max_af": { label: [/rare-variant file/i], help: [/also write/i, /annotated vcf keeps all calls/i] },
   "vcf/pharmcat.alignment": { help: [/same sample/i, /replaces any companion gvcf/i] },
   "vcf/phase.haplotag": { label: [/also export/i], help: [/separate bam or cram/i, /phase-block tags/i] },
+  "vcf/impute.vcf_input": { label: [/genotype vcf/i], help: [/genotype-only vcf/i, /instead of an aligned bam or cram/i] },
+  "vcf/phase.vcf_input": { help: [/together with the aligned reads/i] },
   "vcf/phylop.min_score": extraScoreFile,
   "vcf/revel.min_score": extraScoreFile,
   "vcf/table.region": panelRegion,
@@ -136,11 +140,14 @@ test("every Tools recipe uses the CLI’s schema, field types and accepted choic
       }
       for (const { name, schema, presentation, advanced } of resolveRows(params, recipe, op)) {
         const key = `${op}.${name}`;
-        if (presentation?.label && caveat.test(`${schema.description ?? ""} ${schema["x-ui-help"] ?? ""}`))
-          assert.ok(Object.hasOwn(requiredCopy, key), `${key} needs a copy contract for its schema caveat`);
-        if (Object.hasOwn(requiredCopy, key)) {
+        const description = `${schema.description ?? ""} ${schema["x-ui-help"] ?? ""}`;
+        const contract = Object.hasOwn(requiredCopy, key) ? requiredCopy[key]
+          : name === "vcf_input" && /\boverrides input\b/i.test(description) ? variantInputOverride : undefined;
+        if (presentation?.label && caveat.test(description))
+          assert.ok(contract, `${key} needs a copy contract for its schema caveat`);
+        if (contract) {
           expectedCopy.delete(key);
-          for (const [part, patterns] of Object.entries(requiredCopy[key])) {
+          for (const [part, patterns] of Object.entries(contract)) {
             for (const pattern of patterns)
               assert.match(presentation?.[part] ?? "", pattern, `${key} ${part} must keep ${pattern}`);
           }
