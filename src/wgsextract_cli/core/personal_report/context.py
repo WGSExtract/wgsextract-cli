@@ -86,7 +86,7 @@ REASONS = {
 SECTIONS = {
     "overview": "Sample overview",
     "lineage": "Lineage",
-    "ancestry": "Ancestry proportions",
+    "ancestry": "Ancestral Roots (an admixture calculator)",
     "pharmacogenomics": "Pharmacogenomics",
     "carrier_screening": "Carrier screening by copy number",
     "repeat_expansions": "Repeat Expansions",
