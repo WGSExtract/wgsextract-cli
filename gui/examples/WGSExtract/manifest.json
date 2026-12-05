@@ -169,6 +169,8 @@
     "info-bam.json",
     "extract.json",
     "dna-test-files.json",
+    "dfasta.json",
+    "yfull.json",
     "fastq.json",
     "extract-fastq.json",
     "vcf.json",

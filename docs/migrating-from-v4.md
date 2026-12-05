@@ -66,19 +66,20 @@ tasks, Advanced adds every CLI option. Pages are named as in the app.
 | v44.2 action | Desktop page | CLI command | Notes |
 | --- | --- | --- | --- |
 | Select BAM, Stats | BAM / CRAM: Analyze & Report: Detailed Info | `info --detailed` | Placed-unmapped reads are no longer counted as mapped |
-| Stats: WGS/WES/Poz coverage bins | BAM / CRAM: Analyze & Report: Detailed Coverage | `info calculate-coverage`, `--by BED` | Bins and denominators differ |
+| Stats: WGS/WES/Poz coverage bins | BAM / CRAM: Analyze & Report: Detailed Coverage; Detailed WES Coverage | `info calculate-coverage`, `--wes`, `--by BED` | Bins and denominators differ; WES reports depth per exome target |
 | Header (view, save) | BAM / CRAM: Analyze & Report: Header | `bam identify --header` | Save the printed header from the CLI |
 | Index, Sort, To BAM/CRAM | BAM / CRAM: Extract & Transform: BAM / CRAM Management | `bam index`, `bam sort`, `bam to-cram`, `bam to-bam` | |
 | Realign | BAM / CRAM: Extract & Transform: Realign BAM/CRAM | `realign` | |
-| Extract WES (TruSeq/xGen BED) | BAM / CRAM: Extract & Transform: Custom Extract | `extract custom --region targets.bed` | Bring the BED; no named exome presets |
+| Extract WES (TruSeq/xGen BED) | BAM / CRAM: Extract & Transform: BAM Subset with WES Regions | `extract bam-subset --wes` | The library's TruSeq (GRCh37) or xGen (GRCh38) BED, matched to the BAM's chromosome names |
 | Microarray: formats, Recommended, Generate | BAM / CRAM: Extract & Transform: Generate | `microarray --formats ...` | `all` means CombinedKit only (below) |
 | MT FASTA / BAM / VCF | BAM / CRAM: Extract & Transform: MT-only | `extract mito-fasta`, `extract mt-bam`, `extract mito-vcf` | |
 | Y BAM; Y+MT BAM | BAM / CRAM: Extract & Transform: Y-only; Y and MT | `extract ydna-bam`, `extract y-mt-extract` | No `chrY_KI270740v1_random` reads (#1184) |
+| Y+MT BAM for yFull | Tasks: yFull | `extract y-mt-extract --t2t` | New: on T2T CHM13 v2.0, realigned from other builds |
 | Y BAM (Poz) | BAM / CRAM: Extract & Transform | `extract ydna-bam --poz` | |
 | Targeted Y VCF (yBrowse) | BAM / CRAM: Extract & Transform | `extract ydna-vcf --ybrowse` | GRCh38; GRCh37 after `ref ybrowse --install --grch37`, lifted from GRCh38, not YBrowse's GRCh37 file ([lineage](lineage.md#grch37)) |
 | Y haplogroup (Yleaf) | BAM / CRAM: Analyze & Report: Run Yleaf | `lineage y-haplogroup` | Yleaf 4.1.6-derived engine; trees selectable |
 | mt haplogroup (Haplogrep) | BAM / CRAM: Analyze & Report: Run Mito Haplogrep | `lineage mt-haplogroup` | Haplogrep 3, not 2.4.0 |
-| Unmapped export | BAM / CRAM: Extract & Transform: Unmapped | `extract unmapped`, `--fastq` | Paired singletons kept as a separate output |
+| Unmapped export | BAM / CRAM: Extract & Transform: Unmapped | `extract unmapped`, `--fastq` | Paired singletons kept as a separate output; the app always writes the FASTQs |
 | Unalign | BAM / CRAM: Extract & Transform: To FASTQ (Advanced) | `bam unalign` | |
 | Align (BWA, minimap2) | FASTQ: Extract & Transform: Run Align | `align` | Also BWA-MEM2 and pbmm2; platform checks |
 | fastp; FastQC (+MultiQC) | FASTQ: Analyze & Report: FastP; FastQC | `qc fastp`, `qc fastqc --multiqc` | |
@@ -86,7 +87,7 @@ tasks, Advanced adds every CLI option. Pages are named as in the app.
 | InDel VCF | BAM / CRAM: Extract & Transform: BCFTools | `vcf indel` | v44.2 wrote no indels (below) |
 | Annotate / Filter / VariantQC ("Coming Soon" in v4) | VCF / gVCF: Analyze & Report | `vcf annotate`, `vcf filter`, `qc vcf` | New in practice: v4's buttons were stubs |
 | CNV / SV (hidden in v4) | BAM / CRAM: Extract & Transform (Advanced) | `vcf cnv`, `vcf sv` | New |
-| DEBUG: subset | BAM / CRAM: Extract & Transform: BAM Subset | `extract bam-subset --fraction 0.1` | |
+| DEBUG: subset | BAM / CRAM: Extract & Transform: BAM Subset | `extract bam-subset --fraction 0.1` | Combines with `--wes` |
 | DEBUG: parallel CombinedKit | BAM / CRAM: Extract & Transform: Generate | `microarray` (parallel with `--threads` above 1) | v4 kept its parallel path off; its comments report about 1% wrong values |
 | DEBUG: memory/threads | Settings | `cpu_threads`, `memory_limit`, `--threads` | |
 | Language, fonts, Save Window (JPEG) | Settings | none | No Finnish locale or screenshot save yet |
@@ -100,6 +101,7 @@ Each line is checked against the CLI's parser by
 # Stats and coverage
 wgsextract info --input sample.cram --detailed
 wgsextract info calculate-coverage --input sample.cram --by exome_targets.bed
+wgsextract info calculate-coverage --input sample.cram --wes
 
 # v4's "Recommended" microarray set: CombinedKit plus 23andMe V3, V5 and V35
 wgsextract microarray --input sample.cram --formats 23andme_v3,23andme_v5,23andme_v35 --outdir new_outputs
@@ -110,10 +112,12 @@ wgsextract microarray --input sample.cram --formats 23andme_v3 --call-reasons --
 # mtDNA and Y-DNA
 wgsextract extract mito-vcf --input sample.cram --outdir new_outputs
 wgsextract extract y-mt-extract --input sample.cram --outdir new_outputs
+wgsextract extract y-mt-extract --input sample.cram --t2t --outdir new_outputs
 wgsextract lineage y-haplogroup --input sample.cram --outdir new_outputs
 wgsextract lineage mt-haplogroup --input sample.cram --outdir new_outputs
 
-# Exome-style subset from your own BED
+# Exome subset: the library's exome BED, or your own
+wgsextract extract bam-subset --input sample.cram --wes --outdir new_outputs
 wgsextract extract custom --input sample.cram --region exome_targets.bed --outdir new_outputs
 
 # FASTQ QC, alignment and variant calling
@@ -159,7 +163,7 @@ wgsextract vcf indel --input sample.cram --outdir new_outputs
 | v44.2 capability | Current state |
 | --- | --- |
 | Y and Y+MT BAMs keep `chrY_KI270740v1_random` reads on GRCh38 | Not kept; #1184 (reference-aware Y-associated contigs) |
-| Named one-click exome presets (TruSeq, xGen) and Poz coverage bins | Supply the BED to `extract custom` / `info calculate-coverage --by`; `--poz` exists for Y |
+| Poz coverage bins | Supply the BED to `info calculate-coverage --by`; `--poz` exists for Y extraction |
 | Header text export from the app, Save Window image, Finnish translation | Not available; `bam identify --header > header.sam` saves the header |
 | Haplogrep 2.4.0 / v4's Yleaf payload | Haplogrep 3 and a Yleaf 4.1.6-derived engine: haplogroups can differ, especially on older trees |
 

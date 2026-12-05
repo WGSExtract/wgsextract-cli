@@ -125,6 +125,8 @@ def render_info(data: Mapping[str, Any], detailed: bool = False) -> str:
         output_lines.append(
             f"{LOG_MESSAGES['info_avg_read_depth']:<28}{m.get('ard_mapped', 0):.0f} x{'':<11}{m.get('ard_raw', 0):.0f} x"
         )
+        if m.get("ard_wes") is not None:
+            output_lines.append(f"{'ARD (WES)':<28}{m['ard_wes']:.0f} x")
         output_lines.append(
             f"{LOG_MESSAGES['info_gigabases']:<28}{m.get('gbases_mapped', 0):.2f}{'':<11}{m.get('gbases_raw', 0):.2f}"
         )
@@ -171,6 +173,14 @@ def render_info(data: Mapping[str, Any], detailed: bool = False) -> str:
         output_lines.append(
             f"{LOG_MESSAGES['info_bio_gender']:<28}{data.get('gender')}"
         )
+    if data.get("sequencing_type"):
+        kind = data["sequencing_type"]
+        shown = (
+            f"{kind} (exome; {m['ard_wes']:.0f} x over the exome regions)"
+            if kind == "WES" and m.get("ard_wes") is not None
+            else kind
+        )
+        output_lines.append(f"{'Sequencing Type':<28}{shown}")
     if data.get("sequencer"):
         if data["sequencer"] != "Unknown":
             output_lines.append(
@@ -210,7 +220,8 @@ def render_info(data: Mapping[str, Any], detailed: bool = False) -> str:
             "  MAPPED          - Statistics for reads aligned to the reference.",
             "  RAW             - Statistics for all reads (aligned + unaligned).",
             "  Avg Read Depth  - Mean depth across all positions.",
-            "  ARD (WES)       - Estimated depth if limited to exome regions.",
+            "  ARD (WES)       - Mean depth over the library's exome regions;",
+            "                    measured when the genome-wide depth is under 10x.",
             "  Gigabases       - Total data volume in billions of base pairs.",
             "  Read Segs       - Total number of reads/segments in millions.",
             "  Reads %         - Percentage of total reads successfully mapped.",
@@ -232,6 +243,8 @@ def render_info(data: Mapping[str, Any], detailed: bool = False) -> str:
             "  Mapped Reads    - Long reads: % of reads (not records) that map.",
             "  File Content    - Auto (Autosomes), X/Y, Mito, Other (Alts), Unmap.",
             "  Sequencer       - Identified sequencing platform based on read IDs.",
+            "  Sequencing Type - WES when the exome regions are deep (10x or more)",
+            "                    and 5 times deeper than the genome; else WGS.",
             "  File Stats      - Sorted (by coordinate), Name sorted (mates side by",
             "                    side) or Unsorted; Indexed or not; file size.",
             "=" * 60,

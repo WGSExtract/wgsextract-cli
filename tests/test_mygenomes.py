@@ -393,6 +393,31 @@ def test_every_finished_run_reports_to_the_library(library, entry_with_lab_bam):
     assert shown["stats"] == {"depth": 12.0, "sequencer": "Illumina"}
 
 
+def test_an_exome_keeps_its_sequencing_type_and_exome_depth(
+    library, entry_with_lab_bam
+):
+    from wgsextract_cli.cli.dispatch import _record_in_library
+    from wgsextract_cli.core.results import CommandResult
+
+    bam, folder = entry_with_lab_bam
+    result = CommandResult(command="info")
+    result.add_input(bam)
+    result.add_metrics(ard_mapped=2.43, ard_wes=121.27, sequencing_type="WES")
+    _record_in_library(result)
+    (shown,) = _mg(library, "show", folder.name)["file_list"]
+    assert shown["stats"] == {
+        "depth": 2.4,
+        "sequencing_type": "WES",
+        "wes_depth": 121.3,
+    }
+    (row,) = _mg(library, "list")["entries"]
+    assert (row["depth"], row["sequencing_type"], row["wes_depth"]) == (
+        "2.4",
+        "WES",
+        "121.3",
+    )
+
+
 def _contig_vcf(path: Path, contigs: str, reference: str = "") -> Path:
     path.write_text(
         "##fileformat=VCFv4.2\n"

@@ -356,6 +356,16 @@
    "chip": "GSA",
    "variant": "v1",
    "revision": "export layout",
+   "build": "GRCh38",
+   "kind": "export",
+   "declares_vendor": true
+  },
+  {
+   "id": "selfdecode_v1_grch37",
+   "vendor": "SelfDecode",
+   "chip": "GSA",
+   "variant": "v1",
+   "revision": "GRCh37 export layout",
    "build": "GRCh37",
    "kind": "export",
    "declares_vendor": true

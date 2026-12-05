@@ -80,7 +80,7 @@ def test_placeholder_ids_yield_to_real_ids_or_get_their_own(tmp_path):
         ".\t5\t500\n.\t4\t4000\n.\t4\t4100\n", encoding="utf-8"
     )
     # Later in the template order than tellmeGen.
-    (body / "SelfDecode_V1.txt").write_text("rs50\t5\t500\n", encoding="utf-8")
+    (body / "MTHFR_V1.txt").write_text("rs50\t5\t500\n", encoding="utf-8")
     markers = mt.collect_template_markers([str(templates)])
     assert markers[("chr5", 500)] == "rs50"
     assert markers[("chr4", 4000)] == "chr4_4000"

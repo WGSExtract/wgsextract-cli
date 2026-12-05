@@ -12,7 +12,7 @@ def select_raw_build(raw: ParsedRawFile, given: str | None) -> str | None:
     """The build to read ``raw`` on, or None to try every reference build.
 
     An exact chip-coordinate fingerprint outranks the file header (notably,
-    SelfDecode V1 declares GRCh38 but reports GRCh37 positions)."""
+    an older SelfDecode export declares GRCh38 but reports GRCh37 positions)."""
     declared = build_key(raw.export.declared_build)
     revision = raw.detection.best
     detected = (

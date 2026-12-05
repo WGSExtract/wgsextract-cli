@@ -190,7 +190,10 @@ reads may remain `Unknown`.
 binned versus full-resolution base qualities, and ALT-aware mapping.
 Callers, `microarray` and `vcf trio` warn about ALT-unaware inputs or absent
 duplicate marking, as found in WGS Extract v4 alignments; `realign` fixes both.
-Detailed info omits the uncomputed WES-depth row. Missing-reference errors
+Below 10x genome-wide, detailed info measures the depth over the reference
+library's exome regions (GRCh37 and GRCh38): a file 10x or more deep there and
+five times deeper than across the genome is reported as `Sequencing Type: WES`
+with its `ARD (WES)` depth, not warned about as low coverage. Missing-reference errors
 name the library install command when the alignment matches a catalog model;
 no reference is downloaded automatically.
 

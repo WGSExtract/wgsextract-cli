@@ -182,11 +182,12 @@ test("WGS Extract starts Basic with the common pages and keeps the expert ones f
     visibleSections(manifest.pages.find((page) => page.id === "extract-raw"), "basic").map((s) => s.id),
     ["raw-merge"],
   );
-  for (const pageId of ["extract", "extract-vcf", "extract-raw"]) {
-    const page = manifest.pages.find((p) => p.id === pageId);
-    assert.ok(!visibleSections(page, "basic").some((s) => s.id === "diploid-fasta"), `${pageId} hides diploid-fasta in Basic`);
-    assert.ok(visibleSections(page, "advanced").some((s) => s.id === "diploid-fasta"), `${pageId} shows diploid-fasta in Advanced`);
-  }
+  // Generate dFASTA is a Basic task (its region and quality options stay Advanced); dFASTA to gVCF on RAW is Advanced.
+  assert.ok(basicPages.includes("dfasta"));
+  assert.ok(visiblePages(manifest, "advanced").some((page) => page.id === "dfasta"));
+  const extractRaw = manifest.pages.find((p) => p.id === "extract-raw");
+  assert.ok(!visibleSections(extractRaw, "basic").some((s) => s.id === "diploid-fasta"));
+  assert.ok(visibleSections(extractRaw, "advanced").some((s) => s.id === "diploid-fasta"));
   for (const pageId of ["info-bam", "extract", "vcf", "extract-vcf"]) {
     const page = manifest.pages.find((p) => p.id === pageId);
     const ids = (page.sections ?? []).flatMap((s) => (s.controls ?? []).map((c) => c.id));
@@ -195,10 +196,27 @@ test("WGS Extract starts Basic with the common pages and keeps the expert ones f
   assert.equal(visiblePages(manifest, "advanced").length, manifest.pages.length);
 });
 
+test("WGS Extract's Basic mode offers Unmapped beside the region buttons, Detailed WES Coverage and yFull", () => {
+  const manifest = wgsExtractManifest();
+  const page = (id) => manifest.pages.find((p) => p.id === id);
+  const section = (pageId, id) => page(pageId).sections.find((s) => s.id === id);
+  assert.deepEqual(visibleActions(section("extract", "extract-inputs").actions, "basic").map((a) => a.id),
+    ["region-mt", "region-y", "region-ymt", "unmapped"]);
+  // BAM Subset and its WES Regions checkbox stay in Advanced's second half of the pane.
+  const more = section("extract", "extract-more");
+  assert.equal(more.advancedOnly, true);
+  assert.ok(more.controls.some((control) => control.id === "extract_wes"));
+  assert.ok(!more.actions.some((action) => action.id === "unmapped"));
+  assert.ok(visibleActions(section("info-bam", "coverage").actions, "basic").some((a) => a.id === "detailed-wes-coverage"));
+  assert.ok(visiblePages(manifest, "basic").some((p) => p.id === "yfull"));
+  assert.deepEqual(visibleActions(section("yfull", "yfull-bam").actions, "basic").map((a) => a.id), ["yfull-generate"]);
+});
+
 test("the CLI features added for Advanced mode stay out of Basic", () => {
   const manifest = wgsExtractManifest();
   // Analyze: RAW's chip identification and detailed info were promoted to Basic by the owner's reorganization, To Unaligned BAM
-  // joined Realign/Unalign BAM/CRAM in Basic, and the owner put Change RAW File Build above Merge in Basic's Extract: RAW.
+  // joined Realign/Unalign BAM/CRAM in Basic, the owner put Change RAW File Build above Merge in Basic's Extract: RAW, and
+  // Generate dFASTA became its own Basic task.
   const promoted = new Set([
     "raw/chip_file",
     "raw/info-chip",
@@ -216,6 +234,7 @@ test("the CLI features added for Advanced mode stay out of Basic", () => {
     "extract-raw/raw_merge_output",
     "extract-raw/microarray-merge",
     "extract/bam-to-ubam",
+    "dfasta/generate-dfna",
   ]);
   const leaks = [];
   for (const page of visiblePages(manifest, "basic")) {
