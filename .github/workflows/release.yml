@@ -303,3 +303,19 @@ jobs:
             exit 0
           fi
           gh release edit "$TAG" --repo "$GITHUB_REPOSITORY" --draft=false --latest="$make_latest"
+
+  # Don't wait for the hourly watcher: start it now, so the published app gets
+  # its Install Lab run and https://wgsextract.github.io/'s v6 row moves to
+  # this release right away.
+  release-watch:
+    needs: publish
+    if: ${{ !cancelled() && needs.publish.result == 'success' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      actions: write
+    steps:
+      - name: Start the app release watch
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh workflow run app_release_watch.yml --repo "$GITHUB_REPOSITORY" --ref main
