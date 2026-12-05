@@ -11,6 +11,8 @@
   import type { Library } from "../library.ts";
   import type { JobsApi } from "../jobs/api.ts";
   import { referenceText } from "../references/strings.ts";
+  import GenePage from "./gene/GenePage.svelte";
+  import type { OpenViewer } from "../routes/access/viewer.ts";
   import "./tools.css";
 
   let {
@@ -18,11 +20,13 @@
     library,
     jobsApi,
     onSubmitted,
+    openViewer,
   }: {
     route: string;
     library?: Library;
     jobsApi: JobsApi;
     onSubmitted?: (id: string) => void;
+    openViewer?: OpenViewer;
   } = $props();
   const [initial] = catalog;
   let operations = $state<Operation[]>();
@@ -153,7 +157,9 @@
   <article>
     {#if tool}
       <h2>{tool.label}</h2>
-      {#if failure}
+      {#if tool.slug === "gene" && openViewer && receipt === null && (!preferred || preferred === "info/gene")}
+        {#key route}<GenePage {library} {person} {file} {openViewer} />{/key}
+      {:else if failure}
         <p role="alert">Could not reach the operation catalog.</p>
         <button type="button" class="ui-button" onclick={load}>Try again</button>
       {:else if !operations}

@@ -563,6 +563,10 @@
 "gene.legendCallable" = "Avaliável"  # i18n-source-hash:3b55289f
 "gene.legendUnknown" = "Sem dados de cobertura"  # i18n-source-hash:d4af56c3
 "gene.legendVariant" = "Variante"  # i18n-source-hash:cc91b1ea
+"gene.library.none" = "Nenhum"  # i18n-source-hash:6eef6648
+"gene.library.person" = "Pessoa na biblioteca"  # i18n-source-hash:af04adbb
+"gene.library.referenceOnly" = "Somente referência"  # i18n-source-hash:869ef6a1
+"gene.library.unavailableSelection" = "Uma seleção salva não está mais disponível. Escolha os arquivos novamente ou inspecione somente a referência."  # i18n-source-hash:f919d0d6
 "gene.loading" = "Lendo arquivos locais…"  # i18n-source-hash:534de7b1
 "gene.minDepth" = "Profundidade avaliável"  # i18n-source-hash:bd034bc3
 "gene.minDepthHelp" = "Leituras necessárias para uma base de éxon ser considerada avaliável. Deixe vazio para usar a configuração confidence_min_depth."  # i18n-source-hash:3c30e0f0

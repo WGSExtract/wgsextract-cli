@@ -1,0 +1,69 @@
+.gene-form fieldset {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 17rem), 1fr));
+  align-items: start;
+  gap: 1rem;
+  padding: 0;
+  margin: 1.25rem 0;
+  border: 0;
+  min-inline-size: 0;
+}
+.gene-form fieldset > div {
+  grid-column: 1 / -1;
+}
+.gene-form label,
+.gene-section label {
+  display: grid;
+  gap: 0.35rem;
+}
+.gene-form small {
+  color: var(--c-text-3);
+}
+.gene-section {
+  border-top: 1px solid var(--c-border);
+  padding-block: 1rem;
+  min-inline-size: 0;
+}
+.gene-section h3 {
+  margin: 0 0 0.65rem;
+}
+.gene-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: end;
+  gap: 0.5rem;
+}
+.gene-scroll {
+  max-width: 100%;
+  overflow-x: auto;
+}
+.gene-scroll table {
+  border-collapse: collapse;
+  width: 100%;
+  font-variant-numeric: tabular-nums;
+  overflow-wrap: normal;
+}
+.gene-scroll :is(th, td) {
+  padding: 0.55rem;
+  text-align: start;
+  border-bottom: 1px solid var(--c-border);
+}
+.gene-scroll th {
+  font-weight: 600;
+}
+.gene-scroll :is(th, td):first-child {
+  white-space: nowrap;
+}
+.gene-result {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.gene-consent {
+  max-width: min(38rem, calc(100vw - 2rem));
+  padding: 1.25rem;
+  color: var(--c-text);
+  overflow-wrap: anywhere;
+}
+.gene-consent::backdrop {
+  background: rgb(0 0 0 / 55%);
+}

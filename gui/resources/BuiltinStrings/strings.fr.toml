@@ -563,6 +563,10 @@
 "gene.legendCallable" = "Exploitable"  # i18n-source-hash:3b55289f
 "gene.legendUnknown" = "Pas de données de couverture"  # i18n-source-hash:d4af56c3
 "gene.legendVariant" = "Variant"  # i18n-ignore
+"gene.library.none" = "Aucun"  # i18n-source-hash:6eef6648
+"gene.library.person" = "Personne dans la bibliothèque"  # i18n-source-hash:af04adbb
+"gene.library.referenceOnly" = "Référence uniquement"  # i18n-source-hash:869ef6a1
+"gene.library.unavailableSelection" = "Une sélection enregistrée n’est plus disponible. Choisissez de nouveau les fichiers ou examinez uniquement la référence."  # i18n-source-hash:f919d0d6
 "gene.loading" = "Lecture des fichiers locaux…"  # i18n-source-hash:534de7b1
 "gene.minDepth" = "Profondeur exploitable"  # i18n-source-hash:bd034bc3
 "gene.minDepthHelp" = "Lectures nécessaires pour qu'une base d'exon soit exploitable. Laissez vide pour utiliser le réglage confidence_min_depth."  # i18n-source-hash:3c30e0f0
