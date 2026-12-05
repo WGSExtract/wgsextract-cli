@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { activeLocale, message } from "../../locale.ts";
   import { ChevronRight, ExternalLink as ExternalIcon } from "@lucide/svelte";
   import ExternalLink from "./ExternalLink.svelte";
   import glossary from "./content/glossary.json";
@@ -19,16 +20,30 @@
     showReturn,
     query = $bindable(""),
   }: { anchor?: string; showReturn: boolean; query?: string } = $props();
-  const terms = Object.entries<Entry>(glossary)
-    .sort(([, a], [, b]) => a.term.localeCompare(b.term, "en", { sensitivity: "base" }))
-    .map(([id, entry]) => ({
-      id,
-      ...entry,
-      letter: entry.term.charAt(0).toUpperCase(),
-      searchText: [entry.term, entry.full, entry.short, entry.more, ...entry.aliases].join(" ").toLowerCase(),
-    }));
-  const letters = terms.filter(({ letter }, index) => !index || terms[index - 1].letter !== letter);
-  const shown = $derived(terms.filter((term) => term.searchText.includes(query.trim().toLowerCase())));
+  const locale = $derived(activeLocale());
+  const terms = $derived(
+    Object.entries<Entry>(glossary)
+      .map(([id, entry]) => {
+        const term = message(entry.term);
+        const full = entry.full ? message(entry.full) : undefined;
+        const short = message(entry.short);
+        const more = message(entry.more);
+        const aliases = entry.aliases.map((alias) => message(alias));
+        return {
+          ...entry,
+          id,
+          term,
+          full,
+          short,
+          more,
+          letter: term.charAt(0).toLocaleUpperCase(locale),
+          searchText: [term, full, short, more, ...aliases].join(" ").toLocaleLowerCase(locale),
+        };
+      })
+      .sort((a, b) => a.term.localeCompare(b.term, locale, { sensitivity: "base" }))
+  );
+  const letters = $derived(terms.filter(({ letter }, index) => !index || terms[index - 1].letter !== letter));
+  const shown = $derived(terms.filter((term) => term.searchText.includes(query.trim().toLocaleLowerCase(locale))));
 
   function source(href: string) {
     const { hostname } = new URL(href);
@@ -45,7 +60,7 @@
     {#if showReturn}<a class="v2-link v2-small" href={learnHref()}>{text.backToLessons}</a>{/if}
   </div>
   <p class="v2-muted">
-    Search any acronym or term below; dotted-underlined words in the lessons open these same entries.
+    {message("next.ui.routes.glossary.search-any-acronym-or-term-below")}
   </p>
   <div class="learn-glossary-body">
     <input

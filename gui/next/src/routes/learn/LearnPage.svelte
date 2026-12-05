@@ -5,6 +5,7 @@
 </script>
 
 <script lang="ts">
+  import { message } from "../../locale.ts";
   import { setContext, tick, untrack, type Component } from "svelte";
   import { ChevronLeft, ChevronRight } from "@lucide/svelte";
   import Index from "./Index.svelte";
@@ -192,19 +193,23 @@
       bind:query={() => glossaryQuery, updateGlossaryQuery}
     />
     <nav class="v2-lesson__nav" aria-label={text.lessonNav}>
-      <a class="v2-link" href="#library" rel="prev"><ChevronLeft size={14} aria-hidden="true" />Back to your library</a>
+      <a class="v2-link" href="#library" rel="prev">
+        <ChevronLeft size={14} aria-hidden="true" />{message("next.ui.routes.learnPage.back-to-your-library")}
+      </a>
       <a class="v2-link" href={learnHref("dna")} rel="next">
-        Start: DNA &amp; genomes<ChevronRight size={14} aria-hidden="true" />
+        {message("next.ui.routes.learnPage.start-dna-genomes")}<ChevronRight size={14} aria-hidden="true" />
       </a>
     </nav>
   {:else if lesson && Body}
     <article class="learn-article">
       <header class="v2-head">
         <div class="v2-head__text">
-          <h1 tabindex="-1">{lesson.title}</h1>
+          <h1 tabindex="-1">{message(lesson.title)}</h1>
           <p class="v2-head__sub">
-            {#each lesson.intro as part (part)}{#if typeof part === "string"}{part}{:else}<TermLink term={part[0]}>
-                  {part[1]}
+            {#each lesson.intro as part (part)}{#if typeof part === "string"}{message(part)}{:else}<TermLink
+                  term={part[0]}
+                >
+                  {message(part[1])}
                 </TermLink>{/if}{/each}
           </p>
         </div>
@@ -215,11 +220,11 @@
       {/key}
       <nav class="v2-lesson__nav" aria-label={text.lessonNav}>
         <a class="v2-link" href={learnHref(previous?.id)} rel="prev">
-          <ChevronLeft size={14} aria-hidden="true" />{previous?.title ?? text.basics}
+          <ChevronLeft size={14} aria-hidden="true" />{previous ? message(previous.title) : text.basics}
         </a>
         <span class="v2-small v2-muted">{text.position(index + 1, lessons.length)}</span>
         <a class="v2-link" href={learnHref(next?.id ?? "glossary")} rel="next">
-          {next ? text.next(next.title) : text.finish}<ChevronRight size={14} aria-hidden="true" />
+          {next ? text.next(message(next.title)) : text.finish}<ChevronRight size={14} aria-hidden="true" />
         </a>
       </nav>
     </article>

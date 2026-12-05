@@ -1,13 +1,14 @@
 import type { BatchEligibility, BatchItem, BatchPlan } from "../../batch/plan.ts";
 import type { GenomeFile, Person } from "../../library.ts";
+import { message } from "../../locale.ts";
 import { text } from "../../strings.ts";
 import { fileIssue, referenceIssue } from "./model.ts";
 
 const indexRecipes = {
-  BAM: { op: "bam/index", creates: "BAM index (.bai)", coordinate: true },
-  CRAM: { op: "bam/index", creates: "CRAM index (.crai)", coordinate: true },
-  VCF: { op: "vcf/index", creates: "Variant index (.tbi or .csi)", coordinate: false },
-  gVCF: { op: "vcf/index", creates: "Variant index (.tbi or .csi)", coordinate: false },
+  BAM: { op: "bam/index", creates: "next.library.repair.bam", coordinate: true },
+  CRAM: { op: "bam/index", creates: "next.library.repair.cram", coordinate: true },
+  VCF: { op: "vcf/index", creates: "next.library.repair.variant", coordinate: false },
+  gVCF: { op: "vcf/index", creates: "next.library.repair.variant", coordinate: false },
 } as const;
 
 export function indexRepair(file: GenomeFile): BatchEligibility {
@@ -23,7 +24,7 @@ export function indexRepair(file: GenomeFile): BatchEligibility {
       kind: "eligible",
       op: "vcf/bgzf",
       params: hint?.op === "vcf/bgzf" ? hint.params : { input: file.location, new_copy: true },
-      creates: `${file.name}.gz and its index (.tbi or .csi) beside the original`,
+      creates: message("next.library.repair.bgzf", { name: file.name }),
     };
   }
   if (recipe?.coordinate && facts?.coordinate_sorted !== true)
@@ -35,7 +36,7 @@ export function indexRepair(file: GenomeFile): BatchEligibility {
     kind: "eligible",
     op: recipe.op,
     params: hint?.op === recipe.op ? hint.params : { input: file.location },
-    creates: `${recipe.creates} beside this file`,
+    creates: message("next.library.repair.newIndex", { index: message(recipe.creates) }),
   };
 }
 
@@ -86,11 +87,11 @@ export function repairPlan(
   ];
   const makesCopy = items.some(({ eligibility }) => eligibility.kind === "eligible" && eligibility.op === "vcf/bgzf");
   return {
-    title: makesCopy ? "Fix Library files" : "Make Library indexes",
-    activity: makesCopy ? "Fixing" : "Indexing",
+    title: makesCopy ? message("next.library.repair.fix") : message("next.library.repair.index"),
+    activity: makesCopy ? message("next.library.repair.fixing") : message("next.library.repair.indexing"),
     explanation: makesCopy
-      ? "New compressed copies and indexes stay beside your files. Your originals aren't changed or uploaded."
-      : "The indexes stay beside your files. Your genome files aren't changed or uploaded.",
+      ? message("next.library.repair.copyDisclosure")
+      : message("next.library.repair.indexDisclosure"),
     items,
   };
 }

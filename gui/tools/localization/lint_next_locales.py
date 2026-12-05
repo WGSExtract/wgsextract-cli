@@ -28,7 +28,7 @@ def main() -> int:
     used = {
         key
         for path in (GUI / "next" / "src").rglob("*")
-        if path.suffix in {".ts", ".svelte"}
+        if path.suffix in {".ts", ".svelte", ".json"}
         for key in REFERENCE.findall(path.read_text(encoding="utf-8"))
     }
     english = catalogue("en")

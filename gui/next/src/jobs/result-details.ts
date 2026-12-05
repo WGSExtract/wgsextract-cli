@@ -1,4 +1,6 @@
 import type { GenomeFile, Person } from "../library.ts";
+import { message } from "../locale.ts";
+import { text } from "../strings.ts";
 import { derivedFiles } from "../routes/library/model.ts";
 import type { Job, JobOutput, SavedOutput } from "./api.ts";
 import { jobOwners, jobTitle } from "./details.ts";
@@ -35,13 +37,13 @@ export function resultPerson(job: Job, people: readonly Person[], inventory: rea
 
 export function resultTitle(job: Job, person?: Person) {
   if (job.op !== "microarray") return jobTitle(job, person?.name);
-  const subject = person ? `DNA-test files for ${person.name}` : "DNA-test files";
-  return job.status === "succeeded" ? `${subject} are ready` : subject;
+  const subject = person ? message("next.jobs.task.dnaPerson", { person: person.name }) : text.dnaTest;
+  return job.status === "succeeded" ? message("next.jobs.readySubject", { subject }) : subject;
 }
 
 export function resultError(status?: number) {
-  if (status === 404) return "This file or job receipt is no longer available. It may have been moved or deleted.";
-  if (status === 409) return "This file or receipt changed. Refresh the result before trying again.";
-  if (status === 403) return "This file can’t be revealed from its current location.";
-  return "Couldn’t check or reveal the saved file. Try again on this computer.";
+  if (status === 404) return message("next.jobs.fileNotFound");
+  if (status === 409) return message("next.jobs.fileChanged");
+  if (status === 403) return message("next.jobs.fileNotAllowed");
+  return message("next.jobs.fileCheckFailed");
 }
