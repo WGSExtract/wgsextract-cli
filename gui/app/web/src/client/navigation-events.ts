@@ -7,6 +7,7 @@ import { currentSetupContextRevision } from "./operations-setup.js";
 import { persistSectionExpansion } from "./operations-state.js";
 import { clearSelection } from "./field-selection.js";
 import { scheduleRender } from "./rerender.js";
+import { confirmSetupProblemReport } from "./setup-report.js";
 import { state } from "./state.js";
 import { applyUIModeTerminalVisibility } from "./terminal-visibility.js";
 import { dismissSetupPrompt, setupPageID } from "./view/setup.js";
@@ -23,6 +24,7 @@ export function bindNavigationEvents(root: HTMLElement, bootstrap: Bootstrap) {
         "[data-selection-clear]": () => clearSelection(),
         "[data-run-setup]": async () => { await runSetup(); },
         "[data-cancel-setup]": () => { cancelSetup(); },
+        "[data-report-setup-problem]": () => { confirmSetupProblemReport(); },
         "[data-setup-global-start], [data-setup-prompt-run]": async () => {
             const setupContext = currentSetupContextRevision();
             state.setupPromptVisible = false;

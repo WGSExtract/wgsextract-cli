@@ -7,7 +7,7 @@
 "sidebar.groups.raw" = "RAW"
 "setup.xcode-command-line-tools.label" = "Verify or install Xcode Command Line Tools"
 "setup.pixi.label" = "Check for pre-installed Pixi & MSYS2"
-"actions.settings.report-issue.setup-required" = "Finish setup before creating a CLI bug report. For setup failures, copy the setup output and include it in a GitHub issue."
+"actions.settings.report-issue.setup-required" = "This report needs the WGS Extract CLI, which setup installs. Until setup has finished, use Report a Problem in the Setup section."
 "setup.install-wgsextract.label" = "Install or update WGS Extract CLI"
 "setup.install-wgsextract-windows.label" = "Install or update WGS Extract CLI"
 "setup.wgsextract.label" = "Verify WGS Extract CLI Exists"

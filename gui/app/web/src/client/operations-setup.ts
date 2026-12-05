@@ -12,11 +12,14 @@ import { clearSetupPreflight, resolveSetupPreflight } from "./operations-setup-p
 import { effectiveNetworkMode, networkAllowed } from "../../../shared/network-settings.js";
 import { confirmSetupDownload, fetchNetworkSettings } from "./network-consent.js";
 import { checkForUpdates, updateInProgressOrCached } from "./tauri-updater.js";
+import { registerSetupStopper } from "./setup-stop.js";
 import type { SetupRun, SetupStepResult, TerminalEntry } from "../../../shared/types.js";
 
 let setupElapsedTimer: ReturnType<typeof setInterval> | null = null;
 let runningSetup: AbortController | null = null;
 let pendingSetup: AbortController | null = null;
+let setupFinished: Promise<void> | null = null;
+let stoppedForUpdate = false;
 let setupContextChanges = 0;
 let setupContextRevision = 0;
 
@@ -41,12 +44,28 @@ export async function runSetup(automatic = false) {
     if (setupContextChanges || pendingSetup || runningSetup || state.setupRun?.status === "running") return;
     const request = new AbortController();
     pendingSetup = request;
+    const run = executeSetup(automatic, request);
+    setupFinished = run.then(() => undefined, () => undefined);
     try {
-        await executeSetup(automatic, request);
+        await run;
     } finally {
         pendingSetup = null;
+        setupFinished = null;
+        stoppedForUpdate = false;
     }
 }
+
+// An update replaces the app while it runs. A Setup it left running would keep the CLI runtime locked, and the
+// updated app's Setup could not start, so the updater stops Setup and waits for it before installing. That stop
+// is not saved as a failed run, so the updated app runs Setup at launch as it would have.
+registerSetupStopper(() => {
+    const finished = setupFinished;
+    if (!finished) return undefined;
+    stoppedForUpdate = true;
+    pendingSetup?.abort();
+    runningSetup?.abort();
+    return finished;
+});
 
 async function executeSetup(automatic: boolean, controller: AbortController) {
     const { signal } = controller;
@@ -117,7 +136,7 @@ async function executeSetup(automatic: boolean, controller: AbortController) {
             tab.body = [tab.body, message].filter(Boolean).join("\n");
         }
         state.setupRun = { status: "failed", results: state.setupRun?.results ?? [], error: message, completedAt: new Date().toISOString() };
-        if (!contextChanged) await persistBundleState();
+        if (!contextChanged && !stoppedForUpdate) await persistBundleState();
     }
     finally {
         runningJobControls.delete(setupID);
