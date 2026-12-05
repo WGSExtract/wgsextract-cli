@@ -54,6 +54,7 @@
   let primary = $state<HTMLButtonElement>();
   let working = $state(false);
   let error = $state(false);
+  let conflict = $state(false);
 
   function dismiss(event: KeyboardEvent | PointerEvent) {
     if (!details?.open) return;
@@ -70,7 +71,7 @@
       details.open = false;
       details.querySelector("summary")?.focus();
     }
-    error = false;
+    error = conflict = false;
     if (action === "viewer") return viewer?.(primary ?? opener);
     if (action === "view" && read) return read(primary ?? opener);
     const save = action === "download" && nativeSave;
@@ -85,7 +86,10 @@
     try {
       const href = `/api/next/files/${file.target}/${save ? "save" : action}` as const;
       const response = await desktopFetch(href, { method: "POST", headers: { "content-type": "application/json" } });
-      if (!response.ok) throw new Error("File action failed");
+      if (!response.ok) {
+        conflict = save && response.status === 409;
+        throw new Error("File action failed");
+      }
       if (tab) tab.location.replace(href);
       else if (action === "download" && !save) {
         const anchor = document.createElement("a");
@@ -155,7 +159,9 @@
       </div>
     </details>
   {/if}
-  {#if error}<small role="alert">{message("next.files.actionFailed")}</small>{/if}
+  {#if error}<small role="alert">
+      {message(conflict ? "next.files.saveNotAFile" : "next.files.actionFailed")}
+    </small>{/if}
 </span>
 
 <style>

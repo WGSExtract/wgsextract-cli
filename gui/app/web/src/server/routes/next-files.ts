@@ -2,7 +2,7 @@ import { createHash, createHmac } from "node:crypto";
 import type { IncomingMessage, ServerResponse } from "node:http";
 import path from "node:path";
 import { pipeline } from "node:stream/promises";
-import { saveNewArtifact } from "../artifact-save.js";
+import { saveArtifact } from "../artifact-save.js";
 import { artifactDisposition, artifactFilename, openCheckedArtifact, streamArtifact } from "../artifact-stream.js";
 import { inlineType, systemOpenable } from "../../../../shared/artifact-type.js";
 import { HttpError } from "../errors.js";
@@ -148,7 +148,7 @@ export async function serveNextFiles(request: IncomingMessage, response: ServerR
                     ensureCurrentJobServer();
                     const { log } = await openRawLog(logId, address, request, controller.signal, true);
                     try {
-                        await saveNewArtifact(destination, log, controller.signal);
+                        await saveArtifact(destination, log, controller.signal);
                     } finally {
                         log.destroy();
                     }
@@ -178,7 +178,7 @@ export async function serveNextFiles(request: IncomingMessage, response: ServerR
                 const handle = await openCheckedArtifact(checked.resolved, checked.identity);
                 const source = handle.createReadStream();
                 try {
-                    await saveNewArtifact(destination, source, controller.signal);
+                    await saveArtifact(destination, source, controller.signal);
                 } finally {
                     source.destroy();
                     await handle.close();

@@ -1847,6 +1847,7 @@
 "next.files.needsFix" = "Needs a fix"
 "next.files.open" = "Open"
 "next.files.paired" = "Paired R1/R2"
+"next.files.saveNotAFile" = "Choose a file name: that path is a folder or link."
 "next.files.useForAncestry" = "Use for ancestry"
 "next.files.view" = "View"
 "next.files.viewCompressedCopy" = "View compressed copy"

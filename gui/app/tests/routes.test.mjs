@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import { EventEmitter, once } from "node:events";
-import { cp, mkdir, mkdtemp, readFile, realpath, rename, rm, symlink, truncate, unlink, utimes, writeFile } from "node:fs/promises";
+import { cp, mkdir, mkdtemp, readdir, readFile, realpath, rename, rm, symlink, truncate, unlink, utimes, writeFile } from "node:fs/promises";
 import { createServer, request as httpRequest } from "node:http";
 import { connect } from "node:net";
 import { homedir, tmpdir } from "node:os";
@@ -586,12 +586,18 @@ test("#2009: browser file actions only serve current opaque receipts, with range
   savePath = path.join(tempRoot, "a saved report.html");
   assert.equal((await apiFetch(baseURL, `${view}/save`, nativeOptions)).status, 200);
   assert.equal(await readFile(savePath, "utf8"), report);
-  const savedReport = savePath;
-  assert.equal((await apiFetch(baseURL, "/api/next/files/logs/qc/save", nativeOptions)).status, 409);
-  assert.equal(await readFile(savedReport, "utf8"), report);
-  savePath = path.join(tempRoot, "saved.log");
+  // #2009 review: the native dialog already confirmed replacing an existing file.
   assert.equal((await apiFetch(baseURL, "/api/next/files/logs/qc/save", nativeOptions)).status, 200);
   assert.equal(await readFile(savePath, "utf8"), privateLog);
+  assert.deepEqual((await readdir(tempRoot)).filter((name) => name.endsWith(".partial")), []);
+  if (process.platform !== "win32") {
+    const target = path.join(tempRoot, "kept.txt");
+    await writeFile(target, "kept");
+    savePath = path.join(tempRoot, "linked.log");
+    await symlink(target, savePath);
+    assert.equal((await apiFetch(baseURL, "/api/next/files/logs/qc/save", nativeOptions)).status, 409);
+    assert.equal(await readFile(target, "utf8"), "kept");
+  }
   allowed = [];
   assert.equal((await fetch(`${baseURL}${url}`, { headers })).status, 403);
 });

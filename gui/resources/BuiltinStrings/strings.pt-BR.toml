@@ -1847,6 +1847,7 @@
 "next.files.needsFix" = "Precisa de correção"  # i18n-source-hash:916c40c7
 "next.files.open" = "Abrir"  # i18n-source-hash:cf9b7706
 "next.files.paired" = "Par R1/R2"  # i18n-source-hash:2937cd57
+"next.files.saveNotAFile" = "Escolha um nome de arquivo: esse caminho é uma pasta ou um link."  # i18n-source-hash:cfb53535
 "next.files.useForAncestry" = "Usar na análise de ancestralidade"  # i18n-source-hash:4a34a3f1
 "next.files.view" = "Visualizar"  # i18n-source-hash:69bd4ef9
 "next.files.viewCompressedCopy" = "Ver cópia compactada"  # i18n-source-hash:c217abfa
