@@ -111,6 +111,7 @@ export function sourceFormats(op: string, field: string): readonly string[] {
   if (op === "sign/create" && field === "paths") return [...alignmentOrVariants, ...kit, ...reads];
   if (field !== "input" && field !== "inputs") return [];
   if (alignmentInputs.has(op)) return alignment;
+  if (op === "lineage/mt-haplogroup") return [...alignment, "VCF", "GVCF"];
   if (variantInputs.has(op)) return variants;
   if (mixedInputs.has(op)) return alignmentOrVariants;
   if (["sample/set", "sample/show", "sample/unset"].includes(op)) return [...alignmentOrVariants, ...kit];

@@ -7,6 +7,7 @@ import { catalog } from "../src/tools/catalog.ts";
 import { recipeErrors, recipeFor, resolveRows, scoresOp } from "../src/tools/recipes.ts";
 import { acceptsPath, addSources, linkedSources, peopleFor, sourceRule } from "../src/tools/multi-sources.ts";
 import { libraryPedigree } from "../src/tools/pedigree.ts";
+import { chromosomeRows, ystrRows } from "../src/tools/compact-results.ts";
 
 const paths = { type: "array", items: { type: "string", format: "path" } };
 const relate = sourceRule("qc/relate", { properties: { inputs: paths } });
@@ -18,6 +19,15 @@ const exampleFile = (name: string, tag: string, readiness?: GenomeFile["readines
   size_gb: 1,
   status: "ready",
   readiness,
+});
+
+test("#2009: switching from a Y chromosome set cannot submit stale Y-only options", () => {
+  assert.deepEqual(inactiveFields("extract/region", { target: "mt", y_scope: "associated", formats: "bam,vcf" }), [
+    "y_scope",
+    "poz",
+    "ybrowse",
+  ]);
+  assert.deepEqual(inactiveFields("extract/region", { target: "y", formats: "bam" }), ["ybrowse"]);
 });
 
 test("#1993: relatedness prefers an indexed alignment, skips unindexed reads and explains DNA-test-only people", () => {
@@ -323,6 +333,21 @@ test("#2009: the saved reader keeps real zero counts and does not coerce unverif
       { pgs_id: "PGS000002", match_rate: 2, percentile: 105, variants_matched: 0 },
     ],
   });
+
+  test("#2009: the chromosome reader distinguishes recorded zero breadth from missing coverage", () => {
+    const chromosomes = [
+      { "Seq Name": "chr1", "Map ARD": "0.0", "# Segs Map": "3", "Breadth Coverage": "0%" },
+      { "Seq Name": "chr2", "Map ARD": "", "# Segs Map": "-1", "Breadth Coverage": "101%" },
+      { "Map ARD": "1337" },
+    ];
+    assert.deepEqual(chromosomeRows({ chromosomes }), [
+      { name: "chr1", depth: 0, mapped: 3, breadth: 0 },
+      { name: "chr2", depth: undefined, mapped: undefined, breadth: undefined },
+    ]);
+    const [call] = ystrRows({ calls: [{ marker: "DYS393", value: "12.2", status: "called", value_verified: "yes" }] });
+    assert.equal(call?.value, "12.2");
+    assert.equal(call?.verified, false);
+  });
   assert.deepEqual(
     scores.map((row) => row.map(({ value }) => value)),
     [
@@ -333,5 +358,5 @@ test("#2009: the saved reader keeps real zero counts and does not coerce unverif
 });
 import { recipeCompatibility } from "../src/tools/compatibility.ts";
 import { moveValue, validPgsIds } from "../src/tools/ordered-values.ts";
-import { activeMode, recipeMode } from "../src/tools/recipe-modes.ts";
+import { activeMode, inactiveFields, recipeMode } from "../src/tools/recipe-modes.ts";
 import { resultFacts, scoreRows, verifiedReceipt } from "../src/tools/result-readers.ts";

@@ -1,6 +1,7 @@
 import { isRecord } from "../json.ts";
 import { isCoverageOp } from "../coverage/model.ts";
 import { recipeReceiptHref } from "./catalog.ts";
+import { compactRecipes } from "./compatibility.ts";
 
 type MetricType = "count" | "number" | "text" | "fraction";
 type Fact = { key: string; type: MetricType; value: string | number };
@@ -80,11 +81,101 @@ const recipes: Readonly<Record<string, Reader>> = {
   "fastq/info": { inspection: true },
   "vcf/info": { inspection: true },
   "info/chip": { inspection: true },
+  "qc/fastqc": {
+    metrics: [
+      ["total_sequences", "count"],
+      ["modules_pass", "count"],
+      ["modules_warn", "count"],
+      ["modules_fail", "count"],
+    ],
+  },
+  "qc/fastp": {
+    metrics: [
+      ["reads_before_filtering", "count"],
+      ["reads_after_filtering", "count"],
+      ["q30_rate_after_filtering", "fraction"],
+    ],
+  },
+  "qc/contamination": {
+    metrics: [
+      ["freemix", "fraction"],
+      ["freemix_sites", "count"],
+      ["freemix_confidence", "text"],
+    ],
+  },
+  "qc/relate": {
+    metrics: [
+      ["samples", "count"],
+      ["pairs", "count"],
+      ["flagged_pairs", "count"],
+    ],
+  },
+  "qc/vcf": {
+    metrics: [
+      ["samples", "count"],
+      ["records", "count"],
+      ["snps", "count"],
+      ["indels", "count"],
+    ],
+  },
+  "qc/multiqc": { metrics: [["manifests", "count"]] },
+  "qc/multiqc-metrics": {
+    metrics: [
+      ["manifests", "count"],
+      ["samples", "count"],
+    ],
+  },
+  "bam/to-cram": alignment,
+  "bam/to-bam": alignment,
+  "bam/sort": alignment,
+  "bam/unsort": alignment,
+  "bam/unindex": { metrics: [["removed_indexes", "count"]] },
+  "extract/mito-vcf": variants,
+  "extract/ydna-vcf": variants,
+  "sign/create": { metrics: [["files", "count"]] },
+  "sign/verify": {
+    metrics: [
+      ["files", "count"],
+      ["missing_files", "count"],
+      ["changed_files", "count"],
+    ],
+  },
+  "sample/show": { inspection: true },
+  "sample/set": { inspection: true },
+  "sample/unset": { inspection: true },
+  "lineage/mt-haplogroup": {
+    metrics: [
+      ["haplogroup", "text"],
+      ["haplogroup_quality", "number"],
+      ["mt_contamination", "text"],
+    ],
+  },
+  "lineage/y-haplogroup": {
+    metrics: [
+      ["haplogroup", "text"],
+      ["haplogroup_marker", "text"],
+      ["qc_score", "fraction"],
+    ],
+  },
+  "lineage/y-str": {
+    metrics: [
+      ["panel", "text"],
+      ["markers", "count"],
+      ["called", "count"],
+    ],
+  },
+  "qc/ancestry": {
+    metrics: [
+      ["ancestry_sites", "count"],
+      ["ancestry_build", "text"],
+      ["ancestry_confidence", "text"],
+    ],
+  },
 };
 
 export function resultReader(op: string): Reader | undefined {
   if (isCoverageOp(op)) return { coverage: true };
-  return Object.hasOwn(recipes, op) ? recipes[op] : undefined;
+  return Object.hasOwn(recipes, op) ? recipes[op] : compactRecipes.has(op) ? {} : undefined;
 }
 
 export function readerHref(op: string, id: string, slug?: string) {

@@ -2,11 +2,12 @@ import { localPath } from "../guided/operations.ts";
 import { message } from "../locale.ts";
 import { groupedFields, pathField, type InputSchema, type Params } from "./schema.ts";
 
-export function forceOffline(schema: InputSchema, params: Params) {
+export function forceOffline(op: string, schema: InputSchema, params: Params) {
   if (Object.hasOwn(schema.properties, "network")) params.network = "off";
   if (Object.hasOwn(schema.properties, "allow_large_download")) params.allow_large_download = false;
   if (Object.hasOwn(schema.properties, "download")) params.download = false;
-  return params;
+  if (op === "vcf/acmg" && schema.properties.site_data?.enum?.includes("library") && params.site_data !== "auto")
+    params.site_data = "library";
 }
 
 export function nonLocalFields(schema: InputSchema, params: Params) {

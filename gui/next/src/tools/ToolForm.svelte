@@ -44,7 +44,7 @@
   import { onDependencyRecheck } from "../settings/dependency-route.ts";
   import CompatibilityStrip from "./CompatibilityStrip.svelte";
   import ModeChooser from "./ModeChooser.svelte";
-  import { activeMode, recipeMode } from "./recipe-modes.ts";
+  import { activeMode, inactiveFields, recipeMode, scoreTracks } from "./recipe-modes.ts";
   import { message as messageText } from "../locale.ts";
   import { validPgsIds } from "./ordered-values.ts";
   import AlignMate from "./AlignMate.svelte";
@@ -111,11 +111,13 @@
   const familyOption = $derived(op === "qc/relate" && operation?.params.properties.pedigree_records);
   const requirePair = $derived(op === "qc/relate" && operation?.params.properties.require_pair);
   const family = $derived(libraryPedigree(library?.people ?? [], multiSelected));
+  const inactive = $derived(inactiveFields(op, drafts));
   const hiddenFields = $derived(
     new Set([
       ...(multi ? [multi.field, ...(multi.primary ? [multi.primary, "input"] : [])] : []),
       ...(familyOption ? ["pedigree_records", ...(useLibraryPed ? ["ped"] : [])] : []),
       ...(requirePair ? ["require_pair"] : []),
+      ...inactive,
     ])
   );
   const dryRunAvailable = $derived(
@@ -228,9 +230,6 @@
           : " · reference evidence (gVCF)")
   );
   const combined = $derived(op === scoresOp && slug === "scores");
-  const scoreTracks = $derived(
-    combined && typeof drafts.annotations === "string" ? drafts.annotations.split(",").filter(Boolean) : []
-  );
   const offlineData = $derived(
     op !== "vcf/acmg" && (op.startsWith("vep/") || op.startsWith("vcf/") || ["align", "realign"].includes(op))
   );
@@ -420,7 +419,7 @@
   }
 
   function activeDrafts() {
-    const values = { ...drafts };
+    const values = Object.fromEntries(Object.entries(drafts).filter(([name]) => !inactive.includes(name)));
     if (mate && !paired) delete values.r2;
     for (const { value } of mode?.options ?? []) if (value !== modeValue) delete values[value];
     if (multi) {
@@ -445,14 +444,8 @@
   function prepareCheck(details: Description) {
     const values = activeDrafts();
     const validated = collectParams(details.params, values);
-    forceOffline(details.params, validated.params);
+    forceOffline(op, details.params, validated.params);
     if (requirePair) validated.params.require_pair = true;
-    if (
-      op === "vcf/acmg" &&
-      details.params.properties.site_data?.enum?.includes("library") &&
-      validated.params.site_data !== "auto"
-    )
-      validated.params.site_data = "library";
     const problems = {
       ...validated.errors,
       ...nonLocalFields(details.params, validated.params),
@@ -782,7 +775,7 @@
         Some options can remove existing files. The server requires separate permission for those actions.
       </p>{/if}
     {#if combined}
-      <ReferenceReadiness build={source?.file.build} scores={scoreTracks} />
+      <ReferenceReadiness build={source?.file.build} scores={scoreTracks(drafts.annotations)} />
     {:else if op === "vep/run"}
       <ReferenceReadiness
         build={(typeof drafts.vep_assembly === "string" && drafts.vep_assembly) || source?.file.build}
@@ -790,7 +783,13 @@
         cache={typeof drafts.vep_cache === "string" ? drafts.vep_cache : undefined}
       />
     {/if}
-    <CompatibilityStrip {operation} roles={trio.map(({ name }) => name)} build={source?.file.build} {hardware} />
+    <CompatibilityStrip
+      {operation}
+      roles={trio.map(({ name }) => name)}
+      file={source?.file}
+      revision={job}
+      {hardware}
+    />
     {#if essentials.length}
       <section class="sheet sheet-pad sheet-rows settings" aria-label={recipe?.title ?? "Recipe options"}>
         {#if recipe?.title}<h3>{recipe.title}</h3>{/if}
