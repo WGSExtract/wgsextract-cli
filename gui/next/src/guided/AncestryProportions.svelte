@@ -1,5 +1,6 @@
 <script lang="ts">
   import Segmented from "../components/Segmented.svelte";
+  import { message } from "../locale.ts";
   import AncestryBar from "./AncestryBar.svelte";
   import GuidedRun from "./GuidedRun.svelte";
   import { ancestryColour, ancestryRows, percent, reportedPopulations } from "./ancestry.ts";
@@ -29,6 +30,7 @@
   const regional = $derived(ancestryRows(metrics ?? {}, 12));
   const regionalShown = $derived(Boolean(regional.length && (level === "12" || !continental.length)));
   const rows = $derived(regionalShown ? regional : continental);
+  const hasIntervals = $derived(rows.some(({ interval }) => interval.length === 2));
   const evidence = $derived(
     [
       typeof metrics?.ancestry_sites === "number"
@@ -74,6 +76,17 @@
         {#if kit}<strong>From a kit:</strong> it reads fewer sites than a genome, so estimates are less precise.{/if}
       </p>
       {#if metrics?.synthetic_preview === true}<small>Synthetic preview result</small>{/if}
+      {#if rows.length}
+        <p>{hasIntervals ? message("next.context.ancestryInterval") : message("next.context.ancestryNoIntervals")}</p>
+      {:else}
+        <p role="status">
+          {metrics
+            ? message("next.context.ancestryNoProportions")
+            : lookup.state === "ready"
+              ? message("next.context.ancestryNoSaved")
+              : message("next.context.ancestryNotLoaded")}
+        </p>
+      {/if}
     </div>
     {#if rows.length}
       <!-- svelte-ignore a11y_no_noninteractive_tabindex (Keyboard users can scroll a wide proportions table.) -->
@@ -115,15 +128,6 @@
       </div>
     {/if}
   </div>
-  {#if !rows.length}
-    <p class="guided-note">
-      {metrics
-        ? "No proportions reported."
-        : lookup.state === "ready"
-          ? "No saved ancestry result matches this source."
-          : "No ancestry result loaded for this source."}
-    </p>
-  {/if}
   {#if evidence.length}<p class="guided-note">{evidence.join(" · ")}</p>{/if}
   {#if saved}
     <p class="guided-note"><a href={jobLink(saved.id)}>View saved ancestry result</a></p>

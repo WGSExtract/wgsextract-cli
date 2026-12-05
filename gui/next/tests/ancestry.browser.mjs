@@ -28,6 +28,7 @@ test("guided ancestry estimates a kit without claiming a haplogroup", { timeout:
   const source = page.getByLabel("Made from");
   await source.fill("/data/fixture.txt");
   await page.getByText("From a kit, so less exact than from a genome").waitFor();
+  await page.getByText("No ancestry result loaded for this source.").waitFor();
   await page.getByRole("region", { name: "Lineage", exact: true }).getByText("No lineage from this kit").waitFor();
   assert.equal(await page.getByRole("button", { name: /Find .*haplogroup/ }).count(), 0);
   const [submitted] = await Promise.all([
@@ -35,7 +36,7 @@ test("guided ancestry estimates a kit without claiming a haplogroup", { timeout:
       (response) => response.url() === `${url}/v1/ops/qc/ancestry` && response.request().method() === "POST",
       { timeout: 10_000 }
     ),
-    page.getByRole("button", { name: "Estimate ancestry proportions" }).click(),
+    page.getByRole("button", { name: "Estimate ancestry proportions" }).and(page.locator(":enabled")).press("Enter"),
   ]);
   assert.equal(submitted.ok(), true, await submitted.text());
   assert.equal(submitted.request().postDataJSON().download, false);
@@ -45,6 +46,7 @@ test("guided ancestry estimates a kit without claiming a haplogroup", { timeout:
   await page.getByRole("cell", { name: "Not reported" }).first().waitFor();
   await page.getByRole("columnheader", { name: "Carried most by" }).waitFor();
   await page.getByText("Synthetic preview result").waitFor();
+  await page.getByText("The interval shows uncertainty in the estimated share.").waitFor();
   assert.equal(await page.getByRole("radio", { name: "Regional" }).count(), 0);
   await page.getByRole("region", { name: "Ancestry proportions", exact: true }).getByText("From a kit:").waitFor();
   await page

@@ -25,7 +25,11 @@ test(
     assert.equal(await main.getByRole("button", { name: "Allow once" }).isDisabled(), true);
     assert.equal(await main.getByRole("alert").count(), 0);
     await assertMainFits(page);
-    await main.getByRole("link", { name: "Try an example" }).click();
+    await main.getByText("No result manifest was recorded for this job.").waitFor();
+    await main.getByRole("link", { name: "Review reference data" }).press("Enter");
+    await page.waitForURL(/#references$/);
+    await page.goBack();
+    await main.getByRole("link", { name: "Try an example" }).press("Enter");
     await page.waitForURL(/#references\/examples$/);
     assert.deepEqual(mutations, []);
   }

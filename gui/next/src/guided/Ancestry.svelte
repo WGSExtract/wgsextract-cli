@@ -245,5 +245,5 @@
       </a>
     </div>
   </section>
-  <AncestryEvidence {metrics} />
+  <AncestryEvidence {metrics} kit={source === "kit"} />
 </article>

@@ -10,6 +10,7 @@
   import { jobHref, time } from "./format.ts";
   import JobLog from "./JobLog.svelte";
   import JobCommand from "./JobCommand.svelte";
+  import JobFailure from "./JobFailure.svelte";
   import ResultFiles from "./ResultFiles.svelte";
   import ResultFindingTracks from "./ResultFindingTracks.svelte";
   import ResultOutcome from "./ResultOutcome.svelte";
@@ -210,8 +211,20 @@
     {:else if !job}
       <StateLoading label={message("next.ui.jobs.jobResult.loading-result")} />
     {:else}
+      {#if !active(job) && (job.status === "failed" || job.status === "interrupted" || job.error || job.result?.error)}
+        <JobFailure {job} />
+      {/if}
       {#if active(job)}
-        <StateNotice kind="info" title={message("next.ui.jobs.jobResult.results-appear-here-when-the-job")} />
+        <StateNotice
+          kind={store.disconnected ? "delayed" : "info"}
+          title={store.disconnected
+            ? text.disconnected
+            : message("next.ui.jobs.jobResult.results-appear-here-when-the-job")}
+        >
+          {#snippet actions()}<a class="job-button" href="#jobs">
+              {message("next.ui.jobs.jobResult.open-jobs")}
+            </a>{/snippet}
+        </StateNotice>
       {:else if job.result}
         {#if !demo && !__WGSE_REAL_PREVIEW__ && job.status === "succeeded" && isCoverageOp(job.op)}
           {#key id}<JobCoverage {id} {api} />{/key}
@@ -250,7 +263,7 @@
           </section>
         {/if}
       {:else}
-        <p class="job-muted">{text.unavailableResult}</p>
+        <StateNotice kind="info" title={text.unavailableResult} />
       {/if}
       {#if !active(job)}<ResultOutcome {job} sourceName={source?.name} {sourceFile} />{/if}
       <section class="job-section result-details" aria-label={message("next.ui.jobs.jobResult.details")}>
@@ -279,7 +292,9 @@
               aria-busy={reusePending || undefined}
               onclick={(event) => reuseSource(event, newRun)}
             >
-              {exportRun ? "Make files for another site" : "Set up a new run"}
+              {exportRun && job.status === "succeeded" && kitCount
+                ? message("next.context.otherExport")
+                : message("next.context.setupNewRun")}
             </a>
           {/if}
           {#if !demo && job.kind !== "query" && job.op !== "ref/library-delete"}

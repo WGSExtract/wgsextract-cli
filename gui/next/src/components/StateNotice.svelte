@@ -71,9 +71,6 @@
   .inline .state-icon {
     display: none;
   }
-  .inline .state-copy {
-    flex-basis: 100%;
-  }
   .inline .state-copy strong {
     font-size: var(--fs-sm);
     font-weight: 400;

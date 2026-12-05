@@ -238,6 +238,7 @@
             <ul id="job-history-list" class="sheet sheet-rows job-list">
               {#each history as job (job.id)}
                 {@const retry = retries.get(job.id)}
+                {@const action = job.status === "succeeded" ? text.viewResult : uiText("next.context.viewJob")}
                 <li class="sheet-row">
                   <JobIdentity person={owners.get(job.id)} download={job.lane === "download"} />
                   <div class="sheet-row-main">
@@ -259,8 +260,8 @@
                   <a
                     class="history-link"
                     href={jobHref(job.id)}
-                    aria-label={`${text.viewResult}: ${titleFor(job)}`}
-                    title={text.viewResult}
+                    aria-label={`${action}: ${titleFor(job)}`}
+                    title={action}
                   >
                     <ChevronRight size={17} aria-hidden="true" />
                   </a>

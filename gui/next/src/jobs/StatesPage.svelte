@@ -5,6 +5,8 @@
   import StateLoading from "../components/StateLoading.svelte";
   import StateNotice from "../components/StateNotice.svelte";
   import LibraryEmpty from "../routes/library/LibraryEmpty.svelte";
+  import { recoveryLink } from "./details.ts";
+  import { jobsText } from "./text.ts";
   import { statesText as text } from "./states.ts";
 
   let { canAdd }: { canAdd: boolean } = $props();
@@ -30,13 +32,14 @@
       href: "#tools/realign",
     },
     {
-      context: "Opening a CRAM",
+      context: message("next.context.openingCram"),
       kind: "interrupted",
       icon: BookOpen,
-      title: "This CRAM needs its matching reference",
-      description: "A CRAM stores differences from its reference. It can’t be read without the matching sequence.",
-      action: "Review reference data",
-      href: "#references",
+      title: message("next.context.cramReference"),
+      description: message("next.context.cramReferenceHelp"),
+      code: "reference_missing",
+      action: message("next.settings.reviewReferences"),
+      href: recoveryLink("reference_missing")?.href ?? "#references",
     },
     {
       context: "Genome viewer, when a file moved or its index is missing",
@@ -136,6 +139,14 @@
           title={message("next.ui.jobs.statesPage.no-matching-files-or-people")}
           description={message("next.ui.jobs.statesPage.try-a-different-name-or-part")}
         />
+      </div>
+      <div class="state-example">
+        <p>{message("next.context.jobWithoutResult")}</p>
+        <StateNotice kind="info" title={jobsText.unavailableResult}>
+          {#snippet actions()}<a class="job-button" href="#jobs">
+              {message("next.ui.jobs.jobResult.open-jobs")}
+            </a>{/snippet}
+        </StateNotice>
       </div>
     </div>
   </section>

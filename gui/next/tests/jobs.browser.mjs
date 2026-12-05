@@ -14,6 +14,34 @@ async function openBrowser(t) {
   return { page, url };
 }
 
+test("#2009: a reference-blocked job links to recovery without claiming a result", { timeout: 30_000 }, async (t) => {
+  const { page, url } = await openBrowser(t);
+  page.setDefaultTimeout(8_000);
+  await page.addInitScript(() => {
+    globalThis.__GFC_API_TOKEN__ = "test-shell";
+  });
+  const job = {
+    id: "reference-needed",
+    op: "realign",
+    status: "failed",
+    kind: "job",
+    created: "2026-12-04",
+    output_count: 0,
+    error: { code: "reference_missing", message: "The matching reference is not installed." },
+  };
+  await page.route(/\/api\/next\/jobs\?detail=1(?:&connect=1)?$/, (route) => route.fulfill({ json: { jobs: [job] } }));
+  await page.route("**/api/next/jobs/reference-needed?connect=1", (route) => route.fulfill({ json: job }));
+  await page.goto(`${url}/next/#jobs`);
+  const work = page.getByRole("region", { name: "Needs you" }).getByRole("article", { name: "Realign genome" });
+  await work.getByRole("link", { name: "Review reference data" }).waitFor();
+  assert.equal(await work.getByRole("link", { name: "View result" }).count(), 0);
+  await work.getByRole("link", { name: "View job", exact: true }).press("Enter");
+  await page.getByText("No result manifest was recorded for this job.").waitFor();
+  assert.equal(await page.getByRole("button", { name: "Show in folder" }).count(), 0);
+  await page.getByRole("main").getByRole("link", { name: "Review reference data" }).press("Enter");
+  await page.waitForURL(/#references$/);
+});
+
 test(
   "#2009: live job output pauses scrollback and exposes a bounded copy and full log",
   { timeout: 30_000 },
@@ -622,7 +650,7 @@ test(
     );
     await page.getByText("Run details and provenance").click();
     await page.getByText("fixture-version").waitFor();
-    await page.getByRole("button", { name: "Show in folder", exact: true }).click();
+    await page.getByRole("button", { name: "Show in folder", exact: true }).press("Enter");
     await page
       .getByRole("alert")
       .getByText(/receipt changed/)
@@ -878,7 +906,7 @@ test(
     await recovery.getByRole("button", { name: "Check folder" }).click();
     await recovery.getByRole("button", { name: "Start offline in this folder" }).click();
     await recovery.getByText("Starting job…").waitFor();
-    await page.getByRole("link", { name: "View result" }).click();
+    await page.getByRole("link", { name: "View job", exact: true }).click();
     await page.getByText(/Check the alternate output attempt/).waitFor();
     assert.equal(await page.getByRole("button", { name: "Run again offline" }).isDisabled(), true);
     await recovery.waitFor({ state: "hidden" });
@@ -1019,7 +1047,7 @@ test(
     const resultRerun = page.getByRole("button", { name: "Run again offline" });
     await resume.click();
     await sent.promise;
-    await card.getByRole("link", { name: "View result" }).click();
+    await card.getByRole("link", { name: "View job", exact: true }).click();
     await page.getByText("Sending rerun request…").waitFor();
     assert.equal(await resultRerun.isDisabled(), true);
     await back.click();
@@ -1030,7 +1058,7 @@ test(
 
     release.resolve();
     await resume.waitFor();
-    await card.getByRole("link", { name: "View result" }).click();
+    await card.getByRole("link", { name: "View job", exact: true }).click();
     await resultRerun.click();
     await successSent.promise;
     await back.click();
@@ -1119,7 +1147,7 @@ test("An uncertain rerun can be unlocked only after a fresh Jobs snapshot", { ti
   releaseFresh.resolve();
   await allow.waitFor();
   assert.equal(await resume.count(), 0, "A fresh snapshot does not automatically unlock rerun");
-  await card.getByRole("link", { name: "View result" }).click();
+  await card.getByRole("link", { name: "View job", exact: true }).click();
   const resultRerun = page.getByRole("button", { name: "Run again offline" });
   await resultRerun.waitFor();
   assert.equal(await resultRerun.isDisabled(), true);

@@ -131,7 +131,7 @@
     {/if}
     {#if sources.length}
       {@render item(
-        guidedFileHref("ancestry", person.id, sources.length === 1 ? sources[0].id : undefined),
+        guidedFileHref("ancestry", person.id, preferred?.id ?? (sources.length === 1 ? sources[0].id : undefined)),
         text.ancestry,
         yBlocked ? "mtDNA lineage and reference populations" : "Lineage and reference populations",
         Globe

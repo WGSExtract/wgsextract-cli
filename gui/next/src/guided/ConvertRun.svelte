@@ -1,5 +1,6 @@
 <script lang="ts">
   import type { Conversion, ConversionParameters } from "./convert.ts";
+  import { message } from "../locale.ts";
   import {
     isActive,
     readConversionStatus,
@@ -153,13 +154,16 @@
     {/if}
   </div>
 {/if}
+<Preflight check={preflight} {op} part="notices" />
 <section class="guided-action sticky-actions" aria-label="Conversion action">
   <div class="guided-action-copy">
-    <strong>{format} · Original kept</strong>
-    <EstimateSummary check={preflight} />
-    <small>
-      New run folder under <code>{params?.outdir ?? "WGSEv6"}</code>{params?.outdir ? "" : " next to the source file"}
+    <strong>{message("next.context.conversionFormat", { format })}</strong>
+    <small class="guided-destination">
+      {params?.outdir
+        ? message("next.context.conversionDestination", { folder: params.outdir })
+        : message("next.context.conversionDefault")}
     </small>
+    {#if !locked}<EstimateSummary check={preflight} />{/if}
     {#if jobId}<small role="status">{statusText(jobStatus)} · <a href={jobLink(jobId)}>View job</a></small>{/if}
     {#if available === "checking"}
       <small role="status">Checking availability…</small>
@@ -180,7 +184,7 @@
     {:else if followUpLocked}
       <small role="status">Finish checking the previous conversion before starting another.</small>
     {:else if !locked && available === "ready"}
-      {#if params}<Preflight check={preflight} {op} compact />
+      {#if params}<Preflight check={preflight} {op} compact part="summary" />
       {:else}<small>Check the paths and settings in More options.</small>{/if}
     {/if}
   </div>

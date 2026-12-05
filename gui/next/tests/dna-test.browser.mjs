@@ -71,6 +71,7 @@ test(
     await preview.getByText(/23andMe · v5/).waitFor();
     await preview.getByText(/CombinedKit v5/).waitFor();
     await preview.getByText("2 kit files", { exact: true }).waitFor();
+    await preview.getByText("Saves locally. Find the files and next steps in Jobs.").waitFor();
     await preview.getByText(/Time: Unknown/).waitFor();
     await mkdir(output, { recursive: true });
     for (const theme of ["light", "dark"]) {
@@ -84,7 +85,7 @@ test(
         (response) => response.url() === `${url}/v1/ops/microarray` && response.request().method() === "POST",
         { timeout: 10_000 }
       ),
-      run.click(),
+      run.and(page.locator(":enabled")).press("Enter"),
     ]);
     assert.equal(response.ok(), true, await response.text());
     assert.equal(response.request().postDataJSON().formats, "23andme_v5");
@@ -162,7 +163,7 @@ test(
     await page.goto(`${url}/next/#dna-test`);
     await page.getByRole("textbox", { name: "Made from" }).fill(input);
     const action = page.getByRole("region", { name: "Output preview" });
-    const repair = action.getByRole("link", { name: "Open index repair" });
+    const repair = page.getByRole("list", { name: "Check results" }).getByRole("link", { name: "Open index repair" });
     await repair.waitFor();
     await action.getByText(/9 kB available/).waitFor();
     const run = page.getByRole("button", { name: "Make the files" });
@@ -177,7 +178,7 @@ test(
     });
     const after = await run.boundingBox();
     assert.ok(before.y + before.height <= 620 && Math.abs(before.y - after.y) <= 1);
-    await repair.click();
+    await repair.press("Enter");
     await page.waitForURL(/#tools\/sort-index\?op=bam%2Findex/);
     assert.equal(page.url().includes(input), false);
   }

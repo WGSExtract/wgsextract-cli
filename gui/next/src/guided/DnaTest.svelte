@@ -305,6 +305,7 @@
           : "The server rejected these settings. Check the source file and options."}
       </p>
     {/if}
+    <Preflight check={preflight} op="microarray" part="notices" />
     <div class="guided-action sticky-actions">
       <section class="guided-action-copy" aria-label="Output preview">
         <strong>
@@ -316,8 +317,8 @@
               ? " · blank-call table"
               : ""}
           </small>
-          <EstimateSummary check={preflight} />
-          <small>Saves locally. See filenames and next steps in Jobs.</small>
+          <small class="guided-destination">{message("next.context.exportDestination")}</small>
+          {#if !locked}<EstimateSummary check={preflight} />{/if}
         {/if}
         {#if available === "checking"}<small role="status">Checking export availability…</small>
         {:else if available === "missing"}<small role="status">DNA-test export isn’t available on this server.</small>
@@ -334,7 +335,7 @@
             Try again
           </button>
         {:else if !locked && fileCount}
-          {#if params}<Preflight check={preflight} op="microarray" compact />
+          {#if params}<Preflight check={preflight} op="microarray" compact part="summary" />
           {:else}<small>Check the source and settings before starting.</small>{/if}
         {/if}
       </section>
