@@ -19,8 +19,18 @@
   import type { JobsStore } from "./store.svelte.ts";
   import { jobsText as text, statusLabel } from "./text.ts";
 
-  let { store, api, people, inventory, demo }: {
-    store: JobsStore; api: JobsApi; people: Person[]; inventory: GenomeFile[]; demo: boolean;
+  let {
+    store,
+    api,
+    people,
+    inventory,
+    demo,
+  }: {
+    store: JobsStore;
+    api: JobsApi;
+    people: Person[];
+    inventory: GenomeFile[];
+    demo: boolean;
   } = $props();
   const listed = $derived(userJobs(store.jobs.values()));
   const groups = $derived(groupJobs(listed));
@@ -35,7 +45,7 @@
   let showHistory = $state(false);
   const openedRecovery = new SvelteSet<string>();
   const history = $derived(showHistory ? groups.history : groups.history.slice(0, historyPreviewSize));
-  const retries = $derived(new Map(listed.flatMap((job) => job.rerun_of ? [[job.rerun_of, job.id] as const] : [])));
+  const retries = $derived(new Map(listed.flatMap((job) => (job.rerun_of ? [[job.rerun_of, job.id] as const] : []))));
   const statusOnly = $derived(!demo && listed.length > 0 && listed.every((job) => job.output_count === undefined));
   let message = $state("");
   let actionFailed = $state(false);
@@ -70,8 +80,15 @@
       }
       const result = await run();
       if (reservation) {
-        if (!result || typeof result !== "object" || !("id" in result) || typeof result.id !== "string" ||
-            !result.id || result.id === job?.id) throw new Error("Missing rerun receipt");
+        if (
+          !result ||
+          typeof result !== "object" ||
+          !("id" in result) ||
+          typeof result.id !== "string" ||
+          !result.id ||
+          result.id === job?.id
+        )
+          throw new Error("Missing rerun receipt");
         reservation.markAccepted(result.id);
       }
       message = success;
@@ -83,11 +100,14 @@
       actionFailed = true;
       actionCode = error instanceof JobRequestError ? error.code : undefined;
       if (reservation && jobMayHaveStarted(error)) reservation.markUncertain();
-      message = actionCode === "path_not_allowed" ? text.pathIssue
-        : actionCode === "job_rerun_original_tool" ? text.downloadResumeHelp
-        : error instanceof JobRequestError && error.status === 503 && actionCode === "job_server_unavailable"
-          ? text.actionUnavailable
-        : text.actionError;
+      message =
+        actionCode === "path_not_allowed"
+          ? text.pathIssue
+          : actionCode === "job_rerun_original_tool"
+            ? text.downloadResumeHelp
+            : error instanceof JobRequestError && error.status === 503 && actionCode === "job_server_unavailable"
+              ? text.actionUnavailable
+              : text.actionError;
     } finally {
       reservation?.release();
       if (!demo && !download) await store.refresh();
@@ -113,16 +133,31 @@
 
   async function reconnect() {
     reconnecting = true;
-    try { await store.connect(); }
-    finally { reconnecting = false; }
+    try {
+      await store.connect();
+    } finally {
+      reconnecting = false;
+    }
   }
 </script>
 
 {#snippet workCard(job: Job)}
-  <JobCard {job} person={owners.get(job.id)} title={titleFor(job)} progress={store.progress(job)} steps={store.steps(job)} {api} {demo} {store}
-    stale={store.disconnected} locked={busy || store.disconnected} rerunLocked={busy || store.disconnected || statusOnly}
-    refresh={() => void store.refresh()} stop={() => void askStop(job)}
-    rerun={(resume) => void act(() => api.rerun(job.id, resume), text.queuedNew, job)} />
+  <JobCard
+    {job}
+    person={owners.get(job.id)}
+    title={titleFor(job)}
+    progress={store.progress(job)}
+    steps={store.steps(job)}
+    {api}
+    {demo}
+    {store}
+    stale={store.disconnected}
+    locked={busy || store.disconnected}
+    rerunLocked={busy || store.disconnected || statusOnly}
+    refresh={() => void store.refresh()}
+    stop={() => void askStop(job)}
+    rerun={(resume) => void act(() => api.rerun(job.id, resume), text.queuedNew, job)}
+  />
 {/snippet}
 
 <div class="jobs-page">
@@ -136,10 +171,16 @@
     <StateLoading label={text.loading} />
   {:else}
     {#if store.disconnected}
-      <StateNotice kind="delayed" title={store.updated ? text.disconnected : text.unavailable} announce="status" recovering={reconnecting}>
+      <StateNotice
+        kind="delayed"
+        title={store.updated ? text.disconnected : text.unavailable}
+        announce="status"
+        recovering={reconnecting}
+      >
         {#snippet description()}
           {#if store.updated}{text.staleAt(time(store.updated))}{/if}
-          {#if reconnecting} Reconnecting…{/if}
+          {#if reconnecting}
+            Reconnecting…{/if}
         {/snippet}
         {#snippet actions()}
           <button type="button" class="job-button" disabled={reconnecting} onclick={reconnect}>{text.retry}</button>
@@ -150,7 +191,9 @@
     {/if}
     {#if message}
       <StateNotice kind={actionFailed ? "failed" : "info"} title={message} announce={actionFailed ? "alert" : "status"}>
-        {#snippet actions()}{#if actionLink}<a class="job-button" href={actionLink.href}>{actionLink.label}</a>{/if}{/snippet}
+        {#snippet actions()}{#if actionLink}<a class="job-button" href={actionLink.href}>
+              {actionLink.label}
+            </a>{/if}{/snippet}
       </StateNotice>
     {/if}
     {#if !store.disconnected || store.updated}
@@ -165,8 +208,14 @@
               <div class="sheet sheet-rows">
                 {#each section.jobs as job (job.id)}
                   {#if job.status === "queued"}
-                    <QueueCard {job} person={owners.get(job.id)} title={titleFor(job)} stale={store.disconnected}
-                      locked={busy || store.disconnected} stop={() => void askStop(job)} />
+                    <QueueCard
+                      {job}
+                      person={owners.get(job.id)}
+                      title={titleFor(job)}
+                      stale={store.disconnected}
+                      locked={busy || store.disconnected}
+                      stop={() => void askStop(job)}
+                    />
                   {:else}
                     {@render workCard(job)}
                   {/if}
@@ -197,13 +246,26 @@
                     {/if}
                   </div>
                   {#if retry}<a class="job-button" href={jobHref(retry)}>View new job</a>{/if}
-                  {#if job.finished}<time class="job-muted" datetime={job.finished}>{time(job.finished, true)}</time>{/if}
-                  <a class="history-link" href={jobHref(job.id)} aria-label={`${text.viewResult}: ${titleFor(job)}`} title={text.viewResult}><ChevronRight size={17} aria-hidden="true" /></a>
+                  {#if job.finished}<time class="job-muted" datetime={job.finished}>
+                      {time(job.finished, true)}
+                    </time>{/if}
+                  <a
+                    class="history-link"
+                    href={jobHref(job.id)}
+                    aria-label={`${text.viewResult}: ${titleFor(job)}`}
+                    title={text.viewResult}
+                  >
+                    <ChevronRight size={17} aria-hidden="true" />
+                  </a>
                   {#if job.status === "failed" || job.status === "interrupted" || canResumeDownload(job)}
-                    <details class="history-recovery" open={openedRecovery.has(job.id)} ontoggle={(event) => {
-                      if (event.currentTarget.open) openedRecovery.add(job.id);
-                      else openedRecovery.delete(job.id);
-                    }}>
+                    <details
+                      class="history-recovery"
+                      open={openedRecovery.has(job.id)}
+                      ontoggle={(event) => {
+                        if (event.currentTarget.open) openedRecovery.add(job.id);
+                        else openedRecovery.delete(job.id);
+                      }}
+                    >
                       <summary>Recovery options</summary>
                       {#if openedRecovery.has(job.id)}{@render workCard(job)}{/if}
                     </details>
@@ -212,8 +274,15 @@
               {/each}
             </ul>
             {#if groups.history.length > historyPreviewSize}
-              <button type="button" class="job-button history-more" aria-controls="job-history-list" aria-expanded={showHistory}
-                onclick={() => { showHistory = !showHistory; }}>
+              <button
+                type="button"
+                class="job-button history-more"
+                aria-controls="job-history-list"
+                aria-expanded={showHistory}
+                onclick={() => {
+                  showHistory = !showHistory;
+                }}
+              >
                 {showHistory ? "Show fewer jobs" : `Show ${groups.history.length - historyPreviewSize} older jobs`}
               </button>
             {/if}
@@ -225,26 +294,66 @@
   <footer class="job-section job-muted"><a href="#states">{statesText.link}</a></footer>
 </div>
 
-<dialog class="job-dialog" aria-labelledby="job-stop-title" bind:this={confirmation} onclose={() => { target = undefined; }}>
+<dialog
+  class="job-dialog"
+  aria-labelledby="job-stop-title"
+  bind:this={confirmation}
+  onclose={() => {
+    target = undefined;
+  }}
+>
   <h2 id="job-stop-title">{text.stopTitle(target ? titleFor(target) : "")}</h2>
   <p>{target?.lane === "download" ? text.stopDownloadCopy : text.stopCopy}</p>
   <div class="job-row job-dialog-actions">
-    <button class="job-button" type="button" bind:this={keep} onclick={() => confirmation.close()}>{text.keepRunning}</button>
-    <button class="job-button job-confirm-stop" type="button" disabled={store.disconnected} onclick={confirmStop}>{text.confirmStop}</button>
+    <button class="job-button" type="button" bind:this={keep} onclick={() => confirmation.close()}>
+      {text.keepRunning}
+    </button>
+    <button class="job-button job-confirm-stop" type="button" disabled={store.disconnected} onclick={confirmStop}>
+      {text.confirmStop}
+    </button>
   </div>
 </dialog>
 
 {#if download}
-  <DownloadConsent consent={download.details} dismiss={() => { download = undefined; }} accept={confirmDownload} />
+  <DownloadConsent
+    consent={download.details}
+    dismiss={() => {
+      download = undefined;
+    }}
+    accept={confirmDownload}
+  />
 {/if}
 
 <style>
-  .job-list li { flex-wrap: wrap; padding: 10px 16px; }
-  .job-list .sheet-row-main { flex-basis: 12rem; }
-  .history-link { display: grid; place-items: center; padding: 5px; border-radius: var(--v2-r); color: var(--c-text-2); }
-  .history-link:hover { background: var(--c-surface-2); }
-  .history-more { margin-top: 10px; }
-  .history-recovery { flex-basis: 100%; color: var(--c-text-2); font-size: var(--fs-sm); }
-  .history-recovery summary { cursor: pointer; }
-  .history-diagnostic { margin: 3px 0 0; }
+  .job-list li {
+    flex-wrap: wrap;
+    padding: 10px 16px;
+  }
+  .job-list .sheet-row-main {
+    flex-basis: 12rem;
+  }
+  .history-link {
+    display: grid;
+    place-items: center;
+    padding: 5px;
+    border-radius: var(--v2-r);
+    color: var(--c-text-2);
+  }
+  .history-link:hover {
+    background: var(--c-surface-2);
+  }
+  .history-more {
+    margin-top: 10px;
+  }
+  .history-recovery {
+    flex-basis: 100%;
+    color: var(--c-text-2);
+    font-size: var(--fs-sm);
+  }
+  .history-recovery summary {
+    cursor: pointer;
+  }
+  .history-diagnostic {
+    margin: 3px 0 0;
+  }
 </style>

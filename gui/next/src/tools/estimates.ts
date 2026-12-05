@@ -21,5 +21,7 @@ export function estimateSummary(plan: Estimate) {
     plan.wall_time_class && duration(plan),
     plan.memory_bytes != null && `${bytes(plan.memory_bytes)} peak RAM`,
     plan.output_bytes != null && `${bytes(plan.output_bytes)} output`,
-  ].filter(Boolean).join(" · ");
+  ]
+    .filter(Boolean)
+    .join(" · ");
 }

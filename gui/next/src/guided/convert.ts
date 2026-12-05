@@ -9,12 +9,32 @@ export function acceptsAlignment(path: string) {
 }
 
 export const conversions = [
-  { op: "bam/to-cram", label: "CRAM", detail: "Same aligned reads in a compact format. Needs the exact reference to open.", for: "BAM" },
+  {
+    op: "bam/to-cram",
+    label: "CRAM",
+    detail: "Same aligned reads in a compact format. Needs the exact reference to open.",
+    for: "BAM",
+  },
   { op: "bam/to-bam", label: "BAM", detail: "An indexed BAM with the same aligned reads.", for: "CRAM" },
   { op: "bam/sort", label: "Sorted BAM", detail: "Rewrite and sort a BAM without changing its build.", for: "BAM" },
-  { op: "bam/unalign", label: "FASTQ", detail: "Export read sequences and qualities without their map positions.", for: "both" },
-  { op: "bam/to-ubam", label: "Unaligned BAM", detail: "Keeps sequences and qualities in BAM and removes alignment information.", for: "both" },
-  { op: "extract/bam-subset", label: "Subset reads", detail: "Keep a fraction of the aligned reads in a new BAM.", for: "both" },
+  {
+    op: "bam/unalign",
+    label: "FASTQ",
+    detail: "Export read sequences and qualities without their map positions.",
+    for: "both",
+  },
+  {
+    op: "bam/to-ubam",
+    label: "Unaligned BAM",
+    detail: "Keeps sequences and qualities in BAM and removes alignment information.",
+    for: "both",
+  },
+  {
+    op: "extract/bam-subset",
+    label: "Subset reads",
+    detail: "Keep a fraction of the aligned reads in a new BAM.",
+    for: "both",
+  },
 ] as const;
 
 export type Conversion = (typeof conversions)[number]["op"];
@@ -34,7 +54,13 @@ export function validPercent(percent?: number) {
 }
 
 export function convertRequest(options: {
-  input: string; op?: Conversion; reference?: string; outdir?: string; version?: string; percent?: number; threads?: number;
+  input: string;
+  op?: Conversion;
+  reference?: string;
+  outdir?: string;
+  version?: string;
+  percent?: number;
+  threads?: number;
 }): ConversionParameters | undefined {
   const { input, op, reference, outdir, version, percent, threads } = options;
   if (!op || !validPath(input) || !conversionChoices(input).some((choice) => choice.op === op)) return;

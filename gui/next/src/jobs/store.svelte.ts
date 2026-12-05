@@ -20,8 +20,9 @@ export interface RerunReservation {
   markUncertain(): void;
 }
 
-type RerunAttempt = { state: "accepted"; childId: string } |
-  ({ known: ReadonlySet<string> } & ({ state: "sending" } | { state: "uncertain"; after: number }));
+type RerunAttempt =
+  | { state: "accepted"; childId: string }
+  | ({ known: ReadonlySet<string> } & ({ state: "sending" } | { state: "uncertain"; after: number }));
 
 export function createJobsStore(api: JobsApi) {
   const jobs = new SvelteMap<string, Job>();
@@ -51,35 +52,43 @@ export function createJobsStore(api: JobsApi) {
   function follow(id: string) {
     const stream = new AbortController();
     streams.set(id, stream);
-    void api.follow(id, stream.signal, (event) => {
-      if (stream.signal.aborted) return;
-      if (event.type === "progress") {
-        const seq = event.progress.seq;
-        if (seq !== undefined) {
-          if (seq <= (last.get(id) ?? -1)) return;
-          last.set(id, seq);
+    void api
+      .follow(
+        id,
+        stream.signal,
+        (event) => {
+          if (stream.signal.aborted) return;
+          if (event.type === "progress") {
+            const seq = event.progress.seq;
+            if (seq !== undefined) {
+              if (seq <= (last.get(id) ?? -1)) return;
+              last.set(id, seq);
+            }
+            updates.set(id, event.progress);
+            recordStep(id, event.progress, ++revision);
+          } else if (event.status !== "running" && event.status !== "queued") {
+            const job = jobs.get(id);
+            if (job && active(job) && event.status !== "cancelling") {
+              jobs.set(id, { ...job, status: event.status });
+              stream.abort();
+            }
+            void reconcile(false);
+          }
+        },
+        last.get(id)
+      )
+      .catch(() => {
+        if (!stream.signal.aborted) {
+          // The next snapshot reconciles after connection loss or a busy wait pool.
+          updates.delete(id);
         }
-        updates.set(id, event.progress);
-        recordStep(id, event.progress, ++revision);
-      } else if (event.status !== "running" && event.status !== "queued") {
-        const job = jobs.get(id);
-        if (job && active(job) && event.status !== "cancelling") {
-          jobs.set(id, { ...job, status: event.status });
-          stream.abort();
+      })
+      .finally(() => {
+        if (streams.get(id) === stream) {
+          streams.delete(id);
+          updates.delete(id);
         }
-        void reconcile(false);
-      }
-    }, last.get(id)).catch(() => {
-      if (!stream.signal.aborted) {
-        // The next snapshot reconciles after connection loss or a busy wait pool.
-        updates.delete(id);
-      }
-    }).finally(() => {
-      if (streams.get(id) === stream) {
-        streams.delete(id);
-        updates.delete(id);
-      }
-    });
+      });
   }
 
   function syncStreams() {
@@ -88,8 +97,12 @@ export function createJobsStore(api: JobsApi) {
     const downloads = running.filter((job) => job.lane === "download");
     const queries = running.filter((job) => job.kind === "query" && job.lane !== "download");
     // Give each work lane a stream before spending the remaining slots.
-    const wanted = new SvelteSet([analysis[0], downloads[0], ...analysis.slice(1), ...downloads.slice(1), ...queries]
-      .filter((job): job is Job => !!job).slice(0, 3).map((job) => job.id));
+    const wanted = new SvelteSet(
+      [analysis[0], downloads[0], ...analysis.slice(1), ...downloads.slice(1), ...queries]
+        .filter((job): job is Job => !!job)
+        .slice(0, 3)
+        .map((job) => job.id)
+    );
     for (const [id, stream] of streams) {
       if (!wanted.has(id)) {
         stream.abort();
@@ -119,8 +132,11 @@ export function createJobsStore(api: JobsApi) {
           recordStep(job.id, job.progress, observedAt);
           if (!job.rerun_of) continue;
           const attempt = reruns.get(job.rerun_of);
-          if ((attempt?.state === "accepted" && attempt.childId === job.id) ||
-              (attempt?.state === "uncertain" && !attempt.known.has(job.id))) reruns.delete(job.rerun_of);
+          if (
+            (attempt?.state === "accepted" && attempt.childId === job.id) ||
+            (attempt?.state === "uncertain" && !attempt.known.has(job.id))
+          )
+            reruns.delete(job.rerun_of);
         }
         snapshot = listed;
         snapshotRevision = observedAt;
@@ -152,8 +168,12 @@ export function createJobsStore(api: JobsApi) {
 
   function canAllowRerun(id: string) {
     const attempt = reruns.get(id);
-    return attempt?.state === "uncertain" && !disconnected &&
-      typeof jobs.get(id)?.output_count === "number" && snapshotRevision > attempt.after;
+    return (
+      attempt?.state === "uncertain" &&
+      !disconnected &&
+      typeof jobs.get(id)?.output_count === "number" &&
+      snapshotRevision > attempt.after
+    );
   }
 
   function reserveRerun(id: string): RerunReservation | undefined {
@@ -197,10 +217,18 @@ export function createJobsStore(api: JobsApi) {
       syncStreams();
       if (entering) void reconcile(true);
     },
-    get loading() { return loading; },
-    get snapshot() { return snapshot; },
-    get disconnected() { return disconnected; },
-    get updated() { return updated; },
+    get loading() {
+      return loading;
+    },
+    get snapshot() {
+      return snapshot;
+    },
+    get disconnected() {
+      return disconnected;
+    },
+    get updated() {
+      return updated;
+    },
     refresh: () => reconcile(false),
     connect: () => reconcile(true),
     start() {

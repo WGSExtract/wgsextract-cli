@@ -12,29 +12,48 @@ export function watchServerEvents(path: `/v1/${string}`, onEvent: EventHandler, 
   async function connect() {
     try {
       const response = await desktopFetch(path, {
-        signal, headers: { accept: "text/event-stream", ...(cursor ? { "last-event-id": cursor } : {}) },
+        signal,
+        headers: { accept: "text/event-stream", ...(cursor ? { "last-event-id": cursor } : {}) },
       });
-      if (!response.ok || response.headers.get("content-type")?.split(";", 1)[0] !== "text/event-stream" || !response.body) {
+      if (
+        !response.ok ||
+        response.headers.get("content-type")?.split(";", 1)[0] !== "text/event-stream" ||
+        !response.body
+      ) {
         await response.body?.cancel();
         if (response.status < 500) {
           if (!signal.aborted) onDisconnect();
           return;
         }
       } else {
-        await readEvents(response.body, signal, onEvent, (id) => { cursor = id; });
+        await readEvents(response.body, signal, onEvent, (id) => {
+          cursor = id;
+        });
       }
-    } catch { /* Reconcile after disconnect; abort just stops the stream. */ }
+    } catch {
+      /* Reconcile after disconnect; abort just stops the stream. */
+    }
     if (!signal.aborted) {
       onDisconnect();
-      wake = setTimeout(() => { void connect(); }, 1_000);
+      wake = setTimeout(() => {
+        void connect();
+      }, 1_000);
     }
   }
 
   void connect();
-  return () => { scope.abort(); clearTimeout(wake); };
+  return () => {
+    scope.abort();
+    clearTimeout(wake);
+  };
 }
 
-async function readEvents(body: ReadableStream<Uint8Array>, signal: AbortSignal, onEvent: EventHandler, onID: (id: string) => void) {
+async function readEvents(
+  body: ReadableStream<Uint8Array>,
+  signal: AbortSignal,
+  onEvent: EventHandler,
+  onID: (id: string) => void
+) {
   const reader = body.getReader();
   const decoder = new TextDecoder();
   let pending = "";

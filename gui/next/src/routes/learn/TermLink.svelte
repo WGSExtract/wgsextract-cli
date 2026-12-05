@@ -39,20 +39,40 @@
   });
 </script>
 
-<span role="presentation" onpointerenter={(event) => {
-  if (event.pointerType === "touch") return;
-  hovered = true;
-  dismissed = false;
-}} onpointerleave={() => { hovered = false; }}>
-  <a class="term-link" href={learnHref("glossary", term)} aria-describedby={tooltipId} bind:this={link}
-    onfocus={() => { focused = true; dismissed = false; }} onblur={() => { focused = false; }}>{#if children}{@render children()}{:else}{glossary[term].term}{/if}</a><span
-    class="definition" role="tooltip" id={tooltipId} bind:this={tooltip} hidden={!visible}>{glossary[term].short}</span>
+<span
+  role="presentation"
+  onpointerenter={(event) => {
+    if (event.pointerType === "touch") return;
+    hovered = true;
+    dismissed = false;
+  }}
+  onpointerleave={() => {
+    hovered = false;
+  }}
+>
+  <a
+    class="term-link"
+    href={learnHref("glossary", term)}
+    aria-describedby={tooltipId}
+    bind:this={link}
+    onfocus={() => {
+      focused = true;
+      dismissed = false;
+    }}
+    onblur={() => {
+      focused = false;
+    }}
+  >
+    {#if children}{@render children()}{:else}{glossary[term].term}{/if}
+  </a><span class="definition" role="tooltip" id={tooltipId} bind:this={tooltip} hidden={!visible}>
+    {glossary[term].short}
+  </span>
 </span>
 
 <style>
   .term-link {
     text-decoration: underline dotted;
-    text-underline-offset: .18em;
+    text-underline-offset: 0.18em;
   }
   .term-link:is(:hover, :focus-visible) {
     color: var(--c-primary-hover);

@@ -6,8 +6,15 @@ export interface BatchPreparation {
 }
 
 export type BatchEligibility =
-  | { kind: "eligible"; op: string; params: Params; creates: string; jobId?: string; query?: boolean;
-    prepare?: (control: BatchPreparation) => Promise<void> }
+  | {
+      kind: "eligible";
+      op: string;
+      params: Params;
+      creates: string;
+      jobId?: string;
+      query?: boolean;
+      prepare?: (control: BatchPreparation) => Promise<void>;
+    }
   | { kind: "decision" | "redundant"; reason: string };
 
 export interface BatchItem {
@@ -34,7 +41,8 @@ export interface BatchPlan {
   durableAnalysis?: string;
 }
 
-export const eligibleItems = (plan: BatchPlan) => plan.items.filter(({ eligibility }) => eligibility.kind === "eligible");
+export const eligibleItems = (plan: BatchPlan) =>
+  plan.items.filter(({ eligibility }) => eligibility.kind === "eligible");
 
 export function groupItems(items: BatchItem[]) {
   const groups = new Map<string, { name: string; items: BatchItem[] }>();

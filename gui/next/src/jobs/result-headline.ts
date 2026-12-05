@@ -12,12 +12,19 @@ export function resultHeadline(job?: HeadlineJob) {
   if (!metrics) return;
   if (job?.op === "info/coverage-sample" || job?.op === "info/calculate-coverage") {
     const depth = metrics.ard_mapped ?? metrics.mean_depth;
-    if (typeof depth === "number" && Number.isFinite(depth) && depth >= 0) return `${depthFormat.format(depth)}× mean depth`;
+    if (typeof depth === "number" && Number.isFinite(depth) && depth >= 0)
+      return `${depthFormat.format(depth)}× mean depth`;
   }
   if (job?.op === "qc/relate") {
     const { samples, pairs } = metrics;
-    if (typeof samples === "number" && Number.isSafeInteger(samples) && samples >= 0
-      && typeof pairs === "number" && Number.isSafeInteger(pairs) && pairs >= 0) {
+    if (
+      typeof samples === "number" &&
+      Number.isSafeInteger(samples) &&
+      samples >= 0 &&
+      typeof pairs === "number" &&
+      Number.isSafeInteger(pairs) &&
+      pairs >= 0
+    ) {
       return `${countFormat.format(samples)} ${samples === 1 ? "sample" : "samples"}, ${countFormat.format(pairs)} ${pairs === 1 ? "pair" : "pairs"} compared`;
     }
   }
@@ -26,7 +33,9 @@ export function resultHeadline(job?: HeadlineJob) {
     if (haplogroup && job.op === "lineage/y-haplogroup") {
       const call = yHaplogroupDisplay(haplogroup);
       const { few } = yMarkerEvidence(metrics);
-      return [`Y haplogroup: ${call.label}`, call.basal && text.yBasalCall, few && text.yFewMarkers].filter(Boolean).join(" · ");
+      return [`Y haplogroup: ${call.label}`, call.basal && text.yBasalCall, few && text.yFewMarkers]
+        .filter(Boolean)
+        .join(" · ");
     }
     if (haplogroup) return `mtDNA haplogroup: ${haplogroup}`;
   }

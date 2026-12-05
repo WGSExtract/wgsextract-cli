@@ -2,9 +2,7 @@
   "ubam": {
     "term": "uBAM",
     "full": "Unaligned BAM",
-    "aliases": [
-      "unaligned BAM"
-    ],
+    "aliases": ["unaligned BAM"],
     "short": "A BAM file storing raw sequencing reads before they have been placed onto a reference genome.",
     "more": "Keeping reads in a queryname-sorted uBAM preserves instrument metadata and base-modification tags that plain FASTQ conversion strips away.",
     "learn": "#learn/files/bam"
@@ -20,10 +18,7 @@
   "gerp": {
     "term": "GERP++",
     "full": "Genomic Evolutionary Rate Profiling",
-    "aliases": [
-      "GERP",
-      "GERP++ conservation"
-    ],
+    "aliases": ["GERP", "GERP++ conservation"],
     "short": "Measures how strongly evolution has preserved a DNA position across aligned mammal and vertebrate genomes.",
     "more": "Positive rejected-substitution scores point to conserved bases where past mutations were weeded out over evolutionary time, though benign human variants still appear at conserved sites.",
     "learn": "#learn/health/scores"
@@ -31,10 +26,7 @@
   "phylop": {
     "term": "phyloP",
     "full": "Phylogenetic p-value",
-    "aliases": [
-      "PhyloP",
-      "phyloP conservation"
-    ],
+    "aliases": ["PhyloP", "phyloP conservation"],
     "short": "Scores whether a single base has evolved more slowly or faster than neutral drift across related species.",
     "more": "Positive scores indicate conserved positions and negative scores indicate fast-evolving ones, so variant reviewers read it alongside other evidence.",
     "learn": "#learn/health/scores"
@@ -50,9 +42,7 @@
   "pod5": {
     "term": "POD5",
     "full": "Oxford Nanopore raw-signal file format, version 5",
-    "aliases": [
-      "POD5 signal"
-    ],
+    "aliases": ["POD5 signal"],
     "short": "Oxford Nanopore container format for raw electrical pore-current measurements and run metadata.",
     "more": "Keeping POD5 files lets you re-run basecalling later with newer Dorado models or extract methylation tags that standard FASTQ files drop.",
     "learn": "#learn/sequencing/platforms"
@@ -67,28 +57,21 @@
   "iupac": {
     "term": "IUPAC",
     "full": "International Union of Pure and Applied Chemistry",
-    "aliases": [
-      "IUPAC codes"
-    ],
+    "aliases": ["IUPAC codes"],
     "short": "Standard single-letter codes representing two or more possible DNA bases at one position.",
     "more": "For example, R stands for A or G, letting a consensus FASTA record a heterozygous SNP in one string without indicating which parent contributed which letter.",
     "learn": "#learn/variants/genotype"
   },
   "readgroup": {
     "term": "Read group",
-    "aliases": [
-      "read group",
-      "read groups"
-    ],
+    "aliases": ["read group", "read groups"],
     "short": "Header tag marking reads that came from the same library preparation and sequencing lane.",
     "more": "Preserving read groups when merging runs lets callers model lane-specific error rates while keeping all reads under one person’s sample name.",
     "learn": "#learn/files/bam"
   },
   "adaptive": {
     "term": "Adaptive sampling",
-    "aliases": [
-      "adaptive sampling"
-    ],
+    "aliases": ["adaptive sampling"],
     "short": "Live Nanopore mode that keeps DNA molecules matching target regions and ejects off-target strands from the pore.",
     "more": "A BED file supplies target coordinates (plus flanking padding) to MinKNOW before a live sequencing run starts.",
     "learn": "#learn/sequencing/platforms"
@@ -104,9 +87,7 @@
   "modtags": {
     "term": "MM/ML tags",
     "full": "Base modifications / modification probabilities",
-    "aliases": [
-      "MM/ML"
-    ],
+    "aliases": ["MM/ML"],
     "short": "Standard SAM, BAM and CRAM tags recording modified bases such as 5-methylcytosine alongside per-site probabilities.",
     "more": "Long-read basecallers write MM and ML tags directly into unaligned BAM files; converting reads to ordinary FASTQ discards them.",
     "learn": "#learn/sequencing/platforms"
@@ -128,43 +109,28 @@
   },
   "genome": {
     "term": "Genome",
-    "aliases": [
-      "genome",
-      "genomes",
-      "whole genome"
-    ],
+    "aliases": ["genome", "genomes", "whole genome"],
     "short": "All the DNA carried in one cell, spanning chromosomes 1–22, sex chromosomes and mitochondrial DNA.",
     "more": "One copy of the human nuclear genome runs about 3.1 billion base pairs; typical short-read whole-genome runs cover roughly 90–95% of it cleanly and struggle mainly inside long repeats.",
     "learn": "#learn/dna/chromosomes"
   },
   "chromosome": {
     "term": "Chromosome",
-    "aliases": [
-      "chromosome",
-      "chromosomes",
-      "autosomes",
-      "autosomal"
-    ],
+    "aliases": ["chromosome", "chromosomes", "autosomes", "autosomal"],
     "short": "Long packaged DNA molecule inside the cell nucleus: humans typically carry pairs 1–22 (autosomes) plus X and Y.",
     "more": "One copy of each autosome comes from each parent, while sex-chromosome copy number varies across individuals and determines ploidy rules during variant calling.",
     "learn": "#learn/dna/chromosomes"
   },
   "gene": {
     "term": "Gene",
-    "aliases": [
-      "gene",
-      "genes"
-    ],
+    "aliases": ["gene", "genes"],
     "short": "A stretch of DNA copied into functional RNA, most often as instructions for making a protein.",
     "more": "Humans have around 20,000 protein-coding genes whose exons cover under 2% of the genome, and plenty of variants inside genes leave protein function unchanged.",
     "learn": "#learn/dna/genes"
   },
   "allele": {
     "term": "Allele",
-    "aliases": [
-      "allele",
-      "alleles"
-    ],
+    "aliases": ["allele", "alleles"],
     "short": "One version of the DNA sequence at a given spot, such as having G where the reference genome has A.",
     "more": "At two-copy autosomal positions your genotype combines two alleles; the reference allele is simply whichever version sat in the donor assembly, and many alternate alleles are the global majority.",
     "learn": "#learn/variants/genotype"
@@ -172,10 +138,7 @@
   "vcf": {
     "term": "VCF",
     "full": "Variant Call Format",
-    "aliases": [
-      "VCFs",
-      "variant call format"
-    ],
+    "aliases": ["VCFs", "variant call format"],
     "short": "A text table of chromosome positions where a sample differs from the reference genome, along with the called genotype at each site.",
     "more": "A compressed whole-genome small-variant VCF is roughly 100–300 MB and omits raw reads, so any position absent from a variant-only VCF could be reference, unread or filtered out.",
     "learn": "#learn/files/vcf",
@@ -184,11 +147,7 @@
   "gvcf": {
     "term": "gVCF",
     "full": "Genomic Variant Call Format",
-    "aliases": [
-      "gVCFs",
-      "genome VCF",
-      "genomic VCF"
-    ],
+    "aliases": ["gVCFs", "genome VCF", "genomic VCF"],
     "short": "Extended VCF that records confidence blocks across non-variant stretches alongside variant rows.",
     "more": "A gVCF lets tools tell a well-covered reference site apart from missing coverage, and it allows joint genotyping across family members.",
     "learn": "#learn/files/vcf"
@@ -196,10 +155,7 @@
   "bam": {
     "term": "BAM",
     "full": "Binary Alignment Map",
-    "aliases": [
-      "BAMs",
-      "BAM file"
-    ],
+    "aliases": ["BAMs", "BAM file"],
     "short": "Compressed binary file holding every sequencing read, its base quality scores and where it aligned on a reference.",
     "more": "A 30× human genome occupies roughly 60–100 GB; keep its companion .bai or .csi index beside it so tools can jump straight to individual genes.",
     "learn": "#learn/files/bam",
@@ -208,10 +164,7 @@
   "cram": {
     "term": "CRAM",
     "full": "Compressed Reference-oriented Alignment Map",
-    "aliases": [
-      "CRAMs",
-      "CRAM file"
-    ],
+    "aliases": ["CRAMs", "CRAM file"],
     "short": "Compact alignment file that stores read differences against a specific reference genome instead of repeating matching bases.",
     "more": "A 30× human genome fits in roughly 15–35 GB as a CRAM. Keep its .crai index alongside it, and note the exact reference FASTA bundle needed to read it back.",
     "learn": "#learn/files/bam",
@@ -220,11 +173,7 @@
   "fastq": {
     "term": "FASTQ",
     "full": "FASTA with Quality scores",
-    "aliases": [
-      "FASTQs",
-      "FASTQ file",
-      "fastq.gz"
-    ],
+    "aliases": ["FASTQs", "FASTQ file", "fastq.gz"],
     "short": "Compressed text file direct from basecalling with four lines per read: identifier, DNA bases, separator and quality string.",
     "more": "Paired-end short-read runs come as matching R1 and R2 files (about 35–45 GB each at 30×) and have no chromosome coordinates until aligned.",
     "learn": "#learn/files/fastq",
@@ -233,26 +182,14 @@
   "fasta": {
     "term": "FASTA",
     "full": "FAST-All (sequence format name)",
-    "aliases": [
-      ".fa",
-      ".fasta"
-    ],
+    "aliases": [".fa", ".fasta"],
     "short": "Plain sequence file starting each chromosome or contig with a >name header line followed by DNA, RNA or protein letters.",
     "more": "An uncompressed human reference FASTA is roughly 3 GB; when exported as a personal consensus sequence, FASTA drops per-base quality scores and read depth.",
     "learn": "#learn/files/reference"
   },
   "index": {
     "term": "Index",
-    "aliases": [
-      "index",
-      "indexes",
-      "indexed",
-      ".bai",
-      ".crai",
-      ".tbi",
-      ".csi",
-      ".fai"
-    ],
+    "aliases": ["index", "indexes", "indexed", ".bai", ".crai", ".tbi", ".csi", ".fai"],
     "short": "Small companion file (.bai, .crai, .tbi, .csi or .fai) mapping chromosome coordinates to byte offsets inside a data file.",
     "more": "Lets WGS Extract slice out a single gene in seconds without scanning 80 GB end to end; distinct from the multi-gigabyte reference indexes built for aligners.",
     "learn": "#learn/files/indexes"
@@ -260,46 +197,28 @@
   "bed": {
     "term": "BED",
     "full": "Browser Extensible Data",
-    "aliases": [
-      "BED file",
-      "BED files"
-    ],
+    "aliases": ["BED file", "BED files"],
     "short": "Simple tab-separated table of chromosome, start and end columns defining genomic intervals.",
     "more": "Uses zero-based start coordinates and half-open ends (so 0 to 100 covers bases 1 through 100 in one-based VCF numbering) on a specific genome build.",
     "learn": "#learn/reference/coordinates"
   },
   "kit": {
     "term": "DNA-test file",
-    "aliases": [
-      "DNA-test files",
-      "raw data",
-      "raw-data file",
-      "raw-data files",
-      "kit",
-      "kits"
-    ],
+    "aliases": ["DNA-test files", "raw data", "raw-data file", "raw-data files", "kit", "kits"],
     "short": "Downloadable text table of 600,000 to 700,000 selected marker genotypes from a consumer microarray test or WGS export.",
     "more": "These files are small (about 15–30 MB) and work well for cousin matching and ancestry calculators, though they leave the other 99.98% of your genome untested.",
     "learn": "#learn/files/kits"
   },
   "chip": {
     "term": "Microarray",
-    "aliases": [
-      "chip",
-      "chips",
-      "microarray",
-      "microarrays"
-    ],
+    "aliases": ["chip", "chips", "microarray", "microarrays"],
     "short": "Glass or silicon slide coated with DNA probes that test a fixed list of hundreds of thousands of known SNPs.",
     "more": "Standard technology behind 23andMe and AncestryDNA kits; probes report only pre-selected positions and miss novel or rare variants elsewhere in the same gene.",
     "learn": "#learn/sequencing/sample"
   },
   "marker": {
     "term": "Marker",
-    "aliases": [
-      "marker",
-      "markers"
-    ],
+    "aliases": ["marker", "markers"],
     "short": "Catalogued DNA site or repeat motif compared across samples in ancestry panels, kits or lineage trees.",
     "more": "Different consumer chip versions test only partly overlapping marker lists, which limits how many positions two exported kits can compare.",
     "learn": "#learn/ancestry/autosomal"
@@ -307,31 +226,21 @@
   "rsid": {
     "term": "rsID",
     "full": "Reference SNP cluster identifier",
-    "aliases": [
-      "rsIDs"
-    ],
+    "aliases": ["rsIDs"],
     "short": "An identifier such as rs429358 assigned by the public dbSNP catalogue to a known variable DNA position.",
     "more": "An rsID names the position, not a specific allele: one rsID can have several alternate letters, and its chromosome coordinate changes between GRCh37 and GRCh38.",
     "learn": "#learn/variants/types"
   },
   "strand": {
     "term": "Strand",
-    "aliases": [
-      "strand",
-      "strands",
-      "strand-ambiguous"
-    ],
+    "aliases": ["strand", "strands", "strand-ambiguous"],
     "short": "Either chain of the DNA double helix, paired across the rung so A faces T and C faces G.",
     "more": "Reference FASTAs report the forward strand while some microarray exports flip conventions; A/T and C/G SNPs require strand metadata to orient safely.",
     "learn": "#learn/dna/dna"
   },
   "reference": {
     "term": "Reference genome",
-    "aliases": [
-      "reference genome",
-      "reference genomes",
-      "reference sequence"
-    ],
+    "aliases": ["reference genome", "reference genomes", "reference sequence"],
     "short": "Standardized assembly of chromosome sequences giving labs and tools a shared coordinate system.",
     "more": "It is stitched together from volunteer donors, not an ideal human genome. CRAM files can only be read back with the exact reference FASTA used to compress them.",
     "learn": "#learn/reference/reference",
@@ -339,11 +248,7 @@
   },
   "build": {
     "term": "Genome build",
-    "aliases": [
-      "genome build",
-      "genome builds",
-      "builds of the reference"
-    ],
+    "aliases": ["genome build", "genome builds", "builds of the reference"],
     "short": "Numbered release of a reference genome assembly, such as GRCh37, GRCh38 or T2T-CHM13.",
     "more": "Closing gaps between builds shifts millions of coordinates downstream; verify both build and contig naming before comparing two files.",
     "learn": "#learn/reference/builds",
@@ -352,10 +257,7 @@
   "grch37": {
     "term": "GRCh37",
     "full": "Genome Reference Consortium human build 37",
-    "aliases": [
-      "hg19",
-      "build 37"
-    ],
+    "aliases": ["hg19", "build 37"],
     "short": "2009 human reference assembly still common in older BAM archives and consumer microarray exports.",
     "more": "It shares primary chromosome 1–22 coordinates with UCSC hg19, but differs in chromosome names (1 vs chr1) and in the mitochondrial sequence used by early hg19 releases.",
     "learn": "#learn/reference/builds"
@@ -363,10 +265,7 @@
   "grch38": {
     "term": "GRCh38",
     "full": "Genome Reference Consortium human build 38",
-    "aliases": [
-      "hg38",
-      "build 38"
-    ],
+    "aliases": ["hg38", "build 38"],
     "short": "2013 human reference assembly expected by current clinical databases, callers and annotation pipelines.",
     "more": "Closed hundreds of GRCh37 gaps and standardized the mitochondrial ring; check exact bundle names (hs38, hs38d1, hs38DH) because decoy contigs vary.",
     "learn": "#learn/reference/builds"
@@ -382,10 +281,7 @@
   "hs38": {
     "term": "hs38",
     "full": "Human sequence, build 38 reference bundle",
-    "aliases": [
-      "hs38d1",
-      "hs38DH"
-    ],
+    "aliases": ["hs38d1", "hs38DH"],
     "short": "Family of GRCh38 reference FASTA bundles where suffixes like d1 and DH mark added decoy or HLA sequences.",
     "more": "Primary chromosomes 1–22 share coordinates across bundles, yet CRAM checksums verify every contig in the header before decoding reads.",
     "learn": "#learn/reference/cram"
@@ -393,11 +289,7 @@
   "t2t": {
     "term": "T2T-CHM13",
     "full": "Telomere-to-Telomere CHM13 assembly",
-    "aliases": [
-      "T2T",
-      "CHM13",
-      "T2T-CHM13 v2.0"
-    ],
+    "aliases": ["T2T", "CHM13", "T2T-CHM13 v2.0"],
     "short": "2022 human assembly that finished centromeres and long repeat arrays gap-free from telomere to telomere.",
     "more": "Because the CHM13 cell line carried two X chromosomes, full human bundles add a finished Y chromosome from donor HG002; coordinates differ from GRCh38.",
     "learn": "#learn/reference/builds",
@@ -405,34 +297,21 @@
   },
   "decoy": {
     "term": "Decoy",
-    "aliases": [
-      "decoy",
-      "decoys",
-      "decoy sequences"
-    ],
+    "aliases": ["decoy", "decoys", "decoy sequences"],
     "short": "Extra human and viral sequences appended to a reference FASTA so off-assembly reads land cleanly.",
     "more": "Prevents repetitive or Epstein-Barr virus reads from being forced onto chromosomes 1–22 where they would trigger false variant calls.",
     "learn": "#learn/reference/cram"
   },
   "reads": {
     "term": "Read",
-    "aliases": [
-      "reads",
-      "raw reads",
-      "short reads",
-      "sequencing reads"
-    ],
+    "aliases": ["reads", "raw reads", "short reads", "sequencing reads"],
     "short": "Sequence of bases read from a single DNA fragment by a sequencing instrument, paired with per-base quality scores.",
     "more": "Illumina runs typically produce hundreds of millions of 150 bp reads; callers stack overlapping reads at each position so sporadic miscalls wash out.",
     "learn": "#learn/sequencing/reads"
   },
   "paired": {
     "term": "Paired-end",
-    "aliases": [
-      "paired-end",
-      "paired reads",
-      "read pairs"
-    ],
+    "aliases": ["paired-end", "paired reads", "read pairs"],
     "short": "Sequencing both ends of a ~300–500 bp DNA fragment to produce two linked reads (R1 and R2) at a roughly known spacing.",
     "more": "Keep R1 and R2 files matched from the same run; knowing the gap between mates helps aligners anchor reads across short repetitive stretches.",
     "learn": "#learn/sequencing/reads"
@@ -440,10 +319,7 @@
   "bp": {
     "term": "bp",
     "full": "Base pair",
-    "aliases": [
-      "base pair",
-      "base pairs"
-    ],
+    "aliases": ["base pair", "base pairs"],
     "short": "One paired rung on the DNA double helix, used as the standard unit of sequence length.",
     "more": "1 kb equals 1,000 bp and 1 Mb equals one million bp; a 2 × 150 bp Illumina run reads 150 bases inward from each end of a longer DNA fragment.",
     "learn": "#learn/dna/dna"
@@ -457,11 +333,7 @@
   },
   "longreads": {
     "term": "Long reads",
-    "aliases": [
-      "long reads",
-      "long read",
-      "long-read"
-    ],
+    "aliases": ["long reads", "long read", "long-read"],
     "short": "Single-molecule sequencing reads spanning thousands to tens of thousands of bases in one unbroken piece.",
     "more": "Long reads cross repetitive regions, structural rearrangements and distant variant pairs directly; choose caller models built for either PacBio HiFi or Nanopore.",
     "learn": "#learn/sequencing/platforms"
@@ -469,10 +341,7 @@
   "pacbio": {
     "term": "PacBio HiFi",
     "full": "Pacific Biosciences High-Fidelity reads",
-    "aliases": [
-      "PacBio",
-      "HiFi"
-    ],
+    "aliases": ["PacBio", "HiFi"],
     "short": "Long, high-accuracy reads (~10–25 kb) generated by reading the same circularized DNA molecule many times in a row.",
     "more": "Combines near-Illumina base accuracy with multi-kilobase reach for phasing and structural variants when paired with HiFi-aware aligners and callers.",
     "learn": "#learn/sequencing/platforms"
@@ -480,26 +349,14 @@
   "ont": {
     "term": "ONT",
     "full": "Oxford Nanopore Technologies",
-    "aliases": [
-      "Oxford Nanopore",
-      "Nanopore",
-      "nanopore"
-    ],
+    "aliases": ["Oxford Nanopore", "Nanopore", "nanopore"],
     "short": "Single-molecule sequencing that infers DNA bases and chemical modifications from electrical current changes across protein pores.",
     "more": "Reads routinely reach tens of kilobases or longer; accuracy and methylation tags depend on flow-cell chemistry and the Dorado basecalling model used.",
     "learn": "#learn/sequencing/platforms"
   },
   "align": {
     "term": "Alignment",
-    "aliases": [
-      "align",
-      "aligned",
-      "aligning",
-      "alignment",
-      "realign",
-      "realigned",
-      "realigning"
-    ],
+    "aliases": ["align", "aligned", "aligning", "alignment", "realign", "realigned", "realigning"],
     "short": "Matching millions of raw reads onto their most likely chromosome coordinates along a reference genome.",
     "more": "Alignment turns unplaced FASTQ reads into a sorted BAM or CRAM over several hours of CPU work, and gives low mapping quality to reads that fit multiple repeats.",
     "learn": "#learn/files/alignment"
@@ -507,11 +364,7 @@
   "bwa": {
     "term": "bwa",
     "full": "Burrows-Wheeler Aligner",
-    "aliases": [
-      "BWA",
-      "BWA-MEM",
-      "bwa mem"
-    ],
+    "aliases": ["BWA", "BWA-MEM", "bwa mem"],
     "short": "Classic short-read aligner whose BWA-MEM algorithm maps Illumina paired-end reads against a reference index.",
     "more": "Expects prebuilt BWA index files matching your chosen reference FASTA; long reads use minimap2 instead.",
     "learn": "#learn/files/alignment"
@@ -541,22 +394,14 @@
   },
   "depth": {
     "term": "Depth",
-    "aliases": [
-      "depth",
-      "mean depth",
-      "coverage",
-      "read depth"
-    ],
+    "aliases": ["depth", "mean depth", "coverage", "read depth"],
     "short": "How many aligned reads overlap a given base; mean depth (such as 30×) averages that count across the genome.",
     "more": "In a 30× genome individual bases often range from 10 to 50 reads, and single-copy X and Y regions in an XY sample average roughly 15×.",
     "learn": "#learn/sequencing/depth"
   },
   "unmapped": {
     "term": "Unmapped reads",
-    "aliases": [
-      "unmapped reads",
-      "unmapped"
-    ],
+    "aliases": ["unmapped reads", "unmapped"],
     "short": "Sequencing reads retained in a BAM or CRAM without a chromosome coordinate because no clean reference match was found.",
     "more": "Unmapped reads usually come from human centromere or donor DNA absent from the reference, oral bacteria in saliva kits, or low-quality read ends.",
     "learn": "#learn/sequencing/quality"
@@ -564,12 +409,7 @@
   "phred": {
     "term": "Phred quality",
     "full": "Phred-scaled error probability",
-    "aliases": [
-      "Phred",
-      "base quality",
-      "quality scores",
-      "Q30"
-    ],
+    "aliases": ["Phred", "base quality", "quality scores", "Q30"],
     "short": "A logarithmic quality scale where Q20 means a 1-in-100 estimated error chance and Q30 means 1-in-1,000.",
     "more": "Used separately for single-base calls, read placement (MAPQ) and final genotypes (GQ), all derived from instrument or software probability models.",
     "learn": "#learn/sequencing/quality"
@@ -577,9 +417,7 @@
   "mapq": {
     "term": "MAPQ",
     "full": "Mapping quality",
-    "aliases": [
-      "mapping quality"
-    ],
+    "aliases": ["mapping quality"],
     "short": "Phred-scaled estimate of how confident the aligner is that an entire read belongs at its assigned coordinate.",
     "more": "Drops near zero when a read fits two duplicated regions equally well; in SAM/BAM records, a value of 255 marks mapping quality as unavailable.",
     "learn": "#learn/sequencing/quality"
@@ -587,10 +425,7 @@
   "gq": {
     "term": "GQ",
     "full": "Genotype quality",
-    "aliases": [
-      "genotype quality",
-      "Genotype quality"
-    ],
+    "aliases": ["genotype quality", "Genotype quality"],
     "short": "Phred-scaled confidence score for the specific allele pair (such as 0/1 vs 1/1) written by a variant caller.",
     "more": "GQ 20 corresponds to 99% modeled confidence and GQ 30 to 99.9%; inspect raw reads in IGV too, since misalignment artifacts can still earn high GQ.",
     "learn": "#learn/variants/confidence"
@@ -598,19 +433,14 @@
   "n50": {
     "term": "N50",
     "full": "Length-weighted median sequence length",
-    "aliases": [
-      "read N50"
-    ],
+    "aliases": ["read N50"],
     "short": "A read-length statistic: half of all sequenced bases come from reads at least N50 bases long.",
     "more": "A 20 kb read N50 means half of your coverage comes from molecules 20 kb or longer. It measures fragment reach alone and says nothing about base accuracy.",
     "learn": "#learn/sequencing/platforms"
   },
   "variant": {
     "term": "Variant",
-    "aliases": [
-      "variant",
-      "variants"
-    ],
+    "aliases": ["variant", "variants"],
     "short": "Any spot where a sample’s DNA sequence differs from the chosen reference assembly, from a one-base swap to a large deletion.",
     "more": "A typical human whole genome carries 4 to 5 million small variants relative to GRCh38, almost all of them ordinary inherited polymorphism.",
     "learn": "#learn/variants/types"
@@ -632,10 +462,7 @@
   },
   "genotype": {
     "term": "Genotype",
-    "aliases": [
-      "genotype",
-      "genotypes"
-    ],
+    "aliases": ["genotype", "genotypes"],
     "short": "The allele or pair of alleles called for one sample at a genomic site, written as 0/0, 0/1 or 1/1 in VCF files.",
     "more": "0 denotes the reference allele, 1 the first alternate allele and . an uncalled allele when read support fell short.",
     "learn": "#learn/variants/genotype"
@@ -643,9 +470,7 @@
   "snp": {
     "term": "SNP",
     "full": "Single-nucleotide polymorphism",
-    "aliases": [
-      "SNPs"
-    ],
+    "aliases": ["SNPs"],
     "short": "Single-base position that varies commonly across human populations, accounting for millions of sites per person.",
     "more": "Consumer microarray kits test selected SNPs, whereas whole-genome sequencing reads both common SNPs and private single-base variants.",
     "learn": "#learn/variants/types"
@@ -653,9 +478,7 @@
   "snv": {
     "term": "SNV",
     "full": "Single-nucleotide variant",
-    "aliases": [
-      "SNVs"
-    ],
+    "aliases": ["SNVs"],
     "short": "Substitution of one DNA letter for another (such as C to T) regardless of how common or rare it is.",
     "more": "Covers roughly 4.1 million calls in a typical human whole-genome VCF before frequency or consequence filtering.",
     "learn": "#learn/variants/types"
@@ -663,10 +486,7 @@
   "indel": {
     "term": "Indel",
     "full": "Insertion or deletion",
-    "aliases": [
-      "indel",
-      "indels"
-    ],
+    "aliases": ["indel", "indels"],
     "short": "Addition or loss of a short stretch of DNA bases (conventionally under 50 bp) relative to the reference.",
     "more": "Left-align and normalize indels in repetitive motifs before matching against ClinVar or gnomAD so equivalent shifts share the same coordinate.",
     "learn": "#learn/variants/types"
@@ -674,11 +494,7 @@
   "sv": {
     "term": "SV",
     "full": "Structural variant",
-    "aliases": [
-      "structural variant",
-      "structural variants",
-      "SVs"
-    ],
+    "aliases": ["structural variant", "structural variants", "SVs"],
     "short": "Genomic rearrangement spanning roughly 50 bp or more, including deletions, duplications, inversions and translocations.",
     "more": "Standard SNP and indel callers like DeepVariant do not call structural variants; dedicated SV callers find them from split reads, discordant read pairs or long reads.",
     "learn": "#learn/variants/types"
@@ -686,12 +502,7 @@
   "cnv": {
     "term": "CNV",
     "full": "Copy-number variant",
-    "aliases": [
-      "CNVs",
-      "copy-number variant",
-      "copy-number variants",
-      "copy number"
-    ],
+    "aliases": ["CNVs", "copy-number variant", "copy-number variants", "copy number"],
     "short": "Deletion or duplication that leaves a chromosome segment with fewer or more copies than expected.",
     "more": "Short-read callers spot CNVs from shifts in local read depth and split breakpoints, though GC-bias waves require careful filtering.",
     "learn": "#learn/variants/types"
@@ -699,12 +510,7 @@
   "str": {
     "term": "STR",
     "full": "Short tandem repeat",
-    "aliases": [
-      "STRs",
-      "short tandem repeat",
-      "short tandem repeats",
-      "repeat expansions"
-    ],
+    "aliases": ["STRs", "short tandem repeat", "short tandem repeats", "repeat expansions"],
     "short": "Short DNA motif such as CAG repeated back to back, prone to slipping by a unit or two across generations.",
     "more": "Expansions beyond 150 bp exceed a single short read’s span, so clinical repeat disorders often need long reads or targeted PCR sizing.",
     "learn": "#learn/variants/types"
@@ -712,9 +518,7 @@
   "ystr": {
     "term": "Y-STR",
     "full": "Y-chromosome short tandem repeat",
-    "aliases": [
-      "Y-STRs"
-    ],
+    "aliases": ["Y-STRs"],
     "short": "Repeated short motif on the Y chromosome whose copy count mutates fast enough for paternal surname genealogy.",
     "more": "Dedicated capillary panels measure long Y-STRs more reliably than 150 bp whole-genome reads, which can clip longer repeat arrays.",
     "learn": "#learn/ancestry/lineage"
@@ -729,10 +533,7 @@
   "gatk": {
     "term": "GATK",
     "full": "Genome Analysis Toolkit",
-    "aliases": [
-      "GATK HaplotypeCaller",
-      "HaplotypeCaller"
-    ],
+    "aliases": ["GATK HaplotypeCaller", "HaplotypeCaller"],
     "short": "Broad Institute analysis suite whose HaplotypeCaller reassembles local reads to call SNPs, indels and gVCFs.",
     "more": "Families often use GATK to joint-call individual gVCFs together, provided every file used a matching reference bundle.",
     "learn": "#learn/files/calling"
@@ -763,86 +564,56 @@
   },
   "phasing": {
     "term": "Phasing",
-    "aliases": [
-      "phasing",
-      "phase",
-      "phased",
-      "unphased"
-    ],
+    "aliases": ["phasing", "phase", "phased", "unphased"],
     "short": "Assigning heterozygous variants along a chromosome onto the two separate parental copies (written with | instead of /).",
     "more": "Long reads can phase nearby variants directly across one DNA molecule, while parent-child trios separate maternal and paternal chromosomes cleanly.",
     "learn": "#learn/variants/phasing"
   },
   "imputation": {
     "term": "Imputation",
-    "aliases": [
-      "imputation",
-      "impute",
-      "imputed",
-      "imputing"
-    ],
+    "aliases": ["imputation", "impute", "imputed", "imputing"],
     "short": "Filling in untyped common markers statistically from surrounding haplotypes in a population reference panel.",
     "more": "It increases marker overlap for microarray kits and low-pass genomes, but cannot fill in rare or family-private variants absent from the panel.",
     "learn": "#learn/variants/phasing"
   },
   "denovo": {
     "term": "De novo",
-    "aliases": [
-      "de novo"
-    ],
+    "aliases": ["de novo"],
     "short": "A variant in a child that arose in a germ cell or early embryo and was not inherited from either parent.",
     "more": "Humans average roughly 60–80 true de novo single-base mutations per birth, swamped in raw trio VCFs by hundreds of parent coverage dropouts unless reads are checked.",
     "learn": "#learn/variants/confidence"
   },
   "heteroplasmy": {
     "term": "Heteroplasmy",
-    "aliases": [
-      "heteroplasmy",
-      "heteroplasmic"
-    ],
+    "aliases": ["heteroplasmy", "heteroplasmic"],
     "short": "Carrying two slightly different mitochondrial DNA sequences across the hundreds of mitochondria inside cells.",
     "more": "Variant fractions can shift between saliva and blood or across relatives and often appear as benign background variation.",
     "learn": "#learn/ancestry/lineage"
   },
   "contamination": {
     "term": "Contamination",
-    "aliases": [
-      "contamination",
-      "contaminated"
-    ],
+    "aliases": ["contamination", "contaminated"],
     "short": "Foreign DNA mixed into a sequencing sample, either oral microbes in saliva or stray human DNA from sample handling.",
     "more": "Cross-human mixture above 1–2% skews heterozygous allele balances and creates false variant calls; bacterial reads usually stay unmapped.",
     "learn": "#learn/sequencing/quality"
   },
   "relatedness": {
     "term": "Relatedness",
-    "aliases": [
-      "relatedness",
-      "kinship"
-    ],
+    "aliases": ["relatedness", "kinship"],
     "short": "How much inherited autosomal DNA two samples share, used to tell parent-child, sibling and cousin relationships apart.",
     "more": "Catches accidental file swaps inside a family library; categories sharing ~25% DNA (grandparent, aunt/uncle, half-sibling) need family context to separate.",
     "learn": "#learn/ancestry/relatives"
   },
   "ploidy": {
     "term": "Ploidy",
-    "aliases": [
-      "ploidy",
-      "diploid",
-      "haploid"
-    ],
+    "aliases": ["ploidy", "diploid", "haploid"],
     "short": "Expected chromosome copy count in a region: diploid (two copies) on autosomes versus haploid (one copy) on non-PAR XY regions.",
     "more": "Running a diploid caller over single-copy X or Y sequence creates spurious heterozygous calls where misaligned reads collide.",
     "learn": "#learn/variants/genotype"
   },
   "zygosity": {
     "term": "Zygosity",
-    "aliases": [
-      "heterozygous",
-      "homozygous",
-      "heterozygosity",
-      "zygosity"
-    ],
+    "aliases": ["heterozygous", "homozygous", "heterozygosity", "zygosity"],
     "short": "Whether your two copies at a diploid site carry different alleles (heterozygous) or matching alleles (homozygous).",
     "more": "Single-copy X or Y loci in XY samples are called hemizygous instead; clinical interpretation pairs zygosity with whether a gene acts dominantly or recessively.",
     "learn": "#learn/variants/genotype"
@@ -850,32 +621,21 @@
   "titv": {
     "term": "Ti/Tv",
     "full": "Transition-to-transversion ratio",
-    "aliases": [
-      "transitions to transversions",
-      "transitions",
-      "transversions"
-    ],
+    "aliases": ["transitions to transversions", "transitions", "transversions"],
     "short": "Ratio of purine-purine (A↔G) and pyrimidine-pyrimidine (C↔T) swaps to all other single-base substitutions.",
     "more": "Human whole-genome call sets typically land near 2.0–2.1 (and ~2.8–3.0 in coding exons), whereas random sequencing noise drifts toward 0.5.",
     "learn": "#learn/variants/confidence"
   },
   "jointcalling": {
     "term": "Joint calling",
-    "aliases": [
-      "joint calling",
-      "joint-called",
-      "joint genotyping"
-    ],
+    "aliases": ["joint calling", "joint-called", "joint genotyping"],
     "short": "Genotyping multiple family or cohort gVCFs together so every sample receives a call or confidence check at shared sites.",
     "more": "Prevents the missing-equals-reference trap when comparing parents and children, provided all gVCFs share one build and caller pipeline.",
     "learn": "#learn/files/vcf"
   },
   "haplogroup": {
     "term": "Haplogroup",
-    "aliases": [
-      "haplogroup",
-      "haplogroups"
-    ],
+    "aliases": ["haplogroup", "haplogroups"],
     "short": "Named branch on the human Y-DNA or mitochondrial phylogenetic tree defined by shared historical mutations.",
     "more": "Each haplogroup traces a single unbroken paternal or maternal line back thousands of years, covering just two outer edges of your wider family tree.",
     "learn": "#learn/ancestry/lineage",
@@ -884,10 +644,7 @@
   "ydna": {
     "term": "Y-DNA",
     "full": "Y-chromosome DNA",
-    "aliases": [
-      "Y chromosome",
-      "Y chromosomes"
-    ],
+    "aliases": ["Y chromosome", "Y chromosomes"],
     "short": "DNA along the male-inherited Y chromosome whose non-recombining region passes virtually intact from father to son.",
     "more": "XX samples carry no Y chromosome and can trace their paternal line through a father, brother or paternal uncle’s sample.",
     "learn": "#learn/ancestry/lineage"
@@ -895,38 +652,28 @@
   "mtdna": {
     "term": "mtDNA",
     "full": "Mitochondrial DNA",
-    "aliases": [
-      "mitochondrial DNA"
-    ],
+    "aliases": ["mitochondrial DNA"],
     "short": "Compact 16,569-base circular genome inside cell mitochondria passed from mother to every child.",
     "more": "Cells carry hundreds of mtDNA copies, so whole-genome files often reach thousands-fold mtDNA depth, though nuclear mitochondrial pseudogenes (NUMTs) can misalign onto it.",
     "learn": "#learn/ancestry/lineage"
   },
   "admixture": {
     "term": "Ancestry proportions",
-    "aliases": [
-      "ancestry proportions",
-      "admixture"
-    ],
+    "aliases": ["ancestry proportions", "admixture"],
     "short": "An estimate that models your autosomal markers as a weighted mix of sampled reference populations.",
     "more": "Percentages describe similarity to modern reference panels and shift whenever populations are split, merged or swapped.",
     "learn": "#learn/ancestry/autosomal"
   },
   "refpop": {
     "term": "Reference populations",
-    "aliases": [
-      "reference populations",
-      "reference population"
-    ],
+    "aliases": ["reference populations", "reference population"],
     "short": "Groups of sampled volunteers used as comparison baselines in autosomal ancestry calculators.",
     "more": "When an ancestral community is absent from the panel, calculators divide its segments across the closest sampled neighbors.",
     "learn": "#learn/ancestry/autosomal"
   },
   "kg1000": {
     "term": "1000 Genomes",
-    "aliases": [
-      "1000 Genomes Project"
-    ],
+    "aliases": ["1000 Genomes Project"],
     "short": "Open international catalogue of whole-genome variation across 26 sampled global populations.",
     "more": "Phase 3 covers 2,504 unrelated donors and the later 30× NYGC expansion adds family trios to reach 3,202 samples.",
     "learn": "#learn/ancestry/autosomal"
@@ -934,30 +681,21 @@
   "hgdp": {
     "term": "HGDP",
     "full": "Human Genome Diversity Project",
-    "aliases": [
-      "Human Genome Diversity Project"
-    ],
+    "aliases": ["Human Genome Diversity Project"],
     "short": "Research panel sampling indigenous and historically isolated populations across five continents for diversity studies.",
     "more": "Often combined with 1000 Genomes to broaden geographic coverage, though several regions still rely on small sample sizes.",
     "learn": "#learn/ancestry/autosomal"
   },
   "interval": {
     "term": "95% interval",
-    "aliases": [
-      "95% intervals"
-    ],
+    "aliases": ["95% intervals"],
     "short": "Range around an estimated percentage showing how much the number wobbles across resampled chromosome blocks.",
     "more": "It measures random variation across resampled chromosome blocks under the chosen model, and cannot show systematic gaps in the reference panel.",
     "learn": "#learn/ancestry/limits"
   },
   "annotation": {
     "term": "Annotation",
-    "aliases": [
-      "annotation",
-      "annotate",
-      "annotated",
-      "annotating"
-    ],
+    "aliases": ["annotation", "annotate", "annotated", "annotating"],
     "short": "Adding gene transcripts, amino-acid changes, gnomAD frequencies and ClinVar records to raw VCF variants.",
     "more": "Labels change with transcript choice and database release without altering the underlying genotype quality.",
     "learn": "#learn/health/annotation"
@@ -974,9 +712,7 @@
   "vep": {
     "term": "VEP",
     "full": "Ensembl Variant Effect Predictor",
-    "aliases": [
-      "Variant Effect Predictor"
-    ],
+    "aliases": ["Variant Effect Predictor"],
     "short": "Ensembl tool that maps VCF variants onto gene transcripts to predict coding, splice and regulatory consequences.",
     "more": "Requires a transcript cache matched to your genome build; one DNA variant can carry different consequence labels across alternate transcripts of the same gene.",
     "learn": "#learn/health/annotation",
@@ -994,10 +730,7 @@
   "af": {
     "term": "AF",
     "full": "Allele frequency",
-    "aliases": [
-      "allele frequency",
-      "allele frequencies"
-    ],
+    "aliases": ["allele frequency", "allele frequencies"],
     "short": "Share of measured chromosome copies in a cohort carrying a specific allele (0.01 equals 1% of counted copies).",
     "more": "Check sample counts and ancestry breakdown alongside the overall fraction, since frequencies can differ sharply across populations.",
     "learn": "#learn/health/frequency"
@@ -1044,10 +777,7 @@
   "pgx": {
     "term": "PGx",
     "full": "Pharmacogenomics",
-    "aliases": [
-      "pharmacogenomics",
-      "Pharmacogenomics"
-    ],
+    "aliases": ["pharmacogenomics", "Pharmacogenomics"],
     "short": "Study of how inherited variants in enzymes, transporters and immune genes alter response to specific medications.",
     "more": "Never change a medication dose from a genome report on your own; bring the result to a physician or pharmacist, who will weigh organ function and drug interactions too.",
     "learn": "#learn/health/medicines"
@@ -1063,9 +793,7 @@
   "hla": {
     "term": "HLA",
     "full": "Human leukocyte antigen",
-    "aliases": [
-      "HLA typing"
-    ],
+    "aliases": ["HLA typing"],
     "short": "A highly variable cluster of immune-recognition genes on chromosome 6 involved in transplant matching and certain drug reactions.",
     "more": "Standard short-read alignments tangle inside HLA exons, so dedicated typing callers and accredited lab verification are required before clinical use.",
     "learn": "#learn/health/medicines"
@@ -1080,21 +808,14 @@
   },
   "missense": {
     "term": "Missense",
-    "aliases": [
-      "missense"
-    ],
+    "aliases": ["missense"],
     "short": "Coding DNA change that swaps one amino acid for another in the resulting protein chain.",
     "more": "Many missense changes are harmless, while others impair or break the protein depending on the protein domain and transcript.",
     "learn": "#learn/health/annotation"
   },
   "pathogenic": {
     "term": "Pathogenic",
-    "aliases": [
-      "pathogenic",
-      "likely pathogenic",
-      "benign",
-      "likely benign"
-    ],
+    "aliases": ["pathogenic", "likely pathogenic", "benign", "likely benign"],
     "short": "Clinical label for a variant backed by strong evidence that it causes a specific disorder under its inheritance pattern; benign means strong evidence against harm.",
     "more": "Clinical impact still depends on zygosity (carrier vs two-copy recessive), age-dependent penetrance and verifying the raw read call.",
     "learn": "#learn/health/clinvar"
@@ -1109,11 +830,7 @@
   },
   "staralleles": {
     "term": "Star allele",
-    "aliases": [
-      "star alleles",
-      "star allele",
-      "diplotype"
-    ],
+    "aliases": ["star alleles", "star allele", "diplotype"],
     "short": "Standard haplotype name such as CYP2C19*2 representing a defined bundle of variants on one copy of a pharmacogene; two copies form a diplotype.",
     "more": "When defining positions are missing from a variant-only VCF, software can default falsely toward *1 unless coverage is tracked.",
     "learn": "#learn/health/medicines"
@@ -1121,10 +838,7 @@
   "pgs": {
     "term": "PGS",
     "full": "Polygenic score",
-    "aliases": [
-      "polygenic score",
-      "polygenic scores"
-    ],
+    "aliases": ["polygenic score", "polygenic scores"],
     "short": "Weighted sum across hundreds to millions of common variants associated with a measured trait in genome-wide studies.",
     "more": "Places a sample along a comparison distribution; accuracy drops when the individual’s ancestry diverges from the original study cohort.",
     "learn": "#learn/health/polygenic"
@@ -1139,10 +853,7 @@
   },
   "methylation": {
     "term": "Methylation",
-    "aliases": [
-      "methylation",
-      "methylated"
-    ],
+    "aliases": ["methylation", "methylated"],
     "short": "Chemical methyl tag attached directly to DNA bases (most often cytosines) that helps cells regulate gene activity.",
     "more": "Nanopore and PacBio reads can carry methylation calls. Standard Illumina sequencing reads a methylated C as a plain C, so it needs a separate bisulfite or enzymatic test. Patterns vary by tissue and age.",
     "learn": "#learn/sequencing/platforms"
@@ -1150,9 +861,7 @@
   "cpg": {
     "term": "CpG",
     "full": "Cytosine–phosphate–guanine",
-    "aliases": [
-      "CpG sites"
-    ],
+    "aliases": ["CpG sites"],
     "short": "Cytosine base immediately followed by guanine along the same DNA strand, where human DNA methylation mostly occurs.",
     "more": "Written with a lowercase p for the phosphate backbone to distinguish along-strand C-then-G sites from C:G pairs across opposite strands.",
     "learn": "#learn/sequencing/platforms"
@@ -1168,10 +877,7 @@
   "igv": {
     "term": "IGV",
     "full": "Integrative Genomics Viewer",
-    "aliases": [
-      "genome browser",
-      "Integrative Genomics Viewer"
-    ],
+    "aliases": ["genome browser", "Integrative Genomics Viewer"],
     "short": "Interactive genome browser for viewing stacked BAM/CRAM reads, base qualities and VCF calls over a gene.",
     "more": "Checking an unexpected variant in IGV quickly spots strand bias, soft-clipped repeat artifacts or low-MAPQ pileups. WGS Extract’s Genome viewer runs igv.js, the web version, on your own files.",
     "learn": "#learn/variants/confidence"
@@ -1179,9 +885,7 @@
   "gpu": {
     "term": "GPU",
     "full": "Graphics processing unit",
-    "aliases": [
-      "GPUs"
-    ],
+    "aliases": ["GPUs"],
     "short": "Parallel processor holding thousands of compute cores suited to neural-network basecalling and DeepVariant.",
     "more": "Acceleration depends on matching hardware and API support, as NVIDIA CUDA containers and Apple Metal builds target separate chips.",
     "learn": "#learn/files/computing"
@@ -1189,11 +893,7 @@
   "cpu": {
     "term": "CPU",
     "full": "Central processing unit",
-    "aliases": [
-      "CPUs",
-      "threads",
-      "cores"
-    ],
+    "aliases": ["CPUs", "threads", "cores"],
     "short": "Main processor running aligners, sorters and variant callers across parallel worker threads.",
     "more": "Adding threads speeds up alignment and calling until RAM bandwidth or SSD read/write throughput becomes the bottleneck.",
     "learn": "#learn/files/computing"
@@ -1223,40 +923,28 @@
   },
   "docker": {
     "term": "Docker",
-    "aliases": [
-      "container",
-      "containers"
-    ],
+    "aliases": ["container", "containers"],
     "short": "Container runtime packaging complex genomics suites such as DeepVariant or PharmCAT with their exact Linux libraries.",
     "more": "Fetching a tool image downloads several gigabytes once from a public registry so local runs use the exact same software environment every time.",
     "learn": "#learn/files/computing"
   },
   "pixi": {
     "term": "Pixi environment",
-    "aliases": [
-      "Pixi",
-      "pixi environment"
-    ],
+    "aliases": ["Pixi", "pixi environment"],
     "short": "Isolated folder of version-pinned bioinformatics binaries (such as samtools, bcftools and minimap2) managed by Pixi.",
     "more": "Keeps command-line tool versions consistent across machines; WGS Extract checks installed binaries before launching a job.",
     "learn": "#learn/files/computing"
   },
   "liftover": {
     "term": "Liftover",
-    "aliases": [
-      "liftover",
-      "liftOver"
-    ],
+    "aliases": ["liftover", "liftOver"],
     "short": "Remapping VCF or marker coordinates from one reference build to another (such as GRCh37 to GRCh38) via a chain file.",
     "more": "Liftover converts a VCF or kit in minutes, but drops sites in rebuilt gaps that realigning the original reads can place cleanly.",
     "learn": "#learn/reference/liftover"
   },
   "chain": {
     "term": "Chain file",
-    "aliases": [
-      "chain file",
-      "chain files"
-    ],
+    "aliases": ["chain file", "chain files"],
     "short": "Alignment map pairing matching coordinate blocks and gaps from a specific source build to a target build.",
     "more": "Chain files work in one direction only: lifting GRCh37 to GRCh38 uses a different file from lifting GRCh38 back to GRCh37.",
     "learn": "#learn/reference/liftover"
@@ -1271,60 +959,42 @@
   },
   "transcript": {
     "term": "Transcript",
-    "aliases": [
-      "transcript",
-      "transcripts"
-    ],
+    "aliases": ["transcript", "transcripts"],
     "short": "Specific spliced RNA version produced from a gene; one human gene often makes several alternate transcripts.",
     "more": "Clinical reports cite versioned identifiers (such as MANE Select transcripts) because exon numbering changes across isoforms.",
     "learn": "#learn/health/annotation"
   },
   "splicing": {
     "term": "Splicing",
-    "aliases": [
-      "splicing",
-      "splice site",
-      "splice sites"
-    ],
+    "aliases": ["splicing", "splice site", "splice sites"],
     "short": "Cellular editing step that cuts non-coding introns out of freshly copied RNA and stitches coding exons together.",
     "more": "Variants near exon-intron borders or deeper inside introns can skip an exon or shift the reading frame.",
     "learn": "#learn/health/scores"
   },
   "frameshift": {
     "term": "Frameshift",
-    "aliases": [
-      "frameshift"
-    ],
+    "aliases": ["frameshift"],
     "short": "Coding insertion or deletion whose length is indivisible by three, scrambling every three-letter amino-acid codon downstream.",
     "more": "Frequently triggers early stop codons and RNA decay, though insertions near the very tail of a transcript can leave most of the protein intact.",
     "learn": "#learn/health/annotation"
   },
   "recessive": {
     "term": "Recessive",
-    "aliases": [
-      "recessive",
-      "carrier",
-      "compound heterozygous"
-    ],
+    "aliases": ["recessive", "carrier", "compound heterozygous"],
     "short": "Inheritance pattern where a condition appears only when both parental copies of an autosomal gene carry loss-of-function variants.",
     "more": "Someone with one affected copy (0/1) is typically an unaffected carrier; carrying two different pathogenic variants on opposite copies is called compound heterozygosity.",
     "learn": "#learn/health/clinvar"
   },
   "penetrance": {
     "term": "Penetrance",
-    "aliases": [
-      "penetrance"
-    ],
+    "aliases": ["penetrance"],
     "short": "Share of people carrying a given variant genotype who actually develop the associated medical condition.",
     "more": "Many clinically tracked variants show incomplete or age-dependent penetrance, where carriers remain healthy or develop signs later in life.",
     "learn": "#learn/health/clinvar"
   },
   "mosaicism": {
     "term": "Mosaicism",
-    "aliases": [
-      "mosaicism",
-      "mosaic"
-    ],
+    "aliases": ["mosaicism", "mosaic"],
     "short": "When a mutation after fertilization leaves two genetically distinct groups of cells in the same person.",
     "more": "Shows up as skewed allele fractions (for instance 15% of reads instead of 50%) and can differ between blood, saliva and other tissues.",
     "learn": "#learn/variants/confidence"
@@ -1332,41 +1002,28 @@
   "par": {
     "term": "PAR",
     "full": "Pseudoautosomal region",
-    "aliases": [
-      "pseudoautosomal",
-      "pseudoautosomal regions"
-    ],
+    "aliases": ["pseudoautosomal", "pseudoautosomal regions"],
     "short": "Matching tips shared by the X and Y chromosomes where the two pair up and swap segments just like autosomes.",
     "more": "XY individuals carry two copies across PAR1 and PAR2 alongside single-copy X and Y elsewhere, so callers switch ploidy at build-specific PAR borders.",
     "learn": "#learn/variants/genotype"
   },
   "adapter": {
     "term": "Adapter",
-    "aliases": [
-      "adapter",
-      "adapters"
-    ],
+    "aliases": ["adapter", "adapters"],
     "short": "A short synthetic DNA tag attached to fragment ends during library prep so the molecules bind to the flow cell.",
     "more": "When a DNA insert is shorter than the read length, the sequencer reads past the sample into the adapter tail, which tools like fastp trim off.",
     "learn": "#learn/sequencing/quality"
   },
   "duplicate": {
     "term": "Duplicate reads",
-    "aliases": [
-      "duplicate reads",
-      "duplicates"
-    ],
+    "aliases": ["duplicate reads", "duplicates"],
     "short": "Multiple read pairs starting and ending at identical coordinates that likely came from PCR copies of one original DNA molecule.",
     "more": "Marking duplicates prevents variant callers from counting ten copies of a single PCR error as ten independent molecules.",
     "learn": "#learn/sequencing/depth"
   },
   "basecalling": {
     "term": "Basecalling",
-    "aliases": [
-      "basecalling",
-      "basecaller",
-      "basecalling model"
-    ],
+    "aliases": ["basecalling", "basecaller", "basecalling model"],
     "short": "Translating raw optical images or nanopore electrical traces from a sequencer into A, C, G, T read strings and quality scores.",
     "more": "Illumina instruments usually basecall onboard to emit FASTQ, whereas Nanopore users can re-basecall archived POD5 files as Dorado models improve.",
     "learn": "#learn/sequencing/sample"
@@ -1388,10 +1045,7 @@
   "fastqc": {
     "term": "FastQC",
     "full": "FASTQ Quality Control",
-    "aliases": [
-      "MultiQC",
-      "fastp"
-    ],
+    "aliases": ["MultiQC", "fastp"],
     "short": "Quality-check program plotting per-cycle base scores, GC distribution, adapter tails and sequence duplication across FASTQ reads.",
     "more": "Its traffic-light warnings flag patterns worth checking against your library type before you spend hours on alignment.",
     "learn": "#learn/sequencing/quality"
@@ -1399,22 +1053,14 @@
   "smn": {
     "term": "SMN1 / SMN2",
     "full": "Survival of motor neuron 1 / 2",
-    "aliases": [
-      "SMN1",
-      "SMN2"
-    ],
+    "aliases": ["SMN1", "SMN2"],
     "short": "Two nearly identical neighbor genes on chromosome 5; losing both working copies of SMN1 causes spinal muscular atrophy.",
     "more": "Standard short-read callers struggle to tell SMN1 reads apart from paralog SMN2 or detect silent 2+0 carrier states without specialized copy-number callers and clinical testing.",
     "learn": "#learn/health/medicines"
   },
   "checksum": {
     "term": "Checksum",
-    "aliases": [
-      "checksum",
-      "checksums",
-      "SHA-256",
-      "MD5"
-    ],
+    "aliases": ["checksum", "checksums", "SHA-256", "MD5"],
     "full": "SHA-256: Secure Hash Algorithm 256-bit; MD5: Message-Digest Algorithm 5",
     "short": "Fixed-length fingerprint computed from file bytes (such as SHA-256) or contig bases (MD5) to catch truncated downloads and mismatched references.",
     "more": "CRAM headers embed an MD5 digest for every reference chromosome so decoders halt immediately if handed the wrong FASTA.",
@@ -1454,9 +1100,7 @@
   "ssd": {
     "term": "SSD",
     "full": "Solid-state drive",
-    "aliases": [
-      "SSDs"
-    ],
+    "aliases": ["SSDs"],
     "short": "A flash storage drive with no moving platters and fast random reads and writes.",
     "more": "Sorting a 30× alignment writes tens of gigabytes of temporary spill files, finishing far faster on a local SSD than over spinning disks or network shares.",
     "learn": "#learn/files/computing"
@@ -1472,9 +1116,7 @@
   "acmgsf": {
     "term": "ACMG SF",
     "full": "American College of Medical Genetics and Genomics Secondary Findings",
-    "aliases": [
-      "secondary findings"
-    ],
+    "aliases": ["secondary findings"],
     "short": "A list of several dozen medically actionable genes (such as BRCA1, LDLR and MLH1) checked during clinical exome or genome sequencing.",
     "more": "Updated periodically by ACMG with specific reporting rules per gene; screen hits in personal software still require accredited clinical confirmation.",
     "learn": "#learn/health/clinvar"
@@ -1497,10 +1139,7 @@
   },
   "stopgained": {
     "term": "Stop-gained",
-    "aliases": [
-      "stop-gained",
-      "nonsense"
-    ],
+    "aliases": ["stop-gained", "nonsense"],
     "short": "Single-base coding change (also called a nonsense variant) that turns an amino-acid codon into an early stop signal.",
     "more": "Often triggers nonsense-mediated RNA decay or truncates the protein, though impact depends on which exon and transcript are affected and whether the gene tolerates losing one copy.",
     "learn": "#learn/health/annotation"
@@ -1514,18 +1153,14 @@
   },
   "ancestrydna": {
     "term": "AncestryDNA",
-    "aliases": [
-      "Ancestry DNA"
-    ],
+    "aliases": ["Ancestry DNA"],
     "short": "Ancestry.com’s saliva test, sold since 2012, which reads about 700,000 positions on a genotyping chip.",
     "more": "It has the largest relative-matching database, but Ancestry doesn’t accept files from other companies; you can download your raw data and upload it elsewhere.",
     "learn": "#learn/files/kits"
   },
   "myheritage": {
     "term": "MyHeritage DNA",
-    "aliases": [
-      "MyHeritage"
-    ],
+    "aliases": ["MyHeritage"],
     "short": "Genotyping-chip test from the Israeli family-tree company MyHeritage, sold since 2016.",
     "more": "MyHeritage accepts raw-data uploads from other companies for relative matching, which is one reason WGS Extract can write a file in its format from a whole genome.",
     "learn": "#learn/files/kits"
@@ -1533,11 +1168,7 @@
   "ftdna": {
     "term": "FamilyTreeDNA",
     "full": "Family Tree DNA, from Gene by Gene in Houston",
-    "aliases": [
-      "FTDNA",
-      "Family Tree DNA",
-      "Gene by Gene"
-    ],
+    "aliases": ["FTDNA", "Family Tree DNA", "Gene by Gene"],
     "short": "Genealogy lab running since 2000, best known for paternal-line Y-DNA and maternal-line mtDNA tests.",
     "more": "Its Big Y-700 sequences much of the Y chromosome, and its Family Finder chip test does cousin matching. It accepts raw-data uploads from other companies.",
     "learn": "#learn/ancestry",
@@ -1552,10 +1183,7 @@
   },
   "dante": {
     "term": "Dante Labs",
-    "aliases": [
-      "Dante",
-      "Dante Genomics"
-    ],
+    "aliases": ["Dante", "Dante Genomics"],
     "short": "Italian company whose 30× whole-genome sales from 2018, some under $200, made personal sequencing affordable.",
     "more": "Its early files (2018 and 2019) came from a lab in Hong Kong, with 100-base reads aligned to the older GRCh37 (hg19) build, so WGS Extract often realigns them. From late 2019 it sequenced in Italy. In October 2024 it laid off staff and its data links stopped working; it now trades as Dante Omics.",
     "learn": "#learn/reference",
@@ -1563,9 +1191,7 @@
   },
   "nebula": {
     "term": "Nebula Genomics",
-    "aliases": [
-      "Nebula"
-    ],
+    "aliases": ["Nebula"],
     "short": "US consumer whole-genome sequencing company co-founded in 2018 by geneticist George Church.",
     "more": "It started with very low-depth sequencing and moved to 30× whole genomes, delivered as GRCh38 BAM or CRAM and VCF files. ProPhase Labs bought it, closed its lab in late 2024 and moved the service to DNA Complete. Orders since then have not been 30× whole genomes.",
     "learn": "#learn/files/bam",
@@ -1582,9 +1208,7 @@
   "fullgenomes": {
     "term": "Full Genomes",
     "full": "Full Genomes Corporation",
-    "aliases": [
-      "Full Genomes Corp"
-    ],
+    "aliases": ["Full Genomes Corp"],
     "short": "US company, founded in 2013, offering Y-chromosome and whole-genome sequencing aimed at genetic genealogists.",
     "more": "It was the first sequencing service built for genetic genealogists. Customers got BAM and VCF files for deep paternal-line (Y-DNA) analysis. The company has since closed.",
     "learn": "#learn/ancestry",
@@ -1601,9 +1225,7 @@
   },
   "veritas": {
     "term": "Veritas Genetics",
-    "aliases": [
-      "Veritas"
-    ],
+    "aliases": ["Veritas"],
     "short": "US company that in 2016 became the first to sell a consumer whole genome for under $1,000.",
     "more": "Veritas stopped selling in the US in 2019, so its customers’ BAM and VCF files are now historical; they are aligned to GRCh37.",
     "learn": "#learn/files/bam"
@@ -1611,10 +1233,7 @@
   "genographic": {
     "term": "Genographic Project",
     "full": "National Geographic Genographic Project",
-    "aliases": [
-      "Geno 2.0",
-      "National Geographic Geno"
-    ],
+    "aliases": ["Geno 2.0", "National Geographic Geno"],
     "short": "National Geographic’s deep-ancestry research project, which sold cheek-swab kits from 2005 to 2019.",
     "more": "It reported paternal and maternal haplogroups and, later, regional ancestry. The website closed in 2020, so its results survive only as downloads people saved.",
     "learn": "#learn/ancestry"

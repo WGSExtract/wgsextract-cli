@@ -4,34 +4,46 @@ import { conversions } from "./convert.ts";
 import type { YResultJob } from "../sample-sex.ts";
 
 type Summary = { id: string; op: string; status: string };
-export type SavedResult = Summary & YResultJob & {
-  finished?: string;
-  result?: {
-    metrics?: Record<string, unknown>;
-    details?: Record<string, unknown>;
-    outputs?: { path: string; label?: string; size_bytes?: number | null }[];
+export type SavedResult = Summary &
+  YResultJob & {
+    finished?: string;
+    result?: {
+      metrics?: Record<string, unknown>;
+      details?: Record<string, unknown>;
+      outputs?: { path: string; label?: string; size_bytes?: number | null }[];
+    };
   };
-};
 
 const ops = new Set([
-  ...conversions.map(({ op }) => op), "qc/ancestry", "lineage/y-haplogroup", "lineage/mt-haplogroup",
+  ...conversions.map(({ op }) => op),
+  "qc/ancestry",
+  "lineage/y-haplogroup",
+  "lineage/mt-haplogroup",
 ]);
 
 export function resultRevision(jobs: readonly Summary[]) {
-  return jobs.filter(({ op, status }) => ops.has(op) && status === "succeeded").map(({ id }) => id).sort().join(",");
+  return jobs
+    .filter(({ op, status }) => ops.has(op) && status === "succeeded")
+    .map(({ id }) => id)
+    .sort()
+    .join(",");
 }
 
 async function readResults(source: string, signal: AbortSignal) {
-  const listing = await request(`/v1/jobs?${new URLSearchParams({ source })}`, { signal }) as { jobs?: Summary[] } | undefined;
+  const listing = (await request(`/v1/jobs?${new URLSearchParams({ source })}`, { signal })) as
+    { jobs?: Summary[] } | undefined;
   if (!Array.isArray(listing?.jobs)) throw new Error("Missing saved results");
-  return Promise.all(listing.jobs.filter(({ op, status }) => ops.has(op) && status === "succeeded")
-    .map(async ({ id, op }) => {
-      const saved = await request(`/v1/jobs/${encodeURIComponent(id)}`, { signal }) as SavedResult | undefined;
-      if (saved?.id !== id || saved.op !== op || saved.status !== "succeeded" || !saved.result) {
-        throw new Error("Missing saved result");
-      }
-      return saved;
-    }));
+  return Promise.all(
+    listing.jobs
+      .filter(({ op, status }) => ops.has(op) && status === "succeeded")
+      .map(async ({ id, op }) => {
+        const saved = (await request(`/v1/jobs/${encodeURIComponent(id)}`, { signal })) as SavedResult | undefined;
+        if (saved?.id !== id || saved.op !== op || saved.status !== "succeeded" || !saved.result) {
+          throw new Error("Missing saved result");
+        }
+        return saved;
+      })
+  );
 }
 
 export type ResultLookup = { state: "checking" | "unavailable" } | { state: "ready"; jobs: SavedResult[] };
@@ -59,13 +71,19 @@ export function useSavedResults(getSources: () => string[], getRevision: () => s
       async function worker() {
         while (!controller.signal.aborted && next < sources.length) {
           const source = sources[next++];
-          try { update(source, { state: "ready", jobs: await readResults(source, signal) }); }
-          catch { update(source, { state: "unavailable" }); }
+          try {
+            update(source, { state: "ready", jobs: await readResults(source, signal) });
+          } catch {
+            update(source, { state: "unavailable" });
+          }
         }
       }
       void Promise.all(Array.from({ length: Math.min(3, sources.length) }, worker));
     }, 250);
-    return () => { clearTimeout(timer); controller.abort(); };
+    return () => {
+      clearTimeout(timer);
+      controller.abort();
+    };
   });
   return {
     forSource(source: string): ResultLookup {
@@ -73,7 +91,9 @@ export function useSavedResults(getSources: () => string[], getRevision: () => s
       const query = queries.get(source);
       return query?.revision === revision ? query.lookup : { state: "checking" };
     },
-    retry() { retry += 1; },
+    retry() {
+      retry += 1;
+    },
   };
 }
 

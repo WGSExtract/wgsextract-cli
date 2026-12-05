@@ -10,7 +10,8 @@ const live = new Set();
 function stop(child, signal = "SIGTERM") {
   if (child.exitCode !== null || child.signalCode !== null) return;
   try {
-    if (process.platform === "win32") spawnSync("taskkill", ["/PID", String(child.pid), "/T", "/F"], { windowsHide: true });
+    if (process.platform === "win32")
+      spawnSync("taskkill", ["/PID", String(child.pid), "/T", "/F"], { windowsHide: true });
     else process.kill(-child.pid, signal);
   } catch {
     // Already gone.
@@ -26,7 +27,7 @@ async function freePort() {
   socket.listen(0, "127.0.0.1");
   await once(socket, "listening");
   const { port } = socket.address();
-  await new Promise((resolve, reject) => socket.close((error) => error ? reject(error) : resolve()));
+  await new Promise((resolve, reject) => socket.close((error) => (error ? reject(error) : resolve())));
   return port;
 }
 
@@ -43,8 +44,12 @@ export async function startPreview(t, args = ["--mock-speed", "10"], headers = {
   live.add(child);
   const exited = once(child, "exit").finally(() => live.delete(child));
   let logs = "";
-  child.stderr.on("data", (chunk) => { logs += chunk; });
-  child.stdout.on("data", (chunk) => { logs += chunk; });
+  child.stderr.on("data", (chunk) => {
+    logs += chunk;
+  });
+  child.stdout.on("data", (chunk) => {
+    logs += chunk;
+  });
   t.signal.addEventListener("abort", () => stop(child), { once: true });
   t.after(async () => {
     stop(child);

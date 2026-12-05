@@ -82,10 +82,11 @@ type WireLibrary = {
   unlisted?: WireFile[];
   version?: string;
 };
-type WireDisk = Pick<Disk, "id" | "name"> & (
-  { free_gb: number; held_gb?: number } |
-  { free_bytes: number; reserved_bytes?: number | null; known_reserved_bytes?: number }
-);
+type WireDisk = Pick<Disk, "id" | "name"> &
+  (
+    | { free_gb: number; held_gb?: number }
+    | { free_bytes: number; reserved_bytes?: number | null; known_reserved_bytes?: number }
+  );
 
 function displayFile(file: WireFile): GenomeFile {
   return "size_bytes" in file
@@ -99,14 +100,17 @@ async function json<T>(response: Response): Promise<T> {
 }
 
 export async function readLibrary(signal: AbortSignal, includeUnlisted = false) {
-  const libraryResponse = await desktopFetch(includeUnlisted ? "/v1/library?include_unlisted=1" : "/v1/library", { signal });
+  const libraryResponse = await desktopFetch(includeUnlisted ? "/v1/library?include_unlisted=1" : "/v1/library", {
+    signal,
+  });
   if (libraryResponse.status === 404) {
     await libraryResponse.body?.cancel();
     return null;
   }
   const library = await json<WireLibrary>(libraryResponse);
   return {
-    people: library.people.filter((person) => !person.removed)
+    people: library.people
+      .filter((person) => !person.removed)
       .map((person) => ({ ...person, files: person.files.map(displayFile) })),
     unassigned: library.unassigned.map(displayFile),
     unlisted: (library.unlisted ?? []).map(displayFile),
@@ -122,14 +126,24 @@ export async function readDisks(signal: AbortSignal, optional = false): Promise<
     return [];
   }
   const { disks } = await json<{ disks: WireDisk[] }>(response);
-  return disks.map((disk) => "free_bytes" in disk ? {
-    id: disk.id, name: disk.name, free_gb: disk.free_bytes / 1e9,
-    reserved_gb: disk.reserved_bytes == null || disk.known_reserved_bytes == null ? null : disk.reserved_bytes / 1e9,
-    known_reserved_gb: (disk.known_reserved_bytes ?? 0) / 1e9,
-  } : {
-    id: disk.id, name: disk.name, free_gb: disk.free_gb,
-    reserved_gb: disk.held_gb ?? null, known_reserved_gb: disk.held_gb ?? 0,
-  });
+  return disks.map((disk) =>
+    "free_bytes" in disk
+      ? {
+          id: disk.id,
+          name: disk.name,
+          free_gb: disk.free_bytes / 1e9,
+          reserved_gb:
+            disk.reserved_bytes == null || disk.known_reserved_bytes == null ? null : disk.reserved_bytes / 1e9,
+          known_reserved_gb: (disk.known_reserved_bytes ?? 0) / 1e9,
+        }
+      : {
+          id: disk.id,
+          name: disk.name,
+          free_gb: disk.free_gb,
+          reserved_gb: disk.held_gb ?? null,
+          known_reserved_gb: disk.held_gb ?? 0,
+        }
+  );
 }
 
 export interface JobUpdate {
@@ -146,31 +160,47 @@ export function readProgress(data: string): JobUpdate {
   const stage = "stage" in value && typeof value.stage === "string" ? value.stage : undefined;
   return {
     stage,
-    fraction: typeof fraction === "number" && Number.isFinite(fraction) && fraction >= 0 && fraction <= 1
-      ? fraction : undefined,
+    fraction:
+      typeof fraction === "number" && Number.isFinite(fraction) && fraction >= 0 && fraction <= 1
+        ? fraction
+        : undefined,
   };
 }
 
-export function watchJob(id: string, update: (progress: JobUpdate) => void, finished: (status: TerminalJobStatus) => void) {
-  const stop = watchServerEvents(`/v1/jobs/${encodeURIComponent(id)}/events`, (event, data) => {
-    try {
-      if (event === "progress") update(readProgress(data));
-      if (event === "status") {
-        const { status } = JSON.parse(data);
-        if (status === "succeeded" || status === "failed" || status === "cancelled" || status === "interrupted") {
-          stop();
-          finished(status);
+export function watchJob(
+  id: string,
+  update: (progress: JobUpdate) => void,
+  finished: (status: TerminalJobStatus) => void
+) {
+  const stop = watchServerEvents(
+    `/v1/jobs/${encodeURIComponent(id)}/events`,
+    (event, data) => {
+      try {
+        if (event === "progress") update(readProgress(data));
+        if (event === "status") {
+          const { status } = JSON.parse(data);
+          if (status === "succeeded" || status === "failed" || status === "cancelled" || status === "interrupted") {
+            stop();
+            finished(status);
+          }
         }
+      } catch (error) {
+        if (!(error instanceof SyntaxError)) throw error;
       }
-    } catch (error) {
-      if (!(error instanceof SyntaxError)) throw error;
-    }
-  }, () => update({}));
+    },
+    () => update({})
+  );
   return stop;
 }
 
 export function initials(name: string) {
-  return name.trim().split(/\s+/).slice(0, 2).map((part) => Array.from(part)[0] ?? "").join("").toLocaleUpperCase();
+  return name
+    .trim()
+    .split(/\s+/)
+    .slice(0, 2)
+    .map((part) => Array.from(part)[0] ?? "")
+    .join("")
+    .toLocaleUpperCase();
 }
 
 const familyRoles = [
@@ -183,18 +213,35 @@ const familyRoles = [
 ];
 
 export function orderPeople(people: Person[]) {
-  const rank = ({ relationship }: Person) => familyRoles.findIndex((role) => role.test(relationship?.trim().toLowerCase() ?? ""));
-  return people.map((person) => ({ person, rank: rank(person) })).sort((a, b) =>
-    (a.rank < 0 ? familyRoles.length : a.rank) - (b.rank < 0 ? familyRoles.length : b.rank)
-    || a.person.name.localeCompare(b.person.name)).map(({ person }) => person);
+  const rank = ({ relationship }: Person) =>
+    familyRoles.findIndex((role) => role.test(relationship?.trim().toLowerCase() ?? ""));
+  return people
+    .map((person) => ({ person, rank: rank(person) }))
+    .sort(
+      (a, b) =>
+        (a.rank < 0 ? familyRoles.length : a.rank) - (b.rank < 0 ? familyRoles.length : b.rank) ||
+        a.person.name.localeCompare(b.person.name)
+    )
+    .map(({ person }) => person);
 }
 
 export function volumeName(label: string) {
-  const basename = label.split(/[/\\]+/).filter(Boolean).at(-1) ?? "";
-  return Array.from(basename).filter((char) => char.charCodeAt(0) >= 32).join("").trim();
+  const basename =
+    label
+      .split(/[/\\]+/)
+      .filter(Boolean)
+      .at(-1) ?? "";
+  return Array.from(basename)
+    .filter((char) => char.charCodeAt(0) >= 32)
+    .join("")
+    .trim();
 }
 
 export function diskSize(gb: number) {
   const [size, unit] = gb >= 1000 ? [gb / 1000, "TB"] : gb >= 1 ? [gb, "GB"] : [gb * 1000, "MB"];
-  return new Intl.NumberFormat(undefined, { style: "unit", unit: { TB: "terabyte", GB: "gigabyte", MB: "megabyte" }[unit], maximumFractionDigits: 1 }).format(size);
+  return new Intl.NumberFormat(undefined, {
+    style: "unit",
+    unit: { TB: "terabyte", GB: "gigabyte", MB: "megabyte" }[unit],
+    maximumFractionDigits: 1,
+  }).format(size);
 }

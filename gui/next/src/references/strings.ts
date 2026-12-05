@@ -1,25 +1,32 @@
 import { diskSize } from "../library.ts";
 
 export function referenceSize(bytes: number) {
-  return bytes < 100_000 ? new Intl.NumberFormat(undefined, { style: "unit", unit: "byte", unitDisplay: "long" }).format(bytes) : diskSize(bytes / 1e9);
+  return bytes < 100_000
+    ? new Intl.NumberFormat(undefined, { style: "unit", unit: "byte", unitDisplay: "long" }).format(bytes)
+    : diskSize(bytes / 1e9);
 }
 
 export const referenceText = {
-  intro: "The reference genomes your files were aligned to, plus annotation databases such as ClinVar. WGS Extract needs the exact reference to read a CRAM, call variants or make DNA-test files.",
+  intro:
+    "The reference genomes your files were aligned to, plus annotation databases such as ClinVar. WGS Extract needs the exact reference to read a CRAM, call variants or make DNA-test files.",
   basics: "What’s a reference genome, and why are there several?",
-  coordinateMap: "A reference genome is a named set of DNA sequences used as a coordinate map. Alignment places sequencing reads against that map, and variants describe differences from it. A reference is not an ideal or “normal” person.",
-  builds: "Different builds number positions differently: GRCh37 (2009), GRCh38 (2013) and T2T-CHM13. Bundles within the same build can include different decoys and alternate sequences. A different bundle from the same build will not work for a CRAM.",
+  coordinateMap:
+    "A reference genome is a named set of DNA sequences used as a coordinate map. Alignment places sequencing reads against that map, and variants describe differences from it. A reference is not an ideal or “normal” person.",
+  builds:
+    "Different builds number positions differently: GRCh37 (2009), GRCh38 (2013) and T2T-CHM13. Bundles within the same build can include different decoys and alternate sequences. A different bundle from the same build will not work for a CRAM.",
   learnReference: "Reference genomes, coordinates and liftover",
   installed: "Reference genomes on this computer",
   checks: "Checks and indexes",
   offlineViewerData: "Offline viewer data",
-  viewerDataIntro: "Local gene spans let you jump to a gene, and cytobands label regions on the chromosome. Paths below are relative to your configured reference library.",
+  viewerDataIntro:
+    "Local gene spans let you jump to a gene, and cytobands label regions on the chromosome. Paths below are relative to your configured reference library.",
   geneSpans: "Gene spans:",
   cytobands: "Cytobands:",
   or: "or",
   downloadWith: "Download explicitly with",
   cytobandBuild: "Use hg19 instead for GRCh37.",
-  viewerDataPrivacy: "ACMG annotation data is separate. Per-run gnomAD and SpliceAI lookups require another opt-in because they send variant positions to Google Cloud Storage and Ensembl.",
+  viewerDataPrivacy:
+    "ACMG annotation data is separate. Per-run gnomAD and SpliceAI lookups require another opt-in because they send variant positions to Google Cloud Storage and Ensembl.",
   needed: "Reference genomes your files need",
   noReferenceFiles: "No aligned or variant files in My Genomes to compare yet.",
   unassigned: "Unassigned file",
@@ -84,16 +91,20 @@ export const referenceText = {
   indexing: "Index build in progress",
   custom: "Local FASTA",
   empty: "No reference genomes are installed in this library.",
-  disconnected: "The configured reference folders can’t be reached. If they’re on an external drive, reconnect it and refresh. Otherwise choose a different folder.",
+  disconnected:
+    "The configured reference folders can’t be reached. If they’re on an external drive, reconnect it and refresh. Otherwise choose a different folder.",
   notSetUp: "Reference folders aren’t set up yet.",
   setupHelp: "Create the folders below, then choose a reference to download. Creating folders doesn’t use the network.",
   createFolders: "Create reference folders",
   createdFolders: "Reference folders created. You can now review a download.",
   folderError: "Couldn’t create the reference folders. Check the workspace and refresh before trying again.",
   chooseFolder: "Choose a folder in Classic Settings",
-  annotationsDisconnected: "The annotation library is unavailable. Local genomes are shown, but the rest of the catalog is unchecked and removal is unavailable. Reconnect the library and restart the app.",
-  removalDisabled: "Reference removal is off. To allow it, set allow_reference_removal = true under [server] in config.toml, then restart the app.",
-  removalEnabled: "Removal is on for catalog references. You’ll be asked to confirm. The configured default and references in active use are protected.",
+  annotationsDisconnected:
+    "The annotation library is unavailable. Local genomes are shown, but the rest of the catalog is unchecked and removal is unavailable. Reconnect the library and restart the app.",
+  removalDisabled:
+    "Reference removal is off. To allow it, set allow_reference_removal = true under [server] in config.toml, then restart the app.",
+  removalEnabled:
+    "Removal is on for catalog references. You’ll be asked to confirm. The configured default and references in active use are protected.",
   offline: "Nothing is downloaded by opening this page.",
   upgrade: "Reviewing downloads in Next needs a newer CLI runtime.",
   nonHttp: "This download source isn’t supported in Next.",
@@ -108,10 +119,12 @@ export const referenceText = {
   transferSize: "Transfer size",
   cachedAmount: (size: string) => `${size} (cached estimate for one attempt; retries may use more)`,
   unknownTransferSize: "Unknown. No size request was sent to the source.",
-  transferCost: "Your connection may charge for data. The local files and indexes can use more disk space than the download.",
+  transferCost:
+    "Your connection may charge for data. The local files and indexes can use more disk space than the download.",
   examples: "Public example data",
   dataType: "File type",
-  examplesIntro: "Try a tool without adding your own genome. Examples are stored in My Genomes and are separate from your own files.",
+  examplesIntro:
+    "Try a tool without adding your own genome. Examples are stored in My Genomes and are separate from your own files.",
   examplesUnavailable: "The local example catalog couldn’t be read.",
   loadingExamples: "Reading the local example catalog…",
   examplesLink: "Browse public examples",
@@ -124,20 +137,36 @@ export const referenceText = {
   checkFailed: "Couldn’t start the local check. Refresh the inventory, then try again.",
   classic: "Open Classic",
   annotationNote: "Only annotation tools need these. Lineage, ancestry and DNA-test files don’t.",
-  annotationManage: "Next shows what is installed. It can’t install annotation caches or remove them; use the supported tools in Classic or the CLI to install them.",
-  status: { installed: "Installed", unindexed: "Needs index", incomplete: "Partial download", missing: "Not installed", unknown: "Not checked" },
+  annotationManage:
+    "Next shows what is installed. It can’t install annotation caches or remove them; use the supported tools in Classic or the CLI to install them.",
+  status: {
+    installed: "Installed",
+    unindexed: "Needs index",
+    incomplete: "Partial download",
+    missing: "Not installed",
+    unknown: "Not checked",
+  },
   labels: {
-    clinvar: "ClinVar", gnomad: "gnomAD allele frequencies", revel: "REVEL", phylop: "PhyloP", cadd: "CADD",
-    gerp: "GERP", spliceai: "SpliceAI", alphamissense: "AlphaMissense", pharmgkb: "PharmGKB",
+    clinvar: "ClinVar",
+    gnomad: "gnomAD allele frequencies",
+    revel: "REVEL",
+    phylop: "PhyloP",
+    cadd: "CADD",
+    gerp: "GERP",
+    spliceai: "SpliceAI",
+    alphamissense: "AlphaMissense",
+    pharmgkb: "PharmGKB",
   } as Record<string, string>,
   buildLabel: { hg19: "GRCh37", hg38: "GRCh38", t2t: "T2T" } as Record<string, string>,
   vep: "VEP cache",
   remove: (name: string) => `Remove ${name}`,
   confirm: (name: string) => `Remove ${name}?`,
-  impact: "This deletes the reference’s local FASTA and its indexes, or the leftover partial download. Genome files and completed results stay where they are. Files that need this exact reference may not open until you install it again.",
+  impact:
+    "This deletes the reference’s local FASTA and its indexes, or the leftover partial download. Genome files and completed results stay where they are. Files that need this exact reference may not open until you install it again.",
   keep: "Keep it",
   removing: "Removing…",
   removed: (name: string) => `${name} removed.`,
-  inUse: "The server refused removal. Check that the library has not changed, no jobs are queued or running, and this is not the configured reference. Then refresh.",
+  inUse:
+    "The server refused removal. Check that the library has not changed, no jobs are queued or running, and this is not the configured reference. Then refresh.",
   removeFailed: "Couldn’t confirm removal. Refresh the inventory before trying again.",
 };

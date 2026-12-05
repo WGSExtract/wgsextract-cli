@@ -9,16 +9,20 @@
     not_assessed: "Not assessed",
     variant: "Variant",
   };
-  const counts = $derived(Object.entries(states).flatMap(([state, label]) => {
-    const count = metrics?.[`ancestry_missing_sites_${state}`];
-    return typeof count === "number" && Number.isSafeInteger(count) && count >= 0 ? [{ label, count }] : [];
-  }));
+  const counts = $derived(
+    Object.entries(states).flatMap(([state, label]) => {
+      const count = metrics?.[`ancestry_missing_sites_${state}`];
+      return typeof count === "number" && Number.isSafeInteger(count) && count >= 0 ? [{ label, count }] : [];
+    })
+  );
 </script>
 
 <section class="guided-section" aria-labelledby="guided-reference-evidence">
   <h2 id="guided-reference-evidence">Reference evidence and confidence</h2>
-  <p class="guided-note">A site missing from a variant-only VCF is not a confirmed reference call.
-    A gVCF can record reference evidence for sites without variants. <a href="#learn/variants">Learn how to read variant evidence</a>.</p>
+  <p class="guided-note">
+    A site missing from a variant-only VCF is not a confirmed reference call. A gVCF can record reference evidence for
+    sites without variants. <a href="#learn/variants">Learn how to read variant evidence</a>.
+  </p>
   {#if counts.length}
     <details class="guided-more">
       <summary>Evidence reported for missing variant sites</summary>

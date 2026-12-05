@@ -11,8 +11,16 @@
     border: 2px solid var(--c-border-strong);
     border-top-color: var(--v2-cyan);
     border-radius: 50%;
-    animation: spin .9s linear infinite;
+    animation: spin 0.9s linear infinite;
   }
-  @keyframes spin { to { transform: rotate(1turn); } }
-  @media (prefers-reduced-motion: reduce) { span { animation: none; } }
+  @keyframes spin {
+    to {
+      transform: rotate(1turn);
+    }
+  }
+  @media (prefers-reduced-motion: reduce) {
+    span {
+      animation: none;
+    }
+  }
 </style>

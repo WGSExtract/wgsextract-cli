@@ -4,8 +4,16 @@
   import type { Person } from "./library.ts";
   import { text } from "./strings.ts";
 
-  let { file, people, saving, choosePerson }: {
-    file: BrowseEntry; people: Person[]; saving: boolean; choosePerson: (id: string) => void;
+  let {
+    file,
+    people,
+    saving,
+    choosePerson,
+  }: {
+    file: BrowseEntry;
+    people: Person[];
+    saving: boolean;
+    choosePerson: (id: string) => void;
   } = $props();
   let current = $state.raw<{ id: string; abort: AbortController }>();
   let report = $state<LibrarySuggestion>();
@@ -19,10 +27,12 @@
     time_limit: text.comparisonTime,
     cancelled: text.comparisonCancelled,
   };
-  const available = $derived(report?.matches.flatMap((match) => {
-    const person = people.find(({ id }) => id === match.person_id);
-    return person ? [{ match, person }] : [];
-  }) ?? []);
+  const available = $derived(
+    report?.matches.flatMap((match) => {
+      const person = people.find(({ id }) => id === match.person_id);
+      return person ? [{ match, person }] : [];
+    }) ?? []
+  );
 
   onDestroy(stop);
 
@@ -46,7 +56,9 @@
     const { id, abort } = current;
     current = undefined;
     abort.abort();
-    void cancelSuggestion(id).catch(() => { /* The worker still has a deadline. */ });
+    void cancelSuggestion(id).catch(() => {
+      /* The worker still has a deadline. */
+    });
   }
 
   function cancel() {
@@ -58,7 +70,7 @@
 <div class="comparison">
   {#if file.kind === "VCF"}
     <p>{text.comparisonHelp}</p>
-    <button type="button" disabled={saving} onclick={() => current ? cancel() : void compare()}>
+    <button type="button" disabled={saving} onclick={() => (current ? cancel() : void compare())}>
       {current ? text.cancelComparison : text.comparePeople}
     </button>
     <div role="status">
@@ -76,12 +88,24 @@
       <ul>
         {#each available as { match, person } (person.id)}
           <li>
-            <button type="button" disabled={saving} onclick={() => {
-              choosePerson(person.id);
-              notice = text.choseSuggestedPerson(person.name);
-            }}>{text.chooseSuggestedPerson(person.name)}</button>
-            <p>{text.comparisonEvidence(score.format(match.relatedness), count.format(match.shared_sites),
-              count.format(match.chromosomes), count.format(match.opposing_genotypes))}</p>
+            <button
+              type="button"
+              disabled={saving}
+              onclick={() => {
+                choosePerson(person.id);
+                notice = text.choseSuggestedPerson(person.name);
+              }}
+            >
+              {text.chooseSuggestedPerson(person.name)}
+            </button>
+            <p>
+              {text.comparisonEvidence(
+                score.format(match.relatedness),
+                count.format(match.shared_sites),
+                count.format(match.chromosomes),
+                count.format(match.opposing_genotypes)
+              )}
+            </p>
           </li>
         {/each}
       </ul>
@@ -93,17 +117,39 @@
 </div>
 
 <style>
-  .comparison { min-inline-size: 0; max-inline-size: 65ch; color: var(--c-text-2); }
-  .comparison p { margin: .45rem 0; font-size: .875rem; overflow-wrap: anywhere; }
-  .comparison p:first-child { margin-block-start: 0; }
-  .comparison ul { margin-block: .5rem; border-block: 1px solid var(--c-border); padding: 0; list-style: none; }
-  .comparison li { padding-block: .5rem; }
-  .comparison li + li { border-top: 1px solid var(--c-border); }
-  .comparison li p { margin-block-end: 0; font-variant-numeric: tabular-nums; }
+  .comparison {
+    min-inline-size: 0;
+    max-inline-size: 65ch;
+    color: var(--c-text-2);
+  }
+  .comparison p {
+    margin: 0.45rem 0;
+    font-size: 0.875rem;
+    overflow-wrap: anywhere;
+  }
+  .comparison p:first-child {
+    margin-block-start: 0;
+  }
+  .comparison ul {
+    margin-block: 0.5rem;
+    border-block: 1px solid var(--c-border);
+    padding: 0;
+    list-style: none;
+  }
+  .comparison li {
+    padding-block: 0.5rem;
+  }
+  .comparison li + li {
+    border-top: 1px solid var(--c-border);
+  }
+  .comparison li p {
+    margin-block-end: 0;
+    font-variant-numeric: tabular-nums;
+  }
   .comparison button {
     max-inline-size: 100%;
     min-block-size: var(--v2-h);
-    padding: .25rem .65rem;
+    padding: 0.25rem 0.65rem;
     border: 1px solid var(--c-border-strong);
     border-radius: var(--r-sm);
     background: var(--c-surface);
@@ -113,6 +159,10 @@
     white-space: normal;
     overflow-wrap: anywhere;
   }
-  .comparison button:not(:disabled):hover { background: var(--c-surface-2); }
-  .comparison [role="status"]:not(:empty) { margin-block-start: .5rem; }
+  .comparison button:not(:disabled):hover {
+    background: var(--c-surface-2);
+  }
+  .comparison [role="status"]:not(:empty) {
+    margin-block-start: 0.5rem;
+  }
 </style>

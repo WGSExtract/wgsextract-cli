@@ -12,6 +12,19 @@ export default [
     languageOptions: { parserOptions: { parser: ts.parser } },
     rules: { "no-undef": "off" },
   },
-  { files: ["**/*.mjs"], languageOptions: { globals: { process: "readonly", fetch: "readonly", URL: "readonly", console: "readonly", setTimeout: "readonly", clearTimeout: "readonly", AbortController: "readonly" } } },
+  {
+    files: ["**/*.mjs"],
+    languageOptions: {
+      globals: {
+        process: "readonly",
+        fetch: "readonly",
+        URL: "readonly",
+        console: "readonly",
+        setTimeout: "readonly",
+        clearTimeout: "readonly",
+        AbortController: "readonly",
+      },
+    },
+  },
   { files: ["tests/*.browser.mjs"], languageOptions: { globals: { document: "readonly" } } },
 ];

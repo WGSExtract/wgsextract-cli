@@ -5,12 +5,26 @@
   import { text } from "../strings.ts";
   import { fileIssue } from "../routes/library/model.ts";
   import {
-    acceptsAlignment, alignmentKind, conversionChoices, conversions, convertRequest, outputParent,
-    validPath, validPercent, type Conversion,
+    acceptsAlignment,
+    alignmentKind,
+    conversionChoices,
+    conversions,
+    convertRequest,
+    outputParent,
+    validPath,
+    validPercent,
+    type Conversion,
   } from "./convert.ts";
   import ConvertRun from "./ConvertRun.svelte";
   import ConversionVerification from "./ConversionVerification.svelte";
-  import { conversionJobParams, isActive, makeJobId, runKey, type ConvertSubmission, type JobStatus } from "./convert-jobs.ts";
+  import {
+    conversionJobParams,
+    isActive,
+    makeJobId,
+    runKey,
+    type ConvertSubmission,
+    type JobStatus,
+  } from "./convert-jobs.ts";
   import { isWholeAlignmentConversion, keepFollowUpVisible, type FollowUp } from "./verification.ts";
   import { verificationText } from "./verification-copy.ts";
   import { jobLink } from "./operations.ts";
@@ -19,20 +33,33 @@
   import SourceField from "./SourceField.svelte";
   import "./guided.css";
 
-  let { person, fileId, submissions, trackConversion, followUps, installed, historyRevision }: {
-    fileId?: string; installed: boolean; historyRevision: string;
-    person?: Person; submissions: Map<string, ConvertSubmission>;
+  let {
+    person,
+    fileId,
+    submissions,
+    trackConversion,
+    followUps,
+    installed,
+    historyRevision,
+  }: {
+    fileId?: string;
+    installed: boolean;
+    historyRevision: string;
+    person?: Person;
+    submissions: Map<string, ConvertSubmission>;
     trackConversion: (key: string, id: string, status?: JobStatus) => void;
     followUps: Map<string, FollowUp>;
   } = $props();
   const fieldId = $props.id();
-  const sourceFiles = $derived((person?.files ?? []).filter((file) =>
-    file.status === "ready" && file.path && validPath(file.path) && acceptsAlignment(file.path))
-    .sort((a, b) => Number(Boolean(fileIssue(a))) - Number(Boolean(fileIssue(b)))));
+  const sourceFiles = $derived(
+    (person?.files ?? [])
+      .filter((file) => file.status === "ready" && file.path && validPath(file.path) && acceptsAlignment(file.path))
+      .sort((a, b) => Number(Boolean(fileIssue(a))) - Number(Boolean(fileIssue(b))))
+  );
   const sourcePerson = $derived(person && { ...person, files: sourceFiles });
   let source = $state("");
   const assignedFile = $derived(sourceFiles.find((file) => file.path === source));
-  const input = $derived(person ? assignedFile?.path ?? "" : source);
+  const input = $derived(person ? (assignedFile?.path ?? "") : source);
   const kind = $derived(alignmentKind(input));
 
   let selected = $state<Conversion>();
@@ -45,7 +72,8 @@
   let outdir = $state("");
   let version = $state("");
   const cramVersions = [
-    { value: "", label: "Server default" }, ...["2.1", "3.0", "3.1"].map((value) => ({ value, label: value })),
+    { value: "", label: "Server default" },
+    ...["2.1", "3.0", "3.1"].map((value) => ({ value, label: value })),
   ];
   let percent = $state<number | undefined>(10);
   let threadsText = $state("");
@@ -54,30 +82,60 @@
   const heading = $derived(person && kind ? `Convert ${person.name}’s ${kind}` : text.convert);
   const outputHint = $derived(validPath(input) ? outputParent(input) : "");
   const submission = $derived(choice && submissions.get(runKey(input, choice.op)));
-  const history = useSavedResults(() => validPath(input) && kind ? [input] : [], () => historyRevision, () => installed);
+  const history = useSavedResults(
+    () => (validPath(input) && kind ? [input] : []),
+    () => historyRevision,
+    () => installed
+  );
   const lookup = $derived(history.forSource(input));
   const saved = $derived(choice && resultFor(lookup, choice.op));
-  const otherFormats = $derived(choices.flatMap((format) => {
-    const result = resultFor(lookup, format.op);
-    return result && format.op !== choice?.op ? [{ result, label: format.label }] : [];
-  }));
-  const completedId = $derived(submission
-    ? submission.state === "submitted" && submission.status === "succeeded" ? submission.id : undefined
-    : saved?.id);
+  const otherFormats = $derived(
+    choices.flatMap((format) => {
+      const result = resultFor(lookup, format.op);
+      return result && format.op !== choice?.op ? [{ result, label: format.label }] : [];
+    })
+  );
+  const completedId = $derived(
+    submission
+      ? submission.state === "submitted" && submission.status === "succeeded"
+        ? submission.id
+        : undefined
+      : saved?.id
+  );
   let lastCompleted = $state<{ input: string; op: Conversion; id: string }>();
-  const heldId = $derived(lastCompleted && lastCompleted.input === source && (!choice || choice.op === lastCompleted.op)
-    && keepFollowUpVisible(lastCompleted.id, followUps) ? lastCompleted.id : undefined);
+  const heldId = $derived(
+    lastCompleted &&
+      lastCompleted.input === source &&
+      (!choice || choice.op === lastCompleted.op) &&
+      keepFollowUpVisible(lastCompleted.id, followUps)
+      ? lastCompleted.id
+      : undefined
+  );
   const followUpLocked = $derived(Boolean(heldId || (completedId && keepFollowUpVisible(completedId, followUps))));
-  const verificationId = $derived(heldId ?? (choice && isWholeAlignmentConversion(choice.op) ? completedId : undefined));
+  const verificationId = $derived(
+    heldId ?? (choice && isWholeAlignmentConversion(choice.op) ? completedId : undefined)
+  );
   let nextId = $state(makeJobId());
-  const preflightLocked = $derived(followUpLocked || submission?.state === "pending" || submission?.state === "uncertain"
-    || (submission?.state === "submitted" && isActive(submission.status)));
-  const checks = new Map(conversions.map(({ op }) => [op, usePreflight(() => op, () => {
-    if (!installed && !__WGSE_MOCK_GUIDED__) return;
-    if (choice?.op === op ? preflightLocked : !basic.some((item) => item.op === op)) return;
-    const request = requestFor(op);
-    if (request) return conversionJobParams(op, request, nextId);
-  })]));
+  const preflightLocked = $derived(
+    followUpLocked ||
+      submission?.state === "pending" ||
+      submission?.state === "uncertain" ||
+      (submission?.state === "submitted" && isActive(submission.status))
+  );
+  const checks = new Map(
+    conversions.map(({ op }) => [
+      op,
+      usePreflight(
+        () => op,
+        () => {
+          if (!installed && !__WGSE_MOCK_GUIDED__) return;
+          if (choice?.op === op ? preflightLocked : !basic.some((item) => item.op === op)) return;
+          const request = requestFor(op);
+          if (request) return conversionJobParams(op, request, nextId);
+        }
+      ),
+    ])
+  );
   const preflight = $derived(choice && checks.get(choice.op));
 
   function requestFor(op?: Conversion) {
@@ -114,8 +172,10 @@
     <div>
       <h1>{heading}</h1>
       <p>Make a new file from your reads in another format. Converting keeps the original.</p>
-      <p class="convert-tool-links"><a href={toolLink("convert-format")}>All conversion options</a> ·
-        <a href={toolLink("sort-index")}>Sort or index without converting</a></p>
+      <p class="convert-tool-links">
+        <a href={toolLink("convert-format")}>All conversion options</a> ·
+        <a href={toolLink("sort-index")}>Sort or index without converting</a>
+      </p>
     </div>
   </header>
 
@@ -123,8 +183,14 @@
     {#if person && !sourceFiles.length}
       <p>There’s no ready BAM or CRAM assigned to this person.</p>
     {/if}
-    <SourceField person={sourcePerson} bind:input={() => input, chooseSource} accepts={acceptsAlignment} label="From"
-      hint="Absolute path to a BAM or CRAM" manualHref="#convert" />
+    <SourceField
+      person={sourcePerson}
+      bind:input={() => input, chooseSource}
+      accepts={acceptsAlignment}
+      label="From"
+      hint="Absolute path to a BAM or CRAM"
+      manualHref="#convert"
+    />
   </section>
 
   {#snippet formatRow(item: (typeof choices)[number], group: "main" | "advanced")}
@@ -133,11 +199,22 @@
     {@const output = estimatedBytes(estimate?.output_bytes)}
     {@const time = estimatedTime(estimate?.wall_time_class)}
     <label class="guided-choice">
-      <input type="radio" name={`${fieldId}-${group}`} value={item.op} checked={item.op === choice?.op}
-        onchange={() => { selected = item.op; }}>
-      <span class="choice-copy"><strong>{item.op === "bam/sort" ? "BAM" : item.label}</strong><small>{item.detail}</small></span>
+      <input
+        type="radio"
+        name={`${fieldId}-${group}`}
+        value={item.op}
+        checked={item.op === choice?.op}
+        onchange={() => {
+          selected = item.op;
+        }}
+      />
+      <span class="choice-copy">
+        <strong>{item.op === "bam/sort" ? "BAM" : item.label}</strong><small>{item.detail}</small>
+      </span>
       {#if group === "main" || item.op === choice?.op}
-        <small class="choice-meta">{output === "Unknown" ? "Unknown size" : output}<br>{time === "Unknown" ? "Unknown time" : time}</small>
+        <small class="choice-meta">
+          {output === "Unknown" ? "Unknown size" : output}<br />{time === "Unknown" ? "Unknown time" : time}
+        </small>
       {:else}
         <small class="choice-meta">Select to estimate</small>
       {/if}
@@ -155,22 +232,34 @@
 
     <details class="guided-more">
       <summary>What changes when you convert?</summary>
-      <p>CRAM stores aligned reads more compactly and requires the exact reference to open. FASTQ keeps sequence and quality, not map positions or read groups. It writes matched mates and a separate file for unpaired reads; reads marked as paired whose mate is missing are left out.</p>
-      <p>Unaligned BAM keeps read groups but removes alignments. Converting doesn’t change the genome build. To move to another build, realign instead.</p>
+      <p>
+        CRAM stores aligned reads more compactly and requires the exact reference to open. FASTQ keeps sequence and
+        quality, not map positions or read groups. It writes matched mates and a separate file for unpaired reads; reads
+        marked as paired whose mate is missing are left out.
+      </p>
+      <p>
+        Unaligned BAM keeps read groups but removes alignments. Converting doesn’t change the genome build. To move to
+        another build, realign instead.
+      </p>
     </details>
 
     <section aria-labelledby={`${fieldId}-original`}>
       <h2 id={`${fieldId}-original`}>The original {kind} afterwards</h2>
       <div class="sheet sheet-rows convert-original">
         <div class="sheet-row">
-          <div class="sheet-row-main"><strong>{verificationText.keep}</strong><small>You’ll have both files.</small></div>
+          <div class="sheet-row-main">
+            <strong>{verificationText.keep}</strong><small>You’ll have both files.</small>
+          </div>
           <small>Default</small>
         </div>
         <div class="sheet-row">
           <div class="sheet-row-main">
             {#if isWholeAlignmentConversion(choice.op)}
               <strong>Check the new file before moving the original</strong>
-              <small>After saving, verify the reads. Only then can you choose to move the original to the recovery folder. This doesn’t free space.</small>
+              <small>
+                After saving, verify the reads. Only then can you choose to move the original to the recovery folder.
+                This doesn’t free space.
+              </small>
             {:else}
               <small>{verificationText.ineligible[choice.op]}</small>
             {/if}
@@ -185,36 +274,77 @@
       <div class="guided-fields">
         <fieldset>
           <legend class="visually-hidden">Advanced formats</legend>
-          <div class="sheet guided-choices">{#each advanced as item (item.op)}{@render formatRow(item, "advanced")}{/each}</div>
+          <div class="sheet guided-choices">
+            {#each advanced as item (item.op)}{@render formatRow(item, "advanced")}{/each}
+          </div>
         </fieldset>
         {#if choice.op === "extract/bam-subset"}
-          <label>Reads to keep (%)
-            <input type="number" min="0.01" max="99.99" step="any" bind:value={percent}
-              aria-describedby={`${fieldId}-percent-hint`} aria-invalid={!validPercent(percent)}>
+          <label>
+            Reads to keep (%)
+            <input
+              type="number"
+              min="0.01"
+              max="99.99"
+              step="any"
+              bind:value={percent}
+              aria-describedby={`${fieldId}-percent-hint`}
+              aria-invalid={!validPercent(percent)}
+            />
           </label>
           <small id={`${fieldId}-percent-hint`}>Enter 0.01 to 99.99. The number of reads kept will vary.</small>
         {/if}
-        <label>Reference
-          <input type="text" value={reference} placeholder="Use the server’s reference"
-            spellcheck="false" aria-invalid={Boolean(reference && !validPath(reference))}
-            oninput={(event) => { referenceOverride = { input, path: event.currentTarget.value }; }}>
+        <label>
+          Reference
+          <input
+            type="text"
+            value={reference}
+            placeholder="Use the server’s reference"
+            spellcheck="false"
+            aria-invalid={Boolean(reference && !validPath(reference))}
+            oninput={(event) => {
+              referenceOverride = { input, path: event.currentTarget.value };
+            }}
+          />
         </label>
-        <p class="guided-note">An absolute path to the exact reference FASTA or its library folder. Nothing is downloaded by this task.</p>
+        <p class="guided-note">
+          An absolute path to the exact reference FASTA or its library folder. Nothing is downloaded by this task.
+        </p>
         {#if choice.op === "bam/to-cram"}
           <div class="guided-segment">
             <span>CRAM version</span>
-            <Segmented label="CRAM version" options={cramVersions} value={version} change={(next) => { version = next; }} />
+            <Segmented
+              label="CRAM version"
+              options={cramVersions}
+              value={version}
+              change={(next) => {
+                version = next;
+              }}
+            />
           </div>
         {/if}
-        <label>Threads
-          <input type="text" inputmode="numeric" bind:value={threadsText} placeholder="Server default"
-            aria-invalid={threads !== undefined && (!Number.isSafeInteger(threads) || threads < 1)}>
+        <label>
+          Threads
+          <input
+            type="text"
+            inputmode="numeric"
+            bind:value={threadsText}
+            placeholder="Server default"
+            aria-invalid={threads !== undefined && (!Number.isSafeInteger(threads) || threads < 1)}
+          />
         </label>
-        <label>Save under
-          <input type="text" bind:value={outdir} placeholder={outputHint} spellcheck="false"
-            aria-invalid={Boolean(outdir && !validPath(outdir))}>
+        <label>
+          Save under
+          <input
+            type="text"
+            bind:value={outdir}
+            placeholder={outputHint}
+            spellcheck="false"
+            aria-invalid={Boolean(outdir && !validPath(outdir))}
+          />
         </label>
-        <p class="guided-note">Each run gets its own folder under this absolute path. Leave blank for WGSEv6 beside the source.</p>
+        <p class="guided-note">
+          Each run gets its own folder under this absolute path. Leave blank for WGSEv6 beside the source.
+        </p>
       </div>
     </details>
   {/if}
@@ -226,18 +356,26 @@
         <h2 id={`${fieldId}-saved`}>Saved conversion · {choice.label}</h2>
         {#if saved}
           <p><a href={jobLink(saved.id)}>View saved result</a></p>
-          <ul>{#each saved.result?.outputs ?? [] as file (file.path)}<li><bdi>{outputName(file.path)}</bdi></li>{/each}</ul>
+          <ul>
+            {#each saved.result?.outputs ?? [] as file (file.path)}<li><bdi>{outputName(file.path)}</bdi></li>{/each}
+          </ul>
         {:else if lookup.state === "checking"}
           <p role="status">Looking for a saved conversion…</p>
         {:else if lookup.state === "unavailable"}
           <p>Saved conversions couldn’t be checked.</p>
-          {#if installed}<button class="ui-button" type="button" onclick={history.retry}>Check saved conversions again</button>{/if}
+          {#if installed}<button class="ui-button" type="button" onclick={history.retry}>
+              Check saved conversions again
+            </button>{/if}
         {:else}
           <p>No saved {choice.label} conversion matches this source.</p>
         {/if}
         {#if otherFormats.length}
           <p>Other saved formats</p>
-          <ul>{#each otherFormats as { result, label } (result.id)}<li><a href={jobLink(result.id)}>{label} result</a></li>{/each}</ul>
+          <ul>
+            {#each otherFormats as { result, label } (result.id)}<li>
+                <a href={jobLink(result.id)}>{label} result</a>
+              </li>{/each}
+          </ul>
         {/if}
       </section>
     </details>
@@ -249,18 +387,46 @@
   {/if}
   {#if choice && validPath(input) && preflight}
     {#key JSON.stringify([input, choice.op])}
-      <ConvertRun {input} op={choice.op} format={choice.op === "bam/sort" ? "BAM" : choice.label} {params} {submissions} {trackConversion}
-        {followUpLocked} {preflight} {nextId} rotateId={() => { nextId = makeJobId(); }} />
+      <ConvertRun
+        {input}
+        op={choice.op}
+        format={choice.op === "bam/sort" ? "BAM" : choice.label}
+        {params}
+        {submissions}
+        {trackConversion}
+        {followUpLocked}
+        {preflight}
+        {nextId}
+        rotateId={() => {
+          nextId = makeJobId();
+        }}
+      />
     {/key}
   {/if}
 </article>
 
 <style>
-  .convert-original small { display: block; }
-  .convert-original .sheet-row { padding-block: 13px; }
-  .convert-original .sheet-row:first-child { background: var(--guided-selection); border-start-start-radius: inherit; border-start-end-radius: inherit; }
-  .convert-tool-links { font-size: 13px; }
-  .guided-fields input[type="text"] { flex-grow: 0.6; }
-  .guided-fields p { margin: 0 0 6px; }
-  .convert input[aria-invalid="true"] { border-color: var(--c-warn-border); }
+  .convert-original small {
+    display: block;
+  }
+  .convert-original .sheet-row {
+    padding-block: 13px;
+  }
+  .convert-original .sheet-row:first-child {
+    background: var(--guided-selection);
+    border-start-start-radius: inherit;
+    border-start-end-radius: inherit;
+  }
+  .convert-tool-links {
+    font-size: 13px;
+  }
+  .guided-fields input[type="text"] {
+    flex-grow: 0.6;
+  }
+  .guided-fields p {
+    margin: 0 0 6px;
+  }
+  .convert input[aria-invalid="true"] {
+    border-color: var(--c-warn-border);
+  }
 </style>

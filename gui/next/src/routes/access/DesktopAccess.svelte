@@ -4,14 +4,24 @@
   import { accessText, type DesktopAccessPage } from "./text.ts";
   import { libraryViewerEntry, viewerFormat, type OpenViewer } from "./viewer.ts";
 
-  let { page, people, unassigned, open }: {
-    page: DesktopAccessPage; people: Person[]; unassigned: GenomeFile[]; open?: OpenViewer;
+  let {
+    page,
+    people,
+    unassigned,
+    open,
+  }: {
+    page: DesktopAccessPage;
+    people: Person[];
+    unassigned: GenomeFile[];
+    open?: OpenViewer;
   } = $props();
   const { viewer, phone } = accessText;
-  const tracks = $derived([
-    ...people.flatMap((person) => person.files.map((file) => ({ file, person: person.name }))),
-    ...unassigned.map((file) => ({ file, person: undefined })),
-  ].filter(({ file }) => file.status !== "being_made" && viewerFormat(file.name)));
+  const tracks = $derived(
+    [
+      ...people.flatMap((person) => person.files.map((file) => ({ file, person: person.name }))),
+      ...unassigned.map((file) => ({ file, person: undefined })),
+    ].filter(({ file }) => file.status !== "being_made" && viewerFormat(file.name))
+  );
 </script>
 
 <div class="access-page">
@@ -33,8 +43,12 @@
           <ul class="sheet track-list">
             {#each tracks as { file, person } (file.id)}
               <li>
-                <button type="button" class="track-choice" aria-label={viewer.viewFile(file.name)}
-                  onclick={(event) => open?.(libraryViewerEntry(file, person), event.currentTarget)}>
+                <button
+                  type="button"
+                  class="track-choice"
+                  aria-label={viewer.viewFile(file.name)}
+                  onclick={(event) => open?.(libraryViewerEntry(file, person), event.currentTarget)}
+                >
                   <ScanLine size={16} aria-hidden="true" />
                   <span class="filename">{file.name}</span>
                   {#if person}<small>{person}</small>{/if}
@@ -74,20 +88,73 @@
 </div>
 
 <style>
-  .access-page { max-width: 860px; }
-  .heading { flex-wrap: wrap; }
-  .access-notes { padding: 16px; margin-block: 24px; }
-  h2 { margin: 0 0 8px; font-size: 19px; line-height: 1.3; }
-  p, ul { line-height: 1.6; }
-  .access-notes :is(p, ul) { margin: 0; max-width: 68ch; color: var(--c-text-2); }
-  .access-notes p + p { margin-top: 8px; }
-  ul { padding-inline-start: 20px; }
-  li + li { margin-top: 8px; }
-  .track-list { list-style: none; padding: 0; margin: 0; }
-  .track-list li + li { margin: 0; border-top: 1px solid var(--c-border); }
-  .track-choice { display: flex; align-items: baseline; gap: 6px 10px; flex-wrap: wrap; width: 100%; padding: 9px 12px; color: inherit; background: none; border: 0; text-align: start; cursor: pointer; }
-  .track-choice :global(svg) { align-self: center; flex: none; }
-  .track-choice:hover { background: var(--c-surface-2); }
-  .track-choice:focus-visible { outline-offset: -2px; }
-  .track-choice small { margin-inline-start: auto; color: var(--c-text-2); }
+  .access-page {
+    max-width: 860px;
+  }
+  .heading {
+    flex-wrap: wrap;
+  }
+  .access-notes {
+    padding: 16px;
+    margin-block: 24px;
+  }
+  h2 {
+    margin: 0 0 8px;
+    font-size: 19px;
+    line-height: 1.3;
+  }
+  p,
+  ul {
+    line-height: 1.6;
+  }
+  .access-notes :is(p, ul) {
+    margin: 0;
+    max-width: 68ch;
+    color: var(--c-text-2);
+  }
+  .access-notes p + p {
+    margin-top: 8px;
+  }
+  ul {
+    padding-inline-start: 20px;
+  }
+  li + li {
+    margin-top: 8px;
+  }
+  .track-list {
+    list-style: none;
+    padding: 0;
+    margin: 0;
+  }
+  .track-list li + li {
+    margin: 0;
+    border-top: 1px solid var(--c-border);
+  }
+  .track-choice {
+    display: flex;
+    align-items: baseline;
+    gap: 6px 10px;
+    flex-wrap: wrap;
+    width: 100%;
+    padding: 9px 12px;
+    color: inherit;
+    background: none;
+    border: 0;
+    text-align: start;
+    cursor: pointer;
+  }
+  .track-choice :global(svg) {
+    align-self: center;
+    flex: none;
+  }
+  .track-choice:hover {
+    background: var(--c-surface-2);
+  }
+  .track-choice:focus-visible {
+    outline-offset: -2px;
+  }
+  .track-choice small {
+    margin-inline-start: auto;
+    color: var(--c-text-2);
+  }
 </style>

@@ -11,6 +11,14 @@
 </div>
 
 <style>
-  .ancestry-chart { display: flex; gap: 2px; overflow: hidden; border-radius: 4px; }
-  span { flex-basis: 0; height: 18px; }
+  .ancestry-chart {
+    display: flex;
+    gap: 2px;
+    overflow: hidden;
+    border-radius: 4px;
+  }
+  span {
+    flex-basis: 0;
+    height: 18px;
+  }
 </style>

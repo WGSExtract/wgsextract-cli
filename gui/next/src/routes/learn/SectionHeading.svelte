@@ -29,9 +29,15 @@
     opacity: 0;
   }
   .section-heading:hover .section-link,
-  .section-link:focus-visible { opacity: 1; }
-  @media (pointer: coarse) {
-    .section-link { opacity: 1; }
+  .section-link:focus-visible {
+    opacity: 1;
   }
-  .section-link:is(:hover, :focus-visible) { color: var(--c-primary); }
+  @media (pointer: coarse) {
+    .section-link {
+      opacity: 1;
+    }
+  }
+  .section-link:is(:hover, :focus-visible) {
+    color: var(--c-primary);
+  }
 </style>

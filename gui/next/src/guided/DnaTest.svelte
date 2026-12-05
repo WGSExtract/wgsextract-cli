@@ -9,12 +9,35 @@
   import { usePreflight } from "./preflight.svelte.ts";
   import { JobRequestError, type JobsApi } from "../jobs/api.ts";
   import { newJobId } from "../tools/api.ts";
-  import { acceptsDna, chips, defaultDnaOptions, destinations, dnaRequest, dnaSourcePath, isVcf, type DnaAttempt, type DnaExportOptions, type DnaSubmission } from "./dna-test.ts";
+  import {
+    acceptsDna,
+    chips,
+    defaultDnaOptions,
+    destinations,
+    dnaRequest,
+    dnaSourcePath,
+    isVcf,
+    type DnaAttempt,
+    type DnaExportOptions,
+    type DnaSubmission,
+  } from "./dna-test.ts";
   import { jobLink, localPath, offersOperation, RequestError, startOperation } from "./operations.ts";
   import "./guided.css";
 
-  let { person, formKey, sources, submissions, api, demo }: {
-    person?: Person; formKey: string; sources: Map<string, string>; submissions: Map<string, DnaSubmission>; api: JobsApi; demo: boolean;
+  let {
+    person,
+    formKey,
+    sources,
+    submissions,
+    api,
+    demo,
+  }: {
+    person?: Person;
+    formKey: string;
+    sources: Map<string, string>;
+    submissions: Map<string, DnaSubmission>;
+    api: JobsApi;
+    demo: boolean;
   } = $props();
   const initialInput = untrack(() => sources.get(formKey) ?? "");
   let input = $state(initialInput);
@@ -22,18 +45,31 @@
   let available = $state<"checking" | "ready" | "missing" | "error">("checking");
   let checking = $state(0);
   const title = $derived(person ? `DNA-test files for ${person.name}` : "DNA-test files");
-  const selectableFiles = $derived(person?.files.flatMap((file) => {
-    const path = dnaSourcePath(file);
-    return path && file.status === "ready" && localPath(path) && acceptsDna(path) ? [{ ...file, path }] : [];
-  }).sort((a, b) => Number(Boolean(fileIssue(a))) - Number(Boolean(fileIssue(b)))) ?? []);
+  const selectableFiles = $derived(
+    person?.files
+      .flatMap((file) => {
+        const path = dnaSourcePath(file);
+        return path && file.status === "ready" && localPath(path) && acceptsDna(path) ? [{ ...file, path }] : [];
+      })
+      .sort((a, b) => Number(Boolean(fileIssue(a))) - Number(Boolean(fileIssue(b)))) ?? []
+  );
   const sourcePerson = $derived(person && { ...person, files: selectableFiles });
-  const params = $derived(person && !selectableFiles.some((file) => file.path === input) ? undefined
-    : dnaRequest({ input, ...options }));
+  const params = $derived(
+    person && !selectableFiles.some((file) => file.path === input) ? undefined : dnaRequest({ input, ...options })
+  );
   const submission = $derived(submissions.get(input.trim()));
   const locked = $derived(submission !== undefined && submission.state !== "rejected");
-  const preflight = usePreflight(() => "microarray", () => available === "ready" && !locked ? params : undefined);
-  const outputFormats = $derived(destinations.filter((item) => options.selected.includes(item.key)).map((item) =>
-    item.key === "myheritage" ? chips.find((value) => value.value === options.chip)?.name ?? item.name : item.name));
+  const preflight = usePreflight(
+    () => "microarray",
+    () => (available === "ready" && !locked ? params : undefined)
+  );
+  const outputFormats = $derived(
+    destinations
+      .filter((item) => options.selected.includes(item.key))
+      .map((item) =>
+        item.key === "myheritage" ? (chips.find((value) => value.value === options.chip)?.name ?? item.name) : item.name
+      )
+  );
   const addsCombined = $derived(outputFormats.length > 0 && !options.selected.includes("all"));
   const fileCount = $derived(outputFormats.length + Number(addsCombined));
   const chipOptions = chips.map(({ value, name }) => ({ value, label: name.replace("MyHeritage: ", "") }));
@@ -61,20 +97,26 @@
     const source = input.trim();
     const job = submission;
     if (job?.state !== "submitted" || job.terminal) return;
-    return watchJob(job.id, () => {}, (terminal) => {
-      if (submissions.get(source) === job) submissions.set(source, { ...job, terminal });
-    });
+    return watchJob(
+      job.id,
+      () => {},
+      (terminal) => {
+        if (submissions.get(source) === job) submissions.set(source, { ...job, terminal });
+      }
+    );
   });
 
   $effect(() => {
     if (checking >= 0) {
       const controller = new AbortController();
       available = "checking";
-      void offersOperation("microarray", controller.signal).then((offered) => {
-        if (!controller.signal.aborted) available = offered ? "ready" : "missing";
-      }).catch(() => {
-        if (!controller.signal.aborted) available = "error";
-      });
+      void offersOperation("microarray", controller.signal)
+        .then((offered) => {
+          if (!controller.signal.aborted) available = offered ? "ready" : "missing";
+        })
+        .catch(() => {
+          if (!controller.signal.aborted) available = "error";
+        });
       return () => controller.abort();
     }
   });
@@ -92,9 +134,12 @@
       if (!demo && id !== attempt.id) throw new Error("Unexpected job ID");
       submissions.set(source, { state: "submitted", id, options: attempt.options });
     } catch (cause) {
-      submissions.set(source, retry || !(cause instanceof RequestError) || cause.status >= 500 || cause.code === "job_id_in_use"
-        ? { ...attempt, state: "uncertain" }
-        : { state: "rejected", pathNotAllowed: cause.code === "path_not_allowed", options: attempt.options });
+      submissions.set(
+        source,
+        retry || !(cause instanceof RequestError) || cause.status >= 500 || cause.code === "job_id_in_use"
+          ? { ...attempt, state: "uncertain" }
+          : { state: "rejected", pathNotAllowed: cause.code === "path_not_allowed", options: attempt.options }
+      );
     }
   }
 
@@ -107,8 +152,12 @@
       const job = await api.get(attempt.id, AbortSignal.timeout(20_000));
       if (job.id !== attempt.id || job.op !== "microarray") throw new Error("Unexpected job receipt");
       const { status } = job;
-      submissions.set(source, { state: "submitted", id: job.id, options: attempt.options,
-        terminal: status === "queued" || status === "running" ? undefined : status });
+      submissions.set(source, {
+        state: "submitted",
+        id: job.id,
+        options: attempt.options,
+        terminal: status === "queued" || status === "running" ? undefined : status,
+      });
     } catch (failure) {
       const missing = failure instanceof JobRequestError && failure.code === "unknown_job";
       submissions.set(source, { ...attempt, state: missing ? "resend" : "uncertain" });
@@ -120,20 +169,34 @@
   <header class="heading">
     <div>
       <h1>{title}</h1>
-      <p>Make raw-data files in DNA-test formats. WGS Extract saves them locally; check each service’s rules before sharing.</p>
+      <p>
+        Make raw-data files in DNA-test formats. WGS Extract saves them locally; check each service’s rules before
+        sharing.
+      </p>
     </div>
   </header>
 
   <section aria-label="Source file">
     {#if person && !selectableFiles.length}<p>No ready genome file is assigned to this person.</p>{/if}
-    <SourceField person={sourcePerson} bind:input={() => input, setInput} accepts={acceptsDna}
-      hint="Absolute path to a BAM, CRAM or VCF" manualHref="#dna-test" />
+    <SourceField
+      person={sourcePerson}
+      bind:input={() => input, setInput}
+      accepts={acceptsDna}
+      hint="Absolute path to a BAM, CRAM or VCF"
+      manualHref="#dna-test"
+    />
   </section>
 
   <details class="guided-more">
     <summary>What are DNA-test files for?</summary>
-    <p>Testing companies such as 23andMe, AncestryDNA and MyHeritage use chips to read selected markers rather than your whole genome. Matching sites compare these files to find relatives who share stretches of DNA with you.</p>
-    <p>WGS Extract builds marker tables from usable genotypes and leaves unread or uncertain positions blank. Making a file here does not guarantee a service will accept it or find relatives.</p>
+    <p>
+      Testing companies such as 23andMe, AncestryDNA and MyHeritage use chips to read selected markers rather than your
+      whole genome. Matching sites compare these files to find relatives who share stretches of DNA with you.
+    </p>
+    <p>
+      WGS Extract builds marker tables from usable genotypes and leaves unread or uncertain positions blank. Making a
+      file here does not guarantee a service will accept it or find relatives.
+    </p>
     <p>Uploading shares the person’s genotypes with that company: read its privacy terms first.</p>
   </details>
 
@@ -144,13 +207,17 @@
         {#each destinations as item (item.key)}
           {#if item.key === "23andme_v5"}<div class="guided-divider">Other file formats</div>{/if}
           <label class="guided-choice">
-            <input type="checkbox" bind:group={options.selected} value={item.key}>
+            <input type="checkbox" bind:group={options.selected} value={item.key} />
             <span class="choice-copy"><strong>{item.name}</strong><small>{item.description}</small></span>
-            <small class="choice-meta">{["23andme_v5", "ancestry_v2"].includes(item.key) ? "Tool format" : "1 file"}</small>
+            <small class="choice-meta">
+              {["23andme_v5", "ancestry_v2"].includes(item.key) ? "Tool format" : "1 file"}
+            </small>
           </label>
         {/each}
       </div>
-      <p class="guided-note">Each format has its own marker list. This export does not validate whether a service will accept the file.</p>
+      <p class="guided-note">
+        Each format has its own marker list. This export does not validate whether a service will accept the file.
+      </p>
     </fieldset>
 
     <details class="guided-more">
@@ -159,21 +226,48 @@
         <legend class="guided-visually-hidden">Export options</legend>
         <div class="guided-segment">
           <span>MyHeritage chip version</span>
-          <Segmented label="MyHeritage chip version" value={options.chip} options={chipOptions}
-            change={(value) => { options.chip = value; }} disabled={!options.selected.includes("myheritage")} />
+          <Segmented
+            label="MyHeritage chip version"
+            value={options.chip}
+            options={chipOptions}
+            change={(value) => {
+              options.chip = value;
+            }}
+            disabled={!options.selected.includes("myheritage")}
+          />
         </div>
         <div class="guided-segment">
           <span>A/T and C/G markers</span>
-          <Segmented label="A/T and C/G markers" value={options.strand} options={[
-            { value: "", label: "Server default" }, { value: "keep", label: "Keep" }, { value: "no-call", label: "Leave blank" },
-          ] as const} change={(value) => { options.strand = value; }} />
+          <Segmented
+            label="A/T and C/G markers"
+            value={options.strand}
+            options={[
+              { value: "", label: "Server default" },
+              { value: "keep", label: "Keep" },
+              { value: "no-call", label: "Leave blank" },
+            ] as const}
+            change={(value) => {
+              options.strand = value;
+            }}
+          />
         </div>
-        <label>Minimum genotype quality <input type="number" min="0" placeholder="Default" bind:value={options.quality}></label>
-        <label>Minimum depth <input type="number" min="0" placeholder="Default" bind:value={options.depth}></label>
-        <label>Explain blanks <input type="checkbox" bind:checked={options.reasons}></label>
-        <label>Reference FASTA <input type="text" bind:value={options.reference} placeholder="Automatic unless specified" spellcheck="false"></label>
+        <label>
+          Minimum genotype quality <input type="number" min="0" placeholder="Default" bind:value={options.quality} />
+        </label>
+        <label>Minimum depth <input type="number" min="0" placeholder="Default" bind:value={options.depth} /></label>
+        <label>Explain blanks <input type="checkbox" bind:checked={options.reasons} /></label>
+        <label>
+          Reference FASTA <input
+            type="text"
+            bind:value={options.reference}
+            placeholder="Automatic unless specified"
+            spellcheck="false"
+          />
+        </label>
         {#if isVcf(input)}
-          <label>VCF sample <input type="text" bind:value={options.sample} placeholder="Required for multi-sample files"></label>
+          <label>
+            VCF sample <input type="text" bind:value={options.sample} placeholder="Required for multi-sample files" />
+          </label>
         {/if}
       </fieldset>
     </details>
@@ -186,17 +280,32 @@
       <p role="status">Looking for the submitted job…</p>
     {:else if submission?.state === "resend"}
       <p role="status">The server hasn’t recorded this run. You can resend it using the same job ID.</p>
-      <button type="button" onclick={() => {
-        if (submission?.state === "resend") void submit(input.trim(), submission, true);
-      }}>Resend export</button>
+      <button
+        type="button"
+        onclick={() => {
+          if (submission?.state === "resend") void submit(input.trim(), submission, true);
+        }}
+      >
+        Resend export
+      </button>
     {:else if submission?.state === "rejected"}
-      <p role="alert">{submission.pathNotAllowed ? "The input or output is outside the server’s allowed folders." : "The server rejected these settings. Check the source file and options."}</p>
+      <p role="alert">
+        {submission.pathNotAllowed
+          ? "The input or output is outside the server’s allowed folders."
+          : "The server rejected these settings. Check the source file and options."}
+      </p>
     {/if}
     <div class="guided-action sticky-actions">
       <section class="guided-action-copy" aria-label="Output preview">
-        <strong>{fileCount ? `${fileCount} ${fileCount === 1 ? "kit file" : "kit files"}` : "Choose at least one format"}</strong>
+        <strong>
+          {fileCount ? `${fileCount} ${fileCount === 1 ? "kit file" : "kit files"}` : "Choose at least one format"}
+        </strong>
         {#if fileCount}
-          <small>{[...outputFormats, ...(addsCombined ? ["CombinedKit v5"] : [])].join(" · ")}{options.reasons ? " · blank-call table" : ""}</small>
+          <small>
+            {[...outputFormats, ...(addsCombined ? ["CombinedKit v5"] : [])].join(" · ")}{options.reasons
+              ? " · blank-call table"
+              : ""}
+          </small>
           <EstimateSummary check={preflight} />
           <small>Saves locally. See filenames and next steps in Jobs.</small>
         {/if}
@@ -204,19 +313,37 @@
         {:else if available === "missing"}<small role="status">DNA-test export isn’t available on this server.</small>
         {:else if available === "error"}
           <small role="alert">Couldn’t check whether DNA-test export is available.</small>
-          <button class="ui-button" data-size="small" type="button" onclick={() => { checking += 1; }}>Try again</button>
+          <button
+            class="ui-button"
+            data-size="small"
+            type="button"
+            onclick={() => {
+              checking += 1;
+            }}
+          >
+            Try again
+          </button>
         {:else if !locked && fileCount}
           {#if params}<Preflight check={preflight} op="microarray" compact />
           {:else}<small>Check the source and settings before starting.</small>{/if}
         {/if}
       </section>
       {#if submission?.state === "submitted"}
-        <a class="ui-button" data-kind="primary" href={jobLink(submission.id)}>{submission.terminal === "succeeded" ? "View result" : "View job"}</a>
+        <a class="ui-button" data-kind="primary" href={jobLink(submission.id)}>
+          {submission.terminal === "succeeded" ? "View result" : "View job"}
+        </a>
         {#if submission.terminal}
-          <button class="ui-button" data-kind="quiet" type="button" onclick={() => submissions.delete(input.trim())}>Start a new export</button>
+          <button class="ui-button" data-kind="quiet" type="button" onclick={() => submissions.delete(input.trim())}>
+            Start a new export
+          </button>
         {/if}
       {:else}
-        <button class="ui-button" data-kind="primary" type="submit" disabled={!params || locked || available !== "ready" || !preflight.ready}>
+        <button
+          class="ui-button"
+          data-kind="primary"
+          type="submit"
+          disabled={!params || locked || available !== "ready" || !preflight.ready}
+        >
           {submission?.state === "pending" ? "Starting…" : "Make the files"}
         </button>
       {/if}

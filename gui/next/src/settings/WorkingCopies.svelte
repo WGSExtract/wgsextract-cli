@@ -4,8 +4,18 @@
   import { bytes, time } from "../jobs/format.ts";
   import { copyInventory, idleText, type WorkingCopy } from "../working-copies.ts";
 
-  let { labels, revision, savedValues, disabled, removing = $bindable(false) }: {
-    labels: Record<string, string>; revision?: string; savedValues: object; disabled: boolean; removing?: boolean;
+  let {
+    labels,
+    revision,
+    savedValues,
+    disabled,
+    removing = $bindable(false),
+  }: {
+    labels: Record<string, string>;
+    revision?: string;
+    savedValues: object;
+    disabled: boolean;
+    removing?: boolean;
   } = $props();
   let inventory = $state<ReturnType<typeof copyInventory>>();
   let loading = $state(true);
@@ -19,11 +29,13 @@
   const idle = $derived(inventory?.copies.filter((copy) => !copy.in_use) ?? []);
   const locked = $derived(disabled || loading || removing);
   const countFormat = new Intl.NumberFormat();
-  const selectionSummary = $derived(selection
-    ? (selection.length === 1 ? labels.confirmCountOne : labels.confirmCountMany)
-        .replace("%{count}", countFormat.format(selection.length))
-        .replace("%{size}", bytes(selection.reduce((total, copy) => total + copy.bytes, 0)))
-    : "");
+  const selectionSummary = $derived(
+    selection
+      ? (selection.length === 1 ? labels.confirmCountOne : labels.confirmCountMany)
+          .replace("%{count}", countFormat.format(selection.length))
+          .replace("%{size}", bytes(selection.reduce((total, copy) => total + copy.bytes, 0)))
+      : ""
+  );
 
   $effect(() => {
     // Re-read after the settings are saved; an unsaved folder is never queried.
@@ -34,7 +46,11 @@
   });
 
   function fetchCopies(url: `/v1/${string}`, signal: AbortSignal, method = "GET") {
-    return desktopFetch(url, { signal, method, headers: revision === undefined ? {} : { "x-wgse-workspace-revision": revision } });
+    return desktopFetch(url, {
+      signal,
+      method,
+      headers: revision === undefined ? {} : { "x-wgse-workspace-revision": revision },
+    });
   }
 
   async function load(signal = controller?.signal) {
@@ -45,8 +61,11 @@
       if (!response.ok) throw new Error();
       const next = copyInventory(await response.json());
       if (!signal.aborted) inventory = next;
-    } catch { if (!signal.aborted) inventory = undefined; }
-    finally { if (!signal.aborted) loading = false; }
+    } catch {
+      if (!signal.aborted) inventory = undefined;
+    } finally {
+      if (!signal.aborted) loading = false;
+    }
   }
 
   async function confirmRemove(copies: readonly WorkingCopy[], event: MouseEvent) {
@@ -79,16 +98,20 @@
       for (const { id } of copies) {
         const response = await fetchCopies(`/v1/working-copies/${id}`, signal, "DELETE");
         if (response.status === 409) {
-          const problem = await response.json().catch(() => undefined) as { error?: { code?: string } } | undefined;
+          const problem = (await response.json().catch(() => undefined)) as { error?: { code?: string } } | undefined;
           if (problem?.error?.code === "working_copy_busy") kept++;
-          else { failed = true; break; }
+          else {
+            failed = true;
+            break;
+          }
         } else if (!response.ok && response.status !== 404) {
           failed = true;
           break;
         }
       }
-    } catch { failed = true; }
-    finally {
+    } catch {
+      failed = true;
+    } finally {
       if (!signal.aborted) {
         outcome = { failed, kept };
         await load(signal);
@@ -107,18 +130,37 @@
   <div class="utility-spread">
     <h3 id="working-copies-title">{labels.inventory}</h3>
     <div class="utility-actions">
-      <button bind:this={refreshButton} type="button" class="utility-button" disabled={loading || removing || disabled}
-        onclick={() => { outcome = undefined; void load(); }}>{labels.refresh}</button>
-      <button type="button" class="utility-button" disabled={locked || !idle.length}
-        onclick={(event) => confirmRemove(idle, event)}>{labels.removeAll}</button>
+      <button
+        bind:this={refreshButton}
+        type="button"
+        class="utility-button"
+        disabled={loading || removing || disabled}
+        onclick={() => {
+          outcome = undefined;
+          void load();
+        }}
+      >
+        {labels.refresh}
+      </button>
+      <button
+        type="button"
+        class="utility-button"
+        disabled={locked || !idle.length}
+        onclick={(event) => confirmRemove(idle, event)}
+      >
+        {labels.removeAll}
+      </button>
     </div>
   </div>
-  <p class="utility-caption">{labels.inventoryHelp}
+  <p class="utility-caption">
+    {labels.inventoryHelp}
     {#if inventory}{idleText(labels.expiry, inventory.idleHours)}{/if}
   </p>
   {#if outcome?.failed}<p role="alert">{labels.removeFailed}</p>{/if}
   {#if outcome?.kept}
-    <p role="status">{(outcome.kept === 1 ? labels.keptOne : labels.keptMany).replace("%{count}", countFormat.format(outcome.kept))}</p>
+    <p role="status">
+      {(outcome.kept === 1 ? labels.keptOne : labels.keptMany).replace("%{count}", countFormat.format(outcome.kept))}
+    </p>
   {:else if outcome && !outcome.failed}
     <p role="status">{labels.removed}</p>
   {/if}
@@ -137,12 +179,19 @@
             <small>{bytes(copy.bytes)} · {labels.used.replace("%{date}", time(copy.last_used * 1000, true))}</small>
           </span>
           <div class="utility-spread">
-            <span>{copy.in_use ? labels.inUse : labels.idle}
+            <span>
+              {copy.in_use ? labels.inUse : labels.idle}
               {#if copy.in_use}<small id={`copy-in-use-${copy.id}`}>{labels.inUseReason}</small>{/if}
             </span>
-            <button type="button" class="utility-button" disabled={locked || copy.in_use}
+            <button
+              type="button"
+              class="utility-button"
+              disabled={locked || copy.in_use}
               aria-describedby={copy.in_use ? `copy-in-use-${copy.id}` : undefined}
-              onclick={(event) => confirmRemove([copy], event)}>{labels.remove}</button>
+              onclick={(event) => confirmRemove([copy], event)}
+            >
+              {labels.remove}
+            </button>
           </div>
         </li>
       {/each}
@@ -150,9 +199,16 @@
   {/if}
 </div>
 
-<dialog class="library-dialog" bind:this={confirmation}
-  oncancel={(event) => { event.preventDefault(); closeConfirmation(); }}
-  aria-labelledby="copy-confirm-title" aria-describedby="copy-confirm-help">
+<dialog
+  class="library-dialog"
+  bind:this={confirmation}
+  oncancel={(event) => {
+    event.preventDefault();
+    closeConfirmation();
+  }}
+  aria-labelledby="copy-confirm-title"
+  aria-describedby="copy-confirm-help"
+>
   <header><h2 id="copy-confirm-title">{labels.confirmTitle}</h2></header>
   <div class="library-dialog-body" id="copy-confirm-help">
     {#if selection?.length === 1}<p><strong><bdi>{selection[0].name}</bdi></strong></p>{/if}
@@ -166,9 +222,21 @@
 </dialog>
 
 <style>
-  .working-copies { border-top: 1px solid var(--c-border); padding-top: 12px; }
-  h3 { margin: 0; font-size: var(--fs-sm); }
-  .utility-caption { margin-top: 8px; }
-  li strong { overflow-wrap: anywhere; }
-  li div { min-width: 0; }
+  .working-copies {
+    border-top: 1px solid var(--c-border);
+    padding-top: 12px;
+  }
+  h3 {
+    margin: 0;
+    font-size: var(--fs-sm);
+  }
+  .utility-caption {
+    margin-top: 8px;
+  }
+  li strong {
+    overflow-wrap: anywhere;
+  }
+  li div {
+    min-width: 0;
+  }
 </style>

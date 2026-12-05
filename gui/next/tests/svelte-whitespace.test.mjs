@@ -48,12 +48,16 @@ function gluedMiddots(source) {
 }
 
 test("#1993: middot guard distinguishes trimmed branches from spaces that survive rendering", () => {
-  assert.deepEqual(gluedMiddots(`
+  assert.deepEqual(
+    gluedMiddots(`
     <p>{label}{#if path} · {path}{/if}</p>
     <p>Output{#if path}{path}{:else if loading} · Loading{:else} · Unknown{/if}</p>
     <p>{label}{#if ready}{#if path} · {path}{:else} · Unknown{/if}{/if}</p>
-  `), [2, 3, 3, 4, 4]);
-  assert.deepEqual(gluedMiddots(`
+  `),
+    [2, 3, 3, 4, 4]
+  );
+  assert.deepEqual(
+    gluedMiddots(`
     <!-- title{#if path} · ignored{/if} -->
     <p>{label}{#if path}{\` · \${path}\`}{/if}</p>
     <p>{label} {#if path} · {path}{/if}</p>
@@ -61,12 +65,19 @@ test("#1993: middot guard distinguishes trimmed branches from spaces that surviv
     <p>{label}{#if path}&nbsp;· {path}{/if}</p>
     <p>{#if path} · Standalone label{/if}</p>
     <pre>{label}{#if path} · {path}{/if}</pre>
-  `), []);
+  `),
+    []
+  );
 });
 
 test("#1993: conditional middot separators stay spaced in Next templates", () => {
   const root = fileURLToPath(new URL("../src/", import.meta.url));
-  const defects = globSync("**/*.svelte", { cwd: root }).sort().flatMap((file) =>
-    gluedMiddots(readFileSync(join(root, file), "utf8")).map((line) => `${file}:${line}`));
-  assert.equal(defects.join("\n"), "", "Put the separator and leading space inside a Svelte expression, e.g. {` · ${value}`}.");
+  const defects = globSync("**/*.svelte", { cwd: root })
+    .sort()
+    .flatMap((file) => gluedMiddots(readFileSync(join(root, file), "utf8")).map((line) => `${file}:${line}`));
+  assert.equal(
+    defects.join("\n"),
+    "",
+    "Put the separator and leading space inside a Svelte expression, e.g. {` · ${value}`}."
+  );
 });

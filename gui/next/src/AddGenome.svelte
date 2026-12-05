@@ -8,18 +8,46 @@
   import PersonSuggestions from "./PersonSuggestions.svelte";
   import { bytes } from "./jobs/format.ts";
   import type { GenomeFile, Library, Person } from "./library.ts";
-  import { buildReference, fileDepth, fileIssue, fileKind, referenceHref, referenceIssue, relativeFolder } from "./routes/library/model.ts";
+  import {
+    buildReference,
+    fileDepth,
+    fileIssue,
+    fileKind,
+    referenceHref,
+    referenceIssue,
+    relativeFolder,
+  } from "./routes/library/model.ts";
   import { parentPath, readGroups } from "./routes/library/read-pairs.ts";
   import { text } from "./strings.ts";
 
-  let { people, initialPerson, initialFiles, inventory, assignment = false, version, installed, refresh }: {
-    people: Person[]; initialPerson?: string; version: string; installed: boolean;
-    initialFiles: BrowseEntry[]; inventory: GenomeFile[]; assignment?: boolean;
+  let {
+    people,
+    initialPerson,
+    initialFiles,
+    inventory,
+    assignment = false,
+    version,
+    installed,
+    refresh,
+  }: {
+    people: Person[];
+    initialPerson?: string;
+    version: string;
+    installed: boolean;
+    initialFiles: BrowseEntry[];
+    inventory: GenomeFile[];
+    assignment?: boolean;
     refresh: () => Promise<Library | undefined>;
   } = $props();
   type Choice = {
-    file: BrowseEntry; personId: string; name: string; folder: string;
-    receipt?: Registration; uncertain?: boolean; reselect?: boolean; error?: string;
+    file: BrowseEntry;
+    personId: string;
+    name: string;
+    folder: string;
+    receipt?: Registration;
+    uncertain?: boolean;
+    reselect?: boolean;
+    error?: string;
   };
   const skip = "skip";
   const limit = 20;
@@ -46,24 +74,48 @@
   const wanted = $derived(unsaved.filter(({ personId }) => personId !== skip));
   const added = $derived(choices.filter((choice) => choice.receipt));
   const skipped = $derived(unsaved.length - wanted.length);
-  const canSave = $derived(!saving && !refreshing && !requiresReview && wanted.length > 0
-    && wanted.every(({ personId, name, reselect }) =>
-      !reselect && (personId ? people.some(({ id }) => id === personId) : Boolean(name.trim()))));
+  const canSave = $derived(
+    !saving &&
+      !refreshing &&
+      !requiresReview &&
+      wanted.length > 0 &&
+      wanted.every(
+        ({ personId, name, reselect }) =>
+          !reselect && (personId ? people.some(({ id }) => id === personId) : Boolean(name.trim()))
+      )
+  );
   const returnTo = $derived(initialPerson ? `#person/${encodeURIComponent(initialPerson)}` : "#library");
-  const known = $derived(new Map(inventory.flatMap((file) => file.selection?.file_version ? [[file.selection.file_version, file]] : [])));
-  const groups = $derived(readGroups(choices.map((choice) => ({ choice, name: choice.file.name })), ({ choice }) =>
-    choice.file.kind === "FASTQ" ? JSON.stringify([choice.file.root, parentPath(choice.file.path)]) : undefined));
-  const destinations = $derived([...new Set(wanted.map(({ personId }) =>
-    people.find(({ id }) => id === personId)?.name).filter((name): name is string => !!name))]);
+  const known = $derived(
+    new Map(inventory.flatMap((file) => (file.selection?.file_version ? [[file.selection.file_version, file]] : [])))
+  );
+  const groups = $derived(
+    readGroups(
+      choices.map((choice) => ({ choice, name: choice.file.name })),
+      ({ choice }) =>
+        choice.file.kind === "FASTQ" ? JSON.stringify([choice.file.root, parentPath(choice.file.path)]) : undefined
+    )
+  );
+  const destinations = $derived([
+    ...new Set(
+      wanted
+        .map(({ personId }) => people.find(({ id }) => id === personId)?.name)
+        .filter((name): name is string => !!name)
+    ),
+  ]);
   const newPeople = $derived(new Set(wanted.filter(({ personId }) => !personId).map(({ name }) => name.trim())).size);
-  const targetSummary = $derived(new Intl.ListFormat(undefined, { type: "conjunction" })
-    .format(newPeople ? [...destinations, text.newPeopleCount(newPeople)] : destinations));
-  const fixes = $derived(wanted.flatMap(({ file, personId }) => {
-    const saved = known.get(file.file_version ?? "");
-    if (!saved || !fileIssue(saved)) return [];
-    const owner = people.find(({ id }) => id === personId);
-    return [owner ? text.personRepairFile(owner.name, saved.tag) : saved.name];
-  }));
+  const targetSummary = $derived(
+    new Intl.ListFormat(undefined, { type: "conjunction" }).format(
+      newPeople ? [...destinations, text.newPeopleCount(newPeople)] : destinations
+    )
+  );
+  const fixes = $derived(
+    wanted.flatMap(({ file, personId }) => {
+      const saved = known.get(file.file_version ?? "");
+      if (!saved || !fileIssue(saved)) return [];
+      const owner = people.find(({ id }) => id === personId);
+      return [owner ? text.personRepairFile(owner.name, saved.tag) : saved.name];
+    })
+  );
 
   onMount(() => {
     for (const file of startingFiles) choose(file, false);
@@ -83,8 +135,14 @@
     dragOver = event.type === "dragover";
     if (event.type === "drop") {
       dropHelp = true;
-      droppedReports = [...new Set(Array.from(event.dataTransfer.files).slice(0, limit)
-        .filter(({ name }) => /\.pdf$/i.test(name)).map(({ name }) => name))];
+      droppedReports = [
+        ...new Set(
+          Array.from(event.dataTransfer.files)
+            .slice(0, limit)
+            .filter(({ name }) => /\.pdf$/i.test(name))
+            .map(({ name }) => name)
+        ),
+      ];
       void pick("files");
     }
   }
@@ -95,17 +153,25 @@
       if (toggle && !existing.receipt && !existing.uncertain) choices = choices.filter((choice) => choice !== existing);
     } else if (file.file_version && choices.length < limit) {
       selectionVersion ||= version;
-      const peer = readGroups([...choices, { file }].map((candidate) => ({ name: candidate.file.name, candidate })),
-        ({ candidate }) => candidate.file.kind === "FASTQ"
-          ? JSON.stringify([candidate.file.root, parentPath(candidate.file.path)]) : undefined)
+      const peer = readGroups(
+        [...choices, { file }].map((candidate) => ({ name: candidate.file.name, candidate })),
+        ({ candidate }) =>
+          candidate.file.kind === "FASTQ"
+            ? JSON.stringify([candidate.file.root, parentPath(candidate.file.path)])
+            : undefined
+      )
         .find(({ files }) => files.length === 2 && files.some(({ candidate }) => candidate.file === file))
         ?.files.find(({ candidate }) => candidate.file !== file)?.candidate;
       const selectedPeer = peer && "personId" in peer ? peer : undefined;
       const path = relativeFolder(parentPath(file.path));
       const root = trail[0]?.root === file.root ? relativeFolder(trail[0].name) : undefined;
       const folder = [root, path].filter(Boolean).join("/") || known.get(file.file_version ?? "")?.folder || "";
-      choices.push({ file, folder, personId: selectedPeer?.receipt?.person_id ?? selectedPeer?.personId ?? initialPerson ?? "",
-        name: selectedPeer?.name ?? "" });
+      choices.push({
+        file,
+        folder,
+        personId: selectedPeer?.receipt?.person_id ?? selectedPeer?.personId ?? initialPerson ?? "",
+        name: selectedPeer?.name ?? "",
+      });
     }
   }
 
@@ -122,7 +188,9 @@
       const inventory = await refresh();
       if (!inventory?.version) refreshFailed = true;
       return inventory?.version;
-    } finally { refreshing = false; }
+    } finally {
+      refreshing = false;
+    }
   }
 
   async function refreshReview() {
@@ -146,10 +214,16 @@
       requiresReview = text.libraryChanged;
     } else if (reason instanceof LibraryError && reason.status < 500) {
       choice.reselect = code === "file_changed" || code === "path_not_allowed";
-      choice.error = code === "file_changed" ? text.addFileChanged
-        : code === "path_not_allowed" ? text.addOutsideScope
-        : code === "file_unlisted" ? text.addUnlisted
-        : code === "library_read_only" ? text.addReadOnly : text.addFailed;
+      choice.error =
+        code === "file_changed"
+          ? text.addFileChanged
+          : code === "path_not_allowed"
+            ? text.addOutsideScope
+            : code === "file_unlisted"
+              ? text.addUnlisted
+              : code === "library_read_only"
+                ? text.addReadOnly
+                : text.addFailed;
     } else {
       choice.uncertain = true;
       requiresReview = text.addReviewRequired;
@@ -188,7 +262,9 @@
         }
       }
       if (!scope.signal.aborted && added.length) await reload();
-    } finally { saving = false; }
+    } finally {
+      saving = false;
+    }
   }
 </script>
 
@@ -196,117 +272,242 @@
   <h1>{text.choosePerson}</h1>
   <p role="status">{text.addFileChanged}</p>
 {:else}
-<div class="heading"><div><h1>{text.add}</h1><p>{text.addHelp}</p></div></div>
-<section class="sheet drop-zone" class:dragOver={dragOver} aria-label={text.dropFiles}
-  ondragover={drag} ondragleave={drag} ondrop={drag}>
-  <Upload size={20} aria-hidden="true" />
-  <div><strong>{text.dropFiles}</strong><p>{text.dropHelp}</p></div>
-  <div class="drop-actions">
-    <button class="ui-button" data-size="small" type="button" disabled={saving || refreshing} onclick={() => pick("files")}>{text.browseForFiles}</button>
-    <button class="ui-button" data-size="small" type="button" disabled={saving || refreshing} onclick={() => pick("folder")}>{text.browseForFolder}</button>
+  <div class="heading">
+    <div>
+      <h1>{text.add}</h1>
+      <p>{text.addHelp}</p>
+    </div>
   </div>
-</section>
-{#if dropHelp}<p role="status">{text.droppedHelp}</p>{/if}
-{#if droppedReports.length}
-  <ul class="sheet sheet-rows ignored-reports">
-    {#each droppedReports as name (name)}<li class="sheet-pad"><span class="filename">{name}</span> · {text.skipReport}</li>{/each}
-  </ul>
-{/if}
-<details class="file-help"><summary>{text.whichFiles}</summary><p>{text.supportedFiles}</p></details>
-{#if picking}
-  <AddFilePicker signal={scope.signal} {trail} selected={choices.map(({ file }) => file)} {limit}
-    bind:heading={pickerHeading} folderMode={pickerMode === "folder"} locked={saving || refreshing}
-    navigate={(next) => { trail = next; }} choose={(entry) => choose(entry)}
-    chooseAll={(entries) => { for (const entry of entries) choose(entry, false); }} {review} />
-{/if}
-{#if choices.length}
-  <form class="review-form" onsubmit={save} aria-labelledby="review-genomes">
-    <section class="review-section" aria-label={text.reviewFiles}>
-      <div class="review-heading">
-        <h2 id="review-genomes" tabindex="-1" bind:this={reviewHeading}>{text.foundFiles(groups.length)}</h2>
-        {#if !picking && unsaved.length}
-          <button class="ui-button" data-size="small" data-kind="quiet" type="button" disabled={saving || refreshing}
-            onclick={() => pick(pickerMode)}>{text.changeSelection}</button>
-        {/if}
-      </div>
-      <ol class="sheet sheet-rows review-list">
-        {#each groups as group (key(group.files[0].choice.file))}
-          {@const members = group.files.map(({ choice }) => choice)}
-          {@const editable = members.filter(({ receipt, uncertain }) => !receipt && !uncertain)}
-          {@const choice = editable[0]}
-          {@const metadata = members.map(({ file }) => known.get(file.file_version ?? ""))}
-          {@const file = metadata[0]}
-          {@const folder = relativeFolder(members[0].folder)}
-          <li>
-            <div class="file-line"><span class="tag">{members[0].file.kind === "RAW" ? "KIT" : members[0].file.kind}</span>
-              <strong class="filename">{group.name}</strong>
-              <span class="file-path">{[folder, metadata.every((item) => item !== undefined)
-                ? bytes(metadata.reduce((size, item) => size + (item?.size_gb ?? 0), 0) * 1e9) : ""].filter(Boolean).join(" · ")}</span>
-            </div>
-            <dl class="review-facts">
-              <div><dt>{text.kind}</dt><dd>{file?.kit ?? fileKind(members[0].file.kind)}</dd></div>
-              <div><dt>{text.build} · {text.referenceTerm}</dt><dd>{members[0].file.kind === "FASTQ" ? text.notAligned
-                : (file && buildReference(file)) || text.referenceUnknown}</dd></div>
-              <div><dt>{text.reads}</dt><dd>{members.length === 2 ? text.pairDetected : members[0].file.kind === "FASTQ" ? text.noMateSelected
-                : members[0].file.kind === "BAM" || members[0].file.kind === "CRAM" ? text.notChecked : text.notApplicable}</dd></div>
-              <div><dt>{text.depth}</dt><dd>{fileDepth(file) ?? text.notMeasured}</dd></div>
-              <div><dt>{text.sex}</dt><dd>{file?.sex ?? text.notChecked}</dd></div>
-            </dl>
-            {#if members.length === 2}<p class="file-path">{text.pairedReads}</p>{/if}
-            {#each members as member (key(member.file))}
-              {@const receipt = member.receipt}
-              {#if receipt}
-              {@const person = people.find(({ id }) => id === receipt.person_id)}
-              {@const file = person?.files.find(({ id }) => id === receipt.file_id)}
-              <p>{text.addSaved} <a href={`#person/${encodeURIComponent(receipt.person_id)}`}>{person ? text.openNamedPerson(person.name) : text.openPerson}</a></p>
-              {#if installed && file}<AddIndex {file} />{/if}
-              {:else if member.uncertain}
-              <p role="alert" class="library-edit-error">{text.addUncertain}</p>
-              {/if}
-              {#if member.error && member.personId !== skip}<p role="alert" class="library-edit-error">{member.error}</p>{/if}
-            {/each}
-            {#if choice}
-              <div class="assign">
-                <label>{text.whoseFile}
-                  <select value={choice.personId} disabled={saving || refreshing}
-                    onchange={(event) => { for (const member of editable) member.personId = event.currentTarget.value; }}>
-                    <option value="">{text.newPerson}</option>
-                    {#each people as person (person.id)}<option value={person.id}>{person.name}</option>{/each}
-                    <option value={skip}>{text.skipFile}</option>
-                  </select>
-                </label>
-                {#if !choice.personId}
-                  <label>{text.personName}<input value={choice.name} maxlength="120" required disabled={saving || refreshing}
-                    oninput={(event) => { for (const member of editable) member.name = event.currentTarget.value; }} /></label>
-                {/if}
+  <section
+    class="sheet drop-zone"
+    class:dragOver
+    aria-label={text.dropFiles}
+    ondragover={drag}
+    ondragleave={drag}
+    ondrop={drag}
+  >
+    <Upload size={20} aria-hidden="true" />
+    <div>
+      <strong>{text.dropFiles}</strong>
+      <p>{text.dropHelp}</p>
+    </div>
+    <div class="drop-actions">
+      <button
+        class="ui-button"
+        data-size="small"
+        type="button"
+        disabled={saving || refreshing}
+        onclick={() => pick("files")}
+      >
+        {text.browseForFiles}
+      </button>
+      <button
+        class="ui-button"
+        data-size="small"
+        type="button"
+        disabled={saving || refreshing}
+        onclick={() => pick("folder")}
+      >
+        {text.browseForFolder}
+      </button>
+    </div>
+  </section>
+  {#if dropHelp}<p role="status">{text.droppedHelp}</p>{/if}
+  {#if droppedReports.length}
+    <ul class="sheet sheet-rows ignored-reports">
+      {#each droppedReports as name (name)}<li class="sheet-pad">
+          <span class="filename">{name}</span> · {text.skipReport}
+        </li>{/each}
+    </ul>
+  {/if}
+  <details class="file-help">
+    <summary>{text.whichFiles}</summary>
+    <p>{text.supportedFiles}</p>
+  </details>
+  {#if picking}
+    <AddFilePicker
+      signal={scope.signal}
+      {trail}
+      selected={choices.map(({ file }) => file)}
+      {limit}
+      bind:heading={pickerHeading}
+      folderMode={pickerMode === "folder"}
+      locked={saving || refreshing}
+      navigate={(next) => {
+        trail = next;
+      }}
+      choose={(entry) => choose(entry)}
+      chooseAll={(entries) => {
+        for (const entry of entries) choose(entry, false);
+      }}
+      {review}
+    />
+  {/if}
+  {#if choices.length}
+    <form class="review-form" onsubmit={save} aria-labelledby="review-genomes">
+      <section class="review-section" aria-label={text.reviewFiles}>
+        <div class="review-heading">
+          <h2 id="review-genomes" tabindex="-1" bind:this={reviewHeading}>{text.foundFiles(groups.length)}</h2>
+          {#if !picking && unsaved.length}
+            <button
+              class="ui-button"
+              data-size="small"
+              data-kind="quiet"
+              type="button"
+              disabled={saving || refreshing}
+              onclick={() => pick(pickerMode)}
+            >
+              {text.changeSelection}
+            </button>
+          {/if}
+        </div>
+        <ol class="sheet sheet-rows review-list">
+          {#each groups as group (key(group.files[0].choice.file))}
+            {@const members = group.files.map(({ choice }) => choice)}
+            {@const editable = members.filter(({ receipt, uncertain }) => !receipt && !uncertain)}
+            {@const choice = editable[0]}
+            {@const metadata = members.map(({ file }) => known.get(file.file_version ?? ""))}
+            {@const file = metadata[0]}
+            {@const folder = relativeFolder(members[0].folder)}
+            <li>
+              <div class="file-line">
+                <span class="tag">{members[0].file.kind === "RAW" ? "KIT" : members[0].file.kind}</span>
+                <strong class="filename">{group.name}</strong>
+                <span class="file-path">
+                  {[
+                    folder,
+                    metadata.every((item) => item !== undefined)
+                      ? bytes(metadata.reduce((size, item) => size + (item?.size_gb ?? 0), 0) * 1e9)
+                      : "",
+                  ]
+                    .filter(Boolean)
+                    .join(" · ")}
+                </span>
               </div>
-              {#if choice.personId !== skip}
-                {#if file && fileIssue(file)}
-                  <p><Status tone="needs_fix">{fileIssue(file)}</Status></p>
-                  {#if file.readiness?.index === "missing"}<p class="file-path">{text.indexHelp}</p>{/if}
-                  {#if referenceIssue(file) && file.ref}<a href={referenceHref(file.ref)}>{text.referenceNeeded(file.ref)}</a>{/if}
+              <dl class="review-facts">
+                <div>
+                  <dt>{text.kind}</dt>
+                  <dd>{file?.kit ?? fileKind(members[0].file.kind)}</dd>
+                </div>
+                <div>
+                  <dt>{text.build} · {text.referenceTerm}</dt>
+                  <dd>
+                    {members[0].file.kind === "FASTQ"
+                      ? text.notAligned
+                      : (file && buildReference(file)) || text.referenceUnknown}
+                  </dd>
+                </div>
+                <div>
+                  <dt>{text.reads}</dt>
+                  <dd>
+                    {members.length === 2
+                      ? text.pairDetected
+                      : members[0].file.kind === "FASTQ"
+                        ? text.noMateSelected
+                        : members[0].file.kind === "BAM" || members[0].file.kind === "CRAM"
+                          ? text.notChecked
+                          : text.notApplicable}
+                  </dd>
+                </div>
+                <div>
+                  <dt>{text.depth}</dt>
+                  <dd>{fileDepth(file) ?? text.notMeasured}</dd>
+                </div>
+                <div>
+                  <dt>{text.sex}</dt>
+                  <dd>{file?.sex ?? text.notChecked}</dd>
+                </div>
+              </dl>
+              {#if members.length === 2}<p class="file-path">{text.pairedReads}</p>{/if}
+              {#each members as member (key(member.file))}
+                {@const receipt = member.receipt}
+                {#if receipt}
+                  {@const person = people.find(({ id }) => id === receipt.person_id)}
+                  {@const file = person?.files.find(({ id }) => id === receipt.file_id)}
+                  <p>
+                    {text.addSaved}
+                    <a href={`#person/${encodeURIComponent(receipt.person_id)}`}>
+                      {person ? text.openNamedPerson(person.name) : text.openPerson}
+                    </a>
+                  </p>
+                  {#if installed && file}<AddIndex {file} />{/if}
+                {:else if member.uncertain}
+                  <p role="alert" class="library-edit-error">{text.addUncertain}</p>
                 {/if}
-                {#if choice.file.kind === "VCF" || choice.file.kind === "gVCF"}
-                  <PersonSuggestions file={choice.file} {people} saving={saving || refreshing} choosePerson={(id) => { choice.personId = id; }} />
+                {#if member.error && member.personId !== skip}<p role="alert" class="library-edit-error">
+                    {member.error}
+                  </p>{/if}
+              {/each}
+              {#if choice}
+                <div class="assign">
+                  <label>
+                    {text.whoseFile}
+                    <select
+                      value={choice.personId}
+                      disabled={saving || refreshing}
+                      onchange={(event) => {
+                        for (const member of editable) member.personId = event.currentTarget.value;
+                      }}
+                    >
+                      <option value="">{text.newPerson}</option>
+                      {#each people as person (person.id)}<option value={person.id}>{person.name}</option>{/each}
+                      <option value={skip}>{text.skipFile}</option>
+                    </select>
+                  </label>
+                  {#if !choice.personId}
+                    <label>
+                      {text.personName}<input
+                        value={choice.name}
+                        maxlength="120"
+                        required
+                        disabled={saving || refreshing}
+                        oninput={(event) => {
+                          for (const member of editable) member.name = event.currentTarget.value;
+                        }}
+                      />
+                    </label>
+                  {/if}
+                </div>
+                {#if choice.personId !== skip}
+                  {#if file && fileIssue(file)}
+                    <p><Status tone="needs_fix">{fileIssue(file)}</Status></p>
+                    {#if file.readiness?.index === "missing"}<p class="file-path">{text.indexHelp}</p>{/if}
+                    {#if referenceIssue(file) && file.ref}<a href={referenceHref(file.ref)}>
+                        {text.referenceNeeded(file.ref)}
+                      </a>{/if}
+                  {/if}
+                  {#if choice.file.kind === "VCF" || choice.file.kind === "gVCF"}
+                    <PersonSuggestions
+                      file={choice.file}
+                      {people}
+                      saving={saving || refreshing}
+                      choosePerson={(id) => {
+                        choice.personId = id;
+                      }}
+                    />
+                  {/if}
                 {/if}
               {/if}
-            {/if}
-          </li>
-        {/each}
-      </ol>
-      {#if unsaved.filter(({ personId }) => !personId).length > 1}<p class="file-path">{text.addSameName}</p>{/if}
-      {#if requiresReview}<p role="alert" class="library-edit-error">{requiresReview}</p>{/if}
-      {#if refreshFailed}<p role="alert" class="library-edit-error">{text.addRefreshFailed}</p>{/if}
-    </section>
+            </li>
+          {/each}
+        </ol>
+        {#if unsaved.filter(({ personId }) => !personId).length > 1}<p class="file-path">{text.addSameName}</p>{/if}
+        {#if requiresReview}<p role="alert" class="library-edit-error">{requiresReview}</p>{/if}
+        {#if refreshFailed}<p role="alert" class="library-edit-error">{text.addRefreshFailed}</p>{/if}
+      </section>
       <div class="sticky-actions review-footer">
         <div class="confirmation-summary" role="status">
-          {#if wanted.length}<strong>{targetSummary ? text.addForPeople(wanted.length, targetSummary) : text.addCount(wanted.length)}</strong>{/if}
+          {#if wanted.length}<strong>
+              {targetSummary ? text.addForPeople(wanted.length, targetSummary) : text.addCount(wanted.length)}
+            </strong>{/if}
           {#if fixes.length}<span> · {text.thenReviewFixes(fixes)}</span>{/if}
           <small>{text.addSummary(added.length, wanted.length, skipped)}</small>
         </div>
         <div class="review-actions">
           {#if requiresReview || refreshFailed}
-            <button class="ui-button" type="button" disabled={refreshing} onclick={refreshReview}>{text.refreshLibrary}</button>
+            <button class="ui-button" type="button" disabled={refreshing} onclick={refreshReview}>
+              {text.refreshLibrary}
+            </button>
           {/if}
           {#if wanted.length}
             <a class="ui-button" data-kind="quiet" href={returnTo}>{text.cancel}</a>
@@ -318,39 +519,152 @@
           {/if}
         </div>
       </div>
-  </form>
-{/if}
+    </form>
+  {/if}
 {/if}
 
 <style>
-  h2 { margin: 0; }
-  .drop-zone { border-style: dashed; padding: 18px 20px; display: flex; align-items: center; flex-wrap: wrap; gap: 12px 16px; }
-  .drop-zone > div:first-of-type { flex: 1 1 30ch; }
-  .drop-zone p { margin: 1px 0 0; font-size: 13px; }
-  .drop-zone.dragOver { background: var(--c-surface-2); border-color: var(--c-primary); }
-  .drop-actions { display: flex; flex-wrap: wrap; gap: 8px; }
-  .file-help { border-top: 1px solid var(--c-border); padding-top: 8px; color: var(--c-text-2); font-size: 13px; margin-block: var(--section-gap); }
-  .file-help summary { cursor: pointer; }
-  :global(.page:has(.drop-zone)) { display: flex; flex-direction: column; }
-  .review-form { display: flex; flex: 1 0 auto; flex-direction: column; }
-  .review-form .sticky-actions { margin-block-start: auto; }
-  .ignored-reports { list-style: none; padding: 0; margin: 0; overflow-wrap: anywhere; }
-  .review-section { margin-block: var(--section-gap); }
-  .review-heading, .review-footer, .file-line, .assign { display: flex; align-items: center; flex-wrap: wrap; gap: .5rem 1rem; }
-  .review-heading, .review-footer { justify-content: space-between; }
-  .confirmation-summary { flex: 1 1 min(100%, 22rem); overflow-wrap: anywhere; min-width: 0; }
-  .confirmation-summary small { display: block; color: var(--c-text-2); }
-  .review-actions { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: .5rem; margin-inline-start: auto; }
-  .review-facts { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 93px), 1fr)); gap: 6px 12px; margin: 8px 0; }
-  .review-facts dt { color: var(--c-text-2); font-size: 12px; }
-  .review-facts dd { margin: 0; font-weight: 650; }
-  .review-list { list-style: none; padding: 0; margin: var(--section-heading-gap) 0 0; }
-  .review-list li { padding: .85rem 1rem; overflow-wrap: anywhere; }
-  .review-list p { margin-block: .4rem; }
-  .file-path { color: var(--c-text-2); font-size: .875rem; overflow-wrap: anywhere; }
-  .file-line .file-path { margin-inline-start: auto; }
-  .assign { align-items: end; margin-block: .6rem; }
-  label { display: grid; gap: .25rem; max-inline-size: 100%; }
-  select, input { inline-size: min(100%, 16rem); min-block-size: var(--v2-h); }
-  input { padding: 4px 8px; background: var(--c-surface); color: var(--c-text); border: 1px solid var(--c-border-strong); border-radius: var(--r-sm); font: inherit; }
+  h2 {
+    margin: 0;
+  }
+  .drop-zone {
+    border-style: dashed;
+    padding: 18px 20px;
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 12px 16px;
+  }
+  .drop-zone > div:first-of-type {
+    flex: 1 1 30ch;
+  }
+  .drop-zone p {
+    margin: 1px 0 0;
+    font-size: 13px;
+  }
+  .drop-zone.dragOver {
+    background: var(--c-surface-2);
+    border-color: var(--c-primary);
+  }
+  .drop-actions {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px;
+  }
+  .file-help {
+    border-top: 1px solid var(--c-border);
+    padding-top: 8px;
+    color: var(--c-text-2);
+    font-size: 13px;
+    margin-block: var(--section-gap);
+  }
+  .file-help summary {
+    cursor: pointer;
+  }
+  :global(.page:has(.drop-zone)) {
+    display: flex;
+    flex-direction: column;
+  }
+  .review-form {
+    display: flex;
+    flex: 1 0 auto;
+    flex-direction: column;
+  }
+  .review-form .sticky-actions {
+    margin-block-start: auto;
+  }
+  .ignored-reports {
+    list-style: none;
+    padding: 0;
+    margin: 0;
+    overflow-wrap: anywhere;
+  }
+  .review-section {
+    margin-block: var(--section-gap);
+  }
+  .review-heading,
+  .review-footer,
+  .file-line,
+  .assign {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 0.5rem 1rem;
+  }
+  .review-heading,
+  .review-footer {
+    justify-content: space-between;
+  }
+  .confirmation-summary {
+    flex: 1 1 min(100%, 22rem);
+    overflow-wrap: anywhere;
+    min-width: 0;
+  }
+  .confirmation-summary small {
+    display: block;
+    color: var(--c-text-2);
+  }
+  .review-actions {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: flex-end;
+    gap: 0.5rem;
+    margin-inline-start: auto;
+  }
+  .review-facts {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(min(100%, 93px), 1fr));
+    gap: 6px 12px;
+    margin: 8px 0;
+  }
+  .review-facts dt {
+    color: var(--c-text-2);
+    font-size: 12px;
+  }
+  .review-facts dd {
+    margin: 0;
+    font-weight: 650;
+  }
+  .review-list {
+    list-style: none;
+    padding: 0;
+    margin: var(--section-heading-gap) 0 0;
+  }
+  .review-list li {
+    padding: 0.85rem 1rem;
+    overflow-wrap: anywhere;
+  }
+  .review-list p {
+    margin-block: 0.4rem;
+  }
+  .file-path {
+    color: var(--c-text-2);
+    font-size: 0.875rem;
+    overflow-wrap: anywhere;
+  }
+  .file-line .file-path {
+    margin-inline-start: auto;
+  }
+  .assign {
+    align-items: end;
+    margin-block: 0.6rem;
+  }
+  label {
+    display: grid;
+    gap: 0.25rem;
+    max-inline-size: 100%;
+  }
+  select,
+  input {
+    inline-size: min(100%, 16rem);
+    min-block-size: var(--v2-h);
+  }
+  input {
+    padding: 4px 8px;
+    background: var(--c-surface);
+    color: var(--c-text);
+    border: 1px solid var(--c-border-strong);
+    border-radius: var(--r-sm);
+    font: inherit;
+  }
 </style>

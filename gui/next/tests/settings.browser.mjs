@@ -10,35 +10,81 @@ test("#2083: Storage saves the cache policy and removes only idle working copies
   const url = await startPreview(t);
   const browser = await launchBrowser(t);
   const page = await browser.newPage({ viewport: { width: 900, height: 800 }, locale: "en-US" });
-  await page.addInitScript(() => { globalThis.__GFC_API_TOKEN__ = "test-shell"; });
+  await page.addInitScript(() => {
+    globalThis.__GFC_API_TOKEN__ = "test-shell";
+  });
   const config = "/fixture/config.toml";
   const values = {
-    output_directory: "", temp_directory: "", keep_awake: false,
-    working_copies: "auto", working_copy_dir: "", working_copy_max_size: 250, working_copy_idle_hours: 24,
+    output_directory: "",
+    temp_directory: "",
+    keep_awake: false,
+    working_copies: "auto",
+    working_copy_dir: "",
+    working_copy_max_size: 250,
+    working_copy_idle_hours: 24,
   };
   const workingCopyLabels = {
-    heading: "Storage", policy: "SSD working copies", policyHelp: "Auto copies only when the whole input is read in parallel or in multiple passes.",
-    auto: "Auto", always: "Always", never: "Never", folder: "Cache folder", folderDefault: "Default folder",
-    folderHelp: "Changing the folder does not remove existing copies.", sizeCap: "Cache size cap (GiB)", sizeHelp: "Set to 0 to prevent new copies.",
-    idleHours: "Remove after (idle hours)", inventory: "Current working copies", inventoryHelp: "Original files are not removed.",
-    loading: "Checking for working copies…", unavailable: "Could not load working copies.", empty: "No working copies in this cache.",
-    refresh: "Refresh copies", used: "Last used %{date}", inUse: "In use", idle: "Idle", inUseReason: "Can’t remove while a job is using it.",
-    remove: "Remove now", removeAll: "Remove all idle",
-    confirmTitle: "Remove working copies?", confirmHelp: "Originals are untouched. Copies will be recreated when needed if your policy allows it.",
-    confirmCountOne: "%{count} working copy · %{size}", confirmCountMany: "%{count} working copies · %{size}",
-    keep: "Keep copies", keptOne: "Kept %{count} copy in use.", keptMany: "Kept %{count} copies in use.",
-    removed: "The selected idle copies are no longer listed.", expiry: "Unused copies expire after %{hours} h.",
+    heading: "Storage",
+    policy: "SSD working copies",
+    policyHelp: "Auto copies only when the whole input is read in parallel or in multiple passes.",
+    auto: "Auto",
+    always: "Always",
+    never: "Never",
+    folder: "Cache folder",
+    folderDefault: "Default folder",
+    folderHelp: "Changing the folder does not remove existing copies.",
+    sizeCap: "Cache size cap (GiB)",
+    sizeHelp: "Set to 0 to prevent new copies.",
+    idleHours: "Remove after (idle hours)",
+    inventory: "Current working copies",
+    inventoryHelp: "Original files are not removed.",
+    loading: "Checking for working copies…",
+    unavailable: "Could not load working copies.",
+    empty: "No working copies in this cache.",
+    refresh: "Refresh copies",
+    used: "Last used %{date}",
+    inUse: "In use",
+    idle: "Idle",
+    inUseReason: "Can’t remove while a job is using it.",
+    remove: "Remove now",
+    removeAll: "Remove all idle",
+    confirmTitle: "Remove working copies?",
+    confirmHelp: "Originals are untouched. Copies will be recreated when needed if your policy allows it.",
+    confirmCountOne: "%{count} working copy · %{size}",
+    confirmCountMany: "%{count} working copies · %{size}",
+    keep: "Keep copies",
+    keptOne: "Kept %{count} copy in use.",
+    keptMany: "Kept %{count} copies in use.",
+    removed: "The selected idle copies are no longer listed.",
+    expiry: "Unused copies expire after %{hours} h.",
   };
   const copyIDs = new Map([
-    ["active.cram", "a".repeat(64)], ["recent.bam", "b".repeat(64)], ["older.bam", "c".repeat(64)], ["oldest.bam", "d".repeat(64)],
+    ["active.cram", "a".repeat(64)],
+    ["recent.bam", "b".repeat(64)],
+    ["older.bam", "c".repeat(64)],
+    ["oldest.bam", "d".repeat(64)],
   ]);
   const copies = [...copyIDs].map(([name, id], i) => ({
-    id, source: `/private/archive/${name}`, bytes: (4 - i) * 1e9, last_used: 1796400000 - i, in_use: i === 0,
+    id,
+    source: `/private/archive/${name}`,
+    bytes: (4 - i) * 1e9,
+    last_used: 1796400000 - i,
+    in_use: i === 0,
   }));
-  await page.route("**/api/next/settings", (route) => route.fulfill({ json: {
-    ui: "next", workspace: "/fixture", bundleWorkspace: "/fixture/app", path: config, target: config,
-    network: { mode: "off", consent: "deferred", allowUpdateChecks: false }, values, workingCopyLabels,
-  } }));
+  await page.route("**/api/next/settings", (route) =>
+    route.fulfill({
+      json: {
+        ui: "next",
+        workspace: "/fixture",
+        bundleWorkspace: "/fixture/app",
+        path: config,
+        target: config,
+        network: { mode: "off", consent: "deferred", allowUpdateChecks: false },
+        values,
+        workingCopyLabels,
+      },
+    })
+  );
   await page.route("**/api/next/settings/save", (route) => {
     Object.assign(values, route.request().postDataJSON().values);
     return route.fulfill({ json: { values } });
@@ -46,14 +92,18 @@ test("#2083: Storage saves the cache policy and removes only idle working copies
   const removals = [];
   let willBecomeBusy = true;
   await page.route("**/v1/working-copies**", (route) => {
-    if (route.request().method() === "GET") return route.fulfill({ json: { idle_hours: values.working_copy_idle_hours, copies } });
+    if (route.request().method() === "GET")
+      return route.fulfill({ json: { idle_hours: values.working_copy_idle_hours, copies } });
     const id = new URL(route.request().url()).pathname.split("/").at(-1);
     removals.push(id);
     const index = copies.findIndex((copy) => copy.id === id);
     if (id === copyIDs.get("older.bam") && willBecomeBusy) {
       willBecomeBusy = false;
       copies[index].in_use = true;
-      return route.fulfill({ status: 409, json: { error: { code: "working_copy_busy", message: "Working copy is in use." } } });
+      return route.fulfill({
+        status: 409,
+        json: { error: { code: "working_copy_busy", message: "Working copy is in use." } },
+      });
     }
     copies.splice(index, 1);
     return route.fulfill({ json: { removed: true } });
@@ -115,27 +165,46 @@ test("#2101: Settings shows job history usage and saves a count and byte limit",
   const url = await startPreview(t);
   const browser = await launchBrowser(t);
   const page = await browser.newPage({ viewport: { width: 900, height: 800 }, locale: "en-US" });
-  await page.addInitScript(() => { globalThis.__GFC_API_TOKEN__ = "test-shell"; });
+  await page.addInitScript(() => {
+    globalThis.__GFC_API_TOKEN__ = "test-shell";
+  });
   const config = "/fixtures/wgs-extract/config.toml";
   const values = {
-    output_directory: "", temp_directory: "", keep_awake: false,
-    server_job_history_min_jobs: 100, server_job_history_max_bytes: 64 * 1024 ** 2,
+    output_directory: "",
+    temp_directory: "",
+    keep_awake: false,
+    server_job_history_min_jobs: 100,
+    server_job_history_max_bytes: 64 * 1024 ** 2,
   };
   let usageAvailable = true;
   const saves = [];
-  await page.route("**/api/next/settings", (route) => route.fulfill({ json: {
-    ui: "next", workspace: "/fixtures/wgs-extract", bundleWorkspace: "/fixtures/app", path: config, target: config,
-    network: { mode: "off", consent: "deferred", allowUpdateChecks: false },
-    jobHistoryLabels: {
-      title: "Job history", minimum: "Keep at least (jobs)", maximum: "Use up to (MiB)",
-      usageMany: "%{count} jobs · %{size} MiB", loading: "Checking usage…",
-      unavailable: "Job history usage is unavailable.", help: "Recent and protected jobs may use more space.",
-    },
-    values,
-  } }));
-  await page.route("**/v1/job-history", (route) => usageAvailable
-    ? route.fulfill({ json: { jobs: 212, bytes: 380_000_000, min_jobs: 100, max_bytes: 64 * 1024 ** 2 } })
-    : route.fulfill({ status: 503 }));
+  await page.route("**/api/next/settings", (route) =>
+    route.fulfill({
+      json: {
+        ui: "next",
+        workspace: "/fixtures/wgs-extract",
+        bundleWorkspace: "/fixtures/app",
+        path: config,
+        target: config,
+        network: { mode: "off", consent: "deferred", allowUpdateChecks: false },
+        jobHistoryLabels: {
+          title: "Job history",
+          minimum: "Keep at least (jobs)",
+          maximum: "Use up to (MiB)",
+          usageMany: "%{count} jobs · %{size} MiB",
+          loading: "Checking usage…",
+          unavailable: "Job history usage is unavailable.",
+          help: "Recent and protected jobs may use more space.",
+        },
+        values,
+      },
+    })
+  );
+  await page.route("**/v1/job-history", (route) =>
+    usageAvailable
+      ? route.fulfill({ json: { jobs: 212, bytes: 380_000_000, min_jobs: 100, max_bytes: 64 * 1024 ** 2 } })
+      : route.fulfill({ status: 503 })
+  );
   await page.route("**/api/next/settings/save", (route) => {
     const saved = route.request().postDataJSON();
     saves.push(saved);
@@ -156,10 +225,13 @@ test("#2101: Settings shows job history usage and saves a count and byte limit",
   await maximum.fill("96.5");
   await page.getByRole("button", { name: "Save settings" }).click();
   await page.getByRole("status").filter({ hasText: "Settings saved" }).waitFor();
-  assert.deepEqual(saves, [{
-    path: config, target: config,
-    values: { server_job_history_min_jobs: 125, server_job_history_max_bytes: 101187584 },
-  }]);
+  assert.deepEqual(saves, [
+    {
+      path: config,
+      target: config,
+      values: { server_job_history_min_jobs: 125, server_job_history_max_bytes: 101187584 },
+    },
+  ]);
 
   await page.setViewportSize({ width: 420, height: 800 });
   await assertMainFits(page);
@@ -176,29 +248,38 @@ test("#2052: Next preserves workspace move recovery details across reloads", { t
   const url = await startPreview(t);
   const browser = await launchBrowser(t);
   const page = await browser.newPage({ viewport: { width: 900, height: 800 } });
-  await page.addInitScript(() => { globalThis.__GFC_API_TOKEN__ = "test-shell"; });
+  await page.addInitScript(() => {
+    globalThis.__GFC_API_TOKEN__ = "test-shell";
+  });
   const original = "/home/fixture/wgs-extract";
   const destination = "/fixtures/new-volume/wgs-extract";
   const recovery = "/fixtures/workspace-move-recovery-1/wgs-extract";
   const rollback = `The original folder is safe at ${recovery}, but could not be restored to ${original}.`;
   let workspace = original;
   let event = { type: "error", error: rollback };
-  await page.route("**/api/next/settings", (route) => route.fulfill({ json: {
-    workspace,
-    workspaceLabel: workspace === original ? "~/wgs-extract" : workspace,
-    bundleWorkspace: "/fixtures/app",
-    path: `${workspace}/config.toml`,
-    target: `${workspace}/config.toml`,
-    values: { output_directory: "", temp_directory: "", keep_awake: false },
-    network: { mode: "off", consent: "deferred", allowUpdateChecks: false },
-  } }));
+  await page.route("**/api/next/settings", (route) =>
+    route.fulfill({
+      json: {
+        workspace,
+        workspaceLabel: workspace === original ? "~/wgs-extract" : workspace,
+        bundleWorkspace: "/fixtures/app",
+        path: `${workspace}/config.toml`,
+        target: `${workspace}/config.toml`,
+        values: { output_directory: "", temp_directory: "", keep_awake: false },
+        network: { mode: "off", consent: "deferred", allowUpdateChecks: false },
+      },
+    })
+  );
   await page.route("**/api/path/pick", (route) => {
     assert.equal(route.request().postDataJSON().defaultPath, original);
     return route.fulfill({ json: { path: destination, cancelled: false } });
   });
-  await page.route("**/api/workspace-location/move", (route) => route.fulfill({
-    contentType: "application/x-ndjson", body: `${JSON.stringify(event)}\n`,
-  }));
+  await page.route("**/api/workspace-location/move", (route) =>
+    route.fulfill({
+      contentType: "application/x-ndjson",
+      body: `${JSON.stringify(event)}\n`,
+    })
+  );
   await page.goto(`${url}/next/#settings`);
   const chooseMove = page.getByRole("button", { name: "Move…", exact: true });
   const confirm = page.getByRole("button", { name: "Move workspace", exact: true });
@@ -227,10 +308,16 @@ test("installation help asks the desktop again before opening a public URL", { t
   const url = await startPreview(t);
   const browser = await launchBrowser(t);
   const page = await browser.newPage();
-  await page.addInitScript(() => { globalThis.__GFC_API_TOKEN__ = "test-shell"; });
-  await page.route("**/api/next/settings", (route) => route.fulfill({ json: {
-    network: { consent: "accepted", mode: "full" },
-  } }));
+  await page.addInitScript(() => {
+    globalThis.__GFC_API_TOKEN__ = "test-shell";
+  });
+  await page.route("**/api/next/settings", (route) =>
+    route.fulfill({
+      json: {
+        network: { consent: "accepted", mode: "full" },
+      },
+    })
+  );
   await page.route("**/api/next/tools", (route) => route.fulfill({ status: 503 }));
   await page.route("**/api/docs/open", (route) => {
     assert.deepEqual(route.request().postDataJSON(), {
@@ -247,20 +334,24 @@ test("first-run Next setup stays offline and job settings require Save", { timeo
   const url = await startPreview(t);
   const browser = await launchBrowser(t);
   const page = await browser.newPage({ viewport: { width: 1440, height: 900 }, colorScheme: "light" });
-  await page.addInitScript(() => { globalThis.__GFC_API_TOKEN__ = "test-shell"; });
+  await page.addInitScript(() => {
+    globalThis.__GFC_API_TOKEN__ = "test-shell";
+  });
   const network = { consent: "pending", mode: "automatic", detectedCost: "unknown", allowUpdateChecks: true };
   const calls = [];
   const outbound = [];
   let ui = "classic";
   let colorTheme = "system";
   let values = { output_directory: "/fixtures/original ", temp_directory: "", keep_awake: false, server_max_jobs: 1 };
-  await page.route((target) => target.origin !== new URL(url).origin, (route) => {
-    outbound.push(route.request().url());
-    return route.abort();
-  });
+  await page.route(
+    (target) => target.origin !== new URL(url).origin,
+    (route) => {
+      outbound.push(route.request().url());
+      return route.abort();
+    }
+  );
   await page.route(`${url}/v1/library`, (route) => route.fulfill({ status: 404 }));
-  const passiveJobs = page.waitForRequest((request) =>
-    new URL(request.url()).pathname === "/api/next/jobs");
+  const passiveJobs = page.waitForRequest((request) => new URL(request.url()).pathname === "/api/next/jobs");
   await page.route("**/api/**", async (route) => {
     const request = route.request();
     const { pathname, searchParams } = new URL(request.url());
@@ -269,13 +360,23 @@ test("first-run Next setup stays offline and job settings require Save", { timeo
     }
     calls.push(pathname);
     if (pathname === "/api/next/settings") {
-      return route.fulfill({ json: {
-        network, ui, colorTheme, appVersion: "9.8.7", hostName: "Example workstation",
-        workspace: "/home/fixture/wgs-extract", workspaceLabel: "~/wgs-extract", workspaceFreeBytes: 120_000_000_000,
-        bundleWorkspace: "/fixtures/app", displayPath: "{{usersWorkspace}}/config.toml",
-        path: "/fixtures/wgs-extract/config.toml", target: "/fixtures/wgs-extract/config.toml",
-        values,
-      } });
+      return route.fulfill({
+        json: {
+          network,
+          ui,
+          colorTheme,
+          appVersion: "9.8.7",
+          hostName: "Example workstation",
+          workspace: "/home/fixture/wgs-extract",
+          workspaceLabel: "~/wgs-extract",
+          workspaceFreeBytes: 120_000_000_000,
+          bundleWorkspace: "/fixtures/app",
+          displayPath: "{{usersWorkspace}}/config.toml",
+          path: "/fixtures/wgs-extract/config.toml",
+          target: "/fixtures/wgs-extract/config.toml",
+          values,
+        },
+      });
     }
     if (pathname === "/api/network-settings") {
       Object.assign(network, request.postDataJSON());
@@ -284,15 +385,50 @@ test("first-run Next setup stays offline and job settings require Save", { timeo
     }
     if (pathname === "/api/next/tools") {
       const { diagnostics } = request.postDataJSON();
-      return route.fulfill({ json: { status: "ok", cliVersion: "0.12.0", tools: [
-        { name: "samtools", group: "mandatory", status: "installed", version: "1.21", ...(diagnostics && { location: "~/bin/samtools" }) },
-        { name: "bcftools", group: "mandatory", status: "blocked" },
-        { name: "vep", group: "optional", status: "missing", environment: "vep", canInstall: true },
-        { name: "dorado", group: "optional", status: "missing", environment: "jartools", canInstall: true,
-          licenseAcceptanceRequired: true, license: { name: "Example Public License", terms: "Research use only", url: "https://example.org/license" } },
-        { name: "other-tool", group: "optional", status: "missing", environment: "jartools", canInstall: true, licenseAcceptanceRequired: true },
-        { name: "optional-tool", group: "optional", status: "unavailable", note: "Not built for this architecture." },
-      ] } });
+      return route.fulfill({
+        json: {
+          status: "ok",
+          cliVersion: "0.12.0",
+          tools: [
+            {
+              name: "samtools",
+              group: "mandatory",
+              status: "installed",
+              version: "1.21",
+              ...(diagnostics && { location: "~/bin/samtools" }),
+            },
+            { name: "bcftools", group: "mandatory", status: "blocked" },
+            { name: "vep", group: "optional", status: "missing", environment: "vep", canInstall: true },
+            {
+              name: "dorado",
+              group: "optional",
+              status: "missing",
+              environment: "jartools",
+              canInstall: true,
+              licenseAcceptanceRequired: true,
+              license: {
+                name: "Example Public License",
+                terms: "Research use only",
+                url: "https://example.org/license",
+              },
+            },
+            {
+              name: "other-tool",
+              group: "optional",
+              status: "missing",
+              environment: "jartools",
+              canInstall: true,
+              licenseAcceptanceRequired: true,
+            },
+            {
+              name: "optional-tool",
+              group: "optional",
+              status: "unavailable",
+              note: "Not built for this architecture.",
+            },
+          ],
+        },
+      });
     }
     if (pathname === "/api/state/save") {
       ({ colorTheme } = request.postDataJSON().state);
@@ -338,7 +474,9 @@ test("first-run Next setup stays offline and job settings require Save", { timeo
   await page.screenshot({ path: `${output}/setup-dark.png` });
   await page.getByRole("link", { name: "Tools on this computer" }).click();
   const inventory = page.getByRole("table", { name: "Mandatory and optional tools" });
-  const samtools = inventory.getByRole("row").filter({ has: page.getByRole("rowheader", { name: "samtools · Mandatory", exact: true }) });
+  const samtools = inventory
+    .getByRole("row")
+    .filter({ has: page.getByRole("rowheader", { name: "samtools · Mandatory", exact: true }) });
   assert.match(await samtools.innerText(), /Installed.*1\.21/s);
   await samtools.getByText("1.21", { exact: true }).click();
   await samtools.getByText("~/bin/samtools", { exact: true }).waitFor();
@@ -420,8 +558,10 @@ test("first-run Next setup stays offline and job settings require Save", { timeo
   const system = theme.getByRole("radio", { name: "System" });
   await system.focus();
   await system.press("ArrowRight");
-  const savedTheme = page.waitForResponse((response) =>
-    response.url().endsWith("/api/state/save") && response.request().postDataJSON().state.colorTheme === "dark");
+  const savedTheme = page.waitForResponse(
+    (response) =>
+      response.url().endsWith("/api/state/save") && response.request().postDataJSON().state.colorTheme === "dark"
+  );
   await theme.getByRole("radio", { name: "Light" }).press("ArrowRight");
   await page.screenshot({ path: `${output}/settings-dark.png` });
   // #2009 review: the desktop origin changes every launch, so the theme must come back from the host.

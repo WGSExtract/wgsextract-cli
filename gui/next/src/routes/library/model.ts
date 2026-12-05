@@ -18,14 +18,17 @@ export function toolFileHref(slug: string, person: Person, candidates: GenomeFil
 export const jobFor = (file: GenomeFile, jobs: ReadonlyMap<string, Job>) =>
   file.job && file.person_sources_complete !== false ? jobs.get(file.job) : undefined;
 
-export const genomeGroups = (files: GenomeFile[]) => readGroups(files, (file) =>
-  file.tag === "FASTQ" && file.path ? parentPath(file.path) : undefined);
+export const genomeGroups = (files: GenomeFile[]) =>
+  readGroups(files, (file) => (file.tag === "FASTQ" && file.path ? parentPath(file.path) : undefined));
 
 export function referenceIssue(file: GenomeFile) {
   switch (file.readiness?.catalog_reference) {
-    case "missing": return text.notInstalled;
-    case "unindexed": return text.referenceUnindexed;
-    case "incomplete": return text.referenceIncomplete;
+    case "missing":
+      return text.notInstalled;
+    case "unindexed":
+      return text.referenceUnindexed;
+    case "incomplete":
+      return text.referenceIncomplete;
   }
 }
 
@@ -50,7 +53,7 @@ export function fileIssue(file: GenomeFile) {
 }
 
 export function copyIds(files: GenomeFile[]) {
-  return new Set(files.flatMap((file) => file.compressed_copy_id ? [file.compressed_copy_id] : []));
+  return new Set(files.flatMap((file) => (file.compressed_copy_id ? [file.compressed_copy_id] : [])));
 }
 
 export function buildName(build: string | null | undefined) {
@@ -84,17 +87,26 @@ export function relativeFolder(path: string | undefined) {
 }
 
 export function sourceFolder(file: GenomeFile) {
-  return relativeFolder(file.selection && parentPath(file.selection.path))
-    || relativeFolder(file.folder) || (file.location ? volumeName(parentPath(file.location)) : "");
+  return (
+    relativeFolder(file.selection && parentPath(file.selection.path)) ||
+    relativeFolder(file.folder) ||
+    (file.location ? volumeName(parentPath(file.location)) : "")
+  );
 }
 
 export function fileKind(kind: string) {
-  return ["BAM", "CRAM"].includes(kind) ? text.alignmentSource
-    : kind === "RAW" ? text.chipSource : kind === "FASTQ" ? text.readsSource : text.callsSource;
+  return ["BAM", "CRAM"].includes(kind)
+    ? text.alignmentSource
+    : kind === "RAW"
+      ? text.chipSource
+      : kind === "FASTQ"
+        ? text.readsSource
+        : text.callsSource;
 }
 
 export function fileDepth(file: GenomeFile | undefined) {
-  return file?.depth == null ? undefined
+  return file?.depth == null
+    ? undefined
     : `${file.depth_estimated ? "≈ " : ""}${new Intl.NumberFormat(undefined, { maximumFractionDigits: 1 }).format(file.depth)}×`;
 }
 
@@ -109,6 +121,7 @@ export function lineageEvidence(metrics: Record<string, unknown> | undefined, sc
 
 export function derivedFiles(person: Person, inventory: GenomeFile[]) {
   const own = new Set(person.files.map(({ id }) => id));
-  return inventory.filter((file) => file.person_sources_complete && file.source_ids?.length
-    && file.source_ids.every((id) => own.has(id)));
+  return inventory.filter(
+    (file) => file.person_sources_complete && file.source_ids?.length && file.source_ids.every((id) => own.has(id))
+  );
 }

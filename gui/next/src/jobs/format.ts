@@ -18,7 +18,8 @@ export function elapsed(started: string | undefined, end: string | number) {
   const start = started ? Date.parse(started) : NaN;
   const stop = typeof end === "number" ? end : Date.parse(end);
   return Number.isFinite(start) && Number.isFinite(stop) && stop >= start
-    ? duration(Math.floor((stop - start) / 1000)) : undefined;
+    ? duration(Math.floor((stop - start) / 1000))
+    : undefined;
 }
 
 export function bytes(value: number) {
@@ -29,7 +30,10 @@ export function bytes(value: number) {
 
 function unitValue(value: number, unit: string) {
   return new Intl.NumberFormat(undefined, {
-    style: "unit", unit, unitDisplay: unit === "byte" ? "long" : "short", maximumFractionDigits: 1,
+    style: "unit",
+    unit,
+    unitDisplay: unit === "byte" ? "long" : "short",
+    maximumFractionDigits: 1,
   }).format(value);
 }
 

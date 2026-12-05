@@ -31,7 +31,8 @@ export const batchText = {
   skipped: (count: number) => `Skipped · ${count} with current results`,
   runAgain: "Run again anyway",
   viewResult: "View result",
-  download: (parts: string) => `Allow this batch to download public reference data only: ${parts}. No sample data is sent.`,
+  download: (parts: string) =>
+    `Allow this batch to download public reference data only: ${parts}. No sample data is sent.`,
   downloadPart: (files: string, origins: string) => `${files} from ${origins}`,
   missingData: "Required public reference data could not be approved. Review Reference data and Network settings.",
   offlineData: (description: string) => `Network settings block this public download: ${description}.`,
@@ -51,7 +52,8 @@ export const batchText = {
   stopping: "Cancelling remaining work…",
   cancelled: "Cancelled",
   cancelFailed: "Couldn’t confirm all stops. Check Jobs before starting another batch.",
-  batchUnavailable: "This CLI does not support queuing these analyses together. Update the CLI before starting the batch.",
+  batchUnavailable:
+    "This CLI does not support queuing these analyses together. Update the CLI before starting the batch.",
   sizeUnknown: "size unknown",
   unknownSizeCount: (count: number) => `size unknown for ${count}`,
   atLeast: (time: string) => `At least ${time}`,

@@ -41,7 +41,9 @@
       else report = await readArtifact<Report>(id, kind, query, scope.signal);
     } catch (e) {
       if (!scope.signal.aborted) error = e instanceof ApiError ? e.message : "Could not read the saved artifact.";
-    } finally { loading = false; }
+    } finally {
+      loading = false;
+    }
   }
 
   function search(event: SubmitEvent) {
@@ -80,10 +82,12 @@
   <h3>{kind === "variants" ? "Search saved variants" : "Read saved report"}</h3>
   {#if kind === "variants"}
     <form class="filters" onsubmit={search}>
-      <label>Filter by <select class="tool-input" bind:value={filter} disabled={loading}>
-        <option value="gene">Gene</option><option value="rsid">rsID</option><option value="region">Region</option>
-        <option value="clinvar">ClinVar significance</option>
-      </select></label>
+      <label>
+        Filter by <select class="tool-input" bind:value={filter} disabled={loading}>
+          <option value="gene">Gene</option><option value="rsid">rsID</option><option value="region">Region</option>
+          <option value="clinvar">ClinVar significance</option>
+        </select>
+      </label>
       <label>Search value <input class="tool-input" bind:value={term} disabled={loading} /></label>
       <button class="ui-button" type="submit" disabled={loading}><Search size={16} aria-hidden="true" /> Search</button>
     </form>
@@ -96,16 +100,29 @@
       <!-- svelte-ignore a11y_no_noninteractive_tabindex (the wide table needs keyboard scrolling) -->
       <div class="sheet table-scroll" tabindex="0" role="region" aria-label="Variant rows">
         <table class="data-table">
-          <thead><tr>{#each columns as key (key)}<th scope="col">{humanKey(key)}</th>{/each}</tr></thead>
-          <tbody>{#each variants.rows as row, index (index)}
-            <tr>{#each columns as key (key)}<td>{formatValue(row[key])}</td>{/each}</tr>
-          {/each}</tbody>
+          <thead>
+            <tr>
+              {#each columns as key (key)}<th scope="col">{humanKey(key)}</th>{/each}
+            </tr>
+          </thead>
+          <tbody>
+            {#each variants.rows as row, index (index)}
+              <tr>
+                {#each columns as key (key)}<td>{formatValue(row[key])}</td>{/each}
+              </tr>
+            {/each}
+          </tbody>
         </table>
       </div>
     {:else}<p>No variants match these filters.</p>{/if}
     <div class="reader-actions">
       {#if variants.next_cursor}
-        <button class="ui-button" type="button" disabled={loading} onclick={() => variants?.next_cursor && next(variants.next_cursor)}>
+        <button
+          class="ui-button"
+          type="button"
+          disabled={loading}
+          onclick={() => variants?.next_cursor && next(variants.next_cursor)}
+        >
           Next page <ArrowRight size={16} aria-hidden="true" />
         </button>
       {/if}
@@ -115,7 +132,13 @@
     {#if report.sections && Object.keys(report.sections).length}
       <div class="sheet sections">
         {#each Object.entries(report.sections) as [key, value] (key)}
-          <button type="button" class="section" disabled={loading} aria-pressed={selected === key} onclick={() => openSection(key)}>
+          <button
+            type="button"
+            class="section"
+            disabled={loading}
+            aria-pressed={selected === key}
+            onclick={() => openSection(key)}
+          >
             <span><strong>{humanKey(key)}</strong><small>{formatValue(value.summary)}</small></span>
             <span>{typeof value.status === "string" ? humanKey(value.status) : "Unknown"}</span>
           </button>
@@ -132,9 +155,12 @@
         {/each}
       {/each}
       {#each Object.entries(section).filter(([key]) => !separateKeys.includes(key)) as [key, value] (key)}
-        <div class="finding"><strong>{humanKey(key)}</strong>
+        <div class="finding">
+          <strong>{humanKey(key)}</strong>
           {#if Array.isArray(value)}
-            {#if value.length}<ul>{#each value as item, index (index)}<li>{formatValue(item)}</li>{/each}</ul>
+            {#if value.length}<ul>
+                {#each value as item, index (index)}<li>{formatValue(item)}</li>{/each}
+              </ul>
             {:else}<p>None reported.</p>{/if}
           {:else}<p>{formatValue(value)}</p>{/if}
         </div>
@@ -144,18 +170,69 @@
 </section>
 
 <style>
-  .reader { margin-top: 16px; border-top: 1px solid var(--c-border); padding-top: 12px; }
-  h3 { margin: 0 0 10px; }
-  .filters { display: flex; align-items: end; gap: 8px; flex-wrap: wrap; margin-bottom: 12px; }
-  .filters label { display: grid; gap: 3px; font-size: 13px; }
-  .reader-actions { margin-top: 8px; }
-  th, td { white-space: nowrap; }
-  .section { display: flex; justify-content: space-between; gap: 12px; width: 100%; padding: 9px 12px; border: 0; background: transparent; color: var(--c-text); text-align: start; overflow-wrap: anywhere; }
-  .section + .section, .finding + .finding { border-top: 1px solid var(--c-border); }
-  .section:hover { background: var(--c-surface-2); }
-  .section[aria-pressed="true"] { background: var(--c-primary-soft); color: var(--c-primary-soft-text); }
-  .section:focus-visible { outline-offset: -2px; }
-  .section small { display: block; color: var(--c-text-2); }
-  .finding { padding: 8px 0; overflow-wrap: anywhere; }
-  .finding p, .finding ul { margin: 3px 0; }
+  .reader {
+    margin-top: 16px;
+    border-top: 1px solid var(--c-border);
+    padding-top: 12px;
+  }
+  h3 {
+    margin: 0 0 10px;
+  }
+  .filters {
+    display: flex;
+    align-items: end;
+    gap: 8px;
+    flex-wrap: wrap;
+    margin-bottom: 12px;
+  }
+  .filters label {
+    display: grid;
+    gap: 3px;
+    font-size: 13px;
+  }
+  .reader-actions {
+    margin-top: 8px;
+  }
+  th,
+  td {
+    white-space: nowrap;
+  }
+  .section {
+    display: flex;
+    justify-content: space-between;
+    gap: 12px;
+    width: 100%;
+    padding: 9px 12px;
+    border: 0;
+    background: transparent;
+    color: var(--c-text);
+    text-align: start;
+    overflow-wrap: anywhere;
+  }
+  .section + .section,
+  .finding + .finding {
+    border-top: 1px solid var(--c-border);
+  }
+  .section:hover {
+    background: var(--c-surface-2);
+  }
+  .section[aria-pressed="true"] {
+    background: var(--c-primary-soft);
+    color: var(--c-primary-soft-text);
+  }
+  .section:focus-visible {
+    outline-offset: -2px;
+  }
+  .section small {
+    display: block;
+    color: var(--c-text-2);
+  }
+  .finding {
+    padding: 8px 0;
+    overflow-wrap: anywhere;
+  }
+  .finding p,
+  .finding ul {
+    margin: 3px 0;
+  }
 </style>

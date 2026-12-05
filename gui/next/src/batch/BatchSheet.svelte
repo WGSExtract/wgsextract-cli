@@ -11,7 +11,10 @@
   const quick = $derived(eligibleItems(plan));
   const decisions = $derived(plan.items.filter(({ eligibility }) => eligibility.kind === "decision"));
   const redundant = $derived(plan.items.filter(({ eligibility }) => eligibility.kind === "redundant"));
-  onMount(() => { dialog.showModal(); cancel.focus(); });
+  onMount(() => {
+    dialog.showModal();
+    cancel.focus();
+  });
 
   function cancelSheet(event: Event) {
     // Native dismissal restores focus before its deferred close event.
@@ -20,7 +23,13 @@
   }
 </script>
 
-<dialog class="library-dialog batch-sheet" bind:this={dialog} oncancel={cancelSheet} aria-labelledby="batch-title" aria-describedby="batch-explanation">
+<dialog
+  class="library-dialog batch-sheet"
+  bind:this={dialog}
+  oncancel={cancelSheet}
+  aria-labelledby="batch-title"
+  aria-describedby="batch-explanation"
+>
   <header><h2 id="batch-title">{plan.title}</h2></header>
   <div class="library-dialog-body">
     <p id="batch-explanation">{plan.explanation}</p>
@@ -30,7 +39,8 @@
           <strong>{group.name}</strong>
           <ul>
             {#each group.items as item (item.id)}
-              <li><span class="filename">{item.label}</span>
+              <li>
+                <span class="filename">{item.label}</span>
                 <span>{item.eligibility.kind === "eligible" ? item.eligibility.creates : item.eligibility.reason}</span>
                 {#if item.warning}<span>{item.warning}</span>{/if}
                 {#if item.savedHref}<a href={item.savedHref} onclick={close}>{t.viewResult}</a>{/if}
@@ -57,7 +67,10 @@
     {#if plan.estimates?.length}
       <dl class="estimates">
         {#each plan.estimates as estimate (estimate.label)}
-          <div><dt>{estimate.label}</dt><dd>{estimate.value}</dd></div>
+          <div>
+            <dt>{estimate.label}</dt>
+            <dd>{estimate.value}</dd>
+          </div>
         {/each}
       </dl>
     {/if}
@@ -68,23 +81,74 @@
   </div>
   <footer>
     <button class="ui-button" type="button" bind:this={cancel} onclick={close}>{text.cancel}</button>
-    <button class="ui-button" data-kind="primary" type="button" disabled={!quick.length || (!!plan.consent && !consent)}
-      onclick={() => { submit(consent); close(); }}>Start {quick.length} {quick.length === 1 ? "job" : "jobs"}</button>
+    <button
+      class="ui-button"
+      data-kind="primary"
+      type="button"
+      disabled={!quick.length || (!!plan.consent && !consent)}
+      onclick={() => {
+        submit(consent);
+        close();
+      }}
+    >
+      Start {quick.length}
+      {quick.length === 1 ? "job" : "jobs"}
+    </button>
   </footer>
 </dialog>
 
 <style>
-  .batch-sheet { max-block-size: min(80dvh, 640px); }
-  .library-dialog-body { max-block-size: min(55dvh, 440px); overflow-y: auto; }
-  .batch-group { border-block-start: 1px solid var(--c-border); padding-block-start: 8px; }
-  details > .batch-group { margin-block-start: 8px; }
-  ul { list-style: none; margin: 4px 0 0; padding: 0; }
-  li { display: grid; gap: 2px; padding-block: 4px; overflow-wrap: anywhere; }
-  li span + span { color: var(--c-text-2); }
-  summary { cursor: pointer; }
-  .estimates { display: grid; gap: 4px; margin: 0; border-block-start: 1px solid var(--c-border); padding-block-start: 8px; }
-  .estimates div { display: flex; flex-wrap: wrap; column-gap: 12px; }
-  .estimates dt { margin-inline-end: auto; }
-  .estimates dd { margin: 0; }
-  .library-dialog-body .batch-consent { display: flex; align-items: flex-start; }
+  .batch-sheet {
+    max-block-size: min(80dvh, 640px);
+  }
+  .library-dialog-body {
+    max-block-size: min(55dvh, 440px);
+    overflow-y: auto;
+  }
+  .batch-group {
+    border-block-start: 1px solid var(--c-border);
+    padding-block-start: 8px;
+  }
+  details > .batch-group {
+    margin-block-start: 8px;
+  }
+  ul {
+    list-style: none;
+    margin: 4px 0 0;
+    padding: 0;
+  }
+  li {
+    display: grid;
+    gap: 2px;
+    padding-block: 4px;
+    overflow-wrap: anywhere;
+  }
+  li span + span {
+    color: var(--c-text-2);
+  }
+  summary {
+    cursor: pointer;
+  }
+  .estimates {
+    display: grid;
+    gap: 4px;
+    margin: 0;
+    border-block-start: 1px solid var(--c-border);
+    padding-block-start: 8px;
+  }
+  .estimates div {
+    display: flex;
+    flex-wrap: wrap;
+    column-gap: 12px;
+  }
+  .estimates dt {
+    margin-inline-end: auto;
+  }
+  .estimates dd {
+    margin: 0;
+  }
+  .library-dialog-body .batch-consent {
+    display: flex;
+    align-items: flex-start;
+  }
 </style>

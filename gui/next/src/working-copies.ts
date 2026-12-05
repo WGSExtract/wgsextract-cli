@@ -9,7 +9,10 @@ export function copyInventory(response: { idle_hours: number; copies: CopyRespon
   return {
     idleHours: response.idle_hours,
     copies: response.copies.map(({ id, source, bytes, last_used, in_use }) => ({
-      id, bytes, last_used, in_use,
+      id,
+      bytes,
+      last_used,
+      in_use,
       name: source.split(/[\\/]/).at(-1) ?? "",
     })),
   };

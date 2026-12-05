@@ -11,7 +11,7 @@
 
   async function load() {
     request?.abort();
-    const active = request = new AbortController();
+    const active = (request = new AbortController());
     logState = "loading";
     try {
       const value = await api.log(id, active.signal);
@@ -23,18 +23,24 @@
       if (!active.signal.aborted) logState = "error";
     }
   }
-  onMount(() => { if (initiallyOpen) disclosure.open = true; });
+  onMount(() => {
+    if (initiallyOpen) disclosure.open = true;
+  });
   onDestroy(() => request?.abort());
 </script>
 
-<details class="job-log" bind:this={disclosure} ontoggle={(event) => {
-  if (event.currentTarget.open) {
-    if (logState !== "loading" && (!initiallyOpen || logState === "idle")) void load();
-  } else {
-    request?.abort();
-    if (logState === "loading") logState = "idle";
-  }
-}}>
+<details
+  class="job-log"
+  bind:this={disclosure}
+  ontoggle={(event) => {
+    if (event.currentTarget.open) {
+      if (logState !== "loading" && (!initiallyOpen || logState === "idle")) void load();
+    } else {
+      request?.abort();
+      if (logState === "loading") logState = "idle";
+    }
+  }}
+>
   <summary>{text.log}</summary>
   {#if logState === "loading"}<p role="status">{text.loadLog}</p>
   {:else if logState === "error"}<p role="alert">{text.logFailed}</p>

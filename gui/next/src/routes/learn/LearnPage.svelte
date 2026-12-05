@@ -16,8 +16,17 @@
   import "./learn.css";
   import "./diagrams.css";
 
-  let { page, anchor, restoreScroll, scroller, backLink }: {
-    page: string; anchor?: string; restoreScroll: boolean; scroller: () => HTMLElement;
+  let {
+    page,
+    anchor,
+    restoreScroll,
+    scroller,
+    backLink,
+  }: {
+    page: string;
+    anchor?: string;
+    restoreScroll: boolean;
+    scroller: () => HTMLElement;
     backLink: () => HTMLAnchorElement | undefined;
   } = $props();
   const bodies = import.meta.glob<Component>("./content/lessons/*.svelte", { import: "default", eager: true });
@@ -38,7 +47,13 @@
 
   type Visit = { hash: string; id: string; openExamples?: readonly string[] };
   type ReadingPosition = {
-    hash: string; href: string; entryId?: string; linkIndex: number; top?: number; glossaryQuery: string; fromShell?: boolean;
+    hash: string;
+    href: string;
+    entryId?: string;
+    linkIndex: number;
+    top?: number;
+    glossaryQuery: string;
+    fromShell?: boolean;
   };
 
   $effect.pre(() => {
@@ -47,20 +62,28 @@
     const hash = location.hash;
     const entry: { learnVisit?: Visit; learnPosition?: ReadingPosition } | null = history.state;
     const { learnVisit: knownVisit, learnPosition: savedPosition, ...otherState } = entry ?? {};
-    const visit = knownVisit?.hash === hash ? knownVisit : {
-      hash, id: crypto.getRandomValues(new Uint32Array(2)).join("-"),
-      openExamples: previousPage === page ? untrack(() => openExamples) : [],
-    };
+    const visit =
+      knownVisit?.hash === hash
+        ? knownVisit
+        : {
+            hash,
+            id: crypto.getRandomValues(new Uint32Array(2)).join("-"),
+            openExamples: previousPage === page ? untrack(() => openExamples) : [],
+          };
     const restoring = restoreScroll;
     const position = restoring && savedPosition?.hash === hash ? savedPosition : undefined;
     // Keep the link and search for future traversals, but use the departure offset only once.
     if (visit !== knownVisit || (savedPosition && (!position || position.top !== undefined))) {
-      history.replaceState({
-        ...otherState, learnVisit: visit,
-        ...(position && { learnPosition: { ...position, top: undefined } }),
-      }, "");
+      history.replaceState(
+        {
+          ...otherState,
+          learnVisit: visit,
+          ...(position && { learnPosition: { ...position, top: undefined } }),
+        },
+        ""
+      );
     }
-    const lastTop = restoring ? untrack(() => scrollPositions.get(visit.id)) ?? position?.top : undefined;
+    const lastTop = restoring ? (untrack(() => scrollPositions.get(visit.id)) ?? position?.top) : undefined;
     glossaryQuery = position?.glossaryQuery ?? "";
     // Let the article render its saved height before restoring focus and scroll.
     openExamples = visit.openExamples ?? [];
@@ -99,9 +122,11 @@
   }
 
   function target(id?: string) {
-    return (id && root.querySelector<HTMLElement>(`#${CSS.escape(id)}`))
-      || (page === "glossary" && root.querySelector<HTMLElement>("#learn-glossary"))
-      || root.querySelector<HTMLElement>("h1");
+    return (
+      (id && root.querySelector<HTMLElement>(`#${CSS.escape(id)}`)) ||
+      (page === "glossary" && root.querySelector<HTMLElement>("#learn-glossary")) ||
+      root.querySelector<HTMLElement>("h1")
+    );
   }
 
   function focusTarget(id: string | undefined, scroll = true) {
@@ -114,8 +139,9 @@
 
   function linksTo(href: string, entryId?: string) {
     const scope = entryId ? root.querySelector(`#${CSS.escape(entryId)}`) : root;
-    return Array.from(scope?.querySelectorAll<HTMLAnchorElement>("a[href]") ?? [])
-      .filter((link) => link.getAttribute("href") === href);
+    return Array.from(scope?.querySelectorAll<HTMLAnchorElement>("a[href]") ?? []).filter(
+      (link) => link.getAttribute("href") === href
+    );
   }
 
   function updateGlossaryQuery(query: string) {
@@ -136,7 +162,8 @@
   }
 
   function handleLink(event: MouseEvent) {
-    if (event.defaultPrevented || event.button || event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
+    if (event.defaultPrevented || event.button || event.altKey || event.ctrlKey || event.metaKey || event.shiftKey)
+      return;
     const link = event.target instanceof Element ? event.target.closest("a") : null;
     const href = link?.getAttribute("href");
     if (!link || !href?.startsWith("#")) return;
@@ -149,7 +176,13 @@
       const top = scroller().scrollTop;
       const entryId = link.closest("article[id]")?.id;
       const position: ReadingPosition = {
-        hash: location.hash, href, entryId, linkIndex: linksTo(href, entryId).indexOf(link), top, glossaryQuery, fromShell,
+        hash: location.hash,
+        href,
+        entryId,
+        linkIndex: linksTo(href, entryId).indexOf(link),
+        top,
+        glossaryQuery,
+        fromShell,
       };
       const visit: Visit | undefined = history.state?.learnVisit;
       if (visit) scrollPositions.set(visit.id, top);
@@ -163,18 +196,27 @@
 <div class="learn" bind:this={root}>
   {#if page === "index" || page === "glossary"}
     <Index />
-    <Glossary anchor={page === "glossary" ? anchor : undefined} showReturn={page === "glossary"}
-      bind:query={() => glossaryQuery, updateGlossaryQuery} />
+    <Glossary
+      anchor={page === "glossary" ? anchor : undefined}
+      showReturn={page === "glossary"}
+      bind:query={() => glossaryQuery, updateGlossaryQuery}
+    />
     <nav class="v2-lesson__nav" aria-label={text.lessonNav}>
       <a class="v2-link" href="#library" rel="prev"><ChevronLeft size={14} aria-hidden="true" />Back to your library</a>
-      <a class="v2-link" href={learnHref("dna")} rel="next">Start: DNA &amp; genomes<ChevronRight size={14} aria-hidden="true" /></a>
+      <a class="v2-link" href={learnHref("dna")} rel="next">
+        Start: DNA &amp; genomes<ChevronRight size={14} aria-hidden="true" />
+      </a>
     </nav>
   {:else if lesson && Body}
     <article class="learn-article">
       <header class="v2-head">
         <div class="v2-head__text">
           <h1 tabindex="-1">{lesson.title}</h1>
-          <p class="v2-head__sub">{#each lesson.intro as part (part)}{#if typeof part === "string"}{part}{:else}<TermLink term={part[0]}>{part[1]}</TermLink>{/if}{/each}</p>
+          <p class="v2-head__sub">
+            {#each lesson.intro as part (part)}{#if typeof part === "string"}{part}{:else}<TermLink term={part[0]}>
+                  {part[1]}
+                </TermLink>{/if}{/each}
+          </p>
         </div>
         <p class="learn-example-note v2-small v2-muted">{text.exampleNote}</p>
       </header>

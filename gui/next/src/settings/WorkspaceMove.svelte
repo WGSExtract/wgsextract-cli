@@ -2,9 +2,22 @@
   import { diskSize } from "../library.ts";
   import { DesktopResponseError, moveWorkspace, pickFolder } from "./api.ts";
   import { settingsText as t } from "./strings.ts";
-  let { workspace, workspaceLabel = workspace, freeBytes, revision, label = t.move, disabled = false, onPending }: {
-    workspace: string; workspaceLabel?: string; freeBytes?: number; revision?: string;
-    label?: string; disabled?: boolean; onPending?: (pending: boolean) => void;
+  let {
+    workspace,
+    workspaceLabel = workspace,
+    freeBytes,
+    revision,
+    label = t.move,
+    disabled = false,
+    onPending,
+  }: {
+    workspace: string;
+    workspaceLabel?: string;
+    freeBytes?: number;
+    revision?: string;
+    label?: string;
+    disabled?: boolean;
+    onPending?: (pending: boolean) => void;
   } = $props();
   let picking = $state(false);
   let destination = $state<string>();
@@ -19,11 +32,17 @@
       const saved = sessionStorage.getItem(noticeKey);
       if (saved === "") sessionStorage.removeItem(noticeKey);
       return saved ?? undefined;
-    } catch { return undefined; }
+    } catch {
+      return undefined;
+    }
   }
 
   function dismissNotice() {
-    try { sessionStorage.removeItem(noticeKey); } catch { /* Storage can be disabled. */ }
+    try {
+      sessionStorage.removeItem(noticeKey);
+    } catch {
+      /* Storage can be disabled. */
+    }
     notice = undefined;
   }
 
@@ -35,8 +54,11 @@
       destination = await pickFolder(t.movePicker, workspace);
       if (destination === workspace) destination = undefined;
       onPending?.(!!destination);
-    } catch { error = t.pickError; }
-    finally { picking = false; }
+    } catch {
+      error = t.pickError;
+    } finally {
+      picking = false;
+    }
   }
 
   async function move() {
@@ -45,9 +67,12 @@
     error = "";
     percent = 0;
     try {
-      const result = await moveWorkspace(destination, revision, (value) => { percent = value; });
-      try { sessionStorage.setItem(noticeKey, result.remainingSource ?? ""); }
-      catch {
+      const result = await moveWorkspace(destination, revision, (value) => {
+        percent = value;
+      });
+      try {
+        sessionStorage.setItem(noticeKey, result.remainingSource ?? "");
+      } catch {
         if (result.remainingSource) {
           notice = result.remainingSource;
           destination = undefined;
@@ -70,7 +95,9 @@
       <code>{workspaceLabel}</code>
       <small>{freeBytes == null ? t.spaceUnknown : t.spaceFree(diskSize(freeBytes / 1e9))}</small>
     </div>
-    <button class="utility-button" type="button" disabled={picking || moving || disabled || !!notice} onclick={pick}>{label}</button>
+    <button class="utility-button" type="button" disabled={picking || moving || disabled || !!notice} onclick={pick}>
+      {label}
+    </button>
   </div>
   {#if destination}
     <div class="workspace-confirm" role="group" aria-labelledby="workspace-confirm-title">
@@ -81,8 +108,18 @@
         <p role="status">{t.moving} <progress max="100" value={percent} aria-label={t.moving}></progress></p>
       {:else}
         <div class="utility-actions">
-          <button type="button" class="primary" disabled={disabled} onclick={move}>{t.moveAction}</button>
-          <button type="button" class="utility-button" onclick={() => { destination = undefined; error = ""; onPending?.(false); }}>{t.cancel}</button>
+          <button type="button" class="primary" {disabled} onclick={move}>{t.moveAction}</button>
+          <button
+            type="button"
+            class="utility-button"
+            onclick={() => {
+              destination = undefined;
+              error = "";
+              onPending?.(false);
+            }}
+          >
+            {t.cancel}
+          </button>
         </div>
       {/if}
     </div>
@@ -90,7 +127,8 @@
   {#if error}<p role="alert">{error}</p>{/if}
   {#if notice}
     <div class="workspace-confirm">
-      <p role="status">{reloadNeeded ? t.moveRemainingBeforeReload : t.moveRemaining}
+      <p role="status">
+        {reloadNeeded ? t.moveRemainingBeforeReload : t.moveRemaining}
         <code class="workspace-destination">{notice}</code>
       </p>
       {#if reloadNeeded}

@@ -4,11 +4,27 @@
   import { localPath } from "./operations.ts";
   import SourceSummary from "./SourceSummary.svelte";
 
-  let { person, input = $bindable(), accepts, hint, label = "Made from", manualHref }: {
-    person?: Person; input: string; accepts: (path: string) => boolean; hint: string; label?: string; manualHref?: string;
+  let {
+    person,
+    input = $bindable(),
+    accepts,
+    hint,
+    label = "Made from",
+    manualHref,
+  }: {
+    person?: Person;
+    input: string;
+    accepts: (path: string) => boolean;
+    hint: string;
+    label?: string;
+    manualHref?: string;
   } = $props();
   const labelId = $props.id();
-  const candidates = $derived((person?.files ?? []).filter((file) => file.path && localPath(file.path) && file.status === "ready" && accepts(file.path)));
+  const candidates = $derived(
+    (person?.files ?? []).filter(
+      (file) => file.path && localPath(file.path) && file.status === "ready" && accepts(file.path)
+    )
+  );
   const selected = $derived(candidates.find((file) => file.path === input));
 </script>
 
@@ -22,9 +38,18 @@
           <legend class="visually-hidden">Assigned files</legend>
           {#each candidates as file (file.id)}
             <label class="guided-choice">
-              <input type="radio" name={`${labelId}-source`} value={file.path} checked={file === selected}
-                onchange={() => { if (file.path) input = file.path; }}>
-              <span class="choice-copy"><strong>{file.tag} · {file.name}</strong>{#if fileIssue(file)}<small>{fileIssue(file)}</small>{/if}</span>
+              <input
+                type="radio"
+                name={`${labelId}-source`}
+                value={file.path}
+                checked={file === selected}
+                onchange={() => {
+                  if (file.path) input = file.path;
+                }}
+              />
+              <span class="choice-copy">
+                <strong>{file.tag} · {file.name}</strong>{#if fileIssue(file)}<small>{fileIssue(file)}</small>{/if}
+              </span>
             </label>
           {/each}
         </fieldset>
@@ -35,7 +60,14 @@
 {:else}
   <div class="guided-source">
     <label for={`${labelId}-path`}>{label}</label>
-    <input id={`${labelId}-path`} type="text" bind:value={input} placeholder={hint} spellcheck="false" autocomplete="off"
-      aria-invalid={Boolean(input && (!localPath(input) || !accepts(input)))}>
+    <input
+      id={`${labelId}-path`}
+      type="text"
+      bind:value={input}
+      placeholder={hint}
+      spellcheck="false"
+      autocomplete="off"
+      aria-invalid={Boolean(input && (!localPath(input) || !accepts(input)))}
+    />
   </div>
 {/if}

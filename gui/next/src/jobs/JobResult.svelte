@@ -23,9 +23,26 @@
   import type { OpenViewer } from "../routes/access/viewer.ts";
   import { copyUsageText } from "../working-copies.ts";
 
-  let { id, api, store, people, inventory, demo, onConversionChanged, onNewExport, openViewer, workingCopyLabels }: {
-    id: string; api: JobsApi; store: JobsStore; people: Person[]; inventory: GenomeFile[]; demo: boolean;
-    onConversionChanged: (id: string) => void; onNewExport: (job: Job, source?: string, person?: Person) => void;
+  let {
+    id,
+    api,
+    store,
+    people,
+    inventory,
+    demo,
+    onConversionChanged,
+    onNewExport,
+    openViewer,
+    workingCopyLabels,
+  }: {
+    id: string;
+    api: JobsApi;
+    store: JobsStore;
+    people: Person[];
+    inventory: GenomeFile[];
+    demo: boolean;
+    onConversionChanged: (id: string) => void;
+    onNewExport: (job: Job, source?: string, person?: Person) => void;
     openViewer?: OpenViewer;
     workingCopyLabels?: Record<string, string>;
   } = $props();
@@ -36,14 +53,20 @@
   const sourceFile = $derived(inventory.find((file) => file.id === source?.id));
   const person = $derived(job ? resultPerson(job, people, inventory, source?.id) : undefined);
   const exportRun = $derived(job?.op === "microarray");
-  const newRun = $derived(exportRun ? `#dna-test${person ? `/${encodeURIComponent(person.id)}` : ""}`
-    : job && toolHref(job.op));
-  const savedReader = $derived(!__WGSE_REAL_PREVIEW__ && job?.status === "succeeded" && job.result
-    ? readerHref(job.op, job.id) : undefined);
-  const kitCount = $derived(job?.result?.outputs?.filter(({ role }) => role === "combined_kit" || role === "vendor_kit").length ?? 0);
+  const newRun = $derived(
+    exportRun ? `#dna-test${person ? `/${encodeURIComponent(person.id)}` : ""}` : job && toolHref(job.op)
+  );
+  const savedReader = $derived(
+    !__WGSE_REAL_PREVIEW__ && job?.status === "succeeded" && job.result ? readerHref(job.op, job.id) : undefined
+  );
+  const kitCount = $derived(
+    job?.result?.outputs?.filter(({ role }) => role === "combined_kit" || role === "vendor_kit").length ?? 0
+  );
   const rerunState = $derived(store.rerunState(id));
   const progress = $derived(job && store.progress(job));
-  const copySummary = $derived(workingCopyLabels && copyUsageText(workingCopyLabels, progress?.working_copy ?? job?.working_copy));
+  const copySummary = $derived(
+    workingCopyLabels && copyUsageText(workingCopyLabels, progress?.working_copy ?? job?.working_copy)
+  );
   const alternatePending = $derived(store.alternateAttempts.has(id));
   let rerunButton = $state<HTMLButtonElement>();
   let rerunError = $state("");
@@ -53,16 +76,19 @@
 
   function load(target: string, reset = true) {
     request?.abort();
-    const active = request = new AbortController();
+    const active = (request = new AbortController());
     error = undefined;
     if (reset) job = undefined;
-    void api.get(target, active.signal).then((value) => {
-      if (!active.signal.aborted) job = value;
-    }).catch((failure: unknown) => {
-      if (!active.signal.aborted) {
-        error = failure instanceof JobRequestError && failure.status === 404 ? "missing" : "other";
-      }
-    });
+    void api
+      .get(target, active.signal)
+      .then((value) => {
+        if (!active.signal.aborted) job = value;
+      })
+      .catch((failure: unknown) => {
+        if (!active.signal.aborted) {
+          error = failure instanceof JobRequestError && failure.status === 404 ? "missing" : "other";
+        }
+      });
   }
 
   $effect(() => {
@@ -77,7 +103,17 @@
   });
 
   async function reuseSource(event: MouseEvent, href: string) {
-    if (!job || !source || !exportRun || event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+    if (
+      !job ||
+      !source ||
+      !exportRun ||
+      event.button !== 0 ||
+      event.metaKey ||
+      event.ctrlKey ||
+      event.shiftKey ||
+      event.altKey
+    )
+      return;
     event.preventDefault();
     const signal = request?.signal;
     if (!signal || signal.aborted || reusePending) return;
@@ -92,7 +128,9 @@
       }
     } catch {
       if (!signal.aborted) reuseFailed = true;
-    } finally { reusePending = false; }
+    } finally {
+      reusePending = false;
+    }
   }
 
   async function rerun() {
@@ -112,8 +150,12 @@
       if (jobMayHaveStarted(failure)) reservation.markUncertain();
       const code = failure instanceof JobRequestError ? failure.code : undefined;
       recovery = recoveryLink(code);
-      rerunError = code === "path_not_allowed" ? text.pathIssue :
-        code === "job_rerun_original_tool" ? text.downloadResumeHelp : text.actionError;
+      rerunError =
+        code === "path_not_allowed"
+          ? text.pathIssue
+          : code === "job_rerun_original_tool"
+            ? text.downloadResumeHelp
+            : text.actionError;
     } finally {
       reservation.release();
       await store.refresh();
@@ -132,115 +174,149 @@
 {#if job?.op === moveOp}
   <ConvertJob {id} onSuccess={onConversionChanged} />
 {:else}
-<div class="jobs-page result-page">
-  <header class="heading">
-    <div>
-      <h1>{job ? resultTitle(job, person) : text.result}</h1>
-      {#if job}
-        {#if exportRun && job.status === "succeeded" && kitCount}
-          <p>{kitCount === 1 ? "One DNA-test file saved locally." : `${kitCount} DNA-test files saved locally.`} See below which format each file uses and where it can be used.</p>
-        {:else}
-          <p>{statusLabel[job.status]}{job.finished ? ` · ${time(job.finished, true)}` : ""}</p>
-        {/if}
-      {/if}
-    </div>
-  </header>
-  {#if error === "missing"}
-    <StateEmpty title={text.resultMissing}>
-      {#snippet actions()}<a class="job-button" href="#jobs">Open Jobs</a>{/snippet}
-    </StateEmpty>
-  {:else if error}
-    <StateNotice kind="failed" title={text.resultError} announce="status">
-      {#snippet actions()}<button type="button" class="job-button" onclick={() => load(id)}>{text.retry}</button>{/snippet}
-    </StateNotice>
-  {:else if !job}
-    <StateLoading label="Loading result…" />
-  {:else}
-    {#if active(job)}
-      <StateNotice kind="info" title="Results appear here when the job finishes." />
-    {:else if job.result}
-      {#if job.status === "succeeded" && job.op === "lineage/y-haplogroup" && typeof job.result.metrics?.haplogroup === "string"}
-        {@const historic = historicYResultNotice(job, person, sourceFile)}
-        <section class="job-section" aria-label="Saved Y haplogroup">
-          <h2>Saved Y haplogroup</h2>
-          {#if historic}<p>{historic}</p>{/if}
-          <YHaplogroup value={job.result.metrics.haplogroup} note={yResultForceNote(job)} metrics={job.result.metrics} mode="inline" />
-        </section>
-      {/if}
-      {#if savedReader}<p><a class="job-button" href={savedReader}>Open saved tool result</a></p>{/if}
-      <ResultFiles {job} {api} {demo} {openViewer} bind:source />
-      {#if job.result.warnings?.length}
-        <section class="job-section">
-          <h2>{text.warnings}</h2>
-          <ul class="job-sheet job-list">
-            {#each job.result.warnings as warning (warning)}
-              <li>
-                {warning.message ?? text.unknownDiagnostic}
-                {#if warning.code}<code>{warning.code}</code>{/if}
-              </li>
-            {/each}
-          </ul>
-        </section>
-      {/if}
-    {:else}
-      <p class="job-muted">{text.unavailableResult}</p>
-    {/if}
-    {#if !active(job)}<ResultOutcome {job} sourceName={source?.name} {sourceFile} />{/if}
-    <section class="job-section result-details" aria-label="Details">
-      {#if copySummary}<p>{copySummary}</p>{/if}
-      {#if active(job) && progress?.stage === "working_copy" && !progress.working_copy && workingCopyLabels}
-        <p role="status">{workingCopyLabels.copying}</p>
-      {/if}
-      {#if store.steps(job).length && !active(job)}
-        <details class="job-log">
-          <summary>Reported steps</summary>
-          <StepTimeline steps={store.steps(job)} title={resultTitle(job, person)} />
-        </details>
-      {/if}
-      {#if job.result && !active(job)}<ResultProvenance {id} {api} />{/if}
-      <JobLog {id} {api} />
-      {#if job.rerun_of}<p><a href={jobHref(job.rerun_of)}>{text.previousJob}</a></p>{/if}
-    </section>
-    {#if !active(job) && job.lane !== "download" && job.op !== verifyOp}
-      <div class="job-row result-actions">
-        {#if newRun}
-          <a class="ui-button" href={newRun} aria-disabled={reusePending || undefined} aria-busy={reusePending || undefined}
-            onclick={(event) => reuseSource(event, newRun)}>
-            {exportRun ? "Make files for another site" : "Set up a new run"}
-          </a>
-        {/if}
-        {#if !demo && job.kind !== "query" && job.op !== "ref/library-delete"}
-          <button type="button" class="ui-button" data-kind="quiet" bind:this={rerunButton} disabled={!!rerunState || alternatePending}
-            onclick={rerun}>{text.startOver}</button>
+  <div class="jobs-page result-page">
+    <header class="heading">
+      <div>
+        <h1>{job ? resultTitle(job, person) : text.result}</h1>
+        {#if job}
+          {#if exportRun && job.status === "succeeded" && kitCount}
+            <p>
+              {kitCount === 1 ? "One DNA-test file saved locally." : `${kitCount} DNA-test files saved locally.`} See below
+              which format each file uses and where it can be used.
+            </p>
+          {:else}
+            <p>{statusLabel[job.status]}{job.finished ? ` · ${time(job.finished, true)}` : ""}</p>
+          {/if}
         {/if}
       </div>
-      {#if reuseFailed}
-        <StateNotice kind="failed" title="Couldn’t reuse the saved input." announce="alert">
-          {#snippet actions()}<a class="job-button" href="#dna-test">Choose an input</a>{/snippet}
-        </StateNotice>
+    </header>
+    {#if error === "missing"}
+      <StateEmpty title={text.resultMissing}>
+        {#snippet actions()}<a class="job-button" href="#jobs">Open Jobs</a>{/snippet}
+      </StateEmpty>
+    {:else if error}
+      <StateNotice kind="failed" title={text.resultError} announce="status">
+        {#snippet actions()}<button type="button" class="job-button" onclick={() => load(id)}>
+            {text.retry}
+          </button>{/snippet}
+      </StateNotice>
+    {:else if !job}
+      <StateLoading label="Loading result…" />
+    {:else}
+      {#if active(job)}
+        <StateNotice kind="info" title="Results appear here when the job finishes." />
+      {:else if job.result}
+        {#if job.status === "succeeded" && job.op === "lineage/y-haplogroup" && typeof job.result.metrics?.haplogroup === "string"}
+          {@const historic = historicYResultNotice(job, person, sourceFile)}
+          <section class="job-section" aria-label="Saved Y haplogroup">
+            <h2>Saved Y haplogroup</h2>
+            {#if historic}<p>{historic}</p>{/if}
+            <YHaplogroup
+              value={job.result.metrics.haplogroup}
+              note={yResultForceNote(job)}
+              metrics={job.result.metrics}
+              mode="inline"
+            />
+          </section>
+        {/if}
+        {#if savedReader}<p><a class="job-button" href={savedReader}>Open saved tool result</a></p>{/if}
+        <ResultFiles {job} {api} {demo} {openViewer} bind:source />
+        {#if job.result.warnings?.length}
+          <section class="job-section">
+            <h2>{text.warnings}</h2>
+            <ul class="job-sheet job-list">
+              {#each job.result.warnings as warning (warning)}
+                <li>
+                  {warning.message ?? text.unknownDiagnostic}
+                  {#if warning.code}<code>{warning.code}</code>{/if}
+                </li>
+              {/each}
+            </ul>
+          </section>
+        {/if}
+      {:else}
+        <p class="job-muted">{text.unavailableResult}</p>
       {/if}
-      {#if rerunState === "sending"}<p role="status">{text.rerunSending}</p>
-      {:else if rerunState === "accepted"}<p role="status">{text.rerunAccepted}</p>
-      {:else if rerunState === "uncertain"}
-        {#if store.canAllowRerun(id)}
-          <div class="job-row">
-            <button type="button" class="job-button" disabled={alternatePending} onclick={allowRerun}>{text.allowRerun}</button>
-            <span class="job-muted">{text.allowRerunHelp}</span>
-          </div>
-        {:else}<p role="status">{text.rerunWaiting}</p>{/if}
-      {:else if alternatePending}<p role="status">Check the alternate output attempt in <a href="#jobs">Jobs</a> before running again.</p>
-      {:else if rerunError}
-        <StateNotice kind="failed" title={rerunError} announce="alert">
-          {#snippet actions()}{#if recovery}<a class="job-button" href={recovery.href}>{recovery.label}</a>{/if}{/snippet}
-        </StateNotice>
+      {#if !active(job)}<ResultOutcome {job} sourceName={source?.name} {sourceFile} />{/if}
+      <section class="job-section result-details" aria-label="Details">
+        {#if copySummary}<p>{copySummary}</p>{/if}
+        {#if active(job) && progress?.stage === "working_copy" && !progress.working_copy && workingCopyLabels}
+          <p role="status">{workingCopyLabels.copying}</p>
+        {/if}
+        {#if store.steps(job).length && !active(job)}
+          <details class="job-log">
+            <summary>Reported steps</summary>
+            <StepTimeline steps={store.steps(job)} title={resultTitle(job, person)} />
+          </details>
+        {/if}
+        {#if job.result && !active(job)}<ResultProvenance {id} {api} />{/if}
+        <JobLog {id} {api} />
+        {#if job.rerun_of}<p><a href={jobHref(job.rerun_of)}>{text.previousJob}</a></p>{/if}
+      </section>
+      {#if !active(job) && job.lane !== "download" && job.op !== verifyOp}
+        <div class="job-row result-actions">
+          {#if newRun}
+            <a
+              class="ui-button"
+              href={newRun}
+              aria-disabled={reusePending || undefined}
+              aria-busy={reusePending || undefined}
+              onclick={(event) => reuseSource(event, newRun)}
+            >
+              {exportRun ? "Make files for another site" : "Set up a new run"}
+            </a>
+          {/if}
+          {#if !demo && job.kind !== "query" && job.op !== "ref/library-delete"}
+            <button
+              type="button"
+              class="ui-button"
+              data-kind="quiet"
+              bind:this={rerunButton}
+              disabled={!!rerunState || alternatePending}
+              onclick={rerun}
+            >
+              {text.startOver}
+            </button>
+          {/if}
+        </div>
+        {#if reuseFailed}
+          <StateNotice kind="failed" title="Couldn’t reuse the saved input." announce="alert">
+            {#snippet actions()}<a class="job-button" href="#dna-test">Choose an input</a>{/snippet}
+          </StateNotice>
+        {/if}
+        {#if rerunState === "sending"}<p role="status">{text.rerunSending}</p>
+        {:else if rerunState === "accepted"}<p role="status">{text.rerunAccepted}</p>
+        {:else if rerunState === "uncertain"}
+          {#if store.canAllowRerun(id)}
+            <div class="job-row">
+              <button type="button" class="job-button" disabled={alternatePending} onclick={allowRerun}>
+                {text.allowRerun}
+              </button>
+              <span class="job-muted">{text.allowRerunHelp}</span>
+            </div>
+          {:else}<p role="status">{text.rerunWaiting}</p>{/if}
+        {:else if alternatePending}<p role="status">
+            Check the alternate output attempt in <a href="#jobs">Jobs</a> before running again.
+          </p>
+        {:else if rerunError}
+          <StateNotice kind="failed" title={rerunError} announce="alert">
+            {#snippet actions()}{#if recovery}<a class="job-button" href={recovery.href}>
+                  {recovery.label}
+                </a>{/if}{/snippet}
+          </StateNotice>
+        {/if}
       {/if}
+      <footer class="job-muted result-footer"><samp>Job {job.id} · {job.op}</samp></footer>
     {/if}
-    <footer class="job-muted result-footer"><samp>Job {job.id} · {job.op}</samp></footer>
-  {/if}
-</div>
+  </div>
 {/if}
 
 <style>
-  .result-details { display: grid; gap: 8px; }
-  .result-footer { margin-block-start: 14px; }
+  .result-details {
+    display: grid;
+    gap: 8px;
+  }
+  .result-footer {
+    margin-block-start: 14px;
+  }
 </style>

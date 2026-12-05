@@ -12,6 +12,21 @@
 </span>
 
 <style>
-  .job-identity { display: grid; place-items: center; flex: none; width: 22px; color: var(--c-text-2); }
-  .job-avatar { display: grid; place-items: center; width: 22px; height: 22px; border-radius: 50%; background: var(--c-surface-3); font-size: 11px; font-weight: 650; }
+  .job-identity {
+    display: grid;
+    place-items: center;
+    flex: none;
+    width: 22px;
+    color: var(--c-text-2);
+  }
+  .job-avatar {
+    display: grid;
+    place-items: center;
+    width: 22px;
+    height: 22px;
+    border-radius: 50%;
+    background: var(--c-surface-3);
+    font-size: 11px;
+    font-weight: 650;
+  }
 </style>

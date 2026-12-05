@@ -95,7 +95,8 @@ export interface Job {
 }
 
 export type ProgressUpdate = Progress & { seq?: number };
-type StreamUpdate = { type: "progress"; progress: ProgressUpdate } | { type: "status"; status: JobStatus | "cancelling" };
+type StreamUpdate =
+  { type: "progress"; progress: ProgressUpdate } | { type: "status"; status: JobStatus | "cancelling" };
 
 export function active(job: Job) {
   return job.status === "running" || job.status === "queued";
@@ -117,7 +118,7 @@ export function groupJobs(jobs: Job[]) {
   const ordered = [...jobs].sort((a, b) => a.created.localeCompare(b.created));
   const analysis = ordered.filter((job) => job.lane !== "download");
   const downloads = ordered.filter((job) => job.lane === "download");
-  const handled = new Set(jobs.flatMap((job) => job.rerun_of ? [job.rerun_of] : []));
+  const handled = new Set(jobs.flatMap((job) => (job.rerun_of ? [job.rerun_of] : [])));
   const needsAttention = (job: Job) =>
     (job.status === "failed" || job.status === "interrupted") && !handled.has(job.id);
   return {
@@ -125,8 +126,10 @@ export function groupJobs(jobs: Job[]) {
     queued: analysis.filter((job) => job.status === "queued"),
     downloads: downloads.filter(active),
     attention: ordered.filter(needsAttention).reverse(),
-    history: ordered.filter((job) => !active(job) && !needsAttention(job))
-      .sort((a, b) => (a.finished ?? a.created).localeCompare(b.finished ?? b.created)).reverse(),
+    history: ordered
+      .filter((job) => !active(job) && !needsAttention(job))
+      .sort((a, b) => (a.finished ?? a.created).localeCompare(b.finished ?? b.created))
+      .reverse(),
   };
 }
 
@@ -167,8 +170,10 @@ export function createJobsApi(demo: boolean, getToken: () => string) {
   async function send(suffix: string, method: string, signal?: AbortSignal, lastEventId?: number) {
     const deadline = suffix.endsWith("/events") ? undefined : AbortSignal.timeout(20_000);
     const response = await fetch(`${root}${suffix}`, {
-      method, signal: signal && deadline ? AbortSignal.any([signal, deadline]) : signal ?? deadline,
-      redirect: "error", cache: "no-store",
+      method,
+      signal: signal && deadline ? AbortSignal.any([signal, deadline]) : (signal ?? deadline),
+      redirect: "error",
+      cache: "no-store",
       headers: {
         ...(!demo ? { "x-gfc-token": getToken() } : {}),
         ...(method === "POST" ? { "content-type": "application/json" } : {}),
@@ -181,13 +186,16 @@ export function createJobsApi(demo: boolean, getToken: () => string) {
   return {
     async list(signal: AbortSignal, connect: boolean): Promise<Job[]> {
       const response = await send(connect && !demo ? "?detail=1&connect=1" : "?detail=1", "GET", signal);
-      const data = await response.json() as { jobs: Job[] };
+      const data = (await response.json()) as { jobs: Job[] };
       return data.jobs;
     },
     async get(id: string, signal: AbortSignal): Promise<Job> {
       return (await send(path(id) + (demo ? "" : "?connect=1"), "GET", signal)).json();
     },
-    async outputs(id: string, signal: AbortSignal): Promise<{ files: SavedOutput[]; source?: SavedSource; folderReceipt?: string }> {
+    async outputs(
+      id: string,
+      signal: AbortSignal
+    ): Promise<{ files: SavedOutput[]; source?: SavedSource; folderReceipt?: string }> {
       return (await send(`${path(id)}/outputs`, "GET", signal)).json();
     },
     async provenance(id: string, signal: AbortSignal): Promise<JobProvenance | null> {
@@ -253,8 +261,14 @@ export function createJobsApi(demo: boolean, getToken: () => string) {
 
 async function checked(response: Response) {
   if (!response.ok) {
-    const problem = await response.json().catch(() => undefined) as { error?: Diagnostic; consent?: unknown } | undefined;
-    throw new JobRequestError(response.status, problem?.error?.code, readDownloadConsent(problem?.consent), problem?.error?.message);
+    const problem = (await response.json().catch(() => undefined)) as
+      { error?: Diagnostic; consent?: unknown } | undefined;
+    throw new JobRequestError(
+      response.status,
+      problem?.error?.code,
+      readDownloadConsent(problem?.consent),
+      problem?.error?.message
+    );
   }
   return response;
 }
@@ -276,10 +290,17 @@ export function decodeEvent(block: string): StreamUpdate | undefined {
     if (event === "progress") return { type: event, progress: { ...parsed, seq } };
     if (event === "status" && "status" in parsed) {
       switch (parsed.status) {
-        case "queued": case "running": case "cancelling":
-        case "succeeded": case "failed": case "cancelled": case "interrupted":
+        case "queued":
+        case "running":
+        case "cancelling":
+        case "succeeded":
+        case "failed":
+        case "cancelled":
+        case "interrupted":
           return { type: event, status: parsed.status };
       }
     }
-  } catch { /* An incomplete or malformed frame supplies no progress. */ }
+  } catch {
+    /* An incomplete or malformed frame supplies no progress. */
+  }
 }
