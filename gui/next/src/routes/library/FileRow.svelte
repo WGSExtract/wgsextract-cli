@@ -1,0 +1,322 @@
+<script lang="ts">
+  import { ChartNoAxesColumn, User } from "@lucide/svelte";
+  import Status from "../../components/Status.svelte";
+  import { formatPercent } from "../../coverage/model.ts";
+  import { active, type Job } from "../../jobs/api.ts";
+  import { bytes, percent } from "../../jobs/format.ts";
+  import { jobsText } from "../../jobs/text.ts";
+  import type { GenomeFile, Person } from "../../library.ts";
+  import { message } from "../../locale.ts";
+  import { text } from "../../strings.ts";
+  import ViewerButton from "../access/ViewerButton.svelte";
+  import { libraryViewerEntry, viewerFormat, type OpenViewer } from "../access/viewer.ts";
+  import TermLink from "../learn/TermLink.svelte";
+  import FileActions from "./FileActions.svelte";
+  import {
+    assignHref,
+    buildReference,
+    coverageDepth,
+    fileIssue,
+    guidedFileHref,
+    isAlignment,
+    referenceHref,
+    referenceIssue,
+    sourceFolder,
+  } from "./model.ts";
+
+  let {
+    group,
+    copy,
+    person,
+    preferred = false,
+    ancestry = false,
+    helper,
+    job,
+    fraction,
+    assign = false,
+    showCoverage,
+    openViewer,
+    review,
+    unlist,
+  }: {
+    group: { name: string; files: GenomeFile[] };
+    copy?: GenomeFile;
+    person?: Person;
+    preferred?: boolean;
+    ancestry?: boolean;
+    helper?: string;
+    job?: Job;
+    fraction?: number;
+    assign?: boolean;
+    showCoverage?: (id: string) => void;
+    openViewer?: OpenViewer;
+    review: (files: GenomeFile[]) => void;
+    unlist?: (file: GenomeFile) => void;
+  } = $props();
+
+  const file = $derived(group.files[0]);
+  const related = $derived(copy ? [...group.files, copy] : group.files);
+  const pending = $derived(related.some(({ status }) => status === "being_made"));
+  const building = $derived(pending && job && active(job));
+  const issue = $derived(related.map(fileIssue).find(Boolean));
+  const reference = $derived(related.find((candidate) => candidate.ref && referenceIssue(candidate))?.ref);
+  const assigned = $derived(assign && group.files.find((candidate) => candidate.selection));
+  const folder = $derived(sourceFolder(file));
+  const unverified = $derived(
+    (isAlignment(file) && file.readiness?.coordinate_sorted === undefined) ||
+      related.some(({ readiness }) => readiness?.variant_check_pending)
+  );
+  const status = $derived(
+    building ? "being_made" : issue ? "needs_fix" : pending || unverified || file.tag === "FASTQ" ? "neutral" : "ready"
+  );
+  const statusLabel = $derived(
+    building
+      ? text.beingMade
+      : issue
+        ? message("next.files.needsFix")
+        : pending || unverified
+          ? text.checkBeforeUse
+          : file.tag === "FASTQ"
+            ? text.rawReads
+            : text.ready
+  );
+  const reason = $derived(
+    building
+      ? job?.cancel_requested
+        ? jobsText.stopping
+        : job?.status === "queued"
+          ? text.queued
+          : fraction === undefined
+            ? undefined
+            : percent(fraction)
+      : issue !== text.needsFix
+        ? issue
+        : undefined
+  );
+  const coverage = $derived.by(() => {
+    if (!isAlignment(file) || file.status === "being_made") return "";
+    const depth = coverageDepth(file);
+    const mapped = file.coverage?.mapped_pct;
+    return [
+      depth && message("next.coverage.sourceMean", { depth }),
+      mapped !== undefined && message("next.coverage.sourceMapped", { percent: formatPercent(mapped) }),
+    ]
+      .filter(Boolean)
+      .join(" · ");
+  });
+  const metadata = $derived(
+    [
+      buildReference(file),
+      bytes(group.files.reduce((size, member) => size + member.size_gb, 0) * 1e9),
+      file.caller && message("next.files.caller", { caller: file.caller }),
+      file.kit,
+      group.files.length > 1 && message("next.files.paired"),
+      copy && copy.status === "ready" && !openViewer && text.compressedCopy,
+    ]
+      .filter(Boolean)
+      .join(" · ")
+  );
+</script>
+
+<div class="file-row">
+  <div class="file-identity">
+    <div class="file-title">
+      <span class="tag">
+        {#if file.tag === "CRAM"}<TermLink term="cram" />{:else}{file.tag === "RAW" ? "KIT" : file.tag}{/if}
+      </span>
+      <bdi class="filename">{group.name}</bdi>
+    </div>
+    {#if folder}<small class="file-folder"><bdi>{folder}</bdi></small>{/if}
+  </div>
+  <div class="file-controls">
+    <div class="file-status">
+      <Status tone={status}>{statusLabel}</Status>
+      {#if reason}<small>{reason}</small>{/if}
+      {#if building}<progress aria-label={text.progress(file.name)} max="1" value={fraction}></progress>{/if}
+    </div>
+    <div class="file-actions">
+      {#if person && ancestry && !issue && !pending}
+        <a
+          class="ui-button"
+          data-kind="primary"
+          data-size="small"
+          href={guidedFileHref("ancestry", person.id, file.id)}
+        >
+          {message(file.tag === "RAW" ? "next.files.estimateProportions" : "next.files.useForAncestry")}
+        </a>
+      {/if}
+      {#if reference}
+        <a class="ui-button" data-size="small" href={referenceHref(reference)}>{text.references}</a>
+      {/if}
+      {#if showCoverage && !coverage && isAlignment(file) && file.status !== "being_made"}
+        <button
+          type="button"
+          class="ui-button"
+          data-size="small"
+          aria-controls="person-coverage"
+          onclick={() => showCoverage?.(file.id)}
+        >
+          <ChartNoAxesColumn size={15} aria-hidden="true" />{message("next.coverage.sourceUnmeasured")}
+        </button>
+      {/if}
+      {#if openViewer && file.status !== "being_made" && viewerFormat(file.name)}
+        <ViewerButton entry={libraryViewerEntry(file, person?.name)} open={openViewer} small />
+      {/if}
+      {#if copy && copy.status !== "being_made" && openViewer}
+        <ViewerButton
+          entry={libraryViewerEntry(copy, person?.name)}
+          open={openViewer}
+          label={message("next.files.viewCompressedCopy")}
+          small
+        />
+      {/if}
+      {#if assigned && unlist}
+        <a class="ui-button" data-size="small" href={assignHref(assigned.id)}>
+          <User size={15} aria-hidden="true" />{text.choosePerson}
+        </a>
+      {/if}
+      {#if unlist}
+        <FileActions files={related} label={group.name} {review} {unlist} />
+      {/if}
+    </div>
+  </div>
+  <div class="file-details">
+    <div class="file-metadata">
+      <span>{metadata}</span>
+      {#if coverage}
+        <span class="file-metric">
+          <span aria-hidden="true"> · </span>
+          {#if showCoverage}
+            <button
+              type="button"
+              class="coverage-link"
+              aria-controls="person-coverage"
+              onclick={() => showCoverage?.(file.id)}
+            >
+              {coverage}
+            </button>
+          {:else}{coverage}{/if}
+        </span>
+      {/if}
+    </div>
+    {#if preferred || helper}
+      <p class="file-helper">{preferred ? message("next.intake.preferredSource") : helper}</p>
+    {/if}
+  </div>
+</div>
+
+<style>
+  .file-row {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) fit-content(65%);
+    align-items: start;
+    column-gap: var(--sp-3);
+    padding: var(--sp-3) var(--sp-4);
+  }
+  .file-identity,
+  .file-details {
+    min-inline-size: 0;
+    overflow-wrap: anywhere;
+  }
+  .file-details {
+    grid-column: 1 / -1;
+  }
+  .file-title,
+  .file-actions {
+    display: flex;
+    gap: var(--sp-2);
+    min-inline-size: 0;
+  }
+  .file-title {
+    align-items: baseline;
+  }
+  .file-title .tag {
+    flex: none;
+  }
+  .file-title .filename {
+    min-inline-size: 0;
+    font-size: var(--fs-sm);
+    font-weight: 550;
+  }
+  .file-folder,
+  .file-metadata,
+  .file-helper {
+    color: var(--c-text-2);
+    font-size: var(--fs-sm);
+    margin: 0;
+  }
+  .file-folder {
+    display: block;
+    margin-block-start: var(--sp-1);
+    font-size: var(--fs-xs);
+  }
+  .file-metadata {
+    margin-block-start: var(--sp-1);
+  }
+  .file-metric {
+    display: inline-block;
+  }
+  .coverage-link {
+    min-block-size: 24px;
+    border: 0;
+    padding: 0;
+    background: transparent;
+    color: var(--c-primary);
+    font: inherit;
+    text-align: start;
+    text-decoration: underline;
+    text-underline-offset: 0.18em;
+    cursor: pointer;
+  }
+  .coverage-link:hover {
+    color: var(--c-primary-hover);
+  }
+  .file-helper {
+    margin-block-start: var(--sp-1);
+  }
+  .file-controls {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: flex-end;
+    align-items: center;
+    gap: var(--sp-1) var(--sp-3);
+    min-inline-size: 0;
+  }
+  .file-status {
+    display: grid;
+    justify-items: end;
+    font-size: var(--fs-sm);
+    text-align: end;
+    overflow-wrap: anywhere;
+  }
+  .file-status small {
+    color: var(--c-text-2);
+    font-size: var(--fs-xs);
+  }
+  .file-actions {
+    align-items: center;
+    flex-wrap: wrap;
+    justify-content: flex-end;
+  }
+  .file-actions:empty {
+    display: none;
+  }
+  progress {
+    inline-size: 6rem;
+    block-size: var(--sp-1);
+    margin-block-start: var(--sp-1);
+  }
+  @media (max-width: 520px) {
+    .file-row {
+      grid-template-columns: minmax(0, 1fr);
+      row-gap: var(--sp-1);
+    }
+    .file-controls {
+      justify-content: space-between;
+    }
+    .file-status {
+      justify-items: start;
+      text-align: start;
+    }
+  }
+</style>

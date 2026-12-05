@@ -2389,8 +2389,7 @@ test("#1992: library exposes readiness and person pages show only known results"
   );
   await page.goto(`${url}/next/`);
   const source = page.getByRole("row").filter({ hasText: "fixture.cram" });
-  await source.getByText("GRCh38 · hs38", { exact: true }).waitFor();
-  await source.getByText("≈ 30×", { exact: true }).waitFor();
+  await source.getByText(/GRCh38 · hs38.*≈ 30× mean depth/).waitFor();
   await page.getByText("1 file can’t be used yet", { exact: true }).waitFor();
   await page.locator("aside").getByRole("button", { name: "Review fix" }).click();
   await page.getByRole("dialog").getByText("Needs index", { exact: true }).waitFor();
@@ -2515,6 +2514,130 @@ async function openLibraryPerson(t, { people, unassigned = [], jobs }, id) {
   await page.goto(`${url}/next/#person/${id}`);
   return page;
 }
+
+test(
+  "Next UI review: Library and person files share facts, statuses and stable actions",
+  { timeout: 45_000 },
+  async (t) => {
+    const url = await startPreview(t);
+    const page = await (await openBrowser(t)).newPage({ viewport: { width: 900, height: 900 } });
+    await page.addInitScript(() => {
+      globalThis.__GFC_API_TOKEN__ = "test-host";
+    });
+    const fixture = (id, name, kind, facts = {}) => ({
+      id,
+      name,
+      kind,
+      size_bytes: 16e6,
+      status: "ready",
+      folder: "sample/input",
+      location: `/fixture/sample/input/${name}`,
+      ...facts,
+    });
+    await page.route("**/v1/library?include_unlisted=1", (route) =>
+      route.fulfill({
+        json: {
+          version: "fixture",
+          people: [
+            {
+              id: "ada",
+              name: "Ada",
+              files: [
+                fixture("kit", "genotyping.txt", "RAW", { build: "GRCh37", kit: "Illumina GSA" }),
+                fixture("cram", "aligned.cram", "CRAM", {
+                  build: "GRCh38",
+                  ref: "hs38DH",
+                  depth: 33.6,
+                  readiness: { coordinate_sorted: true },
+                }),
+                fixture("r1", "reads_R1.fq.gz", "FASTQ"),
+                fixture("r2", "reads_R2.fq.gz", "FASTQ"),
+                fixture("calls", "calls.g.vcf.gz", "gVCF", { caller: "bcftools" }),
+                fixture("merged", "merged.vcf.gz", "VCF", { readiness: { possible_source_names: ["calls.g.vcf.gz"] } }),
+                fixture("original", "original.vcf", "VCF", { compressed_copy_id: "compressed" }),
+                fixture("compressed", "original.vcf.gz", "VCF"),
+                fixture("unverified", "unverified.bam", "BAM"),
+                fixture("pending", "making.cram", "CRAM", { job: "align", status: "being_made" }),
+              ],
+            },
+          ],
+          unassigned: [fixture("other", "other.bcf", "BCF")],
+        },
+      })
+    );
+    await page.route("**/api/next/jobs?detail=1", (route) =>
+      route.fulfill({
+        json: { jobs: [{ id: "align", op: "align", status: "queued", created: "2026-01-01T10:00:00Z" }] },
+      })
+    );
+
+    for (const [hash, role] of [
+      ["person/ada", "listitem"],
+      ["library", "row"],
+    ]) {
+      await page.goto(`${url}/next/#${hash}`);
+      const fileRow = (name) => page.getByRole(role).filter({ has: page.getByText(name, { exact: true }) });
+      for (const [name, status, facts] of [
+        ["genotyping.txt", "Ready", /GRCh37 · 16 MB · Illumina GSA/],
+        ["aligned.cram", "Ready", /GRCh38 · hs38DH · 16 MB · 33.6× mean depth/],
+        ["reads_R1/R2.fq.gz", "Raw reads", /32 MB · Paired R1\/R2/],
+        ["calls.g.vcf.gz", "Ready", /16 MB · Caller: bcftools/],
+        ["merged.vcf.gz", "Needs a fix", /16 MB/],
+        ["original.vcf", "Ready", /16 MB/],
+        ["unverified.bam", "Check before use", /16 MB/],
+        ["making.cram", "Being made", /16 MB/],
+        ...(role === "row" ? [["other.bcf", "Ready", /16 MB/]] : []),
+      ]) {
+        const row = fileRow(name);
+        await row.getByText(status, { exact: true }).waitFor();
+        await row.getByText("sample/input", { exact: true }).waitFor();
+        assert.match((await row.locator(".file-metadata").textContent()).replace(/\s+/g, " "), facts);
+        await row.getByLabel(`Actions for ${name}`, { exact: true }).waitFor();
+      }
+      assert.equal(await page.getByText("reads_R2.fq.gz", { exact: true }).count(), 0, "FASTQ mates share one row");
+      assert.equal(await page.getByText("original.vcf.gz", { exact: true }).count(), 0, "Copy stays with its source");
+      assert.equal(await page.getByText(/not sequencing reads/i).count(), 0);
+      await fileRow("original.vcf").getByRole("button", { name: "Open original.vcf.gz in genome viewer" }).waitFor();
+
+      const merged = fileRow("merged.vcf.gz");
+      await merged.getByText("Use the files it was combined from").waitFor();
+      const view = merged.getByRole("button", { name: "Open merged.vcf.gz in genome viewer" });
+      await view.scrollIntoViewIfNeeded();
+      const menu = merged.getByLabel("Actions for merged.vcf.gz", { exact: true });
+      const before = [await merged.boundingBox(), await view.boundingBox()];
+      await menu.press("Enter");
+      await merged.getByRole("button", { name: "Review fix" }).waitFor();
+      assert.deepEqual([await merged.boundingBox(), await view.boundingBox()], before);
+      await page.keyboard.press("Escape");
+      await merged.getByRole("button", { name: "Review fix" }).waitFor({ state: "hidden" });
+      assert.equal(await menu.evaluate((element) => element === document.activeElement), true);
+      await menu.click();
+      await merged.getByRole("button", { name: "Review fix" }).waitFor();
+      await merged.getByText("merged.vcf.gz", { exact: true }).click();
+      await merged.getByRole("button", { name: "Review fix" }).waitFor({ state: "hidden" });
+      await assertMainFits(page);
+
+      if (role === "listitem") {
+        const kit = fileRow("genotyping.txt").getByRole("link", { name: "Estimate proportions", exact: true });
+        await kit.focus();
+        assert.equal(await kit.getAttribute("href"), "#ancestry/ada/kit");
+        assert.equal(
+          await kit.evaluate(
+            (element) => element.ownerDocument.defaultView.getComputedStyle(element).textDecorationLine
+          ),
+          "none"
+        );
+        assert.ok((await kit.boundingBox()).height >= 24, "Primary CTA has a keyboard-focusable button-sized target");
+        assert.match(await kit.getAttribute("class"), /\bui-button\b/);
+        await fileRow("reads_R1/R2.fq.gz")
+          .getByText(/Analyses use aligned\.cram/)
+          .waitFor();
+        await fileRow("unverified.bam").getByRole("button", { name: "View coverage" }).press("Enter");
+        assert.equal(await page.getByRole("combobox", { name: "Sequencing file" }).inputValue(), "unverified");
+      }
+    }
+  }
+);
 
 test(
   "The VCF-only person explanation links directly to the lesson on missing calls",
@@ -2673,7 +2796,6 @@ test(
       },
       "alice"
     );
-    await page.getByText("This verified realignment is the suggested input", { exact: false }).waitFor();
     await page.getByText("Suggested for new analyses", { exact: true }).waitFor();
     await page.getByText("Why make a new alignment?", { exact: true }).press("Enter");
     await page.getByText(/The original remains in the Library/).waitFor();
@@ -3115,10 +3237,12 @@ test(
       .find((file) => file.tag === "BAM" && file.kind !== file.tag && file.size_gb >= 1 && file.size_gb < 1000);
     const row = page.getByRole("row").filter({ has: page.getByText(fixture.name, { exact: true }) });
     assert.equal(await row.getByText("BAM", { exact: true }).count(), 1);
-    assert.equal(
-      await row.getByRole("cell").nth(3).textContent(),
-      new Intl.NumberFormat("en", { style: "unit", unit: "gigabyte", maximumFractionDigits: 1 }).format(fixture.size_gb)
-    );
+    const size = new Intl.NumberFormat("en", {
+      style: "unit",
+      unit: "gigabyte",
+      maximumFractionDigits: 1,
+    }).format(fixture.size_gb);
+    assert.ok((await row.locator(".file-metadata").textContent()).includes(size));
 
     const progress = page.getByRole("progressbar", { name: /^Progress for / });
     const measured = 'table progress[aria-label^="Progress for "][value]';

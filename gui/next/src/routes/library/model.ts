@@ -19,6 +19,9 @@ export function toolFileHref(slug: string, person: Person, candidates: GenomeFil
 export const jobFor = (file: GenomeFile, jobs: ReadonlyMap<string, Job>) =>
   file.job && file.person_sources_complete !== false ? jobs.get(file.job) : undefined;
 
+export const isAlignment = ({ tag }: GenomeFile) => tag === "BAM" || tag === "CRAM";
+export const isVariant = ({ tag }: GenomeFile) => tag === "VCF" || tag === "gVCF" || tag === "BCF";
+
 export const genomeGroups = (files: GenomeFile[]) =>
   readGroups(files, (file) => (file.tag === "FASTQ" && file.path ? parentPath(file.path) : undefined));
 
@@ -63,6 +66,15 @@ export function fileIssue(file: GenomeFile) {
 
 export function copyIds(files: GenomeFile[]) {
   return new Set(files.flatMap((file) => (file.compressed_copy_id ? [file.compressed_copy_id] : [])));
+}
+
+export function listedFileGroups(files: GenomeFile[]) {
+  const copies = copyIds(files);
+  const byId = new Map(files.map((file) => [file.id, file]));
+  return genomeGroups(files.filter(({ id }) => !copies.has(id))).map((group) => {
+    const copyId = group.files[0].compressed_copy_id;
+    return { group, copy: copyId ? byId.get(copyId) : undefined };
+  });
 }
 
 export function buildName(build: string | null | undefined) {

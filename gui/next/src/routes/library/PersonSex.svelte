@@ -21,7 +21,7 @@
 <p>
   <strong>{message("next.ui.routes.personSex.sample-sex")}</strong>
   {fact?.value ?? "Unknown"} ({sexSource(fact)}).
-  {#if editable && choices.length}<a href={`#tools/sample-facts?${correction}`}>
+  {#if editable && choices.length}<a class="ui-button" data-size="small" href={`#tools/sample-facts?${correction}`}>
       {message("next.ui.routes.personSex.correct-sample-sex")}
     </a>{/if}
 </p>
