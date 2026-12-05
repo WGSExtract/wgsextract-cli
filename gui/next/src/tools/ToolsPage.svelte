@@ -354,7 +354,7 @@
     font-weight: 600;
     margin-bottom: 12px;
   }
-  @container main (max-width: 720px) {
+  @container main (max-width: 800px) {
     .catalog-layout {
       grid-template-columns: minmax(0, 1fr);
     }
@@ -377,6 +377,13 @@
     }
     .catalog-links {
       max-block-size: 245px;
+    }
+  }
+  @media (max-width: 800px), (pointer: coarse) {
+    li a {
+      display: flex;
+      align-items: center;
+      min-block-size: var(--touch-target);
     }
   }
 </style>

@@ -3705,6 +3705,7 @@
 "next.shell.madeFrom" = "Made from these files"
 "next.shell.makeDna" = "Make DNA-test files"
 "next.shell.maternal" = "Maternal"
+"next.shell.menu" = "Menu"
 "next.shell.name" = "Name"
 "next.shell.needsCompressedCopy" = "Needs a BGZF copy"
 "next.shell.needsFix" = "Needs attention"

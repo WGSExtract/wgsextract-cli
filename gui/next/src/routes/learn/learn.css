@@ -263,6 +263,9 @@
 }
 
 @media (pointer: coarse) {
+  .learn-search {
+    font-size: 1rem;
+  }
   .learn .v2-btn,
   .learn-search,
   .v2-lesson__nav a,

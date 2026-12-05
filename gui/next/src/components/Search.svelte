@@ -77,7 +77,11 @@
   }
 
   function shortcut(event: KeyboardEvent) {
-    if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === "k") {
+    if (
+      (event.metaKey || event.ctrlKey) &&
+      event.key.toLowerCase() === "k" &&
+      !document.querySelector("dialog[open]")
+    ) {
       event.preventDefault();
       open();
     }
@@ -102,7 +106,7 @@
   aria-keyshortcuts="Meta+K Control+K"
   onclick={open}
 >
-  <Search size={16} aria-hidden="true" />{text.search}<kbd>{mac ? "⌘K" : "Ctrl K"}</kbd>
+  <Search size={16} aria-hidden="true" /><span>{text.search}</span><kbd>{mac ? "⌘K" : "Ctrl K"}</kbd>
 </button>
 <dialog class="library-dialog search-dialog" aria-label={text.searchLabel} bind:this={dialog}>
   <div class="search-field">
@@ -215,9 +219,24 @@
   .search-empty {
     padding-inline: 14px;
   }
-  @media (max-width: 430px) {
+  @media (max-width: 800px) {
+    .search-trigger {
+      flex: none;
+      justify-content: center;
+      inline-size: var(--touch-target);
+      block-size: var(--touch-target);
+    }
+    .search-trigger span,
     kbd {
       display: none;
+    }
+    .search-dialog {
+      margin-block-start: calc(env(safe-area-inset-top) + var(--sp-3));
+    }
+    .search-results a {
+      align-items: center;
+      min-block-size: var(--touch-target);
+      overflow-wrap: anywhere;
     }
   }
 </style>

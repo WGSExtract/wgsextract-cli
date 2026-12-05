@@ -28,7 +28,7 @@
   import LibraryPage from "./routes/library/LibraryPage.svelte";
   import PersonPage from "./routes/library/PersonPage.svelte";
   import { repairKey, repairPlan, type QuickFix } from "./routes/library/repair-plan.ts";
-  import TopBar from "./components/TopBar.svelte";
+  import Shell from "./components/Shell.svelte";
   import StateLoading from "./components/StateLoading.svelte";
   import StateNotice from "./components/StateNotice.svelte";
   import { activeWork } from "./jobs/rail.ts";
@@ -664,18 +664,20 @@
   />
 {/snippet}
 
-<a
-  class="skip"
-  href="#main"
-  onclick={(event) => {
-    event.preventDefault();
-    main.focus();
-  }}
+<Shell
+  {bareSetup}
+  focusMain={() => main.focus()}
+  {back}
+  {people}
+  {unassigned}
+  canAdd={canEdit}
+  ready={loadState === "ready" && !jobs.disconnected}
+  computerLabel={remote ? text.remote : demo && !__WGSE_REAL_PREVIEW__ ? text.preview : text.local}
+  onClose={viewerEntry ? returnFromViewer : undefined}
+  bind:closeButton={viewerBack}
+  bind:parentLink
 >
-  {text.skip}
-</a>
-<div class="app" class:app-setup={bareSetup}>
-  {#if !bareSetup}
+  {#snippet navigation(compact: boolean)}
     <Sidebar
       people={orderedPeople}
       route={viewerEntry ? "viewer" : route}
@@ -696,21 +698,11 @@
       access={viewerEntry ? "viewer" : access}
       batchProgress={batch.progress}
       onSameRoute={viewerEntry ? returnFromViewer : undefined}
+      {compact}
       updateVersion={updates.visible?.availableVersion ?? undefined}
       {showAbout}
     />
-    <TopBar
-      {back}
-      {people}
-      {unassigned}
-      canAdd={canEdit}
-      ready={loadState === "ready" && !jobs.disconnected}
-      computerLabel={remote ? text.remote : demo && !__WGSE_REAL_PREVIEW__ ? text.preview : text.local}
-      onClose={viewerEntry ? returnFromViewer : undefined}
-      bind:closeButton={viewerBack}
-      bind:parentLink
-    />
-  {/if}
+  {/snippet}
   <main id="main" tabindex="-1" bind:this={main}>
     {#if viewerEntry}
       {@const file = viewerEntry.file}
@@ -989,7 +981,7 @@
         submit={batchReview.submit}
       />{/if}
   </main>
-</div>
+</Shell>
 {#if aboutOpen}<AboutDialog
     version={updates.visible?.currentVersion || desktopSettings?.appVersion}
     update={updates.visible}

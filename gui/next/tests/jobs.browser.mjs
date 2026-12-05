@@ -966,6 +966,27 @@ test(
     await card.getByText(/finch\.cram/).waitFor();
     await card.getByRole("link", { name: "View result" }).click();
     await result.getByText("Parent–child", { exact: true }).waitFor();
+
+    await page.setViewportSize({ width: 390, height: 844 });
+    const pair = result
+      .getByRole("region", { name: "Pair estimates" })
+      .getByRole("listitem")
+      .filter({ hasText: "Parent–child" });
+    await pair.getByRole("heading", { name: "Parent–child" }).waitFor();
+    for (const value of [
+      "sample-F",
+      "sample-R",
+      "0.506",
+      "IBS0",
+      "IBS2",
+      "12,000",
+      "18,000",
+      "Within expected range",
+    ]) {
+      await pair.getByText(value, { exact: true }).waitFor();
+    }
+    await page.getByRole("link", { name: "Jobs", exact: true }).waitFor();
+    await assertMainFits(page);
   }
 );
 

@@ -1,7 +1,8 @@
 <script lang="ts">
-  import { ChevronLeft } from "@lucide/svelte";
+  import { ChevronLeft, Menu } from "@lucide/svelte";
   import type { GenomeFile, Person } from "../library.ts";
   import Search from "./Search.svelte";
+  import { message } from "../locale.ts";
   import { text } from "../strings.ts";
   import Status from "./Status.svelte";
 
@@ -15,6 +16,8 @@
     onClose,
     closeButton = $bindable(),
     parentLink = $bindable(),
+    showMenu,
+    menuOpen,
   }: {
     back?: { label: string; href: string };
     people: Person[];
@@ -25,10 +28,28 @@
     onClose?: () => void;
     closeButton?: HTMLButtonElement;
     parentLink?: HTMLAnchorElement;
+    showMenu?: () => void;
+    menuOpen?: boolean;
   } = $props();
 </script>
 
 <header class="top">
+  {#if showMenu}
+    <button
+      class="menu-trigger"
+      type="button"
+      aria-label={message("next.shell.menu")}
+      aria-controls="navigation-drawer"
+      aria-expanded={menuOpen}
+      aria-haspopup="dialog"
+      onclick={(event) => {
+        event.currentTarget.focus();
+        showMenu();
+      }}
+    >
+      <Menu size={22} aria-hidden="true" />
+    </button>
+  {/if}
   {#if back}
     {#if onClose}
       <button class="top-back" type="button" bind:this={closeButton} onclick={onClose}>

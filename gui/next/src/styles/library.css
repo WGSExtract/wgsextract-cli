@@ -158,3 +158,17 @@
     flex-wrap: wrap;
   }
 }
+@media (max-width: 800px), (pointer: coarse) {
+  .file-overflow summary {
+    inline-size: var(--touch-target);
+  }
+  .file-overflow :is(summary, button) {
+    min-block-size: var(--touch-target);
+  }
+  .genome-sheet .person > a {
+    display: inline-flex;
+    align-items: center;
+    min-block-size: var(--touch-target);
+    max-inline-size: 100%;
+  }
+}

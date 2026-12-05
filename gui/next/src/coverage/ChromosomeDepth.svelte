@@ -31,7 +31,12 @@
               <span class="scale-limit">{formatDepth(ceiling)}</span>
             </div>
             <!-- svelte-ignore a11y_no_noninteractive_tabindex (Keyboard users can scroll wide chromosome plots.) -->
-            <div class="plot-scroll" role="region" aria-label={message("next.coverage.nuclear")} tabindex="0">
+            <div
+              class="plot-scroll table-scroll"
+              role="region"
+              aria-label={message("next.coverage.nuclear")}
+              tabindex="0"
+            >
               <div class="depth-plot">
                 {#if meanLine}
                   <div class="mean-line" style:--mean-fraction={meanLine}></div>
@@ -78,7 +83,13 @@
     </figure>
   {/if}
   {#snippet table()}
-    <div class="coverage-table">
+    <!-- svelte-ignore a11y_no_noninteractive_tabindex (The chromosome table can overflow at larger text sizes.) -->
+    <div
+      class="coverage-table table-scroll"
+      role="region"
+      aria-label={message("next.coverage.chromosomes")}
+      tabindex="0"
+    >
       <table>
         <caption class="visually-hidden">{message("next.coverage.chromosomes")}</caption>
         <thead>
@@ -141,9 +152,6 @@
   }
   .scale-limit {
     color: var(--c-text-2);
-  }
-  .plot-scroll {
-    overflow-x: auto;
   }
   .depth-plot {
     --track-height: 5rem;
@@ -225,6 +233,25 @@
     color: var(--v2-mt);
     font-size: 18px;
     font-weight: 650;
+  }
+  @container main (max-width: 600px) {
+    .depth-panels {
+      display: grid;
+      grid-template-columns: minmax(0, 1fr);
+      gap: var(--sp-3);
+    }
+    .mitochondrial {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: baseline;
+      gap: var(--sp-1) var(--sp-3);
+      border-inline-start: 0;
+      border-block-start: 1px solid var(--c-border);
+      padding: var(--sp-2) 0 0;
+    }
+    .mitochondrial dd {
+      margin: 0;
+    }
   }
   figcaption,
   summary {

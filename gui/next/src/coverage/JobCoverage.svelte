@@ -55,7 +55,13 @@
           <h3>{message("next.coverage.bands")}</h3>
           <p>{message("next.coverage.bandMethod")} · {gapLabel(bands.n_gaps_excluded)}</p>
           {#if bands.rows.length}
-            <div class="coverage-table">
+            <!-- svelte-ignore a11y_no_noninteractive_tabindex (Keyboard users can scroll the coverage bands.) -->
+            <div
+              class="coverage-table table-scroll"
+              role="region"
+              aria-label={message("next.coverage.bands")}
+              tabindex="0"
+            >
               <table>
                 <caption class="visually-hidden">{message("next.coverage.bands")}</caption>
                 <thead>
@@ -96,6 +102,7 @@
 <style>
   .coverage-outcome {
     display: grid;
+    grid-template-columns: minmax(0, 1fr);
     gap: 6px;
   }
   .coverage-outcome p {

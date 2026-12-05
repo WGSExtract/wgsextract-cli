@@ -1,5 +1,6 @@
 <script lang="ts">
   import { onMount } from "svelte";
+  import { MediaQuery } from "svelte/reactivity";
   import { formatNumber, message } from "../locale.ts";
   import type { Person } from "../library.ts";
   import { learnHref } from "../routes/learn/routes.ts";
@@ -10,6 +11,7 @@
   let { job, api, people }: { job: Job; api: JobsApi; people: Person[] } = $props();
   let tables = $state<{ pairs?: string; samples?: string }>();
   let loading = $state(true);
+  const compact = new MediaQuery("(max-width: 800px)");
   const samples = $derived(relatednessSamples(tables?.samples));
   const pairs = $derived(relatednessPairs(tables?.pairs, samples));
   const ids = $derived(new Set(pairs?.flatMap(({ a, b }) => [a, b])));
@@ -75,8 +77,33 @@
 {#snippet sample(id: string)}
   {@const name = subjects.get(id)?.person.name}
   <span>
-    {name ?? id}{#if name && name !== id}<small>{id}</small>{/if}
+    <bdi>{name ?? id}</bdi>{#if name && name !== id}<small><bdi>{id}</bdi></small>{/if}
   </span>
+{/snippet}
+
+{#snippet relationship(estimate: keyof typeof labels)}
+  <strong>{labels[estimate]}</strong>
+  {#if estimate === "third"}<small>{message("next.relatedness.distant")}</small>{/if}
+{/snippet}
+
+{#snippet coefficient(value?: number)}
+  {metric(value, 3)}
+  {#if value !== undefined}
+    <span class="track" aria-hidden="true">
+      <span style:width={`${Math.min(1, Math.max(0, value)) * 100}%`}></span>
+    </span>
+  {/if}
+{/snippet}
+
+{#snippet expected(pair: NonNullable<typeof pairs>[number])}
+  {metric(pair.expected, 3)}
+  {#if pair.expected !== undefined}<small class:review={pair.mismatch}>
+      {pair.mismatch
+        ? message("next.relatedness.mismatch")
+        : pair.compared
+          ? message("next.relatedness.matches")
+          : message("next.relatedness.inconclusive")}
+    </small>{/if}
 {/snippet}
 
 <section class="job-section relatedness" aria-labelledby="relatedness-title">
@@ -90,61 +117,88 @@
     <p class="job-muted">{message("next.relatedness.noPairs")}</p>
   {:else}
     {#if hasMismatch}<p class="review-note">{message("next.relatedness.mismatchNote")}</p>{/if}
-    <!-- svelte-ignore a11y_no_noninteractive_tabindex (keyboard scrolling for wide evidence tables) -->
-    <div class="sheet table-scroll" role="region" tabindex="0" aria-label={message("next.relatedness.pairs")}>
-      <table class="data-table pairs">
-        <thead>
-          <tr>
-            <th scope="col">{message("next.relatedness.pair")}</th>
-            <th scope="col">{message("next.relatedness.estimate")}</th>
-            <th scope="col">{message("next.relatedness.coefficient")}</th>
-            {#if showExpected}<th scope="col">{message("next.relatedness.expected")}</th>{/if}
-            <th scope="col" class="num">IBS0</th>
-            <th scope="col" class="num">IBS2</th>
-            <th scope="col">{message("next.relatedness.sites")}</th>
-            {#if showConcordance}<th scope="col">{message("next.relatedness.concordance")}</th>{/if}
-          </tr>
-        </thead>
-        <tbody>
-          {#each pairs as pair, index (index)}
+    {#if !compact.current}
+      <!-- svelte-ignore a11y_no_noninteractive_tabindex (keyboard scrolling for wide evidence tables) -->
+      <div class="sheet table-scroll" role="region" tabindex="0" aria-label={message("next.relatedness.pairs")}>
+        <table class="data-table pairs">
+          <thead>
             <tr>
-              <th scope="row" class="names">
+              <th scope="col">{message("next.relatedness.pair")}</th>
+              <th scope="col">{message("next.relatedness.estimate")}</th>
+              <th scope="col">{message("next.relatedness.coefficient")}</th>
+              {#if showExpected}<th scope="col">{message("next.relatedness.expected")}</th>{/if}
+              <th scope="col" class="num">IBS0</th>
+              <th scope="col" class="num">IBS2</th>
+              <th scope="col">{message("next.relatedness.sites")}</th>
+              {#if showConcordance}<th scope="col">{message("next.relatedness.concordance")}</th>{/if}
+            </tr>
+          </thead>
+          <tbody>
+            {#each pairs as pair, index (index)}
+              <tr>
+                <th scope="row" class="names">
+                  {@render sample(pair.a)}
+                  {@render sample(pair.b)}
+                </th>
+                <td>{@render relationship(pair.estimate)}</td>
+                <td class="coefficient">{@render coefficient(pair.coefficient)}</td>
+                {#if showExpected}
+                  <td>{@render expected(pair)}</td>
+                {/if}
+                <td class="num">{metric(pair.ibs0)}</td>
+                <td class="num">{metric(pair.ibs2)}</td>
+                <td class="num">{metric(pair.sites)}</td>
+                {#if showConcordance}<td class="num">{metric(pair.concordance, 3)}</td>{/if}
+              </tr>
+            {/each}
+          </tbody>
+        </table>
+      </div>
+    {:else}
+      <section aria-label={message("next.relatedness.pairs")}>
+        <ul class="pair-list" role="list">
+          {#each pairs as pair, index (index)}
+            <li class="sheet pair-card">
+              <div class="names">
                 {@render sample(pair.a)}
                 {@render sample(pair.b)}
-              </th>
-              <td>
-                <strong>{labels[pair.estimate]}</strong>
-                {#if pair.estimate === "third"}<small>{message("next.relatedness.distant")}</small>{/if}
-              </td>
-              <td class="coefficient">
-                {metric(pair.coefficient, 3)}
-                {#if pair.coefficient !== undefined}
-                  <span class="track" aria-hidden="true">
-                    <span style:width={`${Math.min(1, Math.max(0, pair.coefficient)) * 100}%`}></span>
-                  </span>
+              </div>
+              <h3 class="relationship">{@render relationship(pair.estimate)}</h3>
+              <dl class="pair-metrics">
+                <div class="pair-relatedness">
+                  <dt>{message("next.relatedness.coefficient")}</dt>
+                  <dd>{@render coefficient(pair.coefficient)}</dd>
+                </div>
+                <div>
+                  <dt>IBS0</dt>
+                  <dd>{metric(pair.ibs0)}</dd>
+                </div>
+                <div>
+                  <dt>IBS2</dt>
+                  <dd>{metric(pair.ibs2)}</dd>
+                </div>
+                <div>
+                  <dt>{message("next.relatedness.sites")}</dt>
+                  <dd>{metric(pair.sites)}</dd>
+                </div>
+                {#if pair.expected !== undefined}
+                  <div>
+                    <dt>{message("next.relatedness.expected")}</dt>
+                    <dd>{@render expected(pair)}</dd>
+                  </div>
                 {/if}
-              </td>
-              {#if showExpected}
-                <td>
-                  {metric(pair.expected, 3)}
-                  {#if pair.expected !== undefined}<small class:review={pair.mismatch}>
-                      {pair.mismatch
-                        ? message("next.relatedness.mismatch")
-                        : pair.compared
-                          ? message("next.relatedness.matches")
-                          : message("next.relatedness.inconclusive")}
-                    </small>{/if}
-                </td>
-              {/if}
-              <td class="num">{metric(pair.ibs0)}</td>
-              <td class="num">{metric(pair.ibs2)}</td>
-              <td class="num">{metric(pair.sites)}</td>
-              {#if showConcordance}<td class="num">{metric(pair.concordance, 3)}</td>{/if}
-            </tr>
+                {#if pair.concordance !== undefined}
+                  <div>
+                    <dt>{message("next.relatedness.concordance")}</dt>
+                    <dd>{metric(pair.concordance, 3)}</dd>
+                  </div>
+                {/if}
+              </dl>
+            </li>
           {/each}
-        </tbody>
-      </table>
-    </div>
+        </ul>
+      </section>
+    {/if}
   {/if}
   {#if checks?.length}<RelatednessSamples {checks} />{/if}
   <div class="help">
@@ -161,6 +215,7 @@
 <style>
   .relatedness {
     display: grid;
+    grid-template-columns: minmax(0, 1fr);
     gap: var(--sp-2);
   }
   .relatedness :is(h2, p) {
@@ -181,11 +236,13 @@
   .pairs tbody :is(th, td) {
     vertical-align: top;
   }
-  .names {
+  .pairs .names {
     min-inline-size: 9rem;
     max-inline-size: 18rem;
-    overflow-wrap: anywhere;
     color: var(--c-text);
+  }
+  .pairs :is(th, td) {
+    overflow-wrap: normal;
   }
   .names > span,
   small {
@@ -193,6 +250,9 @@
   }
   .names > span + span {
     margin-block-start: 0.25rem;
+  }
+  .names bdi {
+    overflow-wrap: anywhere;
   }
   small {
     color: var(--c-text-2);
@@ -217,6 +277,47 @@
     block-size: 100%;
     border-radius: inherit;
     background: var(--c-primary);
+  }
+  .pair-list {
+    display: grid;
+    gap: var(--sp-2);
+    list-style: none;
+    margin: 0;
+    padding: 0;
+  }
+  .pair-card {
+    padding: var(--sp-4);
+  }
+  .pair-card .names {
+    font-weight: 600;
+  }
+  .relationship {
+    font-size: var(--fs-lg);
+    margin: var(--sp-3) 0 var(--sp-2);
+    text-wrap: pretty;
+  }
+  .pair-metrics {
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: var(--sp-2) var(--sp-3);
+    margin: 0;
+    overflow-wrap: anywhere;
+    font-variant-numeric: tabular-nums;
+  }
+  .pair-metrics dt {
+    color: var(--c-text-2);
+    font-size: var(--fs-sm);
+  }
+  .pair-metrics dd {
+    margin: 0;
+    font-weight: 600;
+  }
+  .pair-relatedness {
+    grid-column: 1 / -1;
+    margin-block-end: var(--sp-1);
+  }
+  .pair-relatedness .track {
+    max-inline-size: 12rem;
   }
   .help summary {
     width: fit-content;
