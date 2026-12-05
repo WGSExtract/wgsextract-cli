@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { message } from "../locale.ts";
   import { statusText, watchConversion } from "./convert-jobs.ts";
   import { readJobLog } from "./operations.ts";
   import { knownNoMove, moveOp, parseFollowUp, removalSummary, type FollowUpJob } from "./verification.ts";
@@ -64,7 +65,7 @@
 </script>
 
 <h1>{text.jobs}</h1>
-<p>Job {id}</p>
+<p>{message("next.ui.guided.convertJob.job")} {id}</p>
 {#if error}
   <p role="alert">{error}</p>
   <button
@@ -73,10 +74,10 @@
       retry += 1;
     }}
   >
-    Try again
+    {message("next.ui.guided.convertJob.try-again")}
   </button>
 {:else}
-  <p role="status">{status || "Reading job status…"}</p>
+  <p role="status">{status || message("next.ui.guided.convertJob.reading-job-status")}</p>
 {/if}
 {#if move}
   {#if receipt}
@@ -89,12 +90,14 @@
     </p>
   {/if}
   <button type="button" class="guided-button" disabled={logLoading} onclick={loadLog}>
-    {logLoading ? "Reading log…" : "Read move job log"}
+    {logLoading
+      ? message("next.ui.guided.convertJob.reading-log")
+      : message("next.ui.guided.convertJob.read-move-job-log")}
   </button>
-  {#if logError}<p role="alert">Couldn’t read the move job log.</p>{/if}
+  {#if logError}<p role="alert">{message("next.ui.guided.convertJob.couldn-t-read-the-move-job")}</p>{/if}
   {#if log !== undefined}<pre>{log || "The move job log is empty."}</pre>{/if}
 {:else}
-  <p>Full job details aren’t available in this preview.</p>
+  <p>{message("next.ui.guided.convertJob.full-job-details-aren-t-available")}</p>
 {/if}
 <a class="back" href="#convert">{text.convert}</a>
 

@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { formatNumber, message } from "../locale.ts";
   import { ancestrySource, lineageOptions, reportedTree, reportedYMarkerCount, supportsLineage } from "./ancestry.ts";
   import { runKey, runResult, type AncestryRun } from "./ancestry-jobs.ts";
   import GuidedRun from "./GuidedRun.svelte";
@@ -33,13 +34,12 @@
 </script>
 
 <section class="guided-section" aria-labelledby="guided-lineage">
-  <h2 id="guided-lineage">Lineage</h2>
+  <h2 id="guided-lineage">{message("next.ui.guided.ancestryLineage.lineage")}</h2>
   {#if source === "kit"}
     <div class="sheet sheet-pad">
-      <strong>No lineage from this kit</strong>
+      <strong>{message("next.ui.guided.ancestryLineage.no-lineage-from-this-kit")}</strong>
       <p class="guided-note">
-        DNA-test files can estimate proportions here, but this guide needs a genome file for paternal or maternal
-        haplogroups.
+        {message("next.ui.guided.ancestryLineage.dna-test-files-can-estimate-proportions")}
       </p>
     </div>
   {:else}
@@ -78,25 +78,27 @@
                 metrics={result?.metrics}
               />
             {:else}<p class="guided-haplogroup"><bdi>{haplogroup}</bdi></p>{/if}
-            {#if result?.metrics?.synthetic_preview === true}<p>Synthetic preview result</p>{/if}
+            {#if result?.metrics?.synthetic_preview === true}<p>
+                {message("next.ui.guided.ancestryLineage.synthetic-preview-result")}
+              </p>{/if}
             {#if line.key === "mt" && (typeof score === "number" || (typeof score === "string" && score))}
-              <p><strong>Quality score:</strong> {score}</p>
+              <p><strong>{message("next.ui.guided.ancestryLineage.quality-score")}</strong> {score}</p>
             {/if}
             {#if typeof marker === "string" && marker}<p>
-                <strong>Reported marker:</strong> <code>{marker}</code>
+                <strong>{message("next.ui.guided.ancestryLineage.reported-marker")}</strong> <code>{marker}</code>
               </p>{/if}
-            {#if validMarkers !== undefined}<p>{text.yPanelMarkers(validMarkers.toLocaleString())}</p>{/if}
-            {#if tree}<p><strong>Tree:</strong> {tree}</p>{/if}
+            {#if validMarkers !== undefined}<p>{text.yPanelMarkers(formatNumber(validMarkers))}</p>{/if}
+            {#if tree}<p><strong>{message("next.ui.guided.ancestryLineage.tree")}</strong> {tree}</p>{/if}
           {:else if blocked}
-            <p>Y-DNA analysis is unavailable.</p>
+            <p>{message("next.ui.guided.ancestryLineage.y-dna-analysis-is-unavailable")}</p>
           {:else if !source}
-            <p>Choose a source to see lineage results.</p>
+            <p>{message("next.ui.guided.ancestryLineage.choose-a-source-to-see-lineage")}</p>
           {:else if !supported}
-            <p>Use a BAM, CRAM or VCF to find this haplogroup.</p>
+            <p>{message("next.ui.guided.ancestryLineage.use-a-bam-cram-or-vcf")}</p>
           {:else if lookup.state === "ready"}
-            <p>No saved lineage result matches this source.</p>
+            <p>{message("next.ui.guided.ancestryLineage.no-saved-lineage-result-matches-this")}</p>
           {:else}
-            <p>No lineage result loaded for this source.</p>
+            <p>{message("next.ui.guided.ancestryLineage.no-lineage-result-loaded-for-this")}</p>
           {/if}
           {#if blocked}
             {#if !historic}<p>{blocked}</p>{/if}
@@ -106,29 +108,44 @@
               data-size="small"
               onclick={() => document.getElementById("guided-maternal-line")?.focus()}
             >
-              Use mtDNA instead
+              {message("next.ui.guided.ancestryLineage.use-mtdna-instead")}
             </button>
           {/if}
           {#if saved}
-            <a href={jobLink(saved.id)}>{historic ? "View anyway" : "View saved lineage result"}</a>
+            <a href={jobLink(saved.id)}>
+              {historic
+                ? message("next.ui.guided.ancestryLineage.view-anyway")
+                : message("next.ui.guided.ancestryLineage.view-saved-lineage-result")}
+            </a>
           {/if}
           {#if saved && !blocked}
             <details class="lineage-run">
-              <summary>Run again</summary>
-              <GuidedRun op={line.op} {params} {runs} label="Run lineage again" />
+              <summary>{message("next.ui.guided.ancestryLineage.run-again")}</summary>
+              <GuidedRun
+                op={line.op}
+                {params}
+                {runs}
+                label={message("next.ui.guided.ancestryLineage.run-lineage-again")}
+              />
             </details>
           {:else if !saved && supported && !blocked}
-            <GuidedRun op={line.op} {params} {runs} label={`Find ${line.key === "y" ? "Y-DNA" : "mtDNA"} haplogroup`} />
+            <GuidedRun
+              op={line.op}
+              {params}
+              {runs}
+              label={message("next.ui.guided.ancestryLineage.find-value1-haplogroup", {
+                value1: line.key === "y" ? "Y-DNA" : "mtDNA",
+              })}
+            />
           {/if}
         </div>
       {/each}
     </div>
   {/if}
   <details class="guided-more">
-    <summary>What’s a haplogroup?</summary>
+    <summary>{message("next.ui.guided.ancestryLineage.what-s-a-haplogroup")}</summary>
     <p>
-      A haplogroup is a branch of the human lineage tree defined by shared variants. It follows a single line of
-      ancestors. Sharing a branch does not mean two people are closely related.
+      {message("next.ui.guided.ancestryLineage.a-haplogroup-is-a-branch-of")}
     </p>
   </details>
 </section>

@@ -1,7 +1,8 @@
 <script lang="ts">
+  import { message } from "../locale.ts";
   import { onMount } from "svelte";
   import { readReferences, type Inventory } from "../references/api.ts";
-  import { scoreChoices } from "./recipe-data.ts";
+  import { scoreChoices } from "./recipe-shared.ts";
 
   let {
     build,
@@ -35,7 +36,16 @@
       const name = scoreChoices.find(({ value }) => value === key)?.label;
       const track = buildKey ? status?.annotations?.[key]?.[buildKey] : undefined;
       return name && track
-        ? [{ name, state: track.installed ? "Indexed" : track.file ? "Needs index" : "Not listed locally" }]
+        ? [
+            {
+              name: message(name),
+              state: track.installed
+                ? message("next.tools.track.indexed")
+                : track.file
+                  ? message("next.tools.track.needsIndex")
+                  : message("next.tools.track.notListed"),
+            },
+          ]
         : [];
     }) ?? []
   );
@@ -52,27 +62,41 @@
 </script>
 
 {#if scores ? tracks.length : cache || (localCache && assembly)}
-  <section class="sheet sheet-row reference-readiness" aria-label="Local reference data">
+  <section
+    class="sheet sheet-row reference-readiness"
+    aria-label={message("next.ui.tools.referenceReadiness.local-reference-data")}
+  >
     {#if scores}
       <div class="sheet-row-main">
-        <strong>Local score data{assembly ? ` · ${assembly}` : ""}</strong>
+        <strong>
+          {message("next.ui.tools.referenceReadiness.local-score-data")}{assembly ? ` · ${assembly}` : ""}
+        </strong>
         <ul>
           {#each tracks as item (item.name)}<li>{item.name}: {item.state}</li>{/each}
         </ul>
       </div>
     {:else}
       <div class="sheet-row-main">
-        <strong>{cache ? "Custom VEP cache selected" : `${inventoryEngine} cache · ${assembly}`}</strong>
+        <strong>
+          {cache
+            ? message("next.ui.tools.referenceReadiness.custom-vep-cache-selected")
+            : message("next.ui.tools.referenceReadiness.inventoryengine-cache-assembly", {
+                inventoryEngine: inventoryEngine ?? "—",
+                assembly: assembly ?? "—",
+              })}
+        </strong>
         <small>
           {cache
-            ? "Check inputs with your selected cache."
+            ? message("next.ui.tools.referenceReadiness.check-inputs-with-your-selected-cache")
             : localCache?.length
               ? localCache.join(", ")
-              : "No matching cache in the local inventory."}
+              : message("next.ui.tools.referenceReadiness.no-matching-cache-in-the-local")}
         </small>
       </div>
     {/if}
-    <a class="ui-button" data-size="small" href="#references">Reference data</a>
+    <a class="ui-button" data-size="small" href="#references">
+      {message("next.ui.tools.referenceReadiness.reference-data")}
+    </a>
   </section>
 {/if}
 

@@ -1,5 +1,5 @@
 import { message } from "../locale.ts";
-import type { Recipe } from "./recipe-data.ts";
+import type { Recipe } from "./recipe-types.ts";
 
 const traits = [
   ["height", "Height"],

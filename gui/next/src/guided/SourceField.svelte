@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { message } from "../locale.ts";
   import type { Person } from "../library.ts";
   import { fileIssue } from "../routes/library/model.ts";
   import { localPath } from "./operations.ts";
@@ -32,10 +33,10 @@
   {#if selected}<SourceSummary file={selected} {label} />{/if}
   {#if candidates.length > 1 || !selected || manualHref}
     <details class="guided-source-change">
-      <summary>Change source</summary>
+      <summary>{message("next.ui.guided.sourceField.change-source")}</summary>
       {#if candidates.length > 1 || (!selected && candidates.length)}
         <fieldset class="sheet guided-choices">
-          <legend class="visually-hidden">Assigned files</legend>
+          <legend class="visually-hidden">{message("next.ui.guided.sourceField.assigned-files")}</legend>
           {#each candidates as file (file.id)}
             <label class="guided-choice">
               <input
@@ -54,7 +55,7 @@
           {/each}
         </fieldset>
       {/if}
-      {#if manualHref}<a href={manualHref}>Use a different file</a>{/if}
+      {#if manualHref}<a href={manualHref}>{message("next.ui.guided.sourceField.use-a-different-file")}</a>{/if}
     </details>
   {/if}
 {:else}

@@ -34,17 +34,18 @@
   const evidence = $derived(
     [
       typeof metrics?.ancestry_sites === "number"
-        ? `${metrics.ancestry_sites.toLocaleString()} sites used${
-            typeof metrics.ancestry_sites_available === "number"
-              ? ` of ${metrics.ancestry_sites_available.toLocaleString()} available`
-              : ""
-          }`
+        ? typeof metrics.ancestry_sites_available === "number"
+          ? message("next.guided.ancestry.sitesAvailable", {
+              used: metrics.ancestry_sites,
+              available: metrics.ancestry_sites_available,
+            })
+          : message("next.guided.ancestry.sitesUsed", { used: metrics.ancestry_sites })
         : "",
       typeof metrics?.ancestry_reference_version === "string" || typeof metrics?.ancestry_reference_version === "number"
-        ? `Reference panel version: ${metrics.ancestry_reference_version}`
+        ? message("next.guided.ancestry.panelVersion", { version: String(metrics.ancestry_reference_version) })
         : "",
       typeof metrics?.ancestry_confidence === "string" && metrics.ancestry_confidence
-        ? `Reported confidence: ${metrics.ancestry_confidence}`
+        ? message("next.guided.ancestry.confidence", { confidence: metrics.ancestry_confidence })
         : "",
     ].filter(Boolean)
   );
@@ -52,13 +53,13 @@
 
 <section class="guided-section" aria-labelledby="guided-proportions">
   <div class="guided-flex ancestry-heading">
-    <h2 id="guided-proportions">Ancestry proportions</h2>
+    <h2 id="guided-proportions">{message("next.ui.guided.ancestryProportions.ancestry-proportions")}</h2>
     {#if continental.length && regional.length}
       <Segmented
-        label="Level of detail"
+        label={message("next.ui.guided.ancestryProportions.level-of-detail")}
         options={[
-          { value: "7", label: "Continental" },
-          { value: "12", label: "Regional" },
+          { value: "7", label: message("next.guided.ancestry.continental") },
+          { value: "12", label: message("next.guided.ancestry.regional") },
         ] as const}
         value={level}
         change={(value: typeof level) => {
@@ -71,11 +72,14 @@
     <div class="ancestry-chart-pad">
       {#if rows.length}<AncestryBar {rows} />{/if}
       <p>
-        <strong>Not an ethnicity.</strong> These are shares of reference populations. Many people carry several
-        components.
-        {#if kit}<strong>From a kit:</strong> it reads fewer sites than a genome, so estimates are less precise.{/if}
+        <strong>{message("next.ui.guided.ancestryProportions.not-an-ethnicity")}</strong>
+        {message("next.ui.guided.ancestryProportions.these-are-shares-of-reference-populations")}
+        {#if kit}<strong>{message("next.ui.guided.ancestryProportions.from-a-kit")}</strong>
+          {message("next.ui.guided.ancestryProportions.it-reads-fewer-sites-than-a")}{/if}
       </p>
-      {#if metrics?.synthetic_preview === true}<small>Synthetic preview result</small>{/if}
+      {#if metrics?.synthetic_preview === true}<small>
+          {message("next.ui.guided.ancestryProportions.synthetic-preview-result")}
+        </small>{/if}
       {#if rows.length}
         <p>{hasIntervals ? message("next.context.ancestryInterval") : message("next.context.ancestryNoIntervals")}</p>
       {:else}
@@ -90,10 +94,21 @@
     </div>
     {#if rows.length}
       <!-- svelte-ignore a11y_no_noninteractive_tabindex (Keyboard users can scroll a wide proportions table.) -->
-      <div class="table-scroll" tabindex="0" role="region" aria-label="Ancestry proportions table">
+      <div
+        class="table-scroll"
+        tabindex="0"
+        role="region"
+        aria-label={message("next.ui.guided.ancestryProportions.ancestry-proportions-table")}
+      >
         <table class="data-table guided-proportions">
           <thead>
-            <tr><th>Component</th><th class="num">Share</th><th>95% interval</th><th>Carried most by</th></tr>
+            <tr>
+              <th>{message("next.ui.guided.ancestryProportions.component")}</th><th class="num">
+                {message("next.ui.guided.ancestryProportions.share")}
+              </th><th>{message("next.ui.guided.ancestryProportions.interval")}</th><th>
+                {message("next.ui.guided.ancestryProportions.carried-most-by")}
+              </th>
+            </tr>
           </thead>
           <tbody>
             {#each rows as row, index (row.label)}
@@ -117,10 +132,13 @@
                       <span>{percent.format(lower)}–{percent.format(upper)}</span>
                     </div>
                   {:else}
-                    Not reported
+                    {message("next.ui.guided.ancestryProportions.not-reported")}
                   {/if}
                 </td>
-                <td>{reportedPopulations(details, regionalShown ? 12 : 7, row.label).join(", ") || "Not reported"}</td>
+                <td>
+                  {reportedPopulations(details, regionalShown ? 12 : 7, row.label).join(", ") ||
+                    message("next.ui.guided.ancestryProportions.not-reported")}
+                </td>
               </tr>
             {/each}
           </tbody>
@@ -130,12 +148,24 @@
   </div>
   {#if evidence.length}<p class="guided-note">{evidence.join(" · ")}</p>{/if}
   {#if saved}
-    <p class="guided-note"><a href={jobLink(saved.id)}>View saved ancestry result</a></p>
+    <p class="guided-note">
+      <a href={jobLink(saved.id)}>{message("next.ui.guided.ancestryProportions.view-saved-ancestry-result")}</a>
+    </p>
     <details class="lineage-run">
-      <summary>Run again</summary>
-      <GuidedRun op="qc/ancestry" {params} {runs} label="Estimate ancestry proportions again" />
+      <summary>{message("next.ui.guided.ancestryProportions.run-again")}</summary>
+      <GuidedRun
+        op="qc/ancestry"
+        {params}
+        {runs}
+        label={message("next.ui.guided.ancestryProportions.estimate-ancestry-proportions-again")}
+      />
     </details>
   {:else}
-    <GuidedRun op="qc/ancestry" {params} {runs} label="Estimate ancestry proportions" />
+    <GuidedRun
+      op="qc/ancestry"
+      {params}
+      {runs}
+      label={message("next.ui.guided.ancestryProportions.estimate-ancestry-proportions")}
+    />
   {/if}
 </section>

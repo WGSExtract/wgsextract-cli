@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { message } from "../locale.ts";
   import type { libraryPedigree } from "./pedigree.ts";
 
   let {
@@ -14,8 +15,8 @@
   } = $props();
 </script>
 
-<section class="sheet sheet-pad pedigree" aria-label="Expected family">
-  <h3>Expected family</h3>
+<section class="sheet sheet-pad pedigree" aria-label={message("next.ui.tools.libraryPedigree.expected-family")}>
+  <h3>{message("next.ui.tools.libraryPedigree.expected-family")}</h3>
   <label>
     <input
       type="checkbox"
@@ -23,38 +24,47 @@
       disabled={disabled || !rows.length}
       onchange={(event) => change(event.currentTarget.checked)}
     />
-    Compare with family roles from your Library
+    {message("next.ui.tools.libraryPedigree.compare-with-family-roles-from-your")}
   </label>
-  {#if !rows.length}<p>Choose Library people to use recorded family roles.</p>{/if}
+  {#if !rows.length}<p>{message("next.ui.tools.libraryPedigree.choose-library-people-to-use-recorded")}</p>{/if}
   {#if enabled && rows.length}
     <div class="preview">
       <table>
-        <caption>Pedigree preview</caption>
+        <caption>{message("next.ui.tools.libraryPedigree.pedigree-preview")}</caption>
         <thead>
           <tr>
-            <th scope="col">Person</th><th scope="col">Father</th><th scope="col">Mother</th><th scope="col">
-              Recorded sex
+            <th scope="col">{message("next.ui.tools.libraryPedigree.person")}</th><th scope="col">
+              {message("next.ui.tools.libraryPedigree.father")}
+            </th><th scope="col">{message("next.ui.tools.libraryPedigree.mother")}</th><th scope="col">
+              {message("next.ui.tools.libraryPedigree.recorded-sex")}
             </th>
           </tr>
         </thead>
         <tbody>
           {#each rows as row (row.record)}
             <tr>
-              <th scope="row">{row.name}</th><td>{row.father ?? "Unknown (0)"}</td><td>
-                {row.mother ?? "Unknown (0)"}
+              <th scope="row">{row.name}</th><td>
+                {row.father ?? message("next.ui.tools.libraryPedigree.unknown")}
+              </td><td>
+                {row.mother ?? message("next.ui.tools.libraryPedigree.unknown")}
               </td>
-              <td>{row.sex === 1 ? "Male" : row.sex === 2 ? "Female" : "Unknown (0)"}</td>
+              <td>
+                {row.sex === 1
+                  ? message("next.ui.tools.libraryPedigree.male")
+                  : row.sex === 2
+                    ? message("next.ui.tools.libraryPedigree.female")
+                    : message("next.ui.tools.libraryPedigree.unknown")}
+              </td>
             </tr>
           {/each}
         </tbody>
       </table>
     </div>
     {#if rows.some(({ father, mother }) => father || mother)}<p>
-        Parent links shown here are inferred from the Library’s relationship labels.
+        {message("next.ui.tools.libraryPedigree.parent-links-shown-here-are-inferred")}
       </p>{/if}
     <p>
-      Only these Library selections are included. Unrecorded or ambiguous details stay unknown. The job uses the sample
-      IDs in the files and leaves files with multiple samples out of the pedigree.
+      {message("next.ui.tools.libraryPedigree.only-these-library-selections-are-included")}
     </p>
   {/if}
 </section>

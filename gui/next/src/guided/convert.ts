@@ -1,3 +1,4 @@
+import { message } from "../locale.ts";
 import { localPath, type Parameters } from "./operations.ts";
 
 export function alignmentKind(path: string) {
@@ -11,28 +12,62 @@ export function acceptsAlignment(path: string) {
 export const conversions = [
   {
     op: "bam/to-cram",
-    label: "CRAM",
-    detail: "Same aligned reads in a compact format. Needs the exact reference to open.",
+    get label() {
+      return message("next.data.convert.cram");
+    },
+    get detail() {
+      return message("next.guided.convert.detail.same-aligned-reads-in-a-compact");
+    },
     for: "BAM",
   },
-  { op: "bam/to-bam", label: "BAM", detail: "An indexed BAM with the same aligned reads.", for: "CRAM" },
-  { op: "bam/sort", label: "Sorted BAM", detail: "Rewrite and sort a BAM without changing its build.", for: "BAM" },
+  {
+    op: "bam/to-bam",
+    get label() {
+      return message("next.data.convert.bam");
+    },
+    get detail() {
+      return message("next.guided.convert.detail.an-indexed-bam-with-the-same");
+    },
+    for: "CRAM",
+  },
+  {
+    op: "bam/sort",
+    get label() {
+      return message("next.data.convert.sorted-bam");
+    },
+    get detail() {
+      return message("next.guided.convert.detail.rewrite-and-sort-a-bam-without");
+    },
+    for: "BAM",
+  },
   {
     op: "bam/unalign",
-    label: "FASTQ",
-    detail: "Export read sequences and qualities without their map positions.",
+    get label() {
+      return message("next.data.convert.fastq");
+    },
+    get detail() {
+      return message("next.guided.convert.detail.export-read-sequences-and-qualities-without");
+    },
     for: "both",
   },
   {
     op: "bam/to-ubam",
-    label: "Unaligned BAM",
-    detail: "Keeps sequences and qualities in BAM and removes alignment information.",
+    get label() {
+      return message("next.data.convert.unaligned-bam");
+    },
+    get detail() {
+      return message("next.guided.convert.detail.keeps-sequences-and-qualities-in-bam");
+    },
     for: "both",
   },
   {
     op: "extract/bam-subset",
-    label: "Subset reads",
-    detail: "Keep a fraction of the aligned reads in a new BAM.",
+    get label() {
+      return message("next.data.convert.subset-reads");
+    },
+    get detail() {
+      return message("next.guided.convert.detail.keep-a-fraction-of-the-aligned");
+    },
     for: "both",
   },
 ] as const;

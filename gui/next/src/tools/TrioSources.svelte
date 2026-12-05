@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { message } from "../locale.ts";
   import FieldControl from "./FieldControl.svelte";
   import { compatibleFile, libraryChoices, sourcePath } from "./context.ts";
   import type { PresentedField } from "./recipes.ts";
@@ -29,8 +30,8 @@
   const sameVcf = $derived(Boolean(childVcf && drafts.mother === childVcf && drafts.father === childVcf));
 </script>
 
-<section class="sheet sheet-pad" aria-label="Family members">
-  <h3>Family members</h3>
+<section class="sheet sheet-pad" aria-label={message("next.ui.tools.trioSources.family-members")}>
+  <h3>{message("next.ui.tools.trioSources.family-members")}</h3>
   {#each Object.entries(roles).map(([name, label]) => ({ name, label })) as role (role.name)}
     {@const field = fields.find(({ name }) => name === role.name)}
     {#if field}
@@ -50,7 +51,9 @@
           }}
         >
           <option value="">
-            {!selected && drafts[role.name] ? "File chosen by path" : `Choose ${role.label.toLowerCase()}’s file`}
+            {!selected && drafts[role.name]
+              ? message("next.ui.tools.trioSources.file-chosen-by-path")
+              : message("next.ui.tools.trioSources.choose-value1-s-file", { value1: role.label.toLowerCase() })}
           </option>
           {#each files as entry (entry.file.id)}
             <option value={entry.file.id}>
@@ -60,7 +63,7 @@
         </select>
       </div>
       <details open={Boolean(errors[role.name]) || undefined}>
-        <summary>Use an allowed file for {role.label.toLowerCase()}</summary>
+        <summary>{message("next.ui.tools.trioSources.use-an-allowed-file-for")} {role.label.toLowerCase()}</summary>
         <FieldControl
           field={{ ...field, label: `${role.label}’s file path` }}
           op="vcf/trio"
@@ -85,12 +88,11 @@
         update("father_sample", "");
       }}
     >
-      Use child’s VCF for all three
+      {message("next.ui.tools.trioSources.use-child-s-vcf-for-all")}
     </button>
   {/if}
   <p>
-    Use three variant files or three alignments. For a joint VCF, choose the same file for all three roles and enter
-    each person’s distinct sample name in More options.
+    {message("next.ui.tools.trioSources.use-three-variant-files-or-three")}
   </p>
 </section>
 

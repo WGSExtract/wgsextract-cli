@@ -1,6 +1,10 @@
 <script lang="ts">
+  import { formText } from "./form-text.ts";
+  import { formatList, message as uiText } from "../locale.ts";
   import { onMount, tick } from "svelte";
   import { ChevronRight } from "@lucide/svelte";
+  import ToolInstructions from "./ToolInstructions.svelte";
+  import ToolActionSummary from "./ToolActionSummary.svelte";
   import FieldControl from "./FieldControl.svelte";
   import Preflight from "./Preflight.svelte";
   import JobReceipt from "./JobReceipt.svelte";
@@ -222,7 +226,7 @@
   const showSource = $derived(hasSourceError || (sourceEditing ?? !source));
   const outdir = $derived(drafts.outdir || drafts.output);
   const output = $derived(
-    (recipe?.output ?? "Operation output") +
+    (recipe?.output ?? formText.operationOutput) +
       (drafts.reference_evidence !== "gvcf"
         ? ""
         : op === "vcf/call"
@@ -256,7 +260,7 @@
       Object.assign(drafts, repairDraft(op, repair, operation.params));
       if (op === scoresOp && slug === "scores") drafts.annotations = "";
     } catch (error) {
-      if (!controller.signal.aborted) loadError = readable(error, "Could not load this tool.");
+      if (!controller.signal.aborted) loadError = readable(error, formText.couldNotLoadThisTool);
     }
   }
   onMount(() => {
@@ -351,7 +355,7 @@
     if (op === "align" && name === "r1" && drafts.r1 && drafts.r1 !== value && drafts.r2) {
       drafts.r2 = "";
       delete errors.r2;
-      inputNotice = "Read 2 was cleared when you changed Read 1. Choose the matching mate if these reads are paired.";
+      inputNotice = formText.readWasClearedWhenYouChanged;
     }
     if (
       operation &&
@@ -370,7 +374,10 @@
         }
         if (cleared.length) {
           const label = rows.find((field) => field.name === name)?.label ?? name;
-          inputNotice = `Cleared ${cleared.map((field) => field.label).join(", ")} when you chose ${label}.`;
+          inputNotice = uiText("next.tools.form.cleared", {
+            fields: formatList(cleared.map((field) => field.label)),
+            label,
+          });
         }
       }
     }
@@ -465,17 +472,17 @@
     )
       problems.pgs_ids = messageText("next.recipe.invalidPgsIds");
     if (op === "vcf/bgzf" && repair && values.new_copy !== true && !validated.params.output) {
-      problems.output = "Choose a new output file for the compressed copy.";
+      problems.output = formText.chooseANewOutputFileFor;
     }
     const jointVcf = requirePair && multiSelected.length === 1 && isVariantInput(multiSelected[0].path);
     if (multi && multiSelected.length < multi.minimum && !jointVcf) {
       if (multi.primary) delete problems[multi.primary];
       problems[multi.field] =
         op === "qc/relate"
-          ? "Select at least two samples, or one sample and a .somalier sketch."
+          ? formText.selectAtLeastTwoSamplesOr
           : multi.minimum === 1
-            ? "Select at least one file or folder."
-            : "Select at least two files.";
+            ? formText.selectAtLeastOneFileOr
+            : formText.selectAtLeastTwoFiles;
     }
     if (
       op === "analyze/comprehensive" &&
@@ -483,7 +490,7 @@
       source?.person &&
       multiSelected.some((entry) => entry.person && entry.person.id !== source.person)
     ) {
-      problems[multi.field] = "Choose variant calls from the same person as the alignment.";
+      problems[multi.field] = formText.chooseVariantCallsFromTheSame;
     }
     return {
       params: validated.params,
@@ -514,7 +521,7 @@
     checked = undefined;
     message = "";
     if (Object.keys(candidate.problems).length) {
-      message = "Check the highlighted fields before continuing.";
+      message = formText.checkTheHighlightedFieldsBeforeContinuing;
       await tick();
       const firstInvalid = Object.keys(candidate.problems)[0];
       document.getElementById(`tool-field-${firstInvalid}`)?.focus();
@@ -537,8 +544,8 @@
       if (token !== checkToken) return;
       message =
         error instanceof ApiError && error.status === 404
-          ? "This server does not offer preflight. Run this tool in Classic or update the server."
-          : readable(error, "Could not check these settings. Try again.");
+          ? formText.thisServerDoesNotOfferPreflight
+          : readable(error, formText.couldNotCheckTheseSettingsTry);
     } finally {
       if (token === checkToken) checking = false;
     }
@@ -555,9 +562,7 @@
       message = "";
     } catch (error) {
       canReplay = error instanceof ApiError && error.code === "unknown_job";
-      message = canReplay
-        ? "The server has not recorded this job. You can resend it with the original ID."
-        : "Could not confirm the job. Check its status before trying another run.";
+      message = canReplay ? formText.theServerHasNotRecordedThis : formText.couldNotConfirmTheJobCheck;
     } finally {
       phase = "idle";
     }
@@ -635,33 +640,31 @@
 
 {#if loadError}
   <p role="alert">{loadError}</p>
-  <button type="button" class="ui-button" onclick={load}>Try again</button>
+  <button type="button" class="ui-button" onclick={load}>{formText.tryAgain}</button>
 {:else if !operation}
-  <p role="status">Loading tool options…</p>
+  <p role="status">{formText.loadingToolOptions}</p>
 {:else}
-  <p class="summary">{recipe?.summary ?? "Configure the options supported by this server."}</p>
-  {#if recipe}
-    <details class="tool-disclosure">
-      <summary><ChevronRight size={16} aria-hidden="true" /> What is this for?</summary>
-      <p>
-        {recipe.lesson}{#if recipe.topic}
-          <a href={`#learn/${recipe.topic}`}>Read the lesson</a>{/if}
-      </p>
-    </details>
-  {/if}
+  <ToolInstructions {recipe} />
   {#if dryRunJob}{#key dryRunJob}<JobReceipt id={dryRunJob} {op} api={jobsApi} dryRun />{/key}{/if}
   <form onsubmit={preflight} novalidate>
     {#if sourceRows.length}
-      <section class="source" aria-label="Source">
+      <section class="source" aria-label={formText.source}>
         <div class="source-line">
           {#if source}
-            <span>For <strong>{source.name}</strong></span>
+            <span>{formText.for} <strong>{source.name}</strong></span>
             <span class="tag">{source.file.tag}</span>
             <span class="source-file">{source.file.name}</span>
             {#if extraMate}<span class="source-file">{extraMate}</span>{/if}
-            {#if sources.length > 1 && multipleSources.length < 2}<span>+{sources.length - 1} more</span>{/if}
+            {#if sources.length > 1 && multipleSources.length < 2}<span>
+                +{sources.length - 1}
+                {formText.more}
+              </span>{/if}
           {:else}
-            <span>{selectedPerson ? `For ${selectedPerson.name}` : "Choose the source for this recipe"}</span>
+            <span>
+              {selectedPerson
+                ? uiText("next.ui.tools.toolForm.for-value1", { value1: selectedPerson.name })
+                : formText.chooseTheSourceForThisRecipe}
+            </span>
           {/if}
           <button
             bind:this={sourceToggle}
@@ -674,11 +677,11 @@
             aria-expanded={showSource}
             onclick={() => (sourceEditing = !showSource)}
           >
-            {showSource ? "Hide source options" : "Change"}
+            {showSource ? formText.hideSourceOptions : formText.change}
           </button>
         </div>
         {#if multipleSources.length > 1}
-          <ul class="sheet sheet-rows source-list" aria-label="Selected Library files">
+          <ul class="sheet sheet-rows source-list" aria-label={formText.selectedLibraryFiles}>
             {#each multipleSources as entry (entry.file.id)}
               <li>
                 <strong>{entry.name}</strong><span class="tag">{entry.file.tag}</span>
@@ -692,7 +695,7 @@
         <div class="sheet sheet-pad sheet-rows settings source-fields" id="tool-source-fields" hidden={!showSource}>
           {#if choices.length}
             <div class="library-choose">
-              <label for="tool-library-source">Library file</label>
+              <label for="tool-library-source">{formText.libraryFile}</label>
               <select
                 id="tool-library-source"
                 class="tool-input"
@@ -700,19 +703,19 @@
                 disabled={inputsLocked}
                 onchange={(event) => chooseLibrary(event.currentTarget.value)}
               >
-                <option value="">Choose a file or browse below</option>
+                <option value="">{formText.chooseAFileOrBrowseBelow}</option>
                 {#each choices as item (item.file.id)}
                   <option value={item.file.id}>{item.name} · {item.file.name} ({item.file.tag})</option>
                 {/each}
               </select>
             </div>
-          {:else}<p class="source-note">No compatible Library files. Browse an allowed folder below.</p>{/if}
+          {:else}<p class="source-note">{formText.noCompatibleLibraryFilesBrowseAn}</p>{/if}
           {#each sourceRows as field (field.name)}
             {#if field !== mate}{@render control(field)}{/if}
           {/each}
         </div>
         {#if file && !choices.some((item) => item.file.id === file) && !multiSelected.some((entry) => entry.file?.id === file)}
-          <p class="source-note">The linked file is not available for this operation.</p>
+          <p class="source-note">{formText.theLinkedFileIsNotAvailable}</p>
         {/if}
         {#if mate}
           <AlignMate
@@ -762,9 +765,11 @@
     {#if op === "align" && source && !source.person}
       <div class="notice tool-caveat unassigned">
         <div>
-          <strong>These reads are unassigned</strong><span>You can assign them to a person in the Library.</span>
+          <strong>{formText.theseReadsAreUnassigned}</strong><span>
+            {formText.youCanAssignThemToA}
+          </span>
         </div>
-        <a class="ui-button" data-size="small" href="#library">Open Library</a>
+        <a class="ui-button" data-size="small" href="#library">{formText.openLibrary}</a>
       </div>
     {/if}
     {#if recipe?.caveat}<p class="notice tool-caveat">{recipe.caveat}</p>{/if}
@@ -772,7 +777,7 @@
       <p class="source-note">{messageText("next.coverage.markerCaveat")}</p>
     {/if}
     {#if operation.destructive}<p class="notice tool-caveat">
-        Some options can remove existing files. The server requires separate permission for those actions.
+        {formText.someOptionsCanRemoveExistingFiles}
       </p>{/if}
     {#if combined}
       <ReferenceReadiness build={source?.file.build} scores={scoreTracks(drafts.annotations)} />
@@ -791,7 +796,7 @@
       {hardware}
     />
     {#if essentials.length}
-      <section class="sheet sheet-pad sheet-rows settings" aria-label={recipe?.title ?? "Recipe options"}>
+      <section class="sheet sheet-pad sheet-rows settings" aria-label={recipe?.title ?? formText.recipeOptions}>
         {#if recipe?.title}<h3>{recipe.title}</h3>{/if}
         {#if mode && modeValue}
           <ModeChooser {...mode} value={modeValue} change={chooseMode} disabled={inputsLocked} />
@@ -826,7 +831,7 @@
         class="tool-disclosure"
         open={Boolean(sharedTrio) || advanced.some((field) => errors[field.name]) || undefined}
       >
-        <summary><ChevronRight size={16} aria-hidden="true" /> {recipe?.more ?? "More options"}</summary>
+        <summary><ChevronRight size={16} aria-hidden="true" /> {recipe?.more ?? formText.moreOptions}</summary>
         <div class="sheet sheet-pad sheet-rows settings">
           {#each advanced as field (field.name)}{@render control(field)}{/each}
         </div>
@@ -836,11 +841,11 @@
       {#if blocked}
         <aside class="notice" role="status">
           <div>
-            <strong>Y-DNA analysis is unavailable</strong>
+            <strong>{formText.yDnaAnalysisIsUnavailable}</strong>
             <p>{blocked}</p>
           </div>
           <a class="ui-button" data-size="small" href={maternalTool(ySource?.person, ySource?.file.id)}>
-            Use mtDNA instead
+            {formText.useMtdnaInstead}
           </a>
         </aside>
       {:else if eligibility.warning && !plan?.diagnostics.some(({ code }) => code === "y_sex_forced")}
@@ -848,7 +853,7 @@
       {/if}
       <Preflight {plan} {hardware} {operation} {blockingDiagnostic} />
     </div>
-    <section class="sticky-actions actionbar" aria-label="Tool actions">
+    <section class="sticky-actions actionbar" aria-label={formText.toolActions}>
       {#if job}
         {#key job}<ToolRunStrip
             id={job}
@@ -862,38 +867,35 @@
             file={ySource?.file}
           />{/key}
       {:else}
-        <div class="action-summary">
-          <strong role="status">
-            {phase === "starting"
-              ? "Starting…"
-              : checking
-                ? "Checking…"
-                : blocked || (plan && !plan.ready) || (message && !incomplete)
-                  ? "Blocked"
-                  : plan?.ready
-                    ? "Ready"
-                    : incomplete
-                      ? "Incomplete"
-                      : "Ready to check"}
-          </strong>
-          <span>{output}{outdir && typeof outdir === "string" ? ` · ${outdir}` : ""}</span>
-          {#if blocked || blockingDiagnostic?.message || incomplete || message || estimates}
-            <span>{blocked || blockingDiagnostic?.message || message || incomplete || estimates}</span>
-          {/if}
-          {#if message}<span class="visually-hidden" role="alert">{message}</span>{/if}
-        </div>
+        <ToolActionSummary
+          status={phase === "starting"
+            ? formText.starting
+            : checking
+              ? formText.checking
+              : blocked || (plan && !plan.ready) || (message && !incomplete)
+                ? formText.blocked
+                : plan?.ready
+                  ? formText.ready
+                  : incomplete
+                    ? formText.incomplete
+                    : formText.readyToCheck}
+          {output}
+          location={typeof outdir === "string" ? outdir : undefined}
+          detail={blocked || blockingDiagnostic?.message || message || incomplete || estimates || undefined}
+          error={message}
+        />
         <div class="actions">
           {#if pending}
             <button class="ui-button" type="button" disabled={phase !== "idle"} onclick={recover}>
-              Find submitted job
+              {formText.findSubmittedJob}
             </button>
             {#if canReplay}<button class="ui-button" type="button" onclick={replay}>
-                Resend with the same job ID
+                {formText.resendWithTheSameJobId}
               </button>{/if}
           {:else}
             {#if fix}<a class="ui-button" href={fix.href} onclick={fix.remember}>{fix.label}</a>{/if}
             <button class="ui-button" type="submit" disabled={busy || checking || !!blocked}>
-              {checking ? "Checking…" : attempted ? "Recheck" : "Check inputs"}
+              {checking ? formText.checking : attempted ? formText.recheck : formText.checkInputs}
             </button>
             {#if dryRunAvailable}
               <button
@@ -902,7 +904,7 @@
                 disabled={!checked || busy || checking || !!blocked}
                 onclick={() => run(true)}
               >
-                Dry run
+                {formText.dryRun}
               </button>
             {/if}
             <button
@@ -912,7 +914,7 @@
               disabled={!checked || busy || checking || !!blocked}
               onclick={() => run()}
             >
-              {phase === "starting" ? "Starting…" : action}
+              {phase === "starting" ? formText.starting : action}
             </button>
           {/if}
         </div>
@@ -922,10 +924,6 @@
 {/if}
 
 <style>
-  .summary {
-    margin: 0 0 10px;
-    color: var(--c-text-2);
-  }
   .offline,
   .source-note {
     font-size: 13px;
@@ -999,18 +997,6 @@
     margin-inline: 0;
     padding-inline: var(--sp-3);
     box-shadow: none;
-  }
-  .action-summary {
-    flex: 1 1 210px;
-    overflow-wrap: anywhere;
-  }
-  .actionbar strong {
-    font-variant-numeric: tabular-nums;
-  }
-  .action-summary span {
-    display: block;
-    color: var(--c-text-3);
-    font-size: 13px;
   }
   .actions {
     display: flex;

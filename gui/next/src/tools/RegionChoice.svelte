@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { message } from "../locale.ts";
   import Segmented from "../components/Segmented.svelte";
   import type { Draft } from "./schema.ts";
   import type { RegionMode } from "./recipes.ts";
@@ -40,10 +41,14 @@
 </script>
 
 <div class="scope">
-  <Segmented label="Region" {options} value={mode} change={choose} {disabled} />
+  <Segmented label={message("next.ui.tools.regionChoice.region")} {options} value={mode} change={choose} {disabled} />
   {#if mode !== "whole" && mode !== "bed"}
     <label class="visually-hidden" for={inputId}>
-      {mode === "gene" ? "Gene symbol" : mode === "chromosomes" ? "Chromosome names" : "Region coordinates"}
+      {mode === "gene"
+        ? message("next.ui.tools.regionChoice.gene-symbol")
+        : mode === "chromosomes"
+          ? message("next.ui.tools.regionChoice.chromosome-names")
+          : message("next.ui.tools.regionChoice.region-coordinates")}
     </label>
     <input
       id={inputId}
@@ -52,7 +57,11 @@
       aria-describedby={help}
       aria-invalid={Boolean(error)}
       aria-required="true"
-      placeholder={mode === "gene" ? "BRCA1" : mode === "chromosomes" ? "chr22" : "chr1:101-200"}
+      placeholder={mode === "gene"
+        ? message("next.ui.tools.regionChoice.brca1")
+        : mode === "chromosomes"
+          ? "chr22"
+          : "chr1:101-200"}
       value={value ?? ""}
       oninput={(event) => update(event.currentTarget.value)}
     />

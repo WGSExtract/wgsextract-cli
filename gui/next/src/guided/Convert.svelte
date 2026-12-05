@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { message } from "../locale.ts";
   import { untrack } from "svelte";
   import Segmented from "../components/Segmented.svelte";
   import type { Person } from "../library.ts";
@@ -171,24 +172,24 @@
   <header class="heading">
     <div>
       <h1>{heading}</h1>
-      <p>Make a new file from your reads in another format. Converting keeps the original.</p>
+      <p>{message("next.ui.guided.convert.make-a-new-file-from-your")}</p>
       <p class="convert-tool-links">
-        <a href={toolLink("convert-format")}>All conversion options</a> ·
-        <a href={toolLink("sort-index")}>Sort or index without converting</a>
+        <a href={toolLink("convert-format")}>{message("next.ui.guided.convert.all-conversion-options")}</a> ·
+        <a href={toolLink("sort-index")}>{message("next.ui.guided.convert.sort-or-index-without-converting")}</a>
       </p>
     </div>
   </header>
 
-  <section aria-label="Source file">
+  <section aria-label={message("next.ui.guided.convert.source-file")}>
     {#if person && !sourceFiles.length}
-      <p>There’s no ready BAM or CRAM assigned to this person.</p>
+      <p>{message("next.ui.guided.convert.there-s-no-ready-bam-or")}</p>
     {/if}
     <SourceField
       person={sourcePerson}
       bind:input={() => input, chooseSource}
       accepts={acceptsAlignment}
-      label="From"
-      hint="Absolute path to a BAM or CRAM"
+      label={message("next.ui.guided.convert.from")}
+      hint={message("next.ui.guided.convert.absolute-path-to-a-bam-or")}
       manualHref="#convert"
     />
   </section>
@@ -209,78 +210,94 @@
         }}
       />
       <span class="choice-copy">
-        <strong>{item.op === "bam/sort" ? "BAM" : item.label}</strong><small>{item.detail}</small>
+        <strong>{item.op === "bam/sort" ? message("next.ui.guided.convert.bam") : item.label}</strong><small>
+          {item.detail}
+        </small>
       </span>
       {#if group === "main" || item.op === choice?.op}
         <small class="choice-meta">
-          {output === "Unknown" ? "Unknown size" : output}<br />{time === "Unknown" ? "Unknown time" : time}
+          {output === "Unknown" ? message("next.ui.guided.convert.unknown-size") : output}<br />{time === "Unknown"
+            ? message("next.ui.guided.convert.unknown-time")
+            : time}
         </small>
       {:else}
-        <small class="choice-meta">Select to estimate</small>
+        <small class="choice-meta">{message("next.ui.guided.convert.select-to-estimate")}</small>
       {/if}
     </label>
   {/snippet}
 
   {#if choice && validPath(input)}
     <fieldset>
-      <legend>Convert to</legend>
+      <legend>{message("next.ui.guided.convert.convert-to")}</legend>
       <div class="sheet guided-choices">
         {#each basic as item (item.op)}{@render formatRow(item, "main")}{/each}
       </div>
-      <p class="guided-note">Need a VCF? <a href={toolLink("call-variants")}>Call variants</a> instead.</p>
+      <p class="guided-note">
+        {message("next.ui.guided.convert.need-a-vcf")}
+        <a href={toolLink("call-variants")}>{message("next.ui.guided.convert.call-variants")}</a>
+        {message("next.ui.guided.convert.instead")}
+      </p>
     </fieldset>
 
     <details class="guided-more">
-      <summary>What changes when you convert?</summary>
+      <summary>{message("next.ui.guided.convert.what-changes-when-you-convert")}</summary>
       <p>
-        CRAM stores aligned reads more compactly and requires the exact reference to open. FASTQ keeps sequence and
-        quality, not map positions or read groups. It writes matched mates and a separate file for unpaired reads; reads
-        marked as paired whose mate is missing are left out.
+        {message("next.ui.guided.convert.cram-stores-aligned-reads-more-compactly")}
       </p>
       <p>
-        Unaligned BAM keeps read groups but removes alignments. Converting doesn’t change the genome build. To move to
-        another build, realign instead.
+        {message("next.ui.guided.convert.unaligned-bam-keeps-read-groups-but")}
       </p>
     </details>
 
     <section aria-labelledby={`${fieldId}-original`}>
-      <h2 id={`${fieldId}-original`}>The original {kind} afterwards</h2>
+      <h2 id={`${fieldId}-original`}>
+        {message("next.ui.guided.convert.the-original")}
+        {kind}
+        {message("next.ui.guided.convert.afterwards")}
+      </h2>
       <div class="sheet sheet-rows convert-original">
         <div class="sheet-row">
           <div class="sheet-row-main">
-            <strong>{verificationText.keep}</strong><small>You’ll have both files.</small>
+            <strong>{verificationText.keep}</strong><small>
+              {message("next.ui.guided.convert.you-ll-have-both-files")}
+            </small>
           </div>
-          <small>Default</small>
+          <small>{message("next.ui.guided.convert.default")}</small>
         </div>
         <div class="sheet-row">
           <div class="sheet-row-main">
             {#if isWholeAlignmentConversion(choice.op)}
-              <strong>Check the new file before moving the original</strong>
+              <strong>{message("next.ui.guided.convert.check-the-new-file-before-moving")}</strong>
               <small>
-                After saving, verify the reads. Only then can you choose to move the original to the recovery folder.
-                This doesn’t free space.
+                {message("next.ui.guided.convert.after-saving-verify-the-reads-only")}
               </small>
             {:else}
               <small>{verificationText.ineligible[choice.op]}</small>
             {/if}
           </div>
-          {#if isWholeAlignmentConversion(choice.op)}<small>After conversion</small>{/if}
+          {#if isWholeAlignmentConversion(choice.op)}<small>
+              {message("next.ui.guided.convert.after-conversion")}
+            </small>{/if}
         </div>
       </div>
     </section>
 
     <details class="guided-more">
-      <summary>More options{!basic.includes(choice) ? ` · ${choice.label} selected` : ""}</summary>
+      <summary>
+        {message("next.ui.guided.convert.more-options")}{!basic.includes(choice)
+          ? message("next.ui.guided.convert.value1-selected", { value1: choice.label })
+          : ""}
+      </summary>
       <div class="guided-fields">
         <fieldset>
-          <legend class="visually-hidden">Advanced formats</legend>
+          <legend class="visually-hidden">{message("next.ui.guided.convert.advanced-formats")}</legend>
           <div class="sheet guided-choices">
             {#each advanced as item (item.op)}{@render formatRow(item, "advanced")}{/each}
           </div>
         </fieldset>
         {#if choice.op === "extract/bam-subset"}
           <label>
-            Reads to keep (%)
+            {message("next.ui.guided.convert.reads-to-keep")}
             <input
               type="number"
               min="0.01"
@@ -291,14 +308,14 @@
               aria-invalid={!validPercent(percent)}
             />
           </label>
-          <small id={`${fieldId}-percent-hint`}>Enter 0.01 to 99.99. The number of reads kept will vary.</small>
+          <small id={`${fieldId}-percent-hint`}>{message("next.ui.guided.convert.enter-to-the-number-of-reads")}</small>
         {/if}
         <label>
-          Reference
+          {message("next.ui.guided.convert.reference")}
           <input
             type="text"
             value={reference}
-            placeholder="Use the server’s reference"
+            placeholder={message("next.ui.guided.convert.use-the-server-s-reference")}
             spellcheck="false"
             aria-invalid={Boolean(reference && !validPath(reference))}
             oninput={(event) => {
@@ -307,13 +324,13 @@
           />
         </label>
         <p class="guided-note">
-          An absolute path to the exact reference FASTA or its library folder. Nothing is downloaded by this task.
+          {message("next.ui.guided.convert.an-absolute-path-to-the-exact")}
         </p>
         {#if choice.op === "bam/to-cram"}
           <div class="guided-segment">
-            <span>CRAM version</span>
+            <span>{message("next.ui.guided.convert.cram-version")}</span>
             <Segmented
-              label="CRAM version"
+              label={message("next.ui.guided.convert.cram-version")}
               options={cramVersions}
               value={version}
               change={(next: string) => {
@@ -323,17 +340,17 @@
           </div>
         {/if}
         <label>
-          Threads
+          {message("next.ui.guided.convert.threads")}
           <input
             type="text"
             inputmode="numeric"
             bind:value={threadsText}
-            placeholder="Server default"
+            placeholder={message("next.ui.guided.convert.server-default")}
             aria-invalid={threads !== undefined && (!Number.isSafeInteger(threads) || threads < 1)}
           />
         </label>
         <label>
-          Save under
+          {message("next.ui.guided.convert.save-under")}
           <input
             type="text"
             bind:value={outdir}
@@ -343,7 +360,7 @@
           />
         </label>
         <p class="guided-note">
-          Each run gets its own folder under this absolute path. Leave blank for WGSEv6 beside the source.
+          {message("next.ui.guided.convert.each-run-gets-its-own-folder")}
         </p>
       </div>
     </details>
@@ -351,29 +368,33 @@
 
   {#if choice && validPath(input)}
     <details class="guided-more" open={Boolean(saved)}>
-      <summary>Saved conversions</summary>
+      <summary>{message("next.ui.guided.convert.saved-conversions")}</summary>
       <section class="guided-output" aria-labelledby={`${fieldId}-saved`}>
-        <h2 id={`${fieldId}-saved`}>Saved conversion · {choice.label}</h2>
+        <h2 id={`${fieldId}-saved`}>{message("next.ui.guided.convert.saved-conversion")} {choice.label}</h2>
         {#if saved}
-          <p><a href={jobLink(saved.id)}>View saved result</a></p>
+          <p><a href={jobLink(saved.id)}>{message("next.ui.guided.convert.view-saved-result")}</a></p>
           <ul>
             {#each saved.result?.outputs ?? [] as file (file.path)}<li><bdi>{outputName(file.path)}</bdi></li>{/each}
           </ul>
         {:else if lookup.state === "checking"}
-          <p role="status">Looking for a saved conversion…</p>
+          <p role="status">{message("next.ui.guided.convert.looking-for-a-saved-conversion")}</p>
         {:else if lookup.state === "unavailable"}
-          <p>Saved conversions couldn’t be checked.</p>
+          <p>{message("next.ui.guided.convert.saved-conversions-couldn-t-be-checked")}</p>
           {#if installed}<button class="ui-button" type="button" onclick={() => history.retry()}>
-              Check saved conversions again
+              {message("next.ui.guided.convert.check-saved-conversions-again")}
             </button>{/if}
         {:else}
-          <p>No saved {choice.label} conversion matches this source.</p>
+          <p>
+            {message("next.ui.guided.convert.no-saved")}
+            {choice.label}
+            {message("next.ui.guided.convert.conversion-matches-this-source")}
+          </p>
         {/if}
         {#if otherFormats.length}
-          <p>Other saved formats</p>
+          <p>{message("next.ui.guided.convert.other-saved-formats")}</p>
           <ul>
             {#each otherFormats as { result, label } (result.id)}<li>
-                <a href={jobLink(result.id)}>{label} result</a>
+                <a href={jobLink(result.id)}>{label} {message("next.ui.guided.convert.result")}</a>
               </li>{/each}
           </ul>
         {/if}

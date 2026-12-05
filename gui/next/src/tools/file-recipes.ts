@@ -1,171 +1,211 @@
-import type { Recipe, RecipeField } from "./recipe-data.ts";
+import type { Recipe, RecipeField } from "./recipe-types.ts";
+import { message } from "../locale.ts";
 import type { Draft } from "./schema.ts";
 
 const field = (name: string, label: string, help: string): RecipeField => ({ name, label, help });
 const builds = [
-  { value: "38", label: "GRCh38" },
-  { value: "37", label: "GRCh37" },
-  { value: "t2t", label: "T2T CHM13 v2.0" },
-  { value: "36", label: "NCBI36" },
+  { value: "38", label: "next.data.recipe.grch38" },
+  { value: "37", label: "next.data.recipe.grch37" },
+  { value: "t2t", label: "next.data.recipe.t2t-chm13-v2" },
+  { value: "36", label: "next.data.recipe.ncbi36" },
 ];
-const html = field("html", "Also save an HTML report", "Save a browsable report in addition to the tabular results.");
-const outdir = field(
-  "outdir",
-  "Output folder",
-  "Choose where to save the new files, or leave blank to use the default."
+const html = field(
+  "html",
+  "next.data.recipe.also-save-an-html-report",
+  "next.data.recipe.save-a-browsable-report-in-addition"
 );
+const outdir = field("outdir", "next.data.recipe.output-folder", "next.data.recipe.choose-where-to-save-the-new");
 
 export const fileRecipes = {
   "fastq/merge": {
     rows: [
-      field("input", "A FASTQ from the sample", "Choose one FASTQ. Matching files are found beside it by file name."),
-      field("merge_lanes", "Join sequencing lanes", "Combine lanes from the same run, keeping mates in order."),
-      field("merge_runs", "Join sequencing runs", "Combine reads from different flowcells of this sample."),
-      field("interleave", "Interleave read pairs", "Write Read 1 and Read 2 alternately into the same file."),
+      field(
+        "input",
+        "next.data.recipe.a-fastq-from-the-sample",
+        "next.data.recipe.choose-one-fastq-matching-files-are"
+      ),
+      field(
+        "merge_lanes",
+        "next.data.recipe.join-sequencing-lanes",
+        "next.data.recipe.combine-lanes-from-the-same-run"
+      ),
+      field(
+        "merge_runs",
+        "next.data.recipe.join-sequencing-runs",
+        "next.data.recipe.combine-reads-from-different-flowcells-of"
+      ),
+      field(
+        "interleave",
+        "next.data.recipe.interleave-read-pairs",
+        "next.data.recipe.write-read-and-read-alternately-into"
+      ),
       outdir,
     ],
-    action: "Merge FASTQ files",
-    output: "New compressed FASTQ files",
+    action: "next.data.recipe.merge-fastq-files",
+    output: "next.data.recipe.new-compressed-fastq-files",
     topic: "sequencing",
-    summary: "Combine lanes or sequencing runs for one sample, or interleave its paired reads.",
-    lesson: "Choose at least one merge option. The original read files are not modified.",
+    summary: "next.data.recipe.combine-lanes-or-sequencing-runs-for",
+    lesson: "next.data.recipe.choose-at-least-one-merge-option",
   },
   "fastq/split": {
     rows: [
-      field("input", "FASTQ to split", "Choose the file containing the reads you want to separate."),
-      field("split_pairs", "Separate paired reads", "Split interleaved reads into Read 1 and Read 2 files."),
-      field("split_lanes", "Separate sequencing lanes", "Write the reads from each lane to its own file."),
-      field("split_runs", "Separate sequencing runs", "Write the reads from each flowcell to its own file."),
+      field("input", "next.data.recipe.fastq-to-split", "next.data.recipe.choose-the-file-containing-the-reads"),
+      field(
+        "split_pairs",
+        "next.data.recipe.separate-paired-reads",
+        "next.data.recipe.split-interleaved-reads-into-read-and"
+      ),
+      field(
+        "split_lanes",
+        "next.data.recipe.separate-sequencing-lanes",
+        "next.data.recipe.write-the-reads-from-each-lane"
+      ),
+      field(
+        "split_runs",
+        "next.data.recipe.separate-sequencing-runs",
+        "next.data.recipe.write-the-reads-from-each-flowcell"
+      ),
       outdir,
     ],
-    action: "Split FASTQ file",
-    output: "New compressed FASTQ files",
+    action: "next.data.recipe.split-fastq-file",
+    output: "next.data.recipe.new-compressed-fastq-files",
     topic: "sequencing",
-    summary: "Separate the reads in one FASTQ into mate, lane, or sequencing-run files.",
-    lesson: "Choose at least one split option. The tool uses the read names and leaves the input unchanged.",
+    summary: "next.data.recipe.separate-the-reads-in-one-fastq",
+    lesson: "next.data.recipe.choose-at-least-one-split-option",
   },
   "microarray/compare": {
     rows: [
-      field("input", "First DNA-test file", "Choose a raw genotype file in plain text, gzip, or ZIP format."),
-      field("input2", "Second DNA-test file", "Choose the other raw genotype file you want to compare."),
+      field("input", "next.data.recipe.first-dna-test-file", "next.data.recipe.choose-a-raw-genotype-file-in"),
+      field("input2", "next.data.recipe.second-dna-test-file", "next.data.recipe.choose-the-other-raw-genotype-file"),
       html,
       outdir,
     ],
-    action: "Compare DNA-test files",
-    output: "Mismatch table and optional HTML report",
+    action: "next.data.recipe.compare-dna-test-files",
+    output: "next.data.recipe.mismatch-table-and-optional-html-report",
     topic: "files",
-    summary: "Compare the genotype calls shared by two raw DNA-test files and report differences.",
-    lesson: "Different chip versions test different markers. The comparison does not establish relatedness.",
+    summary: "next.data.recipe.compare-the-genotype-calls-shared-by",
+    lesson: "next.data.recipe.different-chip-versions-test-different-markers",
   },
   "microarray/liftover": {
     rows: [
-      field("input", "DNA-test file", "Choose the raw genotype file whose coordinates you want to change."),
+      field("input", "next.data.recipe.dna-test-file", "next.data.recipe.choose-the-raw-genotype-file-whose"),
       {
-        ...field("target", "Target build", "Choose the build to write. The matching liftOver chain must be installed."),
+        ...field("target", "next.data.recipe.target-build", "next.data.recipe.choose-the-build-to-write-the"),
         control: "select",
         choices: builds,
-        unset: "Choose a build",
+        unset: "next.data.recipe.choose-a-build",
       },
       {
-        ...field("source_build", "Source build", "Use the detected build unless you know it is wrong."),
+        ...field("source_build", "next.data.recipe.source-build", "next.data.recipe.use-the-detected-build-unless-you"),
         control: "select",
         choices: builds,
-        unset: "Use detected build",
+        unset: "next.data.recipe.use-detected-build",
       },
       outdir,
     ],
-    action: "Change reference build",
-    output: "New DNA-test file on the target build",
+    action: "next.data.recipe.change-reference-build",
+    output: "next.data.recipe.new-dna-test-file-on-the",
     topic: "reference",
-    summary: "Move the coordinates in a raw DNA-test file to another reference build.",
-    lesson: "The vendor layout is preserved. Markers without one matching position on the same chromosome are dropped.",
+    summary: "next.data.recipe.move-the-coordinates-in-a-raw",
+    lesson: "next.data.recipe.the-vendor-layout-is-preserved-markers",
   },
   "microarray/merge": {
     rows: [
       "inputs",
       {
-        ...field("conflict", "When calls disagree", "Choose how to handle markers with conflicting calls."),
+        ...field(
+          "conflict",
+          "next.data.recipe.when-calls-disagree",
+          "next.data.recipe.choose-how-to-handle-markers-with"
+        ),
         control: "segments",
         choices: [
-          { value: "nocall", label: "Leave blank" },
-          { value: "priority", label: "Use first call" },
-          { value: "majority", label: "Use majority call" },
+          { value: "nocall", label: "next.data.recipe.leave-blank" },
+          { value: "priority", label: "next.data.recipe.use-first-call" },
+          { value: "majority", label: "next.data.recipe.use-majority-call" },
         ],
       },
       field(
         "formats",
-        "Additional vendor formats",
-        "Optionally enter comma-separated styles such as 23andme, ancestry, ftdna or myheritage."
+        "next.data.recipe.additional-vendor-formats",
+        "next.data.recipe.optionally-enter-comma-separated-styles-such"
       ),
       html,
       outdir,
     ],
-    action: "Merge DNA-test files",
-    output: "Combined genotype table and conflict report",
+    action: "next.data.recipe.merge-dna-test-files",
+    output: "next.data.recipe.combined-genotype-table-and-conflict-report",
     topic: "files",
-    summary: "Combine raw DNA-test files from one person on the same reference build.",
-    lesson:
-      "Choose two to ten files. With Use first call, the order shown decides which file takes priority. Majority needs more than half of the called files.",
+    summary: "next.data.recipe.combine-raw-dna-test-files-from",
+    lesson: "next.data.recipe.choose-two-to-ten-files-with",
   },
   "vcf/unindex": {
     rows: ["vcf_input"],
-    action: "Remove variant index",
-    output: "Index removed; variant file unchanged",
+    action: "next.data.recipe.remove-variant-index",
+    output: "next.data.recipe.index-removed-variant-file-unchanged",
     topic: "files",
-    summary: "Remove the index that lets tools jump to regions in a VCF or BCF without changing the variant file.",
-    lesson: "You can build the index again. Tools that read specific regions may not work until then.",
-    caveat: "This deletes the index file. The job server must explicitly allow destructive actions.",
+    summary: "next.data.recipe.remove-the-index-that-lets-tools",
+    lesson: "next.data.recipe.you-can-build-the-index-again",
+    caveat: "next.data.recipe.this-deletes-the-index-file-the",
   },
   "vcf/gvcf-to-vcf": {
     rows: [
       "vcf_input",
-      field("output", "Variant VCF to save", "Choose a new .vcf.gz file or leave blank to use the default name."),
+      field("output", "next.data.recipe.variant-vcf-to-save", "next.data.recipe.choose-a-new-vcf-gz-file"),
       outdir,
     ],
-    action: "Convert gVCF to VCF",
-    output: "Compressed VCF of variant calls",
+    action: "next.data.recipe.convert-gvcf-to-vcf",
+    output: "next.data.recipe.compressed-vcf-of-variant-calls",
     topic: "variants",
-    summary: "Keep the variant calls in a gVCF and remove blocks that describe matching or uncalled positions.",
-    lesson: "Keep the original gVCF if you need reference evidence for joint genotyping.",
+    summary: "next.data.recipe.keep-the-variant-calls-in-a",
+    lesson: "next.data.recipe.keep-the-original-gvcf-if-you",
   },
   "vcf/variantqc": {
     rows: [
       "vcf_input",
-      field("extra_vcf", "Additional VCF files", "Include other variant files in the same report."),
-      field("pedigree", "Pedigree file", "Optionally choose a PED file for sex- and family-aware metrics."),
-      field("ref", "Matching reference", "Choose a local reference FASTA or library for the variant files."),
+      field(
+        "extra_vcf",
+        "next.data.recipe.additional-vcf-files",
+        "next.data.recipe.include-other-variant-files-in-the"
+      ),
+      field("pedigree", "next.data.recipe.pedigree-file", "next.data.recipe.optionally-choose-a-ped-file-for"),
+      field("ref", "next.data.recipe.matching-reference", "next.data.recipe.choose-a-local-reference-fasta-or"),
       outdir,
     ],
-    action: "Run DISCVRSeq VariantQC",
-    output: "Interactive HTML variant quality report",
+    action: "next.data.recipe.run-discvrseq-variantqc",
+    output: "next.data.recipe.interactive-html-variant-quality-report",
     topic: "variants",
-    summary: "Use the installed DISCVRSeq VariantQC tool to summarize quality metrics for one or more VCFs.",
-    lesson: "The report helps compare variant sets and spot unusual metrics. It does not change the input files.",
+    summary: "next.data.recipe.use-the-installed-discvrseq-variantqc-tool",
+    lesson: "next.data.recipe.the-report-helps-compare-variant-sets",
   },
   "vcf/granite-qc": {
     rows: [
       "vcf_input",
-      field("pedigree", "Pedigree JSON", "Optional for basic metrics. For trio error counts, include both parents."),
-      field("samples", "Samples to check", "Enter comma-separated sample IDs, or leave blank to include every sample."),
-      field("trio_errors", "Count trio inheritance errors", "Report calls inconsistent with the recorded parents."),
+      field("pedigree", "next.data.recipe.pedigree-json", "next.data.recipe.optional-for-basic-metrics-for-trio"),
+      field("samples", "next.data.recipe.samples-to-check", "next.data.recipe.enter-comma-separated-sample-ids-or"),
+      field(
+        "trio_errors",
+        "next.data.recipe.count-trio-inheritance-errors",
+        "next.data.recipe.report-calls-inconsistent-with-the-recorded"
+      ),
       outdir,
     ],
-    action: "Run Granite QC",
-    output: "Variant quality metrics",
+    action: "next.data.recipe.run-granite-qc",
+    output: "next.data.recipe.variant-quality-metrics",
     topic: "variants",
-    summary: "Use the installed Granite tool to summarize variant calls for individual samples or families.",
-    lesson: "A trio check needs a pedigree with parents. Inheritance errors can reflect call quality or sample issues.",
+    summary: "next.data.recipe.use-the-installed-granite-tool-to",
+    lesson: "next.data.recipe.a-trio-check-needs-a-pedigree",
   },
   "ref/count-ns": {
     rows: [
-      field("ref", "Reference FASTA", "Choose a local FASTA file, or use the reference FASTA in your settings."),
-      field("outdir", "Report folder", "Leave blank to write the count tables beside the FASTA."),
+      field("ref", "next.data.recipe.reference-fasta", "next.data.recipe.choose-a-local-fasta-file-or"),
+      field("outdir", "next.data.recipe.report-folder", "next.data.recipe.leave-blank-to-write-the-count"),
     ],
-    action: "Count N bases",
-    output: "N-run counts and bins in two CSV files",
+    action: "next.data.recipe.count-n-bases",
+    output: "next.data.recipe.n-run-counts-and-bins-in",
     topic: "reference",
-    summary: "Count unknown bases marked N in a reference FASTA, including the lengths of consecutive runs.",
-    lesson: "A run of N bases describes unknown sequence in this reference, not variants in a sample.",
+    summary: "next.data.recipe.count-unknown-bases-marked-n-in",
+    lesson: "next.data.recipe.a-run-of-n-bases-describes",
   },
 } satisfies Readonly<Record<FileOperation, Recipe>>;
 
@@ -177,17 +217,17 @@ export function fileRecipeErrors(op: string, drafts: Record<string, Draft>): Rec
         ? ["split_pairs", "split_lanes", "split_runs"]
         : [];
   if (toggles.length && !toggles.some((name) => drafts[name] === true))
-    return { [toggles[0]]: "Choose at least one option." };
+    return { [toggles[0]]: message("next.tools.errors.chooseOption") };
   if (op === "microarray/liftover") {
     const errors: Record<string, string> = {};
-    if (!drafts.input) errors.input = "Choose a DNA-test file.";
-    if (!drafts.target) errors.target = "Choose the target build.";
+    if (!drafts.input) errors.input = message("next.tools.errors.chooseDnaFile");
+    if (!drafts.target) errors.target = message("next.tools.errors.chooseBuild");
     return errors;
   }
   if (op === "microarray/merge" && String(drafts.inputs ?? "").split("\n").length > 10)
-    return { inputs: "Choose no more than ten files." };
+    return { inputs: message("next.tools.errors.limitFiles") };
   if (op === "vcf/granite-qc" && drafts.trio_errors === true && !drafts.pedigree)
-    return { pedigree: "Choose a pedigree JSON with parents to count trio inheritance errors." };
+    return { pedigree: message("next.tools.errors.parents") };
   return {};
 }
 
