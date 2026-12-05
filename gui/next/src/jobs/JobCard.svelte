@@ -162,7 +162,13 @@
       <a class="job-button" href={jobHref(job.id)}>{message("next.context.viewJob")}</a>
     </div>
   {:else}
-    <JobFailure {job} inline />
+    <JobFailure
+      {job}
+      inline
+      review={!demo && !download ? () => rerun(false, true) : undefined}
+      reviewDisabled={rerunLocked || alternateStarted || !!rerunState}
+      bind:reviewButton={reviewAction}
+    />
     <JobLog id={job.id} {api} showCommand />
     <div class="job-row job-card-actions">
       <a class="job-button" href={jobHref(job.id)}>{message("next.context.viewJob")}</a>
@@ -209,19 +215,6 @@
           </button>
         {/if}
       {:else if !["bam/remove-source", "ref/library-delete"].includes(job.op)}
-        {#if canReviewDownload(job)}
-          <button
-            type="button"
-            class="job-button"
-            bind:this={reviewAction}
-            disabled={rerunLocked || alternateStarted}
-            onclick={() => rerun(false, true)}
-          >
-            {message("next.jobs.reviewDownloadRetry")}
-          </button>
-        {:else if needsPublicData(job)}
-          <a class="job-button" href="#references">{message("next.settings.reviewReferences")}</a>
-        {/if}
         {#if canResume && !needsPublicData(job)}
           <button
             type="button"

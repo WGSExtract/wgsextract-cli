@@ -161,7 +161,7 @@ class JobHistory:
             db.execute(
                 "CREATE TABLE library_outputs (path BLOB, size INTEGER, mtime TEXT, "
                 "finished TEXT, job_id TEXT, sources TEXT, complete_sources INTEGER, "
-                "person_safe INTEGER, alignments TEXT, "
+                "person_safe INTEGER, alignments TEXT, exact_copy INTEGER, "
                 "PRIMARY KEY (path, size, mtime, finished, job_id))"
             )
             db.execute(
@@ -259,7 +259,7 @@ class JobHistory:
             ),
         )
         db.executemany(
-            "INSERT OR REPLACE INTO library_outputs VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            "INSERT OR REPLACE INTO library_outputs VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
             (
                 (
                     os.fsencode(result.output.path),
@@ -271,6 +271,7 @@ class JobHistory:
                     result.complete_sources,
                     result.person_safe,
                     json.dumps(result.alignments),
+                    result.exact_copy,
                 )
                 for result in results
             ),
@@ -399,14 +400,22 @@ class JobHistory:
             find = db.cursor()
             for identity in files:
                 row = find.execute(
-                    "SELECT finished, job_id, sources, complete_sources, person_safe, alignments "
+                    "SELECT finished, job_id, sources, complete_sources, person_safe, alignments, exact_copy "
                     "FROM library_outputs "
                     "WHERE path = ? AND size = ? AND mtime = ? "
                     "ORDER BY finished DESC, job_id DESC LIMIT 1",
                     (os.fsencode(identity.path), identity.size, identity.mtime),
                 ).fetchone()
                 if row is not None:
-                    finished, job_id, sources, complete, person_safe, alignments = row
+                    (
+                        finished,
+                        job_id,
+                        sources,
+                        complete,
+                        person_safe,
+                        alignments,
+                        exact_copy,
+                    ) = row
                     results.append(
                         LibraryResult(
                             identity,
@@ -422,6 +431,7 @@ class JobHistory:
                                 AlignmentEvidence(LibraryIdentity(*saved), digest, kind)
                                 for saved, digest, kind in json.loads(alignments)
                             ),
+                            bool(exact_copy),
                         )
                     )
         return [

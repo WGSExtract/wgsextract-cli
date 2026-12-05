@@ -713,7 +713,8 @@ test(
     const status = strip.getByRole("status");
     const button = (name) => strip.getByRole("button", { name, exact: true });
     await strip.getByText("Blocked", { exact: true }).waitFor();
-    await strip.getByText("No usable index was found.").waitFor();
+    await strip.getByText("The file is missing an index", { exact: true }).waitFor();
+    assert.equal(await strip.getByText("No usable index was found.", { exact: false }).isVisible(), false);
     await strip.getByRole("link", { name: "Open index repair" }).waitFor();
     blocked = false;
     await button("Recheck").click();

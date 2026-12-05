@@ -261,7 +261,12 @@
       <StateLoading label={message("next.ui.jobs.jobResult.loading-result")} />
     {:else}
       {#if !active(job) && (job.status === "failed" || job.status === "interrupted" || job.error || job.result?.error)}
-        <JobFailure {job} />
+        <JobFailure
+          {job}
+          review={!demo && job.kind !== "query" ? () => rerun(true) : undefined}
+          reviewDisabled={!!rerunState || alternatePending}
+          bind:reviewButton
+        />
       {/if}
       {#if active(job)}
         <StateNotice
@@ -347,19 +352,6 @@
             </a>
           {/if}
           {#if !demo && job.kind !== "query" && job.op !== "ref/library-delete"}
-            {#if canReviewDownload(job)}
-              <button
-                type="button"
-                class="ui-button"
-                bind:this={reviewButton}
-                disabled={!!rerunState || alternatePending}
-                onclick={() => rerun(true)}
-              >
-                {message("next.jobs.reviewDownloadRetry")}
-              </button>
-            {:else if needsPublicData(job)}
-              <a class="ui-button" href="#references">{message("next.settings.reviewReferences")}</a>
-            {/if}
             {#if !needsPublicData(job) || !canReviewDownload(job)}<button
                 type="button"
                 class="ui-button"

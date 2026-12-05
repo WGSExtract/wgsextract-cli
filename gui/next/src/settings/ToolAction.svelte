@@ -53,7 +53,10 @@
           <p>{t.toolLicenseUnavailable}</p>
         {/if}
       {/if}
-      {#if !canDownload}<p>{t.installOffline} <a href="#settings">{t.networkSettings}</a></p>{/if}
+      {#if !canDownload}
+        <p>{t.installOffline}</p>
+        <a class="ui-button" data-size="small" href="#settings/network">{t.networkSettings}</a>
+      {/if}
     {:else}
       {#if members}<p>{t.removeEnvironmentTools((tool.environmentTools ?? members).join(", "))}</p>
       {:else}<p>{t.removeIncludes((tool.environmentTools ?? [tool.name]).join(", "))}</p>{/if}

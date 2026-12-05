@@ -369,12 +369,12 @@ class LibraryRegistry:
                     file["selection"] = selection
         for person in library["people"]:
             summarize_person_sex(person)
-        relate_library(identities, results(identities.keys()))
+        exact_copies = relate_library(identities, results(identities.keys()))
         for group in (
             library["unassigned"],
             *(person["files"] for person in library["people"]),
         ):
-            relate_vcf_copies(group, resolved.locations, resolved.stamps)
+            relate_vcf_copies(group, resolved.locations, resolved.stamps, exact_copies)
         return library
 
     def _resolve(

@@ -11,7 +11,7 @@ type GuidedEstimate = Estimate & {
 
 type Check =
   | { key: string; state: "checking" | "unavailable" }
-  | { key: string; state: "rejected"; message: string }
+  | { key: string; state: "rejected"; error: ApiError }
   | { key: string; state: "checked"; estimate: GuidedEstimate };
 
 export function usePreflight(getOp: () => string, getParams: () => Parameters | undefined) {
@@ -47,7 +47,7 @@ export function usePreflight(getOp: () => string, getParams: () => Parameters | 
           if (controller.signal.aborted) return;
           result =
             error instanceof ApiError && error.status >= 400 && error.status < 500
-              ? { key: currentKey, state: "rejected", message: error.message }
+              ? { key: currentKey, state: "rejected", error }
               : { key: currentKey, state: "unavailable" };
         });
     }, 250);

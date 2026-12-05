@@ -16,7 +16,7 @@ from wgsextract_cli.api.vcf_specs.files import (
 )
 from wgsextract_cli.core.atomic_output import publish_new_output_set, publish_output_set
 from wgsextract_cli.core.dependency_checks import verify_dependencies
-from wgsextract_cli.core.operation_signals import checkpoint
+from wgsextract_cli.core.operation_signals import checkpoint, report
 from wgsextract_cli.core.output_location import single_output_path
 from wgsextract_cli.core.paths import append_suffix, file_generation
 from wgsextract_cli.core.ref_library.assets import input_stem
@@ -183,7 +183,10 @@ def run_vcf_bgzf(params: VcfBgzfParams) -> None:
         staged = Path(staging, "bgzf.vcf.gz")
         logging.info(f"Recompressing {vcf.name} as BGZF...")
         # bgzip keeps every byte of the VCF; only the compression changes.
-        with open(staged, "wb") as out:
+        report(
+            "step", "Compress variants", step="Compress variants", step_status="running"
+        )
+        with staged.open("wb") as out:
             if compression == "gzip":
                 run_pipeline(
                     [["bgzip", "-dc", str(vcf)], ["bgzip", "-c"]],
@@ -192,12 +195,30 @@ def run_vcf_bgzf(params: VcfBgzfParams) -> None:
                 )
             else:
                 run_command(["bgzip", "-c", str(vcf)], stdout=out)
+        report(
+            "step",
+            "Compress variants",
+            step="Compress variants",
+            step_status="succeeded",
+        )
         apply_source_read_mode(staged, vcf)
         if params.new_copy:
             if problem := copy_conflict(final):
                 raise UsageError(problem)
             try:
+                report(
+                    "step",
+                    "Index variants",
+                    step="Index variants",
+                    step_status="running",
+                )
                 ensure_vcf_indexed(staged, display_name=vcf.name)
+                report(
+                    "step",
+                    "Index variants",
+                    step="Index variants",
+                    step_status="succeeded",
+                )
             except (OSError, subprocess.SubprocessError, WGSExtractError) as error:
                 raise WGSExtractError(
                     f"{_bgzf_index_problem(error)} No copy was published."
@@ -211,7 +232,7 @@ def run_vcf_bgzf(params: VcfBgzfParams) -> None:
                 raise UsageError(
                     "The compressed copy or its index already exists and wasn't replaced."
                 ) from error
-            result.add_output(final, "bgzf_vcf", sources=[vcf])
+            result.add_output(final, "bgzf_vcf", sources=[vcf], no_overwrite=True)
             result.add_output(next(iter(outputs.values())), "bgzf_vcf_index")
             human_output(f"Wrote {final} (BGZF, indexed).")
             return

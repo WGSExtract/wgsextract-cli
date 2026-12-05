@@ -47,6 +47,7 @@ def relate_vcf_copies(
     files: list[LibraryFile],
     locations: dict[str, Path],
     stamps: dict[str, tuple[int, ...]],
+    exact_copies: set[tuple[str, str]],
 ) -> None:
     copies = {
         locations[file["id"]]: file
@@ -57,13 +58,16 @@ def relate_vcf_copies(
     }
     for source in files:
         readiness = source.get("readiness", {})
-        if not readiness.get("plain_vcf"):
-            continue
         path = locations[source["id"]]
         destination = copy_destination(path)
         if (copy := copies.get(destination)) is None:
             continue
-        if _same_contents(path, destination, stamps[source["id"]], stamps[copy["id"]]):
+        if (source["id"], copy["id"]) in exact_copies or (
+            readiness.get("plain_vcf")
+            and _same_contents(
+                path, destination, stamps[source["id"]], stamps[copy["id"]]
+            )
+        ):
             source["compressed_copy_id"] = copy["id"]
             readiness.pop("index_blocker", None)
             readiness.pop("quick_compress", None)

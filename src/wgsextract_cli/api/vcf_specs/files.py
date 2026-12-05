@@ -93,7 +93,7 @@ class VcfBgzfParams(_VcfFileParams):
     )
     new_copy: bool = param(
         False,
-        help="Write a .gz copy and index beside a plain VCF (up to 16 MiB); never overwrite.",
+        help="Write an indexed BGZF copy beside a plain or gzip VCF; never overwrite.",
         action="store_true",
     )
 
@@ -108,9 +108,10 @@ class VcfBgzfParams(_VcfFileParams):
     def preflight(self) -> None:
         import os
 
+        from wgsextract_cli.core.bgzf import is_bgzf
         from wgsextract_cli.core.paths import file_generation
         from wgsextract_cli.core.vcf_repair import (
-            COPY_BYTES,
+            COPY_SUFFIXES,
             copy_conflict,
             copy_destination,
             copy_order_problem,
@@ -122,27 +123,27 @@ class VcfBgzfParams(_VcfFileParams):
         source = self.vcf_input or self.input
         if (
             not source
-            or not source.name.lower().endswith(".vcf")
+            or not source.name.lower().endswith(COPY_SUFFIXES)
             or not source.is_file()
         ):
-            raise UsageError("Choose an existing plain .vcf file for the new copy.")
+            raise UsageError("Choose an existing plain or gzip VCF for the new copy.")
         final = copy_destination(source)
         if self.output is not None and self.output.absolute() != final.absolute():
             raise UsageError(
-                "The new copy must be written beside the original, with .gz appended."
+                f"The new copy must be written beside the original as {final.name}."
             )
-        if source.stat().st_size > COPY_BYTES:
-            raise UsageError("Quick compression is limited to 16 MiB of plain VCF.")
         if not os.access(final.parent, os.W_OK):
             raise UsageError("The file's folder isn't writable.")
         if problem := copy_conflict(final):
             raise UsageError(problem)
         header = probe_vcf_header(source)
-        if header.problem or not header.plain:
-            raise UsageError(
-                header.problem or "Quick compression needs a plain-text VCF."
-            )
-        if problem := copy_order_problem(source, file_generation(source)):
+        if header.problem:
+            raise UsageError(header.problem)
+        if is_bgzf(str(source)):
+            raise UsageError("This VCF already uses BGZF compression.")
+        if header.plain and (
+            problem := copy_order_problem(source, file_generation(source))
+        ):
             raise UsageError(problem)
 
     def write_folders(self) -> Iterator[Path]:

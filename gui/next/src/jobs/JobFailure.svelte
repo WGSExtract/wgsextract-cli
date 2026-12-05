@@ -1,48 +1,62 @@
 <script lang="ts">
+  import type { Snippet } from "svelte";
   import { message } from "../locale.ts";
-  import StateNotice from "../components/StateNotice.svelte";
-  import { repairTarget } from "../tools/context.ts";
   import type { Job } from "./api.ts";
-  import { recoveryLink } from "./details.ts";
-  import { explainFailure } from "./failure-advice.ts";
-  import { time } from "./format.ts";
-  import { jobsText as text } from "./text.ts";
+  import FailureNotice from "./FailureNotice.svelte";
+  import { jobHref } from "./format.ts";
+  import { canReviewDownload, needsPublicData } from "./recovery.ts";
 
-  let { job, inline = false }: { job: Job; inline?: boolean } = $props();
-  const diagnostic = $derived(job.result?.error ?? job.error);
-  const withRepair = $derived(job.error?.repair ? job.error : diagnostic);
-  const repair = $derived(withRepair?.repair && repairTarget(withRepair, job.op));
-  const explanation = $derived(explainFailure(job.failure));
-  const recovery = $derived(
-    repair ||
-      (explanation?.href && explanation.label ? { href: explanation.href, label: explanation.label } : undefined) ||
-      recoveryLink(diagnostic?.code, job.error?.repair_op ?? diagnostic?.repair_op)
-  );
+  let {
+    job,
+    inline = false,
+    review,
+    reviewDisabled,
+    reviewButton = $bindable(),
+    actions,
+  }: {
+    job: Job;
+    inline?: boolean;
+    review?: () => void;
+    reviewDisabled?: boolean;
+    reviewButton?: HTMLButtonElement;
+    actions?: Snippet;
+  } = $props();
+  const diagnostic = $derived({
+    ...job.error,
+    ...job.result?.error,
+    repair: job.error?.repair ?? job.result?.error?.repair,
+    repair_op: job.error?.repair_op ?? job.result?.error?.repair_op,
+  });
 </script>
 
-<StateNotice
+<FailureNotice
   {inline}
+  {diagnostic}
+  advice={job.failure}
+  op={job.op}
   kind={job.status === "interrupted" ? "interrupted" : "failed"}
-  title={explanation?.title ??
-    diagnostic?.message ??
-    (job.status === "cancelled" ? message("next.context.downloadStopped") : text.unknownDiagnostic)}
   announce={inline ? undefined : "status"}
->
-  {#snippet description()}
-    {#if explanation}
-      <p>{explanation.help}</p>
-      {#if diagnostic?.message || diagnostic?.code}
-        <details>
-          <summary>{message("next.jobs.failure.technical")}</summary>
-          <p>{diagnostic.message}{diagnostic.code ? ` (${diagnostic.code})` : ""}</p>
-        </details>
-      {/if}
-    {:else}
-      {#if diagnostic?.code}<code>{diagnostic.code}</code>{job.finished ? " · " : ""}{/if}
-      {#if job.finished}<time datetime={job.finished}>{time(job.finished, true)}</time>{/if}
-    {/if}
-  {/snippet}
-  {#snippet actions()}
-    {#if recovery}<a class="job-button" href={recovery.href} onclick={repair?.remember}>{recovery.label}</a>{/if}
-  {/snippet}
-</StateNotice>
+  fallback={job.status === "cancelled" ? message("next.context.downloadStopped") : undefined}
+  actions={actions || needsPublicData(job) || canReviewDownload(job) ? fixes : undefined}
+/>
+
+{#snippet fixes()}
+  {#if canReviewDownload(job) && review}
+    <button
+      type="button"
+      class="ui-button"
+      data-size="small"
+      data-kind="primary"
+      bind:this={reviewButton}
+      disabled={reviewDisabled}
+      onclick={review}
+    >
+      {message("next.jobs.reviewDownloadRetry")}
+    </button>
+  {:else if canReviewDownload(job) && needsPublicData(job)}
+    <a class="ui-button" data-size="small" href={jobHref(job.id)}>{message("next.jobs.reviewDownloadRetry")}</a>
+  {:else if needsPublicData(job) && job.failure?.reason !== "offline"}
+    <a class="ui-button" data-size="small" href="#references">{message("next.settings.reviewReferences")}</a>
+  {/if}
+  {@render actions?.()}
+{/snippet}

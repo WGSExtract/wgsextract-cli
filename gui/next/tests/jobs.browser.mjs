@@ -291,11 +291,17 @@ test("Jobs renders live mock progress, confirmation, reconnect and saved results
   await verifyJobsWorkflow(page, url, mutations);
 });
 
-test("#2009: PGS recovery reviews downloads and Needs you remembers dismissals", { timeout: 60_000 }, async (t) => {
+test("#2009: missing PGS data on a person offers download review", { timeout: 60_000 }, async (t) => {
   const { page, url } = await openBrowser(t);
   const originalID = "aecc8e89-0591-4de8-b19e-c36eb4f2c5d5";
   const jobs = [
-    { id: originalID, op: "score/pgs", status: "interrupted", created: "2026-01-01T04:20:00Z", review_download: true },
+    {
+      id: originalID,
+      op: "score/pgs",
+      status: "interrupted",
+      created: "2026-01-01T04:20:00Z",
+      review_download: true,
+    },
     {
       id: "pgs-needs-catalog",
       op: "score/pgs",
@@ -303,7 +309,13 @@ test("#2009: PGS recovery reviews downloads and Needs you remembers dismissals",
       created: "2026-01-01T04:21:00Z",
       rerun_of: originalID,
       review_download: true,
-      error: { code: "public_data_missing", message: "Missing public reference data" },
+      error: {
+        code: "public_data_missing",
+        message:
+          "Missing public reference data: PGS Catalog metadata for PGS000297. Rerun 'wgsextract score pgs --download'.",
+      },
+      inputs: { paths: ["/fixtures/nucleus_dna_download.vcf.gz"], sample_selected: false },
+      origin: { surface: "person", people: ["ada"] },
     },
     {
       id: "index-first",
@@ -325,6 +337,29 @@ test("#2009: PGS recovery reviews downloads and Needs you remembers dismissals",
   await page.addInitScript(() => {
     globalThis.__GFC_API_TOKEN__ = "test-shell";
   });
+  await page.route(/\/v1\/library(?:\?|$)/, (route) =>
+    route.fulfill({
+      json: {
+        people: [
+          {
+            id: "ada",
+            name: "Ada",
+            files: [
+              {
+                id: "variants",
+                name: "nucleus_dna_download.vcf.gz",
+                kind: "VCF",
+                status: "ready",
+                size_bytes: 120_000_000,
+                location: "/fixtures/nucleus_dna_download.vcf.gz",
+              },
+            ],
+          },
+        ],
+        unassigned: [],
+      },
+    })
+  );
   await page.route(/\/api\/next\/jobs\?detail=1(?:&connect=1)?$/, (route) => route.fulfill({ json: { jobs } }));
   await page.route("**/api/next/jobs/pgs-needs-catalog?connect=1", (route) =>
     route.fulfill({ json: jobs.find(({ id }) => id === "pgs-needs-catalog") })
@@ -369,6 +404,20 @@ test("#2009: PGS recovery reviews downloads and Needs you remembers dismissals",
       },
     });
   });
+  await page.goto(`${url}/next/#person/ada`, { waitUntil: "domcontentloaded" });
+  const banner = page.getByRole("complementary", { name: "Job needs attention" });
+  await banner.getByText("Required public data is missing", { exact: true }).waitFor();
+  assert.equal(await banner.getByText(/wgsextract score pgs --download/).isVisible(), false);
+  await mkdir(output, { recursive: true });
+  await page.screenshot({ path: `${output}person-job-recovery-${page.context().browser().browserType().name()}.png` });
+  await banner.getByRole("button", { name: "Review download and run again" }).click();
+  const personConsent = page.getByRole("dialog");
+  await personConsent.getByText("https://www.pgscatalog.org").waitFor();
+  await personConsent.getByRole("button", { name: "Cancel", exact: true }).click();
+  assert.equal(
+    jobs.some(({ id }) => id === "approved-pgs"),
+    false
+  );
   await page.goto(`${url}/next/#jobs`, { waitUntil: "domcontentloaded" });
   const attention = page.getByRole("region", { name: "Needs you" });
   const history = page.getByRole("region", { name: "History" });
@@ -379,7 +428,7 @@ test("#2009: PGS recovery reviews downloads and Needs you remembers dismissals",
   assert.equal(await pgs.getByRole("button", { name: "Run again offline" }).count(), 0);
   await history.getByText("Failed · Resolved").waitFor();
   await pgs.getByRole("link", { name: "View job" }).click();
-  await page.getByRole("heading", { name: "Polygenic scores", exact: true }).waitFor();
+  await page.getByRole("heading", { name: /Polygenic scores/ }).waitFor();
   await page.getByRole("button", { name: "Review download and run again" }).click();
   const resultConsent = page.getByRole("dialog");
   await resultConsent.getByText("https://www.pgscatalog.org").waitFor();

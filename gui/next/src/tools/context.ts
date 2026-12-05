@@ -1,4 +1,5 @@
 import type { GenomeFile, Library } from "../library.ts";
+import { message } from "../locale.ts";
 import { localPath } from "../guided/operations.ts";
 import { catalog } from "./catalog.ts";
 import { newJobId, type Diagnostic } from "./api.ts";
@@ -168,11 +169,11 @@ let recentRepair: { op: string; params: Record<string, Draft>; id: string } | un
 export function repairTarget(diagnostic: Pick<Diagnostic, "repair" | "repair_op" | "path">, from: string) {
   const { repair } = diagnostic;
   const op = repair?.op ?? diagnostic.repair_op;
-  if (op === "ref/library-list") return { href: "#references", label: "Find reference data" };
+  if (op === "ref/library-list") return { href: "#references", label: message("next.settings.reviewReferences") };
   if (op === "ref/library" && typeof repair?.params.install === "string") {
     return {
       href: `#references?genome=${encodeURIComponent(repair.params.install)}`,
-      label: "Review reference download",
+      label: message("next.jobs.failure.referenceDownload"),
     };
   }
   if (!op || op === from || repair?.requires_consent) return;
@@ -186,7 +187,15 @@ export function repairTarget(diagnostic: Pick<Diagnostic, "repair" | "repair_op"
   if (marker) query.set("repair", marker);
   return {
     href: `#tools/${tool.slug}?${query}`,
-    label: op === "bam/sort" ? "Open sort repair" : op === "vcf/bgzf" ? "Open BGZF repair" : "Open index repair",
+    label: message(
+      op === "bam/sort"
+        ? "next.jobs.failure.sortRepair"
+        : op === "vcf/bgzf"
+          ? "next.jobs.failure.compressRepair"
+          : op === "ref/index"
+            ? "next.jobs.failure.referenceIndex"
+            : "next.jobs.failure.indexRepair"
+    ),
     remember: params
       ? () => {
           recentRepair = { op, id: marker, params };

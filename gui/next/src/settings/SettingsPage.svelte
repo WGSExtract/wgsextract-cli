@@ -1,5 +1,6 @@
 <script lang="ts">
   import ThemeControl from "../components/ThemeControl.svelte";
+  import FailureNotice from "../jobs/FailureNotice.svelte";
   import { text } from "../strings.ts";
   import type { DesktopSettings, Theme } from "./api.ts";
   import Desktop from "./Desktop.svelte";
@@ -69,12 +70,20 @@
     <Setup settings={state} changed={patch} {canAdd} {hasAlignment} {recovered} />
   {:else}
     {#key JSON.stringify([state.path, state.target])}
-      <Desktop settings={state} changed={patch} {theme} changeTheme={saveTheme} {showAbout} />
+      <Desktop
+        settings={state}
+        changed={patch}
+        {theme}
+        changeTheme={saveTheme}
+        {showAbout}
+        focusNetwork={route === "settings/network"}
+      />
     {/key}
   {/if}
 {:else if failed}
-  <p role="alert">{t.loadError}</p>
-  <button type="button" onclick={retry}>{text.retry}</button>
+  <FailureNotice fallback={t.loadError} announce="alert">
+    {#snippet actions()}<button class="ui-button" type="button" onclick={retry}>{text.retry}</button>{/snippet}
+  </FailureNotice>
 {:else}
   <p role="status">{t.loading}</p>
 {/if}

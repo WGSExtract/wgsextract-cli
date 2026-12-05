@@ -2,6 +2,8 @@
   import { message } from "../locale.ts";
   import { untrack, type Snippet } from "svelte";
   import { SvelteMap } from "svelte/reactivity";
+  import JobFailure from "../jobs/JobFailure.svelte";
+  import FailureNotice from "../jobs/FailureNotice.svelte";
   import { jobHref } from "../jobs/format.ts";
   import type { Person } from "../library.ts";
   import { historicYResultNotice, yResultForceNote, type YResultJob } from "../sample-sex.ts";
@@ -97,7 +99,11 @@
               />
             {:else if report.headline}<div><bdi>{report.headline}</bdi></div>{/if}
           {/if}
-          {#if outcome.reason}<div>{outcome.reason}</div>{/if}
+          {#if outcome.state === "failed" && outcome.job}
+            <JobFailure job={outcome.job} inline />
+          {:else if outcome.state === "failed" && outcome.reason}
+            <FailureNotice diagnostic={{ message: outcome.reason }} inline />
+          {:else if outcome.reason}<div>{outcome.reason}</div>{/if}
         </div>
         {#if outcome.jobId}
           {@const result = outcome.state === "succeeded" && outcome.item.resultHref}

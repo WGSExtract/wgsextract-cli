@@ -135,7 +135,7 @@
   const tools = $derived(route === "tools" || route.startsWith("tools/"));
   const guided = $derived(guidedRoute(route));
   const guidedPerson = $derived(people.find((person) => encodeURIComponent(person.id) === guided?.personId));
-  const settings = $derived(["settings", "setup", toolSettingsRoutes.toolSettingsRoute].includes(route));
+  const settings = $derived(route === "setup" || /^settings(?:\/(?:network|tools))?$/.test(route));
   const bareSetup = $derived(!viewerEntry && route === "setup");
   const serverFailed = $derived.by(() => installed && (loadState === "error" || loadState === "unavailable"));
   const canEdit = $derived.by(() => libraryEdits && loadState === "ready" && Boolean(version));
@@ -921,7 +921,7 @@
             <PersonPage
               {person}
               inventory={files}
-              jobs={jobs.jobs}
+              {jobs}
               work={work && { ...work, progress: jobs.progress(work) }}
               api={installed ? jobsApi : undefined}
               {review}

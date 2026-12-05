@@ -1,11 +1,12 @@
 <script lang="ts">
   import { message } from "../locale.ts";
   import { onMount } from "svelte";
-  import { fraction, type JobInvocation, type JobsApi } from "../jobs/api.ts";
+  import { fraction, type Job, type JobsApi } from "../jobs/api.ts";
   import { duration, elapsed, jobHref, percent } from "../jobs/format.ts";
   import { resultHeadline } from "../jobs/result-headline.ts";
   import JobLog from "../jobs/JobLog.svelte";
   import JobCommand from "../jobs/JobCommand.svelte";
+  import JobFailure from "../jobs/JobFailure.svelte";
   import Status from "../components/Status.svelte";
   import YHaplogroup from "../components/YHaplogroup.svelte";
   import type { GenomeFile, Person } from "../library.ts";
@@ -35,7 +36,7 @@
     file?: GenomeFile;
   } = $props();
   const scope = new AbortController();
-  let current = $state<ToolJob & { invocation?: JobInvocation }>();
+  let current = $state<Job & { result?: ToolJob["result"] }>();
   let now = $state(Date.now());
   let unavailable = $state(false);
   let stopping = $state(false);
@@ -43,14 +44,13 @@
   let confirm: HTMLDialogElement;
   let timer: ReturnType<typeof setTimeout>;
   const running = $derived(current?.status === "running");
-  const active = $derived(current?.status === "queued" || running || current?.status === "cancelling");
+  const active = $derived(current?.status === "queued" || running);
   const timeRunning = $derived(current && elapsed(current.started, current.finished ?? now));
   const measured = $derived(fraction(current?.progress));
   const summaryOutput = $derived(resultHeadline(current) ?? output);
   const yCall = $derived(op === "lineage/y-haplogroup" ? current?.result?.metrics?.haplogroup : undefined);
   const historic = $derived(current && historicYResultNotice(current, person, file));
   const forceNote = $derived(yResultForceNote(current));
-  const shortReason = $derived(current?.error?.message?.split(/\r?\n/)[0].slice(0, 180) || "");
   const stopped = $derived(current?.status === "cancelled");
   const interrupted = $derived(current?.status === "interrupted");
   const savedSeconds = $derived(current?.result?.provenance?.elapsed_s);
@@ -118,7 +118,7 @@
       <span>{output}</span>
     {:else if active}
       <strong>
-        {stopping || current.cancel_requested || current.status === "cancelling"
+        {stopping || current.cancel_requested
           ? message("next.ui.tools.toolRunStrip.stopping")
           : running
             ? message("next.ui.tools.toolRunStrip.running")
@@ -144,12 +144,8 @@
               : message("next.ui.tools.toolRunStrip.failed")}
         </Status>
       </strong>
-      <span>
-        {shortReason ||
-          (stopped
-            ? message("next.ui.tools.toolRunStrip.the-job-was-stopped")
-            : message("next.ui.tools.toolRunStrip.open-the-log-for-details"))}
-      </span>
+      {#if stopped}<span>{message("next.ui.tools.toolRunStrip.the-job-was-stopped")}</span>
+      {:else}<JobFailure job={current} inline />{/if}
     {/if}
   </div>
   {#if !unavailable && active}

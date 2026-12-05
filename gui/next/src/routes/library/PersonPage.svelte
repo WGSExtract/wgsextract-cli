@@ -6,6 +6,7 @@
   import { useSavedResults } from "../../guided/saved-results.svelte.ts";
   import { active, type Job, type JobsApi } from "../../jobs/api.ts";
   import { jobHref } from "../../jobs/format.ts";
+  import type { JobsStore } from "../../jobs/store.svelte.ts";
   import { initials, type GenomeFile, type Person } from "../../library.ts";
   import { text } from "../../strings.ts";
   import type { OpenViewer } from "../access/viewer.ts";
@@ -23,6 +24,7 @@
   } from "./model.ts";
   import PersonAncestry from "./PersonAncestry.svelte";
   import PersonCoverage from "./PersonCoverage.svelte";
+  import PersonJobFailure from "./PersonJobFailure.svelte";
   import PersonResults from "./PersonResults.svelte";
   import PersonSex from "./PersonSex.svelte";
   import PersonSources from "./PersonSources.svelte";
@@ -32,7 +34,7 @@
   let {
     person,
     inventory,
-    jobs,
+    jobs: store,
     work,
     api,
     unlist,
@@ -45,7 +47,7 @@
   }: {
     person: Person;
     inventory: GenomeFile[];
-    jobs: ReadonlyMap<string, Job>;
+    jobs: JobsStore;
     work?: Job;
     api?: JobsApi;
     unlist?: (file: GenomeFile) => void;
@@ -56,6 +58,7 @@
     historyRevision: string;
     quickFix?: QuickFix;
   } = $props();
+  const jobs = $derived(store.jobs);
   const copies = $derived(copyIds(person.files));
   const outputs = $derived(
     derivedFiles(person, inventory).filter((file) => {
@@ -177,13 +180,7 @@
     <JobProgress job={realign} />
   </aside>
 {:else if work && !active(work)}
-  <aside class="notice person-realign" aria-label={text.attention}>
-    <div>
-      <strong>{message("next.intake.attentionTitle")}</strong>
-      <p>{work.error?.message ?? ""}</p>
-    </div>
-    <JobProgress job={work} />
-  </aside>
+  {#key work.id}<PersonJobFailure job={work} {api} {store} />{/key}
 {/if}
 {#if fixes.length}
   <aside class="notice library-notice person-notice">

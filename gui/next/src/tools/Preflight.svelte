@@ -1,23 +1,22 @@
 <script lang="ts">
   import { message } from "../locale.ts";
-  import { AlertTriangle, ChevronRight } from "@lucide/svelte";
+  import { ChevronRight } from "@lucide/svelte";
   import Status from "../components/Status.svelte";
-  import { desktopToken } from "../settings/api.ts";
-  import { dependencyTarget } from "../settings/dependency-route.ts";
+  import { stageLabel } from "../jobs/details.ts";
+  import FailureNotice from "../jobs/FailureNotice.svelte";
   import type { Capabilities, Description, Diagnostic, Estimate } from "./api.ts";
-  import { repairTarget } from "./context.ts";
   import { bytes, duration } from "./estimates.ts";
 
   let {
     plan,
     hardware,
     operation,
-    blockingDiagnostic,
+    blocking,
   }: {
     plan?: Estimate;
     hardware?: Capabilities;
     operation: Description;
-    blockingDiagnostic?: Diagnostic;
+    blocking?: Diagnostic;
   } = $props();
   const resources = $derived(
     plan
@@ -108,7 +107,7 @@
           {#if plan.steps.length}
             <h4>{message("next.ui.tools.preflight.planned-steps")}</h4>
             <ol>
-              {#each plan.steps as step, index (index)}<li>{step}</li>{/each}
+              {#each plan.steps as step, index (index)}<li>{stageLabel(step)}</li>{/each}
             </ol>
           {/if}
           {#if notes.length}<ul class="notes">
@@ -137,21 +136,9 @@
   </div>
   {#if plan}
     {#each plan.diagnostics as diagnostic, index (index)}
-      {@const repair = repairTarget(diagnostic, operation.op)}
-      {@const dependency = desktopToken() && dependencyTarget(diagnostic, location.hash.slice(1))}
-      {#if diagnostic !== blockingDiagnostic || dependency}
-        <div class="notice" class:problem={diagnostic.severity === "error"}>
-          <AlertTriangle size={16} aria-hidden="true" />
-          <div>
-            <strong>
-              {diagnostic.field ? `${diagnostic.field.replaceAll("_", " ")} · ` : ""}{diagnostic.severity === "error"
-                ? message("next.ui.tools.preflight.needs-attention")
-                : message("next.ui.tools.preflight.check-this")}
-            </strong>
-            <span>{diagnostic.message}</span>
-            {#if repair}<a href={repair.href} onclick={repair.remember}>{repair.label}</a>{/if}
-            {#if dependency}<a href={dependency.href}>{dependency.label}</a>{/if}
-          </div>
+      {#if diagnostic !== blocking}
+        <div class="diagnostic">
+          <FailureNotice {diagnostic} op={operation.op} kind={diagnostic.severity === "error" ? "failed" : "info"} />
         </div>
       {/if}
     {/each}
@@ -229,17 +216,8 @@
   .disk li + li {
     border-top: 1px solid var(--c-border);
   }
-  .notice {
+  .diagnostic {
     margin: 8px 0;
-  }
-  .problem {
-    color: var(--c-danger);
-    background: var(--c-danger-soft);
-    border-color: var(--c-danger);
-  }
-  .notice a {
-    display: inline-block;
-    margin-top: 4px;
   }
   pre {
     font-size: 12px;

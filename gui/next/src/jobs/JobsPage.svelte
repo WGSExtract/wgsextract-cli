@@ -12,7 +12,7 @@
   import type { DownloadConsent as Consent } from "./consent.ts";
   import DownloadConsent from "./DownloadConsent.svelte";
   import { jobHref, time } from "./format.ts";
-  import { explainFailure } from "./failure-advice.ts";
+  import { plainFailure } from "./failure-advice.ts";
   import JobCard from "./JobCard.svelte";
   import JobIdentity from "./JobIdentity.svelte";
   import { canResumeDownload } from "./recovery.ts";
@@ -305,7 +305,7 @@
                     </div>
                     {#if job.error?.message && !openedRecovery.has(job.id)}
                       <p class="job-muted history-diagnostic">
-                        {explainFailure(job.failure)?.title ?? job.error.message}
+                        {plainFailure(job.error, job.failure, text.unknownDiagnostic)}
                       </p>
                     {/if}
                   </div>

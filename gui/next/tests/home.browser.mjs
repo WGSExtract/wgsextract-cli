@@ -591,11 +591,84 @@ test("#1993: Library batch indexes take one confirmation and preserve failures",
   await page.getByRole("row").filter({ hasText: "good.vcf.gz" }).getByText("Ready", { exact: true }).waitFor();
   await page.getByRole("row").filter({ hasText: "failed.vcf.gz" }).getByText("Needs index", { exact: true }).waitFor();
   await page.locator(".library-notice").getByRole("button", { name: "Review fix" }).click();
-  await review.getByText("The last record is at 5:20.").waitFor();
+  await review.getByText("This variant file may be incomplete or damaged", { exact: true }).waitFor();
+  await review.getByText("Technical details", { exact: true }).click();
+  await review.getByText("The last record is at 5:20.", { exact: false }).waitFor();
   assert.equal(diagnoses, 1);
   await review.getByRole("button", { name: "Close" }).click();
   await assertMainFits(page);
 });
+
+test(
+  "#2009: Library Review fix queues a large plain VCF instead of stopping at 16 MiB",
+  { timeout: 45_000 },
+  async (t) => {
+    const url = await startPreview(t);
+    const browser = await openBrowser(t);
+    const page = await browser.newPage();
+    await page.addInitScript(() => {
+      globalThis.__GFC_API_TOKEN__ = "test-shell";
+    });
+    const name = "nucleus_dna_download.vcf";
+    const input = `/fixture/${name}`;
+    const jobs = [];
+    await page.route(`${url}/v1/library?include_unlisted=1`, (route) =>
+      route.fulfill({
+        json: {
+          version: "fixture",
+          people: [
+            {
+              id: "ada",
+              name: "Ada",
+              files: [
+                {
+                  id: "variants",
+                  kind: "VCF",
+                  name,
+                  location: input,
+                  size_bytes: 35_000_000,
+                  status: "ready",
+                  readiness: {
+                    plain_vcf: true,
+                    quick_compress: true,
+                    repairs: [{ op: "vcf/bgzf", path: input, params: { input, new_copy: true } }],
+                  },
+                },
+              ],
+            },
+          ],
+          unassigned: [],
+        },
+      })
+    );
+    await page.route(/\/api\/next\/jobs\?detail=1(?:&connect=1)?$/, (route) => route.fulfill({ json: { jobs } }));
+    await page.route(`${url}/v1/estimate`, (route) =>
+      route.fulfill({
+        json: { ready: true, diagnostics: [], output_bytes: 42_000_000 },
+      })
+    );
+    await page.route(`${url}/v1/ops/vcf/bgzf`, (route) => {
+      const params = route.request().postDataJSON();
+      if (params.input !== input || params.new_copy !== true) return route.fulfill({ status: 400, json: {} });
+      const id = route.request().headers()["x-wgse-job-id"];
+      jobs.push({ id, op: "vcf/bgzf", status: "queued", created: "2026-01-01", kind: "job", output_count: 0 });
+      return route.fulfill({ status: 202, json: { id } });
+    });
+    await page.goto(`${url}/next/#person/ada`, { waitUntil: "domcontentloaded" });
+    await page.locator(".library-notice").getByRole("button", { name: "Review fix" }).click();
+    const review = page.getByRole("dialog", { name: "Review fix" });
+    await review.getByRole("button", { name: "Review compressed copy…" }).click();
+    const confirmation = page.getByRole("dialog", { name: "Make a compressed copy?" });
+    await confirmation.getByText(/Estimated disk space for the copy and index/).waitFor();
+    await confirmation.getByText(/original isn’t changed or uploaded/).waitFor();
+    await mkdir(output, { recursive: true });
+    await page.screenshot({ path: `${output}large-vcf-recovery-${browser.browserType().name()}.png` });
+    assert.equal(jobs.length, 0);
+    await confirmation.getByRole("button", { name: "Queue copy and index" }).click();
+    await review.getByText("Copy and index queued.").waitFor();
+    assert.equal(await review.getByRole("link", { name: "View job" }).getAttribute("href"), `#jobs/${jobs[0].id}`);
+  }
+);
 
 test(
   "#2104: Library batch reserves unconfirmed writes and does not blame a replacement file",

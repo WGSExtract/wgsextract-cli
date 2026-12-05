@@ -10,6 +10,7 @@ const taskNames: Record<string, () => string> = {
   microarray: () => text.makeDna,
   "bam/sort": () => message("next.jobs.task.sort"),
   "bam/index": () => message("next.jobs.task.index"),
+  "vcf/bgzf": () => message("next.data.catalog.compress-vcf-with-bgzf"),
   "ref/library": () => message("next.jobs.task.downloadData"),
   "example-genome/download": () => message("next.jobs.task.downloadExample"),
 };
@@ -88,6 +89,8 @@ export function numberReported(value?: number, minimum = 0): value is number {
 }
 
 export function stageLabel(stage: string) {
+  if (stage === "Compress variants") return message("next.data.run.vcf-bgzf.action");
+  if (stage === "Index variants") return message("next.data.run.vcf-index.action");
   if (stage === "tool") return message("next.jobs.working");
   if (!stage.startsWith("tool:")) return stage;
   const tool = stage.slice("tool:".length);
@@ -100,9 +103,9 @@ export function toolHref(op: string) {
 }
 
 export function recoveryLink(code?: string, repair?: string) {
-  if (code === "path_not_allowed") return { href: "#settings", label: "Review allowed folders" };
+  if (code === "path_not_allowed") return { href: "#settings", label: message("next.jobs.failure.allowedFolders") };
   if (code === "input_unavailable" || code === "fastq_input_missing" || code === "missing_input") {
-    return { href: "#library", label: "Find the input in Library" };
+    return { href: "#library", label: message("next.jobs.failure.openLibrary") };
   }
   if (code === "reference_missing" || code === "reference_mismatch" || code === "vep_cache_missing") {
     return { href: "#references", label: message("next.settings.reviewReferences") };
@@ -110,6 +113,6 @@ export function recoveryLink(code?: string, repair?: string) {
   if (code === "missing_dependency") return { href: "#settings/tools", label: message("next.settings.reviewTools") };
   const href = repair && toolHref(repair);
   if (href && (code === "index_missing" || code === "index_stale" || code === "index_mismatch")) {
-    return { href, label: "Open index repair tool" };
+    return { href, label: message("next.jobs.failure.indexRepair") };
   }
 }

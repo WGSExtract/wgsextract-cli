@@ -24,7 +24,7 @@ export function indexRepair(file: GenomeFile): BatchEligibility {
       kind: "eligible",
       op: "vcf/bgzf",
       params: hint?.op === "vcf/bgzf" ? hint.params : { input: file.location, new_copy: true },
-      creates: message("next.library.repair.bgzf", { name: file.name }),
+      creates: message("next.library.repair.bgzf", { name: file.name.replace(/\.vcf\.(?:gz|bgz)$/i, "_bgzf.vcf") }),
     };
   }
   if (recipe?.coordinate && facts?.coordinate_sorted !== true)

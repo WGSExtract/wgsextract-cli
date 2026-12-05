@@ -1,6 +1,9 @@
 <script lang="ts">
-  import { ApiError, estimate, lookupJob, newJobId, start } from "./tools/api.ts";
+  import { ApiError, estimate, lookupJob, newJobId, start, type Diagnostic, type Estimate } from "./tools/api.ts";
+  import FailureNotice from "./jobs/FailureNotice.svelte";
+  import { bytes } from "./jobs/format.ts";
   import type { GenomeFile } from "./library.ts";
+  import { message } from "./locale.ts";
   import { indexRepair } from "./routes/library/repair-plan.ts";
   import { text } from "./strings.ts";
 
@@ -9,13 +12,25 @@
   let busy = $state(false);
   let job = $state("");
   let uncertain = $state(false);
-  let problem = $state("");
+  let problem = $state.raw<Partial<Diagnostic>>();
+  let report = $state.raw<Estimate>();
   const repair = $derived(indexRepair(file));
   const copy = $derived(repair.kind === "eligible" && repair.op === "vcf/bgzf");
 
-  function confirm() {
-    problem = "";
+  async function confirm() {
+    if (repair.kind !== "eligible") return;
+    problem = undefined;
+    report = undefined;
     dialog?.showModal();
+    if (!copy) return;
+    busy = true;
+    try {
+      report = await estimate(repair.op, repair.params, AbortSignal.timeout(15_000));
+    } catch (error) {
+      problem = error instanceof ApiError ? error : { message: text.indexStartFailed };
+    } finally {
+      busy = false;
+    }
   }
 
   async function submit() {
@@ -23,11 +38,12 @@
     const { op, params } = repair;
     const signal = AbortSignal.timeout(15_000);
     busy = true;
-    problem = "";
+    problem = undefined;
     try {
       const check = await estimate(op, params, signal);
+      report = check;
       if (!check.ready) {
-        problem = check.diagnostics.map(({ message }) => message).join(" ") || text.indexStartFailed;
+        if (!check.diagnostics.length) problem = { message: text.indexStartFailed };
         return;
       }
       const id = newJobId();
@@ -37,8 +53,8 @@
         if (error instanceof ApiError && error.status < 500 && error.code !== "job_id_in_use") {
           problem =
             error.code === "workspace_busy" || error.message === "workspaceMoveInProgress"
-              ? text.indexWorkspaceBusy
-              : error.message;
+              ? { message: text.indexWorkspaceBusy }
+              : error;
           return;
         }
         const found = await lookupJob(id, signal).catch(() => undefined);
@@ -47,8 +63,8 @@
       }
       if (!uncertain) onSubmitted?.(job);
       dialog?.close();
-    } catch {
-      problem = text.indexStartFailed;
+    } catch (error) {
+      problem = error instanceof ApiError ? error : { message: text.indexStartFailed };
     } finally {
       busy = false;
     }
@@ -59,33 +75,49 @@
   <p role="status">
     {uncertain
       ? copy
-        ? "Copy submission unconfirmed."
+        ? message("next.library.repair.copyUncertain")
         : text.indexUncertain
       : copy
-        ? "Copy and index queued."
-        : text.indexSubmitted} <a href={`#jobs/${encodeURIComponent(job)}`}>{copy ? "View job" : text.viewIndexJob}</a>
+        ? message("next.library.repair.copyQueued")
+        : text.indexSubmitted}
+    <a href={`#jobs/${encodeURIComponent(job)}`}>{copy ? message("next.context.viewJob") : text.viewIndexJob}</a>
   </p>
 {:else if file.readiness?.index === "missing" || copy}
   {#if repair.kind === "eligible"}
-    <button class="quiet" type="button" onclick={confirm}>{copy ? "Review compressed copy…" : text.reviewIndex}</button>
+    <button class="ui-button" data-size="small" type="button" onclick={confirm}>
+      {copy ? message("next.library.repair.reviewCopy") : text.reviewIndex}
+    </button>
     <dialog
       bind:this={dialog}
       class="library-dialog"
-      aria-label={copy ? "Make a compressed copy?" : text.indexConfirm}
+      aria-label={copy ? message("next.library.repair.confirmCopy") : text.indexConfirm}
       oncancel={(event) => {
         if (busy) event.preventDefault();
       }}
     >
-      <header><h2>{copy ? "Make a compressed copy?" : text.indexConfirm}</h2></header>
+      <header><h2>{copy ? message("next.library.repair.confirmCopy") : text.indexConfirm}</h2></header>
       <div class="library-dialog-body">
         <p><strong>{file.name}</strong></p>
-        <p>{copy ? `This creates ${repair.creates}. The original isn't changed or uploaded.` : text.indexHelp}</p>
-        {#if problem}<p role="alert" class="library-edit-error">{problem}</p>{/if}
+        <p>{copy ? message("next.library.repair.copyResult", { result: repair.creates }) : text.indexHelp}</p>
+        {#if copy && report?.output_bytes != null}
+          <p>{message("next.library.repair.copySpace", { size: bytes(report.output_bytes) })}</p>
+        {:else if copy && report?.ready}
+          <p>{message("next.library.repair.copySpaceUnknown")}</p>
+        {/if}
+        {#if problem}<FailureNotice diagnostic={problem} inline announce="alert" />{/if}
+        {#each report?.diagnostics ?? [] as diagnostic (diagnostic)}
+          <FailureNotice
+            {diagnostic}
+            op={repair.op}
+            inline
+            kind={diagnostic.severity === "warning" ? "info" : "failed"}
+          />
+        {/each}
       </div>
       <footer>
         <button class="quiet" type="button" disabled={busy} onclick={() => dialog?.close()}>{text.cancel}</button>
-        <button class="primary" type="button" disabled={busy} onclick={submit}>
-          {busy ? text.indexChecking : copy ? "Make copy and index" : text.indexRun}
+        <button class="ui-button" data-kind="primary" type="button" disabled={busy} onclick={submit}>
+          {busy ? text.indexChecking : copy ? message("next.library.repair.queueCopy") : text.indexRun}
         </button>
       </footer>
     </dialog>

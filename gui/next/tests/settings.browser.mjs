@@ -65,6 +65,32 @@ for (const saveFails of [false, true]) {
   });
 }
 
+test("#2009: a blocked download opens Network and privacy without changing consent", async (t) => {
+  const { page, url } = await setupBrowser(t, { mode: "off", consent: "deferred", allowUpdateChecks: false });
+  await page.route("**/api/next/jobs?detail=1", (route) =>
+    route.fulfill({
+      json: {
+        jobs: [
+          {
+            id: "offline",
+            op: "score/pgs",
+            kind: "job",
+            created: "2026-01-01",
+            status: "failed",
+            output_count: 0,
+            error: { code: "network_off", message: "Network access is off." },
+          },
+        ],
+      },
+    })
+  );
+  await page.goto(`${url}/next/#jobs`, { waitUntil: "domcontentloaded" });
+  await page.getByRole("link", { name: "Network settings" }).click();
+  const heading = page.getByRole("heading", { name: "Network and privacy" });
+  await heading.and(page.locator(":focus")).waitFor();
+  assert.equal(await page.locator("#network-mode").inputValue(), "off");
+});
+
 test("the German interface language applies live at 1024px and shares Classic's saved preference", async (t) => {
   const { page, url } = await setupBrowser(
     t,
