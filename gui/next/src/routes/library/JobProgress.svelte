@@ -1,9 +1,10 @@
 <script lang="ts">
   import { onMount } from "svelte";
+  import { message } from "../../locale.ts";
   import { fraction, type Job } from "../../jobs/api.ts";
   import { jobTitle, numberReported } from "../../jobs/details.ts";
   import { duration, elapsed, jobHref, percent } from "../../jobs/format.ts";
-  import { jobsText } from "../../jobs/text.ts";
+  import { jobsText, statusLabel } from "../../jobs/text.ts";
   import { text } from "../../strings.ts";
   let { job, person, side = false }: { job: Job; person?: string; side?: boolean } = $props();
   const progress = $derived(job.progress);
@@ -26,17 +27,18 @@
   const eta = $derived(numberReported(progress?.eta_s) ? jobsText.estimate(duration(progress.eta_s), wholeJob) : "");
   const timeRunning = $derived(elapsed(job.started, now));
   const summary = $derived(
-    [status, timeRunning && `${timeRunning} elapsed`, eta].filter(Boolean).join(" · ") || text.running
+    [status, timeRunning && message("next.intake.elapsed", { time: timeRunning }), eta].filter(Boolean).join(" · ") ||
+      text.running
   );
 </script>
 
 <a href={jobHref(job.id)} class="job-mini" class:rail-job={side}>
   <strong>{jobTitle(job, person)}</strong>
-  {#if job.status === "running"}
+  {#if job.status === "running" && !job.cancel_requested}
     <progress aria-label={text.jobProgress} max="1" {value}></progress>
     <small>{summary}</small>
   {:else}
-    <small>{text.queued}</small>
+    <small>{job.cancel_requested && job.status === "running" ? jobsText.stopping : statusLabel[job.status]}</small>
   {/if}
 </a>
 

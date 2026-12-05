@@ -1,4 +1,4 @@
-import { active, type Job } from "../../jobs/api.ts";
+import type { Job } from "../../jobs/api.ts";
 import { formatDepth } from "../../coverage/model.ts";
 import { acceptsDna } from "../../guided/dna-test.ts";
 import { volumeName, type GenomeFile, type Person } from "../../library.ts";
@@ -21,6 +21,14 @@ export const jobFor = (file: GenomeFile, jobs: ReadonlyMap<string, Job>) =>
 
 export const genomeGroups = (files: GenomeFile[]) =>
   readGroups(files, (file) => (file.tag === "FASTQ" && file.path ? parentPath(file.path) : undefined));
+
+export function assignmentFiles(unassigned: GenomeFile[], selected?: GenomeFile) {
+  if (!selected) return [];
+  const group = genomeGroups(unassigned).find(({ files }) => files.includes(selected));
+  return (
+    group?.files.flatMap(({ selection, name, tag }) => (selection ? [{ ...selection, name, kind: tag }] : [])) ?? []
+  );
+}
 
 export function referenceIssue(file: GenomeFile) {
   switch (file.readiness?.catalog_reference) {
@@ -67,13 +75,6 @@ export function buildName(build: string | null | undefined) {
 
 export function canMakeDna(file: GenomeFile) {
   return file.status === "ready" && !file.compressed_copy_id && !fileIssue(file) && acceptsDna(file.name);
-}
-
-export function personJob(person: Person, jobs: ReadonlyMap<string, Job>) {
-  for (const file of person.files) {
-    const job = (file.active_job ? jobs.get(file.active_job) : undefined) ?? jobFor(file, jobs);
-    if (job && active(job)) return job;
-  }
 }
 
 export function buildReference(file: GenomeFile) {

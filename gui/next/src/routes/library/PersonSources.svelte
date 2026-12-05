@@ -65,6 +65,7 @@
           {#if file.tag === "CRAM"}<TermLink term="cram" />{:else}{file.tag === "RAW" ? "KIT" : file.tag}{/if}
         </span>
         <span class="filename">{group.name}</span>
+        {#if preferred?.id === file.id}<span class="source-role">{message("next.intake.preferredSource")}</span>{/if}
         {#if folder}<small class="source-folder">{folder}</small>{/if}
         {#if copy}<CompressedCopy {copy} open={openViewer} person={person.name} />
           {#if fileIssue(copy)}<Status tone="needs_fix">{fileIssue(copy)}</Status>{/if}
@@ -132,13 +133,12 @@
           </a>{/if}
       {:else if file.tag === "FASTQ"}
         <p>
-          {group.files.length > 1
-            ? "These reads are named as a pair."
-            : "These reads are not aligned to a reference yet."}
+          {group.files.length > 1 ? message("next.intake.namedPair") : text.notAligned}
           {message("next.ui.routes.personSources.align-reads-before-analysis")}
         </p>
-      {:else if referenceIssue(file) && file.ref}
-        <a href={referenceHref(file.ref)}>{text.referenceNeeded(file.ref)}</a>
+      {/if}
+      {#if referenceIssue(file) && file.ref}
+        <p><a href={referenceHref(file.ref)}>{text.referenceNeeded(file.ref)}</a></p>
       {/if}
       {#if mixed && alignment}
         <p>
@@ -198,6 +198,11 @@
   }
   .source-folder {
     color: var(--c-text-2);
+  }
+  .source-role {
+    color: var(--c-primary);
+    font-size: 12px;
+    font-weight: 650;
   }
   .source-view {
     margin-block: 4px;

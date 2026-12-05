@@ -2077,13 +2077,19 @@ test("#1992: a FASTQ pair is reviewed once and registers both files", { timeout:
       .count(),
     0
   );
-  await page.getByRole("link", { name: "Choose a person", exact: true }).click();
+  await page.getByRole("link", { name: "Choose a person", exact: true }).press("Enter");
   await page.getByRole("button", { name: "Choose files", exact: true }).waitFor();
   const review = page.getByRole("region", { name: "Review files" });
   await review.getByText(pairName, { exact: true }).waitFor();
+  await page.waitForFunction(() => document.activeElement?.textContent === "Found 1 item");
   await review.getByLabel("Whose is it?").selectOption({ label: "Bob" });
+  await page.getByRole("status").getByText("Add 1 item for Bob", { exact: true }).waitFor();
+  await page
+    .getByRole("status")
+    .getByText(/Files still to add: 2/)
+    .waitFor();
   const updated = page.waitForResponse((response) => response.url().endsWith("/v1/library?include_unlisted=1"));
-  await page.getByRole("button", { name: "Add 2 files", exact: true }).click();
+  await page.getByRole("button", { name: "Add 1 item", exact: true }).press("Enter");
   const inventory = await (await updated).json();
   assert.deepEqual(
     inventory.people
@@ -2093,6 +2099,10 @@ test("#1992: a FASTQ pair is reviewed once and registers both files", { timeout:
     ["reads_R1_001.fastq.gz", "reads_R2_001.fastq.gz"]
   );
   assert.deepEqual(inventory.unassigned, []);
+  await page.waitForFunction(() => document.activeElement?.textContent?.trim() === "Open Bob");
+  await page.keyboard.press("Enter");
+  await page.getByRole("heading", { name: "Bob" }).waitFor();
+  await page.getByRole("link", { name: "Align reads" }).waitFor();
 });
 
 test("#2091: Add gives a later FASTQ mate the person from the first mate’s receipt", { timeout: 45_000 }, async (t) => {
@@ -2512,6 +2522,9 @@ test(
       "alice"
     );
     await page.getByText("This verified realignment is the suggested input", { exact: false }).waitFor();
+    await page.getByText("Suggested for new analyses", { exact: true }).waitFor();
+    await page.getByText("Why make a new alignment?", { exact: true }).press("Enter");
+    await page.getByText(/The original remains in the Library/).waitFor();
     assert.equal(
       await page.getByRole("link", { name: "Estimate coverage" }).getAttribute("href"),
       "#tools/coverage-sample?person=alice&file=aligned"
@@ -2807,12 +2820,14 @@ test(
 
 test(
   "The rail uses the Library’s active-job link to prioritize a person’s running job",
-  { timeout: 30_000 },
+  { timeout: 45_000 },
   async (t) => {
     const url = await startPreview(t);
     const browser = await openBrowser(t);
     const page = await browser.newPage();
     const created = "2026-01-01T10:00:00Z";
+    let replay = false;
+    page.setDefaultTimeout(15_000);
     await page.route("**/v1/jobs?detail=1", (route) =>
       route.fulfill({
         json: {
@@ -2824,7 +2839,7 @@ test(
               id: "known-job",
               op: "realign",
               kind: "job",
-              status: "running",
+              status: replay ? "running" : "interrupted",
               created,
               progress: { stage: "processing", fraction: 0.47, fraction_scope: "job" },
             },
@@ -2842,12 +2857,15 @@ test(
               files: [
                 {
                   id: fileId,
-                  name: "example.cram",
-                  tag: "CRAM",
+                  name: "original.bam",
+                  tag: "BAM",
+                  build: "GRCh37",
+                  path: "/fixture/original.bam",
                   size_gb: 2,
                   status: "ready",
-                  active_job: "known-job",
+                  ...(replay ? { active_job: "known-job" } : {}),
                 },
+                { id: "unrelated", name: "existing.cram", tag: "CRAM", size_gb: 1, status: "ready" },
               ],
             },
           ],
@@ -2855,12 +2873,23 @@ test(
         },
       })
     );
-    await page.goto(`${url}/next/`);
+    await page.goto(`${url}/next/`, { waitUntil: "domcontentloaded" });
     const nav = page.getByRole("navigation", { name: "WGS Extract" });
+    await nav.getByRole("link", { name: /Jobs.*1 active.*Jobs needing attention: 1/ }).waitFor();
+    await page.getByRole("link", { name: "Review jobs" }).waitFor();
+    await nav.getByRole("link", { name: "Example person 2 files" }).press("Enter");
+    await page.getByText("Why make a GRCh38 copy?", { exact: true }).press("Enter");
+    await page.getByRole("link", { name: "Review realignment inputs" }).waitFor();
+    assert.equal(await page.getByText("Suggested for new analyses").count(), 0);
+    replay = true;
+    await page.reload({ waitUntil: "domcontentloaded" });
     const work = nav.getByRole("link", { name: /Realign Example person.*47%/ });
     await work.waitFor();
     assert.equal(await work.getAttribute("href"), "#jobs/known-job");
     await nav.getByRole("link", { name: "Jobs 2 active" }).waitFor();
+    await page.getByText("A new alignment is being made").waitFor();
+    await page.getByText(/original\.bam remains in the Library/).waitFor();
+    assert.equal(await page.getByText("Suggested for new analyses").count(), 0);
   }
 );
 

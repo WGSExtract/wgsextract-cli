@@ -31,7 +31,7 @@
   import StateLoading from "./components/StateLoading.svelte";
   import StateNotice from "./components/StateNotice.svelte";
   import { activeWork } from "./jobs/rail.ts";
-  import { genomeGroups, personHref } from "./routes/library/model.ts";
+  import { assignmentFiles, personHref } from "./routes/library/model.ts";
   import ToolsPage from "./tools/ToolsPage.svelte";
   import DnaTest from "./guided/DnaTest.svelte";
   import { acceptsDna, dnaSourcePath, type DnaSubmission } from "./guided/dna-test.ts";
@@ -142,13 +142,7 @@
   const adding = $derived(libraryEdits && (route === "add" || route.startsWith("add/")));
   const initialPerson = $derived(people.find((person) => route === `add/${encodeURIComponent(person.id)}`)?.id);
   const assignFile = $derived(unassigned.find((file) => route === `add/file/${encodeURIComponent(file.id)}`));
-  const initialFiles = $derived(
-    assignFile
-      ? (genomeGroups(unassigned).find(({ files }) => files.includes(assignFile))?.files ?? []).flatMap((file) =>
-          file.selection ? [{ ...file.selection, name: file.name, kind: file.tag }] : []
-        )
-      : []
-  );
+  const initialFiles = $derived(assignmentFiles(unassigned, assignFile));
   const files = $derived(people.flatMap((person) => person.files).concat(unassigned));
   const convert = $derived(/^convert(?:\/([^/]+)(?:\/([^/]+))?)?$/.exec(route));
   const convertPerson = $derived(people.find((person) => encodeURIComponent(person.id) === convert?.[1]));
@@ -273,7 +267,7 @@
     batchSheet = plan;
   }
   const historyRevision = $derived(resultRevision(jobs.snapshot));
-  const rail = $derived(activeWork(jobs.disconnected ? [] : jobs.jobs.values(), people));
+  const rail = $derived(activeWork(jobs.disconnected ? [] : jobs.jobs.values(), people, files));
   const pageWidth = $derived(
     viewerEntry || access === "viewer"
       ? "wide"
@@ -702,11 +696,12 @@
       {tools}
       jobsRoute={!viewerEntry && jobsRoute}
       activeJobs={rail.count}
+      attentionJobs={rail.attention}
       running={rail.running && {
         ...rail.running,
         job: { ...rail.running.job, progress: jobs.progress(rail.running.job) },
       }}
-      jobs={jobs.jobs}
+      personWork={rail.byPerson}
       canAdd={canEdit}
       learn={!!learn}
       access={viewerEntry ? "viewer" : access}
@@ -933,10 +928,12 @@
         {:else}
           {#if selection}
             {@const person = selection}
+            {@const work = rail.byPerson.get(person.id)}
             <PersonPage
               {person}
               inventory={files}
               jobs={jobs.jobs}
+              work={work && { ...work, progress: jobs.progress(work) }}
               api={installed ? jobsApi : undefined}
               {review}
               unlist={canEdit ? unlist : undefined}
@@ -953,6 +950,9 @@
               {unlisted}
               {files}
               jobs={jobs.jobs}
+              liveWork={rail.byPerson}
+              attentionJobs={rail.attention}
+              jobProgress={jobs.progress}
               {progress}
               {review}
               {disks}
