@@ -421,6 +421,37 @@ test("#2009: Settings shows tool health without waiting for the offline check", 
   await page.getByRole("heading", { name: "Settings", exact: true }).waitFor();
 });
 
+test("#2009 review: Switch to classic waits while a tool install streams", { timeout: 45_000 }, async (t) => {
+  const { page, url } = await setupBrowser(t, { mode: "full", consent: "accepted", allowUpdateChecks: false });
+  await page.route("**/api/next/tools", (route) =>
+    route.fulfill({
+      json: {
+        status: "ok",
+        tools: [{ name: "sniffles", group: "optional", status: "missing", environment: "pacbio", canInstall: true }],
+      },
+    })
+  );
+  let release = () => {};
+  const held = new Promise((resolve) => (release = resolve));
+  await page.route("**/api/next/setup/tool/stream", async (route) => {
+    await held;
+    return setupStream(route, { type: "complete", result: { exitCode: 0 } });
+  });
+  await page.goto(`${url}/next/#settings/tools?tool=sniffles`);
+  const switchButton = page.getByRole("button", { name: "Switch to classic", exact: true });
+  assert.equal(await switchButton.isEnabled(), true);
+  await page
+    .getByRole("row", { name: /^sniffles/ })
+    .getByRole("button", { name: "Download and install" })
+    .click();
+  // Leaving the page would cancel the install mid-way.
+  await page.getByText("Finish the current setup or wait for jobs to start before switching.").waitFor();
+  assert.equal(await switchButton.isDisabled(), true);
+  release();
+  await page.getByText("Tool changes complete.", { exact: false }).waitFor();
+  assert.equal(await switchButton.isEnabled(), true);
+});
+
 test("#2009: Analysis tools focuses the requested row in a shared Pixi environment", { timeout: 45_000 }, async (t) => {
   const { page, url } = await setupBrowser(t, { mode: "full", consent: "accepted", allowUpdateChecks: false });
   let installed = false;

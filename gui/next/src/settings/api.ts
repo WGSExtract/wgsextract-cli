@@ -1,3 +1,4 @@
+import { holdLocalWork } from "./local-work.ts";
 import type { WorkingCopyPolicy } from "../working-copies.ts";
 import type { FolderSetting, StoragePlacement } from "./folders.ts";
 
@@ -123,7 +124,16 @@ type MoveEvent =
   | { type: "error"; error: string }
   | { type: "complete"; remainingSource?: string };
 
-export async function moveWorkspace(
+export function moveWorkspace(
+  folder: string | null,
+  revision: string | undefined,
+  progress: (percent: number) => void,
+  setting?: { key: FolderSetting; expected: { path: string; target: string; value: string } }
+) {
+  return holdLocalWork(() => readWorkspaceMove(folder, revision, progress, setting));
+}
+
+async function readWorkspaceMove(
   folder: string | null,
   revision: string | undefined,
   progress: (percent: number) => void,

@@ -1,3 +1,4 @@
+import { holdLocalWork } from "./local-work.ts";
 import { desktopFetch, desktopJson } from "../desktop-api.ts";
 import { networkAllowed } from "../../../app/shared/network-settings.ts";
 import type { Network } from "./api.ts";
@@ -22,7 +23,17 @@ export function appendLog(log: string, text: string) {
   return (log + text).slice(-logLimit);
 }
 
-export async function streamSetup(
+export function streamSetup(
+  path: "setup/stream" | "next/setup/tool/stream",
+  body: object,
+  signal: AbortSignal,
+  revision: string | undefined,
+  receive: (event: SetupEvent) => void
+) {
+  return holdLocalWork(() => readSetupStream(path, body, signal, revision, receive));
+}
+
+async function readSetupStream(
   path: "setup/stream" | "next/setup/tool/stream",
   body: object,
   signal: AbortSignal,
