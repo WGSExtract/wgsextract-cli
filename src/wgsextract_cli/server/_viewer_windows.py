@@ -37,6 +37,15 @@ if sys.platform == "win32":
             ("information", ctypes.c_size_t),
         ]
 
+    class _FileBasicInfo(ctypes.Structure):
+        _fields_ = [
+            ("created", ctypes.c_int64),
+            ("accessed", ctypes.c_int64),
+            ("written", ctypes.c_int64),
+            ("changed", ctypes.c_int64),
+            ("attributes", wintypes.DWORD),
+        ]
+
     _ntdll = ctypes.WinDLL("ntdll")
     _open_file = _ntdll.NtOpenFile
     _open_file.argtypes = (
@@ -59,7 +68,16 @@ if sys.platform == "win32":
     _drive_type = _kernel32.GetDriveTypeW
     _drive_type.argtypes = (wintypes.LPCWSTR,)
     _drive_type.restype = wintypes.UINT
+    _file_information = _kernel32.GetFileInformationByHandleEx
+    _file_information.argtypes = (
+        wintypes.HANDLE,
+        ctypes.c_int,
+        ctypes.POINTER(_FileBasicInfo),
+        wintypes.DWORD,
+    )
+    _file_information.restype = wintypes.BOOL
 
+    _FILE_BASIC_INFO = 0
     _OBJ_CASE_INSENSITIVE = 0x40
     _OBJ_DONT_REPARSE = 0x1000
     _SYNCHRONIZE = 0x100000
@@ -72,6 +90,18 @@ if sys.platform == "win32":
     _FILE_NON_DIRECTORY_FILE = 0x40
     _FILE_SYNCHRONOUS_IO_NONALERT = 0x20
     _LOCAL_DRIVE_TYPES = {2, 3, 5, 6}  # Removable, fixed, optical, RAM disk.
+
+    def windows_change_time(file: BinaryIO) -> int:
+        """Return the opened file's Windows change time, not its creation time."""
+        info = _FileBasicInfo()
+        if not _file_information(
+            msvcrt.get_osfhandle(file.fileno()),
+            _FILE_BASIC_INFO,
+            ctypes.byref(info),
+            ctypes.sizeof(info),
+        ):
+            raise ctypes.WinError(ctypes.get_last_error())
+        return int(info.changed)
 
     def _open(
         name: str,

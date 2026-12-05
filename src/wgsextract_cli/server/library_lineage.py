@@ -3,7 +3,8 @@
 import os
 import stat
 import sys
-from collections.abc import Callable, Collection, Iterable, Mapping
+from collections.abc import Callable, Collection, Iterable, Iterator, Mapping
+from contextlib import contextmanager
 from datetime import datetime, timezone
 from functools import cache
 from pathlib import Path
@@ -23,6 +24,9 @@ from .library import file_stamp
 from .library_browse import canonical_library_scope
 from .operations import PathGuard, operations
 from .transport import LibraryFile
+
+if sys.platform == "win32":
+    from ._viewer_windows import open_windows_viewer, windows_change_time
 
 PathResolver = Callable[[str, str | None], str | None]
 
@@ -141,6 +145,22 @@ def _verified_alignment_sample(
     )
 
 
+@contextmanager
+def _alignment_cache_stamp(
+    path: Path, stamp: tuple[int, ...]
+) -> Iterator[tuple[int, ...] | None]:
+    if sys.platform == "win32":
+        # Windows pathname ctime is creation time. Hold a no-write handle while
+        # using the native change time to distinguish same-size, same-mtime edits.
+        with open_windows_viewer(path.parent, (path.name,)) as stream:
+            if file_stamp(os.fstat(stream.fileno())) != stamp:
+                yield None
+            else:
+                yield (*stamp, windows_change_time(stream))
+    else:
+        yield stamp
+
+
 class AlignmentVerificationCache:
     """Keep verification for the current inventory, including large libraries."""
 
@@ -171,18 +191,19 @@ class AlignmentVerificationCache:
                 or LibraryIdentity.from_stamp(path, stamp) != identity
             ):
                 return False
-            with self._lock:
-                cached = self._entries.get(evidence)
-            # Path stat reports creation time on Windows, so a rewrite can
-            # preserve this stamp. Recheck the digest instead of trusting it.
-            if os.name != "nt" and cached and cached[0] == stamp:
-                return cached[1]
-            verified = _verified_alignment_sample(path, stamp, digest, kind)
-        except OSError:
+            with _alignment_cache_stamp(path, stamp) as cache_stamp:
+                if cache_stamp is None:
+                    return False
+                with self._lock:
+                    cached = self._entries.get(evidence)
+                if cached and cached[0] == cache_stamp:
+                    return cached[1]
+                verified = _verified_alignment_sample(path, stamp, digest, kind)
+        except (OSError, ValueError):
             return False
         with self._lock:
             if identity in self._visible:
-                self._entries[evidence] = (stamp, verified)
+                self._entries[evidence] = (cache_stamp, verified)
         return verified
 
     def matches_single_sample(
