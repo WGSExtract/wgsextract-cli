@@ -20,6 +20,7 @@ from tests.server_helpers import Client, _serve
 from tests.smoke_utils import get_cli_command
 from tests.test_ref_commands import _genome, needs_library_tools
 from wgsextract_cli.commands.ref import library_commands
+from wgsextract_cli.core import mini_genome
 from wgsextract_cli.core.config import get_config_path, reload_settings
 from wgsextract_cli.core.ref_library.remote_sizes import CACHE_FILE
 from wgsextract_cli.server import library_browse, library_lineage
@@ -412,6 +413,46 @@ def test_2060_fresh_workspace_can_review_an_example_before_mygenomes_exists(
             proc.wait(timeout=15)
 
 
+@pytest.mark.parametrize(
+    ("scheme", "host", "github"),
+    [
+        ("https", "github.com:443", True),
+        ("https", "github.com.example.org", False),
+        ("http", "github.com", False),
+        ("https", "github.com:8443", False),
+    ],
+)
+def test_2009_download_review_only_adds_release_origins_for_exact_https_github(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    scheme: str,
+    host: str,
+    github: bool,
+) -> None:
+    monkeypatch.setattr(
+        mini_genome, "URL", f"{scheme}://{host}/repo/releases/fixture.zip"
+    )
+    with get_config_path().open("a", encoding="utf-8") as config:
+        config.write(f'\nmygenomes_library = "{(tmp_path / "datasets").as_posix()}"\n')
+    reload_settings()
+    with _serve(tmp_path, [tmp_path]) as client:
+        status, plan = client.request(
+            "POST", "/downloads", {"kind": "resource", "id": "test-genome"}
+        )
+        assert status == 200, plan
+        expected = {(scheme, host)}
+        if github:
+            expected.update(
+                {
+                    ("https", "api.github.com"),
+                    ("https", "release-assets.githubusercontent.com"),
+                }
+            )
+        assert {
+            (url.scheme, url.netloc) for url in map(urlsplit, plan["origins"])
+        } == expected
+
+
 def test_reference_resource_and_tag_download_reviews_stay_offline(tmp_path):
     with get_config_path().open("a", encoding="utf-8") as config:
         config.write(f'\nmygenomes_library = "{(tmp_path / "datasets").as_posix()}"\n')
@@ -421,7 +462,9 @@ def test_reference_resource_and_tag_download_reviews_stay_offline(tmp_path):
         status, plan = client.request("POST", "/downloads", test_genome)
         assert status == 200, plan
         assert plan["download_bytes"] == 84_000_000
-        assert "https://github.com" in plan["origins"]
+        assert ("https", "github.com") in {
+            (url.scheme, url.netloc) for url in map(urlsplit, plan["origins"])
+        }
         assert any(name.endswith("hg19-mini.zip") for name in plan["files"])
 
         request = {"kind": "example-tag", "id": "pacbio"}

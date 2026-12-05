@@ -210,6 +210,12 @@ class Handler(LimitedHandler):
         except OSError:
             pass
 
+    def send_safe_header(self, name: str, value: str) -> None:
+        self.send_header(
+            name.replace("\r", "").replace("\n", ""),
+            value.replace("\r", "").replace("\n", ""),
+        )
+
     def _send_json(self, status: int, body: object, **headers: str) -> None:
         data = json.dumps(body, separators=(",", ":"), default=str).encode()
         self.send_response(status)
@@ -217,7 +223,7 @@ class Handler(LimitedHandler):
         self.send_header("Content-Length", str(len(data)))
         self.send_header("Cache-Control", "no-store")
         for name, value in headers.items():
-            self.send_header(name.replace("_", "-"), value)
+            self.send_safe_header(name.replace("_", "-"), value)
         self.end_headers()
         if self.command != "HEAD":
             self.wfile.write(data)

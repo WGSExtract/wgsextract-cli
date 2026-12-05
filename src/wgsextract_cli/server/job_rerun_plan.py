@@ -64,9 +64,15 @@ def public_download_plan(params: Params, guard: PathGuard) -> DownloadRerun:
         destinations = [path.resolve() for _, path in files]
         sources = [[source, *_mirror_sources(source)] for source, _ in files]
         origins = {_origin(source) for group in sources for source in group}
+        github = any(
+            url.scheme == "https"
+            and url.hostname == "github.com"
+            and url.port in {None, 443}
+            for url in map(urlsplit, origins)
+        )
     except (WGSExtractError, ValueError):
         raise _original_tool() from None
-    if "https://github.com" in origins:
+    if github:
         # The release downloader verifies metadata and follows the release CDN.
         origins.update(
             ["https://api.github.com", "https://release-assets.githubusercontent.com"]

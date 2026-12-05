@@ -213,6 +213,13 @@ def test_2053_alternate_output_rechecks_folder_aliases_before_start(
             )
             assert (status, refused["error"]["code"]) == (409, "same_output_folder")
 
+        outside = tmp_path / "outside"
+        outside.mkdir()
+        status, refused = http.request(
+            "POST", route, {"outdir": str(work / ".." / outside.name)}, headers=headers
+        )
+        assert (status, refused["error"]["code"]) == (403, "path_not_allowed")
+
         alternate = work / "alternate"
         alternate.mkdir()
         alias = work / "selected"
@@ -231,6 +238,12 @@ def test_2053_alternate_output_rechecks_folder_aliases_before_start(
                 "POST", route, {"outdir": str(alias)}, headers=headers
             )
             assert (status, refused["error"]["code"]) == (409, "same_output_folder")
+            alias.unlink()
+            alias.symlink_to(outside, target_is_directory=True)
+            status, refused = http.request(
+                "POST", route + "?check=1", {"outdir": str(alias)}
+            )
+            assert (status, refused["error"]["code"]) == (403, "path_not_allowed")
 
         assert [row["id"] for row in http.request("GET", "/jobs")[1]["jobs"]] == [
             interrupted.id

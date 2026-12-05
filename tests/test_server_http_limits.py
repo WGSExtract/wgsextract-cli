@@ -1,5 +1,6 @@
 """#1173 review: bounded peers, offline binds and uncorrupted range responses."""
 
+import contextlib
 import errno
 import http.client
 import json
@@ -34,7 +35,7 @@ from tests.test_server_remote_viewer import (
 )
 from wgsextract_cli.core.config import get_config_path
 from wgsextract_cli.server import http_limits
-from wgsextract_cli.server.http_api import Server
+from wgsextract_cli.server.http_api import Handler, Server
 from wgsextract_cli.server.http_limits import LimitedHTTPServer
 from wgsextract_cli.server.job_record import Job, save_record
 from wgsextract_cli.server.jobs import JobManager
@@ -186,6 +187,34 @@ def test_1711_expect_continue_validates_before_first_response(
 def test_1711_allow_lists_require_exact_host_or_origin(entry, origins):
     with pytest.raises(ValueError, match="exact"):
         exact_headers(entry, origins=origins)
+
+
+def test_2009_response_headers_cannot_contain_cr_or_lf() -> None:
+    class HeaderFixture(Handler):
+        def do_GET(self) -> None:  # noqa: N802
+            self.send_response(204)
+            self.send_safe_header("X-Fixture\r\n", "line1\rline2\nline3")
+            self.end_headers()
+
+    with LimitedHTTPServer(
+        ("127.0.0.1", 0),
+        HeaderFixture,
+        max_connections=1,
+        header_timeout_seconds=5,
+    ) as server:
+        server.timeout = 5
+        thread = threading.Thread(target=server.handle_request)
+        thread.start()
+        try:
+            with contextlib.closing(
+                http.client.HTTPConnection("127.0.0.1", server.server_port, timeout=5)
+            ) as connection:
+                connection.request("GET", "/", headers={"Connection": "close"})
+                response = connection.getresponse()
+                assert response.status == 204
+                assert response.getheader("X-Fixture") == "line1line2line3"
+        finally:
+            thread.join()
 
 
 def test_1711_thread_start_failure_closes_accepted_peer(tmp_path, monkeypatch):

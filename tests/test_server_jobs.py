@@ -207,10 +207,32 @@ def test_1235_client_job_id_recovers_original_job_and_refuses_duplicate(client, 
     status, error = client.request("POST", path, {"unknown": True}, headers=headers)
     assert (status, error["error"]["code"]) == (409, "job_id_in_use")
     status, error = client.request(
-        "POST", path, params, headers={"X-WGSE-Job-ID": "invalid"}
+        "POST", path, params, headers={"X-WGSE-Job-ID": f"../{job_id}"}
     )
     assert (status, error["error"]["code"]) == (400, "invalid_job_id")
     assert [job["id"] for job in client.request("GET", "/jobs")[1]["jobs"]] == [job_id]
+
+
+def test_2009_job_id_does_not_reuse_a_dangling_record(
+    tmp_path: Path, work: Path
+) -> None:
+    job_id = "86f82f25-86e5-423f-acec-1c996d97e259"
+    record = tmp_path / "state" / "jobs" / f"{job_id}.json"
+    outside = tmp_path / "outside.json"
+    with _serve(tmp_path, [work]) as client:
+        try:
+            record.symlink_to(outside)
+        except (OSError, NotImplementedError):
+            pytest.skip("File symlinks are unavailable")
+        status, error = client.request(
+            "POST",
+            "/ops/example-genome/list",
+            {"target_root": str(work)},
+            headers={"X-WGSE-Job-ID": job_id},
+        )
+        assert (status, error["error"]["code"]) == (409, "job_id_in_use")
+        assert record.is_symlink()
+        assert not outside.exists()
 
 
 def test_jobs_writing_to_one_folder_run_one_at_a_time(

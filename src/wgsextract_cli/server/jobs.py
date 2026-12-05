@@ -317,8 +317,18 @@ class JobManager:
             raise RequestError(409, "job_id_in_use", "Job ID is already in use.")
 
     def _check_saved_id(self, job_id: str) -> None:
-        if (self.directory / f"{job_id}.json").exists():
-            raise RequestError(409, "job_id_in_use", "Job ID is already in use.")
+        directory = os.path.abspath(self.directory)
+        record = os.path.abspath(os.path.join(directory, f"{job_id}.json"))
+        if not record.startswith(directory.rstrip(os.sep) + os.sep):
+            raise RequestError(
+                400, "invalid_job_id", "Job ID is outside the job store."
+            )
+        # A record name is occupied even if it is a dangling link.
+        try:
+            os.lstat(record)
+        except FileNotFoundError:
+            return
+        raise RequestError(409, "job_id_in_use", "Job ID is already in use.")
 
     def submit(
         self,
