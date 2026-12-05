@@ -1,0 +1,203 @@
+"""Local compatibility and dependency checks for the caller matrix."""
+
+import sys
+from argparse import Namespace
+from pathlib import Path
+from typing import TYPE_CHECKING
+
+from wgsextract_cli.api._params import Params
+from wgsextract_cli.api.vcf_specs.calling import (
+    VcfClair3Params,
+    VcfDeepvariantParams,
+    VcfGatkParams,
+    VcfSvParams,
+)
+from wgsextract_cli.commands._readiness_tools import command_tools
+from wgsextract_cli.core import dependencies, read_scope
+from wgsextract_cli.core.alignment.cram_header import read_cram_header
+from wgsextract_cli.core.alignment.sequencing import read_group_platforms
+from wgsextract_cli.core.artifact_facts import read_header
+from wgsextract_cli.core.native_support import tool_unsupported_reason
+from wgsextract_cli.core.optional_tools import (
+    executable_override,
+    install_environment,
+)
+from wgsextract_cli.core.readiness.model import MISSING, UNSUPPORTED, Item
+from wgsextract_cli.core.ref_library.assets import header_sequences
+from wgsextract_cli.core.tool_catalog import platform_unavailable_tools
+from wgsextract_cli.core.utils import MissingDependencyError, WGSExtractError
+
+from .reference_probe import local_reference
+from .transport import Diagnostic
+
+if TYPE_CHECKING:
+    from .operations import PathGuard
+
+CALLER_OPERATIONS = frozenset(
+    f"vcf/{name}"
+    for name in (
+        "snp",
+        "indel",
+        "deepvariant",
+        "gatk",
+        "clair3",
+        "freebayes",
+        "sv",
+        "cnv",
+    )
+)
+
+
+def _issue(code: str, field: str, message: str, tool: str | None = None) -> Diagnostic:
+    result = Diagnostic(code=code, field=field, message=message, severity="error")
+    if tool:
+        result["tool"] = tool
+        if environment := install_environment(tool):
+            result["environment"] = environment
+    return result
+
+
+def _tool_diagnostics(tools: list[str], options: Namespace) -> list[Diagnostic]:
+    issues = []
+    unsupported = set(platform_unavailable_tools())
+    for tool in tools:
+        reason = tool_unsupported_reason(tool)
+        if reason:
+            issues.append(_issue("caller_unsupported_platform", "platform", reason))
+        elif executable_override(tool, options) or dependencies.get_tool_path(
+            tool, fresh=True
+        ):
+            continue
+        elif tool in unsupported:
+            issues.append(
+                _issue(
+                    "caller_unsupported_platform",
+                    "platform",
+                    f"{tool} is not supported on this host.",
+                )
+            )
+        else:
+            issues.append(
+                _issue("tool_missing", "tool", f"{tool} is not installed.", tool)
+            )
+    return issues
+
+
+def _family_issues(items: list[Item], missing_backend: str) -> list[Diagnostic]:
+    result = []
+    for item in items:
+        if not item.blocking:
+            continue
+        detail = item.detail or item.fix_text or item.status
+        message = f"{item.name}: {detail}"
+        if item.fix_text and item.fix_text not in detail:
+            message = f"{message} {item.fix_text}"
+        missing_tool = (
+            item.name
+            if item.kind == "tool" or item.name == "run_deepvariant"
+            else missing_backend
+        )
+        if (
+            item.status == MISSING
+            and item.kind in {"tool", "backend"}
+            and not dependencies.get_tool_path(missing_tool)
+        ):
+            result.append(_issue("tool_missing", "tool", message, missing_tool))
+        else:
+            code = (
+                "caller_unsupported_platform"
+                if item.kind == "platform"
+                else "caller_backend_incompatible"
+                if item.status == UNSUPPORTED
+                else "caller_requirement_unmet"
+            )
+            result.append(_issue(code, item.kind, message))
+    return result
+
+
+def caller_diagnostics(
+    params: Params, checked: dict[str, list[Path]], guard: "PathGuard"
+) -> list[Diagnostic]:
+    """Use the CLI's caller/backend probes without launching a variant call."""
+    options = Namespace(**params.to_dict(), _command=params.COMMAND)
+    tools = command_tools(options)
+    reads = next(iter(checked.get("input", ())), None)
+    issues = []
+    with read_scope.limited_to(guard.allows):
+        if isinstance(params, VcfGatkParams) and params.gpu:
+            from wgsextract_cli.core.parabricks import verify_parabricks
+
+            tools = [tool for tool in tools if tool != "gatk"]
+            try:
+                verify_parabricks()
+            except MissingDependencyError as error:
+                issues.extend(
+                    _family_issues(
+                        [Item("backend", "Parabricks", MISSING, detail=str(error))],
+                        "docker",
+                    )
+                )
+            except WGSExtractError as error:
+                issues.append(_issue("caller_backend_incompatible", "gpu", str(error)))
+        elif isinstance(params, VcfClair3Params):
+            from wgsextract_cli.commands.vcf.clair3_readiness import clair3_items
+
+            issues.extend(
+                _family_issues(
+                    clair3_items(params, str(reads) if reads else None),
+                    "wgse-clair3"
+                    if params.gpu and sys.platform == "darwin"
+                    else "docker",
+                )
+            )
+        elif isinstance(params, VcfDeepvariantParams):
+            from wgsextract_cli.commands.vcf.deepvariant_readiness import (
+                deepvariant_items,
+            )
+
+            header = _alignment_header(reads)
+            rows = header_sequences(header)
+            lengths = {
+                row["SN"]: int(row["LN"])
+                for row in rows
+                if "SN" in row and row.get("LN", "").isdigit()
+            }
+            ref = (
+                local_reference(params.ref, reads, lengths, rows, guard)[0]
+                if reads
+                else None
+            )
+            issues.extend(
+                _family_issues(
+                    deepvariant_items(params, str(ref) if ref else None),
+                    "docker",
+                )
+            )
+        elif isinstance(params, VcfSvParams):
+            platforms = read_group_platforms(_alignment_header(reads))
+            if params.caller == "pbsv" and (params.ont or "ont" in platforms):
+                issues.append(
+                    _issue(
+                        "caller_input_incompatible",
+                        "input",
+                        "pbsv is PacBio-only and does not support Nanopore reads. Use Sniffles instead.",
+                    )
+                )
+            if not params.caller:
+                if params.ont or params.long_read or "ont" in platforms:
+                    tools.append("sniffles")
+                elif params.pacbio or "pacbio" in platforms:
+                    tools.append(
+                        "pbsv" if dependencies.get_tool_path("pbsv") else "sniffles"
+                    )
+                else:
+                    tools.append("delly")
+    return issues + _tool_diagnostics(tools, options)
+
+
+def _alignment_header(path: Path | None) -> str:
+    if path is None:
+        return ""
+    if path.suffix.lower() == ".cram":
+        return read_cram_header(path) or ""
+    return read_header(path, "bam") or ""

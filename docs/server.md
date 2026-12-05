@@ -177,7 +177,7 @@ external locations or replace config values.
 | `POST /v1/estimate` | Check typed inputs and estimate resources without submitting a job |
 | `POST /v1/ops/{op}?wait=S&card=1` | Start the operation as a job; the body is its parameters. `card` asks for its result card (or not), overriding `serve --card` and `result_card` |
 | `GET /v1/jobs?status=&detail=1` | Jobs, newest last; `detail=1` adds lightweight job details |
-| `POST /v1/jobs/analysis-batch` | Queue up to 128 offline mtDNA, Y haplogroup, or microarray jobs of the same operation before any of the batch starts. Body: `{"op": "...", "jobs": [{"id": "<UUIDv4>", "params": {...}}]}`. Returns `{"ids": [...]}`. |
+| `POST /v1/jobs/analysis-batch` | Queue up to 128 offline jobs before any of the batch starts. Use a shared `op` for Library analyses or an `op` in each job for a mixed batch. Returns `{"ids": [...]}` in request order. |
 | `GET /v1/job-history` | Saved job count and bytes, and the server's effective `min_jobs` and `max_bytes` |
 | `GET /v1/jobs/{id}?wait=S&full=1` | A job; with `wait`, block up to S seconds (≤600) for it to finish. On loopback, `X-WGSE-Job-Invocation: 1` includes the recorded CLI equivalent when available. |
 | `GET /v1/jobs/{id}/coverage` | Loopback only. Coverage statistics from the job receipt and depth bands from its verified TSV, when available. |
@@ -358,8 +358,21 @@ finds evidence of no Y chromosome, the estimate includes a blocking
 diagnostic and submission refuses the request unless you set `force`.
 The worker can still find evidence the bounded check missed.
 
-The loopback analysis-batch endpoint checks every member before saving
-any job. After admission, jobs remain in the server queue if the client
+The loopback analysis-batch endpoint accepts two distinct request shapes:
+
+- `{"op": "...", "jobs": [{"id": "<UUIDv4>", "params": {...}}]}` for
+  `lineage/mt-haplogroup`, `lineage/y-haplogroup`, or `microarray`, with
+  the same operation on every member.
+- `{"jobs": [{"id": "<UUIDv4>", "op": "...", "params": {...}}]}` to choose
+  the operation per member. This also accepts `vcf/snp`, `vcf/indel`,
+  `vcf/deepvariant`, `vcf/gatk`, `vcf/clair3`, `vcf/freebayes`, `vcf/sv`,
+  and `vcf/cnv`. Use `params.caller` on `vcf/sv` to select a specific caller.
+  Review local caller readiness with `POST /v1/estimate?caller_checks=1`
+  before submitting. Admission repeats those checks.
+
+The endpoint checks every member before saving any job and forces every
+member offline. The normal concurrency and output-folder locks apply.
+After admission, jobs remain in the server queue if the client
 reloads or disconnects. On `public_data_missing`, the server cancels only still-queued
 members of the same batch, including the diagnostic reason in their saved
 records. A running member isn't interrupted. Normal server shutdown still
