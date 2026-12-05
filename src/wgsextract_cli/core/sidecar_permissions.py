@@ -21,4 +21,20 @@ def apply_source_read_mode(output: PathInput, source: PathInput) -> None:
             normal_mode = stat.S_IMODE(os.fstat(fd).st_mode)
         finally:
             os.close(fd)
-    output.chmod(normal_mode & (0o200 | allowed_reads))
+    mode = normal_mode & (0o200 | allowed_reads)
+    if _has_extended_acl(output):
+        # An inherited ACL can name readers the source never had, and chmod only
+        # sets its mask; keep the copy to its owner instead.
+        mode &= 0o600
+    output.chmod(mode)
+
+
+def _has_extended_acl(path: Path) -> bool:
+    getxattr = getattr(os, "getxattr", None)
+    if getxattr is None:
+        return False
+    try:
+        getxattr(path, "system.posix_acl_access", follow_symlinks=False)
+    except OSError:
+        return False
+    return True

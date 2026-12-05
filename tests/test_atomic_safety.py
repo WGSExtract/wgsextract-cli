@@ -27,6 +27,39 @@ from wgsextract_cli.core.utils import WGSExtractError, run_command
 from wgsextract_cli.main import main
 
 
+@pytest.mark.skipif(
+    not shutil.which("setfacl"), reason="needs POSIX ACL tools (setfacl)"
+)
+def test_2009_inherited_acl_cannot_widen_who_reads_a_genomic_copy(
+    tmp_path: Path,
+) -> None:
+    # #2009 review: chmod only sets an ACL's mask, so a folder's default ACL
+    # could let a user read the copy who cannot read the source.
+    from wgsextract_cli.core.sidecar_permissions import apply_source_read_mode
+
+    folder = tmp_path / "shared"
+    folder.mkdir()
+    try:
+        subprocess.run(
+            ["setfacl", "-d", "-m", "u:nobody:r", folder],
+            check=True,
+            capture_output=True,
+        )
+    except subprocess.CalledProcessError:
+        pytest.skip("this filesystem doesn't support POSIX ACLs")
+    source = tmp_path / "calls.vcf"
+    source.write_text("source", encoding="utf-8")
+    source.chmod(0o640)
+    copy = folder / "calls.vcf.gz"
+    copy.write_text("copy", encoding="utf-8")
+    apply_source_read_mode(copy, source)
+    acl = subprocess.run(
+        ["getfacl", "-c", "-e", copy], check=True, capture_output=True, text=True
+    ).stdout
+    nobody = next(line for line in acl.splitlines() if line.startswith("user:nobody:"))
+    assert "#effective:---" in nobody, acl
+
+
 @needs_htslib
 @pytest.mark.skipif(os.name == "nt", reason="POSIX read permissions and umask")
 @pytest.mark.parametrize(
