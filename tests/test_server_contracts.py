@@ -48,15 +48,28 @@ def test_2009_job_command_uses_worker_arguments_and_survives_restart(
     opt_in = {"X-WGSE-Job-Invocation": "1", "X-WGSE-Job-Inputs": "1"}
     params = {"input": str(reads), "network": "off"}
     with _serve(tmp_path, [tmp_path]) as client:
-        invalid = quote(
-            json.dumps({"surface": "person", "people": ["Header\ninjection"]})
-        )
+        invalid = quote(json.dumps({"surface": "elsewhere"}))
         assert (
             client.request(
                 "POST", "/ops/fastq/info", params, headers={"X-WGSE-Origin": invalid}
             )[0]
             == 400
         )
+        # #2009 review: a name only labels the job. An unsafe one is dropped, and
+        # one newer than this Python's Unicode tables (U+1FAE9) doesn't block it.
+        labels = {
+            "surface": "person",
+            "people": ["Header\ninjection", "Ana \U0001fae9"],
+        }
+        status, labelled = client.request(
+            "POST",
+            "/ops/fastq/info?wait=10",
+            params,
+            headers={"X-WGSE-Origin": quote(json.dumps(labels, ensure_ascii=False))},
+        )
+        assert (status, labelled["status"]) == (200, "succeeded")
+        _, labelled = client.request("GET", f"/jobs/{labelled['id']}", headers=opt_in)
+        assert labelled["origin"] == {"surface": "person", "people": ["Ana \U0001fae9"]}
         origin = {"surface": "person", "people": ["Élodie Example"]}
         status, job = client.request(
             "POST",

@@ -28,6 +28,26 @@ AUTOMATIC = {
 }
 
 
+# Characters that would break or spoof a one-line log header. Unassigned
+# code points (newer Unicode than this Python knows, such as recent emoji) are fine.
+_UNSAFE_CATEGORIES = ("Cc", "Cs", "Co", "Zl", "Zp")
+_BIDI_CONTROLS = frozenset(
+    "\u061c\u200e\u200f\u202a\u202b\u202c\u202d\u202e\u2066\u2067\u2068\u2069"
+)
+
+
+def _displayable_name(person: object) -> bool:
+    return (
+        isinstance(person, str)
+        and 0 < len(person) <= 96
+        and bool(person.strip())
+        and not any(
+            char in _BIDI_CONTROLS or unicodedata.category(char) in _UNSAFE_CATEGORIES
+            for char in person
+        )
+    )
+
+
 def submitted_origin(header: str | None, *, local: bool, op: str) -> JobOrigin | None:
     if not local:
         return None
@@ -35,7 +55,7 @@ def submitted_origin(header: str | None, *, local: bool, op: str) -> JobOrigin |
         return {"surface": "automatic"}
     if not header:
         return {"surface": "api"}
-    message = "Job origin must name a supported surface and up to four people."
+    message = "Job origin must name a supported surface."
     try:
         if len(header) > 2048:
             raise ValueError
@@ -44,27 +64,23 @@ def submitted_origin(header: str | None, *, local: bool, op: str) -> JobOrigin |
             raise ValueError
         surface = value.get("surface")
         people = value.get("people", [])
-        if (
-            surface
-            not in ("tools", "person", "library", "guided", "references", "batch")
-            or not isinstance(people, list)
-            or len(people) > 4
-            or not all(
-                isinstance(person, str)
-                and 0 < len(person) <= 96
-                and person.strip()
-                and not any(
-                    unicodedata.category(char).startswith("C") for char in person
-                )
-                for person in people
-            )
-        ):
+        if surface not in (
+            "tools",
+            "person",
+            "library",
+            "guided",
+            "references",
+            "batch",
+        ) or not isinstance(people, list):
             raise ValueError
     except (ValueError, RecursionError):
         raise RequestError(400, "usage", message) from None
     origin: JobOrigin = {"surface": surface}
-    if people:
-        origin["people"] = list(dict.fromkeys(person.strip() for person in people))
+    # Names only label where a job came from: drop one that can't be shown
+    # safely instead of refusing the job.
+    names = [person.strip() for person in people if _displayable_name(person)]
+    if names:
+        origin["people"] = list(dict.fromkeys(names))[:4]
     return origin
 
 
