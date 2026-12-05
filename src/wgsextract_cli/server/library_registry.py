@@ -13,11 +13,12 @@ from uuid import uuid4
 from wgsextract_cli.core.atomic_output import atomic_write
 from wgsextract_cli.core.ref_library.resolver import library_roots
 
+from .catalog_sizes import catalog_sizes
 from .library import LibraryScan, _id, file_order, file_stamp, scan_library
 from .library_active import SourceStamp
 from .library_browse import GenomeSelection, canonical_library_scope, genome_selection
 from .library_lineage import LibraryIdentity, LibraryResult, relate_library
-from .library_readiness import add_readiness, catalog_sizes
+from .library_readiness import add_readiness
 from .library_sex import LibrarySexScreen, LibrarySexSnapshot, summarize_person_sex
 from .library_variant_facts import VariantVerdicts
 from .library_variant_sources import VariantHeader, relate_variant_sources

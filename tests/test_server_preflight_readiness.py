@@ -202,13 +202,9 @@ def test_2102_y_haplogroup_preflight_blocks_female_without_starting_analysis(
         assert client.request("GET", "/jobs")[1]["jobs"] == []
         assert not (tmp_path / "output").exists()
 
-        status, started = client.request("POST", "/ops/lineage/y-haplogroup", params)
-        assert status == 202
-        client.events(started["id"])
-        status, failed = client.request("GET", f"/jobs/{started['id']}")
-        assert status == 200 and failed["status"] == "failed"
-        assert failed["result"]["exit_code"] == 1
-        assert failed["result"]["error"]["code"] == "no_y_chromosome"
+        status, refused = client.request("POST", "/ops/lineage/y-haplogroup", params)
+        assert (status, refused["error"]["code"]) == (400, row["code"])
+        assert client.request("GET", "/jobs")[1]["jobs"] == []
         assert not (tmp_path / "output" / "yleaf").exists()
 
 

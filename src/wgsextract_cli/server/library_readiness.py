@@ -2,7 +2,6 @@
 
 import os
 import re
-import stat
 from collections.abc import Mapping
 from functools import lru_cache
 from pathlib import Path
@@ -20,7 +19,6 @@ from wgsextract_cli.core.bgzf import is_bgzf
 from wgsextract_cli.core.microarray.revisions import raw_header_identity
 from wgsextract_cli.core.ref_library.assets import sequence_signature
 from wgsextract_cli.core.ref_library.models import identify_reference
-from wgsextract_cli.core.ref_library.remote_sizes import CACHE_FILE, cached_sizes
 from wgsextract_cli.core.utils import UsageError, WGSExtractError
 from wgsextract_cli.core.variant_confidence_header import detect_caller
 from wgsextract_cli.core.variant_integrity import (
@@ -90,18 +88,6 @@ def _caller(header: str) -> str | None:
     ):
         return f"DeepVariant {version[1]}"
     return _CALLER_NAMES.get(caller)
-
-
-def catalog_sizes(root: str | None, scope: PathGuard) -> dict[str, int]:
-    if not root:
-        return {}
-    cache = Path(root) / CACHE_FILE
-    try:
-        if scope.allows(cache) and stat.S_ISREG(cache.lstat().st_mode):
-            return cached_sizes(Path(root), limit=256 << 10)
-    except OSError:
-        pass
-    return {}
 
 
 @lru_cache(maxsize=4096)

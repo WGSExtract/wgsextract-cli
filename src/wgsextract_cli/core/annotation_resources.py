@@ -189,6 +189,33 @@ _REVEL = _AnnotationResource(
 )
 
 
+def annotation_download_urls(command: str, library: str) -> list[str] | None:
+    """Files an annotation installer can transfer, without validating content."""
+    from wgsextract_cli.core import read_scope
+
+    resource = {
+        "ref clinvar": _CLINVAR,
+        "ref revel": _REVEL,
+        "ref alphamissense": _ALPHAMISSENSE,
+        "ref spliceai": _SPLICEAI,
+    }.get(command)
+    if resource is None:
+        return None
+    result = []
+    for build, url in resource.urls.items():
+        if not url:
+            continue
+        dest = Path(download_path(library, resource.dest_name.format(build=build)))
+        if not read_scope.may_follow(dest):
+            return None
+        if resource.published_index and dest.exists():
+            continue  # Checks the existing pair or rebuilds the index locally.
+        result.append(url)
+        if resource.published_index:
+            result.append(f"{url}.tbi")
+    return result
+
+
 def _has_gzip_magic(path: str) -> bool:
     with open(path, "rb") as f:
         return f.read(2) == b"\x1f\x8b"

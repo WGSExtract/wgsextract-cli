@@ -408,6 +408,11 @@ class PathGuard(FolderScope):
             )
 
     def check(self, params: Params) -> Params:
+        self.check_request(params)
+        return self.check_locations(params)
+
+    def check_request(self, params: Params) -> None:
+        """Check user-supplied paths and permissions before resolving defaults."""
         if params.deletes_data() and not (
             self.allow_destructive
             or (
@@ -431,16 +436,20 @@ class PathGuard(FolderScope):
                 "usage",
                 "Confirm the current catalog entry with its removal token.",
             )
-        return self.check_locations(params)
+        self._check_paths(params)
 
     def check_locations(self, params: Params) -> Params:
         """Check effective paths after the caller has authorized the operation."""
         self._check_paths(params)
         params = with_config_defaults(params, only={"outdir"})
+        self.check_effective_locations(params)
+        return params
+
+    def check_effective_locations(self, params: Params) -> None:
+        """Check the resolved public paths and those implied by the operation."""
         self._check_paths(params)
         for name, path in params.implied_paths():
             self.check_path(name, path)
-        return params
 
     def _check_paths(self, params: Params) -> None:
         for item in param_fields(type(params)):

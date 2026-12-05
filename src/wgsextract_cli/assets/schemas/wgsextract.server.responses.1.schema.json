@@ -232,6 +232,13 @@
         "ready": {
           "type": "boolean"
         },
+        "params": {
+          "type": "object",
+          "additionalProperties": {}
+        },
+        "working_copy_mode": {
+          "type": "string"
+        },
         "diagnostics": {
           "type": "array",
           "items": {
@@ -344,6 +351,8 @@
       },
       "required": [
         "ready",
+        "params",
+        "working_copy_mode",
         "diagnostics",
         "steps",
         "memory_bytes",

@@ -5,11 +5,15 @@ from __future__ import annotations
 import os
 import re
 from collections.abc import Collection, Mapping
+from dataclasses import dataclass
 from typing import Any
 
-from wgsextract_cli.api._params import with_config_defaults
+from wgsextract_cli.api._params import Params, with_config_defaults
+from wgsextract_cli.core import read_scope
 from wgsextract_cli.core.network_options import NETWORK_MODES
+from wgsextract_cli.core.network_policy import network_mode
 from wgsextract_cli.core.ref_library.assets import reference_genomes_dir
+from wgsextract_cli.core.utils import UsageError
 
 from .download_jobs import bind_destination, is_download
 from .operations import (
@@ -20,36 +24,76 @@ from .operations import (
     is_network_path,
     params_from_json,
 )
+from .preflight_sex import sex_diagnostic
+from .transport import Diagnostic
 
 # In precedence order: a trio's proband overrides its other inputs.
 INPUT_NAMES = ("proband", "vcf_input", "input", "inputs", "r1")
 
 
-def submission_values(
+@dataclass(frozen=True)
+class Submission:
+    values: dict[str, Any]
+    params: Params
+    outdir: str
+    diagnostic: Diagnostic | None
+
+
+def prepare_submission(
     op: Operation,
-    params: Mapping[str, Any],
+    raw: object,
+    guard: PathGuard | None,
     *,
-    allowed: list[str] | None,
     network: str | None,
     allow_large_download: bool,
     rerun: bool,
     default_outdir: str | None,
-) -> dict[str, Any]:
-    filled = with_config_defaults(params_from_json(op, params))
+) -> Submission:
+    """Resolve and check the same request for a job or an offline estimate."""
+    original = params_from_json(op, raw)
+    if guard is not None:
+        guard.check_request(original)
+    values = op.request_values(original)
+    if default_outdir and "outdir" in values and not values["outdir"]:
+        values["outdir"] = default_outdir
+    filled = with_config_defaults(params_from_json(op, values))
+    if guard is not None:
+        guard.check_request(_public_params(op, filled))
     values = op.request_values(filled)
-    bound = bind_destination(filled) if op.kind != "query" else {}
-    if bound:
-        values.update(bound)
-        if allowed is not None:
-            PathGuard(allowed).check_locations(params_from_json(op, values))
-    if network is not None:
-        requested = values.get("network") or network
-        values["network"] = max(network, requested, key=NETWORK_MODES.index)
+    if op.kind != "query":
+        values.update(bind_destination(filled))
+    ceiling = network or network_mode()
+    values["network"] = max(
+        ceiling, values.get("network") or ceiling, key=NETWORK_MODES.index
+    )
     if allow_large_download and not (rerun and is_download(op.name, values)):
         values["allow_large_download"] = True
-    if default_outdir and "outdir" in values and not params.get("outdir"):
-        values["outdir"] = default_outdir
-    return expand_paths(op, values)
+    values = expand_paths(op, values)
+    effective = with_config_defaults(params_from_json(op, values))
+    if guard is not None:
+        guard.check_effective_locations(_public_params(op, effective))
+    require_output_folder(op, values, default_outdir)
+    try:
+        if guard is None:
+            effective.preflight()
+        else:
+            with read_scope.limited_to(guard.allows):
+                effective.preflight()
+    except UsageError as error:
+        raise RequestError(400, "usage", str(error)) from None
+    return Submission(
+        values,
+        effective,
+        output_folder(op, values, default_outdir),
+        sex_diagnostic(effective, guard) if guard is not None else None,
+    )
+
+
+def _public_params(op: Operation, params: Params) -> Params:
+    values = params.to_dict()
+    return params_from_json(
+        op, {field.name: values[field.name] for field in op.fields()}
+    )
 
 
 def require_uuid4(job_id: str) -> None:

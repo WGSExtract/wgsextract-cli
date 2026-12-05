@@ -14,10 +14,14 @@ from typing import Any
 from wgsextract_cli.api._params import param_fields
 from wgsextract_cli.core.alignment.memory import total_memory
 from wgsextract_cli.core.utils import UsageError, WGSExtractError
+from wgsextract_cli.core.working_copies import working_copy_options, working_copy_policy
 
-from .job_paths import output_folder, require_output_folder
+from .download_jobs import is_download
+from .jobs import JobManager
 from .library_variant_facts import VariantVerdicts
-from .operations import PathGuard, RequestError, expand_paths, find, params_from_json
+from .operations import PathGuard, RequestError, find
+from .preflight_analysis_data import Asset
+from .preflight_downloads import estimate_downloads
 from .preflight_readiness import check_inputs, diagnostic, has_relatedness_pair
 from .preflight_resources import plan_resources
 from .transport import Capabilities, Diagnostic, Estimate
@@ -105,8 +109,9 @@ def _gpu() -> str | None:
 def estimate(
     payload: object,
     guard: PathGuard,
+    manager: JobManager,
     *,
-    default_outdir: str | None,
+    rerun: bool = False,
     variant_verdicts: VariantVerdicts | None = None,
 ) -> Estimate:
     if not isinstance(payload, dict) or set(payload) != {"op", "params"}:
@@ -114,18 +119,15 @@ def estimate(
     name = payload["op"]
     if not isinstance(name, str) or name != name.strip("/"):
         raise RequestError(400, "usage", "'op' must be an operation ID.")
-    op = find(name)
-    params = guard.check(params_from_json(op, payload["params"]))
-    values = expand_paths(op, op.request_values(params))
-    require_output_folder(op, values, default_outdir)
-    params = params_from_json(op, values)
-    try:
-        params.preflight()
-    except UsageError as error:
-        raise RequestError(400, "usage", str(error)) from None
-    diagnostics: list[Diagnostic] = []
+    submission = manager.prepare_submission(
+        find(name), payload["params"], guard, rerun=rerun
+    )
+    params, values = submission.params, submission.values
+    diagnostics = [submission.diagnostic] if submission.diagnostic else []
     checked: dict[str, list[Path]] = {}
     skipped: set[str] = set()
+    if submission.diagnostic and submission.diagnostic["severity"] == "error":
+        skipped.add("input")
     if name == "vcf/annotate" and values.get("ann_vcf"):
         skipped.add("ref")
     if params.VCF_INPUT_OVERRIDES_INPUT:
@@ -178,8 +180,11 @@ def estimate(
                         "Choose a regular file or the requested folder type.",
                     )
                 )
+    prerequisites: set[Asset] = set()
     diagnostics.extend(
-        check_inputs(name, params, values, checked, guard, variant_verdicts)
+        check_inputs(
+            name, params, values, checked, guard, prerequisites, variant_verdicts
+        )
     )
     if (
         name == "qc/relate"
@@ -194,8 +199,13 @@ def estimate(
                 "Relatedness comparison needs at least two samples. Choose another input or a joint VCF.",
             )
         )
+    installer = is_download(name, values)
+    with working_copy_options(**manager.working_copy_overrides):
+        working_copy_mode = working_copy_policy().working_copies
     result: Estimate = {
         "ready": not any(item["severity"] == "error" for item in diagnostics),
+        "params": values,
+        "working_copy_mode": working_copy_mode,
         "diagnostics": diagnostics,
         "steps": [],
         "memory_bytes": None,
@@ -218,7 +228,7 @@ def estimate(
                 checked,
                 params,
                 values,
-                output_folder(op, values, default_outdir),
+                submission.outdir,
                 guard,
             )
         except UsageError as error:
@@ -226,6 +236,15 @@ def estimate(
         except (OSError, ValueError, OverflowError, WGSExtractError):
             result["uncertainty"].append(
                 "Local planning metadata could not be resolved."
+            )
+    if installer or prerequisites:
+        result["download_bytes"] = estimate_downloads(
+            params, guard, prerequisites, installer=installer
+        )
+        if result["download_bytes"]:
+            result["uncertainty"].append(
+                "Download sizes describe the identified public files for one attempt. "
+                "Retries, cached partials and upstream changes can affect the transfer."
             )
     for dimension in (
         "disk",

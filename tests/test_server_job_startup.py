@@ -116,7 +116,10 @@ def test_1226_a_worker_that_closes_its_control_pipe_is_stopped(
         config_path=None,
         # A request larger than a pipe's buffer: writing it fails once the
         # worker closes the pipe, however soon that is.
-        allowed=[str(tmp_path / ("x" * 200) / str(i)) for i in range(1000)],
+        allowed=[
+            str(tmp_path),
+            *(str(tmp_path / ("x" * 200) / str(i)) for i in range(1000)),
+        ],
         worker_command=[sys.executable, "-c", _STARTUP_WORKER, str(closed)],
     )
     op = find("qc/fake-data")

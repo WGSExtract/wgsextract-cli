@@ -10,10 +10,10 @@ from wgsextract_cli.api._specs._server_bam import REMOVE
 from wgsextract_cli.api._specs.examples import ExampleGenomeDownloadParams
 from wgsextract_cli.api._specs.ref import RefLibraryParams
 from wgsextract_cli.core.ref_library.assets import reference_genomes_dir
-from wgsextract_cli.core.ref_library.remote_sizes import CACHE_FILE, cached_sizes
 from wgsextract_cli.core.resource_mirrors import mirror_for
 from wgsextract_cli.core.utils import WGSExtractError
 
+from .catalog_sizes import catalog_sizes, transfer_bytes
 from .job_record import JobSnapshot
 from .operations import (
     REFERENCE_REMOVAL,
@@ -46,7 +46,7 @@ def describe_rerun(job: JobSnapshot, guard: PathGuard) -> DownloadRerun | Offlin
 def public_download_plan(params: Params, guard: PathGuard) -> DownloadRerun:
     params = guard.check(params)
     try:
-        files = _catalog_files(params)
+        files = catalog_files(params)
         if not files:
             raise _original_tool()
         for _, destination in files:
@@ -66,7 +66,9 @@ def public_download_plan(params: Params, guard: PathGuard) -> DownloadRerun:
     selection: str | tuple[str, ...] | None = None
     if isinstance(params, RefLibraryParams):
         selection = params.install
-        size = _cached_size(Path(params.library()), files, guard)
+        size = transfer_bytes(
+            [source for source, _ in files], catalog_sizes(params.library(), guard)
+        )
     if isinstance(params, ExampleGenomeDownloadParams):
         selection = params.example_ids
     signature = json.dumps(
@@ -89,22 +91,6 @@ def public_download_plan(params: Params, guard: PathGuard) -> DownloadRerun:
     )
 
 
-def _cached_size(
-    library: Path, files: list[tuple[str, Path]], guard: PathGuard
-) -> int | None:
-    cache = library / CACHE_FILE
-    try:
-        guard.check_path("download size cache", cache)
-        if not cache.is_file():
-            return None
-    except (OSError, RequestError):
-        return None
-    sizes = cached_sizes(library)
-    if not all(source in sizes for source, _ in files):
-        return None
-    return max(sizes[source] for source, _ in files)
-
-
 def check_finished(job: JobSnapshot) -> None:
     if job.op in {REMOVE, REFERENCE_REMOVAL}:
         raise RequestError(
@@ -118,7 +104,7 @@ def check_finished(job: JobSnapshot) -> None:
         )
 
 
-def _catalog_files(params: Params) -> list[tuple[str, Path]]:
+def catalog_files(params: Params) -> list[tuple[str, Path]]:
     if isinstance(params, RefLibraryParams) and params.install:
         from wgsextract_cli.commands.ref.library_commands import library_mirrors
 
