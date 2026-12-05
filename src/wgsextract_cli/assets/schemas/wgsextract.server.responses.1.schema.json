@@ -137,6 +137,83 @@
         "gpu"
       ]
     },
+    "RepairTarget": {
+      "type": "object",
+      "properties": {
+        "op": {
+          "enum": [
+            "bam/index",
+            "bam/sort",
+            "vcf/index",
+            "vcf/bgzf",
+            "ref/index",
+            "ref/library-list",
+            "ref/library"
+          ]
+        },
+        "path": {
+          "type": "string"
+        },
+        "params": {
+          "type": "object",
+          "additionalProperties": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "boolean"
+              }
+            ]
+          }
+        }
+      },
+      "required": [
+        "op",
+        "path",
+        "params"
+      ]
+    },
+    "RepairHint": {
+      "type": "object",
+      "properties": {
+        "op": {
+          "enum": [
+            "bam/index",
+            "bam/sort",
+            "vcf/index",
+            "vcf/bgzf",
+            "ref/index",
+            "ref/library-list",
+            "ref/library"
+          ]
+        },
+        "path": {
+          "type": "string"
+        },
+        "params": {
+          "type": "object",
+          "additionalProperties": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "boolean"
+              }
+            ]
+          }
+        },
+        "requires_consent": {
+          "const": true
+        }
+      },
+      "required": [
+        "op",
+        "path",
+        "params"
+      ]
+    },
     "Diagnostic": {
       "type": "object",
       "properties": {
@@ -156,21 +233,18 @@
           "type": "string"
         },
         "repair_op": {
-          "anyOf": [
-            {
-              "enum": [
-                "bam/index",
-                "ref/library-list"
-              ]
-            },
-            {
-              "enum": [
-                "bam/sort",
-                "vcf/index",
-                "vcf/bgzf"
-              ]
-            }
+          "enum": [
+            "bam/index",
+            "bam/sort",
+            "vcf/index",
+            "vcf/bgzf",
+            "ref/index",
+            "ref/library-list",
+            "ref/library"
           ]
+        },
+        "repair": {
+          "$ref": "#/$defs/RepairHint"
         },
         "path": {
           "type": "string"
@@ -384,6 +458,12 @@
     "LibraryReadiness": {
       "type": "object",
       "properties": {
+        "repairs": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/RepairHint"
+          }
+        },
         "index": {
           "enum": [
             "present",
@@ -1403,8 +1483,16 @@
         "repair_op": {
           "enum": [
             "bam/index",
-            "ref/library-list"
+            "bam/sort",
+            "vcf/index",
+            "vcf/bgzf",
+            "ref/index",
+            "ref/library-list",
+            "ref/library"
           ]
+        },
+        "repair": {
+          "$ref": "#/$defs/RepairHint"
         }
       }
     },

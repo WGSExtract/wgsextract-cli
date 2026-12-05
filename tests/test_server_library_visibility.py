@@ -224,8 +224,10 @@ def test_1994_library_edits_cannot_write_state_in_an_allowed_folder(work: Path) 
     assert not (work / "state" / "library.json").exists()
 
 
-def _library_files(client: Client) -> dict[str, Any]:
-    inventory = _inventory(client)
+def _library_files(
+    client: Client, *, including_unlisted: bool = False
+) -> dict[str, Any]:
+    inventory = _inventory(client, including_unlisted=including_unlisted)
     return {
         row["name"]: row
         for row in [
@@ -335,6 +337,10 @@ def test_1994_library_reads_header_and_checks_index_presence_without_modifying_i
     first = _library_files(client)[reads.name]
     assert first["build"] == "hg38"
     assert first["readiness"] == {"index": "missing", "coordinate_sorted": False}
+    repaired = _library_files(client, including_unlisted=True)[reads.name]
+    assert repaired["readiness"]["repairs"] == [
+        {"op": "bam/sort", "path": str(reads), "params": {"input": str(reads)}}
+    ]
     outside = tmp_path / "outside.bai"
     run_command(["samtools", "index", reads, outside])
     sidecar = reads.with_suffix(".bai")

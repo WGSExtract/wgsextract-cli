@@ -9,6 +9,7 @@
   import JobLog from "./JobLog.svelte";
   import JobIdentity from "./JobIdentity.svelte";
   import { canRedirect, canResumeDownload } from "./recovery.ts";
+  import { repairTarget } from "../tools/context.ts";
   import StepTimeline from "./StepTimeline.svelte";
   import type { JobsStore } from "./store.svelte.ts";
   import { jobsText as text, statusLabel } from "./text.ts";
@@ -29,7 +30,8 @@
   const value = $derived(fraction(progress));
   const canResume = $derived(job.status === "interrupted" && job.supports_step_resume);
   const download = $derived(job.lane === "download");
-  const recovery = $derived(recoveryLink(job.error?.code, job.error?.repair_op));
+  const repair = $derived(job.error?.repair && repairTarget(job.error, job.op));
+  const recovery = $derived(repair || recoveryLink(job.error?.code, job.error?.repair_op));
   const measuredJob = $derived(progress?.fraction_scope === "job" ? value : undefined);
   const measuredStep = $derived(!download && steps.some((step) => step.name === progress?.step && step.status === "running") &&
     progress?.fraction_scope === "step" ? value : undefined);
@@ -103,7 +105,7 @@
     <JobLog id={job.id} {api} />
     <div class="job-row job-card-actions">
       <a class="job-button" href={jobHref(job.id)}>{text.viewResult}</a>
-      {#if recovery}<a class="job-button" href={recovery.href}>{recovery.label}</a>{/if}
+      {#if recovery}<a class="job-button" href={recovery.href} onclick={repair?.remember}>{recovery.label}</a>{/if}
       {#if !demo && canRedirect(job)}
         <button type="button" class="job-button" bind:this={choose} aria-expanded={alternateOpen}
           disabled={locked || alternateOpen || !!rerunState} onclick={() => { alternate = true; }}>

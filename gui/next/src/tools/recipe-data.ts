@@ -318,6 +318,7 @@ export const recipes: Readonly<Record<CatalogOperation, Recipe>> = {
   "bam/unindex": recipe("Remove alignment index", "Index removal", "Removing an index does not change the read records, but many tools will need the index rebuilt."),
   "vcf/index": recipe("Build variant index", "Variant index", "A region index requires a suitably compressed and sorted variant file."),
   "vcf/bgzf": recipe("Compress VCF", "BGZF-compressed VCF", "Block compression supports random access once the result is indexed.", "output"),
+  "ref/index": recipe("Index reference FASTA", "FASTA indexes and sequence dictionary", "Writes the FASTA sidecars and aligner index beside the reference.", "ref"),
   "vcf/sv": recipe("Call structural variants", "Structural-variant calls", "Choose a caller suitable for the sequencing technology. Different callers capture different classes of changes.", "caller", region, "tandem_repeats"),
   "vcf/sv-freq": recipe("Annotate frequencies", "Annotated structural variants", "Frequency matches depend on similarity of coordinates and size; they do not prove the calls are identical.", "gnomad_sv_file", "gnomad_lr_file", "min_overlap", "max_distance", "min_size_similarity"),
   "typing/hla": recipe("Type HLA", "HLA allele calls", "Closely related alleles can be hard to distinguish; use the reported evidence and resolution.", "hla_index"),

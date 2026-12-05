@@ -14,13 +14,16 @@ from wgsextract_cli.core.ref_library.assets import (
     header_sequences,
     reference_dict_path,
     reference_genomes_dir,
+    resolve_reference_library,
 )
 from wgsextract_cli.core.ref_library.catalog import (
     get_available_genomes,
     get_genome_status,
 )
 
-from .transport import LibraryReadiness
+from .operations import PathGuard
+from .repair_hints import fasta_index_hint, reference_download_hint
+from .transport import LibraryReadiness, RepairHint
 
 _DICT_LIMIT = 2 << 20
 _M5 = re.compile(r"[0-9a-f]{32}")
@@ -108,11 +111,12 @@ def match_catalog(signature: str, header: str) -> CatalogMatch | None:
     models = _catalog_models(signature)
     if not models:
         return None
-    if len(models) == 1:
-        return CatalogMatch(models, models[0])
     rows = header_sequences(header)
+    checksums = _checksum_digest(rows)
+    if len(models) == 1:
+        return CatalogMatch(models, models[0], checksums)
     named = _from_uri({uri for row in rows if (uri := row.get("UR"))}, models)
-    return CatalogMatch(models, named, _checksum_digest(rows))
+    return CatalogMatch(models, named, checksums)
 
 
 @lru_cache(maxsize=256)
@@ -190,3 +194,31 @@ def catalog_readiness(
     ):
         readiness["reference_download_bytes"] = size
     return model.code if model else None, readiness
+
+
+def catalog_repair(
+    path: Path,
+    match: CatalogMatch,
+    root: str | Path,
+    guard: PathGuard,
+    code: str | None,
+    facts: LibraryReadiness,
+) -> RepairHint | None:
+    models = [genome for genome in match.candidates if genome.code == code]
+    genomes = Path(reference_genomes_dir(root))
+    if len(models) != 1 or not guard.allows(genomes):
+        return None
+    [genome] = models
+    fasta = genomes / genome.final
+    if not guard.allows(fasta):
+        return None
+    status = facts.get("catalog_reference")
+    if status == "unindexed":
+        return fasta_index_hint(fasta, guard)
+    if (
+        status in {"missing", "incomplete"}
+        and genomes == Path(reference_genomes_dir(resolve_reference_library()))
+        and any(urlsplit(url).scheme in {"http", "https"} for url in genome.urls)
+    ):
+        return reference_download_hint(path, genome.code)
+    return None

@@ -62,6 +62,7 @@ def _run(request: dict[str, Any], control_in: TextIO, out: TextIO) -> int:
     from wgsextract_cli.core.working_copies import working_copy_options
 
     from .operations import PathGuard, find, params_from_json
+    from .repair_hints import failed_job_hint
 
     configure_logging(debug=bool(request.get("debug")))
     lock = threading.Lock()
@@ -147,7 +148,15 @@ def _run(request: dict[str, Any], control_in: TextIO, out: TextIO) -> int:
         ),
     ):
         boundary("start", 0.0)
-        result = op.run(params, progress=progress, cancel=token, check=False).to_dict()
+        outcome = op.run(params, progress=progress, cancel=token, check=False)
+        result = outcome.to_dict()
+        if outcome.error and outcome.failure_artifact and allowed is not None:
+            repair = failed_job_hint(
+                outcome.error.code, outcome.failure_artifact, PathGuard(allowed)
+            )
+            if repair:
+                # Private worker envelope; the public result/manifest is unchanged.
+                result["job_repair"] = repair
     if result["status"] == "ok":
         boundary("finish", 1.0)
     emit({"event": "result", "result": result})

@@ -22,15 +22,10 @@ from wgsextract_cli.core.artifact_facts import (
 )
 from wgsextract_cli.core.bgzf import is_bgzf
 from wgsextract_cli.core.builds import build_from_path
-from wgsextract_cli.core.calling_reference import alignment_reference_problems
 from wgsextract_cli.core.dependencies import get_tool_path
 from wgsextract_cli.core.readiness.data import SUBSET_REFERENCE_COMMANDS
 from wgsextract_cli.core.ref_library.assets import (
     header_sequences,
-    is_fasta_path,
-    read_fai_lengths,
-    reference_dict_path,
-    reference_genomes_dir,
     resolve_reference_library,
     sequence_signature,
 )
@@ -44,11 +39,20 @@ from wgsextract_cli.core.vcf_headers import AssemblyEvidence
 from wgsextract_cli.core.vcf_repair import probe_vcf_header
 
 from .index_access import index_access_problem
-from .library_catalog import match_catalog
+from .library_catalog import catalog_readiness, catalog_repair, match_catalog
 from .library_variant_facts import VariantVerdicts
 from .operations import PathGuard
 from .preflight_analysis_data import Asset, missing_analysis_data
-from .transport import Diagnostic, ReadinessRepair
+from .reference_probe import local_reference, reference_incompatible
+from .repair_hints import (
+    bgzf_hint,
+    fasta_index_hint,
+    fasta_sidecars,
+    index_hint,
+    repair_hint,
+    sort_hint,
+)
+from .transport import Diagnostic, RepairHint
 
 _CALLERS = frozenset(
     f"vcf/{name}"
@@ -81,7 +85,6 @@ _REFERENCE = _CALLERS | {
 _SAME_BUILD = frozenset({"vcf/merge", "vcf/trio", "vcf/annotate"})
 _REFERENCE_FIELDS = frozenset({"ref", "input_ref"})
 _MAX_INDEX_BYTES = 8 << 20
-_MAX_REFERENCE_METADATA = 8 << 20
 _MAX_ARTIFACTS = 12
 
 
@@ -92,7 +95,7 @@ def diagnostic(
     *,
     severity: Literal["error", "warning"] = "warning",
     path: Path | None = None,
-    repair: ReadinessRepair | None = None,
+    repair: RepairHint | None = None,
 ) -> Diagnostic:
     value: Diagnostic = {
         "code": code,
@@ -103,7 +106,8 @@ def diagnostic(
     if path is not None:
         value["path"] = str(path)
     if repair is not None:
-        value["repair_op"] = repair
+        value["repair_op"] = repair["op"]
+        value["repair"] = repair
     return value
 
 
@@ -352,7 +356,7 @@ def _check_one(
                     field,
                     "Sort mapped reads before converting to an indexed BAM. Unmapped reads can be converted as they are.",
                     path=path,
-                    repair="bam/sort",
+                    repair=sort_hint(path),
                 )
             )
         elif name in _COORDINATE:
@@ -365,7 +369,7 @@ def _check_one(
                         "This operation needs an alignment in coordinate order.",
                         path=path,
                         severity="error",
-                        repair="bam/sort" if lengths else None,
+                        repair=sort_hint(path) if lengths else None,
                     )
                 )
             elif sort != "coordinate":
@@ -395,7 +399,7 @@ def _check_one(
 
     cannot_index = any(row["code"] == "alignment_not_coordinate_sorted" for row in rows)
     if not cannot_index:
-        rows.extend(_index_diagnostics(name, field, path, kind, header, values))
+        rows.extend(_index_diagnostics(name, field, path, kind, header, values, guard))
     needs_reference = name in _REFERENCE and (
         alignment or name in {"vcf/annotate", "vcf/impute", "vep/run"}
     )
@@ -503,6 +507,7 @@ def _index_diagnostics(
     kind: str,
     header: str,
     values: Mapping[str, Any],
+    guard: PathGuard,
 ) -> list[Diagnostic]:
     if name in {"bam/index", "bam/unindex", "vcf/unindex", "vcf/bgzf"}:
         return []
@@ -521,7 +526,7 @@ def _index_diagnostics(
                         "Compress this VCF as BGZF before indexing.",
                         path=path,
                         severity="error",
-                        repair="vcf/bgzf",
+                        repair=bgzf_hint(path),
                     )
                 ]
                 if name in {"vcf/index", "vcf/merge"}
@@ -562,17 +567,13 @@ def _index_diagnostics(
         "index_stale": "The index points at data the input no longer contains.",
         "index_mismatch": "The index could not be read or does not match the input.",
     }
-    repair: ReadinessRepair | None = "bam/index" if alignment else "vcf/index"
-    if index.path is not None and not index.path.startswith(f"{path}."):
-        # A short sidecar name can belong to a second alignment or variant file.
-        repair = None
     return [
         diagnostic(
             code,
             field,
             messages[code],
             path=path,
-            repair=repair,
+            repair=index_hint(path, kind, guard, index.path),
             severity="error"
             if needed or (alignment and name in _CALLERS)
             else "warning",
@@ -630,7 +631,7 @@ def _reference_diagnostics(
     sequences = header_sequences(header) if alignment else []
     mito_only = name == "lineage/mt-haplogroup" and alignment
     reference_subset = required and not alignment
-    reference, reference_lengths, dictionary = _local_reference(
+    reference, reference_lengths, dictionary = local_reference(
         specified,
         path,
         lengths,
@@ -650,27 +651,50 @@ def _reference_diagnostics(
                 if kind == "cram"
                 else "No matching local FASTA was confirmed."
             )
+            root = (
+                specified
+                if specified and specified.is_dir()
+                else resolve_reference_library()
+            )
+            match = (
+                match_catalog(sequence_signature(lengths), header)
+                if alignment
+                else None
+            )
+            repair = None
+            if match:
+                code, facts = catalog_readiness(match, str(root), None)
+                repair = catalog_repair(path, match, root, guard, code, facts)
             rows.append(
                 diagnostic(
                     "reference_unconfirmed",
                     field,
                     message,
                     path=path,
-                    repair="ref/library-list",
+                    repair=repair or repair_hint("ref/library-list", path),
                     severity="error" if required else "warning",
                 )
             )
         return rows
-    if not reference_lengths:
+    missing = [
+        item.name
+        for item in fasta_sidecars(reference)
+        if guard.allows(item) and not item.exists()
+    ]
+    if not reference_lengths or missing:
         rows.append(
             diagnostic(
                 "reference_metadata_unavailable",
                 field,
-                "The FASTA's local index or sequence dictionary could not be checked.",
-                path=path,
+                f"The FASTA is missing local sidecars: {', '.join(missing)}."
+                if missing
+                else "The FASTA's local index or sequence dictionary could not be checked.",
+                path=reference,
+                repair=fasta_index_hint(reference, guard) if missing else None,
             )
         )
-        return rows
+        if not reference_lengths:
+            return rows
     if mito_only and (chr_m := match_chromosome_name("MT", lengths)):
         lengths = {chr_m: lengths[chr_m]}
         sequences = [row for row in sequences if row.get("SN") == chr_m]
@@ -699,10 +723,10 @@ def _reference_diagnostics(
                 "The input or requested assembly does not match the FASTA build.",
                 path=path,
                 severity="error",
-                repair="ref/library-list",
+                repair=repair_hint("ref/library-list", path),
             )
         )
-    elif lengths and _reference_incompatible(
+    elif lengths and reference_incompatible(
         sequences,
         lengths,
         reference_lengths,
@@ -716,114 +740,7 @@ def _reference_diagnostics(
                 "The selected FASTA does not match the input's contig names, lengths or reported checksums.",
                 path=path,
                 severity="error",
-                repair="ref/library-list",
+                repair=repair_hint("ref/library-list", path),
             )
         )
     return rows
-
-
-def _reference_incompatible(
-    sequences: list[dict[str, str]],
-    lengths: dict[str, int],
-    reference_lengths: dict[str, int],
-    dictionary: list[dict[str, str]],
-    *,
-    allow_subset: bool = False,
-) -> bool:
-    if sequences:
-        if allow_subset and not lengths.keys() & reference_lengths.keys():
-            return True
-        try:
-            return bool(
-                alignment_reference_problems(
-                    sequences,
-                    reference_lengths,
-                    dictionary,
-                    allow_reference_subset=allow_subset,
-                )
-            )
-        except (KeyError, ValueError):
-            return False
-    overlapping = [
-        (other, length)
-        for name, length in lengths.items()
-        if (other := match_chromosome_name(name, reference_lengths)) is not None
-    ]
-    return (allow_subset and not overlapping) or any(
-        reference_lengths[other] != length for other, length in overlapping
-    )
-
-
-def _local_reference(
-    specified: Path | None,
-    input_path: Path,
-    lengths: dict[str, int],
-    sequences: list[dict[str, str]],
-    guard: PathGuard,
-    *,
-    allow_subset: bool = False,
-) -> tuple[Path | None, dict[str, int], list[dict[str, str]]]:
-    """Use only readable local metadata, never a CRAM UR, remote cache or faidx."""
-    if specified is not None:
-        if not guard.allows(specified):
-            return None, {}, []
-        if specified.is_file():
-            return specified, *_reference_metadata(specified, guard)
-    if not lengths:
-        return None, {}, []
-    library = specified or Path(resolve_reference_library())
-    parents = (input_path.parent, library, Path(reference_genomes_dir(library)))
-    for folder in dict.fromkeys(parents):
-        if not guard.allows(folder) or not folder.is_dir():
-            continue
-        try:
-            for candidate in islice(folder.iterdir(), 256):
-                if (
-                    not is_fasta_path(candidate)
-                    or not guard.allows(candidate)
-                    or not candidate.is_file()
-                ):
-                    continue
-                known, dictionary = _reference_metadata(candidate, guard)
-                if (
-                    (known == lengths or allow_subset)
-                    and known
-                    and not _reference_incompatible(
-                        sequences, lengths, known, dictionary, allow_subset=allow_subset
-                    )
-                ):
-                    return candidate, known, dictionary
-        except OSError:
-            continue
-    return None, {}, []
-
-
-def _reference_metadata(
-    reference: Path, guard: PathGuard
-) -> tuple[dict[str, int], list[dict[str, str]]]:
-    fai = Path(f"{reference}.fai")
-    dictionary = Path(reference_dict_path(reference))
-    sequences = []
-    if _inspectable(dictionary, guard):
-        try:
-            with dictionary.open(encoding="utf-8") as stream:
-                sequences = header_sequences(stream.read(_MAX_REFERENCE_METADATA))
-        except (OSError, UnicodeError):
-            pass
-    lengths = read_fai_lengths(reference) if _inspectable(fai, guard) else {}
-    return lengths or {
-        row["SN"]: int(row["LN"])
-        for row in sequences
-        if "SN" in row and row.get("LN", "").isdigit()
-    }, sequences
-
-
-def _inspectable(path: Path, guard: PathGuard) -> bool:
-    try:
-        return (
-            guard.allows(path)
-            and path.is_file()
-            and path.stat().st_size <= _MAX_REFERENCE_METADATA
-        )
-    except OSError:
-        return False

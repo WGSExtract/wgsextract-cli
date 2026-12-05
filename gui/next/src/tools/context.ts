@@ -2,7 +2,7 @@ import type { GenomeFile, Library } from "../library.ts";
 import { localPath } from "../guided/operations.ts";
 import { catalog } from "./catalog.ts";
 import { newJobId, type Diagnostic } from "./api.ts";
-import { groupedFields, pathField, type InputSchema } from "./schema.ts";
+import { groupedFields, pathField, type Draft, type InputSchema } from "./schema.ts";
 
 const alignment = ["BAM", "CRAM"];
 const variants = ["VCF", "GVCF", "BCF"];
@@ -76,32 +76,42 @@ export function libraryChoices(library: Library | undefined, person: string | nu
 }
 
 const repairFields = new Map([
-  ["bam/index", "input"], ["bam/sort", "input"], ["vcf/index", "vcf_input"], ["vcf/bgzf", "vcf_input"],
+  ["bam/index", "input"], ["bam/sort", "input"], ["vcf/index", "vcf_input"], ["vcf/bgzf", "vcf_input"], ["ref/index", "ref"],
 ]);
-let recentRepair: { op: string; field: string; path: string; id: string } | undefined;
+let recentRepair: { op: string; params: Record<string, Draft>; id: string } | undefined;
 
-export function repairTarget(diagnostic: Diagnostic, from: string) {
-  const op = diagnostic.repair_op;
+export function repairTarget(diagnostic: Pick<Diagnostic, "repair" | "repair_op" | "path">, from: string) {
+  const { repair } = diagnostic;
+  const op = repair?.op ?? diagnostic.repair_op;
   if (op === "ref/library-list") return { href: "#references", label: "Find reference data" };
-  if (!op || op === from || !repairFields.has(op)) return;
+  if (op === "ref/library" && typeof repair?.params.install === "string") {
+    return { href: `#references?genome=${encodeURIComponent(repair.params.install)}`, label: "Review reference download" };
+  }
+  if (!op || op === from || repair?.requires_consent) return;
+  const field = repairFields.get(op);
+  if (!field) return;
   const tool = catalog.find(({ ops }) => ops.includes(op));
   if (!tool) return;
-  const field = repairFields.get(op) ?? "";
-  const marker = diagnostic.path ? newJobId() : "";
+  const params = repair?.params ?? (diagnostic.path ? { [field]: diagnostic.path } : undefined);
+  const marker = params ? newJobId() : "";
   const query = new URLSearchParams({ op });
   if (marker) query.set("repair", marker);
-  const file = diagnostic.path;
   return {
     href: `#tools/${tool.slug}?${query}`,
     label: op === "bam/sort" ? "Open sort repair" : op === "vcf/bgzf" ? "Open BGZF repair" : "Open index repair",
-    remember: file ? () => { recentRepair = { op, id: marker, field, path: file }; } : undefined,
+    remember: params ? () => { recentRepair = { op, id: marker, params }; } : undefined,
   };
 }
 
 export function repairDraft(op: string, marker: string | null, schema: InputSchema) {
   const repair = recentRepair;
   if (!repair || repair.id !== marker || repair.op !== op) return;
-  const fields = groupedFields(schema).flatMap(({ fields }) => fields).filter(pathField);
-  const field = fields.find(({ name }) => name === repair.field) ?? fields.find(({ name }) => name === "input");
-  if (field) return { name: field.name, value: repair.path };
+  const fields = groupedFields(schema).flatMap(({ fields }) => fields);
+  const names = new Set(fields.map(({ name }) => name));
+  const drafts: Record<string, Draft> = {};
+  for (const [name, value] of Object.entries(repair.params)) {
+    if (names.has(name)) drafts[name] = value;
+    else if (name === "vcf_input" && names.has("input")) drafts.input = value;
+  }
+  return drafts;
 }

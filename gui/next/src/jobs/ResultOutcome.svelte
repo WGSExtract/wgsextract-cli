@@ -1,6 +1,7 @@
 <script lang="ts">
   import StateNotice from "../components/StateNotice.svelte";
   import type { GenomeFile } from "../library.ts";
+  import { repairTarget } from "../tools/context.ts";
   import { type Job } from "./api.ts";
   import { numberReported, recoveryLink } from "./details.ts";
   import { duration, time } from "./format.ts";
@@ -8,7 +9,8 @@
 
   let { job, sourceName, sourceFile }: { job: Job; sourceName?: string; sourceFile?: GenomeFile } = $props();
   const diagnostic = $derived(job.result?.error ?? job.error);
-  const recovery = $derived(recoveryLink(diagnostic?.code, diagnostic?.repair_op));
+  const repair = $derived(job.error?.repair && repairTarget(job.error, job.op));
+  const recovery = $derived(repair || recoveryLink(diagnostic?.code, job.error?.repair_op ?? diagnostic?.repair_op));
   const calls = $derived(job.result?.metrics?.autosomal_called);
   const elapsed = $derived(job.started && job.finished ? (Date.parse(job.finished) - Date.parse(job.started)) / 1000 : undefined);
   const sourceDetails = $derived(sourceFile ? ` (${[sourceFile.tag, sourceFile.build].filter(Boolean).join(", ")})` : "");
@@ -20,7 +22,7 @@
     <StateNotice kind={job.status === "interrupted" ? "interrupted" : "failed"} title={diagnostic.message ?? text.unknownDiagnostic}>
       {#snippet description()}{#if diagnostic.code}<code>{diagnostic.code}</code>{/if}{/snippet}
       {#snippet actions()}
-        {#if recovery}<a class="job-button" href={recovery.href}>{recovery.label}</a>{/if}
+        {#if recovery}<a class="job-button" href={recovery.href} onclick={repair?.remember}>{recovery.label}</a>{/if}
       {/snippet}
     </StateNotice>
   {/if}

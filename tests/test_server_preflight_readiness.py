@@ -1,5 +1,6 @@
 """Local input-readiness diagnostics through the HTTP preflight API."""
 
+import gzip
 import hashlib
 import json
 import os
@@ -19,8 +20,14 @@ from tests.test_server_contracts import validate
 from tests.yleaf_helpers import make_data
 from wgsextract_cli.api import vcf
 from wgsextract_cli.api.vcf_specs.files import VcfIndexParams
+from wgsextract_cli.core.config import get_config_path, reload_settings
 from wgsextract_cli.core.paths import file_generation
+from wgsextract_cli.core.ref_library.assets import (
+    reference_dict_path,
+    sequence_signature,
+)
 from wgsextract_cli.core.utils import run_command
+from wgsextract_cli.server import library_catalog
 
 _SIMPLE_VCF = (
     "##fileformat=VCFv4.2\n##contig=<ID=1,length=1000>\n"
@@ -65,6 +72,17 @@ def test_1993_library_explains_empty_fragments_and_large_valid_vcf_headers(
         }
         assert "empty (0 bytes)" in files["empty.vcf.gz"]["variant_problem"]
         assert "##fileformat / #CHROM" in files["fragment.vcf"]["variant_problem"]
+        for name in ("empty.vcf.gz", "fragment.vcf"):
+            assert "repairs" not in files[name]
+            _, bad = client.request(
+                "POST",
+                "/estimate",
+                {"op": "vcf/index", "params": {"input": str(folder / name)}},
+            )
+            problem = bad["diagnostics"][0]
+            assert problem["code"] == "variant_header_unreadable"
+            assert problem["path"] == str(folder / name)
+            assert "repair" not in problem
         assert "16 MiB" in files["oversized.vcf"]["variant_problem"]
         assert files["many-contigs.vcf.gz"]["index"] == "missing"
         assert "variant_problem" not in files["many-contigs.vcf.gz"]
@@ -87,6 +105,8 @@ def test_1993_library_quick_copy_publishes_an_index_without_replacing_existing_f
     folder.mkdir()
     source = folder / "calls.vcf"
     source.write_text(_SIMPLE_VCF, encoding="utf-8")
+    zipped = folder / "ordinary.vcf.gz"
+    zipped.write_bytes(gzip.compress(_SIMPLE_VCF.encode()))
     existing = folder / "existing.vcf"
     existing.write_text(_SIMPLE_VCF, encoding="utf-8")
     with (folder / "existing.vcf.gz").open("wb") as stream:
@@ -100,6 +120,20 @@ def test_1993_library_quick_copy_publishes_an_index_without_replacing_existing_f
         assert status == 200
         files = {file["name"]: file for p in library["people"] for file in p["files"]}
         assert files["calls.vcf"]["readiness"]["quick_compress"]
+        assert files["calls.vcf"]["readiness"]["repairs"] == [
+            {
+                "op": "vcf/bgzf",
+                "path": str(source),
+                "params": {"input": str(source), "new_copy": True},
+            }
+        ]
+        assert files["ordinary.vcf.gz"]["readiness"]["repairs"] == [
+            {
+                "op": "vcf/bgzf",
+                "path": str(zipped),
+                "params": {"input": str(zipped), "new_copy": False},
+            }
+        ]
         assert (
             files["existing.vcf"]["compressed_copy_id"]
             == files["existing.vcf.gz"]["id"]
@@ -236,11 +270,19 @@ def test_2102_y_preflight_does_not_measure_full_low_pass_depth(tmp_path: Path) -
 
 
 def _readiness_bam(
-    path: Path, *, sort: str = "coordinate", copies: int = 1, decoy: bool = False
+    path: Path,
+    *,
+    sort: str = "coordinate",
+    copies: int = 1,
+    decoy: bool = False,
+    length: int = 1000,
+    checksum: str = "",
 ) -> None:
     sam = path.with_suffix(".sam")
     sam.write_text(
-        f"@HD\tVN:1.6\tSO:{sort}\n@SQ\tSN:1\tLN:1000\n"
+        f"@HD\tVN:1.6\tSO:{sort}\n@SQ\tSN:1\tLN:{length}"
+        + (f"\tM5:{checksum}" if checksum else "")
+        + "\n"
         + ("@SQ\tSN:decoy\tLN:2000\n" if decoy else "")
         + "".join(
             f"read{i}\t0\t1\t20\t60\t150M\t*\t0\t0\t{'A' * 150}\t{'I' * 150}\n"
@@ -307,12 +349,24 @@ def test_2003_preflight_reports_missing_and_stale_index_without_repairing(
         assert status == 200 and not missing["ready"]
         assert missing["diagnostics"][0]["code"] == "reference_missing"
         assert missing["diagnostics"][0]["repair_op"] == "ref/library-list"
+        missing_ref = str(tmp_path / "missing.fa")
+        assert missing["diagnostics"][0]["repair"] == {
+            "op": "ref/library-list",
+            "path": missing_ref,
+            "params": {},
+        }
         request = {"op": "info/coverage-sample", "params": {"input": str(reads)}}
         status, unindexed = client.request("POST", "/estimate", request)
         assert status == 200 and not unindexed["ready"]
         validate(unindexed, "Estimate")
         assert unindexed["diagnostics"][0]["repair_op"] == "bam/index"
         assert unindexed["diagnostics"][0]["code"] == "index_missing"
+        repair = {
+            "op": "bam/index",
+            "path": str(reads),
+            "params": {"input": str(reads)},
+        }
+        assert unindexed["diagnostics"][0]["repair"] == repair
         assert not index.exists()
         status, vep = client.request(
             "POST",
@@ -337,12 +391,14 @@ def test_2003_preflight_reports_missing_and_stale_index_without_repairing(
         assert status == 200 and not stale["ready"]
         assert stale["diagnostics"][0]["code"] == "index_stale"
         assert stale["diagnostics"][0]["repair_op"] == "bam/index"
+        assert stale["diagnostics"][0]["repair"] == repair
         assert index.read_bytes() == original
         index.rename(reads.with_suffix(".bai"))
         status, short_index = client.request("POST", "/estimate", request)
         assert status == 200 and not short_index["ready"]
         assert short_index["diagnostics"][0]["code"] == "index_stale"
         assert "repair_op" not in short_index["diagnostics"][0]
+        assert "repair" not in short_index["diagnostics"][0]
         assert client.request("GET", "/jobs")[1]["jobs"] == []
 
 
@@ -364,6 +420,14 @@ def test_2003_preflight_distinguishes_sort_order_and_truncation(tmp_path: Path) 
             issue = body["diagnostics"][0]
             assert issue["code"] == code and issue.get("repair_op") == repair
             assert issue["path"] == str(path)
+            if repair:
+                assert issue["repair"] == {
+                    "op": repair,
+                    "path": str(path),
+                    "params": {"input": str(path)},
+                }
+            else:
+                assert "repair" not in issue
         assert client.request(
             "POST",
             "/estimate",
@@ -412,11 +476,37 @@ def test_2003_preflight_checks_cram_reference_without_indexing_fasta(
             {"op": "bam/to-bam", "params": {"input": str(cram), "ref": str(wrong)}},
         )
         assert status == 200
-        assert {d["code"]: d.get("repair_op") for d in wrong_body["diagnostics"]}[
+        assert {d["code"]: d.get("repair") for d in wrong_body["diagnostics"]}[
             "reference_mismatch"
-        ] == "ref/library-list"
-        assert result(unindexed)["ready"]
+        ] == {"op": "ref/library-list", "path": str(cram), "params": {}}
+        unindexed_result = result(unindexed)
+        assert unindexed_result["ready"]
+        missing_sidecars = next(
+            d
+            for d in unindexed_result["diagnostics"]
+            if d["code"] == "reference_metadata_unavailable"
+        )
+        assert missing_sidecars["repair"] == {
+            "op": "ref/index",
+            "path": str(unindexed),
+            "params": {"ref": str(unindexed), "download": False},
+        }
         assert not Path(f"{unindexed}.fai").exists()
+        Path(f"{unindexed}.bwa.pending").mkdir()
+        _, unsafe = client.request(
+            "POST", "/estimate", {"op": "ref/index", "params": {"ref": str(unindexed)}}
+        )
+        assert (
+            not unsafe["ready"]
+            and unsafe["diagnostics"][0]["code"] == "index_destination_unavailable"
+        )
+        pending = result(unindexed)
+        issue = next(
+            row
+            for row in pending["diagnostics"]
+            if row["code"] == "reference_metadata_unavailable"
+        )
+        assert "repair" not in issue
         source.unlink()
         status, no_fasta = client.request(
             "POST",
@@ -424,9 +514,9 @@ def test_2003_preflight_checks_cram_reference_without_indexing_fasta(
             {"op": "bam/to-bam", "params": {"input": str(cram)}},
         )
         assert status == 200 and no_fasta["ready"]
-        assert {"assembly_unknown", "reference_unconfirmed"} <= {
-            d["code"] for d in no_fasta["diagnostics"]
-        }
+        assert {d["code"]: d.get("repair") for d in no_fasta["diagnostics"]}[
+            "reference_unconfirmed"
+        ] == {"op": "ref/library-list", "path": str(cram), "params": {}}
         index = Path(f"{cram}.crai")
         index.touch()
         status, bad_index = client.request(
@@ -439,8 +529,159 @@ def test_2003_preflight_checks_cram_reference_without_indexing_fasta(
         )
         assert status == 200 and not bad_index["ready"]
         assert bad_index["diagnostics"][0]["code"] == "index_mismatch"
+        assert bad_index["diagnostics"][0]["repair"] == {
+            "op": "bam/index",
+            "path": str(cram),
+            "params": {"input": str(cram)},
+        }
         assert not index.stat().st_size
         assert client.request("GET", "/jobs")[1]["jobs"] == []
+
+
+@needs_tools("samtools", "bgzip")
+@pytest.mark.parametrize("sidecar", [".fai", ".dict", ".gzi"])
+def test_2003_preflight_targets_a_fasta_missing_one_sidecar(
+    tmp_path: Path, sidecar: str
+) -> None:
+    reads = tmp_path / "reads.bam"
+    _readiness_bam(reads)
+    plain = write_fasta(tmp_path / "reference.fa", {"1": "A" * 1000}, assembly="GRCh38")
+    reference = tmp_path / "reference.fa.gz"
+    with reference.open("wb") as stream:
+        run_command(["bgzip", "-c", plain], stdout=stream)
+    run_command(["samtools", "faidx", reference])
+    missing = (
+        Path(reference_dict_path(reference))
+        if sidecar == ".dict"
+        else Path(f"{reference}{sidecar}")
+    )
+    missing.unlink()
+    with _serve(tmp_path, [tmp_path]) as client:
+        status, result = client.request(
+            "POST",
+            "/estimate",
+            {"op": "vcf/snp", "params": {"input": str(reads), "ref": str(reference)}},
+        )
+        assert status == 200 and result["ready"]
+        issue = next(
+            row
+            for row in result["diagnostics"]
+            if row["code"] == "reference_metadata_unavailable"
+        )
+        assert missing.name in issue["message"]
+        assert issue["repair"] == {
+            "op": "ref/index",
+            "path": str(reference),
+            "params": {"ref": str(reference), "download": False},
+        }
+        assert not missing.exists()
+
+
+@needs_tools("samtools")
+def test_2003_preflight_offers_reference_lookup_for_a_different_build(
+    tmp_path: Path,
+) -> None:
+    reads = tmp_path / "reads.bam"
+    sam = reads.with_suffix(".sam")
+    sam.write_text(
+        "@HD\tVN:1.6\tSO:coordinate\n@SQ\tSN:chr1\tLN:248956422\n", encoding="ascii"
+    )
+    run_command(["samtools", "view", "-b", "-o", reads, sam])
+    ref = tmp_path / "other-build.fa"
+    ref.touch()
+    Path(f"{ref}.fai").write_text("chr1\t249250621\t6\t60\t61\n", encoding="ascii")
+    with _serve(tmp_path, [tmp_path]) as client:
+        status, result = client.request(
+            "POST",
+            "/estimate",
+            {"op": "vcf/snp", "params": {"input": str(reads), "ref": str(ref)}},
+        )
+        assert status == 200 and not result["ready"]
+        issue = next(
+            row for row in result["diagnostics"] if row["code"] == "assembly_mismatch"
+        )
+        assert issue["repair"] == {
+            "op": "ref/library-list",
+            "path": str(reads),
+            "params": {},
+        }
+
+
+@needs_tools("samtools")
+def test_2003_preflight_names_a_catalog_download_without_authorizing_it(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    reads = tmp_path / "reads.bam"
+    _readiness_bam(reads, length=1051, checksum="a" * 32)
+    (tmp_path / "genomes").mkdir()
+    with get_config_path().open("a", encoding="utf-8") as settings_file:
+        settings_file.write(f"\nreference_library = {json.dumps(str(tmp_path))}\n")
+    reload_settings()
+    monkeypatch.setattr(
+        library_catalog,
+        "get_available_genomes",
+        lambda: [
+            {
+                "md5": sequence_signature({"1": 1051}),
+                "final": "synthetic.fa",
+                "code": "synthetic",
+                "url": "https://example.invalid/synthetic.fa",
+            },
+        ],
+    )
+    with _serve(tmp_path, [tmp_path], network="off") as client:
+        status, result = client.request(
+            "POST",
+            "/estimate",
+            {"op": "vcf/snp", "params": {"input": str(reads), "ref": str(tmp_path)}},
+        )
+        assert status == 200
+        issue = next(
+            row
+            for row in result["diagnostics"]
+            if row["code"] == "reference_unconfirmed"
+        )
+        assert issue["repair"] == {
+            "op": "ref/library",
+            "path": str(reads),
+            "params": {"install": "synthetic"},
+            "requires_consent": True,
+        }
+        assert client.request("GET", "/jobs")[1]["jobs"] == []
+        assert not list((tmp_path / "genomes").iterdir())
+        fasta = tmp_path / "genomes" / "synthetic.fa"
+        fasta.write_text(">1\n" + "A" * 1051 + "\n", encoding="ascii")
+        status, local = client.request(
+            "POST",
+            "/estimate",
+            {"op": "vcf/snp", "params": {"input": str(reads), "ref": str(tmp_path)}},
+        )
+        assert status == 200
+        issue = next(
+            row
+            for row in local["diagnostics"]
+            if row["code"] == "reference_unconfirmed"
+        )
+        assert issue["repair"] == {
+            "op": "ref/index",
+            "path": str(fasta),
+            "params": {"ref": str(fasta), "download": False},
+        }
+        Path(reference_dict_path(fasta)).write_text(
+            f"@SQ\tSN:1\tLN:1051\tM5:{'b' * 32}\n", encoding="ascii"
+        )
+        _, rejected = client.request(
+            "POST",
+            "/estimate",
+            {"op": "vcf/snp", "params": {"input": str(reads), "ref": str(tmp_path)}},
+        )
+        issue = next(
+            row
+            for row in rejected["diagnostics"]
+            if row["code"] == "reference_unconfirmed"
+        )
+        assert issue["repair"]["op"] == "ref/library-list"
 
 
 @needs_htslib
@@ -453,14 +694,16 @@ def test_2003_preflight_hints_for_bgzip_and_truncated_bcf(tmp_path: Path) -> Non
         encoding="utf-8",
     )
     bcf = tmp_path / "variants.bcf"
-    raw = tmp_path / "raw.bcf"
-    run_command(["bcftools", "view", "-Ou", "-o", raw, variants])
+    damaged = tmp_path / "damaged.bcf"
     run_command(["bcftools", "view", "-Ob", "-o", bcf, variants])
-    bcf.write_bytes(bcf.read_bytes()[:-28])
+    damaged.write_bytes(bcf.read_bytes()[:-28])
+    zipped = tmp_path / "ordinary.vcf.gz"
+    zipped.write_bytes(gzip.compress(variants.read_bytes()))
     with _serve(tmp_path, [tmp_path]) as client:
         for path, code, repair in (
             (variants, "variant_not_indexable", "vcf/bgzf"),
-            (bcf, "variant_eof_missing", None),
+            (zipped, "variant_not_indexable", "vcf/bgzf"),
+            (damaged, "variant_eof_missing", None),
         ):
             status, body = client.request(
                 "POST",
@@ -473,17 +716,28 @@ def test_2003_preflight_hints_for_bgzip_and_truncated_bcf(tmp_path: Path) -> Non
             assert status == 200 and not body["ready"]
             assert body["diagnostics"][0]["code"] == code
             assert body["diagnostics"][0].get("repair_op") == repair
+            if repair:
+                assert body["diagnostics"][0]["repair"] == {
+                    "op": repair,
+                    "path": str(path),
+                    "params": {"input": str(path), "new_copy": False},
+                }
+            else:
+                assert "repair" not in body["diagnostics"][0]
         _, regional = client.request(
             "POST",
             "/estimate",
-            {"op": "vep/run", "params": {"input": str(raw), "region": "1:1-10"}},
+            {"op": "vep/run", "params": {"input": str(bcf), "region": "1:1-10"}},
         )
-        assert any(
-            row["code"] == "index_missing"
-            and row["severity"] == "error"
-            and row.get("repair_op") == "vcf/index"
-            for row in regional["diagnostics"]
+        issue = next(
+            row for row in regional["diagnostics"] if row["code"] == "index_missing"
         )
+        assert issue["severity"] == "error"
+        assert issue["repair"] == {
+            "op": "vcf/index",
+            "path": str(bcf),
+            "params": {"input": str(bcf)},
+        }
 
 
 @needs_htslib

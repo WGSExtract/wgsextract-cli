@@ -256,8 +256,8 @@ configured policy, not a prediction that a working copy will be used. Allowed-ro
 checks cover paths supplied in the request, the effective output folder and
 bound destinations. Host-only defaults, such as a configured analysis FASTA,
 do not become request paths. The response
-includes `ready`, `diagnostics` (`code`, `field`, `severity`, `message`, and
-an optional `repair_op` to open, not execute), `steps`, and separate
+includes `ready`, `diagnostics` (`code`, `field`, `severity`, `message`, optional
+`path` and a typed `repair`), `steps`, and separate
 `output_bytes`, `temp_bytes`, peak `memory_bytes`, `download_bytes`, `threads`,
 and `wall_time_class` (`under_hour`, `one_to_four_hours`, `over_four_hours`).
 `disk` groups modeled demand by filesystem: each row lists its `paths`,
@@ -290,8 +290,47 @@ older index is not necessarily stale: preflight checks what the index
 describes rather than using timestamps alone. Diagnostics name the input
 field and, where applicable, the file path. Errors set `ready` to `false`;
 warnings describe uncertainty (for example, CRAM may embed its reference).
-An allowlisted `repair_op` identifies a form the client can open; preflight
-never runs it, creates sidecars, or follows a reference URI in a header.
+`repair` contains the allowlisted operation `op`, the affected file `path`,
+and `params` for opening the repair with its input already filled in.
+`repair_op` remains the operation ID for clients that only need navigation.
+For example:
+
+```json
+{
+  "op": "bam/index",
+  "path": "/genomes/sample.bam",
+  "params": {"input": "/genomes/sample.bam"}
+}
+```
+
+| Diagnostic | Repair |
+| --- | --- |
+| `index_missing`, `index_stale`, `index_mismatch` | `bam/index` or `vcf/index` with the alignment or variant file. Not offered for a suspect shared short-name sidecar or an unavailable destination. |
+| `alignment_not_coordinate_sorted` | `bam/sort` with the mapped alignment. |
+| `variant_not_indexable` | `vcf/bgzf` with the non-BGZF VCF. Ask for a new output file unless the hint sets `new_copy: true` for the no-overwrite quick-copy mode. |
+| `reference_metadata_unavailable` | `ref/index` with the local FASTA and `download: false` when a required `.fai`, `.dict`, or `.gzi` is missing and can be created beside it. This operation also makes an aligner index. |
+| `reference_unconfirmed` | `ref/library` with the catalog `install` code for an identifiable, missing public FASTA; `ref/index` for an identifiable local FASTA that needs indexing; otherwise `ref/library-list` to choose a reference. |
+| `reference_missing`, `reference_mismatch`, `assembly_mismatch` against a selected FASTA | `ref/library-list` to choose a compatible reference. An assembly mismatch between input files has no automated repair. |
+
+`ref/library` hints set `requires_consent: true`. They name what to review,
+not permission to download: clients must use the public-download consent
+flow and its `network` and `allow_large_download` flags before submitting. Preflight never runs repairs,
+creates sidecars, or follows reference URIs in headers.
+
+An unreadable, empty, fragmented or truncated input (`alignment_quickcheck_failed`,
+`variant_header_unreadable`, `variant_eof_missing`, `variant_truncated`) has no
+safe index or compression repair. Choose an intact copy. Other path-specific
+diagnostics (`input_unavailable`, `index_destination_unavailable`,
+`index_check_limited`, `alignment_quickcheck_unavailable`, `alignment_header_unavailable`,
+`alignment_sort_order_unknown`, `assembly_unknown`, `variant_reference_metadata_invalid`,
+`relatedness_gvcf_unsupported`, `sample_mismatch`, `y_sex_unknown`,
+`y_sex_forced`, `no_y_chromosome`)
+describe barriers or unknowns without guessing a repair.
+
+Editable Library responses can carry the same `repair` objects in
+`file.readiness.repairs`, for an index, sort, BGZF copy or catalog
+reference action. Basic Library responses do not disclose the repair's
+absolute path. Opening a repair does not run it.
 
 Lineage and microarray preflight also report missing local Haplogrep trees,
 Yleaf data, and the GRCh38-to-GRCh37 chain for kit exports. These are local
@@ -386,11 +425,11 @@ names its Library person only after the recorded source still matches in path,
 size and modification time. The result screen requests full provenance only
 when its details are opened. Export guidance is local text, not an upload.
 
-Some failed variant jobs additionally provide `error.repair_op` in the job
-response. It names an operation to offer, not one to run automatically:
-`bam/index` for a missing alignment index, or `ref/library-list` when the
-caller cannot find a local FASTA. The result manifest is unchanged. Use
-`error.code` to identify the problem without parsing `error.message`.
+Failed jobs can provide `error.repair` and `error.repair_op` in the job
+response. These are based on the artifact that failed validation (which may
+not be the main input), not the name of the operation or the text of the
+error. The result manifest is unchanged. Use `error.code` to identify the
+problem without parsing `error.message`.
 
 On an authenticated loopback listener, `GET /v1/jobs?source=<absolute path>`
 lists the latest available successful job per guided ancestry, lineage or

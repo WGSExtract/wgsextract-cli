@@ -1,6 +1,7 @@
 import { desktopFetch } from "./desktop-api.ts";
 import { watchServerEvents } from "./server-events.ts";
 import type { SexEvidence } from "./sample-sex.ts";
+import type { RepairHint } from "./repair.ts";
 
 export interface GenomeFile {
   id: string;
@@ -28,6 +29,7 @@ export interface GenomeFile {
   compressed_copy_id?: string;
   folder?: string;
   readiness?: {
+    repairs?: RepairHint[];
     index?: "present" | "missing";
     index_blocker?: string;
     variant_problem?: string;

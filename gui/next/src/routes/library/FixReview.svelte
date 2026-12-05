@@ -6,6 +6,7 @@
   import type { GenomeFile } from "../../library.ts";
   import { text } from "../../strings.ts";
   import { estimate } from "../../tools/api.ts";
+  import { repairTarget } from "../../tools/context.ts";
   import { fileIssue, needsReferenceDownload, referenceHref, referenceIssue } from "./model.ts";
   import { possibleSources } from "./repair-plan.ts";
 
@@ -66,10 +67,21 @@
             {#if needsReferenceDownload(file)}
               <p>{file.readiness?.reference_download_bytes ? text.downloadSize(bytes(file.readiness.reference_download_bytes)) : text.downloadSizeUnknown}</p>
             {/if}
-            <a class="quiet next-action" href={referenceHref(file.ref)} onclick={() => dialog.close()}>{text.references}</a>
+            {#if !canEdit || reserved(file.id) || !file.readiness?.repairs?.some(({ op }) => op === "ref/index" || op === "ref/library")}
+              <a class="quiet next-action" href={referenceHref(file.ref)} onclick={() => dialog.close()}>{text.references}</a>
+            {/if}
           {/if}
-          {#if canEdit && !reserved(file.id) && (file.readiness?.index === "missing" || file.readiness?.quick_compress) && !file.readiness.variant_problem && !file.readiness.index_blocker}
-            <AddIndex {file} onSubmitted={submitted} />
+          {#if canEdit && !reserved(file.id)}
+            {#each file.readiness?.repairs?.filter(({ op, params }) => op === "bam/sort" || op === "ref/index" ||
+              op === "ref/library" || (op === "vcf/bgzf" && !params.new_copy)) ?? [] as repair (repair.op)}
+              {@const action = repairTarget({ repair }, "")}
+              {#if action}
+                <a class="quiet next-action" href={action.href} onclick={() => { action.remember?.(); dialog.close(); }}>{action.label}</a>
+              {/if}
+            {/each}
+            {#if (file.readiness?.index === "missing" || file.readiness?.quick_compress) && !file.readiness.variant_problem && !file.readiness.index_blocker && !file.readiness.repairs?.some(({ op }) => op === "bam/sort")}
+              <AddIndex {file} onSubmitted={submitted} />
+            {/if}
           {/if}
         </li>
       {/each}
