@@ -260,6 +260,10 @@ includes `ready`, `diagnostics` (`code`, `field`, `severity`, `message`, optiona
 `path` and a typed `repair`), `steps`, and separate
 `output_bytes`, `temp_bytes`, peak `memory_bytes`, `download_bytes`, `threads`,
 and `wall_time_class` (`under_hour`, `one_to_four_hours`, `over_four_hours`).
+Add `?check_dependencies=1` to include an offline check of optional tools
+required by the selected operation and options. A missing tool adds a
+blocking `missing_dependency` diagnostic with its catalog name in `tool`.
+This check never installs anything.
 `disk` groups modeled demand by filesystem: each row lists its `paths`,
 `estimated_bytes`, `available_bytes`, and byte counts in `components`. A
 partial row can have components but no total. `unknown` names the dimensions

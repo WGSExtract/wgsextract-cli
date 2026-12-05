@@ -7,12 +7,15 @@ import platform
 import shutil
 import stat
 import subprocess
+from argparse import Namespace
 from functools import cache
 from pathlib import Path
 from typing import Any
 
 from wgsextract_cli.api._params import param_fields
+from wgsextract_cli.commands._readiness_tools import command_tools
 from wgsextract_cli.core.alignment.memory import total_memory
+from wgsextract_cli.core.optional_tools import missing_tools
 from wgsextract_cli.core.utils import UsageError, WGSExtractError
 from wgsextract_cli.core.working_copies import working_copy_options, working_copy_policy
 
@@ -52,6 +55,14 @@ def openapi_path(success: dict[str, Any], errors: dict[str, Any]) -> dict[str, A
         "post": {
             "operationId": "estimate_operation",
             "summary": "Check operation inputs and estimate resources without starting a job",
+            "parameters": [
+                {
+                    "name": "check_dependencies",
+                    "in": "query",
+                    "description": "Include missing optional tools as blocking diagnostics.",
+                    "schema": {"type": "string", "enum": ["1"]},
+                }
+            ],
             "requestBody": {
                 "required": True,
                 "content": {
@@ -114,6 +125,7 @@ def estimate(
     *,
     rerun: bool = False,
     variant_verdicts: VariantVerdicts | None = None,
+    check_dependencies: bool = False,
 ) -> Estimate:
     if not isinstance(payload, dict) or set(payload) != {"op", "params"}:
         raise RequestError(400, "usage", "Expected an object with 'op' and 'params'.")
@@ -201,6 +213,22 @@ def estimate(
             )
         )
     installer = is_download(name, values)
+    if (
+        check_dependencies
+        and not installer
+        and not any(item["severity"] == "error" for item in diagnostics)
+    ):
+        options = Namespace(**params.to_dict(), _command=params.COMMAND)
+        diagnostics.extend(
+            Diagnostic(
+                code="missing_dependency",
+                field="tool",
+                message=f"{tool} is not installed.",
+                severity="error",
+                tool=tool,
+            )
+            for tool in missing_tools(options, command_tools(options), fresh=True)
+        )
     with working_copy_options(**manager.working_copy_overrides):
         working_copy_mode = working_copy_policy().working_copies
     result: Estimate = {

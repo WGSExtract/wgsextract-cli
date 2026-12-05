@@ -20,6 +20,7 @@ from tests.test_server_contracts import validate
 from tests.yleaf_helpers import make_data
 from wgsextract_cli.api import vcf
 from wgsextract_cli.api.vcf_specs.files import VcfIndexParams
+from wgsextract_cli.core import dependencies
 from wgsextract_cli.core.config import get_config_path, reload_settings
 from wgsextract_cli.core.paths import file_generation
 from wgsextract_cli.core.ref_library.assets import (
@@ -34,6 +35,38 @@ _SIMPLE_VCF = (
     "#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\n"
     "1\t2\t.\tA\tG\t.\tPASS\t.\n"
 )
+
+
+def test_2009_dependency_preflight_reports_missing_dorado_without_installing(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    fixture = tmp_path / "reads.pod5"
+    fixture.touch()
+    detected: str | None = None
+    original = dependencies.get_tool_path
+
+    def installed(tool: str, *, fresh: bool = False) -> str | None:
+        return detected if tool == "dorado" else original(tool, fresh=fresh)
+
+    monkeypatch.setattr(dependencies, "get_tool_path", installed)
+    with _serve(tmp_path, [tmp_path], network="off") as client:
+        body = {
+            "op": "basecall",
+            "params": {"input": str(fixture), "outdir": str(tmp_path)},
+        }
+        route = "/estimate?check_dependencies=1"
+        status, report = client.request("POST", route, body)
+        assert status == 200 and not report["ready"], report
+        validate(report, "Estimate")
+        assert any(
+            item.get("tool") == "dorado" and item["code"] == "missing_dependency"
+            for item in report["diagnostics"]
+        )
+        detected = str(tmp_path / "dorado")
+        assert not any(
+            item["code"] == "missing_dependency"
+            for item in client.request("POST", route, body)[1]["diagnostics"]
+        )
 
 
 @needs_tools("bgzip")
