@@ -6,4 +6,4 @@
   no longer accept uploads. The pane names gVCF as an input and notes that
   mentioning a third-party company or service is not an endorsement. Its
   button is Generate again, in Basic and Advanced
-  ([#PRNUM](https://github.com/WGSExtract/wgsextract-cli/pull/PRNUM)).
+  ([#2152](https://github.com/WGSExtract/wgsextract-cli/pull/2152)).
