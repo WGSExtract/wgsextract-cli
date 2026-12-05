@@ -1,6 +1,7 @@
 <script lang="ts">
   import { ArrowDown, ArrowUp, Plus, X } from "@lucide/svelte";
   import Segmented from "../components/Segmented.svelte";
+  import OrderValues from "./OrderValues.svelte";
   import type { RecipeField } from "./recipe-data.ts";
   import { listValue, offeredChoices } from "./recipes.ts";
   import type { Draft, Field } from "./schema.ts";
@@ -136,6 +137,14 @@
       </details>
     {/if}
   </div>
+  {#if presentation.reorder}
+    <OrderValues
+      values={list.values}
+      label={(value: string) => choices.find((choice) => choice.value === value)?.label ?? value}
+      {disabled}
+      change={setList}
+    />
+  {/if}
 {:else if presentation.control === "ordered"}
   <div class="recipe-sequence" role="group" aria-labelledby={`${id}-label`} aria-describedby={description}>
     <ol>

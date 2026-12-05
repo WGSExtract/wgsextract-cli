@@ -1,5 +1,7 @@
 import { chips, destinations } from "../guided/dna-test.ts";
 import type { MockupOperation } from "./catalog.ts";
+import { message } from "../locale.ts";
+import { pgsRecipe } from "./pgs-recipe.ts";
 
 export interface RecipeChoice {
   value: string;
@@ -17,6 +19,7 @@ export interface RecipeField {
   finalExport?: RecipeChoice;
   unset?: string;
   editList?: string;
+  reorder?: boolean;
 }
 
 export interface Recipe {
@@ -122,7 +125,10 @@ export const combinedScores: Recipe = {
       label: "Which scores?",
       control: "checklist",
       choices: scoreChoices,
-      help: "Select one or more local annotation sources.",
+      get help() {
+        return message("next.recipe.annotationOrder");
+      },
+      reorder: true,
     },
     ...chainOptions.slice(2, 4),
   ],
@@ -136,20 +142,6 @@ const recipe = (action: string, output: string, lesson: string, ...rows: Recipe[
   rows,
 });
 
-const pgsTraits = [
-  choice("height", "Height"),
-  choice("cad", "Coronary artery disease"),
-  choice("t2d", "Type 2 diabetes"),
-  choice("ldl-cholesterol", "LDL cholesterol"),
-  choice("triglycerides", "Triglycerides"),
-  choice("stroke", "Stroke"),
-  choice("breast-cancer", "Breast cancer"),
-  choice("prostate-cancer", "Prostate cancer"),
-  choice("lung-cancer", "Lung cancer"),
-  choice("thyroid-cancer", "Thyroid cancer"),
-  choice("bmi", "Body mass index"),
-];
-
 // Layout and explanation only. The live operation remains the authority for accepted values and defaults.
 export const recipes: Readonly<Record<MockupOperation, Recipe>> = {
   realign: {
@@ -157,6 +149,7 @@ export const recipes: Readonly<Record<MockupOperation, Recipe>> = {
     output: "Realigned BAM or CRAM",
     topic: "reference",
     more: "Aligner and resources",
+    dryRun: true,
     summary: "Map an aligned genome to a different reference, keeping the original file.",
     lesson:
       "Realigning once to the build your downstream tools expect lets you use the same coordinates throughout an analysis.",
@@ -256,11 +249,6 @@ export const recipes: Readonly<Record<MockupOperation, Recipe>> = {
         [choice("ensembl", "Ensembl VEP"), choice("vep-rs", "vep-rs")],
         "Use the engine that matches your installed annotation cache."
       ),
-      field(
-        "vep_cache",
-        "Local annotation cache",
-        "Check inputs to resolve and validate the cache for the selected engine and assembly."
-      ),
       segments(
         "preset",
         "What to add",
@@ -272,6 +260,21 @@ export const recipes: Readonly<Record<MockupOperation, Recipe>> = {
         "Output",
         [choice("vcf", "VCF"), choice("tab", "Table"), choice("json", "JSON")],
         "Choose VCF for downstream variant tools, or export the annotations as a table or JSON."
+      ),
+      {
+        name: "vep_assembly",
+        control: "segments",
+        get label() {
+          return message("next.recipe.fact.reference_build");
+        },
+        get help() {
+          return message("next.recipe.vepAssembly");
+        },
+      },
+      field(
+        "vep_cache",
+        "Local annotation cache",
+        "Check inputs to resolve and validate the cache for the selected engine and assembly."
       ),
     ],
   },
@@ -297,7 +300,11 @@ export const recipes: Readonly<Record<MockupOperation, Recipe>> = {
     summary: "Collect results already saved for a sample into one report.",
     lesson:
       "Choose a named VCF or a workspace with saved results. A section with no evidence is not a negative finding.",
+    get caveat() {
+      return message("next.recipe.reportScope");
+    },
     rows: [
+      "workspace",
       {
         name: "gene_list",
         label: "Health genes",
@@ -713,6 +720,16 @@ export const recipes: Readonly<Record<MockupOperation, Recipe>> = {
         ],
       },
       "strand_ambiguous",
+      {
+        name: "assume_hom_ref",
+        control: "switch",
+        get label() {
+          return message("next.recipe.assumeHomRef");
+        },
+        get help() {
+          return message("next.recipe.assumeHomRefHelp");
+        },
+      },
       "min_gq",
       "min_dp",
       "call_reasons",
@@ -787,29 +804,7 @@ export const recipes: Readonly<Record<MockupOperation, Recipe>> = {
     "r2",
     alignmentFormat
   ),
-  "score/pgs": {
-    ...recipe(
-      "Calculate scores",
-      "Polygenic score results",
-      "Interpret a score only in the population and method context in which it was validated. It is not a diagnosis.",
-      {
-        name: "trait",
-        label: "Trait",
-        control: "select",
-        unset: "Choose a curated trait",
-        choices: pgsTraits,
-        help: "Choose from the built-in list. This does not check whether its weights are cached.",
-      },
-      "pgs_id",
-      "scoring_file",
-      "build",
-      "sample",
-      "min_match"
-    ),
-    summary: "Calculate a research score from selected variants and a scoring file for the same reference build.",
-    caveat:
-      "This tool stays offline. A Catalog score needs weights already cached for the selected build, or you can choose a local scoring file.",
-  },
+  "score/pgs": pgsRecipe,
   "vcf/pharmcat": recipe(
     "Run PharmCAT",
     "Drug-response research report",

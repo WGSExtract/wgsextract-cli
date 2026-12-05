@@ -11,6 +11,8 @@
   import type { Library } from "../library.ts";
   import type { JobsApi } from "../jobs/api.ts";
   import { referenceText } from "../references/strings.ts";
+  import { message } from "../locale.ts";
+  import ModeChooser from "./ModeChooser.svelte";
   import GenePage from "./gene/GenePage.svelte";
   import type { OpenViewer } from "../routes/access/viewer.ts";
   import "./tools.css";
@@ -175,30 +177,28 @@
       {:else if receipt !== null}
         <a class="back" href={toolRoute(tool.slug, selected)}>Back to tool options</a>
         {#if /^[A-Za-z0-9-]{1,64}$/.test(receipt)}
-          {#key route}<JobReceipt id={receipt} op={selected} reader />{/key}
+          {#key route}<JobReceipt id={receipt} op={selected} api={jobsApi} {openViewer} reader />{/key}
         {:else}<p role="alert">This is not a valid job receipt.</p>{/if}
       {:else}
         {#if toolOps.length > 1}
-          <label class="operation">
-            {tool.slug === "scores" ? "Annotation mode" : "Operation"}
-            <select
-              class="tool-input"
+          <div class="operation">
+            <ModeChooser
+              segmented={false}
+              label={tool.slug === "scores" ? message("next.recipe.annotationMode") : message("next.recipe.operation")}
               value={selected}
-              onchange={(event) => {
-                location.hash = toolRoute(tool.slug, event.currentTarget.value);
+              options={toolOps.map((op) => ({
+                value: op,
+                label:
+                  tool?.slug === "scores" && op === scoresOp
+                    ? message("next.recipe.combineScores")
+                    : (operationLabels[op] ?? recipeFor(op, tool?.slug ?? "")?.action ?? op),
+                disabled: !available.has(op),
+              }))}
+              change={(op: string) => {
+                if (tool) location.hash = toolRoute(tool.slug, op);
               }}
-            >
-              {#each toolOps as op (op)}
-                <option value={op} disabled={!available.has(op)}>
-                  {tool.slug === "scores" && op === scoresOp
-                    ? "Combine multiple scores"
-                    : (operationLabels[op] ?? recipeFor(op, tool.slug)?.action ?? op)}{available.has(op)
-                    ? ""
-                    : " (not available)"}
-                </option>
-              {/each}
-            </select>
-          </label>
+            />
+          </div>
         {/if}
         {#key `${route}/${selected}`}
           <ToolForm
@@ -312,10 +312,6 @@
     align-items: center;
     font-weight: 600;
     margin-bottom: 12px;
-  }
-  .operation select {
-    min-width: 0;
-    max-width: 100%;
   }
   @media (max-width: 850px) {
     .catalog-layout {

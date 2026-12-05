@@ -22,7 +22,7 @@
   import ConvertJob from "../guided/ConvertJob.svelte";
   import { moveOp, verifyOp } from "../guided/verification.ts";
   import type { GenomeFile, Person } from "../library.ts";
-  import { readerHref } from "../tools/catalog.ts";
+  import { readerHref } from "../tools/result-readers.ts";
   import type { OpenViewer } from "../routes/access/viewer.ts";
   import { copyUsageText } from "../working-copies.ts";
   import JobCoverage from "../coverage/JobCoverage.svelte";

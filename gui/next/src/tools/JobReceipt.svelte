@@ -1,23 +1,30 @@
 <script lang="ts">
   import { onMount } from "svelte";
   import { ArrowRight } from "@lucide/svelte";
-  import { lookupJob } from "./api.ts";
-  import { readerKind } from "./catalog.ts";
   import ArtifactReader from "./ArtifactReader.svelte";
   import Status from "../components/Status.svelte";
   import { formatValue, humanKey } from "./result-values.ts";
+  import { active, type Job, type JobsApi } from "../jobs/api.ts";
+  import ResultFiles from "../jobs/ResultFiles.svelte";
+  import JobCoverage from "../coverage/JobCoverage.svelte";
+  import RecipeOutcome from "./RecipeOutcome.svelte";
+  import { resultReader, verifiedReceipt } from "./result-readers.ts";
+  import type { OpenViewer } from "../routes/access/viewer.ts";
+  import { message } from "../locale.ts";
 
   let {
     id,
     op,
+    api,
+    openViewer,
     reader = false,
     dryRun = false,
-  }: { id: string; op: string; reader?: boolean; dryRun?: boolean } = $props();
-  let job = $state<Awaited<ReturnType<typeof lookupJob>>>();
+  }: { id: string; op: string; api: JobsApi; openViewer?: OpenViewer; reader?: boolean; dryRun?: boolean } = $props();
+  let job = $state<Job>();
   let loadState = $state<"loading" | "failure" | "ready">("loading");
   const scope = new AbortController();
   let timer: ReturnType<typeof setTimeout>;
-  const resultKind = $derived(readerKind(op));
+  const outcome = $derived(resultReader(op));
   const facts = $derived(
     Object.entries({ ...job?.result?.metrics, ...job?.result?.details }).filter(
       ([, value]) => value == null || ["string", "number", "boolean"].includes(typeof value)
@@ -26,15 +33,14 @@
 
   async function load() {
     try {
-      job = await lookupJob(id, scope.signal);
-      if (job.op !== op) {
+      job = await api.get(id, scope.signal);
+      if (!verifiedReceipt(job, id, op)) {
         job = undefined;
         loadState = "failure";
         return;
       }
       loadState = "ready";
-      if (!scope.signal.aborted && ["queued", "running", "cancelling"].includes(job.status))
-        timer = setTimeout(load, 1500);
+      if (!scope.signal.aborted && active(job)) timer = setTimeout(load, 1500);
     } catch {
       if (!scope.signal.aborted) loadState = "failure";
     }
@@ -75,10 +81,15 @@
     {dryRun ? "View dry run" : "View job"}
     <ArrowRight size={16} aria-hidden="true" />
   </a>
-  {#if reader && job?.status === "succeeded"}
-    {#if resultKind === "variants" || resultKind === "report"}
-      <ArtifactReader {id} kind={resultKind} />
-    {:else if resultKind === "inspection"}
+  {#if reader && job?.status === "succeeded" && outcome}
+    <RecipeOutcome {job} />
+    {#if outcome.artifact === "report" || (outcome.artifact === "variants" && job.result?.outputs?.some(({ role }) => role === "variant_database"))}
+      <ArtifactReader {id} kind={outcome.artifact} />
+    {:else if outcome.artifact === "variants"}
+      <p>{message("next.recipe.noVariantIndex")}</p>
+    {:else if outcome.coverage}
+      <JobCoverage {id} {api} />
+    {:else if outcome.inspection}
       <h4>File facts</h4>
       {#if facts.length}
         <dl>
@@ -94,6 +105,7 @@
           <pre>{JSON.stringify(job.result.details, null, 2)}</pre>
         </details>
       {/if}
+      {#if job.result?.outputs?.length}<ResultFiles {job} {api} {openViewer} demo={false} />{/if}
     {/if}
   {/if}
 </section>

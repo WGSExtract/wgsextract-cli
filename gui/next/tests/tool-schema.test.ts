@@ -280,3 +280,58 @@ test("#1992: an empty score checklist cannot silently start the server’s defau
   assert.deepEqual(recipeErrors(scoresOp, "scores", chain, { annotations: "gnomad,revel" }), {});
   assert.deepEqual(recipeErrors(scoresOp, "annotation-chain", chain, {}), {});
 });
+
+test("#2009: compatibility only lists capabilities the connected operation describes", () => {
+  const local = { type: "string", format: "path" };
+  const input = { properties: { input: local, vep_assembly: { type: ["string", "null"], enum: ["GRCh38", null] } } };
+  assert.ok(recipeCompatibility("vep/run", input)?.formats.includes("VCF"));
+  assert.deepEqual(recipeCompatibility("vep/run", input)?.builds, ["GRCh38"]);
+  assert.deepEqual(recipeCompatibility("vep/run", { properties: {} })?.formats, []);
+  const trio = { properties: { proband: local, mother: local, father: local } };
+  assert.ok(recipeCompatibility("vcf/trio", trio, ["proband", "mother", "father"])?.formats.includes("CRAM"));
+});
+
+test("#2009: score source modes follow live fields and order can change without duplicating IDs", () => {
+  const properties = {
+    trait: { type: "string" },
+    pgs_id: { type: "string" },
+    pgs_ids: { type: "array", items: { type: "string" } },
+  };
+  assert.equal(recipeMode("score/pgs", { properties: { trait: properties.trait } }), undefined);
+  const mode = recipeMode("score/pgs", { properties });
+  assert.ok(mode);
+  assert.equal(activeMode(mode.options, { pgs_id: "PGS000018" }), "pgs_id");
+  const ordered = moveValue(["PGS000018", "PGS000002"], 1, -1);
+  assert.deepEqual(ordered, ["PGS000002", "PGS000018"]);
+  assert.deepEqual(moveValue(ordered, 0, -1), ordered);
+  assert.ok(validPgsIds(ordered));
+  assert.ok(!validPgsIds(["PGS000018", "PGS000018"]));
+});
+
+test("#2009: the saved reader keeps real zero counts and does not coerce unverified outcome fields", () => {
+  assert.ok(!verifiedReceipt({ id: "other", op: "vep/run" }, "expected", "vep/run"));
+  assert.ok(!verifiedReceipt({ id: "expected", op: "vcf/call" }, "expected", "vep/run"));
+  const metrics = { variants: 0, assumed_variants: 5, types: "snp,indel" };
+  assert.deepEqual(
+    resultFacts("vcf/call", metrics).map(({ value }) => value),
+    ["snp,indel", 0]
+  );
+  assert.deepEqual(resultFacts("vcf/call", { variants: "0" }), []);
+  const scores = scoreRows({
+    scores: [
+      { pgs_id: "PGS000018", score_sum: -0.5, match_rate: 0.75, percentile: null },
+      { pgs_id: "PGS000002", match_rate: 2, percentile: 105, variants_matched: 0 },
+    ],
+  });
+  assert.deepEqual(
+    scores.map((row) => row.map(({ value }) => value)),
+    [
+      ["PGS000018", -0.5, 0.75],
+      ["PGS000002", 0],
+    ]
+  );
+});
+import { recipeCompatibility } from "../src/tools/compatibility.ts";
+import { moveValue, validPgsIds } from "../src/tools/ordered-values.ts";
+import { activeMode, recipeMode } from "../src/tools/recipe-modes.ts";
+import { resultFacts, scoreRows, verifiedReceipt } from "../src/tools/result-readers.ts";
