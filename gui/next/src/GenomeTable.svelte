@@ -3,7 +3,7 @@
   import YHaplogroup from "./components/YHaplogroup.svelte";
   import type { LineageSummary } from "./y-result.ts";
   import { User, Wrench } from "@lucide/svelte";
-  import type { Job } from "./jobs/api.ts";
+  import { active, type Job, type Progress } from "./jobs/api.ts";
   import Status from "./components/Status.svelte";
   import { bytes, percent } from "./jobs/format.ts";
   import { initials, type GenomeFile, type JobUpdate, type Person } from "./library.ts";
@@ -33,6 +33,8 @@
     inventory,
     progress,
     jobs,
+    liveWork,
+    jobProgress,
     review,
     unlist,
     lineage,
@@ -44,6 +46,8 @@
     inventory: GenomeFile[];
     progress: Record<string, JobUpdate>;
     jobs: ReadonlyMap<string, Job>;
+    liveWork: ReadonlyMap<string, Job>;
+    jobProgress: (job: Job) => Progress | undefined;
     review: (files: GenomeFile[]) => void;
     unlist?: (file: GenomeFile) => void;
     lineage?: (person: Person, line: "y" | "mt") => LineageSummary | undefined;
@@ -63,7 +67,9 @@
     {@const fraction = file.job ? progress[file.job]?.fraction : undefined}
     {@const issue = fileIssue(file)}
     {@const reference = referenceIssue(file)}
-    {@const building = file.status === "being_made"}
+    {@const pending = file.status === "being_made"}
+    {@const job = file.job ? jobs.get(file.job) : undefined}
+    {@const building = pending && job && active(job)}
     {@const fastq = file.tag === "FASTQ"}
     {@const unverified = ["BAM", "CRAM"].includes(file.tag) && file.readiness?.coordinate_sorted === undefined}
     <tr class="genome-row">
@@ -103,7 +109,7 @@
             >
               {building
                 ? `${text.beingMade}${fraction === undefined ? "" : ` · ${percent(fraction)}`}`
-                : (issue ?? (fastq ? text.needsAligning : unverified ? text.checkBeforeUse : text.ready))}
+                : (issue ?? (pending || unverified ? text.checkBeforeUse : fastq ? text.needsAligning : text.ready))}
             </Status>{/if}
           {#if unlist}
             <FileActions
@@ -140,6 +146,7 @@
       </tr>
     </thead>
     {#each people as person (person.id)}
+      {@const work = liveWork.get(person.id)}
       {@const paternal = lineage?.(person, "y")}
       {@const maternal = lineage?.(person, "mt")}
       <tbody>
@@ -167,7 +174,15 @@
                 </div>
               {/if}
               <div class="person-action">
-                <PersonAction {person} {inventory} {jobs} {review} {quickFix} canEdit={!!unlist} />
+                <PersonAction
+                  {person}
+                  {inventory}
+                  {jobs}
+                  work={work && { ...work, progress: jobProgress(work) }}
+                  {review}
+                  {quickFix}
+                  canEdit={!!unlist}
+                />
               </div>
             </div>
           </th>

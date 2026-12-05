@@ -1,6 +1,6 @@
 <script lang="ts">
   import { message } from "../../locale.ts";
-  import { ListChecks, Wrench } from "@lucide/svelte";
+  import { ListChecks, Terminal, Wrench } from "@lucide/svelte";
   import BatchAnalysisPicker from "../../batch/BatchAnalysisPicker.svelte";
   import BatchOutcomes from "../../batch/BatchOutcomes.svelte";
   import { batchText as batchCopy } from "../../batch/strings.ts";
@@ -9,7 +9,7 @@
   import GenomeTable from "../../GenomeTable.svelte";
   import { ancestrySource, lineageOptions, supportsLineage } from "../../guided/ancestry.ts";
   import { useSavedResults, type SavedResult } from "../../guided/saved-results.svelte.ts";
-  import type { Job } from "../../jobs/api.ts";
+  import type { Job, Progress } from "../../jobs/api.ts";
   import { bytes, jobHref } from "../../jobs/format.ts";
   import { historicYResultNotice, yResultForceNote } from "../../sample-sex.ts";
   import { preferredLineage, type LineageSummary } from "../../y-result.ts";
@@ -26,6 +26,9 @@
     unlisted,
     files,
     jobs,
+    liveWork,
+    attentionJobs,
+    jobProgress,
     progress,
     disks,
     disksStale,
@@ -46,6 +49,9 @@
     unlisted: GenomeFile[];
     files: GenomeFile[];
     jobs: ReadonlyMap<string, Job>;
+    liveWork: ReadonlyMap<string, Job>;
+    attentionJobs: number;
+    jobProgress: (job: Job) => Progress | undefined;
     progress: Record<string, JobUpdate>;
     disks: Disk[];
     disksStale: boolean;
@@ -111,6 +117,13 @@
   }
 </script>
 
+{#if attentionJobs}
+  <aside class="notice library-notice">
+    <Terminal size={19} aria-hidden="true" />
+    <div><strong>{message("next.intake.attentionCount", { count: attentionJobs })}</strong></div>
+    <a class="ui-button" data-size="small" href="#jobs">{message("next.intake.reviewJobs")}</a>
+  </aside>
+{/if}
 {#if !people.length && !files.length}
   <LibraryEmpty {canAdd} />
 {:else}
@@ -203,6 +216,8 @@
     {unassigned}
     inventory={files}
     {jobs}
+    {liveWork}
+    {jobProgress}
     {progress}
     {review}
     {unlist}

@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { formatList } from "./locale.ts";
+  import { formatList, message, plural } from "./locale.ts";
   import { onMount, tick, untrack } from "svelte";
   import { Plus, Upload } from "@lucide/svelte";
   import AddFilePicker from "./AddFilePicker.svelte";
@@ -14,6 +14,7 @@
     fileDepth,
     fileIssue,
     fileKind,
+    personHref,
     referenceHref,
     referenceIssue,
     relativeFolder,
@@ -70,11 +71,11 @@
   let requiresReview = $state("");
   let refreshFailed = $state(false);
   let reviewHeading = $state<HTMLElement>();
+  let nextAction = $state<HTMLAnchorElement>();
   let selectionVersion = "";
   const unsaved = $derived(choices.filter((choice) => !choice.receipt && !choice.uncertain));
   const wanted = $derived(unsaved.filter(({ personId }) => personId !== skip));
   const added = $derived(choices.filter((choice) => choice.receipt));
-  const skipped = $derived(unsaved.length - wanted.length);
   const canSave = $derived(
     !saving &&
       !refreshing &&
@@ -94,7 +95,25 @@
       choices.map((choice) => ({ choice, name: choice.file.name })),
       ({ choice }) =>
         choice.file.kind === "FASTQ" ? JSON.stringify([choice.file.root, parentPath(choice.file.path)]) : undefined
-    )
+    ).sort((a, b) => Number(a.files[0].choice.file.kind === "FASTQ") - Number(b.files[0].choice.file.kind === "FASTQ"))
+  );
+  const pendingItems = $derived(
+    groups.filter(({ files }) => files.some(({ choice }) => wanted.includes(choice))).length
+  );
+  const skippedItems = $derived(
+    groups.filter(({ files }) => files.every(({ choice }) => choice.personId === skip)).length
+  );
+  const completeItems = $derived(groups.filter(({ files }) => files.every(({ choice }) => choice.receipt)).length);
+  const savedPeople = $derived([...new Set(added.flatMap(({ receipt }) => (receipt ? [receipt.person_id] : [])))]);
+  const savedPersonId = $derived(
+    !wanted.length && !requiresReview && !refreshFailed && savedPeople.length === 1 ? savedPeople[0] : undefined
+  );
+  const savedPerson = $derived(people.find(({ id }) => id === savedPersonId));
+  const found = $derived(text.foundFiles(groups.length + droppedReports.length));
+  const addLabel = $derived(
+    pendingItems === wanted.length
+      ? text.addCount(wanted.length)
+      : plural({ one: "next.intake.addItems.one", other: "next.intake.addItems.other" }, pendingItems)
   );
   const destinations = $derived([
     ...new Set(
@@ -118,6 +137,7 @@
 
   onMount(() => {
     for (const file of startingFiles) choose(file, false);
+    if (startingFiles.length) void review();
     return () => scope.abort();
   });
 
@@ -229,6 +249,10 @@
     }
   }
 
+  function assign(members: Choice[], personId: string) {
+    for (const member of members) member.personId = personId;
+  }
+
   async function save(event: SubmitEvent) {
     event.preventDefault();
     if (!canSave) return;
@@ -263,6 +287,11 @@
       if (!scope.signal.aborted && added.length) await reload();
     } finally {
       saving = false;
+      if (!scope.signal.aborted) {
+        await tick();
+        if (nextAction) nextAction.focus();
+        else reviewHeading?.focus();
+      }
     }
   }
 </script>
@@ -312,7 +341,7 @@
     </div>
   </section>
   {#if dropHelp}<p role="status">{text.droppedHelp}</p>{/if}
-  {#if droppedReports.length}
+  {#if droppedReports.length && !choices.length}
     <ul class="sheet sheet-rows ignored-reports">
       {#each droppedReports as name (name)}<li class="sheet-pad">
           <span class="filename">{name}</span> · {text.skipReport}
@@ -346,7 +375,7 @@
     <form class="review-form" onsubmit={save} aria-labelledby="review-genomes">
       <section class="review-section" aria-label={text.reviewFiles}>
         <div class="review-heading">
-          <h2 id="review-genomes" tabindex="-1" bind:this={reviewHeading}>{text.foundFiles(groups.length)}</h2>
+          <h2 id="review-genomes" tabindex="-1" bind:this={reviewHeading}>{found}</h2>
           {#if !picking && unsaved.length}
             <button
               class="ui-button"
@@ -363,6 +392,9 @@
         <ol class="sheet sheet-rows review-list">
           {#each groups as group (key(group.files[0].choice.file))}
             {@const members = group.files.map(({ choice }) => choice)}
+            {@const receipts = members.filter(({ receipt }) => receipt)}
+            {@const receipt = receipts[0]?.receipt}
+            {@const owner = receipt && people.find(({ id }) => id === receipt.person_id)}
             {@const editable = members.filter(({ receipt, uncertain }) => !receipt && !uncertain)}
             {@const choice = editable[0]}
             {@const metadata = members.map(({ file }) => known.get(file.file_version ?? ""))}
@@ -418,17 +450,21 @@
                 </div>
               </dl>
               {#if members.length === 2}<p class="file-path">{text.pairedReads}</p>{/if}
-              {#each members as member (key(member.file))}
-                {@const receipt = member.receipt}
-                {#if receipt}
-                  {@const person = people.find(({ id }) => id === receipt.person_id)}
-                  {@const file = person?.files.find(({ id }) => id === receipt.file_id)}
-                  <p>
-                    {text.addSaved}
-                    <a href={`#person/${encodeURIComponent(receipt.person_id)}`}>
-                      {person ? text.openNamedPerson(person.name) : text.openPerson}
+              {#if receipt}
+                <p class="add-receipt">
+                  {receipts.length === members.length
+                    ? text.addSaved
+                    : message("next.intake.partialPair", { file: receipts[0].file.name })}
+                  {#if savedPersonId !== receipt.person_id}
+                    <a href={personHref(receipt.person_id)}>
+                      {owner ? text.openNamedPerson(owner.name) : text.openPerson}
                     </a>
-                  </p>
+                  {/if}
+                </p>
+              {/if}
+              {#each members as member (key(member.file))}
+                {#if member.receipt}
+                  {@const file = owner?.files.find(({ id }) => id === member.receipt?.file_id)}
                   {#if installed && file}<AddIndex {file} />{/if}
                 {:else if member.uncertain}
                   <p role="alert" class="library-edit-error">{text.addUncertain}</p>
@@ -443,10 +479,8 @@
                     {text.whoseFile}
                     <select
                       value={choice.personId}
-                      disabled={saving || refreshing}
-                      onchange={(event) => {
-                        for (const member of editable) member.personId = event.currentTarget.value;
-                      }}
+                      disabled={saving || refreshing || Boolean(receipt)}
+                      onchange={(event) => assign(editable, event.currentTarget.value)}
                     >
                       <option value="">{text.newPerson}</option>
                       {#each people as person (person.id)}<option value={person.id}>{person.name}</option>{/each}
@@ -489,6 +523,9 @@
               {/if}
             </li>
           {/each}
+          {#each droppedReports as name (name)}
+            <li class="ignored-report"><span class="filename">{name}</span> · {text.skipReport}</li>
+          {/each}
         </ol>
         {#if unsaved.filter(({ personId }) => !personId).length > 1}<p class="file-path">{text.addSameName}</p>{/if}
         {#if requiresReview}<p role="alert" class="library-edit-error">{requiresReview}</p>{/if}
@@ -497,10 +534,26 @@
       <div class="sticky-actions review-footer">
         <div class="confirmation-summary" role="status">
           {#if wanted.length}<strong>
-              {targetSummary ? text.addForPeople(wanted.length, targetSummary) : text.addCount(wanted.length)}
+              {pendingItems === wanted.length
+                ? targetSummary
+                  ? text.addForPeople(wanted.length, targetSummary)
+                  : addLabel
+                : targetSummary
+                  ? message("next.intake.addItemsFor", { items: addLabel, people: targetSummary })
+                  : addLabel}
             </strong>{/if}
           {#if fixes.length}<span> · {text.thenReviewFixes(fixes)}</span>{/if}
-          <small>{text.addSummary(added.length, wanted.length, skipped)}</small>
+          {#if groups.some(({ files }) => files.length > 1)}
+            <small>
+              {message("next.intake.itemSummary", {
+                added: completeItems,
+                files: wanted.length,
+                skipped: skippedItems + droppedReports.length,
+              })}
+            </small>
+          {:else if added.length || skippedItems || droppedReports.length}
+            <small>{text.addSummary(added.length, wanted.length, skippedItems + droppedReports.length)}</small>
+          {/if}
         </div>
         <div class="review-actions">
           {#if requiresReview || refreshFailed}
@@ -511,8 +564,13 @@
           {#if wanted.length}
             <a class="ui-button" data-kind="quiet" href={returnTo}>{text.cancel}</a>
             <button class="ui-button" data-kind="primary" type="submit" disabled={!canSave}>
-              <Plus size={16} aria-hidden="true" />{saving ? text.adding : text.addCount(wanted.length)}
+              <Plus size={16} aria-hidden="true" />{saving ? text.adding : addLabel}
             </button>
+          {:else if savedPersonId}
+            <a class="ui-button" data-kind="quiet" href={returnTo}>{text.done}</a>
+            <a class="ui-button" data-kind="primary" bind:this={nextAction} href={personHref(savedPersonId)}>
+              {savedPerson ? text.openNamedPerson(savedPerson.name) : text.openPerson}
+            </a>
           {:else}
             <a class="ui-button" href={returnTo}>{text.done}</a>
           {/if}
@@ -572,7 +630,8 @@
   .review-form .sticky-actions {
     margin-block-start: auto;
   }
-  .ignored-reports {
+  .ignored-reports,
+  .ignored-report {
     list-style: none;
     padding: 0;
     margin: 0;
@@ -589,6 +648,11 @@
     align-items: center;
     flex-wrap: wrap;
     gap: 0.5rem 1rem;
+  }
+  .add-receipt,
+  .ignored-report {
+    color: var(--c-text-2);
+    font-size: 13px;
   }
   .review-heading,
   .review-footer {

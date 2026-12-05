@@ -4,14 +4,23 @@
   import { ancestrySource } from "../../guided/ancestry.ts";
   import { localPath } from "../../guided/operations.ts";
   import { useSavedResults } from "../../guided/saved-results.svelte.ts";
-  import type { Job, JobsApi } from "../../jobs/api.ts";
+  import { active, type Job, type JobsApi } from "../../jobs/api.ts";
   import { jobHref } from "../../jobs/format.ts";
   import { initials, type GenomeFile, type Person } from "../../library.ts";
   import { text } from "../../strings.ts";
   import type { OpenViewer } from "../access/viewer.ts";
   import { learnHref } from "../learn/routes.ts";
   import JobProgress from "./JobProgress.svelte";
-  import { addHref, copyIds, derivedFiles, fileIssue, personJob, referenceHref, referenceIssue } from "./model.ts";
+  import {
+    addHref,
+    buildName,
+    copyIds,
+    derivedFiles,
+    fileIssue,
+    referenceHref,
+    referenceIssue,
+    toolFileHref,
+  } from "./model.ts";
   import PersonAncestry from "./PersonAncestry.svelte";
   import PersonResults from "./PersonResults.svelte";
   import PersonSex from "./PersonSex.svelte";
@@ -23,6 +32,7 @@
     person,
     inventory,
     jobs,
+    work,
     api,
     unlist,
     review,
@@ -35,6 +45,7 @@
     person: Person;
     inventory: GenomeFile[];
     jobs: ReadonlyMap<string, Job>;
+    work?: Job;
     api?: JobsApi;
     unlist?: (file: GenomeFile) => void;
     review: (files: GenomeFile[]) => void;
@@ -91,19 +102,24 @@
   ]);
   const fixes = $derived(files.filter(fileIssue));
   const reference = $derived(fixes.find((file) => file.ref && referenceIssue(file))?.ref);
-  const active = $derived(personJob(person, jobs));
-  const realign = $derived(active?.op === "realign" ? active : undefined);
+  const realign = $derived(work?.op === "realign" && active(work) ? work : undefined);
   const realignSource = $derived(realign && files.find((file) => file.active_job === realign.id));
+  const verifiedOutputs = $derived(new Set(derivedFiles(person, person.files).map(({ id }) => id)));
   const alignments = $derived(
     sources.filter(
       (file) =>
         (file.tag === "BAM" || file.tag === "CRAM") &&
-        file.person_sources_complete &&
+        verifiedOutputs.has(file.id) &&
         file.job &&
-        jobs.get(file.job)?.op === "realign"
+        jobs.get(file.job)?.op === "realign" &&
+        jobs.get(file.job)?.status === "succeeded"
     )
   );
   const alignment = $derived(alignments.length === 1 ? alignments[0] : undefined);
+  const olderAlignments = $derived(
+    sources.filter((file) => (file.tag === "BAM" || file.tag === "CRAM") && buildName(file.build) === "GRCh37")
+  );
+  const realignHelp = $derived(!realign && !alignment && olderAlignments.length > 0);
   const readsOnly = $derived(files.length > 0 && files.every((file) => file.tag === "FASTQ"));
 </script>
 
@@ -123,14 +139,27 @@
 {#if realign}
   <aside class="notice person-realign" aria-label={text.realignJob}>
     <div>
-      <strong>{realign.status === "running" ? "A new alignment is being made" : "Realign is queued"}</strong>
+      <strong>
+        {realign.status === "running" && !realign.cancel_requested
+          ? message("next.intake.realignRunning")
+          : realign.cancel_requested
+            ? message("next.intake.realignStopping")
+            : message("next.intake.realignQueued")}
+      </strong>
       <p>
-        {realignSource ? `${realignSource.name} remains in the Library. ` : ""}{message(
-          "next.ui.routes.personPage.the-new-alignment-will-be-available"
-        )}
+        {#if realignSource}{message("next.intake.realignOriginal", { file: realignSource.name })}{/if}
+        {#if !realign.cancel_requested}{message("next.ui.routes.personPage.the-new-alignment-will-be-available")}{/if}
       </p>
     </div>
     <JobProgress job={realign} />
+  </aside>
+{:else if work && !active(work)}
+  <aside class="notice person-realign" aria-label={text.attention}>
+    <div>
+      <strong>{message("next.intake.attentionTitle")}</strong>
+      <p>{work.error?.message ?? ""}</p>
+    </div>
+    <JobProgress job={work} />
   </aside>
 {/if}
 {#if fixes.length}
@@ -187,15 +216,25 @@
             </a>{/if}
         </div>
       {/if}
-      {#if realign || alignment}
+      {#if realign || alignment || realignHelp}
         <details class="realign-lesson">
-          <summary>{message("next.ui.routes.personPage.why-make-a-new-alignment")}</summary>
+          <summary>
+            {realignHelp
+              ? message("next.intake.whyGRCh38")
+              : message("next.ui.routes.personPage.why-make-a-new-alignment")}
+          </summary>
           <p>
             {message("next.ui.routes.personPage.different-builds-use-different-genome-coordinates")}
-            <a href={learnHref("reference")}>{message("next.ui.routes.personPage.learn-about-reference-builds")}</a>
+            {realignHelp ? message("next.intake.realignChoice") : message("next.intake.keepOriginal")}
           </p>
-          {#if realign}<a href={jobHref(realign.id)}>{message("next.ui.routes.personPage.view-realign-job")}</a>
-          {:else if alignment?.job}<a href={jobHref(alignment.job)}>{text.viewResult}</a>{/if}
+          <p class="realign-links">
+            <a href={learnHref("reference")}>{message("next.ui.routes.personPage.learn-about-reference-builds")}</a>
+            {#if realign}<a href={jobHref(realign.id)}>{message("next.ui.routes.personPage.view-realign-job")}</a>
+            {:else if alignment?.job}<a href={jobHref(alignment.job)}>{text.viewResult}</a>
+            {:else if realignHelp}<a href={toolFileHref("realign", person, olderAlignments)}>
+                {message("next.intake.planRealign")}
+              </a>{/if}
+          </p>
         </details>
       {/if}
     </section>
@@ -283,5 +322,10 @@
   }
   .realign-lesson summary {
     cursor: pointer;
+  }
+  .realign-links {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px 14px;
   }
 </style>

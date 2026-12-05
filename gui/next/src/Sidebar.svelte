@@ -15,12 +15,12 @@
   import type { RailJob } from "./jobs/rail.ts";
   import { initials, type Person } from "./library.ts";
   import logo from "./logo.svg";
-  import { formatNumber } from "./locale.ts";
+  import { formatNumber, message } from "./locale.ts";
   import { text } from "./strings.ts";
   import { accessText, type DesktopAccessPage } from "./routes/access/text.ts";
   import { jobsText } from "./jobs/text.ts";
   import JobProgress from "./routes/library/JobProgress.svelte";
-  import { fileIssue, personHref, personJob } from "./routes/library/model.ts";
+  import { fileIssue, personHref } from "./routes/library/model.ts";
   import { settingsText } from "./settings/strings.ts";
 
   let {
@@ -32,8 +32,9 @@
     tools,
     jobsRoute,
     activeJobs,
+    attentionJobs,
     running,
-    jobs,
+    personWork,
     canAdd,
     learn,
     access,
@@ -50,8 +51,9 @@
     tools: boolean;
     jobsRoute: boolean;
     activeJobs: number;
+    attentionJobs: number;
     running?: RailJob;
-    jobs: ReadonlyMap<string, Job>;
+    personWork: ReadonlyMap<string, Job>;
     canAdd: boolean;
     learn: boolean;
     access: DesktopAccessPage | null;
@@ -84,8 +86,10 @@
     <LibraryBig size={17} aria-hidden="true" />{text.library}
   </a>
   {#each people as person (person.id)}
-    {@const runningForPerson = personJob(person, jobs) || person.files.some((file) => file.status === "being_made")}
-    {@const attention = person.files.some(fileIssue)}
+    {@const work = personWork.get(person.id)}
+    {@const runningForPerson = work?.status === "running"}
+    {@const queued = work?.status === "queued"}
+    {@const attention = work?.status === "failed" || work?.status === "interrupted" || person.files.some(fileIssue)}
     <a
       class="nav person-nav"
       href={personHref(person.id)}
@@ -98,10 +102,20 @@
             {` ${person.relationship}`}
           </small>{:else if person.files.length > 1}<small>{` ${text.fileCount(person.files.length)}`}</small>{/if}
       </span>
-      {#if runningForPerson || attention}
-        <span class="pip rail-pip" data-status={runningForPerson ? "being_made" : "needs_fix"} aria-hidden="true"
+      {#if runningForPerson || attention || queued}
+        <span
+          class="pip rail-pip"
+          data-status={attention ? "needs_fix" : runningForPerson ? "being_made" : "neutral"}
+          aria-hidden="true"
         ></span>
-        <span class="visually-hidden"> {runningForPerson ? text.running : text.attention}</span>
+        <span class="visually-hidden">
+          {[
+            runningForPerson ? (work?.cancel_requested ? jobsText.stopping : text.running) : queued ? text.queued : "",
+            attention ? text.attention : "",
+          ]
+            .filter(Boolean)
+            .join(" · ")}
+        </span>
       {/if}
     </a>
   {/each}
@@ -114,6 +128,10 @@
     {#if activeJobs > 0}
       <span class="job-count" aria-hidden="true">{formatNumber(activeJobs)}</span>
       <span class="visually-hidden"> {jobsText.countInRail(activeJobs)}</span>
+    {/if}
+    {#if attentionJobs > 0}
+      <span class="job-count attention-count" aria-hidden="true">{formatNumber(attentionJobs)}</span>
+      <span class="visually-hidden"> {message("next.intake.attentionCount", { count: attentionJobs })}</span>
     {/if}
   </a>
   <a class="nav" href="#tools" aria-current={tools ? "page" : undefined}>
@@ -157,6 +175,14 @@
     color: var(--v2-side-strong);
     text-align: start;
     overflow-wrap: anywhere;
+  }
+  .attention-count {
+    background: var(--v2-side-hover);
+    color: var(--v2-side-strong);
+    margin-inline-start: 0;
+  }
+  .nav > .attention-count:first-of-type {
+    margin-inline-start: auto;
   }
   .batch-live {
     display: grid;
