@@ -2,18 +2,16 @@
   import { Ellipsis } from "@lucide/svelte";
   import type { GenomeFile } from "../../library.ts";
   import { text } from "../../strings.ts";
-  import { assignHref, fileIssue, sourceFolder } from "./model.ts";
+  import { fileIssue, sourceFolder } from "./model.ts";
 
   let {
     files,
     label,
-    assign = false,
     review,
     unlist,
   }: {
     files: GenomeFile[];
     label: string;
-    assign?: boolean;
     review: (files: GenomeFile[]) => void;
     unlist: (file: GenomeFile) => void;
   } = $props();
@@ -41,7 +39,6 @@
   <summary aria-label={text.fileActions(label)}><Ellipsis size={15} aria-hidden="true" /></summary>
   <div class="file-overflow-menu">
     {#if fixes.length}<button type="button" onclick={() => act(() => review(fixes))}>{text.reviewFix}</button>{/if}
-    {#if assign && files[0]?.selection}<a href={assignHref(files[0].id)}>{text.choosePerson}</a>{/if}
     {#each files as file (file.id)}
       <button
         type="button"

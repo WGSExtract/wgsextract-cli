@@ -415,8 +415,7 @@
   <details class="ref-basics">
     <summary>{t.basics}</summary>
     <p>{t.coordinateMap}</p>
-    <p>{t.builds}</p>
-    <p><a href="#learn/reference">{t.learnReference}</a></p>
+    <p>{t.builds} <a href="#learn/reference">{t.learnReference}</a></p>
   </details>
 {/if}
 

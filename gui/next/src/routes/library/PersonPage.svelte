@@ -18,6 +18,8 @@
     copyIds,
     derivedFiles,
     fileIssue,
+    isAlignment,
+    isVariant,
     referenceHref,
     referenceIssue,
     toolFileHref,
@@ -70,7 +72,7 @@
   // Keep alignments and calls available as inputs, even when they are also results.
   const files = $derived(
     person.files
-      .filter((file) => !outputIds.has(file.id) || ["BAM", "CRAM", "VCF", "gVCF"].includes(file.tag))
+      .filter((file) => !outputIds.has(file.id) || isAlignment(file) || isVariant(file))
       .sort(
         (left, right) =>
           Number(right.tag === "RAW" && !fileIssue(right)) - Number(left.tag === "RAW" && !fileIssue(left))
@@ -99,8 +101,8 @@
   );
   const kinds = $derived(new Set(files.map((file) => file.tag)));
   const sourceTypes = $derived([
-    ...(kinds.has("BAM") || kinds.has("CRAM") ? [text.alignmentSource] : []),
-    ...(kinds.has("VCF") || kinds.has("gVCF") || kinds.has("BCF") ? [text.callsSource] : []),
+    ...(files.some(isAlignment) ? [text.alignmentSource] : []),
+    ...(files.some(isVariant) ? [text.callsSource] : []),
     ...(kinds.has("RAW") ? [text.chipSource] : []),
     ...(kinds.has("FASTQ") ? [text.readsSource] : []),
   ]);
@@ -112,7 +114,7 @@
   const alignments = $derived(
     sources.filter(
       (file) =>
-        (file.tag === "BAM" || file.tag === "CRAM") &&
+        isAlignment(file) &&
         verifiedOutputs.has(file.id) &&
         file.job &&
         jobs.get(file.job)?.op === "realign" &&
@@ -120,9 +122,7 @@
     )
   );
   const alignment = $derived(alignments.length === 1 ? alignments[0] : undefined);
-  const coverageFiles = $derived(
-    files.filter(({ tag, status }) => (tag === "BAM" || tag === "CRAM") && status !== "being_made")
-  );
+  const coverageFiles = $derived(files.filter((file) => isAlignment(file) && file.status !== "being_made"));
   let coverageSelection = $state<{ person: string; file: string }>();
   let coverageHeading = $state<HTMLHeadingElement>();
   const usableCoverageFiles = $derived(coverageFiles.filter((file) => !fileIssue(file)));
@@ -238,7 +238,17 @@
           </a>{/if}
       </div>
       {#if files.length}
-        <PersonSources {person} {files} {review} {unlist} {openViewer} {work} {showCoverage} preferred={alignment} />
+        <PersonSources
+          {person}
+          {files}
+          {review}
+          {unlist}
+          {openViewer}
+          {jobs}
+          {work}
+          {showCoverage}
+          preferred={alignment}
+        />
       {:else}
         <div class="sheet sheet-pad person-empty">
           <p>{text.personNoFiles}</p>
@@ -257,8 +267,6 @@
           <p>
             {message("next.ui.routes.personPage.different-builds-use-different-genome-coordinates")}
             {realignHelp ? message("next.intake.realignChoice") : message("next.intake.keepOriginal")}
-          </p>
-          <p>
             <a href={learnHref("reference", "liftover")}>
               {message("next.ui.routes.personPage.learn-about-reference-builds")}
             </a>

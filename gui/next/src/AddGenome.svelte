@@ -456,7 +456,7 @@
                     ? text.addSaved
                     : message("next.intake.partialPair", { file: receipts[0].file.name })}
                   {#if savedPersonId !== receipt.person_id}
-                    <a href={personHref(receipt.person_id)}>
+                    <a class="ui-button" data-size="small" href={personHref(receipt.person_id)}>
                       {owner ? text.openNamedPerson(owner.name) : text.openPerson}
                     </a>
                   {/if}

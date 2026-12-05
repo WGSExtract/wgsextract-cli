@@ -318,9 +318,8 @@
     padding: 0;
   }
   .example-link {
-    display: inline-block;
     margin: 14px 0;
-    font-size: 13px;
+    align-self: start;
   }
   li a {
     display: block;

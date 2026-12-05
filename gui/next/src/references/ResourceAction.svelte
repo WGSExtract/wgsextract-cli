@@ -76,7 +76,7 @@
 </button>
 {#if message}<small role="status">
     {message}
-    {#if job}<a href={jobHref(job)}>{copy.result}</a>{/if}
+    {#if job}<a class="ui-button" data-size="small" href={jobHref(job)}>{copy.result}</a>{/if}
   </small>{/if}
 {#if error}<small role="alert">{error}</small>{/if}
 {#if action === "remove"}
