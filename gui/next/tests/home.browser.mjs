@@ -2326,6 +2326,15 @@ test("#1992: library exposes readiness and person pages show only known results"
   const sourceCard = page.getByRole("listitem").filter({ hasText: "fixture.cram" });
   const coverage = page.getByRole("region", { name: "Coverage", exact: true });
   await coverage.getByText("fixture.cram", { exact: true }).waitFor();
+  const filesHeading = await page.getByRole("heading", { name: "Files", exact: true }).elementHandle();
+  assert.equal(
+    await coverage.evaluate(
+      (section, files) => Boolean(section.compareDocumentPosition(files) & section.DOCUMENT_POSITION_FOLLOWING),
+      filesHeading
+    ),
+    true,
+    "Coverage sits above Files, like the other person sections"
+  );
   await coverage.getByRole("link", { name: "Detailed coverage", exact: true }).waitFor();
   await coverage.getByText("GRCh38 · hs38", { exact: true }).waitFor();
   await page
