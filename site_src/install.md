@@ -15,6 +15,7 @@ footer_link_href: 'cli.html'
 ::: section id=quickstart
 ::: section-head
 ## MacOS/Linux Install
+:::
 ::: split
 ::: steps
 ::: step
@@ -79,7 +80,7 @@ Use the Windows installer from a normal Windows PowerShell window. The tools run
 ::: grid two style="margin-top: 22px"
 ::: card
 ### Run the BAT installer
-Open PowerShell on Windows, then move into the WGS Extract CLI folder you cloned or downloaded and run `install_windows.bat`. If Pixi is missing, the installer installs it first.
+No Git needed: download `wgsextract-cli-source.zip` from the [latest release](https://github.com/WGSExtract/wgsextract-cli/releases/latest){.inline-link} and unzip it, then open PowerShell in that folder and run `install_windows.bat`. If Pixi is missing, the installer installs it first.
 :::
 
 ::: card
@@ -91,10 +92,10 @@ Open PowerShell on Windows, then move into the WGS Extract CLI folder you cloned
 
 ::: code-panel title=install_windows.bat subtitle="recommended on Windows"
 ```
-# Open PowerShell in the downloaded wgsextract-cli folder.
-# If you have not downloaded the project yet:
-git clone https://github.com/WGSExtract/wgsextract-cli.git
-cd wgsextract-cli
+# Download wgsextract-cli-source.zip from the latest release
+# and unzip it (no Git needed), or clone it with Git:
+#   git clone https://github.com/WGSExtract/wgsextract-cli.git
+# Then open PowerShell in the unzipped (or cloned) folder.
 
 # Recommended Windows install path: run the BAT installer.
 .\install_windows.bat
@@ -114,7 +115,7 @@ pixi run wgsextract deps check
 
 ::: wrap
 ::: callout
-{{ text: **Windows prerequisites:** Download the repository or clone it with Git, then run the BAT installer; it downloads Pixi when missing. Reopen your shell after a first Pixi installation. Older installs used MSYS2, which is no longer needed. See the [Windows guide](https://github.com/WGSExtract/wgsextract-cli/blob/main/docs/windows.md){.inline-link} for details. }}
+{{ text: **Windows prerequisites:** None beyond PowerShell. Download and unzip the release's `wgsextract-cli-source.zip` (Git is optional), then run the BAT installer; it downloads Pixi when missing. Reopen your shell after a first Pixi installation. Older installs used MSYS2, which is no longer needed. See the [Windows guide](https://github.com/WGSExtract/wgsextract-cli/blob/main/docs/windows.md){.inline-link} for details. }}
 :::
 :::
 :::
