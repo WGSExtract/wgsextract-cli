@@ -132,7 +132,11 @@
       </p>
     </div>
   </header>
-  <section class="guided-section" aria-label={message("next.ui.guided.ancestry.source-file")}>
+  <section
+    class="guided-section sheet sheet-pad guided-source-card"
+    aria-label={message("next.ui.guided.ancestry.source-file")}
+  >
+    {#if person && !selectableFiles.length}<p>{message("next.ui.guided.ancestry.no-ready-genome-or-dna-test")}</p>{/if}
     <SourceField
       person={sourcePerson}
       bind:input={() => input, chooseInput}
@@ -140,7 +144,6 @@
       hint={message("next.ui.guided.ancestry.absolute-path-to-a-bam-cram")}
       manualHref="#ancestry"
     />
-    {#if person && !selectableFiles.length}<p>{message("next.ui.guided.ancestry.no-ready-genome-or-dna-test")}</p>{/if}
     {#if bcf || isVcf(input)}<p class="guided-note">
         {message("next.ui.guided.ancestry.use-a-single-sample-variant-file")}
       </p>{/if}

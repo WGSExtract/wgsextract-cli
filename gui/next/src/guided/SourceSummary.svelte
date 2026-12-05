@@ -17,8 +17,14 @@
 </script>
 
 <div class="guided-source-summary">
-  <span>{label}</span>
-  <span class="tag" data-kind="plain">{file.tag}</span>
-  <code><bdi>{file.name}</bdi></code>
-  {#if facts.length}<span>· {facts.join(" · ")}</span>{/if}
+  <div class="guided-source-name">
+    <span>{label}</span>
+    <span class="tag" data-kind="plain">{file.tag}</span>
+    <code><bdi>{file.name}</bdi></code>
+  </div>
+  {#if facts.length}
+    <ul class="guided-source-facts" role="list">
+      {#each facts as fact, index (index)}<li>{fact}</li>{/each}
+    </ul>
+  {/if}
 </div>
