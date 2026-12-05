@@ -789,6 +789,7 @@
           {jobsApi}
           library={loadState === "ready" ? { people, unassigned, unlisted, version } : undefined}
           onSubmitted={watchLibraryJob}
+          openViewer={installed ? openViewer : undefined}
         />
       {:else if guided}
         {#if guided.personId && !guidedPerson}

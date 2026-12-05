@@ -563,6 +563,10 @@
 "gene.legendCallable" = "Auswertbar"  # i18n-source-hash:3b55289f
 "gene.legendUnknown" = "Keine Abdeckungsdaten"  # i18n-source-hash:d4af56c3
 "gene.legendVariant" = "Variante"  # i18n-source-hash:cc91b1ea
+"gene.library.none" = "Keine"  # i18n-source-hash:6eef6648
+"gene.library.person" = "Person in der Bibliothek"  # i18n-source-hash:af04adbb
+"gene.library.referenceOnly" = "Nur Referenz"  # i18n-source-hash:869ef6a1
+"gene.library.unavailableSelection" = "Eine gespeicherte Bibliotheksauswahl ist nicht mehr verfügbar. Wählen Sie die Dateien erneut aus oder untersuchen Sie nur die Referenz."  # i18n-source-hash:f919d0d6
 "gene.loading" = "Lokale Dateien werden gelesen…"  # i18n-source-hash:534de7b1
 "gene.minDepth" = "Auswertbare Tiefe"  # i18n-source-hash:bd034bc3
 "gene.minDepthHelp" = "Reads, die eine Exonbase braucht, um als auswertbar zu gelten. Leer lassen, um die Einstellung confidence_min_depth zu nutzen."  # i18n-source-hash:3c30e0f0
