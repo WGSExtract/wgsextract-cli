@@ -40,7 +40,7 @@ export interface ViewerRowTable {
  */
 export const rcrsContig = "rCRS";
 
-export function viewerRowTables(document: ResultDocument): ViewerRowTable[] {
+export function viewerRowTables(document: Pick<ResultDocument, "raw">): ViewerRowTable[] {
     const details = record(document.raw.details);
     if (!details) {
         return [];
@@ -63,7 +63,7 @@ export function viewerRowProblem(table: ViewerRowTable, row: ViewerRow): ViewerR
 }
 
 /** The run's own sample file: an existing BAM/CRAM input first, else a bgzip VCF input. */
-export function resultSampleTrack(document: ResultDocument): string {
+export function resultSampleTrack(document: Pick<ResultDocument, "raw">): string {
     const inputs = Array.isArray(document.raw.inputs) ? document.raw.inputs.map(record) : [];
     const tracks = inputs
         .filter((input): input is LooseRecord => input?.role === "input" && input.exists !== false && typeof input.path === "string" && isViewerTrack(input.path))

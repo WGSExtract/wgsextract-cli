@@ -204,7 +204,21 @@
                     </a>{/if}
                   {#if openViewer && row.id && !row.historic}
                     {#each outputs.filter((file) => file.job === row.id && viewerFormat(file.name) && file.path && row.paths.has(file.path)) as output (output.id)}
-                      <ViewerButton entry={libraryViewerEntry(output, person.name)} open={openViewer} />
+                      {@const outputIndex =
+                        jobs.get(row.id)?.result?.outputs?.findIndex(({ path }) => path === output.path) ?? -1}
+                      <ViewerButton
+                        entry={outputIndex >= 0
+                          ? {
+                              source: "result",
+                              jobId: row.id,
+                              outputIndex,
+                              name: output.name,
+                              context: person.name,
+                              file: output,
+                            }
+                          : libraryViewerEntry(output, person.name)}
+                        open={openViewer}
+                      />
                     {/each}
                   {/if}
                 </div>

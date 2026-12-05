@@ -3,6 +3,7 @@
   import type { GenomeFile, Person } from "../../library.ts";
   import { accessText, type DesktopAccessPage } from "./text.ts";
   import { libraryViewerEntry, viewerFormat, type OpenViewer } from "./viewer.ts";
+  import ManualViewer from "./ManualViewer.svelte";
 
   let {
     page,
@@ -31,12 +32,10 @@
         <h1>{viewer.title}</h1>
         <p>{viewer.intro}</p>
       </div>
-      {#if open}
-        <a class="quiet" href="/viewer?from=next">{viewer.choose}</a>
-      {/if}
     </header>
     <p>{open ? viewer.data : viewer.demo}</p>
     {#if open}
+      <ManualViewer {open} />
       <section aria-labelledby="viewer-tracks">
         <h2 id="viewer-tracks">{viewer.tracks}</h2>
         {#if tracks.length}

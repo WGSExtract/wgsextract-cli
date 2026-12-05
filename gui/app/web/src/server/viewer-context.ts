@@ -1,5 +1,7 @@
 import { stat } from "node:fs/promises";
 import type { LooseRecord } from "../../../shared/types.js";
+import { viewerResultLocus } from "../../../shared/viewer-result.js";
+import { isViewerBuild, resultSampleTrack } from "../../../shared/viewer-rows.js";
 import { HttpError } from "./errors.js";
 import { localJobServerURL } from "./local-job-server-url.js";
 import type { RequestHandlerContext } from "./routes/context.js";
@@ -11,13 +13,17 @@ import { isLocalViewerPath, sameViewerOutput, viewerScope } from "./viewer-scope
 
 type LibraryFile = { id: string; location?: string; status: string };
 
-/** Re-read provenance from the local CLI. The caller cannot supply a path, extra tracks or a reference. */
+/** Re-read provenance from the local CLI. The caller may choose a locus but no paths or reference. */
 export async function openContextViewer(body: LooseRecord, context: RequestHandlerContext, files: ViewerFiles, signal: AbortSignal) {
-    const { fileId, jobId, outputIndex } = body;
+    const { fileId, jobId, outputIndex, locus, build } = body;
     const library = body.source === "library" && typeof fileId === "string" && /^[a-f0-9]{64}$/.test(fileId);
-    const result = body.source === "result" && typeof jobId === "string" && /^[A-Za-z0-9-]{1,128}$/.test(jobId) &&
+    const validJob = typeof jobId === "string" && /^[A-Za-z0-9-]{1,128}$/.test(jobId);
+    const jobInput = body.source === "job-input" && validJob;
+    const result = body.source === "result" && validJob &&
         typeof outputIndex === "number" && Number.isSafeInteger(outputIndex) && outputIndex >= 0;
-    if (!library && !result) throw new HttpError(400, "Invalid viewer selection.");
+    if (!library && !result && !jobInput) throw new HttpError(400, "Invalid viewer selection.");
+    if (locus !== undefined && (typeof locus !== "string" || locus.length > 128)) throw new HttpError(400, "Invalid viewer locus.");
+    if (build !== undefined && !isViewerBuild(build)) throw new HttpError(400, "Invalid viewer build.");
     if (context.manifest.id !== "wgs-extract") throw new HttpError(403, "The viewer requires the WGS Extract bundle.");
     const jobServer = context.jobServer;
     const address = jobServer?.activeAddress();
@@ -30,6 +36,7 @@ export async function openContextViewer(body: LooseRecord, context: RequestHandl
 
     let input: string | undefined;
     let output: FileRecord | undefined;
+    let position = locus ?? "";
     try {
         const { key } = await viewerLibraries(context);
         if (library) {
@@ -43,17 +50,26 @@ export async function openContextViewer(body: LooseRecord, context: RequestHandl
                 .find((file) => file.id === fileId);
             if (file?.status === "being_made") return { problem: "trackUnavailable" };
             input = file?.location;
-        } else if (result) {
+        } else if (result || jobInput) {
             const snapshot = await read(`/jobs/${jobId}`);
             if (!snapshot.ok) {
                 await snapshot.body?.cancel();
                 return { problem: snapshot.status === 404 ? "trackMissing" : "libraryUnavailable" };
             }
-            const job = await snapshot.json() as { id: string; status: string; result?: { outputs?: FileRecord[] } };
+            const job = await snapshot.json() as {
+                id: string; status: string;
+                result?: { inputs?: FileRecord[]; outputs?: FileRecord[]; metrics?: { locus?: string } };
+            };
             if (job.id !== jobId || !["succeeded", "failed", "cancelled", "interrupted"].includes(job.status)) {
                 return { problem: "trackUnavailable" };
             }
-            output = job.result?.outputs?.[outputIndex];
+            if (result) {
+                output = job.result?.outputs?.[outputIndex];
+                if (output && job.result) position ||= viewerResultLocus(job.result, output);
+            } else if (job.result) {
+                const track = resultSampleTrack({ raw: job.result });
+                output = job.result.inputs?.find((file) => file.role === "input" && file.path === track && file.exists !== false);
+            }
             input = output?.exists === false ? undefined : output?.path;
         }
         if (!input) return { problem: "trackMissing" };
@@ -85,7 +101,7 @@ export async function openContextViewer(body: LooseRecord, context: RequestHandl
         const current = async () => !signal.aborted && !context.setupContextChanging && jobServer === context.jobServer &&
             jobServer.activeAddress() === address && key === (await viewerLibraries(context)).key;
         if (!await current()) return { problem: "libraryUnavailable" };
-        const opened = await openLibraryViewer(requested, "", context, files, [], undefined, scopedPath);
+        const opened = await openLibraryViewer(requested, position, context, files, [], build, scopedPath);
         if ("id" in opened) {
             try {
                 if (await current()) return opened;

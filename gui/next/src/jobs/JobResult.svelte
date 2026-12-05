@@ -10,6 +10,7 @@
   import JobLog from "./JobLog.svelte";
   import JobCommand from "./JobCommand.svelte";
   import ResultFiles from "./ResultFiles.svelte";
+  import ResultFindingTracks from "./ResultFindingTracks.svelte";
   import ResultOutcome from "./ResultOutcome.svelte";
   import ResultProvenance from "./ResultProvenance.svelte";
   import StepTimeline from "./StepTimeline.svelte";
@@ -222,6 +223,9 @@
         {/if}
         {#if savedReader}<p><a class="job-button" href={savedReader}>Open saved tool result</a></p>{/if}
         <ResultFiles {job} {api} {demo} {openViewer} bind:source />
+        {#if openViewer && job.status === "succeeded"}
+          <ResultFindingTracks {job} open={openViewer} />
+        {/if}
         {#if job.result.warnings?.length}
           <section class="job-section">
             <h2>{text.warnings}</h2>

@@ -2,10 +2,12 @@
   import { isRecord } from "../../json.ts";
   import { onMount } from "svelte";
   import { TriangleAlert } from "@lucide/svelte";
+  import { localViewerOverlays, type LocalTrack } from "../../../../app/shared/genome-viewer.js";
   import { text } from "../../strings.ts";
   import { accessText } from "./text.ts";
   import {
     resolveViewer,
+    viewerFileProblem,
     viewerFormat,
     viewerLabels,
     viewerPost,
@@ -35,10 +37,16 @@
   let busy = $state(true);
   let controls = $state<{ locus: string; label: string; placeholder: string }>();
   let position = $state("");
+  let lastPosition = "";
   let trackVisible = $state(true);
   let trackPending = $state(false);
   let guide = $state<HTMLHeadingElement>();
-  const session = $derived(result && "id" in result ? result : undefined);
+  let overlays = $state.raw<LocalTrack[]>([]);
+  let overlayInput = $state<HTMLInputElement>();
+  let overlayProblem = $state("");
+  let iframeVersion = $state(0);
+  let reopenedPosition = $state("");
+  const session = $derived(result && "files" in result ? result : undefined);
   const problem = $derived(result && "problem" in result ? result.problem : undefined);
 
   function revoke(id: string, keepalive = false) {
@@ -47,7 +55,7 @@
 
   async function load() {
     const attempt = ++request;
-    if (session) revoke(session.id);
+    if (session?.id) revoke(session.id);
     result = undefined;
     controls = undefined;
     trackVisible = true;
@@ -58,7 +66,7 @@
       if (!current || attempt !== request) return;
       const opened = await resolveViewer(entry);
       if (current && attempt === request) result = opened;
-      else if ("id" in opened) revoke(opened.id);
+      else if ("id" in opened && opened.id) revoke(opened.id);
     } catch {
       if (current && attempt === request) result = { problem: "libraryUnavailable" };
     } finally {
@@ -79,7 +87,11 @@
         type: "genomeViewerLabels",
         ...labels,
         strings: { ...labels?.strings, annotationNotices: t.annotations },
-        session,
+        session: {
+          ...session,
+          locus: reopenedPosition || session.locus,
+          files: { ...session.files, tracks: [...session.files.tracks, ...overlays] },
+        },
         theme,
       });
     } else if (type === "genomeViewerSize" && typeof height === "number" && Number.isFinite(height)) {
@@ -92,13 +104,16 @@
     ) {
       controls = { locus, label, placeholder };
       position = locus;
+      lastPosition = locus;
     } else if (type === "genomeViewerLocus" && typeof locus === "string") {
       position = locus;
+      lastPosition = locus;
     } else if (type === "genomeViewerTrack" && typeof visible === "boolean") {
       trackVisible = visible;
       trackPending = false;
     } else if (
       type === "genomeViewerLookupRsid" &&
+      session.id &&
       id === session.id &&
       typeof requestID === "string" &&
       typeof rsid === "string"
@@ -110,6 +125,24 @@
 
   function search(locus: string) {
     send({ type: "genomeViewerSearch", locus });
+  }
+
+  function setOverlays(clear = false) {
+    if (!overlayInput || (!controls && !clear)) return;
+    overlayProblem = "";
+    try {
+      const next = clear ? [] : localViewerOverlays(Array.from(overlayInput.files ?? []));
+      if (!next.length && !overlays.length) return;
+      overlays = next;
+      reopenedPosition = lastPosition;
+      overlayInput.value = "";
+      controls = undefined;
+      trackVisible = true;
+      trackPending = false;
+      iframeVersion++;
+    } catch (error) {
+      overlayProblem = viewerFileProblem(error, labels?.strings);
+    }
   }
 
   function choosePreset(event: Event & { currentTarget: HTMLSelectElement }) {
@@ -125,7 +158,7 @@
   onMount(() => {
     const unload = () => {
       current = false;
-      if (session) revoke(session.id, true);
+      if (session?.id) revoke(session.id, true);
     };
     const reload = (event: PageTransitionEvent) => {
       if (event.persisted) {
@@ -156,18 +189,18 @@
         <option value="guide">{t.readTitle}</option>
         <option value="start" disabled={!controls}>{t.startPosition}</option>
       </select>
-      <label class="viewer-track" title={entry.name}>
-        <input
-          type="checkbox"
-          bind:checked={trackVisible}
-          disabled={!controls || trackPending}
-          onchange={(event) => {
-            trackPending = true;
-            send({ type: "genomeViewerTrack", visible: event.currentTarget.checked });
-          }}
-        />
-        <span class="visually-hidden">{t.showTrack}</span>{entry.context ?? entry.name}
-      </label>
+      {#if session.files.tracks.length}<label class="viewer-track" title={entry.name}>
+          <input
+            type="checkbox"
+            bind:checked={trackVisible}
+            disabled={!controls || trackPending}
+            onchange={(event) => {
+              trackPending = true;
+              send({ type: "genomeViewerTrack", visible: event.currentTarget.checked });
+            }}
+          />
+          <span class="visually-hidden">{t.showTrack}</span>{entry.context ?? entry.name}
+        </label>{/if}
       <form
         class="viewer-search"
         role="search"
@@ -235,7 +268,9 @@
     <div class="notice viewer-problem">
       <TriangleAlert size={18} aria-hidden="true" />
       <div>
-        <p role="alert">{t.problems[problem as keyof typeof t.problems] ?? t.problems.libraryUnavailable}</p>
+        <p role="alert">
+          {t.problems[problem as keyof typeof t.problems] ?? labels?.strings[problem] ?? t.problems.libraryUnavailable}
+        </p>
         <div class="viewer-recovery">
           {#if problem === "indexMissing"}
             {#if repair}<button class="quiet" type="button" onclick={repair}>{t.repair}</button>{/if}
@@ -256,14 +291,38 @@
       </div>
     </div>
   {:else if session && labels}
-    <iframe
-      class="sheet viewer-canvas"
-      bind:this={frame}
-      src="/viewer/context"
-      title={t.title}
-      style:height={`${frameHeight}px`}
-      sandbox="allow-scripts allow-same-origin"
-    ></iframe>
+    {#key iframeVersion}
+      <iframe
+        class="sheet viewer-canvas"
+        bind:this={frame}
+        src="/viewer/context"
+        title={t.title}
+        style:height={`${frameHeight}px`}
+        sandbox="allow-scripts allow-same-origin"
+      ></iframe>
+    {/key}
+    <details class="sheet viewer-guide">
+      <summary>{labels.strings.nextOverlays}</summary>
+      <form
+        class="viewer-overlays"
+        onsubmit={(event) => {
+          event.preventDefault();
+          setOverlays();
+        }}
+      >
+        <label>
+          {labels.strings.nextOverlayHelp}
+          <input type="file" multiple accept=".bed,.bed.gz,.bedgraph,.bw,.bigwig,.tbi,.csi" bind:this={overlayInput} />
+        </label>
+        <button class="ui-button" type="submit" disabled={!controls}>{labels.strings.nextApplyOverlays}</button>
+        {#if overlays.length}
+          <button class="ui-button" type="button" onclick={() => setOverlays(true)}>
+            {labels.strings.nextClearOverlays}
+          </button>
+        {/if}
+      </form>
+      {#if overlayProblem}<p role="alert">{overlayProblem}</p>{/if}
+    </details>
   {/if}
   {#if session}
     <section class="sheet viewer-guide" aria-labelledby="viewer-guide-title">
@@ -275,6 +334,17 @@
 </section>
 
 <style>
+  .viewer-overlays {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: end;
+    gap: 0.6rem;
+    margin-block-start: 0.75rem;
+  }
+  .viewer-overlays label {
+    display: grid;
+    gap: 0.4rem;
+  }
   .viewer-toolbar {
     display: flex;
     flex-wrap: wrap;

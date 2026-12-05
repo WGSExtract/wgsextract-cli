@@ -101,6 +101,28 @@ test("Next contextual viewer opens only the selected Library file or saved job o
     assert.deepEqual(await (await next({ source: "result", jobId: "viewer-job", outputIndex: 0 })).json(), { problem: "trackChanged" });
 });
 
+test("Next opens a saved extraction at its recorded interval and findings against only the recorded input", async (t) => {
+    const f = await fixture(t);
+    const next = await contextViewer(t, f, {
+        "/v1/jobs/extraction": { id: "extraction", status: "succeeded", result: {
+            outputs: [{ path: f.input, metrics: { locus: "chr1:2-3" } }],
+        } },
+        "/v1/jobs/finding": { id: "finding", status: "succeeded", result: {
+            inputs: [{ role: "other", path: "/ignored.bam" }, { role: "input", path: f.input, size_bytes: 5 }],
+        } },
+    });
+    const extraction = await (await next({ source: "result", jobId: "extraction", outputIndex: 0 })).json();
+    assert.equal(extraction.locus, "chr1:2-3");
+    const selection = { source: "job-input", jobId: "finding", locus: "chr1:4-4" };
+    const finding = await (await next({ ...selection, path: "/not-authorized.bam" })).json();
+    assert.equal(finding.locus, "chr1:4-4");
+    assert.equal(finding.files.tracks[0].name, "sample.bam");
+    assert.deepEqual(await (await next({ ...selection, build: "hg19" })).json(), { problem: "buildMismatch" });
+    assert.equal((await next({ ...selection, locus: ["chr1:1-4"] })).status, 400);
+    await writeFile(f.input, "a replacement");
+    assert.deepEqual(await (await next(selection)).json(), { problem: "trackChanged" });
+});
+
 test("Next contextual viewer distinguishes an absent index, a missing file and a denied symlink", async (t) => {
     const f = await fixture(t);
     const selection = { source: "result", jobId: "viewer-job", outputIndex: 0 };

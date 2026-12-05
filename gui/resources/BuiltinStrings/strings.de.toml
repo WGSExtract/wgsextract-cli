@@ -745,6 +745,13 @@
 "viewer.navigationHelpWithRsidOnly" = "Eine 1-basierte inklusive Position (chr1:1000-2000) oder eine häufige rsID (rs429358) eingeben. Es sind nur die häufigsten menschlichen rsIDs (~37 Mio. aus dbSNP) lokal geladen und verfügbar; keine öffentliche Suche."  # i18n-source-hash:4332d96d
 "viewer.navigationWithRsid" = "Position, RefSeq-Gensymbol oder häufige rsID"  # i18n-source-hash:96b2421c
 "viewer.navigationWithRsidOnly" = "Position oder häufige rsID"  # i18n-source-hash:e7a60b99
+"viewer.nextApplyOverlays" = "Zusätzliche Spuren anwenden"  # i18n-source-hash:90c73b2c
+"viewer.nextAssembly" = "Assemblierungsbezeichnung (optional)"  # i18n-source-hash:ef455a71
+"viewer.nextClearOverlays" = "Zusätzliche Spuren entfernen"  # i18n-source-hash:43eb577b
+"viewer.nextOverlayHelp" = "Wählen Sie BED-, indizierte BED.gz-, bedGraph- oder BigWig-Dateien auf diesem Computer aus."  # i18n-source-hash:1f5a95e6
+"viewer.nextOverlays" = "Zusätzliche Spuren"  # i18n-source-hash:6ada1306
+"viewer.nextUnknownAssembly" = "Nicht angegeben"  # i18n-source-hash:60f1e913
+"viewer.nextViewAt" = "Position %{locus} anzeigen"  # i18n-source-hash:2daacfe1
 "viewer.open" = "Lokale Dateien öffnen"  # i18n-source-hash:71b77366
 "viewer.openLibrary" = "Bibliotheksdatei öffnen"  # i18n-source-hash:a91e3d1e
 "viewer.privacy" = "Die lokale Ansicht bleibt auf diesem Computer. Die Fernansicht sendet Dateipfade und Bytebereich-Anfragen erst nach Ihrer Zustimmung an den gewählten Server. Öffentliche Referenzen und Suchen werden nicht verwendet."  # i18n-source-hash:da1aeff4
