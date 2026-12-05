@@ -306,6 +306,42 @@
           ]
         },
         {
+          "id": "detailed-wes-coverage",
+          "iconName": "coverage",
+          "resultCard": true,
+          "title": "actions.info-bam.info-commands.detailed-wes-coverage.title",
+          "tooltip": "actions.info-bam.info-commands.detailed-wes-coverage.tooltip",
+          "estimatedDurationMinutes": 30,
+          "command": {
+            "executable": "{{bundleRoot}}/scripts/run-wgsextract.sh",
+            "arguments": [
+              "info",
+              "calculate-coverage",
+              "--wes",
+              "--input",
+              "{{bam_path}}"
+            ],
+            "optionalArguments": [
+              [
+                "--ref",
+                "{{ref_path}}"
+              ],
+              [
+                "--outdir",
+                "{{out_dir}}"
+              ],
+              [
+                "--min-depth",
+                "{{coverage_min_depth}}"
+              ],
+              [
+                "--format",
+                "{{info_table_format}}"
+              ]
+            ]
+          }
+        },
+        {
           "id": "coverage-by-bed",
           "iconName": "coverage",
           "resultCard": true,

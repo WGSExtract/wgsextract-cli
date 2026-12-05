@@ -340,6 +340,8 @@ def _columns() -> tuple[Column, ...]:
 
 
 TARGET_TABLE = _columns()
+# Targets below --min-depth listed on screen; an exome can have thousands.
+_LOW_SHOWN = 50
 
 
 def _assessed_spans(
@@ -369,10 +371,13 @@ def run_target_coverage(
     metadata: Mapping[str, str] | None = None,
     *,
     region: str | None = None,
+    recorded_bed: Path | None = None,
 ) -> Path:
+    """Depth per target of ``bed_path``; ``recorded_bed`` is the BED the
+    result names as its input when ``bed_path`` is a temporary copy of it."""
     bed_path = bed_path.expanduser()
     outdir = str(Path(outdir).expanduser())
-    current_result().add_input(bed_path, "targets_bed")
+    current_result().add_input(recorded_bed or bed_path, "targets_bed")
     targets = read_bed(bed_path, lengths)
     assessed = _assessed_spans(lengths, region)
     for target in targets:
@@ -519,10 +524,12 @@ def run_target_coverage(
     human_output("\n".join(summary))
     if low:
         human_output(f"\nBelow {min_depth}x (mean, median, fraction >={min_depth}x):")
-        for t in low:
+        for t in low[:_LOW_SHOWN]:
             human_output(
                 f"  {t.name}\t{t.chrom}:{t.start + 1}-{t.end}\t{t.mean:.1f}x\t"
                 f"{t.median:g}x\t{t.bases_at_least(min_depth) / t.length:.1%}"
             )
+        if len(low) > _LOW_SHOWN:
+            human_output(f"  ... and {len(low) - _LOW_SHOWN:,} more in the table.")
     human_output(f"\nPer-target table: {table}\nSummary: {summary_path}")
     return table
