@@ -22,7 +22,7 @@ import sys
 import threading
 import time
 from collections import Counter, deque
-from collections.abc import Callable, Iterable, Mapping
+from collections.abc import Callable, Iterable
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Literal, TextIO, cast
@@ -42,7 +42,7 @@ from .job_record import FINISHED, Job, JobSnapshot, read_record, save_record
 from .job_record import job_timestamp as _now
 from .job_record import write_private_json as write_private_json
 from .library_active import SourceStamp, preferred_active_sources, realign_source
-from .operations import REFERENCE_REMOVAL, Operation, RequestError, find
+from .operations import REFERENCE_REMOVAL, Operation, PathGuard, RequestError, find
 from .shutdown import ServerShutdown, WorkspaceCleanup
 from .transport import (
     JobDetail,
@@ -282,7 +282,32 @@ class JobManager:
     def submit(
         self,
         op: Operation,
-        params: Mapping[str, Any],
+        params: object,
+        *,
+        guard: PathGuard | None = None,
+        card: bool | None = None,
+        job_id: str | None = None,
+        rerun_of: str | None = None,
+        approved_download_plan: str | None = None,
+        batch: AnalysisBatch | None = None,
+    ) -> JobSnapshot:
+        submission = self.prepare_submission(
+            op, params, guard, rerun=rerun_of is not None
+        )
+        return self.submit_prepared(
+            op,
+            submission,
+            card=card,
+            job_id=job_id,
+            rerun_of=rerun_of,
+            approved_download_plan=approved_download_plan,
+            batch=batch,
+        )
+
+    def submit_prepared(
+        self,
+        op: Operation,
+        submission: job_paths.Submission,
         *,
         card: bool | None = None,
         job_id: str | None = None,
@@ -290,6 +315,7 @@ class JobManager:
         approved_download_plan: str | None = None,
         batch: AnalysisBatch | None = None,
     ) -> JobSnapshot:
+        submission.require_admissible()
         try:
             workspace = hold_workspace()
         except WGSExtractError as error:
@@ -297,7 +323,7 @@ class JobManager:
         with workspace.cleanup:
             return self._submit(
                 op,
-                params,
+                submission.values,
                 card=card,
                 job_id=job_id,
                 workspace=workspace,
@@ -306,10 +332,29 @@ class JobManager:
                 batch=batch,
             )
 
+    def prepare_submission(
+        self,
+        op: Operation,
+        raw: object,
+        guard: PathGuard | None,
+        *,
+        rerun: bool = False,
+    ) -> job_paths.Submission:
+        return job_paths.prepare_submission(
+            op,
+            raw,
+            guard,
+            allowed=self.allowed,
+            network=self.network,
+            allow_large_download=self.allow_large_download,
+            rerun=rerun,
+            default_outdir=self.default_outdir,
+        )
+
     def _submit(
         self,
         op: Operation,
-        params: Mapping[str, Any],
+        params: dict[str, Any],
         *,
         card: bool | None,
         job_id: str | None,
@@ -326,22 +371,13 @@ class JobManager:
             op=op.name,
             kind=op.kind,
             # Locks and workers see the folders the path checks approved.
-            params=job_paths.submission_values(
-                op,
-                params,
-                allowed=self.allowed,
-                network=self.network,
-                allow_large_download=self.allow_large_download,
-                rerun=rerun_of is not None,
-                default_outdir=self.default_outdir,
-            ),
+            params=params,
             card=card,
             rerun_of=rerun_of,
             approved_download_plan=approved_download_plan,
             batch=batch,
             batch_member=batch is not None,
         )
-        job_paths.require_output_folder(op, job.params, self.default_outdir)
         folders = job_paths.write_folders(op, job.params, self.default_outdir)
         with self._lock:
             self._check_memory_id(job.id)

@@ -246,9 +246,16 @@ With the same bearer token, `GET /v1/system` returns `architecture`,
 (`NVIDIA` if a working local probe finds a device). Unavailable readings
 are `null`. No serial numbers, device names, or hostnames are returned.
 
-`POST /v1/estimate` accepts `{"op": "bam/sort", "params": {…}}` with the same
-typed parameter and path checks, including destructive permission. It does
-not start a job, create output folders, or download anything. The response
+`POST /v1/estimate` accepts `{"op": "bam/sort", "params": {…}}`. It uses
+the same parameter defaults, path and output-folder checks, destructive
+permissions and network ceiling as `POST /v1/ops/{op}`. It does not start a
+job, create output folders, stage working copies, or contact a download
+source. `params` matches the parameters a new job would save, including its
+resolved output folder and network mode. `working_copy_mode` is the server's
+configured policy, not a prediction that a working copy will be used. Allowed-root
+checks cover paths supplied in the request, the effective output folder and
+bound destinations. Host-only defaults, such as a configured analysis FASTA,
+do not become request paths. The response
 includes `ready`, `diagnostics` (`code`, `field`, `severity`, `message`, and
 an optional `repair_op` to open, not execute), `steps`, and separate
 `output_bytes`, `temp_bytes`, peak `memory_bytes`, `download_bytes`, `threads`,
@@ -257,7 +264,11 @@ and `wall_time_class` (`under_hour`, `one_to_four_hours`, `over_four_hours`).
 `estimated_bytes`, `available_bytes`, and byte counts in `components`. A
 partial row can have components but no total. `unknown` names the dimensions
 that are not estimated, and `uncertainty` explains assumptions and omissions.
-Unavailable numbers are `null`; zero means no modeled demand.
+Unavailable numbers are `null`; zero means no modeled demand. `download_bytes`
+sizes identified public prerequisites and supported catalog installs using
+local catalog pins or cached transfer sizes. A missing size makes the total
+`null`. The figure describes one attempt and does not subtract partial
+downloads or grant network permission.
 
 Preflight reuses the CLI's read-only size, RAM and duration models. For
 alignment conversion and variant calling it uses input size and available
@@ -286,10 +297,14 @@ Lineage and microarray preflight also report missing local Haplogrep trees,
 Yleaf data, and the GRCh38-to-GRCh37 chain for kit exports. These are local
 availability checks, not verification of the full asset content. An ordinary
 BAM does not need a FASTA for sampled coverage or Y haplogroup prediction.
+Estimate and submission use the same bounded Y-lineage sex check. If it
+finds evidence of no Y chromosome, the estimate includes a blocking
+diagnostic and submission refuses the request unless you set `force`.
+The worker can still find evidence the bounded check missed.
 
-The loopback analysis-batch endpoint admits all supplied members before
-dispatch. Submitted jobs remain in the server queue if the client reloads or
-disconnects. On `public_data_missing`, the server cancels only still-queued
+The loopback analysis-batch endpoint checks every member before saving
+any job. After admission, jobs remain in the server queue if the client
+reloads or disconnects. On `public_data_missing`, the server cancels only still-queued
 members of the same batch, including the diagnostic reason in their saved
 records. A running member isn't interrupted. Normal server shutdown still
 interrupts work as it does for other jobs.

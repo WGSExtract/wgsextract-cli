@@ -18,11 +18,13 @@ import pytest
 from smoke_utils import run_cli
 
 from tests.http_server import RangeServer, serving
+from tests.server_helpers import _serve
 from tests.test_vcf_annotations import REVEL_HEADER, _query, _tsv
 from wgsextract_cli import api
 from wgsextract_cli.commands.ref.needs import check_command
 from wgsextract_cli.core import gtex_data, gtex_matches, read_scope, resource_releases
 from wgsextract_cli.core.config import settings
+from wgsextract_cli.core.ref_library.remote_sizes import CACHE_FILE
 from wgsextract_cli.core.utils import popen, run_command
 
 
@@ -284,6 +286,35 @@ def test_1662_ref_gtex_needs_explicit_download(
     status = api.ref.status(api.RefStatusParams(network="off"))
     assert status.details["gtex"]["installed"]
     assert not server.requests
+
+
+def test_2128_gtex_estimate_only_sizes_a_missing_track(tmp_path, gtex_bundle):
+    source, name = gtex_bundle
+    size = len(source.files[name])
+    (tmp_path / CACHE_FILE).write_text(
+        json.dumps({source.url_for(name): {"bytes": size, "fetched_at": 1}}),
+        encoding="utf-8",
+    )
+    request = {
+        "op": "ref/gtex",
+        "params": {"ref": str(tmp_path), "download": True},
+    }
+    with _serve(tmp_path, [tmp_path]) as client:
+        status, missing = client.request("POST", "/estimate", request)
+        assert status == 200 and missing["download_bytes"] == size
+        assert not source.requests
+
+        api.ref.gtex(api.RefGtexParams(ref=tmp_path, download=True))
+        source.requests.clear()
+        status, installed = client.request("POST", "/estimate", request)
+        assert status == 200 and installed["download_bytes"] == 0
+
+        gtex_data.receipt_path(gtex_data.path(str(tmp_path))).write_text(
+            "broken", encoding="utf-8"
+        )
+        status, uncertain = client.request("POST", "/estimate", request)
+        assert status == 200 and uncertain["download_bytes"] is None
+        assert not source.requests
 
 
 def test_2002_gtex_install_reuses_a_partial_from_the_same_source(tmp_path, gtex_bundle):

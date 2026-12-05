@@ -51,7 +51,7 @@ from .listener import (
     local_hosts,
     parse_listener,
 )
-from .operations import PathGuard, RequestError, find, operations, params_from_json
+from .operations import PathGuard, RequestError, find, operations
 from .queries import QUERIES
 from .transport import Health, Index, Operations
 from .transport import Job as JobView
@@ -407,7 +407,7 @@ class Handler(LimitedHandler):
             preflight.estimate(
                 body,
                 self.server.guard,
-                default_outdir=self.server.manager.default_outdir,
+                self.server.manager,
                 variant_verdicts=self.server.library_registry.variant_verdicts,
             ),
         )
@@ -421,13 +421,13 @@ class Handler(LimitedHandler):
             self.server.manager.check_job_id(job_id)
         op = find(match["op"])
         wait = _wait(query)
-        params = params_from_json(op, decode_body(raw, self.headers))
-        params = self.server.guard.check(params)
+        params = decode_body(raw, self.headers)
         card = _flag(query, "card") if "card" in query else None
         with self.server.wait_slot(needed=bool(wait)):
             job = self.server.manager.submit(
                 op,
-                op.request_values(params),
+                params,
+                guard=self.server.guard,
                 card=card,
                 job_id=job_id,
             )
