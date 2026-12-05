@@ -484,6 +484,43 @@ def test_1998_estimate_and_job_admission_use_the_same_params(
 
 
 @needs_htslib
+@pytest.mark.parametrize("op", ["info/coverage-sample", "bam/to-cram", "vcf/snp"])
+def test_2128_configured_reference_outside_allowed_roots_does_not_block_jobs(
+    tmp_path: Path, op: str
+) -> None:
+    allowed = tmp_path / "allowed"
+    allowed.mkdir()
+    ref = write_fasta(tmp_path / "configured.fa", {"chr1": "A" * 1000})
+    bam = allowed / "sample.bam"
+    sam_to_bam(
+        [
+            "@HD\tVN:1.6\tSO:coordinate",
+            "@SQ\tSN:chr1\tLN:1000",
+            "read\t0\tchr1\t1\t60\t4M\t*\t0\t0\tAAAA\tIIII",
+        ],
+        bam,
+    )
+    run_command(["samtools", "index", bam])
+    with get_config_path().open("a", encoding="utf-8") as config:
+        config.write(f"\nreference_fasta = {json.dumps(str(ref))}\n")
+    reload_settings()
+    params = {"input": str(bam)}
+    with _serve(tmp_path, [allowed]) as client:
+        assert (
+            client.request("POST", "/estimate", {"op": op, "params": params})[0] == 200
+        )
+        outside = {**params, "ref": str(ref)}
+        for route, body in (
+            ("/estimate", {"op": op, "params": outside}),
+            (f"/ops/{op}", outside),
+        ):
+            status, refused = client.request("POST", route, body)
+            assert (status, refused["error"]["code"]) == (403, "path_not_allowed")
+        status, job = client.request("POST", f"/ops/{op}", params)
+        assert status == 202, job
+
+
+@needs_htslib
 def test_1998_tool_estimates_cover_modeled_resources_without_jobs(
     tmp_path: Path,
 ) -> None:

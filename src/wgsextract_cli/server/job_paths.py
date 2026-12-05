@@ -38,12 +38,17 @@ class Submission:
     outdir: str
     diagnostic: Diagnostic | None
 
+    def require_admissible(self) -> None:
+        if (issue := self.diagnostic) and issue["severity"] == "error":
+            raise RequestError(400, issue["code"], issue["message"])
+
 
 def prepare_submission(
     op: Operation,
     raw: object,
     guard: PathGuard | None,
     *,
+    allowed: list[str] | None,
     network: str | None,
     allow_large_download: bool,
     rerun: bool,
@@ -57,11 +62,12 @@ def prepare_submission(
     if default_outdir and "outdir" in values and not values["outdir"]:
         values["outdir"] = default_outdir
     filled = with_config_defaults(params_from_json(op, values))
-    if guard is not None:
-        guard.check_request(_public_params(op, filled))
+    # Keep host defaults for execution without turning them into requested paths.
     values = op.request_values(filled)
-    if op.kind != "query":
-        values.update(bind_destination(filled))
+    if guard is not None:
+        guard.check_request(params_from_json(op, values))
+    bound = bind_destination(filled) if op.kind != "query" else {}
+    values.update(bound)
     ceiling = network or network_mode()
     values["network"] = max(
         ceiling, values.get("network") or ceiling, key=NETWORK_MODES.index
@@ -69,9 +75,12 @@ def prepare_submission(
     if allow_large_download and not (rerun and is_download(op.name, values)):
         values["allow_large_download"] = True
     values = expand_paths(op, values)
-    effective = with_config_defaults(params_from_json(op, values))
+    checked = params_from_json(op, values)
     if guard is not None:
-        guard.check_effective_locations(_public_params(op, effective))
+        guard.check_effective_locations(checked)
+    elif bound and allowed is not None:
+        PathGuard(allowed).check_effective_locations(checked)
+    effective = with_config_defaults(checked)
     require_output_folder(op, values, default_outdir)
     try:
         if guard is None:
@@ -86,13 +95,6 @@ def prepare_submission(
         effective,
         output_folder(op, values, default_outdir),
         sex_diagnostic(effective, guard) if guard is not None else None,
-    )
-
-
-def _public_params(op: Operation, params: Params) -> Params:
-    values = params.to_dict()
-    return params_from_json(
-        op, {field.name: values[field.name] for field in op.fields()}
     )
 
 

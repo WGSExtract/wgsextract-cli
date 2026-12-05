@@ -1,5 +1,7 @@
 """Use local catalog data to size operations and prerequisite transfers."""
 
+import stat
+from functools import cache
 from pathlib import Path
 
 from wgsextract_cli.api._params import Params
@@ -37,10 +39,14 @@ def estimate_downloads(
         prerequisites = prerequisites | assets
     elif not prerequisites:
         return None
-    sizes = catalog_sizes(root, guard)
+
+    @cache
+    def sizes(root: str | Path) -> dict[str, int]:
+        return catalog_sizes(root, guard)
+
     total = 0
     for asset in prerequisites:
-        size = transfer_bytes(asset.urls, sizes)
+        size = transfer_bytes(asset.urls, sizes(asset.cache_root or root))
         if size is None:
             return None
         total += size
@@ -67,7 +73,26 @@ def _installer_assets(
             if params.force or not path.is_file()
         }
     if isinstance(params, RefGtexParams):
-        release = pinned_resource(gtex_data.resource(params.pairs), gtex_data.BUILD)
-        return {Asset(params.COMMAND, (release["upstream_url"],))}
+        return _gtex_assets(params, str(root))
     urls = annotation_resources.annotation_download_urls(params.COMMAND, str(root))
     return {Asset(url, (url,)) for url in urls} if urls is not None else None
+
+
+def _gtex_assets(params: RefGtexParams, root: str) -> set[Asset] | None:
+    table = gtex_data.path(root, params.pairs)
+    gtex_data.require_allowed(table)
+    try:
+        db = table.stat()
+        receipt = gtex_data.receipt_path(table).stat()
+    except FileNotFoundError:
+        release = pinned_resource(gtex_data.resource(params.pairs), gtex_data.BUILD)
+        return {Asset(params.COMMAND, (release["upstream_url"],))}
+    # Inspect the receipt and schema without hashing the installed database.
+    if (
+        stat.S_ISREG(db.st_mode)
+        and stat.S_ISREG(receipt.st_mode)
+        and receipt.st_size <= 16 << 10
+        and gtex_data.installed(table, pairs=params.pairs)
+    ):
+        return set()
+    return None

@@ -252,7 +252,10 @@ permissions and network ceiling as `POST /v1/ops/{op}`. It does not start a
 job, create output folders, stage working copies, or contact a download
 source. `params` matches the parameters a new job would save, including its
 resolved output folder and network mode. `working_copy_mode` is the server's
-configured policy, not a prediction that a working copy will be used. The response
+configured policy, not a prediction that a working copy will be used. Allowed-root
+checks cover paths supplied in the request, the effective output folder and
+bound destinations. Host-only defaults, such as a configured analysis FASTA,
+do not become request paths. The response
 includes `ready`, `diagnostics` (`code`, `field`, `severity`, `message`, and
 an optional `repair_op` to open, not execute), `steps`, and separate
 `output_bytes`, `temp_bytes`, peak `memory_bytes`, `download_bytes`, `threads`,
@@ -299,9 +302,9 @@ finds evidence of no Y chromosome, the estimate includes a blocking
 diagnostic and submission refuses the request unless you set `force`.
 The worker can still find evidence the bounded check missed.
 
-The loopback analysis-batch endpoint admits all supplied members before
-dispatch. Submitted jobs remain in the server queue if the client reloads or
-disconnects. On `public_data_missing`, the server cancels only still-queued
+The loopback analysis-batch endpoint checks every member before saving
+any job. After admission, jobs remain in the server queue if the client
+reloads or disconnects. On `public_data_missing`, the server cancels only still-queued
 members of the same batch, including the diagnostic reason in their saved
 records. A running member isn't interrupted. Normal server shutdown still
 interrupts work as it does for other jobs.

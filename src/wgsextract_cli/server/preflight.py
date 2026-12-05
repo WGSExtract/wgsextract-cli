@@ -145,7 +145,7 @@ def estimate(
         value = getattr(params, field.name)
         paths = value if isinstance(value, tuple) else (value,)
         for path in paths:
-            if not isinstance(path, Path):
+            if not isinstance(path, Path) or not guard.allows(path):
                 continue
             try:
                 mode = path.stat().st_mode

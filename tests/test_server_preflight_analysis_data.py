@@ -95,6 +95,22 @@ def test_2110_preflight_identifies_missing_batch_assets_without_installing_them(
         )
         assert body["params"]["network"] == "off"
         assert list(library.iterdir()) == [library / CACHE_FILE]
+
+        selected = tmp_path / "other-reference"
+        selected.mkdir()
+        (selected / CACHE_FILE).write_text(
+            json.dumps({source: {"bytes": 14520, "fetched_at": time.time()}}),
+            encoding="utf-8",
+        )
+        status, body = client.request(
+            "POST",
+            "/estimate",
+            {
+                "op": "lineage/mt-haplogroup",
+                "params": {"input": str(calls), "ref": str(selected)},
+            },
+        )
+        assert status == 200 and body["download_bytes"] == 14520
         assert client.request("GET", "/jobs")[1]["jobs"] == []
 
 

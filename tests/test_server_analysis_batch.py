@@ -5,8 +5,9 @@ import sys
 from pathlib import Path
 from uuid import uuid4
 
-from tests.htslib_helpers import needs_htslib, sam_to_bam
+from tests.htslib_helpers import needs_htslib, needs_tools, sam_to_bam
 from tests.server_helpers import Client, _serve
+from tests.sex_fixtures import distributed_alignment
 from wgsextract_cli.core.config import get_config_path, scoped_config
 from wgsextract_cli.core.utils import run_command
 from wgsextract_cli.server.job_history import JobHistoryPolicy
@@ -114,6 +115,30 @@ def test_2110_analysis_batch_validates_all_input_paths_before_admission(
         )
         assert status == 403 and error["error"]["code"] == "path_not_allowed"
         assert client.request("GET", "/jobs")[1]["jobs"] == []
+
+
+@needs_tools("samtools")
+def test_2128_blocked_y_batch_leaves_no_receipts_and_can_retry(
+    tmp_path: Path,
+) -> None:
+    eligible = distributed_alignment(tmp_path / "eligible.bam", x_depth=4, y_depth=4)
+    blocked = distributed_alignment(tmp_path / "blocked.bam", x_depth=4, y_depth=0)
+    first, second = str(uuid4()), str(uuid4())
+    blocked_params: dict[str, object] = {"input": str(blocked)}
+    members = [
+        {"id": first, "params": {"input": str(eligible)}},
+        {"id": second, "params": blocked_params},
+    ]
+    request = {"op": "lineage/y-haplogroup", "jobs": members}
+    with _serve(tmp_path, [tmp_path]) as client:
+        status, refused = client.request("POST", "/jobs/analysis-batch", request)
+        assert (status, refused["error"]["code"]) == (400, "no_y_chromosome")
+        assert client.request("GET", "/jobs")[1]["jobs"] == []
+        assert client.request("GET", f"/jobs/{first}")[0] == 404
+
+        blocked_params["force"] = True
+        status, admitted = client.request("POST", "/jobs/analysis-batch", request)
+        assert status == 202 and admitted["ids"] == [first, second]
 
 
 @needs_htslib

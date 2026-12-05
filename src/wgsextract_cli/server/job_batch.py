@@ -7,10 +7,11 @@ from typing import TYPE_CHECKING, Any
 
 from .http_request import read_json_body
 from .job_queue import AnalysisBatch
-from .operations import RequestError, find, params_from_json
+from .operations import RequestError, find
 
 if TYPE_CHECKING:
     from .http_api import Handler
+    from .job_paths import Submission
 
 PATH = "/v1/jobs/analysis-batch"
 OPERATIONS = ("lineage/mt-haplogroup", "lineage/y-haplogroup", "microarray")
@@ -39,28 +40,28 @@ def submit(handler: Handler, match: re.Match[str], query: dict[str, list[str]]) 
         raise _usage()
     op = find(name)
     manager = server.manager
-    parameters: dict[str, dict[str, Any]] = {}
+    submissions: dict[str, Submission] = {}
     for entry in requested:
         if not isinstance(entry, dict) or set(entry) != {"id", "params"}:
             raise _usage()
         job_id, params = entry["id"], entry["params"]
         if (
             not isinstance(job_id, str)
-            or job_id in parameters
+            or job_id in submissions
             or not isinstance(params, dict)
         ):
             raise _usage()
         manager.check_job_id(job_id)
         offline = {**params, "network": "off", "download": False}
-        parameters[job_id] = op.request_values(
-            server.guard.check(params_from_json(op, offline))
-        )
+        submission = manager.prepare_submission(op, offline, server.guard)
+        submission.require_admissible()
+        submissions[job_id] = submission
 
     batch = AnalysisBatch()
     admitted = []
     try:
-        for job_id, params in parameters.items():
-            manager.submit(op, params, job_id=job_id, batch=batch)
+        for job_id, submission in submissions.items():
+            manager.submit_prepared(op, submission, job_id=job_id, batch=batch)
             admitted.append(job_id)
     except Exception:
         for job_id in admitted:

@@ -291,15 +291,31 @@ class JobManager:
         approved_download_plan: str | None = None,
         batch: AnalysisBatch | None = None,
     ) -> JobSnapshot:
-        scope = guard
-        if scope is None and self.allowed is not None:
-            # Internal callers have already authorized the operation.
-            scope = PathGuard(self.allowed, allow_destructive=True)
         submission = self.prepare_submission(
-            op, params, scope, rerun=rerun_of is not None
+            op, params, guard, rerun=rerun_of is not None
         )
-        if (issue := submission.diagnostic) and issue["severity"] == "error":
-            raise RequestError(400, issue["code"], issue["message"])
+        return self.submit_prepared(
+            op,
+            submission,
+            card=card,
+            job_id=job_id,
+            rerun_of=rerun_of,
+            approved_download_plan=approved_download_plan,
+            batch=batch,
+        )
+
+    def submit_prepared(
+        self,
+        op: Operation,
+        submission: job_paths.Submission,
+        *,
+        card: bool | None = None,
+        job_id: str | None = None,
+        rerun_of: str | None = None,
+        approved_download_plan: str | None = None,
+        batch: AnalysisBatch | None = None,
+    ) -> JobSnapshot:
+        submission.require_admissible()
         try:
             workspace = hold_workspace()
         except WGSExtractError as error:
@@ -328,6 +344,7 @@ class JobManager:
             op,
             raw,
             guard,
+            allowed=self.allowed,
             network=self.network,
             allow_large_download=self.allow_large_download,
             rerun=rerun,
