@@ -28,6 +28,7 @@ export interface SavedOutput {
   size_bytes?: number;
   label?: string;
   format?: string;
+  viewable?: boolean;
   state?: "available" | "missing" | "changed" | "denied" | "not_saved";
 }
 

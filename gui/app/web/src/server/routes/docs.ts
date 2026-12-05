@@ -9,6 +9,12 @@ import { readBody } from "./json.js";
 
 export function docsRoutes(context: RequestHandlerContext): PostRoutes {
     return {
+        "/api/next/docs/link": async (request, response) => {
+            const { url: href } = await readBody(request, context);
+            const url = diagnosticDocUrl(href) ?? learnDocUrl(href);
+            if (!url) throw new HttpError(400, "Invalid documentation URL.");
+            json(response, { href: url.href });
+        },
         "/api/docs/open": async (request, response) => {
             requireViewerLoopback(request);
             const { url: href } = await readBody(request, context);

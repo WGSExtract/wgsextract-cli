@@ -677,6 +677,7 @@
 "next.access.viewer.local" = "Lesen und Anrufe bleiben auf diesem Computer."  # i18n-source-hash:416d4d20
 "next.access.viewer.locus" = "Position des Betrachters"  # i18n-source-hash:a066d4e3
 "next.access.viewer.noTracks" = "Keine BAM-, CRAM- oder VCF-Dateien sind in Ihrer Bibliothek verfügbar."  # i18n-source-hash:77f5c53a
+"next.access.viewer.onDesktop" = "Öffne den Genom-Viewer auf dem Computer, auf dem die App läuft, oder lade Dateien aus der Bibliothek oder einem Auftragsergebnis herunter."  # i18n-source-hash:0568c1f9
 "next.access.viewer.person" = "Person"  # i18n-ignore
 "next.access.viewer.presets" = "Springen Sie auf"  # i18n-source-hash:cfd6869b
 "next.access.viewer.problems.headerToolMissing" = "Das lokale Tool konnte den Header dieser Datei nicht lesen. Überprüfen Sie die Datei und die installierten Tools."  # i18n-source-hash:31e4dda6
@@ -1837,11 +1838,16 @@
 "next.data.run.vcf-to-fasta.action" = "Konsens schaffen"  # i18n-source-hash:25f8e41f
 "next.data.run.vcf-to-fasta.lesson" = "Ein Konsensus kombiniert die Referenz mit Allelen. Wählen Sie, wie Sie Websites ohne nutzbare Aufrufe darstellen."  # i18n-source-hash:97bbbcbf
 "next.data.run.vcf-to-fasta.output" = "Konsens FASTA"  # i18n-source-hash:e64f67d4
+"next.files.actionFailed" = "Die Datei konnte nicht geöffnet oder heruntergeladen werden. Versuche es erneut."  # i18n-source-hash:2ec0487a
 "next.files.caller" = "Variant-Caller: %{caller}"  # i18n-source-hash:a03cd4b0
+"next.files.download" = "Herunterladen"  # i18n-source-hash:a479c9c3
 "next.files.estimateProportions" = "Anteile schätzen"  # i18n-source-hash:e6689f67
+"next.files.namedAction" = "%{action} – %{name}"  # i18n-source-hash:64493037
 "next.files.needsFix" = "Korrektur nötig"  # i18n-source-hash:916c40c7
+"next.files.open" = "Öffnen"  # i18n-source-hash:cf9b7706
 "next.files.paired" = "R1/R2-Paar"  # i18n-source-hash:2937cd57
 "next.files.useForAncestry" = "Für die Herkunftsanalyse verwenden"  # i18n-source-hash:4a34a3f1
+"next.files.view" = "Ansehen"  # i18n-source-hash:69bd4ef9
 "next.files.viewCompressedCopy" = "Komprimierte Kopie ansehen"  # i18n-source-hash:c217abfa
 "next.gene.unavailable" = "Die lokale Genansicht ist nicht verfügbar."  # i18n-source-hash:94d774f9
 "next.guided.ancestry.confidence" = "Gemeldetes Vertrauen: %{confidence}"  # i18n-source-hash:1d048723
@@ -3486,6 +3492,7 @@
 "next.settings.outputHelp" = "Standardmäßig werden die Ergebnisse in wgse/neben der Laboreingabe angezeigt oder deren wgse/Ordner wiederverwendet."  # i18n-source-hash:50a6e614
 "next.settings.pickError" = "Die Ordnerauswahl konnte nicht geöffnet werden. Öffnen Sie die Einstellungen in der Desktop-App und versuchen Sie es erneut."  # i18n-source-hash:9f061d94
 "next.settings.previewReport" = "Preview-Bericht"  # i18n-source-hash:2632041f
+"next.settings.problemReportOnDesktop" = "Erstelle den Problembericht auf dem Computer, auf dem die App läuft."  # i18n-source-hash:fa0ed523
 "next.settings.publicDownloads" = "Öffentliche Referenzdaten und Beispielgenome werden nur heruntergeladen, wenn Sie fragen."  # i18n-source-hash:e5c9dc31
 "next.settings.readToolLicense" = "Lesen Sie die vollständige Lizenz in Ihrem Browser:"  # i18n-source-hash:cb2069c0
 "next.settings.reference" = "Wenn eine Datei ein Referenzgenom benötigt, sehen Sie die Quelle und die bekannte Größe vor dem Herunterladen. Nichts wird durch das Öffnen der Einrichtung heruntergeladen."  # i18n-source-hash:41be3eab
@@ -3515,6 +3522,7 @@
 "next.settings.save" = "Speichereinstellungen"  # i18n-source-hash:913aba9f
 "next.settings.saveError" = "Ich konnte keine Einstellungen speichern. Lade die Seite neu und versuche es erneut."  # i18n-source-hash:06dbaf75
 "next.settings.saved" = "Einstellungen gespeichert."  # i18n-source-hash:f133b292
+"next.settings.serverFolderPath" = "Ordnerpfad auf dem Computer, auf dem die App läuft"  # i18n-source-hash:5c3e21b1
 "next.settings.settingsSub" = "Die App und CLI teilen Ihre Einstellungsdatei."  # i18n-source-hash:b17aa408
 "next.settings.setup" = "Willkommen bei WGS Extract"  # i18n-source-hash:4175dfb3
 "next.settings.setupLink" = "Einrichtung öffnen"  # i18n-source-hash:0ba87465
@@ -3760,6 +3768,7 @@
 "next.shell.references" = "Referenzdaten"  # i18n-source-hash:1891b677
 "next.shell.refreshLibrary" = "Refresh Bibliothek"  # i18n-source-hash:564fe5e2
 "next.shell.relationship" = "Verhältnis (fakultativ)"  # i18n-source-hash:41c95ba6
+"next.shell.remote" = "Mit der App verbunden"  # i18n-source-hash:8160df6a
 "next.shell.removePerson" = "Entfernte Person"  # i18n-source-hash:2ea46758
 "next.shell.removePersonFlow" = "Aus der Bibliothek entfernen..."  # i18n-source-hash:822c4115
 "next.shell.removePersonHelp" = "%{name} wird nicht mehr in Personen erscheinen. Ihre Dateien werden nicht zugewiesen. Genom-Dateien und Ergebnisse werden nicht gelöscht."  # i18n-source-hash:77836a15

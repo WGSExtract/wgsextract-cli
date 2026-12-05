@@ -64,6 +64,7 @@
   import * as toolSettingsRoutes from "./settings/dependency-route.ts";
   import { useUpdates } from "./settings/updates.svelte.ts";
   import { desktop, desktopToken, type DesktopSettings, type Theme } from "./settings/api.ts";
+  import { setDesktopLocation, startDesktopReads } from "./desktop-location.ts";
   import { settingsText } from "./settings/strings.ts";
   import { setSetupLabels } from "./settings/setup-labels.ts";
   import "./settings/utility.css";
@@ -101,6 +102,8 @@
   let progress: Record<string, JobUpdate> = $state({});
   let loadState: "loading" | "error" | "unavailable" | "ready" = $state("loading");
   let desktopSettings = $state<DesktopSettings>();
+  const remote = $derived(desktopSettings?.remote === true);
+  setDesktopLocation({ remote: () => remote, installed });
   let desktopError = $state(false);
   useLanguage(installed, () => void loadDesktop());
   const updates = useUpdates(installed, () => desktopSettings?.network);
@@ -138,8 +141,8 @@
   const settings = $derived(route === "setup" || /^settings(?:\/(?:network|tools))?$/.test(route));
   const bareSetup = $derived(!viewerEntry && route === "setup");
   const serverFailed = $derived.by(() => installed && (loadState === "error" || loadState === "unavailable"));
-  const canEdit = $derived.by(() => libraryEdits && loadState === "ready" && Boolean(version));
-  const adding = $derived(libraryEdits && (route === "add" || route.startsWith("add/")));
+  const canEdit = $derived.by(() => !remote && libraryEdits && loadState === "ready" && Boolean(version));
+  const adding = $derived(!remote && libraryEdits && (route === "add" || route.startsWith("add/")));
   const initialPerson = $derived(people.find((person) => route === `add/${encodeURIComponent(person.id)}`)?.id);
   const assignFile = $derived(unassigned.find((file) => route === `add/file/${encodeURIComponent(file.id)}`));
   const initialFiles = $derived(assignmentFiles(unassigned, assignFile));
@@ -341,7 +344,7 @@
   }
 
   const openViewer: OpenViewer = (entry, opener) => {
-    if (!installed || viewerEntry) return;
+    if (!installed || remote || viewerEntry) return;
     viewerScroll = main.scrollTop;
     viewerOpener = opener;
     viewerEntry = entry;
@@ -479,7 +482,7 @@
     const startedAt = Date.now();
     if (showLoading) loadState = "loading";
     try {
-      const library = await readLibrary(scope.signal, libraryEdits);
+      const library = await readLibrary(scope.signal, libraryEdits && !remote, remote);
       if (requestId !== loadId) return;
       if (!library) {
         loadState = "unavailable";
@@ -580,7 +583,7 @@
   }
 
   async function refreshDisks() {
-    if (route !== "library" || loadState !== "ready" || document.hidden) return;
+    if (remote || route !== "library" || loadState !== "ready" || document.hidden) return;
     try {
       disks = await readDisks(AbortSignal.any([scope.signal, AbortSignal.timeout(3_000)]));
       disksStale = false;
@@ -623,10 +626,7 @@
     const aboutEvent = "wgsextract-gui-show-about";
     window.addEventListener(aboutEvent, showAbout);
     // The Library starts the CLI. Passive Jobs snapshots must not race that startup.
-    void load().finally(() => {
-      if (!scope.signal.aborted) jobs.start();
-    });
-    if (!demo) void loadDesktop(true);
+    void startDesktopReads(demo ? undefined : () => loadDesktop(true), load, () => jobs.start(), scope.signal);
     const diskTimer = setInterval(() => void refreshDisks(), 5_000);
     return () => {
       clearInterval(diskTimer);
@@ -705,7 +705,7 @@
       {unassigned}
       canAdd={canEdit}
       ready={loadState === "ready" && !jobs.disconnected}
-      computerLabel={demo && !__WGSE_REAL_PREVIEW__ ? text.preview : text.local}
+      computerLabel={remote ? text.remote : demo && !__WGSE_REAL_PREVIEW__ ? text.preview : text.local}
       onClose={viewerEntry ? returnFromViewer : undefined}
       bind:closeButton={viewerBack}
       bind:parentLink
@@ -756,7 +756,7 @@
             workingCopyLabels={desktopSettings?.workingCopyLabels}
             onConversionChanged={refreshAfterConversion}
             onNewExport={prepareNewExport}
-            openViewer={installed ? openViewer : undefined}
+            openViewer={installed && !remote ? openViewer : undefined}
           />
         {/key}
       {:else if statesRoute}
@@ -769,7 +769,7 @@
           {jobsApi}
           library={loadState === "ready" ? { people, unassigned, unlisted, version } : undefined}
           onSubmitted={watchLibraryJob}
-          openViewer={installed ? openViewer : undefined}
+          openViewer={installed && !remote ? openViewer : undefined}
           batch={callerBatch}
           confirmBatch={batchReview.open}
         />
@@ -817,7 +817,7 @@
           {/key}
         {/if}
       {:else if access}
-        <DesktopAccess page={access} {people} {unassigned} open={installed ? openViewer : undefined} />
+        <DesktopAccess page={access} {people} {unassigned} open={installed && !remote ? openViewer : undefined} />
       {:else if learn && learnModule}
         {#await learnModule}
           <p role="status">{learnText.loading}</p>
@@ -930,7 +930,7 @@
               {installed}
               {historyRevision}
               {quickFix}
-              openViewer={installed ? openViewer : undefined}
+              openViewer={installed && !remote ? openViewer : undefined}
             />
           {:else}
             <LibraryPage
@@ -951,7 +951,7 @@
               canAdd={canEdit}
               {quickFix}
               {batch}
-              openViewer={installed ? openViewer : undefined}
+              openViewer={installed && !remote ? openViewer : undefined}
               confirmAnalysis={installed && canEdit ? batchReview.open : undefined}
               outputRoot={desktopSettings &&
                 resolveWorkspaceDisplayPath(desktopSettings.values?.output_directory || "", {

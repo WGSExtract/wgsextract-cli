@@ -102,10 +102,9 @@ async function json<T>(response: Response): Promise<T> {
   return desktopJson<T>(response);
 }
 
-export async function readLibrary(signal: AbortSignal, includeUnlisted = false) {
-  const libraryResponse = await desktopFetch(includeUnlisted ? "/v1/library?include_unlisted=1" : "/v1/library", {
-    signal,
-  });
+export async function readLibrary(signal: AbortSignal, includeUnlisted = false, remote = false) {
+  const endpoint = remote ? "/api/next/library" : includeUnlisted ? "/v1/library?include_unlisted=1" : "/v1/library";
+  const libraryResponse = await desktopFetch(endpoint, { signal });
   if (libraryResponse.status === 404) {
     await libraryResponse.body?.cancel();
     return null;
@@ -118,7 +117,7 @@ export async function readLibrary(signal: AbortSignal, includeUnlisted = false) 
     unassigned: library.unassigned.map(displayFile),
     unlisted: (library.unlisted ?? []).map(displayFile),
     version: library.version,
-    disks: await readDisks(signal, true),
+    disks: remote ? [] : await readDisks(signal, true),
   } satisfies Library & { disks: Disk[] };
 }
 

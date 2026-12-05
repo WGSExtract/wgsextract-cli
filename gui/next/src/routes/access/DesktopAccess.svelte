@@ -1,5 +1,7 @@
 <script lang="ts">
   import { ScanLine, Smartphone } from "@lucide/svelte";
+  import { desktopLocation } from "../../desktop-location.ts";
+  import { message } from "../../locale.ts";
   import type { GenomeFile, Person } from "../../library.ts";
   import { accessText, type DesktopAccessPage } from "./text.ts";
   import { libraryViewerEntry, viewerFormat, type OpenViewer } from "./viewer.ts";
@@ -17,6 +19,7 @@
     open?: OpenViewer;
   } = $props();
   const { viewer, phone } = accessText;
+  const { remote } = desktopLocation();
   const tracks = $derived(
     [
       ...people.flatMap((person) => person.files.map((file) => ({ file, person: person.name }))),
@@ -33,7 +36,7 @@
         <p>{viewer.intro}</p>
       </div>
     </header>
-    <p>{open ? viewer.data : viewer.demo}</p>
+    <p>{open ? viewer.data : remote() ? message("next.access.viewer.onDesktop") : viewer.demo}</p>
     {#if open}
       <ManualViewer {open} />
       <section aria-labelledby="viewer-tracks">

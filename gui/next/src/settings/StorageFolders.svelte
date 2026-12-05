@@ -127,8 +127,10 @@
       <div class="utility-field">
         <span>{t.bundle}<small>{t.bundleHelp}</small></span>
         <div class="workspace-action">
-          <button type="button" class="utility-button" disabled={opening} onclick={openBundle}>{t.openBundle}</button>
-          {#if openError}<p role="alert">{t.openBundleError}</p>{/if}
+          {#if !settings.remote}
+            <button type="button" class="utility-button" disabled={opening} onclick={openBundle}>{t.openBundle}</button>
+            {#if openError}<p role="alert">{t.openBundleError}</p>{/if}
+          {/if}
         </div>
       </div>
       {#each workFolders as setting (setting)}

@@ -6,7 +6,7 @@ import { checkFile, localAbsolute, type FileRecord } from "./next-job-results.js
 
 export const artifactRoute = /^\/v1\/jobs\/([A-Za-z0-9-]+)\/(variants|report)$/;
 
-async function read<T>(address: JobServerAddress, target: string, signal: AbortSignal): Promise<T> {
+export async function readJobServerJSON<T>(address: JobServerAddress, target: string, signal: AbortSignal): Promise<T> {
     const response = await openJobServerResponse(address, "GET", target, {}, undefined, signal)
         .catch(() => { throw new HttpError(502, "Could not read the local job server."); });
     const status = response.statusCode ?? 502;
@@ -25,8 +25,8 @@ async function read<T>(address: JobServerAddress, target: string, signal: AbortS
     catch { throw new HttpError(502, "The local job server returned an invalid response."); }
 }
 
-async function allowedPaths(address: JobServerAddress, signal: AbortSignal) {
-    const { allowed_paths: roots } = await read<{ allowed_paths?: unknown }>(address, "/v1", signal);
+export async function allowedPaths(address: JobServerAddress, signal: AbortSignal) {
+    const { allowed_paths: roots } = await readJobServerJSON<{ allowed_paths?: unknown }>(address, "/v1", signal);
     if (!Array.isArray(roots)) throw new HttpError(502, "The job server did not report its allowed folders.");
     return roots.filter(localAbsolute);
 }
@@ -56,7 +56,7 @@ export async function browsePicker(address: JobServerAddress, query: URLSearchPa
     const rootId = query.get("root") ?? "";
     const relative = query.get("path") ?? "";
     const browseQuery = new URLSearchParams({ root: rootId, path: relative });
-    const listing = await read<{ entries: BrowseEntry[]; truncated: boolean }>(address, `/v1/browse?${browseQuery}`, signal);
+    const listing = await readJobServerJSON<{ entries: BrowseEntry[]; truncated: boolean }>(address, `/v1/browse?${browseQuery}`, signal);
     const roots = new Map((await allowedPaths(address, signal)).map((root) => [
         // Same identifier as the CLI's explicit-root listing (os.fsencode uses UTF-8).
         createHash("sha256").update(root).digest("hex"), root,
@@ -92,7 +92,7 @@ export async function savedArtifact(address: JobServerAddress, url: URL, signal:
     const variants = kind === "variants";
     checkQuery(url.searchParams, variants ? variantFilters : reportFilters);
     const expectedOp = variants ? "vcf/table" : "report";
-    const job = await read<{ id?: string; status?: string; op?: string; result?: { outputs?: FileRecord[] } }>(
+    const job = await readJobServerJSON<{ id?: string; status?: string; op?: string; result?: { outputs?: FileRecord[] } }>(
         address, `/v1/jobs/${id}`, signal,
     );
     if (job.id !== id || job.op !== expectedOp || job.status !== "succeeded") {

@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { desktopLocation } from "../desktop-location.ts";
   import { diskSize } from "../library.ts";
   import {
     candidatePlacement,
@@ -10,6 +11,7 @@
   } from "./api.ts";
   import { storageWarning, type parityText } from "./parity-text.ts";
   import { settingsText as t } from "./strings.ts";
+  const { remote } = desktopLocation();
   let {
     workspace,
     workspaceLabel = workspace,
@@ -116,32 +118,32 @@
       {#if usage}<small>{usage}</small>{/if}
       {#if warning}<small class="storage-warning">{warning}</small>{/if}
     </div>
-    <div class="utility-actions">
-      <button
-        class="utility-button"
-        type="button"
-        disabled={picking || moving || disabled || !!destination || !!notice}
-        onclick={pick}
-      >
-        {label}
-      </button>
-      {#if defaultLabel && returnLabel}
+    {#if !remote()}<div class="utility-actions">
         <button
           class="utility-button"
           type="button"
           disabled={picking || moving || disabled || !!destination || !!notice}
-          onclick={() => {
-            if (!defaultLabel) return;
-            destination = { folder: null, label: defaultLabel };
-            error = "";
-            destinationWarning = undefined;
-            onPending?.(true);
-          }}
+          onclick={pick}
         >
-          {returnLabel}
+          {label}
         </button>
-      {/if}
-    </div>
+        {#if defaultLabel && returnLabel}
+          <button
+            class="utility-button"
+            type="button"
+            disabled={picking || moving || disabled || !!destination || !!notice}
+            onclick={() => {
+              if (!defaultLabel) return;
+              destination = { folder: null, label: defaultLabel };
+              error = "";
+              destinationWarning = undefined;
+              onPending?.(true);
+            }}
+          >
+            {returnLabel}
+          </button>
+        {/if}
+      </div>{/if}
   </div>
   {#if destination}
     <div class="workspace-confirm" role="group" aria-labelledby="workspace-confirm-title">

@@ -27,6 +27,22 @@ data without you typing a command. Haplogroup Analysis and the
 by default. Neither choice turns on persistent CLI auto-downloads or
 authorizes sending sample-derived data.
 
+## Using the New UI from another computer
+
+If you already have browser access to the app on your private network, open
+**Library** or a saved result under **Jobs**. Choose **View** for reports,
+images, PDFs and small text or data files. Choose **Download** for archives,
+compressed genome files and other large or unsupported files. The other
+available actions are in the file's menu. HTML reports open in an isolated
+tab with scripts disabled, so interactive features may not work there.
+
+These actions transfer files directly from the app to your browser and do not
+upload them to an external service. Use a trusted, private connection: someone
+with access to the app may be able to read the files it serves. Native pickers,
+**Open**, and **Show in folder** are available on the computer running the app.
+Where server paths are accepted, enter a path on that computer, not on the
+device you're browsing from. Phone pairing is not available yet.
+
 ## First launch and Network mode
 
 On a fresh install, the app makes no outbound requests before your first

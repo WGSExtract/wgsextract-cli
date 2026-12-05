@@ -42,6 +42,7 @@ export type DesktopSettings = {
   setupLabels?: Record<string, string>;
   appVersion?: string;
   hostName?: string;
+  remote?: boolean;
   ui: "classic" | "next";
   colorTheme?: Theme;
   dismissedJobIDs?: string[];

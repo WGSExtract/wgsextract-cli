@@ -1,17 +1,17 @@
 import { createHash, createHmac } from "node:crypto";
-import { constants } from "node:fs";
+import { constants, type BigIntStats } from "node:fs";
 import { lstat, open, realpath } from "node:fs/promises";
 import path from "node:path";
 import type { IncomingMessage, ServerResponse } from "node:http";
 import { errnoCode, HttpError } from "../errors.js";
 import { json } from "../http.js";
-import { isNumericLoopback } from "../local-job-server-url.js";
-import { hasLoopbackRequestHost } from "../request-guard.js";
+import { isLocalDesktopRequest } from "../request-guard.js";
 import { revealResultPath } from "../result-paths.js";
 import { matchesRecordedMtime, recordedTime } from "../saved-file-mtime.js";
 import { usersWorkspaceFor } from "../users-workspace.js";
 import { currentJobResult } from "./batch-result-current.js";
 import type { RequestHandlerContext } from "./context.js";
+import { inlineType } from "../../../../shared/artifact-type.js";
 
 export type FileRecord = {
     path: string;
@@ -39,13 +39,8 @@ export function nextResultRoute(pathname: string, method: string | undefined) {
     )) return { id, action, receipt };
 }
 
-export function isLocalResultRequest(request: IncomingMessage) {
-    const local = (address?: string) => isNumericLoopback(address?.replace(/^::ffff:/i, "") ?? "");
-    return hasLoopbackRequestHost(request) && local(request.socket.remoteAddress) && local(request.socket.localAddress);
-}
-
 export function assertLocalResultRequest(request: IncomingMessage, message = "Job output actions are only available on this computer.") {
-    if (!isLocalResultRequest(request)) throw new HttpError(403, message);
+    if (!isLocalDesktopRequest(request)) throw new HttpError(403, message);
 }
 
 function inside(root: string, file: string) {
@@ -58,13 +53,13 @@ export function localAbsolute(file: unknown): file is string {
         !/^[/\\]{2}/.test(file) && (process.platform !== "win32" || /^[A-Za-z]:[\\/]/.test(file));
 }
 
-function receiptFor(context: RequestHandlerContext, job: string, output: FileRecord, kind: "output" | "source" = "output") {
+export function receiptFor(context: RequestHandlerContext, job: string, output: FileRecord, kind: "output" | "source" = "output") {
     return createHmac("sha256", context.apiToken)
         .update(JSON.stringify([kind, job, output.path, output.canonical_path, output.exists, output.mtime, output.size_bytes]))
         .digest("base64url");
 }
 
-type FileCheck = { state: "available"; resolved: string; device: bigint; inode: bigint } |
+type FileCheck = { state: "available"; resolved: string; identity: BigIntStats } |
     { state: "denied" | "changed" | "missing" | "not_saved" };
 
 export async function checkFile(output: FileRecord, roots: string[], requireIdentity = false): Promise<FileCheck> {
@@ -74,7 +69,7 @@ export async function checkFile(output: FileRecord, roots: string[], requireIden
     if (!localAbsolute(file) || !localAbsolute(expected) || !roots.some((root) => inside(root, expected))) {
         return { state: "denied" };
     }
-    if (output.exists === false) return { state: "not_saved" };
+    if (output.exists === false || output.artifact?.retained === false) return { state: "not_saved" };
     const savedTime = recordedTime(output.mtime);
     const hasSize = typeof output.size_bytes === "number" && Number.isSafeInteger(output.size_bytes);
     if (requireIdentity && (output.exists !== true || !hasSize || savedTime === undefined)) return { state: "denied" };
@@ -88,7 +83,7 @@ export async function checkFile(output: FileRecord, roots: string[], requireIden
         if ((hasSize && output.size_bytes !== Number(info.size)) || !matchesRecordedMtime(info.mtimeNs, savedTime)) {
             return { state: "changed" };
         }
-        return { state: "available", resolved, device: info.dev, inode: info.ino };
+        return { state: "available", resolved, identity: info };
     } catch (error) {
         return { state: ["ENOENT", "ENOTDIR"].includes(errnoCode(error) ?? "") ? "missing" : "denied" };
     }
@@ -108,7 +103,7 @@ async function relatednessTable(outputs: FileRecord[], role: string, roots: stri
     if (!handle) return;
     try {
         const before = await handle.stat({ bigint: true });
-        if (!before.isFile() || before.dev !== file.device || before.ino !== file.inode ||
+        if (!before.isFile() || before.dev !== file.identity.dev || before.ino !== file.identity.ino ||
             before.size !== BigInt(size) || !matchesRecordedMtime(before.mtimeNs, recordedTime(record.mtime))) return;
         const bytes = Buffer.alloc(size);
         let offset = 0;
@@ -127,7 +122,7 @@ async function relatednessTable(outputs: FileRecord[], role: string, roots: stri
 
 export async function serveNextJobResult(
     route: NonNullable<ReturnType<typeof nextResultRoute>>, response: ServerResponse,
-    context: RequestHandlerContext, read: (suffix: string) => Promise<Response>, signal: AbortSignal,
+    context: RequestHandlerContext, read: (suffix: string) => Promise<Response>, signal: AbortSignal, local: boolean,
 ) {
     const { id, action, receipt } = route;
     const snapshot = await read(`/jobs/${id}${action === "provenance" || action === "current" ? "?full=1" : ""}`);
@@ -151,7 +146,7 @@ export async function serveNextJobResult(
         throw new HttpError(404, "This job has no saved relatedness result.");
     }
     const outputs = job.result.outputs ?? [];
-    const inputs = job.op === "microarray" ? job.result.inputs?.filter(({ role }) => role === "input") ?? [] : [];
+    const inputs = local && job.op === "microarray" ? job.result.inputs?.filter(({ role }) => role === "input") ?? [] : [];
     const input = inputs.length === 1 ? inputs[0] : undefined;
     const target = action === "source" ? input : receipt && outputs.find((output) =>
         localAbsolute(output.path) && receiptFor(context, id, output) === receipt);
@@ -202,11 +197,13 @@ export async function serveNextJobResult(
         if (checked.state === "available") folders.push(path.dirname(checked.resolved));
         files.push({
             receipt: receiptFor(context, id, output), outputIndex, name: path.basename(output.path), state: checked.state,
-            size_bytes: output.size_bytes, role: output.role, kind: output.kind, label: output.label, format: output.metrics?.format,
+            size_bytes: checked.state === "available" ? Number(checked.identity.size) : output.size_bytes,
+            viewable: checked.state === "available" && !!inlineType(output.path, Number(checked.identity.size)),
+            role: output.role, kind: output.kind, label: output.label, format: output.metrics?.format,
         });
     }
     const folder = folders[0];
-    const folderReceipt = folder && folders.length === outputs.length &&
+    const folderReceipt = local && folder && folders.length === outputs.length &&
         folders.every((candidate) => path.relative(folder, candidate) === "")
         ? files[0]?.receipt
         : undefined;

@@ -1,4 +1,6 @@
 <script lang="ts">
+  import { desktopLocation } from "../desktop-location.ts";
+  const { remote } = desktopLocation();
   import { message } from "../locale.ts";
   import { tick } from "svelte";
   import { Folder, FolderOpen, File, ArrowLeft } from "@lucide/svelte";
@@ -130,16 +132,17 @@
   }
 </script>
 
-<button
-  type="button"
-  class="ui-button"
-  {disabled}
-  onclick={open}
-  aria-label={buttonText ?? `${reference ? "Choose" : "Browse for"} ${label}`}
->
-  <FolderOpen size={16} aria-hidden="true" />{buttonText ??
-    (reference ? message("next.ui.tools.pathPicker.choose") : message("next.ui.tools.pathPicker.browse"))}
-</button>
+{#if !remote()}<button
+    type="button"
+    class="ui-button"
+    {disabled}
+    onclick={open}
+    aria-label={buttonText ?? `${reference ? "Choose" : "Browse for"} ${label}`}
+  >
+    <FolderOpen size={16} aria-hidden="true" />{buttonText ??
+      (reference ? message("next.ui.tools.pathPicker.choose") : message("next.ui.tools.pathPicker.browse"))}
+  </button>
+{/if}
 <dialog
   bind:this={dialog}
   onclose={dismiss}
