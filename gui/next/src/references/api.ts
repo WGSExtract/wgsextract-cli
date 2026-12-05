@@ -1,0 +1,170 @@
+import { readDownloadConsent } from "../jobs/consent.ts";
+import { desktopToken } from "../settings/api.ts";
+
+export type CatalogGenome = {
+  code: string;
+  file: string;
+  build?: string;
+  tag?: string;
+  source?: string;
+  sn_count?: number | null;
+  url?: string | null;
+  description?: string;
+  status: "installed" | "unindexed" | "incomplete" | "missing" | "unknown";
+  size_bytes: number;
+  remote_bytes?: number | null;
+  removal_token?: string | null;
+};
+
+export type LocalGenome = {
+  name: string;
+  sizeBytes?: number;
+  configured?: boolean;
+  indexing?: boolean;
+  faiIndex: boolean;
+  gziIndex?: boolean;
+  dictionary?: boolean;
+  bwaIndex: boolean;
+  bwaMem2Index: boolean;
+  bwaMem3Index: boolean;
+};
+
+type Annotation = { installed: boolean; file?: string };
+export type ResourceState = "installed" | "unindexed" | "missing";
+export type ResourceID =
+  "gene-map" | "dbsnp" | "cytobands" | "microarray-targets" | "aadr" | "ybrowse" | "vep" | "test-genome";
+type Choices = Record<string, string | boolean>;
+type TestGenome = { status: ResourceState | "incomplete" | "unavailable"; path: string };
+export type VepInventory = {
+  versions: string[];
+  path?: string;
+  engine?: string;
+  states?: Record<string, ResourceState>;
+};
+
+export type Inventory = {
+  status: {
+    referenceLibrary: { path: string; exists: boolean };
+    referenceGenomeLibrary: { available: boolean; exists?: boolean; path?: string };
+    genomes: LocalGenome[];
+    annotations: Record<string, Record<string, Annotation>>;
+    managedResources?: Record<string, Partial<Record<ResourceID, ResourceState>>>;
+    bootstrap?: { installedVersion?: string; availableVersion?: string; updateAvailable?: boolean };
+    ancestry?: Annotation;
+    vepCache: VepInventory;
+  };
+  listing: { genomes: CatalogGenome[] };
+  removalAllowed: boolean;
+  resourceRemovalAllowed?: boolean;
+  downloadsAvailable?: boolean;
+  folders?: {
+    state: "ready" | "setup" | "unavailable";
+    canCreate: boolean;
+    disk?: string;
+    missing: string[];
+    missingLabels?: string[];
+  };
+};
+
+export type Example = { id: string; label: string; type: string; size: string; files: number; tags?: string[] };
+export type DatasetInventory = {
+  examples: Example[];
+  collection?: string;
+  downloadsAvailable: boolean;
+  resourceRemovalAllowed?: boolean;
+  testGenome?: TestGenome;
+};
+export type DownloadSelection = {
+  kind: "reference" | "example" | "example-tag" | "example-all" | "resource" | "ancestry";
+  id: string;
+  label: string;
+  options?: Choices;
+  note?: string;
+};
+
+export type ResourceSelection = {
+  resource: ResourceID;
+  options?: Choices;
+  expected: string;
+};
+
+export class ReferenceRequestError extends Error {
+  constructor(
+    readonly status: number,
+    message?: string
+  ) {
+    super(message ?? `HTTP ${status}`);
+  }
+}
+
+async function request(path: string, body: object, signal: AbortSignal) {
+  const response = await fetch(`/api/next/references${path}`, {
+    method: "POST",
+    redirect: "error",
+    signal,
+    headers: { "content-type": "application/json", "x-gfc-token": desktopToken() },
+    body: JSON.stringify(body),
+  });
+  if (!response.ok) {
+    const data = (await response.json().catch(() => undefined)) as { error?: unknown } | undefined;
+    throw new ReferenceRequestError(response.status, typeof data?.error === "string" ? data.error : undefined);
+  }
+  return response;
+}
+
+export async function readReferences(signal: AbortSignal): Promise<Inventory> {
+  return (await request("", {}, signal)).json() as Promise<Inventory>;
+}
+
+export async function removeReference(library: string, genome: string, expected: string, signal: AbortSignal) {
+  await request("/remove", { library, genome, expected, confirmed: true }, signal);
+}
+
+export async function readExamples(signal: AbortSignal): Promise<DatasetInventory> {
+  return (await request("/examples", {}, signal)).json() as Promise<DatasetInventory>;
+}
+
+export async function manageResource(selection: ResourceSelection, action: "verify" | "remove", signal: AbortSignal) {
+  const response = await request(
+    "/resource",
+    { ...selection, action, ...(action === "remove" ? { confirmed: true } : {}) },
+    signal
+  );
+  return response.json() as Promise<{ job?: { id: string }; checked?: { status: string } }>;
+}
+
+export type ReferenceCheck = "verify" | "index" | "count-ns";
+export type ReferenceAligner = "bwa" | "bwa-mem2";
+
+export async function checkReference(
+  file: string,
+  action: ReferenceCheck,
+  signal: AbortSignal,
+  aligner?: ReferenceAligner
+) {
+  const result = (await (await request("/check", { action, file, aligner }, signal)).json()) as { job: { id: string } };
+  return result.job.id;
+}
+
+export async function createReferenceFolders(expected: string[], signal: AbortSignal) {
+  await request("/folders/create", { confirmed: true, expected }, signal);
+}
+
+export async function downloadReference(
+  { kind, id, options }: DownloadSelection,
+  approval: string | undefined,
+  signal: AbortSignal
+) {
+  const result = (await (await request("/download", { kind, id, approval, options }, signal)).json()) as {
+    consent?: unknown;
+    job?: { id: string };
+    uncertain?: boolean;
+    installed?: boolean;
+  };
+  if (result.installed) return { kind: "installed" as const };
+  if (result.job) return { kind: "started" as const, id: result.job.id };
+  if (result.uncertain) return { kind: "uncertain" as const };
+  const consent = readDownloadConsent(result.consent);
+  if (!consent) throw new Error("Missing download disclosure.");
+  return { kind: "review" as const, consent };
+}

@@ -16,6 +16,8 @@ from tests.server_data import slow_coverage as slow_coverage
 from tests.server_helpers import FAKE_DIR, _serve
 from tests.server_helpers import client as client
 from tests.server_helpers import work as work
+from tests.test_server_contracts import validate
+from tests.test_server_library import _inventory
 from tests.test_vep_run import _vcf, ensembl_test_cache
 from tests.test_vep_run import fake_vep as fake_vep
 from wgsextract_cli.core import results
@@ -46,6 +48,47 @@ JOB_VALIDATOR = Draft202012Validator(
         "$ref": "#/$defs/Job",
     }
 )
+
+
+def test_1992_library_associates_live_realign_only_with_its_unchanged_input(
+    tmp_path: Path, work: Path
+) -> None:
+    source = work / "source.bam"
+    source.write_bytes(b"fixture")
+    (work / "existing.cram").touch()
+    worker = [
+        sys.executable,
+        "-c",
+        "import sys; sys.stdin.readline(); sys.stdin.readline()",
+    ]
+    with _serve(tmp_path, [work], worker_command=worker) as http:
+        status, job = http.request(
+            "POST", "/ops/realign", {"input": str(source), "outdir": str(work)}
+        )
+        assert status == 202
+        assert job["status"] == "running"
+        status, later = http.request(
+            "POST", "/ops/realign", {"input": str(source), "outdir": str(work)}
+        )
+        assert status == 202 and later["status"] == "queued"
+        local = _inventory(http, including_unlisted=True)
+        validate(local, "Library")
+        files = {f["name"]: f for p in local["people"] for f in p["files"]}
+        assert files["source.bam"]["active_job"] == job["id"]
+        assert "active_job" not in files["existing.cram"]
+        assert all(
+            "active_job" not in f
+            for p in _inventory(http)["people"]
+            for f in p["files"]
+        )
+
+        source.write_bytes(b"new input")
+        local = _inventory(http, including_unlisted=True)
+        assert all("active_job" not in f for p in local["people"] for f in p["files"])
+        assert (
+            http.request("DELETE", f"/jobs/{later['id']}")[1]["status"] == "cancelled"
+        )
+        assert http.request("DELETE", f"/jobs/{job['id']}")[0] == 202
 
 
 def test_1209_cancel_wins_when_worker_exits_before_cancel_thread(tmp_path, monkeypatch):
@@ -581,6 +624,26 @@ def test_a_library_job_waits_for_a_job_writing_its_genomes(
         assert (first["status"], second["status"]) == ("running", "queued")
 
 
+def test_1999_reference_removal_refuses_when_an_existing_job_may_need_it(
+    tmp_path: Path, work: Path, fake_data: tuple[Path, Path], slow_coverage: Path
+) -> None:
+    bam, ref = fake_data
+    genomes = work / "genomes"
+    genomes.mkdir()
+    installed = genomes / "hs38.fa.gz"
+    installed.write_bytes(b"fixture")
+    with _serve(
+        tmp_path, [work, FAKE_DIR], max_jobs=2, allow_destructive=True
+    ) as server:
+        running = {"input": str(bam), "ref": str(ref), "outdir": str(work)}
+        status, job = server.request("POST", "/ops/info/calculate-coverage", running)
+        assert (status, job["status"]) == (202, "running"), job
+        removal = {"ref": str(work), "genome": "hs38"}
+        status, refused = server.request("POST", "/ops/ref/library-delete", removal)
+        assert (status, refused["error"]["code"]) == (409, "in_use")
+        assert installed.is_file()
+
+
 def test_operations_and_openapi_follow_the_typed_api(client):
     status, body = client.request("GET", "/ops")
     ops = {op["op"]: op["kind"] for op in body["ops"]}
@@ -603,7 +666,9 @@ def test_operations_and_openapi_follow_the_typed_api(client):
     ]["region"]
 
 
-def test_vcf_snp_runs_as_a_job_with_progress_and_a_manifest(client, work, fake_data):
+def test_2001_vcf_snp_reports_scoped_job_progress_and_a_manifest(
+    client, work, fake_data
+):
     bam, ref = fake_data
     params = {
         "input": str(bam),
@@ -624,12 +689,19 @@ def test_vcf_snp_runs_as_a_job_with_progress_and_a_manifest(client, work, fake_d
         event_validator.validate(event)
     statuses = [e["status"] for e in events if e["type"] == "status"]
     assert statuses[0] == "queued" and statuses[-1] == "succeeded"
-    assert any(e["type"] == "progress" for e in events)
+    progress = [e for e in events if e["type"] == "progress"]
+    assert all(e.get("step") for e in progress)
+    assert [
+        (e["stage"], e["step"], e["fraction"])
+        for e in progress
+        if e.get("fraction_scope") == "job"
+    ] == [("start", "vcf/snp", 0), ("finish", "vcf/snp", 1)]
     assert [e["seq"] for e in events] == list(range(1, len(events) + 1))
 
     status, job = client.request("GET", f"/jobs/{job['id']}")
     JOB_VALIDATOR.validate(job)
     assert (status, job["status"], job["exit_code"]) == (200, "succeeded", 0)
+    assert job["progress"]["fraction"] == 1
     vcf = work / "snps.vcf.gz"
     assert str(vcf) in [o["path"] for o in job["result"]["outputs"]]
     calls = subprocess.run(

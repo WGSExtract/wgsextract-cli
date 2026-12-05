@@ -2,6 +2,7 @@ import type { IncomingMessage, ServerResponse } from "node:http";
 import { effectiveNetworkMode, networkAllowed } from "../../../../shared/network-settings.js";
 import type { LooseRecord, RunProcess } from "../../../../shared/types.js";
 import { isBootstrapLibrary } from "../cli-network-policy.js";
+import { saveBundleState } from "../bundle-state.js";
 import { HttpError } from "../errors.js";
 import { streamNDJSON } from "../ndjson.js";
 import { acceptNetworkConsentForSetup, readNetworkSettings } from "../network-settings.js";
@@ -51,9 +52,17 @@ async function handleStepStream(request: IncomingMessage, response: ServerRespon
     const bundle = await context.localizedBundleLoader.load(requestedLocale(body, context.defaultLocale), preferredLocales(request.headers["accept-language"]));
     await withCurrentWorkspace(context, () => {
         assertSetupRevision();
+        const bundleRoot = context.bundleRoot;
         return streamNDJSON(
             response,
-            (emit, signal) => runner(bundle.manifest, context.bundleRoot, runProcess, wrapEmitWithEventLog(emit), bundle.labels ?? {}, signal),
+            async (emit, signal) => {
+                const summary = await runner(bundle.manifest, bundleRoot, runProcess, wrapEmitWithEventLog(emit), bundle.labels ?? {}, signal);
+                if (setup && body.persistResult === true && !signal.aborted) {
+                    assertSetupRevision();
+                    const results = summary.results.map(({ id, label, status, exitCode, durationMs }) => ({ id, label, status, exitCode, durationMs }));
+                    await saveBundleState({ setupRun: { status: summary.status, results, completedAt: new Date().toISOString() } }, bundleRoot);
+                }
+            },
             (error) => ({ type: "complete", result: { status: "failed", results: [], error } }),
         );
     }, request);

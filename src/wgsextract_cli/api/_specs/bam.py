@@ -257,6 +257,7 @@ class BamMergeParams(Params):
         help="Sample name (SM) for every read group; needed when the inputs "
         "name different samples, e.g. one person's runs labelled differently "
         "(default: the inputs' sample name, else the output file name).",
+        sample_role="output_label",
     )
     ref: Path | None = ref_param()
     outdir: Path | None = outdir_param("the first input's folder")
@@ -281,6 +282,7 @@ class BamToUbamParams(Params):
     ``platform``, with flowcell and lane parsed from the read names."""
 
     COMMAND = "bam to-ubam"
+    UI_INPUT_ALTERNATIVES = (("input",), ("r1", "r2"))
 
     input: Path | None = optional_input_param(
         "Aligned BAM or CRAM file; set it or r1, not both."
@@ -295,6 +297,7 @@ class BamToUbamParams(Params):
         None,
         help="Sample name (SM) for FASTQ input, or for a BAM/CRAM without @RG "
         "lines (default: the input file name).",
+        sample_role="output_label",
     )
     library: str = param("lib1", help="Library name (LB) for a new read group.")
     platform: str | None = param(

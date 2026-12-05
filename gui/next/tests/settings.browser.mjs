@@ -1,0 +1,982 @@
+import assert from "node:assert/strict";
+import { mkdir } from "node:fs/promises";
+import { fileURLToPath } from "node:url";
+import test from "node:test";
+import { assertMainFits, launchBrowser } from "./browser.mjs";
+import { startPreview } from "./preview.mjs";
+const output = fileURLToPath(new URL("../../../out/p6-settings/browser/", import.meta.url));
+const parityOutput = fileURLToPath(new URL("../../../out/1993-setup/browser/", import.meta.url));
+
+async function setupBrowser(t, network, options = {}) {
+  const url = await startPreview(t);
+  const browser = await launchBrowser(t);
+  const page = await browser.newPage({ viewport: { width: 900, height: 800 }, ...options });
+  await page.addInitScript(() => {
+    globalThis.__GFC_API_TOKEN__ = "test-shell";
+  });
+  await page.route(
+    (address) => address.origin !== new URL(url).origin,
+    (route) => route.abort()
+  );
+  await page.route("**/v1/disks", (route) => route.fulfill({ json: { disks: [] } }));
+  await page.route("**/api/next/settings", (route) =>
+    route.fulfill({
+      json: {
+        ui: "next",
+        appVersion: "1.0.0",
+        setupRevision: 4,
+        workspace: "/fixture",
+        bundleWorkspace: "/fixture/app",
+        path: "/fixture/config.toml",
+        target: "/fixture/config.toml",
+        network,
+        values: { output_directory: "", temp_directory: "", keep_awake: false },
+      },
+    })
+  );
+  return { page, url };
+}
+
+test("the German interface language applies live at 1024px and shares Classic's saved preference", async (t) => {
+  const { page, url } = await setupBrowser(
+    t,
+    { mode: "off", consent: "deferred", allowUpdateChecks: false },
+    { locale: "fr-FR", viewport: { width: 1024, height: 800 } }
+  );
+  let saved = "en";
+  await page.route("**/api/manifest", (route) =>
+    route.fulfill({ json: { localizationCode: saved ?? "fr", bundleState: { localizationCode: saved } } })
+  );
+  await page.route("**/api/state/save", (route) => {
+    saved = route.request().postDataJSON().state.localizationCode;
+    return route.fulfill({ json: {} });
+  });
+  await page.goto(`${url}/next/#settings`);
+  await page.getByRole("combobox", { name: "Language" }).selectOption("de");
+  await page.getByRole("heading", { name: "Einstellungen", exact: true }).waitFor();
+  await page.getByRole("heading", { name: "Anzeige", exact: true }).waitFor();
+  await page.getByRole("link", { name: "Bibliothek", exact: true }).waitFor();
+  await page.getByRole("link", { name: "Aufträge", exact: true }).waitFor();
+  assert.equal(await page.locator("html").getAttribute("lang"), "de");
+  assert.equal(await page.getByRole("heading", { name: "Settings", exact: true }).count(), 0);
+  await assertMainFits(page);
+
+  await page.getByRole("link", { name: "Bibliothek", exact: true }).click();
+  await page.getByRole("heading", { name: "Bibliothek", exact: true }).waitFor();
+  assert.equal(await page.getByRole("heading", { name: "Library", exact: true }).count(), 0);
+  await assertMainFits(page);
+  await page.getByRole("link", { name: "Aufträge", exact: true }).click();
+  await page.getByRole("heading", { name: "Aufträge", exact: true }).waitFor();
+  await page.getByText("Das Schließen eines Protokolls stoppt den Auftrag nicht.").waitFor();
+  assert.equal(await page.getByText("Closing a log doesn’t stop its job.").count(), 0);
+  await assertMainFits(page);
+  await page.getByRole("link", { name: "Referenzdaten", exact: true }).click();
+  await page.getByRole("heading", { name: "Referenzdaten", exact: true }).waitFor();
+  assert.equal(await page.getByRole("heading", { name: "Reference data", exact: true }).count(), 0);
+  await assertMainFits(page);
+  await page.getByRole("link", { name: "Einstellungen", exact: true }).click();
+  await page.reload();
+  const germanPicker = page.getByRole("combobox", { name: "Sprache" });
+  assert.equal(await germanPicker.inputValue(), "de");
+  await germanPicker.selectOption("");
+  await page.getByRole("heading", { name: "Paramètres", exact: true }).waitFor();
+  assert.equal(await page.locator("html").getAttribute("lang"), "fr");
+  assert.equal(saved, null);
+});
+
+const setupStream = (route, ...events) =>
+  route.fulfill({
+    contentType: "application/x-ndjson",
+    body: `${events.map((event) => JSON.stringify(event)).join("\n")}\n`,
+  });
+
+test("#2009: core setup is explicit, cancellable and repairs a failed startup", { timeout: 45_000 }, async (t) => {
+  const network = { mode: "low", consent: "accepted", allowUpdateChecks: false };
+  const { page, url } = await setupBrowser(t, network, { viewport: { width: 1400, height: 900 } });
+  let healthy = false;
+  await page.route(/\/v1\/library(\?|$)/, (route) =>
+    healthy ? route.fulfill({ json: { people: [], unassigned: [], version: "ready" } }) : route.fulfill({ status: 503 })
+  );
+  await page.route("**/api/next/setup/job-server", (route) => route.fulfill({ json: { log: ["starting", "exited"] } }));
+  await page.route("**/api/next/setup", (route) =>
+    route.fulfill({
+      json: {
+        revision: 4,
+        steps: [
+          { id: "pixi", label: "Check Pixi" },
+          { id: "install", label: "Install the locked CLI" },
+        ],
+      },
+    })
+  );
+  await page.route("**/api/next/tools", (route) =>
+    route.fulfill({
+      json: { status: "ok", tools: [{ name: "samtools", group: "mandatory", status: "installed" }] },
+    })
+  );
+  const first = Promise.withResolvers();
+  const finishCancelled = Promise.withResolvers();
+  const setupRequests = [];
+  await page.route("**/api/setup/stream", async (route) => {
+    setupRequests.push(route.request().postDataJSON());
+    if (setupRequests.length === 1) {
+      first.resolve();
+      await finishCancelled.promise;
+      return route.abort().catch(() => {});
+    }
+    healthy = true;
+    return setupStream(
+      route,
+      { type: "step-start", step: { id: "install", label: "Install the locked CLI" } },
+      { type: "output", text: "Verified runtime release\n" },
+      { type: "step-complete", result: { id: "install", status: "ok" } },
+      { type: "complete", result: { status: "ok" } }
+    );
+  });
+  await page.goto(`${url}/next/#library`);
+  await page.getByText("The local WGS Extract job server is unavailable").waitFor();
+  await page.getByText("View startup log").click();
+  await page
+    .getByRole("region", { name: "View startup log" })
+    .getByText("The local CLI process exited.", { exact: false })
+    .waitFor();
+  await page.getByRole("link", { name: "Open setup" }).click();
+  await page.getByText("Setup may download Pixi", { exact: false }).waitFor();
+  const run = page.getByRole("button", { name: "Run Setup", exact: true });
+  await run.waitFor();
+  assert.deepEqual(setupRequests, []);
+  await run.click();
+  await first.promise;
+  await page.getByRole("button", { name: "Cancel Setup" }).click();
+  await page.getByText("Setup cancelled.", { exact: false }).waitFor();
+  finishCancelled.resolve();
+  await run.click();
+  await page.getByText("Setup complete.", { exact: true }).waitFor();
+  assert.equal(setupRequests[1].allowLargeDownload, true);
+  assert.equal(setupRequests[1].setupRevision, 4);
+  const continueLink = page.getByRole("link", { name: "Continue to Library" });
+  const addLink = page.getByRole("link", { name: "Add your first genome" });
+  const diagnostics = page.getByText("Diagnostics", { exact: true });
+  await diagnostics.waitFor();
+  for (const action of [continueLink, addLink]) {
+    await action.waitFor();
+    const bounds = await action.boundingBox();
+    assert.ok(bounds.y >= 0 && bounds.y + bounds.height <= 900, "Setup exit is visible without scrolling");
+    assert.ok(bounds.y < (await diagnostics.boundingBox()).y, "Setup exit precedes tool diagnostics");
+  }
+  assert.equal(await page.getByRole("table", { name: "Mandatory and optional tools" }).isVisible(), false);
+  await page.getByText("Desktop runtime and core tools", { exact: true }).click();
+  await page.getByText("Installation log", { exact: true }).click();
+  await page.getByRole("region", { name: "Installation log" }).getByText("Verified runtime release").waitFor();
+  await page.getByRole("button", { name: "Rerun Setup" }).waitFor();
+  await mkdir(parityOutput, { recursive: true });
+  await page.screenshot({ path: `${parityOutput}/setup-complete.png`, fullPage: true });
+  await continueLink.click();
+  await page.getByRole("heading", { name: "Library", exact: true }).waitFor();
+  await page.getByText("The local WGS Extract job server is unavailable").waitFor({ state: "hidden" });
+});
+
+test(
+  "#2009: a blocked tool links to its licensed install and returns to the same inputs",
+  { timeout: 45_000 },
+  async (t) => {
+    const { page, url } = await setupBrowser(t, { mode: "full", consent: "accepted", allowUpdateChecks: false });
+    const license = { name: "Fixture Public License", terms: "Research use only", url: "https://example.org/license" };
+    let installed = false;
+    const actions = [];
+    await page.route("**/v1/ops", (route) => route.fulfill({ json: { ops: [{ op: "basecall", kind: "job" }] } }));
+    await page.route("**/v1/ops/basecall", (route) =>
+      route.fulfill({
+        json: {
+          op: "basecall",
+          kind: "job",
+          params: { required: ["input"], properties: { input: { type: "string", format: "path" } } },
+        },
+      })
+    );
+    await page.route("**/v1/estimate", (route) =>
+      route.fulfill({
+        json: {
+          ready: installed,
+          steps: [],
+          uncertainty: [],
+          diagnostics: installed
+            ? []
+            : [
+                {
+                  code: "tool_missing",
+                  environment: "jartools",
+                  severity: "error",
+                  tool: "dorado",
+                  message: "dorado is not installed.",
+                },
+              ],
+        },
+      })
+    );
+    await page.route("**/api/next/tools", (route) =>
+      route.fulfill({
+        json: {
+          status: "ok",
+          tools: [
+            {
+              name: "dorado",
+              group: "optional",
+              status: installed ? "installed" : "missing",
+              environment: "jartools",
+              canInstall: !installed,
+              canUninstall: installed,
+              licenseAcceptanceRequired: true,
+              license,
+            },
+          ],
+        },
+      })
+    );
+    await page.route("**/api/next/setup/tool/stream", (route) => {
+      const body = route.request().postDataJSON();
+      actions.push(body);
+      installed = body.action === "install";
+      return setupStream(
+        route,
+        { type: "output", text: "Updated local tool\n" },
+        { type: "complete", result: { exitCode: 0 } }
+      );
+    });
+    await page.goto(`${url}/next/#tools/basecall`);
+    const input = page.locator("#tool-field-input");
+    await input.fill("/fixture/sample.pod5");
+    await page.getByRole("status").filter({ hasText: "Blocked" }).waitFor();
+    await page.getByRole("link", { name: "Set up dorado" }).click();
+    const dorado = page.getByRole("region", { name: "Set up dorado" });
+    await dorado.getByText("Oxford Nanopore Technologies (cdn.oxfordnanoportal.com)", { exact: false }).waitFor();
+    await dorado.getByText("Research use only", { exact: false }).waitFor();
+    assert.deepEqual(actions, []);
+    await dorado.getByRole("button", { name: "Accept license and install" }).click();
+    await dorado.getByText("Remove dorado", { exact: true }).waitFor();
+    assert.equal(actions[0].allowDownload, true);
+    assert.equal(actions[0].licenseURL, license.url);
+    await page.getByRole("link", { name: "Back to your task" }).click();
+    await page.getByText("Preflight checks passed.").waitFor();
+    assert.equal(await input.inputValue(), "/fixture/sample.pod5");
+    await page.goto(`${url}/next/#install`);
+    await page.getByText("Remove dorado", { exact: true }).click();
+    await page.getByRole("button", { name: "Remove environment" }).click();
+    await page.getByText("Review license for dorado").waitFor();
+    assert.deepEqual(
+      actions.map(({ action }) => action),
+      ["install", "remove"]
+    );
+  }
+);
+
+test("#2009: Next shows native update results only while opted in", { timeout: 45_000 }, async (t) => {
+  const network = { mode: "low", consent: "accepted", allowUpdateChecks: false };
+  const { page, url } = await setupBrowser(t, network);
+  await page.addInitScript(() => {
+    globalThis.updateChecks = [];
+    globalThis.__TAURI__ = {
+      core: {
+        invoke: async (name) => {
+          globalThis.updateChecks.push(name);
+          return { currentVersion: "1.0.0", availableVersion: "1.1.0", body: "Fixture release notes." };
+        },
+      },
+    };
+  });
+
+  await page.route("**/api/network-settings", (route) => {
+    if (route.request().method() === "POST") Object.assign(network, route.request().postDataJSON());
+    return route.fulfill({ json: network });
+  });
+  await page.goto(`${url}/next/#settings`);
+  const allow = page.getByRole("checkbox", { name: "Allow update checks" });
+  await allow.waitFor();
+  const rail = page.getByRole("navigation", { name: "WGS Extract" });
+  const update = rail.getByRole("button", { name: "Update available: 1.1.0" });
+  assert.equal(await rail.getByRole("button", { name: /Open About|Update available/ }).count(), 0);
+  assert.deepEqual(await page.evaluate(() => globalThis.updateChecks), []);
+  await allow.click();
+  await update.click();
+  const about = page.getByRole("dialog");
+  await about.getByText("Update available: 1.1.0").waitFor();
+  await about.getByText("Release notes", { exact: true }).click();
+  await about.getByText("Fixture release notes.").waitFor();
+  await about.getByRole("button", { name: "Done" }).click();
+  await allow.click();
+  await update.waitFor({ state: "detached" });
+  await page.getByRole("region", { name: "About" }).getByRole("button", { name: "Open About" }).click();
+  assert.equal(await about.getByText("Update available: 1.1.0").count(), 0);
+  assert.deepEqual(await page.evaluate(() => globalThis.updateChecks), ["gfc_update_check"]);
+});
+
+test("#2009: an up-to-date version is shown in About, not the rail", async (t) => {
+  const network = { mode: "low", consent: "accepted", allowUpdateChecks: true };
+  const { page, url } = await setupBrowser(t, network);
+  await page.addInitScript(() => {
+    globalThis.__TAURI__ = {
+      core: { invoke: async () => ({ currentVersion: "1.0.0", availableVersion: null }) },
+    };
+  });
+  await page.route("**/api/network-settings", (route) => route.fulfill({ json: network }));
+  await page.goto(`${url}/next/#settings`);
+  const settings = page.getByRole("region", { name: "About" });
+  await settings.getByText("Version 1.0.0").waitFor();
+  await settings.getByRole("button", { name: "Open About" }).click();
+  const about = page.getByRole("dialog");
+  await about.getByText("You’re up to date.").waitFor();
+  await about.getByText("Version 1.0.0").waitFor();
+  await about.getByRole("button", { name: "Done" }).click();
+  const rail = page.getByRole("navigation", { name: "WGS Extract" });
+  assert.equal(await rail.getByRole("button", { name: /Open About|Update available/ }).count(), 0);
+  assert.equal(await rail.getByText("1.0.0", { exact: true }).count(), 0);
+});
+
+test("#2009: Setup opens the requested tool in a shared Pixi environment", { timeout: 45_000 }, async (t) => {
+  const { page, url } = await setupBrowser(t, { mode: "full", consent: "accepted", allowUpdateChecks: false });
+  await page.route("**/api/next/tools", (route) =>
+    route.fulfill({
+      json: {
+        status: "ok",
+        tools: ["pbsv", "sniffles"].map((name) => ({
+          name,
+          group: "optional",
+          status: "missing",
+          environment: "pacbio",
+          canInstall: true,
+        })),
+      },
+    })
+  );
+  const received = [];
+  await page.route("**/api/next/setup/tool/stream", (route) => {
+    received.push(route.request().postDataJSON().tool);
+    return setupStream(route, { type: "complete", result: { exitCode: 0 } });
+  });
+  await page.goto(`${url}/next/#setup?tool=sniffles`);
+  const target = page.getByRole("region", { name: "Set up sniffles" });
+  await target.getByText("Install sniffles", { exact: true }).waitFor();
+  await target.getByText("locked pacbio Pixi environment", { exact: false }).waitFor();
+  const continueLink = page.getByRole("link", { name: /Add your first genome|Continue to|Library/ }).first();
+  assert.equal(
+    await target.evaluate(
+      (section, next) => Boolean(section.compareDocumentPosition(next) & section.DOCUMENT_POSITION_FOLLOWING),
+      await continueLink.elementHandle()
+    ),
+    true,
+    "the requested tool appears in the Analysis tools step, before the Continue actions"
+  );
+  assert.deepEqual(received, []);
+  await target.getByRole("button", { name: "Download and install" }).click();
+  await page.getByText("Tool changes complete.", { exact: false }).waitFor();
+  assert.deepEqual(received, ["sniffles"]);
+});
+
+test("#2083: Storage saves the cache policy and removes only idle working copies", { timeout: 45_000 }, async (t) => {
+  const url = await startPreview(t);
+  const browser = await launchBrowser(t);
+  const page = await browser.newPage({ viewport: { width: 900, height: 800 }, locale: "en-US" });
+  await page.addInitScript(() => {
+    globalThis.__GFC_API_TOKEN__ = "test-shell";
+  });
+  const config = "/fixture/config.toml";
+  const values = {
+    output_directory: "",
+    temp_directory: "",
+    keep_awake: false,
+    working_copies: "auto",
+    working_copy_dir: "",
+    working_copy_max_size: 250,
+    working_copy_idle_hours: 24,
+  };
+  const workingCopyLabels = {
+    heading: "Storage",
+    policy: "SSD working copies",
+    policyHelp: "Auto copies only when the whole input is read in parallel or in multiple passes.",
+    auto: "Auto",
+    always: "Always",
+    never: "Never",
+    folder: "Cache folder",
+    folderDefault: "Default folder",
+    folderHelp: "Changing the folder does not remove existing copies.",
+    sizeCap: "Cache size cap (GiB)",
+    sizeHelp: "Set to 0 to prevent new copies.",
+    idleHours: "Remove after (idle hours)",
+    inventory: "Current working copies",
+    inventoryHelp: "Original files are not removed.",
+    loading: "Checking for working copies…",
+    unavailable: "Could not load working copies.",
+    empty: "No working copies in this cache.",
+    refresh: "Refresh copies",
+    used: "Last used %{date}",
+    inUse: "In use",
+    idle: "Idle",
+    inUseReason: "Can’t remove while a job is using it.",
+    remove: "Remove now",
+    removeAll: "Remove all idle",
+    confirmTitle: "Remove working copies?",
+    confirmHelp: "Originals are untouched. Copies will be recreated when needed if your policy allows it.",
+    confirmCountOne: "%{count} working copy · %{size}",
+    confirmCountMany: "%{count} working copies · %{size}",
+    keep: "Keep copies",
+    keptOne: "Kept %{count} copy in use.",
+    keptMany: "Kept %{count} copies in use.",
+    removed: "The selected idle copies are no longer listed.",
+    expiry: "Unused copies expire after %{hours} h.",
+  };
+  const copyIDs = new Map([
+    ["active.cram", "a".repeat(64)],
+    ["recent.bam", "b".repeat(64)],
+    ["older.bam", "c".repeat(64)],
+    ["oldest.bam", "d".repeat(64)],
+  ]);
+  const copies = [...copyIDs].map(([name, id], i) => ({
+    id,
+    source: `/private/archive/${name}`,
+    bytes: (4 - i) * 1e9,
+    last_used: 1796400000 - i,
+    in_use: i === 0,
+  }));
+  await page.route("**/api/next/settings", (route) =>
+    route.fulfill({
+      json: {
+        ui: "next",
+        workspace: "/fixture",
+        bundleWorkspace: "/fixture/app",
+        path: config,
+        target: config,
+        network: { mode: "off", consent: "deferred", allowUpdateChecks: false },
+        values,
+        workingCopyLabels,
+      },
+    })
+  );
+  await page.route("**/api/next/settings/save", (route) => {
+    Object.assign(values, route.request().postDataJSON().values);
+    return route.fulfill({ json: { values } });
+  });
+  const removals = [];
+  let willBecomeBusy = true;
+  await page.route("**/v1/working-copies**", (route) => {
+    if (route.request().method() === "GET")
+      return route.fulfill({ json: { idle_hours: values.working_copy_idle_hours, copies } });
+    const id = new URL(route.request().url()).pathname.split("/").at(-1);
+    removals.push(id);
+    const index = copies.findIndex((copy) => copy.id === id);
+    if (id === copyIDs.get("older.bam") && willBecomeBusy) {
+      willBecomeBusy = false;
+      copies[index].in_use = true;
+      return route.fulfill({
+        status: 409,
+        json: { error: { code: "working_copy_busy", message: "Working copy is in use." } },
+      });
+    }
+    copies.splice(index, 1);
+    return route.fulfill({ json: { removed: true } });
+  });
+  await page.goto(`${url}/next/#settings`);
+  const copiesControl = page.getByRole("region", { name: "Folders" }).locator("summary").filter({
+    hasText: "SSD working copies",
+  });
+  await copiesControl.click();
+  const inventory = page.getByRole("group", { name: "Current working copies" });
+  const policy = page.getByRole("combobox", { name: "SSD working copies" });
+  const row = (name) => inventory.getByRole("listitem").filter({ hasText: name });
+  const remove = (name) => row(name).getByRole("button", { name: "Remove now" });
+  await row("active.cram").getByText("Can’t remove while a job is using it.").waitFor();
+  assert.equal(await remove("active.cram").isDisabled(), true);
+  assert.match(await row("active.cram").innerText(), /4 GB · Last used/);
+  assert.doesNotMatch(await inventory.innerText(), /\/private\//);
+
+  await policy.selectOption("always");
+  await page.getByLabel("Cache folder", { exact: false }).fill("~/ssd");
+  await page.getByLabel("Cache size cap (GiB)", { exact: false }).fill("8.5");
+  await page.getByLabel("Remove after (idle hours)", { exact: true }).fill("3.5");
+  assert.equal(await remove("recent.bam").isDisabled(), true);
+  await page.getByRole("button", { name: "Save settings" }).click();
+  await inventory.getByText("Unused copies expire after 3.5 h.", { exact: false }).waitFor();
+  await page.getByText("Settings saved.", { exact: true }).waitFor();
+  await page.reload();
+  await copiesControl.click();
+  assert.equal(await page.getByLabel("Cache folder", { exact: false }).inputValue(), "~/ssd");
+  assert.equal(await policy.inputValue(), "always");
+  assert.equal(await page.getByLabel("Cache size cap (GiB)", { exact: false }).inputValue(), "8.5");
+
+  const dialog = page.getByRole("dialog", { name: "Remove working copies?" });
+  const confirm = dialog.getByRole("button", { name: "Remove now" });
+  await remove("recent.bam").click();
+  await dialog.getByText("1 working copy · 3 GB").waitFor();
+  await dialog.getByText(/Originals are untouched\. Copies will be recreated when needed/).waitFor();
+  await page.keyboard.press("Escape");
+  await dialog.waitFor({ state: "hidden" });
+  assert.equal(removals.length, 0);
+
+  await inventory.getByRole("button", { name: "Remove all idle" }).click();
+  await dialog.getByText("3 working copies · 6 GB").waitFor();
+  assert.equal(removals.length, 0);
+  await confirm.click();
+  await inventory.getByRole("status").filter({ hasText: "Kept 1 copy in use." }).waitFor();
+  await row("older.bam").getByText("Can’t remove while a job is using it.").waitFor();
+  await row("recent.bam").waitFor({ state: "detached" });
+  await row("oldest.bam").waitFor({ state: "detached" });
+  assert.deepEqual(removals, [...copyIDs.values()].slice(1));
+  assert.equal(await inventory.getByRole("button", { name: "Remove all idle" }).isDisabled(), true);
+
+  copies.find(({ id }) => id === copyIDs.get("older.bam")).in_use = false;
+  await inventory.getByRole("button", { name: "Refresh copies" }).click();
+  await remove("older.bam").click();
+  await dialog.getByText("1 working copy · 2 GB").waitFor();
+  await confirm.click();
+  await row("older.bam").waitFor({ state: "detached" });
+  await row("active.cram").waitFor();
+  await page.setViewportSize({ width: 420, height: 800 });
+  await assertMainFits(page);
+});
+
+test("#2101: Settings shows job history usage and saves a count and byte limit", { timeout: 45_000 }, async (t) => {
+  const url = await startPreview(t);
+  const browser = await launchBrowser(t);
+  const page = await browser.newPage({ viewport: { width: 900, height: 800 }, locale: "en-US" });
+  await page.addInitScript(() => {
+    globalThis.__GFC_API_TOKEN__ = "test-shell";
+  });
+  const config = "/fixtures/wgs-extract/config.toml";
+  const values = {
+    output_directory: "",
+    temp_directory: "",
+    keep_awake: false,
+    server_job_history_min_jobs: 100,
+    server_job_history_max_bytes: 64 * 1024 ** 2,
+  };
+  let usageAvailable = true;
+  const saves = [];
+  await page.route("**/api/next/settings", (route) =>
+    route.fulfill({
+      json: {
+        ui: "next",
+        workspace: "/fixtures/wgs-extract",
+        bundleWorkspace: "/fixtures/app",
+        path: config,
+        target: config,
+        network: { mode: "off", consent: "deferred", allowUpdateChecks: false },
+        jobHistoryLabels: {
+          title: "Job history",
+          minimum: "Keep at least (jobs)",
+          maximum: "Use up to (MiB)",
+          usageMany: "%{count} jobs · %{size} MiB",
+          loading: "Checking usage…",
+          unavailable: "Job history usage is unavailable.",
+          help: "Recent and protected jobs may use more space.",
+        },
+        values,
+      },
+    })
+  );
+  await page.route("**/v1/job-history", (route) =>
+    usageAvailable
+      ? route.fulfill({ json: { jobs: 212, bytes: 380_000_000, min_jobs: 100, max_bytes: 64 * 1024 ** 2 } })
+      : route.fulfill({ status: 503 })
+  );
+  await page.route("**/api/next/settings/save", (route) => {
+    const saved = route.request().postDataJSON();
+    saves.push(saved);
+    Object.assign(values, saved.values);
+    return route.fulfill({ json: { values } });
+  });
+  await page.goto(`${url}/next/#settings`);
+  const row = page.getByRole("group", { name: "Job history", exact: true });
+  await row.getByText("212 jobs · 362.4 MiB").waitFor();
+  const minimum = row.getByRole("spinbutton", { name: "Keep at least (jobs)" });
+  const maximum = row.getByRole("spinbutton", { name: "Use up to (MiB)" });
+  assert.equal(await minimum.inputValue(), "100");
+  assert.equal(await maximum.inputValue(), "64");
+  await minimum.fill("-1");
+  await page.getByRole("button", { name: "Save settings" }).click();
+  assert.equal(saves.length, 0);
+  await minimum.fill("125");
+  await maximum.fill("96.5");
+  await page.getByRole("button", { name: "Save settings" }).click();
+  await page.getByRole("status").filter({ hasText: "Settings saved" }).waitFor();
+  assert.deepEqual(saves, [
+    {
+      path: config,
+      target: config,
+      values: { server_job_history_min_jobs: 125, server_job_history_max_bytes: 101187584 },
+    },
+  ]);
+
+  await page.setViewportSize({ width: 420, height: 800 });
+  await assertMainFits(page);
+  await mkdir(output, { recursive: true });
+  await row.screenshot({ path: `${output}/job-history-${browser.browserType().name()}.png` });
+  usageAvailable = false;
+  await page.reload();
+  await row.getByText("Job history usage is unavailable.").waitFor();
+  assert.equal(await minimum.inputValue(), "125");
+  assert.equal(await maximum.inputValue(), "96.5");
+});
+
+test("#2052: Next preserves workspace move recovery details across reloads", { timeout: 45_000 }, async (t) => {
+  const url = await startPreview(t);
+  const browser = await launchBrowser(t);
+  const page = await browser.newPage({ viewport: { width: 900, height: 800 } });
+  await page.addInitScript(() => {
+    globalThis.__GFC_API_TOKEN__ = "test-shell";
+  });
+  const original = "/home/fixture/wgs-extract";
+  const destination = "/fixtures/new-volume/wgs-extract";
+  const recovery = "/fixtures/workspace-move-recovery-1/wgs-extract";
+  const rollback = `The original folder is safe at ${recovery}, but could not be restored to ${original}.`;
+  let workspace = original;
+  const targets = [];
+  let event = { type: "error", error: rollback };
+  await page.route("**/api/next/settings", (route) =>
+    route.fulfill({
+      json: {
+        workspace,
+        workspaceLabel: workspace === original ? "~/wgs-extract" : workspace,
+        workspaceDefault: workspace === original ? undefined : "~/wgs-extract",
+        bundleWorkspace: "/fixtures/app",
+        path: `${workspace}/config.toml`,
+        target: `${workspace}/config.toml`,
+        values: { output_directory: "", temp_directory: "", keep_awake: false },
+        network: { mode: "off", consent: "deferred", allowUpdateChecks: false },
+      },
+    })
+  );
+  await page.route("**/api/path/pick", (route) => {
+    assert.equal(route.request().postDataJSON().defaultPath, original);
+    return route.fulfill({ json: { path: destination, cancelled: false } });
+  });
+  await page.route("**/api/workspace-location/move", (route) => {
+    const { folder } = route.request().postDataJSON();
+    targets.push(folder);
+    if (folder === null) workspace = original;
+    return route.fulfill({
+      contentType: "application/x-ndjson",
+      body: `${JSON.stringify(event)}\n`,
+    });
+  });
+  await page.goto(`${url}/next/#settings`);
+  const chooseMove = page.getByRole("button", { name: "Move…", exact: true });
+  const confirm = page.getByRole("button", { name: "Move workspace", exact: true });
+  await chooseMove.click();
+  await page.getByRole("group", { name: "Move the users workspace here?" }).getByText(destination).waitFor();
+  await confirm.click();
+  await page.getByRole("alert").filter({ hasText: rollback }).waitFor();
+
+  event = { type: "complete", remainingSource: recovery };
+  workspace = destination;
+  await confirm.click();
+  const notice = page.getByRole("status").filter({ hasText: recovery });
+  await notice.waitFor();
+  await page.getByText(destination, { exact: true }).waitFor();
+  await page.reload();
+  await notice.waitFor();
+  await mkdir(output, { recursive: true });
+  await page.screenshot({ path: `${output}/settings-workspace-recovery.png` });
+  await page.getByRole("button", { name: "Dismiss recovery notice" }).click();
+  await page.reload();
+  await chooseMove.waitFor();
+  assert.equal(await notice.count(), 0);
+  event = { type: "complete" };
+  await page.getByRole("button", { name: "Use default", exact: true }).click();
+  await page.getByRole("group", { name: "Move the users workspace here?" }).getByText("~/wgs-extract").waitFor();
+  assert.deepEqual(targets, [destination, destination]);
+  await confirm.click();
+  await page.getByRole("button", { name: "Use default", exact: true }).waitFor({ state: "hidden" });
+  await page.getByText("~/wgs-extract", { exact: true }).waitFor();
+  assert.deepEqual(targets, [destination, destination, null]);
+  assert.equal(await page.getByRole("button", { name: "Use default", exact: true }).count(), 0);
+});
+
+test("installation help asks the desktop again before opening a public URL", { timeout: 45_000 }, async (t) => {
+  const url = await startPreview(t);
+  const browser = await launchBrowser(t);
+  const page = await browser.newPage();
+  await page.addInitScript(() => {
+    globalThis.__GFC_API_TOKEN__ = "test-shell";
+  });
+  await page.route("**/api/next/settings", (route) =>
+    route.fulfill({
+      json: {
+        network: { consent: "accepted", mode: "full" },
+      },
+    })
+  );
+  await page.route("**/api/next/tools", (route) => route.fulfill({ status: 503 }));
+  await page.route("**/api/docs/open", (route) => {
+    assert.deepEqual(route.request().postDataJSON(), {
+      url: "https://wgsextract.github.io/wgsextract-cli/installation.html",
+    });
+    return route.fulfill({ status: 403 });
+  });
+  await page.goto(`${url}/next/#install`);
+  await page.getByRole("button", { name: "Tool installation instructions" }).click();
+  await page.getByRole("status").filter({ hasText: "Public links are blocked" }).waitFor();
+});
+
+test("first-run Next setup stays offline and job settings require Save", { timeout: 45_000 }, async (t) => {
+  const url = await startPreview(t);
+  const browser = await launchBrowser(t);
+  const page = await browser.newPage({ viewport: { width: 1440, height: 900 }, colorScheme: "light" });
+  await page.addInitScript(() => {
+    globalThis.__GFC_API_TOKEN__ = "test-shell";
+  });
+  const network = { consent: "pending", mode: "automatic", detectedCost: "unknown", allowUpdateChecks: true };
+  const calls = [];
+  const outbound = [];
+  let ui = "classic";
+  let colorTheme = "system";
+  let values = {
+    output_directory: "/fixtures/original ",
+    temp_directory: "",
+    atomic_outputs: false,
+    keep_awake: false,
+    server_max_jobs: 1,
+  };
+  await page.route(
+    (target) => target.origin !== new URL(url).origin,
+    (route) => {
+      outbound.push(route.request().url());
+      return route.abort();
+    }
+  );
+  await page.route(`${url}/v1/library`, (route) => route.fulfill({ status: 404 }));
+  const passiveJobs = page.waitForRequest((request) => new URL(request.url()).pathname === "/api/next/jobs");
+  await page.route("**/api/**", async (route) => {
+    const request = route.request();
+    const { pathname, searchParams } = new URL(request.url());
+    if (pathname === "/api/manifest" && request.method() === "GET") {
+      return route.fulfill({ json: { localizationCode: "en" } });
+    }
+    if (pathname === "/api/next/jobs" && request.method() === "GET" && !searchParams.has("connect")) {
+      return route.fulfill({ json: { jobs: [] } });
+    }
+    calls.push(pathname);
+    if (pathname === "/api/next/settings") {
+      return route.fulfill({
+        json: {
+          network,
+          ui,
+          colorTheme,
+          appVersion: "9.8.7",
+          hostName: "Example workstation",
+          workspace: "/home/fixture/wgs-extract",
+          workspaceLabel: "~/wgs-extract",
+          workspaceFreeBytes: 120_000_000_000,
+          bundleWorkspace: "/fixtures/app",
+          displayPath: "{{usersWorkspace}}/config.toml",
+          path: "/fixtures/wgs-extract/config.toml",
+          target: "/fixtures/wgs-extract/config.toml",
+          values,
+        },
+      });
+    }
+    if (pathname === "/api/network-settings") {
+      Object.assign(network, request.postDataJSON());
+      if (network.consent === "deferred") network.allowUpdateChecks = false;
+      return route.fulfill({ json: network });
+    }
+    if (pathname === "/api/next/tools") {
+      const { diagnostics } = request.postDataJSON();
+      return route.fulfill({
+        json: {
+          status: "ok",
+          cliVersion: "0.12.0",
+          tools: [
+            {
+              name: "samtools",
+              group: "mandatory",
+              status: "installed",
+              version: "1.21",
+              ...(diagnostics && { location: "~/bin/samtools" }),
+            },
+            { name: "bcftools", group: "mandatory", status: "blocked", note: "Could not load the shared library." },
+            { name: "vep", group: "optional", status: "missing", environment: "vep", canInstall: true },
+            {
+              name: "dorado",
+              group: "optional",
+              status: "missing",
+              environment: "jartools",
+              canInstall: true,
+              licenseAcceptanceRequired: true,
+              license: {
+                name: "Example Public License",
+                terms: "Research use only",
+                url: "https://example.org/license",
+              },
+            },
+            {
+              name: "other-tool",
+              group: "optional",
+              status: "missing",
+              environment: "jartools",
+              canInstall: true,
+              licenseAcceptanceRequired: true,
+            },
+            {
+              name: "optional-tool",
+              group: "optional",
+              status: "unavailable",
+              note: "Not built for this architecture.",
+            },
+          ],
+        },
+      });
+    }
+    if (pathname === "/api/state/save") {
+      ({ colorTheme } = request.postDataJSON().state);
+      return route.fulfill({ json: {} });
+    }
+    if (pathname === "/api/ui-preference") {
+      ({ ui } = request.postDataJSON());
+      return route.fulfill({ json: { ui } });
+    }
+    if (pathname === "/api/next/settings/save") {
+      const { path, target, values: patch } = request.postDataJSON();
+      assert.equal(path, "/fixtures/wgs-extract/config.toml");
+      assert.equal(target, path);
+      values = { ...values, ...patch };
+      return route.fulfill({ json: { values } });
+    }
+    return route.abort();
+  });
+  await page.goto(`${url}/next/`);
+  await page.getByRole("heading", { name: "Welcome to WGS Extract" }).waitFor();
+  const top = page.getByRole("banner");
+  assert.equal(await top.count(), 0);
+  await page.getByText("~/wgs-extract", { exact: true }).waitFor();
+  await page.getByText("120 GB free on this volume").waitFor();
+  assert.doesNotMatch(await page.getByRole("main").innerText(), /\/home\/fixture/);
+  await assertMainFits(page);
+  const snapshot = await passiveJobs;
+  assert.equal(snapshot.method(), "GET");
+  assert.equal(new URL(snapshot.url()).searchParams.has("connect"), false);
+  assert.deepEqual(outbound, []);
+  assert.deepEqual(calls, ["/api/next/settings"]);
+  await mkdir(output, { recursive: true });
+  await page.screenshot({ path: `${output}/setup-light.png` });
+  await page.getByRole("button", { name: "Stay offline" }).click();
+  const continueLink = page.getByRole("link", { name: "Continue to Library" });
+  await continueLink.waitFor();
+  await page.waitForFunction(() => document.activeElement?.textContent?.trim() === "Continue to Library");
+  assert.deepEqual(calls, ["/api/next/settings", "/api/network-settings"]);
+  await page.getByRole("button", { name: "Check installed tools" }).click();
+  const summary = page.getByRole("status").filter({ hasText: "1 of 2 required tools found" });
+  await summary.getByText("0 of 4 optional tools found.").waitFor();
+  await summary.getByText(/bcftools/).waitFor();
+  assert.deepEqual(calls, ["/api/next/settings", "/api/network-settings", "/api/next/tools"]);
+  const diagnostics = page.getByText("Diagnostics", { exact: true });
+  const toolTable = page.getByRole("table", { name: "Mandatory and optional tools" });
+  assert.equal(await toolTable.isVisible(), false);
+  await diagnostics.click();
+  await toolTable.getByText("1.21", { exact: true }).click();
+  await toolTable.getByText("~/bin/samtools", { exact: true }).waitFor();
+  const blocked = toolTable.getByRole("row", { name: /^bcftools/ });
+  await blocked.getByText("Details", { exact: true }).click();
+  await blocked.getByText("Could not load the shared library.").waitFor();
+  await diagnostics.click();
+  await toolTable.waitFor({ state: "hidden" });
+  await page.emulateMedia({ colorScheme: "dark" });
+  await page.screenshot({ path: `${output}/setup-dark.png` });
+  await page.getByRole("link", { name: "Tools on this computer" }).click();
+  const inventory = page.getByRole("table", { name: "Mandatory and optional tools" });
+  const samtools = inventory
+    .getByRole("row")
+    .filter({ has: page.getByRole("rowheader", { name: "samtools · Mandatory", exact: true }) });
+  assert.match(await samtools.innerText(), /Installed.*1\.21/s);
+  await samtools.getByText("1.21", { exact: true }).click();
+  await samtools.getByText("~/bin/samtools", { exact: true }).waitFor();
+  await inventory.getByRole("row", { name: /^vep/ }).getByText("Missing", { exact: true }).waitFor();
+  await inventory.getByText("Unavailable on this platform", { exact: true }).waitFor();
+  await page.getByRole("heading", { name: "Environment lifecycle" }).waitFor();
+  await page.getByText("Install vep", { exact: true }).waitFor();
+  const licensed = page.getByRole("button", { name: "Accept license and install" });
+  assert.equal(await licensed.isVisible(), false);
+  await page.getByText("Review license for dorado", { exact: true }).click();
+  await licensed.waitFor();
+  assert.equal(await licensed.isDisabled(), true);
+  await page.getByText("Example Public License", { exact: true }).waitFor();
+  await page.getByText("https://example.org/license", { exact: true }).waitFor();
+  await page.getByText("Review license for other-tool", { exact: true }).click();
+  await page.getByText(/did not report the license details/).waitFor();
+  assert.equal(await page.getByRole("button", { name: "Accept license and install" }).last().isDisabled(), true);
+  await page.getByText("Found, but failed to run", { exact: true }).waitFor();
+  await page.screenshot({ path: `${output}/install-dark.png` });
+  await page.emulateMedia({ colorScheme: "light" });
+  await page.screenshot({ path: `${output}/install-light.png` });
+  await top.getByRole("link", { name: "Settings" }).click();
+  await page.getByRole("heading", { name: "Settings" }).waitFor();
+  await top.getByText("This computer").waitFor();
+  assert.doesNotMatch(await top.innerHTML(), /Example workstation/);
+  await page.getByText("~/wgs-extract", { exact: true }).waitFor();
+  assert.equal(await page.getByRole("combobox", { name: "Network mode" }).inputValue(), "off");
+  assert.equal(await page.getByRole("checkbox", { name: /allow update checks/i }).isChecked(), false);
+  await page.screenshot({ path: `${output}/settings-light.png` });
+  const save = page.getByRole("button", { name: "Save settings" });
+  assert.equal(await save.isDisabled(), true);
+  const atomic = page.getByRole("checkbox", { name: /write outputs atomically/i });
+  const keepAwake = page.getByRole("checkbox", { name: /keep this computer awake/i });
+  const concurrency = page.getByRole("spinbutton", { name: /concurrent analysis jobs/i });
+  for (const colorScheme of ["light", "dark"]) {
+    await page.emulateMedia({ colorScheme });
+    await page.waitForFunction((theme) => document.documentElement.dataset.theme === theme, colorScheme);
+    const ratio = await keepAwake.evaluate((input) => {
+      function luminance(color) {
+        const [r, g, b] = color.match(/\d+/g).map((component) => {
+          const value = Number(component) / 255;
+          return value <= 0.04045 ? value / 12.92 : ((value + 0.055) / 1.055) ** 2.4;
+        });
+        return r * 0.2126 + g * 0.7152 + b * 0.0722;
+      }
+      const track = luminance(globalThis.getComputedStyle(input).backgroundColor);
+      const knob = luminance(globalThis.getComputedStyle(input, "::after").backgroundColor);
+      return (Math.max(track, knob) + 0.05) / (Math.min(track, knob) + 0.05);
+    });
+    assert.ok(ratio >= 3, `The unchecked switch has ${ratio.toFixed(2)}:1 contrast in ${colorScheme}`);
+  }
+  await page.emulateMedia({ colorScheme: "light" });
+  await atomic.check();
+  await keepAwake.check();
+  await concurrency.fill("2");
+  await page.getByRole("combobox", { name: /interface on next launch/i }).selectOption("next");
+  await page.waitForFunction(() => document.querySelector("#startup-ui")?.value === "next");
+  assert.equal(await atomic.isChecked(), true);
+  assert.equal(await keepAwake.isChecked(), true);
+  assert.equal(values.server_max_jobs, 1);
+  assert.equal(calls.includes("/api/next/settings/save"), false);
+  await save.click();
+  await page.getByRole("status").filter({ hasText: "Settings saved. Restart WGS Extract" }).waitFor();
+  assert.equal(values.server_max_jobs, 2);
+  assert.equal(values.atomic_outputs, true);
+  assert.equal(await save.isDisabled(), true);
+  const theme = page.getByRole("group", { name: "Color theme" });
+  const system = theme.getByRole("radio", { name: "System" });
+  await system.focus();
+  await system.press("ArrowRight");
+  const savedTheme = page.waitForResponse(
+    (response) =>
+      response.url().endsWith("/api/state/save") && response.request().postDataJSON().state.colorTheme === "dark"
+  );
+  await theme.getByRole("radio", { name: "Light" }).press("ArrowRight");
+  await page.screenshot({ path: `${output}/settings-dark.png` });
+  // #2009 review: the desktop origin changes every launch, so the theme must come back from the host.
+  await page.waitForFunction(() => document.documentElement.dataset.theme === "dark");
+  assert.ok((await savedTheme).ok());
+  assert.equal(colorTheme, "dark");
+  await page.evaluate(() => globalThis.localStorage.clear());
+  await page.reload();
+  await page.waitForFunction(() => document.documentElement.dataset.theme === "dark");
+  assert.equal(await theme.getByRole("radio", { name: "Dark" }).isChecked(), true);
+  const systemName = page.getByRole("region", { name: "About" }).getByText("Example workstation");
+  assert.equal(await systemName.isVisible(), false);
+  await page.getByText("Computer name", { exact: true }).click();
+  await systemName.waitFor();
+  await page.evaluate(() => globalThis.dispatchEvent(new globalThis.Event("wgsextract-gui-show-about")));
+  const about = page.getByRole("dialog", { name: "About WGS Extract" });
+  await about.getByText("Version 9.8.7").waitFor();
+  await about.getByRole("button", { name: "Done" }).click();
+  await about.waitFor({ state: "detached" });
+  assert.deepEqual(outbound, []);
+});

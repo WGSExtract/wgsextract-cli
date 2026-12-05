@@ -29,11 +29,7 @@ test("routes POSIX Python scripts through python3", async (t) => {
   });
 });
 
-test("reports resolved POSIX action script paths", async (t) => {
-  if (process.platform === "win32") {
-    t.skip("POSIX command resolution is platform-specific.");
-    return;
-  }
+async function runPosixAction(t, outcome) {
   const bundleRoot = await pythonHelperBundle(t);
   const script = path.join(bundleRoot, "scripts", "posix", "helper.py");
   const calls = [];
@@ -59,12 +55,21 @@ test("reports resolved POSIX action script paths", async (t) => {
     async (executable, args) => {
       calls.push({ executable, args });
       events.push({ type: "process-started" });
-      return { exitCode: 0, stdout: "", stderr: "" };
+      return outcome;
     },
     (event) => events.push(event),
   );
 
   assert.deepEqual(calls, [{ executable: script, args: ["download", "/tmp/genomes"] }]);
+  return { script, result, events };
+}
+
+test("reports resolved POSIX action script paths", async (t) => {
+  if (process.platform === "win32") {
+    t.skip("POSIX command resolution is platform-specific.");
+    return;
+  }
+  const { script, result, events } = await runPosixAction(t, { exitCode: 0, stdout: "", stderr: "" });
   assert.equal(result.command, `python3 ${script} download /tmp/genomes`);
   assert.equal(events[0].type, "start");
   assert.equal(events[0].command, `python3 ${script} download /tmp/genomes`);
@@ -76,36 +81,7 @@ test("reports non-zero POSIX action results through complete events", async (t) 
     t.skip("POSIX command resolution is platform-specific.");
     return;
   }
-  const bundleRoot = await pythonHelperBundle(t);
-  const script = path.join(bundleRoot, "scripts", "posix", "helper.py");
-  const calls = [];
-  const events = [];
-
-  const result = await runAction(
-    {
-      title: "Download Test Genome",
-      command: {
-        executable: "{{bundleRoot}}/scripts/helper.py",
-        arguments: ["download", "{{genome_library}}"],
-      },
-    },
-    {
-      fieldValues: { genome_library: "/tmp/genomes" },
-      checkedOptions: {},
-      configValues: {},
-      rowValues: {},
-      bundleRootPath: bundleRoot,
-    },
-    new AbortController().signal,
-    bundleRoot,
-    async (executable, args) => {
-      calls.push({ executable, args });
-      return { exitCode: 2, stdout: "", stderr: "boom" };
-    },
-    (event) => events.push(event),
-  );
-
-  assert.deepEqual(calls, [{ executable: script, args: ["download", "/tmp/genomes"] }]);
+  const { script, result, events } = await runPosixAction(t, { exitCode: 2, stdout: "", stderr: "boom" });
   assert.equal(result.exitCode, 2);
   assert.equal(result.stderr, "boom");
   assert.equal(result.command, `python3 ${script} download /tmp/genomes`);

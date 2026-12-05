@@ -12,6 +12,8 @@ from wgsextract_cli.core.output_schema import Constraints
 Kind = Literal["query", "job"]
 Status = Literal["queued", "running", "succeeded", "failed", "cancelled", "interrupted"]
 Timestamp = Annotated[str, Constraints(format="date-time")]
+LIBRARY_VERSION_PATTERN = "^[a-f0-9]{64}$"
+LibraryVersion = Annotated[str, Constraints(pattern=LIBRARY_VERSION_PATTERN)]
 
 
 class ErrorDetail(TypedDict):
@@ -23,9 +25,321 @@ class Error(TypedDict):
     error: ErrorDetail
 
 
+class OfflineRerun(TypedDict):
+    kind: Literal["offline"]
+
+
+class DownloadRerun(TypedDict):
+    kind: Literal["public-download"]
+    plan: str
+    origins: list[str]
+    files: list[str]
+    folders: list[str]
+    download_bytes: int | None
+
+
+class Capabilities(TypedDict):
+    architecture: str | None
+    logical_cpus: int | None
+    memory_bytes: int | None
+    gpu: str | None
+
+
+class DiagnosticRequired(TypedDict):
+    code: str
+    field: str
+    severity: Literal["error", "warning"]
+    message: str
+
+
+ReadinessRepair = Literal[
+    "bam/index",
+    "bam/sort",
+    "vcf/index",
+    "vcf/bgzf",
+    "ref/index",
+    "ref/library-list",
+    "ref/library",
+]
+
+
+class RepairTarget(TypedDict):
+    op: ReadinessRepair
+    path: str
+    params: dict[str, str | bool]
+
+
+class RepairHint(RepairTarget, total=False):
+    requires_consent: Literal[True]
+
+
+class Diagnostic(DiagnosticRequired, total=False):
+    repair_op: ReadinessRepair
+    repair: RepairHint
+    path: str
+    tool: str
+    environment: str
+
+
+class DiskEstimate(TypedDict):
+    paths: list[str]
+    estimated_bytes: int | None
+    available_bytes: int | None
+    components: dict[str, int]
+
+
+class Estimate(TypedDict):
+    ready: bool
+    params: dict[str, object]
+    working_copy_mode: str
+    diagnostics: list[Diagnostic]
+    steps: list[str]
+    memory_bytes: int | None
+    output_bytes: int | None
+    temp_bytes: int | None
+    download_bytes: int | None
+    uncertainty: list[str]
+    disk: list[DiskEstimate] | None
+    threads: int | None
+    wall_time_class: (
+        Literal["under_hour", "one_to_four_hours", "over_four_hours"] | None
+    )
+    unknown: list[
+        Literal[
+            "disk",
+            "memory_bytes",
+            "output_bytes",
+            "temp_bytes",
+            "download_bytes",
+            "threads",
+            "wall_time_class",
+        ]
+    ]
+
+
 class Health(TypedDict):
     ok: bool
     version: str
+
+
+GenomeKind = Literal["BAM", "CRAM", "VCF", "gVCF", "FASTQ", "RAW"]
+
+
+class LibraryFileRequired(TypedDict):
+    id: str
+    name: str
+    kind: GenomeKind
+    size_bytes: int
+    status: Literal["ready", "needs_fix"]
+
+
+class LibraryReadiness(TypedDict, total=False):
+    repairs: list[RepairHint]
+    index: Literal["present", "missing"]
+    index_blocker: str
+    variant_problem: str
+    variant_check_pending: bool
+    plain_vcf: bool
+    quick_compress: bool
+    possible_source_names: list[str]
+    coordinate_sorted: bool
+    catalog_reference: Literal["installed", "unindexed", "incomplete", "missing"]
+    reference_download_bytes: int
+
+
+class LibrarySelection(TypedDict):
+    root: str
+    path: str
+    file_version: str
+
+
+class LibrarySex(TypedDict):
+    value: str
+    method: str
+    confidence: Literal["high", "medium", "low"]
+    declared: bool
+
+
+class CoverageChromosomeRequired(TypedDict):
+    name: str
+
+
+class CoverageChromosome(CoverageChromosomeRequired, total=False):
+    depth: float
+    breadth_pct: float
+
+
+class CoverageSummaryRequired(TypedDict):
+    job_id: str
+    scope: Literal["whole_file", "region", "targets"]
+    sampled: bool
+    chromosomes: list[CoverageChromosome]
+
+
+class CoverageSummary(CoverageSummaryRequired, total=False):
+    region: str
+    depth_method: Literal["read_counts", "sampled_windows"]
+    breadth_method: Literal["exact", "sampled_windows"]
+    n_gaps_excluded: bool
+    mean_depth: float
+    mapped_pct: float
+    read_length: float
+    paired: bool
+
+
+class CoverageBandRow(TypedDict):
+    name: str
+    fractions: list[float]
+
+
+class CoverageBands(TypedDict):
+    n_gaps_excluded: bool
+    rows: list[CoverageBandRow]
+
+
+class CoverageOutcomeRequired(TypedDict):
+    summary: CoverageSummary
+
+
+class CoverageOutcome(CoverageOutcomeRequired, total=False):
+    bands: CoverageBands
+    bands_unavailable: bool
+
+
+class LibraryFile(LibraryFileRequired, total=False):
+    generation: str
+    build: str
+    ref: str
+    depth: float
+    depth_estimated: bool
+    coverage: CoverageSummary
+    sex: str
+    sex_evidence: LibrarySex
+    y_sex_evidence: LibrarySex
+    observed_sex: LibrarySex
+    sex_pending: bool
+    sex_refreshing: bool
+    caller: str
+    kit: str
+    location: str
+    folder: str
+    readiness: LibraryReadiness
+    source_ids: list[str]
+    sources_complete: bool
+    person_sources_complete: bool
+    result_ids: list[str]
+    selection: LibrarySelection
+    job: str
+    active_job: str
+    compressed_copy_id: str
+
+
+class LibraryPersonRequired(TypedDict):
+    id: str
+    name: str
+    files: list[LibraryFile]
+
+
+class LibraryPerson(LibraryPersonRequired, total=False):
+    note: str
+    relationship: str
+    folder: str
+    location: str
+    sex_evidence: LibrarySex
+
+
+class Library(TypedDict):
+    people: list[LibraryPerson]
+    unassigned: list[LibraryFile]
+    unlisted: list[LibraryFile]
+    truncated: bool
+    version: LibraryVersion
+
+
+class LibraryDisk(TypedDict):
+    id: str
+    name: str
+    free_bytes: int
+    total_bytes: int
+    reserved_bytes: int | None
+    known_reserved_bytes: int
+    unestimated_jobs: int
+
+
+class LibraryDisks(TypedDict):
+    disks: list[LibraryDisk]
+
+
+class BrowseEntryRequired(TypedDict):
+    root: str
+    path: str
+    name: str
+    kind: GenomeKind | Literal["directory"]
+
+
+class BrowseEntry(BrowseEntryRequired, total=False):
+    file_version: LibraryVersion
+
+
+class LibraryBrowse(TypedDict):
+    entries: list[BrowseEntry]
+    truncated: bool
+
+
+class LibraryRegistrationIds(TypedDict):
+    person_id: str
+    file_id: str
+
+
+class LibraryRegistration(LibraryRegistrationIds, total=False):
+    version: LibraryVersion
+
+
+class LibrarySuggestionEvidence(TypedDict):
+    person_id: str
+    confidence: Literal["strong_similarity"]
+    shared_sites: int
+    chromosomes: int
+    relatedness: float
+    opposing_genotypes: int
+
+
+class LibrarySuggestion(TypedDict):
+    status: Literal["match", "ambiguous", "no_match", "insufficient_data"]
+    reason: (
+        Literal[
+            "unsupported_format",
+            "panel_unavailable",
+            "size_limit",
+            "time_limit",
+            "cancelled",
+        ]
+        | None
+    )
+    compared: int
+    matches: list[LibrarySuggestionEvidence]
+    incomplete: bool
+
+
+class LibraryRevision(TypedDict):
+    version: LibraryVersion
+
+
+class LibraryPersonUpdateRequired(LibraryRevision):
+    name: Annotated[str, Constraints(pattern="^.{1,120}$")]
+    note: Annotated[str, Constraints(pattern="^.{0,500}$")]
+
+
+class LibraryPersonUpdate(LibraryPersonUpdateRequired, total=False):
+    relationship: Annotated[str, Constraints(pattern="^.{0,60}$")]
+
+
+class LibraryConfirmation(LibraryRevision):
+    confirmed: Literal[True]
+
+
+class LibraryVisibility(LibraryConfirmation):
+    listed: bool
 
 
 class Index(TypedDict):
@@ -49,9 +363,13 @@ class OperationSummary(OperationRequired, total=False):
     destructive: bool
 
 
-class OperationDescription(OperationSummary):
+class _OperationDescriptionRequired(OperationSummary):
     command: str
     params: dict[str, object]
+
+
+class OperationDescription(_OperationDescriptionRequired, total=False):
+    destructive_allowed: bool
 
 
 class Operations(TypedDict):
@@ -67,6 +385,7 @@ class JobSummaryRequired(TypedDict):
 
 class JobSummary(JobSummaryRequired, total=False):
     finished: Timestamp
+    lane: Literal["download"]
 
 
 class Jobs(TypedDict):
@@ -99,6 +418,11 @@ class WorkingCopyRemoved(TypedDict):
     removed: bool
 
 
+class WorkingCopyUsage(TypedDict):
+    bytes: int
+    idle_hours: float
+
+
 class JobRequired(JobSummaryRequired):
     kind: Kind
 
@@ -107,6 +431,13 @@ class JobProgress(TypedDict, total=False):
     stage: str
     message: str
     fraction: float
+    fraction_scope: Literal["job", "step"]
+    step: str
+    step_status: Literal["planned", "running", "skipped", "succeeded", "failed"]
+    bytes_done: int
+    bytes_total: int
+    eta_s: float
+    working_copy: WorkingCopyUsage
 
 
 class JobEventRequired(TypedDict):
@@ -123,17 +454,56 @@ class JobError(TypedDict, total=False):
     kind: str
     message: str
     code: str | None
+    repair_op: ReadinessRepair
+    repair: RepairHint
+
+
+class JobDetailRequired(JobRequired):
+    supports_step_resume: bool
+    output_count: int
+    warning_count: int
+
+
+class ReferenceDownload(TypedDict):
+    code: str
+    library: str
+
+
+class JobDetail(JobDetailRequired, total=False):
+    lane: Literal["download"]
+    started: Timestamp
+    finished: Timestamp
+    cancel_requested: Timestamp
+    progress: JobProgress
+    error: JobError
+    rerun_of: str
+    reference_download: ReferenceDownload
+
+
+class DetailedJobs(TypedDict):
+    jobs: list[JobDetail]
+
+
+class JobInvocation(TypedDict):
+    argv: list[str]
+    shell: Literal["posix", "powershell"]
+    command: str
 
 
 class Job(JobRequired, total=False):
+    lane: Literal["download"]
     started: Timestamp
     finished: Timestamp
     exit_code: int
     error: JobError
     progress: JobProgress
+    working_copy: WorkingCopyUsage
     result: dict[str, object]
     cancel_requested: Timestamp
     params: dict[str, object]
+    y_sex_override: Literal[True]
+    rerun_of: str
+    invocation: JobInvocation
 
 
 class VariantPageRequired(TypedDict):

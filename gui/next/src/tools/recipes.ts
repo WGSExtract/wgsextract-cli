@@ -1,0 +1,161 @@
+import { recipes } from "./recipe-data.ts";
+import { combinedScores } from "./recipe-shared.ts";
+import type { Recipe, RecipeField } from "./recipe-types.ts";
+import { localizedCopy, message } from "../locale.ts";
+import { fieldType, groupedFields, type Draft, type Field, type InputSchema } from "./schema.ts";
+import { choiceLabel, withRecipeCopy } from "./recipe-copy.ts";
+import { primaryInputs } from "./context.ts";
+import { fileRecipeErrors, fileRecipeHidden, fileRecipes } from "./file-recipes.ts";
+
+export const scoresOp = "vcf/chain-annotate";
+const registry: Readonly<Record<string, Recipe | undefined>> = { ...recipes, ...fileRecipes };
+export const recipeFor = (op: string, slug: string): Recipe | undefined =>
+  localizedCopy(
+    op === scoresOp && slug === "scores" ? combinedScores : Object.hasOwn(registry, op) ? registry[op] : undefined
+  );
+
+export const offlineFields = new Set(["network", "allow_large_download", "download"]);
+const sourceNames = new Set(["input", "inputs", "vcf_input", "vcf_inputs", "r1", "r2", "paths"]);
+export type RegionMode = "whole" | "chromosomes" | "gene" | "coordinates" | "bed";
+
+const filled = (value: Draft | undefined) => typeof value === "string" && Boolean(value.trim());
+
+export function regionErrors(mode: RegionMode, drafts: Record<string, Draft>): Record<string, string> {
+  if (mode === "whole") return {};
+  const name = mode === "gene" || mode === "bed" ? mode : "region";
+  if (filled(drafts[name])) return {};
+  return {
+    [name]:
+      mode === "bed"
+        ? message("next.tools.errors.bed")
+        : mode === "gene"
+          ? message("next.tools.errors.gene")
+          : mode === "chromosomes"
+            ? message("next.tools.errors.chromosome")
+            : message("next.tools.errors.coordinates"),
+  };
+}
+
+export function trioErrors(drafts: Record<string, Draft>): Record<string, string> {
+  const errors: Record<string, string> = {};
+  const roles = [
+    ["proband", message("next.tools.trio.child")],
+    ["mother", message("next.tools.trio.mother")],
+    ["father", message("next.tools.trio.father")],
+  ] as const;
+  const paths = roles.map(([name]) => drafts[name]);
+  const alignments = paths.map((path) => typeof path === "string" && /\.(?:bam|cram)$/i.test(path));
+  for (const [index, [name, role]] of roles.entries()) {
+    const path = paths[index];
+    if (!filled(path)) {
+      errors[name] = message("next.tools.trio.chooseFile", { role });
+      continue;
+    }
+    if (paths.every(filled) && alignments.some(Boolean) && !alignments.every(Boolean)) {
+      errors[name] = message("next.tools.trio.fileTypes");
+      continue;
+    }
+    const shared = roles.filter(([other], position) => other !== name && paths[position] === path);
+    if (!shared.length) continue;
+    if (alignments[index]) {
+      errors[name] = message("next.tools.trio.alignments");
+      continue;
+    }
+    const sample = drafts[`${name}_sample`];
+    if (!filled(sample)) errors[`${name}_sample`] = message("next.tools.trio.enterSample", { role });
+    else if (shared.some(([other]) => String(drafts[`${other}_sample`] ?? "").trim() === String(sample).trim()))
+      errors[`${name}_sample`] = message("next.tools.trio.distinctSamples");
+  }
+  return errors;
+}
+
+export function resolveRows(schema: InputSchema, recipe?: Recipe, op?: string) {
+  const all = groupedFields(schema)
+    .flatMap(({ fields }) => fields)
+    .filter(({ name }) => !offlineFields.has(name) && !fileRecipeHidden(op).includes(name));
+  const rows = new Map(
+    recipe?.rows.map((entry) => (typeof entry === "string" ? [entry, { name: entry }] : [entry.name, entry]))
+  );
+  const mainSources = new Set(
+    op === "vcf/trio"
+      ? Object.keys(recipe?.sourceRoles ?? {})
+      : [...(op ? primaryInputs(op, schema).map(({ name }) => name) : []), ...(op === "align" ? ["r2"] : [])]
+  );
+  return [
+    ...[...rows.keys()].flatMap((name) => all.filter((field) => field.name === name)),
+    ...all.filter(({ name }) => !rows.has(name)),
+  ].map((field) => {
+    const row = rows.get(field.name);
+    const main = field.required || Boolean(row) || mainSources.has(field.name);
+    const copy =
+      main ||
+      (recipe && sourceNames.has(field.name)) ||
+      (recipe?.sourceRoles && /^(proband|mother|father)_sample$/.test(field.name))
+        ? withRecipeCopy(row ?? { name: field.name }, op)
+        : undefined;
+    const type = fieldType(field.schema);
+    const count = field.schema.enum?.filter((value) => typeof value === "string").length ?? 0;
+    const control =
+      row?.control ??
+      (row && type === "boolean" && typeof field.schema.default === "boolean"
+        ? "switch"
+        : row && type === "string" && count > 1 && count <= 4
+          ? "segments"
+          : undefined);
+    return {
+      ...field,
+      label: copy?.label ?? field.label,
+      presentation: copy ? { ...copy, control } : undefined,
+      advanced: !main && (recipe !== undefined || field.advanced),
+    };
+  });
+}
+
+export type PresentedField = ReturnType<typeof resolveRows>[number];
+
+export function offeredChoices(field: Field, presentation?: RecipeField) {
+  const raw = field.schema.enum?.filter((value): value is string => typeof value === "string");
+  if (!raw) return presentation?.choices ?? [];
+  return raw
+    .flatMap((value) => {
+      const option = presentation?.choices?.find((item) => item.value === value);
+      return option ? [option] : presentation?.choices ? [] : [{ value, label: choiceLabel(value) }];
+    })
+    .sort((a, b) =>
+      presentation?.choices
+        ? presentation.choices.findIndex(({ value }) => value === a.value) -
+          presentation.choices.findIndex(({ value }) => value === b.value)
+        : 0
+    );
+}
+
+export function listValue(field: Field, value?: Draft) {
+  const separator = fieldType(field.schema) === "array" ? "\n" : ",";
+  const raw = typeof value === "string" ? value : field.schema.default;
+  const values = Array.isArray(raw)
+    ? raw.filter((item): item is string => typeof item === "string")
+    : typeof raw === "string"
+      ? raw
+          .split(separator)
+          .map((part) => part.trim())
+          .filter(Boolean)
+      : [];
+  return { values, separator };
+}
+
+export function recipeErrors(op: string, slug: string, schema: InputSchema, drafts: Record<string, Draft>) {
+  const errors = fileRecipeErrors(op, drafts);
+  const recipe = recipeFor(op, slug);
+  for (const field of resolveRows(schema, recipe, op)) {
+    const control = field.presentation?.control;
+    if (control !== "checklist" && control !== "ordered") continue;
+    if (
+      (field.required || field.name === "annotations" || Object.hasOwn(drafts, field.name)) &&
+      !listValue(field, drafts[field.name] ?? (slug === "scores" ? "" : undefined)).values.length
+    )
+      errors[field.name] = "Choose at least one.";
+  }
+  if (op === "vcf/acmg" && Object.hasOwn(schema.properties, "research_acmg") && drafts.research_acmg !== true)
+    errors.research_acmg = "Confirm research-only use before checking inputs.";
+  return errors;
+}

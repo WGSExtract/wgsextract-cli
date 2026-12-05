@@ -6,6 +6,7 @@ import contextlib
 import json
 import logging
 import os
+import stat
 import tempfile
 from collections import deque
 from collections.abc import Mapping
@@ -13,10 +14,33 @@ from copy import deepcopy
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
+from wgsextract_cli.core.paths import absolute_path
+from wgsextract_cli.core.ref_library.assets import reference_library_of
+from wgsextract_cli.core.utils import WGSExtractError
+from wgsextract_cli.core.y_lineage_gate import Y_LINEAGE_COMMANDS
+
+from .download_jobs import is_download
 from .transport import Job as JobView
-from .transport import JobError, JobEvent, JobProgress, JobSummary, Kind, Status
+from .transport import (
+    JobDetail,
+    JobError,
+    JobEvent,
+    JobInvocation,
+    JobProgress,
+    JobSummary,
+    Kind,
+    ReferenceDownload,
+    Status,
+    WorkingCopyUsage,
+)
+
+if TYPE_CHECKING:
+    from wgsextract_cli.core.working_copies import WorkingCopyOverrides
+
+    from .job_queue import AnalysisBatch
+    from .library_lineage import PathResolver
 
 FINISHED = frozenset({"succeeded", "failed", "cancelled", "interrupted"})
 RECORD_SCHEMA = "wgsextract.job/1"
@@ -41,6 +65,7 @@ class Job:
     exit_code: int | None = None
     error: JobError | None = None
     progress: JobProgress | None = None
+    working_copy: WorkingCopyUsage | None = None
     result: dict[str, Any] | None = None
     cancel_requested: str | None = None
     rerun_of: str | None = None
@@ -48,6 +73,15 @@ class Job:
         None  # its result card, as the request asked; None: the server's default
     )
     server_pid: int = field(default_factory=os.getpid)
+    conversion_signature: str | None = None
+    conversion_evidence: dict[str, Any] | None = field(default=None, repr=False)
+    approved_download_plan: str | None = field(default=None, repr=False)
+    batch: AnalysisBatch | None = field(default=None, repr=False)
+    batch_member: bool = False
+    invocation: JobInvocation | None = field(default=None, repr=False)
+    _reference_identity: ReferenceDownload | None = field(
+        default=None, init=False, repr=False
+    )
     events: deque[JobEvent] = field(
         default_factory=lambda: deque(maxlen=MAX_JOB_EVENTS), repr=False
     )
@@ -56,9 +90,73 @@ class Job:
     def done(self) -> bool:
         return self.status in FINISHED
 
+    def events_after(self, after: int) -> list[JobEvent]:
+        if self.done and not self.events:
+            # The record persists, but its sequence history does not.
+            return [
+                {
+                    "seq": max(0, after) + 1,
+                    "type": "status",
+                    "time": self.finished or self.created,
+                    "status": self.status,
+                }
+            ]
+        return [event.copy() for event in self.events if event["seq"] > after]
+
+    @property
+    def is_download(self) -> bool:
+        return is_download(self.op, self.params)
+
+    def worker_request(
+        self,
+        workspace: str,
+        config: Path | None,
+        debug: bool,
+        allowed: list[str] | None,
+        card: bool | None,
+        *,
+        working_copy_overrides: WorkingCopyOverrides,
+    ) -> dict[str, Any]:
+        return {
+            "op": self.op,
+            "workspace_lease": workspace,
+            "params": self.params,
+            "conversion_evidence": self.conversion_evidence,
+            "approved_download_plan": self.approved_download_plan,
+            "config": str(config) if config else None,
+            "working_copy_overrides": working_copy_overrides,
+            "debug": debug,
+            "allowed": allowed,
+            # A read-only MCP server writes no card, whatever the job asks.
+            "card": False
+            if card is False
+            else self.card
+            if self.card is not None
+            else card,
+        }
+
     def record(self) -> dict[str, Any]:
-        """What is saved: everything but the event history."""
-        data = {k: v for k, v in vars(self).items() if k != "events"}
+        """What is saved: everything but the event history and transient state."""
+        data = {
+            k: v
+            for k, v in vars(self).items()
+            if k
+            not in {
+                "events",
+                "conversion_evidence",
+                "approved_download_plan",
+                "batch",
+                "_reference_identity",
+            }
+        }
+        if self.conversion_signature is None:
+            data.pop("conversion_signature", None)
+        if self.working_copy is None:
+            data.pop("working_copy", None)
+        if not self.batch_member:
+            data.pop("batch_member", None)
+        if self.invocation is None:
+            data.pop("invocation", None)
         return {"schema": RECORD_SCHEMA, **data}
 
     def summary(self) -> JobSummary:
@@ -70,6 +168,8 @@ class Job:
         }
         if self.finished is not None:
             data["finished"] = self.finished
+        if self.is_download:
+            data["lane"] = "download"
         return data
 
     def view(self, *, full: bool = False) -> JobView:
@@ -82,8 +182,9 @@ class Job:
             "status": self.status,
             "created": self.created,
         }
-        if full:
-            data["params"] = self.params
+        data["params"] = self.params
+        if self.is_download:
+            data["lane"] = "download"
         if self.started is not None:
             data["started"] = self.started
         if self.finished is not None:
@@ -94,14 +195,124 @@ class Job:
             data["error"] = self.error
         if self.progress is not None:
             data["progress"] = self.progress
+        if self.working_copy is not None:
+            data["working_copy"] = self.working_copy
         if self.cancel_requested is not None:
             data["cancel_requested"] = self.cancel_requested
         if self.result is not None:
             data["result"] = self.result
+        if self.rerun_of is not None:
+            data["rerun_of"] = self.rerun_of
+        if self.invocation is not None:
+            data["invocation"] = self.invocation
         return data if full else _compact_view(data)
+
+    def prepare_reference_identity(self, resolve: PathResolver) -> None:
+        """Resolve guarded identity before publishing or indexing this record."""
+        if self.op == "ref/library" and self.is_download:
+            self._reference_identity = _reference_download(self.params, resolve)
+
+    def detail(self) -> JobDetail:
+        result = self.result or {}
+        outputs, warnings = result.get("outputs"), result.get("warnings")
+        data: JobDetail = {
+            "id": self.id,
+            "op": self.op,
+            "kind": self.kind,
+            "status": self.status,
+            "created": self.created,
+            "supports_step_resume": supports_step_resume(self.params),
+            "output_count": len(outputs) if isinstance(outputs, list) else 0,
+            "warning_count": len(warnings) if isinstance(warnings, list) else 0,
+        }
+        if self.is_download:
+            data["lane"] = "download"
+            if self._reference_identity is not None:
+                data["reference_download"] = self._reference_identity.copy()
+        if self.started is not None:
+            data["started"] = self.started
+        if self.finished is not None:
+            data["finished"] = self.finished
+        if self.cancel_requested is not None:
+            data["cancel_requested"] = self.cancel_requested
+        if self.rerun_of is not None:
+            data["rerun_of"] = self.rerun_of
+        if self.progress is not None:
+            data["progress"] = deepcopy(self.progress)
+        if self.error is not None:
+            data["error"] = deepcopy(self.error)
+        return data
 
     def snapshot(self) -> JobSnapshot:
         return JobSnapshot(deepcopy(self.view(full=True)), self.card)
+
+
+def supports_step_resume(params: Mapping[str, object]) -> bool:
+    return {"restart", "force_steps"} <= params.keys() and not params.get("dry_run")
+
+
+def _reference_download(
+    params: Mapping[str, object], resolve: PathResolver
+) -> ReferenceDownload | None:
+    selector, ref = params.get("install"), params.get("ref")
+    if (
+        not isinstance(selector, str)
+        or not isinstance(ref, str)
+        or params.get("network") == "off"
+        or params.get("force")
+    ):
+        return None
+    try:
+        resolved = resolve(ref, None)
+        if resolved is None:
+            return None
+        expected = None
+        try:
+            # Path.is_file() suppresses stat errors on newer Python versions.
+            Path(resolved).stat()
+        except FileNotFoundError:
+            # Use the entered spelling for the realpath comparison on APFS.
+            library = str(absolute_path(ref))
+            destination = _missing_directory_target(Path(library))
+            if destination is None:
+                return None
+            expected = str(destination)
+        else:
+            library = reference_library_of(ref)
+        if resolve(library, expected) is not None and (
+            code := _reference_download_code(selector)
+        ):
+            return {"code": code, "library": library}
+    except (OSError, ValueError):
+        # An inaccessible saved input must not make Jobs unreadable.
+        return None
+    return None
+
+
+def _missing_directory_target(path: Path) -> Path | None:
+    """Project a missing destination from its nearest existing directory."""
+    for parent in path.parents:
+        try:
+            ancestor = Path(os.path.realpath(parent, strict=True))
+            mode = ancestor.stat().st_mode
+        except FileNotFoundError:
+            continue
+        if stat.S_ISDIR(mode):
+            return ancestor / path.relative_to(parent)
+        return None
+    return None
+
+
+def _reference_download_code(selector: str) -> str | None:
+    if not selector.isdigit():
+        return selector
+    from wgsextract_cli.commands.ref.library_commands import library_mirrors
+
+    # Resolve only the display identity; retry must keep the numeric mirror selector.
+    try:
+        return library_mirrors(selector)[0]["code"]
+    except (ValueError, WGSExtractError):
+        return None
 
 
 @dataclass(frozen=True)
@@ -124,8 +335,16 @@ class JobSnapshot:
         return self._data["status"]
 
     @property
+    def started(self) -> str | None:
+        return self._data.get("started")
+
+    @property
     def done(self) -> bool:
         return self.status in FINISHED
+
+    @property
+    def is_download(self) -> bool:
+        return self._data.get("lane") == "download"
 
     @property
     def params(self) -> dict[str, Any]:
@@ -139,13 +358,22 @@ class JobSnapshot:
     def exit_code(self) -> int | None:
         return self._data.get("exit_code")
 
-    def view(self, *, full: bool = False) -> JobView:
-        return deepcopy(self._data if full else _compact_view(self._data))
+    def view(self, *, full: bool = False, invocation: bool = False) -> JobView:
+        data = self._data.copy() if full else _compact_view(self._data)
+        if not invocation:
+            data.pop("invocation", None)
+        return deepcopy(data)
 
 
 def _compact_view(data: JobView) -> JobView:
     data = data.copy()
-    data.pop("params", None)
+    params = data.pop("params", None)
+    if (
+        data["op"].replace("/", " ") in Y_LINEAGE_COMMANDS
+        and params
+        and params.get("force") is True
+    ):
+        data["y_sex_override"] = True
     if "result" in data:
         data["result"] = {
             k: v
@@ -159,7 +387,10 @@ def read_record(path: Path) -> Job | None:
     try:
         data = json.loads(path.read_text(encoding="utf-8"))
         data.pop("schema", None)
-        return Job(**data, rerun_of=_rerun_origin(path))
+        job = Job(**data, rerun_of=_rerun_origin(path))
+        if job.id != path.stem:
+            raise ValueError("Job record ID does not match its filename.")
+        return job
     except FileNotFoundError:
         return None
     except (OSError, ValueError, TypeError, AttributeError) as e:

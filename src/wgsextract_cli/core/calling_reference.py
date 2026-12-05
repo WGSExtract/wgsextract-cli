@@ -1,5 +1,6 @@
 """Fail before decoding reads with a reference from another assembly."""
 
+from collections.abc import Sequence
 from pathlib import Path
 
 from wgsextract_cli.core.alignment.metadata import get_bam_header
@@ -13,7 +14,7 @@ from wgsextract_cli.core.ref_library.assets import (
     sequence_signature,
 )
 from wgsextract_cli.core.ref_library.models import identify_reference, sequence_lengths
-from wgsextract_cli.core.utils import WGSExtractError, run_command
+from wgsextract_cli.core.utils import WGSExtractError
 
 
 def validate_calling_reference(
@@ -41,7 +42,9 @@ def validate_calling_reference(
     if not Path(fasta + ".fai").is_file() and not (
         fasta.lower().endswith(".gz") and not is_bgzf(fasta)
     ):
-        run_command(["samtools", "faidx", fasta])
+        from .fasta_index import build_fasta_indexes
+
+        build_fasta_indexes(fasta)
     lengths = read_fai_lengths(fasta)
     reference_sequences = None
     if not lengths and fasta.lower().endswith(".gz"):
@@ -61,14 +64,6 @@ def validate_calling_reference(
         raise WGSExtractError(
             f"Incompatible calling reference {fasta}: no input contigs match."
         )
-    problems = []
-    for sequence in sequences:
-        name, length = sequence["SN"], int(sequence["LN"])
-        if name not in lengths:
-            if not allow_reference_subset:
-                problems.append(f"{name}: missing from reference")
-        elif lengths[name] != length:
-            problems.append(f"{name}: input length {length}, reference {lengths[name]}")
     # Do not scan an entire human FASTA just to compute checksums. Existing
     # dictionaries let us catch same-length replacements without that cost.
     from wgsextract_cli.core.ref_library.assets import reference_dict_path
@@ -76,16 +71,16 @@ def validate_calling_reference(
     dictionary = Path(reference_dict_path(fasta))
     if dictionary.is_file():
         reference_sequences = header_sequences(dictionary.read_text(encoding="utf-8"))
-    if reference_sequences:
-        reference = {row["SN"]: row for row in reference_sequences}
-        for sequence in sequences:
-            expected = reference.get(sequence["SN"], {}).get("M5")
-            actual = sequence.get("M5")
-            if expected and actual and expected.lower() != actual.lower():
-                problems.append(f"{sequence['SN']}: sequence MD5 differs")
+    problems = alignment_reference_problems(
+        sequences,
+        lengths,
+        reference_sequences or (),
+        allow_reference_subset=allow_reference_subset,
+    )
     if problems:
         from wgsextract_cli.core.artifact_checks import ArtifactIncompatible
         from wgsextract_cli.core.artifact_facts import assembly_of
+        from wgsextract_cli.core.errors import ArtifactProblem
 
         reads = assembly_of({row["SN"]: int(row["LN"]) for row in sequences})
         built = assembly_of(lengths)
@@ -100,8 +95,33 @@ def validate_calling_reference(
             )
             + "; ".join(problems[:5])
             + ". Use the FASTA used to align this input (same build and contig names).",
+            artifact=ArtifactProblem(alignment),
         )
     return reference_build
+
+
+def alignment_reference_problems(
+    sequences: list[dict[str, str]],
+    lengths: dict[str, int],
+    reference_sequences: Sequence[dict[str, str]],
+    *,
+    allow_reference_subset: bool = False,
+) -> list[str]:
+    """Compare already-read dictionaries, without opening the reference."""
+    problems = []
+    reference = {row["SN"]: row for row in reference_sequences if "SN" in row}
+    for sequence in sequences:
+        name, length = sequence["SN"], int(sequence["LN"])
+        if name not in lengths:
+            if not allow_reference_subset:
+                problems.append(f"{name}: missing from reference")
+        elif lengths[name] != length:
+            problems.append(f"{name}: input length {length}, reference {lengths[name]}")
+        expected = reference.get(name, {}).get("M5")
+        actual = sequence.get("M5")
+        if expected and actual and expected.lower() != actual.lower():
+            problems.append(f"{name}: sequence MD5 differs")
+    return problems
 
 
 def _validate_assembly(

@@ -52,7 +52,9 @@ class ScorePgsParams(DownloadParams):
         config_key="pgs_scoring_file",
     )
     sample: str | None = param(
-        None, help="VCF sample name (required for multi-sample files)."
+        None,
+        help="VCF sample name (required for multi-sample files).",
+        sample_role="input_selector",
     )
     plink2_check: bool = param(
         False,

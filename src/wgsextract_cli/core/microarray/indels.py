@@ -137,7 +137,9 @@ def _reference_windows(
     lifter: LiftOver | None,
 ) -> dict[str, IndelSite]:
     if not Path(ref_fasta + ".fai").exists():
-        run_command(["samtools", "faidx", ref_fasta])
+        from wgsextract_cli.core.fasta_index import build_fasta_indexes
+
+        build_fasta_indexes(ref_fasta)
     contigs = {}
     with open(ref_fasta + ".fai", encoding="utf-8") as stream:
         for line in stream:

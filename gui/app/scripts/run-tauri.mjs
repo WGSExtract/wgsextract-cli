@@ -54,7 +54,10 @@ export async function main(argv = process.argv.slice(2), platform = os.platform(
   let styles;
   try {
     if (argv[0] === "dev") styles = watchStyles();
-    await run(process.execPath, [tauriScript, ...argv, "-c", generatedConfigPath], {
+    const appArgs = argv.indexOf("--");
+    const tauriArgs = appArgs === -1 ? argv : argv.slice(0, appArgs);
+    const launchArgs = appArgs === -1 ? [] : argv.slice(appArgs);
+    await run(process.execPath, [tauriScript, ...tauriArgs, "-c", generatedConfigPath, ...launchArgs], {
       cwd: tauriDir,
       env: tauriChildEnv(process.env, platform),
     });

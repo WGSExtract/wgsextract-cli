@@ -12,7 +12,7 @@ from wgsextract_cli.core.artifact_facts import (
     file_facts,
 )
 from wgsextract_cli.core.artifacts import recorded_producer
-from wgsextract_cli.core.errors import CodedError, ErrorCode
+from wgsextract_cli.core.errors import ArtifactProblem, CodedError, ErrorCode
 
 
 class ArtifactIncompatible(CodedError):
@@ -90,6 +90,7 @@ def require_consumable(
             f"Can't use {path} ({role}): its index ({where}) is {index.state}; "
             + _FIXES[index.state].format(tool=_index_tool(path, kind))
             + ", then rerun.",
+            artifact=ArtifactProblem(path, kind, index.path),
         )
     _require_same_assembly(facts, reference)
     if same_sample and reads_samples:
@@ -180,4 +181,5 @@ def _require_same_assembly(
                 f"{path} ({role}) was made against another reference than "
                 f"{reference}: contig lengths differ for {', '.join(differ[:5])}. "
                 "Use the FASTA it was called with.",
+                artifact=ArtifactProblem(path),
             )

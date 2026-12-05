@@ -336,8 +336,8 @@ def _fake_library(root: Path) -> Path:
     ref_dir.mkdir()
     (gdir / "hg38.fa.gz").write_bytes(b"x" * 2 * 1024 * 1024)
     (gdir / "hg38.fa.gz.fai").write_text("chr1\t1\n", encoding="utf-8")
-    (gdir / "hg38_ncnt.csv").write_text("", encoding="utf-8")
-    (gdir / "UU_Cfam_GSD_1.0_ncnt.csv").write_text("", encoding="utf-8")  # fmt: skip  # bootstrap ships these
+    for name in ("hg38.fa.gz.gzi", "hg38_ncnt.csv", "UU_Cfam_GSD_1.0_ncnt.csv"):
+        (gdir / name).touch()
     (gdir / "hs37d5.fa.gz.partial").write_bytes(b"x")
     (gdir / "chm13v2.0.fa.gz").write_bytes(b"x")
     (root / "vep" / "homo_sapiens" / "113_GRCh38").mkdir(parents=True)
@@ -389,7 +389,7 @@ def test_issue_947_api_library_list_gives_the_listing_as_details_and_text(
     assert details["library"] == str(lib)
     by_code = {g["code"]: g for g in details["genomes"]}
     assert details["genomes_dir"] == str(lib / "genomes")
-    assert by_code["hg38"] == {
+    assert {k: v for k, v in by_code["hg38"].items() if k != "removal_token"} == {
         "code": "hg38",
         "tag": "hg38h",
         "label": "hg38 (YSEQ)",

@@ -189,6 +189,14 @@ class RefCytobandsParams(_InLibrary, Params):
         "only the public assembly URL is requested, never sample data.",
         action="store_true",
         writes=True,
+        exclusive="cytobands-mode",
+    )
+    delete: bool = param(
+        False,
+        help="Delete the local cytoband table for this build.",
+        action="store_true",
+        deletes=True,
+        exclusive="cytobands-mode",
     )
     ref: Path | None = param(
         None,
@@ -231,7 +239,9 @@ class RefRegulatoryParams(_InLibrary, Params):
         from wgsextract_cli.core import regulatory_data
 
         filled = with_config_defaults(self, only={"ref"})
-        yield from regulatory_data.guarded_paths(filled.ref)
+        yield from regulatory_data.guarded_paths(
+            filled.ref, download=self.download and self.bed is None
+        )
 
 
 @dataclass(frozen=True, kw_only=True)

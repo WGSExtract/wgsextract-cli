@@ -1,12 +1,13 @@
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
-import { EventEmitter } from "node:events";
-import { cp, mkdir, mkdtemp, readFile, rename, rm, writeFile } from "node:fs/promises";
+import { EventEmitter, once } from "node:events";
+import { cp, mkdir, mkdtemp, readFile, realpath, rename, rm, symlink, unlink, utimes, writeFile } from "node:fs/promises";
 import { createServer, request as httpRequest } from "node:http";
 import { connect } from "node:net";
-import { tmpdir } from "node:os";
+import { homedir, tmpdir } from "node:os";
 import path from "node:path";
 import test from "node:test";
+import { parse as parseToml } from "smol-toml";
 import { dataEnvironment } from "./workspace-fixture.mjs";
 
 const { createRequestHandler } = await import("../dist/web/src/server/routes.js");
@@ -142,6 +143,1152 @@ function apiFetch(baseURL, route, { body, headers = {}, method } = {}) {
   });
 }
 
+test("#2000: passive Next Jobs reads require a token and serialize Stop with snapshots", async (t) => {
+  const cliToken = "example-cli-token";
+  const slowList = Promise.withResolvers();
+  let delayListing = false;
+  let listing = false;
+  const upstream = createServer((request, response) => {
+    const url = new URL(request.url, "http://localhost");
+    if (request.headers.authorization !== `Bearer ${cliToken}`) {
+      response.writeHead(401).end();
+    } else if (request.method === "GET" && url.pathname === "/v1/jobs" && url.searchParams.get("detail") === "1") {
+      const finish = () => {
+        listing = false;
+        response.writeHead(200, { "content-type": "application/json" }).end('{"jobs":[]}');
+      };
+      if (delayListing) {
+        listing = true;
+        slowList.resolve();
+        setTimeout(finish, 100);
+      } else {
+        finish();
+      }
+    } else if (request.method === "DELETE" && url.pathname === "/v1/jobs/running") {
+      if (listing) request.socket.destroy();
+      else response.writeHead(202).end();
+    } else if (url.pathname === "/v1/jobs/running") {
+      const invocation = request.headers["x-wgse-job-invocation"] === "1"
+        ? { command: "wgsextract bam sort --input '/fixture/reads with spaces.bam'", shell: "posix" }
+        : undefined;
+      response.writeHead(200, { "content-type": "application/json" });
+      response.end(JSON.stringify({ id: "running", invocation }));
+    } else if (url.pathname === "/v1/jobs/running/log") {
+      const full = url.searchParams.get("tail") === "0";
+      if (!full && url.searchParams.get("max_bytes") !== "262144") return response.writeHead(400).end();
+      response.writeHead(200, { "content-type": "text/plain", "x-wgse-log-truncated": full ? "0" : "1" });
+      response.end(full ? "older\nlatest\n" : "latest\n");
+    } else {
+      response.writeHead(404).end();
+    }
+  });
+  t.after(() => {
+    upstream.closeAllConnections();
+    return new Promise((resolve) => upstream.close(resolve));
+  });
+  await new Promise((resolve) => upstream.listen(0, "127.0.0.1", resolve));
+  let connected = false;
+  const address = () => ({
+    url: `http://127.0.0.1:${upstream.address().port}/v1`,
+    token: cliToken,
+    concurrentJobEvents: false,
+  });
+  const manifest = { ...testManifest(), id: "wgs-extract" };
+  const { baseURL } = await withTestServer(t, {
+    manifest,
+    jobServer: {
+      async address() {
+        connected = true;
+        return address();
+      },
+      activeAddress: () => connected ? address() : undefined,
+    },
+  });
+  assert.equal((await fetch(`${baseURL}/api/next/jobs`)).status, 401);
+  assert.equal((await apiFetch(baseURL, "/api/next/jobs")).status, 503);
+  assert.deepEqual(await (await apiFetch(baseURL, "/api/next/jobs?connect=1")).json(), { jobs: [] });
+  const nextJob = await (await apiFetch(baseURL, "/api/next/jobs/running")).json();
+  assert.match(nextJob.invocation.command, /reads with spaces/);
+  const genericJob = await (await apiFetch(baseURL, "/v1/jobs/running", {
+    headers: { "x-wgse-job-invocation": "1" },
+  })).json();
+  assert.deepEqual(genericJob, { id: "running" });
+  assert.equal((await apiFetch(baseURL, "/api/next/jobs/stopped/events")).status, 503);
+  assert.equal((await fetch(`${baseURL}/api/next/jobs/running/log`)).status, 401);
+  const log = await apiFetch(baseURL, "/api/next/jobs/running/log");
+  assert.equal(log.headers.get("x-wgse-log-truncated"), "1");
+  assert.equal(await log.text(), "latest\n");
+  const fullLog = new URL(log.headers.get("x-wgse-full-log"), baseURL);
+  const download = await fetch(fullLog);
+  assert.match(download.headers.get("content-disposition"), /^attachment;/);
+  assert.equal(await download.text(), "older\nlatest\n");
+  const otherJob = new URL(fullLog.pathname.replace("/running/", "/stopped/"), baseURL);
+  assert.equal((await fetch(otherJob)).status, 404);
+  assert.equal((await fetch(fullLog, { headers: { origin: "http://example.test" } })).status, 403);
+  const removedRerun = await apiFetch(baseURL, "/api/next/jobs/stopped/rerun?resume=1&offline=0", {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+  });
+  assert.equal(removedRerun.status, 404);
+
+  delayListing = true;
+  const snapshot = apiFetch(baseURL, "/api/next/jobs");
+  await slowList.promise;
+  assert.equal((await apiFetch(baseURL, "/api/next/jobs/running", { method: "DELETE" })).status, 202);
+  assert.equal((await snapshot).status, 200);
+});
+
+test("#1992: Next reveals only current files in a saved job's allowed output receipt", async (t) => {
+  const outputs = [];
+  const inputs = [];
+  const cliToken = "example-cli-result-token";
+  let allowed = [];
+  let saved = true;
+  const upstream = createServer((request, response) => {
+    const url = new URL(request.url, "http://localhost");
+    const result = { inputs, outputs, ...(url.searchParams.get("full") === "1" ? { provenance: { version: "fixture-version" } } : {}) };
+    const id = /^\/v1\/jobs\/(export|another)$/.exec(url.pathname)?.[1];
+    const data = url.pathname === "/v1" ? { allowed_paths: allowed } : saved && id
+      ? { id, op: "microarray", status: "succeeded", result } : undefined;
+    if (request.headers.authorization !== `Bearer ${cliToken}`) return response.writeHead(401).end();
+    response.writeHead(data ? 200 : 404, { "content-type": "application/json" }).end(JSON.stringify(data ?? {}));
+  });
+  t.after(() => {
+    upstream.closeAllConnections();
+    return new Promise((resolve) => upstream.close(resolve));
+  });
+  await new Promise((resolve) => upstream.listen(0, "127.0.0.1", resolve));
+  const address = { url: `http://127.0.0.1:${upstream.address().port}/v1`, token: cliToken, concurrentJobEvents: false };
+  const { baseURL, tempRoot, calls } = await withTestServer(t, {
+    manifest: { ...testManifest(), id: "wgs-extract" },
+    jobServer: { activeAddress: () => address },
+  });
+  const workspaceRoot = await realpath(tempRoot);
+  const root = path.join(workspaceRoot, "allowed");
+  const valid = path.join(root, "export.txt");
+  const outside = path.join(tempRoot, "secret.txt");
+  const notSaved = path.join(root, "not-saved.txt");
+  const source = path.join(root, "source.vcf");
+  const alias = path.join(tempRoot, "alias");
+  await mkdir(root);
+  await symlink(root, alias, process.platform === "win32" ? "junction" : "dir");
+  await writeFile(valid, "kit");
+  await writeFile(outside, "not an allowed output");
+  await writeFile(notSaved, "created after the job ran");
+  await writeFile(source, "data");
+  const savedTime = new Date("2026-01-01T10:00:00Z");
+  await utimes(source, savedTime, savedTime);
+  allowed = [root];
+  inputs.push({ path: source, role: "input", exists: true, size_bytes: 4, mtime: savedTime.toISOString() });
+  outputs.push({ path: "https://example.invalid/export.txt" },
+    { path: path.join(alias, "export.txt"), canonical_path: valid, role: "combined_kit", exists: true, size_bytes: 3 },
+    { path: outside }, { path: notSaved, exists: false });
+
+  const endpoint = "/api/next/jobs/export/outputs";
+  const listOutputs = async () => {
+    const body = await (await apiFetch(baseURL, endpoint)).json();
+    const serialized = JSON.stringify(body);
+    assert.ok(!serialized.includes(JSON.stringify(root).slice(1, -1)));
+    assert.doesNotMatch(serialized, /"(?:\/|[a-z]:\\\\|\\\\\\\\)|\{\{/i);
+    return body;
+  };
+  assert.equal((await fetch(`${baseURL}${endpoint}`)).status, 401);
+  const { files, folderReceipt, source: verified } = await listOutputs();
+  assert.deepEqual(files.map(({ name, state, outputIndex }) => [name, state, outputIndex]),
+    [["export.txt", "available", 1], ["secret.txt", "denied", 2], ["not-saved.txt", "not_saved", 3]]);
+  assert.equal(folderReceipt, undefined);
+  assert.equal(verified.name, "source.vcf");
+  assert.match(verified.id, /^[a-f0-9]{64}$/);
+  const reusePath = (receipt, job = "export") => `/api/next/jobs/${job}/source/${receipt}/reuse`;
+  const reuse = (receipt, job) => apiFetch(baseURL, reusePath(receipt, job), {
+    method: "POST", headers: { "content-type": "application/json" },
+  });
+  assert.equal((await fetch(`${baseURL}${reusePath(verified.receipt)}`, { method: "POST" })).status, 401);
+  assert.equal((await apiFetch(baseURL, reusePath(verified.receipt))).status, 404);
+  assert.deepEqual(await (await reuse(verified.receipt)).json(), { path: source });
+  assert.equal((await reuse(verified.receipt, "another")).status, 409);
+  assert.equal((await reuse(files[0].receipt)).status, 409);
+  allowed = [];
+  assert.equal((await reuse(verified.receipt)).status, 403);
+  allowed = [root];
+  const sibling = path.join(root, "sibling.txt");
+  await writeFile(sibling, "sibling");
+  const otherFolder = path.join(root, "elsewhere");
+  await mkdir(otherFolder);
+  const otherFile = path.join(otherFolder, "other.txt");
+  await writeFile(otherFile, "other");
+  outputs.push({ path: sibling, exists: true }, { path: otherFile, exists: true });
+  const originalOutputs = outputs.splice(0, 4);
+  outputs.unshift(originalOutputs[1]);
+  assert.equal((await listOutputs()).folderReceipt, undefined);
+  outputs.pop();
+  assert.equal((await listOutputs()).folderReceipt, files[0].receipt);
+  const externalFolder = path.join(path.dirname(workspaceRoot), `external-${path.basename(workspaceRoot)}`);
+  await mkdir(externalFolder);
+  t.after(() => rm(externalFolder, { recursive: true, force: true }));
+  const externalFile = path.join(externalFolder, "external.txt");
+  await writeFile(externalFile, "external");
+  allowed = [root, externalFolder];
+  outputs.splice(0, outputs.length, { path: externalFile, exists: true });
+  const external = await listOutputs();
+  assert.ok(external.folderReceipt);
+  assert.equal(external.folderReceipt, external.files[0].receipt);
+  allowed = [root];
+  outputs.splice(0, outputs.length, ...originalOutputs);
+  await writeFile(source, "swap");
+  await utimes(source, new Date("2026-01-01T10:00:01Z"), new Date("2026-01-01T10:00:01Z"));
+  assert.equal((await listOutputs()).source, undefined);
+  assert.equal((await reuse(verified.receipt)).status, 409);
+  const show = (receipt, job = "export") => apiFetch(baseURL, `/api/next/jobs/${job}/outputs/${receipt}/reveal`, {
+    method: "POST", headers: { "content-type": "application/json" },
+  });
+  assert.equal((await show(files[0].receipt, "another")).status, 409);
+  assert.equal((await show(files[1].receipt)).status, 403);
+  assert.equal((await show(files[2].receipt)).status, 404);
+  assert.equal((await apiFetch(baseURL, "/api/result/open", { body: { path: valid, reveal: true } })).status, 403);
+  assert.equal(calls.runProcess.length, 0);
+  assert.equal((await show(files[0].receipt)).status, 200);
+  assert.equal(calls.runProcess.length, 1);
+  allowed = [];
+  assert.equal((await show(files[0].receipt)).status, 403);
+  allowed = [root];
+  assert.equal((await apiFetch(baseURL, `${endpoint}?path=${encodeURIComponent(outside)}`)).status, 400);
+  assert.deepEqual(await (await apiFetch(baseURL, "/api/next/jobs/export/provenance")).json(),
+    { provenance: { version: "fixture-version" } });
+
+  await writeFile(valid, "different contents");
+  assert.equal((await show(files[0].receipt)).status, 409);
+  await unlink(valid);
+  assert.equal((await show(files[0].receipt)).status, 404);
+  if (process.platform !== "win32") {
+    const other = path.join(root, "different");
+    await mkdir(other);
+    await writeFile(path.join(other, "export.txt"), "kit");
+    await unlink(alias);
+    await symlink(other, alias, "dir");
+    assert.equal((await show(files[0].receipt)).status, 403);
+  }
+  saved = false;
+  assert.equal((await show(files[0].receipt)).status, 404);
+  assert.equal(calls.runProcess.length, 1);
+});
+
+test("#1993: Classic is the default and opting into Next serves the real template without changing consent", async (t) => {
+  const manifest = { ...testManifest(), id: "wgs-extract" };
+  const { baseURL, tempRoot, context } = await withTestServer(t, { manifest });
+  assert.equal((await apiFetch(baseURL, "/api/ui-preference", { body: { ui: "next" } })).status, 404);
+  const nextRoot = path.join(tempRoot, "next");
+  await mkdir(nextRoot);
+  await cp(new URL("../../next/index.html", import.meta.url), path.join(nextRoot, "index.html"));
+  const launch = () => fetch(baseURL, { redirect: "manual" });
+  assert.equal((await launch()).status, 200);
+  assert.equal((await apiFetch(baseURL, "/api/ui-preference", { body: { ui: "next" }, headers: { "x-gfc-token": "" } })).status, 401);
+  assert.equal((await apiFetch(baseURL, "/api/ui-preference", { body: { ui: "unknown" } })).status, 400);
+  assert.equal((await apiFetch(baseURL, "/api/ui-preference", { body: { ui: "next" } })).status, 200);
+  assert.equal((await launch()).headers.get("location"), "/next/");
+  const next = await fetch(baseURL);
+  assert.equal(next.status, 200);
+  const html = await next.text();
+  assert.match(html, /<div id="app">/);
+  assert.ok(html.includes(`<meta name="gfc-api-token" content="${apiToken}">`));
+  assert.equal((await fetch(`${baseURL}/classic/`)).status, 200);
+
+  context.uiOverride = "classic";
+  assert.equal((await launch()).status, 200);
+  const saved = JSON.parse(await readFile(appSettingsPath(), "utf8"));
+  assert.equal(saved.ui, "next", "A launch override never overwrites the saved setting");
+  assert.equal(saved.networkConsent, "deferred");
+});
+
+const cliBearer = "fake-cli-credential-only-known-to-the-host";
+
+async function bridgeServer(t, upstreamHandler) {
+  const upstream = createServer(upstreamHandler).listen(0, "127.0.0.1");
+  await once(upstream, "listening");
+  t.after(() => {
+    upstream.closeAllConnections();
+    return new Promise((resolve) => upstream.close(resolve));
+  });
+  const upstreamURL = `http://127.0.0.1:${upstream.address().port}/v1`;
+  const address = { url: upstreamURL, token: cliBearer };
+  const app = await withTestServer(t, {
+    manifest: { ...testManifest(), id: "wgs-extract" },
+    jobServer: { address: async () => address, activeAddress: () => address, stop() {} },
+  }, { fresh: true });
+  return { ...app, address };
+}
+
+test("#1992: the Tools folder picker only resolves entries from the CLI's explicit allowed roots", async (t) => {
+  const allowed = path.resolve("fixtures", "allowed");
+  const root = createHash("sha256").update(allowed).digest("hex");
+  const { baseURL } = await bridgeServer(t, (request, response) => {
+    const url = new URL(request.url, "http://localhost");
+    const body = url.pathname === "/v1" ? { allowed_paths: [allowed] } : {
+      entries: [
+        { root, path: "sub/read.fq", name: "read.fq", kind: "FASTQ" },
+        { root, path: "../outside.fq", name: "outside.fq", kind: "FASTQ" },
+        { root: "unknown", path: "other.fq", name: "other.fq", kind: "FASTQ" },
+      ], truncated: false,
+    };
+    response.writeHead(200, { "content-type": "application/json" }).end(JSON.stringify(body));
+  });
+  const query = new URLSearchParams({ picker: "1", root, path: "sub" });
+  const result = await apiFetch(baseURL, `/v1/browse?${query}`);
+  assert.equal(result.status, 200);
+  const listing = await result.json();
+  assert.equal(listing.folder, path.join(allowed, "sub"));
+  assert.deepEqual(listing.entries.map(({ absolute }) => absolute), [path.join(allowed, "sub", "read.fq")]);
+});
+
+test("#1992: tool readers reject naked paths, the wrong job, and a changed saved artifact", async (t) => {
+  const temp = await mkdtemp(path.join(tmpdir(), "tool-reader-"));
+  t.after(() => rm(temp, { recursive: true, force: true }));
+  const root = await realpath(temp);
+  const artifact = path.join(root, "fixture_variants.tsv");
+  const fixture = "chrom\tpos\nchr1\t2\n";
+  await writeFile(artifact, fixture);
+  const { baseURL } = await bridgeServer(t, (request, response) => {
+    const url = new URL(request.url, "http://localhost");
+    const id = url.pathname.split("/").at(-1);
+    const body = url.pathname === "/v1" ? { allowed_paths: [root] } : url.pathname === "/v1/variants" ? {
+      rows: [{ chrom: "chr1", pos: 2 }],
+    } : {
+      id, op: id === "other" ? "info" : "vcf/table", status: "succeeded",
+      result: { outputs: [{ path: artifact, exists: true, role: "variant_table", size_bytes: fixture.length }] },
+    };
+    response.writeHead(200, { "content-type": "application/json" }).end(JSON.stringify(body));
+  });
+  const reader = "/v1/jobs/example/variants";
+  assert.equal((await apiFetch(baseURL, `/v1/variants?${new URLSearchParams({ path: artifact })}`)).status, 404);
+  assert.equal((await apiFetch(baseURL, `${reader}?path=arbitrary`)).status, 400);
+  assert.equal((await apiFetch(baseURL, "/v1/jobs/other/variants")).status, 404);
+  assert.deepEqual(await (await apiFetch(baseURL, reader)).json(), { rows: [{ chrom: "chr1", pos: 2 }] });
+  await writeFile(artifact, "changed");
+  assert.equal((await apiFetch(baseURL, reader)).status, 409);
+});
+
+test("#2062: a tool reader follows the recorded output-directory link only while its target matches", async (t) => {
+  const temp = await mkdtemp(path.join(tmpdir(), "tool-reader-link-"));
+  t.after(() => rm(temp, { recursive: true, force: true }));
+  const root = await realpath(temp);
+  const saved = path.join(root, "saved");
+  const replacement = path.join(root, "replacement");
+  const alias = path.join(root, "chosen");
+  const name = "fixture_personal_report.json";
+  const canonical = path.join(saved, name);
+  const bytes = "{}";
+  await mkdir(saved);
+  await mkdir(replacement);
+  await writeFile(canonical, bytes);
+  await writeFile(path.join(replacement, name), bytes);
+  const linkType = process.platform === "win32" ? "junction" : "dir";
+  await symlink(saved, alias, linkType);
+  const { baseURL } = await bridgeServer(t, (request, response) => {
+    const url = new URL(request.url, "http://localhost");
+    const body = url.pathname === "/v1" ? { allowed_paths: [root] } : url.pathname === "/v1/report" ? {
+      sample: { name: url.searchParams.get("path") === canonical ? "Original sample" : "Unexpected file" },
+    } : {
+      id: "saved-report", op: "report", status: "succeeded", result: { outputs: [{
+        path: path.join(alias, name), canonical_path: canonical, exists: true,
+        role: "report_json", size_bytes: bytes.length,
+      }] },
+    };
+    response.writeHead(200, { "content-type": "application/json" }).end(JSON.stringify(body));
+  });
+  const reader = "/v1/jobs/saved-report/report";
+  assert.deepEqual(await (await apiFetch(baseURL, reader)).json(), { sample: { name: "Original sample" } });
+  await unlink(alias);
+  await symlink(replacement, alias, linkType);
+  assert.equal((await apiFetch(baseURL, reader)).status, 403);
+});
+
+test("#2053: the desktop forwards only the authenticated alternate-output route and keeps its job ID", async (t) => {
+  const { baseURL } = await bridgeServer(t, async (request, response) => {
+    const url = new URL(request.url, "http://localhost");
+    const body = JSON.parse((await Array.fromAsync(request)).join(""));
+    assert.deepEqual(body, { outdir: "/fixtures/alternate" });
+    const preflight = url.search === "?check=1";
+    response.writeHead(preflight ? 200 : 202, { "content-type": "application/json" })
+      .end(JSON.stringify(preflight ? { ready: true } : { id: request.headers["x-wgse-job-id"] }));
+  });
+  const path = "/v1/jobs/original/alternate-output";
+  const body = { outdir: "/fixtures/alternate" };
+  assert.equal((await fetch(`${baseURL}${path}`, { method: "POST" })).status, 401);
+  assert.equal((await apiFetch(baseURL, path)).status, 404);
+  assert.equal((await apiFetch(baseURL, `${path}?network=full`, { body })).status, 400);
+  assert.deepEqual(await (await apiFetch(baseURL, `${path}?check=1`, { body })).json(), { ready: true });
+  const id = "33e44cbf-a797-4cca-9e05-04197e939ee5";
+  const accepted = await apiFetch(baseURL, path, { body, headers: { "x-wgse-job-id": id } });
+  assert.equal(accepted.status, 202);
+  assert.deepEqual(await accepted.json(), { id });
+});
+
+test("#1992: desktop reruns cannot forward old network permissions", async (t) => {
+  const { baseURL, address } = await bridgeServer(t, (request, response) => {
+    const url = new URL(request.url, "http://localhost");
+    const authorized = request.headers.authorization === `Bearer ${cliBearer}`;
+    if (!authorized || request.method !== "POST" || url.searchParams.get("offline") !== "1") {
+      response.writeHead(500).end();
+      return;
+    }
+    response.writeHead(202, { "content-type": "application/json", "x-private-token": cliBearer })
+      .end(JSON.stringify({ id: "local-rerun" }));
+  });
+  const path = "/v1/jobs/offline/rerun";
+  const rerun = () => apiFetch(baseURL, path, { body: { resume: false } });
+  assert.equal((await rerun()).status, 503);
+  address.offlineJobRerun = true;
+  assert.equal((await apiFetch(baseURL, `${path}?download=1`, { body: { resume: false } })).status, 400);
+  assert.equal((await apiFetch(baseURL, path, { body: { resume: false, network: "full" } })).status, 400);
+  const accepted = await rerun();
+  assert.equal(accepted.status, 202, "Offline works even before first-launch consent");
+  assert.equal(accepted.headers.get("x-private-token"), null);
+  assert.deepEqual(await accepted.json(), { id: "local-rerun" });
+});
+
+test("#1992: public download resume needs fresh consent under current desktop settings", async (t) => {
+  const plan = {
+    kind: "public-download", plan: "a".repeat(64), origins: ["https://public.example"],
+    files: ["reference.fa.gz"], folders: ["/fixtures/references"],
+  };
+  let submissions = 0;
+  const { baseURL, address } = await bridgeServer(t, (request, response) => {
+    const url = new URL(request.url, "http://localhost");
+    assert.equal(request.headers.authorization, `Bearer ${cliBearer}`);
+    if (request.method === "GET") {
+      response.writeHead(200, { "content-type": "application/json", "x-private-token": cliBearer })
+        .end(JSON.stringify({ ...plan, token: cliBearer }));
+      return;
+    }
+    submissions += 1;
+    const approvedLow = url.searchParams.get("network") === "low" && url.searchParams.get("allow_large_download") === "1";
+    const accepted = approvedLow && url.searchParams.get("resume") === "1" &&
+      url.searchParams.get("download") === "1" && url.searchParams.get("plan") === plan.plan;
+    response.writeHead(accepted ? 202 : 500, { "content-type": "application/json" }).end('{"id":"resumed"}');
+  });
+  address.offlineJobRerun = address.guardedJobRerun = true;
+  const rerun = (approval) => apiFetch(baseURL, "/v1/jobs/download/rerun", { body: { resume: true, approval } });
+  const settings = async (mode) => {
+    await mkdir(path.dirname(appSettingsPath()), { recursive: true });
+    await writeFile(appSettingsPath(), JSON.stringify({ networkConsent: "accepted", networkMode: mode }));
+  };
+
+  assert.equal((await rerun()).status, 403, "Pending first-launch consent");
+  await settings("automatic");
+  const first = await rerun();
+  assert.equal(first.status, 409);
+  assert.equal(first.headers.get("x-private-token"), null);
+  const firstBody = await first.text();
+  assert.doesNotMatch(firstBody, new RegExp(cliBearer));
+  const pending = JSON.parse(firstBody).consent;
+  assert.deepEqual(pending.origins, plan.origins);
+  assert.deepEqual(pending.files, plan.files);
+  assert.deepEqual(pending.folders, plan.folders);
+
+  const costProbe = Promise.withResolvers();
+  const probing = Promise.withResolvers();
+  const detect = t.mock.method(systemNetworkCost, "detect", () => {
+    probing.resolve();
+    return costProbe.promise;
+  });
+  const confirming = rerun(pending.approval);
+  await probing.promise;
+  await settings("off");
+  costProbe.resolve("unconstrained");
+  const blocked = await confirming;
+  detect.mock.restore();
+  assert.equal(blocked.status, 403);
+  assert.equal((await blocked.json()).consent.approval, undefined);
+  await settings("low");
+  assert.equal((await rerun(pending.approval)).status, 409);
+  const consent = (await (await rerun()).json()).consent;
+  assert.equal(consent.mode, "low");
+  assert.equal(submissions, 0);
+  assert.equal((await rerun(consent.approval)).status, 202);
+  assert.equal((await rerun(consent.approval)).status, 409);
+  assert.equal(submissions, 1, "Approval is single-use");
+});
+
+test("#1992: desktop Next authenticates catalog and job routes and refuses other writes", async (t) => {
+  const upstreamRequests = [];
+  const { baseURL, port, context } = await bridgeServer(t, (request, response) => {
+    upstreamRequests.push({ headers: request.headers, route: request.url, method: request.method });
+    response.writeHead(200, {
+      "content-type": "application/json",
+      "x-private-token": cliBearer,
+      "set-cookie": `private=${cliBearer}`,
+    });
+    response.end('{"ok":true}');
+  });
+
+  assert.equal((await fetch(`${baseURL}/v1/ops`)).status, 401);
+  assert.equal((await apiFetch(baseURL, "/v1/ops", { headers: { "x-gfc-token": cliBearer } })).status, 401);
+  assert.equal((await apiFetch(baseURL, "/v1/ops", { headers: { origin: "http://other.invalid" } })).status, 403);
+  context.hostnames = ["review.invalid"];
+  assert.equal((await rawRequest(port, "/v1/ops", {
+    method: "GET", headers: { host: `review.invalid:${port}`, "x-gfc-token": apiToken },
+  })).status, 403);
+  for (const [method, route, body] of [
+    ["POST", "/v1/library", {}],
+    ["DELETE", "/v1/library/register"],
+    ["PATCH", `/v1/library/people/${"a".repeat(32)}`, {}],
+    ["POST", "/v1/library/people/example", {}],
+    ["POST", `/v1/library/files/${"a".repeat(64)}/remove`, {}],
+    ["GET", "/v1/library/suggest"],
+    ["GET", "/v1/jobs/job-1/rerun"],
+    ["POST", "/v1/jobs/job-1/retry", {}],
+    ["POST", "/v1/ops/vcf/snp/../../library/register", {}],
+    ["GET", "/v1/viewer-file"],
+    ["GET", "/v1/library%2fregister"],
+  ]) {
+    const result = await rawRequest(port, route, {
+      method, headers: { "x-gfc-token": apiToken, ...(body ? { "content-type": "application/json" } : {}) },
+      ...(body ? { body: JSON.stringify(body) } : {}),
+    });
+    assert.equal(result.status, 404, `${method} ${route}`);
+  }
+  assert.equal(upstreamRequests.length, 0);
+
+  const routes = ["/v1/ops", "/v1/ops/vcf/snp", "/v1/system", "/v1/library", "/v1/library?include_unlisted=1", "/v1/disks",
+    "/v1/browse?root=demo&path=with+spaces", "/v1/jobs?detail=1", "/v1/jobs/job-1", "/v1/jobs/job-1/log?tail=25"];
+  for (const route of routes) {
+    const result = await apiFetch(baseURL, route, { headers: { authorization: "Bearer not-the-cli-token", cookie: "browser=value" } });
+    assert.equal(result.status, 200, route);
+    assert.equal(result.headers.get("set-cookie"), null);
+    assert.equal(result.headers.get("x-private-token"), null);
+    assert.equal(result.headers.get("cache-control"), "no-store");
+    assert.deepEqual(await result.json(), { ok: true });
+  }
+  assert.deepEqual(upstreamRequests.map(({ route }) => route), routes);
+  for (const { headers } of upstreamRequests) {
+    assert.equal(headers.authorization, `Bearer ${cliBearer}`);
+    assert.equal(headers["x-gfc-token"], undefined);
+    assert.equal(headers.cookie, undefined);
+  }
+});
+
+test("#1992: authenticated library edits forward confirmation and keep the CLI's stale response", async (t) => {
+  const person = `/v1/library/people/${"a".repeat(32)}`;
+  const visibility = `/v1/library/files/${"b".repeat(64)}/visibility`;
+  const version = "c".repeat(64);
+  const { baseURL } = await bridgeServer(t, async (request, response) => {
+    let payload = "";
+    for await (const chunk of request) payload += chunk;
+    const body = payload ? JSON.parse(payload) : undefined;
+    const stale = request.url === visibility && body?.version !== version;
+    response.writeHead(stale ? 409 : 200, { "content-type": "application/json" });
+    response.end(JSON.stringify(stale ? { error: { code: "library_changed" } } : { body }));
+  });
+  const edits = [
+    [person, { version, name: "Example", note: "" }],
+    [`${person}/remove`, { version, confirmed: true }],
+    [visibility, { version, confirmed: true, listed: false }],
+    ["/v1/library/suggest", { root: "root", path: "example.vcf", id: "example" }],
+  ];
+  assert.equal((await fetch(`${baseURL}${person}`, {
+    method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(edits[0][1]),
+  })).status, 401);
+  for (const [route, body] of edits) {
+    const result = await apiFetch(baseURL, route, { body });
+    assert.equal(result.status, 200);
+    assert.deepEqual((await result.json()).body, body);
+  }
+  const stale = await apiFetch(baseURL, visibility, { body: { ...edits[2][1], version: "older" } });
+  assert.equal(stale.status, 409);
+  assert.equal((await stale.json()).error.code, "library_changed");
+  assert.equal((await apiFetch(baseURL, "/v1/library/suggest?id=example", { method: "DELETE" })).status, 200);
+});
+
+test("#1992: Next submissions stay offline before consent and keep CLI path and destructive decisions", async (t) => {
+  const submissions = [];
+  const { baseURL, address } = await bridgeServer(t, async (request, response) => {
+    const chunks = [];
+    for await (const chunk of request) chunks.push(chunk);
+    const body = Buffer.concat(chunks).toString();
+    submissions.push({ route: request.url, body: body && JSON.parse(body), wire: body, id: request.headers["x-wgse-job-id"] });
+    if (request.url === "/v1/ops") {
+      response.writeHead(302, { location: `/v1/jobs?token=${cliBearer}` }).end();
+    } else {
+      const error = request.url.endsWith("/unindex") ? "destructive" : request.url.startsWith("/v1/library/register") ? "path_not_allowed" : null;
+      response.writeHead(error ? 403 : 202, { "content-type": "application/json" });
+      response.end(JSON.stringify(error ? { error: { code: error } } : { id: "job-1" }));
+    }
+  });
+  const id = "b88856fa-8b78-43c2-908d-ee0ee84dc4a2";
+  assert.equal((await apiFetch(baseURL, "/v1/ops/panel/bed?wait=1", {
+    body: '{"input":"/sample.bam","network":"full","seed":9007199254740993}', headers: { "x-wgse-job-id": id },
+  })).status, 202);
+  const estimate = { op: "vcf/snp", params: { input: "/sample.bam", network: "full" } };
+  assert.equal((await apiFetch(baseURL, "/v1/estimate", { body: estimate })).status, 202);
+  for (const [route, body, code] of [
+    ["/v1/ops/bam/unindex", { input: "/sample.bam" }, "destructive"],
+    ["/v1/library/register", { root: "demo", path: "../sample.bam", name: "Example" }, "path_not_allowed"],
+  ]) {
+    const result = await apiFetch(baseURL, route, { body });
+    assert.equal(result.status, 403);
+    assert.equal((await result.json()).error.code, code);
+  }
+  assert.equal((await apiFetch(baseURL, "/v1/jobs/job-1", { method: "DELETE" })).status, 202);
+  assert.equal(submissions[0].route, "/v1/ops/panel/bed?wait=1");
+  assert.equal(submissions[0].id, id);
+  assert.equal(submissions[0].body.network, "off");
+  assert.match(submissions[0].wire, /"seed":9007199254740993\b/);
+  assert.deepEqual(submissions[1].body, { ...estimate, params: { ...estimate.params, network: "off" } });
+  assert.equal(submissions[1].route, "/v1/estimate?check_dependencies=1");
+  const refusedRedirect = await apiFetch(baseURL, "/v1/ops");
+  assert.equal(refusedRedirect.status, 502);
+  assert.equal(refusedRedirect.headers.get("location"), null);
+  assert.equal((await refusedRedirect.json()).error.code, "job_server_unavailable");
+  address.url = address.url.replace("127.0.0.1", "localhost");
+  assert.equal((await apiFetch(baseURL, "/v1/ops")).status, 502);
+  assert.equal(submissions.length, 6);
+});
+
+test("#1992: Next leaves the conversion move opt-in and confirmation with the CLI", async (t) => {
+  let allowed = false;
+  const { baseURL } = await bridgeServer(t, async (request, response) => {
+    let raw = "";
+    for await (const chunk of request) raw += chunk;
+    const body = raw && JSON.parse(raw);
+    response.setHeader("content-type", "application/json");
+    if (request.method === "GET") {
+      return response.end(JSON.stringify({ destructive_allowed: allowed }));
+    }
+    if (body.network !== "off" || request.headers.authorization !== `Bearer ${cliBearer}`) {
+      return response.writeHead(500).end("{}");
+    }
+    if (request.url.endsWith("/verify-conversion")) {
+      if (body.conversion_job_id !== "conversion-1") return response.writeHead(400).end("{}");
+    } else {
+      if (!allowed) return response.writeHead(403).end('{"error":{"code":"destructive"}}');
+      if (body.confirmed !== true || body.verification_job_id !== "verification-1") {
+        return response.writeHead(400).end('{"error":{"code":"confirmation_required"}}');
+      }
+    }
+    return response.writeHead(202).end(JSON.stringify({ id: request.headers["x-wgse-job-id"] }));
+  });
+  const verify = "/v1/ops/bam/verify-conversion";
+  const move = "/v1/ops/bam/remove-source";
+  const headers = { "x-wgse-job-id": "b88856fa-8b78-43c2-908d-ee0ee84dc4a2" };
+  assert.equal((await apiFetch(baseURL, verify, { body: { conversion_job_id: "conversion-1" }, headers })).status, 202);
+  assert.equal((await (await apiFetch(baseURL, move)).json()).destructive_allowed, false);
+  const request = (confirmed) => apiFetch(baseURL, move, { body: { verification_job_id: "verification-1", confirmed }, headers });
+  const blocked = await request(true);
+  assert.equal(blocked.status, 403);
+  assert.equal((await blocked.json()).error.code, "destructive");
+  allowed = true;
+  assert.equal((await request(false)).status, 400);
+  const accepted = await request(true);
+  assert.equal(accepted.status, 202);
+  assert.equal((await accepted.json()).id, headers["x-wgse-job-id"]);
+});
+
+test("#1992: Next receives job events before EOF and closes the upstream after disconnect", { timeout: 5_000 }, async (t) => {
+  const closed = Promise.withResolvers();
+  const progress = 'id: 5\nevent: progress\ndata: {"fraction":0.5}\n\n';
+  const { baseURL } = await bridgeServer(t, (request, response) => {
+    if (request.headers.authorization !== `Bearer ${cliBearer}` || request.headers["last-event-id"] !== "4") {
+      response.writeHead(403, { "content-type": "application/json" }).end("{}");
+      return;
+    }
+    response.once("close", closed.resolve);
+    response.writeHead(200, { "content-type": "text/event-stream" });
+    response.write(progress);
+  });
+  const connection = new AbortController();
+  t.after(() => connection.abort());
+  const events = await fetch(`${baseURL}/v1/jobs/job-1/events`, {
+    signal: connection.signal, headers: { "x-gfc-token": apiToken, "last-event-id": "4" },
+  });
+  assert.equal(events.headers.get("content-type"), "text/event-stream");
+  const reader = events.body.pipeThrough(new TextDecoderStream()).getReader();
+  let received = "";
+  while (received.length < progress.length) {
+    const chunk = await reader.read();
+    assert.equal(chunk.done, false);
+    received += chunk.value;
+  }
+  assert.equal(received, progress);
+  connection.abort();
+  await closed.promise;
+});
+
+test("#1999: the desktop confirms a reference entry before requesting offline removal", async (t) => {
+  const expected = "a".repeat(64);
+  const library = path.resolve("reference-fixture");
+  const status = {
+    referenceLibrary: { path: library, exists: true }, referenceGenomeLibrary: { available: true },
+    genomes: [], annotations: {}, vepCache: { versions: [] },
+  };
+  const listing = { genomes: [{ code: "hs38", removal_token: expected }] };
+  const details = new Map([
+    ["ref/status", status], ["ref/library-list", listing], ["ref/library-delete", { bytes_freed: 24 }],
+  ]);
+  const cliToken = "private-cli-test-token";
+  const deleted = [];
+  const resourceJobs = [];
+  const cli = createServer(async (request, response) => {
+    assert.equal(request.headers.authorization, `Bearer ${cliToken}`);
+    const url = new URL(request.url, "http://localhost");
+    if (request.method === "POST") {
+      const operation = url.pathname.split("/ops/")[1];
+      const chunks = [];
+      for await (const chunk of request) chunks.push(chunk);
+      const params = JSON.parse(Buffer.concat(chunks).toString("utf8"));
+      // Contract: reference checks and removal must never fetch public data.
+      assert.equal(params.network, "off");
+      if (operation === "ref/status") assert.equal(params.inventory_only, true);
+      if (operation === "ref/library-list" && !status.referenceGenomeLibrary.available) assert.equal(params.catalog_only, true);
+      if (operation === "ref/library-delete") deleted.push(params);
+      if (operation === "ref/cytobands") resourceJobs.push(params);
+      const id = operation === "ref/library-delete" ? "delete" : operation.split("/").at(-1);
+      return response.writeHead(202, { "content-type": "application/json" }).end(JSON.stringify({ id, status: "running" }));
+    }
+    if (url.pathname.endsWith("/events")) {
+      return response.writeHead(200, { "content-type": "text/event-stream" }).end('data: {"status":"succeeded"}\n\n');
+    }
+    const id = url.pathname.split("/").at(-1);
+    const result = details.get(id === "delete" ? "ref/library-delete" : `ref/${id}`);
+    response.writeHead(200, { "content-type": "application/json" }).end(JSON.stringify({ id, status: "succeeded", result: { details: result } }));
+  });
+  t.after(() => new Promise((resolve) => {
+    cli.closeAllConnections();
+    cli.close(resolve);
+  }));
+  await new Promise((resolve) => cli.listen(0, "127.0.0.1", resolve));
+  const address = { url: `http://127.0.0.1:${cli.address().port}/v1`, token: cliToken, referenceRemoval: false };
+  const manifest = { ...testManifest(), id: "wgs-extract" };
+  const { baseURL } = await withTestServer(t, { manifest, jobServer: { address: () => Promise.resolve(address) } }, { fresh: true });
+  const { removalAllowed, listing: inventory } = await (await apiFetch(baseURL, "/api/next/references", { body: {} })).json();
+  assert.equal(removalAllowed, false);
+  assert.equal(inventory.genomes[0].removal_token, expected);
+  const submit = (body) => apiFetch(baseURL, "/api/next/references/remove", { body });
+  const selection = { genome: "hs38", library, expected };
+  assert.equal((await submit({ ...selection, confirmed: true })).status, 403);
+  address.referenceRemoval = true;
+  assert.equal((await submit(selection)).status, 400);
+  assert.equal((await submit({ ...selection, library: "stale", confirmed: true })).status, 409);
+  assert.equal(deleted.length, 0);
+  const removed = await submit({ ...selection, confirmed: true });
+  assert.equal(removed.status, 200);
+  assert.equal((await removed.json()).bytes_freed, 24);
+  assert.equal(deleted.length, 1);
+  assert.equal(deleted[0].expected, expected);
+
+  const resource = { resource: "cytobands", action: "remove", expected: library, options: { build: "hg19" } };
+  const manage = (body) => apiFetch(baseURL, "/api/next/references/resource", { body });
+  assert.equal((await manage({ ...resource, confirmed: true })).status, 403);
+  address.destructiveAllowed = true;
+  assert.equal((await manage(resource)).status, 400);
+  assert.equal((await manage({ ...resource, confirmed: true, expected: "stale" })).status, 409);
+  assert.equal(resourceJobs.length, 0);
+  const started = await manage({ ...resource, confirmed: true });
+  assert.equal(started.status, 200);
+  assert.equal((await started.json()).job.id, "cytobands");
+  assert.equal(resourceJobs[0].build, "hg19");
+  assert.equal(resourceJobs[0].delete, true);
+
+  status.referenceGenomeLibrary.available = false;
+  const disconnected = await apiFetch(baseURL, "/api/next/references", { body: {} });
+  assert.equal(disconnected.status, 200);
+  assert.equal((await disconnected.json()).removalAllowed, false);
+});
+
+test("#1992: Next setup stays offline before consent and settings write only selected TOML fields", async (t) => {
+  const manifest = { ...testManifest(), id: "wgs-extract" };
+  const control = manifest.pages[0].sections[0].controls[1];
+  control.id = "wgs_settings";
+  control.configFile.previousPaths = ["{{bundleWorkspace}}/settings/config.toml"];
+  control.settings[0].value = 4;
+  control.settings.push(
+    { id: "output_directory", kind: "path" },
+    { id: "temp_directory", kind: "path" },
+    { id: "mygenomes_library", kind: "path", moveContents: true },
+    { id: "atomic_outputs", kind: "toggle", value: false },
+    { id: "keep_awake", kind: "toggle", value: false },
+  );
+  const { baseURL, tempRoot, calls } = await withTestServer(t, { manifest }, { fresh: true });
+  const config = path.join(tempRoot, "config.toml");
+  await mkdir(path.join(tempRoot, "settings"));
+  await writeFile(path.join(tempRoot, "settings", "config.toml"), "threads = 4\nkeep_awake = true\n");
+  const read = () => apiFetch(baseURL, "/api/next/settings", { body: {} });
+  const initial = await (await read()).json();
+  assert.equal(initial.network.consent, "pending");
+  assert.equal(initial.path, config);
+  assert.equal(initial.values.keep_awake, true);
+  assert.equal(initial.colorTheme, "system");
+  await apiFetch(baseURL, "/api/state/save", { body: { state: { colorTheme: "dark" } } });
+  assert.equal((await (await read()).json()).colorTheme, "dark", "Next reads the theme Classic and Next share.");
+  const setup = "/api/setup/stream";
+  const summary = await (await apiFetch(baseURL, "/api/next/setup", { body: {} })).json();
+  assert.equal(summary.revision, 0);
+  assert.equal(summary.steps[0].id, "node");
+  assert.equal((await apiFetch(baseURL, setup, { body: { allowLargeDownload: true } })).status, 403);
+  assert.equal(calls.runProcess.length, 0);
+
+  await apiFetch(baseURL, "/api/network-settings", { body: { consent: "deferred", mode: "off" } });
+  const offline = (await (await read()).json()).network;
+  assert.equal(offline.consent, "deferred");
+  assert.equal(offline.mode, "off");
+  assert.equal(offline.allowUpdateChecks, false);
+  const save = (values, { path, target } = initial) => apiFetch(baseURL, "/api/next/settings/save", { body: { path, target, values } });
+  assert.equal((await save({ threads: 2 })).status, 400);
+  const alternate = path.join(tempRoot, "alternate.toml");
+  const original = await readFile(config, "utf8");
+  await writeFile(alternate, "threads = 8\nkeep_awake = false\n");
+  const selectConfig = (target) => apiFetch(baseURL, "/api/state/save", { body: { state: { configFilePaths: { wgs_settings: target } } } });
+  assert.equal((await selectConfig(alternate)).status, 200);
+  assert.equal((await save({ keep_awake: true })).status, 409);
+  assert.equal(await readFile(config, "utf8"), original);
+  assert.equal(await readFile(alternate, "utf8"), "threads = 8\nkeep_awake = false\n");
+  const refreshed = await (await read()).json();
+  assert.equal(refreshed.path, alternate);
+  const saved = await save({ keep_awake: true }, refreshed);
+  assert.equal(saved.status, 200);
+  assert.equal((await saved.json()).values.keep_awake, true);
+  assert.equal((await (await read()).json()).values.keep_awake, true);
+  assert.match(await readFile(alternate, "utf8"), /threads = 8/);
+  const friendlyTemp = `${process.platform === "win32" ? "%USERPROFILE%" : "~"}/example-work`;
+  const paths = await save({ temp_directory: friendlyTemp }, refreshed);
+  assert.equal((await paths.json()).values.temp_directory, "{{bundleWorkspace}}/example-work");
+  assert.doesNotMatch(await readFile(alternate, "utf8"), /~\/|%USERPROFILE%/);
+  const library = (value) => apiFetch(baseURL, "/api/next/settings/save", { body: {
+    path: refreshed.path, target: refreshed.target, values: { mygenomes_library: value, atomic_outputs: true },
+    expected: { mygenomes_library: "" },
+  } });
+  assert.equal((await library("{{bundleWorkspace}}/My Genomes")).status, 200);
+  assert.equal((await library("{{bundleWorkspace}}/stale")).status, 409);
+  const persisted = parseToml(await readFile(alternate, "utf8"));
+  assert.equal(persisted.mygenomes_library, path.join(tempRoot, "My Genomes"));
+  assert.equal(persisted.atomic_outputs, true);
+
+  await apiFetch(baseURL, "/api/network-settings", { body: { mode: "low" } });
+  assert.equal((await apiFetch(baseURL, setup, { body: {} })).status, 403);
+  assert.equal(calls.runProcess.length, 0);
+  const install = await apiFetch(baseURL, setup, { body: { allowLargeDownload: true, persistResult: true } });
+  assert.equal((await readNDJSON(install)).at(-1).result.status, "ok");
+  assert.equal((await (await apiFetch(baseURL, "/api/next/setup", { body: {} })).json()).lastRun, "ok");
+});
+
+test("#2009: Next storage reports saved folder sizes and placement without probing a requested path", async (t) => {
+  const manifest = { ...testManifest(), id: "wgs-extract" };
+  const control = manifest.pages[0].sections[0].controls[1];
+  control.id = "wgs_settings";
+  control.settings.push({ id: "reference_library", kind: "path", moveContents: true });
+  const { baseURL, tempRoot } = await withTestServer(t, {
+    manifest,
+    async runProcess(_script, args) {
+      return { exitCode: 0, stdout: args.at(-1) === folder ? '[null,"cloud"]' : '["network"]', stderr: "" };
+    },
+  });
+  const folder = path.join(tempRoot, "Dropbox");
+  await mkdir(folder);
+  await writeFile(path.join(folder, "synthetic-data"), "6bytes");
+  await writeFile(path.join(tempRoot, "config.toml"), `reference_library = ${JSON.stringify(folder)}\n`);
+  const read = (body) => apiFetch(baseURL, "/api/next/settings/storage", { body });
+  assert.deepEqual(await (await read({ path: "/other-folder" })).json(), { placement: { workspace: null, reference_library: "cloud" } });
+  assert.deepEqual(await (await read({ candidate: path.join(tempRoot, "network") })).json(), { placement: { candidate: "network" } });
+  assert.equal((await read({ candidate: "not-an-absolute-folder" })).status, 400);
+  const usage = await (await read({ usage: true })).json();
+  assert.equal(usage.bytes.reference_library, 6);
+  assert.doesNotMatch(JSON.stringify(usage), /synthetic-data|Dropbox/);
+});
+
+test("#2009: the report bridge only opens the redacted draft after consent and never while offline", async (t) => {
+  const opened = [];
+  const draftURL = new URL("https://github.com/WGSExtract/wgsextract-cli/issues/new");
+  draftURL.search = new URLSearchParams({
+    template: "bug_report.yml", title: "Synthetic failure", "what-happened": "[redacted]", diagnostics: "Offline diagnostics",
+  });
+  const { baseURL } = await withTestServer(t, {
+    manifest: { ...testManifest(), id: "wgs-extract" },
+    async runProcess() {
+      return { exitCode: 0, stdout: JSON.stringify({ details: {
+        url: draftURL.href, diagnostics: "Offline diagnostics", title: "Synthetic failure", description: "[redacted]",
+        file: "/private/local/report.md",
+      } }), stderr: "" };
+    },
+    async openBrowser(url) { opened.push(url.href); },
+  });
+  const send = (action, body) => apiFetch(baseURL, `/api/next/problem-report/${action}`, { body });
+  const setNetwork = (mode) => apiFetch(baseURL, "/api/network-settings", { body: { mode } });
+  await setNetwork("off");
+  const preview = await (await send("preview", { lastFailed: true, "log-lines": 5 })).json();
+  assert.equal(preview.diagnostics, "Offline diagnostics");
+  assert.equal(preview.description, "[redacted]");
+  assert.equal("file" in preview || "url" in preview, false);
+  assert.equal((await send("open", { id: preview.id, confirmed: true })).status, 403);
+  await setNetwork("full");
+  assert.equal((await send("open", { id: preview.id })).status, 400);
+  assert.equal((await send("open", { id: "not-a-preview", confirmed: true })).status, 409);
+  assert.deepEqual(opened, []);
+  assert.equal((await send("open", { id: preview.id, confirmed: true, url: "https://example.org" })).status, 200);
+  assert.equal((await send("open", { id: preview.id, confirmed: true })).status, 409);
+  assert.deepEqual(opened, [draftURL.href]);
+});
+
+test("#1992: Next folder edits preserve other settings and announce that permissions still need a restart", async (t) => {
+  const manifest = { ...testManifest(), id: "wgs-extract" };
+  manifest.pages[0].sections[0].controls[1].id = "wgs_settings";
+  const jobServer = { activeAddress: () => undefined };
+  const { baseURL, tempRoot, context } = await withTestServer(t, { manifest, jobServer });
+  const read = async () => (await apiFetch(baseURL, "/api/next/settings", { body: {} })).json();
+  const folder = path.join(tempRoot, "lab");
+  const config = path.join(tempRoot, "config.toml");
+  await mkdir(folder);
+  await writeFile(config, "threads = 8\n");
+  const initial = await read();
+  const change = (action, selected, expected) => apiFetch(baseURL, "/api/next/settings/allowed-roots", {
+    body: { action, folder: selected, expected, path: initial.path, target: initial.target },
+  });
+  assert.equal((await change("add", config, initial.allowedRoots)).status, 400);
+  assert.equal((await change("add", folder, initial.allowedRoots)).status, 200);
+  const added = await read();
+  assert.deepEqual(added.allowedRoots, [folder]);
+  assert.equal(added.rootsRestartRequired, true);
+  assert.equal((await change("remove", folder, initial.allowedRoots)).status, 409);
+
+  const concurrency = (maximum) => apiFetch(baseURL, "/api/next/settings/save", {
+    body: { path: initial.path, target: initial.target, values: { server_max_jobs: maximum } },
+  });
+  assert.equal((await concurrency(1.5)).status, 400);
+  assert.equal((await concurrency(2)).status, 200);
+  assert.equal((await change("remove", folder, added.allowedRoots)).status, 200);
+  assert.deepEqual((await read()).allowedRoots, []);
+  assert.equal((await read()).values.server_max_jobs, 2);
+  assert.match(await readFile(config, "utf8"), /threads = 8/);
+  context.jobServer = { activeAddress: () => undefined };
+  assert.equal((await read()).rootsRestartRequired, false);
+});
+
+test("#2101: Next Settings shows German job history labels for German Accept-Language", async (t) => {
+  const manifest = { ...testManifest(), id: "wgs-extract" };
+  manifest.pages[0].sections[0].controls[1].id = "wgs_settings";
+  const jobServer = { activeAddress: () => undefined };
+  const { baseURL, tempRoot, context } = await withTestServer(t, { manifest, jobServer, defaultLocale: undefined });
+  await writeFile(path.join(tempRoot, "manifest.json"), JSON.stringify({
+    ...manifest,
+    summary: "Tests localized settings.",
+    pages: manifest.pages.map((page) => ({ ...page, summary: "Settings." })),
+  }));
+  context.localizedBundleLoader.load = (locale, preferences) =>
+    loadLocalizedBundle(locale, context.repoRoot, tempRoot, tempRoot, preferences);
+
+  const response = await apiFetch(baseURL, "/api/next/settings", {
+    body: {},
+    headers: { "accept-language": "en;q=0.2,de-DE;q=0.9" },
+  });
+  const { jobHistoryLabels, error } = await response.json();
+  assert.equal(response.status, 200, error);
+  assert.equal(jobHistoryLabels.title, "Auftragsverlauf");
+  assert.equal(jobHistoryLabels.usageMany, "%{count} Aufträge · %{size} MiB");
+});
+
+test("#2101: Next saves job history limits as TOML integers without changing other settings", async (t) => {
+  const manifest = { ...testManifest(), id: "wgs-extract" };
+  manifest.pages[0].sections[0].controls[1].id = "wgs_settings";
+  const jobServer = { activeAddress: () => undefined };
+  const { baseURL, tempRoot } = await withTestServer(t, { manifest, jobServer });
+  const config = path.join(tempRoot, "config.toml");
+  await writeFile(config, "threads = 8\n");
+  const read = async () => (await apiFetch(baseURL, "/api/next/settings", { body: {} })).json();
+  const { path: displayed, target } = await read();
+  const save = (values) => apiFetch(baseURL, "/api/next/settings/save", { body: { path: displayed, target, values } });
+  assert.equal((await save({ server_job_history_min_jobs: -1 })).status, 400);
+  assert.equal((await save({ server_job_history_max_bytes: "10" })).status, 400);
+  assert.equal(await readFile(config, "utf8"), "threads = 8\n");
+  assert.equal((await save({ server_job_history_min_jobs: 0, server_job_history_max_bytes: 10485760 })).status, 200);
+  assert.match(await readFile(config, "utf8"), /^server_job_history_min_jobs = 0$/m);
+  assert.match(await readFile(config, "utf8"), /^server_job_history_max_bytes = 10485760$/m);
+  assert.match(await readFile(config, "utf8"), /^threads = 8$/m);
+  const { values } = await read();
+  assert.equal(values.server_job_history_min_jobs, 0);
+  assert.equal(values.server_job_history_max_bytes, 10485760);
+});
+
+test("#2083: Storage saves only the selected TOML keys and keeps the original cache folder on a bad save", async (t) => {
+  const manifest = { ...testManifest(), id: "wgs-extract" };
+  manifest.pages[0].sections[0].controls[1].id = "wgs_settings";
+  const jobServer = { activeAddress: () => undefined };
+  const { baseURL, tempRoot } = await withTestServer(t, { manifest, jobServer });
+  const config = path.join(tempRoot, "config.toml");
+  const original = 'threads = 8\n[storage]\nworking_copies = "never"\npreserved = true\n';
+  await writeFile(config, original);
+  const read = async () => (await apiFetch(baseURL, "/api/next/settings", { body: {} })).json();
+  const { path: displayed, target, values } = await read();
+  assert.equal(values.working_copies, "never");
+  const save = (values) => apiFetch(baseURL, "/api/next/settings/save", { body: { path: displayed, target, values } });
+  assert.equal((await save({ working_copies: "sometimes" })).status, 400);
+  assert.equal((await save({ working_copy_idle_hours: -1 })).status, 400);
+  assert.equal(await readFile(config, "utf8"), original);
+  const folder = path.join(tempRoot, "ssd");
+  assert.equal((await save({
+    working_copies: "always", working_copy_dir: folder, working_copy_max_size: 12.5, working_copy_idle_hours: 0,
+  })).status, 200);
+  const saved = parseToml(await readFile(config, "utf8"));
+  assert.equal(saved.threads, 8);
+  assert.deepEqual({ ...saved.storage }, {
+    preserved: true, working_copies: "always", working_copy_dir: folder, working_copy_max_size: 12.5, working_copy_idle_hours: 0,
+  });
+  assert.equal((await read()).values.working_copy_idle_hours, 0);
+});
+
+test("#2083: only the authenticated loopback working-copy routes reach the CLI", async (t) => {
+  const copyID = "a".repeat(64);
+  const cliToken = "example-cli-cache-token";
+  const listRoute = "/v1/working-copies";
+  const upstream = createServer((request, response) => {
+    if (request.headers.authorization !== `Bearer ${cliToken}`) return response.writeHead(401).end();
+    response.setHeader("content-type", "application/json");
+    if (request.method === "GET" && request.url === listRoute) {
+      return response.end(JSON.stringify({ idle_hours: 24, copies: [{ id: copyID, in_use: true }] }));
+    }
+    if (request.method === "DELETE" && request.url === `${listRoute}/${copyID}`) {
+      return response.writeHead(409).end(JSON.stringify({ error: {
+        code: "working_copy_busy", message: "Working copy is in use.",
+      } }));
+    }
+    return response.writeHead(418).end("{}");
+  });
+  t.after(() => upstream.close());
+  await new Promise((resolve) => upstream.listen(0, "127.0.0.1", resolve));
+  const address = { url: `http://127.0.0.1:${upstream.address().port}/v1`, token: cliToken };
+  const manifest = { ...testManifest(), id: "wgs-extract" };
+  const { baseURL } = await withTestServer(t, { manifest, jobServer: { address: async () => address } });
+  assert.equal((await fetch(`${baseURL}${listRoute}`)).status, 401);
+  assert.equal((await apiFetch(baseURL, `${listRoute}/all`, { method: "DELETE" })).status, 404);
+  assert.equal((await apiFetch(baseURL, `${listRoute}?cache=/private`)).status, 400);
+  assert.equal((await (await apiFetch(baseURL, listRoute)).json()).copies[0].id, copyID);
+  const deletion = await apiFetch(baseURL, `${listRoute}/${copyID}`, { method: "DELETE" });
+  assert.equal(deletion.status, 409);
+  assert.equal((await deletion.json()).error.code, "working_copy_busy");
+});
+
+test("#2052: tool checks keep reports redacted and show friendly paths only in the local inventory", async (t) => {
+  const manifest = { ...testManifest(), id: "wgs-extract" };
+  manifest.pages[0].sections[0].controls[1].id = "wgs_settings";
+  const upstream = createServer((request, response) => {
+    const url = request.url;
+    if (url === "/v1/jobs/check/events") return response.end("event: status\ndata: {\"status\":\"succeeded\"}\n\n");
+    response.setHeader("content-type", "application/json");
+    if (url === "/v1/ops/deps/list") return response.end(JSON.stringify({ id: "check", status: "running" }));
+    if (url !== "/v1/jobs/check") { response.writeHead(404).end(); return; }
+    response.end(JSON.stringify({
+      id: "check", status: "succeeded", result: {
+        inputs: ["/private/probe"],
+        details: { tools: [
+          { name: "WGSExtract-cli", group: "mandatory", version: "wgsextract 0.12.0", path: "/private/wgsextract" },
+          { name: "samtools", group: "mandatory", version: "samtools 1.21 /private/probe", path: path.join(homedir(), "bin", "samtools") },
+          { name: "java17", group: "optional", version: 'openjdk version "17.0.10"', path: "/private/java" },
+          { name: "bcftools", group: "mandatory", version: "Error: secret-probe-token", path: "/private/bcftools" },
+          { name: "vep", group: "optional", status: "unavailable", note: "Not built for this architecture", environment: "vep" },
+          { name: "dorado", group: "optional", status: "missing", environment: "jartools", can_install: true,
+            license_acceptance_required: true,
+            license: { name: "Example Public License", terms: "Research use only", url: "https://example.org/license" } },
+        ] },
+      },
+    }));
+  });
+
+  test("#2009: Next reuses the fixed Classic licensed action only after consent and a fresh CLI tool check", async (t) => {
+    const manifest = { ...testManifest(), id: "wgs-extract" };
+    manifest.pages.push({ id: "tools", sections: [{ id: "tool-management", controls: [{
+      id: "tools", rowActions: [
+        { id: "tool-install-licensed", command: { executable: "fixture-installer", arguments: ["deps", "install", "{{row.tool}}", "--accept-license"] } },
+        { id: "tool-uninstall", command: { executable: "fixture-installer", arguments: ["deps", "uninstall", "{{row.tool}}"] } },
+      ],
+    }] }] });
+    const license = { name: "Fixture license", terms: "Research only", url: "https://example.org/terms" };
+    let installed = false;
+    const fixture = createServer((request, response) => {
+      assert.equal(request.headers.authorization, "Bearer fixture");
+      if (request.url === "/v1/jobs/probe/events") return response.end('event: status\ndata: {"status":"succeeded"}\n\n');
+      response.setHeader("content-type", "application/json");
+      if (request.url === "/v1/ops/deps/list") return response.end('{"id":"probe","status":"running"}');
+      if (request.url !== "/v1/jobs/probe") return response.writeHead(404).end();
+      response.end(JSON.stringify({ id: "probe", status: "succeeded", result: { details: { tools: [{
+        name: "dorado", group: "optional", can_install: !installed, can_uninstall: installed,
+        environment: "jartools", license_acceptance_required: true, license,
+      }] } } }));
+    });
+    t.after(() => fixture.close());
+    await new Promise((resolve) => fixture.listen(0, "127.0.0.1", resolve));
+    const address = { url: `http://127.0.0.1:${fixture.address().port}/v1`, token: "fixture" };
+    const { baseURL, calls } = await withTestServer(t, {
+      manifest, setupRevision: 3, jobServer: { address: async () => address, startupLog: () => ["starting", "ready"] },
+    }, { fresh: true });
+    const route = "/api/next/setup/tool/stream";
+    const body = { setupRevision: 3, tool: "dorado", action: "install", allowDownload: true };
+    const run = (patch = {}) => apiFetch(baseURL, route, { body: { ...body, ...patch } });
+    assert.equal((await run()).status, 403);
+    assert.equal((await run({ tool: "--help" })).status, 400);
+    await apiFetch(baseURL, "/api/network-settings", { body: { consent: "accepted", mode: "low" } });
+    assert.equal((await run({ setupRevision: 2 })).status, 409);
+    assert.equal((await run({ allowDownload: false })).status, 403);
+    assert.equal((await run({ acceptLicense: true, licenseURL: "https://example.org/old" })).status, 403);
+    assert.equal(calls.runProcess.length, 0);
+    const events = await readNDJSON(await run({ acceptLicense: true, licenseURL: license.url, executable: "untrusted" }));
+    assert.equal(events.find(({ type }) => type === "output").text, "hello from process\n");
+    assert.equal(events.at(-1).result.exitCode, 0);
+    assert.equal(calls.runProcess[0].executable, "fixture-installer");
+    assert.deepEqual(calls.runProcess[0].args, ["deps", "install", "dorado", "--accept-license"]);
+    installed = true;
+    assert.equal((await run()).status, 409);
+    await apiFetch(baseURL, "/api/network-settings", { body: { mode: "off" } });
+    assert.equal((await readNDJSON(await run({ action: "remove" }))).at(-1).result.exitCode, 0);
+    assert.deepEqual(calls.runProcess[1].args, ["deps", "uninstall", "dorado"]);
+    const logPath = "/api/next/setup/job-server";
+    assert.equal((await fetch(`${baseURL}${logPath}`, { method: "POST" })).status, 401);
+    assert.deepEqual(await (await apiFetch(baseURL, logPath, { body: {} })).json(), { log: ["starting", "ready"] });
+  });
+  t.after(() => upstream.close());
+  await new Promise((resolve) => upstream.listen(0, "127.0.0.1", resolve));
+  const address = { url: `http://127.0.0.1:${upstream.address().port}/v1`, token: "cli-token" };
+  const { baseURL, context } = await withTestServer(t, { manifest, jobServer: { address: async () => address } });
+  const check = () => apiFetch(baseURL, "/api/next/tools", { body: {} });
+  const response = await (await check()).text();
+  const inventory = JSON.parse(response);
+  assert.equal(inventory.cliVersion, "0.12.0");
+  assert.equal(inventory.tools.find((item) => item.name === "samtools").version, "1.21");
+  assert.equal(inventory.tools.find((item) => item.name === "java17").version, "17.0.10");
+  assert.equal(inventory.tools.find((item) => item.name === "bcftools").status, "blocked");
+  assert.doesNotMatch(response, /private|secret-probe-token|Example Public License/);
+  assert.equal(inventory.tools.find((item) => item.name === "samtools").location, undefined);
+  const localResponse = await (await apiFetch(baseURL, "/api/next/tools", { body: { diagnostics: true } })).text();
+  const local = JSON.parse(localResponse);
+  assert.match(local.tools.find((item) => item.name === "samtools").location, /^(~|%USERPROFILE%)\/bin\/samtools$/);
+  assert.equal(local.tools.find((item) => item.name === "vep").note, "Not built for this architecture");
+  const dorado = local.tools.find((item) => item.name === "dorado");
+  assert.equal(dorado.licenseAcceptanceRequired, true);
+  assert.deepEqual(dorado.license, { name: "Example Public License", terms: "Research use only", url: "https://example.org/license" });
+  assert.doesNotMatch(localResponse, /secret-probe-token|\/private\/probe/);
+  context.jobServer = undefined;
+  assert.equal((await (await check()).json()).status, "runtime_unavailable");
+});
+
+test("#1992: replacing a config symlink does not send a Next draft to the new target", {
+  skip: process.platform === "win32" && "File symlinks need elevated permissions on Windows",
+}, async (t) => {
+  const manifest = { ...testManifest(), id: "wgs-extract" };
+  const control = manifest.pages[0].sections[0].controls[1];
+  control.id = "wgs_settings";
+  control.settings.push({ id: "keep_awake", kind: "toggle", value: false });
+  const { baseURL, tempRoot } = await withTestServer(t, { manifest });
+  const config = path.join(tempRoot, "config.toml");
+  const first = path.join(tempRoot, "first.toml");
+  const second = path.join(tempRoot, "second.toml");
+  for (const profile of [first, second]) await writeFile(profile, "keep_awake = false\n");
+  await symlink(first, config);
+  const { path: displayed, target } = await (await apiFetch(baseURL, "/api/next/settings", { body: {} })).json();
+  await unlink(config);
+  await symlink(second, config);
+  const save = await apiFetch(baseURL, "/api/next/settings/save", {
+    body: { path: displayed, target, values: { keep_awake: true } },
+  });
+  assert.equal(save.status, 409);
+  for (const profile of [first, second]) assert.equal(await readFile(profile, "utf8"), "keep_awake = false\n");
+});
+
 test("#1113: gene.iobio hand-off needs fresh consent and passes only gene and build to the browser", async (t) => {
   const launched = [];
   const { baseURL } = await withTestServer(t, { openBrowser: async (url) => { launched.push(url); } });
@@ -206,6 +1353,33 @@ test("#1726: troubleshooting opens only a public guide in the system browser aft
   assert.deepEqual(opened, [url]);
   assert.equal((await apiFetch(baseURL, "/api/network-settings", { body: { mode: "off" } })).status, 200);
   assert.equal((await apiFetch(baseURL, route, { body: { url } })).status, 403);
+  assert.deepEqual(opened, [url]);
+});
+
+test("Next Learn opens only exact public links after consent", async (t) => {
+  const opened = [];
+  const { baseURL } = await withTestServer(t, { openBrowser: async (url) => { opened.push(url.href); } }, { fresh: true });
+  const route = "/api/docs/open";
+  const url = "https://h600.org/wiki/HomePage";
+  assert.equal((await apiFetch(baseURL, route, { body: { url } })).status, 403);
+  assert.equal((await apiFetch(baseURL, "/api/network-settings", { body: { consent: "accepted" } })).status, 200);
+  for (const invalid of [`${url}?sample=private`, `${url}#unexpected`, "https://h600.org/wiki/NotInLearn"]) {
+    assert.equal((await apiFetch(baseURL, route, { body: { url: invalid } })).status, 400);
+  }
+  assert.equal((await apiFetch(baseURL, route, { body: { url }, headers: { "x-gfc-token": "" } })).status, 401);
+  assert.deepEqual(opened, []);
+  assert.equal((await apiFetch(baseURL, route, { body: { url } })).status, 200);
+  assert.deepEqual(opened, [url]);
+});
+
+test("Next checks current Network mode before opening installation help", async (t) => {
+  const opened = [];
+  const { baseURL } = await withTestServer(t, { openBrowser: async (url) => { opened.push(url.href); } });
+  const url = "https://wgsextract.github.io/wgsextract-cli/installation.html";
+  const open = () => apiFetch(baseURL, "/api/docs/open", { body: { url } });
+  assert.equal((await open()).status, 200);
+  assert.equal((await apiFetch(baseURL, "/api/network-settings", { body: { mode: "off" } })).status, 200);
+  assert.equal((await open()).status, 403);
   assert.deepEqual(opened, [url]);
 });
 

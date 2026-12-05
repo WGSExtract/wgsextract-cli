@@ -27,6 +27,10 @@ logic in shared TypeScript or the Node backend, not the Tauri shell.
 - For browser-only changes run `make lint` and `make test` from `gui/`
   (or `just gui-lint` and `just gui-test` from the root). For UI changes,
   restart and verify with `make run BUNDLE=<path>` or `make tauri`.
+- For Next UI changes, run `npm --prefix gui/next run format` from the root
+  before committing. `just gui-lint` checks formatting, type-aware ESLint,
+  Svelte and TypeScript types, duplication (including Svelte), and file size.
+  See [Next UI quality checks](devdocs/developer_setup.md#next-ui-quality-checks).
 - After changing the Tauri shell or packaging, run `just gui-ci` from the
   root and `make build-tauri` from `gui/` to verify the desktop build.
   For packaging changes, also run `make package` from `gui/` to verify

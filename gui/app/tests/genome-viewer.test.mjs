@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
 import test from "node:test";
-import { localViewerFiles, localViewerLocus, ViewerFileError, viewerNavigationCopy } from "../dist/shared/genome-viewer.js";
+import { localViewerFiles, localViewerLocus, localViewerOverlays, ViewerFileError, viewerNavigationCopy } from "../dist/shared/genome-viewer.js";
 
 const file = (name) => new File(["fixture"], name);
 const reference = [file("reference.fa"), file("reference.fa.fai")];
@@ -57,6 +57,19 @@ test("#1090: unindexed, remote and ambiguous selections cannot cause full-file o
   assert.throws(() => localViewerFiles(reference, []), problem("tracksMissing"));
   assert.throws(() => localViewerFiles([...reference, file("second.fa")], []), problem("ambiguousFile"));
   assert.throws(() => localViewerFiles(reference, [file("sample.bam"), file("SAMPLE.BAM")]), problem("ambiguousFile"));
+});
+
+test("Manual BED, bedGraph and BigWig tracks use only chosen Files and require an index for compressed BED", () => {
+  const bed = file("regions.bed.gz");
+  const index = file("regions.bed.gz.tbi");
+  const graph = file("depth.bedGraph");
+  const bigwig = file("signal.bw");
+  assert.throws(() => localViewerOverlays([bed, file("other.tbi")]), problem("trackIndexMissing"));
+  assert.throws(() => localViewerOverlays([file("track.json")]), problem("trackUnsupported"));
+  const result = localViewerFiles(reference, [], [bed, index, graph, bigwig]);
+  assert.deepEqual(result.tracks.map(({ url, indexURL }) => [url, indexURL]), [
+    [bed, index], [graph, undefined], [bigwig, undefined],
+  ]);
 });
 
 test("#1090: coordinates are one-based inclusive and online gene/rsID search is never a fallback", () => {

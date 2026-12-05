@@ -1,15 +1,36 @@
 """Development-time schemas for the server's writer-used transport models."""
 
-from typing import is_typeddict
+from http import HTTPStatus
+from typing import Any, is_typeddict
 
 from wgsextract_cli.core.output_schema import Shape, output_schema
 
 from . import transport
 
 
+def response(description: str, schema: str) -> dict[str, Any]:
+    return {
+        "description": description,
+        "content": {
+            "application/json": {"schema": {"$ref": f"#/components/schemas/{schema}"}}
+        },
+    }
+
+
+def errors(*codes: int) -> dict[str, Any]:
+    # Python 3.13 renamed the HTTP 413 phrase; keep the API document stable.
+    return {
+        str(code): response(
+            "Content Too Large" if code == 413 else HTTPStatus(code).phrase, "Error"
+        )
+        for code in codes
+    }
+
+
 def response_schemas(*, ref_prefix: str = "#/components/schemas/") -> dict[str, object]:
+    exact_requests = {"LibraryPersonUpdate", "LibraryConfirmation", "LibraryVisibility"}
     models = {
-        model: Shape(name)
+        model: Shape(name, additional=name not in exact_requests)
         for name, model in vars(transport).items()
         if is_typeddict(model) and not name.endswith("Required")
     }

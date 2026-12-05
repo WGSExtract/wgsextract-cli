@@ -1,0 +1,130 @@
+<script lang="ts">
+  import { onDestroy, onMount } from "svelte";
+  import { desktop, type DesktopSettings } from "./api.ts";
+  import { appendLog, installAllowed, streamSetup, type SetupRun } from "./setup-run.ts";
+  import SetupLog from "./SetupLog.svelte";
+  import { settingsText as t } from "./strings.ts";
+
+  let { settings, finished }: { settings: DesktopSettings; finished: () => void } = $props();
+  let setup = $state<SetupRun>();
+  let checking = $state(true);
+  let active = $state<AbortController>();
+  let step = $state("");
+  let steps = $state<Record<string, string>>({});
+  let status = $state("");
+  let error = $state("");
+  let log = $state("");
+  const scope = new AbortController();
+
+  async function load() {
+    checking = true;
+    error = "";
+    try {
+      setup = await desktop<SetupRun>("next/setup", {}, scope.signal, settings.workspaceRevision);
+    } catch {
+      if (!scope.signal.aborted) error = t.setupPlanError;
+    } finally {
+      checking = false;
+    }
+  }
+
+  async function run() {
+    if (active || !setup?.steps.length || !installAllowed(settings.network)) return;
+    const controller = (active = new AbortController());
+    const { revision } = setup;
+    step = status = error = log = "";
+    steps = {};
+    try {
+      const outcome = await streamSetup(
+        "setup/stream",
+        { setupRevision: revision, automatic: false, allowLargeDownload: true, persistResult: true },
+        controller.signal,
+        settings.workspaceRevision,
+        (event) => {
+          if (event.type === "output") log = appendLog(log, event.text);
+          if (event.type === "step-start") {
+            step = event.step.id;
+            log = appendLog(log, `\n${event.step.label ?? step}\n`);
+          }
+          if (event.type === "step-complete") {
+            steps[event.result.id] = event.result.status;
+            if (step === event.result.id) step = "";
+          }
+        }
+      );
+      if (outcome.status === "failed") error = outcome.error || t.setupFailed;
+      else status = outcome.status === "warning" ? t.setupWarning : t.setupDone;
+      setup = { ...setup, lastRun: outcome.status };
+      if (outcome.status !== "failed") finished();
+    } catch (cause) {
+      if (controller.signal.aborted) status = t.setupCancelled;
+      else error = cause instanceof Error ? cause.message : t.setupFailed;
+    } finally {
+      active = undefined;
+      step = "";
+    }
+  }
+
+  onMount(() => void load());
+  onDestroy(() => {
+    scope.abort();
+    active?.abort();
+  });
+</script>
+
+<details
+  class="setup-runtime"
+  open={!!active ||
+    !!error ||
+    setup?.lastRun === "warning" ||
+    setup?.lastRun === "failed" ||
+    (setup?.lastRun !== "ok" && installAllowed(settings.network)) ||
+    undefined}
+>
+  <summary>{t.coreRuntime}</summary>
+  {#if checking}<p role="status">{t.loading}</p>
+  {:else if setup?.steps.length}
+    <p>{t.setupDownload}</p>
+    {#if setup.steps.some(({ id }) => id === "xcode-command-line-tools")}<p>{t.setupAppleDownload}</p>{/if}
+    {#if !installAllowed(settings.network)}<p>{t.installOffline} <a href="#settings">{t.networkSettings}</a></p>{/if}
+    <details open={!!active || !!error || undefined}>
+      <summary>{t.setupSteps}</summary>
+      <ul>
+        {#each setup.steps as item (item.id)}
+          <li>
+            {item.label ?? item.id}
+            {#if step === item.id}<strong> · {t.installRunning}</strong>
+            {:else if steps[item.id]}<span> · {t.setupStepStatus(steps[item.id])}</span>{/if}
+          </li>
+        {/each}
+      </ul>
+    </details>
+    <div class="utility-actions">
+      {#if active}
+        <button class="utility-button" type="button" onclick={() => active?.abort()}>{t.cancelSetup}</button>
+      {:else}
+        <button class="utility-button" type="button" disabled={!installAllowed(settings.network)} onclick={run}>
+          {setup.lastRun || Object.keys(steps).length ? t.rerunSetup : t.runSetup}
+        </button>
+      {/if}
+    </div>
+  {:else if error}
+    <button class="utility-button" type="button" onclick={load}>{t.check}</button>
+  {/if}
+  {#if error}<p role="alert">{error}</p>{/if}
+  <SetupLog {log} />
+</details>
+{#if status}<p role="status">{status}</p>{/if}
+
+<style>
+  .setup-runtime {
+    margin-block: 8px;
+  }
+  .setup-runtime > summary {
+    font-weight: 600;
+    cursor: pointer;
+  }
+  .setup-runtime details {
+    margin-block: 8px;
+  }
+</style>

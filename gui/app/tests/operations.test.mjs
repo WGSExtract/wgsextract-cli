@@ -27,10 +27,48 @@ const { renderDropdownControl, renderTextControl } = await import("../dist/web/s
 const { renderPage } = await import("../dist/web/src/client/view/page.js");
 const { renderSettingFolderMoveDialog, renderWorkspaceLocationRows } = await import("../dist/web/src/client/view/workspace-location.js");
 const { askToMoveSettingFolder, bindWorkspaceLocationDialog } = await import("../dist/web/src/client/workspace-location.js");
+const { runSetFieldsAction } = await import("../dist/web/src/client/field-selection.js");
 
 function setupNetworkSettings() {
   return Promise.resolve(Response.json({ ...state.networkSettings, consent: "accepted", detectedCost: "unconstrained" }));
 }
+
+test("#2102: a second selection does not mix its sample with the first selection's file", async (t) => {
+  resetState();
+  state.manifest.pages = [
+    { id: "first", sections: [{ controls: [{ id: "sample", kind: "text" }, { id: "file", kind: "path" }] }] },
+    { id: "second", sections: [] },
+  ];
+  const firstSave = Promise.withResolvers();
+  const release = Promise.withResolvers();
+  const snapshots = [];
+  t.mock.method(globalThis, "fetch", async (url, init) => {
+    assert.equal(url, "/api/state/save");
+    const snapshot = JSON.parse(init.body).state;
+    snapshots.push(snapshot);
+    if (snapshots.length === 1) {
+      firstSave.resolve();
+      await release.promise;
+    }
+    return Response.json({});
+  });
+  const select = (name, page) => runSetFieldsAction({
+    setFields: { sample: name, file: `/${name}.bam` }, openPage: page,
+  }, {});
+  const older = select("first", "first");
+  await firstSave.promise;
+  const newer = select("second", "second");
+  await new Promise(setImmediate);
+  release.resolve();
+  await Promise.all([older, newer]);
+
+  assert.deepEqual(snapshots.at(-1).fieldValues, { sample: "second", file: "/second.bam" });
+  assert.equal(snapshots.at(-1).selectedPageID, "second");
+  const firstCompleted = snapshots.findIndex(({ fieldValues, selectedPageID }) =>
+    fieldValues.sample === "first" && fieldValues.file === "/first.bam" && selectedPageID === "first");
+  assert.ok(firstCompleted >= 0);
+  assert.ok(snapshots.findIndex(({ selectedPageID }) => selectedPageID === "second") > firstCompleted);
+});
 
 function resetState() {
   Object.assign(state, createInitialState(), {
@@ -60,6 +98,20 @@ test("Settings toggles display native and form-encoded boolean values correctly"
     const html = renderConfigSetting(control, setting, {});
     assert.equal(/type="checkbox"\s+checked/.test(html), checked);
   }
+});
+
+test("#1992: saving a Classic preference does not erase Next's completed setup", async (t) => {
+  resetState();
+  const { persistBundleState } = await import("../dist/web/src/client/operations-state.js");
+  const persisted = { setupRun: { status: "ok", results: [] } };
+  t.mock.method(globalThis, "fetch", async (_url, { body }) => {
+    Object.assign(persisted, JSON.parse(body).state);
+    return Response.json(persisted);
+  });
+  state.colorTheme = "dark";
+  await persistBundleState();
+  assert.equal(persisted.colorTheme, "dark");
+  assert.equal(persisted.setupRun?.status, "ok");
 });
 
 test("#1975 collapsing during an Expand all save leaves the section collapsed after reload", async (t) => {

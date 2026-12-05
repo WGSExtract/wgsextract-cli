@@ -1,0 +1,394 @@
+"""Bounded, read-only inventory of allowed local folders."""
+
+import hashlib
+import math
+import os
+import shutil
+import stat
+import sys
+from collections.abc import Callable
+from dataclasses import dataclass, field
+from pathlib import Path
+from typing import Literal
+
+from wgsextract_cli.core.alignment.metrics import DEPTH_SAMPLED
+from wgsextract_cli.core.config import settings
+from wgsextract_cli.core.quick_sex import SexEvidence
+from wgsextract_cli.core.sample_state import WorkspaceState
+from wgsextract_cli.core.sample_workspace import SampleWorkspace
+from wgsextract_cli.core.sample_workspace_format import WORKSPACE_FILE, read_workspace
+
+from .disk_reservations import DiskAmount, VolumeKey, VolumeLookup
+from .library_people import (
+    display_name,
+    is_people_container,
+    may_be_header_template,
+    person_folder,
+    reference_folder,
+    unowned_processing_folder,
+)
+from .operations import PathGuard
+from .transport import LibraryDisk, LibraryDisks, LibraryFile, LibraryPerson
+
+FileKind = Literal["BAM", "CRAM", "VCF", "gVCF", "FASTQ", "RAW"]
+MAX_DEPTH = 8
+MAX_ENTRIES = 20_000
+MAX_FILES = 2_000
+MAX_WORKSPACE_BYTES = 1 << 20
+_SUFFIXES: tuple[tuple[FileKind, tuple[str, ...]], ...] = (
+    ("BAM", (".bam",)),
+    ("CRAM", (".cram",)),
+    ("gVCF", (".g.vcf", ".g.vcf.gz", ".g.vcf.bgz", ".gvcf", ".gvcf.gz", ".gvcf.bgz")),
+    ("VCF", (".vcf", ".vcf.gz", ".vcf.bgz")),
+    ("FASTQ", (".fastq", ".fq", ".fastq.gz", ".fq.gz", ".fastq.bgz", ".fq.bgz")),
+    ("RAW", (".raw", ".raw.gz")),
+)
+
+
+def _id(path: Path) -> str:
+    # Distinct filesystem entries can differ only by case, even on NTFS.
+    return hashlib.sha256(os.fsencode(path)).hexdigest()
+
+
+def _visible(name: str) -> bool:
+    name = name.lower()
+    return not (
+        name.startswith((".", "~", "tmp-", "tmp_", "temp-", "temp_"))
+        or name.endswith(("~", ".tmp", ".part", ".partial"))
+        or name in {"tmp", "temp"}
+        or any(marker in name for marker in (".tmp.", ".part.", ".partial.", ".temp."))
+    )
+
+
+def _read_head(path: Path) -> bytes:
+    with path.open("rb") as stream:
+        return stream.read(4096)
+
+
+def _kind(
+    path: Path, read_head: Callable[[Path], bytes] = _read_head
+) -> FileKind | None:
+    name = path.name.lower()
+    for kind, suffixes in _SUFFIXES:
+        if name.endswith(suffixes):
+            return kind
+    if path.suffix.lower() not in {".txt", ".csv", ".tsv", ".zip"}:
+        return None
+    if name.endswith(".zip"):
+        return (
+            "RAW"
+            if name.startswith(
+                ("genome_", "23andme", "ancestrydna", "myheritage", "ftdna")
+            )
+            else None
+        )
+    head = read_head(path).lower()
+    if any(vendor in head for vendor in (b"23andme", b"ancestrydna", b"myheritage")):
+        return "RAW"
+    for line in head.splitlines():
+        columns = line.replace(b'"', b"").lstrip(b"# ").replace(b",", b"\t").split()
+        if {b"rsid", b"chromosome", b"position"}.issubset(columns) and (
+            b"genotype" in columns or {b"allele1", b"allele2"}.issubset(columns)
+        ):
+            return "RAW"
+    return None
+
+
+def _header_only(path: Path, size: int) -> bool:
+    if not may_be_header_template(path) or not 0 < size < 4096:
+        return False
+    for line in _read_head(path).splitlines():
+        if line.strip() and not line.lstrip().startswith(b"#"):
+            columns = line.replace(b'"', b"").replace(b",", b"\t").lower().split()
+            if not {b"rsid", b"chromosome", b"position"}.issubset(columns):
+                return False
+    return True
+
+
+def _linked(info: os.stat_result) -> bool:
+    return stat.S_ISLNK(info.st_mode) or bool(
+        getattr(info, "st_file_attributes", 0) & stat.FILE_ATTRIBUTE_REPARSE_POINT
+    )
+
+
+def _workspace(
+    folder: Path, guard: PathGuard, *, read_facts: bool
+) -> tuple[SampleWorkspace, WorkspaceState] | None:
+    workspace = SampleWorkspace(folder)
+    if not guard.allows(workspace.path):
+        return None
+    try:
+        info = workspace.path.lstat()
+    except OSError:
+        return None
+    if _linked(info) or not stat.S_ISREG(info.st_mode):
+        return None
+    doc = (
+        read_workspace(workspace.path, max_bytes=MAX_WORKSPACE_BYTES)
+        if read_facts and info.st_size <= MAX_WORKSPACE_BYTES
+        else WorkspaceState({})
+    )
+    return workspace, doc
+
+
+def _add_facts(
+    file: LibraryFile, path: Path, workspace: SampleWorkspace, doc: WorkspaceState
+) -> None:
+    build = workspace.fact("build", path, doc=doc)
+    if build and isinstance(build.value, str):
+        file["build"] = build.value
+    depth = workspace.fact("mean_coverage", path, doc=doc)
+    if (
+        depth
+        and isinstance(depth.value, (float, int))
+        and not isinstance(depth.value, bool)
+    ):
+        if 0 <= depth.value <= sys.float_info.max and math.isfinite(depth.value):
+            file["depth"] = float(depth.value)
+            if depth.method == DEPTH_SAMPLED:
+                file["depth_estimated"] = True
+    sex = workspace.fact("sex", path, doc=doc)
+    if sex and isinstance(sex.value, str):
+        file["sex"] = sex.value
+        evidence = SexEvidence.from_fact(sex)
+        file["sex_evidence"] = {
+            "value": evidence.value,
+            "method": evidence.method,
+            "confidence": evidence.confidence,
+            "declared": evidence.declared,
+        }
+    if detected := workspace.detected("sex", path, doc=doc):
+        observed = SexEvidence.from_fact(detected)
+        file["observed_sex"] = {
+            "value": observed.value,
+            "method": observed.method,
+            "confidence": observed.confidence,
+            "declared": False,
+        }
+
+
+@dataclass
+class LibraryScan:
+    people: list[LibraryPerson]
+    unassigned: list[LibraryFile]
+    stamps: dict[str, tuple[int, ...]]
+    locations: dict[str, Path]
+    truncated: bool
+    # Each scanned person's folder and the allowed root it was found under.
+    person_folders: dict[str, tuple[Path, Path]] = field(default_factory=dict)
+    workspaces: dict[str, tuple[SampleWorkspace, WorkspaceState]] = field(
+        default_factory=dict
+    )
+
+
+_KIND_ORDER: dict[str, int] = {
+    "CRAM": 0,
+    "BAM": 0,
+    "FASTQ": 1,
+    "gVCF": 2,
+    "VCF": 2,
+    "RAW": 3,
+}
+
+
+def file_order(file: LibraryFile) -> tuple[int, str, str, str]:
+    """Alignments, then reads, variant calls and DNA-test files; top-level
+    files before those in subfolders."""
+    return (
+        _KIND_ORDER.get(file["kind"], 4),
+        file.get("folder", "").casefold(),
+        file["name"].casefold(),
+        file["id"],
+    )
+
+
+def file_stamp(info: os.stat_result) -> tuple[int, ...]:
+    return (info.st_dev, info.st_ino, info.st_size, info.st_mtime_ns, info.st_ctime_ns)
+
+
+def _reference_roots() -> tuple[Path, ...]:
+    roots: list[Path] = []
+    for key in ("reference_library", "reference_genome_library"):
+        if (value := settings.get(key)) and isinstance(value, str):
+            root = Path(value).expanduser()
+            if root.is_dir():
+                roots.append(root.resolve())
+    return tuple(roots)
+
+
+def scan_library(
+    guard: PathGuard,
+    *,
+    preview: bool = False,
+    preview_allowed: Callable[[Path], bool] | None = None,
+    preview_exclude: Path | None = None,
+) -> LibraryScan:
+    entry_limit = 1_000 if preview else MAX_ENTRIES
+    people: dict[str, LibraryPerson] = {}
+    unassigned: list[LibraryFile] = []
+    stamps: dict[str, tuple[int, ...]] = {}
+    locations: dict[str, Path] = {}
+    person_folders: dict[str, tuple[Path, Path]] = {}
+    workspaces: dict[str, tuple[SampleWorkspace, WorkspaceState]] = {}
+    seen: set[str] = set()
+    pending: list[
+        tuple[Path, int, tuple[SampleWorkspace, WorkspaceState] | None, Path]
+    ] = [
+        (root, 0, None, root)
+        for root in sorted(guard.roots, key=lambda p: len(p.parts), reverse=True)
+    ]
+    entries = files = 0
+    truncated = False
+    reference_roots = _reference_roots()
+    while pending and entries < entry_limit and files < MAX_FILES:
+        folder, depth, inherited, root = pending.pop()
+        if preview_exclude is not None and folder.is_relative_to(preview_exclude):
+            continue
+        if preview_allowed is not None and not preview_allowed(folder):
+            truncated = True
+            continue
+        folder_id = _id(folder)
+        if folder_id in seen or not guard.allows(folder):
+            continue
+        seen.add(folder_id)
+        if any(
+            folder.is_relative_to(ref) for ref in reference_roots
+        ) or reference_folder(folder):
+            continue
+        workspace = _workspace(folder, guard, read_facts=not preview) or inherited
+        # A workspace can sit in a category folder (``Ken/cram/``); it still
+        # supplies facts, but the person is found from it like any folder.
+        start = workspace[0].folder if workspace else folder
+        detected = person_folder(start, root)
+        owner = detected or start
+        assign_owner = detected is not None or (
+            not is_people_container(start)
+            and not any(
+                unowned_processing_folder(part)
+                for part in (root.name, *folder.relative_to(root).parts)
+            )
+        )
+        # Only a recognised person folder gets a tidied name.
+        owner_name = display_name(owner.name) if detected else owner.name
+        person_id = _id(owner)
+        subfolder = folder.relative_to(owner).as_posix() if folder != owner else ""
+        try:
+            with os.scandir(folder) as listing:
+                for entry in listing:
+                    entries += 1
+                    if entries > entry_limit or files >= MAX_FILES:
+                        truncated = True
+                        break
+                    if not _visible(entry.name) or entry.name == WORKSPACE_FILE:
+                        continue
+                    path = folder / entry.name
+                    if preview_allowed is not None and not preview_allowed(path):
+                        truncated = True
+                        continue
+                    try:
+                        if entry.is_symlink() or (
+                            os.name == "nt"
+                            and _linked(entry.stat(follow_symlinks=False))
+                        ):
+                            continue
+                        if entry.is_dir(follow_symlinks=False):
+                            if depth < MAX_DEPTH:
+                                pending.append((path, depth + 1, workspace, root))
+                            else:
+                                truncated = True
+                            continue
+                        if not entry.is_file(follow_symlinks=False) or not guard.allows(
+                            path
+                        ):
+                            continue
+                        if preview and not path.name.lower().endswith(_SUFFIXES[3][1]):
+                            continue
+                        # Windows DirEntry.stat omits inode and device numbers.
+                        info = (
+                            path.lstat()
+                            if os.name == "nt"
+                            else entry.stat(follow_symlinks=False)
+                        )
+                        if _linked(info) or not stat.S_ISREG(info.st_mode):
+                            continue
+                        kind = _kind(path)
+                        if kind is None or (
+                            kind == "RAW" and _header_only(path, info.st_size)
+                        ):
+                            continue
+                        file = LibraryFile(
+                            id=_id(path),
+                            name=entry.name,
+                            kind=kind,
+                            size_bytes=info.st_size,
+                            status="ready",
+                        )
+                        if assign_owner and subfolder:
+                            file["folder"] = subfolder
+                        if preview:
+                            if kind != "VCF":
+                                continue
+                        elif workspace:
+                            _add_facts(file, path, *workspace)
+                            workspaces[file["id"]] = workspace
+                    except OSError:
+                        truncated |= preview
+                        continue
+                    if assign_owner:
+                        if person_id not in people:
+                            people[person_id] = LibraryPerson(
+                                id=person_id, name=owner_name, files=[]
+                            )
+                            person_folders[person_id] = (owner, root)
+                        people[person_id]["files"].append(file)
+                    else:
+                        unassigned.append(file)
+                    stamps[file["id"]] = file_stamp(info)
+                    locations[file["id"]] = path
+                    files += 1
+        except OSError:
+            truncated |= preview
+            continue
+    for person in people.values():
+        person["files"].sort(key=file_order)
+    return LibraryScan(
+        people=list(people.values()),
+        unassigned=unassigned,
+        stamps=stamps,
+        locations=locations,
+        truncated=truncated or bool(pending),
+        person_folders=person_folders,
+        workspaces=workspaces,
+    )
+
+
+def list_disks(
+    guard: PathGuard, reservations: dict[VolumeKey, DiskAmount], unspecified: DiskAmount
+) -> LibraryDisks:
+    disks: list[LibraryDisk] = []
+    seen: set[VolumeKey] = set()
+    volumes = VolumeLookup()
+    for root in guard.roots:
+        if not guard.allows(root):
+            continue
+        device = volumes.of(root)
+        if device is None or device in seen:
+            continue
+        try:
+            usage = shutil.disk_usage(root)
+        except OSError:
+            continue
+        seen.add(device)
+        amount = reservations.get(device, DiskAmount()) + unspecified
+        disks.append(
+            LibraryDisk(
+                id=_id(root),
+                name=str(root),
+                free_bytes=usage.free,
+                total_bytes=usage.total,
+                reserved_bytes=amount.total,
+                known_reserved_bytes=amount.known,
+                unestimated_jobs=amount.unknown_jobs,
+            )
+        )
+    return LibraryDisks(disks=disks)

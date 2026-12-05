@@ -26,6 +26,7 @@ import { moveWorkspace } from "./workspace-move.js";
 import { withWorkspaceUse } from "./workspace-activity.js";
 import { LinkedMoveFolderError } from "./workspace-move-guard.js";
 import { migrateLegacyAppData } from "./workspace-location.js";
+import { parseAppUI } from "./ui-preference.js";
 import { usersWorkspaceFor, workspaceMoveRevision } from "./users-workspace.js";
 import { errorMessage } from "./errors.js";
 import { leaveAppImageEnvironment } from "./appimage-environment.js";
@@ -36,6 +37,7 @@ const packageRoot = path.resolve(distRoot, "..");
 const webRoot = path.join(packageRoot, "web");
 const repoRoot = path.resolve(packageRoot, "..");
 const args = parseArgs(process.argv.slice(2));
+const uiOverride = args.ui === undefined ? undefined : parseAppUI(args.ui);
 if (args.networkCostExecutable) {
     systemNetworkCost.detect = createNetworkCostDetector(process.platform, queryNetworkCost, args.networkCostExecutable);
 }
@@ -82,6 +84,7 @@ const shutdownController = createShutdownController({
 });
 const devReload = createDevReload({ enabled: enableDevReload, distRoot, webRoot });
 const requestContext: RequestHandlerContext = {
+    ...(uiOverride === undefined ? {} : { uiOverride }),
     addDevReloadClient: devReload.addClient,
     apiToken,
     apiTokenInjectedByLauncher: launcherProvidedToken,

@@ -143,7 +143,7 @@ gui-setup *args:
 gui-precheck:
     uv run --locked python tools/tasks.py precheck
 
-# The app's typecheck, bundle validation, locale and Python lint, and duplication check
+# The app's formatting, lint, type, size, bundle, locale, and duplication checks
 [working-directory("gui")]
 gui-lint:
     uv run --locked python tools/tasks.py lint
@@ -165,13 +165,13 @@ gui-run:
 
 # Serve the app's Web UI with TypeScript watch and server reload
 [working-directory("gui")]
-gui-dev:
-    uv run --locked python tools/tasks.py run dev
+gui-dev *args:
+    uv run --locked python tools/tasks.py run dev {{args}}
 
 # Open the app in the system browser with live reload, without building Rust
 [working-directory("gui")]
-gui-web:
-    uv run --locked python tools/tasks.py run browser
+gui-web *args:
+    uv run --locked python tools/tasks.py run browser {{args}}
 
 # Run the Tauri desktop app in dev mode
 [working-directory("gui")]

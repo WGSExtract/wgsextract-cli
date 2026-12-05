@@ -98,6 +98,7 @@ async function bootstrap(locale?: string) {
         setWorkspaceMoveRevision(bundle.workspaceMoveRevision);
         state.setupRevision = bundle.setupRevision ?? 0;
         state.manifest = bundle.manifest;
+        state.uiPreference = bundle.uiPreference;
         state.iconMap = bundle.iconMap ?? {};
         state.labels = bundle.labels;
         void syncNativeStrings().catch((error: unknown) => console.error("Could not localize native menus:", error));

@@ -159,6 +159,10 @@ class FileRecord:
             "absent for other files."
         ),
     ] = field(default=None, metadata={"omit_none": True})
+    canonical_path: Annotated[
+        str | None,
+        Constraints(description="Resolved local path when the file was recorded."),
+    ] = field(default=None, metadata={"omit_none": True})
 
     @classmethod
     def describe(
@@ -196,7 +200,7 @@ class FileRecord:
         return record
 
     def refresh(self) -> None:
-        """Re-read size, mtime, fingerprint and index from disk.
+        """Record the resolved path, size, mtime, fingerprint and index.
 
         Only regular files are opened; a FIFO or device (``/dev/stdin``, a
         process substitution) is recorded without size or fingerprint. A
@@ -205,12 +209,20 @@ class FileRecord:
             return
         path = Path(self.path)
         try:
-            info = path.stat()
+            canonical = path.resolve(strict=True)
+        except (OSError, RuntimeError):
+            canonical = (
+                None  # An open stream can still be stat'ed through its descriptor.
+            )
+        try:
+            info = (canonical or path).stat()
         except OSError:
             self.exists, self.size_bytes, self.mtime = False, None, None
             self.fingerprint = self.index = None
+            self.canonical_path = None
             return
         self.exists = True
+        self.canonical_path = str(canonical) if canonical is not None else None
         self.mtime = _utc(info.st_mtime)
         if stat.S_ISDIR(info.st_mode):
             self.kind = "directory"
@@ -218,5 +230,5 @@ class FileRecord:
             self.size_bytes = self.fingerprint = self.index = None
             return
         self.size_bytes = info.st_size
-        self.fingerprint = fingerprint(path)
+        self.fingerprint = fingerprint(canonical or path)
         self.index = _index_of(path, self.kind)

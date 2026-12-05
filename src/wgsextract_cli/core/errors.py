@@ -1,11 +1,13 @@
 """Operation exceptions shared by the CLI and its implementations."""
 
-from typing import Literal, get_args
+from typing import Literal, NamedTuple, get_args
 
 # These public codes also name the corresponding headings in docs/error-codes.md.
 ErrorCode = Literal[
     "answers_unreadable",
     "assembly_mismatch",
+    "conversion_changed",
+    "conversion_mismatch",
     "delta_build_mismatch",
     "delta_command_mismatch",
     "delta_sample_mismatch",
@@ -22,7 +24,9 @@ ErrorCode = Literal[
     "manifest_unreadable",
     "no_y_chromosome",
     "panel_invalid",
+    "public_data_missing",
     "reference_mismatch",
+    "reference_missing",
     "roh_af_build_mismatch",
     "roh_af_build_unknown",
     "roh_af_index_failed",
@@ -39,19 +43,30 @@ ErrorCode = Literal[
     "roh_regions_missing",
     "roh_regions_unreadable",
     "sample_mismatch",
+    "source_removal_failed",
     "unsupported_schema",
     "vep_cache_missing",
 ]
 ERROR_CODES: frozenset[str] = frozenset(get_args(ErrorCode))
+PUBLIC_DATA_MISSING: Literal["public_data_missing"] = "public_data_missing"
 
 
 class WGSExtractError(Exception):
     """Base exception for wgsextract-cli errors (exit code 1)."""
 
 
+class ArtifactProblem(NamedTuple):
+    path: str
+    kind: str = ""
+    sidecar: str | None = None
+
+
 class CodedError(WGSExtractError):
     """An operation failure with a stable, machine-readable message code."""
 
-    def __init__(self, code: ErrorCode, message: str) -> None:
+    def __init__(
+        self, code: ErrorCode, message: str, *, artifact: ArtifactProblem | None = None
+    ) -> None:
         super().__init__(message)
         self.code = code
+        self.artifact = artifact

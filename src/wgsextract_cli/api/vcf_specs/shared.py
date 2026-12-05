@@ -51,8 +51,7 @@ def _vcf_input_param(help: str = _OVERRIDE_HELP) -> Any:
         None,
         help=help,
         path="file",
-        doc="The VCF to read; wins over ``input``. On the CLI, --vcf-input "
-        "defaults to config default_input_vcf when --input isn't given.",
+        doc="Overrides input. CLI fallback: config default_input_vcf.",
     )
 
 
@@ -114,9 +113,7 @@ def _structural_region_param(help: str) -> Any:
 class _VcfFileParams(Params):
     VCF_INPUT_OVERRIDES_INPUT = True
 
-    input: Path | None = optional_input_param(
-        "The VCF to read when ``vcf_input`` is unset."
-    )
+    input: Path | None = optional_input_param("VCF unless ``vcf_input`` is set.")
     vcf_input: Path | None = _vcf_input_param()
     outdir: Path | None = outdir_param("the VCF's folder")
 

@@ -1,0 +1,364 @@
+<script lang="ts">
+  import { message } from "../locale.ts";
+  import YHaplogroup from "../components/YHaplogroup.svelte";
+  import { historicYResultNotice, yResultForceNote } from "../sample-sex.ts";
+  import { tick } from "svelte";
+  import StateEmpty from "../components/StateEmpty.svelte";
+  import StateLoading from "../components/StateLoading.svelte";
+  import StateNotice from "../components/StateNotice.svelte";
+  import { active, jobMayHaveStarted, JobRequestError, type Job, type JobsApi, type SavedSource } from "./api.ts";
+  import { jobHref, time } from "./format.ts";
+  import JobLog from "./JobLog.svelte";
+  import JobCommand from "./JobCommand.svelte";
+  import JobFailure from "./JobFailure.svelte";
+  import ResultFiles from "./ResultFiles.svelte";
+  import ResultFindingTracks from "./ResultFindingTracks.svelte";
+  import ResultOutcome from "./ResultOutcome.svelte";
+  import ResultProvenance from "./ResultProvenance.svelte";
+  import StepTimeline from "./StepTimeline.svelte";
+  import { resultPerson, resultTitle } from "./result-details.ts";
+  import { recoveryLink, toolHref } from "./details.ts";
+  import type { JobsStore } from "./store.svelte.ts";
+  import { jobsText as text, statusLabel } from "./text.ts";
+  import ConvertJob from "../guided/ConvertJob.svelte";
+  import { moveOp, verifyOp } from "../guided/verification.ts";
+  import type { GenomeFile, Person } from "../library.ts";
+  import { readerHref } from "../tools/result-readers.ts";
+  import type { OpenViewer } from "../routes/access/viewer.ts";
+  import { copyUsageText } from "../working-copies.ts";
+  import JobCoverage from "../coverage/JobCoverage.svelte";
+  import { isCoverageOp } from "../coverage/model.ts";
+
+  let {
+    id,
+    api,
+    store,
+    people,
+    inventory,
+    demo,
+    onConversionChanged,
+    onNewExport,
+    openViewer,
+    workingCopyLabels,
+  }: {
+    id: string;
+    api: JobsApi;
+    store: JobsStore;
+    people: Person[];
+    inventory: GenomeFile[];
+    demo: boolean;
+    onConversionChanged: (id: string) => void;
+    onNewExport: (job: Job, source?: string, person?: Person) => void;
+    openViewer?: OpenViewer;
+    workingCopyLabels?: Record<string, string>;
+  } = $props();
+  let job = $state<Job>();
+  let error = $state<"missing" | "other">();
+  let request: AbortController | undefined;
+  let source = $state<SavedSource>();
+  const sourceFile = $derived(inventory.find((file) => file.id === source?.id));
+  const person = $derived(job ? resultPerson(job, people, inventory, source?.id) : undefined);
+  const exportRun = $derived(job?.op === "microarray");
+  const newRun = $derived(
+    exportRun ? `#dna-test${person ? `/${encodeURIComponent(person.id)}` : ""}` : job && toolHref(job.op)
+  );
+  const savedReader = $derived(
+    !__WGSE_REAL_PREVIEW__ && job?.status === "succeeded" && job.result ? readerHref(job.op, job.id) : undefined
+  );
+  const kitCount = $derived(
+    job?.result?.outputs?.filter(({ role }) => role === "combined_kit" || role === "vendor_kit").length ?? 0
+  );
+  const rerunState = $derived(store.rerunState(id));
+  const progress = $derived(job && store.progress(job));
+  const copySummary = $derived(
+    workingCopyLabels && copyUsageText(workingCopyLabels, progress?.working_copy ?? job?.working_copy)
+  );
+  const alternatePending = $derived(store.alternateAttempts.has(id));
+  let rerunButton = $state<HTMLButtonElement>();
+  let rerunError = $state("");
+  let reusePending = $state(false);
+  let reuseFailed = $state(false);
+  let recovery = $state<ReturnType<typeof recoveryLink>>();
+
+  function load(target: string, reset = true) {
+    request?.abort();
+    const active = (request = new AbortController());
+    error = undefined;
+    if (reset) job = undefined;
+    void api
+      .get(target, active.signal)
+      .then((value) => {
+        if (!active.signal.aborted) job = value;
+      })
+      .catch((failure: unknown) => {
+        if (!active.signal.aborted) {
+          error = failure instanceof JobRequestError && failure.status === 404 ? "missing" : "other";
+        }
+      });
+  }
+
+  $effect(() => {
+    load(id);
+    return () => request?.abort();
+  });
+
+  $effect(() => {
+    if (!job || !active(job) || error) return;
+    const timer = setTimeout(() => load(id, false), 3000);
+    return () => clearTimeout(timer);
+  });
+
+  async function reuseSource(event: MouseEvent, href: string) {
+    if (
+      !job ||
+      !source ||
+      !exportRun ||
+      event.button !== 0 ||
+      event.metaKey ||
+      event.ctrlKey ||
+      event.shiftKey ||
+      event.altKey
+    )
+      return;
+    event.preventDefault();
+    const signal = request?.signal;
+    if (!signal || signal.aborted || reusePending) return;
+    const savedJob = job;
+    reusePending = true;
+    reuseFailed = false;
+    try {
+      const { path } = await api.reuseSource(savedJob.id, source.receipt, signal);
+      if (!signal.aborted) {
+        onNewExport(savedJob, path, person);
+        location.hash = href;
+      }
+    } catch {
+      if (!signal.aborted) reuseFailed = true;
+    } finally {
+      reusePending = false;
+    }
+  }
+
+  async function rerun() {
+    if (!job || active(job) || alternatePending || demo) return;
+    const target = job.id;
+    const reservation = store.reserveRerun(target);
+    if (!reservation) return;
+    const signal = request?.signal;
+    rerunError = "";
+    recovery = undefined;
+    try {
+      const next = await api.rerun(target, false);
+      if (typeof next?.id !== "string" || !next.id || next.id === target) throw new Error("Missing rerun receipt");
+      reservation.markAccepted(next.id);
+      if (!signal?.aborted) location.hash = jobHref(next.id);
+    } catch (failure) {
+      if (jobMayHaveStarted(failure)) reservation.markUncertain();
+      const code = failure instanceof JobRequestError ? failure.code : undefined;
+      recovery = recoveryLink(code);
+      rerunError =
+        code === "path_not_allowed"
+          ? text.pathIssue
+          : code === "job_rerun_original_tool"
+            ? text.downloadResumeHelp
+            : text.actionError;
+    } finally {
+      reservation.release();
+      await store.refresh();
+    }
+  }
+
+  async function allowRerun() {
+    if (alternatePending || !store.allowRerun(id)) return;
+    rerunError = "";
+    recovery = undefined;
+    await tick();
+    rerunButton?.focus();
+  }
+</script>
+
+{#if job?.op === moveOp}
+  <ConvertJob {id} onSuccess={onConversionChanged} />
+{:else}
+  <div class="jobs-page result-page">
+    <header class="heading">
+      <div>
+        <h1>{job ? resultTitle(job, person) : text.result}</h1>
+        {#if job}
+          {#if exportRun && job.status === "succeeded" && kitCount}
+            <p>
+              {kitCount === 1 ? "One DNA-test file saved locally." : `${kitCount} DNA-test files saved locally.`}
+              {message("next.ui.jobs.jobResult.see-below-which-format-each-file")}
+            </p>
+          {:else}
+            <p>{statusLabel[job.status]}{job.finished ? ` · ${time(job.finished, true)}` : ""}</p>
+          {/if}
+        {/if}
+      </div>
+    </header>
+    {#if error === "missing"}
+      <StateEmpty title={text.resultMissing}>
+        {#snippet actions()}<a class="job-button" href="#jobs">
+            {message("next.ui.jobs.jobResult.open-jobs")}
+          </a>{/snippet}
+      </StateEmpty>
+    {:else if error}
+      <StateNotice kind="failed" title={text.resultError} announce="status">
+        {#snippet actions()}<button type="button" class="job-button" onclick={() => load(id)}>
+            {text.retry}
+          </button>{/snippet}
+      </StateNotice>
+    {:else if !job}
+      <StateLoading label={message("next.ui.jobs.jobResult.loading-result")} />
+    {:else}
+      {#if !active(job) && (job.status === "failed" || job.status === "interrupted" || job.error || job.result?.error)}
+        <JobFailure {job} />
+      {/if}
+      {#if active(job)}
+        <StateNotice
+          kind={store.disconnected ? "delayed" : "info"}
+          title={store.disconnected
+            ? text.disconnected
+            : message("next.ui.jobs.jobResult.results-appear-here-when-the-job")}
+        >
+          {#snippet actions()}<a class="job-button" href="#jobs">
+              {message("next.ui.jobs.jobResult.open-jobs")}
+            </a>{/snippet}
+        </StateNotice>
+      {:else if job.result}
+        {#if !demo && !__WGSE_REAL_PREVIEW__ && job.status === "succeeded" && isCoverageOp(job.op)}
+          {#key id}<JobCoverage {id} {api} />{/key}
+        {/if}
+        {#if job.status === "succeeded" && job.op === "lineage/y-haplogroup" && typeof job.result.metrics?.haplogroup === "string"}
+          {@const historic = historicYResultNotice(job, person, sourceFile)}
+          <section class="job-section" aria-label={message("next.ui.jobs.jobResult.saved-y-haplogroup")}>
+            <h2>{message("next.ui.jobs.jobResult.saved-y-haplogroup")}</h2>
+            {#if historic}<p>{historic}</p>{/if}
+            <YHaplogroup
+              value={job.result.metrics.haplogroup}
+              note={yResultForceNote(job)}
+              metrics={job.result.metrics}
+              mode="inline"
+            />
+          </section>
+        {/if}
+        {#if savedReader}<p>
+            <a class="job-button" href={savedReader}>{message("next.ui.jobs.jobResult.open-saved-tool-result")}</a>
+          </p>{/if}
+        <ResultFiles {job} {api} {demo} {openViewer} bind:source />
+        {#if openViewer && job.status === "succeeded"}
+          <ResultFindingTracks {job} open={openViewer} />
+        {/if}
+        {#if job.result.warnings?.length}
+          <section class="job-section">
+            <h2>{text.warnings}</h2>
+            <ul class="job-sheet job-list">
+              {#each job.result.warnings as warning (warning)}
+                <li>
+                  {warning.message ?? text.unknownDiagnostic}
+                  {#if warning.code}<code>{warning.code}</code>{/if}
+                </li>
+              {/each}
+            </ul>
+          </section>
+        {/if}
+      {:else}
+        <StateNotice kind="info" title={text.unavailableResult} />
+      {/if}
+      {#if !active(job)}<ResultOutcome {job} sourceName={source?.name} {sourceFile} />{/if}
+      <section class="job-section result-details" aria-label={message("next.ui.jobs.jobResult.details")}>
+        {#if copySummary}<p>{copySummary}</p>{/if}
+        {#if active(job) && progress?.stage === "working_copy" && !progress.working_copy && workingCopyLabels}
+          <p role="status">{workingCopyLabels.copying}</p>
+        {/if}
+        {#if store.steps(job).length && !active(job)}
+          <details class="job-log">
+            <summary>{message("next.ui.jobs.jobResult.reported-steps")}</summary>
+            <StepTimeline steps={store.steps(job)} title={resultTitle(job, person)} />
+          </details>
+        {/if}
+        {#if job.result && !active(job)}<ResultProvenance {id} {api} />{/if}
+        {#if job.invocation}{#key id}<JobCommand invocation={job.invocation} />{/key}{/if}
+        {#key id}<JobLog {id} {api} running={active(job)} />{/key}
+        {#if job.rerun_of}<p><a href={jobHref(job.rerun_of)}>{text.previousJob}</a></p>{/if}
+      </section>
+      {#if !active(job) && job.lane !== "download" && job.op !== verifyOp}
+        <div class="job-row result-actions">
+          {#if newRun}
+            <a
+              class="ui-button"
+              href={newRun}
+              aria-disabled={reusePending || undefined}
+              aria-busy={reusePending || undefined}
+              onclick={(event) => reuseSource(event, newRun)}
+            >
+              {exportRun && job.status === "succeeded" && kitCount
+                ? message("next.context.otherExport")
+                : message("next.context.setupNewRun")}
+            </a>
+          {/if}
+          {#if !demo && job.kind !== "query" && job.op !== "ref/library-delete"}
+            <button
+              type="button"
+              class="ui-button"
+              data-kind="quiet"
+              bind:this={rerunButton}
+              disabled={!!rerunState || alternatePending}
+              onclick={rerun}
+            >
+              {text.startOver}
+            </button>
+          {/if}
+        </div>
+        {#if reuseFailed}
+          <StateNotice
+            kind="failed"
+            title={message("next.ui.jobs.jobResult.couldn-t-reuse-the-saved-input")}
+            announce="alert"
+          >
+            {#snippet actions()}<a class="job-button" href="#dna-test">
+                {message("next.ui.jobs.jobResult.choose-an-input")}
+              </a>{/snippet}
+          </StateNotice>
+        {/if}
+        {#if rerunState === "sending"}<p role="status">{text.rerunSending}</p>
+        {:else if rerunState === "accepted"}<p role="status">{text.rerunAccepted}</p>
+        {:else if rerunState === "uncertain"}
+          {#if store.canAllowRerun(id)}
+            <div class="job-row">
+              <button type="button" class="job-button" disabled={alternatePending} onclick={allowRerun}>
+                {text.allowRerun}
+              </button>
+              <span class="job-muted">{text.allowRerunHelp}</span>
+            </div>
+          {:else}<p role="status">{text.rerunWaiting}</p>{/if}
+        {:else if alternatePending}<p role="status">
+            {message("next.ui.jobs.jobResult.check-the-alternate-output-attempt-in")}
+            <a href="#jobs">{message("next.ui.jobs.jobResult.jobs")}</a>
+            {message("next.ui.jobs.jobResult.before-running-again")}
+          </p>
+        {:else if rerunError}
+          <StateNotice kind="failed" title={rerunError} announce="alert">
+            {#snippet actions()}{#if recovery}<a class="job-button" href={recovery.href}>
+                  {recovery.label}
+                </a>{/if}{/snippet}
+          </StateNotice>
+        {/if}
+      {/if}
+      <footer class="job-muted result-footer">
+        <samp>{message("next.jobs.receiptIdentity", { id: job.id, operation: job.op })}</samp>
+      </footer>
+    {/if}
+  </div>
+{/if}
+
+<style>
+  .result-details {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    gap: 8px;
+  }
+  .result-footer {
+    margin-block-start: 14px;
+  }
+</style>

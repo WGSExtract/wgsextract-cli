@@ -33,35 +33,40 @@ def register(
     parser = subparsers.add_parser(
         "serve",
         parents=[base_parser],
-        help="Serve the WGS Extract API to local apps and AI agents, over HTTP/JSON or MCP.",
-        description="Run the same operations as the CLI (info, vcf snp, ...) for other programs: as an HTTP/JSON API on loopback by default with a per-launch token (explicit --listen for remote access), or as an MCP server (--mcp) on stdio or on 127.0.0.1 over streamable HTTP. Operations run as background jobs with progress, cancelling and result manifests. Requests may only name files inside the folders you allow: --allow, config server_allowed_paths, mygenomes_library, reference_library, reference_genome_library and output_directory.",
+        help="Serve CLI operations over HTTP/JSON or MCP.",
+        description="Serve CLI operations as cancellable jobs. HTTP/JSON saves a fresh bearer token in the discovery file on each launch. Requests are limited to allowed folders. See docs/server.md for remote access and MCP.",
     )
     parser.add_argument(
         "--listen",
         metavar="ADDRESS[:PORT]",
-        help="HTTP/JSON numeric listen address[:port] (default: server.listen, else 127.0.0.1). Explicit loopback selects local mode and ignores saved server.public_url. Non-loopback exposes the job API, requires token auth and exact server.allowed_hosts; use operator-provided TLS.",
+        help="HTTP/JSON numeric address[:port] (server.listen; loopback by default). For remote access, set server.allowed_hosts and provide TLS; see docs/server.md.",
     )
     parser.add_argument(
         "--public-url",
         metavar="ORIGIN",
-        help="Advertised HTTP/HTTPS client origin, with its authority in server.allowed_hosts (default: server.public_url). Required for non-loopback; does not change Host validation or configure TLS.",
+        help="Required for remote HTTP: client origin (server.public_url) with authority in server.allowed_hosts.",
     )
     parser.add_argument(
         "--port",
         type=int,
-        help="Listen port; overrides any port in server.listen or --listen (default: config server_port, or server_mcp_port for MCP over HTTP, else any free port).",
+        help="Override the listen port (server_port or server_mcp_port).",
     )
     parser.add_argument(
         "--allow",
         action="append",
         default=[],
         metavar="DIR",
-        help="Also let requests read and write inside DIR (repeatable).",
+        help="Allow access inside DIR (repeatable).",
     )
     parser.add_argument(
         "--max-jobs",
         type=int,
-        help="Long jobs that run at once; others wait in a queue (default: config server_max_jobs, else 1). Quick queries never wait.",
+        help="Concurrent analysis jobs (server_max_jobs); quick queries never wait.",
+    )
+    parser.add_argument(
+        "--max-downloads",
+        type=int,
+        help="Concurrent downloads (server_max_downloads).",
     )
     parser.add_argument(
         "--job-history-min-jobs",
@@ -78,31 +83,31 @@ def register(
     parser.add_argument(
         "--mcp",
         action="store_true",
-        help="Speak the Model Context Protocol instead of the HTTP/JSON API: on stdin/stdout, or over HTTP with --mcp-transport http.",
+        help="Serve MCP instead of HTTP/JSON.",
     )
     parser.add_argument(
         "--mcp-transport",
         choices=MCP_TRANSPORTS,
-        help="How --mcp is spoken (implies --mcp): stdio, or http for streamable HTTP on 127.0.0.1 with a per-launch token, which needs the optional 'mcp' package (default: config server_mcp_transport, else stdio).",
+        help="Implies --mcp (server_mcp_transport; defaults to stdio). HTTP needs mcp and binds to loopback.",
     )
     parser.add_argument(
         "--allow-jobs",
         action="store_true",
-        help="With --mcp, also offer the operations that write files or change a sample's settings, not just the read-only queries.",
+        help="Allow MCP writes; otherwise queries only.",
     )
     parser.add_argument(
         "--allow-destructive",
         action="store_true",
-        help="Also run requests that delete data a command didn't make: bam unindex, sample unset, vep delete and the ref installers' --delete.",
+        help="Allow jobs that delete existing user data; see docs/server.md.",
     )
     parser.add_argument(
         "--ready-json",
         action="store_true",
-        help='Once listening, print the address and token as one JSON line on stdout ({"url": ..., "token": ..., "pid": ...}), for a program that starts the server itself. Not for MCP over stdio.',
+        help="Print one JSON line (url, token, pid) on startup; unavailable for MCP stdio.",
     )
     parser.add_argument(
         "--openapi",
         action="store_true",
-        help="Print the HTTP API's OpenAPI document and exit.",
+        help="Print HTTP API OpenAPI JSON and exit.",
     )
     parser.set_defaults(func=run)

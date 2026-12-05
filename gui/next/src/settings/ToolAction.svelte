@@ -1,0 +1,80 @@
+<script lang="ts">
+  import type { Tool } from "./api.ts";
+  import { settingsText as t } from "./strings.ts";
+  import { downloadSource } from "./tool-inventory.ts";
+
+  let {
+    tool,
+    action,
+    canDownload,
+    busy,
+    focused = false,
+    run,
+  }: {
+    tool: Tool;
+    action: "install" | "remove";
+    canDownload: boolean;
+    busy: boolean;
+    focused?: boolean;
+    run: () => void;
+  } = $props();
+  let disclosure: HTMLDetailsElement;
+  const install = $derived(action === "install");
+  const label = $derived(install ? t.installTool(tool.name) : t.removeTool(tool.name));
+  const licensed = $derived(install && tool.licenseAcceptanceRequired);
+  const source = $derived(downloadSource(tool));
+</script>
+
+<details bind:this={disclosure} open={focused || undefined} class="tool-action">
+  <summary>{licensed ? t.reviewToolLicense(tool.name) : label}</summary>
+  <div class="tool-disclosure">
+    {#if install}
+      {#if source}<p>{t.toolDownload(source.what, source.from)}</p>{/if}
+      {#if tool.downloadSize}<p>{tool.downloadSize}</p>{/if}
+      {#if licensed}
+        {#if tool.license}
+          <p><strong>{tool.license.name}</strong>: {tool.license.terms}</p>
+          <p>{t.readToolLicense} <code>{tool.license.url}</code></p>
+        {:else}
+          <p>{t.toolLicenseUnavailable}</p>
+        {/if}
+      {/if}
+      {#if !canDownload}<p>{t.installOffline} <a href="#settings">{t.networkSettings}</a></p>{/if}
+    {:else}
+      <p>{t.removeIncludes((tool.environmentTools ?? [tool.name]).join(", "))}</p>
+    {/if}
+    <div class="utility-actions">
+      <button
+        class="ui-button"
+        data-size="small"
+        type="button"
+        disabled={busy || (install && (!canDownload || !source || (!!licensed && !tool.license)))}
+        onclick={run}
+      >
+        {install ? (licensed ? t.acceptInstall : t.confirmInstall) : t.confirmRemove}
+      </button>
+      <button
+        class="ui-button"
+        data-size="small"
+        data-kind="quiet"
+        type="button"
+        onclick={() => (disclosure.open = false)}
+      >
+        {t.cancel}
+      </button>
+    </div>
+  </div>
+</details>
+
+<style>
+  summary {
+    cursor: pointer;
+  }
+  p {
+    margin: 4px 0;
+    overflow-wrap: anywhere;
+  }
+  .tool-disclosure {
+    padding-block: 4px;
+  }
+</style>

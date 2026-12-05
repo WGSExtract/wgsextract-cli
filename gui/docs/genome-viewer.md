@@ -5,6 +5,17 @@ variants with the bundled igv.js. There is no separate IGV installation, upload,
 online reference lookup or CDN connection. Local viewing stays offline.
 Remote viewing requires the explicit connection and transfer consent below.
 
+In Next, choose **View** beside a BAM, CRAM or compressed VCF on a person’s
+page or a saved job result. The **Genome viewer** sidebar page also lists
+Library tracks. The viewer shows the selected file and matching installed
+reference in the current window. Its Back button restores the page and control
+you opened it from. If a file moved, an index is missing, or no reference
+matches, follow the repair option and try again. A contextual launch does not
+offer remote viewing or send the file anywhere.
+
+Use **Choose files manually** on the Next viewer page for the file picker,
+additional panels and coverage, or the separate remote-view workflow.
+
 ## Open a local file
 
 After choosing an indexed BAM/CRAM or bgzip VCF/gVCF on a tool page, choose
@@ -213,6 +224,10 @@ open same-named files from different folders separately. Leaving or reloading
 the viewer closes the selections. Files are not remembered between visits.
 
 ## View files on a remote server
+
+This connection is available in Classic. New UI's viewer only uses local
+Library and job grants or files explicitly chosen on this computer. It does
+not import remote credentials or send file paths or byte ranges to a server.
 
 The desktop can read selected files from a running WGS Extract HTTP/JSON server.
 Other app operations still use the bundled local job server. Configure the

@@ -1,0 +1,45 @@
+import { formatDate, formatNumber } from "../locale.ts";
+
+export const percent = (fraction: number) => formatNumber(fraction, { style: "percent", maximumFractionDigits: 0 });
+
+export function time(value: string | number, includeDate = false) {
+  const date = new Date(value);
+  return Number.isNaN(date.valueOf())
+    ? "—"
+    : formatDate(
+        date,
+        includeDate ? { dateStyle: "medium", timeStyle: "short" } : { hour: "numeric", minute: "2-digit" }
+      );
+}
+
+export function duration(seconds: number) {
+  const unit = seconds >= 3600 ? "hour" : seconds >= 60 ? "minute" : "second";
+  return unitValue(seconds / (unit === "hour" ? 3600 : unit === "minute" ? 60 : 1), unit);
+}
+
+export function elapsed(started: string | undefined, end: string | number) {
+  const start = started ? Date.parse(started) : NaN;
+  const stop = typeof end === "number" ? end : Date.parse(end);
+  return Number.isFinite(start) && Number.isFinite(stop) && stop >= start
+    ? duration(Math.floor((stop - start) / 1000))
+    : undefined;
+}
+
+export function bytes(value: number) {
+  const unit = value >= 1e9 ? "gigabyte" : value >= 1e6 ? "megabyte" : value >= 1e3 ? "kilobyte" : "byte";
+  const count = value / (unit === "gigabyte" ? 1e9 : unit === "megabyte" ? 1e6 : unit === "kilobyte" ? 1e3 : 1);
+  return unitValue(count, unit);
+}
+
+function unitValue(value: number, unit: string) {
+  return formatNumber(value, {
+    style: "unit",
+    unit,
+    unitDisplay: unit === "byte" ? "long" : "short",
+    maximumFractionDigits: 1,
+  });
+}
+
+export function jobHref(id: string) {
+  return `#jobs/${encodeURIComponent(id)}`;
+}

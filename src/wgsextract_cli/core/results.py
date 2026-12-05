@@ -48,7 +48,7 @@ from wgsextract_cli.core.docs_links import (
     diagnostic_url,
     with_doc_url,
 )
-from wgsextract_cli.core.errors import ERROR_CODES, CodedError
+from wgsextract_cli.core.errors import ERROR_CODES, ArtifactProblem, CodedError
 from wgsextract_cli.core.output_schema import Constraints
 from wgsextract_cli.core.provenance_records import (
     Fingerprint as Fingerprint,
@@ -296,6 +296,7 @@ class CommandResult:
     )
 
     def __post_init__(self) -> None:
+        self.failure_artifact: ArtifactProblem | None = None
         self._lock = threading.Lock()
         self._tools: set[str] = set()
         self._tool_versions: dict[str, str] = {}
@@ -591,13 +592,14 @@ def fail_from_exception(
     )
 
     if isinstance(error, UsageError):
-        result.fail("usage", str(error), EXIT_USAGE)
+        result.fail("usage", str(error), EXIT_USAGE, code=getattr(error, "code", None))
         _log_error(result, str(error))
     elif isinstance(error, MissingDependencyError):
         result.fail("missing_dependency", str(error), EXIT_MISSING_DEPENDENCY)
         _log_error(result, str(error))
     elif isinstance(error, CodedError):
         result.fail("failure", str(error), EXIT_FAILURE, code=error.code)
+        result.failure_artifact = error.artifact
         _log_error(result, str(error))
     elif isinstance(error, WGSExtractError):
         _fail_unexpected(result, error, str(error))

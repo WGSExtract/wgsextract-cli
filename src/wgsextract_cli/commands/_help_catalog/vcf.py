@@ -170,8 +170,8 @@ ENTRIES: dict[str, CommandHelp] = {
         f"wgsextract vcf unindex {_VCF_IN}",
     ),
     "vcf bgzf": _h(
-        "<input name>(.gz) in the output folder + .tbi: the same VCF, BGZF "
-        "compressed from plain text or ordinary gzip.",
+        "BGZF VCF and .tbi. Uses <stem>_bgzf.vcf.gz if the default name would "
+        "match the input.",
         f"wgsextract vcf bgzf {_VCF_IN}",
     ),
     "vcf gvcf-to-vcf": _h(

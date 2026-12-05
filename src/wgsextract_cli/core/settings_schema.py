@@ -101,6 +101,9 @@ class ServerSettings:
     viewer_files: bool = setting(
         False, "Enable authenticated, guarded viewer byte ranges"
     )
+    allow_reference_removal: bool = setting(
+        False, "Allow authenticated catalog reference removal on loopback HTTP only"
+    )
     public_url: str | None = setting(
         None,
         "Advertised HTTP/HTTPS client origin; required for non-loopback listening, with its authority in allowed_hosts",
@@ -272,7 +275,12 @@ class Settings:
     )
     server_max_jobs: int = setting(
         1,
-        "Long `wgsextract serve` jobs that run at once; more wait in a queue",
+        "Long `wgsextract serve` analysis jobs that run at once",
+        minimum=1,
+    )
+    server_max_downloads: int = setting(
+        3,
+        "Dedicated downloads that `wgsextract serve` runs at once",
         minimum=1,
     )
     server_job_history_min_jobs: int = setting(

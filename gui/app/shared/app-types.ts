@@ -142,6 +142,7 @@ export interface BundleStateSnapshot {
 
 export interface ManifestResponse {
     manifest: BundleManifest;
+    uiPreference?: "classic" | "next";
     devReload?: boolean;
     devReloadId?: string;
     stateWarning?: string;
@@ -291,6 +292,8 @@ export interface StorageSummaryResponse {
 }
 export interface WebUIState {
     manifest: BundleManifest | null;
+    uiPreference?: "classic" | "next" | undefined;
+    savingUIPreference?: boolean;
     applicationName: string;
     applicationVersion: string;
     autoUpdate: boolean;

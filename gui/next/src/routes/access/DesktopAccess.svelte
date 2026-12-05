@@ -1,0 +1,159 @@
+<script lang="ts">
+  import { ScanLine, Smartphone } from "@lucide/svelte";
+  import type { GenomeFile, Person } from "../../library.ts";
+  import { accessText, type DesktopAccessPage } from "./text.ts";
+  import { libraryViewerEntry, viewerFormat, type OpenViewer } from "./viewer.ts";
+  import ManualViewer from "./ManualViewer.svelte";
+
+  let {
+    page,
+    people,
+    unassigned,
+    open,
+  }: {
+    page: DesktopAccessPage;
+    people: Person[];
+    unassigned: GenomeFile[];
+    open?: OpenViewer;
+  } = $props();
+  const { viewer, phone } = accessText;
+  const tracks = $derived(
+    [
+      ...people.flatMap((person) => person.files.map((file) => ({ file, person: person.name }))),
+      ...unassigned.map((file) => ({ file, person: undefined })),
+    ].filter(({ file }) => file.status !== "being_made" && viewerFormat(file.name))
+  );
+</script>
+
+<div class="access-page">
+  {#if page === "viewer"}
+    <header class="heading">
+      <div>
+        <h1>{viewer.title}</h1>
+        <p>{viewer.intro}</p>
+      </div>
+    </header>
+    <p>{open ? viewer.data : viewer.demo}</p>
+    {#if open}
+      <ManualViewer {open} />
+      <section aria-labelledby="viewer-tracks">
+        <h2 id="viewer-tracks">{viewer.tracks}</h2>
+        {#if tracks.length}
+          <ul class="sheet track-list">
+            {#each tracks as { file, person } (file.id)}
+              <li>
+                <button
+                  type="button"
+                  class="track-choice"
+                  aria-label={viewer.viewFile(file.name)}
+                  onclick={(event) => open?.(libraryViewerEntry(file, person), event.currentTarget)}
+                >
+                  <ScanLine size={16} aria-hidden="true" />
+                  <span class="filename">{file.name}</span>
+                  {#if person}<small>{person}</small>{/if}
+                </button>
+              </li>
+            {/each}
+          </ul>
+        {:else}<p>{viewer.noTracks}</p>{/if}
+      </section>
+    {/if}
+    <section class="sheet access-notes" aria-labelledby="viewer-read">
+      <h2 id="viewer-read">{viewer.readTitle}</h2>
+      <p>{viewer.read}</p>
+      <p>{viewer.controls}</p>
+    </section>
+  {:else}
+    <header class="heading">
+      <div>
+        <h1>{phone.title}</h1>
+        <p>{phone.intro}</p>
+      </div>
+    </header>
+    <aside class="notice">
+      <Smartphone size={17} aria-hidden="true" />
+      <div><strong>{phone.unavailable}</strong><span>{phone.explanation}</span></div>
+    </aside>
+    <section class="sheet access-notes" aria-labelledby="phone-safeguards">
+      <h2 id="phone-safeguards">{phone.safeguards}</h2>
+      <ul>
+        <li>{phone.connection}</li>
+        <li>{phone.approval}</li>
+        <li>{phone.permissions}</li>
+        <li>{phone.log}</li>
+      </ul>
+    </section>
+  {/if}
+</div>
+
+<style>
+  .access-page {
+    max-width: 860px;
+  }
+  .heading {
+    flex-wrap: wrap;
+  }
+  .access-notes {
+    padding: 16px;
+    margin-block: 24px;
+  }
+  h2 {
+    margin: 0 0 8px;
+    font-size: 19px;
+    line-height: 1.3;
+  }
+  p,
+  ul {
+    line-height: 1.6;
+  }
+  .access-notes :is(p, ul) {
+    margin: 0;
+    max-width: 68ch;
+    color: var(--c-text-2);
+  }
+  .access-notes p + p {
+    margin-top: 8px;
+  }
+  ul {
+    padding-inline-start: 20px;
+  }
+  li + li {
+    margin-top: 8px;
+  }
+  .track-list {
+    list-style: none;
+    padding: 0;
+    margin: 0;
+  }
+  .track-list li + li {
+    margin: 0;
+    border-top: 1px solid var(--c-border);
+  }
+  .track-choice {
+    display: flex;
+    align-items: baseline;
+    gap: 6px 10px;
+    flex-wrap: wrap;
+    width: 100%;
+    padding: 9px 12px;
+    color: inherit;
+    background: none;
+    border: 0;
+    text-align: start;
+    cursor: pointer;
+  }
+  .track-choice :global(svg) {
+    align-self: center;
+    flex: none;
+  }
+  .track-choice:hover {
+    background: var(--c-surface-2);
+  }
+  .track-choice:focus-visible {
+    outline-offset: -2px;
+  }
+  .track-choice small {
+    margin-inline-start: auto;
+    color: var(--c-text-2);
+  }
+</style>

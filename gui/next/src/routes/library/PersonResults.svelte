@@ -1,0 +1,273 @@
+<script lang="ts">
+  import { message } from "../../locale.ts";
+  import { ChevronRight, FolderOpen } from "@lucide/svelte";
+  import { SvelteMap } from "svelte/reactivity";
+  import { conversions } from "../../guided/convert.ts";
+  import { ancestryRows, lineageOptions, percent } from "../../guided/ancestry.ts";
+  import { outputName, type SavedResult } from "../../guided/saved-results.svelte.ts";
+  import type { Job, JobsApi } from "../../jobs/api.ts";
+  import { jobTitle } from "../../jobs/details.ts";
+  import { jobHref, time } from "../../jobs/format.ts";
+  import { resultError } from "../../jobs/result-details.ts";
+  import type { GenomeFile, Person } from "../../library.ts";
+  import YHaplogroup from "../../components/YHaplogroup.svelte";
+  import { historicYResultNotice, yResultForceNote } from "../../sample-sex.ts";
+  import { text } from "../../strings.ts";
+  import ViewerButton from "../access/ViewerButton.svelte";
+  import { libraryViewerEntry, viewerFormat, type OpenViewer } from "../access/viewer.ts";
+  import { parentPath } from "./read-pairs.ts";
+  import { lineageEvidence } from "./model.ts";
+
+  let {
+    person,
+    outputs,
+    jobs,
+    saved,
+    api,
+    openViewer,
+  }: {
+    person: Person;
+    outputs: GenomeFile[];
+    jobs: ReadonlyMap<string, Job>;
+    saved: { file: GenomeFile; job: SavedResult }[];
+    api?: JobsApi;
+    openViewer?: OpenViewer;
+  } = $props();
+  function title(job: Pick<Job, "op">) {
+    const format = conversions.find(({ op }) => job.op === op);
+    return format ? `${format.label} conversion` : jobTitle(job);
+  }
+  function summary(job: SavedResult) {
+    const { metrics } = job.result ?? {};
+    const lineage = lineageOptions.find(({ op }) => op === job.op);
+    if (lineage && typeof metrics?.haplogroup === "string" && metrics.haplogroup.trim()) {
+      return {
+        value: metrics.haplogroup,
+        evidence: lineageEvidence(metrics, lineage.key === "mt" ? lineage.score : undefined).join(" · "),
+        metrics,
+      };
+    }
+    if (job.op === "qc/ancestry") {
+      const shares = ancestryRows(metrics ?? {}, 7)
+        .filter(({ share }) => share > 0)
+        .slice(0, 3);
+      if (shares.length)
+        return {
+          value: shares.map(({ label, share }) => `${label} ${percent.format(share)}`).join(" · "),
+          evidence: "",
+          metrics,
+        };
+    }
+  }
+  type ResultRow = {
+    key: string;
+    id?: string;
+    title: string;
+    finished?: string;
+    files: Set<string>;
+    sources: Set<string>;
+    paths: Set<string>;
+    summary?: ReturnType<typeof summary>;
+    historic?: string;
+    paternal?: boolean;
+    note?: string;
+  };
+  const rows = $derived.by(() => {
+    const records = new SvelteMap<string, ResultRow>();
+    for (const { file, job } of saved) {
+      const row: ResultRow = records.get(job.id) ?? {
+        key: job.id,
+        id: job.id,
+        title: title(job),
+        finished: job.finished,
+        files: new Set(),
+        sources: new Set(),
+        paths: new Set(),
+      };
+      row.historic ??= historicYResultNotice(job, person, file);
+      row.paternal = job.op === "lineage/y-haplogroup";
+      row.note ??= yResultForceNote(job);
+      if (!row.historic) row.summary ??= summary(job);
+      row.sources.add(file.name);
+      for (const { path } of job.result?.outputs ?? []) {
+        row.files.add(outputName(path));
+        row.paths.add(path);
+      }
+      records.set(job.id, row);
+    }
+    for (const file of outputs) {
+      const job = file.job ? jobs.get(file.job) : undefined;
+      const key = job?.id ?? file.id;
+      const existing = records.get(key);
+      const row = existing ?? {
+        key,
+        id: job?.id,
+        title: job ? title(job) : file.tag,
+        finished: job?.finished,
+        files: new Set<string>(),
+        sources: new Set<string>(),
+        paths: new Set<string>(),
+      };
+      if (!existing && job?.status === "succeeded") {
+        const source =
+          file.sources_complete && file.source_ids?.length === 1
+            ? person.files.find(({ id }) => id === file.source_ids?.[0])
+            : undefined;
+        row.historic = historicYResultNotice(job, person, source);
+        row.note = yResultForceNote(job);
+      }
+      row.files.add(file.name);
+      if (file.path) row.paths.add(file.path);
+      for (const input of person.files) if (file.source_ids?.includes(input.id)) row.sources.add(input.name);
+      records.set(key, row);
+    }
+    return [...records.values()].sort((a, b) => (b.finished ?? "").localeCompare(a.finished ?? ""));
+  });
+  const sharedFolder = $derived.by(() => {
+    const folders = new Set(rows.flatMap(({ paths }) => [...paths].map(parentPath)));
+    if (folders.size === 1) return rows.find(({ id, paths }) => id && paths.size);
+  });
+  let opening = $state(false);
+  let problem = $state("");
+
+  async function openFolder() {
+    if (!api || !sharedFolder?.id || opening) return;
+    const row = sharedFolder;
+    const id = sharedFolder.id;
+    const signal = AbortSignal.timeout(15_000);
+    opening = true;
+    problem = "";
+    try {
+      const detail = await api.get(id, signal);
+      const { files } = await api.outputs(id, signal);
+      const selected = files.find(
+        ({ receipt, state, outputIndex }) =>
+          receipt &&
+          state === "available" &&
+          outputIndex !== undefined &&
+          row.paths.has(detail.result?.outputs?.[outputIndex]?.path ?? "")
+      );
+      if (!selected?.receipt) problem = "No saved file is available to reveal.";
+      else await api.reveal(id, selected.receipt, signal);
+    } catch {
+      problem = resultError();
+    } finally {
+      opening = false;
+    }
+  }
+</script>
+
+<section class="person-section">
+  <div class="person-section-head">
+    <h2>{text.madeFrom}</h2>
+    {#if api && sharedFolder?.id}
+      <button
+        type="button"
+        class="ui-button"
+        data-kind="quiet"
+        data-size="small"
+        disabled={opening}
+        onclick={openFolder}
+      >
+        <FolderOpen size={15} aria-hidden="true" />{message("next.ui.routes.personResults.open-folder")}
+      </button>
+    {/if}
+  </div>
+  {#if problem}<p role="alert">{problem}</p>{/if}
+  {#if rows.length}
+    <div class="sheet">
+      <table class="data-table results">
+        <thead>
+          <tr>
+            <th scope="col">{message("next.ui.routes.personResults.what")}</th><th scope="col">
+              {message("next.ui.routes.personResults.result")}
+            </th><th scope="col">{message("next.ui.routes.personResults.when")}</th>
+          </tr>
+        </thead>
+        <tbody>
+          {#each rows as row (row.key)}
+            <tr>
+              <th scope="row">{row.title}</th>
+              <td>
+                {#if row.historic}
+                  {row.historic}
+                {:else if row.summary}
+                  {#if row.paternal}<YHaplogroup
+                      value={row.summary.value}
+                      note={row.note}
+                      metrics={row.summary.metrics}
+                      mode="compact"
+                    />
+                  {:else}<strong>{row.summary.value}</strong>{/if}
+                  {#if row.summary.evidence}<small>{row.summary.evidence}</small>{/if}
+                {:else}
+                  <span class="filename">{[...row.files].join(", ")}</span>
+                  {#if row.note}<small>{row.note}</small>{/if}
+                {/if}
+                {#if row.sources.size}<small>{text.derivedFrom([...row.sources].join(", "))}</small>{/if}
+                <div class="result-actions">
+                  {#if row.id}<a href={jobHref(row.id)}>
+                      {row.historic ? "View anyway" : text.viewResult}<ChevronRight size={14} aria-hidden="true" />
+                    </a>{/if}
+                  {#if openViewer && row.id && !row.historic}
+                    {#each outputs.filter((file) => file.job === row.id && viewerFormat(file.name) && file.path && row.paths.has(file.path)) as output (output.id)}
+                      {@const outputIndex =
+                        jobs.get(row.id)?.result?.outputs?.findIndex(({ path }) => path === output.path) ?? -1}
+                      <ViewerButton
+                        entry={outputIndex >= 0
+                          ? {
+                              source: "result",
+                              jobId: row.id,
+                              outputIndex,
+                              name: output.name,
+                              context: person.name,
+                              file: output,
+                            }
+                          : libraryViewerEntry(output, person.name)}
+                        open={openViewer}
+                      />
+                    {/each}
+                  {/if}
+                </div>
+              </td>
+              <td>{row.finished ? time(row.finished, true) : "—"}</td>
+            </tr>
+          {/each}
+        </tbody>
+      </table>
+    </div>
+  {:else}
+    <p class="sheet sheet-pad">{text.noResults}</p>
+  {/if}
+</section>
+
+<style>
+  .results :is(th, td) {
+    vertical-align: top;
+    overflow-wrap: anywhere;
+  }
+  .results tbody th {
+    color: var(--c-text);
+    font-weight: 650;
+  }
+  .results td small {
+    display: block;
+    color: var(--c-text-2);
+  }
+  .results a {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    color: var(--c-primary);
+  }
+  .result-actions {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 7px;
+  }
+  .sheet-pad {
+    margin: 0;
+    max-width: none;
+  }
+</style>

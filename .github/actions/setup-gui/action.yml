@@ -7,7 +7,7 @@ description: >-
 inputs:
   npm-install:
     description: >-
-      Install gui/app's npm dependencies: "ci", "ci-ignore-scripts" (lint and
+      Install the locked GUI npm dependencies: "ci", "ci-ignore-scripts" (lint and
       tests, no install scripts) or "none" (skip Node and npm setup).
     required: false
     default: ci
@@ -52,7 +52,7 @@ runs:
       if: inputs.npm-install != 'none'
       with:
         path: .npm
-        key: npm-v2-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('gui/app/package-lock.json') }}
+        key: npm-v3-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('gui/app/package-lock.json', 'gui/next/package-lock.json') }}
 
     # The hosted runners ship rustup; Tauri builds with the current stable.
     - name: Set up Rust
@@ -99,6 +99,12 @@ runs:
           ci-ignore-scripts) npm ci --ignore-scripts ;;
           *) echo "::error::npm-install must be ci, ci-ignore-scripts or none, not '$MODE'."; exit 1 ;;
         esac
+
+    - name: Install the new UI's npm dependencies
+      if: inputs.npm-install != 'none'
+      shell: bash
+      working-directory: gui/next
+      run: npm ci --ignore-scripts
 
     - name: Set up Python
       if: inputs.cli-python == 'true'

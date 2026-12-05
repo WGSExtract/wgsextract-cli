@@ -1,4 +1,5 @@
 import { normalizeUIMode } from "../../../shared/ui-mode.js";
+import { api } from "./api.js";
 import { installGlobalBundleLoadHandler, loadBundleFromPicker, type Bootstrap } from "./bundle-loading.js";
 import { delegateControls, requiredDataset } from "./delegated-controls.js";
 import { normalizeColorTheme, normalizeIconSet } from "./icons.js";
@@ -81,6 +82,18 @@ export function bindNavigationEvents(root: HTMLElement, bootstrap: Bootstrap) {
         },
     });
     delegateControls<"change", HTMLSelectElement>(root, "change", {
+        "[data-ui-preference]": async (picker) => {
+            if (state.savingUIPreference) return;
+            state.savingUIPreference = true;
+            picker.disabled = true;
+            try {
+                const { ui } = await api<{ ui: "classic" | "next" }>("/api/ui-preference", { body: { ui: picker.value } });
+                if (state.uiPreference !== undefined) state.uiPreference = ui;
+            } finally {
+                state.savingUIPreference = false;
+                scheduleRender();
+            }
+        },
         "[data-locale-picker]": async (picker) => {
             clearDataSourceCache();
             const useSystemDefault = picker.value === "__system__";

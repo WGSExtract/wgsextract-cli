@@ -56,8 +56,43 @@ export interface LibraryViewerSession {
     locus: string;
 }
 
+/** A scoped viewer can combine a local grant with explicitly chosen browser files. */
+export interface ViewerPresentation {
+    id?: string;
+    files: LocalViewerFiles<File | string>;
+    locus: string;
+}
+
+function trackName(file: File) {
+    return file.name.replace(/[&<>"']/g, (character) => `&#${character.charCodeAt(0)};`);
+}
+
+/** Overlays chosen by the user never become server paths or URLs. */
+export function localViewerOverlays(trackFiles: File[]): LocalTrack[] {
+    const files = uniqueFiles(trackFiles);
+    const tracks: LocalTrack[] = [];
+    for (const [name, file] of files) {
+        if (/\.(tbi|csi)$/.test(name)) continue;
+        const format = /\.(bw|bigwig)$/.test(name) ? "bigwig" : name.endsWith(".bed") ? "bed" :
+            name.endsWith(".bedgraph") ? "bedgraph" : name.endsWith(".bed.gz") ? "bed" : undefined;
+        if (!format) throw new ViewerFileError("trackUnsupported", file.name);
+        const indexURL = name.endsWith(".gz") ? (files.get(`${name}.tbi`) ?? files.get(`${name}.csi`)) : undefined;
+        if (name.endsWith(".gz") && !indexURL) throw new ViewerFileError("trackIndexMissing", file.name);
+        // A non-indexed text track is read whole by IGV, unlike slices of binary or indexed tracks.
+        if (!indexURL && format !== "bigwig" && file.size > 8 * 1024 * 1024) {
+            throw new ViewerFileError("trackTooLarge", file.name);
+        }
+        tracks.push({
+            name: trackName(file), type: format === "bed" ? "annotation" : "wig", format, url: file,
+            ...(indexURL ? { indexURL } : {}), indexed: !!indexURL || format === "bigwig",
+        });
+    }
+    if (tracks.length > 16) throw new ViewerFileError("trackLimit");
+    return tracks;
+}
+
 /** Only explicit File objects reach igv: no inferred URLs, remote lookups, or whole-file reads. */
-export function localViewerFiles(referenceFiles: File[], trackFiles: File[]): LocalViewerFiles {
+export function localViewerFiles(referenceFiles: File[], trackFiles: File[], overlayFiles: File[] = [], allowReferenceOnly = false): LocalViewerFiles {
     const references = uniqueFiles(referenceFiles);
     const fasta = referenceFiles.filter((file) => /\.(fa|fasta|fna)(\.gz)?$/i.test(file.name));
     const reference = fasta[0];
@@ -96,7 +131,7 @@ export function localViewerFiles(referenceFiles: File[], trackFiles: File[]): Lo
             throw new ViewerFileError("indexMissing", file.name);
         }
         tracks.push({
-            name: file.name.replace(/[&<>"']/g, (character) => `&#${character.charCodeAt(0)};`),
+            name: trackName(file),
             format,
             type: format === "vcf" ? "variant" : "alignment",
             url: file,
@@ -104,7 +139,8 @@ export function localViewerFiles(referenceFiles: File[], trackFiles: File[]): Lo
             indexed: true,
         });
     }
-    if (tracks.length === 0) {
+    tracks.push(...localViewerOverlays(overlayFiles));
+    if (!tracks.length && !allowReferenceOnly) {
         throw new ViewerFileError("tracksMissing");
     }
     return {

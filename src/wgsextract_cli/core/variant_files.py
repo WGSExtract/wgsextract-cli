@@ -35,6 +35,7 @@ from wgsextract_cli.core.ref_library.resolver import (
 )
 from wgsextract_cli.core.temp_directory import input_scratch_directory
 
+from .sidecar_permissions import apply_source_read_mode
 from .utils import (
     MissingDependencyError,
     UsageError,
@@ -42,6 +43,7 @@ from .utils import (
     run_command,
 )
 from .variant_index_paths import short_index_sibling
+from .variant_integrity import variant_end_problem
 
 VCF_SUFFIXES = (".vcf", ".vcf.gz", ".vcf.bgz", ".gvcf", ".gvcf.gz", ".gvcf.bgz")
 
@@ -101,12 +103,14 @@ def is_tabix_order_error(stderr: str | None) -> bool:
     )
 
 
-def ensure_vcf_indexed(vcf_path: PathInput) -> None:
+def ensure_vcf_indexed(vcf_path: PathInput, *, display_name: str | None = None) -> None:
     """Create an index when missing, or refresh all sidecars if any look stale."""
     vcf = Path(vcf_path)
     if vcf.suffix.lower() not in {".gz", ".bgz"}:
         # We can't index plain VCF easily with tabix
         return
+    if problem := variant_end_problem(vcf):
+        raise UsageError(problem.message)
 
     vcf_mtime = vcf.stat().st_mtime_ns
     indexes: list[tuple[int, Path]] = []
@@ -141,7 +145,7 @@ def ensure_vcf_indexed(vcf_path: PathInput) -> None:
     tabix = get_tool_path("tabix")
     if tabix is None:
         raise MissingDependencyError("tabix dependency is required to index VCF files.")
-    logging.info(LOG_MESSAGES["vcf_indexing"].format(path=vcf_path))
+    logging.info(LOG_MESSAGES["vcf_indexing"].format(path=display_name or vcf_path))
     try:
         with tempfile.TemporaryDirectory(prefix=".wgse-", dir=vcf.parent) as stage:
             staged_vcf = Path(stage, "input.vcf.gz")
@@ -161,7 +165,9 @@ def ensure_vcf_indexed(vcf_path: PathInput) -> None:
                 index.suffix == ".csi" for index in destinations
             )
             if need_csi:
-                run_command([tabix, "-f", "-C", "-p", "vcf", staged_vcf])
+                run_command(
+                    [tabix, "-f", "-C", "-p", "vcf", staged_vcf], capture_output=True
+                )
             if file_generation(vcf) != generation:
                 raise WGSExtractError(f"VCF changed while indexing {vcf}; retry.")
             published: dict[Path, os.stat_result] = {}
@@ -218,7 +224,7 @@ def _publish_vcf_index(source: Path, destination: Path, vcf: Path) -> os.stat_re
         previous_mode = destination.stat().st_mode
     except FileNotFoundError:
         # A new index shouldn't be readable by users who cannot read the VCF.
-        duplicate.chmod(stat.S_IMODE(duplicate.stat().st_mode) & vcf.stat().st_mode)
+        apply_source_read_mode(duplicate, vcf)
     else:
         duplicate.chmod(stat.S_IMODE(previous_mode))
     identity = duplicate.stat()
@@ -255,7 +261,7 @@ def publish_indexed_vcf(
     # Let the indexer see restrictions the publisher will preserve.
     if final.is_file():
         staged.chmod(staged.stat().st_mode & final.stat().st_mode & 0o777)
-    ensure_vcf_indexed(staged)
+    ensure_vcf_indexed(staged, display_name=final.name)
     if verify is not None:
         verify(staged)
     outputs, obsolete = indexed_vcf_publication(staged, final)
@@ -288,9 +294,9 @@ def indexed_vcf_publication(
             # The publisher keeps existing modes. New indexes must not reveal
             # positions from a more restrictive VCF they will now describe.
             if not destination.is_file():
-                mode = stat.S_IMODE(index.stat().st_mode)
                 if final_mode is not None:
-                    mode &= final_mode
+                    apply_source_read_mode(index, final)
+                mode = stat.S_IMODE(index.stat().st_mode)
                 for previous in [*aliases, Path(f"{final}.csi"), Path(f"{final}.tbi")]:
                     if previous.is_file():
                         mode &= stat.S_IMODE(previous.stat().st_mode)

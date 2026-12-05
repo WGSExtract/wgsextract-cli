@@ -48,26 +48,42 @@ def _add_tool_dirs_to_path() -> None:
 
 def check_prerequisites() -> None:
     _add_tool_dirs_to_path()
-    missing = [f"  {tool}: {how}" for tool, how in REQUIRED_TOOLS.items() if not shutil.which(tool)]
+    missing = [
+        f"  {tool}: {how}"
+        for tool, how in REQUIRED_TOOLS.items()
+        if not shutil.which(tool)
+    ]
     if not (REPO_ROOT / "app/node_modules/.bin/tsc").exists():
         missing.append("  Node packages: npm ci --prefix app")
+    if not (REPO_ROOT / "next/node_modules/.bin/vite").exists():
+        missing.append("  Next UI packages: npm ci --prefix next --ignore-scripts")
     targets = subprocess.run(
-        ["rustup", "target", "list", "--installed"], capture_output=True, text=True, check=False
+        ["rustup", "target", "list", "--installed"],
+        capture_output=True,
+        text=True,
+        check=False,
     ).stdout.split()
     if TARGET not in targets:
         missing.append(f"  Rust target {TARGET}: rustup target add {TARGET}")
     if missing:
-        raise SystemExit("Cross-building the Windows installer needs:\n" + "\n".join(missing))
+        raise SystemExit(
+            "Cross-building the Windows installer needs:\n" + "\n".join(missing)
+        )
 
 
 def stage_tauri_windows_cross_release(release_dir: Path) -> Path:
     if sys.platform not in ("darwin", "linux"):
-        raise SystemExit("tauri-windows-cross runs on macOS or Linux; on Windows use `package tauri`.")
+        raise SystemExit(
+            "tauri-windows-cross runs on macOS or Linux; on Windows use `package tauri`."
+        )
     check_prerequisites()
     typescript = REPO_ROOT / "app"
     subprocess.run(["npm", "run", "build"], cwd=typescript, check=True)
+    subprocess.run(["npm", "run", "build:next"], cwd=typescript, check=True)
     subprocess.run(
-        ["node", "scripts/prepare-tauri-node.mjs", "--target", "win32-x64"], cwd=typescript, check=True
+        ["node", "scripts/prepare-tauri-node.mjs", "--target", "win32-x64"],
+        cwd=typescript,
+        check=True,
     )
     bundle_dir = repo(TAURI_DIR) / "target" / TARGET / "release/bundle/nsis"
     shutil.rmtree(bundle_dir, ignore_errors=True)
@@ -80,7 +96,9 @@ def stage_tauri_windows_cross_release(release_dir: Path) -> Path:
     )  # fmt: skip
     installers = sorted(bundle_dir.glob("*-setup.exe"))
     if len(installers) != 1:
-        raise SystemExit(f"Expected one NSIS installer, found {[p.name for p in installers]}")
+        raise SystemExit(
+            f"Expected one NSIS installer, found {[p.name for p in installers]}"
+        )
     dest = reset_dir(release_dir)
     shutil.copy2(installers[0], dest / installers[0].name)
     print(dest / installers[0].name)

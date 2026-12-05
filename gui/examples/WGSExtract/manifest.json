@@ -128,9 +128,7 @@
         "127.0.0.1",
         "--port",
         "0",
-        "--ready-json",
-        "--allow",
-        "{{home}}"
+        "--ready-json"
       ]
     }
   },

@@ -319,9 +319,11 @@ class SampleWorkspace:
                 return None
         return detected_fact(name, key, entry["fingerprint"], fact)
 
-    def detected_facts(self, name: str) -> list[Fact]:
+    def detected_facts(
+        self, name: str, *, doc: WorkspaceState | None = None
+    ) -> list[Fact]:
         """``name`` as detected from each file still as it was, newest first."""
-        doc = self._load()
+        doc = doc or self._load()
         found = [
             fact
             for key in doc.section("detected")
@@ -330,9 +332,11 @@ class SampleWorkspace:
         ]
         return sorted(found, key=lambda fact: fact.at or "", reverse=True)
 
-    def fact(self, name: str, file: PathInput | None) -> Fact | None:
+    def fact(
+        self, name: str, file: PathInput | None, *, doc: WorkspaceState | None = None
+    ) -> Fact | None:
         """The fact in effect: the override, else ``file``'s current detection."""
-        doc = self._load()
+        doc = doc or self._load()
         if file is not None:
             own = self.file_overrides(file, doc).get(name)
             if own is not None:

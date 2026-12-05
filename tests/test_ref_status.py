@@ -59,6 +59,25 @@ def test_ref_status_reports_gui_library_values(tmp_path):
     assert values["library.testGenomeStatus"] == "installed"
 
 
+def test_inventory_keeps_offline_resource_builds_separate(tmp_path):
+    library = tmp_path / "reference"
+    downloads = library / "downloads"
+    downloads.mkdir(parents=True)
+    (downloads / "genes_hg38.tsv").write_text(
+        "symbol\tchrom\tstart\tend\nGENE\tchr1\t7\t42\n", encoding="utf-8"
+    )
+    (downloads / "dbsnp_common_hg19.vcf.gz").write_bytes(b"unindexed")
+    datasets = tmp_path / "datasets"
+
+    status = _status(ref=library, mygenomes_library=datasets, inventory_only=True)
+    assert status["managedResources"]["hg38"]["gene-map"] == "installed"
+    assert status["managedResources"]["hg19"]["gene-map"] == "missing"
+    assert status["managedResources"]["hg19"]["dbsnp"] == "unindexed"
+    assert status["testGenome"]["status"] == "missing"
+    check = _status(ref=library, verify_resource="gene-map", resource_build="hg38")
+    assert check["status"] == "verified"
+
+
 def test_ref_status_bootstrap_distinguishes_installed_and_available_releases(
     tmp_path: Path,
 ) -> None:
@@ -160,6 +179,25 @@ def test_ref_status_infers_library_from_reference_fasta(tmp_path):
             settings["reference_library"] = old_reflib
 
     assert status["referenceLibrary"]["path"] == str(reflib)
+
+
+def test_ref_status_infers_library_from_configured_fasta_in_sibling_genomes(
+    tmp_path, monkeypatch
+):
+    reflib = tmp_path / "reference"
+    reflib.mkdir()
+    genomes = tmp_path / "genomes"
+    genomes.mkdir()
+    fasta = genomes / "hg38.fa"
+    fasta.write_text(">chr1\nA\n", encoding="utf-8")
+    monkeypatch.delitem(settings, "reference_library", raising=False)
+    monkeypatch.delitem(settings, "reference_genome_library", raising=False)
+    monkeypatch.setitem(settings, "reference_fasta", str(fasta))
+
+    status = _status(mygenomes_library=tmp_path / "datasets")
+
+    assert status["referenceLibrary"]["path"] == str(reflib)
+    assert status["referenceGenomeLibrary"]["path"] == str(genomes)
 
 
 def test_ref_status_reports_every_annotation_vep_cache_and_genome(tmp_path, capsys):

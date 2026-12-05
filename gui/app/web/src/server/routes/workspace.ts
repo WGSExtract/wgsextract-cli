@@ -2,7 +2,7 @@ import type { IncomingMessage } from "node:http";
 import type { RunProcess } from "../../../../shared/types.js";
 import { HttpError } from "../errors.js";
 import { streamNDJSON } from "../ndjson.js";
-import { optionalString } from "../request-bodies.js";
+import { optionalString, requestObject, requiredString } from "../request-bodies.js";
 import { systemOpener } from "../result-paths.js";
 import { computeStorageSummary } from "../storage-usage.js";
 import { assertCurrentUsersWorkspace, workspaceMoveRevision } from "../users-workspace.js";
@@ -39,10 +39,20 @@ export function workspaceRoutes(context: RequestHandlerContext): PostRoutes {
         "/api/storage/summary": jsonRoute(context, async () => computeStorageSummary(context.manifest, context.bundleRoot)),
         "/api/workspace-location/move": async (request, response) => {
             const body = await readBody(request, context);
-            const folder = optionalString(body, "folder")?.trim() || null;
+            const selected = optionalString(body, "folder");
+            const folder = selected?.trim() ? selected : null;
             const controlID = optionalString(body, "controlID");
             const key = optionalString(body, "key");
-            const target: WorkspaceMoveTarget = { folder, ...(controlID && key ? { setting: { controlID, key } } : {}) };
+            if (Boolean(controlID) !== Boolean(key) || (body.expected !== undefined && (!controlID || !key))) {
+                throw new HttpError(400, "Invalid workspace move target.");
+            }
+            const expected = body.expected === undefined ? undefined : requestObject(body.expected, "expected");
+            const target: WorkspaceMoveTarget = { folder, ...(controlID && key ? { setting: { controlID, key,
+                ...(expected && { expected: {
+                    path: requiredString(expected, "path"), target: requiredString(expected, "target"),
+                    value: requiredString(expected, "value"),
+                } }),
+            } } : {}) };
             // The app's own startup preload is not a running command; wait for it instead of refusing the move as busy.
             await context.localizedBundleLoader.preloaded?.catch(() => undefined);
             await streamNDJSON(
@@ -64,5 +74,6 @@ export function workspaceRoutes(context: RequestHandlerContext): PostRoutes {
 }
 
 async function openPath(filePath: string, runProcess: RunProcess) {
-    await runProcess(systemOpener(), [filePath], { cwd: filePath, env: process.env, showWindow: true });
+    const result = await runProcess(systemOpener(), [filePath], { cwd: filePath, env: process.env, showWindow: true });
+    if (result.exitCode !== 0 && process.platform !== "win32") throw new HttpError(500, "Could not open the bundle workspace.");
 }

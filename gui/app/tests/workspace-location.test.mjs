@@ -377,7 +377,14 @@ test("changing one folder setting moves what is in it, and the settings inside i
   }, bundle);
 
   const fast = path.join(users, "reference-new");
-  await move({ sourceRoot: source, bundleRoot: bundle, folder: "{{usersWorkspace}}/reference-new", setting: { controlID: "paths", key: "reference_library" } });
+  const config = path.join(users, "config.toml");
+  const expected = { path: config, target: await realpath(config), value: "{{usersWorkspace}}/old-reference" };
+  const moveReferences = () => move({ sourceRoot: source, bundleRoot: bundle, folder: fast,
+    setting: { controlID: "paths", key: "reference_library", expected } });
+  await assert.rejects(moveReferences(), /workspaceMoveStale/);
+  assert.equal(await readFile(path.join(reference, "genomes", "hg38.fa"), "utf8"), "ACGT");
+  expected.value = "{{usersWorkspace}}/reference";
+  await moveReferences();
 
   await assert.rejects(stat(reference), { code: "ENOENT" });
   assert.equal(await readFile(path.join(fast, "genomes", "hg38.fa"), "utf8"), "ACGT");

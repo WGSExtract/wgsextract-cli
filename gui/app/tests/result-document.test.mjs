@@ -29,7 +29,8 @@ type OptionalKeys<T> = { [Key in keyof T]-?: {} extends Pick<T, Key> ? Key : nev
 type RequireNone<T extends never> = T;
 // Reject even one optional key, including nullable/defaulted wire fields.
 // Like an error's code, a file's artifact is written only for BAM/CRAM/VCF/BCF files (#1182).
-type FileFieldsRequired = RequireNone<Exclude<OptionalKeys<ResultFileRecord>, "artifact">>;
+// The resolved path is omitted for older receipts and files that cannot be resolved.
+type FileFieldsRequired = RequireNone<Exclude<OptionalKeys<ResultFileRecord>, "artifact" | "canonical_path">>;
 type WarningFieldsRequired = RequireNone<Exclude<OptionalKeys<ResultWarningRecord>, "doc_url">>;
 type ErrorFieldsRequired = RequireNone<Exclude<OptionalKeys<ResultErrorRecord>, "code" | "doc_url">>;
 // Certification is optional because the same schema ID covers older manifests.

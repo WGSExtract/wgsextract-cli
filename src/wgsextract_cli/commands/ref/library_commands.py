@@ -293,23 +293,26 @@ def run_library(params: RefLibraryParams) -> None:
     log_dependency_info(_LIBRARY_DEPS)
     if not params.install:
         raise UsageError("--install is required.")
+    _install_from_mirrors(library_mirrors(params.install), _library(params.ref))
+
+
+def library_mirrors(install: str) -> Sequence[Mapping[str, str]]:
     genomes = get_available_genomes()
-    reflib_dir = _library(params.ref)
-    choice = params.install.upper()
+    choice = install.upper()
     # A code names the genome on every mirror that hosts it, in catalog order.
     targets = [g for g in genomes if g["code"].upper() == choice]
     if not targets and choice.isdigit() and 0 < int(choice) <= len(genomes):
         targets = [genomes[int(choice) - 1]]
     if not targets:
-        raise WGSExtractError(f"Genome '{params.install}' not found in library.")
-    _install_from_mirrors(targets, reflib_dir)
+        raise WGSExtractError(f"Genome '{install}' not found in library.")
+    return targets
 
 
 def run_library_delete(params: RefLibraryDeleteParams) -> None:
     """Delete a catalog genome and what it left beside it in the genomes folder."""
     genome = _catalog_genome(str(params.genome))
     reflib = str(params.library())
-    _delete_genome(genome, reflib)
+    _delete_genome(genome, reflib, expected=params.expected)
 
 
 def _catalog_genome(name: str) -> Mapping[str, str]:
@@ -323,14 +326,16 @@ def _catalog_genome(name: str) -> Mapping[str, str]:
     )
 
 
-def _delete_genome(genome: Mapping[str, str], reflib: str) -> None:
+def _delete_genome(
+    genome: Mapping[str, str], reflib: str, *, expected: str | None = None
+) -> None:
     folder = Path(reference_genomes_dir(reflib))
     if not read_scope.may_follow(folder):
         raise WGSExtractError(
             f"{folder} leads outside the folders this server may use; not deleting there."
         )
     deleted = library_removal.remove_genome(
-        folder, genome["final"], library=Path(reflib)
+        folder, genome["final"], library=Path(reflib), expected=expected
     )
     freed = sum(deleted.values())
     current_result().set_details(

@@ -46,7 +46,15 @@ export async function openResultPath(filePath: string, reveal: boolean, paths: R
         }
         throw error;
     }
-    const [opener, args] = reveal ? revealCommand(absolutePath) : [systemOpener(), [absolutePath]];
+    await launchResultPath(reveal ? revealCommand(absolutePath) : [systemOpener(), [absolutePath]], runProcess, cwd, filePath);
+}
+
+/** Callers must authorize and check the file before invoking the platform file manager. */
+export function revealResultPath(filePath: string, runProcess: RunProcess, cwd: string) {
+    return launchResultPath(revealCommand(filePath), runProcess, cwd, filePath);
+}
+
+async function launchResultPath([opener, args]: [string, string[]], runProcess: RunProcess, cwd: string, filePath: string) {
     const result = await runProcess(opener, args, { cwd, env: process.env, showWindow: true });
     // Explorer exits 1 even when it opened the file, so only other platforms' failures are reported.
     if (result.exitCode !== 0 && process.platform !== "win32") {

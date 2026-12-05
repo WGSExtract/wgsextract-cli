@@ -33,7 +33,7 @@ from tests.test_server_remote_viewer import (
     requires_safe_reads,
 )
 from wgsextract_cli.core.config import get_config_path
-from wgsextract_cli.server import http_api, http_limits
+from wgsextract_cli.server import http_limits
 from wgsextract_cli.server.http_api import Server
 from wgsextract_cli.server.http_limits import LimitedHTTPServer
 from wgsextract_cli.server.jobs import JobManager
@@ -590,7 +590,9 @@ def test_1297_duplicate_job_reply_checks_body_framing(
     client, work, length, expected, monkeypatch
 ):
     if expected is None:
-        monkeypatch.setattr(http_api, "BODY_TIMEOUT_SECONDS", 0.5)
+        from wgsextract_cli.server import http_request
+
+        monkeypatch.setattr(http_request, "BODY_TIMEOUT_SECONDS", 0.5)
     job_id = "86f82f25-86e5-423f-acec-1c996d97e259"
     path = "/ops/example-genome/list"
     status, job = client.request(
@@ -647,12 +649,18 @@ def test_1209_job_log_tails_text_and_disallows_caching(client, tmp_path, work):
     path = f"/jobs/{job_id}/log"
 
     assert client.request("GET", f"{path}?tail=-1")[0] == 400
+    assert client.request("GET", f"{path}?max_bytes=-1")[0] == 400
     request = urllib.request.Request(
         client.url + path + "?tail=2", headers={"Authorization": f"Bearer {TOKEN}"}
     )
     with urllib.request.urlopen(request, timeout=10) as response:
         assert response.headers["Cache-Control"] == "no-store"
+        assert response.headers["X-WGSE-Log-Truncated"] == "1"
         assert response.read() == b"x" * 65_530 + b"\nend\n"
+    assert client.request("GET", f"{path}?tail=2&max_bytes=8") == (
+        200,
+        "xxx\nend\n",
+    )
     assert client.request("GET", f"{path}?tail=0") == (
         200,
         content.decode().replace("\r\n", "\n") + "\n",

@@ -49,10 +49,11 @@ export async function viewerLibraries(context: RequestHandlerContext) {
     const referenceGenomes = configured("reference_genome_library", defaultReferenceGenomes);
     const referenceRoots = [reference, referenceGenomes];
     const roots = [genomes, ...referenceRoots];
-    return { config, roots, referenceRoot: reference, referenceRoots, genomeRoots: [genomes], key: JSON.stringify([context.bundleRoot, config, ...roots]) };
+    const key = JSON.stringify([context.bundleRoot, config, roots, values.server_allowed_paths, values.output_directory]);
+    return { config, roots, referenceRoot: reference, referenceRoots, genomeRoots: [genomes], key };
 }
 
-type ViewerProblemResult = { problem: string; fileName?: string };
+export type ViewerProblemResult = { problem: string; fileName?: string };
 
 interface LibraryTrack {
     input: string;
@@ -61,18 +62,15 @@ interface LibraryTrack {
     library: Awaited<ReturnType<typeof viewerLibraries>>;
 }
 
-/** A BAM, CRAM or bgzip VCF with its index beside it; rejects traversal and (unless allowExternal) paths outside My Genomes. */
-async function libraryTrack(input: string, context: RequestHandlerContext, allowExternal = false): Promise<LibraryTrack | ViewerProblemResult> {
+/** A BAM, CRAM or bgzip VCF with its index beside it; checks both against the caller's file scope. */
+async function libraryTrack(input: string, context: RequestHandlerContext, scope?: typeof localViewerPath): Promise<LibraryTrack | ViewerProblemResult> {
     if (input.split(/[\\/]/).includes("..")) {
         throw new HttpError(403, "Viewer path is outside the configured libraries.");
     }
     input = expandWorkspaceToken(input, context.bundleRoot);
     const library = await viewerLibraries(context);
-    if (allowExternal) {
-        await localViewerPath(input);
-    } else {
-        await guardedViewerPath(input, library.genomeRoots);
-    }
+    const authorize = scope ?? ((file: string) => guardedViewerPath(file, library.genomeRoots));
+    await authorize(input);
     const lower = input.toLowerCase();
     const format = lower.endsWith(".bam") ? "bam" : lower.endsWith(".cram") ? "cram" : /\.(g\.?vcf|vcf)\.(gz|bgz)$/.test(lower) ? "vcf" : undefined;
     if (!format) {
@@ -85,11 +83,7 @@ async function libraryTrack(input: string, context: RequestHandlerContext, allow
     if (!index) {
         return { problem: "indexMissing", fileName: path.basename(input) };
     }
-    if (allowExternal) {
-        await localViewerPath(index);
-    } else {
-        await guardedViewerPath(index, library.genomeRoots);
-    }
+    await authorize(index);
     return { input, index, format, library };
 }
 
@@ -102,7 +96,7 @@ export async function checkLibraryTracks(inputs: string[], context: RequestHandl
     for (const input of inputs) {
         const fileName = path.basename(input);
         try {
-            const track = await libraryTrack(input, context, false);
+            const track = await libraryTrack(input, context);
             results[input] = "problem" in track
                 ? { problem: track.problem === "indexMissing" ? "rowIndexMissing" : track.problem, fileName }
                 : { ok: true };
@@ -119,7 +113,7 @@ export async function checkLibraryTracks(inputs: string[], context: RequestHandl
     return results;
 }
 
-export async function openLibraryViewer(requested: string, locus: string, context: RequestHandlerContext, files: ViewerFiles, trackPaths: string[] = [], build?: ViewerBuild): Promise<LibraryViewerSession | ViewerProblemResult> {
+export async function openLibraryViewer(requested: string, locus: string, context: RequestHandlerContext, files: ViewerFiles, trackPaths: string[] = [], build?: ViewerBuild, scope = localViewerPath): Promise<LibraryViewerSession | ViewerProblemResult> {
     const trimmedLocus = locus.trim();
     const initialRsid = /^rs\d+$/i.test(trimmedLocus) ? trimmedLocus : undefined;
     let position: string | undefined;
@@ -133,7 +127,7 @@ export async function openLibraryViewer(requested: string, locus: string, contex
             throw error;
         }
     }
-    const track = await libraryTrack(requested, context, true);
+    const track = await libraryTrack(requested, context, scope);
     if ("problem" in track) {
         return track;
     }
@@ -217,7 +211,7 @@ export async function openLibraryViewer(requested: string, locus: string, contex
         ...(transcripts.url && transcripts.indexURL ? [transcripts.url, transcripts.indexURL] : []),
         ...annotations.flatMap((track) => [track.url, ...(track.indexURL ? [track.indexURL] : [])])];
     const localFiles = [input, index, ...supplemental.flatMap((track) => [track.url, ...(track.indexURL ? [track.indexURL] : [])])];
-    const grant = await files.grant(guardedFiles, library.referenceRoots, library.key, localFiles, rsid.index);
+    const grant = await files.grant(guardedFiles, library.referenceRoots, library.key, localFiles, rsid.index, scope);
     const url = (file: string) => {
         const value = grant.urls.get(file);
         if (!value) {

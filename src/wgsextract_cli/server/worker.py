@@ -14,6 +14,7 @@ import os
 import sys
 import threading
 from contextlib import nullcontext
+from dataclasses import asdict
 from typing import Any, TextIO
 
 from wgsextract_cli import api
@@ -58,9 +59,14 @@ def _run(request: dict[str, Any], control_in: TextIO, out: TextIO) -> int:
     from wgsextract_cli.core import execution_context, read_scope
     from wgsextract_cli.core.config import settings
     from wgsextract_cli.core.keep_awake import keep_awake
-    from wgsextract_cli.core.working_copies import working_copy_options
+    from wgsextract_cli.core.working_copies import (
+        working_copy_args,
+        working_copy_options,
+    )
 
-    from .operations import find, params_from_json
+    from .job_invocation import recorded_invocation
+    from .operations import PathGuard, find, params_from_json
+    from .repair_hints import failed_job_hint
 
     configure_logging(debug=bool(request.get("debug")))
     lock = threading.Lock()
@@ -70,31 +76,102 @@ def _run(request: dict[str, Any], control_in: TextIO, out: TextIO) -> int:
             out.write(json.dumps(message, default=str) + "\n")
             out.flush()
 
-    def progress(event: api.ProgressEvent) -> None:
-        emit(
-            {
-                "event": "progress",
-                "stage": event.stage,
-                "message": event.message,
-                "fraction": event.fraction,
-            }
-        )
-
     token = api.CancelToken()
     threading.Thread(target=_watch, args=(control_in, token), daemon=True).start()
     api.use_config(request.get("config"))
     op = find(request["op"])
     params = params_from_json(op, request["params"])
+    journal_step: str | None = None
+    copied_bytes: dict[str, int] = {}
+    progress_lock = threading.Lock()
+
+    def progress(event: api.ProgressEvent) -> None:
+        nonlocal journal_step
+        # Child API calls can emit their own start and finish events.
+        if event.stage in {"start", "finish"}:
+            return
+        with progress_lock:
+            if event.step_status == "running":
+                journal_step = event.step
+            data = {
+                key: value for key, value in asdict(event).items() if value is not None
+            }
+            if event.working_copy is not None:
+                use = event.working_copy
+                copied_bytes[use.key] = use.bytes
+                data["working_copy"] = {
+                    "bytes": sum(copied_bytes.values()),
+                    "idle_hours": use.idle_hours,
+                }
+            step = event.step or op.name
+            if journal_step and event.step_status is None and event.stage != "download":
+                step = journal_step
+            data["step"] = step
+            if event.fraction is not None:
+                data["fraction_scope"] = "step"
+            emit({"event": "progress", **data})
+            if event.step == journal_step and event.step_status in {
+                "succeeded",
+                "failed",
+            }:
+                journal_step = None
+
+    def boundary(stage: str, fraction: float) -> None:
+        emit(
+            {
+                "event": "progress",
+                "stage": stage,
+                "step": op.name,
+                "message": op.command,
+                "fraction": fraction,
+                "fraction_scope": "job",
+            }
+        )
+
     allowed = request.get("allowed")
+    origins = None
+    if approved := request.get("approved_download_plan"):
+        from .job_rerun_plan import public_download_plan
+
+        plan = public_download_plan(params, PathGuard(allowed or ()))
+        if plan["plan"] != approved:
+            raise ValueError(
+                "The public download changed before it started; review it again."
+            )
+        origins = frozenset(plan["origins"])
     scope = nullcontext() if allowed is None else read_scope.limited_to_folders(allowed)
     with (
         scope,
         working_copy_options(**request.get("working_copy_overrides", {})),
         keep_awake(bool(settings.get("keep_awake"))),
-        execution_context.bound(result_card=request.get("card"), server_job=True),
+        execution_context.bound(
+            result_card=request.get("card"),
+            server_job=True,
+            conversion_evidence=request.get("conversion_evidence"),
+            public_http_origins=origins,
+        ),
     ):
-        result = op.run(params, progress=progress, cancel=token, check=False)
-    emit({"event": "result", "result": result.to_dict()})
+        if invocation := recorded_invocation(
+            params,
+            request.get("config"),
+            debug=bool(request.get("debug")),
+            card=request.get("card"),
+            working_copy_args=working_copy_args(),
+        ):
+            emit({"event": "invocation", "invocation": invocation})
+        boundary("start", 0.0)
+        outcome = op.run(params, progress=progress, cancel=token, check=False)
+        result = outcome.to_dict()
+        if outcome.error and outcome.failure_artifact and allowed is not None:
+            repair = failed_job_hint(
+                outcome.error.code, outcome.failure_artifact, PathGuard(allowed)
+            )
+            if repair:
+                # Private worker envelope; the public result/manifest is unchanged.
+                result["job_repair"] = repair
+    if result["status"] == "ok":
+        boundary("finish", 1.0)
+    emit({"event": "result", "result": result})
     return 0
 
 

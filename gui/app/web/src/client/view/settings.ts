@@ -233,6 +233,15 @@ function renderStandardOptionsControls() {
     : state.labels.languageSystemDefaultLabel ?? "Use system default";
   return `
       <div class="controls">
+        ${state.uiPreference
+          ? `<label class="form-row">
+                <span class="row-label">${escapeHTML(state.labels.nextUIPreferenceLabel)}</span>
+                <select data-ui-preference${state.savingUIPreference ? " disabled" : ""}>
+                  <option value="classic" ${state.uiPreference === "classic" ? "selected" : ""}>${escapeHTML(state.labels.nextUIClassicLabel)}</option>
+                  <option value="next" ${state.uiPreference === "next" ? "selected" : ""}>${escapeHTML(state.labels.nextUIPreviewLabel)}</option>
+                </select>
+             </label>`
+          : ""}
         ${state.localizationOptions.length > 1
           ? `<label class="form-row">
                 <span class="row-label">${escapeHTML(state.labels.languagePickerLabel)}</span>

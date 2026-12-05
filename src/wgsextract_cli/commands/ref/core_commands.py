@@ -1,7 +1,6 @@
 import argparse
 import logging
 import os
-import shutil
 import subprocess
 import tempfile
 import zipfile
@@ -37,6 +36,7 @@ from wgsextract_cli.core.ref_library.assets import (
     read_fai_lengths,
     reference_dict_path,
     reference_genomes_dir,
+    reference_work_lock,
     sequence_signature,
     verify_sequence_signature,
 )
@@ -53,6 +53,7 @@ from wgsextract_cli.core.ref_library.layout import download_path
 from wgsextract_cli.core.ref_library.ncount import write_n_count_files
 from wgsextract_cli.core.ref_library.processing import has_ref_ns
 from wgsextract_cli.core.ref_library.remote_sizes import cached_sizes, refresh_sizes
+from wgsextract_cli.core.ref_library.removal import genome_removal_token
 from wgsextract_cli.core.results import (
     current_result,
     file_snapshot,
@@ -93,6 +94,13 @@ def run_index(params: RefIndexParams) -> None:
     if not params.ref:
         raise UsageError("--ref is required.")
     ref = fspath(params.ref)
+    verify_paths_exist({"--ref": ref})
+    with reference_work_lock(Path(ref)):
+        _index_reference(ref, aligner, bool(params.download))
+
+
+def _index_reference(ref: str, aligner: str, download: bool) -> None:
+    from wgsextract_cli.core.fasta_index import build_fasta_indexes
 
     verify_paths_exist({"--ref": ref})
     verify_if_recorded(Path(ref))
@@ -104,14 +112,14 @@ def run_index(params: RefIndexParams) -> None:
     before = file_snapshot(ref_dir, prefix=prefix, recursive=False)
     try:
         logging.info("Indexing FASTA with samtools faidx...")
-        run_command(["samtools", "faidx", ref])
+        build_fasta_indexes(ref)
 
         out_dict = reference_dict_path(ref)
         logging.info(LOG_MESSAGES["ref_creating_dict"].format(path=out_dict))
         run_command(["samtools", "dict", ref, "-o", out_dict])
 
         if aligner == "bwa-mem2":
-            bwa_mem2.ensure_index(ref, download=bool(params.download))
+            bwa_mem2.ensure_index(ref, download=download)
         else:
             logging.info("Indexing FASTA with bwa index (required for alignment)...")
             from wgsextract_cli.core.alignment.bwa_index import ensure_index
@@ -173,6 +181,9 @@ def run_count_ns(params: RefCountNsParams) -> None:
 def _check_fasta_index(ref: str) -> dict[str, int]:
     """Index the FASTA into a temporary .fai (and .gzi) and compare them with the
     existing ones, which are written if missing. Returns the contig lengths."""
+    from wgsextract_cli.core.atomic_output import publish_new_output_set
+    from wgsextract_cli.core.sidecar_permissions import apply_source_read_mode
+
     sidecars = {".fai": "--fai-idx"} | (
         {".gzi": "--gzi-idx"} if ref.endswith(".gz") else {}
     )
@@ -187,17 +198,21 @@ def _check_fasta_index(ref: str) -> dict[str, int]:
             run_command([*cmd, ref], capture_output=True)
         except (OSError, subprocess.SubprocessError) as e:
             raise WGSExtractError(f"Samtools faidx check failed: {e}") from e
+        missing = {}
         for ext, new in fresh.items():
             existing = Path(ref + ext)
             if not existing.exists():
-                shutil.copyfile(new, existing)
-                current_result().add_output(existing, "reference_index")
+                apply_source_read_mode(new, ref)
+                missing[new] = existing
             elif existing.read_bytes() != new.read_bytes():
                 raise WGSExtractError(
                     f"{existing} doesn't match {Path(ref).name}: it was made for "
                     f"another version of the file. Delete it and run "
                     f"'wgsextract ref index --ref {ref}'."
                 )
+        publish_new_output_set(missing)
+        for existing in missing.values():
+            current_result().add_output(existing, "reference_index")
     lengths = read_fai_lengths(ref)
     if not lengths:
         raise WGSExtractError(f"samtools faidx did not produce {ref}.fai")
@@ -239,7 +254,11 @@ def run_verify(params: RefVerifyParams) -> None:
     logging.debug(f"Resolved reference: {resolved_ref}")
     if resolved_ref is None or not Path(resolved_ref).is_file():
         raise WGSExtractError(f"Reference file not found: {resolved_ref or ref}")
+    with reference_work_lock(Path(resolved_ref)):
+        _verify_reference(resolved_ref)
 
+
+def _verify_reference(resolved_ref: str) -> None:
     verify_if_recorded(Path(resolved_ref))
     logging.info(LOG_MESSAGES["ref_verifying"].format(path=resolved_ref))
 
@@ -346,21 +365,28 @@ def _annotation_resources(reflib_dir: str) -> dict[str, dict[str, bool]]:
 def run_library_list(params: RefLibraryListParams) -> None:
     """The catalog's genomes with their state in the library, and its
     annotation data, as ``details`` and the CLI's table."""
-    reflib_dir = str(params.library())
+    reflib_dir = "" if params.catalog_only else str(params.library())
     catalog = get_available_genomes()
     library = Path(reflib_dir)
+    genomes_dir = Path(reference_genomes_dir(reflib_dir)) if reflib_dir else Path()
     remote = (
         refresh_sizes(library, (g["url"] or "" for g in catalog))
         if params.remote_sizes
         else cached_sizes(library)
+        if reflib_dir
+        else {}
     )
     genomes = []
     vep_labels: list[str | None] = []
     for g in catalog:
-        status = get_genome_status(g["final"], reflib_dir)
+        status = (
+            get_genome_status(g["final"], reflib_dir, require_gzi=True)
+            if reflib_dir
+            else "unknown"
+        )
         size_bytes = genome_bytes(g["final"], reflib_dir)
         terms = g.get("terms")
-        vep_labels.append(_vep_cache(g, reflib_dir))
+        vep_labels.append(_vep_cache(g, reflib_dir) if reflib_dir else None)
         genomes.append(
             {
                 "code": g["code"],
@@ -376,26 +402,37 @@ def run_library_list(params: RefLibraryListParams) -> None:
                 "status": status,
                 "size_bytes": size_bytes,
                 "size": format_bytes(size_bytes) if size_bytes else "",
+                "removal_token": genome_removal_token(
+                    genomes_dir, g["final"], library=library
+                )
+                if reflib_dir and status != "missing"
+                else None,
                 "remote_bytes": remote.get(g.get("url") or ""),
                 # Bootstrap ships every catalog genome's N-counts; they matter
                 # once it's here.
-                "n_counts": status != "missing" and has_ref_ns(g["final"], reflib_dir),
+                "n_counts": bool(reflib_dir)
+                and status != "missing"
+                and has_ref_ns(g["final"], reflib_dir),
                 "vep_cache": vep_labels[-1] is not None,
             }
         )
-    gene_maps = are_gene_maps_installed(reflib_dir)
-    builds = _annotation_resources(reflib_dir)
+    gene_maps = bool(reflib_dir) and are_gene_maps_installed(reflib_dir)
+    builds = _annotation_resources(reflib_dir) if reflib_dir else {}
     current_result().set_details(
         {
             "library": reflib_dir,
-            "genomes_dir": reference_genomes_dir(reflib_dir),
+            "genomes_dir": str(genomes_dir) if reflib_dir else "",
             "genomes": genomes,
-            "resources": {"gene_maps": gene_maps, **builds},
+            "resources": {"gene_maps": gene_maps, **builds} if reflib_dir else {},
         }
     )
 
     rule = "-" * 80
-    human_output(f"\nREFERENCE LIBRARY: {reflib_dir}")
+    human_output(
+        f"\nREFERENCE LIBRARY: {reflib_dir}"
+        if reflib_dir
+        else "\nREFERENCE CATALOG (local status not checked)"
+    )
     human_output(rule)
     human_output(f"{'GENOME':<40} {'TAG':<12} {'STATUS':<15} {'DETAILS'}")
     human_output(rule)
@@ -407,6 +444,9 @@ def run_library_list(params: RefLibraryListParams) -> None:
             f"{row['label']:<40} {row['tag']:<12} {row['status'].upper():<15} "
             f"{', '.join(details)}"
         )
+
+    if not reflib_dir:
+        return
     human_output(rule)
 
     def installed(flag: bool) -> str:

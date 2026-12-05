@@ -16,13 +16,14 @@ from typing import TYPE_CHECKING
 
 from wgsextract_cli.cli.registration.serve import register as register
 from wgsextract_cli.core.config import (
-    configured_mygenomes_library,
     get_config_path,
     mygenomes_library,
     settings,
     typed_settings,
 )
+from wgsextract_cli.core.folder_scope import is_network_path
 from wgsextract_cli.core.results import json_mode
+from wgsextract_cli.core.users_workspace import users_workspace
 from wgsextract_cli.core.utils import UsageError, WGSExtractError
 
 if TYPE_CHECKING:
@@ -33,35 +34,61 @@ if TYPE_CHECKING:
 MCP_TRANSPORTS = ("stdio", "http")
 
 
-def allowed_roots(extra: Iterable[str]) -> list[Path]:
-    """The folders requests may use: ``extra`` and server_allowed_paths, which
-    must exist, and the configured data folders that do (one not created or
-    mounted yet doesn't stop the server)."""
+def _explicit_roots(extra: Iterable[str]) -> list[Path]:
     configured = settings.get("server_allowed_paths") or []
     if isinstance(configured, str):
         configured = [configured]
     roots = [Path(os.path.expanduser(root)) for root in (*extra, *configured)]
     for root in roots:
+        if is_network_path(str(root)):
+            raise UsageError(
+                "Allowed folders must be local paths, not network or device paths."
+            )
         if not root.is_dir():
             raise UsageError(f"Allowed folder {root} doesn't exist.")
+    return roots
+
+
+def _configured_roots() -> list[Path]:
+    """Data folders that operations can use, but that clients can't browse."""
     configured_roots = {
-        "mygenomes_library": configured_mygenomes_library(),
+        "mygenomes_library": mygenomes_library(),
         "reference_library": settings.get("reference_library"),
         "reference_genome_library": settings.get("reference_genome_library"),
         "output_directory": settings.get("output_directory"),
     }
-    # The users workspace folder a command writes to when nothing is set.
-    defaults = [Path(mygenomes_library())]
-    roots += [root for root in defaults if root.is_dir()]
+    roots: list[Path] = []
     for key, value in configured_roots.items():
         if not value:
             continue
         root = Path(os.path.expanduser(str(value)))
-        if root.is_dir():
+        if is_network_path(str(root)):
+            continue
+        workspace = None
+        if key == "mygenomes_library":
+            workspace = users_workspace()
+        elif key in {"reference_library", "reference_genome_library"}:
+            workspace = get_config_path().parent
+        if root.is_dir() or (workspace and _uncreated_workspace_root(root, workspace)):
             roots.append(root)
         else:
             logging.warning(f"Not allowing {key} {root}: it doesn't exist.")
     return roots
+
+
+def _uncreated_workspace_root(root: Path, workspace: Path) -> bool:
+    # A fresh workspace can create these explicitly without restarting the server.
+    # Don't authorize a missing external mount or allow the whole workspace.
+    if not root.is_absolute() or not root.is_relative_to(workspace):
+        return False
+    try:
+        workspace = workspace.resolve(strict=True)
+        name = root.resolve()
+        return (
+            name != workspace and name.is_relative_to(workspace) and not root.exists()
+        )
+    except (OSError, RuntimeError, ValueError):
+        return False
 
 
 def _option_int(
@@ -126,6 +153,9 @@ def _run(args: argparse.Namespace) -> None:
         65535,
     )
     max_jobs = _option_int(args.max_jobs, configured.server_max_jobs, "--max-jobs", 1)
+    max_downloads = _option_int(
+        args.max_downloads, configured.server_max_downloads, "--max-downloads", 1
+    )
     if transport and (
         args.job_history_min_jobs is not None or args.job_history_max_bytes is not None
     ):
@@ -151,7 +181,8 @@ def _run(args: argparse.Namespace) -> None:
 
     from wgsextract_cli.server.operations import PathGuard
 
-    roots = allowed_roots(args.allow)
+    explicit_roots = _explicit_roots(args.allow)
+    roots = explicit_roots + _configured_roots()
     guard = PathGuard(roots, allow_destructive=args.allow_destructive)
     if not guard.roots:
         logging.warning(
@@ -175,6 +206,7 @@ def _run(args: argparse.Namespace) -> None:
         jobs,
         config_path=get_config_path(),
         max_jobs=max_jobs,
+        max_downloads=max_downloads,
         history_policy=history_policy,
         debug=bool(getattr(args, "debug", False)),
         # A read-only MCP session saves nothing, whatever config.toml says.
@@ -210,6 +242,7 @@ def _run(args: argparse.Namespace) -> None:
                 port,
                 discovery,
                 ready_json=args.ready_json,
+                browse_guard=PathGuard(explicit_roots),
                 listen=args.listen or configured.server.listen,
                 explicit_port=args.port is not None,
                 public_url=args.public_url
@@ -303,6 +336,7 @@ def _serve_http(
     discovery: Path,
     *,
     ready_json: bool,
+    browse_guard: PathGuard,
     listen: str = "127.0.0.1",
     explicit_port: bool = False,
     public_url: str | None = None,
@@ -320,6 +354,9 @@ def _serve_http(
     try:
         options = typed_settings().server
         listener = parse_listener(listen, port)
+        guard.allow_reference_removal = (
+            listener.loopback and options.allow_reference_removal
+        )
         if listener.loopback and ignore_saved_public_url:
             public_url = None
         if explicit_port:
@@ -331,6 +368,7 @@ def _serve_http(
             token,
             manager,
             guard,
+            browse_guard=browse_guard,
             listen=listener.address,
             allowed_hosts=exact_headers(options.allowed_hosts, origins=False),
             allowed_origins=exact_headers(options.allowed_origins, origins=True),
@@ -364,6 +402,9 @@ def _serve_http(
             ready_json=ready_json,
             bind_url=server.bind_url if not server.loopback else None,
             client_job_ids=True,
+            reference_removal=guard.allow_destructive or guard.allow_reference_removal,
+            destructive_allowed=guard.allow_destructive,
+            concurrent_job_events=options.max_connections > 1,
         )
         server.serve_forever()
     except (KeyboardInterrupt, SystemExit):
@@ -383,6 +424,9 @@ def _announce(
     ready_json: bool,
     bind_url: str | None = None,
     client_job_ids: bool = False,
+    reference_removal: bool = False,
+    destructive_allowed: bool = False,
+    concurrent_job_events: bool = False,
 ) -> None:
     """Save the private discovery file and tell the user (on stderr) and, with
     --ready-json, the program that started the server (on stdout) where the
@@ -398,6 +442,14 @@ def _announce(
     }
     if client_job_ids:
         address["client_job_ids"] = True
+        address["offline_job_rerun"] = True
+        address["guarded_job_rerun"] = True
+        address["guarded_public_download"] = True
+        address["concurrent_job_events"] = concurrent_job_events
+    if reference_removal:
+        address["reference_removal"] = True
+    if destructive_allowed:
+        address["destructive_allowed"] = True
     if bind_url is not None:
         address["bind_url"] = bind_url
     write_private_json(discovery, address)

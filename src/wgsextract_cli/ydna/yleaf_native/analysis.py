@@ -51,7 +51,9 @@ LOW_PASS_Y_MARKER_READS = 4
 
 def _reference_sequence(reference: Path) -> str:
     if not Path(str(reference) + ".fai").exists():
-        run_command(["samtools", "faidx", str(reference)])
+        from wgsextract_cli.core.fasta_index import build_fasta_indexes
+
+        build_fasta_indexes(reference)
     contigs = {
         line.split("\t")[0]
         for line in Path(str(reference) + ".fai")

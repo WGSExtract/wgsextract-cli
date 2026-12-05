@@ -6,6 +6,7 @@ from __future__ import annotations
 
 import functools
 import gzip
+import io
 import logging
 import os
 import re
@@ -37,44 +38,98 @@ class ArtifactIndex:
     ]
 
 
-def _bgzf_record(path: Path, magic: bytes) -> str | None:
-    with gzip.open(path, "rb") as stream:
+class _Budget(io.RawIOBase):
+    """Reads at most ``remaining`` raw bytes, so a damaged gzip member header
+    (an unterminated name or comment) can't make a header read scan a genome."""
+
+    def __init__(self, raw: io.BufferedReader, remaining: int) -> None:
+        self._raw = raw
+        self._remaining = remaining
+
+    def readable(self) -> bool:
+        return True
+
+    def readinto(self, buffer: memoryview) -> int:  # type: ignore[override]
+        size = min(len(buffer), self._remaining)
+        data = self._raw.read(size) if size else b""
+        buffer[: len(data)] = data
+        self._remaining -= len(data)
+        return len(data)
+
+
+def _raw_budget(limit: int) -> int:
+    # Compression can expand incompressible text slightly; allow that plus slack.
+    return limit + limit // 8 + (1 << 20)
+
+
+def _gzip_reader(file: io.BufferedReader, limit: int) -> gzip.GzipFile:
+    return gzip.GzipFile(
+        fileobj=io.BufferedReader(_Budget(file, _raw_budget(limit))), mode="rb"
+    )
+
+
+def _packed_record(
+    path: Path, magic: bytes, *, limit: int, allow_raw: bool = False
+) -> str | None:
+    raw = False
+    if allow_raw:
+        with path.open("rb") as probe:
+            raw = probe.read(len(magic)) == magic
+    with path.open("rb") as file, file if raw else _gzip_reader(file, limit) as stream:
         if stream.read(len(magic)) != magic:
             return None
         (length,) = struct.unpack("<i", stream.read(4))
-        if not 0 <= length <= _HEADER_LIMIT:
+        if not 0 <= length <= limit:
             return None
-        return stream.read(length).decode("utf-8", "replace").rstrip("\0")
+        header = stream.read(length)
+        return (
+            header.decode("utf-8", "replace").rstrip("\0")
+            if len(header) == length
+            else None
+        )
 
 
-def _vcf_header(path: Path) -> str | None:
+def _text_header(path: Path, limit: int) -> str | None:
+    with path.open("rb") as file:
+        gzipped = file.read(2) == b"\x1f\x8b"
+        file.seek(0)
+        binary = _gzip_reader(file, limit) if gzipped else file
+        with io.TextIOWrapper(binary, encoding="utf-8", errors="replace") as stream:
+            return _header_lines(stream, limit)
+
+
+class HeaderLimit(ValueError):
+    """The bounded header read ran out of budget."""
+
+
+def _header_lines(stream: io.TextIOWrapper, limit: int) -> str | None:
     lines: list[str] = []
     size = 0
-    with path.open("rb") as probe:
-        gzipped = probe.read(2) == b"\x1f\x8b"
-    opener = gzip.open if gzipped else open
-    with opener(path, "rt", encoding="utf-8", errors="replace") as stream:
-        for line in stream:
-            if not line.startswith("#"):
-                break
-            lines.append(line)
-            size += len(line)
-            if line.startswith("#CHROM") or size > _HEADER_LIMIT:
-                break
+    while line := stream.readline(limit - size + 1):
+        size += len(line)
+        if size > limit:
+            raise HeaderLimit
+        if not line.startswith("#"):
+            break
+        lines.append(line)
+        if line.startswith("#CHROM"):
+            break
     return "".join(lines) or None
 
 
-def read_header(path: str | os.PathLike[str], kind: str) -> str | None:
-    """The SAM-style header of a BAM or BCF, or a VCF's header lines; None
+def read_header(
+    path: str | os.PathLike[str], kind: str, *, limit: int = _HEADER_LIMIT
+) -> str | None:
+    """The header of a BAM, BCF, VCF or a plain/gzipped raw kit; None
     when it can't be read here (CRAM, a stream, a damaged file)."""
     file = Path(path)
     try:
         if kind == "bam":
-            return _bgzf_record(file, b"BAM\x01")
+            return _packed_record(file, b"BAM\x01", limit=limit)
         if kind == "bcf":
-            return _bgzf_record(file, b"BCF\x02\x02")
-        if kind == "vcf":
-            return _vcf_header(file)
+            return _packed_record(file, b"BCF\x02\x02", limit=limit, allow_raw=True)
+        if kind in {"vcf", "raw"}:
+            return _text_header(file, limit)
     except (OSError, EOFError, ValueError, struct.error, zlib.error):
         logging.debug(f"Unreadable header in {file}", exc_info=True)
     return None
@@ -94,6 +149,14 @@ def header_samples(header: str, kind: str) -> list[str]:
     from wgsextract_cli.core.vcf_samples import header_samples as vcf_header_samples
 
     return vcf_header_samples(header)
+
+
+def alignment_samples_complete(header: str) -> bool:
+    """Whether all read groups have an SM tag; independent of the known names."""
+    from wgsextract_cli.core.alignment.metadata import read_groups
+
+    groups = read_groups(header)
+    return bool(groups) and all(group.get("SM", "").strip() for group in groups)
 
 
 def alignment_samples(path: Path, *, require_complete: bool = True) -> list[str] | None:
@@ -193,11 +256,26 @@ def _names(raw: bytes) -> list[str]:
     return [n.decode() for n in raw.split(b"\0") if n]
 
 
-def _index_contents(index: Path) -> _IndexContents | None:
+class IndexProbeLimit(Exception):
+    """A bounded inspection cannot classify this sidecar."""
+
+
+def _index_data(index: Path, max_bytes: int | None, *, compressed: bool) -> bytes:
+    if max_bytes is None:
+        return gzip.decompress(index.read_bytes()) if compressed else index.read_bytes()
+    opener = gzip.open if compressed else open
+    with opener(index, "rb") as stream:
+        data = stream.read(max_bytes + 1)
+    if len(data) > max_bytes:
+        raise IndexProbeLimit
+    return data
+
+
+def _index_contents(index: Path, max_bytes: int | None) -> _IndexContents | None:
     """What a BAI, TBI or CSI records; None for another format (CRAI)."""
-    data = index.read_bytes()
-    if not data.startswith(b"BAI\x01"):
-        data = gzip.decompress(data)
+    with index.open("rb") as stream:
+        compressed = stream.read(4) != b"BAI\x01"
+    data = _index_data(index, max_bytes, compressed=compressed)
     reader = _Reader(data)
     magic = data[:4]
     reader.at = 4
@@ -244,7 +322,11 @@ def _blocks_exist(file: Path, offsets: Sequence[int], sample: int = 64) -> bool:
 
 
 def index_state(
-    path: str | os.PathLike[str], kind: str, header: str | None
+    path: str | os.PathLike[str],
+    kind: str,
+    header: str | None,
+    *,
+    max_bytes: int | None = None,
 ) -> ArtifactIndex | None:
     """The state of a file's indexes; None for a file that can't have one
     (an uncompressed VCF). Each index a reader may pick is checked, and the
@@ -254,8 +336,9 @@ def index_state(
     has. An older index whose blocks are all there is the file's own:
     downloads and copies often leave the index the older file. ``mismatched``:
     another sequence dictionary, blocks that aren't the file's though the
-    index is newer, or an unreadable index. A CRAI isn't read: only its
-    presence is checked."""
+    index is newer, or an unreadable index. Without a size limit only the
+    CRAI's presence is checked, as in manifest generation. Bounded callers
+    get a checked CRAI and ``IndexProbeLimit`` for oversized index metadata."""
     file = Path(path)
     if kind == "vcf" and not file.name.lower().endswith((".gz", ".bgz")):
         return None
@@ -263,22 +346,24 @@ def index_state(
     if not found:
         return ArtifactIndex(None, "missing")
     for index in found:
-        state = _index_file_state(file, Path(index), kind, header)
+        state = _index_file_state(file, Path(index), kind, header, max_bytes)
         if state != "ready":
             return ArtifactIndex(index, state)
     return ArtifactIndex(found[0], "ready")
 
 
 def _index_file_state(
-    file: Path, index: Path, kind: str, header: str | None
+    file: Path, index: Path, kind: str, header: str | None, max_bytes: int | None
 ) -> IndexState:
-    if index.suffix == ".crai":
-        return "ready"  # compressed or plain text, it isn't read
+    if index.suffix == ".crai" and max_bytes is None:
+        return "ready"
     try:
-        contents = _index_contents(index)
+        older = index.stat().st_mtime_ns < file.stat().st_mtime_ns
+        if index.suffix == ".crai":
+            return _crai_state(file, index, older, max_bytes)
+        contents = _index_contents(index, max_bytes)
         if contents is None:
             return "mismatched"
-        older = index.stat().st_mtime_ns < file.stat().st_mtime_ns
         blocks = _blocks_exist(file, contents.offsets)
     except (OSError, EOFError, ValueError, struct.error, zlib.error):
         return "mismatched"
@@ -294,6 +379,24 @@ def _index_file_state(
             return "mismatched"
     if not blocks:
         return "stale" if older else "mismatched"
+    return "ready"
+
+
+def _crai_state(
+    file: Path, index: Path, older: bool, max_bytes: int | None
+) -> IndexState:
+    with index.open("rb") as stream:
+        compressed = stream.read(2) == b"\x1f\x8b"
+    end = file.stat().st_size
+    data = _index_data(index, max_bytes, compressed=compressed)
+    if not compressed and not data:
+        return "mismatched"
+    for row in data.splitlines():
+        _, _, _, container, offset, length = map(int, row.split())
+        if min(container, offset, length) < 0:
+            return "mismatched"
+        if container + offset + length > end:
+            return "stale" if older else "mismatched"
     return "ready"
 
 

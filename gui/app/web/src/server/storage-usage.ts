@@ -82,7 +82,7 @@ function countFileSize(info: { size: bigint; nlink: bigint; dev: bigint; ino: bi
     return Number(info.size);
 }
 
-async function resolveMovableFolders(manifest: BundleManifest, bundleRoot: string): Promise<Record<string, string>> {
+export async function resolveMovableFolders(manifest: BundleManifest, bundleRoot: string): Promise<Record<string, string>> {
     const bundleState = await loadBundleState(bundleRoot);
     const configPaths = initialConfigFilePaths(manifest, bundleState, bundleRoot);
     const configValues = await initialConfigValues(manifest, configPaths, bundleRoot);

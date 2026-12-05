@@ -1,0 +1,121 @@
+.jobs-page {
+  overflow-wrap: anywhere;
+}
+.jobs-page .heading p {
+  max-width: 51ch;
+}
+.job-section {
+  margin-block: var(--section-gap);
+}
+.job-section > h2,
+.job-dialog h2 {
+  margin: 0 0 var(--section-heading-gap);
+}
+.job-section > p,
+.job-notice p {
+  margin: 0 0 8px;
+}
+.job-card {
+  display: grid;
+  gap: 10px;
+  padding: 16px;
+}
+.job-list > li + li {
+  border-top: 1px solid var(--c-border);
+}
+.job-card p {
+  margin: 0;
+}
+.job-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 7px 10px;
+}
+.job-grow {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+.job-muted {
+  color: var(--c-text-3);
+  font-size: 13px;
+}
+.job-progress {
+  font-variant-numeric: tabular-nums;
+}
+.job-danger {
+  color: var(--c-danger);
+}
+.job-confirm-stop {
+  border-color: var(--c-danger);
+  color: var(--c-danger);
+}
+.job-log {
+  font-size: 13px;
+  color: var(--c-text-2);
+}
+.job-log {
+  border-top: 1px solid var(--c-border);
+  padding-top: 10px;
+}
+.job-log summary {
+  cursor: pointer;
+  width: fit-content;
+}
+.job-log pre {
+  overflow: auto;
+  max-height: 16rem;
+  padding: 10px 12px;
+  border: 1px solid var(--c-border);
+  border-radius: var(--r-sm);
+  background: var(--c-surface-2);
+  color: var(--c-text);
+}
+.job-notice {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 12px;
+  max-width: none;
+  margin: 0 0 14px;
+  padding: 10px 12px;
+  border: 1px solid var(--c-warn-border);
+  border-radius: var(--v2-r);
+  background: var(--c-warn-soft);
+  color: var(--c-warn);
+}
+.job-notice p {
+  margin-bottom: 0;
+}
+.job-dialog {
+  max-width: min(440px, calc(100vw - 32px));
+  padding: 20px;
+  border: 1px solid var(--c-border);
+  border-radius: var(--v2-r-lg);
+  color: var(--c-text);
+  background: var(--c-surface);
+}
+.job-dialog::backdrop {
+  background: rgb(0 0 0 / 0.4);
+}
+.job-dialog-actions {
+  justify-content: flex-end;
+}
+.job-strip {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-inline-start: auto;
+}
+.job-list {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.job-list li {
+  padding: 8px 12px;
+}
+.job-list code {
+  flex: 1 0 100%;
+  color: var(--c-text-3);
+}

@@ -4,12 +4,16 @@ from collections.abc import Iterator
 from contextlib import contextmanager
 
 from wgsextract_cli.core.docs_links import doc_url
+from wgsextract_cli.core.errors import PUBLIC_DATA_MISSING, CodedError
 from wgsextract_cli.core.execution_context import bound, current
 from wgsextract_cli.core.utils import UsageError
 
 
-class DownloadRequired(UsageError):
+class DownloadRequired(UsageError, CodedError):
     """Public data is missing and this operation has no download consent."""
+
+    def __init__(self, message: str) -> None:
+        super().__init__(PUBLIC_DATA_MISSING, message)
 
 
 class NetworkRestricted(UsageError):

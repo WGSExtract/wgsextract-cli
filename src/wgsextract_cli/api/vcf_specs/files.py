@@ -80,25 +80,75 @@ class VcfUnindexParams(_VcfFileParams):
 
 @dataclass(frozen=True, kw_only=True)
 class VcfBgzfParams(_VcfFileParams):
-    """Recompress a gzip (not BGZF) or uncompressed VCF as BGZF, which most
-    tools need, and index it. Only the compression changes: ``bgzip`` keeps
-    every byte of the VCF. Written under the input's name (plus ``.gz``) in
-    the output folder, or ``<stem>_bgzf.vcf.gz`` where that would be the
-    input; the input is never changed. A BGZF VCF or a BCF is refused."""
+    """BGZF-compress and index a plain or gzip VCF without changing its
+    contents or replacing the input. Rejects BGZF and BCF inputs."""
 
     COMMAND = "vcf bgzf"
 
     vcf_input: Path | None = _vcf_input_param(SHARED_CLI_HELP["arg_vcf_input"])
     output: Path | None = param(
         None,
-        help="BGZF VCF to write (default: <outdir>/<input name>, .gz added).",
-        doc="BGZF VCF to write (default: the input's name in ``outdir``, with "
-        "``.gz`` added to an uncompressed one); never the input itself.",
+        help="Destination (default: input name in --outdir, adding .gz as needed).",
         path="file",
     )
+    new_copy: bool = param(
+        False,
+        help="Write a .gz copy and index beside a plain VCF (up to 16 MiB); never overwrite.",
+        action="store_true",
+    )
+
+    def implied_paths(self) -> Iterator[tuple[str, Path]]:
+        from wgsextract_cli.core.vcf_repair import copy_companions, copy_destination
+
+        if self.new_copy and (source := self.vcf_input or self.input):
+            output = copy_destination(source)
+            for path in (output, *copy_companions(output)):
+                yield "output", path
+
+    def preflight(self) -> None:
+        import os
+
+        from wgsextract_cli.core.paths import file_generation
+        from wgsextract_cli.core.vcf_repair import (
+            COPY_BYTES,
+            copy_conflict,
+            copy_destination,
+            copy_order_problem,
+            probe_vcf_header,
+        )
+
+        if not self.new_copy:
+            return
+        source = self.vcf_input or self.input
+        if (
+            not source
+            or not source.name.lower().endswith(".vcf")
+            or not source.is_file()
+        ):
+            raise UsageError("Choose an existing plain .vcf file for the new copy.")
+        final = copy_destination(source)
+        if self.output is not None and self.output.absolute() != final.absolute():
+            raise UsageError(
+                "The new copy must be written beside the original, with .gz appended."
+            )
+        if source.stat().st_size > COPY_BYTES:
+            raise UsageError("Quick compression is limited to 16 MiB of plain VCF.")
+        if not os.access(final.parent, os.W_OK):
+            raise UsageError("The file's folder isn't writable.")
+        if problem := copy_conflict(final):
+            raise UsageError(problem)
+        header = probe_vcf_header(source)
+        if header.problem or not header.plain:
+            raise UsageError(
+                header.problem or "Quick compression needs a plain-text VCF."
+            )
+        if problem := copy_order_problem(source, file_generation(source)):
+            raise UsageError(problem)
 
     def write_folders(self) -> Iterator[Path]:
-        if self.output is not None:
+        if self.new_copy and (source := self.vcf_input or self.input):
+            yield source.parent
+        elif self.output is not None:
             yield self.output.parent
 
 
@@ -139,7 +189,9 @@ class VcfMergeParams(_VcfFileParams):
     COMMAND = "vcf merge"
 
     vcf_input: Path | None = _vcf_input_param(SHARED_CLI_HELP["arg_vcf_input"])
-    sample: str | None = param(None, help="Name in multi-sample inputs.")
+    sample: str | None = param(
+        None, help="Name in multi-sample inputs.", sample_role="input_selector"
+    )
     extra_vcf: tuple[Path, ...] | None = param(
         None,
         help="Another VCF of the same sample to merge in (repeat for each).",
@@ -337,7 +389,9 @@ class VcfTableParams(_VcfSliceParams):
 
     vcf_input: Path | None = _vcf_input_param(SHARED_CLI_HELP["arg_vcf_input"])
     sample: str | None = param(
-        None, help="Sample whose genotypes to use (default: the first)."
+        None,
+        help="Sample whose genotypes to use (default: the first).",
+        sample_role="input_selector",
     )
     all_alleles: bool = param(
         False,
@@ -378,7 +432,9 @@ class VcfCallabilityParams(_VcfFileParams):
     vcf_input: Path | None = _vcf_input_param(
         "Input gVCF, or a VCF whose caller wrote one (--reference-evidence gvcf)."
     )
-    sample: str | None = param(None, help="VCF sample name.")
+    sample: str | None = param(
+        None, help="VCF sample name.", sample_role="input_selector"
+    )
     gene_list: str | None = param(
         None,
         help="Built-in ACMG list, gene TSV or BED (default: config report_gene_list, else acmg-sf-3.3).",
@@ -466,7 +522,11 @@ class VcfToFastaParams(_VcfFileParams):
         "Only build this region (e.g. chr21 or 21:30000000-31000000); "
         "default: the whole reference."
     )
-    sample: str | None = param(None, help="Sample to use from a multi-sample VCF.")
+    sample: str | None = param(
+        None,
+        help="Sample to use from a multi-sample VCF.",
+        sample_role="input_selector",
+    )
     haplotype: str = param(
         "iupac",
         help="How genotypes are applied: iupac (default) writes heterozygous "
@@ -597,6 +657,7 @@ class VcfImputeParams(Params):
     """
 
     COMMAND = "vcf impute"
+    UI_INPUT_ALTERNATIVES = (("input",), ("vcf_input", "sample"))
 
     input: Path | None = optional_input_param(
         "Low-coverage BAM or CRAM to impute with GLIMPSE2 (about 0.5-8x)."
@@ -606,7 +667,9 @@ class VcfImputeParams(Params):
         help="Genotype-only VCF (e.g. chip calls) to impute with Beagle instead.",
         path="file",
     )
-    sample: str | None = param(None, help="VCF sample name.")
+    sample: str | None = param(
+        None, help="VCF sample name.", sample_role="input_selector"
+    )
     ref: Path | None = ref_param()
     outdir: Path | None = outdir_param()
     threads: int | None = threads_param()

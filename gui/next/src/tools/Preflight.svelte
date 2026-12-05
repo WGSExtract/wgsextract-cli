@@ -1,0 +1,248 @@
+<script lang="ts">
+  import { message } from "../locale.ts";
+  import { AlertTriangle, ChevronRight } from "@lucide/svelte";
+  import Status from "../components/Status.svelte";
+  import { desktopToken } from "../settings/api.ts";
+  import { dependencyTarget } from "../settings/dependency-route.ts";
+  import type { Capabilities, Description, Diagnostic, Estimate } from "./api.ts";
+  import { repairTarget } from "./context.ts";
+  import { bytes, duration } from "./estimates.ts";
+
+  let {
+    plan,
+    hardware,
+    operation,
+    blockingDiagnostic,
+  }: {
+    plan?: Estimate;
+    hardware?: Capabilities;
+    operation: Description;
+    blockingDiagnostic?: Diagnostic;
+  } = $props();
+  const resources = $derived(
+    plan
+      ? [
+          ["Duration", plan.wall_time_class && duration(plan)],
+          ["CPU threads", plan.threads],
+          ["Peak memory", plan.memory_bytes != null && bytes(plan.memory_bytes)],
+          ["Output space", plan.output_bytes != null && bytes(plan.output_bytes)],
+          ["Temporary space", plan.temp_bytes != null && bytes(plan.temp_bytes)],
+          ["Download size", plan.download_bytes != null && bytes(plan.download_bytes)],
+        ].filter(([, value]) => value != null && value !== false)
+      : []
+  );
+  const disks = $derived(
+    plan?.disk?.filter(
+      (row) => row.estimated_bytes !== null || row.available_bytes !== null || Object.keys(row.components).length
+    ) ?? []
+  );
+  const notes = $derived(plan?.uncertainty.filter((note) => !note.startsWith("Unreported values are unknown")) ?? []);
+  const machine = $derived(
+    hardware
+      ? [
+          hardware.architecture,
+          hardware.logical_cpus != null && `${hardware.logical_cpus} logical CPUs`,
+          hardware.memory_bytes != null && `${bytes(hardware.memory_bytes)} RAM`,
+          hardware.gpu && `GPU: ${hardware.gpu}`,
+        ]
+          .filter(Boolean)
+          .join(" · ")
+      : ""
+  );
+  const evidence = $derived(operation.params["x-certification-evidence"]);
+</script>
+
+<section class="preflight" aria-label={message("next.ui.tools.preflight.before-you-run")}>
+  <div class="sheet sheet-pad budget">
+    <header>
+      <h3>{message("next.ui.tools.preflight.before-you-run")}</h3>
+      {#if plan?.ready}
+        <span role="status">
+          <Status tone="ready">{message("next.ui.tools.preflight.preflight-checks-passed")}</Status>
+        </span>
+      {/if}
+    </header>
+    {#if !plan}
+      <p>{message("next.ui.tools.preflight.wgs-extract-checks-complete-inputs-offline")}</p>
+    {:else if !resources.some(([label]) => label !== "CPU threads") && !disks.length}
+      <p>{message("next.ui.tools.preflight.no-time-or-space-estimate-for")}</p>
+    {/if}
+    <div class="evidence">
+      {#if plan && (resources.length || disks.length || plan.steps.length || notes.length || machine)}
+        <details class="tool-disclosure">
+          <summary>
+            <ChevronRight size={16} aria-hidden="true" />
+            {message("next.ui.tools.preflight.preflight-details")}
+          </summary>
+          {#if resources.length}<dl class="resources">
+              {#each resources as [label, value] (label)}<div>
+                  <dt>{label}</dt>
+                  <dd>{value}</dd>
+                </div>{/each}
+            </dl>{/if}
+          {#if disks.length}
+            <h4>{message("next.ui.tools.preflight.space-by-filesystem")}</h4>
+            <ul class="disk">
+              {#each disks as row, index (index)}
+                <li>
+                  {#if row.paths.length}<span class="paths">{row.paths.join(" · ")}</span>{/if}
+                  <strong>
+                    {[
+                      row.estimated_bytes != null && `${bytes(row.estimated_bytes)} needed`,
+                      row.available_bytes != null && `${bytes(row.available_bytes)} available`,
+                    ]
+                      .filter(Boolean)
+                      .join(" · ")}
+                  </strong>
+                  {#if Object.keys(row.components).length}
+                    <small>
+                      {Object.entries(row.components)
+                        .map(([key, value]) => `${key.replaceAll("_", " ")}: ${bytes(value)}`)
+                        .join(" · ")}
+                    </small>
+                  {/if}
+                </li>
+              {/each}
+            </ul>
+          {/if}
+          {#if plan.steps.length}
+            <h4>{message("next.ui.tools.preflight.planned-steps")}</h4>
+            <ol>
+              {#each plan.steps as step, index (index)}<li>{step}</li>{/each}
+            </ol>
+          {/if}
+          {#if notes.length}<ul class="notes">
+              {#each notes as note, index (index)}<li>{note}</li>{/each}
+            </ul>{/if}
+          {#if machine}<p class="hardware">{machine}</p>{/if}
+        </details>
+      {/if}
+      <details class="tool-disclosure">
+        <summary>
+          <ChevronRight size={16} aria-hidden="true" />
+          {message("next.ui.tools.preflight.command-certification-evidence")}
+        </summary>
+        <p>
+          {operation.command
+            ? message("next.ui.tools.preflight.command-value1", { value1: operation.command })
+            : message("next.ui.tools.preflight.operation-value1", { value1: operation.op })} · {operation.certification ??
+            operation.params["x-certification"] ??
+            message("next.ui.tools.preflight.no-certification-reported")}
+        </p>
+        {#if evidence && Object.keys(evidence).length}
+          <pre>{JSON.stringify(evidence, null, 2)}</pre>
+        {/if}
+      </details>
+    </div>
+  </div>
+  {#if plan}
+    {#each plan.diagnostics as diagnostic, index (index)}
+      {@const repair = repairTarget(diagnostic, operation.op)}
+      {@const dependency = desktopToken() && dependencyTarget(diagnostic, location.hash.slice(1))}
+      {#if diagnostic !== blockingDiagnostic || dependency}
+        <div class="notice" class:problem={diagnostic.severity === "error"}>
+          <AlertTriangle size={16} aria-hidden="true" />
+          <div>
+            <strong>
+              {diagnostic.field ? `${diagnostic.field.replaceAll("_", " ")} · ` : ""}{diagnostic.severity === "error"
+                ? message("next.ui.tools.preflight.needs-attention")
+                : message("next.ui.tools.preflight.check-this")}
+            </strong>
+            <span>{diagnostic.message}</span>
+            {#if repair}<a href={repair.href} onclick={repair.remember}>{repair.label}</a>{/if}
+            {#if dependency}<a href={dependency.href}>{dependency.label}</a>{/if}
+          </div>
+        </div>
+      {/if}
+    {/each}
+  {/if}
+</section>
+
+<style>
+  .preflight {
+    margin-block-start: var(--sp-4);
+  }
+  header {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: baseline;
+    justify-content: space-between;
+    gap: var(--sp-1) var(--sp-3);
+  }
+  h3 {
+    margin: 0;
+  }
+  .evidence {
+    margin-block-start: var(--sp-2);
+  }
+  .evidence details {
+    margin: 0;
+    padding-block: var(--sp-2);
+    border-block-end: 0;
+  }
+  .evidence details:last-child {
+    padding-block-end: 0;
+  }
+  h4 {
+    margin: 12px 0 4px;
+  }
+  .budget p {
+    margin: var(--sp-1) 0 0;
+  }
+  dl {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(112px, 1fr));
+    gap: 10px 14px;
+    padding: 10px 0;
+    border-top: 1px solid var(--c-border);
+    border-bottom: 1px solid var(--c-border);
+  }
+  dd {
+    margin: 3px 0 0;
+    font-weight: 600;
+    font-variant-numeric: tabular-nums;
+  }
+  dt,
+  small,
+  .hardware {
+    color: var(--c-text-3);
+    font-size: 12px;
+  }
+  ol,
+  .notes {
+    padding-inline-start: 20px;
+    margin: 5px 0;
+  }
+  .paths {
+    overflow-wrap: anywhere;
+  }
+  .disk {
+    list-style: none;
+    padding: 0;
+    margin: 0;
+  }
+  .disk li {
+    display: grid;
+    gap: 3px;
+    padding: 6px 0;
+  }
+  .disk li + li {
+    border-top: 1px solid var(--c-border);
+  }
+  .notice {
+    margin: 8px 0;
+  }
+  .problem {
+    color: var(--c-danger);
+    background: var(--c-danger-soft);
+    border-color: var(--c-danger);
+  }
+  .notice a {
+    display: inline-block;
+    margin-top: 4px;
+  }
+  pre {
+    font-size: 12px;
+    overflow: auto;
+  }
+</style>

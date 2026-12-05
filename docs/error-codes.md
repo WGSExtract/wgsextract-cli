@@ -54,6 +54,18 @@ The reference doesn't match the input's sequences. Select the FASTA used
 to align the reads or call the variants, including the same contigs.
 See [calling reference](calling-reference.md).
 
+### `reference_missing`
+
+Variant calling could not find a local reference FASTA. Select the FASTA
+that matches the input or check the installed references with `ref library --list`.
+
+### `public_data_missing`
+
+An analysis needs public support data that is not installed. The message names
+the missing resource. Install it locally or review the operation's download
+option before trying again. In an analysis batch, jobs still queued for that
+batch are cancelled with the same code and reason.
+
 ### `sample_mismatch`
 
 The VCF was called from a different sample's reads. Select the VCF made
@@ -74,6 +86,24 @@ species, build and release. Correct the cache path if it is already
 installed. Otherwise use the `vep download` command named in the error or
 install the matching cache in [Reference Data](../gui/docs/reference-data.md).
 See [VEP engines and caches](vep-engines.md).
+
+## Conversion verification
+
+### `conversion_changed`
+
+A file in the conversion or verification record was changed, moved or could
+no longer be read. The record cannot authorize source removal. Keep the
+original and run a new conversion before trying again.
+
+### `conversion_mismatch`
+
+The server could not show that the converted file preserves the original
+alignment. Keep the original and inspect the verification job's log.
+
+### `source_removal_failed`
+
+The server could not safely move the source. If the job reports a recovery
+path, the moved file is still there; check that path before retrying.
 
 ## FASTQ archives
 

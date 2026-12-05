@@ -7,20 +7,49 @@ import re
 import sqlite3
 import stat
 import threading
-from collections.abc import Callable
+from collections.abc import Callable, Collection, Iterable, Mapping
 from contextlib import closing
 from dataclasses import dataclass
 from pathlib import Path
+from typing import Any, Literal, TypeVar
 
+from wgsextract_cli.api._specs._server_bam import REMOVE
 from wgsextract_cli.core.settings_schema import (
     DEFAULT_JOB_HISTORY_MAX_BYTES,
     DEFAULT_JOB_HISTORY_MIN_JOBS,
 )
 
+from .coverage_results import Source, coverage_receipt, current_digest
 from .download_jobs import is_download
+from .guided_results import source_path
 from .job_record import Job, job_timestamp, read_record, save_record
+from .library_lineage import (
+    AlignmentEvidence,
+    AlignmentVerificationCache,
+    LibraryIdentity,
+    LibraryResult,
+    PathResolver,
+    library_results,
+    lineage_path_resolver,
+)
 from .operations import RequestError
-from .transport import JobHistoryUsage, JobSummary
+from .transport import CoverageSummary, JobDetail, JobHistoryUsage, JobSummary
+
+Listing = TypeVar("Listing", JobSummary, JobDetail)
+
+
+def merge_listings(
+    live: Iterable[Listing], saved: Iterable[Listing], status: str | None
+) -> list[Listing]:
+    # Saved terminal records can be newer than the live snapshot.
+    indexed = {job["id"]: job for job in saved}
+    for job in live:
+        indexed.setdefault(job["id"], job)
+    return sorted(
+        (job for job in indexed.values() if status is None or job["status"] == status),
+        key=lambda job: job["created"],
+    )
+
 
 _PRUNE_BATCH = 64
 _NEWEST = "finished DESC, record_mtime DESC, id DESC"
@@ -60,7 +89,7 @@ def _keep_result(job: Job) -> bool:
     details = result.get("details")
     if isinstance(details, dict) and any(
         isinstance(details.get(key), dict) and details[key]
-        for key in ("conversion", "verification")
+        for key in ("conversion", "verification", "removal")
     ):
         return True
     return (
@@ -71,11 +100,17 @@ def _keep_result(job: Job) -> bool:
 
 
 class JobHistory:
-    def __init__(self, directory: Path, policy: JobHistoryPolicy) -> None:
+    def __init__(
+        self, directory: Path, allowed: Iterable[str], policy: JobHistoryPolicy
+    ) -> None:
         self.directory = directory
         self.policy = policy
         self.path = directory / "summaries.sqlite"
         self._lock = threading.Lock()
+        self._pending_lock = threading.Lock()
+        self._pending: dict[str, Job] = {}
+        self._resolve = lineage_path_resolver(allowed)
+        self._alignment_verification = AlignmentVerificationCache()
         self._rerun_lock = threading.Lock()
         self._rerun_origins: set[str] = set()
         # The manager holds the folder's exclusive lock during recovery.
@@ -88,7 +123,7 @@ class JobHistory:
             db.execute("PRAGMA auto_vacuum = FULL")
             db.execute(
                 "CREATE TABLE jobs (id TEXT PRIMARY KEY, status TEXT, summary TEXT, "
-                "finished TEXT, record_mtime INTEGER, record_bytes INTEGER, "
+                "detail TEXT, finished TEXT, record_mtime INTEGER, record_bytes INTEGER, "
                 "log_bytes INTEGER, keep_record INTEGER)"
             )
             db.execute("CREATE INDEX jobs_status ON jobs (status)")
@@ -117,6 +152,21 @@ class JobHistory:
                 END;
                 """
             )
+            db.execute(
+                "CREATE TABLE library_outputs (path BLOB, size INTEGER, mtime TEXT, "
+                "finished TEXT, job_id TEXT, sources TEXT, complete_sources INTEGER, "
+                "person_safe INTEGER, alignments TEXT, "
+                "PRIMARY KEY (path, size, mtime, finished, job_id))"
+            )
+            db.execute(
+                "CREATE TABLE guided_sources (path BLOB, finished TEXT, job_id TEXT, "
+                "PRIMARY KEY (path, finished, job_id))"
+            )
+            db.execute(
+                "CREATE TABLE coverage_sources (path BLOB, size INTEGER, mtime TEXT, "
+                "digest TEXT, finished TEXT, record_mtime INTEGER, coverage TEXT, "
+                "PRIMARY KEY (path, size, mtime, digest))"
+            )
             for path in directory.glob("*.json"):
                 if not _JOB_ID.fullmatch(path.stem) or _file_stat(path) is None:
                     continue
@@ -130,17 +180,24 @@ class JobHistory:
                     job.finished = job.finished or job_timestamp()
                     job.error = {
                         "kind": "cancelled",
-                        "message": "The server stopped before the job finished; "
-                        "rerun it to resume from its completed steps.",
+                        "message": (
+                            "Source removal was interrupted. Check the original path and the recovery folder before trying again."
+                            if job.op == REMOVE
+                            else "The server stopped before the job finished; "
+                            "rerun it to resume from its completed steps."
+                        ),
                     }
                     save_record(directory, job.record())
-                self._index(db, job)
+                job.prepare_reference_identity(self._resolve)
+                self._index(db, job, library_results(job, self._resolve))
             db.executemany(
                 "UPDATE jobs SET keep_record = 1 WHERE id = ?",
                 ((job_id,) for job_id in self._rerun_origins),
             )
 
     def save_admitted(self, job: Job) -> None:
+        """Prepare display metadata and persist a new job before publishing it."""
+        job.prepare_reference_identity(self._resolve)
         if (origin := job.rerun_of) is None:
             save_record(self.directory, job.record())
             return
@@ -155,28 +212,223 @@ class JobHistory:
             save_record(self.directory, job.record())
             self._rerun_origins.add(origin)
 
-    def _index(self, db: sqlite3.Connection, job: Job) -> None:
+    def _index(
+        self, db: sqlite3.Connection, job: Job, results: list[LibraryResult]
+    ) -> None:
         path = self.directory / f"{job.id}.json"
         record = path.stat()
         log = _file_stat(self.directory / f"{job.id}.log")
         rerun = _file_stat(path.with_suffix(".rerun"))
+        keep_result = _keep_result(job)
+        source = source_path(job, self._resolve) if keep_result else None
+        coverage = coverage_receipt(job.view(full=True), self._resolve)
+        if coverage is not None and (
+            coverage[1]["scope"] != "whole_file" or "mean_depth" not in coverage[1]
+        ):
+            coverage = None
+        keep = (
+            rerun is not None
+            or job.batch_member
+            or bool(results)
+            or keep_result
+            or coverage is not None
+        )
         db.execute(
-            "INSERT INTO jobs VALUES (?, ?, ?, ?, ?, ?, ?, ?) "
+            "INSERT INTO jobs VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?) "
             "ON CONFLICT(id) DO UPDATE SET status = excluded.status, "
-            "summary = excluded.summary, finished = excluded.finished, "
+            "summary = excluded.summary, detail = excluded.detail, finished = excluded.finished, "
             "record_mtime = excluded.record_mtime, record_bytes = excluded.record_bytes, "
             "log_bytes = excluded.log_bytes, keep_record = excluded.keep_record",
             (
                 job.id,
                 job.status,
                 json.dumps(job.summary()),
+                json.dumps(job.detail()),
                 job.finished or job.created,
                 record.st_mtime_ns,
                 record.st_size + (rerun.st_size if rerun is not None else 0),
                 log.st_size if log is not None else 0,
-                rerun is not None or _keep_result(job),
+                keep,
             ),
         )
+        db.executemany(
+            "INSERT OR REPLACE INTO library_outputs VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            (
+                (
+                    os.fsencode(result.output.path),
+                    result.output.size,
+                    result.output.mtime,
+                    result.finished,
+                    result.job_id,
+                    json.dumps(result.sources),
+                    result.complete_sources,
+                    result.person_safe,
+                    json.dumps(result.alignments),
+                )
+                for result in results
+            ),
+        )
+        if source is not None:
+            db.execute(
+                "INSERT OR REPLACE INTO guided_sources VALUES (?, ?, ?)",
+                (os.fsencode(source), job.finished or "", job.id),
+            )
+        if coverage is not None:
+            evidence, summary = coverage
+            identity = evidence.identity
+            db.execute(
+                "INSERT INTO coverage_sources VALUES (?, ?, ?, ?, ?, ?, ?) "
+                "ON CONFLICT(path, size, mtime, digest) DO UPDATE SET "
+                "finished = excluded.finished, record_mtime = excluded.record_mtime, "
+                "coverage = excluded.coverage "
+                "WHERE (excluded.finished, excluded.record_mtime) >= "
+                "(coverage_sources.finished, coverage_sources.record_mtime)",
+                (
+                    os.fsencode(identity.path),
+                    identity.size,
+                    identity.mtime,
+                    evidence.digest,
+                    job.finished or "",
+                    record.st_mtime_ns,
+                    json.dumps(summary),
+                ),
+            )
+
+    def library_coverage(
+        self, files: Collection[LibraryIdentity]
+    ) -> dict[LibraryIdentity, CoverageSummary]:
+        if not files:
+            return {}
+        with self._pending_lock:
+            pending = tuple(self._pending.values())
+        unpublished: dict[Source, tuple[str, CoverageSummary]] = {}
+        for job in pending:
+            receipt = coverage_receipt(job.view(full=True), self._resolve)
+            if receipt is None:
+                continue
+            source, summary = receipt
+            finished = job.finished or ""
+            if (
+                source.identity in files
+                and summary["scope"] == "whole_file"
+                and "mean_depth" in summary
+            ):
+                previous = unpublished.get(source)
+                if previous is None or finished >= previous[0]:
+                    unpublished[source] = finished, summary
+
+        candidates: dict[LibraryIdentity, set[str]] = {}
+        for source in unpublished:
+            candidates.setdefault(source.identity, set()).add(source.digest)
+        saved: dict[Source, tuple[str, CoverageSummary]] = {}
+        with self._lock, closing(sqlite3.connect(self.path)) as db:
+            for identity in files:
+                rows = db.execute(
+                    "SELECT digest, finished, coverage FROM coverage_sources "
+                    "WHERE path = ? AND size = ? AND mtime = ? "
+                    "ORDER BY finished DESC, record_mtime DESC LIMIT 16",
+                    (os.fsencode(identity.path), identity.size, identity.mtime),
+                )
+                for digest, finished, payload in rows:
+                    candidates.setdefault(identity, set()).add(digest)
+                    saved[Source(identity, digest)] = finished, json.loads(payload)
+
+        summaries: dict[LibraryIdentity, CoverageSummary] = {}
+        for identity, digests in candidates.items():
+            digest = current_digest(identity, self._resolve)
+            if digest is None or digest not in digests:
+                continue
+            source = Source(identity, digest)
+            newest = max(
+                (
+                    item
+                    for item in (unpublished.get(source), saved.get(source))
+                    if item is not None
+                ),
+                key=lambda item: item[0],
+            )
+            summaries[identity] = newest[1]
+        return summaries
+
+    def guided_candidates(self, path: str) -> list[str]:
+        # A terminal event can reach the client before its durable index row.
+        with self._pending_lock:
+            pending = tuple(self._pending.values())
+        candidates = [
+            (job.finished or "", job.id)
+            for job in pending
+            if source_path(job, self._resolve) == path
+        ]
+        with self._lock, closing(sqlite3.connect(self.path)) as db:
+            candidates.extend(
+                db.execute(
+                    "SELECT finished, job_id FROM guided_sources WHERE path = ?",
+                    (os.fsencode(path),),
+                )
+            )
+        return [job_id for _, job_id in sorted(set(candidates), reverse=True)]
+
+    def matches_guided_alignment(
+        self, record: Mapping[str, object], resolve: PathResolver
+    ) -> bool:
+        return self._alignment_verification.matches_single_sample(record, resolve)
+
+    def library_results(
+        self, files: Collection[LibraryIdentity]
+    ) -> list[LibraryResult]:
+        self._alignment_verification.retain(files)
+        if not files:
+            return []
+        # Snapshot before reading SQLite so a racing save is in one view or both.
+        with self._pending_lock:
+            pending = tuple(self._pending.values())
+        results = [
+            row
+            for job in pending
+            for row in library_results(job, self._resolve)
+            if row.output in files
+        ]
+        with self._lock, closing(sqlite3.connect(self.path)) as db:
+            find = db.cursor()
+            for identity in files:
+                row = find.execute(
+                    "SELECT finished, job_id, sources, complete_sources, person_safe, alignments "
+                    "FROM library_outputs "
+                    "WHERE path = ? AND size = ? AND mtime = ? "
+                    "ORDER BY finished DESC, job_id DESC LIMIT 1",
+                    (os.fsencode(identity.path), identity.size, identity.mtime),
+                ).fetchone()
+                if row is not None:
+                    finished, job_id, sources, complete, person_safe, alignments = row
+                    results.append(
+                        LibraryResult(
+                            identity,
+                            finished,
+                            job_id,
+                            tuple(
+                                LibraryIdentity(*source)
+                                for source in json.loads(sources)
+                            ),
+                            bool(complete),
+                            bool(person_safe),
+                            tuple(
+                                AlignmentEvidence(LibraryIdentity(*saved), digest, kind)
+                                for saved, digest, kind in json.loads(alignments)
+                            ),
+                        )
+                    )
+        return [
+            result.with_verified_person_sources(
+                files, self._resolve, self._alignment_verification
+            )
+            for result in results
+        ]
+
+    def note_finished(self, job: Job) -> None:
+        # A terminal event may reach clients before the record writer runs.
+        if job.status == "succeeded" and job.result:
+            with self._pending_lock:
+                self._pending[job.id] = job
 
     @staticmethod
     def _usage(db: sqlite3.Connection) -> tuple[int, int]:
@@ -288,13 +540,23 @@ class JobHistory:
             return False
 
     def summaries(self, status: str | None) -> list[JobSummary]:
+        return self._rows("summary", status)
+
+    def details(self, status: str | None) -> list[JobDetail]:
+        return self._rows("detail", status)
+
+    def _rows(
+        self, column: Literal["summary", "detail"], status: str | None
+    ) -> list[Any]:
         with self._lock, closing(sqlite3.connect(self.path)) as db:
             rows = (
-                db.execute("SELECT summary FROM jobs")
+                db.execute(f"SELECT {column} FROM jobs")
                 if status is None
-                else db.execute("SELECT summary FROM jobs WHERE status = ?", (status,))
+                else db.execute(
+                    f"SELECT {column} FROM jobs WHERE status = ?", (status,)
+                )
             )
-            return [json.loads(summary) for (summary,) in rows]
+            return [json.loads(document) for (document,) in rows]
 
     def save(self, job: Job) -> bool:
         try:
@@ -303,9 +565,12 @@ class JobHistory:
             logging.warning(f"Could not save job {job.id}'s record: {e}")
             return False
         try:
+            results = library_results(job, self._resolve)
             with self._lock, closing(sqlite3.connect(self.path, timeout=0)) as db, db:
-                self._index(db, job)
+                self._index(db, job, results)
         except (OSError, sqlite3.Error) as e:
             logging.warning(f"Could not list job {job.id}: {e}")
             return False
+        with self._pending_lock:
+            self._pending.pop(job.id, None)
         return True

@@ -532,7 +532,9 @@ class VcfPhaseParams(_CallerParams):
         config_key="default_input_vcf",
         doc="The calls to phase, read with ``input`` (not instead of it).",
     )
-    sample: str | None = param(None, help="VCF sample name.")
+    sample: str | None = param(
+        None, help="VCF sample name.", sample_role="input_selector"
+    )
     region: str | None = _region_param(
         "Phase only these regions (e.g. chr20 or chr20:1-1000000, comma-separated)"
     )

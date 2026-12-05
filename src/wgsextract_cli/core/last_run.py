@@ -1,6 +1,6 @@
 """The record of the most recent CLI run, kept for 'wgsextract report-issue'.
 
-Each dispatched command (except help, config and report-issue itself) leaves
+Each dispatched command (except help, config, serve and report-issue itself) leaves
 its result manifest and the tail of its log in the state directory (the
 ``state_directory`` setting, else ``state/`` in the data folder):
 ``last-run.json``, and also ``last-failed-run.json`` when it failed. Both stay on this computer, readable only by the user; a report
@@ -21,8 +21,8 @@ SCHEMA_ID = "wgsextract.last-run/1"
 LOG_TAIL_LINES = 200
 
 # Commands that never replace the record: reporting on the last run must not
-# report on itself, and help/config don't run anything worth reporting.
-UNRECORDED_COMMANDS = frozenset({"help", "config", "report-issue"})
+# report on itself, and a server shutting down must not hide the last job.
+UNRECORDED_COMMANDS = frozenset({"help", "config", "report-issue", "serve"})
 # Subcommands that never replace it either: the pre-run checks (`ref needs`,
 # which the app runs before every action, and `deps ready`) would hide the
 # real run.
@@ -104,5 +104,11 @@ def load_last_run(*, failed: bool = False) -> dict[str, Any] | None:
     except (OSError, ValueError):
         return None
     if not isinstance(document, dict) or document.get("schema") != SCHEMA_ID:
+        return None
+    result = document.get("result")
+    if (
+        not isinstance(result, dict)
+        or str(result.get("command", "")).split(" ", 1)[0] in UNRECORDED_COMMANDS
+    ):
         return None
     return document

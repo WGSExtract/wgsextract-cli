@@ -263,7 +263,7 @@ def test_gatk_gvcf_disk_is_budgeted_beside_the_vcf_863(tmp_path, name, size):
         }
 
     assert "reference_evidence" not in disk(False)
-    assert disk(True)["reference_evidence"] >= 3 * 28_320_658
+    assert sum(value for name, value in disk(True).items() if name.startswith("reference_evidence")) >= 3 * 28_320_658  # fmt: skip
 
 
 def _tiny_bam(tmp_path: Path) -> tuple[Path, Path]:

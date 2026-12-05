@@ -1,7 +1,8 @@
+import { Agent, request as httpRequest, type IncomingMessage } from "node:http";
 import { setTimeout as delay } from "node:timers/promises";
 import type { LooseRecord } from "../../../shared/types.js";
 import type { Job as TransportJob } from "../../../shared/generated/server-transport.js";
-import { errorMessage } from "./errors.js";
+import { errorMessage, HttpError } from "./errors.js";
 import { localJobServerURL } from "./local-job-server-url.js";
 
 /** Where a running job server listens, as it announced on stdout. */
@@ -9,6 +10,12 @@ export interface JobServerAddress {
     url: string;
     token: string;
     clientJobIDs?: boolean;
+    referenceRemoval?: boolean;
+    destructiveAllowed?: boolean;
+    offlineJobRerun?: boolean;
+    guardedJobRerun?: boolean;
+    guardedPublicDownload?: boolean;
+    concurrentJobEvents?: boolean;
 }
 
 /** A job record; servers may add fields. `exit_code` is set once the job has finished. */
@@ -24,13 +31,45 @@ export interface JobEvent {
     data: LooseRecord;
 }
 
+export async function publicDownload(address: JobServerAddress, parameters: LooseRecord, id?: string): Promise<LooseRecord> {
+    const response = await openJobServerResponse(address, "POST", "/v1/downloads", {
+        "content-type": "application/json",
+        ...(id ? { "X-WGSE-Job-ID": id } : {}),
+    }, JSON.stringify(parameters), AbortSignal.timeout(submissionTimeoutMs));
+    try {
+        const chunks: Buffer[] = [];
+        let length = 0;
+        for await (const chunk of response) {
+            if (!Buffer.isBuffer(chunk) || (length += chunk.length) > 256_000) {
+                throw new HttpError(502, "The CLI download review response is too large.");
+            }
+            chunks.push(chunk);
+        }
+        const value: unknown = JSON.parse(Buffer.concat(chunks).toString("utf8"));
+        if (!value || typeof value !== "object" || Array.isArray(value)) {
+            throw new HttpError(502, "The CLI did not report a download review.");
+        }
+        const body = value as LooseRecord;
+        const status = response.statusCode ?? 502;
+        if (status !== (id ? 202 : 200)) {
+            throw new HttpError(status >= 400 && status < 600 ? status : 502, describeError(body), responseErrorCode(body));
+        }
+        return body;
+    } finally {
+        response.destroy();
+    }
+}
+
 export type StartJobResult =
     | { kind: "accepted"; job: JobRecord }
+    | { kind: "blocked"; reason: string }
     | { kind: "rejected" | "unavailable" | "indeterminate"; reason: string };
 
 const submissionTimeoutMs = 15_000;
 const jobPollIntervalMs = 500;
 const transientConnectionCodes = new Set(["ECONNREFUSED", "ECONNRESET", "EPIPE", "UND_ERR_SOCKET"]);
+// Explicit agent: do not inherit an environment proxy, or hold idle CLI connection slots.
+const bridgeAgent = new Agent({ keepAlive: false });
 
 /** Starts a job once. A lost reply can be recovered by reading the original ID, not by submitting again. */
 export async function startJob(address: JobServerAddress, id: string | null, operation: string, parameters: LooseRecord, card = false): Promise<StartJobResult> {
@@ -47,6 +86,7 @@ export async function startJob(address: JobServerAddress, id: string | null, ope
         }
         reason = `HTTP ${response.status}: ${describeError(body)}`;
         const code = responseErrorCode(body);
+        if (response.status === 409 && code === "in_use") return { kind: "blocked", reason };
         if (code && rejectionStatus.get(code) === response.status) {
             return { kind: "rejected", reason };
         }
@@ -186,12 +226,46 @@ function request(address: JobServerAddress, method: string, path: string, body?:
         method,
         redirect: "error",
         headers: {
-            authorization: `Bearer ${address.token}`,
+            ...jobServerAuthorization(address),
             ...(body ? { "content-type": "application/json" } : {}),
             ...headers,
         },
         ...(body ? { body: JSON.stringify(body) } : {}),
         ...(signal ? { signal } : {}),
+    });
+}
+
+function jobServerAuthorization(address: JobServerAddress) {
+    return { authorization: `Bearer ${address.token}` };
+}
+
+/** Open a raw HTTP response for the desktop bridge, without redirects or any browser credentials. */
+export async function openJobServerResponse(
+    address: JobServerAddress, method: string, path: string, headers: Record<string, string>,
+    body: string | undefined, signal: AbortSignal,
+): Promise<IncomingMessage> {
+    const local = localJobServerURL(address.url);
+    if (!local) throw new Error("Local job server requires a numeric loopback URL.");
+    const base = new URL(local);
+    if (base.protocol !== "http:" || base.pathname !== "/v1") {
+        throw new Error("Invalid local HTTP job-server address.");
+    }
+    return new Promise((resolve, reject) => {
+        const upstream = httpRequest(base, {
+            agent: bridgeAgent, method, path, signal,
+            headers: {
+                ...headers,
+                ...jobServerAuthorization(address),
+                ...(body === undefined ? {} : {
+                    "content-type": "application/json",
+                    "content-length": Buffer.byteLength(body),
+                }),
+            },
+        }, resolve);
+        upstream.once("error", reject);
+        // The CLI's longest wait is 600 seconds. This is an idle limit, not a stream duration limit.
+        upstream.setTimeout(610_000, () => upstream.destroy(new Error("Local job server timed out.")));
+        upstream.end(body);
     });
 }
 

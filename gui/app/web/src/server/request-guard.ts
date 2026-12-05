@@ -58,21 +58,29 @@ export interface RequestGuardOptions {
 export function guardRequest(request: IncomingMessage, pathname: string, options: RequestGuardOptions) {
     const host = request.headers.host ?? "";
     if (!allowedHosts(request, options.hostnames ?? []).has(host.toLowerCase())) {
-        throw new HttpError(403, "Request host is not allowed.");
+        throw new HttpError(403, "Request host is not allowed.", "bad_host");
     }
     const origin = request.headers.origin;
     if (origin != null && origin.toLowerCase() !== `http://${host.toLowerCase()}`) {
-        throw new HttpError(403, "Cross-origin requests are not allowed.");
+        throw new HttpError(403, "Cross-origin requests are not allowed.", "bad_origin");
     }
-    if (!pathname.startsWith("/api/")) {
+    if (!pathname.startsWith("/api/") && !isJobServerBridgePath(pathname)) {
         return;
     }
     if (!tokenMatches(request.headers[apiTokenHeader], options.apiToken)) {
-        throw new HttpError(401, "Missing or invalid API token.");
+        throw new HttpError(401, "Missing or invalid API token.", "unauthorized");
     }
     if (request.method === "POST" && mediaType(request.headers["content-type"]) !== "application/json") {
-        throw new HttpError(415, "API requests must use Content-Type: application/json.");
+        throw new HttpError(415, "API requests must use Content-Type: application/json.", "unsupported_media_type");
     }
+}
+
+export function isJobServerBridgePath(pathname: string) {
+    return pathname === "/v1" || pathname.startsWith("/v1/");
+}
+
+export function hasLoopbackRequestHost(request: IncomingMessage) {
+    return allowedHosts(request, []).has(request.headers.host?.toLowerCase() ?? "");
 }
 
 function allowedHosts(request: IncomingMessage, hostnames: string[]) {

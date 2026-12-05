@@ -92,6 +92,13 @@ def own_environment(tool: str) -> str | None:
     return env if env and env != "default" else None
 
 
+def install_environment(tool: str) -> str | None:
+    """The catalog group for an optional install, not a promise it can run."""
+    if tool in MANAGED_JAR_TOOLS or managed_binary(tool):
+        return "jartools"
+    return own_environment(tool)
+
+
 def environment_tools(env: str) -> list[str]:
     """The optional tools the Pixi environment ``env`` provides."""
     return [tool for tool in OPTIONAL_TOOLS if PIXI_TOOL_ENVS.get(tool) == env]
@@ -641,7 +648,9 @@ def command_tools(
     return list(dict.fromkeys(TOOL_ALIASES.get(t, t) for t in wanted))
 
 
-def missing_tools(args: argparse.Namespace, tools: Iterable[str]) -> list[str]:
+def missing_tools(
+    args: argparse.Namespace, tools: Iterable[str], *, fresh: bool = False
+) -> list[str]:
     """The optional tools of ``command_tools`` that aren't installed. Tools
     this platform can't have, and tools whose executable the user named, are
     left to the command."""
@@ -654,6 +663,6 @@ def missing_tools(args: argparse.Namespace, tools: Iterable[str]) -> list[str]:
         if tool in OPTIONAL_TOOLS
         and tool not in unavailable
         and not executable_override(tool, args)
-        and not get_tool_path(tool)
+        and not get_tool_path(tool, fresh=fresh)
         and not _unavailable_reason(tool)
     ]

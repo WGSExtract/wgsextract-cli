@@ -589,10 +589,10 @@ def run_pipeline(
         else []
     )
 
-    def is_aligner(args: Sequence[str]) -> bool:
-        return any(
-            Path(arg).stem
-            in {
+    def aligner_name(args: Sequence[str]) -> str | None:
+        for arg in args:
+            name = Path(arg).stem
+            if name in {
                 "bwa",
                 "bwa-mem2",
                 "bwa-mem3",
@@ -601,11 +601,12 @@ def run_pipeline(
                 "wgse-bwa-mem2",
                 "wgse-bwa-mem3",
                 "wgse-minimap2",
-            }
-            for arg in args
-        )
+            }:
+                return name
+        return None
 
-    has_aligner = any(is_aligner(args) for args in progress_args)
+    aligners = [aligner_name(args) for args in progress_args]
+    has_aligner = any(aligners)
 
     estimator = estimate
 
@@ -660,7 +661,7 @@ def run_pipeline(
                                 for position, arg in enumerate(args[:-1])
                             )
                         )
-                        or is_aligner(args),
+                        or aligners[index] is not None,
                     )
                 )
                 partials.append(b"")
@@ -686,9 +687,9 @@ def run_pipeline(
         if heartbeat or active_run_log():
             aligner = next(
                 (
-                    (names[index], procs[index])
-                    for index, args in enumerate(progress_args)
-                    if is_aligner(args)
+                    (index, name)
+                    for index, name in enumerate(aligners)
+                    if name is not None
                 ),
                 None,
             )
@@ -697,10 +698,11 @@ def run_pipeline(
                 expected_reads,
                 scan=scan,
                 emit=heartbeat,
+                step=f"tool:{aligner[1]}" if aligner else None,
                 worker=(
                     Worker(
-                        aligner[0],
-                        functools.partial(_running, aligner[1]),
+                        names[aligner[0]],
+                        functools.partial(_running, procs[aligner[0]]),
                         functools.partial(
                             process_cpu_seconds, *(proc.pid for proc in procs)
                         ),
