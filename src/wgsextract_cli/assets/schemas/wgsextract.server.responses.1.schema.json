@@ -559,6 +559,136 @@
         "declared"
       ]
     },
+    "CoverageChromosome": {
+      "type": "object",
+      "properties": {
+        "name": {
+          "type": "string"
+        },
+        "depth": {
+          "type": "number"
+        },
+        "breadth_pct": {
+          "type": "number"
+        }
+      },
+      "required": [
+        "name"
+      ]
+    },
+    "CoverageSummary": {
+      "type": "object",
+      "properties": {
+        "job_id": {
+          "type": "string"
+        },
+        "scope": {
+          "enum": [
+            "whole_file",
+            "region",
+            "targets"
+          ]
+        },
+        "sampled": {
+          "type": "boolean"
+        },
+        "chromosomes": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/CoverageChromosome"
+          }
+        },
+        "region": {
+          "type": "string"
+        },
+        "depth_method": {
+          "enum": [
+            "read_counts",
+            "sampled_windows"
+          ]
+        },
+        "breadth_method": {
+          "enum": [
+            "exact",
+            "sampled_windows"
+          ]
+        },
+        "n_gaps_excluded": {
+          "type": "boolean"
+        },
+        "mean_depth": {
+          "type": "number"
+        },
+        "mapped_pct": {
+          "type": "number"
+        },
+        "read_length": {
+          "type": "number"
+        },
+        "paired": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "job_id",
+        "scope",
+        "sampled",
+        "chromosomes"
+      ]
+    },
+    "CoverageBandRow": {
+      "type": "object",
+      "properties": {
+        "name": {
+          "type": "string"
+        },
+        "fractions": {
+          "type": "array",
+          "items": {
+            "type": "number"
+          }
+        }
+      },
+      "required": [
+        "name",
+        "fractions"
+      ]
+    },
+    "CoverageBands": {
+      "type": "object",
+      "properties": {
+        "n_gaps_excluded": {
+          "type": "boolean"
+        },
+        "rows": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/CoverageBandRow"
+          }
+        }
+      },
+      "required": [
+        "n_gaps_excluded",
+        "rows"
+      ]
+    },
+    "CoverageOutcome": {
+      "type": "object",
+      "properties": {
+        "summary": {
+          "$ref": "#/$defs/CoverageSummary"
+        },
+        "bands": {
+          "$ref": "#/$defs/CoverageBands"
+        },
+        "bands_unavailable": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "summary"
+      ]
+    },
     "LibraryFile": {
       "type": "object",
       "properties": {
@@ -601,6 +731,9 @@
         },
         "depth_estimated": {
           "type": "boolean"
+        },
+        "coverage": {
+          "$ref": "#/$defs/CoverageSummary"
         },
         "sex": {
           "type": "string"

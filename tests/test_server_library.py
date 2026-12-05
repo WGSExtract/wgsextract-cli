@@ -15,7 +15,7 @@ from uuid import uuid4
 
 import pytest
 
-from tests.htslib_helpers import needs_tools
+from tests.htslib_helpers import needs_tools, sam_to_bam
 from tests.server_helpers import Client, _serve
 from tests.server_helpers import work as work
 from tests.sex_fixtures import distributed_alignment
@@ -532,6 +532,110 @@ def _inventory(client: Client, *, including_unlisted: bool = False) -> dict[str,
     assert status == 200
     assert isinstance(inventory, dict)
     return inventory
+
+
+@needs_tools("samtools")
+def test_next_coverage_receipts_keep_whole_file_stats_separate_from_regions(
+    tmp_path: Path, work: Path
+) -> None:
+    source = work / "short.bam"
+    sam_to_bam(
+        [
+            "@SQ\tSN:chr1\tLN:200000",
+            "@SQ\tSN:chr2\tLN:2000",
+            f"r\t0\tchr1\t101\t60\t100M\t*\t0\t0\t{'A' * 100}\t{'I' * 100}",
+        ],
+        source,
+    )
+
+    def run(
+        client: Client, command: str, **params: object
+    ) -> tuple[str, dict[str, Any]]:
+        status, queued = client.request(
+            "POST",
+            f"/ops/info/{command}",
+            {"input": str(source), "outdir": str(work), **params},
+        )
+        assert status == 202, queued
+        job_id = queued["id"]
+        status, job = client.request("GET", f"/jobs/{job_id}?wait=30")
+        assert status == 200 and job["status"] == "succeeded", job
+        status, outcome = client.request("GET", f"/jobs/{job_id}/coverage")
+        assert status == 200, outcome
+        return job_id, outcome
+
+    def file(client: Client) -> dict[str, Any]:
+        return next(
+            file
+            for person in _inventory(client)["people"]
+            for file in person["files"]
+            if file["name"] == source.name
+        )
+
+    with _serve(tmp_path, [work]) as client:
+        assert "depth" not in file(client)
+        exact_id, exact = run(client, "calculate-coverage", with_bins=True)
+        assert exact["summary"]["scope"] == "whole_file"
+        assert exact["summary"]["mean_depth"] == pytest.approx(100 / 200000)
+        assert exact["summary"]["mapped_pct"] == 100
+        assert exact["summary"]["read_length"] == 100
+        assert exact["summary"]["paired"] is False
+        assert [row["name"] for row in exact["summary"]["chromosomes"]] == ["chr1"]
+        assert exact["summary"]["chromosomes"][0]["depth"] > 0
+        assert exact["bands"]["rows"][0]["fractions"] == pytest.approx(
+            [0.9995, 0.0005, 0, 0]
+        )
+        assert file(client)["coverage"]["job_id"] == exact_id
+
+        _, region = run(
+            client, "calculate-coverage", region="chr1:101-200", with_bins=True
+        )
+        assert region["summary"]["scope"] == "region"
+        assert "mean_depth" not in region["summary"]
+        assert region["bands"]["rows"] == [{"name": "chr1", "fractions": [0, 1, 0, 0]}]
+        assert file(client)["coverage"]["job_id"] == exact_id
+
+        sampled_id, sampled = run(client, "coverage-sample")
+        assert sampled["summary"]["sampled"] is True
+        assert sampled["summary"]["breadth_method"] == "sampled_windows"
+        assert sampled["summary"]["mean_depth"] == pytest.approx(100 / 200000)
+        library = file(client)
+        assert library["coverage"]["job_id"] == sampled_id
+        assert (
+            "depth_estimated" not in library
+        )  # The mean uses counts, not sampled breadth.
+
+    # Rebuild the receipt cache after a restart. Changing the contents while
+    # preserving size and mtime must still invalidate both projections.
+    with _serve(tmp_path, [work]) as client:
+        assert file(client)["coverage"]["job_id"] == sampled_id
+        _, job = client.request("GET", f"/jobs/{exact_id}")
+        bins = Path(
+            next(
+                row["path"]
+                for row in job["result"]["outputs"]
+                if row["role"] == "coverage_bins"
+            )
+        )
+        bins_stat = bins.stat()
+        bins.write_bytes(
+            bins.read_bytes()
+            .replace(b"0.99950000", b"0.89950000")
+            .replace(b"0.00050000", b"0.10050000")
+        )
+        os.utime(bins, ns=(bins_stat.st_atime_ns, bins_stat.st_mtime_ns))
+        status, changed = client.request("GET", f"/jobs/{exact_id}/coverage")
+        assert status == 200 and changed["bands_unavailable"] is True
+        assert "bands" not in changed
+
+        saved = source.stat()
+        with source.open("r+b") as stream:
+            stream.seek(-1, os.SEEK_END)
+            stream.write(b"\xff")
+        os.utime(source, ns=(saved.st_atime_ns, saved.st_mtime_ns))
+        assert {"depth", "coverage"}.isdisjoint(file(client))
+        status, stale = client.request("GET", f"/jobs/{sampled_id}/coverage")
+        assert status == 409 and stale["error"]["code"] == "coverage_source_unverified"
 
 
 def _choice(client: Client, root: str, relative: str) -> dict[str, str]:

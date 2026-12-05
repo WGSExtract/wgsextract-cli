@@ -481,6 +481,32 @@ class Handler(LimitedHandler):
             200, job.view(full=_flag(query, "full"), invocation=local_invocation)
         )
 
+    def job_coverage(self, match: re.Match[str], query: dict[str, list[str]]) -> None:
+        from .coverage_results import OPERATIONS, coverage_outcome
+        from .library_lineage import lineage_path_resolver
+
+        if query:
+            raise RequestError(
+                400, "usage", "Coverage results do not accept parameters."
+            )
+        if not self.server.loopback:
+            raise RequestError(
+                403,
+                "coverage_local_only",
+                "Coverage results are available on this computer.",
+            )
+        job = self._job(match).view(full=True)
+        if job["op"] not in OPERATIONS:
+            raise RequestError(
+                404, "no_coverage_result", "This job did not calculate coverage."
+            )
+        self._send_json(
+            200,
+            coverage_outcome(
+                job, lineage_path_resolver(map(str, self.server.guard.roots))
+            ),
+        )
+
     def cancel_job(self, match: re.Match[str], query: dict[str, list[str]]) -> None:
         job = self.server.manager.cancel(match["id"], strict=True)
         assert job is not None
@@ -599,6 +625,7 @@ ROUTES: list[tuple[str, re.Pattern[str], Route]] = [
             Handler.remove_working_copy,
         ),
         ("GET", f"/v1/jobs/{_ID}", Handler.get_job),
+        ("GET", f"/v1/jobs/{_ID}/coverage", Handler.job_coverage),
         ("DELETE", f"/v1/jobs/{_ID}", Handler.cancel_job),
         ("POST", f"/v1/jobs/{_ID}/rerun", Handler.rerun_job),
         ("GET", f"/v1/jobs/{_ID}/rerun", Handler.rerun_plan),
@@ -798,6 +825,17 @@ def openapi_document(
                         "200": _response("Cancelled", "Job"),
                         "202": _response("Cancelling", "Job"),
                         **_errors(401, 404, 409),
+                    },
+                },
+            },
+            "/v1/jobs/{id}/coverage": {
+                "parameters": [_JOB_ID],
+                "get": {
+                    "operationId": "job_coverage",
+                    "summary": "Read a source-verified coverage job and its bounded TSV depth bands",
+                    "responses": {
+                        "200": _response("Coverage outcome", "CoverageOutcome"),
+                        **_errors(400, 401, 403, 404, 409),
                     },
                 },
             },

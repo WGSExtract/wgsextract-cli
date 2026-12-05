@@ -72,7 +72,7 @@ class LibraryIdentity(NamedTuple):
         return cls(os.path.normpath(path), stamp[2], mtime.isoformat())
 
 
-def _identity(
+def record_identity(
     record: Mapping[str, object], resolve: PathResolver
 ) -> LibraryIdentity | None:
     path, size, mtime = (record.get(key) for key in ("path", "size_bytes", "mtime"))
@@ -214,7 +214,7 @@ def _single_sample(
     # Known names are useful to compatibility checks even when some read
     # groups are unnamed. Verify completeness separately for attribution.
     if (kind in {"bam", "cram"} and single) or (kind == "cram" and not samples):
-        identity = _identity(record, resolve)
+        identity = record_identity(record, resolve)
         digest = record.get("fingerprint")
         if identity is None or not isinstance(digest, str) or not digest:
             return False
@@ -259,14 +259,14 @@ def library_results(job: Job, resolve: PathResolver) -> list[LibraryResult]:
     for record in [*inputs, *outputs]:
         if (
             isinstance(record, dict)
-            and (identity := _identity(record, resolve)) is not None
+            and (identity := record_identity(record, resolve)) is not None
             and isinstance(digest := record.get("fingerprint"), str)
         ):
             by_edge[identity.path, digest] = identity
     for record in inputs:
         if (
             isinstance(record, dict)
-            and (identity := _identity(record, resolve)) is not None
+            and (identity := record_identity(record, resolve)) is not None
         ):
             default_sources.add(identity)
             if record.get("kind") == "fastq":
@@ -278,7 +278,7 @@ def library_results(job: Job, resolve: PathResolver) -> list[LibraryResult]:
     for record in outputs:
         if (
             not isinstance(record, dict)
-            or (output := _identity(record, resolve)) is None
+            or (output := record_identity(record, resolve)) is None
             # An in-place operation isn't a producer.
             or output.path in input_paths
         ):
