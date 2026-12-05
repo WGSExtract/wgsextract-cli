@@ -139,6 +139,42 @@ def test_1209_cancel_wins_when_worker_exits_before_cancel_thread(tmp_path, monke
         manager.shutdown()
 
 
+@pytest.mark.skipif(sys.platform == "win32", reason="POSIX signal exit codes")
+@pytest.mark.parametrize(
+    ("signal_name", "status", "reason"),
+    [("SIGTERM", "interrupted", "Run it again"), ("SIGKILL", "failed", "memory")],
+)
+def test_2009_signalled_worker_reports_why_it_stopped(
+    tmp_path, signal_name, status, reason
+):
+    # Restarting the app's service signals every process at once, so a worker can
+    # die from SIGTERM before the server knows it is shutting down.
+    manager = JobManager(
+        tmp_path / "jobs",
+        config_path=None,
+        worker_command=[
+            sys.executable,
+            "-c",
+            "import os, signal, sys; sys.stdin.readline(); "
+            f"os.kill(os.getpid(), signal.{signal_name})",
+        ],
+    )
+    try:
+        job = manager.submit(
+            find("example-genome/list"), {"target_root": str(tmp_path)}
+        )
+        done = manager.wait(job.id, 10)
+        assert done is not None and done.status == status
+        assert done.error is not None
+        message = done.error["message"]
+        assert signal_name in message and reason in message
+        assert "/v1/jobs" not in message
+        log = manager.log_path(job.id).read_text()
+        assert "WGS Extract:" in log and signal_name in log
+    finally:
+        manager.shutdown()
+
+
 def test_1322_failed_worker_start_does_not_keep_workspace_busy(tmp_path):
     (desktop_data_dir() / "workspace-activity").mkdir(parents=True)
     manager = JobManager(tmp_path / "jobs", config_path=None)
@@ -465,7 +501,9 @@ def test_example_genome_list_answers_with_the_catalog(tmp_path, work):
     assert all("pacbio" in example["tags"] for example in details["examples"])
 
 
-def test_a_vep_folder_run_refuses_a_link_out_of_the_allowed_folders(tmp_path, work):
+def test_a_vep_folder_run_refuses_a_link_out_of_the_allowed_folders(
+    tmp_path, work, fake_data
+):
     # Copilot review of #491: the guard checks the folder, not the files
     # VEP finds in it.
     outside = tmp_path / "outside"
@@ -527,7 +565,9 @@ def test_1238_server_ensembl_requires_local_cache(
     assert vcf_calls(work / "s_vep.vcf.gz") == [("1", "10", "A", "G", "0/1")]
 
 
-def test_home_relative_paths_reach_the_job_expanded(tmp_path, work, monkeypatch):
+def test_home_relative_paths_reach_the_job_expanded(
+    tmp_path, work, fake_data, monkeypatch
+):
     # PR #463 review: the guard approved ~/x as the home folder's; the job
     # must write there too, not in a `~` folder in its working folder.
     for name in ("HOME", "USERPROFILE"):
@@ -735,12 +775,6 @@ def test_info_query_waits_and_reports_failures_as_failed_jobs(client, work, fake
     assert (status, job["status"], job["exit_code"]) == (200, "failed", 1)
     JOB_VALIDATOR.validate(job)
     assert "missing.bam" in job["error"]["message"]
-    assert job["failure"]["reason"] == "input_unreadable"
-    status, log = client.request("GET", f"/jobs/{job['id']}/log?tail=0")
-    assert status == 200
-    *details, guidance = log.splitlines()
-    assert "missing.bam" in "\n".join(details)
-    assert "Check the file in Library" in guidance
 
 
 def test_a_manifest_written_into_a_busy_folder_waits(

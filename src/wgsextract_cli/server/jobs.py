@@ -69,7 +69,18 @@ from .transport import (
     JobSummary,
     Status,
 )
-from .worker_process import discard_worker, release_worker, spawn_worker, stop_worker
+from .worker_process import (
+    discard_worker,
+    release_worker,
+    spawn_worker,
+    stop_worker,
+    unexpected_exit,
+)
+
+SERVER_STOPPED = (
+    "Stopped because WGS Extract shut down or restarted before the job finished. "
+    "Run it again."
+)
 
 MAX_FINISHED_JOBS = 128
 
@@ -447,7 +458,7 @@ class JobManager:
                     workspace.name, workspace.cleanup.pop_all()
                 )
                 if self._shutdown.requested.is_set():
-                    self._finish(job, "interrupted", error="The server stopped.")
+                    self._finish(job, "interrupted", error=SERVER_STOPPED)
                 elif op.kind == "query":
                     self._start(job)
                 else:
@@ -555,9 +566,7 @@ class JobManager:
                     if fallback is not None:
                         stop_here.append((job_id, fallback))
             for job_id in self._queue:
-                self._finish(
-                    self._jobs[job_id], "interrupted", error="The server stopped."
-                )
+                self._finish(self._jobs[job_id], "interrupted", error=SERVER_STOPPED)
             self._queue.clear()
         for job_id, worker in stop_here:
             self._stop_worker(job_id, worker)
@@ -806,6 +815,13 @@ class JobManager:
                     if status == "succeeded" and code == job.exit_code == 0:
                         self._conversions.seal(job)
                     worker_error: JobError | None = result.get("error")
+                    if status == "interrupted":
+                        # The worker reports a shutdown as an ordinary cancel.
+                        worker_error = {
+                            **(worker_error or {}),
+                            "kind": "cancelled",
+                            "message": SERVER_STOPPED,
+                        }
                     if status == "failed" and isinstance(worker_error, dict) and repair:
                         worker_error = {
                             **worker_error,
@@ -823,21 +839,25 @@ class JobManager:
                     return
                 job.exit_code = code
                 cancelled = job.id in self._cancelling
+                # A service restart signals every process at once, so a worker can
+                # die from SIGTERM before the server knows it is stopping.
+                signalled, exit_message = unexpected_exit(code)
                 self._finish(
                     job,
                     "interrupted"
                     if self._shutdown.requested.is_set()
                     else "cancelled"
                     if cancelled
+                    else "interrupted"
+                    if signalled and error is None
                     else "failed",
-                    error=(
-                        error
-                        or (
-                            "Stopped before writing a result."
-                            if cancelled or self._shutdown.requested.is_set()
-                            else f"The worker exited ({code}) without a result; "
-                            f"see GET /v1/jobs/{job.id}/log."
-                        )
+                    error=error
+                    or (
+                        SERVER_STOPPED
+                        if self._shutdown.requested.is_set()
+                        else "Stopped on request before writing a result."
+                        if cancelled
+                        else exit_message
                     ),
                 )
             finally:

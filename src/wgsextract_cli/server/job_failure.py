@@ -87,6 +87,7 @@ def advice_for(
         "worker exited (-15)" in lower
         or "sigterm" in lower
         or "server stopped" in lower
+        or "shut down or restarted" in lower
     ):
         return {"reason": "interrupted"}
     if any(
