@@ -9,7 +9,7 @@ genome or a clinical test.
 
 Supported vendors include 23andMe, AncestryDNA, FTDNA (including separate
 GRCh38 Y files), Living DNA, MyHeritage, tellmeGen, Genera, MTHFR Genetics,
-meuDNA, SelfDecode and Nucleus. `--formats all` writes the combined
+meuDNA, SelfDecode (GRCh38 only, as SelfDecode delivers it) and Nucleus. `--formats all` writes the combined
 CombinedKit v5; vendor revisions use letters, for example `ancestry_v2cd`.
 [AADR research panels](aadr.md) (`aadr_1240k`, `aadr_ho`, `aadr_1240k+ho`)
 export PLINK and EIGENSTRAT instead.
