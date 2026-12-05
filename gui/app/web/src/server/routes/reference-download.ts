@@ -10,10 +10,12 @@ type Approval = { kind: string; id: string; plan: string; mode: NetworkMode; exp
 const approvals = new WeakMap<JobServerAddress, Map<string, Approval>>();
 
 export async function reviewReferenceDownload(address: JobServerAddress, body: LooseRecord, ancestry?: { file: string; installed: boolean }) {
-    const { kind, id, approval } = body;
-    if (Object.keys(body).some((key) => !["kind", "id", "approval"].includes(key)) ||
-        (kind !== "reference" && kind !== "example" && kind !== "ancestry") || typeof id !== "string" ||
+    const { kind, id, approval, options } = body;
+    if (Object.keys(body).some((key) => !["kind", "id", "approval", "options"].includes(key)) ||
+        typeof kind !== "string" || !["reference", "example", "example-tag", "example-all", "resource", "ancestry"].includes(kind) ||
+        typeof id !== "string" ||
         !/^[a-zA-Z0-9][a-zA-Z0-9_.-]{0,127}$/.test(id) ||
+        (options !== undefined && (kind === "ancestry" || !options || typeof options !== "object" || Array.isArray(options))) ||
         (approval !== undefined && typeof approval !== "string")) {
         throw new HttpError(400, "Select a catalog reference or public example.", "usage");
     }
@@ -23,7 +25,7 @@ export async function reviewReferenceDownload(address: JobServerAddress, body: L
     const tickets = pending;
     const approved = typeof approval === "string" ? pending.get(approval) : undefined;
     if (typeof approval === "string") pending.delete(approval);
-    const selector = { kind, id };
+    const selector = { kind, id, ...(options ? { options } : {}) };
     // `ref ancestry` installs just this pinned release asset without taking a sample or custom URL.
     const filename = "wgsextract-ancestry-hgdp1kg-v1.npz";
     if (kind === "ancestry" && (id !== "hgdp1kg-v1" || !ancestry || path.basename(ancestry.file) !== filename)) {

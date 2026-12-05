@@ -8,9 +8,8 @@ import type { PostRoutes, RequestHandlerContext } from "./context.js";
 import { jsonRoute } from "./json.js";
 import { assertLocalResultRequest } from "./next-job-results.js";
 import { reviewReferenceDownload } from "./reference-download.js";
+import { referenceResourceAction } from "./reference-resource-action.js";
 import { withCurrentWorkspace } from "./workspace.js";
-
-type Operation = "ref/status" | "ref/library-list" | "ref/library-delete" | "example-genome/list";
 
 export function nextReferenceRoutes(context: RequestHandlerContext): PostRoutes {
     async function address() {
@@ -19,7 +18,6 @@ export function nextReferenceRoutes(context: RequestHandlerContext): PostRoutes 
         if (!server) throw new HttpError(503, "CLI runtime is unavailable");
         return server;
     }
-
     return {
         "/api/next/references": jsonRoute(context, async () => {
             const server = await address();
@@ -27,6 +25,7 @@ export function nextReferenceRoutes(context: RequestHandlerContext): PostRoutes 
             const library = referenceLibrary(status);
             const listing = await referenceJob(server, "ref/library-list", library.available ? { ref: library.path } : { catalog_only: true });
             return { status, listing, removalAllowed: library.available && server.referenceRemoval === true,
+                resourceRemovalAllowed: server.destructiveAllowed === true,
                 downloadsAvailable: server.guardedPublicDownload === true, folders: await referenceFolders(context, status) };
         }),
         "/api/next/references/folders/create": async (request, response) => {
@@ -43,11 +42,18 @@ export function nextReferenceRoutes(context: RequestHandlerContext): PostRoutes 
         },
         "/api/next/references/examples": jsonRoute(context, async () => {
             const server = await address();
-            return { ...await referenceJob(server, "example-genome/list"), downloadsAvailable: server.guardedPublicDownload === true };
+            const [examples, status] = await Promise.all([
+                referenceJob(server, "example-genome/list"),
+                referenceJob(server, "ref/status", { inventory_only: true }),
+            ]);
+            return { ...examples, testGenome: status.testGenome, downloadsAvailable: server.guardedPublicDownload === true,
+                resourceRemovalAllowed: server.destructiveAllowed === true };
         }),
         "/api/next/references/download": async (request, response) => {
             const route = jsonRoute(context, async (body) => {
-                if (body.kind === "ancestry") assertLocalResultRequest(request, "Batch downloads are only available on this computer.");
+                if (["ancestry", "resource", "example-tag", "example-all"].some((kind) => body.kind === kind) || body.options) {
+                    assertLocalResultRequest(request, "These downloads are only available on this computer.");
+                }
                 const server = await address();
                 if (body.kind !== "ancestry") return reviewReferenceDownload(server, body);
                 const status = await referenceJob(server, "ref/status", { inventory_only: true });
@@ -57,6 +63,14 @@ export function nextReferenceRoutes(context: RequestHandlerContext): PostRoutes 
                     throw new HttpError(409, "The CLI did not report the ancestry reference.");
                 }
                 return reviewReferenceDownload(server, body, { file: ancestry.file, installed: ancestry.installed });
+            });
+            await withCurrentWorkspace(context, () => route(request, response), request);
+        },
+        "/api/next/references/resource": async (request, response) => {
+            assertLocalResultRequest(request, "Reference operations are only available on this computer.");
+            const route = jsonRoute(context, async (body) => {
+                const server = await address();
+                return referenceResourceAction(server, body, (op, parameters) => referenceJob(server, op, parameters));
             });
             await withCurrentWorkspace(context, () => route(request, response), request);
         },
@@ -108,7 +122,7 @@ function referenceLibrary(status: LooseRecord) {
     return { path: library.path, available: library.exists && available };
 }
 
-async function referenceJob(server: JobServerAddress, operation: Operation, parameters: LooseRecord = {}): Promise<LooseRecord> {
+async function referenceJob(server: JobServerAddress, operation: string, parameters: LooseRecord = {}): Promise<LooseRecord> {
     const started = await startJob(server, server.clientJobIDs ? randomUUID() : null, operation, { ...parameters, network: "off" });
     if (started.kind === "blocked") throw new HttpError(409, started.reason);
     if (started.kind !== "accepted") throw new HttpError(503, "The CLI did not accept the reference operation.");

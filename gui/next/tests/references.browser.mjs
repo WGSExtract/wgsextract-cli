@@ -7,6 +7,170 @@ import { startPreview } from "./preview.mjs";
 
 const output = fileURLToPath(new URL("../../../out/w4/", import.meta.url));
 
+test("Datasets reviews bulk example downloads and checks the test genome offline", { timeout: 45_000 }, async (t) => {
+  const url = await startPreview(t);
+  const browser = await launchBrowser(t);
+  const page = await browser.newPage({ viewport: { width: 1000, height: 820 } });
+  await page.addInitScript(() => {
+    globalThis.__GFC_API_TOKEN__ = "test-shell";
+  });
+  await page.route("**/api/next/references/examples", (route) =>
+    route.fulfill({
+      json: {
+        testGenome: { status: "missing", path: "/fixtures/datasets/mini" },
+        downloadsAvailable: true,
+        examples: [
+          { id: "large", label: "Large example", type: "FASTQ", size: "Whole genome", files: 2, tags: ["pacbio"] },
+          { id: "tiny", label: "Tiny example", type: "VCF", size: "Small chromosome", files: 1, tags: ["vcf"] },
+        ],
+      },
+    })
+  );
+  await page.route("**/api/next/references/resource", (route) =>
+    route.fulfill({ json: { checked: { status: "missing" } } })
+  );
+  let approved = false;
+  let offered = false;
+  let stopped = false;
+  await page.route("**/api/next/jobs?*", (route) =>
+    route.fulfill({
+      json: {
+        jobs:
+          approved && !stopped
+            ? [
+                {
+                  id: "bulk-fixture",
+                  op: "example-genome/download",
+                  status: "running",
+                  lane: "download",
+                  progress: { fraction: 0.5, bytes_done: 1_000_000, bytes_total: 2_000_000, eta_s: 42 },
+                  created: "2026-01-01T00:00:00Z",
+                },
+              ]
+            : [],
+      },
+    })
+  );
+  await page.route("**/api/next/jobs/bulk-fixture/events", (route) =>
+    route.fulfill({ contentType: "text/event-stream", body: "" })
+  );
+  await page.route("**/api/next/jobs/bulk-fixture", (route) => {
+    assert.equal(route.request().method(), "DELETE");
+    stopped = true;
+    return route.fulfill({ json: { status: "cancelled" } });
+  });
+  await page.route("**/api/next/references/download", (route) => {
+    const payload = route.request().postDataJSON();
+    assert.equal(payload.kind, "example-tag");
+    assert.equal(payload.id, "pacbio");
+    assert.deepEqual(payload.options, { method: "aspera", aspera_key: "/fixtures/key", force: true });
+    offered = true;
+    if (payload.approval) {
+      approved = true;
+      return route.fulfill({ json: { job: { id: "bulk-fixture" } } });
+    }
+    return route.fulfill({
+      json: {
+        consent: {
+          mode: "low",
+          approval: "fixture-consent",
+          origins: ["fasp://fixtures.invalid"],
+          files: ["example.fastq.gz"],
+          folders: ["/fixtures/datasets"],
+          downloadBytes: 9_500_000_000,
+        },
+      },
+    });
+  });
+  await page.goto(`${url}/next/#references/examples`);
+  const testGenome = page.getByRole("region", { name: "Small test genome" });
+  await testGenome.getByRole("button", { name: "Check test genome" }).click();
+  await testGenome.getByRole("status").filter({ hasText: "Not installed." }).waitFor();
+  assert.equal(offered, false);
+  await page.getByLabel("Filter by tag").selectOption("pacbio");
+  assert.equal(await page.getByRole("row", { name: /Tiny example/ }).count(), 0);
+  await page.getByLabel("Transfer method").selectOption("aspera");
+  await page.getByLabel("Aspera private key path (optional)").fill("/fixtures/key");
+  await page.getByLabel("Replace existing files").check();
+  await page.getByRole("button", { name: /Review public examples tagged pacbio/i }).click();
+  const consent = page.getByRole("dialog", { name: "Download Public examples tagged pacbio?" });
+  await consent.getByText("fasp://fixtures.invalid", { exact: true }).waitFor();
+  assert.match(await consent.innerText(), /9\.5 GB|whole-genome/i);
+  assert.match(await consent.innerText(), /Existing copies and partial downloads/);
+  assert.equal(approved, false);
+  await consent.getByRole("button", { name: "Allow and download" }).click();
+  await consent.waitFor({ state: "hidden" });
+  assert.equal(approved, true);
+  const transfer = page.getByRole("region", { name: "Active downloads" });
+  await transfer.getByRole("progressbar").waitFor();
+  assert.match(await transfer.innerText(), /1 MB.*2 MB/);
+  await transfer.getByRole("button", { name: "Stop job…" }).click();
+  assert.equal(stopped, false);
+  await page.getByRole("dialog", { name: "Stop this download?" }).getByRole("button", { name: "Stop job" }).click();
+  await transfer.waitFor({ state: "hidden" });
+  assert.equal(stopped, true);
+  await assertMainFits(page);
+  await mkdir(output, { recursive: true });
+  await page.screenshot({ path: `${output}/datasets.png`, fullPage: true });
+});
+
+test("Reference data can verify a build and refuses removal until confirmed", { timeout: 45_000 }, async (t) => {
+  const url = await startPreview(t);
+  const browser = await launchBrowser(t);
+  const page = await browser.newPage();
+  await page.addInitScript(() => {
+    globalThis.__GFC_API_TOKEN__ = "test-shell";
+  });
+  await page.route("**/api/next/references", (route) =>
+    route.fulfill({
+      json: {
+        status: {
+          referenceLibrary: { path: "/fixtures/ref", exists: true },
+          referenceGenomeLibrary: { available: true },
+          genomes: [],
+          annotations: {},
+          managedResources: { hg38: { dbsnp: "installed" }, hg19: { dbsnp: "unindexed" } },
+          bootstrap: { installedVersion: "1.0", availableVersion: "2.0", updateAvailable: true },
+          vepCache: { versions: ["116_GRCh38"], states: { "116_GRCh38": "installed" }, path: "/fixtures/vep" },
+        },
+        listing: { genomes: [] },
+        removalAllowed: false,
+        resourceRemovalAllowed: true,
+        downloadsAvailable: true,
+      },
+    })
+  );
+  let removed = false;
+  await page.route("**/api/next/references/resource", (route) => {
+    const payload = route.request().postDataJSON();
+    assert.equal(payload.resource, "dbsnp");
+    assert.deepEqual(payload.options, { build: "hg38" });
+    if (payload.action === "verify") return route.fulfill({ json: { checked: { status: "verified" } } });
+    assert.equal(payload.confirmed, true);
+    removed = true;
+    return route.fulfill({ json: { job: { id: "remove-fixture" } } });
+  });
+  await page.goto(`${url}/next/#references`);
+  const data = page.getByRole("region", { name: "Manage reference data" });
+  await data.getByText(/Update available: 1\.0/).waitFor();
+  await data.getByText("Needs index", { exact: true }).waitFor();
+  await data.getByRole("button", { name: "116_GRCh38 · Installed" }).waitFor();
+  await data.getByRole("button", { name: "Verify dbSNP common rsIDs · GRCh38" }).click();
+  await data.getByText("Verified offline.", { exact: true }).waitFor();
+  const remove = data.getByRole("button", { name: "Remove dbSNP common rsIDs · GRCh38" });
+  await remove.click();
+  const dialog = page.getByRole("dialog", { name: "Remove dbSNP common rsIDs · GRCh38?" });
+  await dialog.getByRole("button", { name: "Keep it" }).click();
+  assert.equal(removed, false);
+  await remove.click();
+  await dialog.getByRole("button", { name: "Remove dbSNP common rsIDs · GRCh38" }).click();
+  await data.getByRole("link", { name: "View job result" }).waitFor();
+  assert.equal(removed, true);
+  await assertMainFits(page);
+  await mkdir(output, { recursive: true });
+  await page.screenshot({ path: `${output}/reference-data.png`, fullPage: true });
+});
+
 test("reference checks work on an unindexed FASTA and keep the chosen aligner", { timeout: 45_000 }, async (t) => {
   const url = await startPreview(t);
   const browser = await launchBrowser(t);

@@ -187,6 +187,7 @@ function readyAddress(line: string): JobServerAddress | undefined {
                     token,
                     clientJobIDs: "client_job_ids" in value && value.client_job_ids === true,
                     ...("reference_removal" in value && value.reference_removal === true ? { referenceRemoval: true } : {}),
+                    destructiveAllowed: "destructive_allowed" in value && value.destructive_allowed === true,
                     offlineJobRerun: "offline_job_rerun" in value && value.offline_job_rerun === true,
                     guardedJobRerun: "guarded_job_rerun" in value && value.guarded_job_rerun === true,
                     guardedPublicDownload: "guarded_public_download" in value && value.guarded_public_download === true,

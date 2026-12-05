@@ -1,4 +1,5 @@
 import { diskSize } from "../library.ts";
+import { message } from "../locale.ts";
 
 export function referenceSize(bytes: number) {
   return bytes < 100_000
@@ -17,14 +18,27 @@ export const referenceText = {
   learnReference: "Reference genomes, coordinates and liftover",
   installed: "Reference genomes on this computer",
   checks: "Checks and indexes",
-  result: "View job result",
-  contigs: (count: number) => `${count.toLocaleString()} sequences`,
-  countNs: (name: string) => `Count N bases in ${name}`,
-  aligner: (name: string) => `Aligner for ${name}`,
-  dataRoot: "Reference Data library",
-  genomeRoot: "Reference Genome library",
-  activeTransfers: "Active downloads",
-  stopFailed: "Could not stop this download. Check Jobs for its current status.",
+  get result() {
+    return message("next.references.result");
+  },
+  contigs: (count: number) => message("next.references.contigs", { count }),
+  countNs: (name: string) => message("next.references.countNs", { name }),
+  aligner: (name: string) => message("next.references.aligner", { name }),
+  get dataRoot() {
+    return message("next.references.dataRoot");
+  },
+  get genomeRoot() {
+    return message("next.references.genomeRoot");
+  },
+  get activeTransfers() {
+    return message("next.references.activeTransfers");
+  },
+  get stopTransfer() {
+    return message("next.references.stopTransfer");
+  },
+  get stopFailed() {
+    return message("next.references.stopFailed");
+  },
   offlineViewerData: "Offline viewer data",
   viewerDataIntro:
     "Local gene spans let you jump to a gene, and cytobands label regions on the chromosome. Paths below are relative to your configured reference library.",
@@ -106,7 +120,9 @@ export const referenceText = {
   createFolders: "Create reference folders",
   createdFolders: "Reference folders created. You can now review a download.",
   folderError: "Couldn’t create the reference folders. Check the workspace and refresh before trying again.",
-  chooseFolder: "Change library folders in Settings",
+  get chooseFolder() {
+    return message("next.references.chooseFolder");
+  },
   annotationsDisconnected:
     "The annotation library is unavailable. Local genomes are shown, but the rest of the catalog is unchecked and removal is unavailable. Reconnect the library and restart the app.",
   removalDisabled:
@@ -129,13 +145,20 @@ export const referenceText = {
   unknownTransferSize: "Unknown. No size request was sent to the source.",
   transferCost:
     "Your connection may charge for data. The local files and indexes can use more disk space than the download.",
-  examples: "Public example data",
+  get examples() {
+    return message("next.references.datasets");
+  },
+  get publicExamples() {
+    return message("next.references.publicExamples");
+  },
   dataType: "File type",
   examplesIntro:
     "Try a tool without adding your own genome. Examples are stored in My Genomes and are separate from your own files.",
   examplesUnavailable: "The local example catalog couldn’t be read.",
   loadingExamples: "Reading the local example catalog…",
-  examplesLink: "Browse public examples",
+  get examplesLink() {
+    return message("next.references.browseDatasets");
+  },
   backToReferences: "Back to reference data",
   exampleFiles: (count: number) => `${count} ${count === 1 ? "file" : "files"}`,
   manage: "Check reference data",
@@ -145,8 +168,7 @@ export const referenceText = {
   checkFailed: "Couldn’t start the local check. Refresh the inventory, then try again.",
   classic: "Open Classic",
   annotationNote: "Only annotation tools need these. Lineage, ancestry and DNA-test files don’t.",
-  annotationManage:
-    "Next shows what is installed. It can’t install annotation caches or remove them; use the supported tools in Classic or the CLI to install them.",
+  annotationManage: "Use the CLI to manage these additional databases.",
   status: {
     installed: "Installed",
     unindexed: "Needs index",

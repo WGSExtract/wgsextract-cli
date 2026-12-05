@@ -17,15 +17,17 @@
     ReferenceRequestError,
     removeReference,
     type CatalogGenome,
+    type DatasetInventory,
     type DownloadSelection,
-    type Example,
     type Inventory,
     type ReferenceAligner,
     type ReferenceCheck,
   } from "./api.ts";
+  import Datasets from "./Datasets.svelte";
   import NeededReferences from "./NeededReferences.svelte";
   import OfflineViewerData from "./OfflineViewerData.svelte";
   import ReferenceLocations from "./ReferenceLocations.svelte";
+  import ReferenceResources from "./ReferenceResources.svelte";
   import ReferenceTransfers from "./ReferenceTransfers.svelte";
   import {
     namedReference,
@@ -68,7 +70,7 @@
   let removalError = $state("");
   let removing = $state(false);
   let selected = $state<CatalogGenome>();
-  let exampleCatalog = $state<{ examples: Example[]; downloadsAvailable: boolean }>();
+  let exampleCatalog = $state<DatasetInventory>();
   let examplesError = $state(false);
   let reviewing = $state(false);
   let disclosure = $state<Disclosure>();
@@ -145,6 +147,17 @@
   );
   const primaryAnnotations = $derived(annotations.filter(({ id }) => id === "clinvar" || id === "gnomad"));
   const extraAnnotations = $derived(annotations.filter(({ id }) => id !== "clinvar" && id !== "gnomad"));
+  const resourceRevision = $derived(
+    store.snapshot
+      .filter(
+        (job) =>
+          job.status === "succeeded" &&
+          /^(?:ref\/(?!status$|library-list$)|vep\/|example-genome\/download$)/.test(job.op)
+      )
+      .map(({ id }) => id)
+      .sort()
+      .join(",")
+  );
   function catalogPriority(code: string) {
     if (code.toUpperCase() === requested?.toUpperCase()) return -1;
     const position = ["T2Tv20", "hs38DH", "hg38", "hg19", "hs37"].indexOf(code);
@@ -157,12 +170,16 @@
   $effect(() => {
     // Successful jobs drive a fresh local inventory, including Jobs resumes.
     void revision;
+    void resourceRevision;
     if (!demo && !examples) untrack(() => void load());
-  });
-
-  $effect(() => {
     if (examples && !demo) untrack(() => void loadExamples());
   });
+
+  function resourceChanged() {
+    void store.refresh();
+    if (examples) void loadExamples();
+    else void load();
+  }
 
   async function load() {
     if (loading) {
@@ -248,7 +265,13 @@
         void store.refresh();
       }
       if (!controller.signal.aborted) {
-        actionError = uncertain ? t.startUncertain : approval ? t.startRefused : t.reviewFailed;
+        actionError = uncertain
+          ? t.startUncertain
+          : error instanceof ReferenceRequestError && error.status < 500
+            ? error.message
+            : approval
+              ? t.startRefused
+              : t.reviewFailed;
       }
     } finally {
       reservation?.release();
@@ -435,36 +458,7 @@
       <p role="alert" class="note">{t.examplesUnavailable}</p>
       <button class="utility-button" type="button" onclick={loadExamples}>{t.refresh}</button>
     {:else if exampleCatalog}
-      {#if !exampleCatalog.downloadsAvailable}<p class="note">{t.upgrade}</p>{/if}
-      <!-- svelte-ignore a11y_no_noninteractive_tabindex (Keyboard users can scroll wide reference tables.) -->
-      <div class="sheet table-scroll" tabindex="0" role="region" aria-label={t.examples}>
-        <table class="data-table" aria-label={t.examples}>
-          <thead>
-            <tr>
-              <th scope="col">{t.exampleName}</th><th scope="col">{t.dataType}</th><th scope="col">{t.action}</th>
-            </tr>
-          </thead>
-          <tbody>
-            {#each exampleCatalog.examples as row (row.id)}
-              <tr>
-                <th scope="row">{row.label}<small>{row.size} · {t.exampleFiles(row.files)}</small></th><td>
-                  {row.type}
-                </td>
-                <td>
-                  <button
-                    class="utility-button"
-                    type="button"
-                    disabled={!exampleCatalog.downloadsAvailable || reviewing}
-                    onclick={() => review({ kind: "example", id: row.id, label: row.label })}
-                  >
-                    {t.review(row.label)}
-                  </button>
-                </td>
-              </tr>
-            {/each}
-          </tbody>
-        </table>
-      </div>
+      <Datasets catalog={exampleCatalog} busy={reviewing} {review} changed={resourceChanged} />
     {:else}<p role="status">{t.loadingExamples}</p>{/if}
   {:else if inventory}
     <ReferenceLocations
@@ -552,17 +546,17 @@
           {#each primaryAnnotations as row (row.id)}
             {@render annotationRow(row)}
           {/each}
-          <li class="sheet-row">
-            <div class="sheet-row-main">
-              <strong>{t.vep}</strong>
-              {#if inventory.status.vepCache.versions.length}<small>
-                  {inventory.status.vepCache.versions.join(" · ")}
-                </small>{/if}
-            </div>
-            <Status tone={inventory.status.vepCache.versions.length ? "ready" : "neutral"}>
-              {inventory.status.vepCache.versions.length ? t.status.installed : t.status.missing}
-            </Status>
-          </li>
+          {#if !inventory.status.managedResources}<li class="sheet-row">
+              <div class="sheet-row-main">
+                <strong>{t.vep}</strong>
+                {#if inventory.status.vepCache.versions.length}<small>
+                    {inventory.status.vepCache.versions.join(" · ")}
+                  </small>{/if}
+              </div>
+              <Status tone={inventory.status.vepCache.versions.length ? "ready" : "neutral"}>
+                {inventory.status.vepCache.versions.length ? t.status.installed : t.status.missing}
+              </Status>
+            </li>{/if}
           {#if annotationsExpanded}{#each extraAnnotations as row (row.id)}{@render annotationRow(row)}{/each}{/if}
         </ul>
         <p class="note">{t.annotationNote} {t.annotationManage}</p>
@@ -683,6 +677,9 @@
           </p>{/if}
       </details>
     {/if}
+    {#if inventory.status.referenceLibrary.exists && inventory.status.managedResources}
+      <ReferenceResources {inventory} busy={reviewing} {review} changed={resourceChanged} />
+    {/if}
     <OfflineViewerData />
     <p class="note"><a href="#references/examples">{t.examplesLink}</a> · {t.offline}</p>
   {/if}
@@ -694,6 +691,7 @@
     consent={disclosure}
     title={retry ? undefined : t.reviewTitle(item.label)}
     acceptLabel={retry ? undefined : t.startDownload}
+    note={item.note}
     busy={reviewing}
     {dismiss}
     accept={(approval: string) => void review(item, approval, retry)}
