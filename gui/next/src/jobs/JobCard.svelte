@@ -135,7 +135,7 @@
         {#if job.started}<span>{text.started(time(job.started))}</span>{/if}
       </div>
     </div>
-    <JobLog id={job.id} {api} />
+    <JobLog id={job.id} {api} {running} />
     <div class="job-row job-card-actions">
       <button type="button" class="job-button job-danger" disabled={locked || !!job.cancel_requested} onclick={stop}>
         {text.stop}

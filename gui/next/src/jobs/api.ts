@@ -2,6 +2,7 @@ import { desktopFetch, desktopJson } from "../desktop-api.ts";
 import type { RepairHint } from "../repair.ts";
 import type { Estimate } from "../tools/api.ts";
 import { readDownloadConsent, type DownloadConsent } from "./consent.ts";
+import { readLogSnapshot } from "./log.ts";
 import type { WorkingCopyUsage } from "../working-copies.ts";
 
 export type JobStatus = "queued" | "running" | "succeeded" | "failed" | "cancelled" | "interrupted";
@@ -223,7 +224,15 @@ export function createJobsApi(demo: boolean, getToken: () => string) {
       return desktopJson<Job>(await alternate(id, outdir, AbortSignal.timeout(20_000), jobId));
     },
     async log(id: string, signal: AbortSignal) {
-      return (await send(`${path(id)}/log`, "GET", signal)).text();
+      const response = await send(`${path(id)}/log${demo ? "?tail=200&max_bytes=262144" : ""}`, "GET", signal);
+      const full = response.headers.get("x-wgse-full-log");
+      const fullUrl =
+        full && full.startsWith(`/next-job-log${path(id)}/`) && /^[A-Za-z0-9_-]{43}$/.test(full.split("/").at(-1) ?? "")
+          ? full
+          : demo
+            ? `${root}${path(id)}/log?tail=0`
+            : undefined;
+      return { ...(await readLogSnapshot(response)), fullUrl };
     },
     async cancel(id: string) {
       return send(path(id), "DELETE");

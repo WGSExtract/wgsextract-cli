@@ -1,7 +1,17 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { decodeEvent, fraction, groupJobs, jobMayHaveStarted, JobRequestError, type Job } from "../src/jobs/api.ts";
+import { readLogSnapshot } from "../src/jobs/log.ts";
 import { copyInventory, copyUsageText } from "../src/working-copies.ts";
+
+test("Job output keeps the newest bounded text without splitting a Unicode character", async () => {
+  const max = 256 * 1024;
+  const suffix = "x".repeat(max - 1);
+  const snapshot = await readLogSnapshot(new Response(`old output🧬${suffix}`));
+  assert.deepEqual(snapshot, { text: suffix, truncated: true });
+  const omitted = new Response("last line\n", { headers: { "x-wgse-log-truncated": "1" } });
+  assert.deepEqual(await readLogSnapshot(omitted), { text: "last line\n", truncated: true });
+});
 
 test("#2083: working-copy names omit source folders on either desktop OS", () => {
   const copies = ["/private/archive/a.cram", "D:\\private\\archive\\b.bam"].map((source) => ({

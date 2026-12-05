@@ -423,7 +423,7 @@ test(
       return route.fulfill({ status: 202, json: job });
     });
     await page.route("**/v1/jobs?detail=1", (route) => route.fulfill({ json: { jobs: [...jobs.values()] } }));
-    await page.route(/\/v1\/jobs\/sample-\d+(\/log)?$/, async (route) => {
+    await page.route(/\/v1\/jobs\/sample-\d+(?:\/log\?.*)?$/, async (route) => {
       const path = new URL(route.request().url()).pathname;
       const id = path.split("/")[3];
       if (path.endsWith("/log")) {
@@ -495,15 +495,16 @@ test(
     await status.getByText("Failed", { exact: true }).waitFor();
     await status.getByText("Could not read the alignment.").waitFor();
     try {
-      const firstLog = page.waitForRequest((request) => request.url().endsWith("/sample-2/log"));
-      await button("View log").click();
+      const logRequest = (request) => new URL(request.url()).pathname.endsWith("/sample-2/log");
+      const firstLog = page.waitForRequest(logRequest);
+      const disclosure = strip.locator("details.job-log > summary");
+      await disclosure.click();
       await firstLog;
       await strip.getByText("Loading log…").waitFor();
-      const disclosure = strip.locator("details.job-log > summary");
       const opened = strip.locator("details.job-log[open]");
-      const aborted = page.waitForEvent("requestfailed", (request) => request.url().endsWith("/sample-2/log"));
+      const aborted = page.waitForEvent("requestfailed", logRequest);
       await disclosure.click();
-      await opened.waitFor({ state: "detached" });
+      await opened.waitFor({ state: "hidden" });
       await aborted;
       await disclosure.press("Enter");
       await opened.waitFor();

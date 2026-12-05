@@ -1,14 +1,21 @@
+import { createHmac } from "node:crypto";
 import type { IncomingMessage, ServerResponse } from "node:http";
 import { Readable } from "node:stream";
 import { pipeline } from "node:stream/promises";
 import { HttpError } from "../errors.js";
 import type { JobServer } from "../job-server.js";
 import { localJobServerURL } from "../local-job-server-url.js";
+import { tokenMatches } from "../token-comparison.js";
 import type { RequestHandlerContext } from "./context.js";
 import { assertLocalResultRequest, nextResultRoute, serveNextJobResult } from "./next-job-results.js";
 import { withCurrentWorkspace } from "./workspace.js";
 
 const snapshotRequests = new WeakMap<JobServer, Promise<void>>();
+export const nextFullLog = /^\/next-job-log\/([A-Za-z0-9-]+)\/([A-Za-z0-9_-]{43})$/;
+
+function logTicket(id: string, apiToken: string, jobToken: string) {
+    return createHmac("sha256", apiToken).update(`next-job-log:${id}:${jobToken}`).digest("base64url");
+}
 
 async function oneAtATime(server: JobServer, send: () => Promise<void>) {
     const request = (snapshotRequests.get(server) ?? Promise.resolve()).then(send);
@@ -21,10 +28,13 @@ async function oneAtATime(server: JobServer, send: () => Promise<void>) {
     }
 }
 
-async function forwardResponse(upstream: Response, response: ServerResponse) {
+async function forwardResponse(upstream: Response, response: ServerResponse, attachment?: string) {
+    const truncated = upstream.headers.get("x-wgse-log-truncated");
     response.writeHead(upstream.status, {
         "content-type": upstream.headers.get("content-type") ?? "application/json",
         "cache-control": "no-store",
+        ...(truncated !== null ? { "x-wgse-log-truncated": truncated } : {}),
+        ...(attachment && upstream.ok ? { "content-disposition": `attachment; filename="${attachment}"` } : {}),
     });
     if (upstream.body) await pipeline(Readable.from(upstream.body), response);
     else response.end();
@@ -34,15 +44,22 @@ async function forwardResponse(upstream: Response, response: ServerResponse) {
 export async function serveNextJobs(
     request: IncomingMessage, response: ServerResponse, url: URL, context: RequestHandlerContext,
 ) {
-    const path = url.pathname.slice("/api/next".length);
-    const match = /^\/jobs\/[A-Za-z0-9-]+(?:\/(events|log))?$/.exec(path);
+    const download = nextFullLog.exec(url.pathname);
+    const attachment = download ? `${download[1]}.log` : undefined;
+    const path = download ? `/jobs/${download[1]}/log` : url.pathname.slice("/api/next".length);
+    const match = /^\/jobs\/([A-Za-z0-9-]+)(?:\/(events|log))?$/.exec(path);
     const method = request.method ?? "";
-    const action = match?.[1];
+    const id = match?.[1];
+    const action = match?.[2];
     const result = nextResultRoute(path, method);
     if (context.manifest.id !== "wgs-extract" || !(
         (method === "GET" && (path === "/jobs" || match)) ||
         (method === "DELETE" && match && !action) || result
     )) throw new HttpError(404, "Not found");
+    if (download) {
+        assertLocalResultRequest(request, "Job logs can only be downloaded on this computer.");
+        if (url.search) throw new HttpError(400, "Log downloads do not accept query parameters.");
+    }
     if (result) {
         assertLocalResultRequest(request);
         if (url.search) throw new HttpError(400, "Job result routes do not accept query parameters.");
@@ -71,7 +88,15 @@ export async function serveNextJobs(
 
             const query = new URLSearchParams();
             if (path === "/jobs") query.set("detail", "1");
-            if (action === "log") query.set("tail", "200");
+            if (action === "log" && id) {
+                const ticket = logTicket(id, context.apiToken, address.token);
+                if (download && !tokenMatches(download[2], ticket)) throw new HttpError(404, "Not found");
+                query.set("tail", download ? "0" : "200");
+                if (!download) {
+                    query.set("max_bytes", "262144");
+                    response.setHeader("x-wgse-full-log", `/next-job-log/${id}/${ticket}`);
+                }
+            }
             const headers: Record<string, string> = { authorization: `Bearer ${address.token}` };
             if (result) {
                 const signal = AbortSignal.any([controller.signal, AbortSignal.timeout(15_000)]);
@@ -86,18 +111,18 @@ export async function serveNextJobs(
                 headers["last-event-id"] = after;
             }
             const send = () => {
-                const signal = action === "events" ? controller.signal
+                const signal = action === "events" || download ? controller.signal
                     : AbortSignal.any([controller.signal, AbortSignal.timeout(15_000)]);
                 return fetch(`${base}${path}?${query}`, { method, headers, signal, redirect: "error" });
             };
             if (!address.concurrentJobEvents) {
                 // A server with one socket must finish each snapshot before Stop can use it.
-                await oneAtATime(jobServer, async () => forwardResponse(await send(), response));
+                await oneAtATime(jobServer, async () => forwardResponse(await send(), response, attachment));
                 return undefined;
             }
             return send();
         }, request);
-        if (upstream) await forwardResponse(upstream, response);
+        if (upstream) await forwardResponse(upstream, response, attachment);
     } finally {
         response.off("close", abort);
     }

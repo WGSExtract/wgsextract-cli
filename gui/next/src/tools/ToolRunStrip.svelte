@@ -36,7 +36,6 @@
   let unavailable = $state(false);
   let stopping = $state(false);
   let stopError = $state("");
-  let showLog = $state(false);
   let confirm: HTMLDialogElement;
   let timer: ReturnType<typeof setTimeout>;
   const running = $derived(current?.status === "running");
@@ -176,19 +175,9 @@
     </a>
   {:else}
     <button class="ui-button" type="button" onclick={edit}>Edit inputs</button>
-    <button
-      class="ui-button"
-      type="button"
-      onclick={() => {
-        showLog = !showLog;
-      }}
-      aria-expanded={showLog}
-    >
-      {showLog ? "Hide log" : "View log"}
-    </button>
   {/if}
 </div>
-{#if showLog}<div class="log"><JobLog {id} {api} initiallyOpen /></div>{/if}
+<div class="log"><JobLog {id} {api} running={!current || active} /></div>
 <dialog class="job-dialog" aria-label="Stop this job?" bind:this={confirm}>
   <h3>Stop this job?</h3>
   <p>Stopping may leave partial output. This does not remove your input files.</p>
