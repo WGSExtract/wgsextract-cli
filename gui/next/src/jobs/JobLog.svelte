@@ -1,8 +1,11 @@
 <script lang="ts">
   import { tick } from "svelte";
+  import ArtifactActions from "../components/ArtifactActions.svelte";
+  import { desktopLocation } from "../desktop-location.ts";
   import type { JobInvocation, JobsApi } from "./api.ts";
   import JobCommand from "./JobCommand.svelte";
   import { jobsText as text } from "./text.ts";
+  const { remote } = desktopLocation();
 
   let {
     id,
@@ -111,7 +114,9 @@
       {#if shown?.text.trim()}
         <button type="button" class="job-button" onclick={copy}>{text.copyLog}</button>
       {/if}
-      {#if latest?.fullUrl && (shown?.truncated || shown?.text.trim())}
+      {#if remote() && (shown?.truncated || shown?.text.trim())}
+        <ArtifactActions name={`${id}.log`} target={`logs/${id}`} viewable={false} nativeOpen={false} reveal={false} />
+      {:else if latest?.fullUrl && (shown?.truncated || shown?.text.trim())}
         <a class="job-button" href={latest.fullUrl} download={`${id}.log`}>{text.fullLog}</a>
       {/if}
       {#if !running || logState === "error"}

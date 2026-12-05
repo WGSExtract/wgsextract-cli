@@ -1,10 +1,13 @@
 <script lang="ts">
   import { message } from "../locale.ts";
+  import { systemOpenable } from "../../../app/shared/artifact-type.ts";
   import { FolderOpen } from "@lucide/svelte";
   import StateNotice from "../components/StateNotice.svelte";
+  import ArtifactActions from "../components/ArtifactActions.svelte";
+  import { desktopLocation } from "../desktop-location.ts";
   import { exportDestination } from "../guided/export-destinations.ts";
-  import ViewerButton from "../routes/access/ViewerButton.svelte";
   import { viewerFormat, type OpenViewer } from "../routes/access/viewer.ts";
+  import ArtifactReader from "../tools/ArtifactReader.svelte";
   import { JobRequestError, type Job, type JobsApi, type SavedOutput, type SavedSource } from "./api.ts";
   import { bytes } from "./format.ts";
   import { listedFile, resultError } from "./result-details.ts";
@@ -24,6 +27,7 @@
     source?: SavedSource;
   } = $props();
   const recorded = $derived((job.result?.outputs ?? []).map(listedFile));
+  const { remote } = desktopLocation();
   let checked = $state<SavedOutput[]>();
   let folderReceipt = $state<string>();
   const files = $derived(checked ?? recorded);
@@ -40,9 +44,11 @@
   let problem = $state("");
   let actionError = $state("");
   let revealing = $state<string>();
+  let reading = $state<{ receipt: string; kind: "report" | "variants" }>();
+  let readerHeading = $state<HTMLElement>();
   const unavailable = {
     missing: "Moved or deleted",
-    denied: "Not available to reveal",
+    denied: "Not available in the allowed folders",
     changed: "Changed since this run",
     not_saved: "Not saved by this run",
   };
@@ -90,7 +96,7 @@
 <section class="job-section" aria-labelledby="result-files-heading">
   <div class="section-head">
     <h2 id="result-files-heading">{text.files}</h2>
-    {#if folderReceipt}
+    {#if folderReceipt && !remote()}
       <button
         type="button"
         class="ui-button"
@@ -118,23 +124,37 @@
                 file.size_bytes
               )}{/if}
           </span>
-          {#if openViewer && file.outputIndex !== undefined && file.state === "available" && viewerFormat(file.name)}
-            <ViewerButton
-              entry={{ source: "result", jobId: job.id, outputIndex: file.outputIndex, name: file.name }}
-              open={openViewer}
+          {#if file.state === "available" && file.receipt}
+            {@const receipt = file.receipt}
+            {@const outputIndex = file.outputIndex}
+            {@const reader =
+              job.op === "report" && file.role === "report_json"
+                ? "report"
+                : job.op === "vcf/table" && file.role === "variant_table" && /\.tsv$/i.test(file.name)
+                  ? "variants"
+                  : undefined}
+            <ArtifactActions
+              name={file.name}
+              target={`jobs/${job.id}/${receipt}`}
+              viewable={file.viewable === true}
+              nativeOpen={systemOpenable(file.name)}
+              openFirst={false}
+              reveal={!folderReceipt}
+              read={reader &&
+                (() => {
+                  reading = reading?.receipt === receipt ? undefined : { receipt, kind: reader };
+                  if (reading) requestAnimationFrame(() => readerHeading?.focus());
+                })}
+              viewer={openViewer && outputIndex !== undefined && viewerFormat(file.name)
+                ? (opener: HTMLButtonElement) =>
+                    openViewer({ source: "result", jobId: job.id, outputIndex, name: file.name }, opener)
+                : undefined}
             />
-          {/if}
-          {#if !folderReceipt && file.state === "available" && file.receipt}
-            <button
-              type="button"
-              class="job-button"
-              disabled={revealing !== undefined}
-              onclick={() => reveal(file.receipt)}
-              aria-label={`Show ${file.name} in folder`}
-            >
-              <FolderOpen size={15} aria-hidden="true" />
-              {message("next.ui.jobs.resultFiles.show-in-folder")}
-            </button>
+            {#if reading?.receipt === receipt}
+              <div class="result-reader" tabindex="-1" bind:this={readerHeading}>
+                <ArtifactReader id={job.id} kind={reading.kind} />
+              </div>
+            {/if}
           {:else if file.state && file.state !== "available"}
             <span class="job-muted">{unavailable[file.state]}</span>
           {/if}
@@ -234,6 +254,10 @@
   }
   .result-file strong {
     color: var(--c-text);
+  }
+  .result-reader {
+    flex-basis: 100%;
+    min-width: 0;
   }
   .file-explainer {
     margin-top: 10px;

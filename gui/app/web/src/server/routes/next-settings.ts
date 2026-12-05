@@ -6,6 +6,7 @@ import { loadBundleState } from "../bundle-state.js";
 import { bootstrapConfigFiles } from "../config-bootstrap.js";
 import { initialConfigFilePaths, loadConfigAtPath, saveConfigAtPath } from "../config-store.js";
 import { HttpError } from "../errors.js";
+import { isLocalDesktopRequest, requireLocalDesktopRequest } from "../request-guard.js";
 import { findConfigEditorControl } from "../manifest-lookup.js";
 import { readNetworkSettings } from "../network-settings.js";
 import { changeAllowedRoots, readAllowedRoots } from "../next-allowed-roots.js";
@@ -145,14 +146,17 @@ export function nextSettingsRoutes(context: RequestHandlerContext): PostRoutes {
                 setupRevision: context.setupRevision ?? 0,
                 appVersion: context.appVersion,
                 hostName: hostname(),
+                remote: !isLocalDesktopRequest(request),
                 ui: await savedAppUI(),
                 colorTheme: state.colorTheme,
                 dismissedJobIDs: state.dismissedJobIDs,
                 network: await readNetworkSettings(),
             };
         })),
-        "/api/next/settings/save": withSettingsReady(jsonRoute(context, async (body) => {
+        "/api/next/settings/save": withSettingsReady(jsonRoute(context, async (body, request) => {
             const values = requestObject(body.values, "values");
+            if (["output_directory", "mygenomes_library", "reference_library", "reference_genome_library"]
+                .some((key) => Object.hasOwn(values, key))) requireLocalDesktopRequest(request);
             const { path, target, check } = await checkedTarget(body);
             const nextControl = controlFor(path);
             const expected = body.expected === undefined ? undefined : requestObject(body.expected, "expected");

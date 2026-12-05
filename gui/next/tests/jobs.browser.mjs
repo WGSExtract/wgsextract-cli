@@ -14,6 +14,104 @@ async function openBrowser(t) {
   return { page, url };
 }
 
+test(
+  "#2009: remote files open in the browser or download while local folder actions remain",
+  { timeout: 45_000 },
+  async (t) => {
+    const { page, url } = await openBrowser(t);
+    const context = page.context();
+    let remote = true;
+    const report = "qc-report.html";
+    const archive = "qc-bundle.zip";
+    const reportId = "a".repeat(43);
+    const archiveId = "b".repeat(43);
+    const job = {
+      id: "saved-qc",
+      op: "fastq/fastqc",
+      status: "succeeded",
+      created: "2026-12-04",
+      result: { outputs: [{ path: `/allowed/${report}` }, { path: `/allowed/${archive}` }] },
+    };
+    await page.addInitScript(() => {
+      globalThis.__GFC_API_TOKEN__ = "fixture-shell";
+    });
+    await page.route("**/api/next/settings", (route) =>
+      route.fulfill({ json: { remote, network: { consent: "deferred" } } })
+    );
+    await page.route("**/v1/library?include_unlisted=1", (route) =>
+      route.fulfill({ json: { people: [], unassigned: [] } })
+    );
+    await page.route("**/api/next/library", (route) =>
+      route.fulfill({
+        json: {
+          people: [],
+          unassigned: [{ id: "c".repeat(64), name: "example.vcf.gz", kind: "VCF", size_bytes: 100, status: "ready" }],
+        },
+      })
+    );
+    await page.route("**/api/next/jobs?*", (route) => route.fulfill({ json: { jobs: [job] } }));
+    await page.route("**/api/next/jobs/saved-qc?connect=1", (route) => route.fulfill({ json: job }));
+    await page.route("**/api/next/jobs/saved-qc/outputs", (route) =>
+      route.fulfill({
+        json: {
+          folderReceipt: reportId,
+          files: [
+            { name: report, receipt: reportId, state: "available", viewable: true, size_bytes: 110 },
+            { name: archive, receipt: archiveId, state: "available", viewable: false, size_bytes: 420 },
+          ],
+        },
+      })
+    );
+    await context.route("**/api/next/files/jobs/saved-qc/**", (route) => {
+      if (route.request().method() === "POST") {
+        assert.equal(route.request().headers()["x-gfc-token"], "fixture-shell");
+        return route.fulfill({ json: { ok: true } });
+      }
+      if (route.request().url().endsWith("/view")) {
+        return route.fulfill({
+          contentType: "text/html",
+          headers: { "content-security-policy": "sandbox; default-src 'none'" },
+          body: '<h1>QC report contents</h1><script>document.body.dataset.reportScript = "ran"</script>',
+        });
+      }
+      return route.fulfill({
+        contentType: "application/octet-stream",
+        headers: { "content-disposition": `attachment; filename="${archive}"` },
+        body: "archive fixture",
+      });
+    });
+    const region = page.getByRole("region", { name: "Files made" });
+    const nativeFolder = region.getByRole("button", { name: "Show in folder", exact: true });
+    const shots = fileURLToPath(new URL("../../../out/remote-artifacts/", import.meta.url));
+    await mkdir(shots, { recursive: true });
+    await page.goto(`${url}/next/#jobs/saved-qc`);
+    const view = region.getByRole("button", { name: `View: ${report}` });
+    await view.waitFor();
+    assert.equal(await nativeFolder.count(), 0);
+    assert.equal(await region.getByRole("button", { name: /^Open:/ }).count(), 0);
+    await page.getByText("Connected to the app", { exact: true }).waitFor();
+    await page.screenshot({ path: `${shots}remote-job-result.png`, fullPage: true });
+    const popup = page.waitForEvent("popup");
+    await view.click();
+    const tab = await popup;
+    await tab.getByRole("heading", { name: "QC report contents" }).waitFor();
+    assert.equal(await tab.locator("body").getAttribute("data-report-script"), null);
+    await tab.close();
+    const download = page.waitForEvent("download");
+    await region.getByRole("button", { name: `Download: ${archive}` }).click();
+    assert.equal((await download).suggestedFilename(), archive);
+    await page.goto(`${url}/next/#library`);
+    await page.getByRole("button", { name: "Download: example.vcf.gz" }).waitFor();
+    assert.equal(await page.getByRole("button", { name: /^Open:/ }).count(), 0);
+    remote = false;
+    await page.goto(`${url}/next/#jobs/saved-qc`);
+    await page.reload();
+    await nativeFolder.waitFor();
+    await assertMainFits(page);
+    await page.screenshot({ path: `${shots}local-job-result.png`, fullPage: true });
+  }
+);
+
 test("#2009: a reference-blocked job links to recovery without claiming a result", { timeout: 45_000 }, async (t) => {
   const { page, url } = await openBrowser(t);
   page.setDefaultTimeout(10_000);
@@ -769,6 +867,7 @@ test(
             outputIndex,
             receipt: `file-${outputIndex}`,
             state: "available",
+            viewable: true,
           })),
         },
       })
@@ -816,8 +915,12 @@ test(
       await result.getByRole("link", { name: "Ancestry & relatives" }).getAttribute("href"),
       "#learn/ancestry/relatives"
     );
-    await page.getByRole("button", { name: "Show relate.html in folder" }).waitFor();
-    await page.getByRole("button", { name: "Show relate.pairs.tsv in folder" }).waitFor();
+    for (const name of ["relate.html", "relate.pairs.tsv"]) {
+      const file = page.getByRole("listitem").filter({ hasText: name });
+      await file.getByRole("button", { name: `View: ${name}`, exact: true }).waitFor();
+      await file.getByLabel(`Actions for ${name}`, { exact: true }).click();
+      await file.getByRole("button", { name: "Show in folder", exact: true }).waitFor();
+    }
 
     const snapshots = fileURLToPath(new URL("../../../out/relatedness-results/", import.meta.url));
     if (page.context().browser().browserType().name() === "chromium") await mkdir(snapshots, { recursive: true });

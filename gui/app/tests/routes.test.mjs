@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import { EventEmitter, once } from "node:events";
-import { cp, mkdir, mkdtemp, readFile, realpath, rename, rm, symlink, unlink, utimes, writeFile } from "node:fs/promises";
+import { cp, mkdir, mkdtemp, readFile, realpath, rename, rm, symlink, truncate, unlink, utimes, writeFile } from "node:fs/promises";
 import { createServer, request as httpRequest } from "node:http";
 import { connect } from "node:net";
 import { homedir, tmpdir } from "node:os";
@@ -13,7 +13,7 @@ import { dataEnvironment } from "./workspace-fixture.mjs";
 const { createRequestHandler } = await import("../dist/web/src/server/routes.js");
 const { loadLocalizedBundle } = await import("../dist/web/src/server/bundle-loader.js");
 const { streamNDJSON } = await import("../dist/web/src/server/ndjson.js");
-const { takeApiToken } = await import("../dist/web/src/server/request-guard.js");
+const { isLocalDesktopRequest, takeApiToken } = await import("../dist/web/src/server/request-guard.js");
 const { recordWorkspaceMove } = await import("../dist/web/src/server/users-workspace.js");
 const { appSettingsPath } = await import("../dist/web/src/server/workspace-location.js");
 const { systemNetworkCost } = await import("../dist/web/src/server/network-cost/detector.js");
@@ -421,6 +421,143 @@ test("#2009: Relatedness reads only unchanged, allowed TSVs from a successful jo
   await writeFile(file, pairs.replace("0.5", "0.2"));
   await utimes(file, new Date("2026-12-06"), new Date("2026-12-06"));
   assert.deepEqual(await (await apiFetch(baseURL, endpoint)).json(), {});
+});
+
+test("#2009: browser file actions only serve current opaque receipts, with ranges and isolated HTML", async (t) => {
+  const outputs = [];
+  const library = [];
+  let allowed = [];
+  const report = "<!doctype html><h1>QC report</h1><script>window.fixtureRan = true;</script>";
+  const upstream = createServer((request, response) => {
+    if (request.headers.authorization !== `Bearer ${apiToken}`) return response.writeHead(401).end();
+    const url = new URL(request.url, "http://localhost");
+    const job = /^\/v1\/jobs\/(qc|other)$/.exec(url.pathname)?.[1];
+    if (url.pathname === "/v1/jobs/qc/log" && url.search === "?raw=1") {
+      response.writeHead(206, {
+        "content-type": "application/octet-stream", "accept-ranges": "bytes",
+        "content-range": "bytes 1-2/6", "content-length": 2,
+      });
+      return response.end(request.method === "HEAD" ? undefined : "og");
+    }
+    const data = url.pathname === "/v1" ? { allowed_paths: allowed }
+      : url.pathname === "/v1/library" ? {
+        people: [], unassigned: library.map((file) => url.search ? file : { id: file.id, name: file.name }),
+        unlisted: [{ name: "not listed" }],
+      } : job ? { id: job, status: "succeeded", result: { outputs } } : undefined;
+    return response.writeHead(data ? 200 : 404, { "content-type": "application/json" }).end(JSON.stringify(data ?? {}));
+  });
+  await new Promise((resolve) => upstream.listen(0, "127.0.0.1", resolve));
+  t.after(() => {
+    upstream.closeAllConnections();
+    return new Promise((resolve) => upstream.close(resolve));
+  });
+  const address = { url: `http://127.0.0.1:${upstream.address().port}/v1`, token: apiToken, concurrentJobEvents: true };
+  const { baseURL, tempRoot } = await withTestServer(t, {
+    manifest: { ...testManifest(), id: "wgs-extract" },
+    hostnames: ["review.test"],
+    jobServer: { activeAddress: () => address, address: async () => address },
+  });
+  const root = path.join(await realpath(tempRoot), "allowed");
+  const html = path.join(root, "QC.html");
+  const large = path.join(root, "résumé.zip");
+  const outside = path.join(path.dirname(root), "private.txt");
+  const linked = path.join(root, "external.txt");
+  await mkdir(root);
+  await writeFile(html, report);
+  await writeFile(large, "bytes from the archive");
+  await truncate(large, 2 ** 31);
+  await writeFile(outside, "private");
+  if (process.platform !== "win32") await symlink(outside, linked);
+  allowed = [root];
+  outputs.push({ path: html }, { path: large }, { path: outside }, { path: linked }, { path: root });
+  const entry = { id: createHash("sha256").update(large).digest("hex"), name: path.basename(large), location: large };
+  library.push(entry);
+  const receiptRoute = "/api/next/jobs/qc/outputs";
+  const receipt = await (await apiFetch(baseURL, receiptRoute)).json();
+  const [view, download, denied, link, directory] = receipt.files.map(({ receipt }) => `/api/next/files/jobs/qc/${receipt}`);
+  assert.equal(receipt.files[0].viewable, true);
+  assert.equal(receipt.files[1].viewable, false);
+  const remoteHeaders = { host: `review.test:${new URL(baseURL).port}` };
+  const rawRequest = (target, options = {}) => new Promise((resolve, reject) => {
+    const req = httpRequest(baseURL, {
+      path: target, method: options.method, headers: { "x-gfc-token": apiToken, ...options.headers },
+    }, async (response) => {
+      try {
+        const parts = [];
+        for await (const chunk of response) parts.push(chunk);
+        resolve({ status: response.statusCode, body: Buffer.concat(parts).toString("utf8") });
+      } catch (error) {
+        reject(error);
+      }
+    });
+    req.on("error", reject);
+    req.end();
+  });
+  const remote = await rawRequest(receiptRoute, { headers: remoteHeaders });
+  assert.equal(remote.status, 200);
+  assert.equal(JSON.parse(remote.body).folderReceipt, undefined);
+  assert.equal((await rawRequest(`${view}/reveal`, { method: "POST", headers: {
+    ...remoteHeaders, "content-type": "application/json",
+  } })).status, 403);
+  const preview = await apiFetch(baseURL, `${view}/view`);
+  assert.equal(preview.status, 200);
+  assert.match(preview.headers.get("content-type"), /^text\/html\b/);
+  assert.match(preview.headers.get("content-security-policy"), /^sandbox; default-src 'none'/);
+  assert.equal(preview.headers.get("x-content-type-options"), "nosniff");
+  assert.equal(await preview.text(), report);
+  assert.equal((await apiFetch(baseURL, `${download}/view`)).status, 415);
+  const url = `${download}/download`;
+  const prepare = await apiFetch(baseURL, url, { method: "POST", headers: { "content-type": "application/json" } });
+  assert.equal(prepare.status, 200);
+  const grant = prepare.headers.get("set-cookie");
+  assert.ok(grant.includes(`Path=${url};`) && grant.includes("HttpOnly") && grant.includes("SameSite=Strict"));
+  assert.equal((await fetch(`${baseURL}${url}`)).status, 401);
+  const headers = { cookie: grant.split(";")[0], range: "bytes=1-4" };
+  const partial = await fetch(`${baseURL}${url}`, { headers });
+  assert.equal(partial.status, 206);
+  assert.equal(partial.headers.get("content-range"), "bytes 1-4/2147483648");
+  assert.match(partial.headers.get("content-disposition"), /^attachment;.*filename\*=UTF-8''r%C3%A9sum%C3%A9\.zip$/);
+  assert.equal(await partial.text(), "ytes");
+  assert.equal((await fetch(`${baseURL}${view}/view`, { headers })).status, 401);
+  assert.equal((await fetch(`${baseURL}${url}`, { headers: { ...headers, "x-gfc-token": "wrong" } })).status, 401);
+  assert.equal((await apiFetch(baseURL, url, { headers: { range: "bytes=-0" } })).status, 416);
+  for (const suffix of [
+    `/jobs/other/${receipt.files[0].receipt}/view`, `/jobs/qc/${"A".repeat(43)}/view`,
+    "/jobs/qc/%2e%2e%2fprivate.txt/view", "/jobs/qc/%2Fetc%2Fpasswd/download",
+    `/jobs/qc/extra/%2e%2e/${receipt.files[0].receipt}/view`,
+    `/library/${"f".repeat(64)}/download`,
+  ]) {
+    // Send the raw target so the test also exercises server-side URL normalization.
+    const { status } = await rawRequest(`/api/next/files${suffix}`);
+    assert.equal(status, 404);
+  }
+  assert.equal((await apiFetch(baseURL, `${denied}/download`)).status, 403);
+  assert.equal((await apiFetch(baseURL, `${directory}/download`)).status, 403);
+  if (process.platform !== "win32") assert.equal((await apiFetch(baseURL, `${link}/download`)).status, 403);
+  const listed = await rawRequest("/api/next/library", { headers: remoteHeaders });
+  assert.equal(listed.status, 200);
+  assert.deepEqual(JSON.parse(listed.body), { people: [], unassigned: [{ id: entry.id, name: entry.name }] });
+  const lib = await apiFetch(baseURL, `/api/next/files/library/${entry.id}/download`, { headers: { range: "bytes=0-4" } });
+  assert.equal(await lib.text(), "bytes");
+  const log = await apiFetch(baseURL, "/api/next/files/logs/qc/download", { headers: { range: "bytes=1-2" } });
+  assert.equal(log.status, 206);
+  assert.equal(await log.text(), "og");
+  allowed = [];
+  assert.equal((await fetch(`${baseURL}${url}`, { headers })).status, 403);
+});
+
+test("#2009: native file actions distinguish the actual peer, not forwarded or client hints", () => {
+  function local(remoteAddress, localAddress = "127.0.0.1", host = "localhost:8788") {
+    return isLocalDesktopRequest({
+      socket: { remoteAddress, localAddress, localPort: 8788 },
+      headers: { host, "x-forwarded-for": "127.0.0.1", "x-wgse-remote": "false" },
+    });
+  }
+  assert.equal(local("127.0.0.1"), true);
+  assert.equal(local("::ffff:127.0.0.1", "::ffff:127.0.0.1"), true);
+  assert.equal(local("::1", "::1", "[::1]:8788"), true);
+  assert.equal(local("192.0.2.2"), false);
+  assert.equal(local("127.0.0.1", "127.0.0.1", "review.test:8788"), false);
 });
 
 test("#1993: Classic is the default and opting into Next serves the real template without changing consent", async (t) => {

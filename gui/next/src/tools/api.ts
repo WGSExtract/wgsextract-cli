@@ -175,8 +175,22 @@ export const browsePicker = (location: Location | undefined, signal: AbortSignal
   );
 };
 
-export const readArtifact = <T>(id: string, kind: "report" | "variants", query: URLSearchParams, signal: AbortSignal) =>
-  request<T>(`jobs/${encodeURIComponent(id)}/${kind}?${query}`, signal);
+export async function readArtifact<T>(
+  id: string,
+  kind: "report" | "variants",
+  query: URLSearchParams,
+  signal: AbortSignal,
+  remote: boolean
+) {
+  const path = `jobs/${encodeURIComponent(id)}/${kind}?${query}`;
+  if (!remote) return request<T>(path, signal);
+  const response = await desktopFetch(`/api/next/${path}`, { signal });
+  if (!response.ok) {
+    await response.body?.cancel();
+    throw new ApiError(response.status, "artifact_unavailable", "Could not read the saved artifact.");
+  }
+  return desktopJson<T>(response);
+}
 
 export function newJobId(): string {
   const bytes = crypto.getRandomValues(new Uint8Array(16));

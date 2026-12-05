@@ -221,9 +221,9 @@ export class ViewerFiles {
 }
 
 /** The whole-file fallback limit bounds response bodies, so a bodyless HEAD can report any size. */
-export function byteRange(header: string | undefined, size: number, bodyless = false) {
+export function byteRange(header: string | undefined, size: number, bodyless = false, maximumImplicitBytes = maximumReadBytes) {
     if (!header) {
-        return bodyless || size <= maximumReadBytes ? { start: 0, end: size - 1, partial: false } : undefined;
+        return bodyless || size <= maximumImplicitBytes ? { start: 0, end: size - 1, partial: false } : undefined;
     }
     const match = /^bytes=(\d*)-(\d*)$/.exec(header);
     if (!match || (!match[1] && !match[2]) || size === 0) {
@@ -239,6 +239,6 @@ export function byteRange(header: string | undefined, size: number, bodyless = f
     // BAI bins at high-depth loci can exceed the fallback limit. Explicit
     // bounds are streamed with backpressure, never buffered as a whole.
     const explicitBounds = first !== undefined && last !== undefined;
-    return start >= 0 && start <= end && start < size && (explicitBounds || end - start + 1 <= maximumReadBytes)
+    return start >= 0 && start <= end && start < size && (explicitBounds || end - start + 1 <= maximumImplicitBytes)
         ? { start, end, partial: true } : undefined;
 }

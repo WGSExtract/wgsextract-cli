@@ -3,12 +3,14 @@
   import { onMount, tick } from "svelte";
   import { SvelteURLSearchParams } from "svelte/reactivity";
   import { ArrowRight, Search } from "@lucide/svelte";
+  import { desktopLocation } from "../desktop-location.ts";
   import { ApiError, readArtifact } from "./api.ts";
   import { formatValue, humanKey } from "./result-values.ts";
 
   type Variants = { rows: Record<string, unknown>[]; next_cursor?: string | null; disclaimer?: unknown };
   type Report = Record<string, unknown> & { sections?: Record<string, { status?: unknown; summary?: unknown }> };
   let { id, kind }: { id: string; kind: "report" | "variants" } = $props();
+  const { remote } = desktopLocation();
   let variants = $state<Variants>();
   let report = $state<Report>();
   let section = $state<Report>();
@@ -38,9 +40,9 @@
     loading = true;
     error = "";
     try {
-      if (kind === "variants") variants = await readArtifact<Variants>(id, kind, query, scope.signal);
-      else if (query.size) section = await readArtifact<Report>(id, kind, query, scope.signal);
-      else report = await readArtifact<Report>(id, kind, query, scope.signal);
+      if (kind === "variants") variants = await readArtifact<Variants>(id, kind, query, scope.signal, remote());
+      else if (query.size) section = await readArtifact<Report>(id, kind, query, scope.signal, remote());
+      else report = await readArtifact<Report>(id, kind, query, scope.signal, remote());
     } catch (e) {
       if (!scope.signal.aborted) error = e instanceof ApiError ? e.message : "Could not read the saved artifact.";
     } finally {

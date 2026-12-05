@@ -1,0 +1,64 @@
+import { createHash } from "node:crypto";
+import type { BigIntStats } from "node:fs";
+import { constants } from "node:fs";
+import { open, realpath } from "node:fs/promises";
+import type { IncomingMessage, ServerResponse } from "node:http";
+import path from "node:path";
+import { pipeline } from "node:stream/promises";
+import { HttpError } from "./errors.js";
+import { byteRange } from "./viewer-files.js";
+
+export const artifactPolicy = [
+    "sandbox", "default-src 'none'", "script-src 'none'", "style-src 'unsafe-inline'", "img-src data:", "font-src data:",
+    "base-uri 'none'", "form-action 'none'", "frame-ancestors 'none'",
+].join("; ");
+
+export function artifactDisposition(action: "inline" | "attachment", name: string) {
+    const safe = Array.from(name.replace(/[\p{C}\\/:*?"<>|]/gu, "_")).slice(-150).join("");
+    const ascii = safe.replace(/[^ -~]/g, "_");
+    return `${action}; filename="${ascii}"; filename*=UTF-8''${encodeURIComponent(safe).replace(/['()*]/g,
+        (character) => `%${character.charCodeAt(0).toString(16).toUpperCase()}`)}`;
+}
+
+export async function streamArtifact(request: IncomingMessage, response: ServerResponse,
+    file: string, identity: BigIntStats, contentType: string, view: boolean, name: string,
+) {
+    const handle = await open(file, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK).catch(() => {
+        throw new HttpError(409, "The file is no longer available. Refresh and try again.");
+    });
+    try {
+        const info = await handle.stat({ bigint: true });
+        if (!info.isFile() || info.dev !== identity.dev || info.ino !== identity.ino || info.size !== identity.size ||
+            info.mtimeNs !== identity.mtimeNs || info.ctimeNs !== identity.ctimeNs || await realpath(file).catch(() => "") !== file) {
+            throw new HttpError(409, "The file changed. Refresh and try again.");
+        }
+        const size = Number(info.size);
+        if (!Number.isSafeInteger(size)) throw new HttpError(413, "This file is too large to serve.");
+        const etag = `"${createHash("sha256")
+            .update(`${info.dev}:${info.ino}:${info.size}:${info.mtimeNs}:${info.ctimeNs}`).digest("base64url")}"`;
+        const range = byteRange(
+            request.headers["if-range"] && request.headers["if-range"] !== etag ? undefined : request.headers.range,
+            size, request.method === "HEAD", Infinity,
+        );
+        response.setHeader("accept-ranges", "bytes");
+        response.setHeader("cache-control", "no-store");
+        response.setHeader("etag", etag);
+        if (!range) {
+            response.writeHead(416, { "content-range": `bytes */${size}` }).end();
+            return;
+        }
+        const { start, end, partial } = range;
+        const length = Math.max(0, end - start + 1);
+        if (/^(text\/html|image\/svg\+xml)/.test(contentType)) response.setHeader("content-security-policy", artifactPolicy);
+        response.writeHead(partial ? 206 : 200, {
+            "content-type": contentType,
+            "content-disposition": artifactDisposition(view ? "inline" : "attachment", name || path.basename(file)),
+            "content-length": length,
+            ...(partial ? { "content-range": `bytes ${start}-${end}/${size}` } : {}),
+        });
+        if (request.method === "HEAD" || !length) response.end();
+        else await pipeline(handle.createReadStream({ start, end, autoClose: false }), response);
+    } finally {
+        await handle.close();
+    }
+}

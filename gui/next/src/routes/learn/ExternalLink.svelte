@@ -1,9 +1,11 @@
 <script lang="ts">
   import type { Snippet } from "svelte";
+  import { desktopLocation } from "../../desktop-location.ts";
   import { desktopToken } from "../../settings/api.ts";
   import { text } from "./text.ts";
 
   let { href, children }: { href: string; children: Snippet } = $props();
+  const { remote } = desktopLocation();
   let failure = $state<"blocked" | "open" | "preview" | undefined>();
   let pending = $state(false);
   async function open(event: MouseEvent) {
@@ -15,15 +17,29 @@
     }
     failure = undefined;
     pending = true;
+    const tab = remote() ? window.open("about:blank", "_blank") : null;
+    if (remote() && !tab) {
+      pending = false;
+      failure = "open";
+      return;
+    }
+    if (tab) tab.opener = null;
     try {
-      const response = await fetch("/api/docs/open", {
+      const response = await fetch(tab ? "/api/next/docs/link" : "/api/docs/open", {
         method: "POST",
         redirect: "error",
         headers: { "content-type": "application/json", "x-gfc-token": token },
         body: JSON.stringify({ url: href }),
       });
-      if (!response.ok) failure = response.status === 403 ? "blocked" : "open";
+      if (!response.ok) {
+        tab?.close();
+        failure = response.status === 403 ? "blocked" : "open";
+      } else if (tab) {
+        const target = (await response.json()) as { href: string };
+        tab.location.replace(target.href);
+      }
     } catch {
+      tab?.close();
       failure = "open";
     } finally {
       pending = false;

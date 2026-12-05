@@ -46,12 +46,16 @@ export async function openResultPath(filePath: string, reveal: boolean, paths: R
         }
         throw error;
     }
-    await launchResultPath(reveal ? revealCommand(absolutePath) : [systemOpener(), [absolutePath]], runProcess, cwd, filePath);
+    await launchCheckedResultPath(absolutePath, reveal, runProcess, cwd);
 }
 
 /** Callers must authorize and check the file before invoking the platform file manager. */
 export function revealResultPath(filePath: string, runProcess: RunProcess, cwd: string) {
-    return launchResultPath(revealCommand(filePath), runProcess, cwd, filePath);
+    return launchCheckedResultPath(filePath, true, runProcess, cwd);
+}
+
+export function launchCheckedResultPath(filePath: string, reveal: boolean, runProcess: RunProcess, cwd: string) {
+    return launchResultPath(reveal ? revealCommand(filePath) : [systemOpener(), [filePath]], runProcess, cwd, filePath);
 }
 
 async function launchResultPath([opener, args]: [string, string[]], runProcess: RunProcess, cwd: string, filePath: string) {

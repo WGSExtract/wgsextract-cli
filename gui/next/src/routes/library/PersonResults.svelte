@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { desktopLocation } from "../../desktop-location.ts";
   import { message } from "../../locale.ts";
   import { ChevronRight, FolderOpen } from "@lucide/svelte";
   import { SvelteMap } from "svelte/reactivity";
@@ -19,6 +20,7 @@
   import { parentPath } from "./read-pairs.ts";
   import { lineageEvidence } from "./model.ts";
 
+  const { remote } = desktopLocation();
   let {
     person,
     outputs,
@@ -176,7 +178,7 @@
 <section class="person-section">
   <div class="person-section-head">
     <h2>{text.madeFrom}</h2>
-    {#if api && sharedFolder?.id}
+    {#if !remote() && api && sharedFolder?.id}
       <button
         type="button"
         class="ui-button"

@@ -78,6 +78,9 @@ export const text = {
   get local() {
     return message("next.shell.local");
   },
+  get remote() {
+    return message("next.shell.remote");
+  },
   get connected() {
     return message("next.shell.connected");
   },

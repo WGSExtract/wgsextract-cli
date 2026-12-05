@@ -69,27 +69,32 @@
           })}
           <li class="utility-spread">
             <code>{label}</code>
-            <button
-              type="button"
-              class="utility-button"
-              disabled={busy || disabled || !!pending}
-              aria-label={t.removeRootLabel(label)}
-              onclick={() => {
-                error = "";
-                pending = { action: "remove", folder };
-              }}
-            >
-              {t.removeRoot}
-            </button>
+            {#if !settings.remote}<button
+                type="button"
+                class="utility-button"
+                disabled={busy || disabled || !!pending}
+                aria-label={t.removeRootLabel(label)}
+                onclick={() => {
+                  error = "";
+                  pending = { action: "remove", folder };
+                }}
+              >
+                {t.removeRoot}
+              </button>{/if}
           </li>
         {/each}
       </ul>
     {:else}
       <p class="roots-empty">{t.noRoots}</p>
     {/if}
-    <button class="utility-button" type="button" disabled={busy || disabled || !!pending} onclick={pick}>
-      {t.addRoot}
-    </button>
+    {#if !settings.remote}<button
+        class="utility-button"
+        type="button"
+        disabled={busy || disabled || !!pending}
+        onclick={pick}
+      >
+        {t.addRoot}
+      </button>{/if}
     {#if pending}
       <div class="workspace-confirm" role="group" aria-labelledby="root-confirm-title">
         <strong id="root-confirm-title">{pending.action === "add" ? t.allowRoot : t.removeRootConfirm}</strong>

@@ -1,6 +1,8 @@
 <script lang="ts">
+  import { desktopLocation } from "../desktop-location.ts";
   import { desktop, type Mode, type Network } from "./api.ts";
   import { settingsText as t } from "./strings.ts";
+  const { remote } = desktopLocation();
   let {
     network,
     changed,
@@ -83,10 +85,10 @@
       <div class="network-summary">
         <p><strong>{t.offline}</strong> {t.publicDownloads}</p>
         <p>{t.sampleOptIn}</p>
-        <div class="utility-field">
-          <span>{t.remoteViewer}<small>{t.remoteViewerHelp}</small></span>
-          <a class="ui-button" data-size="small" href="/viewer?from=next">{t.openViewer}</a>
-        </div>
+        {#if !remote()}<div class="utility-field">
+            <span>{t.remoteViewer}<small>{t.remoteViewerHelp}</small></span>
+            <a class="ui-button" data-size="small" href="/viewer?from=next">{t.openViewer}</a>
+          </div>{/if}
       </div>
     {/if}
     {#if error}<p role="alert">{t.networkError}</p>{/if}

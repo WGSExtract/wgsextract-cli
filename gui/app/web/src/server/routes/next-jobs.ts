@@ -5,9 +5,11 @@ import { pipeline } from "node:stream/promises";
 import { HttpError } from "../errors.js";
 import type { JobServer } from "../job-server.js";
 import { localJobServerURL } from "../local-job-server-url.js";
+import { isLocalDesktopRequest } from "../request-guard.js";
 import { tokenMatches } from "../token-comparison.js";
 import type { RequestHandlerContext } from "./context.js";
-import { assertLocalResultRequest, isLocalResultRequest, nextResultRoute, serveNextJobResult } from "./next-job-results.js";
+import { assertLocalResultRequest, nextResultRoute, serveNextJobResult } from "./next-job-results.js";
+import { savedArtifact } from "./tool-bridge.js";
 import { withCurrentWorkspace } from "./workspace.js";
 
 const snapshotRequests = new WeakMap<JobServer, Promise<void>>();
@@ -52,14 +54,17 @@ export async function serveNextJobs(
     const id = match?.[1];
     const action = match?.[2];
     const result = nextResultRoute(path, method);
+    const reader = /^\/jobs\/[A-Za-z0-9-]+\/(?:report|variants)$/.test(path) && method === "GET";
+    const local = isLocalDesktopRequest(request);
     if (context.manifest.id !== "wgs-extract" || !(
         (method === "GET" && (path === "/jobs" || match)) ||
-        (method === "DELETE" && match && !action) || result
+        (method === "DELETE" && match && !action) || result || reader
     )) throw new HttpError(404, "Not found");
-    if (action === "log") assertLocalResultRequest(request, "Job logs can only be read on this computer.");
+    if (download) assertLocalResultRequest(request);
     if (download && url.search) throw new HttpError(400, "Log downloads do not accept query parameters.");
+    if (!download && request.url?.split("?", 1)[0] !== url.pathname) throw new HttpError(404, "Not found");
     if (result || action === "coverage") {
-        assertLocalResultRequest(request);
+        if (!result || result.receipt || !["outputs", "relatedness"].includes(result.action)) assertLocalResultRequest(request);
         if (url.search) throw new HttpError(400, "Job result routes do not accept query parameters.");
     }
     if (request.headers["transfer-encoding"] ||
@@ -90,22 +95,32 @@ export async function serveNextJobs(
                 const ticket = logTicket(id, context.apiToken, address.token);
                 if (download && !tokenMatches(download[2], ticket)) throw new HttpError(404, "Not found");
                 query.set("tail", download ? "0" : "200");
-                if (!download) {
+                if (!download && local) {
                     query.set("max_bytes", "262144");
                     response.setHeader("x-wgse-full-log", `/next-job-log/${id}/${ticket}`);
                 }
             }
             const headers: Record<string, string> = { authorization: `Bearer ${address.token}` };
-            if (method === "GET" && !action && !result && isLocalResultRequest(request)) {
+            if (method === "GET" && !action && !result && local) {
                 headers["x-wgse-job-inputs"] = "1";
             }
-            if (method === "GET" && id && !action && isLocalResultRequest(request)) {
+            if (method === "GET" && id && !action && local) {
                 headers["x-wgse-job-invocation"] = "1";
             }
             if (result) {
                 const signal = AbortSignal.any([controller.signal, AbortSignal.timeout(15_000)]);
                 const read = (suffix: string) => fetch(`${base}${suffix}`, { headers, signal, redirect: "error" });
-                const serve = () => serveNextJobResult(result, response, context, read, signal);
+                const serve = () => serveNextJobResult(result, response, context, read, signal, local);
+                if (address.concurrentJobEvents) await serve();
+                else await oneAtATime(jobServer, serve);
+                return undefined;
+            }
+            if (reader) {
+                const signal = AbortSignal.any([controller.signal, AbortSignal.timeout(15_000)]);
+                const serve = async () => {
+                    const target = await savedArtifact(address, new URL(`/v1${path}${url.search}`, base), signal);
+                    await forwardResponse(await fetch(`${base.replace(/\/v1$/, "")}${target}`, { headers, signal, redirect: "error" }), response);
+                };
                 if (address.concurrentJobEvents) await serve();
                 else await oneAtATime(jobServer, serve);
                 return undefined;

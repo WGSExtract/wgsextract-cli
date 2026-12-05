@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { message } from "../locale.ts";
   import { tick } from "svelte";
   import { resolveWorkspaceDisplayPath } from "../../../app/shared/workspace-paths.ts";
   import {
@@ -37,7 +38,7 @@
   const roots = $derived({ users: settings.workspace, bundle: settings.bundleWorkspace });
   const displayCurrent = $derived(resolveWorkspaceDisplayPath(current, roots));
   const titleId = $props.id();
-  let chooseButton: HTMLButtonElement;
+  let chooseButton = $state<HTMLButtonElement>();
   let confirmation: HTMLElement | undefined = $state();
   let destination = $state<string>();
   const displayDestination = $derived(
@@ -49,6 +50,8 @@
   let saved = $state(false);
   let recovery = $state<string>();
   let percent = $state(0);
+  let typed = $state("");
+  const editable = $derived(!settings.remote || setting === "temp_directory" || setting === "log_dir");
 
   async function review(folder: string) {
     destinationWarning = undefined;
@@ -84,7 +87,7 @@
     destination = undefined;
     pending(false);
     await tick();
-    chooseButton.focus();
+    chooseButton?.focus();
   }
 
   async function apply(move: boolean) {
@@ -148,32 +151,62 @@
         {#if usage}<small>{usage}</small>{/if}
         {#if warning}<small class="storage-warning">{warning}</small>{/if}
       </div>
-      <div class="utility-actions">
-        <button
-          bind:this={chooseButton}
-          class="utility-button"
-          type="button"
-          disabled={disabled || !!working || destination !== undefined}
-          onclick={choose}
-        >
-          {labels.choose}
-        </button>
-        {#if current && folderCanReset(setting)}
-          <button
-            class="utility-button"
-            type="button"
-            disabled={disabled || !!working || destination !== undefined}
-            onclick={() => {
-              pending(true);
-              error = "";
-              saved = false;
-              void review("");
-            }}
-          >
-            {labels.useDefault}
-          </button>
-        {/if}
-      </div>
+      {#if editable}<div class="utility-actions">
+          {#if settings.remote}
+            <form
+              class="utility-actions"
+              onsubmit={(event) => {
+                event.preventDefault();
+                const selected = typed.trim();
+                if (!selected || samePickedFolder(selected, current, settings.workspace, settings.bundleWorkspace))
+                  return;
+                pending(true);
+                saved = false;
+                error = "";
+                void review(selected);
+              }}
+            >
+              <input
+                class="tool-input"
+                aria-label={message("next.settings.serverFolderPath")}
+                bind:value={typed}
+                disabled={disabled || !!working || destination !== undefined}
+              />
+              <button
+                class="ui-button"
+                type="submit"
+                disabled={disabled || !!working || !typed.trim() || destination !== undefined}
+              >
+                {labels.choose}
+              </button>
+            </form>
+          {:else}
+            <button
+              bind:this={chooseButton}
+              class="utility-button"
+              type="button"
+              disabled={disabled || !!working || destination !== undefined}
+              onclick={choose}
+            >
+              {labels.choose}
+            </button>
+          {/if}
+          {#if current && folderCanReset(setting)}
+            <button
+              class="utility-button"
+              type="button"
+              disabled={disabled || !!working || destination !== undefined}
+              onclick={() => {
+                pending(true);
+                error = "";
+                saved = false;
+                void review("");
+              }}
+            >
+              {labels.useDefault}
+            </button>
+          {/if}
+        </div>{/if}
     </div>
     {#if destination !== undefined}
       <div class="workspace-confirm" role="group" aria-labelledby={titleId} tabindex="-1" bind:this={confirmation}>

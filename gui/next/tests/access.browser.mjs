@@ -129,6 +129,9 @@ test("#2064: Viewer and person pages offer View for compressed VCFs only", { tim
   await page.addInitScript(() => {
     globalThis.__GFC_API_TOKEN__ = "test-host";
   });
+  await page.route("**/api/next/settings", (route) =>
+    route.fulfill({ json: { remote: false, network: { consent: "deferred" } } })
+  );
   const compressed = ["calls.vcf.gz", "typed.g.vcf.bgz"];
   const plain = ["calls.vcf", "typed.g.vcf"];
   const files = [...compressed, ...plain].map((name, index) => ({

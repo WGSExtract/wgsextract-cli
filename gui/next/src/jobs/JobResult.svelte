@@ -1,5 +1,6 @@
 <script lang="ts">
   import { message } from "../locale.ts";
+  import { desktopLocation } from "../desktop-location.ts";
   import YHaplogroup from "../components/YHaplogroup.svelte";
   import { historicYResultNotice, yResultForceNote } from "../sample-sex.ts";
   import { tick } from "svelte";
@@ -59,6 +60,7 @@
     openViewer?: OpenViewer;
     workingCopyLabels?: Record<string, string>;
   } = $props();
+  const { remote } = desktopLocation();
   let job = $state<Job>();
   let error = $state<"missing" | "other">();
   let request: AbortController | undefined;
@@ -233,7 +235,7 @@
             {kitCount === 1 ? "One DNA-test file saved locally." : `${kitCount} DNA-test files saved locally.`}
             {message("next.ui.jobs.jobResult.see-below-which-format-each-file")}
           </p>
-        {:else if job.op !== moveOp}
+        {:else if job.op !== moveOp || remote()}
           <p>{statusLabel[job.status]}{job.finished ? ` · ${time(job.finished, true)}` : ""}</p>
         {/if}
       {/if}
@@ -241,7 +243,7 @@
   </header>
 {/snippet}
 
-{#if job?.op === moveOp}
+{#if job?.op === moveOp && !remote()}
   <div class="jobs-page result-page">
     {@render resultHeading()}
     <ConvertJob {id} onSuccess={onConversionChanged} />
@@ -267,7 +269,7 @@
       {#if !active(job) && (job.status === "failed" || job.status === "interrupted" || job.error || job.result?.error)}
         <JobFailure
           {job}
-          review={!demo && job.kind !== "query" ? () => rerun(true) : undefined}
+          review={!demo && !remote() && job.kind !== "query" ? () => rerun(true) : undefined}
           reviewDisabled={!!rerunState || alternatePending}
           bind:reviewButton
         />
@@ -287,7 +289,7 @@
         {#if relatedness && job.status === "succeeded"}
           {#key id}<JobRelatedness {job} {api} {people} />{/key}
         {/if}
-        {#if !demo && !__WGSE_REAL_PREVIEW__ && job.status === "succeeded" && isCoverageOp(job.op)}
+        {#if !demo && !remote() && !__WGSE_REAL_PREVIEW__ && job.status === "succeeded" && isCoverageOp(job.op)}
           {#key id}<JobCoverage {id} {api} />{/key}
         {/if}
         {#if job.status === "succeeded" && job.op === "lineage/y-haplogroup" && typeof job.result.metrics?.haplogroup === "string"}
@@ -338,12 +340,12 @@
             <StepTimeline steps={store.steps(job)} {title} />
           </details>
         {/if}
-        {#if job.result && !active(job)}<ResultProvenance {id} {api} />{/if}
+        {#if job.result && !active(job) && !remote()}<ResultProvenance {id} {api} />{/if}
         {#if job.invocation}{#key id}<JobCommand invocation={job.invocation} />{/key}{/if}
         {#key id}<JobLog {id} {api} running={active(job)} />{/key}
         {#if job.rerun_of}<p><a href={jobHref(job.rerun_of)}>{text.previousJob}</a></p>{/if}
       </section>
-      {#if !active(job) && job.lane !== "download" && job.op !== verifyOp}
+      {#if !active(job) && job.lane !== "download" && job.op !== verifyOp && !remote()}
         <div class="job-row result-actions">
           {#if newRun}
             <a

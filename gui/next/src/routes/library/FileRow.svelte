@@ -1,4 +1,7 @@
 <script lang="ts">
+  import { inlineType, systemOpenable } from "../../../../app/shared/artifact-type.ts";
+  import ArtifactActions from "../../components/ArtifactActions.svelte";
+  import { desktopLocation } from "../../desktop-location.ts";
   import { ChartNoAxesColumn, User } from "@lucide/svelte";
   import Status from "../../components/Status.svelte";
   import { formatPercent } from "../../coverage/model.ts";
@@ -24,6 +27,7 @@
     sourceFolder,
   } from "./model.ts";
 
+  const { installed, remote } = desktopLocation();
   let {
     group,
     copy,
@@ -56,6 +60,13 @@
 
   const file = $derived(group.files[0]);
   const related = $derived(copy ? [...group.files, copy] : group.files);
+  const transfers = $derived(
+    related.flatMap((item) =>
+      item.status !== "being_made" && /^[a-f0-9]{64}$/.test(item.id)
+        ? [{ name: item.name, target: `library/${item.id}`, size: item.size_gb * 1e9 }]
+        : []
+    )
+  );
   const pending = $derived(related.some(({ status }) => status === "being_made"));
   const building = $derived(pending && job && active(job));
   const issue = $derived(related.map(fileIssue).find(Boolean));
@@ -135,7 +146,17 @@
       {#if building}<progress aria-label={text.progress(file.name)} max="1" value={fraction}></progress>{/if}
     </div>
     <div class="file-actions">
-      {#if person && ancestry && !issue && !pending}
+      {#if installed && transfers[0]}
+        {@const item = transfers[0]}
+        <ArtifactActions
+          name={item.name}
+          target={item.target}
+          viewable={!!inlineType(item.name, item.size)}
+          nativeOpen={systemOpenable(item.name)}
+          extra={transfers.slice(1)}
+        />
+      {/if}
+      {#if !remote() && person && ancestry && !issue && !pending}
         <a class="ui-button" data-size="small" href={guidedFileHref("ancestry", person.id, file.id)}>
           {message(file.tag === "RAW" ? "next.files.estimateProportions" : "next.files.useForAncestry")}
         </a>
