@@ -398,3 +398,28 @@ def test_info_gene_reports_missing_gene_map_and_cram_reference_only(
         _needs(capsys, library, "info", "gene", "--gene", "BRCA1", "--input", cram)
         == []
     )
+
+
+def test_ancestral_roots_needs_its_reference_unless_it_may_download(
+    tmp_path, library, capsys
+):
+    raw = tmp_path / "chip.txt"
+    raw.write_text("# rsid\tchromosome\tposition\tgenotype\n", encoding="utf-8")
+    command = ["qc", "ancestry", "--input", str(raw)]
+
+    missing = _needs(capsys, library, *command)
+    assert [(m["kind"], m["id"]) for m in missing] == [
+        ("annotation", "ancestry-reference")
+    ]
+    assert missing[0]["installArguments"][:3] == ["ref", "ancestry", "--install"]
+
+    # With --download the command fetches the reference itself.
+    assert _needs(capsys, library, *command, "--download") == []
+
+    # Once installed, nothing is missing.
+    from wgsextract_cli.core import ancestry_reference
+
+    installed = library / ancestry_reference.FOLDER / ancestry_reference.NAME
+    installed.parent.mkdir(parents=True)
+    installed.write_bytes(b"")
+    assert _needs(capsys, library, *command) == []
