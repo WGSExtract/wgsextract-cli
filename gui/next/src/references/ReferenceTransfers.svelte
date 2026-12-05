@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { tick } from "svelte";
   import { active, fraction, type Job, type JobsApi } from "../jobs/api.ts";
   import { numberReported } from "../jobs/details.ts";
   import { bytes, duration, jobHref } from "../jobs/format.ts";
@@ -18,6 +19,8 @@
     library?: string;
   } = $props();
   let stopping = $state<string>();
+  let requested = $state<Job>();
+  let confirmation = $state<HTMLDialogElement>();
   let error = $state(false);
   const jobs = $derived(
     store.snapshot.filter(
@@ -33,6 +36,8 @@
   );
 
   async function stop(job: Job) {
+    confirmation?.close();
+    if (store.disconnected || !jobs.some(({ id, cancel_requested }) => id === job.id && !cancel_requested)) return;
     stopping = job.id;
     error = false;
     try {
@@ -43,6 +48,12 @@
     } finally {
       stopping = undefined;
     }
+  }
+
+  async function askStop(job: Job) {
+    requested = job;
+    await tick();
+    confirmation?.showModal();
   }
 </script>
 
@@ -77,7 +88,7 @@
             class="utility-button"
             type="button"
             disabled={store.disconnected || !!job.cancel_requested || !!stopping}
-            onclick={() => stop(job)}
+            onclick={() => askStop(job)}
           >
             {j.stop}
           </button>
@@ -86,6 +97,20 @@
     </ul>
   </section>
 {/if}
+
+<dialog class="job-dialog" bind:this={confirmation} aria-label={t.stopTransfer}>
+  {#if requested}
+    {@const job = requested}
+    <h2>{t.stopTransfer}</h2>
+    <p>{job.reference_download?.code ?? job.op}</p>
+    <div class="job-row job-dialog-actions">
+      <button type="button" class="job-button" onclick={() => confirmation?.close()}>{j.keepRunning}</button>
+      <button type="button" class="job-button job-danger" disabled={store.disconnected} onclick={() => stop(job)}>
+        {j.confirmStop}
+      </button>
+    </div>
+  {/if}
+</dialog>
 
 <style>
   h2 {

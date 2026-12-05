@@ -826,6 +826,7 @@ test("#1999: the desktop confirms a reference entry before requesting offline re
   ]);
   const cliToken = "private-cli-test-token";
   const deleted = [];
+  const resourceJobs = [];
   const cli = createServer(async (request, response) => {
     assert.equal(request.headers.authorization, `Bearer ${cliToken}`);
     const url = new URL(request.url, "http://localhost");
@@ -839,6 +840,7 @@ test("#1999: the desktop confirms a reference entry before requesting offline re
       if (operation === "ref/status") assert.equal(params.inventory_only, true);
       if (operation === "ref/library-list" && !status.referenceGenomeLibrary.available) assert.equal(params.catalog_only, true);
       if (operation === "ref/library-delete") deleted.push(params);
+      if (operation === "ref/cytobands") resourceJobs.push(params);
       const id = operation === "ref/library-delete" ? "delete" : operation.split("/").at(-1);
       return response.writeHead(202, { "content-type": "application/json" }).end(JSON.stringify({ id, status: "running" }));
     }
@@ -872,6 +874,20 @@ test("#1999: the desktop confirms a reference entry before requesting offline re
   assert.equal((await removed.json()).bytes_freed, 24);
   assert.equal(deleted.length, 1);
   assert.equal(deleted[0].expected, expected);
+
+  const resource = { resource: "cytobands", action: "remove", expected: library, options: { build: "hg19" } };
+  const manage = (body) => apiFetch(baseURL, "/api/next/references/resource", { body });
+  assert.equal((await manage({ ...resource, confirmed: true })).status, 403);
+  address.destructiveAllowed = true;
+  assert.equal((await manage(resource)).status, 400);
+  assert.equal((await manage({ ...resource, confirmed: true, expected: "stale" })).status, 409);
+  assert.equal(resourceJobs.length, 0);
+  const started = await manage({ ...resource, confirmed: true });
+  assert.equal(started.status, 200);
+  assert.equal((await started.json()).job.id, "cytobands");
+  assert.equal(resourceJobs[0].build, "hg19");
+  assert.equal(resourceJobs[0].delete, true);
+
   status.referenceGenomeLibrary.available = false;
   const disconnected = await apiFetch(baseURL, "/api/next/references", { body: {} });
   assert.equal(disconnected.status, 200);

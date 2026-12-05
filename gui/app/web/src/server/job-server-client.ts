@@ -11,6 +11,7 @@ export interface JobServerAddress {
     token: string;
     clientJobIDs?: boolean;
     referenceRemoval?: boolean;
+    destructiveAllowed?: boolean;
     offlineJobRerun?: boolean;
     guardedJobRerun?: boolean;
     guardedPublicDownload?: boolean;

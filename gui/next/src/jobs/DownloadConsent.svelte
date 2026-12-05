@@ -10,6 +10,7 @@
     accept,
     title = text.downloadTitle,
     acceptLabel = text.allowDownload,
+    note,
     busy = false,
   }: {
     consent: DownloadConsent;
@@ -17,6 +18,7 @@
     accept: (approval: string) => void;
     title?: string;
     acceptLabel?: string;
+    note?: string;
     busy?: boolean;
   } = $props();
   let dialog: HTMLDialogElement;
@@ -53,6 +55,7 @@
       {#each consent.files as file (file)}<li>{file}</li>{/each}
     </ul>
   </details>
+  {#if note}<p>{note}</p>{/if}
   <p>{t.transferCost}</p>
   {#if consent.mode === "blocked"}<p>{text.downloadBlocked}</p>
   {:else if consent.mode === "low"}<p>{text.downloadLow}</p>{/if}
