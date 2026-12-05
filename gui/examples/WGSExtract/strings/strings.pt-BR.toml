@@ -1545,3 +1545,27 @@
 "controls.cli.dfna_haploid_contigs.tooltip" = "Lista opcional de contigs separados por vírgula para emitir com genótipos haploides (0/1/.), por ex. chrY,chrM."  # i18n-source-hash:a47c406e
 "actions.cli.raw-from-fasta.title" = "FASTA diploide (.dfna) -> gVCF"  # i18n-source-hash:49677d8f
 "actions.cli.raw-from-fasta.tooltip" = "Reconstruir um gVCF padrão compactado com bgzip e indexado com tabix (.g.vcf.gz + .tbi) a partir do arquivo de consenso diploide .dfna selecionado."  # i18n-source-hash:59f10515
+"pages.admixture.title" = "Calculadora de mistura (admixture)"  # i18n-source-hash:b72bb40b
+"pages.admixture.summary" = "Estime sua mistura (admixture): as proporções do seu genoma em componentes de referência aprendidos com as amostras do HGDP e do 1000 Genomes. Escolha um arquivo BAM/CRAM, VCF ou de dados brutos de microarranjo como entrada."  # i18n-source-hash:752c4340
+"controls.admixture.source.label" = "Tipo de arquivo de entrada"  # i18n-source-hash:bb3503fe
+"options.admixture.source.chip.title" = "Dados brutos de microarranjo"  # i18n-source-hash:13ee620e
+"controls.admixture.vcf_path.tooltip" = "Um VCF ou gVCF de genoma completo de uma amostra (ou escolha a amostra abaixo). Um VCF só de variantes de parte do genoma é recusado, pois seus sítios ausentes não podem ser lidos como a referência."  # i18n-source-hash:bf0b5c52
+"controls.admixture.download.tooltip" = "Desativado por padrão. A primeira execução precisa da referência de mistura HGDP + 1000 Genomes (cerca de 16 MB do release do GitHub deste projeto). Instale-a em Dados de referência ou permita este download. Só o nome de arquivo fixado é enviado, nunca seus genótipos. Veja docs/privacy.md."  # i18n-source-hash:73e2256e
+"controls.admixture.build.label" = "Build da entrada (mistura)"  # i18n-source-hash:dc23d7da
+"controls.admixture.build.tooltip" = "Forçar o build de referência da entrada para a calculadora de mistura, para um arquivo cujo cabeçalho não o informa. Padrão: lido do arquivo."  # i18n-source-hash:d9d0dabc
+"controls.admixture.sample.label" = "Amostra do VCF"  # i18n-source-hash:6e3c1189
+"controls.admixture.sample.tooltip" = "A amostra a usar de um VCF com várias amostras. Padrão: a única amostra do VCF."  # i18n-source-hash:d46d4a36
+"controls.admixture.bootstrap.label" = "Réplicas de bootstrap"  # i18n-source-hash:0dfea926
+"controls.admixture.bootstrap.tooltip" = "Réplicas para os intervalos de 95% (padrão 100). 0 omite os intervalos e é mais rápido."  # i18n-source-hash:a96cd238
+"sections.admixture.calculator.title" = "Calculadora de mistura (admixture)"  # i18n-source-hash:b72bb40b
+"sections.admixture.calculator.subtitle" = "Proporções de referência em K=7 (continental) e K=12 (subcontinental), das amostras HGDP + 1000 Genomes do gnomAD."  # i18n-source-hash:4f25ef0a
+"actions.admixture.run.title" = "Estimar a mistura"  # i18n-source-hash:b6648037
+"actions.admixture.run.advancedTitle" = "Executar a calculadora de mistura"  # i18n-source-hash:34fa4290
+"actions.admixture.run.tooltip" = "Estima que parte do seu genoma corresponde melhor a cada um de 7 componentes de referência continentais e 12 subcontinentais, com intervalos de 95% (wgsextract qc ancestry). Os componentes foram aprendidos com o modelo do ADMIXTURE a partir de 3.129 amostras do HGDP e do 1000 Genomes de 80 populações; suas proporções são ajustadas em cerca de 187.000 SNPs. É o método das calculadoras de mistura do GEDmatch, mas com outra referência, então os números diferem dos delas. São proporções de referência, não uma etnia. O resultado abre como um cartão; a tabela é salva como <nome>.ancestry.tsv."  # i18n-source-hash:6fc7b886
+"actions.admixture.run.disabledTooltip" = "Escolha o próprio BAM/CRAM ou VCF, não o seu índice."  # i18n-source-hash:4454f263
+"actions.library.ancestry-reference-install.tooltip" = "Baixar e verificar a referência de mistura HGDP + 1000 Genomes fixada por checksum (cerca de 16 MB, CC0, do release do GitHub deste projeto) nos dados de referência. A calculadora de mistura precisa dela, e os escores poligênicos a usam para seus percentis ajustados por ancestralidade."  # i18n-source-hash:f3def6f1
+"actions.library.ancestry-reference-delete.tooltip" = "Excluir a referência de mistura instalada dos dados de referência."  # i18n-source-hash:4904a9c0
+"actions.library.ancestry-reference-delete.confirm.title" = "Excluir a referência de mistura?"  # i18n-source-hash:22d45bd6
+"actions.library.ancestry-reference-delete.confirm.message" = "Isso remove a referência de mistura HGDP + 1000 Genomes dos dados de referência selecionados. A calculadora de mistura e os percentis dos escores poligênicos precisam dela até que seja reinstalada."  # i18n-source-hash:08af401f
+"actions.library.ancestry-reference-delete.confirm.confirmButtonTitle" = "Excluir"  # i18n-source-hash:f6fdbe48
+"actions.library.ancestry-reference-delete.confirm.cancelButtonTitle" = "Cancelar"  # i18n-source-hash:77dfd213

@@ -10,6 +10,12 @@ views:
   example, West African (Senegambia) and West-Central and East African, or
   Northern European and Middle Eastern and Mediterranean.
 
+In the desktop app this is the **Admixture Calculator**, a task page of its
+own and the first button of **BAM / CRAM: Analyze & Report: Haplogroup
+Analysis**. Genetic genealogists know this kind of tool as an admixture
+calculator, like GEDmatch's; those use other references, so their numbers
+differ. The app shows the result as a card with a bar for each component.
+
 ```sh
 wgsextract qc ancestry --input me.cram
 wgsextract qc ancestry --input me.vcf.gz

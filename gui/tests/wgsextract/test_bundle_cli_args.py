@@ -220,6 +220,7 @@ class BundleSandbox:
             "vcf_path": vcf,
             "selectedPath.microarray_input_source": bam,
             "selectedPath.dfasta_input_source": bam,
+            "selectedPath.admixture_input_source": bam,
             "vcf_child": vcf,
             "vcf_mother": vcf,
             "vcf_father": vcf,

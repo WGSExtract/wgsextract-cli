@@ -27,6 +27,7 @@ from wgsextract_cli.core import (
     sample_workspace,
 )
 from wgsextract_cli.core.config import read_toml
+from wgsextract_cli.core.result_card import render_card
 
 TRUTH = [0.6, 0.3, 0.1, 0.0, 0.0, 0.0, 0.0]
 
@@ -187,6 +188,13 @@ def test_all_sites_vcf_and_microarray_file(tmp_path, sample):
     # #617: the PCA projection polygenic scores use, from every site.
     assert result.metrics["ancestry_pca_sites_fraction"] == 1.0
     assert "ancestry_pc1" in result.metrics
+    # The GUI's Admixture Calculator shows the result card: a bar per component.
+    card = render_card(result)
+    assert "<h2>Admixture Calculator</h2>" in card
+    assert "<h2>K=7 (continental)</h2>" in card
+    assert "<h2>K=12 (sub-continental)</h2>" in card
+    assert card.count("background:var(--accent)") >= 2
+    assert "95% interval" in card
 
     raw = raw_23andme(sample, tmp_path / "kit.txt")
     # The build of a microarray file is found from its positions.

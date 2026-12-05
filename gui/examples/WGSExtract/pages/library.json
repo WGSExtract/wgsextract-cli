@@ -502,6 +502,67 @@
               }
             },
             {
+              "id": "ancestry-reference-install",
+              "title": "actions.library.row.install",
+              "tooltip": "actions.library.ancestry-reference-install.tooltip",
+              "iconName": "download",
+              "textIcon": "⬇️",
+              "visibleWhen": [
+                {
+                  "placeholder": "row.id",
+                  "equals": "ancestry-reference"
+                },
+                {
+                  "placeholder": "row.status",
+                  "equals": "missing"
+                }
+              ],
+              "command": {
+                "executable": "{{bundleRoot}}/scripts/run-wgsextract.sh",
+                "arguments": [
+                  "ref",
+                  "ancestry",
+                  "--install",
+                  "--ref",
+                  "{{ref_path}}"
+                ]
+              }
+            },
+            {
+              "id": "ancestry-reference-delete",
+              "title": "actions.library.row.delete",
+              "tooltip": "actions.library.ancestry-reference-delete.tooltip",
+              "role": "destructive",
+              "iconName": "delete",
+              "textIcon": "🗑️",
+              "confirm": {
+                "title": "actions.library.ancestry-reference-delete.confirm.title",
+                "message": "actions.library.ancestry-reference-delete.confirm.message",
+                "confirmButtonTitle": "actions.library.ancestry-reference-delete.confirm.confirmButtonTitle",
+                "cancelButtonTitle": "actions.library.ancestry-reference-delete.confirm.cancelButtonTitle"
+              },
+              "visibleWhen": [
+                {
+                  "placeholder": "row.id",
+                  "equals": "ancestry-reference"
+                },
+                {
+                  "placeholder": "row.status",
+                  "equals": "installed"
+                }
+              ],
+              "command": {
+                "executable": "{{bundleRoot}}/scripts/run-wgsextract.sh",
+                "arguments": [
+                  "ref",
+                  "ancestry",
+                  "--delete",
+                  "--ref",
+                  "{{ref_path}}"
+                ]
+              }
+            },
+            {
               "id": "ybrowse-install",
               "title": "actions.library.row.install",
               "tooltip": "actions.library.post-v063.ybrowse.tooltip",
