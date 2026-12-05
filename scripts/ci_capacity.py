@@ -291,8 +291,7 @@ def measure(
     pending = {
         run["id"]: run
         for run in extra_runs
-        if macos.workflow_name(run)
-        in macos.DISPATCH_MAC.keys() | {macos.AREA, macos.RELEASE}
+        if macos.workflow_name(run) in macos.PENDING_MAC.keys() | {macos.RELEASE}
         and run["id"] not in runs
     }
     for run_id, run in sorted((runs | pending).items()):
@@ -311,7 +310,7 @@ def measure(
             )
             if budget.dispatch or budget.candidate:
                 budget.fan_out_pending += macos.pending_jobs(
-                    run, jobs, mac_jobs, area_jobs
+                    macos.PendingRun(run, jobs, mac_jobs, area_jobs, budget.slots)
                 )
                 if macos.release_has_pending_mac(run, jobs):
                     budget.release_pending = True

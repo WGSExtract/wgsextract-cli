@@ -444,6 +444,115 @@ def test_1929_manual_macos_dispatch_waits_for_routed_work(capsys: Any) -> None:
     assert "dispatch waits for a gap" in err
 
 
+@pytest.mark.parametrize("conclusion", ["skipped", "failure"])
+def test_1929_terminal_area_macos_caller_releases_pending_slots(
+    conclusion: str, capsys: Any
+) -> None:
+    check = FakeActions(
+        snapshot(
+            (
+                area(4),
+                "in_progress",
+                [
+                    {"name": "changes", "status": "completed", "conclusion": "success"},
+                    {
+                        "name": "macos",
+                        "status": "completed",
+                        "conclusion": conclusion,
+                        "labels": [],
+                    },
+                    {"name": "windows / test-windows / all", "status": "in_progress"},
+                ],
+            )
+        )
+    )
+    code, report, _ = invoke(check, "--dispatch-macos", capsys=capsys)
+    assert code == ci_capacity.OK
+    assert report["macos"]["fan_out_pending"] == 0
+
+
+@pytest.mark.parametrize("bench_listed", [False, True])
+def test_1929_aligner_bench_reserves_more_than_two_slots_until_expansion(
+    bench_listed: bool, capsys: Any
+) -> None:
+    workflow = run(3, "workflow_dispatch", path=".github/workflows/aligner_bench.yml")
+    labels = ["macos-15"]
+    workflow_jobs = (
+        [
+            {"name": "build main", "status": "completed", "labels": labels},
+            {"name": "bench macos-15 small", "status": "in_progress", "labels": labels},
+        ]
+        if bench_listed
+        else [{"name": "build main", "status": "in_progress", "labels": labels}]
+    )
+    check = FakeActions(
+        snapshot(
+            (workflow, "in_progress", workflow_jobs), endpoints=mac_route("pending")
+        )
+    )
+    code, report, _ = invoke(check, "--pr", "2", capsys=capsys)
+    assert code == (ci_capacity.OK if bench_listed else ci_capacity.HOLD)
+    pending = report["macos"]["fan_out_pending"]
+    assert pending == 0 if bench_listed else pending >= 4
+
+
+@pytest.mark.parametrize("build_skipped", [False, True])
+def test_1929_install_lab_budgets_the_installer_and_two_app_jobs(
+    build_skipped: bool, capsys: Any
+) -> None:
+    workflow = run(3, "workflow_dispatch", path=".github/workflows/install_lab.yml")
+    workflow_jobs: list[dict[str, Any]] = [
+        {"name": "macos", "status": "in_progress", "labels": ["macos-latest"]},
+        {"name": "app-source", "status": "in_progress"},
+    ]
+    if build_skipped:
+        workflow_jobs[1].update(status="completed", conclusion="success")
+        workflow_jobs.append(
+            {"name": "app-build", "status": "completed", "conclusion": "skipped"}
+        )
+    check = FakeActions(
+        snapshot(
+            (workflow, "in_progress", workflow_jobs), endpoints=mac_route("pending")
+        )
+    )
+    code, report, _ = invoke(check, "--pr", "2", capsys=capsys)
+    assert code == (ci_capacity.OK if build_skipped else ci_capacity.HOLD)
+    assert report["macos"]["fan_out_pending"] == (2 if build_skipped else 3)
+
+
+@pytest.mark.parametrize(
+    ("workflow", "title", "workflow_jobs"),
+    [
+        ("cli_smoke.yml", "CLI package and benchmark smoke (Linux and Windows)", []),
+        (
+            "glimpse2.yml",
+            "glimpse2",
+            [
+                {
+                    "name": "build-windows",
+                    "status": "in_progress",
+                    "labels": ["windows-latest"],
+                },
+                {
+                    "name": "build-arm64",
+                    "status": "completed",
+                    "conclusion": "skipped",
+                    "labels": [],
+                },
+            ],
+        ),
+    ],
+)
+def test_1929_dispatches_without_a_mac_branch_do_not_hold_the_pool(
+    workflow: str, title: str, workflow_jobs: list[dict[str, Any]], capsys: Any
+) -> None:
+    dispatch = run(3, "workflow_dispatch", title, f".github/workflows/{workflow}")
+    check = FakeActions(snapshot((dispatch, "in_progress", workflow_jobs)))
+    code, report, _ = invoke(check, "--dispatch-macos", capsys=capsys)
+    assert code == ci_capacity.OK
+    assert report["macos"]["fan_out_pending"] == 0
+
+
 def test_1929_release_reserves_mac_between_child_dispatches(capsys: Any) -> None:
     release = run(3, "workflow_dispatch", path=".github/workflows/release.yml")
     check = FakeActions(

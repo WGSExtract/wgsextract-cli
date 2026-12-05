@@ -1242,9 +1242,10 @@ base/head diff: a regular CLI lane can use two slots, a CLI smoke lane one,
 and standalone GUI, setup and native checks are counted separately. It adds
 the new demand to actual queued and running macOS jobs in this repository
 and to estimated fan-out from active workflows that have not listed those
-jobs yet. Once the jobs appear, their actual states take over. Truncated or
-unavailable diffs reserve a conservative forecast rather than assuming no
-Mac work. The default budget is five (`--macos-slots`); a PR that by itself
+jobs yet. Once the jobs appear, their actual states take over; a skipped Mac
+branch uses no slots. Truncated or unavailable diffs reserve a conservative
+forecast rather than assuming no Mac work. The default budget is five
+(`--macos-slots`); a PR that by itself
 needs more than five can start on an empty pool. A Linux-only PR does not wait
 for macOS. Neither the shard planner nor its parallelism changes.
 
@@ -1261,9 +1262,13 @@ Stagger owner-triggered Mac work: run `python scripts/ci_capacity.py --wait
 --dispatch-macos` immediately before dispatching a Mac-using workflow or
 rerunning a release preflight. Dispatch one at a time and wait until it is
 visible before admitting more work. This pre-dispatch check waits for the Mac
-pool to drain, including pending fan-out; it does not wait on Linux-only
-ready matrices. An active Release preflight also holds new Mac admissions
-between its tagged child dispatches. For example:
+pool to drain, including pending fan-out; it does not wait on runs known to
+omit Mac checks. Install Lab has a separate installer and app-test stage, so
+an active direct Mac job may still have follow-up jobs pending. An aligner
+benchmark reserves the Mac budget until its bench matrix is listed, since the
+run API doesn't expose its runner, tier or parallelism inputs. An active Release
+preflight also holds new Mac admissions between its tagged child dispatches.
+For example:
 
 ```sh
 python scripts/ci_capacity.py --wait --dispatch-macos &&

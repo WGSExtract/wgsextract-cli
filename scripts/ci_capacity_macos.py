@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import subprocess
 from collections.abc import Callable
+from dataclasses import dataclass
 from fnmatch import fnmatchcase
 from typing import Any
 
@@ -102,17 +103,6 @@ READY_MAC = {
         )
     },
 }
-DISPATCH_MAC = {
-    **{workflow: slots for workflow, (slots, _, _) in READY_MAC.items()},
-    "aligner_bench.yml": 2,
-    "cli_smoke.yml": 1,
-    "gui-distribution.yml": 2,
-    "install_lab.yml": 4,
-    "macos_aligners.yml": 1,
-    "macos_ci.yml": AREA_SHARDS,
-    "macos_clair3.yml": 1,
-    "macos_deepvariant.yml": 1,
-}
 
 
 def workflow_name(run: dict[str, Any]) -> str:
@@ -186,42 +176,108 @@ def forecast(
         return unknown
 
 
-def pending_jobs(
-    run: dict[str, Any],
-    jobs: list[dict[str, Any]],
-    mac_jobs: list[dict[str, Any]],
-    area_jobs: Callable[[dict[str, Any]], int],
-) -> int:
-    name = workflow_name(run)
-    if mac_jobs:
-        if name == "install_lab.yml" and not any(
-            job.get("name", "").startswith("macos-app") for job in mac_jobs
-        ):
-            # The direct Mac lane can start while Linux is still resolving
-            # the app artifacts for the two later macos-app jobs.
-            return 2
-        if name == "aligner_bench.yml" and not any(
-            job.get("name", "").startswith("bench ") for job in mac_jobs
-        ):
-            return DISPATCH_MAC[name]
+@dataclass(frozen=True)
+class PendingRun:
+    run: dict[str, Any]
+    jobs: list[dict[str, Any]]
+    mac_jobs: list[dict[str, Any]]
+    area_jobs: Callable[[dict[str, Any]], int]
+    slots: int
+
+    def completed(self, name: str) -> bool:
+        return any(
+            job.get("name") == name and job.get("status") == "completed"
+            for job in self.jobs
+        )
+
+    def failed(self, name: str) -> bool:
+        return any(
+            job.get("name") == name
+            and job.get("status") == "completed"
+            and job.get("conclusion") != "success"
+            for job in self.jobs
+        )
+
+
+def unexpanded(count: int) -> Callable[[PendingRun], int]:
+    return lambda state: 0 if state.mac_jobs else count
+
+
+def pending_area(state: PendingRun) -> int:
+    if (
+        not str(state.run.get("display_title", "")).endswith("/ ready")
+        or state.mac_jobs
+        or state.completed("macos")
+        or state.failed("changes")
+        or any(job.get("name") == "Ready PR area checks" for job in state.jobs)
+    ):
         return 0
-    if run.get("event") == "pull_request":
-        if name == AREA:
-            if not str(run.get("display_title", "")).endswith("/ ready"):
-                return 0
-            if any(
-                job.get("name") == "Ready PR area checks"
-                or job.get("name") == "changes"
-                and job.get("status") == "completed"
-                and job.get("conclusion") != "success"
-                for job in jobs
-            ):
-                return 0
-            return area_jobs(run)
-        return READY_MAC.get(name, (0, (), ()))[0]
-    if run.get("event") in {"workflow_dispatch", "schedule"}:
-        return DISPATCH_MAC.get(name, 0)
-    return 0
+    return state.area_jobs(state.run)
+
+
+def pending_aligner(state: PendingRun) -> int:
+    if state.failed("plan") or any(
+        job.get("name", "").startswith("bench ") or job.get("name") == "bench"
+        for job in state.jobs
+    ):
+        return 0
+    # REST run records don't include the runner, tier or max-parallel inputs.
+    # Budget the pool until the bench matrix (not just the build) is listed.
+    return state.slots
+
+
+def pending_install_lab(state: PendingRun) -> int:
+    direct = int(not any(job.get("name") == "macos" for job in state.jobs))
+    if state.failed("app-source") or any(
+        job.get("name", "").startswith("macos-app") for job in state.jobs
+    ):
+        return direct
+    # Until app-build resolves, the ARM64 installer is still possible.
+    installer = not state.completed("app-build") and not any(
+        job.get("name", "").startswith("app-build / ") for job in state.mac_jobs
+    )
+    return direct + int(installer) + 2
+
+
+def pending_cli_smoke(state: PendingRun) -> int:
+    # The workflow exposes skip-macos in its run-name, even before jobs exist.
+    if (
+        state.run.get("display_title")
+        == "CLI package and benchmark smoke (Linux and Windows)"
+    ):
+        return 0
+    return int(not state.mac_jobs)
+
+
+def pending_glimpse2(state: PendingRun) -> int:
+    return int(not state.mac_jobs and not state.completed("build-arm64"))
+
+
+PENDING_MAC = {
+    **{workflow: unexpanded(slots) for workflow, (slots, _, _) in READY_MAC.items()},
+    AREA: pending_area,
+    "aligner_bench.yml": pending_aligner,
+    "cli_smoke.yml": pending_cli_smoke,
+    "glimpse2.yml": pending_glimpse2,
+    "gui-distribution.yml": unexpanded(2),
+    "install_lab.yml": pending_install_lab,
+    "macos_aligners.yml": unexpanded(1),
+    "macos_ci.yml": unexpanded(AREA_SHARDS),
+    "macos_clair3.yml": unexpanded(1),
+    "macos_deepvariant.yml": unexpanded(1),
+}
+
+
+def pending_jobs(state: PendingRun) -> int:
+    name = workflow_name(state.run)
+    event = state.run.get("event")
+    if event == "pull_request":
+        if name != AREA and name not in READY_MAC:
+            return 0
+    elif event not in {"workflow_dispatch", "schedule"}:
+        return 0
+    rule = PENDING_MAC.get(name)
+    return rule(state) if rule else 0
 
 
 def release_has_pending_mac(run: dict[str, Any], jobs: list[dict[str, Any]]) -> bool:
