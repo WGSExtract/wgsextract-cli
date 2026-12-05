@@ -1602,6 +1602,31 @@
         "jobs"
       ]
     },
+    "JobInvocation": {
+      "type": "object",
+      "properties": {
+        "argv": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "shell": {
+          "enum": [
+            "posix",
+            "powershell"
+          ]
+        },
+        "command": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "argv",
+        "shell",
+        "command"
+      ]
+    },
     "Job": {
       "type": "object",
       "properties": {
@@ -1671,6 +1696,9 @@
         },
         "rerun_of": {
           "type": "string"
+        },
+        "invocation": {
+          "$ref": "#/$defs/JobInvocation"
         }
       },
       "required": [

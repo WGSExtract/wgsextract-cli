@@ -7,7 +7,7 @@ import type { JobServer } from "../job-server.js";
 import { localJobServerURL } from "../local-job-server-url.js";
 import { tokenMatches } from "../token-comparison.js";
 import type { RequestHandlerContext } from "./context.js";
-import { assertLocalResultRequest, nextResultRoute, serveNextJobResult } from "./next-job-results.js";
+import { assertLocalResultRequest, isLocalResultRequest, nextResultRoute, serveNextJobResult } from "./next-job-results.js";
 import { withCurrentWorkspace } from "./workspace.js";
 
 const snapshotRequests = new WeakMap<JobServer, Promise<void>>();
@@ -98,6 +98,9 @@ export async function serveNextJobs(
                 }
             }
             const headers: Record<string, string> = { authorization: `Bearer ${address.token}` };
+            if (method === "GET" && id && !action && isLocalResultRequest(request)) {
+                headers["x-wgse-job-invocation"] = "1";
+            }
             if (result) {
                 const signal = AbortSignal.any([controller.signal, AbortSignal.timeout(15_000)]);
                 const read = (suffix: string) => fetch(`${base}${suffix}`, { headers, signal, redirect: "error" });

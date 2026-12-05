@@ -93,6 +93,7 @@ export async function connectRealApi(values, root) {
     configure(proxy) {
       proxy.on("proxyReq", (request) => {
         request.removeHeader("origin");
+        request.removeHeader("x-wgse-job-invocation");
         request.setHeader("Authorization", authorization);
       });
     },

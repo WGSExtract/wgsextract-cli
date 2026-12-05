@@ -1,14 +1,15 @@
 <script lang="ts">
   import { onMount } from "svelte";
-  import { fraction, type JobsApi } from "../jobs/api.ts";
+  import { fraction, type JobInvocation, type JobsApi } from "../jobs/api.ts";
   import { duration, elapsed, jobHref, percent } from "../jobs/format.ts";
   import { resultHeadline } from "../jobs/result-headline.ts";
   import JobLog from "../jobs/JobLog.svelte";
+  import JobCommand from "../jobs/JobCommand.svelte";
   import Status from "../components/Status.svelte";
   import YHaplogroup from "../components/YHaplogroup.svelte";
   import type { GenomeFile, Person } from "../library.ts";
   import { historicYResultNotice, yResultForceNote } from "../sample-sex.ts";
-  import { lookupJob, type ToolJob } from "./api.ts";
+  import type { ToolJob } from "./api.ts";
   import { readerHref } from "./catalog.ts";
 
   let {
@@ -31,7 +32,7 @@
     file?: GenomeFile;
   } = $props();
   const scope = new AbortController();
-  let current = $state<ToolJob>();
+  let current = $state<ToolJob & { invocation?: JobInvocation }>();
   let now = $state(Date.now());
   let unavailable = $state(false);
   let stopping = $state(false);
@@ -60,7 +61,7 @@
   async function load() {
     clearTimeout(timer);
     try {
-      const result = await lookupJob(id, scope.signal);
+      const result = await api.get(id, scope.signal);
       if (scope.signal.aborted) return;
       if (result.id !== id || result.op !== op) {
         unavailable = true;
@@ -177,7 +178,10 @@
     <button class="ui-button" type="button" onclick={edit}>Edit inputs</button>
   {/if}
 </div>
-<div class="log"><JobLog {id} {api} running={!current || active} /></div>
+<div class="log">
+  {#if current?.invocation}<JobCommand invocation={current.invocation} />{/if}
+  <JobLog {id} {api} running={!current || active} />
+</div>
 <dialog class="job-dialog" aria-label="Stop this job?" bind:this={confirm}>
   <h3>Stop this job?</h3>
   <p>Stopping may leave partial output. This does not remove your input files.</p>

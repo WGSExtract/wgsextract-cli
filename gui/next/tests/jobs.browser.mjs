@@ -29,7 +29,14 @@ test(
         },
       });
     });
-    const job = { id: "live-output", op: "bam/sort", status: "running", created: "2026-12-04T00:00:00Z" };
+    const command = "wgsextract bam sort --input '/allowed/resolved with spaces.bam' --network off";
+    const job = {
+      id: "live-output",
+      op: "bam/sort",
+      status: "running",
+      created: "2026-12-04T00:00:00Z",
+      invocation: { shell: "posix", command },
+    };
     await page.route("**/api/next/jobs?detail=1", (route) => route.fulfill({ json: { jobs: [job] } }));
     await page.route("**/api/next/jobs/live-output?connect=1", (route) => route.fulfill({ json: job }));
     await page.route("**/api/next/jobs/live-output/events", (route) => route.fulfill({ status: 503 }));
@@ -40,6 +47,10 @@ test(
       route.fulfill({ body, headers: { "x-wgse-full-log": full } })
     );
     await page.goto(`${url}/next/#jobs/${job.id}`);
+    assert.equal(await page.getByLabel("Recorded command").textContent(), command);
+    await page.getByRole("button", { name: "Copy command" }).click();
+    await page.getByText("Command copied.").waitFor();
+    assert.equal(await page.evaluate(() => globalThis.sessionStorage.getItem("clipboard")), command);
     await page.getByText("Log", { exact: true }).click();
     const output = page.getByRole("region", { name: "Job output" });
     await output.getByText(/First pass 59/).waitFor();

@@ -59,8 +59,12 @@ def _run(request: dict[str, Any], control_in: TextIO, out: TextIO) -> int:
     from wgsextract_cli.core import execution_context, read_scope
     from wgsextract_cli.core.config import settings
     from wgsextract_cli.core.keep_awake import keep_awake
-    from wgsextract_cli.core.working_copies import working_copy_options
+    from wgsextract_cli.core.working_copies import (
+        working_copy_args,
+        working_copy_options,
+    )
 
+    from .job_invocation import recorded_invocation
     from .operations import PathGuard, find, params_from_json
     from .repair_hints import failed_job_hint
 
@@ -147,6 +151,14 @@ def _run(request: dict[str, Any], control_in: TextIO, out: TextIO) -> int:
             public_http_origins=origins,
         ),
     ):
+        if invocation := recorded_invocation(
+            params,
+            request.get("config"),
+            debug=bool(request.get("debug")),
+            card=request.get("card"),
+            working_copy_args=working_copy_args(),
+        ):
+            emit({"event": "invocation", "invocation": invocation})
         boundary("start", 0.0)
         outcome = op.run(params, progress=progress, cancel=token, check=False)
         result = outcome.to_dict()

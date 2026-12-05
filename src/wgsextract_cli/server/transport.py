@@ -435,6 +435,12 @@ class DetailedJobs(TypedDict):
     jobs: list[JobDetail]
 
 
+class JobInvocation(TypedDict):
+    argv: list[str]
+    shell: Literal["posix", "powershell"]
+    command: str
+
+
 class Job(JobRequired, total=False):
     lane: Literal["download"]
     started: Timestamp
@@ -448,6 +454,7 @@ class Job(JobRequired, total=False):
     params: dict[str, object]
     y_sex_override: Literal[True]
     rerun_of: str
+    invocation: JobInvocation
 
 
 class VariantPageRequired(TypedDict):

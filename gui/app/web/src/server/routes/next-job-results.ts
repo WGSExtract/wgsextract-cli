@@ -38,11 +38,13 @@ export function nextResultRoute(pathname: string, method: string | undefined) {
     )) return { id, action, receipt };
 }
 
-export function assertLocalResultRequest(request: IncomingMessage, message = "Job output actions are only available on this computer.") {
+export function isLocalResultRequest(request: IncomingMessage) {
     const local = (address?: string) => isNumericLoopback(address?.replace(/^::ffff:/i, "") ?? "");
-    if (!hasLoopbackRequestHost(request) || !local(request.socket.remoteAddress) || !local(request.socket.localAddress)) {
-          throw new HttpError(403, message);
-    }
+    return hasLoopbackRequestHost(request) && local(request.socket.remoteAddress) && local(request.socket.localAddress);
+}
+
+export function assertLocalResultRequest(request: IncomingMessage, message = "Job output actions are only available on this computer.") {
+    if (!isLocalResultRequest(request)) throw new HttpError(403, message);
 }
 
 function inside(root: string, file: string) {

@@ -174,7 +174,7 @@ external locations or replace config values.
 | `GET /v1/jobs?status=&detail=1` | Jobs, newest last; `detail=1` adds lightweight job details |
 | `POST /v1/jobs/analysis-batch` | Queue up to 128 offline mtDNA, Y haplogroup, or microarray jobs of the same operation before any of the batch starts. Body: `{"op": "...", "jobs": [{"id": "<UUIDv4>", "params": {...}}]}`. Returns `{"ids": [...]}`. |
 | `GET /v1/job-history` | Saved job count and bytes, and the server's effective `min_jobs` and `max_bytes` |
-| `GET /v1/jobs/{id}?wait=S&full=1` | A job; with `wait`, block up to S seconds (≤600) for it to finish |
+| `GET /v1/jobs/{id}?wait=S&full=1` | A job; with `wait`, block up to S seconds (≤600) for it to finish. On loopback, `X-WGSE-Job-Invocation: 1` includes the recorded CLI equivalent when available. |
 | `GET /v1/jobs/{id}/events` | Server-sent events: status changes and progress; ends when the job does |
 | `GET /v1/jobs/{id}/log?tail=N&max_bytes=B` | The last N lines of the job's log (default 200; 0 for all), optionally limited to the last B source bytes (default 0: no byte limit). `X-WGSE-Log-Truncated: 1` means earlier text was omitted. |
 | `DELETE /v1/jobs/{id}` | Cancel a queued or running job |
@@ -853,6 +853,14 @@ curl -H "Authorization: ******" \
   job only once the job is recorded as running. If the worker can't be
   started, recorded or given its job (a full disk, say), the job fails with
   the reason in its `error`, the worker is stopped and the slot freed.
+- **Command receipts.** The worker records a CLI invocation from the typed
+  arguments it received. `invocation.argv` is the argument vector, and
+  `invocation.command` quotes it for `invocation.shell` (POSIX shell or
+  PowerShell 7). This is the equivalent `wgsextract` command, not the internal
+  Python worker process. Running it in a terminal uses your CLI configuration
+  and permissions, not the server's folder scope. The optional field is not
+  sent in job listings, remote reads, or the LAN review preview. Older jobs
+  and operations without reproducible public CLI arguments do not have it.
 - **Cancelling.** A queued job is cancelled immediately. A running job gets
   the API's `CancelToken`: tools stop, including running containers, and the
   manifest is written with status `cancelled` (exit code 130). If the job is
