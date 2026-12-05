@@ -180,6 +180,7 @@ external locations or replace config values.
 | `POST /v1/jobs/analysis-batch` | Queue up to 128 offline mtDNA, Y haplogroup, or microarray jobs of the same operation before any of the batch starts. Body: `{"op": "...", "jobs": [{"id": "<UUIDv4>", "params": {...}}]}`. Returns `{"ids": [...]}`. |
 | `GET /v1/job-history` | Saved job count and bytes, and the server's effective `min_jobs` and `max_bytes` |
 | `GET /v1/jobs/{id}?wait=S&full=1` | A job; with `wait`, block up to S seconds (≤600) for it to finish. On loopback, `X-WGSE-Job-Invocation: 1` includes the recorded CLI equivalent when available. |
+| `GET /v1/jobs/{id}/coverage` | Loopback only. Coverage statistics from the job receipt and depth bands from its verified TSV, when available. |
 | `GET /v1/jobs/{id}/events` | Server-sent events: status changes and progress; ends when the job does |
 | `GET /v1/jobs/{id}/log?tail=N&max_bytes=B` | The last N lines of the job's log (default 200; 0 for all), optionally limited to the last B source bytes (default 0: no byte limit). `X-WGSE-Log-Truncated: 1` means earlier text was omitted. |
 | `DELETE /v1/jobs/{id}` | Cancel a queued or running job |
@@ -538,9 +539,18 @@ while the folder or file stays at the same path.
 Each file has `id`, `name`, `kind` (`BAM`, `CRAM`, `VCF`, `gVCF`, `FASTQ`, or
 `RAW`), `size_bytes`, and `status`. `ready` means the file is listed, not that
 it passed format validation; `needs_fix` marks a known blocking problem.
-Optional `build`, `depth` (mean coverage) and
-`sex` come from an existing sample workspace; sampled coverage also has
-`depth_estimated: true`. A cached, bounded header read can identify the build
+Optional `build`, `depth` (mean coverage) and `sex` can come from an existing
+sample workspace. For an alignment, the latest successful whole-file coverage
+job with a mean depth takes precedence, even outside a sample workspace.
+The Library indexes those receipts and checks the recorded source path, size,
+mtime and fingerprint before exposing `coverage` and `depth`. Regional, BED
+and bands-only jobs do not replace the whole-file summary. A sampled mean
+has `depth_estimated: true`; sampled breadth alone does not make the mean
+sampled. The job coverage route reads breadth and depth from the result
+document. It reads depth bands only from that job's recorded `coverage_bins`
+TSV in the allowed folders, after verifying its identity and limiting the read
+to 1 MiB. A changed or unsupported table does not suppress the other statistics.
+A cached, bounded header read can identify the build
 and, when the sequence dictionary identifies one catalog FASTA, `ref`
 (the reference code). If several FASTAs share the same sequence names and
 lengths, a header URI or complete checksums compared with local dictionaries

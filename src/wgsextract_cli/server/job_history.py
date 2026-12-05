@@ -19,6 +19,7 @@ from wgsextract_cli.core.settings_schema import (
     DEFAULT_JOB_HISTORY_MIN_JOBS,
 )
 
+from .coverage_results import Source, coverage_receipt, current_digest
 from .download_jobs import is_download
 from .guided_results import source_path
 from .job_record import Job, job_timestamp, read_record, save_record
@@ -32,7 +33,7 @@ from .library_lineage import (
     lineage_path_resolver,
 )
 from .operations import RequestError
-from .transport import JobDetail, JobHistoryUsage, JobSummary
+from .transport import CoverageSummary, JobDetail, JobHistoryUsage, JobSummary
 
 Listing = TypeVar("Listing", JobSummary, JobDetail)
 
@@ -161,6 +162,11 @@ class JobHistory:
                 "CREATE TABLE guided_sources (path BLOB, finished TEXT, job_id TEXT, "
                 "PRIMARY KEY (path, finished, job_id))"
             )
+            db.execute(
+                "CREATE TABLE coverage_sources (path BLOB, size INTEGER, mtime TEXT, "
+                "digest TEXT, finished TEXT, record_mtime INTEGER, coverage TEXT, "
+                "PRIMARY KEY (path, size, mtime, digest))"
+            )
             for path in directory.glob("*.json"):
                 if not _JOB_ID.fullmatch(path.stem) or _file_stat(path) is None:
                     continue
@@ -215,7 +221,18 @@ class JobHistory:
         rerun = _file_stat(path.with_suffix(".rerun"))
         keep_result = _keep_result(job)
         source = source_path(job, self._resolve) if keep_result else None
-        keep = rerun is not None or job.batch_member or bool(results) or keep_result
+        coverage = coverage_receipt(job.view(full=True), self._resolve)
+        if coverage is not None and (
+            coverage[1]["scope"] != "whole_file" or "mean_depth" not in coverage[1]
+        ):
+            coverage = None
+        keep = (
+            rerun is not None
+            or job.batch_member
+            or bool(results)
+            or keep_result
+            or coverage is not None
+        )
         db.execute(
             "INSERT INTO jobs VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?) "
             "ON CONFLICT(id) DO UPDATE SET status = excluded.status, "
@@ -256,6 +273,82 @@ class JobHistory:
                 "INSERT OR REPLACE INTO guided_sources VALUES (?, ?, ?)",
                 (os.fsencode(source), job.finished or "", job.id),
             )
+        if coverage is not None:
+            evidence, summary = coverage
+            identity = evidence.identity
+            db.execute(
+                "INSERT INTO coverage_sources VALUES (?, ?, ?, ?, ?, ?, ?) "
+                "ON CONFLICT(path, size, mtime, digest) DO UPDATE SET "
+                "finished = excluded.finished, record_mtime = excluded.record_mtime, "
+                "coverage = excluded.coverage "
+                "WHERE (excluded.finished, excluded.record_mtime) >= "
+                "(coverage_sources.finished, coverage_sources.record_mtime)",
+                (
+                    os.fsencode(identity.path),
+                    identity.size,
+                    identity.mtime,
+                    evidence.digest,
+                    job.finished or "",
+                    record.st_mtime_ns,
+                    json.dumps(summary),
+                ),
+            )
+
+    def library_coverage(
+        self, files: Collection[LibraryIdentity]
+    ) -> dict[LibraryIdentity, CoverageSummary]:
+        if not files:
+            return {}
+        with self._pending_lock:
+            pending = tuple(self._pending.values())
+        unpublished: dict[Source, tuple[str, CoverageSummary]] = {}
+        for job in pending:
+            receipt = coverage_receipt(job.view(full=True), self._resolve)
+            if receipt is None:
+                continue
+            source, summary = receipt
+            finished = job.finished or ""
+            if (
+                source.identity in files
+                and summary["scope"] == "whole_file"
+                and "mean_depth" in summary
+            ):
+                previous = unpublished.get(source)
+                if previous is None or finished >= previous[0]:
+                    unpublished[source] = finished, summary
+
+        candidates: dict[LibraryIdentity, set[str]] = {}
+        for source in unpublished:
+            candidates.setdefault(source.identity, set()).add(source.digest)
+        saved: dict[Source, tuple[str, CoverageSummary]] = {}
+        with self._lock, closing(sqlite3.connect(self.path)) as db:
+            for identity in files:
+                rows = db.execute(
+                    "SELECT digest, finished, coverage FROM coverage_sources "
+                    "WHERE path = ? AND size = ? AND mtime = ? "
+                    "ORDER BY finished DESC, record_mtime DESC LIMIT 16",
+                    (os.fsencode(identity.path), identity.size, identity.mtime),
+                )
+                for digest, finished, payload in rows:
+                    candidates.setdefault(identity, set()).add(digest)
+                    saved[Source(identity, digest)] = finished, json.loads(payload)
+
+        summaries: dict[LibraryIdentity, CoverageSummary] = {}
+        for identity, digests in candidates.items():
+            digest = current_digest(identity, self._resolve)
+            if digest is None or digest not in digests:
+                continue
+            source = Source(identity, digest)
+            newest = max(
+                (
+                    item
+                    for item in (saved.get(source), unpublished.get(source))
+                    if item is not None
+                ),
+                key=lambda item: item[0],
+            )
+            summaries[identity] = newest[1]
+        return summaries
 
     def guided_candidates(self, path: str) -> list[str]:
         # A terminal event can reach the client before its durable index row.

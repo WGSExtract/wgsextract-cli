@@ -101,6 +101,12 @@ def _detailed_metrics(
         "n_lengths_digest": n_lengths_digest(n_lengths),
         "file_content": ", ".join(k for k, v in content.items() if v),
         "depth_method": DEPTH_SAMPLED if mapped_bases is not None else DEPTH_COUNTED,
+        "chromosome_depths": {
+            row[1]: row[8] / (row[2] - row[3] + 0.0001)
+            for row in chrom_table
+            if row[1] not in {"Total", "Other"}
+            and (mapped_bases is None or row[1] in mapped_bases)
+        },
         # Marks the depths current; left out when long reads couldn't be
         # sampled, so the next run (or genotype QC) tries again.
         "contig_bases": {row[1]: round(row[8]) for row in chrom_table}

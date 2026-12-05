@@ -5,12 +5,13 @@ import io
 from pathlib import Path
 
 from wgsextract_cli.core.ref_library.models import sequence_lengths
+from wgsextract_cli.core.region_selection import literal_region
 from wgsextract_cli.core.results import current_result, human_output
 from wgsextract_cli.core.table_writer import table_path, write_table
 
 from . import coverage as reports
 from ._tables import CHROMOSOME_TABLE
-from .metrics import IdxStat
+from .metrics import IdxStat, contig_key
 from .render import region_file_tag
 
 
@@ -30,9 +31,10 @@ def report_region(
 ) -> None:
     # Header lengths are enough to choose sampled windows. Regional work
     # must not gather global read counts, sex, or first-record QC.
+    lengths = sequence_lengths(header)
     stats = [
         IdxStat(name=name, length=length, mapped=0, unmapped=0)
-        for name, length in sequence_lengths(header).items()
+        for name, length in lengths.items()
     ]
     coverage = reports.coverage_map(
         info_cmd,
@@ -43,7 +45,16 @@ def report_region(
         region,
         n_lengths,
     )
-    current_result().set_details({"region": region, "breadth": coverage})
+    name, start, end = literal_region(region, lengths, clip=True)
+    current_result().set_details(
+        {
+            "region": region,
+            "breadth": coverage,
+            "refined_ns": start == 0
+            and end == lengths[name]
+            and n_lengths.get(contig_key(name), 0) > 0,
+        }
+    )
     if as_csv and not with_bins:  # with bins, their CSV is the one stream
         stream = io.StringIO(newline="")
         writer = csv.writer(stream, lineterminator="\n")

@@ -160,12 +160,59 @@ class LibrarySex(TypedDict):
     declared: bool
 
 
+class CoverageChromosomeRequired(TypedDict):
+    name: str
+
+
+class CoverageChromosome(CoverageChromosomeRequired, total=False):
+    depth: float
+    breadth_pct: float
+
+
+class CoverageSummaryRequired(TypedDict):
+    job_id: str
+    scope: Literal["whole_file", "region", "targets"]
+    sampled: bool
+    chromosomes: list[CoverageChromosome]
+
+
+class CoverageSummary(CoverageSummaryRequired, total=False):
+    region: str
+    depth_method: Literal["read_counts", "sampled_windows"]
+    breadth_method: Literal["exact", "sampled_windows"]
+    n_gaps_excluded: bool
+    mean_depth: float
+    mapped_pct: float
+    read_length: float
+    paired: bool
+
+
+class CoverageBandRow(TypedDict):
+    name: str
+    fractions: list[float]
+
+
+class CoverageBands(TypedDict):
+    n_gaps_excluded: bool
+    rows: list[CoverageBandRow]
+
+
+class CoverageOutcomeRequired(TypedDict):
+    summary: CoverageSummary
+
+
+class CoverageOutcome(CoverageOutcomeRequired, total=False):
+    bands: CoverageBands
+    bands_unavailable: bool
+
+
 class LibraryFile(LibraryFileRequired, total=False):
     generation: str
     build: str
     ref: str
     depth: float
     depth_estimated: bool
+    coverage: CoverageSummary
     sex: str
     sex_evidence: LibrarySex
     y_sex_evidence: LibrarySex

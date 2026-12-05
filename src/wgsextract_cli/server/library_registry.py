@@ -26,6 +26,7 @@ from .library_vcf_copies import relate_vcf_copies
 from .operations import PathGuard, RequestError
 from .transport import (
     LIBRARY_VERSION_PATTERN,
+    CoverageSummary,
     Library,
     LibraryFile,
     LibraryPerson,
@@ -261,6 +262,10 @@ class LibraryRegistry:
         *,
         include_unlisted: bool,
         results: Callable[[Collection[LibraryIdentity]], Iterable[LibraryResult]],
+        coverage: Callable[
+            [Collection[LibraryIdentity]], Mapping[LibraryIdentity, CoverageSummary]
+        ]
+        | None = None,
         active_sources: Mapping[SourceStamp, str] | None = None,
     ) -> Library:
         guard = canonical_library_scope(guard)
@@ -330,6 +335,20 @@ class LibraryRegistry:
                 if active_sources and (job := active_sources.get((path, stamp))):
                     file["active_job"] = job
         self._sex.finish(sex_snapshot)
+        if coverage is not None:
+            alignments = {
+                identity: file
+                for identity, file in identities.items()
+                if file["kind"] in {"BAM", "CRAM"} and file["id"] not in hidden
+            }
+            for identity, summary in coverage(alignments.keys()).items():
+                file = alignments[identity]
+                file["coverage"] = summary
+                file["depth"] = summary["mean_depth"]
+                if summary.get("depth_method") == "sampled_windows":
+                    file["depth_estimated"] = True
+                else:
+                    file.pop("depth_estimated", None)
         if include_unlisted:
             relate_variant_sources(library["people"], variant_headers)
             roots = sorted(
