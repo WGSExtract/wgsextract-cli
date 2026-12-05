@@ -53,6 +53,8 @@ from wgsextract_cli.core.resource_mirrors import resources as mirror_catalog
 from wgsextract_cli.core.results import current_result, human_output
 from wgsextract_cli.core.utils import WGSExtractError
 
+from .managed_resources import managed_inventory, test_genome_inventory, verify_resource
+
 # Annotation data the ref commands download into <library>/ref, as
 # (key, label, file extensions, builds): <key>_<build><ext>, tabix-indexed
 # (bigWig files are self-indexed).
@@ -71,6 +73,15 @@ ANNOTATION_DATA = [
 
 def run_status(params: RefStatusParams, values: bool = False) -> None:
     """``values``: print the CLI's compact JSON for GUI data sources."""
+    if params.verify_resource:
+        resource = verify_resource(
+            _resolve_reference_library(params.ref),
+            params.verify_resource,
+            params.resource_build,
+        )
+        current_result().set_details(resource)
+        human_output(f"Verified {params.verify_resource}.")
+        return
     status = build_ref_status(params)
     current_result().set_details(status)
     if params.inventory_only:
@@ -122,6 +133,11 @@ def _build_ref_status(params: RefStatusParams) -> dict[str, Any]:
                 "available": genomes_available,
             },
             "annotations": _annotation_status(reflib) if available else {},
+            "managedResources": managed_inventory(reflib) if available else {},
+            "bootstrap": _bootstrap_status(reflib) if available else {},
+            "testGenome": test_genome_inventory(
+                Path(resolve_mygenomes_library(params.mygenomes_library))
+            ),
             "genomes": _genome_status(reflib) if genomes_available else [],
             "vepCache": _vep_cache_status(settings.get("vep_cache_directory"), reflib)
             if available
@@ -477,12 +493,22 @@ def _vep_cache_status(cache: str | None, reflib: str) -> dict[str, Any]:
     # The cache of the engine `vep run`, `verify` and `delete` would use.
     engine = configured_engine([Path(path)], to_run=False)
     species = str(Path(engine.cache_root(Path(path)), "homo_sapiens"))
-    versions = (
-        sorted(name for name in os.listdir(species) if Path(species, name).is_dir())
-        if read_scope.may_follow(species) and Path(species).is_dir()
-        else []
-    )
-    return {"path": path, "engine": engine.name, "versions": versions}
+    states = {}
+    if read_scope.may_follow(species) and Path(species).is_dir():
+        for version in sorted(Path(species).iterdir()):
+            if not read_scope.may_follow(version) or not version.is_dir():
+                continue
+            metadata = version / (
+                "info.json" if engine.name == "vep-rs" else "info.txt"
+            )
+            ready = read_scope.may_follow(metadata) and metadata.is_file()
+            states[version.name] = "installed" if ready else "unindexed"
+    return {
+        "path": path,
+        "engine": engine.name,
+        "versions": list(states),
+        "states": states,
+    }
 
 
 def _pharmcat_status(reflib: str) -> dict[str, Any]:

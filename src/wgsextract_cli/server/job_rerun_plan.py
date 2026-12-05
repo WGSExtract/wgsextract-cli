@@ -22,6 +22,7 @@ from .operations import (
     find,
     params_from_json,
 )
+from .reference_resources import resource_download_files, resource_transfer_size
 from .transport import DownloadRerun, OfflineRerun
 
 
@@ -51,6 +52,8 @@ def public_download_plan(params: Params, guard: PathGuard) -> DownloadRerun:
             raise _original_tool()
         for _, destination in files:
             guard.check_path("download destination", destination)
+            for suffix in (".partial", ".partial.source", ".partial.segments"):
+                guard.check_path("download staging", Path(f"{destination}{suffix}"))
         destinations = [path.resolve() for _, path in files]
         sources = [[source, *_mirror_sources(source)] for source, _ in files]
         origins = {_origin(source) for group in sources for source in group}
@@ -62,15 +65,22 @@ def public_download_plan(params: Params, guard: PathGuard) -> DownloadRerun:
             ["https://api.github.com", "https://release-assets.githubusercontent.com"]
         )
     # Use only offline metadata. A reference can fall back to another mirror.
-    size = None
-    selection: str | tuple[str, ...] | None = None
+    size = resource_transfer_size(params, files)
+    selection: object = None
     if isinstance(params, RefLibraryParams):
         selection = params.install
         size = transfer_bytes(
             [source for source, _ in files], catalog_sizes(params.library(), guard)
         )
     if isinstance(params, ExampleGenomeDownloadParams):
-        selection = params.example_ids
+        selection = (
+            params.example_ids,
+            params.tag,
+            params.all,
+            params.method,
+            str(params.aspera_key) if params.aspera_key else None,
+            params.force,
+        )
     signature = json.dumps(
         [
             params.COMMAND,
@@ -92,7 +102,9 @@ def public_download_plan(params: Params, guard: PathGuard) -> DownloadRerun:
 
 
 def check_finished(job: JobSnapshot) -> None:
-    if job.op in {REMOVE, REFERENCE_REMOVAL}:
+    if job.op in {REMOVE, REFERENCE_REMOVAL, "vep/delete"} or (
+        job.op.startswith("ref/") and job.params.get("delete") is True
+    ):
         raise RequestError(
             409,
             "confirmation_required",
@@ -114,10 +126,10 @@ def catalog_files(params: Params) -> list[tuple[str, Path]]:
             for mirror in library_mirrors(params.install)
         ]
     if isinstance(params, ExampleGenomeDownloadParams):
-        from wgsextract_cli.commands.examples import http_download_plan
+        from wgsextract_cli.commands.examples import catalog_download_plan
 
-        return http_download_plan(params)
-    raise _original_tool()
+        return catalog_download_plan(params)
+    return resource_download_files(params)
 
 
 def _mirror_sources(source: str) -> list[str]:
@@ -128,7 +140,7 @@ def _mirror_sources(source: str) -> list[str]:
 def _origin(source: str) -> str:
     url = urlsplit(source)
     if (
-        url.scheme not in {"http", "https"}
+        url.scheme not in {"http", "https", "fasp"}
         or not url.netloc
         or url.username is not None
         or url.password is not None

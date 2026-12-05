@@ -4,12 +4,30 @@ import shlex
 from wgsextract_cli.api._cli import cli_handler
 from wgsextract_cli.api._runtime import cancel_event
 from wgsextract_cli.api._specs.ref import RefCytobandsParams
+from wgsextract_cli.core import read_scope
 from wgsextract_cli.core.config import config_args
-from wgsextract_cli.core.cytobands import install_cytobands
+from wgsextract_cli.core.cytobands import cytoband_path, install_cytobands
+from wgsextract_cli.core.file_lock import build_lock
 from wgsextract_cli.core.results import current_result, human_output
+from wgsextract_cli.core.utils import UsageError, WGSExtractError
 
 
 def run_cytobands(params: RefCytobandsParams) -> None:
+    if params.delete:
+        if params.download:
+            raise UsageError("--delete and --download can't be used together.")
+        library = params.library()
+        target = cytoband_path(library, params.build)
+        lock = target.with_suffix(target.suffix + ".lock")
+        if not target.resolve().is_relative_to(library.resolve()) or not (
+            read_scope.may_follow(target) and read_scope.may_follow(lock)
+        ):
+            raise WGSExtractError("Cytobands are outside the allowed reference folder.")
+        if target.parent.is_dir():
+            with build_lock(str(lock)):
+                target.unlink(missing_ok=True)
+        human_output(f"Removed local cytobands for {params.build}.")
+        return
     installed, published = install_cytobands(
         params.library(),
         params.build,

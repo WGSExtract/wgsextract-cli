@@ -403,6 +403,7 @@ def _serve_http(
             bind_url=server.bind_url if not server.loopback else None,
             client_job_ids=True,
             reference_removal=guard.allow_destructive or guard.allow_reference_removal,
+            destructive_allowed=guard.allow_destructive,
             concurrent_job_events=options.max_connections > 1,
         )
         server.serve_forever()
@@ -424,6 +425,7 @@ def _announce(
     bind_url: str | None = None,
     client_job_ids: bool = False,
     reference_removal: bool = False,
+    destructive_allowed: bool = False,
     concurrent_job_events: bool = False,
 ) -> None:
     """Save the private discovery file and tell the user (on stderr) and, with
@@ -446,6 +448,8 @@ def _announce(
         address["concurrent_job_events"] = concurrent_job_events
     if reference_removal:
         address["reference_removal"] = True
+    if destructive_allowed:
+        address["destructive_allowed"] = True
     if bind_url is not None:
         address["bind_url"] = bind_url
     write_private_json(discovery, address)
