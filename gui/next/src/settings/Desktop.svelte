@@ -9,6 +9,7 @@
   import { parityText } from "./parity-text.ts";
   import StorageFolders from "./StorageFolders.svelte";
   import { settingsText as t } from "./strings.ts";
+  import ToolCheck from "./ToolCheck.svelte";
   import WorkingCopies from "./WorkingCopies.svelte";
   let {
     settings,
@@ -126,6 +127,12 @@
       </p>
     </div>
   </div>
+  <section class="utility-section" aria-labelledby="analysis-tools-title">
+    <h2 id="analysis-tools-title">{t.analysisTools}</h2>
+    <ToolCheck revision={settings.workspaceRevision} class="utility-sheet utility-pad">
+      <a class="ui-button" data-size="small" data-kind="primary" href="#settings/tools">{t.reviewTools}</a>
+    </ToolCheck>
+  </section>
   <form onsubmit={save}>
     <StorageFolders
       {settings}
@@ -304,11 +311,8 @@
   <section class="utility-section" aria-labelledby="diagnostics-title">
     <h2 id="diagnostics-title">{t.diagnostics}</h2>
     <div class="utility-sheet utility-pad">
-      <div class="utility-field">
-        <span>{t.tools}<small>{t.toolsHelp}</small></span>
-        <div class="utility-actions"><a href="#install">{t.reviewTools}</a><a href="#setup">{t.setupLink}</a></div>
-      </div>
       <ProblemReport {settings} />
+      <a href="#setup">{t.setupLink}</a>
     </div>
   </section>
   <section class="utility-section" aria-labelledby="settings-about">

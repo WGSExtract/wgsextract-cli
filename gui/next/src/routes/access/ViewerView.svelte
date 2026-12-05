@@ -313,7 +313,7 @@
           {:else if problem === "trackDenied"}
             <a class="quiet" href="#settings">{text.settings}</a>
           {:else if problem === "headerToolMissing"}
-            <a class="quiet" href="#install">{t.setupTools}</a>
+            <a class="quiet" href="#settings/tools">{t.setupTools}</a>
           {:else if problem === "trackChanged" || problem === "unsupportedFile"}
             <a class="quiet" href="#library">{t.library}</a>
           {/if}

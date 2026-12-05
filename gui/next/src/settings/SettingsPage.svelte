@@ -3,6 +3,7 @@
   import { text } from "../strings.ts";
   import type { DesktopSettings, Theme } from "./api.ts";
   import Desktop from "./Desktop.svelte";
+  import { toolSettingsRoute } from "./dependency-route.ts";
   import LanguageControl from "./LanguageControl.svelte";
   import Setup from "./Setup.svelte";
   import Tools from "./Tools.svelte";
@@ -42,8 +43,17 @@
   } = $props();
 </script>
 
-{#if route === "install"}
-  <Tools {demo} settings={state} docsAllowed={installAllowed(state?.network)} />
+{#if route === toolSettingsRoute}
+  {#if returnTo}<a href={returnTo}>{t.returnToTask}</a>{/if}
+  {#key requested}
+    <Tools
+      {demo}
+      settings={state}
+      docsAllowed={installAllowed(state?.network)}
+      {requested}
+      changed={() => recovered(false)}
+    />
+  {/key}
 {:else if demo}
   <h1>{route === "setup" ? t.setup : text.settings}</h1>
   <p>{t.demo}</p>
@@ -53,10 +63,10 @@
       <div class="sheet utility-pad"><ThemeControl {theme} change={saveTheme} /><LanguageControl /></div>
     </section>
   {/if}
-  <a href="#install">{t.tools}</a>
+  <a href="#settings/tools">{t.analysisTools}</a>
 {:else if state}
   {#if route === "setup"}
-    <Setup settings={state} changed={patch} {canAdd} {hasAlignment} {requested} {returnTo} {recovered} />
+    <Setup settings={state} changed={patch} {canAdd} {hasAlignment} {recovered} />
   {:else}
     {#key JSON.stringify([state.path, state.target])}
       <Desktop settings={state} changed={patch} {theme} changeTheme={saveTheme} {showAbout} />

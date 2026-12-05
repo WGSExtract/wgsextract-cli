@@ -56,7 +56,7 @@
       title: "A tool this task needs isn’t installed",
       description: "Without its required software, this task can’t start. Other tasks still work.",
       action: "See what’s missing",
-      href: "#install",
+      href: "#settings/tools",
     },
     {
       context: "When the connection to the computer is delayed",

@@ -1,73 +1,40 @@
 <script lang="ts">
   import { File } from "@lucide/svelte";
-  import { onDestroy, tick, untrack } from "svelte";
+  import { tick } from "svelte";
   import Logo from "../logo.svg";
-  import { desktop, type DesktopSettings, type Inventory, type Network as NetworkChoice } from "./api.ts";
+  import type { DesktopSettings, Network as NetworkChoice } from "./api.ts";
   import Network from "./Network.svelte";
   import WorkspaceMove from "./WorkspaceMove.svelte";
   import CoreSetup from "./CoreSetup.svelte";
-  import ToolHealth from "./ToolHealth.svelte";
-  import Tools from "./Tools.svelte";
+  import ToolCheck from "./ToolCheck.svelte";
   import { settingsText as t } from "./strings.ts";
   let {
     settings,
     changed,
     canAdd,
     hasAlignment,
-    requested,
-    returnTo,
     recovered,
   }: {
     settings: DesktopSettings;
     changed: (patch: Partial<DesktopSettings>) => void;
     canAdd: boolean;
     hasAlignment: boolean;
-    requested?: string;
-    returnTo?: string;
     recovered: (core: boolean) => void;
   } = $props();
-  let checking = $state(false);
-  let inventory = $state<Inventory>();
+  let toolCheck: { check: () => Promise<void> } | undefined;
   let continueLink = $state<HTMLAnchorElement>();
-  const scope = new AbortController();
-  let probe: AbortController | undefined;
-  $effect(() => {
-    if (requested || (settings.setupRevision !== undefined && settings.network.consent !== "pending")) {
-      if (!untrack(() => inventory)) untrack(() => void check());
-    }
-  });
-  onDestroy(() => scope.abort());
   async function applyNetwork(network: NetworkChoice) {
     changed({ network });
     await tick();
     continueLink?.focus();
   }
-  async function check() {
-    probe?.abort();
-    const request = (probe = new AbortController());
-    const signal = AbortSignal.any([request.signal, scope.signal]);
-    checking = true;
-    try {
-      const result = await desktop<Inventory>("next/tools", { diagnostics: true }, signal, settings.workspaceRevision);
-      if (!signal.aborted) inventory = result;
-    } catch {
-      if (!signal.aborted) inventory = { status: "check_failed" };
-    } finally {
-      if (probe === request) checking = false;
-    }
-  }
-  function refreshAfterSetup(core: boolean) {
-    recovered(core);
-    void check();
+  function refreshAfterSetup() {
+    recovered(true);
+    void toolCheck?.check();
   }
 </script>
 
-{#snippet diagnostics()}
-  <Tools embedded provided={inventory} {settings} {requested} refresh={() => refreshAfterSetup(false)} />
-{/snippet}
-
 <div class="utility-page setup-page">
-  {#if returnTo}<a href={returnTo}>{t.returnToTask}</a>{/if}
   <div class="heading">
     <div class="setup-heading">
       <img src={Logo} alt="" width="44" height="44" />
@@ -95,29 +62,17 @@
     <li>
       <h2>{t.analysisTools}</h2>
       <p>{t.toolsHelp}</p>
-      {#if settings.setupRevision !== undefined && !requested}
-        <CoreSetup {settings} finished={() => refreshAfterSetup(true)} />
+      {#if settings.setupRevision !== undefined}
+        <CoreSetup {settings} finished={refreshAfterSetup} />
       {/if}
-      <div class="setup-tool-check utility-spread">
-        <div>
-          {#if checking}
-            <p role="status">{t.checking}</p>
-          {:else if inventory?.status === "ok"}
-            <ToolHealth tools={inventory.tools} />
-          {:else if inventory}
-            <p role="alert">{t.checkFailures[inventory.status]}</p>
-          {:else}
-            <p>{t.toolsUnchecked}</p>
-          {/if}
-        </div>
-        <div class="utility-actions">
-          <a class="ui-button" data-size="small" data-kind="quiet" href="#install">{t.tools}</a>
-          <button type="button" class="utility-button" disabled={checking} onclick={check}>
-            {inventory ? t.check : t.checkTools}
-          </button>
-        </div>
-      </div>
-      {#if requested && inventory?.status === "ok"}{@render diagnostics()}{/if}
+      <ToolCheck
+        bind:this={toolCheck}
+        auto={settings.setupRevision !== undefined && settings.network.consent !== "pending"}
+        revision={settings.workspaceRevision}
+        class="setup-tool-check"
+      >
+        <a href="#settings/tools">{t.manageOptionalTools}</a>
+      </ToolCheck>
     </li>
     <li>
       <h2>{t.references}</h2>
@@ -138,11 +93,5 @@
       {#if canAdd}<a class="ui-button" data-kind="quiet" href="#add">{t.addFirst}</a>{/if}
       <a href="#settings">{t.networkSettings}</a>
     </div>
-  {/if}
-  {#if inventory?.status === "ok" && !requested}
-    <details class="utility-section utility-disclosure">
-      <summary>{t.diagnostics}</summary>
-      {@render diagnostics()}
-    </details>
   {/if}
 </div>
