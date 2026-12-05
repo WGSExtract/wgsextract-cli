@@ -21,4 +21,5 @@ LOG_MESSAGES = {
     "converting_file": "Converting {input} to {output}...",
     "unaligning_reads": "Unaligning reads to FASTQ...",
     "ref_md5_signature": "MD5 Signature for {input}: {sig}",
+    "header_unreadable": "Could not read the header of {input}: samtools printed nothing.",
 }

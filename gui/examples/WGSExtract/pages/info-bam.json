@@ -104,6 +104,22 @@
           }
         },
         {
+          "id": "show-header",
+          "resultCard": true,
+          "title": "actions.info-bam.info-commands.show-header.title",
+          "tooltip": "actions.info-bam.info-commands.show-header.tooltip",
+          "command": {
+            "executable": "{{bundleRoot}}/scripts/run-wgsextract.sh",
+            "arguments": [
+              "bam",
+              "identify",
+              "--input",
+              "{{bam_path}}",
+              "--header"
+            ]
+          }
+        },
+        {
           "id": "view-bam",
           "title": "actions.info-bam.info-commands.view-bam.title",
           "tooltip": "actions.info-bam.info-commands.view-bam.tooltip",

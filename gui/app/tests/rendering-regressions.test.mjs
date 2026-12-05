@@ -113,6 +113,11 @@ test("WGSExtract variant calling: each matrix row runs its own caller, with gVCF
   }
 });
 
+test("WGSExtract Header shows the BAM/CRAM header in a result card (v4's Header button)", () => {
+  assert.deepEqual(wgsCommand("info-bam", "show-header"), ["bam", "identify", "--input", "sample.bam", "--header"]);
+  assert.equal(wgsAction("info-bam", "show-header").resultCard, true);
+});
+
 test("WGSExtract Run Yleaf sends only native y-haplogroup flags (#538)", () => {
   assert.deepEqual(wgsCommand("info-bam", "run-yleaf"), ["lineage", "y-haplogroup", "--input", "sample.bam"]);
   assert.deepEqual(wgsCommand("info-bam", "run-yleaf", { yleaf_tree: "isogg" }, {
@@ -355,7 +360,7 @@ test("WGSExtract BAM Information puts Viewer after Detailed Info, and Coverage h
       [...body.matchAll(/data-action-id="([^"]+)"/g)].map(([, id]) => id),
     );
     const rows = rowsOf(html);
-    assert.deepEqual(rows, [["basic-info", "detailed-info", "view-bam", ...(uiMode === "advanced" ? ["bam-identify"] : [])]], `${uiMode} Information`);
+    assert.deepEqual(rows, [["basic-info", "detailed-info", "show-header", "view-bam", ...(uiMode === "advanced" ? ["bam-identify"] : [])]], `${uiMode} Information`);
     assert.deepEqual(
       rowsOf(renderSection(coverage, page)),
       [uiMode === "basic" ? ["calculate-coverage"] : ["coverage-sample", "calculate-coverage", "coverage-by-bed"]],
