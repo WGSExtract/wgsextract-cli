@@ -259,9 +259,7 @@ test("#2009: Classic file and quality operations open usable Next recipes", { ti
       const input = page.locator("#tool-field-vcf_input");
       if (!(await input.isVisible())) await page.getByRole("button", { name: "Change", exact: true }).click();
       await input.fill("/allowed/calls.vcf.gz");
-      const refusal = actions.getByRole("alert");
-      await refusal.waitFor();
-      assert.match(await refusal.textContent(), /destructive actions are disabled/i);
+      await actions.getByRole("status").getByText("Destructive actions are disabled.", { exact: true }).waitFor();
       assert.ok(await actions.getByRole("button", { name }).isDisabled());
     }
   }
@@ -726,13 +724,21 @@ test(
     await strip.getByText(/elapsed/).waitFor();
     assert.doesNotMatch(await status.innerText(), /elapsed/);
     assert.equal(await strip.getByRole("progressbar").getAttribute("value"), null);
-    for (const width of [1440, 1024]) {
+    for (const [width, stacked] of [
+      [1440, false],
+      [1024, true],
+    ]) {
       await page.setViewportSize({ width, height: 900 });
       const article = await page.locator("main article").first().boundingBox();
       const catalog = await page.getByRole("navigation", { name: "Tool catalog" }).boundingBox();
       const bar = await strip.boundingBox();
       assert.ok(
-        bar.x >= catalog.x + catalog.width && Math.abs(bar.x - article.x) < 1 && Math.abs(bar.width - article.width) < 1
+        Math.abs(bar.x - article.x) < 1 && Math.abs(bar.width - article.width) < 1,
+        `The tool strip should align to the form at ${width}px`
+      );
+      assert.ok(
+        stacked ? bar.y >= catalog.y + catalog.height : bar.x >= catalog.x + catalog.width,
+        `The tool strip should not overlap the ${stacked ? "stacked" : "side"} catalog at ${width}px`
       );
     }
     const recorded = "wgsextract --network off info coverage-sample --input '/resolved/reads file.bam'";
