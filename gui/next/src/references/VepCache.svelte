@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { message } from "../locale.ts";
   import { untrack } from "svelte";
   import type { DownloadSelection, VepInventory } from "./api.ts";
   import ResourceAction from "./ResourceAction.svelte";
@@ -65,8 +66,8 @@
   <label>
     {r.engine}
     <select bind:value={engine}>
-      <option value="vep-rs">vep-rs</option>
-      <option value="ensembl">Ensembl VEP</option>
+      <option value="vep-rs">{message("next.ui.references.vepCache.vep-rs")}</option>
+      <option value="ensembl">{message("next.ui.references.vepCache.ensembl-vep")}</option>
     </select>
   </label>
   <label>{r.species}<input class="species" bind:value={species} pattern="[A-Za-z0-9_]+" /></label>
@@ -74,16 +75,16 @@
   <label>
     {r.assembly}
     <select bind:value={assembly}>
-      <option>GRCh38</option>
-      <option>GRCh37</option>
-      {#if engine === "vep-rs"}<option>T2T-CHM13v2.0</option>{/if}
+      <option>{message("next.ui.references.vepCache.grch38")}</option>
+      <option>{message("next.ui.references.vepCache.grch37")}</option>
+      {#if engine === "vep-rs"}<option>{message("next.ui.references.vepCache.t2t-chm13v2")}</option>{/if}
     </select>
   </label>
   <label>
     {r.mirror}
     <select bind:value={mirror}>
-      <option value="uk">Ensembl</option>
-      <option value="ebi">EMBL-EBI</option>
+      <option value="uk">{message("next.ui.references.vepCache.ensembl")}</option>
+      <option value="ebi">{message("next.ui.references.vepCache.embl-ebi")}</option>
     </select>
   </label>
 </div>

@@ -17,7 +17,12 @@ export async function loadCatalogues(watch = () => {}) {
       const path = fileURLToPath(new URL(`../../resources/BuiltinStrings/strings.${locale}.toml`, import.meta.url));
       watch(path);
       const entries = Object.entries(parse(await readFile(path, "utf8")));
-      return [locale, Object.fromEntries(entries.filter(([key]) => key.startsWith("next.") || sharedKeys.has(key)))];
+      return [
+        locale,
+        Object.fromEntries(
+          entries.filter(([key]) => key.startsWith("next.") || key.startsWith("app.nextSetup.") || sharedKeys.has(key))
+        ),
+      ];
     })
   );
   return Object.fromEntries(catalogues);

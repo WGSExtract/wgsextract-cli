@@ -2,6 +2,7 @@
   import { tick } from "svelte";
   import { desktopFetch, desktopJson } from "../desktop-api.ts";
   import { bytes, time } from "../jobs/format.ts";
+  import { activeLocale, formatNumber } from "../locale.ts";
   import { copyInventory, idleText, type WorkingCopy } from "../working-copies.ts";
 
   let {
@@ -28,11 +29,13 @@
   let opener: HTMLButtonElement | undefined;
   const idle = $derived(inventory?.copies.filter((copy) => !copy.in_use) ?? []);
   const locked = $derived(disabled || loading || removing);
-  const countFormat = new Intl.NumberFormat();
   const selectionSummary = $derived(
     selection
-      ? (selection.length === 1 ? labels.confirmCountOne : labels.confirmCountMany)
-          .replace("%{count}", countFormat.format(selection.length))
+      ? (new Intl.PluralRules(activeLocale()).select(selection.length) === "one"
+          ? labels.confirmCountOne
+          : labels.confirmCountMany
+        )
+          .replace("%{count}", formatNumber(selection.length))
           .replace("%{size}", bytes(selection.reduce((total, copy) => total + copy.bytes, 0)))
       : ""
   );
@@ -159,7 +162,10 @@
   {#if outcome?.failed}<p role="alert">{labels.removeFailed}</p>{/if}
   {#if outcome?.kept}
     <p role="status">
-      {(outcome.kept === 1 ? labels.keptOne : labels.keptMany).replace("%{count}", countFormat.format(outcome.kept))}
+      {(new Intl.PluralRules(activeLocale()).select(outcome.kept) === "one" ? labels.keptOne : labels.keptMany).replace(
+        "%{count}",
+        formatNumber(outcome.kept)
+      )}
     </p>
   {:else if outcome && !outcome.failed}
     <p role="status">{labels.removed}</p>

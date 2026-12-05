@@ -19,10 +19,11 @@ export function copyInventory(response: { idle_hours: number; copies: CopyRespon
 }
 
 export function idleText(template: string, hours: number) {
-  return template.replace("%{hours}", new Intl.NumberFormat(undefined, { maximumFractionDigits: 3 }).format(hours));
+  return template.replace("%{hours}", formatNumber(hours, { maximumFractionDigits: 3 }));
 }
 
 export function copyUsageText(labels: Record<string, string>, usage: WorkingCopyUsage | undefined) {
   if (!usage) return;
   return idleText(labels.jobUsage, usage.idle_hours).replace("%{size}", bytes(usage.bytes));
 }
+import { formatNumber } from "./locale.ts";

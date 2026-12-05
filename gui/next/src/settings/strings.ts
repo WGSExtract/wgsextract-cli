@@ -1,88 +1,202 @@
+import { message } from "../locale.ts";
 import { text } from "../strings.ts";
 import { setupLabel as label } from "./setup-labels.ts";
 
 export const settingsText = {
-  setup: "Welcome to WGS Extract",
-  setupSub: "Review your folders, analysis tools and network choices before you start.",
-  workspace: "Users workspace",
-  workspaceHelp:
-    "Settings, My Genomes, reference libraries and temporary work. Moving the workspace moves the folders inside it.",
-  setupStorageHelp:
-    "The users workspace holds My Genomes, reference libraries and temporary work. Results normally go in wgse/ beside the lab input. The hidden bundle workspace holds the app’s bundle, state and logs.",
-  spaceFree: (size: string) => `${size} free on this volume`,
-  spaceUnknown: "Free space unavailable",
-  setupWorkspace: "Where to keep your libraries and settings",
-  bundle: "Bundle workspace",
-  bundleHelp: "Hidden app-managed bundle, state and run logs. Uninstall preserves your user data.",
-  move: "Move…",
-  change: "Change…",
-  movePicker: "Choose an empty folder for your users workspace",
-  openBundle: "Open Bundle Workspace",
-  openBundleError: "Couldn’t open the bundle workspace in your file manager.",
-  moveConfirm: "Move the users workspace here?",
-  moveConfirmHelp: "The app moves its user-managed folders, then reloads and starts a fresh CLI session when needed.",
-  moveAction: "Move workspace",
-  cancel: "Cancel",
-  moving: "Moving workspace…",
-  moved: "Move complete.",
-  moveRemaining:
-    "The new location is in use. The original is still at this recovery folder; check it before deleting anything:",
-  moveRemainingBeforeReload: "Move complete. Copy this recovery path before reloading the app:",
-  reloadWorkspace: "Reload app",
-  dismissRecovery: "Dismiss recovery notice",
-  pickError: "Couldn’t open the folder picker. Open Settings in the desktop app and try again.",
-  moveError: "Couldn’t confirm the workspace move. Check the current location before trying again.",
+  get setup() {
+    return message("next.settings.setup");
+  },
+  get setupSub() {
+    return message("next.settings.setupSub");
+  },
+  get workspace() {
+    return message("next.settings.workspace");
+  },
+  get workspaceHelp() {
+    return message("next.settings.workspaceHelp");
+  },
+  get setupStorageHelp() {
+    return message("next.settings.setupStorageHelp");
+  },
+  spaceFree: (size: string) => message("next.settings.spaceFree", { size }),
+  get spaceUnknown() {
+    return message("next.settings.spaceUnknown");
+  },
+  get setupWorkspace() {
+    return message("next.settings.setupWorkspace");
+  },
+  get bundle() {
+    return message("next.settings.bundle");
+  },
+  get bundleHelp() {
+    return message("next.settings.bundleHelp");
+  },
+  get move() {
+    return message("next.settings.move");
+  },
+  get change() {
+    return message("next.settings.change");
+  },
+  get movePicker() {
+    return message("next.settings.movePicker");
+  },
+  get openBundle() {
+    return message("next.settings.openBundle");
+  },
+  get openBundleError() {
+    return message("next.settings.openBundleError");
+  },
+  get moveConfirm() {
+    return message("next.settings.moveConfirm");
+  },
+  get moveConfirmHelp() {
+    return message("next.settings.moveConfirmHelp");
+  },
+  get moveAction() {
+    return message("next.settings.moveAction");
+  },
+  get cancel() {
+    return message("next.settings.cancel");
+  },
+  get moving() {
+    return message("next.settings.moving");
+  },
+  get moved() {
+    return message("next.settings.moved");
+  },
+  get moveRemaining() {
+    return message("next.settings.moveRemaining");
+  },
+  get moveRemainingBeforeReload() {
+    return message("next.settings.moveRemainingBeforeReload");
+  },
+  get reloadWorkspace() {
+    return message("next.settings.reloadWorkspace");
+  },
+  get dismissRecovery() {
+    return message("next.settings.dismissRecovery");
+  },
+  get pickError() {
+    return message("next.settings.pickError");
+  },
+  get moveError() {
+    return message("next.settings.moveError");
+  },
   moveErrors: {
-    workspaceMoveBusy: "The workspace is in use. Wait for running jobs or setup to finish, then try again.",
-    workspaceMoveInProgress: "A workspace move is already in progress.",
-    workspaceMoveStale: "The workspace changed in another window. Restart WGS Extract before trying again.",
-    workspaceMoveProtectedFolder: "That folder is reserved by the app. Choose a different folder.",
-    workspaceMoveSettingsLocked: "Another process is writing settings. Wait for it to finish, then try again.",
+    get workspaceMoveBusy() {
+      return message("next.settings.moveErrors.workspaceMoveBusy");
+    },
+    get workspaceMoveInProgress() {
+      return message("next.settings.moveErrors.workspaceMoveInProgress");
+    },
+    get workspaceMoveStale() {
+      return message("next.settings.moveErrors.workspaceMoveStale");
+    },
+    get workspaceMoveProtectedFolder() {
+      return message("next.settings.moveErrors.workspaceMoveProtectedFolder");
+    },
+    get workspaceMoveSettingsLocked() {
+      return message("next.settings.moveErrors.workspaceMoveSettingsLocked");
+    },
   } as Record<string, string>,
-  analysisTools: "Analysis tools",
-  tools: "Tools on this computer",
-  toolsHelp: "Check mandatory and optional tools already on this computer. Checking never installs anything.",
-  reviewTools: "Manage tools",
-  checkTools: "Check installed tools",
-  toolsFound: (found: number, total: number) => `${found} of ${total} required tools found.`,
-  toolsUnavailable: (names: string) => ` Review these missing or unusable tools: ${names}.`,
-  cliVersion: (version: string) => `WGS Extract CLI ${version}`,
+  get analysisTools() {
+    return message("next.settings.analysisTools");
+  },
+  get tools() {
+    return message("next.settings.tools");
+  },
+  get toolsHelp() {
+    return message("next.settings.toolsHelp");
+  },
+  get reviewTools() {
+    return message("next.settings.reviewTools");
+  },
+  get checkTools() {
+    return message("next.settings.checkTools");
+  },
+  toolsFound: (found: number, total: number) => message("next.settings.toolsFound", { found, total }),
+  toolsUnavailable: (names: string) => message("next.settings.toolsUnavailable", { names }),
+  cliVersion: (version: string) => message("next.settings.cliVersion", { version }),
   checkFailures: {
-    runtime_unavailable:
-      "The CLI runtime could not start. Check that a compatible WGS Extract CLI is installed, then check again.",
-    check_rejected:
-      "The CLI did not accept the offline tool check. Wait for active jobs or check the CLI version, then try again.",
-    check_failed: "The offline tool check failed. Check the CLI installation and try again.",
-    check_timed_out: "The offline tool check timed out. Wait for active jobs, then check again.",
+    get runtime_unavailable() {
+      return message("next.settings.checkFailures.runtime_unavailable");
+    },
+    get check_rejected() {
+      return message("next.settings.checkFailures.check_rejected");
+    },
+    get check_failed() {
+      return message("next.settings.checkFailures.check_failed");
+    },
+    get check_timed_out() {
+      return message("next.settings.checkFailures.check_timed_out");
+    },
   },
-  checking: "Checking installed tools…",
-  toolsUnchecked: "Tools haven’t been checked yet.",
-  check: "Check again",
+  get checking() {
+    return message("next.settings.checking");
+  },
+  get toolsUnchecked() {
+    return message("next.settings.toolsUnchecked");
+  },
+  get check() {
+    return message("next.settings.check");
+  },
   toolStatuses: {
-    installed: "Installed",
-    missing: "Missing",
-    blocked: "Found, but failed to run",
-    unavailable: "Unavailable on this platform",
+    get installed() {
+      return message("next.settings.toolStatuses.installed");
+    },
+    get missing() {
+      return message("next.settings.toolStatuses.missing");
+    },
+    get blocked() {
+      return message("next.settings.toolStatuses.blocked");
+    },
+    get unavailable() {
+      return message("next.settings.toolStatuses.unavailable");
+    },
   },
-  toolInventory: "Mandatory and optional tools",
-  toolName: "Tool",
-  toolStatus: "Status",
-  toolDetails: "Version, path or reason",
-  toolDiagnostic: "Details",
-  toolEnvironment: "Environment",
-  managedArtifacts: "Managed artifact",
-  toolVersionUnknown: "Version not reported",
-  toolMissing: "Executable not found.",
-  environmentLifecycle: "Environment lifecycle",
+  get toolInventory() {
+    return message("next.settings.toolInventory");
+  },
+  get toolName() {
+    return message("next.settings.toolName");
+  },
+  get toolStatus() {
+    return message("next.settings.toolStatus");
+  },
+  get toolDetails() {
+    return message("next.settings.toolDetails");
+  },
+  get toolDiagnostic() {
+    return message("next.settings.toolDiagnostic");
+  },
+  get toolEnvironment() {
+    return message("next.settings.toolEnvironment");
+  },
+  get managedArtifacts() {
+    return message("next.settings.managedArtifacts");
+  },
+  get toolVersionUnknown() {
+    return message("next.settings.toolVersionUnknown");
+  },
+  get toolMissing() {
+    return message("next.settings.toolMissing");
+  },
+  get environmentLifecycle() {
+    return message("next.settings.environmentLifecycle");
+  },
   get environmentHelp() {
     return label(
       "environmentHelp",
       "Only install tools you need. Removing a shared environment removes all the tools it provides."
     );
   },
-  environmentEmpty: "The current check reported no optional environments with lifecycle actions.",
-  reviewToolLicense: (name: string) => `Review license for ${name}`,
-  readToolLicense: "Read the full license in your browser:",
+  get environmentEmpty() {
+    return message("next.settings.environmentEmpty");
+  },
+  reviewToolLicense: (name: string) => message("next.settings.reviewToolLicense", { name }),
+  get readToolLicense() {
+    return message("next.settings.readToolLicense");
+  },
   get coreRuntime() {
     return label("coreRuntime", "Desktop runtime and core tools");
   },
@@ -222,92 +336,237 @@ export const settingsText = {
   get updateNotes() {
     return label("updateNotes", "Release notes");
   },
-  toolLicenseUnavailable:
-    "The CLI did not report the license details. Use the CLI to check the license before installing.",
-  optional: "Optional",
-  mandatory: "Mandatory",
-  installHelp: "Tool installation instructions",
-  setupLink: "Open setup",
-  references: "Reference genomes",
-  reviewReferences: "Review reference data",
-  reference:
-    "If a file needs a reference genome, you’ll see the source and known size before downloading. Nothing is downloaded by opening setup.",
-  referenceHelp:
-    "A reference is the sequence your reads were aligned to. Each file needs the exact reference it was made with, not just the same build (GRCh37, GRCh38 or T2T).",
-  library: "Continue to Library",
-  continueAlignment: "Continue to BAM / CRAM",
-  addFirst: "Add your first genome",
-  networkSettings: "Network settings",
+  get toolLicenseUnavailable() {
+    return message("next.settings.toolLicenseUnavailable");
+  },
+  get optional() {
+    return message("next.settings.optional");
+  },
+  get mandatory() {
+    return message("next.settings.mandatory");
+  },
+  get installHelp() {
+    return message("next.settings.installHelp");
+  },
+  get setupLink() {
+    return message("next.settings.setupLink");
+  },
+  get references() {
+    return message("next.settings.references");
+  },
+  get reviewReferences() {
+    return message("next.settings.reviewReferences");
+  },
+  get reference() {
+    return message("next.settings.reference");
+  },
+  get referenceHelp() {
+    return message("next.settings.referenceHelp");
+  },
+  get library() {
+    return message("next.settings.library");
+  },
+  get continueAlignment() {
+    return message("next.settings.continueAlignment");
+  },
+  get addFirst() {
+    return message("next.settings.addFirst");
+  },
+  get networkSettings() {
+    return message("next.settings.networkSettings");
+  },
   get settings() {
     return text.settings;
   },
-  settingsSub: "The app and CLI share your settings file.",
-  folders: "Folders",
-  jobs: "Jobs",
-  outputHelp:
-    "By default results go in wgse/ beside the lab input, or reuse its wgse/ folder. Lab files stay unchanged except for required adjacent indexes.",
-  tempHelp: "Keep on an SSD, separate from lab inputs and output folders.",
-  roots: "Folders WGS Extract may read",
-  rootsHelp:
-    "Additional folders for browsing and analysis. Your files stay where they are. Built-in library and output access is separate.",
-  noRoots: "No additional folders",
-  addRoot: "Add a folder…",
-  allowRoot: "Allow access to this folder?",
-  allowRootHelp: "WGS Extract can browse this folder and its subfolders, and create analysis outputs there.",
-  allowRootAction: "Allow folder",
-  removeRoot: "Remove",
-  removeRootLabel: (folder: string) => `Remove access to ${folder}`,
-  removeRootConfirm: "Remove this folder’s access?",
-  removeRootHelp:
-    "This won’t delete any files. Built-in access or access through another allowed folder is not affected.",
-  restartRoots:
-    "Restart WGS Extract to apply the folder changes. The running CLI can still use its previous permissions.",
-  invalidRoot: "Choose an existing, readable local folder, not the root of a drive.",
-  rootsChanged: "The allowed folders changed in another window. Reload Settings and try again.",
-  rootError: "Couldn’t save the allowed folders. Reload Settings and try again.",
-  awake: "Keep this computer awake while jobs run",
-  awakeHelp: "A sleeping computer can pause the job.",
-  concurrency: "Concurrent analysis jobs",
-  concurrencyHelp:
-    "One at a time is recommended. Downloads use a separate queue. Save, then restart WGS Extract to apply.",
-  display: "Display",
-  startup: "Interface on next launch",
-  next: "Next",
-  classic: "Classic",
-  save: "Save settings",
-  saved: "Settings saved.",
-  restartSettings: "Restart WGS Extract before using these settings for new jobs.",
-  saveError: "Couldn’t save settings. Reload the page and try again.",
-  loading: "Loading desktop settings…",
-  loadError: "Couldn’t load desktop settings.",
-  demo: "Desktop settings and local tool checks are only available in the installed app.",
-  network: "Network and privacy",
-  consent:
-    "Start offline, or allow the app to contact GitHub Releases to check for new versions. You can change this choice later.",
-  mode: "Network mode",
-  modes: { automatic: "Automatic", full: "Full", low: "Low data", off: "Off" },
-  detected: (cost: string) => (cost === "unconstrained" ? "Current connection: Full" : "Current connection: Low data"),
-  allowUpdates: "Allow update checks",
-  stayOffline: "Stay offline",
-  updateDestination: "Contact GitHub Releases to check for a new app version.",
-  offline: "Default operations stay offline.",
-  publicDownloads: "Public reference data and example genomes are downloaded only when you ask.",
-  sampleOptIn:
-    "Public downloads do not send your genome. Sending sample-derived data needs a separate opt-in that names the data and the destination.",
-  remoteViewer: "Desktop remote viewer",
-  remoteViewerHelp:
-    "Connect to another computer through the genome viewer. Connecting requires its own destination and transfer review.",
-  openViewer: "Open genome viewer",
-  networkError: "Couldn’t save your network choice. Try again.",
-  diagnostics: "Diagnostics",
-  report: "Problem report",
-  previewReport: "Preview report",
-  refreshReport: "Refresh report",
-  reportPreview: "Redacted report preview",
-  copyReport: "Copy report",
-  closePreview: "Close preview",
-  copiedReport: "Report copied.",
-  copyFailed: "Couldn’t access the clipboard. Select and copy the report text instead.",
-  about: "About",
-  computerName: "Computer name",
+  get settingsSub() {
+    return message("next.settings.settingsSub");
+  },
+  get folders() {
+    return message("next.settings.folders");
+  },
+  get jobs() {
+    return message("next.settings.jobs");
+  },
+  get outputHelp() {
+    return message("next.settings.outputHelp");
+  },
+  get tempHelp() {
+    return message("next.settings.tempHelp");
+  },
+  get roots() {
+    return message("next.settings.roots");
+  },
+  get rootsHelp() {
+    return message("next.settings.rootsHelp");
+  },
+  get noRoots() {
+    return message("next.settings.noRoots");
+  },
+  get addRoot() {
+    return message("next.settings.addRoot");
+  },
+  get allowRoot() {
+    return message("next.settings.allowRoot");
+  },
+  get allowRootHelp() {
+    return message("next.settings.allowRootHelp");
+  },
+  get allowRootAction() {
+    return message("next.settings.allowRootAction");
+  },
+  get removeRoot() {
+    return message("next.settings.removeRoot");
+  },
+  removeRootLabel: (folder: string) => message("next.settings.removeRootLabel", { folder }),
+  get removeRootConfirm() {
+    return message("next.settings.removeRootConfirm");
+  },
+  get removeRootHelp() {
+    return message("next.settings.removeRootHelp");
+  },
+  get restartRoots() {
+    return message("next.settings.restartRoots");
+  },
+  get invalidRoot() {
+    return message("next.settings.invalidRoot");
+  },
+  get rootsChanged() {
+    return message("next.settings.rootsChanged");
+  },
+  get rootError() {
+    return message("next.settings.rootError");
+  },
+  get awake() {
+    return message("next.settings.awake");
+  },
+  get awakeHelp() {
+    return message("next.settings.awakeHelp");
+  },
+  get concurrency() {
+    return message("next.settings.concurrency");
+  },
+  get concurrencyHelp() {
+    return message("next.settings.concurrencyHelp");
+  },
+  get display() {
+    return message("next.settings.display");
+  },
+  get startup() {
+    return message("next.settings.startup");
+  },
+  get next() {
+    return message("next.settings.next");
+  },
+  get classic() {
+    return message("next.settings.classic");
+  },
+  get save() {
+    return message("next.settings.save");
+  },
+  get saved() {
+    return message("next.settings.saved");
+  },
+  get restartSettings() {
+    return message("next.settings.restartSettings");
+  },
+  get saveError() {
+    return message("next.settings.saveError");
+  },
+  get loading() {
+    return message("next.settings.loading");
+  },
+  get loadError() {
+    return message("next.settings.loadError");
+  },
+  get demo() {
+    return message("next.settings.demo");
+  },
+  get network() {
+    return message("next.settings.network");
+  },
+  get consent() {
+    return message("next.settings.consent");
+  },
+  get mode() {
+    return message("next.settings.mode");
+  },
+  modes: {
+    get automatic() {
+      return message("next.settings.modes.automatic");
+    },
+    get full() {
+      return message("next.settings.modes.full");
+    },
+    get low() {
+      return message("next.settings.modes.low");
+    },
+    get off() {
+      return message("next.settings.modes.off");
+    },
+  },
+  detected: (cost: string) =>
+    cost === "unconstrained" ? message("next.settings.detected.with") : message("next.settings.detected.without"),
+  get allowUpdates() {
+    return message("next.settings.allowUpdates");
+  },
+  get stayOffline() {
+    return message("next.settings.stayOffline");
+  },
+  get updateDestination() {
+    return message("next.settings.updateDestination");
+  },
+  get offline() {
+    return message("next.settings.offline");
+  },
+  get publicDownloads() {
+    return message("next.settings.publicDownloads");
+  },
+  get sampleOptIn() {
+    return message("next.settings.sampleOptIn");
+  },
+  get remoteViewer() {
+    return message("next.settings.remoteViewer");
+  },
+  get remoteViewerHelp() {
+    return message("next.settings.remoteViewerHelp");
+  },
+  get openViewer() {
+    return message("next.settings.openViewer");
+  },
+  get networkError() {
+    return message("next.settings.networkError");
+  },
+  get diagnostics() {
+    return message("next.settings.diagnostics");
+  },
+  get report() {
+    return message("next.settings.report");
+  },
+  get previewReport() {
+    return message("next.settings.previewReport");
+  },
+  get refreshReport() {
+    return message("next.settings.refreshReport");
+  },
+  get reportPreview() {
+    return message("next.settings.reportPreview");
+  },
+  get copyReport() {
+    return message("next.settings.copyReport");
+  },
+  get closePreview() {
+    return message("next.settings.closePreview");
+  },
+  get copiedReport() {
+    return message("next.settings.copiedReport");
+  },
+  get copyFailed() {
+    return message("next.settings.copyFailed");
+  },
+  get about() {
+    return message("next.settings.about");
+  },
+  get computerName() {
+    return message("next.settings.computerName");
+  },
 };

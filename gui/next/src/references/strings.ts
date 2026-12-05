@@ -1,27 +1,38 @@
 import { diskSize } from "../library.ts";
-import { message } from "../locale.ts";
+import { formatNumber, message, plural } from "../locale.ts";
 
 export function referenceSize(bytes: number) {
   return bytes < 100_000
-    ? new Intl.NumberFormat(undefined, { style: "unit", unit: "byte", unitDisplay: "long" }).format(bytes)
+    ? formatNumber(bytes, { style: "unit", unit: "byte", unitDisplay: "long" })
     : diskSize(bytes / 1e9);
 }
 
 export const referenceText = {
-  intro:
-    "The reference genomes your files were aligned to, plus annotation databases such as ClinVar. WGS Extract needs the exact reference to read a CRAM, call variants or make DNA-test files.",
-  basics: "What’s a reference genome, and why are there several?",
-  coordinateMap:
-    "A reference genome is a named set of DNA sequences used as a coordinate map. Alignment places sequencing reads against that map, and variants describe differences from it. A reference is not an ideal or “normal” person.",
-  builds:
-    "Different builds number positions differently: GRCh37 (2009), GRCh38 (2013) and T2T-CHM13. Bundles within the same build can include different decoys and alternate sequences. A different bundle from the same build will not work for a CRAM.",
-  learnReference: "Reference genomes, coordinates and liftover",
-  installed: "Reference genomes on this computer",
-  checks: "Checks and indexes",
+  get intro() {
+    return message("next.references.intro");
+  },
+  get basics() {
+    return message("next.references.basics");
+  },
+  get coordinateMap() {
+    return message("next.references.coordinateMap");
+  },
+  get builds() {
+    return message("next.references.builds");
+  },
+  get learnReference() {
+    return message("next.references.learnReference");
+  },
+  get installed() {
+    return message("next.references.installed");
+  },
+  get checks() {
+    return message("next.references.checks");
+  },
   get result() {
     return message("next.references.result");
   },
-  contigs: (count: number) => message("next.references.contigs", { count }),
+  contigs: (count: number) => plural({ one: "next.references.contig", other: "next.references.contigs" }, count),
   countNs: (name: string) => message("next.references.countNs", { name }),
   aligner: (name: string) => message("next.references.aligner", { name }),
   get dataRoot() {
@@ -39,164 +50,387 @@ export const referenceText = {
   get stopFailed() {
     return message("next.references.stopFailed");
   },
-  offlineViewerData: "Offline viewer data",
-  viewerDataIntro:
-    "Local gene spans let you jump to a gene, and cytobands label regions on the chromosome. Paths below are relative to your configured reference library.",
-  geneSpans: "Gene spans:",
-  cytobands: "Cytobands:",
-  or: "or",
-  downloadWith: "Download explicitly with",
-  cytobandBuild: "Use hg19 instead for GRCh37.",
-  viewerDataPrivacy:
-    "ACMG annotation data is separate. Per-run gnomAD and SpliceAI lookups require another opt-in because they send variant positions to Google Cloud Storage and Ensembl.",
-  needed: "Reference genomes your files need",
-  noReferenceFiles: "No aligned or variant files in My Genomes to compare yet.",
-  unassigned: "Unassigned file",
-  unknownBuild: "Build not identified",
-  exactUnknown: "Exact reference not verified",
-  reportedReference: (reference: string) => `Reported reference: ${reference}`,
-  exampleName: "Example",
-  catalog: "Other reference genomes",
-  catalogName: "Name",
-  goodFor: "Good for",
-  downloadColumn: "Download",
-  catalogNote: "Download sizes are local estimates when available. The files and indexes can use more space on disk.",
-  moreReferences: (count: number) => `Show ${count} more reference genomes`,
-  fewerReferences: "Show fewer reference genomes",
-  sizeUnknown: "Unknown",
-  download: "Download…",
-  downloadSize: (size: string) => `Download ${size}`,
-  downloadFor: (action: string, name: string) => `${action} for ${name}`,
-  resume: "Resume…",
-  partialActive: "Another reference download is in Jobs. Check there before resuming.",
-  installedSize: (size: string) => `${size} of reference genomes installed.`,
-  installedUnknownSize: "Installed size is unknown.",
-  usedBy: (names: string) => `Used by ${names}`,
-  neededBy: (names: string) => `Needed by ${names}`,
-  usedFile: (person: string, file: string) => `Used by ${person} · ${file}`,
-  neededFile: (person: string, file: string) => `Needed by ${person} · ${file}`,
-  matchingCram: "CRAM tools need the matching FASTA.",
-  showFiles: "Files",
-  noCatalogContext: "Files aligned to this exact reference.",
+  get offlineViewerData() {
+    return message("next.references.offlineViewerData");
+  },
+  get viewerDataIntro() {
+    return message("next.references.viewerDataIntro");
+  },
+  get geneSpans() {
+    return message("next.references.geneSpans");
+  },
+  get cytobands() {
+    return message("next.references.cytobands");
+  },
+  get or() {
+    return message("next.references.or");
+  },
+  get downloadWith() {
+    return message("next.references.downloadWith");
+  },
+  get cytobandBuild() {
+    return message("next.references.cytobandBuild");
+  },
+  get viewerDataPrivacy() {
+    return message("next.references.viewerDataPrivacy");
+  },
+  get needed() {
+    return message("next.references.needed");
+  },
+  get noReferenceFiles() {
+    return message("next.references.noReferenceFiles");
+  },
+  get unassigned() {
+    return message("next.references.unassigned");
+  },
+  get unknownBuild() {
+    return message("next.references.unknownBuild");
+  },
+  get exactUnknown() {
+    return message("next.references.exactUnknown");
+  },
+  reportedReference: (reference: string) => message("next.references.reportedReference", { reference }),
+  get exampleName() {
+    return message("next.references.exampleName");
+  },
+  get catalog() {
+    return message("next.references.catalog");
+  },
+  get catalogName() {
+    return message("next.references.catalogName");
+  },
+  get goodFor() {
+    return message("next.references.goodFor");
+  },
+  get downloadColumn() {
+    return message("next.references.downloadColumn");
+  },
+  get catalogNote() {
+    return message("next.references.catalogNote");
+  },
+  moreReferences: (count: number) => message("next.references.moreReferences", { count }),
+  get fewerReferences() {
+    return message("next.references.fewerReferences");
+  },
+  get sizeUnknown() {
+    return message("next.references.sizeUnknown");
+  },
+  get download() {
+    return message("next.references.download");
+  },
+  downloadSize: (size: string) => message("next.references.downloadSize", { size }),
+  downloadFor: (action: string, name: string) => message("next.references.downloadFor", { action, name }),
+  get resume() {
+    return message("next.references.resume");
+  },
+  get partialActive() {
+    return message("next.references.partialActive");
+  },
+  installedSize: (size: string) => message("next.references.installedSize", { size }),
+  get installedUnknownSize() {
+    return message("next.references.installedUnknownSize");
+  },
+  usedBy: (names: string) => message("next.references.usedBy", { names }),
+  neededBy: (names: string) => message("next.references.neededBy", { names }),
+  usedFile: (person: string, file: string) => message("next.references.usedFile", { person, file }),
+  neededFile: (person: string, file: string) => message("next.references.neededFile", { person, file }),
+  get matchingCram() {
+    return message("next.references.matchingCram");
+  },
+  get showFiles() {
+    return message("next.references.showFiles");
+  },
+  get noCatalogContext() {
+    return message("next.references.noCatalogContext");
+  },
   referenceNames: {
-    T2Tv20: "T2T-CHM13 v2.0",
-    "GRCh37-": "GRCh37 primary assembly",
-    "GRCh38-": "GRCh38 primary assembly",
-    "hs37-": "human_g1k_v37",
+    get T2Tv20() {
+      return message("next.references.referenceNames.T2Tv20");
+    },
+    get "GRCh37-"() {
+      return message("next.references.referenceNames.GRCh37-");
+    },
+    get "GRCh38-"() {
+      return message("next.references.referenceNames.GRCh38-");
+    },
+    get "hs37-"() {
+      return message("next.references.referenceNames.hs37-");
+    },
   } as Record<string, string>,
   referenceUses: {
-    T2Tv20: "Complete reference including Y, used for long-read alignment.",
-    hs38: "GRCh38 without alternate contigs; used by some Nebula files.",
-    hs38d1: "GRCh38 with decoys; used by some newer Nebula files.",
-    hs38DH: "1000 Genomes high-coverage alignments and ancient DNA workflows.",
-    hs37d5: "GRCh37 with decoys; used by some Dante files.",
-    hs37: "Older 1000 Genomes alignments without decoys.",
-    hg38: "UCSC GRCh38, including files from YSEQ.",
-    hg37: "GRCh37 with rCRS mitochondria; used by YSEQ.",
-    hg19: "UCSC GRCh37 with Yoruba mitochondria; used by early Dante files.",
+    get T2Tv20() {
+      return message("next.references.referenceUses.T2Tv20");
+    },
+    get hs38() {
+      return message("next.references.referenceUses.hs38");
+    },
+    get hs38d1() {
+      return message("next.references.referenceUses.hs38d1");
+    },
+    get hs38DH() {
+      return message("next.references.referenceUses.hs38DH");
+    },
+    get hs37d5() {
+      return message("next.references.referenceUses.hs37d5");
+    },
+    get hs37() {
+      return message("next.references.referenceUses.hs37");
+    },
+    get hg38() {
+      return message("next.references.referenceUses.hg38");
+    },
+    get hg37() {
+      return message("next.references.referenceUses.hg37");
+    },
+    get hg19() {
+      return message("next.references.referenceUses.hg19");
+    },
   } as Record<string, string>,
-  annotations: "Extra data for annotation",
-  moreAnnotations: "Show more annotation data",
-  fewerAnnotations: "Show less annotation data",
-  loading: "Checking the local reference library…",
-  unavailable: "The reference library couldn’t be read. Check your CLI runtime and library settings, then try again.",
-  demo: "Reference inventory is only available in the installed app.",
-  refresh: "Refresh",
-  name: "Reference",
-  build: "Build",
-  onDisk: "On disk",
-  state: "Status",
-  indexes: "Indexes",
-  noIndexes: "No indexes found",
-  action: "Action",
-  configured: "Configured default",
-  indexing: "Index build in progress",
-  custom: "Local FASTA",
-  empty: "No reference genomes are installed in this library.",
-  disconnected:
-    "The configured reference folders can’t be reached. If they’re on an external drive, reconnect it and refresh. Otherwise choose a different folder.",
-  notSetUp: "Reference folders aren’t set up yet.",
-  setupHelp: "Create the folders below, then choose a reference to download. Creating folders doesn’t use the network.",
-  createFolders: "Create reference folders",
-  createdFolders: "Reference folders created. You can now review a download.",
-  folderError: "Couldn’t create the reference folders. Check the workspace and refresh before trying again.",
+  get annotations() {
+    return message("next.references.annotations");
+  },
+  get moreAnnotations() {
+    return message("next.references.moreAnnotations");
+  },
+  get fewerAnnotations() {
+    return message("next.references.fewerAnnotations");
+  },
+  get loading() {
+    return message("next.references.loading");
+  },
+  get unavailable() {
+    return message("next.references.unavailable");
+  },
+  get demo() {
+    return message("next.references.demo");
+  },
+  get refresh() {
+    return message("next.references.refresh");
+  },
+  get name() {
+    return message("next.references.name");
+  },
+  get build() {
+    return message("next.references.build");
+  },
+  get onDisk() {
+    return message("next.references.onDisk");
+  },
+  get state() {
+    return message("next.references.state");
+  },
+  get indexes() {
+    return message("next.references.indexes");
+  },
+  get noIndexes() {
+    return message("next.references.noIndexes");
+  },
+  get action() {
+    return message("next.references.action");
+  },
+  get configured() {
+    return message("next.references.configured");
+  },
+  get indexing() {
+    return message("next.references.indexing");
+  },
+  get custom() {
+    return message("next.references.custom");
+  },
+  get empty() {
+    return message("next.references.empty");
+  },
+  get disconnected() {
+    return message("next.references.disconnected");
+  },
+  get notSetUp() {
+    return message("next.references.notSetUp");
+  },
+  get setupHelp() {
+    return message("next.references.setupHelp");
+  },
+  get createFolders() {
+    return message("next.references.createFolders");
+  },
+  get createdFolders() {
+    return message("next.references.createdFolders");
+  },
+  get folderError() {
+    return message("next.references.folderError");
+  },
   get chooseFolder() {
     return message("next.references.chooseFolder");
   },
-  annotationsDisconnected:
-    "The annotation library is unavailable. Local genomes are shown, but the rest of the catalog is unchecked and removal is unavailable. Reconnect the library and restart the app.",
-  removalDisabled:
-    "Reference removal is off. To allow it, set allow_reference_removal = true under [server] in config.toml, then restart the app.",
-  removalEnabled:
-    "Removal is on for catalog references. You’ll be asked to confirm. The configured default and references in active use are protected.",
-  offline: "Nothing is downloaded by opening this page.",
-  upgrade: "Reviewing downloads in Next needs a newer CLI runtime.",
-  nonHttp: "This download source isn’t supported in Next.",
-  review: (name: string) => `Review download for ${name}`,
-  reviewTitle: (name: string) => `Download ${name}?`,
-  reviewFailed: "Couldn’t review this download. Check the local library and CLI, then try again.",
-  startRefused: "The download didn’t start. Review it again before trying.",
-  startDownload: "Allow and download",
-  startUncertain: "The app couldn’t confirm that the job started. Check Jobs before trying again.",
-  started: "Job requested.",
-  jobs: "Open Jobs",
-  transferSize: "Transfer size",
-  cachedAmount: (size: string) => `${size} (cached estimate for one attempt; retries may use more)`,
-  unknownTransferSize: "Unknown. No size request was sent to the source.",
-  transferCost:
-    "Your connection may charge for data. The local files and indexes can use more disk space than the download.",
+  get annotationsDisconnected() {
+    return message("next.references.annotationsDisconnected");
+  },
+  get removalDisabled() {
+    return message("next.references.removalDisabled");
+  },
+  get removalEnabled() {
+    return message("next.references.removalEnabled");
+  },
+  get offline() {
+    return message("next.references.offline");
+  },
+  get upgrade() {
+    return message("next.references.upgrade");
+  },
+  get nonHttp() {
+    return message("next.references.nonHttp");
+  },
+  review: (name: string) => message("next.references.review", { name }),
+  reviewTitle: (name: string) => message("next.references.reviewTitle", { name }),
+  get reviewFailed() {
+    return message("next.references.reviewFailed");
+  },
+  get startRefused() {
+    return message("next.references.startRefused");
+  },
+  get startDownload() {
+    return message("next.references.startDownload");
+  },
+  get startUncertain() {
+    return message("next.references.startUncertain");
+  },
+  get started() {
+    return message("next.references.started");
+  },
+  get jobs() {
+    return message("next.references.jobs");
+  },
+  get transferSize() {
+    return message("next.references.transferSize");
+  },
+  cachedAmount: (size: string) => message("next.references.cachedAmount", { size }),
+  get unknownTransferSize() {
+    return message("next.references.unknownTransferSize");
+  },
+  get transferCost() {
+    return message("next.references.transferCost");
+  },
   get examples() {
     return message("next.references.datasets");
   },
   get publicExamples() {
     return message("next.references.publicExamples");
   },
-  dataType: "File type",
-  examplesIntro:
-    "Try a tool without adding your own genome. Examples are stored in My Genomes and are separate from your own files.",
-  examplesUnavailable: "The local example catalog couldn’t be read.",
-  loadingExamples: "Reading the local example catalog…",
+  get dataType() {
+    return message("next.references.dataType");
+  },
+  get examplesIntro() {
+    return message("next.references.examplesIntro");
+  },
+  get examplesUnavailable() {
+    return message("next.references.examplesUnavailable");
+  },
+  get loadingExamples() {
+    return message("next.references.loadingExamples");
+  },
   get examplesLink() {
     return message("next.references.browseDatasets");
   },
-  backToReferences: "Back to reference data",
-  exampleFiles: (count: number) => `${count} ${count === 1 ? "file" : "files"}`,
-  manage: "Check reference data",
-  toolOffline: "This tool runs offline. If it needs a public reference, review the download separately.",
-  verify: (name: string) => `Verify ${name}`,
-  index: (name: string) => `Build indexes for ${name}`,
-  checkFailed: "Couldn’t start the local check. Refresh the inventory, then try again.",
-  classic: "Open Classic",
-  annotationNote: "Only annotation tools need these. Lineage, ancestry and DNA-test files don’t.",
-  annotationManage: "Use the CLI to manage these additional databases.",
+  get backToReferences() {
+    return message("next.references.backToReferences");
+  },
+  exampleFiles: (count: number) =>
+    plural({ one: "next.references.exampleFiles.one", other: "next.references.exampleFiles.other" }, count),
+  get manage() {
+    return message("next.references.manage");
+  },
+  get toolOffline() {
+    return message("next.references.toolOffline");
+  },
+  verify: (name: string) => message("next.references.verify", { name }),
+  index: (name: string) => message("next.references.index", { name }),
+  get checkFailed() {
+    return message("next.references.checkFailed");
+  },
+  get classic() {
+    return message("next.references.classic");
+  },
+  get annotationNote() {
+    return message("next.references.annotationNote");
+  },
+  get annotationManage() {
+    return message("next.references.annotationManage");
+  },
   status: {
-    installed: "Installed",
-    unindexed: "Needs index",
-    incomplete: "Partial download",
-    missing: "Not installed",
-    unknown: "Not checked",
+    get installed() {
+      return message("next.references.status.installed");
+    },
+    get unindexed() {
+      return message("next.references.status.unindexed");
+    },
+    get incomplete() {
+      return message("next.references.status.incomplete");
+    },
+    get missing() {
+      return message("next.references.status.missing");
+    },
+    get unknown() {
+      return message("next.references.status.unknown");
+    },
   },
   labels: {
-    clinvar: "ClinVar",
-    gnomad: "gnomAD allele frequencies",
-    revel: "REVEL",
-    phylop: "PhyloP",
-    cadd: "CADD",
-    gerp: "GERP",
-    spliceai: "SpliceAI",
-    alphamissense: "AlphaMissense",
-    pharmgkb: "PharmGKB",
+    get clinvar() {
+      return message("next.references.labels.clinvar");
+    },
+    get gnomad() {
+      return message("next.references.labels.gnomad");
+    },
+    get revel() {
+      return message("next.references.labels.revel");
+    },
+    get phylop() {
+      return message("next.references.labels.phylop");
+    },
+    get cadd() {
+      return message("next.references.labels.cadd");
+    },
+    get gerp() {
+      return message("next.references.labels.gerp");
+    },
+    get spliceai() {
+      return message("next.references.labels.spliceai");
+    },
+    get alphamissense() {
+      return message("next.references.labels.alphamissense");
+    },
+    get pharmgkb() {
+      return message("next.references.labels.pharmgkb");
+    },
   } as Record<string, string>,
-  buildLabel: { hg19: "GRCh37", hg38: "GRCh38", t2t: "T2T" } as Record<string, string>,
-  vep: "VEP cache",
-  remove: (name: string) => `Remove ${name}`,
-  confirm: (name: string) => `Remove ${name}?`,
-  impact:
-    "This deletes the reference’s local FASTA and its indexes, or the leftover partial download. Genome files and completed results stay where they are. Files that need this exact reference may not open until you install it again.",
-  keep: "Keep it",
-  removing: "Removing…",
-  removed: (name: string) => `${name} removed.`,
-  inUse:
-    "The server refused removal. Check that the library has not changed, no jobs are queued or running, and this is not the configured reference. Then refresh.",
-  removeFailed: "Couldn’t confirm removal. Refresh the inventory before trying again.",
+  buildLabel: {
+    get hg19() {
+      return message("next.references.buildLabel.hg19");
+    },
+    get hg38() {
+      return message("next.references.buildLabel.hg38");
+    },
+    get t2t() {
+      return message("next.references.buildLabel.t2t");
+    },
+  } as Record<string, string>,
+  get vep() {
+    return message("next.references.vep");
+  },
+  remove: (name: string) => message("next.references.remove", { name }),
+  confirm: (name: string) => message("next.references.confirm", { name }),
+  get impact() {
+    return message("next.references.impact");
+  },
+  get keep() {
+    return message("next.references.keep");
+  },
+  get removing() {
+    return message("next.references.removing");
+  },
+  removed: (name: string) => message("next.references.removed", { name }),
+  get inUse() {
+    return message("next.references.inUse");
+  },
+  get removeFailed() {
+    return message("next.references.removeFailed");
+  },
 };

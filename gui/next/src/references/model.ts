@@ -118,6 +118,7 @@ export function usedBy(uses: Use[], needed: boolean) {
     const { person, file } = one;
     return needed ? t.neededFile(person, file.name) : t.usedFile(person, file.name);
   }
-  const names = new Intl.ListFormat(undefined, { style: "long" }).format(people);
+  const names = formatList(people, { style: "long" });
   return needed ? t.neededBy(names) : t.usedBy(names);
 }
+import { formatList } from "../locale.ts";
