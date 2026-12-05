@@ -53,16 +53,22 @@
 </script>
 
 <section class="preflight" aria-label={message("next.ui.tools.preflight.before-you-run")}>
-  <h3>{message("next.ui.tools.preflight.before-you-run")}</h3>
-  {#if plan}
-    <div class="sheet sheet-pad budget">
-      {#if plan.ready}<p role="status">
+  <div class="sheet sheet-pad budget">
+    <header>
+      <h3>{message("next.ui.tools.preflight.before-you-run")}</h3>
+      {#if plan?.ready}
+        <span role="status">
           <Status tone="ready">{message("next.ui.tools.preflight.preflight-checks-passed")}</Status>
-        </p>{/if}
-      {#if !resources.some(([label]) => label !== "CPU threads") && !disks.length}
-        <p>{message("next.ui.tools.preflight.no-time-or-space-estimate-for")}</p>
+        </span>
       {/if}
-      {#if resources.length || disks.length || plan.steps.length || notes.length || machine}
+    </header>
+    {#if !plan}
+      <p>{message("next.ui.tools.preflight.wgs-extract-checks-complete-inputs-offline")}</p>
+    {:else if !resources.some(([label]) => label !== "CPU threads") && !disks.length}
+      <p>{message("next.ui.tools.preflight.no-time-or-space-estimate-for")}</p>
+    {/if}
+    <div class="evidence">
+      {#if plan && (resources.length || disks.length || plan.steps.length || notes.length || machine)}
         <details class="tool-disclosure">
           <summary>
             <ChevronRight size={16} aria-hidden="true" />
@@ -111,7 +117,25 @@
           {#if machine}<p class="hardware">{machine}</p>{/if}
         </details>
       {/if}
+      <details class="tool-disclosure">
+        <summary>
+          <ChevronRight size={16} aria-hidden="true" />
+          {message("next.ui.tools.preflight.command-certification-evidence")}
+        </summary>
+        <p>
+          {operation.command
+            ? message("next.ui.tools.preflight.command-value1", { value1: operation.command })
+            : message("next.ui.tools.preflight.operation-value1", { value1: operation.op })} · {operation.certification ??
+            operation.params["x-certification"] ??
+            message("next.ui.tools.preflight.no-certification-reported")}
+        </p>
+        {#if evidence && Object.keys(evidence).length}
+          <pre>{JSON.stringify(evidence, null, 2)}</pre>
+        {/if}
+      </details>
     </div>
+  </div>
+  {#if plan}
     {#each plan.diagnostics as diagnostic, index (index)}
       {@const repair = repairTarget(diagnostic, operation.op)}
       {@const dependency = desktopToken() && dependencyTarget(diagnostic, location.hash.slice(1))}
@@ -131,39 +155,39 @@
         </div>
       {/if}
     {/each}
-  {:else}
-    <p>{message("next.ui.tools.preflight.wgs-extract-checks-complete-inputs-offline")}</p>
   {/if}
 </section>
-<details class="tool-disclosure">
-  <summary>
-    <ChevronRight size={16} aria-hidden="true" />
-    {message("next.ui.tools.preflight.command-certification-evidence")}
-  </summary>
-  <p>
-    {operation.command
-      ? message("next.ui.tools.preflight.command-value1", { value1: operation.command })
-      : message("next.ui.tools.preflight.operation-value1", { value1: operation.op })} · {operation.certification ??
-      operation.params["x-certification"] ??
-      message("next.ui.tools.preflight.no-certification-reported")}
-  </p>
-  {#if evidence && Object.keys(evidence).length}
-    <pre>{JSON.stringify(evidence, null, 2)}</pre>
-  {/if}
-</details>
 
 <style>
   .preflight {
-    margin-top: 21px;
+    margin-block-start: var(--sp-4);
+  }
+  header {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: baseline;
+    justify-content: space-between;
+    gap: var(--sp-1) var(--sp-3);
   }
   h3 {
-    margin: 0 0 8px;
+    margin: 0;
+  }
+  .evidence {
+    margin-block-start: var(--sp-2);
+  }
+  .evidence details {
+    margin: 0;
+    padding-block: var(--sp-2);
+    border-block-end: 0;
+  }
+  .evidence details:last-child {
+    padding-block-end: 0;
   }
   h4 {
     margin: 12px 0 4px;
   }
   .budget p {
-    margin: 6px 0;
+    margin: var(--sp-1) 0 0;
   }
   dl {
     display: grid;
