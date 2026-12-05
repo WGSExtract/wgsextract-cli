@@ -996,6 +996,7 @@
 "next.references.indexing" = "Indexaufbau in Arbeit"  # i18n-source-hash:66cd3e45
 "next.references.install" = "%{name} installieren …"  # i18n-source-hash:14ab738f
 "next.references.installed" = "Installiert"  # i18n-source-hash:7bb4405c
+"next.references.installedGenomes" = "Referenzgenome auf diesem Computer"  # i18n-source-hash:f3f03c37
 "next.references.installedSize" = "%{size} der installierten Referenzgenome."  # i18n-source-hash:babb1d64
 "next.references.installedUnknownSize" = "Die installierte Größe ist unbekannt."  # i18n-source-hash:77b93305
 "next.references.intro" = "Die Referenzgenome, auf die Ihre Dateien ausgerichtet waren, sowie Annotationsdatenbanken wie ClinVar. WGS Extract benötigt die genaue Referenz, um ein CRAM zu lesen, Varianten aufzurufen oder DNA-Testdateien zu erstellen."  # i18n-source-hash:718fadbf
@@ -1013,6 +1014,7 @@
 "next.references.learnReference" = "Referenzgenome, Koordinaten und Liftover"  # i18n-source-hash:3db9f820
 "next.references.loading" = "Überprüfen Sie die lokale Referenzbibliothek..."  # i18n-source-hash:698028f6
 "next.references.loadingExamples" = "Lesen Sie den lokalen Beispielkatalog..."  # i18n-source-hash:ce65bfe8
+"next.references.locations" = "Referenzordner"  # i18n-source-hash:6cb398f1
 "next.references.manage" = "Referenzprüfdaten"  # i18n-source-hash:301f7826
 "next.references.managed" = "Referenzdaten verwalten"  # i18n-source-hash:47175088
 "next.references.matchingCram" = "CRAM-Tools benötigen das passende FASTA."  # i18n-source-hash:20597732
@@ -1110,6 +1112,7 @@
 "next.settings.about" = "Über:"  # i18n-source-hash:6b21fb79
 "next.settings.addFirst" = "Hinzufügen Ihres ersten Genoms"  # i18n-source-hash:8182d44a
 "next.settings.addRoot" = "Fügen Sie einen Ordner hinzu..."  # i18n-source-hash:cb3c631a
+"next.settings.additionalFolders" = "Bibliotheks- und Protokollordner"  # i18n-source-hash:6350555f
 "next.settings.allowRoot" = "Erlauben Sie den Zugriff auf diesen Ordner?"  # i18n-source-hash:eadabda9
 "next.settings.allowRootAction" = "Ordner zulassen"  # i18n-source-hash:65788ca6
 "next.settings.allowRootHelp" = "WGS Extract kann diesen Ordner und seine Unterordner durchsuchen und dort Analyseausgaben erstellen."  # i18n-source-hash:816a4972
@@ -1187,6 +1190,7 @@
 "next.settings.openBundleError" = "Konnte den Bundle-Arbeitsbereich in Ihrem Dateimanager nicht öffnen."  # i18n-source-hash:fa2fb9db
 "next.settings.openViewer" = "Offener Genom-Viewer"  # i18n-source-hash:8d64097b
 "next.settings.optional" = "Fakultativ"  # i18n-source-hash:0c6c4102
+"next.settings.optionalFound" = "%{found} von %{total} optionalen Werkzeugen gefunden."  # i18n-source-hash:a4f4dac2
 "next.settings.outputHelp" = "Standardmäßig werden die Ergebnisse in wgse/neben der Laboreingabe angezeigt oder deren wgse/Ordner wiederverwendet."  # i18n-source-hash:50a6e614
 "next.settings.pickError" = "Die Ordnerauswahl konnte nicht geöffnet werden. Öffnen Sie die Einstellungen in der Desktop-App und versuchen Sie es erneut."  # i18n-source-hash:9f061d94
 "next.settings.previewReport" = "Preview-Bericht"  # i18n-source-hash:2632041f
@@ -1725,7 +1729,6 @@
 "next.ui.routes.personSources.what-s-a-vcf-and-when" = "Was ist ein VCF und wann möchten Sie eines?"  # i18n-source-hash:4b2f2875
 "next.ui.routes.personTasks.after-the-fix" = "Nach dem Fix"  # i18n-source-hash:2d21c560
 "next.ui.routes.personTasks.after-the-realign" = "Nach der Anpassung"  # i18n-source-hash:db53bbc1
-"next.ui.settings.desktop.wgs-extract" = "WGS Extract"  # i18n-ignore
 "next.ui.shell.genomeTable.view-anyway" = "Siehe sowieso"  # i18n-source-hash:bde1767c
 "viewer.ambiguousFile" = "Wählen Sie genau eine Referenz und vermeiden Sie doppelte Dateinamen. Öffnen Sie Dateien aus verschiedenen Ordnern getrennt."  # i18n-source-hash:9fe8a378
 "viewer.automaticReference" = "Passende lokale Referenz: %{file}."  # i18n-source-hash:6e650985

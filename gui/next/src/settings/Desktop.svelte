@@ -1,7 +1,7 @@
 <script lang="ts">
-  import { message } from "../locale.ts";
   import { bytesPerMiB, desktop, type DesktopSettings, type Theme } from "./api.ts";
   import ThemeControl from "../components/ThemeControl.svelte";
+  import { text } from "../strings.ts";
   import JobHistory from "./JobHistory.svelte";
   import LanguageControl from "./LanguageControl.svelte";
   import Network from "./Network.svelte";
@@ -15,11 +15,13 @@
     changed,
     theme,
     changeTheme,
+    showAbout,
   }: {
     settings: DesktopSettings;
     changed: (patch: Partial<DesktopSettings>) => void;
     theme: Theme;
     changeTheme: (theme: Theme) => void;
+    showAbout: () => void;
   } = $props();
   let saving = $state(false);
   let saved = $state(false);
@@ -132,7 +134,22 @@
       onPending={(pending: boolean) => {
         movePending = pending;
       }}
-    />
+    >
+      {#snippet workingCopies()}
+        {#if settings.workingCopyLabels && settings.values.working_copies !== undefined}
+          {@const labels = settings.workingCopyLabels}
+          <details
+            class="utility-disclosure"
+            oninvalidcapture={(event) => {
+              event.currentTarget.open = true;
+            }}
+          >
+            <summary id="storage-title">{labels.policy}</summary>
+            {@render workingCopySettings(labels)}
+          </details>
+        {/if}
+      {/snippet}
+    </StorageFolders>
     <section class="utility-section" aria-labelledby="jobs-title">
       <h2 id="jobs-title">{t.jobs}</h2>
       <div class="utility-sheet utility-pad">
@@ -149,15 +166,6 @@
               disabled={saving || movePending}
             />
           </label>
-        {/if}
-        {#if settings.jobHistoryLabels && savedHistoryJobs !== undefined && savedHistoryBytes !== undefined}
-          <JobHistory
-            labels={settings.jobHistoryLabels}
-            bind:historyJobs
-            bind:historyMib
-            maxMib={Number.MAX_SAFE_INTEGER / bytesPerMiB}
-            disabled={saving || movePending}
-          />
         {/if}
         <label class="utility-field" for="desktop-awake">
           <span>{t.awake}<small>{t.awakeHelp}</small></span>
@@ -181,82 +189,79 @@
             />
           </label>
         {/if}
+        {#if settings.jobHistoryLabels && savedHistoryJobs !== undefined && savedHistoryBytes !== undefined}
+          <JobHistory
+            labels={settings.jobHistoryLabels}
+            bind:historyJobs
+            bind:historyMib
+            maxMib={Number.MAX_SAFE_INTEGER / bytesPerMiB}
+            disabled={saving || movePending}
+          />
+        {/if}
       </div>
     </section>
-    {#if settings.workingCopyLabels && settings.values.working_copies !== undefined}
-      {@const labels = settings.workingCopyLabels}
-      <section class="utility-section" aria-labelledby="storage-title">
-        <h2 id="storage-title">{labels.heading}</h2>
-        <div class="utility-sheet utility-pad">
-          <fieldset
-            class="utility-advanced"
-            disabled={saving || movePending || removingCopies}
-            aria-labelledby="storage-title"
+    {#snippet workingCopySettings(labels: NonNullable<DesktopSettings["workingCopyLabels"]>)}
+      <fieldset
+        class="utility-advanced"
+        disabled={saving || movePending || removingCopies}
+        aria-labelledby="storage-title"
+      >
+        <label class="utility-field" for="storage-policy">
+          <span>
+            <span id="storage-policy-label">{labels.policy}</span><small id="storage-policy-help">
+              {labels.policyHelp}
+            </small>
+          </span>
+          <select
+            id="storage-policy"
+            bind:value={copyPolicy}
+            aria-labelledby="storage-policy-label"
+            aria-describedby="storage-policy-help"
           >
-            <label class="utility-field" for="storage-policy">
-              <span>
-                <span id="storage-policy-label">{labels.policy}</span><small id="storage-policy-help">
-                  {labels.policyHelp}
-                </small>
-              </span>
-              <select
-                id="storage-policy"
-                bind:value={copyPolicy}
-                aria-labelledby="storage-policy-label"
-                aria-describedby="storage-policy-help"
-              >
-                <option value="auto">{labels.auto}</option><option value="always">{labels.always}</option><option
-                  value="never"
-                >
-                  {labels.never}
-                </option>
-              </select>
-            </label>
-            <label class="utility-field" for="storage-folder">
-              <span>{labels.folder}<small>{labels.folderHelp}</small></span>
-              <input id="storage-folder" bind:value={copyFolder} placeholder={labels.folderDefault} />
-            </label>
-            <label class="utility-field" for="storage-cap">
-              <span>{labels.sizeCap}<small>{labels.sizeHelp}</small></span>
-              <input
-                class="storage-number"
-                id="storage-cap"
-                type="number"
-                min="0"
-                step="any"
-                required
-                bind:value={copyCap}
-              />
-            </label>
-            <label class="utility-field" for="storage-idle">
-              <span>{labels.idleHours}</span>
-              <input
-                class="storage-number"
-                id="storage-idle"
-                type="number"
-                min="0"
-                step="any"
-                required
-                bind:value={copyIdle}
-              />
-            </label>
-          </fieldset>
-          <WorkingCopies
-            {labels}
-            revision={settings.workspaceRevision}
-            savedValues={settings.values}
-            disabled={saving || movePending || Object.keys(storagePatch).length > 0}
-            bind:removing={removingCopies}
+            <option value="auto">{labels.auto}</option><option value="always">{labels.always}</option><option
+              value="never"
+            >
+              {labels.never}
+            </option>
+          </select>
+        </label>
+        <label class="utility-field" for="storage-folder">
+          <span>{labels.folder}<small>{labels.folderHelp}</small></span>
+          <input id="storage-folder" bind:value={copyFolder} placeholder={labels.folderDefault} />
+        </label>
+        <label class="utility-field" for="storage-cap">
+          <span>{labels.sizeCap}<small>{labels.sizeHelp}</small></span>
+          <input
+            class="storage-number"
+            id="storage-cap"
+            type="number"
+            min="0"
+            step="any"
+            required
+            bind:value={copyCap}
           />
-        </div>
-
-        <style>
-          .utility-field input.storage-number {
-            width: 11ch;
-          }
-        </style>
-      </section>
-    {/if}
+        </label>
+        <label class="utility-field" for="storage-idle">
+          <span>{labels.idleHours}</span>
+          <input
+            class="storage-number"
+            id="storage-idle"
+            type="number"
+            min="0"
+            step="any"
+            required
+            bind:value={copyIdle}
+          />
+        </label>
+      </fieldset>
+      <WorkingCopies
+        {labels}
+        revision={settings.workspaceRevision}
+        savedValues={settings.values}
+        disabled={saving || movePending || Object.keys(storagePatch).length > 0}
+        bind:removing={removingCopies}
+      />
+    {/snippet}
     <div class="utility-actions settings-save">
       <button class="primary" type="submit" disabled={saving || movePending || removingCopies || !dirty}>
         {t.save}
@@ -264,6 +269,12 @@
       {#if saved && !dirty}<span role="status">{t.saved}{restartAfterSave ? ` ${t.restartSettings}` : ""}</span>{/if}
       {#if error}<span role="alert">{t.saveError}</span>{/if}
     </div>
+
+    <style>
+      .utility-field input.storage-number {
+        width: 11ch;
+      }
+    </style>
   </form>
 
   <section class="utility-section" aria-labelledby="display-title">
@@ -300,16 +311,19 @@
       <ProblemReport {settings} />
     </div>
   </section>
-  {#if settings.appVersion || settings.hostName}
-    <section class="utility-section" aria-labelledby="settings-about">
-      <h2 id="settings-about">{t.about}</h2>
-      {#if settings.appVersion}<p>{message("next.ui.settings.desktop.wgs-extract")} {settings.appVersion}</p>{/if}
+  <section class="utility-section" aria-labelledby="settings-about">
+    <h2 id="settings-about">{t.about}</h2>
+    <div class="utility-sheet utility-pad">
+      <div class="utility-spread">
+        <span>{settings.appVersion ? text.aboutVersion(settings.appVersion) : text.title}</span>
+        <button class="utility-button" type="button" onclick={showAbout}>{t.updateOpenAbout}</button>
+      </div>
       {#if settings.hostName}
         <details>
           <summary>{t.computerName}</summary>
           <p>{settings.hostName}</p>
         </details>
       {/if}
-    </section>
-  {/if}
+    </div>
+  </section>
 </div>

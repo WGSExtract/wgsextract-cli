@@ -74,6 +74,9 @@
   let themeChosen = false,
     themeWrite = Promise.resolve();
   let aboutOpen = $state(false);
+  function showAbout() {
+    aboutOpen = true;
+  }
   let systemDark = $state(systemTheme.matches);
   let fragment = $state(location.hash.slice(1) || "library");
   const dependencySetup = $derived(installed ? dependencyLocation(fragment) : undefined);
@@ -635,9 +638,6 @@
     window.addEventListener("popstate", trackTraversal);
     window.addEventListener("hashchange", changeRoute);
     const aboutEvent = "wgsextract-gui-show-about";
-    const showAbout = () => {
-      aboutOpen = true;
-    };
     window.addEventListener(aboutEvent, showAbout);
     // The Library starts the CLI. Passive Jobs snapshots must not race that startup.
     void load().finally(() => {
@@ -672,6 +672,7 @@
     patch={patchDesktop}
     {theme}
     {saveTheme}
+    {showAbout}
     requested={dependencySetup?.tool}
     {returnTo}
     recovered={afterSetup}
@@ -711,11 +712,8 @@
       access={viewerEntry ? "viewer" : access}
       batchProgress={batch.progress}
       onSameRoute={viewerEntry ? returnFromViewer : undefined}
-      version={updates.visible?.currentVersion || desktopSettings?.appVersion}
       updateVersion={updates.visible?.availableVersion ?? undefined}
-      showAbout={() => {
-        aboutOpen = true;
-      }}
+      {showAbout}
     />
     <TopBar
       {back}

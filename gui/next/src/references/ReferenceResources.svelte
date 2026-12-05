@@ -33,87 +33,89 @@
   const state = (id: ResourceID, build: string) => inventory.status.managedResources?.[build]?.[id] ?? "missing";
 </script>
 
-<section aria-labelledby="managed-references">
-  <h2 id="managed-references">{r.managed}</h2>
-  {#if !canRemove}<p>{r.removalDisabled}</p>{/if}
-  {#if inventory.status.bootstrap?.availableVersion}
-    {@const { installedVersion, availableVersion, updateAvailable } = inventory.status.bootstrap}
-    <p>
-      <strong>{r.bootstrap}</strong> ·
-      {updateAvailable && installedVersion
-        ? r.bootstrapUpdate(installedVersion, availableVersion)
-        : installedVersion
-          ? r.bootstrapVersion(installedVersion)
-          : r.missing}
-    </p>
-  {/if}
-  <ul class="sheet sheet-rows">
-    {#each resources as row (row.id)}
-      {@const builds = row.scope === "shared" ? ["shared"] : ["hg38", "hg19"]}
-      {@const present = builds.some((build) => state(row.id, build) !== "missing")}
-      <li class="resource-row">
-        <div class="resource-header">
-          <div><strong>{row.label}</strong> <small>{row.source}</small></div>
-          {#if row.scope !== "build"}
-            <div class="resource-actions">
-              {@render install(row.id, row.label)}
-              {#if canRemove && present}
-                <ResourceAction
-                  action="remove"
-                  copy={r}
-                  label={row.label}
-                  selection={{ resource: row.id, expected: library }}
-                  {changed}
-                />
-              {/if}
-            </div>
-          {/if}
-        </div>
-        {#if row.id === "ybrowse"}<small>{r.ybrowseScope}</small>
-        {:else if !row.scope}<small>{r.sameScope}</small>{/if}
-        {#each builds as build (build)}
-          {@const status = state(row.id, build)}
-          {@const buildName = build === "shared" ? r.shared : t.buildLabel[build]}
-          {@const label = build === "shared" ? row.label : `${row.label} · ${buildName}`}
-          <div class="resource-build">
-            <span>{buildName}</span>
-            <Status tone={status === "installed" ? "ready" : status === "unindexed" ? "needs_fix" : "neutral"}>
-              {r.state(status)}
-            </Status>
-            <div class="resource-actions">
-              {#if row.scope === "build"}
-                {@render install(row.id, label, build)}
-                {#if canRemove && status !== "missing"}
+<details class="utility-disclosure">
+  <summary id="managed-references">{r.managed}</summary>
+  <div role="region" aria-labelledby="managed-references">
+    {#if !canRemove}<p>{r.removalDisabled}</p>{/if}
+    {#if inventory.status.bootstrap?.availableVersion}
+      {@const { installedVersion, availableVersion, updateAvailable } = inventory.status.bootstrap}
+      <p>
+        <strong>{r.bootstrap}</strong> ·
+        {updateAvailable && installedVersion
+          ? r.bootstrapUpdate(installedVersion, availableVersion)
+          : installedVersion
+            ? r.bootstrapVersion(installedVersion)
+            : r.missing}
+      </p>
+    {/if}
+    <ul class="sheet sheet-rows">
+      {#each resources as row (row.id)}
+        {@const builds = row.scope === "shared" ? ["shared"] : ["hg38", "hg19"]}
+        {@const present = builds.some((build) => state(row.id, build) !== "missing")}
+        <li class="resource-row">
+          <div class="resource-header">
+            <div><strong>{row.label}</strong> <small>{row.source}</small></div>
+            {#if row.scope !== "build"}
+              <div class="resource-actions">
+                {@render install(row.id, row.label)}
+                {#if canRemove && present}
                   <ResourceAction
                     action="remove"
                     copy={r}
-                    {label}
-                    selection={{ resource: row.id, expected: library, options: { build } }}
+                    label={row.label}
+                    selection={{ resource: row.id, expected: library }}
                     {changed}
                   />
                 {/if}
-              {/if}
-              {#if status !== "missing"}
-                <ResourceAction
-                  action="verify"
-                  copy={r}
-                  {label}
-                  selection={{
-                    resource: row.id,
-                    expected: library,
-                    options: build === "shared" ? undefined : { build },
-                  }}
-                  {changed}
-                />
-              {/if}
-            </div>
+              </div>
+            {/if}
           </div>
-        {/each}
-      </li>
-    {/each}
-  </ul>
-  <VepCache cache={inventory.status.vepCache} copy={r} {canDownload} {canRemove} {busy} {review} {changed} />
-</section>
+          {#if row.id === "ybrowse"}<small>{r.ybrowseScope}</small>
+          {:else if !row.scope}<small>{r.sameScope}</small>{/if}
+          {#each builds as build (build)}
+            {@const status = state(row.id, build)}
+            {@const buildName = build === "shared" ? r.shared : t.buildLabel[build]}
+            {@const label = build === "shared" ? row.label : `${row.label} · ${buildName}`}
+            <div class="resource-build">
+              <span>{buildName}</span>
+              <Status tone={status === "installed" ? "ready" : status === "unindexed" ? "needs_fix" : "neutral"}>
+                {r.state(status)}
+              </Status>
+              <div class="resource-actions">
+                {#if row.scope === "build"}
+                  {@render install(row.id, label, build)}
+                  {#if canRemove && status !== "missing"}
+                    <ResourceAction
+                      action="remove"
+                      copy={r}
+                      {label}
+                      selection={{ resource: row.id, expected: library, options: { build } }}
+                      {changed}
+                    />
+                  {/if}
+                {/if}
+                {#if status !== "missing"}
+                  <ResourceAction
+                    action="verify"
+                    copy={r}
+                    {label}
+                    selection={{
+                      resource: row.id,
+                      expected: library,
+                      options: build === "shared" ? undefined : { build },
+                    }}
+                    {changed}
+                  />
+                {/if}
+              </div>
+            </div>
+          {/each}
+        </li>
+      {/each}
+    </ul>
+    <VepCache cache={inventory.status.vepCache} copy={r} {canDownload} {canRemove} {busy} {review} {changed} />
+  </div>
+</details>
 
 {#snippet install(id: ResourceID, label: string, build?: string)}
   <button
@@ -127,12 +129,6 @@
 {/snippet}
 
 <style>
-  section {
-    margin-block: var(--section-gap);
-  }
-  h2 {
-    margin: 0 0 var(--section-heading-gap);
-  }
   ul {
     list-style: none;
     padding: 0;

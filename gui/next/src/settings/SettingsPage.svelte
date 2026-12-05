@@ -18,6 +18,7 @@
     patch,
     theme,
     saveTheme,
+    showAbout,
     requested,
     returnTo,
     recovered,
@@ -32,6 +33,7 @@
     patch: (patch: Partial<DesktopSettings>) => void;
     theme: Theme;
     saveTheme: (theme: Theme) => void;
+    showAbout: () => void;
     requested?: string;
     returnTo?: string;
     recovered: (core: boolean) => void;
@@ -57,7 +59,7 @@
     <Setup settings={state} changed={patch} {canAdd} {hasAlignment} {requested} {returnTo} {recovered} />
   {:else}
     {#key JSON.stringify([state.path, state.target])}
-      <Desktop settings={state} changed={patch} {theme} changeTheme={saveTheme} />
+      <Desktop settings={state} changed={patch} {theme} changeTheme={saveTheme} {showAbout} />
     {/key}
   {/if}
 {:else if failed}

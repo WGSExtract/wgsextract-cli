@@ -3,13 +3,16 @@
   let { data, genomes }: { data: string; genomes?: string } = $props();
 </script>
 
-<dl>
-  <dt>{t.dataRoot}</dt>
-  <dd>{data}</dd>
-  {#if genomes}<dt>{t.genomeRoot}</dt>
-    <dd>{genomes}</dd>{/if}
-</dl>
-<a href="#settings">{t.chooseFolder}</a>
+<details class="utility-disclosure">
+  <summary>{t.locations}</summary>
+  <dl>
+    <dt>{t.dataRoot}</dt>
+    <dd>{data}</dd>
+    {#if genomes}<dt>{t.genomeRoot}</dt>
+      <dd>{genomes}</dd>{/if}
+  </dl>
+  <a href="#settings">{t.chooseFolder}</a>
+</details>
 
 <style>
   dl {

@@ -1,11 +1,11 @@
-export const folderSettings = [
-  "output_directory",
-  "temp_directory",
+export const workFolders = ["output_directory", "temp_directory"] as const;
+export const additionalFolders = [
   "mygenomes_library",
   "reference_library",
   "reference_genome_library",
   "log_dir",
 ] as const;
+export const folderSettings = [...workFolders, ...additionalFolders] as const;
 
 export type FolderSetting = (typeof folderSettings)[number];
 export type StoragePlacement = "cloud" | "network" | null;

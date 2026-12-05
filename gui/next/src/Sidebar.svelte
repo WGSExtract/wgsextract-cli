@@ -1,6 +1,7 @@
 <script lang="ts">
   import {
     BookOpen,
+    CircleArrowUp,
     Database,
     Eye,
     LibraryBig,
@@ -38,7 +39,6 @@
     access,
     onSameRoute,
     batchProgress,
-    version,
     updateVersion,
     showAbout,
   }: {
@@ -57,7 +57,6 @@
     access: DesktopAccessPage | null;
     onSameRoute?: () => void;
     batchProgress?: { label: string; complete: number; total: number };
-    version?: string;
     updateVersion?: string;
     showAbout: () => void;
   } = $props();
@@ -81,17 +80,6 @@
 
 <nav class="sidebar" aria-label={text.title}>
   <a class="brand" href="#library"><img src={logo} alt="" width="26" height="26" />{text.title}</a>
-  {#if version || updateVersion}
-    <button
-      type="button"
-      class="nav app-version"
-      class:update={!!updateVersion}
-      onclick={showAbout}
-      aria-label={updateVersion ? settingsText.updateAvailable(updateVersion) : settingsText.updateOpenAbout}
-    >
-      {updateVersion ? settingsText.updateAvailable(updateVersion) : version}
-    </button>
-  {/if}
   <a class="nav" href="#library" aria-current={route === "library" ? "page" : undefined}>
     <LibraryBig size={17} aria-hidden="true" />{text.library}
   </a>
@@ -144,6 +132,11 @@
         <progress aria-label={batchProgress.label} max={batchProgress.total} value={batchProgress.complete}></progress>
       </a>
     {:else if running}<JobProgress {...running} side />{/if}
+    {#if updateVersion}
+      <button type="button" class="nav rail-update" onclick={showAbout}>
+        <CircleArrowUp size={17} aria-hidden="true" />{settingsText.updateAvailable(updateVersion)}
+      </button>
+    {/if}
     <a class="nav" href="#learn" aria-current={learn ? "page" : undefined}>
       <BookOpen size={17} aria-hidden="true" />{text.learn}
     </a>
@@ -157,14 +150,13 @@
 </nav>
 
 <style>
-  .app-version {
-    min-height: auto;
-    margin: 0 0 8px;
-    font-size: var(--fs-xs);
-  }
-  .app-version.update {
-    color: var(--v2-side-on);
-    text-decoration: underline;
+  .rail-update {
+    width: 100%;
+    border: 0;
+    background: transparent;
+    color: var(--v2-side-strong);
+    text-align: start;
+    overflow-wrap: anywhere;
   }
   .batch-live {
     display: grid;
