@@ -205,18 +205,62 @@ def test_2003_failed_calls_report_allowlisted_repair_without_running_it(
         error = result["error"]
         validate(error, "JobError")
         assert (error["code"], error["repair_op"]) == (code, repair)
+        path, params = (
+            (sample.bam, {"input": sample.bam})
+            if problem == "index"
+            else (request["ref"], {})
+        )
+        assert error["repair"] == {"op": repair, "path": path, "params": params}
         status, listing = client.request("GET", "/jobs?detail=1&status=failed")
         assert status == 200
         validate(listing, "DetailedJobs")
         [failed] = listing["jobs"]
         assert failed["id"] == job["id"]
         assert failed["error"]["repair_op"] == repair
+        assert failed["error"]["repair"] == error["repair"]
         assert result["result"]["error"]["code"] == code
         assert "repair_op" not in result["result"]["error"]
+        assert "repair" not in result["result"]["error"]
         assert client.request("GET", f"/ops/{repair}")[0] == 200
         assert len(client.request("GET", "/jobs")[1]["jobs"]) == 1
         if problem == "index":
             assert not index.exists()
+
+
+@needs_htslib
+def test_2003_failed_analysis_repairs_the_variant_not_the_primary_alignment(
+    tmp_path: Path,
+) -> None:
+    sample = snp_sample(tmp_path / "input")
+    plain = tmp_path / "variants.vcf"
+    plain.write_text(
+        "##fileformat=VCFv4.2\n##contig=<ID=chr1,length=5000>\n"
+        "#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\n"
+        "chr1\t2\t.\tA\tG\t.\tPASS\t.\n",
+        encoding="utf-8",
+    )
+    variants = bgzip_index(plain)
+    index = Path(f"{variants}.tbi")
+    index.write_bytes(b"not an index")
+    with _serve(tmp_path, [tmp_path]) as client:
+        status, job = client.request(
+            "POST",
+            "/ops/analyze/comprehensive?wait=30",
+            {
+                "input": sample.bam,
+                "vcf_inputs": [variants],
+                "outdir": str(tmp_path / "output"),
+            },
+        )
+        assert (status, job["status"]) == (200, "failed")
+        _, record = client.request("GET", f"/jobs/{job['id']}")
+        assert record["error"]["code"] == "index_mismatch"
+        assert record["error"]["repair"] == {
+            "op": "vcf/index",
+            "path": variants,
+            "params": {"input": variants},
+        }
+        assert index.read_bytes() == b"not an index"
 
 
 def test_929_checked_in_response_and_writer_schemas_do_not_drift() -> None:

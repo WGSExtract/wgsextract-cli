@@ -224,8 +224,10 @@ def test_1994_library_edits_cannot_write_state_in_an_allowed_folder(work: Path) 
     assert not (work / "state" / "library.json").exists()
 
 
-def _library_files(client: Client) -> dict[str, Any]:
-    inventory = _inventory(client)
+def _library_files(
+    client: Client, *, including_unlisted: bool = False
+) -> dict[str, Any]:
+    inventory = _inventory(client, including_unlisted=including_unlisted)
     return {
         row["name"]: row
         for row in [
@@ -233,6 +235,63 @@ def _library_files(client: Client) -> dict[str, Any]:
             *(file for person in inventory["people"] for file in person["files"]),
         ]
     }
+
+
+@pytest.mark.parametrize("damage", ["body", "trailer", "crc", "isize", "over-budget"])
+def test_2003_gzip_vcf_repairs_require_a_verified_stream(
+    client: Client, work: Path, damage: str
+) -> None:
+    source = work / "calls.vcf.gz"
+    header = (
+        b"##fileformat=VCFv4.2\n##contig=<ID=1,length=1000>\n"
+        b"#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\n"
+    )
+    row = b"1\t2\t.\tA\tG\t.\tPASS\t.\n"
+    complete = gzip.compress(header + row * 2000, compresslevel=0)
+    if damage == "body":
+        data = complete[: len(complete) // 2]
+    elif damage == "trailer":
+        data = complete[:-4]
+    elif damage == "over-budget":
+        data = gzip.compress(
+            header + row * ((16 << 20) // len(row) + 1), compresslevel=1
+        )
+    else:
+        offset = len(complete) - (8 if damage == "crc" else 4)
+        data = (
+            complete[:offset] + bytes([complete[offset] ^ 1]) + complete[offset + 1 :]
+        )
+    source.write_bytes(data)
+
+    facts = _library_files(client, including_unlisted=True)[source.name]["readiness"]
+    assert "repairs" not in facts and "quick_compress" not in facts
+    expected = (
+        "variant_not_indexable" if damage == "over-budget" else "variant_truncated"
+    )
+    reason = (
+        "could not be verified"
+        if damage == "over-budget"
+        else "compressed file is cut off or damaged"
+    )
+    assert reason in (facts.get("variant_problem") or facts["index_blocker"])
+    request = {"op": "vcf/index", "params": {"input": str(source)}}
+    status, result = client.request("POST", "/estimate", request)
+    assert status == 200 and not result["ready"]
+    [issue] = result["diagnostics"]
+    assert (issue["code"], issue["path"]) == (expected, str(source))
+    assert "repair" not in issue and "repair_op" not in issue
+    if damage == "crc":
+        source.write_bytes(complete)
+        fixed = _library_files(client, including_unlisted=True)[source.name][
+            "readiness"
+        ]
+        assert [repair["op"] for repair in fixed["repairs"]] == ["vcf/bgzf"]
+        assert (
+            client.request("POST", "/estimate", request)[1]["diagnostics"][0]["repair"][
+                "op"
+            ]
+            == "vcf/bgzf"
+        )
 
 
 @pytest.mark.parametrize("symlinked", [False, True], ids=["direct", "symlinked-root"])
@@ -335,6 +394,10 @@ def test_1994_library_reads_header_and_checks_index_presence_without_modifying_i
     first = _library_files(client)[reads.name]
     assert first["build"] == "hg38"
     assert first["readiness"] == {"index": "missing", "coordinate_sorted": False}
+    repaired = _library_files(client, including_unlisted=True)[reads.name]
+    assert repaired["readiness"]["repairs"] == [
+        {"op": "bam/sort", "path": str(reads), "params": {"input": str(reads)}}
+    ]
     outside = tmp_path / "outside.bai"
     run_command(["samtools", "index", reads, outside])
     sidecar = reads.with_suffix(".bai")

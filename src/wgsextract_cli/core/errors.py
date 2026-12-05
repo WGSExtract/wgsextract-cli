@@ -1,6 +1,6 @@
 """Operation exceptions shared by the CLI and its implementations."""
 
-from typing import Literal, get_args
+from typing import Literal, NamedTuple, get_args
 
 # These public codes also name the corresponding headings in docs/error-codes.md.
 ErrorCode = Literal[
@@ -55,9 +55,18 @@ class WGSExtractError(Exception):
     """Base exception for wgsextract-cli errors (exit code 1)."""
 
 
+class ArtifactProblem(NamedTuple):
+    path: str
+    kind: str = ""
+    sidecar: str | None = None
+
+
 class CodedError(WGSExtractError):
     """An operation failure with a stable, machine-readable message code."""
 
-    def __init__(self, code: ErrorCode, message: str) -> None:
+    def __init__(
+        self, code: ErrorCode, message: str, *, artifact: ArtifactProblem | None = None
+    ) -> None:
         super().__init__(message)
         self.code = code
+        self.artifact = artifact

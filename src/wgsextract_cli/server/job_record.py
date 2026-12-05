@@ -188,11 +188,7 @@ class Job:
         if self.exit_code is not None:
             data["exit_code"] = self.exit_code
         if self.error is not None:
-            data["error"] = (
-                _repair_hint(self.op, self.error)
-                if self.status == "failed"
-                else self.error
-            )
+            data["error"] = self.error
         if self.progress is not None:
             data["progress"] = self.progress
         if self.working_copy is not None:
@@ -238,11 +234,7 @@ class Job:
         if self.progress is not None:
             data["progress"] = deepcopy(self.progress)
         if self.error is not None:
-            data["error"] = (
-                _repair_hint(self.op, deepcopy(self.error))
-                if self.status == "failed"
-                else deepcopy(self.error)
-            )
+            data["error"] = deepcopy(self.error)
         return data
 
     def snapshot(self) -> JobSnapshot:
@@ -362,19 +354,6 @@ class JobSnapshot:
 
     def view(self, *, full: bool = False) -> JobView:
         return deepcopy(self._data if full else _compact_view(self._data))
-
-
-def _repair_hint(op: str, error: JobError) -> JobError:
-    # These callers check the alignment index; other jobs may be checking a
-    # variant or reference index with the same code.
-    if op not in {"vcf/snp", "vcf/indel"}:
-        return error
-    match error.get("code"):
-        case "index_missing":
-            return {**error, "repair_op": "bam/index"}
-        case "reference_missing":
-            return {**error, "repair_op": "ref/library-list"}
-    return error
 
 
 def _compact_view(data: JobView) -> JobView:

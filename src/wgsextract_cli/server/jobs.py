@@ -754,11 +754,18 @@ class JobManager:
                             )
                         case _:
                             status = "failed"
+                    repair = result.pop("job_repair", None)
                     job.result = result
                     job.exit_code = result.get("exit_code", code)
                     if status == "succeeded" and code == job.exit_code == 0:
                         self._conversions.seal(job)
                     worker_error: JobError | None = result.get("error")
+                    if status == "failed" and isinstance(worker_error, dict) and repair:
+                        worker_error = {
+                            **worker_error,
+                            "repair_op": repair["op"],
+                            "repair": repair,
+                        }
                     self._finish(
                         job,
                         status,

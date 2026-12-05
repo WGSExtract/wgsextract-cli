@@ -197,6 +197,43 @@ test("#1993: a prefilled tool checks offline, debounces edits and ignores a stal
   assert.equal(estimateCalls.length, 3);
 });
 
+test("#2003: a blocked tool links to the index repair with the affected file filled in", { timeout: 45_000 }, async (t) => {
+  const url = await startPreview(t);
+  const page = await (await launchBrowser(t)).newPage();
+  await coverageFixture(page);
+  await page.route("**/v1/library", (route) => route.fulfill({ json: { people: [], unassigned: [] } }));
+  const input = "/allowed/reads.bam";
+  await page.route("**/v1/ops", (route) => route.fulfill({ json: { ops: [
+    { op: coverage, kind: "query" }, { op: "bam/index", kind: "job" },
+  ] } }));
+  await page.route("**/v1/ops/bam/index", (route) => route.fulfill({ json: {
+    op: "bam/index", kind: "job", params: { required: ["input"], properties: {
+      input: { type: "string", format: "path" },
+    } },
+  } }));
+  await page.route("**/v1/estimate", (route) => route.fulfill({ json: route.request().postDataJSON().op === "bam/index" ? ready : {
+    ...ready, ready: false, diagnostics: [{
+      code: "index_missing", field: "input", severity: "error", message: "No usable index was found.",
+      repair: { op: "bam/index", path: input, params: { input } },
+    }],
+  } }));
+  const submissions = [];
+  page.on("request", (request) => {
+    if (request.method() === "POST" && request.url().includes("/v1/ops/")) submissions.push(request.url());
+  });
+  await page.goto(`${url}/next/#tools/coverage-sample`);
+  const strip = page.getByRole("region", { name: "Tool actions" });
+  const field = page.getByRole("textbox", { name: /input/i });
+  await field.fill(input);
+  await strip.getByText("Blocked", { exact: true }).waitFor();
+  await strip.getByRole("link", { name: "Open index repair" }).click();
+  await page.waitForURL(/#tools\/sort-index\?op=bam%2Findex&repair=/);
+  await strip.getByText("Ready", { exact: true }).waitFor();
+  assert.equal(await field.inputValue(), input);
+  assert.doesNotMatch(page.url(), /reads\.bam/);
+  assert.deepEqual(submissions, []);
+});
+
 test("#1993: the tool strip stays in the form and reports blocked, running, done, failed and stopped", { timeout: 55_000 }, async (t) => {
   const url = await startPreview(t);
   const page = await (await launchBrowser(t)).newPage({ viewport: { width: 1440, height: 900 } });
