@@ -1,5 +1,8 @@
 <script lang="ts">
-  let { metrics }: { metrics?: Record<string, unknown> } = $props();
+  import { message } from "../locale.ts";
+  import { learnHref } from "../routes/learn/routes.ts";
+
+  let { metrics, kit = false }: { metrics?: Record<string, unknown>; kit?: boolean } = $props();
   const states = {
     callable_reference: "Callable reference",
     low_quality_reference: "Low-quality reference",
@@ -19,10 +22,17 @@
 
 <section class="guided-section" aria-labelledby="guided-reference-evidence">
   <h2 id="guided-reference-evidence">Reference evidence and confidence</h2>
-  <p class="guided-note">
-    A site missing from a variant-only VCF is not a confirmed reference call. A gVCF can record reference evidence for
-    sites without variants. <a href="#learn/variants">Learn how to read variant evidence</a>.
-  </p>
+  {#if kit}
+    <p class="guided-note">
+      {message("next.context.kitScope")}
+      <a href={learnHref("sequencing", "sample")}>{message("next.context.kitLesson")}</a>
+    </p>
+  {:else}
+    <p class="guided-note">
+      A site missing from a variant-only VCF is not a confirmed reference call. A gVCF can record reference evidence for
+      sites without variants. <a href="#learn/variants">Learn how to read variant evidence</a>.
+    </p>
+  {/if}
   {#if counts.length}
     <details class="guided-more">
       <summary>Evidence reported for missing variant sites</summary>

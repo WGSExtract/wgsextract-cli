@@ -1,16 +1,15 @@
 <script lang="ts">
   import { message } from "../locale.ts";
   import { tick } from "svelte";
-  import StateNotice from "../components/StateNotice.svelte";
   import Status from "../components/Status.svelte";
   import { fraction, type Job, type JobsApi, type Progress } from "./api.ts";
   import AlternateOutput from "./AlternateOutput.svelte";
-  import { numberReported, recoveryLink, type Step } from "./details.ts";
+  import { numberReported, type Step } from "./details.ts";
   import { bytes, duration, jobHref, percent, time } from "./format.ts";
   import JobLog from "./JobLog.svelte";
+  import JobFailure from "./JobFailure.svelte";
   import JobIdentity from "./JobIdentity.svelte";
   import { canRedirect, canResumeDownload } from "./recovery.ts";
-  import { repairTarget } from "../tools/context.ts";
   import StepTimeline from "./StepTimeline.svelte";
   import type { JobsStore } from "./store.svelte.ts";
   import { jobsText as text, statusLabel } from "./text.ts";
@@ -57,8 +56,6 @@
   const value = $derived(fraction(progress));
   const canResume = $derived(job.status === "interrupted" && job.supports_step_resume);
   const download = $derived(job.lane === "download");
-  const repair = $derived(job.error?.repair && repairTarget(job.error, job.op));
-  const recovery = $derived(repair || recoveryLink(job.error?.code, job.error?.repair_op));
   const measuredJob = $derived(progress?.fraction_scope === "job" ? value : undefined);
   const measuredStep = $derived(
     !download &&
@@ -141,23 +138,13 @@
       <button type="button" class="job-button job-danger" disabled={locked || !!job.cancel_requested} onclick={stop}>
         {text.stop}
       </button>
+      <a class="job-button" href={jobHref(job.id)}>{message("next.context.viewJob")}</a>
     </div>
   {:else}
-    <StateNotice
-      inline
-      kind={job.status === "interrupted" ? "interrupted" : "failed"}
-      title={job.error?.message ??
-        (job.status === "cancelled" ? "The download stopped before it finished." : text.unknownDiagnostic)}
-    >
-      {#snippet description()}
-        {#if job.error?.code}<code>{job.error.code}</code>{job.finished ? " · " : ""}{/if}
-        {#if job.finished}<time datetime={job.finished}>{time(job.finished, true)}</time>{/if}
-      {/snippet}
-    </StateNotice>
+    <JobFailure {job} inline />
     <JobLog id={job.id} {api} />
     <div class="job-row job-card-actions">
-      <a class="job-button" href={jobHref(job.id)}>{text.viewResult}</a>
-      {#if recovery}<a class="job-button" href={recovery.href} onclick={repair?.remember}>{recovery.label}</a>{/if}
+      <a class="job-button" href={jobHref(job.id)}>{message("next.context.viewJob")}</a>
       {#if !demo && canRedirect(job)}
         <button
           type="button"

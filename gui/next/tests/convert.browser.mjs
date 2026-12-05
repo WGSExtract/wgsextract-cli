@@ -79,7 +79,9 @@ test(
       .waitFor();
     const convert = page.getByRole("button", { name: "Convert", exact: true });
     await page.getByLabel("Save under").fill("/blocked");
-    await action.getByRole("link", { name: "Open index repair" }).waitFor();
+    await page.getByRole("list", { name: "Check results" }).getByRole("link", { name: "Open index repair" }).waitFor();
+    assert.equal(await action.getByText("No usable index.").count(), 0);
+    await action.getByText("New folder under /blocked.").waitFor();
     assert.equal(await convert.isDisabled(), true);
     await page.getByLabel("Save under").fill("/elsewhere");
     assert.equal(await convert.isDisabled(), true);

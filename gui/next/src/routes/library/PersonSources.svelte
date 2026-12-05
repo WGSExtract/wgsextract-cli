@@ -2,7 +2,9 @@
   import { message } from "../../locale.ts";
   import { Info } from "@lucide/svelte";
   import Status from "../../components/Status.svelte";
+  import type { Job } from "../../jobs/api.ts";
   import { bytes } from "../../jobs/format.ts";
+  import { jobsText } from "../../jobs/text.ts";
   import type { GenomeFile, Person } from "../../library.ts";
   import { text } from "../../strings.ts";
   import ViewerButton from "../access/ViewerButton.svelte";
@@ -32,6 +34,7 @@
     unlist,
     openViewer,
     preferred,
+    work,
   }: {
     person: Person;
     files: GenomeFile[];
@@ -39,6 +42,7 @@
     unlist?: (file: GenomeFile) => void;
     openViewer?: OpenViewer;
     preferred?: GenomeFile;
+    work?: Job;
   } = $props();
   const callsOnly = $derived(
     files.some((file) => file.tag === "VCF" || file.tag === "gVCF") &&
@@ -56,7 +60,9 @@
     {@const copy = file.compressed_copy_id ? files.find(({ id }) => id === file.compressed_copy_id) : undefined}
     {@const issue = fileIssue(file)}
     {@const alignment = file.tag === "BAM" || file.tag === "CRAM"}
-    {@const building = file.status === "being_made"}
+    {@const pending = file.status === "being_made"}
+    {@const current = pending && file.job === work?.id ? work : undefined}
+    {@const building = current?.status === "running" && !current.cancel_requested}
     {@const unverified = alignment && file.readiness?.coordinate_sorted === undefined}
     {@const folder = sourceFolder(file)}
     <li class="sheet-pad">
@@ -74,19 +80,28 @@
               ? "being_made"
               : issue
                 ? "needs_fix"
-                : file.tag === "FASTQ" || unverified
+                : file.tag === "FASTQ" || unverified || pending
                   ? "neutral"
                   : "ready"}
           >
             {building
               ? text.beingMade
-              : (issue ?? (file.tag === "FASTQ" ? text.needsAligning : unverified ? text.checkBeforeUse : text.ready))}
+              : (issue ??
+                (current?.status === "queued"
+                  ? text.queued
+                  : current?.status === "running"
+                    ? jobsText.stopping
+                    : pending || unverified
+                      ? text.checkBeforeUse
+                      : file.tag === "FASTQ"
+                        ? text.needsAligning
+                        : text.ready))}
           </Status>{/if}
         {#if unlist}
           <FileActions files={copy ? [...group.files, copy] : group.files} label={group.name} {review} {unlist} />
         {/if}
       </div>
-      {#if openViewer && !building && viewerFormat(file.name)}
+      {#if openViewer && !pending && viewerFormat(file.name)}
         <div class="source-view"><ViewerButton entry={libraryViewerEntry(file, person.name)} open={openViewer} /></div>
       {/if}
       {#if alignment}
@@ -144,7 +159,7 @@
         <p>
           {message("next.ui.routes.personSources.sequencing-reads-cover-sites-a-dna")}
           {#if issue}{message("next.ui.routes.personSources.once-this-file-is-fixed-you")}
-          {:else if !building}<a href={guidedFileHref("ancestry", person.id, file.id)}>
+          {:else if !pending}<a href={guidedFileHref("ancestry", person.id, file.id)}>
               {message("next.ui.routes.personSources.use-this-sequencing-file-for-ancestry")}
             </a>{/if}
         </p>

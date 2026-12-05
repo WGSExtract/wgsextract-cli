@@ -2529,6 +2529,10 @@ test(
       await page.getByRole("link", { name: "Estimate coverage" }).getAttribute("href"),
       "#tools/coverage-sample?person=alice&file=aligned"
     );
+    assert.equal(
+      await page.getByRole("link", { name: "Ancestry and lineage", exact: true }).getAttribute("href"),
+      "#ancestry/alice/aligned"
+    );
   }
 );
 
@@ -2889,6 +2893,9 @@ test(
     await nav.getByRole("link", { name: "Jobs 2 active" }).waitFor();
     await page.getByText("A new alignment is being made").waitFor();
     await page.getByText(/original\.bam remains in the Library/).waitFor();
+    const unrelated = page.getByRole("listitem").filter({ hasText: "existing.cram" });
+    await unrelated.getByText("existing.cram", { exact: true }).waitFor();
+    assert.equal(await unrelated.getByText("Being made", { exact: true }).count(), 0);
     assert.equal(await page.getByText("Suggested for new analyses").count(), 0);
   }
 );

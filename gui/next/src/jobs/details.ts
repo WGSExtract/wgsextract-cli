@@ -1,4 +1,5 @@
 import type { GenomeFile, Person } from "../library.ts";
+import { message } from "../locale.ts";
 import { catalog } from "../tools/catalog.ts";
 import type { Job, Progress, ProgressUpdate } from "./api.ts";
 
@@ -100,7 +101,7 @@ export function recoveryLink(code?: string, repair?: string) {
     return { href: "#library", label: "Find the input in Library" };
   }
   if (code === "reference_missing" || code === "reference_mismatch" || code === "vep_cache_missing") {
-    return { href: "#references", label: "Review reference data" };
+    return { href: "#references", label: message("next.settings.reviewReferences") };
   }
   if (code === "missing_dependency") return { href: "#install", label: "Review analysis tools" };
   const href = repair && toolHref(repair);

@@ -4,44 +4,50 @@
   import { desktopToken } from "../settings/api.ts";
   import { dependencyTarget } from "../settings/dependency-route.ts";
   import EstimateSummary from "./EstimateSummary.svelte";
+  import { message } from "../locale.ts";
 
-  let { check, op, compact = false }: { check: Preflight; op?: string; compact?: boolean } = $props();
+  let {
+    check,
+    op,
+    compact = false,
+    part = "all",
+  }: { check: Preflight; op?: string; compact?: boolean; part?: "all" | "summary" | "notices" } = $props();
   const outcome = $derived(check.current);
+  const checked = $derived(outcome?.state === "checked" ? outcome.estimate : undefined);
 </script>
 
 {#snippet recheck()}
   <button class="ui-button" data-size="small" type="button" onclick={() => check.recheck()}>Recheck estimate</button>
 {/snippet}
 
-<div class="preflight" class:compact>
-  {#if outcome?.state === "checking"}
-    <small role="status">Checking local inputs and disk space…</small>
-  {:else if outcome?.state === "unavailable"}
-    <small role="status">Offline estimate unavailable.</small>
-    {@render recheck()}
-  {:else if outcome?.state === "rejected"}
-    <small role="alert">{outcome.message}</small>
-    {@render recheck()}
-  {:else if outcome?.state === "checked"}
-    {@const estimate = outcome.estimate}
-    {#if !compact}<EstimateSummary {check} />{/if}
-    <div class="space-check">
-      {#each estimate.disk ?? [] as disk (disk)}
-        <small title={disk.paths.join("\n")}>
-          Disk: {estimatedBytes(disk.available_bytes)} available · {estimatedBytes(disk.estimated_bytes)} needed
-        </small>
-      {/each}
-      {#if compact && !estimate.disk?.length}<small>Disk space available: Unknown</small>{/if}
+{#if part !== "notices"}<div class="preflight" class:compact>
+    {#if outcome?.state === "checking"}
+      <small role="status">Checking local inputs and disk space…</small>
+    {:else if outcome?.state === "unavailable"}
+      <small role="status">Offline estimate unavailable.</small>
       {@render recheck()}
-    </div>
-    {#if estimate.diagnostics.length}
-      <!-- svelte-ignore a11y_no_noninteractive_tabindex (Keyboard users can scroll longer diagnostics.) -->
-      <ul
-        class:bounded={compact && estimate.diagnostics.length > 3}
-        tabindex={compact && estimate.diagnostics.length > 3 ? 0 : undefined}
-        aria-label="Check results"
-      >
-        {#each estimate.diagnostics as item (item)}
+    {:else if outcome?.state === "rejected"}
+      <small role="alert">{outcome.message}</small>
+      {@render recheck()}
+    {:else if outcome?.state === "checked"}
+      {@const estimate = outcome.estimate}
+      {#if !compact}<EstimateSummary {check} />{/if}
+      <div class="space-check">
+        {#each estimate.disk ?? [] as disk (disk)}
+          <small title={disk.paths.join("\n")}>
+            Disk: {estimatedBytes(disk.available_bytes)} available · {estimatedBytes(disk.estimated_bytes)} needed
+          </small>
+        {/each}
+        {#if compact && !estimate.disk?.length}<small>Disk space available: Unknown</small>{/if}
+        {@render recheck()}
+      </div>
+    {/if}
+  </div>{/if}
+{#if part !== "summary" && checked && (checked.diagnostics.length || !checked.ready)}
+  <div class="preflight-notices" class:separate={part === "notices"}>
+    {#if checked.diagnostics.length}
+      <ul aria-label={message("next.context.checkResults")}>
+        {#each checked.diagnostics as item (item)}
           {@const repair = op ? repairTarget(item, op) : undefined}
           {@const dependency = desktopToken() && dependencyTarget(item, location.hash.slice(1))}
           <li>
@@ -51,11 +57,11 @@
           </li>
         {/each}
       </ul>
-    {:else if !estimate.ready}
-      <small role="status">Check the local inputs before starting.</small>
+    {:else}
+      <small role="status">{message("next.context.checkLocalInputs")}</small>
     {/if}
-  {/if}
-</div>
+  </div>
+{/if}
 
 <style>
   .preflight {
@@ -81,12 +87,14 @@
     margin: 0;
     font-size: 13px;
   }
-  .compact ul {
-    padding-inline-start: 16px;
+  .preflight-notices {
+    margin-block: 4px;
   }
-  .bounded {
-    max-block-size: min(20vh, 7rem);
-    overflow: auto;
-    overscroll-behavior: contain;
+  .separate {
+    margin-block: 12px;
+    padding: 8px 12px;
+    border: 1px solid var(--c-border);
+    border-radius: var(--r-sm);
+    background: var(--c-surface);
   }
 </style>

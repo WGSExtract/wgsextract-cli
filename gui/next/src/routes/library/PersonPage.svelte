@@ -207,7 +207,7 @@
         {#if edit && files.length}<a href={addHref(person.id)}>{text.addFor(person.name)}</a>{/if}
       </div>
       {#if files.length}
-        <PersonSources {person} {files} {review} {unlist} {openViewer} preferred={alignment} />
+        <PersonSources {person} {files} {review} {unlist} {openViewer} {work} preferred={alignment} />
       {:else}
         <div class="sheet sheet-pad person-empty">
           <p>{text.personNoFiles}</p>

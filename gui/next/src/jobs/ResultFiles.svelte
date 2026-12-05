@@ -28,7 +28,7 @@
   let folderReceipt = $state<string>();
   const files = $derived(checked ?? recorded);
   const guides = $derived(
-    job.op === "microarray" && job.status === "succeeded"
+    job.op === "microarray" && job.status === "succeeded" && (demo || checked)
       ? files.flatMap((file) => {
           const guide = exportDestination(file);
           return guide && (!file.state || file.state === "available") ? [{ file, guide }] : [];
@@ -118,7 +118,7 @@
                 file.size_bytes
               )}{/if}
           </span>
-          {#if openViewer && file.outputIndex !== undefined && file.state !== "not_saved" && viewerFormat(file.name)}
+          {#if openViewer && file.outputIndex !== undefined && file.state === "available" && viewerFormat(file.name)}
             <ViewerButton
               entry={{ source: "result", jobId: job.id, outputIndex: file.outputIndex, name: file.name }}
               open={openViewer}
@@ -177,6 +177,9 @@
 {#if guides.length}
   <section class="job-section" aria-labelledby="result-guide-heading">
     <h2 id="result-guide-heading">{message("next.ui.jobs.resultFiles.what-to-do-next")}</h2>
+    <p class="job-muted privacy">
+      {message("next.ui.jobs.resultFiles.uploading-shares-genotypes-with-that-site")}
+    </p>
     <ul class="sheet sheet-rows job-list guides">
       {#each guides as { file, guide } (file)}
         <li>
@@ -196,7 +199,9 @@
               </li>
               <li>
                 {message("next.ui.jobs.resultFiles.if-gedmatch-accepts-this-format-select")}
-                {file.name.toLowerCase().endsWith(".txt") ? "the plain-text file " : ""}<samp>{file.name}</samp>
+                {file.name.toLowerCase().endsWith(".txt") ? message("next.context.plainTextFile") : ""}<samp>
+                  {file.name}
+                </samp>
                 {message("next.ui.jobs.resultFiles.as-saved")}
               </li>
             </ol>
@@ -204,9 +209,6 @@
         </li>
       {/each}
     </ul>
-    <p class="job-muted privacy">
-      {message("next.ui.jobs.resultFiles.uploading-shares-genotypes-with-that-site")}
-    </p>
   </section>
 {/if}
 

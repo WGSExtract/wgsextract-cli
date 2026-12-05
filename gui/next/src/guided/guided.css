@@ -178,6 +178,9 @@
 .guided-action-copy small {
   display: block;
 }
+.guided-destination {
+  color: var(--c-text-2);
+}
 .guided-action [data-kind="primary"] {
   min-height: 42px;
   padding-inline: var(--sp-5);
