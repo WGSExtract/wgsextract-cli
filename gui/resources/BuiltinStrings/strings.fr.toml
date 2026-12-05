@@ -5264,6 +5264,10 @@
 "next.ui.tools.trioSources.use-an-allowed-file-for" = "Utiliser un fichier autorisé pour"  # i18n-source-hash:4211355b
 "next.ui.tools.trioSources.use-child-s-vcf-for-all" = "Utiliser les enfants VCF pour les trois"  # i18n-source-hash:554ea02b
 "next.ui.tools.trioSources.use-three-variant-files-or-three" = "Utilisez trois fichiers de variante ou trois alignements. Pour un VCF joint, choisissez le même fichier pour les trois rôles et entrez chaque personne dans le nom d'échantillon distinct dans Plus d'options."  # i18n-source-hash:b0bf3948
+"next.values.no" = "Non"  # i18n-source-hash:816c52fd
+"next.values.notReported" = "Non indiqué"  # i18n-source-hash:98e85682
+"next.values.unknown" = "Inconnu"  # i18n-source-hash:bc7819b3
+"next.values.yes" = "Oui"  # i18n-source-hash:5397e058
 "next.verify.checking" = "Vérifier si ce serveur peut exécuter la vérification..."  # i18n-source-hash:870620d2
 "next.verify.confirmation" = "Seul l'alignement d'origine se déplace. Ses index et le fichier converti restent où ils sont. Ce n'est pas la corbeille du système et ne libère pas l'espace disque."  # i18n-source-hash:e7dec8a4
 "next.verify.errors.a-file-changed-after-conversion-make-a-new" = "Un fichier a changé après la conversion. Faites une nouvelle conversion avant de vérifier."  # i18n-source-hash:7dfc16d5

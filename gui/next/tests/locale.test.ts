@@ -25,3 +25,15 @@ test("plural selection and number formatting use the active locale, including ze
   assert.equal(translatePlural(tables, "fr", keys, 0), "0 fichier");
   assert.equal(translatePlural(tables, "pt-BR", keys, 0), "0 files");
 });
+
+test("#2009 review: result fallback values follow the selected language", async (t) => {
+  const { activeLocale, setLocale } = await import("../src/locale.ts");
+  const { formatValue } = await import("../src/tools/result-values.ts");
+  const previous = activeLocale();
+  t.after(() => setLocale(previous));
+  setLocale("de");
+  assert.deepEqual(
+    [formatValue(null), formatValue(true), formatValue(false), formatValue({})],
+    ["Unbekannt", "Ja", "Nein", "Nicht angegeben"]
+  );
+});
