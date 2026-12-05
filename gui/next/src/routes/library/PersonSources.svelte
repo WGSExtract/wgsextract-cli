@@ -70,12 +70,16 @@
     {@const folder = sourceFolder(file)}
     <li class="sheet-pad">
       <div class="source-heading">
-        <span class="tag">
-          {#if file.tag === "CRAM"}<TermLink term="cram" />{:else}{file.tag === "RAW" ? "KIT" : file.tag}{/if}
-        </span>
-        <span class="filename">{group.name}</span>
-        {#if preferred?.id === file.id}<span class="source-role">{message("next.intake.preferredSource")}</span>{/if}
-        {#if folder}<small class="source-folder">{folder}</small>{/if}
+        <div class="source-identity">
+          <div class="source-title">
+            <span class="tag">
+              {#if file.tag === "CRAM"}<TermLink term="cram" />{:else}{file.tag === "RAW" ? "KIT" : file.tag}{/if}
+            </span>
+            <span class="filename">{group.name}</span>
+          </div>
+          {#if preferred?.id === file.id}<span class="source-role">{message("next.intake.preferredSource")}</span>{/if}
+          {#if folder}<small class="source-folder">{folder}</small>{/if}
+        </div>
         {#if copy}<CompressedCopy {copy} open={openViewer} person={person.name} />
           {#if fileIssue(copy)}<Status tone="needs_fix">{fileIssue(copy)}</Status>{/if}
         {:else}<Status
@@ -100,13 +104,17 @@
                         ? text.needsAligning
                         : text.ready))}
           </Status>{/if}
-        {#if unlist}
-          <FileActions files={copy ? [...group.files, copy] : group.files} label={group.name} {review} {unlist} />
+        {#if unlist || (openViewer && !pending && viewerFormat(file.name))}
+          <div class="source-actions">
+            {#if openViewer && !pending && viewerFormat(file.name)}
+              <ViewerButton entry={libraryViewerEntry(file, person.name)} open={openViewer} />
+            {/if}
+            {#if unlist}
+              <FileActions files={copy ? [...group.files, copy] : group.files} label={group.name} {review} {unlist} />
+            {/if}
+          </div>
         {/if}
       </div>
-      {#if openViewer && !pending && viewerFormat(file.name)}
-        <div class="source-view"><ViewerButton entry={libraryViewerEntry(file, person.name)} open={openViewer} /></div>
-      {/if}
       {#if alignment}
         <div class="source-metadata">
           <span>{[buildReference(file), bytes(file.size_gb * 1e9)].filter(Boolean).join(" · ")}</span>
@@ -129,7 +137,7 @@
           {/if}
         </div>
       {:else}
-        <dl class="facts">
+        <dl class="file-facts">
           <div>
             <dt>{text.kind}</dt>
             <dd>{file.kit ?? fileKind(file.tag)}</dd>
@@ -208,12 +216,12 @@
       <p>
         {message("next.ui.routes.personSources.a-missing-site-isn-t-the")}
       </p>
+      <details class="source-lesson">
+        <summary>{message("next.ui.routes.personSources.what-s-a-vcf-and-when")}</summary>
+        <p><a href={learnHref("variants", "missing")}>{text.variantSourceHelp}</a></p>
+      </details>
     </div>
   </aside>
-  <details class="source-lesson">
-    <summary>{message("next.ui.routes.personSources.what-s-a-vcf-and-when")}</summary>
-    <p><a href={learnHref("variants", "missing")}>{text.variantSourceHelp}</a></p>
-  </details>
 {/if}
 
 <style>
@@ -222,34 +230,37 @@
     margin: 0;
     padding: 0;
   }
-  .source-heading {
+  .source-heading,
+  .source-title,
+  .source-actions {
     display: flex;
     align-items: center;
     flex-wrap: wrap;
-    gap: 5px 8px;
+    gap: var(--sp-1) var(--sp-2);
+  }
+  .source-heading {
     overflow-wrap: anywhere;
   }
-  .source-heading :global(.status) {
-    margin-inline-start: auto;
-    font-size: 13px;
+  .source-identity {
+    flex: 1 1 17rem;
+    min-inline-size: 0;
   }
-  .source-folder {
+  .source-title {
+    flex-wrap: nowrap;
+  }
+  .source-folder,
+  .source-role {
+    display: block;
     color: var(--c-text-2);
+    margin-block-start: var(--sp-1);
   }
   .source-role {
     color: var(--c-primary);
-    font-size: 12px;
+    font-size: var(--fs-xs);
     font-weight: 650;
   }
-  .source-view {
-    margin-block: 4px;
-  }
-  .source-view :global(button) {
-    padding-inline: 0;
-    border: 0;
-    color: var(--c-primary);
-    text-decoration: underline;
-    font-size: 13px;
+  .source-heading > :global(.status) {
+    font-size: var(--fs-sm);
   }
   .source-metadata {
     display: flex;
@@ -271,24 +282,6 @@
   }
   .source-coverage:hover {
     color: var(--c-primary-hover);
-  }
-  .facts {
-    display: grid;
-    grid-template-columns: repeat(auto-fit, minmax(min(100%, 112px), 1fr));
-    gap: 6px 12px;
-    margin: 12px 0 0;
-  }
-  .facts div {
-    min-width: 0;
-  }
-  dt {
-    color: var(--c-text-2);
-    font-size: 12px;
-  }
-  dd {
-    margin: 1px 0 0;
-    font-weight: 650;
-    overflow-wrap: anywhere;
   }
   p,
   a {
@@ -313,6 +306,11 @@
   }
   .calls-note p {
     margin: 1px 0 0;
+  }
+  .calls-note .source-lesson {
+    border: 0;
+    padding: 0;
+    margin-block-start: var(--sp-2);
   }
   .source-lesson {
     border-top: 1px solid var(--c-border);

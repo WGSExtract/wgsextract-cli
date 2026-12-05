@@ -339,6 +339,10 @@
         {text.browseForFolder}
       </button>
     </div>
+    <details class="file-help">
+      <summary>{text.whichFiles}</summary>
+      <p>{text.supportedFiles}</p>
+    </details>
   </section>
   {#if dropHelp}<p role="status">{text.droppedHelp}</p>{/if}
   {#if droppedReports.length && !choices.length}
@@ -348,10 +352,6 @@
         </li>{/each}
     </ul>
   {/if}
-  <details class="file-help">
-    <summary>{text.whichFiles}</summary>
-    <p>{text.supportedFiles}</p>
-  </details>
   {#if picking}
     <AddFilePicker
       signal={scope.signal}
@@ -415,7 +415,7 @@
                     .join(" · ")}
                 </span>
               </div>
-              <dl class="review-facts">
+              <dl class="file-facts">
                 <div>
                   <dt>{text.kind}</dt>
                   <dd>{file?.kit ?? fileKind(members[0].file.kind)}</dd>
@@ -609,11 +609,11 @@
     gap: 8px;
   }
   .file-help {
+    flex: 1 0 100%;
     border-top: 1px solid var(--c-border);
-    padding-top: 8px;
+    padding-block-start: var(--sp-2);
     color: var(--c-text-2);
-    font-size: 13px;
-    margin-block: var(--section-gap);
+    font-size: var(--fs-sm);
   }
   .file-help summary {
     cursor: pointer;
@@ -673,20 +673,6 @@
     justify-content: flex-end;
     gap: 0.5rem;
     margin-inline-start: auto;
-  }
-  .review-facts {
-    display: grid;
-    grid-template-columns: repeat(auto-fit, minmax(min(100%, 93px), 1fr));
-    gap: 6px 12px;
-    margin: 8px 0;
-  }
-  .review-facts dt {
-    color: var(--c-text-2);
-    font-size: 12px;
-  }
-  .review-facts dd {
-    margin: 0;
-    font-weight: 650;
   }
   .review-list {
     list-style: none;
