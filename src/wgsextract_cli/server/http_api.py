@@ -410,6 +410,8 @@ class Handler(LimitedHandler):
                 self.server.manager,
                 variant_verdicts=self.server.library_registry.variant_verdicts,
                 check_dependencies=query.get("check_dependencies") == ["1"],
+                caller_checks=self.server.loopback
+                and query.get("caller_checks") == ["1"],
             ),
         )
 

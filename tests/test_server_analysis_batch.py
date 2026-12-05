@@ -5,9 +5,12 @@ import sys
 from pathlib import Path
 from uuid import uuid4
 
-from tests.htslib_helpers import needs_htslib, needs_tools, sam_to_bam
+import pytest
+
+from tests.htslib_helpers import needs_htslib, needs_tools, sam_to_bam, write_fasta
 from tests.server_helpers import Client, _serve
 from tests.sex_fixtures import distributed_alignment
+from wgsextract_cli.core import dependencies
 from wgsextract_cli.core.config import get_config_path, scoped_config
 from wgsextract_cli.core.utils import run_command
 from wgsextract_cli.server.job_history import JobHistoryPolicy
@@ -16,8 +19,8 @@ _WORKER = """
 import json, sys
 from pathlib import Path
 request = json.loads(sys.stdin.readline())
-source = Path(request["params"]["input"])
-if source.stem == "blocker":
+source = Path(request["params"].get("input", "blocker.bam"))
+if source.stem == "blocker" or Path(request["params"].get("outdir") or "").name.startswith("hold-"):
     sys.stdin.readline()
     result = {"status": "cancelled", "exit_code": 130}
 elif source.stem == "first":
@@ -28,6 +31,122 @@ else:
     result = {"status": "ok", "exit_code": 0}
 print(json.dumps({"event": "result", "result": result}), flush=True)
 """
+
+
+def _caller_input(tmp_path: Path, *, platform: str = "ILLUMINA") -> dict[str, str]:
+    fasta = write_fasta(tmp_path / "reference.fa", {"chr1": "A" * 1000})
+    bam = tmp_path / "synthetic.bam"
+    sam_to_bam(
+        [
+            "@HD\tVN:1.6\tSO:coordinate",
+            "@SQ\tSN:chr1\tLN:1000",
+            f"@RG\tID:reads\tSM:synthetic\tPL:{platform}",
+            "read\t0\tchr1\t20\t60\t4M\t*\t0\t0\tAATA\tIIII\tRG:Z:reads",
+        ],
+        bam,
+    )
+    run_command(["samtools", "index", bam])
+    return {"input": str(bam), "ref": str(fasta)}
+
+
+@needs_htslib
+def test_2009_mixed_caller_batch_admits_all_and_uses_the_analysis_lane(
+    tmp_path: Path,
+) -> None:
+    params = _caller_input(tmp_path)
+    jobs = [
+        {
+            "id": str(uuid4()),
+            "op": op,
+            "params": {
+                **params,
+                "outdir": str(tmp_path / folder),
+                "network": "full",
+                "download": True,
+            },
+        }
+        for op, folder in [
+            ("vcf/snp", "hold-snp"),
+            ("vcf/indel", "hold-indel"),
+            ("vcf/snp", "third"),
+        ]
+    ]
+    ids = [job["id"] for job in jobs]
+    with _serve(
+        tmp_path, [tmp_path], max_jobs=2, worker_command=[sys.executable, "-c", _WORKER]
+    ) as client:
+        status, result = client.request("POST", "/jobs/analysis-batch", {"jobs": jobs})
+        assert (status, result) == (202, {"ids": ids})
+        for job, expected in zip(jobs, ("running", "running", "queued"), strict=True):
+            status, receipt = client.request("GET", f"/jobs/{job['id']}?full=1")
+            assert status == 200 and receipt["status"] == expected
+            assert receipt["op"] == job["op"]
+            assert receipt["params"]["network"] == "off"
+            assert not receipt["params"].get("download")
+            assert (tmp_path / "state" / "jobs" / f"{job['id']}.json").exists()
+        download_root = tmp_path / "public"
+        download_root.mkdir()
+        _, download = client.request(
+            "POST", "/ops/ref/ybrowse", {"ref": str(download_root), "network": "off"}
+        )
+        assert (download["status"], download["lane"]) == ("running", "download")
+        assert client.request("DELETE", f"/jobs/{ids[0]}")[0] == 202
+        assert (
+            client.request("GET", f"/jobs/{ids[2]}?wait=10")[1]["status"] == "succeeded"
+        )
+        assert client.request("GET", f"/jobs/{ids[1]}")[1]["status"] == "running"
+
+
+@needs_htslib
+def test_2009_mixed_batch_refuses_every_member_when_a_caller_has_the_wrong_reference(
+    tmp_path: Path,
+) -> None:
+    params = _caller_input(tmp_path)
+    wrong = write_fasta(tmp_path / "wrong.fa", {"chr1": "A" * 900})
+    jobs = [
+        {"id": str(uuid4()), "op": "vcf/snp", "params": params},
+        {
+            "id": str(uuid4()),
+            "op": "vcf/indel",
+            "params": {**params, "ref": str(wrong)},
+        },
+    ]
+    with _serve(tmp_path, [tmp_path]) as client:
+        body = {"jobs": jobs}
+        status, error = client.request("POST", "/jobs/analysis-batch", body)
+        assert (status, error["error"]["code"]) == (400, "reference_mismatch")
+        assert "vcf/indel" in error["error"]["message"]
+        assert client.request("GET", "/jobs")[1]["jobs"] == []
+        assert not list((tmp_path / "state" / "jobs").glob("*.json"))
+
+
+@needs_htslib
+def test_2009_caller_preflight_identifies_incompatible_reads_and_missing_tools(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    params = _caller_input(tmp_path, platform="ONT")
+    installed = dependencies.get_tool_path
+
+    def local_tool(name: str, *, fresh: bool = False) -> str | None:
+        return None if name == "bcftools" else installed(name, fresh=fresh)
+
+    monkeypatch.setattr(dependencies, "get_tool_path", local_tool)
+    with _serve(tmp_path, [tmp_path]) as client:
+        for op, extra, code in [
+            ("vcf/sv", {"caller": "pbsv"}, "caller_input_incompatible"),
+            ("vcf/snp", {}, "tool_missing"),
+        ]:
+            status, estimate = client.request(
+                "POST",
+                "/estimate?caller_checks=1",
+                {"op": op, "params": {**params, **extra}},
+            )
+            assert status == 200 and not estimate["ready"]
+            issue = next(row for row in estimate["diagnostics"] if row["code"] == code)
+            if code == "tool_missing":
+                assert issue["tool"] == "bcftools"
+        assert client.request("GET", "/jobs")[1]["jobs"] == []
 
 
 def test_2110_analysis_batch_waits_in_server_queue_and_cancels_only_its_pending_peers(

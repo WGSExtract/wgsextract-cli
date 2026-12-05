@@ -20,10 +20,12 @@ from wgsextract_cli.core.utils import UsageError, WGSExtractError
 from wgsextract_cli.core.working_copies import working_copy_options, working_copy_policy
 
 from .download_jobs import is_download
+from .job_paths import Submission
 from .jobs import JobManager
 from .library_variant_facts import VariantVerdicts
 from .operations import PathGuard, RequestError, find
 from .preflight_analysis_data import Asset
+from .preflight_callers import CALLER_OPERATIONS, caller_diagnostics
 from .preflight_downloads import estimate_downloads
 from .preflight_readiness import check_inputs, diagnostic, has_relatedness_pair
 from .preflight_resources import plan_resources
@@ -61,7 +63,13 @@ def openapi_path(success: dict[str, Any], errors: dict[str, Any]) -> dict[str, A
                     "in": "query",
                     "description": "Include missing optional tools as blocking diagnostics.",
                     "schema": {"type": "string", "enum": ["1"]},
-                }
+                },
+                {
+                    "name": "caller_checks",
+                    "in": "query",
+                    "description": "Run the offline compatibility and tool checks used by variant caller batches.",
+                    "schema": {"type": "string", "enum": ["1"]},
+                },
             ],
             "requestBody": {
                 "required": True,
@@ -118,23 +126,15 @@ def _gpu() -> str | None:
     return None
 
 
-def estimate(
-    payload: object,
+def inspect_submission(
+    name: str,
+    submission: Submission,
     guard: PathGuard,
-    manager: JobManager,
     *,
-    rerun: bool = False,
     variant_verdicts: VariantVerdicts | None = None,
     check_dependencies: bool = False,
-) -> Estimate:
-    if not isinstance(payload, dict) or set(payload) != {"op", "params"}:
-        raise RequestError(400, "usage", "Expected an object with 'op' and 'params'.")
-    name = payload["op"]
-    if not isinstance(name, str) or name != name.strip("/"):
-        raise RequestError(400, "usage", "'op' must be an operation ID.")
-    submission = manager.prepare_submission(
-        find(name), payload["params"], guard, rerun=rerun
-    )
+    caller_checks: bool = False,
+) -> tuple[list[Diagnostic], dict[str, list[Path]], set[Asset]]:
     params, values = submission.params, submission.values
     diagnostics = [submission.diagnostic] if submission.diagnostic else []
     checked: dict[str, list[Path]] = {}
@@ -212,10 +212,11 @@ def estimate(
                 "Relatedness comparison needs at least two samples. Choose another input or a joint VCF.",
             )
         )
-    installer = is_download(name, values)
-    if (
+    if caller_checks and name in CALLER_OPERATIONS:
+        diagnostics.extend(caller_diagnostics(params, checked, guard))
+    elif (
         check_dependencies
-        and not installer
+        and not is_download(name, values)
         and not any(item["severity"] == "error" for item in diagnostics)
     ):
         options = Namespace(**params.to_dict(), _command=params.COMMAND)
@@ -230,6 +231,37 @@ def estimate(
             if environment := install_environment(tool):
                 issue["environment"] = environment
             diagnostics.append(issue)
+    return diagnostics, checked, prerequisites
+
+
+def estimate(
+    payload: object,
+    guard: PathGuard,
+    manager: JobManager,
+    *,
+    rerun: bool = False,
+    variant_verdicts: VariantVerdicts | None = None,
+    check_dependencies: bool = False,
+    caller_checks: bool = False,
+) -> Estimate:
+    if not isinstance(payload, dict) or set(payload) != {"op", "params"}:
+        raise RequestError(400, "usage", "Expected an object with 'op' and 'params'.")
+    name = payload["op"]
+    if not isinstance(name, str) or name != name.strip("/"):
+        raise RequestError(400, "usage", "'op' must be an operation ID.")
+    submission = manager.prepare_submission(
+        find(name), payload["params"], guard, rerun=rerun
+    )
+    diagnostics, checked, prerequisites = inspect_submission(
+        name,
+        submission,
+        guard,
+        variant_verdicts=variant_verdicts,
+        check_dependencies=check_dependencies,
+        caller_checks=caller_checks,
+    )
+    params, values = submission.params, submission.values
+    installer = is_download(name, values)
     with working_copy_options(**manager.working_copy_overrides):
         working_copy_mode = working_copy_policy().working_copies
     result: Estimate = {
