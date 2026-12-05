@@ -303,7 +303,7 @@ def test_wrapped_actions_are_used_only_through_the_shared_action(
 @pytest.mark.parametrize(
     ("workflow", "action"),
     [
-        ("gui-build", "rust-cache"),
+        ("gui-rust", "rust-cache"),
         ("gui-tauri-installer", "rust-cache"),
         ("linux_aligners", "compiler-cache"),
         ("macos_aligners", "compiler-cache"),
@@ -317,6 +317,8 @@ def test_916_expensive_builds_use_trusted_shared_cache(
     workflow: str, action: str
 ) -> None:
     text = (policy.ROOT / f".github/workflows/{workflow}.yml").read_text(encoding="utf-8")  # fmt: skip
+    if workflow == "gui-rust":
+        text = text.split("\n  tauri:\n", 1)[1]
     # CI contract: compile jobs cannot bypass the shared trust boundary.
     assert f"uses: ./.github/actions/{action}" in text
     assert "uses: actions/cache" not in text

@@ -452,7 +452,7 @@ fail. The `tree` app jobs run with `--cli-from-tree`, so the app sets up the CLI
 under test, and drive the app with this tree's plan
 (`scripts/installlab/gui/wgsextract-plan.json`), which names the app's actions.
 They test the latest app release, as users get it, unless this tree's `gui/` or
-plan differs from that release's tag. In that case `app-build` (`gui-build.yml`)
+plan differs from that release's tag. In that case `app-build` (`gui-rust.yml`)
 builds the app unsigned from this commit for Linux, macOS arm64 and Windows
 (about 14–24 extra runner minutes), and the tree jobs test that build. The judge
 still requires the platform's signature check to refuse it. A plan step the app

@@ -184,7 +184,7 @@ jobs:
   app-build:
     needs: app-source
     if: needs.app-source.outputs.build == 'true'
-    uses: ./.github/workflows/gui-build.yml
+    uses: ./.github/workflows/gui-rust.yml
     with:
       ref: ${{ github.sha }}
       targets: '["tauri-linux", "tauri-macos-arm64", "tauri-windows"]'

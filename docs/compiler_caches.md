@@ -61,7 +61,7 @@ The full dated main-run inventory and raw job timings are in `out/916/baseline.m
 
 | Workflow | Reason |
 |---|---|
-| `gui-distribution.yml` | Compilation already delegates to cached `gui-build.yml`. |
+| `gui-distribution.yml` | Compilation delegates to the cached installer jobs in `gui-rust.yml`. |
 | `gatk_windows.yml` | Uses installed GATK/GKL; only compiles a small Java parity probe, not native kernels. |
 | `linux_bwa_mem3.yml` | Tests installed Bioconda binaries, no compilation. |
 | `gkl_windows.yml` | Native package step 31s; installing/restoring a cache is unlikely to pay. |
