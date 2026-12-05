@@ -3,7 +3,9 @@
   import { onMount } from "svelte";
   import { TriangleAlert } from "@lucide/svelte";
   import { localViewerOverlays, type LocalTrack } from "../../../../app/shared/genome-viewer.js";
+  import { escapeHTML } from "../../../../app/web/src/client/dom.js";
   import { text } from "../../strings.ts";
+  import { learnHref } from "../learn/routes.ts";
   import { accessText } from "./text.ts";
   import {
     resolveViewer,
@@ -83,6 +85,9 @@
     if (!isRecord(event.data)) return;
     const { type, id, requestID, rsid, height, locus, label, placeholder, visible } = event.data;
     if (type === "genomeViewerReady") {
+      const tracks = session.files.tracks.map((track, index) =>
+        index === 0 && entry.context ? { ...track, name: `${escapeHTML(entry.context)} · ${track.name}` } : track
+      );
       send({
         type: "genomeViewerLabels",
         ...labels,
@@ -90,7 +95,7 @@
         session: {
           ...session,
           locus: reopenedPosition || session.locus,
-          files: { ...session.files, tracks: [...session.files.tracks, ...overlays] },
+          files: { ...session.files, tracks: [...tracks, ...overlays] },
         },
         theme,
       });
@@ -199,7 +204,7 @@
               send({ type: "genomeViewerTrack", visible: event.currentTarget.checked });
             }}
           />
-          <span class="visually-hidden">{t.showTrack}</span>{entry.context ?? entry.name}
+          <span class="visually-hidden">{t.showTrack}</span><bdi>{entry.context ?? entry.name}</bdi>
         </label>{/if}
       <form
         class="viewer-search"
@@ -245,19 +250,45 @@
       </form>
     {/if}
   </div>
+  {#if session && labels}
+    <details class="viewer-options">
+      <summary>{labels.strings.nextOverlays}</summary>
+      <form
+        class="viewer-overlays"
+        onsubmit={(event) => {
+          event.preventDefault();
+          setOverlays();
+        }}
+      >
+        <label>
+          {labels.strings.nextOverlayHelp}
+          <input type="file" multiple accept=".bed,.bed.gz,.bedgraph,.bw,.bigwig,.tbi,.csi" bind:this={overlayInput} />
+        </label>
+        <button class="ui-button" type="submit" disabled={!controls}>{labels.strings.nextApplyOverlays}</button>
+        {#if overlays.length}
+          <button class="ui-button" type="button" onclick={() => setOverlays(true)}>
+            {labels.strings.nextClearOverlays}
+          </button>
+        {/if}
+      </form>
+      {#if overlayProblem}<p role="alert">{overlayProblem}</p>{/if}
+    </details>
+  {/if}
   <div class="viewer-context">
     <dl>
       {#if !session && entry.context}<div>
           <dt>{t.person}</dt>
           <dd>{entry.context}</dd>
         </div>{/if}
-      <div>
-        <dt>{format ?? text.file}</dt>
-        <dd class="filename">{entry.name}</dd>
-      </div>
+      {#if !session || session.files.tracks.length}
+        <div>
+          <dt>{format ?? text.file}</dt>
+          <dd class="filename"><bdi>{entry.name}</bdi></dd>
+        </div>
+      {/if}
       {#if session}<div>
           <dt>{t.reference}</dt>
-          <dd class="filename">{session.files.reference.name}</dd>
+          <dd class="filename"><bdi>{session.files.reference.name}</bdi></dd>
         </div>{/if}
     </dl>
     {#if session}<p>{t.local}</p>{/if}
@@ -301,34 +332,15 @@
         sandbox="allow-scripts allow-same-origin"
       ></iframe>
     {/key}
-    <details class="sheet viewer-guide">
-      <summary>{labels.strings.nextOverlays}</summary>
-      <form
-        class="viewer-overlays"
-        onsubmit={(event) => {
-          event.preventDefault();
-          setOverlays();
-        }}
-      >
-        <label>
-          {labels.strings.nextOverlayHelp}
-          <input type="file" multiple accept=".bed,.bed.gz,.bedgraph,.bw,.bigwig,.tbi,.csi" bind:this={overlayInput} />
-        </label>
-        <button class="ui-button" type="submit" disabled={!controls}>{labels.strings.nextApplyOverlays}</button>
-        {#if overlays.length}
-          <button class="ui-button" type="button" onclick={() => setOverlays(true)}>
-            {labels.strings.nextClearOverlays}
-          </button>
-        {/if}
-      </form>
-      {#if overlayProblem}<p role="alert">{overlayProblem}</p>{/if}
-    </details>
   {/if}
   {#if session}
     <section class="sheet viewer-guide" aria-labelledby="viewer-guide-title">
       <h2 id="viewer-guide-title" tabindex="-1" bind:this={guide}>{t.readTitle}</h2>
-      <p>{t.read}</p>
-      <p>{t.controls} <a href="#learn/sequencing/depth">{t.readsLesson}</a></p>
+      <p>
+        {t.read}
+        {#if format === "VCF"}<a href={learnHref("variants", "missing")}>{text.variantSourceHelp}</a>{/if}
+      </p>
+      <p>{t.controls} <a href={learnHref("sequencing", "diagram-read-pileup")}>{t.readsLesson}</a></p>
     </section>
   {/if}
 </section>
@@ -344,6 +356,19 @@
   .viewer-overlays label {
     display: grid;
     gap: 0.4rem;
+    min-width: 0;
+  }
+  .viewer-overlays input {
+    max-width: 100%;
+  }
+  .viewer-options {
+    border-block-end: 1px solid var(--c-border);
+    padding: 10px 0;
+    color: var(--c-text-2);
+  }
+  .viewer-options summary {
+    cursor: pointer;
+    font-weight: 600;
   }
   .viewer-toolbar {
     display: flex;
@@ -355,6 +380,7 @@
   }
   h1 {
     font-size: 19px;
+    margin: 0;
   }
   .viewer-track {
     display: inline-flex;
@@ -364,6 +390,7 @@
     min-width: 0;
   }
   .viewer-track input {
+    flex: none;
     margin: 0;
     accent-color: var(--c-text);
   }
@@ -374,14 +401,21 @@
     gap: 6px;
     margin-inline-start: auto;
   }
+  .viewer-toolbar select,
   .viewer-search input {
-    width: min(185px, 100%);
+    min-height: var(--v2-h);
     min-width: 0;
     padding: 5px 9px;
     color: var(--c-text);
     background: var(--c-surface);
     border: 1px solid var(--c-border-strong);
-    border-radius: var(--r-sm);
+    border-radius: var(--v2-r);
+  }
+  .viewer-toolbar select {
+    width: min(190px, 100%);
+  }
+  .viewer-search input {
+    width: min(185px, 100%);
   }
   .viewer-context,
   .viewer-context dl {
@@ -392,8 +426,8 @@
     margin: 0;
   }
   .viewer-context {
-    padding-block: 9px;
-    font-size: 12px;
+    padding-block: 10px;
+    font-size: 13px;
   }
   .viewer-context dl div {
     display: flex;
@@ -446,5 +480,9 @@
   }
   .viewer-guide p {
     margin: 6px 0 0;
+    max-width: 65ch;
+  }
+  .viewer-guide a {
+    color: var(--c-primary);
   }
 </style>

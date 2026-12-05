@@ -72,10 +72,11 @@ node gui/app/scripts/verify-viewer-parity.mjs --url http://127.0.0.1:8803 \
 ```
 
 The check opens Reginald’s scoped CRAM and clicks its read at `chr1:101–200`.
-It also tests locus navigation, toggling the scoped track, and recovery from
-Alex’s missing BAM index. For a BAM with the same reference dictionary,
-it decodes the CRAM to a BAM in the requested output directory and opens it
-with New UI's manual local-file picker and adds a synthetic BED overlay.
+It checks the person and filename on the track, locus navigation, toggling the
+scoped track, and recovery from Alex’s missing BAM index. It also decodes the
+CRAM to a BAM with the same reference dictionary and opens it with New UI's
+manual local-file picker. It checks the filename labels on the BAM and a
+synthetic BED overlay, then follows the link to the Learn read pileup.
 Pass `--browser webkit` to repeat the proof in WebKit. If that environment
 does not have samtools, pass `--bam` with the BAM from the first run; its
 index must be beside it. The screenshots and browser console/byte-response
