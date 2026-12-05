@@ -35,7 +35,7 @@
   <div class="library-dialog-body">
     <p id="batch-explanation">{plan.explanation}</p>
     {#snippet groups(items: BatchPlan["items"])}
-      {#each groupItems(items) as group (group.items[0].id)}
+      {#each groupItems(items, plan.ungroupedLabel) as group (group.items[0].id)}
         <div class="batch-group">
           <strong>{group.name}</strong>
           <ul>

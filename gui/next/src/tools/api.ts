@@ -88,10 +88,14 @@ export const describe = (op: string, signal: AbortSignal) => request<Description
 export const system = (signal: AbortSignal) => request<Capabilities>("system", signal);
 export const estimate = (op: string, params: Params, signal: AbortSignal) =>
   request<Estimate>("estimate", signal, { op, params });
+export const estimateCaller = (op: string, params: Params, signal: AbortSignal) =>
+  request<Estimate>("estimate?caller_checks=1", signal, { op, params });
 export const start = (op: string, params: Params, id: string, signal?: AbortSignal) =>
   request<{ id: string }>(opPath(op), signal, params, id);
-export const startAnalysisBatch = (op: string, jobs: { id: string; params: Params }[], signal: AbortSignal) =>
-  request<{ ids: string[] }>("jobs/analysis-batch", signal, { op, jobs });
+type BatchMemberRequest = { id: string; params: Params };
+type BatchRequest = { op: string; jobs: BatchMemberRequest[] } | { jobs: (BatchMemberRequest & { op: string })[] };
+export const startAnalysisBatch = (batch: BatchRequest, signal: AbortSignal) =>
+  request<{ ids: string[] }>("jobs/analysis-batch", signal, batch);
 export interface ToolJob {
   id: string;
   op: string;

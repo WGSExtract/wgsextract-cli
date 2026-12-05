@@ -3,7 +3,8 @@
   import { resolveWorkspaceDisplayPath } from "../../app/shared/workspace-paths.ts";
   import BatchSheet from "./batch/BatchSheet.svelte";
   import { analyses, currentAnalysisSource } from "./batch/analyses.ts";
-  import { eligibleItems, type BatchPlan } from "./batch/plan.ts";
+  import { eligibleItems } from "./batch/plan.ts";
+  import { createBatchReview } from "./batch/review.svelte.ts";
   import { createBatchRun } from "./batch/run.svelte.ts";
   import { SvelteMap, SvelteSet } from "svelte/reactivity";
   import { Plus } from "@lucide/svelte";
@@ -90,8 +91,6 @@
   let libraryReadStartedAt: number | undefined;
   let editor = $state<{ action: LibraryAction; version: string }>();
   let fixes = $state<GenomeFile[]>();
-  let batchSheet = $state.raw<BatchPlan>();
-  let batchOpener: HTMLElement | undefined;
   let feedback = $state("");
   let undo = $state<{ fileId: string; version: string }>();
   let undoBusy = $state(false);
@@ -218,6 +217,15 @@
     },
     (id) => jobsApi.cancel(id)
   );
+  const callerBatch = createBatchRun(
+    () => jobs.jobs,
+    () => {
+      void jobs.refresh();
+    },
+    () => true,
+    (id) => jobsApi.cancel(id)
+  );
+  const batchReview = createBatchReview(() => main, batch, callerBatch);
   const repairFailures = new SvelteMap<string, string>();
   const repairFailure = (file: GenomeFile) => repairFailures.get(repairKey(file));
   const libraryRepairs = $derived(
@@ -241,31 +249,18 @@
           busy: batch.busy,
           count: (person) =>
             eligibleItems(libraryRepairs).filter((item) => person === undefined || item.person?.id === person).length,
-          open: (opener: HTMLElement, person?: string) => {
-            if (batch.busy || batchSheet) return;
-            batchOpener = opener;
-            batchSheet = {
-              ...libraryRepairs,
-              items: libraryRepairs.items.filter((item) => person === undefined || item.person?.id === person),
-            };
-          },
+          open: (opener: HTMLElement, person?: string) =>
+            batchReview.open(
+              {
+                ...libraryRepairs,
+                items: libraryRepairs.items.filter((item) => person === undefined || item.person?.id === person),
+              },
+              opener
+            ),
         }
       : undefined
   );
 
-  async function closeBatchSheet() {
-    const opener = batchOpener;
-    batchOpener = undefined;
-    batchSheet = undefined;
-    await tick();
-    if (!batchSheet)
-      (opener?.isConnected && !opener.matches(":disabled") ? opener : main).focus({ preventScroll: true });
-  }
-  function confirmAnalysis(plan: BatchPlan, opener: HTMLElement) {
-    if (batch.busy) return;
-    batchOpener = opener;
-    batchSheet = plan;
-  }
   const historyRevision = $derived(resultRevision(jobs.snapshot));
   const rail = $derived(activeWork(jobs.disconnected ? [] : jobs.jobs.values(), people, files));
   const pageWidth = $derived(
@@ -783,6 +778,8 @@
           library={loadState === "ready" ? { people, unassigned, unlisted, version } : undefined}
           onSubmitted={watchLibraryJob}
           openViewer={installed ? openViewer : undefined}
+          batch={callerBatch}
+          confirmBatch={batchReview.open}
         />
       {:else if guided}
         {#if guided.personId && !guidedPerson}
@@ -963,7 +960,7 @@
               {quickFix}
               {batch}
               openViewer={installed ? openViewer : undefined}
-              confirmAnalysis={installed && canEdit ? confirmAnalysis : undefined}
+              confirmAnalysis={installed && canEdit ? batchReview.open : undefined}
               outputRoot={desktopSettings &&
                 resolveWorkspaceDisplayPath(desktopSettings.values?.output_directory || "", {
                   users: desktopSettings.workspace,
@@ -994,12 +991,10 @@
           void load(false);
         }}
       />{/if}
-    {#if batchSheet}<BatchSheet
-        plan={batchSheet}
-        close={closeBatchSheet}
-        submit={(consent: boolean) => {
-          if (batchSheet) void batch.submit(batchSheet, consent);
-        }}
+    {#if batchReview.plan}<BatchSheet
+        plan={batchReview.plan}
+        close={batchReview.close}
+        submit={batchReview.submit}
       />{/if}
   </main>
 </div>

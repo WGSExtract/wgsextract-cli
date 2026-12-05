@@ -12,6 +12,10 @@
   import type { Library } from "../library.ts";
   import type { JobsApi } from "../jobs/api.ts";
   import { referenceText } from "../references/strings.ts";
+  import type { BatchPlan } from "../batch/plan.ts";
+  import type { createBatchRun } from "../batch/run.svelte.ts";
+  import CallerMatrix from "../caller-batch/CallerMatrix.svelte";
+  import { entrySlugs } from "../caller-batch/matrix.ts";
   import ModeChooser from "./ModeChooser.svelte";
   import { compactRecipes } from "./compatibility.ts";
   import GenePage from "./gene/GenePage.svelte";
@@ -24,12 +28,16 @@
     jobsApi,
     onSubmitted,
     openViewer,
+    batch,
+    confirmBatch,
   }: {
     route: string;
     library?: Library;
     jobsApi: JobsApi;
     onSubmitted?: (id: string) => void;
     openViewer?: OpenViewer;
+    batch: ReturnType<typeof createBatchRun>;
+    confirmBatch: (plan: BatchPlan, opener: HTMLElement) => void;
   } = $props();
   const [initial] = catalog;
   let operations = $state<Operation[]>();
@@ -48,6 +56,8 @@
   const person = $derived(query.get("person"));
   const file = $derived(query.get("file"));
   const receipt = $derived(query.get("receipt"));
+  const matrixEntry = $derived(tool && entrySlugs.has(tool.slug));
+  const matrixMode = $derived(matrixEntry && query.get("callers") === "several");
   const librarySource = $derived(libraryChoices(library, person).find((item) => item.file.id === file));
   const inspection = $derived(
     tool?.slug === "file-info" && librarySource
@@ -79,11 +89,12 @@
     return () => scope.abort();
   });
 
-  function toolRoute(slug: string, op?: string) {
+  function toolRoute(slug: string, op?: string, matrix = false) {
     const params = new SvelteURLSearchParams();
     if (op) params.set("op", op);
     if (person) params.set("person", person);
     if (file) params.set("file", file);
+    if (matrix) params.set("callers", "several");
     return `#tools/${slug}${params.size ? `?${params}` : ""}`;
   }
 
@@ -173,6 +184,11 @@
         <button type="button" class="ui-button" onclick={load}>{message("next.ui.tools.toolsPage.try-again")}</button>
       {:else if !operations}
         <p role="status">{message("next.ui.tools.toolsPage.loading-the-operation-catalog")}</p>
+      {:else if matrixMode && receipt === null}
+        <a class="back" href={toolRoute(tool.slug, selected)}>{message("next.callers.back")}</a>
+        {#key route}
+          <CallerMatrix {route} {available} {library} {person} {file} {batch} confirm={confirmBatch} />
+        {/key}
       {:else if !selected}
         <p>
           {preferred
@@ -193,6 +209,9 @@
           {#key route}<JobReceipt id={receipt} op={selected} api={jobsApi} {openViewer} reader />{/key}
         {:else}<p role="alert">{message("next.ui.tools.toolsPage.this-is-not-a-valid-job")}</p>{/if}
       {:else}
+        {#if matrixEntry}
+          <a class="ui-button" href={toolRoute(tool.slug, selected, true)}>{message("next.callers.mode")}</a>
+        {/if}
         {#if toolOps.length > 1}
           <div class="operation">
             <ModeChooser
