@@ -97,8 +97,20 @@ test(
       page.goto(`${url}/next/`),
     ]);
     assert.ok(library.ok());
-    await page.getByRole("button", { name: "Run for several people…" }).click();
-    await page.getByLabel("Analysis", { exact: true }).selectOption("lineage/y-haplogroup");
+    const opener = page.getByRole("button", { name: "Run for several people…" });
+    const analysis = page.getByLabel("Analysis", { exact: true });
+    await opener.focus();
+    await opener.press("Enter");
+    await analysis.and(page.locator(":focus")).waitFor();
+    // The open form replaces the opener, and closing returns keyboard focus to it.
+    await opener.waitFor({ state: "hidden" });
+    await page
+      .getByRole("region", { name: "Batch analysis" })
+      .getByRole("button", { name: "Close", exact: true })
+      .click();
+    await opener.and(page.locator(":focus")).waitFor();
+    await opener.press("Enter");
+    await analysis.selectOption("lineage/y-haplogroup");
     assert.equal(await page.getByRole("checkbox", { name: "Helen" }).isDisabled(), true);
     await page.getByText(/No Y chromosome detected \(female, declared\)/).waitFor();
     await page
@@ -839,10 +851,10 @@ test(
   }
 );
 
-test("#1993: narrow Library rows keep the distinguishing end of long filenames visible", async (t) => {
+test("#1993: compact desktop Library keeps filenames and actions on screen", async (t) => {
   const url = await startPreview(t);
   const browser = await openBrowser(t);
-  const page = await browser.newPage({ viewport: { width: 1024, height: 768 } });
+  const page = await browser.newPage({ viewport: { width: 900, height: 768 } });
   const suffix = "_read2.sorted.bam";
   const name = "synthetic_patient_001_sequencing_batch_002_analysis_rerun_003" + suffix;
   await page.route("**/v1/library*", (route) =>
@@ -868,6 +880,11 @@ test("#1993: narrow Library rows keep the distinguishing end of long filenames v
     return [...range.getClientRects()].every((rect) => rect.right <= cell.right && rect.bottom <= cell.bottom);
   }, suffix.length);
   assert.ok(suffixVisible, "The filename suffix should not be clipped beyond its cell");
+  const library = page.getByRole("region", { name: "Library", exact: true });
+  assert.ok(
+    await library.evaluate((element) => element.scrollWidth <= element.clientWidth),
+    "Person actions should fit the Library at compact desktop width"
+  );
   await assertMainFits(page);
 });
 

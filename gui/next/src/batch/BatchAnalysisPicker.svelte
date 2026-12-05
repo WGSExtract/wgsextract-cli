@@ -1,5 +1,6 @@
 <script lang="ts">
   import { tick } from "svelte";
+  import { message } from "../locale.ts";
   import type { Job } from "../jobs/api.ts";
   import type { Person } from "../library.ts";
   import { text } from "../strings.ts";
@@ -91,19 +92,13 @@
   }
 </script>
 
-<section class="batch-analysis" aria-label={t.open}>
-  <button
-    type="button"
-    class="ui-button"
-    bind:this={opener}
-    aria-expanded={open}
-    aria-controls="batch-analysis-panel"
-    onclick={toggle}
-  >
+<section class="batch-analysis" aria-label={message("next.batch.title")}>
+  <button type="button" class="ui-button" bind:this={opener} hidden={open} onclick={toggle}>
     {t.open}
   </button>
   {#if open}
-    <div id="batch-analysis-panel" class="sheet sheet-pad batch-analysis-panel">
+    <div class="sheet sheet-pad batch-analysis-panel">
+      <h2>{message("next.batch.title")}</h2>
       <div class="analysis">
         <label for="library-batch-operation"><strong>{t.analysis}</strong></label>
         <select
@@ -167,17 +162,21 @@
   .batch-analysis {
     margin-block: 0 var(--sp-4);
   }
+  button[hidden] {
+    display: none;
+  }
   .batch-analysis-panel {
     display: grid;
-    gap: 12px;
-    margin-block-start: 8px;
-    max-inline-size: 46rem;
+    gap: var(--sp-3);
+  }
+  h2 {
+    margin: 0;
   }
   .analysis {
     display: flex;
     flex-wrap: wrap;
     align-items: baseline;
-    gap: 8px 16px;
+    gap: var(--sp-2) var(--sp-4);
   }
   .analysis select {
     min-inline-size: min(16rem, 100%);
@@ -189,10 +188,13 @@
   .rerun {
     display: flex;
     align-items: center;
-    gap: 8px;
+    gap: var(--sp-2);
   }
   footer {
     flex-wrap: wrap;
+    justify-content: flex-end;
+    border-block-start: 1px solid var(--c-border);
+    padding-block-start: var(--sp-3);
   }
   .rerun {
     margin-inline-end: auto;
