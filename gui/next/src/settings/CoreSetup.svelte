@@ -72,8 +72,16 @@
   });
 </script>
 
-<div class="setup-runtime">
-  <h3>{t.coreRuntime}</h3>
+<details
+  class="setup-runtime"
+  open={!!active ||
+    !!error ||
+    setup?.lastRun === "warning" ||
+    setup?.lastRun === "failed" ||
+    (setup?.lastRun !== "ok" && installAllowed(settings.network)) ||
+    undefined}
+>
+  <summary>{t.coreRuntime}</summary>
   {#if checking}<p role="status">{t.loading}</p>
   {:else if setup?.steps.length}
     <p>{t.setupDownload}</p>
@@ -103,21 +111,20 @@
   {:else if error}
     <button class="utility-button" type="button" onclick={load}>{t.check}</button>
   {/if}
-  {#if status}<p role="status">{status}</p>{/if}
   {#if error}<p role="alert">{error}</p>{/if}
   <SetupLog {log} />
-</div>
+</details>
+{#if status}<p role="status">{status}</p>{/if}
 
 <style>
   .setup-runtime {
-    margin-block: 12px;
-    padding-block: 12px;
-    border-block: 1px solid var(--c-border);
+    margin-block: 8px;
   }
-  h3 {
-    margin: 0;
+  .setup-runtime > summary {
+    font-weight: 600;
+    cursor: pointer;
   }
-  details {
+  .setup-runtime details {
     margin-block: 8px;
   }
 </style>

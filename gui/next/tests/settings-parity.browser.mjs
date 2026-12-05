@@ -77,8 +77,13 @@ test("#2009: folder choices show saved paths and only move files after confirmat
     return route.fulfill({ contentType: "application/x-ndjson", body: `${JSON.stringify(event)}\n` });
   });
   await page.goto(`${url}/next/#settings`);
-  const row = (title) => page.getByRole("group", { name: title, exact: true });
+  const folderGroup = page.getByRole("region", { name: "Folders" });
+  const row = (title) => folderGroup.getByRole("group", { name: title, exact: true });
   const choose = (title) => row(title).getByRole("button", { name: "Choose folder…" });
+  await row("Outputs").waitFor();
+  await row("Temporary work").waitFor();
+  assert.equal(await row("Reference Data library").isVisible(), false);
+  await folderGroup.getByText("Library and log folders", { exact: true }).click();
   await row("Reference Data library")
     .getByText(/cloud-synced/)
     .waitFor();
@@ -118,8 +123,10 @@ test("#2009: folder choices show saved paths and only move files after confirmat
     .waitFor();
   assert.equal(values.mygenomes_library, "{{usersWorkspace}}/mygenomes_library");
   refused = false;
+  const reloaded = page.waitForEvent("domcontentloaded");
   await libraryReview.getByRole("button", { name: "Move contents" }).click();
-  await libraryReview.waitFor({ state: "hidden" });
+  await reloaded;
+  await folderGroup.getByText("Library and log folders", { exact: true }).click();
   await row("My Genomes library").getByText("/fixture/new", { exact: true }).waitFor();
   await page.setViewportSize({ width: 420, height: 800 });
   await assertMainFits(page);
@@ -167,10 +174,15 @@ test("#2009: a redacted draft stays offline until explicitly sent to GitHub", as
     return route.fulfill({ json: { ok: true } });
   });
   await page.goto(`${url}/next/#settings`);
+  const diagnostics = page.getByRole("region", { name: "Diagnostics" });
+  const report = diagnostics.getByText("Problem report", { exact: true });
+  await report.waitFor();
+  assert.equal(await diagnostics.getByLabel("Include diagnostics from").isVisible(), false);
+  await report.click();
   await page.getByLabel("Include diagnostics from").selectOption({ label: "Last failed run" });
+  await page.getByText("Report options", { exact: true }).click();
   await page.getByLabel("Issue title (optional)").fill("Synthetic report");
   await page.getByLabel("What happened? (optional)").fill("A private detail");
-  await page.getByText("Report options", { exact: true }).click();
   await page.getByLabel("Log lines to include").fill("12");
   await page.getByLabel("Maximum link length").fill("4200");
   const launch = page.getByRole("button", { name: "Open a prefilled GitHub issue" });
@@ -204,4 +216,7 @@ test("#2009: a redacted draft stays offline until explicitly sent to GitHub", as
   await page.getByRole("status").filter({ hasText: "The draft opened" }).waitFor();
   assert.deepEqual(opened, [{ id: "draft-1", confirmed: true }]);
   assert.deepEqual(outside, []);
+  await diagnostics.getByRole("button", { name: "Close preview" }).click();
+  await preview.waitFor({ state: "hidden" });
+  assert.equal(await page.evaluate(() => document.activeElement?.textContent?.trim()), "Preview report");
 });

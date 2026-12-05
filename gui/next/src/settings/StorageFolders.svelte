@@ -1,9 +1,11 @@
 <script lang="ts">
+  import type { Snippet } from "svelte";
   import { bytes as formatBytes } from "../jobs/format.ts";
+  import { message } from "../locale.ts";
   import AllowedRoots from "./AllowedRoots.svelte";
   import { desktop, type DesktopSettings } from "./api.ts";
   import FolderChoice from "./FolderChoice.svelte";
-  import { folderSettings, type FolderSetting, type FolderStorage } from "./folders.ts";
+  import { additionalFolders, folderSettings, type FolderSetting, type FolderStorage, workFolders } from "./folders.ts";
   import { formatSetting, parityText, storageWarning } from "./parity-text.ts";
   import { settingsText as t } from "./strings.ts";
   import WorkspaceMove from "./WorkspaceMove.svelte";
@@ -13,11 +15,13 @@
     changed,
     disabled,
     onPending,
+    workingCopies,
   }: {
     settings: DesktopSettings;
     changed: (patch: Partial<DesktopSettings>) => void;
     disabled: boolean;
     onPending: (pending: boolean) => void;
+    workingCopies: Snippet;
   } = $props();
   const labels = $derived(parityText(settings.parityLabels));
   let owner = $state<"workspace" | FolderSetting>();
@@ -85,6 +89,21 @@
   }
 </script>
 
+{#snippet folder(setting: FolderSetting)}
+  {#if Object.hasOwn(settings.values, setting)}
+    <FolderChoice
+      {setting}
+      {settings}
+      {labels}
+      {changed}
+      usage={usageLabel(setting)}
+      warning={storageWarning(labels, placement?.[setting])}
+      disabled={disabled || usageStatus === "loading" || (owner !== undefined && owner !== setting)}
+      pending={(pending: boolean) => lock(setting, pending)}
+    />
+  {/if}
+{/snippet}
+
 <section class="utility-section" aria-labelledby="folders-title">
   <h2 id="folders-title">{t.folders}</h2>
   <div class="utility-sheet utility-pad">
@@ -112,36 +131,29 @@
           {#if openError}<p role="alert">{t.openBundleError}</p>{/if}
         </div>
       </div>
-      {#each folderSettings as setting (setting)}
-        {#if Object.hasOwn(settings.values, setting)}
-          <FolderChoice
-            {setting}
-            {settings}
-            {labels}
-            {changed}
-            usage={usageLabel(setting)}
-            warning={storageWarning(labels, placement?.[setting])}
-            disabled={disabled || usageStatus === "loading" || (owner !== undefined && owner !== setting)}
-            pending={(pending: boolean) => lock(setting, pending)}
-          />
-        {/if}
+      {#each workFolders as setting (setting)}
+        {@render folder(setting)}
       {/each}
-      <div class="utility-actions storage-usage">
-        <button
-          type="button"
-          class="utility-button"
-          disabled={!!owner || usageStatus === "loading"}
-          onclick={checkUsage}
-        >
-          {usage ? labels.refreshUsage : labels.checkUsage}
-        </button>
-        {#if usageStatus === "loading"}<small role="status">{labels.checkingUsage}</small>{/if}
-        {#if usageStatus === "failed"}<small role="alert">{labels.usageUnavailable}</small>{/if}
-        {#if placementError}<small>{labels.placementUnavailable}</small>{/if}
-      </div>
     </div>
     {#if settings.allowedRoots}
       <AllowedRoots {settings} {changed} disabled={disabled || !!owner} />
     {/if}
+    {#if additionalFolders.some((key) => Object.hasOwn(settings.values, key))}
+      <details class="utility-disclosure">
+        <summary>{message("next.settings.additionalFolders")}</summary>
+        {#each additionalFolders as setting (setting)}
+          {@render folder(setting)}
+        {/each}
+      </details>
+    {/if}
+    {@render workingCopies()}
+    <div class="utility-actions storage-usage">
+      <button type="button" class="utility-button" disabled={!!owner || usageStatus === "loading"} onclick={checkUsage}>
+        {usage ? labels.refreshUsage : labels.checkUsage}
+      </button>
+      {#if usageStatus === "loading"}<small role="status">{labels.checkingUsage}</small>{/if}
+      {#if usageStatus === "failed"}<small role="alert">{labels.usageUnavailable}</small>{/if}
+      {#if placementError}<small>{labels.placementUnavailable}</small>{/if}
+    </div>
   </div>
 </section>

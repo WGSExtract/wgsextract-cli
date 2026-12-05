@@ -4,6 +4,7 @@
   import { desktop, type DesktopSettings, type Inventory, type Tool } from "./api.ts";
   import SetupLog from "./SetupLog.svelte";
   import ToolAction from "./ToolAction.svelte";
+  import ToolHealth from "./ToolHealth.svelte";
   import { appendLog, installAllowed, streamSetup } from "./setup-run.ts";
   import { settingsText as t } from "./strings.ts";
   import { downloadSource, lifecycleActions } from "./tool-inventory.ts";
@@ -127,6 +128,7 @@
   {/if}
   <SetupLog {log} />
   {#if current?.status === "ok"}
+    {#if !embedded}<div class="setup-tool-check"><ToolHealth tools={listed} /></div>{/if}
     {#snippet environment(name: string, actions: (typeof lifecycle)[number][1], focused: boolean)}
       <strong class="sheet-row-main">{name}</strong>
       <div>
@@ -187,11 +189,18 @@
                 </th>
                 <td>{t.toolStatuses[tool.status]}</td>
                 <td>
-                  {#if tool.location || tool.note}
+                  {#if tool.location || tool.note || tool.provenance}
                     <details>
                       <summary>{tool.version ?? t.toolDiagnostic}</summary>
                       {#if tool.location}<code>{tool.location}</code>{/if}
                       {#if tool.note}<small>{tool.note}</small>{/if}
+                      {#if tool.provenance}
+                        <small><strong>{t.toolProvenance}</strong></small>
+                        <small>{tool.provenance.summary}</small>
+                        <small>{tool.provenance.organization}</small>
+                        <code>{tool.provenance.source}</code>
+                        <small>{tool.provenance.license}</small>
+                      {/if}
                     </details>
                   {:else if tool.status === "installed"}
                     {tool.version ?? t.toolVersionUnknown}
@@ -199,15 +208,6 @@
                     {t.toolMissing}
                   {:else}
                     —
-                  {/if}
-                  {#if tool.provenance}
-                    <details>
-                      <summary>{t.toolProvenance}</summary>
-                      <small>{tool.provenance.summary}</small>
-                      <small>{tool.provenance.organization}</small>
-                      <code>{tool.provenance.source}</code>
-                      <small>{tool.provenance.license}</small>
-                    </details>
                   {/if}
                 </td>
                 <td>
@@ -251,6 +251,10 @@
   }
   table td:nth-child(3) {
     width: 32%;
+  }
+  .data-table :is(td, th) {
+    padding-block: 6px;
+    vertical-align: top;
   }
   .tool-name {
     display: inline-block;

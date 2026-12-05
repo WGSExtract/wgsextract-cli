@@ -24,6 +24,8 @@
   let opened = $state(false);
   let openError = $state(false);
   let openButton: HTMLButtonElement | undefined = $state();
+  let previewButton: HTMLButtonElement | undefined = $state();
+  let previewField: HTMLTextAreaElement | undefined = $state();
   let confirmBox: HTMLDivElement | undefined = $state();
 
   function clear() {
@@ -50,11 +52,22 @@
         undefined,
         settings.workspaceRevision
       );
+      await tick();
+      if (previewField) {
+        previewField.focus();
+        previewField.scrollTop = 0;
+      }
     } catch {
       previewError = true;
     } finally {
       busy = false;
     }
+  }
+
+  async function closePreview() {
+    clear();
+    await tick();
+    previewButton?.focus();
   }
 
   async function copyPreview() {
@@ -99,71 +112,70 @@
   }
 </script>
 
-<form onsubmit={prepare} oninput={clear}>
-  <div class="utility-field">
-    <span>{t.report}<small>{labels.reportHelp}</small></span>
-    <div class="utility-actions">
-      <button class="utility-button" type="submit" disabled={busy || opening}>
-        {draft ? t.refreshReport : t.previewReport}
-      </button>
-    </div>
-  </div>
-  <fieldset class="utility-advanced" disabled={busy || opening}>
-    <label class="utility-field" for="report-source">
-      <span>{labels.reportSource}</span>
-      <select id="report-source" bind:value={lastFailed}>
-        <option value={false}>{labels.reportLatest}</option>
-        <option value={true}>{labels.reportFailed}</option>
-      </select>
-    </label>
-    <label class="utility-field" for="report-title">
-      <span>{labels.reportTitle}</span>
-      <input id="report-title" bind:value={title} maxlength="250" />
-    </label>
-    <label class="utility-field" for="report-description">
-      <span>{labels.reportDescription}</span>
-      <textarea id="report-description" bind:value={description} maxlength="5000" rows="2"></textarea>
-    </label>
-    <details class="report-options">
-      <summary>{labels.reportOptions}</summary>
-      <label class="utility-field" for="report-log-lines">
-        <span>{labels.reportLogLines}</span>
-        <input id="report-log-lines" type="number" min="0" max="500" placeholder="40" bind:value={logLines} />
+<details class="utility-disclosure">
+  <summary>{t.report}</summary>
+  <form onsubmit={prepare} oninput={clear}>
+    <p class="utility-caption">{labels.reportHelp}</p>
+    <fieldset class="utility-advanced" disabled={busy || opening}>
+      <label class="utility-field" for="report-source">
+        <span>{labels.reportSource}</span>
+        <select id="report-source" bind:value={lastFailed}>
+          <option value={false}>{labels.reportLatest}</option>
+          <option value={true}>{labels.reportFailed}</option>
+        </select>
       </label>
-      <label class="utility-field" for="report-link-limit">
-        <span>{labels.reportLinkLimit}</span>
-        <input id="report-link-limit" type="number" min="1000" max="8000" placeholder="8000" bind:value={linkLimit} />
-      </label>
-    </details>
-  </fieldset>
-</form>
-{#if busy}<p role="status">{labels.reportBusy}</p>{/if}
-{#if previewError}<p role="alert">{labels.reportUnavailable}</p>{/if}
-{#if draft}
-  <div class="report-preview">
-    <label for="report-preview">{t.reportPreview}</label>
-    {#if draft.shortened}<small>{labels.reportShortened}</small>{/if}
-    <textarea id="report-preview" readonly rows="9" value={preview}></textarea>
-    <div class="utility-actions">
-      <button class="utility-button" type="button" disabled={opening} onclick={copyPreview}>{t.copyReport}</button>
-      <button bind:this={openButton} class="utility-button" type="button" disabled={consent || opened} onclick={ask}>
-        {labels.reportOpen}
-      </button>
-      <button class="utility-button" type="button" disabled={opening} onclick={clear}>{t.closePreview}</button>
-    </div>
-    {#if copy === "done"}<p role="status">{t.copiedReport}</p>{/if}
-    {#if copy === "failed"}<p role="alert">{t.copyFailed}</p>{/if}
-    {#if consent}
-      <div class="workspace-confirm" role="group" aria-labelledby={consentId} tabindex="-1" bind:this={confirmBox}>
-        <strong id={consentId}>{labels.reportConsent}</strong>
-        <p>{labels.reportConsentHelp}</p>
-        <div class="utility-actions">
-          <button type="button" class="primary" disabled={opening} onclick={openDraft}>{labels.reportConfirm}</button>
-          <button type="button" class="utility-button" disabled={opening} onclick={cancel}>{t.cancel}</button>
-        </div>
+      <details class="report-options">
+        <summary>{labels.reportOptions}</summary>
+        <label class="utility-field" for="report-title">
+          <span>{labels.reportTitle}</span>
+          <input id="report-title" bind:value={title} maxlength="250" />
+        </label>
+        <label class="utility-field" for="report-description">
+          <span>{labels.reportDescription}</span>
+          <textarea id="report-description" bind:value={description} maxlength="5000" rows="2"></textarea>
+        </label>
+        <label class="utility-field" for="report-log-lines">
+          <span>{labels.reportLogLines}</span>
+          <input id="report-log-lines" type="number" min="0" max="500" placeholder="40" bind:value={logLines} />
+        </label>
+        <label class="utility-field" for="report-link-limit">
+          <span>{labels.reportLinkLimit}</span>
+          <input id="report-link-limit" type="number" min="1000" max="8000" placeholder="8000" bind:value={linkLimit} />
+        </label>
+      </details>
+    </fieldset>
+    <button bind:this={previewButton} class="utility-button" type="submit" disabled={busy || opening}>
+      {draft ? t.refreshReport : t.previewReport}
+    </button>
+  </form>
+  {#if busy}<p role="status">{labels.reportBusy}</p>{/if}
+  {#if previewError}<p role="alert">{labels.reportUnavailable}</p>{/if}
+  {#if draft}
+    <div class="report-preview">
+      <label for="report-preview">{t.reportPreview}</label>
+      {#if draft.shortened}<small>{labels.reportShortened}</small>{/if}
+      <textarea id="report-preview" bind:this={previewField} readonly rows="7" value={preview}></textarea>
+      <div class="utility-actions">
+        <button class="utility-button" type="button" disabled={opening} onclick={copyPreview}>{t.copyReport}</button>
+        <button bind:this={openButton} class="utility-button" type="button" disabled={consent || opened} onclick={ask}>
+          {labels.reportOpen}
+        </button>
+        <button class="utility-button" type="button" disabled={opening} onclick={closePreview}>{t.closePreview}</button>
       </div>
-    {/if}
-    {#if opened}<p role="status">{labels.reportOpened}</p>{/if}
-    {#if openError}<p role="alert">{labels.reportOpenError}</p>{/if}
-  </div>
-{/if}
+      {#if copy === "done"}<p role="status">{t.copiedReport}</p>{/if}
+      {#if copy === "failed"}<p role="alert">{t.copyFailed}</p>{/if}
+      {#if consent}
+        <div class="workspace-confirm" role="group" aria-labelledby={consentId} tabindex="-1" bind:this={confirmBox}>
+          <strong id={consentId}>{labels.reportConsent}</strong>
+          <p>{labels.reportConsentHelp}</p>
+          <div class="utility-actions">
+            <button type="button" class="primary" disabled={opening} onclick={openDraft}>{labels.reportConfirm}</button>
+            <button type="button" class="utility-button" disabled={opening} onclick={cancel}>{t.cancel}</button>
+          </div>
+        </div>
+      {/if}
+      {#if opened}<p role="status">{labels.reportOpened}</p>{/if}
+      {#if openError}<p role="alert">{labels.reportOpenError}</p>{/if}
+    </div>
+  {/if}
+</details>

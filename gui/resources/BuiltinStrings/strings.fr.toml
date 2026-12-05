@@ -996,6 +996,7 @@
 "next.references.indexing" = "Construction d'indices en cours"  # i18n-source-hash:66cd3e45
 "next.references.install" = "Installer %{name}…"  # i18n-source-hash:14ab738f
 "next.references.installed" = "Installé"  # i18n-source-hash:7bb4405c
+"next.references.installedGenomes" = "Génomes de référence sur cet ordinateur"  # i18n-source-hash:f3f03c37
 "next.references.installedSize" = "%{size} de génomes de référence installés."  # i18n-source-hash:babb1d64
 "next.references.installedUnknownSize" = "La taille installée est inconnue."  # i18n-source-hash:77b93305
 "next.references.intro" = "Les génomes de référence de vos fichiers ont été alignés, plus les bases de données d'annotation telles que ClinVar. WGS Extract a besoin de la référence exacte pour lire un CRAM, appeler des variantes ou faire des fichiers de test ADN."  # i18n-source-hash:718fadbf
@@ -1013,6 +1014,7 @@
 "next.references.learnReference" = "Génomes de référence, coordonnées et levage"  # i18n-source-hash:3db9f820
 "next.references.loading" = "Vérification de la bibliothèque de référence locale..."  # i18n-source-hash:698028f6
 "next.references.loadingExamples" = "Lire le catalogue d'exemple local..."  # i18n-source-hash:ce65bfe8
+"next.references.locations" = "Dossiers de référence"  # i18n-source-hash:6cb398f1
 "next.references.manage" = "Vérifier les données de référence"  # i18n-source-hash:301f7826
 "next.references.managed" = "Gérer les données de référence"  # i18n-source-hash:47175088
 "next.references.matchingCram" = "Les outils CRAM ont besoin du FASTA correspondant."  # i18n-source-hash:20597732
@@ -1110,6 +1112,7 @@
 "next.settings.about" = "À propos"  # i18n-source-hash:6b21fb79
 "next.settings.addFirst" = "Ajouter votre premier génome"  # i18n-source-hash:8182d44a
 "next.settings.addRoot" = "Ajouter un dossier..."  # i18n-source-hash:cb3c631a
+"next.settings.additionalFolders" = "Dossiers des bibliothèques et des journaux"  # i18n-source-hash:6350555f
 "next.settings.allowRoot" = "Permettre l'accès à ce dossier ?"  # i18n-source-hash:eadabda9
 "next.settings.allowRootAction" = "Autoriser le dossier"  # i18n-source-hash:65788ca6
 "next.settings.allowRootHelp" = "WGS Extract peut parcourir ce dossier et ses sous-dossiers et y créer des sorties d'analyse."  # i18n-source-hash:816a4972
@@ -1187,6 +1190,7 @@
 "next.settings.openBundleError" = "Impossible d'ouvrir l'espace de travail dans votre gestionnaire de fichiers."  # i18n-source-hash:fa2fb9db
 "next.settings.openViewer" = "Visionneur de génome ouvert"  # i18n-source-hash:8d64097b
 "next.settings.optional" = "Optionnel"  # i18n-source-hash:0c6c4102
+"next.settings.optionalFound" = "%{found} outils facultatifs trouvés sur %{total}."  # i18n-source-hash:a4f4dac2
 "next.settings.outputHelp" = "Par défaut, les résultats vont dans wgse/ à côté de l'entrée du laboratoire, ou réutiliser son wgse/ dossier. Les fichiers de laboratoire restent inchangés sauf pour les index adjacents requis."  # i18n-source-hash:50a6e614
 "next.settings.pickError" = "Impossible d'ouvrir le sélecteur de dossier. Ouvrez les paramètres dans l'application de bureau et essayez à nouveau."  # i18n-source-hash:9f061d94
 "next.settings.previewReport" = "Aperçu du rapport"  # i18n-source-hash:2632041f
@@ -1725,7 +1729,6 @@
 "next.ui.routes.personSources.what-s-a-vcf-and-when" = "Qu'est-ce qu'un VCF, et quand en voulez-vous ?"  # i18n-source-hash:4b2f2875
 "next.ui.routes.personTasks.after-the-fix" = "Après la correction"  # i18n-source-hash:2d21c560
 "next.ui.routes.personTasks.after-the-realign" = "Après le réalignement"  # i18n-source-hash:db53bbc1
-"next.ui.settings.desktop.wgs-extract" = "WGS Extract"  # i18n-ignore
 "next.ui.shell.genomeTable.view-anyway" = "Voir quand même"  # i18n-source-hash:bde1767c
 "viewer.ambiguousFile" = "Sélectionnez une seule référence et évitez les noms de fichiers en double. Ouvrez séparément les fichiers de dossiers différents."  # i18n-source-hash:9fe8a378
 "viewer.automaticReference" = "Référence locale correspondante : %{file}."  # i18n-source-hash:6e650985

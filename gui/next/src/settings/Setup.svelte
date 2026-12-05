@@ -6,6 +6,7 @@
   import Network from "./Network.svelte";
   import WorkspaceMove from "./WorkspaceMove.svelte";
   import CoreSetup from "./CoreSetup.svelte";
+  import ToolHealth from "./ToolHealth.svelte";
   import Tools from "./Tools.svelte";
   import { settingsText as t } from "./strings.ts";
   let {
@@ -59,12 +60,6 @@
     recovered(core);
     void check();
   }
-  const mandatory = $derived(
-    inventory?.status === "ok"
-      ? inventory.tools.filter((tool) => tool.group === "mandatory" && tool.status !== "unavailable")
-      : []
-  );
-  const unavailable = $derived(mandatory.filter((tool) => tool.status !== "installed"));
 </script>
 
 <div class="utility-page setup-page">
@@ -78,6 +73,9 @@
       </div>
     </div>
   </div>
+  {#if settings.network.consent === "pending"}
+    <Network network={settings.network} changed={applyNetwork} firstRun />
+  {/if}
   <ol class="sheet sheet-rows setup-steps" role="list">
     <li>
       <h2>{t.setupWorkspace}</h2>
@@ -101,12 +99,7 @@
           {#if checking}
             <p role="status">{t.checking}</p>
           {:else if inventory?.status === "ok"}
-            <p role="status">
-              <strong>{t.toolsFound(mandatory.length - unavailable.length, mandatory.length)}</strong>
-              {#if unavailable.length}<small>
-                  {t.toolsUnavailable(unavailable.map((tool) => tool.name).join(", "))}
-                </small>{/if}
-            </p>
+            <ToolHealth tools={inventory.tools} />
           {:else if inventory}
             <p role="alert">{t.checkFailures[inventory.status]}</p>
           {:else}
@@ -119,9 +112,6 @@
             {inventory ? t.check : t.checkTools}
           </button>
         </div>
-        {#if inventory?.status === "ok"}
-          <Tools embedded provided={inventory} {settings} {requested} refresh={() => refreshAfterSetup(false)} />
-        {/if}
       </div>
     </li>
     <li>
@@ -130,9 +120,7 @@
       <p>{t.referenceHelp} <a href="#references">{t.reviewReferences}</a></p>
     </li>
   </ol>
-  {#if settings.network.consent === "pending"}
-    <Network network={settings.network} changed={applyNetwork} firstRun />
-  {:else}
+  {#if settings.network.consent !== "pending"}
     <div class="setup-next utility-actions">
       <a
         bind:this={continueLink}
@@ -145,5 +133,18 @@
       {#if canAdd}<a class="ui-button" data-kind="quiet" href="#add">{t.addFirst}</a>{/if}
       <a href="#settings">{t.networkSettings}</a>
     </div>
+  {/if}
+  {#if inventory?.status === "ok"}
+    {#snippet diagnostics()}
+      <Tools embedded provided={inventory} {settings} {requested} refresh={() => refreshAfterSetup(false)} />
+    {/snippet}
+    {#if requested}
+      {@render diagnostics()}
+    {:else}
+      <details class="utility-section utility-disclosure">
+        <summary>{t.diagnostics}</summary>
+        {@render diagnostics()}
+      </details>
+    {/if}
   {/if}
 </div>

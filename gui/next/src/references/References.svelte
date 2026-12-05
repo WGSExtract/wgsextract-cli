@@ -462,10 +462,6 @@
       <Datasets catalog={exampleCatalog} busy={reviewing} {review} changed={resourceChanged} />
     {:else}<p role="status">{t.loadingExamples}</p>{/if}
   {:else if inventory}
-    <ReferenceLocations
-      data={inventory.status.referenceLibrary.path}
-      genomes={inventory.status.referenceGenomeLibrary.path}
-    />
     {#if folderStatus}<p role="status">{folderStatus}</p>{/if}
     {#if folderError}<p role="alert">{t.folderError}</p>{/if}
     {#if inventory.folders && inventory.folders.state !== "ready"}
@@ -512,7 +508,13 @@
               {#each catalogExpanded ? missing : missing.slice(0, featuredCount) as row (row.file)}
                 {@const bytes = estimates.get(row.code.toUpperCase())}
                 <tr>
-                  <th scope="row">{namedReference(row)}{@render catalogIdentity(row)}</th><td>
+                  <th scope="row" aria-label={namedReference(row)}>
+                    <details>
+                      <summary>{namedReference(row)}</summary>
+                      {@render catalogIdentity(row)}
+                    </details>
+                  </th>
+                  <td>
                     {referenceBuild(row) || "—"}
                   </td>
                   <td class="catalog-use">{t.referenceUses[row.code] ?? row.description ?? t.noCatalogContext}</td>
@@ -577,19 +579,16 @@
           </button>
         {/if}
       </section>{/if}
+    {#if inventory.status.referenceLibrary.exists && inventory.status.managedResources}
+      <ReferenceResources {inventory} busy={reviewing} {review} changed={resourceChanged} />
+    {/if}
     {#if inventory.status.referenceGenomeLibrary.available}
       <details class="ref-basics">
         <summary>{t.checks}</summary>
-        <h2 id="installed-references" class="visually-hidden">{t.installed}</h2>
         {#if files.length}
           <!-- svelte-ignore a11y_no_noninteractive_tabindex (Keyboard users can scroll wide reference tables.) -->
-          <div
-            class="sheet table-scroll installed-references"
-            tabindex="0"
-            role="region"
-            aria-labelledby="installed-references"
-          >
-            <table class="data-table" aria-labelledby="installed-references">
+          <div class="sheet table-scroll installed-references" tabindex="0" role="region" aria-label={t.installed}>
+            <table class="data-table" aria-label={t.installed}>
               <thead>
                 <tr>
                   <th scope="col">{t.name}</th><th scope="col">{t.build}</th><th scope="col">{t.state}</th>
@@ -678,10 +677,11 @@
           </p>{/if}
       </details>
     {/if}
-    {#if inventory.status.referenceLibrary.exists && inventory.status.managedResources}
-      <ReferenceResources {inventory} busy={reviewing} {review} changed={resourceChanged} />
-    {/if}
     <OfflineViewerData />
+    <ReferenceLocations
+      data={inventory.status.referenceLibrary.path}
+      genomes={inventory.status.referenceGenomeLibrary.path}
+    />
     <p class="note"><a href="#references/examples">{t.examplesLink}</a> · {t.offline}</p>
   {/if}
 {/if}

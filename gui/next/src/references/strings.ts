@@ -24,7 +24,7 @@ export const referenceText = {
     return message("next.references.learnReference");
   },
   get installed() {
-    return message("next.references.installed");
+    return message("next.references.installedGenomes");
   },
   get checks() {
     return message("next.references.checks");
@@ -40,6 +40,9 @@ export const referenceText = {
   },
   get genomeRoot() {
     return message("next.references.genomeRoot");
+  },
+  get locations() {
+    return message("next.references.locations");
   },
   get activeTransfers() {
     return message("next.references.activeTransfers");

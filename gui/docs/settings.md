@@ -72,7 +72,7 @@ See [Privacy and network access](privacy.md).
 
 ## SSD working copies in the New UI
 
-Under **Settings → Storage**, choose a copy policy, an optional local SSD cache
+Under **Settings → Folders → SSD working copies**, choose a copy policy, an optional local SSD cache
 folder, a size cap in GiB, and how long an unused copy may stay in the cache.
 **Auto** makes a new copy only for whole-input parallel or multi-pass reads from
 a detected slow drive, when the SSD has room for both the copy and the job.
@@ -115,11 +115,12 @@ fails and you want to report a bug:
 - In [Advanced mode](modes.md), you can also customize the issue title, number
   of log lines, and maximum URL length.
 
-In **Next → Settings → Diagnostics**, choose the latest or last failed run,
-then **Preview report**. Use **Copy report** to copy the title and redacted
-text that would be shared. **Open a prefilled GitHub issue** asks separately
-before sending that draft to GitHub in the browser. It respects the app’s
-Network mode and does not submit an issue.
+In **Next → Settings → Diagnostics**, expand **Problem report** and choose the
+latest or last failed run. Use **Report options** to add a description or change
+the draft settings before selecting **Preview report**. **Copy report** copies the
+title and redacted text. **Open a prefilled GitHub issue** asks separately before
+sending that draft to GitHub in the browser. It respects the app’s Network mode
+and does not submit an issue.
 
 ## Users Workspace vs. Bundle Workspace
 
@@ -176,7 +177,8 @@ the app to apply either change. Removing a folder does not revoke access
 granted separately through another allowed parent folder or a built-in root.
 
 In **Next → Settings → Folders**, use **Choose folder** beside a setting to
-select the destination. **Move contents** uses the same mover as Classic:
+select the destination. Expand **Library and log folders** to see the My Genomes,
+reference and log locations. **Move contents** uses the same mover as Classic:
 it renames folders on the same volume and checks free space before copying
 to another volume. **Change setting only** leaves the existing files in
 place; restart the app to apply that change to the running CLI. **Check disk

@@ -996,6 +996,7 @@
 "next.references.indexing" = "Compilação do índice em andamento"  # i18n-source-hash:66cd3e45
 "next.references.install" = "Instalar %{name}…"  # i18n-source-hash:14ab738f
 "next.references.installed" = "Instalado"  # i18n-source-hash:7bb4405c
+"next.references.installedGenomes" = "Genomas de referência neste computador"  # i18n-source-hash:f3f03c37
 "next.references.installedSize" = "%{size} de genomas de referência instalados."  # i18n-source-hash:babb1d64
 "next.references.installedUnknownSize" = "O tamanho instalado é desconhecido."  # i18n-source-hash:77b93305
 "next.references.intro" = "Os genomas de referência aos quais seus arquivos foram alinhados, além de bases de dados de anotações como ClinVar. WGS Extract precisa da referência exata para ler um CRAM, variantes de chamadas ou fazer arquivos de teste de DNA."  # i18n-source-hash:718fadbf
@@ -1013,6 +1014,7 @@
 "next.references.learnReference" = "Genomas de referência, coordenadas e levantamento"  # i18n-source-hash:3db9f820
 "next.references.loading" = "Verificando a biblioteca de referência local..."  # i18n-source-hash:698028f6
 "next.references.loadingExamples" = "A ler o catálogo de exemplos local..."  # i18n-source-hash:ce65bfe8
+"next.references.locations" = "Pastas de referência"  # i18n-source-hash:6cb398f1
 "next.references.manage" = "Verificar os dados de referência"  # i18n-source-hash:301f7826
 "next.references.managed" = "Gerenciar dados de referência"  # i18n-source-hash:47175088
 "next.references.matchingCram" = "As ferramentas CRAM precisam do FASTA correspondente."  # i18n-source-hash:20597732
@@ -1110,6 +1112,7 @@
 "next.settings.about" = "Sobre"  # i18n-source-hash:6b21fb79
 "next.settings.addFirst" = "Adicionar o seu primeiro genoma"  # i18n-source-hash:8182d44a
 "next.settings.addRoot" = "Adicionar uma pasta..."  # i18n-source-hash:cb3c631a
+"next.settings.additionalFolders" = "Pastas de bibliotecas e logs"  # i18n-source-hash:6350555f
 "next.settings.allowRoot" = "Permitir o acesso a esta pasta?"  # i18n-source-hash:eadabda9
 "next.settings.allowRootAction" = "Permitir pasta"  # i18n-source-hash:65788ca6
 "next.settings.allowRootHelp" = "WGS Extract pode navegar nesta pasta e suas subpastas, e criar saídas de análise lá."  # i18n-source-hash:816a4972
@@ -1187,6 +1190,7 @@
 "next.settings.openBundleError" = "Não foi possível abrir o espaço de trabalho do pacote em seu gerenciador de arquivos."  # i18n-source-hash:fa2fb9db
 "next.settings.openViewer" = "Abrir o visualizador de genoma"  # i18n-source-hash:8d64097b
 "next.settings.optional" = "Opcional"  # i18n-source-hash:0c6c4102
+"next.settings.optionalFound" = "%{found} de %{total} ferramentas opcionais encontradas."  # i18n-source-hash:a4f4dac2
 "next.settings.outputHelp" = "Por padrão, os resultados vão em wgse/ ao lado da entrada do laboratório, ou reutilizam sua pasta wgse/. Os arquivos do laboratório permanecem inalterados, exceto os índices adjacentes necessários."  # i18n-source-hash:50a6e614
 "next.settings.pickError" = "Não foi possível abrir o seletor de pastas. Abra as configurações no aplicativo de desktop e tente novamente."  # i18n-source-hash:9f061d94
 "next.settings.previewReport" = "Relatório de antevisão"  # i18n-source-hash:2632041f
@@ -1725,7 +1729,6 @@
 "next.ui.routes.personSources.what-s-a-vcf-and-when" = "O que é um VCF, e quando você iria querer um?"  # i18n-source-hash:4b2f2875
 "next.ui.routes.personTasks.after-the-fix" = "Após a correção"  # i18n-source-hash:2d21c560
 "next.ui.routes.personTasks.after-the-realign" = "Após o realinhamento"  # i18n-source-hash:db53bbc1
-"next.ui.settings.desktop.wgs-extract" = "WGS Extract"  # i18n-ignore
 "next.ui.shell.genomeTable.view-anyway" = "Ver de qualquer forma"  # i18n-source-hash:bde1767c
 "viewer.ambiguousFile" = "Selecione exatamente uma referência e evite nomes de arquivo duplicados. Abra separadamente arquivos de pastas diferentes."  # i18n-source-hash:9fe8a378
 "viewer.automaticReference" = "Referência local correspondente: %{file}."  # i18n-source-hash:6e650985

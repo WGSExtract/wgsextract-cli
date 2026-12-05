@@ -92,7 +92,7 @@ const setupStream = (route, ...events) =>
 
 test("#2009: core setup is explicit, cancellable and repairs a failed startup", { timeout: 45_000 }, async (t) => {
   const network = { mode: "low", consent: "accepted", allowUpdateChecks: false };
-  const { page, url } = await setupBrowser(t, network);
+  const { page, url } = await setupBrowser(t, network, { viewport: { width: 1400, height: 900 } });
   let healthy = false;
   await page.route(/\/v1\/library(\?|$)/, (route) =>
     healthy ? route.fulfill({ json: { people: [], unassigned: [], version: "ready" } }) : route.fulfill({ status: 503 })
@@ -154,12 +154,24 @@ test("#2009: core setup is explicit, cancellable and repairs a failed startup", 
   await page.getByText("Setup complete.", { exact: true }).waitFor();
   assert.equal(setupRequests[1].allowLargeDownload, true);
   assert.equal(setupRequests[1].setupRevision, 4);
+  const continueLink = page.getByRole("link", { name: "Continue to Library" });
+  const addLink = page.getByRole("link", { name: "Add your first genome" });
+  const diagnostics = page.getByText("Diagnostics", { exact: true });
+  await diagnostics.waitFor();
+  for (const action of [continueLink, addLink]) {
+    await action.waitFor();
+    const bounds = await action.boundingBox();
+    assert.ok(bounds.y >= 0 && bounds.y + bounds.height <= 900, "Setup exit is visible without scrolling");
+    assert.ok(bounds.y < (await diagnostics.boundingBox()).y, "Setup exit precedes tool diagnostics");
+  }
+  assert.equal(await page.getByRole("table", { name: "Mandatory and optional tools" }).isVisible(), false);
+  await page.getByText("Desktop runtime and core tools", { exact: true }).click();
   await page.getByText("Installation log", { exact: true }).click();
   await page.getByRole("region", { name: "Installation log" }).getByText("Verified runtime release").waitFor();
   await page.getByRole("button", { name: "Rerun Setup" }).waitFor();
   await mkdir(parityOutput, { recursive: true });
   await page.screenshot({ path: `${parityOutput}/setup-complete.png`, fullPage: true });
-  await page.getByRole("link", { name: "Continue to Library" }).click();
+  await continueLink.click();
   await page.getByRole("heading", { name: "Library", exact: true }).waitFor();
   await page.getByText("The local WGS Extract job server is unavailable").waitFor({ state: "hidden" });
 });
@@ -280,18 +292,44 @@ test("#2009: Next shows native update results only while opted in", { timeout: 4
   await page.goto(`${url}/next/#settings`);
   const allow = page.getByRole("checkbox", { name: "Allow update checks" });
   await allow.waitFor();
+  const rail = page.getByRole("navigation", { name: "WGS Extract" });
+  const update = rail.getByRole("button", { name: "Update available: 1.1.0" });
+  assert.equal(await rail.getByRole("button", { name: /Open About|Update available/ }).count(), 0);
   assert.deepEqual(await page.evaluate(() => globalThis.updateChecks), []);
   await allow.click();
-  await page.getByRole("button", { name: "Update available: 1.1.0" }).click();
+  await update.click();
   const about = page.getByRole("dialog");
   await about.getByText("Update available: 1.1.0").waitFor();
   await about.getByText("Release notes", { exact: true }).click();
   await about.getByText("Fixture release notes.").waitFor();
   await about.getByRole("button", { name: "Done" }).click();
   await allow.click();
-  await page.getByRole("button", { name: "Open About" }).click();
+  await update.waitFor({ state: "detached" });
+  await page.getByRole("region", { name: "About" }).getByRole("button", { name: "Open About" }).click();
   assert.equal(await about.getByText("Update available: 1.1.0").count(), 0);
   assert.deepEqual(await page.evaluate(() => globalThis.updateChecks), ["gfc_update_check"]);
+});
+
+test("#2009: an up-to-date version is shown in About, not the rail", async (t) => {
+  const network = { mode: "low", consent: "accepted", allowUpdateChecks: true };
+  const { page, url } = await setupBrowser(t, network);
+  await page.addInitScript(() => {
+    globalThis.__TAURI__ = {
+      core: { invoke: async () => ({ currentVersion: "1.0.0", availableVersion: null }) },
+    };
+  });
+  await page.route("**/api/network-settings", (route) => route.fulfill({ json: network }));
+  await page.goto(`${url}/next/#settings`);
+  const settings = page.getByRole("region", { name: "About" });
+  await settings.getByText("Version 1.0.0").waitFor();
+  await settings.getByRole("button", { name: "Open About" }).click();
+  const about = page.getByRole("dialog");
+  await about.getByText("You’re up to date.").waitFor();
+  await about.getByText("Version 1.0.0").waitFor();
+  await about.getByRole("button", { name: "Done" }).click();
+  const rail = page.getByRole("navigation", { name: "WGS Extract" });
+  assert.equal(await rail.getByRole("button", { name: /Open About|Update available/ }).count(), 0);
+  assert.equal(await rail.getByText("1.0.0", { exact: true }).count(), 0);
 });
 
 test("#2009: Setup opens the requested tool in a shared Pixi environment", { timeout: 45_000 }, async (t) => {
@@ -428,7 +466,12 @@ test("#2083: Storage saves the cache policy and removes only idle working copies
     return route.fulfill({ json: { removed: true } });
   });
   await page.goto(`${url}/next/#settings`);
+  const copiesControl = page.getByRole("region", { name: "Folders" }).locator("summary").filter({
+    hasText: "SSD working copies",
+  });
+  await copiesControl.click();
   const inventory = page.getByRole("group", { name: "Current working copies" });
+  const policy = page.getByRole("combobox", { name: "SSD working copies" });
   const row = (name) => inventory.getByRole("listitem").filter({ hasText: name });
   const remove = (name) => row(name).getByRole("button", { name: "Remove now" });
   await row("active.cram").getByText("Can’t remove while a job is using it.").waitFor();
@@ -436,7 +479,7 @@ test("#2083: Storage saves the cache policy and removes only idle working copies
   assert.match(await row("active.cram").innerText(), /4 GB · Last used/);
   assert.doesNotMatch(await inventory.innerText(), /\/private\//);
 
-  await page.getByLabel("SSD working copies", { exact: false }).selectOption("always");
+  await policy.selectOption("always");
   await page.getByLabel("Cache folder", { exact: false }).fill("~/ssd");
   await page.getByLabel("Cache size cap (GiB)", { exact: false }).fill("8.5");
   await page.getByLabel("Remove after (idle hours)", { exact: true }).fill("3.5");
@@ -445,8 +488,9 @@ test("#2083: Storage saves the cache policy and removes only idle working copies
   await inventory.getByText("Unused copies expire after 3.5 h.", { exact: false }).waitFor();
   await page.getByText("Settings saved.", { exact: true }).waitFor();
   await page.reload();
+  await copiesControl.click();
   assert.equal(await page.getByLabel("Cache folder", { exact: false }).inputValue(), "~/ssd");
-  assert.equal(await page.getByLabel("SSD working copies", { exact: false }).inputValue(), "always");
+  assert.equal(await policy.inputValue(), "always");
   assert.equal(await page.getByLabel("Cache size cap (GiB)", { exact: false }).inputValue(), "8.5");
 
   const dialog = page.getByRole("dialog", { name: "Remove working copies?" });
@@ -694,6 +738,9 @@ test("first-run Next setup stays offline and job settings require Save", { timeo
   await page.route("**/api/**", async (route) => {
     const request = route.request();
     const { pathname, searchParams } = new URL(request.url());
+    if (pathname === "/api/manifest" && request.method() === "GET") {
+      return route.fulfill({ json: { localizationCode: "en" } });
+    }
     if (pathname === "/api/next/jobs" && request.method() === "GET" && !searchParams.has("connect")) {
       return route.fulfill({ json: { jobs: [] } });
     }
@@ -736,7 +783,7 @@ test("first-run Next setup stays offline and job settings require Save", { timeo
               version: "1.21",
               ...(diagnostics && { location: "~/bin/samtools" }),
             },
-            { name: "bcftools", group: "mandatory", status: "blocked" },
+            { name: "bcftools", group: "mandatory", status: "blocked", note: "Could not load the shared library." },
             { name: "vep", group: "optional", status: "missing", environment: "vep", canInstall: true },
             {
               name: "dorado",
@@ -807,8 +854,21 @@ test("first-run Next setup stays offline and job settings require Save", { timeo
   await page.waitForFunction(() => document.activeElement?.textContent?.trim() === "Continue to Library");
   assert.deepEqual(calls, ["/api/next/settings", "/api/network-settings"]);
   await page.getByRole("button", { name: "Check installed tools" }).click();
-  await page.getByRole("status").filter({ hasText: "1 of 2 required tools found" }).waitFor();
+  const summary = page.getByRole("status").filter({ hasText: "1 of 2 required tools found" });
+  await summary.getByText("0 of 4 optional tools found.").waitFor();
+  await summary.getByText(/bcftools/).waitFor();
   assert.deepEqual(calls, ["/api/next/settings", "/api/network-settings", "/api/next/tools"]);
+  const diagnostics = page.getByText("Diagnostics", { exact: true });
+  const toolTable = page.getByRole("table", { name: "Mandatory and optional tools" });
+  assert.equal(await toolTable.isVisible(), false);
+  await diagnostics.click();
+  await toolTable.getByText("1.21", { exact: true }).click();
+  await toolTable.getByText("~/bin/samtools", { exact: true }).waitFor();
+  const blocked = toolTable.getByRole("row", { name: /^bcftools/ });
+  await blocked.getByText("Details", { exact: true }).click();
+  await blocked.getByText("Could not load the shared library.").waitFor();
+  await diagnostics.click();
+  await toolTable.waitFor({ state: "hidden" });
   await page.emulateMedia({ colorScheme: "dark" });
   await page.screenshot({ path: `${output}/setup-dark.png` });
   await page.getByRole("link", { name: "Tools on this computer" }).click();
