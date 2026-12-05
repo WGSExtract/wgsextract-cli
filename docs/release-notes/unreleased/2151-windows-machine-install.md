@@ -5,4 +5,5 @@
   `%ProgramFiles%\WGSExtract`, its tools and a shared reference library in
   `%ProgramData%\WGSExtract`, with `wgsextract` on every user's PATH. Each
   user keeps their own settings and run records; the default per-user install
-  is unchanged ([#2151, machine-wide Windows install](https://github.com/WGSExtract/wgsextract-cli/pull/2151)).
+  is unchanged. `uninstall_windows.bat --scope machine` removes it again,
+  keeping the shared reference library unless asked ([#2151, machine-wide Windows install](https://github.com/WGSExtract/wgsextract-cli/pull/2151)).

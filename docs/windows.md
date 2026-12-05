@@ -88,9 +88,15 @@ update them by running the installer again as an administrator. Add
 `--enable-long-paths` to also turn on Windows long paths (`LongPathsEnabled`)
 for programs that support them; the install itself keeps its paths short.
 
-`uninstall_windows.bat` does not yet remove a machine-wide install: delete
-`%ProgramFiles%\WGSExtract\CLI`, `%ProgramFiles%\WGSExtract\pixi` and
-`%ProgramData%\WGSExtract\pixi`, and take `...\CLI\bin` off the system PATH.
+To remove it, run `uninstall_windows.bat --scope machine` from an
+administrator's PowerShell (from `%ProgramFiles%\WGSExtract\CLI`,
+`--scope machine` is chosen for you). It stops programs running from the
+install, then removes the program folder, WGS Extract's Pixi, its environments
+and cache, `jartools\` and the PATH entry. It keeps the computer's
+`config.toml` unless you add `--remove-config`, and the shared reference
+library unless you add `--remove-shared-data`. Each user's own settings, My
+Genomes and run records stay, and so does the long paths setting, which other
+programs may rely on. `--dry-run` lists what it would remove and keep.
 
 Without `--scope machine` (or with `--scope user`) the installer works as
 described above, for your user only, and needs no administrator.

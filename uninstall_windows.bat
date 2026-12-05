@@ -18,6 +18,8 @@ set "REMOVE_PIXI=0"
 set "REMOVE_MSYS2=0"
 set "REQUESTED_PREREQ_REMOVAL=0"
 set "WGSE_MSYS2_ROOT="
+set "WGSE_SCOPE="
+set "REMOVE_SHARED_DATA=0"
 
 :parse_args
 set "ARG=%~1"
@@ -42,6 +44,17 @@ if /I "!ARG!"=="-y" (
 if /I "!ARG!"=="--dry-run" (
     endlocal
     set "DRY_RUN=1"
+    shift
+    goto parse_args
+)
+if /I "!ARG!"=="--scope" (
+    endlocal
+    shift
+    goto scope_value
+)
+if /I "!ARG!"=="--remove-shared-data" (
+    endlocal
+    set "REMOVE_SHARED_DATA=1"
     shift
     goto parse_args
 )
@@ -108,8 +121,23 @@ endlocal
 shift
 goto parse_args
 
+:scope_value
+set "WGSE_SCOPE=%~1"
+if /I "%WGSE_SCOPE%"=="user" goto scope_ok
+if /I "%WGSE_SCOPE%"=="machine" goto scope_ok
+echo ERROR: --scope takes user or machine.
+exit /b 2
+:scope_ok
+shift
+goto parse_args
+
 :args_done
 setlocal EnableDelayedExpansion
+rem Run from a machine-wide install's own folder, it removes that install.
+if not defined WGSE_SCOPE if exist "!SCRIPT_DIR!install.toml" (
+    findstr /l /c:"scope = \"machine\"" "!SCRIPT_DIR!install.toml" >nul && set "WGSE_SCOPE=machine"
+)
+if /I "!WGSE_SCOPE!"=="machine" goto machine_uninstall
 if not defined WGSE_MSYS2_ROOT set "WGSE_MSYS2_ROOT=!MSYS2_ROOT!"
 if not defined WGSE_MSYS2_ROOT set "WGSE_MSYS2_ROOT=C:\msys64"
 rem Pixi's own PIXI_HOME setting, where install_windows.bat installs it, else ~\.pixi.
@@ -219,6 +247,63 @@ echo.
 echo Uninstall complete.
 exit /b 0
 
+:machine_uninstall
+set "WGSE_PROGRAM_FILES=%ProgramW6432%"
+if not defined WGSE_PROGRAM_FILES set "WGSE_PROGRAM_FILES=%ProgramFiles%"
+if not defined ProgramData (
+    echo ERROR: ProgramData is not set.
+    exit /b 1
+)
+set "WGSE_MACHINE_CLI=!WGSE_PROGRAM_FILES!\WGSExtract\CLI"
+set "WGSE_MACHINE_DATA=!ProgramData!\WGSExtract"
+set "WGSE_MACHINE_SCRIPT=!WGSE_MACHINE_CLI!\scripts\windows_machine_install.ps1"
+if not exist "!WGSE_MACHINE_SCRIPT!" set "WGSE_MACHINE_SCRIPT=!SCRIPT_DIR!scripts\windows_machine_install.ps1"
+set "WGSE_MACHINE_ARGS="
+if "%REMOVE_CONFIG%"=="1" set "WGSE_MACHINE_ARGS=-RemoveConfig"
+if "%REMOVE_SHARED_DATA%"=="1" set "WGSE_MACHINE_ARGS=!WGSE_MACHINE_ARGS! -RemoveSharedData"
+
+echo --- WGS Extract CLI: Windows uninstaller ---
+echo Install for:       every user of this computer
+echo Program folder:    !WGSE_MACHINE_CLI!
+echo Pixi:              !WGSE_PROGRAM_FILES!\WGSExtract\pixi
+echo Pixi envs, cache:  !WGSE_MACHINE_DATA!\pixi
+echo Jar tools:         !WGSE_MACHINE_DATA!\jartools
+if "%REMOVE_CONFIG%"=="1" (
+    echo Machine config:    !WGSE_MACHINE_DATA!\config.toml ^(removed^)
+) else (
+    echo Machine config:    !WGSE_MACHINE_DATA!\config.toml ^(kept^)
+)
+if "%REMOVE_SHARED_DATA%"=="1" (
+    echo Shared references: !WGSE_MACHINE_DATA!\reference, \genomes ^(removed^)
+) else (
+    echo Shared references: !WGSE_MACHINE_DATA!\reference, \genomes ^(kept^)
+)
+echo.
+echo Each user's own settings, My Genomes and run records are left in place.
+echo.
+if "%DRY_RUN%"=="1" (
+    echo Dry run only; no changes were made.
+    exit /b 0
+)
+if "%ASSUME_YES%"=="0" (
+    set /p "CONFIRM=Continue? [y/N] "
+    if /I not "!CONFIRM!"=="y" (
+        echo Uninstall cancelled.
+        exit /b 0
+    )
+)
+rem One block, read whole before it runs: run from the program folder, this
+rem file is gone once the uninstall has removed that folder. The folder can't
+rem be removed while it is this window's current folder either.
+(
+    cd /d "%SystemRoot%"
+    powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -File "!WGSE_MACHINE_SCRIPT!" -Action Uninstall -InstallDir "!WGSE_MACHINE_CLI!" -DataRoot "!WGSE_MACHINE_DATA!" !WGSE_MACHINE_ARGS!
+    if errorlevel 1 exit /b 1
+    echo.
+    echo Uninstall complete. Open a new terminal: wgsextract is no longer on PATH.
+    exit /b 0
+)
+
 :clear_legacy_runtime_config
 rem Settings of the old WSL/MSYS2 tool runtimes, which earlier installers wrote.
 if not defined TARGET_CONFIG exit /b 0
@@ -293,6 +378,10 @@ echo   --keep-pixi-cache     Leave the local Windows Pixi cache in place.
 echo   --remove-prerequisites Remove the Pixi install used by the Windows installer.
 echo   --remove-pixi         Remove Pixi installed by this script; keep shared directories and PATH entries.
 echo   --remove-msys2        Legacy: remove the MSYS2 that earlier installers set up.
+echo   --scope user^|machine  machine: remove the install for every user (install_windows.bat
+echo                         --scope machine), from an administrator's PowerShell. Chosen
+echo                         automatically when run from that install's folder.
+echo   --remove-shared-data  With --scope machine: also delete the shared reference library.
 echo   --msys2-root PATH     MSYS2 root for --remove-msys2. Defaults to %%MSYS2_ROOT%% or C:\msys64.
 echo   --dry-run             Print resolved paths and exit without changing anything.
 echo   --help                Show this help.

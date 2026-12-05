@@ -1,6 +1,7 @@
 """install_windows.bat --scope machine: the machine-wide layout it plans, and
 that its elevated step changes nothing without an administrator."""
 
+import json
 import os
 import shutil
 import subprocess
@@ -82,7 +83,7 @@ def test_scope_takes_user_or_machine(args):
 
 @windows_only
 @pytest.mark.skipif(not POWERSHELL, reason="PowerShell is unavailable")
-@pytest.mark.parametrize("action", ["Prepare", "Finalize"])
+@pytest.mark.parametrize("action", ["Prepare", "Finalize", "Uninstall"])
 def test_machine_steps_need_an_administrator(tmp_path, action):
     if _is_admin():
         pytest.skip("runs only as a standard user")
@@ -117,3 +118,138 @@ def test_machine_steps_need_an_administrator(tmp_path, action):
 def test_machine_install_record_is_never_tracked():
     ignored = (ROOT / ".gitignore").read_text(encoding="utf-8").splitlines()
     assert "/install.toml" in ignored
+
+
+def _fake_machine_install(tmp_path: Path, data_root: Path | None = None):
+    vendor = tmp_path / "PF" / "WGSExtract"
+    install = vendor / "CLI"
+    data = tmp_path / "PD" / "WGSExtract"
+    pixi = vendor / "pixi" / "bin" / "pixi.exe"
+    for path in (
+        install / "src" / "wgsextract_cli" / "cli.py",
+        install / "bin" / "wgsextract.cmd",
+        pixi,
+        data / "pixi" / "envs" / "default" / "python.exe",
+        data / "pixi" / "cache" / "pkgs" / "a.conda",
+        data / "jartools" / "tool.jar",
+        data / "config.toml",
+        data / "reference" / "hg38.fa",
+    ):
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text("x", encoding="utf-8")
+    (data / "genomes").mkdir()
+    record_root = data_root or data
+    (install / "install.toml").write_text(
+        f'scope = "machine"\ndata_root = {json.dumps(str(record_root))}\n'
+        f"pixi = {json.dumps(str(pixi))}\n",
+        encoding="utf-8",
+    )
+    return vendor, install, data
+
+
+def _uninstall(install: Path, data: Path, *flags: str):
+    # Dot-sourced, the script only defines its functions; the system PATH and
+    # running programs are left alone here.
+    command = (
+        f". '{MACHINE_SCRIPT}' -Action Uninstall -InstallDir '{install}' -DataRoot '{data}' {' '.join(flags)}; "
+        'function Remove-MachinePath([string]$Directory) { Write-Host "PATH-REMOVED $Directory" }; '
+        "function Stop-InstalledProcesses([string[]]$Roots) { }; "
+        "try { Uninstall-Machine } catch { [Console]::Error.WriteLine($_.Exception.Message); exit 1 }"
+    )
+    return subprocess.run(
+        [
+            str(POWERSHELL),
+            "-NoProfile",
+            "-NonInteractive",
+            "-ExecutionPolicy",
+            "Bypass",
+            "-Command",
+            command,
+        ],
+        capture_output=True,
+        text=True,
+        check=False,
+        timeout=120,
+    )
+
+
+@windows_only
+@pytest.mark.skipif(not POWERSHELL, reason="PowerShell is unavailable")
+def test_machine_uninstall_removes_programs_and_keeps_shared_data(tmp_path):
+    vendor, install, data = _fake_machine_install(tmp_path)
+    (vendor / "WGSExtract.exe").write_text("the desktop app", encoding="utf-8")
+    result = _uninstall(install, data)
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert f"PATH-REMOVED {install / 'bin'}" in result.stdout
+    assert not install.exists() and not (vendor / "pixi").exists()
+    assert not (data / "pixi").exists() and not (data / "jartools").exists()
+    assert not (data / "genomes").exists()
+    assert (data / "config.toml").is_file()
+    assert (data / "reference" / "hg38.fa").is_file()
+    # The desktop app, installed for every user, shares the vendor folder.
+    assert (vendor / "WGSExtract.exe").is_file()
+
+
+@windows_only
+@pytest.mark.skipif(not POWERSHELL, reason="PowerShell is unavailable")
+def test_machine_uninstall_can_remove_config_and_shared_data(tmp_path):
+    vendor, install, data = _fake_machine_install(tmp_path)
+    result = _uninstall(install, data, "-RemoveConfig", "-RemoveSharedData")
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert not data.exists() and not vendor.exists()
+
+
+@windows_only
+@pytest.mark.skipif(not POWERSHELL, reason="PowerShell is unavailable")
+def test_machine_uninstall_refuses_a_data_folder_it_did_not_make(tmp_path):
+    other = tmp_path / "PD" / "Other"
+    _, install, data = _fake_machine_install(tmp_path, data_root=other)
+    other.mkdir(parents=True)
+    (other / "pixi").mkdir()
+    result = _uninstall(install, data)
+    assert result.returncode == 1
+    assert "not a WGSExtract folder" in result.stderr
+    assert (other / "pixi").exists() and install.exists()
+
+
+@windows_only
+@pytest.mark.skipif(not POWERSHELL, reason="PowerShell is unavailable")
+def test_machine_uninstall_needs_an_install_record(tmp_path):
+    _, install, data = _fake_machine_install(tmp_path)
+    (install / "install.toml").unlink()
+    result = _uninstall(install, data)
+    assert result.returncode == 1
+    assert "No machine-wide install was found" in result.stderr
+    assert (data / "pixi").exists()
+
+
+@windows_only
+def test_machine_uninstall_dry_run_lists_what_it_removes_and_keeps(tmp_path):
+    result = subprocess.run(
+        [
+            "cmd.exe",
+            "/d",
+            "/c",
+            str(ROOT / "uninstall_windows.bat"),
+            "--scope",
+            "machine",
+            "--dry-run",
+        ],
+        cwd=ROOT,
+        env={
+            **os.environ,
+            "ProgramW6432": str(tmp_path / "PF"),
+            "ProgramData": str(tmp_path / "PD"),
+        },
+        capture_output=True,
+        text=True,
+        check=False,
+        timeout=60,
+    )
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert (
+        f"Program folder:    {tmp_path / 'PF' / 'WGSExtract' / 'CLI'}" in result.stdout
+    )
+    assert "config.toml (kept)" in result.stdout
+    assert r"\genomes (kept)" in result.stdout
+    assert not (tmp_path / "PF").exists()

@@ -6,6 +6,11 @@
 # Finalize: writes the install record the CLI reads (install.toml), the
 #   machine's default config.toml, the wgsextract launcher, and puts the
 #   launcher's folder on the machine PATH; optionally enables long paths.
+# Uninstall: removes what Prepare and Finalize installed (uninstall_windows.bat
+#   --scope machine): the program folder, WGS Extract's Pixi, its environments
+#   and cache, jartools and the PATH entry. The shared reference library and
+#   the machine's config.toml stay unless asked for, and the long paths setting
+#   always stays: other programs may rely on it.
 #
 # Programs (the program folder, Pixi, its environments and cache, jartools)
 # are writable by administrators only: a folder of programs that other users
@@ -15,13 +20,15 @@
 [CmdletBinding()]
 param(
     [Parameter(Mandatory)]
-    [ValidateSet('Prepare', 'Finalize')]
+    [ValidateSet('Prepare', 'Finalize', 'Uninstall')]
     [string]$Action,
     [Parameter(Mandatory)][string]$InstallDir,
     [Parameter(Mandatory)][string]$DataRoot,
     [string]$Source,
     [string]$PixiExe,
-    [switch]$EnableLongPaths
+    [switch]$EnableLongPaths,
+    [switch]$RemoveConfig,
+    [switch]$RemoveSharedData
 )
 
 $ErrorActionPreference = 'Stop'
@@ -34,7 +41,7 @@ $UsersSid = 'S-1-5-32-545'
 function Assert-Administrator {
     $principal = [Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent()
     if (-not $principal.IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)) {
-        throw 'A machine-wide install needs an administrator: run install_windows.bat --scope machine from PowerShell opened with "Run as administrator", or install for yourself only without --scope machine.'
+        throw 'A machine-wide install needs an administrator: run install_windows.bat (or uninstall_windows.bat) --scope machine from PowerShell opened with "Run as administrator", or install for yourself only without --scope machine.'
     }
 }
 
@@ -166,12 +173,114 @@ function Write-InstallRecord {
     Write-Utf8File (Join-Path $InstallDir 'install.toml') $text
 }
 
+function Read-InstallRecord {
+    $record = Join-Path $InstallDir 'install.toml'
+    if (-not (Test-Path -LiteralPath $record -PathType Leaf)) {
+        throw "No machine-wide install was found in $InstallDir (it has no install.toml)."
+    }
+    $text = Get-Content -LiteralPath $record -Raw
+    if ($text -notmatch '(?m)^scope\s*=\s*"machine"\s*$') { throw "$record does not record a machine-wide install." }
+    $values = @{}
+    foreach ($key in 'data_root', 'pixi') {
+        $match = [regex]::Match($text, '(?m)^' + $key + '\s*=\s*"((?:[^"\\]|\\.)*)"')
+        if ($match.Success) { $values[$key] = $match.Groups[1].Value -replace '\\(["\\])', '$1' }
+    }
+    return $values
+}
+
+# Removal goes through windows_install_layout.ps1, which refuses protected
+# folders (a drive, Windows, Program Files, ProgramData, a user's profile) and
+# never follows a junction or symbolic link out of the folder it removes.
+function Remove-Tree([string]$Path) {
+    if (-not (Test-Path -LiteralPath $Path)) { return }
+    & (Join-Path $PSScriptRoot 'windows_install_layout.ps1') -Action RemoveTree -Root $env:SystemRoot -Path $Path
+}
+
+function Remove-EmptyFolder([string]$Path) {
+    if ((Test-Path -LiteralPath $Path -PathType Container) -and -not (Get-ChildItem -LiteralPath $Path -Force | Select-Object -First 1)) {
+        Remove-Item -LiteralPath $Path -Force
+        Write-Host "Removing: $Path"
+    }
+}
+
+function Remove-MachinePath([string]$Directory) {
+    $key = [Microsoft.Win32.Registry]::LocalMachine.OpenSubKey('SYSTEM\CurrentControlSet\Control\Session Manager\Environment', $true)
+    try {
+        $current = [string]$key.GetValue('Path', '', [Microsoft.Win32.RegistryValueOptions]::DoNotExpandEnvironmentNames)
+        $kept = @($current -split ';' | Where-Object {
+            $_ -and [Environment]::ExpandEnvironmentVariables($_).Trim().TrimEnd('\') -ine $Directory.TrimEnd('\')
+        })
+        $value = $kept -join ';'
+        if ($value -eq $current.TrimEnd(';')) { return }
+        $key.SetValue('Path', $value, [Microsoft.Win32.RegistryValueKind]::ExpandString)
+        Write-Host "Removed $Directory from the PATH of every user."
+    } finally {
+        $key.Dispose()
+    }
+    [Environment]::SetEnvironmentVariable('WGSE_PATH_REFRESH', $null, 'Machine')
+}
+
+# Programs started from the install (a wgsextract run, its tools) hold their
+# files open, so they are stopped first.
+function Stop-InstalledProcesses([string[]]$Roots) {
+    $prefixes = @($Roots | Where-Object { $_ } | ForEach-Object { [IO.Path]::GetFullPath($_).TrimEnd('\') + '\' })
+    Get-Process | Where-Object {
+        $path = $_.Path
+        $path -and ($prefixes | Where-Object { $path.StartsWith($_, [StringComparison]::OrdinalIgnoreCase) })
+    } | ForEach-Object {
+        Write-Host "Stopping $($_.Path)"
+        Stop-Process -Id $_.Id -Force
+        $_.WaitForExit(10000) | Out-Null
+    }
+}
+
+function Uninstall-Machine {
+    $record = Read-InstallRecord
+    $data = if ($record['data_root']) { $record['data_root'] } else { $DataRoot }
+    # The installer always names it WGSExtract; anything else is not one of its folders to clear.
+    if (-not [IO.Path]::IsPathRooted($data) -or (Split-Path -Leaf $data) -ine 'WGSExtract') {
+        throw "Refusing to clear $data, the data folder named in $InstallDir\install.toml: it is not a WGSExtract folder."
+    }
+    $pixiDir = $null
+    if ($record['pixi']) {
+        # ...\WGSExtract\pixi\bin\pixi.exe: WGS Extract's own Pixi, beside the program folder.
+        $candidate = Split-Path -Parent (Split-Path -Parent $record['pixi'])
+        if ((Split-Path -Leaf $candidate) -ieq 'pixi' -and (Test-SamePath (Split-Path -Parent $candidate) (Split-Path -Parent $InstallDir))) {
+            $pixiDir = $candidate
+        }
+    }
+    Stop-InstalledProcesses @($InstallDir, (Join-Path $data 'pixi'), $pixiDir)
+    Remove-MachinePath (Join-Path $InstallDir 'bin')
+    Remove-Tree (Join-Path $data 'pixi')
+    Remove-Tree (Join-Path $data 'jartools')
+    if ($pixiDir) { Remove-Tree $pixiDir }
+    $config = Join-Path $data 'config.toml'
+    if ($RemoveConfig -and (Test-Path -LiteralPath $config -PathType Leaf)) {
+        Remove-Item -LiteralPath $config -Force
+        Write-Host "Removing: $config"
+    }
+    foreach ($folder in 'reference', 'genomes') {
+        $shared = Join-Path $data $folder
+        if ($RemoveSharedData) { Remove-Tree $shared } else { Remove-EmptyFolder $shared }
+    }
+    foreach ($kept in @(Get-ChildItem -LiteralPath $data -Force -ErrorAction SilentlyContinue)) {
+        Write-Host "Keeping: $($kept.FullName)"
+    }
+    Remove-EmptyFolder $data
+    Remove-Tree $InstallDir
+    # The vendor folder may also hold the desktop app installed for every user.
+    Remove-EmptyFolder (Split-Path -Parent $InstallDir)
+}
+
 function Enable-LongPaths {
     $key = 'HKLM:\SYSTEM\CurrentControlSet\Control\FileSystem'
     if ((Get-ItemProperty -LiteralPath $key -Name LongPathsEnabled -ErrorAction SilentlyContinue).LongPathsEnabled -eq 1) { return }
     Set-ItemProperty -LiteralPath $key -Name LongPathsEnabled -Value 1 -Type DWord
     Write-Host 'Enabled Windows long paths (LongPathsEnabled = 1) for programs that support them.'
 }
+
+# Dot-sourced (by its tests), it only defines its functions.
+if ($MyInvocation.InvocationName -eq '.') { return }
 
 try {
     Assert-Administrator
@@ -196,6 +305,9 @@ try {
                 Write-Host "Added $bin to the PATH of every user; open a new terminal to use wgsextract."
             }
             if ($EnableLongPaths) { Enable-LongPaths }
+        }
+        'Uninstall' {
+            Uninstall-Machine
         }
     }
 } catch {
