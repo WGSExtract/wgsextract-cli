@@ -372,6 +372,30 @@ test("Tauri NSIS install removes an app up to 0.8.6 left in another folder, unde
   assert.match(preInstall, /DeleteRegKey SHCTX "Software\\guiforcli\\\$\{PRODUCTNAME\}"/);
 });
 
+test("Tauri NSIS installs for every user or for one, and an install for every user replaces one for this user", async () => {
+  const config = JSON.parse(await readFile(new URL("../web/packagers/tauri/tauri.conf.json", import.meta.url), "utf8"));
+  const hooks = await readFile(new URL("../web/packagers/tauri/nsis-hooks.nsh", import.meta.url), "utf8");
+  const preInstall = hooks.slice(hooks.indexOf("!macro NSIS_HOOK_PREINSTALL"), hooks.indexOf("!macro NSIS_HOOK_POSTINSTALL"));
+  const migration = preInstall.slice(preInstall.indexOf('${If} $MultiUser.InstallMode == "AllUsers"'));
+
+  assert.equal(config.bundle.windows.nsis.installMode, "both");
+  assert.match(migration, /ReadRegStr \$R8 HKCU "\$\{MANUPRODUCTKEY\}" ""/);
+  // As an update: the per-user copy's tools and the user's data stay for the app to keep using.
+  assert.match(migration, /ExecWait '"\$R8\\uninstall\.exe" \/S \/UPDATE _\?=\$R8'/);
+  assert.match(migration, /DeleteRegKey HKCU "\$\{UNINSTKEY\}"/);
+  assert.match(migration, /SetShellVarContext current[\s\S]*Delete "\$SMPROGRAMS\\\$\{PRODUCTNAME\}\.lnk"[\s\S]*SetShellVarContext all/);
+});
+
+test("Tauri NSIS asks before turning on long paths, only on a new install for every user", async () => {
+  const hooks = await readFile(new URL("../web/packagers/tauri/nsis-hooks.nsh", import.meta.url), "utf8");
+  const postInstall = hooks.slice(hooks.indexOf("!macro NSIS_HOOK_POSTINSTALL"), hooks.indexOf("!macro NSIS_HOOK_PREUNINSTALL"));
+
+  assert.match(postInstall, /\$\{If\} \$UpdateMode <> 1\s+\$\{AndIf\} \$MultiUser\.InstallMode == "AllUsers"/);
+  // A silent install never changes the computer's settings.
+  assert.match(postInstall, /MessageBox MB_ICONQUESTION\|MB_YESNO "Turn on Windows long paths\?[^`]*\/SD IDNO IDYES/);
+  assert.match(postInstall, /WriteRegDWORD HKLM "SYSTEM\\CurrentControlSet\\Control\\FileSystem" "LongPathsEnabled" 1/);
+});
+
 test("Tauri NSIS uninstall always removes the install dir and per-user productName leftover", async () => {
   const hooks = await readFile(new URL("../web/packagers/tauri/nsis-hooks.nsh", import.meta.url), "utf8");
 

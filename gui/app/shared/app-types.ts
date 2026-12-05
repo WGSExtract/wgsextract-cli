@@ -82,7 +82,13 @@ export interface UpdateState {
     percent: number | null;
     errorDetail: string;
     body: string;
+    /** What installing an update over this copy takes (app_update/install_rights.rs). */
+    rights: UpdateRights;
 }
+
+/** allowed: the user can install it; needsElevation: Windows asks an administrator to allow it; needsAdministrator: only
+ * an administrator can install it, as the app is installed for every user. */
+export type UpdateRights = "allowed" | "needsElevation" | "needsAdministrator";
 
 export interface DataSourcePayload {
     values?: ValueMap;

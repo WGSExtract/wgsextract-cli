@@ -84,6 +84,7 @@ function renderUpdateProgress() {
 function renderUpdateAction() {
     switch (state.update.status) {
         case "available":
+            if (state.update.rights === "needsAdministrator") return "";
             return `<button type="button" class="update-primary-action" data-update-download>${escapeHTML(desktopText("update.download"))}</button>`;
         case "error":
             if (state.update.failure === "check") {
@@ -169,9 +170,13 @@ function updateMessage() {
     const update = state.update;
     switch (update.status) {
         case "checking": return desktopText("update.checkingMessage");
-        case "available": return desktopText("update.availableMessage", { version: update.availableVersion });
+        case "available":
+            if (update.rights === "needsAdministrator") {
+                return desktopText("update.needsAdministrator", { version: update.availableVersion });
+            }
+            return withElevationNote(desktopText("update.availableMessage", { version: update.availableVersion }));
         case "downloading": return desktopText("update.downloadingMessage");
-        case "downloaded": return desktopText("update.downloadedMessage");
+        case "downloaded": return withElevationNote(desktopText("update.downloadedMessage"));
         case "installing": return desktopText("update.installingMessage");
         case "error": {
             if (!update.errorDetail) return "";
@@ -181,6 +186,10 @@ function updateMessage() {
         }
         default: return "";
     }
+}
+
+function withElevationNote(message: string) {
+    return state.update.rights === "needsElevation" ? `${message} ${desktopText("update.needsElevation")}` : message;
 }
 
 function normalizedPercent(value: unknown) {
