@@ -328,8 +328,12 @@ def _current_cached_metrics(
         if save_upgrades:
             _save_cache(json_cache, data)
 
-    if not unaligned and data.get("avg_read_len") and "alignment_health" not in data:
-        # A cache from before these checks existed.
+    if (
+        not unaligned
+        and data.get("avg_read_len")
+        and "map_quality" not in data.get("alignment_health", {})
+    ):
+        # A cache from before these checks (or the quality ones) existed.
         cram_ref = (
             resolved_ref if resolved_ref and Path(resolved_ref).is_file() else None
         )

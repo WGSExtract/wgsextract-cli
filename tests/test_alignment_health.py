@@ -51,9 +51,7 @@ def test_unindexed_input_gets_no_verdict(tmp_path, monkeypatch):
     monkeypatch.setattr(health_module, "alt_unaware", lambda *_a: None)
     bam = tmp_path / "x.bam"
     bam.write_bytes(b"")
-    assert alignment_health(bam) == dict.fromkeys(
-        ("duplicates_marked", "duplicate_pct", "quality_levels", "alt_aware")
-    )
+    assert alignment_health(bam) == dict.fromkeys(health_module.HEALTH_KEYS)
 
 
 def test_info_shows_how_the_alignment_was_made():
@@ -74,3 +72,20 @@ def test_info_shows_how_the_alignment_was_made():
                               "quality_levels": 4, "alt_aware": True}}
     )  # fmt: skip
     assert "Yes (3.3% of reads" in marked and "4 (binned)" in marked
+
+
+@needs_htslib
+def test_map_and_base_quality_are_sampled(tmp_path):
+    # Every read is MAPQ 60 with qualities I (40), # (2), 5 (20) and ? (30).
+    health = alignment_health(_bam(tmp_path, 2500))
+    assert health["map_quality"] == [60.0, 0.0]
+    assert health["base_quality"] == [50.0, 75.0]
+
+
+def test_info_shows_map_and_base_quality_as_v5_did():
+    text = render_info(
+        {"alignment_health": {"map_quality": [13.4, 19.2],
+                              "base_quality": [92.3, 99.6]}}
+    )  # fmt: skip
+    assert "Map Quality                 Q13 ± 19" in text
+    assert "Base Quality                92% >=Q30; 100% >=Q20" in text
