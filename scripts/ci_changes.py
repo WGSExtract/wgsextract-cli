@@ -65,7 +65,7 @@ INSTALL_FILES = {
     "src/wgsextract_cli/__main__.py",
     "gui/tools/tasks.py",
     ".github/workflows/install_lab.yml",
-    ".github/workflows/gui-build.yml",
+    ".github/workflows/gui-rust.yml",
 }
 
 

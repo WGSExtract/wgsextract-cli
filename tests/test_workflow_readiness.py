@@ -7,6 +7,7 @@ from fnmatch import fnmatchcase
 from pathlib import Path
 
 import pytest
+import yaml
 
 from scripts import validate_github_actions as policy
 from tests.test_github_actions_policy import (
@@ -79,10 +80,17 @@ def workflow_concurrency(workflow: Path) -> dict[str, str]:
 
 
 def draft_concurrency_group(workflow: Path, *, draft: bool, action: str) -> str:
-    """Render the draft-dependent expression; keep identical PR context opaque."""
+    """Render the draft-dependent group for a fixed PR and run."""
     return render_concurrency_group(
         workflow_concurrency(workflow)["group"],
-        {"github.event.pull_request.draft": draft, "github.event.action": action},
+        {
+            "inputs.build-installers": False,
+            "github.event_name": "pull_request",
+            "github.event.pull_request.number": "1",
+            "github.event.pull_request.draft": draft,
+            "github.event.action": action,
+            "github.run_id": "2",
+        },
     )
 
 
@@ -105,6 +113,15 @@ def render_concurrency_group(
         def value(node: ast.AST) -> object:
             if isinstance(node, ast.Constant):
                 return node.value
+            if (
+                isinstance(node, ast.Call)
+                and isinstance(node.func, ast.Name)
+                and node.func.id == "format"
+                and not node.keywords
+            ):
+                template = value(node.args[0])
+                assert isinstance(template, str)
+                return template.format(*(value(arg) for arg in node.args[1:]))
             if (
                 isinstance(node, ast.Call)
                 and isinstance(node.func, ast.Name)
@@ -204,7 +221,7 @@ def test_1488_noop_pr_runs_do_not_queue_behind_failure_observers() -> None:
 
 
 def test_1237_gui_upload_requires_the_build_matrix_signed_updater_targets() -> None:
-    build = (WORKFLOWS / "gui-build.yml").read_text(encoding="utf-8")
+    build = (WORKFLOWS / "gui-rust.yml").read_text(encoding="utf-8")
     distribution = (WORKFLOWS / "gui-distribution.yml").read_text(encoding="utf-8")
     validation, upload = distribution.split("\n  assets:\n", 1)[1].split(
         "\n  publish:\n", 1
@@ -224,6 +241,74 @@ def test_1237_gui_upload_requires_the_build_matrix_signed_updater_targets() -> N
     assert "continue-on-error" not in validation
     assert "gh release upload" in upload and "gh release upload" not in validation
     assert "Only Release preflight may supply assets for a draft." in upload
+
+
+@pytest.mark.parametrize(
+    ("event", "draft", "called", "selected"),
+    [
+        ("pull_request", False, False, {"rust"}),
+        ("pull_request", True, False, set()),
+        ("workflow_dispatch", False, False, {"rust"}),
+        ("workflow_dispatch", False, True, {"tauri"}),
+    ],
+)
+def test_1929_gui_rust_and_installer_entry_points_remain_disjoint(
+    event: str, draft: bool, called: bool, selected: set[str]
+) -> None:
+    workflow = WORKFLOWS / "gui-rust.yml"
+    source = yaml.load(workflow.read_text(encoding="utf-8"), Loader=yaml.BaseLoader)
+    installers = (
+        called
+        and source["on"]["workflow_call"]["inputs"]["build-installers"]["default"]
+        == "true"
+    )
+    context = {
+        "inputs.build-installers": installers,
+        "github.event_name": event,
+        "github.event.pull_request.draft": draft,
+    }
+    assert {
+        name
+        for name, job in source["jobs"].items()
+        if "if" not in job
+        or matches_workflow_condition(
+            job["if"].removeprefix("${{").removesuffix("}}"), context
+        )
+    } == selected
+
+
+def test_1929_weekly_crons_only_publish_their_own_measurement() -> None:
+    workflow = WORKFLOWS / "ci_weekly_reports.yml"
+    source = yaml.load(workflow.read_text(encoding="utf-8"), Loader=yaml.BaseLoader)
+    publishers_by_schedule = {}
+    for schedule in source["on"]["schedule"]:
+        cron = schedule["cron"]
+        jobs = source["jobs"]
+        active = {
+            name
+            for name, job in jobs.items()
+            if job.get("if")
+            and matches_workflow_condition(job["if"], {"github.event.schedule": cron})
+        }
+        publishers_by_schedule[cron] = {
+            job["name"] for job in jobs.values() if job.get("needs") in active
+        }
+    assert publishers_by_schedule == {
+        "31 5 * * 1": {"Publish CI efficiency"},
+        "43 6 * * 1": {"Publish test usefulness"},
+    }
+
+    concurrency = workflow_concurrency(workflow)
+
+    def group(cron: str, run_id: str) -> str:
+        return render_concurrency_group(
+            concurrency["group"],
+            {"github.event.schedule": cron, "github.run_id": run_id},
+        )
+
+    usefulness = group("43 6 * * 1", "1")
+    assert group("43 6 * * 1", "2") == usefulness
+    assert len({usefulness, group("31 5 * * 1", "1"), group("31 5 * * 1", "2")}) == 3
 
 
 @pytest.mark.parametrize(
@@ -524,15 +609,16 @@ def test_1045_queue_smoke_is_required_instead_of_the_pr_windows_suite() -> None:
 )
 def test_1554_superseded_runs_cancel_only_for_the_same_pr(workflow: Path) -> None:
     concurrency = workflow_concurrency(workflow)
-    assert (
-        concurrency["cancel-in-progress"]
-        == "${{ github.event_name == 'pull_request' }}"
-    )
 
     def group(event: str, *, run_id: int, pr: int = 1554) -> str:
+        assert matches_workflow_condition(
+            concurrency["cancel-in-progress"].removeprefix("${{").removesuffix("}}"),
+            {"inputs.build-installers": False, "github.event_name": event},
+        ) == (event == "pull_request")
         rendered = render_concurrency_group(
             concurrency["group"],
             {
+                "inputs.build-installers": False,
                 "github.event_name": event,
                 "github.event.pull_request.number": str(pr),
                 "github.event.pull_request.draft": False,

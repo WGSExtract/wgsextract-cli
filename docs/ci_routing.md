@@ -101,7 +101,17 @@ CLI Python retains root Ruff/format rules and
 the existing strict CLI mypy gate; GUI Python retains its own compile gate and
 adds fatal-error Ruff checks without imposing unrelated root formatting.
 
-## Weekly test-usefulness review
+## Weekly CI reports
+
+`ci_weekly_reports.yml` routes its Monday UTC schedules separately. At 05:31,
+the CI efficiency report reads CI and PR metadata and posts one comment to
+the development efficiency tracking issue (#764). At 06:43, the test-usefulness
+review measures JUnit evidence and publishes its own issue. Only the publisher
+jobs can write issues, and neither can run if its measurement fails. The
+usefulness schedule retains its non-cancelling `weekly-test-usefulness` group;
+efficiency runs are independent.
+
+### Test-usefulness review
 
 The Monday workflow reads existing hosted PR, merge-queue and nightly JUnit
 artifacts from the previous completed UTC week. It does not rerun or edit
@@ -883,6 +893,13 @@ weekly or nightly run of those separate release-only suites. GUI CI and GUI deve
 run on matching PRs and their existing schedule, not on pushes. See
 [Releasing](releasing.md) for the release checklist.
 
+`gui-rust.yml` runs the Tauri Rust checks on the existing Rust PR paths or by
+manual dispatch. It also contains the callable installer matrix for GUI
+distribution and Install Lab. Direct runs never build installers, and calls
+never run the Rust check matrix. Keeping `gui-ci.yml` separate preserves its
+broader PR paths, nightly schedule, lost-runner reporting, and independent
+PR cancellation group. No GUI job is part of the `required` area verdict.
+
 Markdown-only main pushes therefore start the secret scan and conflict watch,
 plus Pages for site sources. See the [docs fast path](../AGENTS.md#docs-fast-path)
 for the narrower direct-push permission: policy files and generated references
@@ -1319,10 +1336,11 @@ comes from the run's own commit before the tag is checked out.
 The desktop app's workflows and the Copilot setup install its toolchain through
 `.github/actions/setup-gui`: Node and `npm ci`, and on request Rust, Tauri's
 Linux libraries or the CLI's Python dependencies. It holds CI's only Node pin;
-the validator rejects direct `actions/setup-node` steps. `gui-build.yml` can
-build an older ref, so it replaces that ref's `.github/actions` with the run's
-own before using it. `gui-dev-setup.yml` deliberately bypasses it: it tests the
-app's own bootstrap on runners without user tools.
+the validator rejects direct `actions/setup-node` steps. The installer jobs in
+`gui-rust.yml` can build an older ref, so they replace that ref's
+`.github/actions` with the run's own before using it. `gui-dev-setup.yml`
+deliberately bypasses the action: it tests the app's own bootstrap on runners
+without user tools.
 
 CI Ubuntu, CI macOS, CI Windows and CI Linux ARM64 keep their own triggers,
 concurrency groups and workflow names, but run the CLI suite through one
