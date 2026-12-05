@@ -1,4 +1,5 @@
 import argparse
+import contextlib
 import csv
 import io
 import json
@@ -75,6 +76,7 @@ from .render import (
     sampled_mapped_bases,
     sampled_primary_share,
 )
+from .sequencing import is_wes, screen_sequencing
 from .unaligned import UNALIGNED_REFERENCE
 
 COVERAGE_COMMANDS = ("calculate-coverage", "coverage-sample")
@@ -328,8 +330,12 @@ def _current_cached_metrics(
         if save_upgrades:
             _save_cache(json_cache, data)
 
-    if not unaligned and data.get("avg_read_len") and "alignment_health" not in data:
-        # A cache from before these checks existed.
+    if (
+        not unaligned
+        and data.get("avg_read_len")
+        and "map_quality" not in data.get("alignment_health", {})
+    ):
+        # A cache from before these checks (or the quality ones) existed.
         cram_ref = (
             resolved_ref if resolved_ref and Path(resolved_ref).is_file() else None
         )
@@ -398,6 +404,12 @@ _KIND_COMMANDS = {
     "microarray": "info chip",
     "fasta": "ref verify",
 }
+
+
+def _fasta(reference: str | None) -> str | None:
+    """``reference`` when it names a file; a --ref folder with no matching
+    FASTA decodes nothing."""
+    return reference if reference and Path(reference).is_file() else None
 
 
 def _require_alignment(params: InfoLikeParams) -> None:
@@ -500,7 +512,9 @@ def run_info(params: InfoLikeParams, *, as_csv: bool = False) -> None:
     # input says nothing the header's signature doesn't.
     reference_ns = reference_n_lengths(sequence_lengths(header), md5_sig, user_fasta)
     n_lengths = reference_ns.n_lengths
-    by_targets = isinstance(params, CalculateCoverageParams) and params.by is not None
+    by_targets = isinstance(params, CalculateCoverageParams) and (
+        params.by is not None or params.wes
+    )
     # A partial span keeps every coordinate, so its N counts don't matter.
     partial = bool(region) and ":" in str(region)
     if (detailed or bins) and not by_targets and not partial and reference_ns.problem:
@@ -533,26 +547,43 @@ def run_info(params: InfoLikeParams, *, as_csv: bool = False) -> None:
         current_result().add_output(bins_tsv, "coverage_bins")
         return
 
-    if isinstance(params, CalculateCoverageParams) and params.by is not None:
+    if isinstance(params, CalculateCoverageParams) and by_targets:
         from .targets import run_target_coverage
 
+        flag = "--wes" if params.wes else "--by"
         if input_file.lower().endswith(".cram") and (
             not resolved_ref or not Path(resolved_ref).is_file()
         ):
-            raise UsageError("--ref required for --by with CRAM.")
-        by = Path(params.by).expanduser()
-        verify_paths_exist({"--by": str(by)})
-        run_target_coverage(
-            input_file,
-            resolved_ref,
-            sequence_lengths(header),
-            by,
-            outdir_arg or str(absolute_path(input_file).parent),
-            params.min_depth,
-            table_format or "tsv",
-            metadata,
-            region=region,
-        )
+            raise UsageError(f"--ref required for {flag} with CRAM.")
+        target_outdir = outdir_arg or str(absolute_path(input_file).parent)
+        with contextlib.ExitStack() as stack:
+            if params.wes:
+                from wgsextract_cli.core.wes_regions import find_wes_bed, wes_bed
+
+                source = find_wes_bed(
+                    build_from_chr1_length(sequence_lengths(header)), resolved_ref
+                )
+                by = Path(
+                    stack.enter_context(
+                        wes_bed(sequence_lengths(header), target_outdir, resolved_ref)
+                    )
+                )
+            else:
+                assert params.by is not None
+                by = source = Path(params.by).expanduser()
+                verify_paths_exist({"--by": str(by)})
+            run_target_coverage(
+                input_file,
+                resolved_ref,
+                sequence_lengths(header),
+                by,
+                target_outdir,
+                params.min_depth,
+                table_format or "tsv",
+                metadata,
+                region=region,
+                recorded_bed=source,
+            )
         return
 
     if detailed and input_file.lower().endswith(".cram") and not resolved_ref:
@@ -653,6 +684,14 @@ def run_info(params: InfoLikeParams, *, as_csv: bool = False) -> None:
             logging.debug("Cache hit for detailed metrics.")
             if data.get("depth_needs_index"):
                 _warn_depth_needs_index(input_file)
+            # Caches from before the WES screen get it now.
+            if (
+                screen_sequencing(
+                    data, input_file, header, _fasta(resolved_ref), outdir
+                )
+                and cache
+            ):
+                _save_cache(json_cache, data)
             _print_detailed(data, as_csv, (input_file, header))
             if table_format:
                 _export_tables(data, table_stem, table_format, metadata)
@@ -732,7 +771,8 @@ def run_info(params: InfoLikeParams, *, as_csv: bool = False) -> None:
 
     if data.get("avg_read_len", 0) > LONG_READ_MIN_LEN:
         print_warning("LongReadSequenceWarning")
-    if data["metrics"]["ard_mapped"] < 10:
+    screen_sequencing(data, input_file, header, _fasta(resolved_ref), temp_parent)
+    if data["metrics"]["ard_mapped"] < 10 and not is_wes(data):
         print_warning("LowCoverageWarning")
 
     with_bins = isinstance(params, CalculateCoverageParams) and params.with_bins

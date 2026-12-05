@@ -194,6 +194,21 @@ def test_marker_lists_are_read_for_vendors_without_a_column_header(tmp_path, nam
     assert build_template([raw], name, tmp_path / "templates") == (2, None)
 
 
+def test_selfdecode_grch38_export_with_digitless_mt_names_is_read(tmp_path):
+    raw = tmp_path / "selfdecode.txt"
+    raw.write_text(
+        "# Source: SelfDecode\n# Assembly: GRCh38\n"
+        "# rsid\tchromosome\tposition\tgenotype\n"
+        "rs3131972\t1\t817341\tAG\nMTReverseHPR\tMT\t325\tC\n",
+        encoding="utf-8",
+    )
+    root = tmp_path / "templates"
+    assert build_template([raw], "SelfDecode_V1", root) == (2, None)
+    head = (root / "head/SelfDecode_V1.txt").read_text(encoding="utf-8")
+    assert "# Assembly: GRCh38\n" in head
+    assert "# SNPs: {snps}\n# Sex: {sex}\n# Date created: {date}\n" in head
+
+
 def test_y_snp_names_and_marker_lists_without_genotypes_are_read(tmp_path):
     raw = tmp_path / "y.txt"
     raw.write_text("Z57\tY\t2782660\nFGC7837_SK1172\tY\t2793195\n", encoding="utf-8")

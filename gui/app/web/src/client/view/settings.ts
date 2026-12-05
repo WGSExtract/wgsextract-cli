@@ -1,6 +1,8 @@
 import { escapeAttribute, escapeHTML } from "../dom.js";
 import { renderIcon, renderIconTitle } from "../model.js";
 import { state } from "../state.js";
+import { desktopText } from "../desktop-text.js";
+import { canReportSetupProblem } from "../setup-report.js";
 import { setupToolSummary } from "./setup-tool-summary.js";
 import { renderAppUpdateStepStatus } from "./setup-app-update.js";
 import { renderSetupNetworkControls } from "./setup-network.js";
@@ -121,6 +123,9 @@ export function renderSetupStatusSection() {
           <button type="button" class="action-button secondary" data-open-bundle-workspace title="${escapeAttribute(state.labels.openBundleWorkspaceTooltip ?? "")}">${renderIcon("folder", undefined, "📁")}${escapeHTML(state.labels.openBundleWorkspaceTitle ?? "Open App Data Folder")}</button>
         ${hasSteps
           ? `<button type="button" class="action-button primary" data-run-setup ${isRunning || effectiveNetworkMode(state.networkSettings) === "off" ? "disabled" : ""}>${isRunning ? `<span class="mini-spinner" aria-hidden="true"></span>` : renderIcon("play.fill", undefined, "▶")}${escapeHTML(isRunning ? state.labels.setupRunningTitle ?? "Running setup..." : runButtonTitle)}</button>`
+          : ""}
+        ${canReportSetupProblem()
+          ? `<button type="button" class="action-button secondary" data-report-setup-problem title="${escapeAttribute(desktopText("desktop.setupReport.tooltip"))}">${renderIcon("exclamationmark.triangle", undefined, "⚠️")}${escapeHTML(desktopText("desktop.setupReport.title"))}</button>`
           : ""}
         ${isRunning
           ? `<button type="button" class="action-button secondary" data-cancel-setup>${escapeHTML(state.labels.terminalCancelButtonTitle ?? "Cancel")}</button>`

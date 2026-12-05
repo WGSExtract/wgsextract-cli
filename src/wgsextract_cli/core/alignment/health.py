@@ -7,7 +7,9 @@ PCR and optical copies as independent evidence, so they warn about that too.
 """
 
 import logging
+import math
 import subprocess
+from collections.abc import Iterable
 from typing import Any
 
 from wgsextract_cli.core.alignment.alt_mapping import alt_unaware, alt_unaware_message
@@ -23,6 +25,42 @@ MIN_SAMPLE_READS = 2000
 # Long reads (PacBio, ONT) aren't duplicate-marked as a rule.
 LONG_READ_LENGTH = 1000
 QUALITY_SAMPLE = 3000
+HEALTH_KEYS = (
+    "duplicates_marked",
+    "duplicate_pct",
+    "quality_levels",
+    "alt_aware",
+    "map_quality",
+    "base_quality",
+)
+# Mapping quality 255 means "not available" (SAM spec).
+_MAPQ_UNAVAILABLE = 255
+
+
+def _map_quality(values: Iterable[int]) -> list[float] | None:
+    """Mean and standard deviation of the sampled reads' mapping qualities."""
+    known = [v for v in values if v != _MAPQ_UNAVAILABLE]
+    if not known:
+        return None
+    mean = sum(known) / len(known)
+    sd = math.sqrt(sum((v - mean) ** 2 for v in known) / len(known))
+    return [round(mean, 1), round(sd, 1)]
+
+
+def _base_quality(quals: Iterable[str]) -> list[float] | None:
+    """Percent of the sampled bases at Q30 or better, and at Q20 or better."""
+    total = q30 = q20 = 0
+    for qual in quals:
+        if qual == "*":
+            continue
+        for char in qual:
+            score = ord(char) - 33
+            total += 1
+            q30 += score >= 30
+            q20 += score >= 20
+    if not total:
+        return None
+    return [round(100 * q30 / total, 1), round(100 * q20 / total, 1)]
 
 
 def _sample_region(header: str) -> str | None:
@@ -36,11 +74,10 @@ def _sample_region(header: str) -> str | None:
 
 
 def alignment_health(alignment: PathInput, ref: str | None = None) -> dict[str, Any]:
-    """duplicates_marked, duplicate_pct, quality_levels and alt_aware, each None
-    when the sample can't say (no index or chr1, too few reads, long reads)."""
-    health: dict[str, Any] = dict.fromkeys(
-        ("duplicates_marked", "duplicate_pct", "quality_levels", "alt_aware")
-    )
+    """duplicates_marked, duplicate_pct, quality_levels, alt_aware, map_quality
+    (mean, sd) and base_quality (% of bases >=Q30, >=Q20), each None when the
+    sample can't say (no index or chr1, too few reads, long reads)."""
+    health: dict[str, Any] = dict.fromkeys(HEALTH_KEYS)
     unaware = alt_unaware(alignment, ref)
     health["alt_aware"] = None if unaware is None else not unaware
     if not alignment_index(alignment):
@@ -64,6 +101,9 @@ def alignment_health(alignment: PathInput, ref: str | None = None) -> dict[str, 
     sample = fields[:QUALITY_SAMPLE]
     if sample:
         health["quality_levels"] = len({c for f in sample for c in f[10]} - {"*"})
+        health["base_quality"] = _base_quality(f[10] for f in sample)
+    if fields:
+        health["map_quality"] = _map_quality(int(f[4]) for f in fields)
     lengths = sorted(len(f[9]) for f in sample)
     if len(fields) < MIN_SAMPLE_READS or lengths[len(lengths) // 2] >= LONG_READ_LENGTH:
         return health

@@ -729,6 +729,27 @@ def test_render_detailed_extras():
     )
 
 
+def test_render_detailed_v5_coverage_and_sex_chromosome_star():
+    table = (
+        "Seq Name,Model Len,Model N Len,# Segs Map,Map Gbases,Map ARD,Breadth Coverage\n"
+        "chr1,1000,0,10,0.00,30,90.85 %\nchrX,1000,0,5,0.00,15,84.86 %\n"
+        "Total,2000,0,15,0.00,22,89.05 %\n"
+    )
+    text = render.render_info({"chrom_table_csv": table}, detailed=True)
+    rows = {line.split()[0]: line for line in text.splitlines() if line.strip()}
+    assert rows["chrX"].endswith("15 x* 84.86 %")
+    assert rows["chr1"].endswith("30 x  90.85 %")
+    assert len(rows["chrX"]) == len(rows["chr1"])
+    assert "* Expect smaller Map ARD on chrX and chrY" in text
+    assert "Coverage                    89.05 %" in text
+    # Without Breadth of Coverage there is no summary Coverage line.
+    bare = table.replace(",90.85 %", ",").replace(",84.86 %", ",")
+    bare = bare.replace(",89.05 %", ",")
+    assert "\nCoverage " not in render.render_info(
+        {"chrom_table_csv": bare}, detailed=True
+    )
+
+
 def test_cram_coverage_passes_the_reference(tmp_path):
     ref = tmp_path / "ref.fa"
     ref.write_text(">c\nA\n", encoding="utf-8")

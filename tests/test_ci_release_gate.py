@@ -523,3 +523,12 @@ def test_gui_rerun_during_install_lab_cannot_change_the_validated_assets(
     monkeypatch.setattr(time, "sleep", lambda _: None)
     with pytest.raises(ValueError, match="changed during preflight"):
         gate.preflight(REPO, TAG, SHA)
+
+
+def test_publish_starts_the_app_release_watch() -> None:
+    source = (WORKFLOWS / "release.yml").read_text(encoding="utf-8")
+    watch = source.split("\n  release-watch:\n", 1)[1]
+    assert "needs: publish" in watch
+    assert "needs.publish.result == 'success'" in watch
+    assert "actions: write" in watch
+    assert "gh workflow run app_release_watch.yml" in watch

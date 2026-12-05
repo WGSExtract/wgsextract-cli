@@ -239,7 +239,7 @@ def collect_template_markers(
         for path in paths:
             for rsid, chrom, pos in template_rows(name, path):
                 if lifter:
-                    lifted = lift_to_grch37(lifter, chrom, pos)
+                    lifted = lift_to_grch37(lifter, chrom, pos, build)
                     if not lifted:
                         continue
                     chrom, pos, _inverted = lifted

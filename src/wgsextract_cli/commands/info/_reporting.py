@@ -182,8 +182,20 @@ def _record_info(data: dict[str, Any], input_file: str) -> None:
                 SYSTEM_MESSAGES["LongReadSequenceWarning"],
                 avg_read_len=data["avg_read_len"],
             )
+        if data.get("sequencing_type"):
+            result.add_metrics(sequencing_type=data["sequencing_type"])
         ard = data.get("metrics", {}).get("ard_mapped")
-        if ard is not None and ard < 10:
+        if data.get("sequencing_type") == "WES":
+            result.warn(
+                "wes_alignment",
+                "This is an exome (WES) alignment: its reads are on the exome "
+                "regions, not spread across the genome, so its genome-wide depth "
+                "is low by design. Use the depth over the exome regions "
+                "(ard_wes) instead.",
+                target_depth=data["metrics"].get("ard_wes"),
+                genome_depth=round(ard, 3) if ard is not None else None,
+            )
+        elif ard is not None and ard < 10:
             result.warn(
                 "low_coverage",
                 SYSTEM_MESSAGES["LowCoverageWarning"],

@@ -82,6 +82,11 @@
 "app.desktop.resizeSidebar" = "Redimensionner la barre latérale"  # i18n-source-hash:1b96244f
 "app.desktop.resizeTerminal" = "Redimensionner le panneau de sortie des commandes"  # i18n-source-hash:324ac5a4
 "app.desktop.savedStateReset" = "L’état enregistré a été réinitialisé"  # i18n-source-hash:f9145c12
+"app.desktop.setupReport.confirmButton" = "Ouvrir dans le navigateur"  # i18n-source-hash:56c8f9db
+"app.desktop.setupReport.confirmMessage" = "Votre navigateur ouvre un nouveau ticket GitHub, rempli avec les versions de l’app et du système et la sortie de l’installation. Votre dossier personnel et votre nom d’utilisateur en sont d’abord retirés. Aucun ticket n’est créé tant que vous ne l’avez pas relu et envoyé vous-même."  # i18n-source-hash:2a397b71
+"app.desktop.setupReport.confirmTitle" = "Signaler ce problème d’installation sur GitHub ?"  # i18n-source-hash:ff1dd0da
+"app.desktop.setupReport.title" = "Signaler un problème"  # i18n-source-hash:acbda9da
+"app.desktop.setupReport.tooltip" = "Ouvrir un ticket GitHub prérempli sur l’installation, sans votre dossier personnel ni votre nom d’utilisateur. Fonctionne avant la fin de l’installation."  # i18n-source-hash:c518a45a
 "app.desktop.uninstall.action" = "Désinstaller"  # i18n-source-hash:a735da1d
 "app.desktop.uninstall.deleteFolder" = "Supprimer le dossier"  # i18n-source-hash:28807e56
 "app.desktop.uninstall.error" = "Impossible de désinstaller complètement %{name} : %{error}."  # i18n-source-hash:6702dca8

@@ -56,6 +56,12 @@ const PROVENANCE = {
         organization: "David Reich Lab, Harvard Medical School",
         license: "CC0 1.0 (Public Domain Dedication); free for any use, citation of AADR recommended.",
     },
+    "ancestry-reference": {
+        summary: "Ancestral Roots (admixture calculator) reference from HGDP + 1000 Genomes: 187,417 LD-pruned SNPs with component allele frequencies at K=7 and K=12, and a reference PCA.",
+        source: "https://doi.org/10.1101/gr.278378.123",
+        organization: "gnomAD v3.1 HGDP + 1KG (Broad Institute); components trained by WGS Extract",
+        license: "CC0 1.0 (Public Domain Dedication); free for any use.",
+    },
     ybrowse: {
         summary: "Sites-only GRCh38 Y-chromosome SNP names and haplogroup marker annotations (updated daily upstream).",
         source: "https://ybrowse.org/",
@@ -253,6 +259,17 @@ export async function items(document) {
             downloadSize: "~105 MB",
             installedBytes: sumPaths([details.aadr?.file]),
             tooltip: "Hash-pinned CC0 AADR v66.p1 2M SNP metadata panel from Harvard Dataverse.",
+        }),
+        row({
+            id: "ancestry-reference",
+            name: "Ancestral Roots Reference (HGDP + 1KG)",
+            installed: Boolean(details.ancestry?.installed),
+            version: "v1 (K=7, K=12)",
+            build: "37 / 38 / T2T",
+            usedFor: "Ancestral Roots & polygenic score percentiles",
+            downloadSize: "~16 MB",
+            installedBytes: sumPaths([details.ancestry?.file]),
+            tooltip: "Hash-pinned HGDP + 1000 Genomes reference that Ancestral Roots, an admixture calculator (qc ancestry), needs.",
         }),
         row({
             id: "ybrowse",

@@ -36,6 +36,8 @@ TEMPLATES = (
 # names in Y files, or tellmeGen's ".": all but "." hold a digit, which keeps a
 # name or a kit label in the ID column from passing as a marker.
 _MARKER_ID = re.compile(r"[^\s\",]*[0-9][^\s\",]*|\.")
+# SelfDecode's MT probes MTReverseHPR and MTReverseTH have none, on MT only.
+_MT_PROBE_ID = re.compile(r"MT[A-Za-z]+")
 _CHROMS = {*map(str, range(27)), "X", "Y", "XY", "M", "MT"}
 # Exports whose column labels are a comment line, or that have none.
 _NO_COLUMN_HEADER = ("23andMe_", "Nucleus_", "LDNA_", "TellMeGen_", "SelfDecode_")
@@ -73,9 +75,15 @@ def _header(name: str, eol: str) -> str:
             "# rsid\tchromosome\tposition\tgenotype",
         ]
     elif name.startswith("SelfDecode_"):
+        # SNPs, Sex and Date created are filled in for each kit written.
         lines = [
+            "# Pipeline Version: 2.00",
             "# Source: SelfDecode",
-            "# Assembly: GRCh37",
+            "# Assembly: GRCh38",
+            "# Chromosomes: 1-22, X, Y, MT",
+            "# SNPs: {snps}",
+            "# Sex: {sex}",
+            "# Date created: {date}",
             "# rsid\tchromosome\tposition\tgenotype",
         ]
     elif name.startswith("MTHFR_"):
@@ -129,7 +137,10 @@ def read_export(
             if (
                 not schema_seen
                 or len(fields) != expected_columns
-                or not _MARKER_ID.fullmatch(fields[0])
+                or not (
+                    _MARKER_ID.fullmatch(fields[0])
+                    or (fields[1] == "MT" and _MT_PROBE_ID.fullmatch(fields[0]))
+                )
                 or fields[1] not in _CHROMS
                 or not fields[2].isdigit()
             ):
@@ -354,8 +365,8 @@ def main() -> None:
     parser.add_argument(
         "--ignore-header-build",
         action="store_true",
-        help="skip the header's declared build (SelfDecode's states GRCh38 "
-        "for GRCh37 positions); verify the positions yourself",
+        help="skip the header's declared build (an older SelfDecode export "
+        "stated GRCh38 for GRCh37 positions); verify the positions yourself",
     )
     args = parser.parse_args()
     count, base = build_template(

@@ -17,7 +17,7 @@ $journal = Join-Path $installDir ".setup-transaction.json"
 if (Test-Path -LiteralPath $journal) {
     # Windows cancels Setup by killing PowerShell, so its finally block may not run.
     . (Join-Path $scriptDir "setup-transaction.ps1")
-    $lock = Open-AppSetupLock $installDir
+    $lock = Open-AppSetupLock $installDir -TimeoutSeconds 60
     try { Complete-AppSetupTransaction $journal $appDir }
     finally { $lock.Dispose() }
 }

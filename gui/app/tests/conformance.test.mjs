@@ -82,7 +82,7 @@ test("WGSExtract release conformance rejects unsupported features without blocki
   assert.doesNotThrow(() => assertWgsExtractReleaseCompatible("v0.7.0", pages));
 });
 
-test("WGSExtract v0.13.0 controls start unset and platform-limited sections hide on Windows", async (t) => {
+test("WGSExtract v0.14.0 controls start unset and platform-limited sections hide on Windows", async (t) => {
   const copy = await exampleBundleCopy(t);
   const bundle = await loadLocalizedBundle("en", repoRoot, copy, copy);
   const pages = bundle.manifest.pages;
@@ -163,7 +163,7 @@ test("PR #530 review and #528: WGSExtract's bug report preview and GitHub report
   assert.equal(shown(true, {}), "report-issue --print --last-failed --description Crashed");
 });
 
-test("#1138: CLI bug reports are disabled with a setup-log explanation until setup succeeds", async (t) => {
+test("#1138: CLI bug reports are disabled until setup succeeds, pointing to Setup's own Report a Problem", async (t) => {
   const copy = await exampleBundleCopy(t);
   const bundle = await loadLocalizedBundle("en", repoRoot, copy, copy);
   const section = bundle.manifest.pages.flatMap((page) => page.sections ?? []).find((candidate) => candidate.id === "report-issue");
@@ -181,8 +181,8 @@ test("#1138: CLI bug reports are disabled with a setup-log explanation until set
         if (status === "ok" || status === "warning") {
           assert.equal(reason, undefined);
         } else {
-          assert.match(reason, /Finish setup/);
-          assert.match(reason, /copy the setup output/);
+          assert.match(reason, /needs the WGS Extract CLI, which setup installs/);
+          assert.match(reason, /use Report a Problem in the Setup section/);
         }
       }
     }
@@ -309,11 +309,11 @@ test("WGSExtract exposes My Genomes and reference genome library controls in Typ
   const pageOrder = bundle.manifest.pages.map((page) => page.id);
   assert.equal(pageOrder.indexOf("datasets") + 1, pageOrder.indexOf("library"), "Datasets sits just above Reference Data");
   // File-type pairs and task pages come before Explore.
-  assert.deepEqual(pageOrder.slice(0, pageOrder.indexOf("datasets")), ["info-bam", "extract", "dna-test-files", "fastq", "extract-fastq", "vcf", "extract-vcf", "raw", "extract-raw", "workflows"]);
+  assert.deepEqual(pageOrder.slice(0, pageOrder.indexOf("datasets")), ["info-bam", "extract", "dna-test-files", "dfasta", "yfull", "admixture", "fastq", "extract-fastq", "vcf", "extract-vcf", "raw", "extract-raw", "workflows"]);
   const taskAndFilePages = bundle.manifest.pages.slice(0, pageOrder.indexOf("workflows"));
   assert.deepEqual(taskAndFilePages.map((page) => [page.sidebarGroup, page.title]), [
     ["BAM / CRAM", "Analyze & Report"], ["BAM / CRAM", "Extract & Transform"],
-    ["Tasks", "Generate Microarray files"],
+    ["Tasks", "Generate Microarray files"], ["Tasks", "Generate dFASTA"], ["Tasks", "yFull"], ["Tasks", "Ancestral Roots"],
     ["FASTQ", "Analyze & Report"], ["FASTQ", "Extract & Transform"],
     ["VCF / gVCF", "Analyze & Report"], ["VCF / gVCF", "Extract & Transform"],
     ["RAW", "Analyze & Report"], ["RAW", "Extract & Transform"],
@@ -327,13 +327,18 @@ test("WGSExtract exposes My Genomes and reference genome library controls in Typ
   const sectionIds = (id) => bundle.manifest.pages.find((page) => page.id === id).sections.map((section) => section.id);
   assert.ok(sectionIds("extract-fastq").includes("basecall"));
   assert.ok(!sectionIds("extract-raw").includes("basecall"));
-  // Diploid consensus FASTA (.dfna) sits by what it reads: BAM/CRAM (calling its gVCF first, in one `raw to-fasta` run),
-  // gVCF, and the .dfna itself (a RAW file) back to a gVCF.
+  // Diploid consensus FASTA (.dfna) is its own task, Generate dFASTA, from a BAM/CRAM (calling its gVCF first, in one
+  // `raw to-fasta` run) or a gVCF; the .dfna itself (a RAW file) goes back to a gVCF on RAW: Extract & Transform.
   const dfnaCommands = (id) => bundle.manifest.pages.find((page) => page.id === id).sections
     .find((section) => section.id === "diploid-fasta").actions.map((action) => action.command.arguments.slice(0, 4).join(" "));
-  assert.deepEqual(dfnaCommands("extract"), ["raw to-fasta --input {{bam_path}}"]);
-  assert.deepEqual(dfnaCommands("extract-vcf"), ["raw to-fasta --input {{vcf_path}}"]);
+  assert.deepEqual(dfnaCommands("dfasta"), ["raw to-fasta --input {{selectedPath.dfasta_input_source}}"]);
   assert.deepEqual(dfnaCommands("extract-raw"), ["raw from-fasta --input {{dfna_fasta_input}}"]);
+  assert.ok(!sectionIds("extract").includes("diploid-fasta"));
+  assert.ok(!sectionIds("extract-vcf").includes("diploid-fasta"));
+  const dfasta = bundle.manifest.pages.find((page) => page.id === "dfasta");
+  assert.equal(dfasta.sidebarGroup, "Tasks");
+  assert.deepEqual(dfasta.sections[0].controls.find((control) => control.id === "dfasta_input_source").options.map((option) => option.id),
+    ["bam_path", "vcf_path"]);
   // Gene Region BED is a Workflows section, and the viewers stay just before Workflows in Explore.
   const workflows = bundle.manifest.pages.find((page) => page.id === "workflows");
   assert.ok(sectionIds("workflows").includes("panel"));
@@ -393,7 +398,7 @@ test("WGSExtract exposes My Genomes and reference genome library controls in Typ
 
   const installStep = bundle.manifest.setup.steps.find((step) => step.id === "install-wgsextract");
   assert.equal(installStep.toolName, "WGS Extract CLI");
-  assert.equal(installStep.toolVersion, "v0.13.0");
+  assert.equal(installStep.toolVersion, "v0.14.0");
   assert.equal(installStep.toolVersionFile, "scripts/wgsextract-release-tag.txt");
   assert.equal(bundle.manifest.setup.initialInstallSizeGB, 6);
 

@@ -157,6 +157,9 @@
   margin: 0;
 }
 
-.update-primary-action {
-  justify-self: end;
+.update-actions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 8px;
 }

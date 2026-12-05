@@ -151,6 +151,24 @@
           "type": "array",
           "items": { "$ref": "#/$defs/setupStep" },
           "default": []
+        },
+        "problemReport": {
+          "description": "Where to report a setup that failed or never ran. The app fills a GitHub new-issue link with the title and a redacted report (app and system versions, setup output); it works before setup has installed anything.",
+          "type": "object",
+          "required": ["url"],
+          "additionalProperties": false,
+          "properties": {
+            "url": {
+              "description": "https://github.com/OWNER/REPO/issues/new, optionally with fixed query parameters such as template and labels.",
+              "type": "string",
+              "pattern": "^https://github\\.com/[^/]+/[^/]+/issues/new/?(\\?.*)?$"
+            },
+            "field": {
+              "description": "The issue form field id that receives the report; body when omitted.",
+              "type": "string",
+              "minLength": 1
+            }
+          }
         }
       }
     },

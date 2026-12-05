@@ -64,7 +64,8 @@ _TEMPLATE_FORMATS: dict[str, TemplateFormat] = {
     "MTHFR_V1": {"suffix": ".txt", "parts": 1},
     "meuDNA_V1": {"suffix": ".csv", "parts": 1},
     "meuDNA_V2": {"suffix": ".csv", "parts": 1},
-    "SelfDecode_V1": {"suffix": ".txt", "parts": 1},
+    # SelfDecode delivers its exports on GRCh38 only.
+    "SelfDecode_V1": {"suffix": ".txt", "parts": 1, "build": "GRCh38"},
 }
 
 # Internal frozen v0.2.0 templates kept solely so CombinedKit v3 stays frozen
@@ -182,26 +183,51 @@ def get_template_format(format_name: str) -> TemplateFormat | None:
     return _TEMPLATE_FORMATS.get(format_name)
 
 
-# Classic v0.2.0/v0.3.0 FTDNA_V2.csv (v2d only); superseded by merged v2a-d
-# FTDNA_V2.csv.gz in v0.4.0/CLI assets when both are on the search path.
-_CLASSIC_FTDNA_V2_SIZE = 20_772_237
-_CLASSIC_FTDNA_V2_SHA256 = (
-    "44cdd8245f5d9373f0fb149cdc7298805fdef6086b029a745de32c2852100083"
-)
+# Bodies an older reference-library bootstrap installs that a newer packaged
+# body in a later template root replaces, by (format, file suffix): {(size,
+# SHA256)}. The classic v0.2.0/v0.3.0 FTDNA_V2.csv (v2d only) yields to the
+# merged v2a-d FTDNA_V2.csv.gz; SelfDecode_V1's GRCh37 body to its GRCh38 one,
+# since SelfDecode delivers GRCh38 only.
+_SUPERSEDED_BODIES: dict[tuple[str, str], frozenset[tuple[int, str]]] = {
+    ("FTDNA_V2", ".csv"): frozenset(
+        {
+            (
+                20_772_237,
+                "44cdd8245f5d9373f0fb149cdc7298805fdef6086b029a745de32c2852100083",
+            )
+        }
+    ),
+    ("SelfDecode_V1", ".txt.gz"): frozenset(
+        {
+            (
+                5_964_172,
+                "42dfc47ceb9959de7f6ded6833ddcce99458c7a80e59f90c8d8c28e5e7634478",
+            )
+        }
+    ),
+}
 
 
 def is_superseded_classic_body(format_name: str, path: str) -> bool:
-    """Whether path is the classic v0.2.0/v0.3.0 FTDNA_V2.csv body that should
-    yield to a newer merged FTDNA_V2.csv.gz in a later template root."""
-    if format_name != "FTDNA_V2" or not path.endswith(".csv"):
+    """Whether path is an older bootstrap's body (the classic FTDNA_V2.csv, the
+    GRCh37 SelfDecode_V1) that should yield to a newer packaged body in a
+    later template root."""
+    known = next(
+        (
+            bodies
+            for (name, suffix), bodies in _SUPERSEDED_BODIES.items()
+            if name == format_name and path.endswith(suffix)
+        ),
+        None,
+    )
+    if known is None:
         return False
     try:
         candidate = Path(path)
-        if candidate.stat().st_size != _CLASSIC_FTDNA_V2_SIZE:
+        size = candidate.stat().st_size
+        if all(size != known_size for known_size, _ in known):
             return False
-        return (
-            hashlib.sha256(candidate.read_bytes()).hexdigest()
-            == _CLASSIC_FTDNA_V2_SHA256
-        )
+        digest = hashlib.sha256(candidate.read_bytes()).hexdigest()
+        return (size, digest) in known
     except OSError:
         return False

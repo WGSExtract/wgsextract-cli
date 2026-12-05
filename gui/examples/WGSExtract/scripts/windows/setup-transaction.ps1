@@ -1,9 +1,72 @@
-function Open-AppSetupLock {
-    param([string]$InstallDir)
+$AppSetupScript = Join-Path $PSScriptRoot "setup-wgsextract-pixi.ps1"
+
+# The other Setups of this bundle that are running. One is orphaned when the app that started it is gone:
+# an app update replaced the app while its Setup ran, and nothing will read what it does.
+function Get-AppSetupProcesses {
     try {
-        return [IO.File]::Open((Join-Path $InstallDir ".setup.lock"), "OpenOrCreate", "ReadWrite", "None")
+        $processes = @(Get-CimInstance Win32_Process -ErrorAction Stop)
     } catch {
-        throw "Cannot lock WGS Extract CLI setup in ${InstallDir}. Wait for any running Setup to finish. $_"
+        return
+    }
+    $byId = @{}
+    foreach ($process in $processes) { $byId[[int]$process.ProcessId] = $process }
+    foreach ($process in $processes) {
+        if ($process.ProcessId -eq $PID -or -not $process.CommandLine) { continue }
+        if ($process.CommandLine.IndexOf($AppSetupScript, [StringComparison]::OrdinalIgnoreCase) -lt 0) { continue }
+        $parent = $byId[[int]$process.ParentProcessId]
+        [pscustomobject]@{
+            Id = [int]$process.ProcessId
+            # A parent that started after its child is a new process that reused the parent's ID.
+            Orphaned = (-not $parent) -or ($parent.CreationDate -gt $process.CreationDate)
+        }
+    }
+}
+
+function Test-FileInUse {
+    param([System.Management.Automation.ErrorRecord]$Failure)
+    # ERROR_SHARING_VIOLATION or ERROR_LOCK_VIOLATION: another process has the file open.
+    return @(32, 33) -contains ($Failure.Exception.GetBaseException().HResult -band 0xFFFF)
+}
+
+# Only one Setup may change the runtime at a time. Windows releases the lock when its holder exits, so only a
+# running process can hold it: an orphaned Setup of this bundle is stopped, and a live one is waited for.
+function Open-AppSetupLock {
+    param([string]$InstallDir, [int]$TimeoutSeconds = 300)
+
+    if ($env:WGSEXTRACT_SETUP_LOCK_TIMEOUT_SECONDS) { $TimeoutSeconds = [int]$env:WGSEXTRACT_SETUP_LOCK_TIMEOUT_SECONDS }
+    $path = Join-Path $InstallDir ".setup.lock"
+    $deadline = [DateTime]::UtcNow.AddSeconds($TimeoutSeconds)
+    $nextLook = [DateTime]::MinValue
+    $holders = @()
+    $waiting = $false
+    while ($true) {
+        try {
+            return [IO.File]::Open($path, "OpenOrCreate", "ReadWrite", "None")
+        } catch {
+            if (-not (Test-FileInUse $_)) {
+                throw "Cannot lock WGS Extract CLI setup in ${InstallDir}: $($_.Exception.GetBaseException().Message)"
+            }
+        }
+        if ([DateTime]::UtcNow -ge $nextLook) {
+            $holders = @(Get-AppSetupProcesses)
+            foreach ($orphan in @($holders | Where-Object { $_.Orphaned })) {
+                Write-Host "Stopping the WGS Extract CLI Setup (process $($orphan.Id)) left running by an app that has closed, such as the version before an update."
+                & taskkill.exe /PID $orphan.Id /T /F 2>&1 | Out-Null
+            }
+            $holders = @($holders | Where-Object { -not $_.Orphaned })
+            $nextLook = [DateTime]::UtcNow.AddSeconds(5)
+        }
+        if ([DateTime]::UtcNow -ge $deadline) {
+            $running = if ($holders.Count) { " (process $(($holders | ForEach-Object { $_.Id }) -join ', '))" } else { "" }
+            throw ("Cannot start WGS Extract CLI Setup: another Setup$running is still using $InstallDir. " +
+                "Wait for it to finish, then run Setup again. If no Setup is running in WGS Extract, quit WGS Extract, " +
+                "end any 'Windows PowerShell' or 'pixi' processes in Task Manager (or restart Windows), then run Setup again.")
+        }
+        if (-not $waiting) {
+            Write-Host "Waiting for another WGS Extract CLI Setup to finish with $InstallDir..."
+            $waiting = $true
+        }
+        Start-Sleep -Milliseconds 250
     }
 }
 

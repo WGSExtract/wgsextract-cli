@@ -75,15 +75,25 @@ class MtBamParams(_ExtractParams):
 @dataclass(frozen=True, kw_only=True)
 class BamSubsetParams(_ExtractParams):
     """A random fraction of the reads as ``<input>_subset.bam``, optionally
-    limited to a region or gene."""
+    limited to a region or gene; or with ``wes`` the reads in the reference
+    library's exome (WES) regions for the input's build as ``<input>_WES.bam``
+    (``<input>_WES_subset.bam`` with a fraction too). ``fraction`` or ``wes``
+    is required."""
 
     COMMAND = "extract bam-subset"
 
-    fraction: float = param(
+    fraction: float | None = param(
+        None,
         help=CLI_HELP["arg_fraction"],
         flags=("--fraction", "-f"),
-        required_message="--fraction is required.",
         doc="Fraction of the reads to keep, e.g. 0.1 for 10%.",
+    )
+    wes: bool = param(
+        False,
+        help=CLI_HELP["arg_wes"],
+        action="store_true",
+        doc="Keep only the reads in the reference library's exome (WES) regions "
+        "for the input's build (GRCh37 or GRCh38), matched to its contig names.",
     )
     region: str | None = param(
         None,
@@ -92,6 +102,17 @@ class BamSubsetParams(_ExtractParams):
         may_name_file=True,
     )
     gene: str | None = param(None, help=_GENE_HELP, doc=_GENE_DOC)
+
+    def __post_init__(self) -> None:
+        super().__post_init__()
+        if self.fraction is None and not self.wes:
+            raise UsageError("--fraction or --wes is required.")
+        if self.fraction is not None and not 0 < self.fraction <= 1:
+            raise UsageError("--fraction must be above 0 and at most 1.")
+        if self.wes and (self.region or self.gene):
+            raise UsageError(
+                "--wes selects the exome regions; it takes no --region or --gene."
+            )
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -147,11 +168,27 @@ class YdnaVcfParams(_ExtractParams):
 class YMtExtractParams(_ExtractParams):
     """The chrY and chrM reads in one ``<input>_Y_MT.bam``, or with
     ``y_scope="associated"`` those and the reference's Y-associated contigs'
-    in ``<input>_Y_MT_associated.bam``."""
+    in ``<input>_Y_MT_associated.bam``. With ``t2t``, the chrY and chrM reads
+    on T2T CHM13 v2.0, as yFull asks for, in ``<input>_Y_MT_T2T.bam``: an
+    alignment to another build has its Y, Y-associated and mtDNA reads
+    realigned to the reference library's T2T CHM13 v2.0 (``ref library
+    --install T2Tv20``) first."""
 
     COMMAND = "extract y-mt-extract"
 
     y_scope: str = _y_scope_param()
+    t2t: bool = param(
+        False,
+        help="Write the chrY and chrM reads on T2T CHM13 v2.0 (for yFull) as "
+        "<input>_Y_MT_T2T.bam, realigning them to the library's T2T CHM13 v2.0 "
+        "when the input is on another build",
+        action="store_true",
+    )
+
+    def __post_init__(self) -> None:
+        super().__post_init__()
+        if self.t2t and self.y_scope != "primary":
+            raise UsageError("--t2t writes T2T's chrY and chrM; it takes no --y-scope.")
 
 
 @dataclass(frozen=True, kw_only=True)

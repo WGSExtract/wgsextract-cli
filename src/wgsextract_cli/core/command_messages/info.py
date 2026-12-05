@@ -27,6 +27,8 @@ LOG_MESSAGES = {
     "info_gigabases": "Gigabases",
     "info_read_segs": "Read Segs",
     "info_reads": "Reads",
+    "info_coverage": "Coverage",
+    "info_sex_depth_note": "Expect smaller Map ARD on chrX and chrY than on chromosomes 1-22.",
     "info_ref_genome": "Reference Genome",
     "info_refined_ns": "Refined N-counts",
     "info_refined_ns_active": "Active (using sidecar _ncnt.csv)",

@@ -561,20 +561,17 @@
           }
         },
         {
-          "id": "region-autox",
-          "title": "actions.extract.extract-inputs.region-autox.title",
-          "tooltip": "actions.extract.extract-inputs.region-autox.tooltip",
+          "id": "unmapped",
+          "title": "actions.extract.extract-inputs.unmapped.title",
+          "tooltip": "actions.extract.extract-inputs.unmapped.tooltip",
           "command": {
             "executable": "{{bundleRoot}}/scripts/run-wgsextract.sh",
             "arguments": [
               "extract",
-              "region",
+              "unmapped",
               "--input",
               "{{bam_path}}",
-              "--target",
-              "autox",
-              "--formats",
-              "{{extract_formats}}"
+              "--fastq"
             ],
             "optionalArguments": [
               [
@@ -586,7 +583,8 @@
                 "{{out_dir}}"
               ]
             ]
-          }
+          },
+          "iconName": "fastq"
         }
       ],
       "controls": [
@@ -687,16 +685,16 @@
           "advancedOnly": true
         },
         {
-          "id": "extract_unmapped_fastq",
-          "label": "controls.extract.post-v063.fastq.label",
+          "id": "extract_wes",
+          "label": "controls.extract.extract-inputs.extract_wes.label",
           "kind": "checkboxGroup",
           "options": [
             {
-              "id": "--fastq",
-              "title": "controls.extract.post-v063.fastq.label"
+              "id": "--wes",
+              "title": "controls.extract.extract-inputs.extract_wes.label"
             }
           ],
-          "tooltip": "controls.extract.post-v063.fastq.tooltip",
+          "tooltip": "controls.extract.extract-inputs.extract_wes.tooltip",
           "advancedOnly": true
         },
         {
@@ -719,11 +717,20 @@
               "extract",
               "bam-subset",
               "--input",
-              "{{bam_path}}",
-              "--fraction",
-              "{{extract_extra}}"
+              "{{bam_path}}"
             ],
             "optionalArguments": [
+              [
+                "--fraction",
+                "{{extract_extra}}"
+              ],
+              [
+                "{{extract_wes}}"
+              ],
+              [
+                "--ref",
+                "{{ref_path}}"
+              ],
               [
                 "--region",
                 "{{extract_region}}"
@@ -735,30 +742,6 @@
               [
                 "--gene",
                 "{{extract_gene}}"
-              ]
-            ]
-          },
-          "advancedOnly": true
-        },
-        {
-          "id": "unmapped",
-          "title": "actions.extract.extract-inputs.unmapped.title",
-          "tooltip": "actions.extract.extract-inputs.unmapped.tooltip",
-          "command": {
-            "executable": "{{bundleRoot}}/scripts/run-wgsextract.sh",
-            "arguments": [
-              "extract",
-              "unmapped",
-              "--input",
-              "{{bam_path}}"
-            ],
-            "optionalArguments": [
-              [
-                "{{extract_unmapped_fastq}}"
-              ],
-              [
-                "--outdir",
-                "{{out_dir}}"
               ]
             ]
           },
@@ -2271,78 +2254,6 @@
           ],
           "tooltip": "controls.cli.deepvariant_no_resume.tooltip",
           "advancedOnly": true
-        }
-      ]
-    },
-    {
-      "id": "diploid-fasta",
-      "title": "sections.cli.diploid-fasta.title",
-      "subtitle": "sections.cli.dfna-from-bam.subtitle",
-      "iconName": "fasta",
-      "textIcon": "🧬",
-      "advancedOnly": true,
-      "controls": [
-        {
-          "id": "dfna_region",
-          "label": "controls.cli.dfna_region.label",
-          "kind": "text",
-          "tooltip": "controls.cli.dfna_region.tooltip",
-          "advancedOnly": true
-        },
-        {
-          "id": "dfna_min_dp",
-          "label": "controls.cli.dfna_min_dp.label",
-          "kind": "text",
-          "tooltip": "controls.cli.dfna_min_dp.tooltip",
-          "advancedOnly": true
-        },
-        {
-          "id": "dfna_min_gq",
-          "label": "controls.cli.dfna_min_gq.label",
-          "kind": "text",
-          "tooltip": "controls.cli.dfna_min_gq.tooltip",
-          "advancedOnly": true
-        }
-      ],
-      "actions": [
-        {
-          "id": "bam-to-dfna",
-          "role": "primary",
-          "resultCard": true,
-          "title": "actions.cli.bam-to-dfna.title",
-          "tooltip": "actions.cli.bam-to-dfna.tooltip",
-          "advancedOnly": true,
-          "command": {
-            "executable": "{{bundleRoot}}/scripts/run-wgsextract.sh",
-            "arguments": [
-              "raw",
-              "to-fasta",
-              "--input",
-              "{{bam_path}}"
-            ],
-            "optionalArguments": [
-              [
-                "--ref",
-                "{{ref_path}}"
-              ],
-              [
-                "--region",
-                "{{dfna_region}}"
-              ],
-              [
-                "--min-dp",
-                "{{dfna_min_dp}}"
-              ],
-              [
-                "--min-gq",
-                "{{dfna_min_gq}}"
-              ],
-              [
-                "--outdir",
-                "{{out_dir}}"
-              ]
-            ]
-          }
         }
       ]
     },

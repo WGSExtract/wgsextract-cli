@@ -182,6 +182,8 @@ def summary(entry: Entry, files: list[FileView] | None = None) -> dict[str, Any]
         "sex": _fact(entry, "sex") or _measured(entry, present, "sex"),
         "build": _build(entry, present),
         "depth": _measured(entry, present, "depth"),
+        "sequencing_type": _measured(entry, present, "sequencing_type"),
+        "wes_depth": _measured(entry, present, "wes_depth"),
         "files": len(present),
         "missing": sum(not v.exists for v in files),
         "size": size,

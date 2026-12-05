@@ -15,14 +15,22 @@ The sidebar includes both file-type groups and task pages:
     `info`, which describes any of these files (`info --input <file>`).
   - **Extract & Transform** makes other files from it: merging, splitting,
     aligning and basecalling reads; managing, subsetting and realigning
-    BAM/CRAMs; calling variants; generating diploid consensus FASTAs (.dfna);
-    repairing VCFs, variant tables and consensus genomes; merging RAW files or
+    BAM/CRAMs; calling variants; repairing VCFs, variant tables and consensus genomes; merging RAW files or
     changing their build.
-- **Generate Microarray files** makes microarray RAW files for DNA-testing sites from
-  BAM/CRAM or VCF. Choose the input type to use the file already selected on
+- **Generate Microarray files** makes microarray RAW files for genotype analysis sites from
+  BAM/CRAM or gVCF. Choose the input type to use the file already selected on
   that file's page, or pick a different file. If you have multiple VCFs
   selected, only the first is used. **RAW: Extract & Transform** is still
-  where you work with existing DNA-test RAW files.
+  where you work with existing microarray RAW files.
+- **Generate dFASTA** makes a diploid consensus FASTA (.dfna) from a
+  BAM/CRAM or gVCF; choose the input type the same way. **RAW: Extract &
+  Transform** turns a .dfna back into a gVCF.
+- **Ancestral Roots**, an admixture calculator, estimates your shares of 7 continental and 12
+  sub-continental reference components from a BAM/CRAM, VCF or microarray
+  RAW file (the CLI's `qc ancestry`). The result opens as a card. It needs
+  the **Ancestral Roots Reference** from **Reference Data**, or allow its download
+  on the page. **BAM / CRAM: Analyze & Report: Haplogroup Analysis** runs it
+  too, before the Y and mtDNA haplogroups.
 - **Explore:** **Genome viewer** and **Gene page**, then, in Advanced mode,
   **Workflows**, which also writes gene-region BEDs.
 

@@ -19,7 +19,7 @@ test("hydrates whitespace-only row metadata as empty", () => {
   assert.equal(rows[0].status, undefined);
 });
 
-const wgsPages = ["fastq", "info-bam", "vcf", "raw", "extract-fastq", "extract", "dna-test-files", "extract-vcf", "extract-raw", "workflows", "settings", "library", "datasets"]
+const wgsPages = ["fastq", "info-bam", "vcf", "raw", "extract-fastq", "extract", "dna-test-files", "yfull", "extract-vcf", "extract-raw", "workflows", "settings", "library", "datasets"]
   .map((id) => JSON.parse(readFileSync(new URL(`../../examples/WGSExtract/pages/${id}.json`, import.meta.url), "utf8")));
 const wgsManifest = { pages: wgsPages };
 
@@ -48,7 +48,7 @@ test("WGSExtract new options do not change default argv or selected formats", ()
   ]);
   for (const [page, action, flag] of [
     ["extract", "region-y", "--poz"], ["extract", "region-y", "--ybrowse"],
-    ["extract", "unmapped", "--fastq"], ["extract", "vcf-gatk", "--scatter"],
+    ["extract", "vcf-gatk", "--scatter"],
     ["extract", "realign", "--keep-fastq"], ["info-bam", "run-yleaf", "--tree-links"],
     ["fastq", "multiqc", "--force"],
   ]) {
@@ -111,6 +111,11 @@ test("WGSExtract variant calling: each matrix row runs its own caller, with gVCF
   for (const action of ["vcf-gatk", "vcf-deepvariant"]) {
     assert.ok(wgsCommand("extract", action, {}, { vcf_no_gpu_check: ["--no-gpu-memory-check"] }).includes("--no-gpu-memory-check"), action);
   }
+});
+
+test("WGSExtract Header shows the BAM/CRAM header in a result card (v4's Header button)", () => {
+  assert.deepEqual(wgsCommand("info-bam", "show-header"), ["bam", "identify", "--input", "sample.bam", "--header"]);
+  assert.equal(wgsAction("info-bam", "show-header").resultCard, true);
 });
 
 test("WGSExtract Run Yleaf sends only native y-haplogroup flags (#538)", () => {
@@ -179,8 +184,40 @@ test("WGSExtract region buttons write each checked format for their region", () 
   assert.deepEqual(wgsCommand("extract", "region-ymt"), [
     "extract", "region", "--input", "sample.bam", "--target", "ymt", "--formats", "bam",
   ]);
-  assert.deepEqual(wgsCommand("extract", "region-autox", { out_dir: "out" }, { extract_formats: ["vcf", "fasta", "bam"] }), [
-    "extract", "region", "--input", "sample.bam", "--target", "autox", "--formats", "bam,fasta,vcf", "--outdir", "out",
+  assert.deepEqual(wgsCommand("extract", "region-mt", { out_dir: "out" }, { extract_formats: ["vcf", "fasta", "bam"] }), [
+    "extract", "region", "--input", "sample.bam", "--target", "mt", "--formats", "bam,fasta,vcf", "--outdir", "out",
+  ]);
+  // Autosomes and X was offered by mistake; Unmapped sits in the row instead.
+  assert.equal(wgsAction("extract", "region-autox"), undefined);
+});
+
+test("WGSExtract Unmapped always writes its FASTQs, whatever formats are checked", () => {
+  assert.deepEqual(wgsCommand("extract", "unmapped", { out_dir: "out" }, { extract_formats: ["vcf", "fasta"] }), [
+    "extract", "unmapped", "--input", "sample.bam", "--fastq", "--outdir", "out",
+  ]);
+});
+
+test("WGSExtract BAM Subset takes the subset fraction, the WES regions or both", () => {
+  assert.deepEqual(wgsCommand("extract", "bam-subset", { extract_extra: "0.1" }), [
+    "extract", "bam-subset", "--input", "sample.bam", "--fraction", "0.1",
+  ]);
+  assert.deepEqual(wgsCommand("extract", "bam-subset", {}, { extract_wes: ["--wes"] }), [
+    "extract", "bam-subset", "--input", "sample.bam", "--wes",
+  ]);
+  assert.deepEqual(wgsCommand("extract", "bam-subset", { extract_extra: "0.5" }, { extract_wes: ["--wes"] }), [
+    "extract", "bam-subset", "--input", "sample.bam", "--fraction", "0.5", "--wes",
+  ]);
+});
+
+test("WGSExtract Detailed WES Coverage reports depth over the library's exome regions", () => {
+  assert.deepEqual(wgsCommand("info-bam", "detailed-wes-coverage", { out_dir: "out" }), [
+    "info", "calculate-coverage", "--wes", "--input", "sample.bam", "--outdir", "out",
+  ]);
+});
+
+test("WGSExtract yFull writes the T2T Y and MT BAM from the chosen BAM/CRAM", () => {
+  assert.deepEqual(wgsCommand("yfull", "yfull-generate", { out_dir: "out" }), [
+    "extract", "y-mt-extract", "--input", "sample.bam", "--t2t", "--outdir", "out",
   ]);
 });
 
@@ -233,19 +270,19 @@ test("#1721: rendered extraction sends associated scope only to Y and Y+MT, with
     assert.ok(argv.includes(flag));
     assert.ok(!argv.includes("--poz") && !argv.includes("--ybrowse"));
   }
-  for (const id of ["region-mt", "region-autox"]) {
+  for (const id of ["region-mt", "unmapped"]) {
     assert.ok(!args(associated, id).includes(flag));
   }
 });
 
 test("WGSExtract targeted opt-ins are restricted to the relevant commands", () => {
   const choices = {
-    extract_poz: ["--poz"], extract_ybrowse: ["--ybrowse"], extract_unmapped_fastq: ["--fastq"],
+    extract_poz: ["--poz"], extract_ybrowse: ["--ybrowse"],
     gatk_scatter: ["--scatter"], realign_keep_fastq: ["--keep-fastq"], lineage_tree_links: ["--tree-links"],
   };
   for (const [page, action, flag] of [
     ["extract", "region-y", "--poz"], ["extract", "region-y", "--ybrowse"],
-    ["extract", "unmapped", "--fastq"], ["extract", "vcf-gatk", "--scatter"],
+    ["extract", "vcf-gatk", "--scatter"],
     ["extract", "realign", "--keep-fastq"], ["info-bam", "run-yleaf", "--tree-links"],
     ["info-bam", "run-haplogrep", "--tree-links"],
   ]) {
@@ -253,7 +290,7 @@ test("WGSExtract targeted opt-ins are restricted to the relevant commands", () =
   }
   assert.ok(!wgsCommand("extract", "custom", {}, choices).some((arg) => ["--poz", "--ybrowse", "--fastq"].includes(arg)));
   // --poz and --ybrowse apply only to Y-only; the CLI refuses them elsewhere.
-  for (const action of ["region-mt", "region-ymt", "region-autox"]) {
+  for (const action of ["region-mt", "region-ymt", "unmapped"]) {
     assert.ok(!wgsCommand("extract", action, {}, choices).some((arg) => ["--poz", "--ybrowse"].includes(arg)));
   }
   assert.ok(!wgsCommand("extract", "vcf-call", {}, choices).includes("--scatter"));
@@ -304,7 +341,7 @@ test("WGSExtract Detailed Coverage adds the depth bins and, once run, only shows
   assert.deepEqual(values({ details: { current: true } }), { values: { coverage_done: "true" } });
   assert.deepEqual(values({ details: { current: false } }), { values: { coverage_done: "false" } });
   assert.deepEqual(section.actions.map((action) => action.id), [
-    "coverage-sample", "calculate-coverage", "calculate-coverage-shown", "coverage-by-bed",
+    "coverage-sample", "calculate-coverage", "calculate-coverage-shown", "detailed-wes-coverage", "coverage-by-bed",
   ]);
   const [run, shown] = ["calculate-coverage", "calculate-coverage-shown"].map((id) => section.actions.find((action) => action.id === id));
   for (const action of [run, shown]) {
@@ -355,10 +392,12 @@ test("WGSExtract BAM Information puts Viewer after Detailed Info, and Coverage h
       [...body.matchAll(/data-action-id="([^"]+)"/g)].map(([, id]) => id),
     );
     const rows = rowsOf(html);
-    assert.deepEqual(rows, [["basic-info", "detailed-info", "view-bam", ...(uiMode === "advanced" ? ["bam-identify"] : [])]], `${uiMode} Information`);
+    assert.deepEqual(rows, [["basic-info", "detailed-info", "show-header", "view-bam", ...(uiMode === "advanced" ? ["bam-identify"] : [])]], `${uiMode} Information`);
     assert.deepEqual(
       rowsOf(renderSection(coverage, page)),
-      [uiMode === "basic" ? ["calculate-coverage"] : ["coverage-sample", "calculate-coverage", "coverage-by-bed"]],
+      [uiMode === "basic"
+        ? ["calculate-coverage", "detailed-wes-coverage"]
+        : ["coverage-sample", "calculate-coverage", "detailed-wes-coverage", "coverage-by-bed"]],
       `${uiMode} Breadth of Coverage`,
     );
     assert.match(html, /data-action-id="view-bam"\s+data-viewer-input="bam_path"/);
@@ -393,7 +432,7 @@ test("WGSExtract Library install buttons become confirmed deletes once installed
     .controls.find((control) => control.id === "reference_data");
   const rowActions = refDataTable.rowActions;
   const rowMatch = (action, placeholder) => (action.visibleWhen ?? []).find((rule) => rule.placeholder === placeholder)?.equals;
-  const deletableRows = ["gene-map", "dbsnp-hg38", "dbsnp-hg19", "annotation-vcf", "aadr-2m", "ybrowse", "vep", "spliceai", "alphamissense", "pharmgkb"];
+  const deletableRows = ["gene-map", "dbsnp-hg38", "dbsnp-hg19", "annotation-vcf", "aadr-2m", "ancestry-reference", "ybrowse", "vep", "spliceai", "alphamissense", "pharmgkb"];
   for (const rowID of deletableRows) {
     const install = rowActions.find((action) => rowMatch(action, "row.id") === rowID && rowMatch(action, "row.status") === "missing");
     assert.ok(install, `${rowID} has an install/download row action`);

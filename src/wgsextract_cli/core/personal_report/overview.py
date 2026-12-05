@@ -246,7 +246,7 @@ def _ancestry(ctx: _Context) -> ReportAncestryDocument:
     if source is None or source.status != "ok":
         _missing(
             section,
-            "Ancestry proportions (qc ancestry)",
+            "Ancestral Roots (qc ancestry)",
             ctx.command_for("qc ancestry", ctx.alignment or ctx.vcf, "cram"),
         )
         return section
