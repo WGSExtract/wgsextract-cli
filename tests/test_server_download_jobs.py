@@ -334,6 +334,46 @@ def test_2060_fresh_workspace_can_review_an_example_before_mygenomes_exists(
             proc.wait(timeout=15)
 
 
+def test_reference_resource_and_tag_download_reviews_stay_offline(tmp_path):
+    with get_config_path().open("a", encoding="utf-8") as config:
+        config.write(f'\nmygenomes_library = "{(tmp_path / "datasets").as_posix()}"\n')
+    reload_settings()
+    with _serve(tmp_path, [tmp_path]) as client:
+        test_genome = {"kind": "resource", "id": "test-genome"}
+        status, plan = client.request("POST", "/downloads", test_genome)
+        assert status == 200, plan
+        assert plan["download_bytes"] == 84_000_000
+        assert "https://github.com" in plan["origins"]
+        assert any(name.endswith("hg19-mini.zip") for name in plan["files"])
+
+        request = {"kind": "example-tag", "id": "pacbio"}
+        status, plan = client.request("POST", "/downloads", request)
+        assert status == 200 and len(plan["folders"]) > 1
+        assert plan["download_bytes"] > 1_000_000_000
+        switched = {**request, "options": {"force": True}}
+        status, replacement = client.request("POST", "/downloads", switched)
+        assert status == 200 and replacement["plan"] != plan["plan"]
+        status, error = client.request(
+            "POST",
+            "/downloads",
+            {
+                **switched,
+                "plan": plan["plan"],
+                "network": "full",
+                "allow_large_download": True,
+            },
+            headers={"X-WGSE-Job-ID": str(uuid4())},
+        )
+        assert (status, error["error"]["code"]) == (409, "download_plan_changed")
+        status, error = client.request(
+            "POST",
+            "/downloads",
+            {**test_genome, "options": {"target_root": str(tmp_path)}},
+        )
+        assert (status, error["error"]["code"]) == (400, "usage")
+        assert not client.request("GET", "/jobs")[1]["jobs"]
+
+
 @needs_library_tools
 def test_1993_first_download_is_reviewed_offline_and_cannot_change_selection(
     tmp_path, reference_archive, monkeypatch

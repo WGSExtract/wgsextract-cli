@@ -31,7 +31,14 @@ _INSTALLERS = frozenset(
     }
 )
 _OPT_IN_INSTALLERS = frozenset(
-    {"ref/acmg-data", "ref/cytobands", "ref/gnomad", "ref/gtex", "ref/regulatory"}
+    {
+        "ref/acmg-data",
+        "ref/cytobands",
+        "ref/gnomad",
+        "ref/gtex",
+        "ref/microarray-targets",
+        "ref/regulatory",
+    }
 )
 
 

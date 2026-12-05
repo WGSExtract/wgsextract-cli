@@ -189,6 +189,14 @@ class RefCytobandsParams(_InLibrary, Params):
         "only the public assembly URL is requested, never sample data.",
         action="store_true",
         writes=True,
+        exclusive="cytobands-mode",
+    )
+    delete: bool = param(
+        False,
+        help="Delete the local cytoband table for this build.",
+        action="store_true",
+        deletes=True,
+        exclusive="cytobands-mode",
     )
     ref: Path | None = param(
         None,

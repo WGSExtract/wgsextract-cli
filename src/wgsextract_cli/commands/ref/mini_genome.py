@@ -33,6 +33,15 @@ def run_test_genome(params: RefTestGenomeParams) -> None:
             else f"No test genome in {datasets}; nothing to delete."
         )
     state = mini_genome.status(datasets)
+    if state["installed"] and not (params.install or params.delete):
+        folder = mini_genome.folder(datasets)
+        if not read_scope.may_follow(folder / "manifest.json"):
+            raise WGSExtractError(
+                "The test genome manifest is outside the allowed folders."
+            )
+        missing = mini_genome.missing_files(folder)
+        if missing:
+            state.update(installed=False, status="incomplete", missing=missing)
     current_result().set_details({"library": str(datasets), **state, **extra})
     if not params.delete:
         human_output(

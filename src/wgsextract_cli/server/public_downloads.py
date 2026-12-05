@@ -10,13 +10,17 @@ from wgsextract_cli.core.ref_library.assets import configured_reference_library
 from .job_rerun_plan import public_download_plan
 from .jobs import JobManager
 from .operations import PathGuard, RequestError, find
+from .reference_resources import RESOURCE_INSTALLS
 from .transport import DownloadRerun, Job
 
 PATH = "/v1/downloads"
 _SELECTORS = {
     "reference": ("ref/library", "install"),
     "example": ("example-genome/download", "example_ids"),
+    "example-tag": ("example-genome/download", "tag"),
+    "example-all": ("example-genome/download", "all"),
 }
+_EXAMPLE_OPTIONS = {"method", "aspera_key", "force"}
 _KEYS = {"kind", "id"}
 _APPROVAL = {"plan", "network", "allow_large_download"}
 
@@ -24,18 +28,21 @@ _APPROVAL = {"plan", "network", "allow_large_download"}
 def review_or_launch(
     manager: JobManager, guard: PathGuard, body: object, job_id: str | None
 ) -> tuple[int, DownloadRerun | Job]:
-    if not isinstance(body, dict) or set(body) not in (_KEYS, _KEYS | _APPROVAL):
+    if not isinstance(body, dict) or set(body) - {"options"} not in (
+        _KEYS,
+        _KEYS | _APPROVAL,
+    ):
         raise _usage()
     kind, identifier = body["kind"], body["id"]
     if (
         not isinstance(kind, str)
-        or kind not in _SELECTORS
+        or kind not in {*_SELECTORS, "resource"}
         or not isinstance(identifier, str)
         or not re.fullmatch(r"[a-zA-Z0-9][a-zA-Z0-9_.-]{0,127}", identifier)
         or identifier.isdigit()
     ):
         raise _usage()
-    op_name, field = _SELECTORS[kind]
+    op_name, selection = _selection(kind, identifier, body.get("options", {}))
     op = find(op_name)
     review = "plan" not in body
     mode = "off" if review else body["network"]
@@ -59,8 +66,11 @@ def review_or_launch(
 
     # Match the inventory worker's fresh settings without changing listener policy.
     with scoped_config(manager.config_path):
-        selection = {field: [identifier] if kind == "example" else identifier}
-        if kind == "reference":
+        if kind == "reference" or (
+            kind == "resource"
+            and op_name.startswith("ref/")
+            and identifier != "test-genome"
+        ):
             selection["ref"] = configured_reference_library(settings)
         submission = manager.prepare_submission(
             op,
@@ -87,22 +97,58 @@ def review_or_launch(
         ).view()
 
 
+def _selection(
+    kind: str, identifier: str, options: object
+) -> tuple[str, dict[str, Any]]:
+    if not isinstance(options, dict):
+        raise _usage()
+    if kind == "resource":
+        resource = RESOURCE_INSTALLS.get(identifier)
+        if not resource:
+            raise _usage()
+        op, values, allowed = resource
+        if set(options) - allowed:
+            raise _usage()
+        return op, {**values, **options}
+    op, field = _SELECTORS[kind]
+    if set(options) - (_EXAMPLE_OPTIONS if kind != "reference" else set()):
+        raise _usage()
+    if "aspera_key" in options and options.get("method") != "aspera":
+        raise _usage()
+    if kind == "example-all":
+        if identifier != "all":
+            raise _usage()
+        return op, {**options, field: True}
+    return op, {**options, field: identifier if kind == "reference" else [identifier]}
+
+
 def _usage() -> RequestError:
-    return RequestError(400, "usage", "Select one catalog reference or public example.")
+    return RequestError(
+        400, "usage", "Select a catalog reference, public resource or example."
+    )
 
 
 def openapi_path(
     plan: dict[str, Any], job: dict[str, Any], errors: dict[str, Any]
 ) -> dict[str, Any]:
     selector = {
-        "kind": {"enum": list(_SELECTORS)},
-        "id": {"type": "string", "description": "Catalog genome code or example ID."},
+        "kind": {"enum": [*_SELECTORS, "resource"]},
+        "id": {
+            "type": "string",
+            "description": "Catalog genome code, public resource, example ID or tag (or 'all').",
+        },
     }
 
     def schema(properties: dict[str, Any]) -> dict[str, Any]:
         return {
             "type": "object",
-            "properties": properties,
+            "properties": {
+                **properties,
+                "options": {
+                    "type": "object",
+                    "description": "Optional build or VEP cache choices for a resource; method, aspera_key or force for examples.",
+                },
+            },
             "required": list(properties),
             "additionalProperties": False,
         }
@@ -110,10 +156,10 @@ def openapi_path(
     return {
         "post": {
             "operationId": "public_download",
-            "summary": "Review or start a single catalog download",
+            "summary": "Review or start a scoped catalog or public resource download",
             "description": "Review first without network access. To launch, send the same selector, "
             "the reviewed plan, your current network mode and explicit Low-mode approval. "
-            "No custom URLs, output paths or replacement options.",
+            "No custom URLs or output paths. Example datasets may request replacement with force.",
             "parameters": [
                 {
                     "name": "X-WGSE-Job-ID",

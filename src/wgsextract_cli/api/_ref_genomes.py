@@ -308,6 +308,16 @@ class RefStatusParams(Params):
         action="store_true",
         help="Read local metadata without opening FASTAs.",
     )
+    verify_resource: str | None = param(
+        None,
+        help="Verify one installed reference resource offline.",
+        choices=("gene-map", "dbsnp", "microarray-targets", "aadr", "ybrowse"),
+    )
+    resource_build: str = param(
+        "hg38",
+        help="Build to verify with --verify-resource (default: hg38).",
+        choices=("hg19", "hg38"),
+    )
 
     def implied_paths(self) -> Iterator[tuple[str, Path]]:
         if self.ref is None:
