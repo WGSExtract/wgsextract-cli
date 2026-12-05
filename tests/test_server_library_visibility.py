@@ -715,6 +715,11 @@ def test_2066_sample_selected_kit_does_not_inherit_the_joint_vcf_person(
     template.write_text(
         "# 23andMe\n# rsid\tchromosome\tposition\tgenotype\n", encoding="utf-8"
     )
+    targets = reference / "fixture-targets.tab"
+    targets.write_text("1\t1000\trsHet\tA\n", encoding="utf-8")
+    run_command(["bgzip", str(targets)])
+    targets = targets.with_suffix(".tab.gz")
+    run_command(["tabix", "-s", "1", "-b", "2", "-e", "2", str(targets)])
     alice, bob = work / "alice", work / "bob"
     alice.mkdir()
     bob.mkdir()
@@ -735,6 +740,7 @@ def test_2066_sample_selected_kit_does_not_inherit_the_joint_vcf_person(
                 "sample": "Bob",
                 "formats": "23andme_v3",
                 "ref": fasta,
+                "ref_vcf_tab": str(targets),
                 "outdir": str(alice),
                 "download": False,
             },
@@ -748,6 +754,7 @@ def test_2066_sample_selected_kit_does_not_inherit_the_joint_vcf_person(
                 "input": single,
                 "formats": "23andme_v3",
                 "ref": fasta,
+                "ref_vcf_tab": str(targets),
                 "outdir": str(bob),
                 "download": False,
                 "aadr_sample_id": "sample",
