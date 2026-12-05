@@ -57,7 +57,7 @@ const PROVENANCE = {
         license: "CC0 1.0 (Public Domain Dedication); free for any use, citation of AADR recommended.",
     },
     "ancestry-reference": {
-        summary: "HGDP + 1000 Genomes admixture reference: 187,417 LD-pruned SNPs with component allele frequencies at K=7 and K=12, and a reference PCA.",
+        summary: "Ancestral Roots (admixture calculator) reference from HGDP + 1000 Genomes: 187,417 LD-pruned SNPs with component allele frequencies at K=7 and K=12, and a reference PCA.",
         source: "https://doi.org/10.1101/gr.278378.123",
         organization: "gnomAD v3.1 HGDP + 1KG (Broad Institute); components trained by WGS Extract",
         license: "CC0 1.0 (Public Domain Dedication); free for any use.",
@@ -262,14 +262,14 @@ export async function items(document) {
         }),
         row({
             id: "ancestry-reference",
-            name: "Admixture Reference (HGDP + 1KG)",
+            name: "Ancestral Roots Reference (HGDP + 1KG)",
             installed: Boolean(details.ancestry?.installed),
             version: "v1 (K=7, K=12)",
             build: "37 / 38 / T2T",
-            usedFor: "Admixture Calculator & polygenic score percentiles",
+            usedFor: "Ancestral Roots & polygenic score percentiles",
             downloadSize: "~16 MB",
             installedBytes: sumPaths([details.ancestry?.file]),
-            tooltip: "Hash-pinned HGDP + 1000 Genomes reference that the Admixture Calculator (qc ancestry) needs.",
+            tooltip: "Hash-pinned HGDP + 1000 Genomes reference that Ancestral Roots, an admixture calculator (qc ancestry), needs.",
         }),
         row({
             id: "ybrowse",

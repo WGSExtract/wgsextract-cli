@@ -219,7 +219,7 @@ test("the CLI features added for Advanced mode stay out of Basic", () => {
     "extract-raw/microarray-merge",
     "extract/bam-to-ubam",
     "dfasta/generate-dfna",
-    // The Admixture Calculator reads a microarray file through RAW's chip input.
+    // Ancestral Roots reads a microarray file through RAW's chip input.
     "admixture/chip_file",
   ]);
   const leaks = [];

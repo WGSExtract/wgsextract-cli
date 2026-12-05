@@ -1,4 +1,4 @@
-"""The `qc ancestry` result card body: each K's components as a bar chart.
+"""The `qc ancestry` (Ancestral Roots) result card body: each K's components as a bar chart.
 
 The card frame allows inline styles but no scripts, so the bars are plain
 ``div`` elements sized by an inline width.
@@ -35,6 +35,7 @@ def render_card_html(
     parts = [
         "<section><h2>About these numbers</h2>"
         '<p class="muted-note">'
+        "Ancestral Roots is an admixture calculator. "
         f"{sites:,} of {sites_available:,} reference sites have data "
         f"({escape(build)}{escape(depth_text)}). These are shares of reference "
         "components learned from the HGDP and 1000 Genomes samples, not an "

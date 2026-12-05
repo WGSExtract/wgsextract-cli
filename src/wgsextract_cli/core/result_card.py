@@ -81,7 +81,7 @@ def set_card_html(result: CommandResult, html_fragment: str) -> None:
 
 def set_card_title(result: CommandResult, title: str) -> None:
     """Name ``result``'s card for its readers (the app's name for the task,
-    such as "Admixture Calculator") instead of the CLI command, which then
+    such as "Ancestral Roots") instead of the CLI command, which then
     appears in the footer."""
     key = id(result)
     with _CARD_HTML_LOCK:

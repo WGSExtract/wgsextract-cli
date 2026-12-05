@@ -313,7 +313,7 @@ test("WGSExtract exposes My Genomes and reference genome library controls in Typ
   const taskAndFilePages = bundle.manifest.pages.slice(0, pageOrder.indexOf("workflows"));
   assert.deepEqual(taskAndFilePages.map((page) => [page.sidebarGroup, page.title]), [
     ["BAM / CRAM", "Analyze & Report"], ["BAM / CRAM", "Extract & Transform"],
-    ["Tasks", "Generate Microarray files"], ["Tasks", "Generate dFASTA"], ["Tasks", "Admixture Calculator"],
+    ["Tasks", "Generate Microarray files"], ["Tasks", "Generate dFASTA"], ["Tasks", "Ancestral Roots"],
     ["FASTQ", "Analyze & Report"], ["FASTQ", "Extract & Transform"],
     ["VCF / gVCF", "Analyze & Report"], ["VCF / gVCF", "Extract & Transform"],
     ["RAW", "Analyze & Report"], ["RAW", "Extract & Transform"],

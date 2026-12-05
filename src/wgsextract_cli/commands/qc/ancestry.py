@@ -713,7 +713,7 @@ def run_ancestry(params: QcAncestryParams) -> None:
             metrics[f"ancestry_pc{i}"] = round(float(value), 4)
     result.add_metrics(**metrics)
     _report(projections, reference, genotypes, n)
-    set_card_title(result, "Admixture Calculator")
+    set_card_title(result, "Ancestral Roots")
     set_card_html(
         result,
         render_card_html(
