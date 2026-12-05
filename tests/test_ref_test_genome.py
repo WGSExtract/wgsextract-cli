@@ -160,6 +160,24 @@ def test_a_partial_download_is_incomplete_and_deleted(tmp_path, capsys):
     assert not datasets.joinpath(".downloads").exists()
 
 
+def test_2009_a_manifest_entry_linked_outside_the_scope_counts_as_missing(
+    tmp_path, published, capsys
+):
+    # #2009 review: following the link would reveal whether its target exists.
+    from wgsextract_cli.core import read_scope
+
+    datasets = tmp_path / "datasets"
+    _run(capsys, datasets, "--install")
+    folder = mini_genome.folder(datasets)
+    outside = tmp_path / "outside.bam"
+    outside.write_text("x", encoding="utf-8")
+    (folder / FILES["bam"]).unlink()
+    (folder / FILES["bam"]).symlink_to(outside)
+    with read_scope.limited_to_folders([datasets]):
+        assert mini_genome.missing_files(folder) == [FILES["bam"]]
+    assert mini_genome.missing_files(folder) == []
+
+
 def test_delete_unlinks_a_linked_dataset_not_what_it_points_to(tmp_path, capsys):
     elsewhere = tmp_path / "elsewhere"
     elsewhere.mkdir()

@@ -17,6 +17,7 @@ import zipfile
 from pathlib import Path
 from typing import Any
 
+from wgsextract_cli.core import read_scope
 from wgsextract_cli.core.genome_library import GENOME_CONFIG_NAME, write_genome_config
 from wgsextract_cli.core.ref_library.downloads import download_file
 from wgsextract_cli.core.utils import WGSExtractError
@@ -79,10 +80,14 @@ def missing_files(path: Path) -> list[str]:
         return ["manifest.json"]
     if not isinstance(files, dict):
         return ["manifest.json"]
+    # A listed entry that leads outside the allowed folders counts as missing,
+    # without checking whether its target exists.
     return [
         name
         for name in files.values()
-        if isinstance(name, str) and name and not (path / name).is_file()
+        if isinstance(name, str)
+        and name
+        and not (read_scope.may_follow(path / name) and (path / name).is_file())
     ]
 
 
