@@ -7,7 +7,7 @@ import { startPreview } from "./preview.mjs";
 
 const output = fileURLToPath(new URL("../../../out/w4/", import.meta.url));
 
-test("Datasets reviews bulk example downloads and checks the test genome offline", { timeout: 45_000 }, async (t) => {
+test("Datasets opens offline and still requires download consent", { timeout: 45_000 }, async (t) => {
   const url = await startPreview(t);
   const browser = await launchBrowser(t);
   const page = await browser.newPage({ viewport: { width: 1000, height: 820 } });
@@ -82,7 +82,12 @@ test("Datasets reviews bulk example downloads and checks the test genome offline
       },
     });
   });
-  await page.goto(`${url}/next/#references/examples`);
+  await page.goto(`${url}/next/#references`);
+  const browse = page.getByRole("link", { name: "Browse datasets" });
+  await browse.click();
+  await page.getByRole("link", { name: "Back to reference data" }).click();
+  await browse.click();
+  assert.equal(offered, false);
   const testGenome = page.getByRole("region", { name: "Small test genome" });
   await testGenome.getByRole("button", { name: "Check test genome" }).click();
   await testGenome.getByRole("status").filter({ hasText: "Not installed." }).waitFor();

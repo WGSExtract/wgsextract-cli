@@ -12,6 +12,7 @@
     disabled = false,
     changed,
     checkLabel,
+    buttonLabel,
     copy,
   }: {
     action: "remove" | "verify";
@@ -20,6 +21,7 @@
     disabled?: boolean;
     changed: () => void;
     checkLabel?: string;
+    buttonLabel?: string;
     copy: ReturnType<typeof resourceText>;
   } = $props();
   const controller = new AbortController();
@@ -30,6 +32,7 @@
   let message = $state("");
   let error = $state("");
   let job = $state<string>();
+  const name = $derived(action === "remove" ? copy.remove(label) : (checkLabel ?? copy.verify(label)));
 
   async function open() {
     if (action === "verify") return run(selection);
@@ -68,8 +71,8 @@
   }
 </script>
 
-<button class="utility-button" type="button" disabled={disabled || busy} onclick={open}>
-  {action === "remove" ? copy.remove(label) : (checkLabel ?? copy.verify(label))}
+<button class="utility-button" type="button" disabled={disabled || busy} aria-label={name} onclick={open}>
+  {buttonLabel ?? name}
 </button>
 {#if message}<small role="status">
     {message}

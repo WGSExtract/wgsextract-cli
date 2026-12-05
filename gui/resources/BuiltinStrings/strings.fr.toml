@@ -3160,6 +3160,7 @@
 "next.references.contigs" = "%{count} séquences"  # i18n-source-hash:2629afbd
 "next.references.coordinateMap" = "Un génome de référence est un ensemble nommé de séquences ADN utilisées comme une carte de coordonnées. L'alignement place le séquençage lit contre cette carte, et les variantes décrivent les différences de celle-ci."  # i18n-source-hash:e5d1b45e
 "next.references.countNs" = "Compter les bases N dans %{name}"  # i18n-source-hash:86e2cb98
+"next.references.countNsAction" = "Compter les bases N"  # i18n-source-hash:1bb3e29b
 "next.references.createFolders" = "Créer des dossiers de référence"  # i18n-source-hash:18d6d34d
 "next.references.createdFolders" = "Dossiers de référence créés. Vous pouvez maintenant examiner un téléchargement."  # i18n-source-hash:62f3077c
 "next.references.custom" = "Local FASTA"  # i18n-ignore
@@ -3197,9 +3198,11 @@
 "next.references.inUse" = "Le serveur a refusé la suppression. Vérifiez que la bibliothèque n'a pas changé, qu'aucune tâche n'est en attente ou en cours d'exécution, et ce n'est pas la référence configurée."  # i18n-source-hash:9687fb1f
 "next.references.incomplete" = "Partiellement installé ou téléchargé."  # i18n-source-hash:8502c76d
 "next.references.index" = "Construire des index pour %{name}"  # i18n-source-hash:7dcce144
+"next.references.indexAction" = "Construire des index"  # i18n-source-hash:1f0a8c6f
 "next.references.indexes" = "Indices"  # i18n-source-hash:f642ee19
 "next.references.indexing" = "Construction d'indices en cours"  # i18n-source-hash:66cd3e45
 "next.references.install" = "Installer %{name}…"  # i18n-source-hash:14ab738f
+"next.references.installAction" = "Installer…"  # i18n-source-hash:752d82d2
 "next.references.installed" = "Installé"  # i18n-source-hash:7bb4405c
 "next.references.installedGenomes" = "Génomes de référence sur cet ordinateur"  # i18n-source-hash:f3f03c37
 "next.references.installedSize" = "%{size} de génomes de référence installés."  # i18n-source-hash:babb1d64
@@ -3262,6 +3265,7 @@
 "next.references.removalDisabled" = "La suppression n’est possible que si le serveur CLI autorise les opérations destructives."  # i18n-source-hash:e285800f
 "next.references.removalEnabled" = "La suppression est activée pour les références de catalogue. Il vous sera demandé de confirmer. Les références par défaut configurées en utilisation active sont protégées."  # i18n-source-hash:d2c143cd
 "next.references.remove" = "Supprimer %{name}"  # i18n-source-hash:9009b203
+"next.references.removeAction" = "Supprimer"  # i18n-source-hash:e963907d
 "next.references.removeFailed" = "Je ne pouvais pas confirmer la suppression."  # i18n-source-hash:4de16f36
 "next.references.removed" = "%{name} enlevé."  # i18n-source-hash:8b61247f
 "next.references.removing" = "Enlever..."  # i18n-source-hash:579d7e74
@@ -3269,7 +3273,8 @@
 "next.references.reportedReference" = "Référence signalée: %{reference}"  # i18n-source-hash:43ab993d
 "next.references.result" = "Voir le résultat de la tâche"  # i18n-source-hash:81534eea
 "next.references.resume" = "Reprendre..."  # i18n-source-hash:4c7f64f0
-"next.references.review" = "Télécharger la revue pour %{name}"  # i18n-source-hash:f658a3f1
+"next.references.review" = "Examiner le téléchargement de %{name}"  # i18n-source-hash:f658a3f1
+"next.references.reviewDownload" = "Examiner le téléchargement…"  # i18n-source-hash:cd17fc9d
 "next.references.reviewFailed" = "C'est ce que vous pouvez vérifier. Vérifiez la bibliothèque locale et CLI, puis essayez à nouveau."  # i18n-source-hash:b09a24ae
 "next.references.reviewTitle" = "Télécharger %{name}?"  # i18n-source-hash:7a95400b
 "next.references.sameScope" = "L’installation et la suppression s’appliquent à tous les assemblages affichés."  # i18n-source-hash:6091f91f
@@ -3310,6 +3315,7 @@
 "next.references.vep" = "cache VEP"  # i18n-source-hash:11190138
 "next.references.verified" = "Vérifié hors ligne."  # i18n-source-hash:62964ce5
 "next.references.verify" = "Vérifier %{name}"  # i18n-source-hash:444666b0
+"next.references.verifyAction" = "Vérifier"  # i18n-source-hash:dda6ac27
 "next.references.viewerDataIntro" = "Les plages de gènes locaux vous permettent de sauter vers un gène, et les cytobandes étiquettent les régions sur le chromosome. Les chemins ci-dessous sont relatifs à votre bibliothèque de référence configurée."  # i18n-source-hash:20044799
 "next.references.viewerDataPrivacy" = "Les données d’annotation ACMG sont distinctes. Les requêtes gnomAD et SpliceAI nécessitent un consentement séparé pour chaque exécution, car elles envoient des positions de variants à Google Cloud Storage et à Ensembl."  # i18n-source-hash:0c9964f6
 "next.references.ybrowse" = "Instantané YBrowse"  # i18n-source-hash:926e16aa
