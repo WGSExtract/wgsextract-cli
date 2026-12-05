@@ -51,6 +51,10 @@ export function formatDate(value: Date | number, options?: Intl.DateTimeFormatOp
   return new Intl.DateTimeFormat(activeLocale(), options).format(value);
 }
 
+export function formatList(values: string[], options?: Intl.ListFormatOptions) {
+  return new Intl.ListFormat(activeLocale(), options).format(values);
+}
+
 function interpolate(template: string, language: Locale, values: Values) {
   return template.replace(/%\{(\w+)\}/g, (match: string, name: string) => {
     const value = Object.hasOwn(values, name) ? values[name] : undefined;

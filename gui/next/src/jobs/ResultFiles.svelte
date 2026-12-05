@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { message } from "../locale.ts";
   import { FolderOpen } from "@lucide/svelte";
   import StateNotice from "../components/StateNotice.svelte";
   import { exportDestination } from "../guided/export-destinations.ts";
@@ -98,7 +99,8 @@
         disabled={revealing !== undefined}
         onclick={() => reveal(folderReceipt)}
       >
-        <FolderOpen size={15} aria-hidden="true" /> Show in folder
+        <FolderOpen size={15} aria-hidden="true" />
+        {message("next.ui.jobs.resultFiles.show-in-folder")}
       </button>
     {/if}
   </div>
@@ -130,7 +132,8 @@
               onclick={() => reveal(file.receipt)}
               aria-label={`Show ${file.name} in folder`}
             >
-              <FolderOpen size={15} aria-hidden="true" /> Show in folder
+              <FolderOpen size={15} aria-hidden="true" />
+              {message("next.ui.jobs.resultFiles.show-in-folder")}
             </button>
           {:else if file.state && file.state !== "available"}
             <span class="job-muted">{unavailable[file.state]}</span>
@@ -138,7 +141,9 @@
         </li>
       {/each}
     </ul>
-    {#if !demo && !checked && !problem}<p class="job-muted" role="status">Checking saved files…</p>{/if}
+    {#if !demo && !checked && !problem}<p class="job-muted" role="status">
+        {message("next.ui.jobs.resultFiles.checking-saved-files")}
+      </p>{/if}
   {:else}
     <p class="job-muted">{text.noFiles}</p>
   {/if}
@@ -153,44 +158,46 @@
             revision++;
           }}
         >
-          Refresh files
+          {message("next.ui.jobs.resultFiles.refresh-files")}
         </button>
       {/snippet}
     </StateNotice>
   {/if}
   {#if guides.length}
     <details class="file-explainer job-log">
-      <summary>What are these files?</summary>
+      <summary>{message("next.ui.jobs.resultFiles.what-are-these-files")}</summary>
       <p>
-        These are tables of genetic markers, not copies of a whole genome. The CombinedKit brings different chip marker
-        lists together. Sites decide which layouts they accept, and uncalled markers or limited overlap can affect
-        matches.
+        {message("next.ui.jobs.resultFiles.these-are-tables-of-genetic-markers")}
       </p>
-      <p><a href="#learn/files">DNA-test exports and their limits</a></p>
+      <p><a href="#learn/files">{message("next.ui.jobs.resultFiles.dna-test-exports-and-their-limits")}</a></p>
     </details>
   {/if}
 </section>
 
 {#if guides.length}
   <section class="job-section" aria-labelledby="result-guide-heading">
-    <h2 id="result-guide-heading">What to do next</h2>
+    <h2 id="result-guide-heading">{message("next.ui.jobs.resultFiles.what-to-do-next")}</h2>
     <ul class="sheet sheet-rows job-list guides">
       {#each guides as { file, guide } (file)}
         <li>
           <h3>{guide.name}</h3>
           {#if guide.steps}
-            <p>File: <samp>{file.name}</samp></p>
+            <p>{message("next.ui.jobs.resultFiles.file")} <samp>{file.name}</samp></p>
             <ol>
               {#each guide.steps as step (step)}<li>{step}</li>{/each}
             </ol>
           {:else}
             <ol>
-              <li>Sign in at gedmatch.com and review the privacy terms and kit visibility choices.</li>
-              <li>In the DNA upload area, choose the <strong>generic upload</strong> option.</li>
+              <li>{message("next.ui.jobs.resultFiles.sign-in-at-gedmatch-com-and")}</li>
               <li>
-                If GEDmatch accepts this format, select {file.name.toLowerCase().endsWith(".txt")
-                  ? "the plain-text file "
-                  : ""}<samp>{file.name}</samp> as saved.
+                {message("next.ui.jobs.resultFiles.in-the-dna-upload-area-choose")}
+                <strong>{message("next.ui.jobs.resultFiles.generic-upload")}</strong>
+                {message("next.ui.jobs.resultFiles.option")}
+              </li>
+              <li>
+                {message("next.ui.jobs.resultFiles.if-gedmatch-accepts-this-format-select")}
+                {file.name.toLowerCase().endsWith(".txt") ? "the plain-text file " : ""}<samp>{file.name}</samp>
+                {message("next.ui.jobs.resultFiles.as-saved")}
               </li>
             </ol>
           {/if}
@@ -198,7 +205,7 @@
       {/each}
     </ul>
     <p class="job-muted privacy">
-      Uploading shares genotypes with that site. Read its privacy terms first. WGS Extract doesn’t upload these files.
+      {message("next.ui.jobs.resultFiles.uploading-shares-genotypes-with-that-site")}
     </p>
   </section>
 {/if}

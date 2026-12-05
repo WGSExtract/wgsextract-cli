@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { message } from "../../locale.ts";
   import { ChevronRight, FolderOpen } from "@lucide/svelte";
   import { SvelteMap } from "svelte/reactivity";
   import { conversions } from "../../guided/convert.ts";
@@ -168,7 +169,7 @@
         disabled={opening}
         onclick={openFolder}
       >
-        <FolderOpen size={15} aria-hidden="true" />Open folder
+        <FolderOpen size={15} aria-hidden="true" />{message("next.ui.routes.personResults.open-folder")}
       </button>
     {/if}
   </div>
@@ -176,7 +177,13 @@
   {#if rows.length}
     <div class="sheet">
       <table class="data-table results">
-        <thead><tr><th scope="col">What</th><th scope="col">Result</th><th scope="col">When</th></tr></thead>
+        <thead>
+          <tr>
+            <th scope="col">{message("next.ui.routes.personResults.what")}</th><th scope="col">
+              {message("next.ui.routes.personResults.result")}
+            </th><th scope="col">{message("next.ui.routes.personResults.when")}</th>
+          </tr>
+        </thead>
         <tbody>
           {#each rows as row (row.key)}
             <tr>

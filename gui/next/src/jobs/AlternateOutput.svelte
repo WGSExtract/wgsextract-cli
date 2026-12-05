@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { message } from "../locale.ts";
   import { onMount } from "svelte";
   import { newJobId, type Estimate } from "../tools/api.ts";
   import { jobMayHaveStarted, JobRequestError, type Job, type JobsApi } from "./api.ts";
@@ -146,11 +147,15 @@
   }
 </script>
 
-<form class="alternate" aria-label="Choose another output folder" onsubmit={check}>
+<form
+  class="alternate"
+  aria-label={message("next.ui.jobs.alternateOutput.choose-another-output-folder")}
+  onsubmit={check}
+>
   {#if attempt?.status !== "accepted"}
-    <p>Check a different folder before starting a new offline job. The original job and files stay where they are.</p>
+    <p>{message("next.ui.jobs.alternateOutput.check-a-different-folder-before-starting")}</p>
     <label>
-      Output folder
+      {message("next.ui.jobs.alternateOutput.output-folder")}
       <input
         type="text"
         required
@@ -163,7 +168,7 @@
         disabled={locked || busy || !canEdit}
       />
     </label>
-    <p class="job-muted">Enter the full path of an empty or new folder the server is allowed to use.</p>
+    <p class="job-muted">{message("next.ui.jobs.alternateOutput.enter-the-full-path-of-an")}</p>
   {/if}
   {#if plan && attempt?.status !== "accepted"}
     <p role="status">
@@ -198,13 +203,15 @@
     </p>
   {/if}
   {#if attempt?.status === "refused"}
-    <p class="job-muted">Check another folder to continue. The app will reuse the same job ID to avoid duplicates.</p>
+    <p class="job-muted">{message("next.ui.jobs.alternateOutput.check-another-folder-to-continue-the")}</p>
   {/if}
-  {#if attempt?.status === "sending"}<p role="status">Starting job…</p>{/if}
-  {#if attempt?.status === "finding"}<p role="status">Looking for the submitted job…</p>{/if}
+  {#if attempt?.status === "sending"}<p role="status">{message("next.ui.jobs.alternateOutput.starting-job")}</p>{/if}
+  {#if attempt?.status === "finding"}<p role="status">
+      {message("next.ui.jobs.alternateOutput.looking-for-the-submitted-job")}
+    </p>{/if}
   <div class="job-row">
     {#if attempt?.status === "accepted"}
-      <a class="job-button" href={jobHref(attempt.id)}>View new job</a>
+      <a class="job-button" href={jobHref(attempt.id)}>{message("next.ui.jobs.alternateOutput.view-new-job")}</a>
     {:else}
       {#if attempt}
         <button
@@ -213,7 +220,7 @@
           disabled={busy || locked}
           onclick={() => attempt && findJob(job.id, job.op, attempt)}
         >
-          Find submitted job
+          {message("next.ui.jobs.alternateOutput.find-submitted-job")}
         </button>
         {#if attempt.status === "resend"}<button
             class="job-button"
@@ -221,13 +228,15 @@
             disabled={busy || locked}
             onclick={run}
           >
-            Resend with the same job ID
+            {message("next.ui.jobs.alternateOutput.resend-with-the-same-job-id")}
           </button>{/if}
       {/if}
       {#if canEdit}
-        <button class="job-button" type="submit" disabled={busy || locked}>Check folder</button>
+        <button class="job-button" type="submit" disabled={busy || locked}>
+          {message("next.ui.jobs.alternateOutput.check-folder")}
+        </button>
         {#if checked}<button class="job-button" type="button" disabled={busy || locked} onclick={run}>
-            Start offline in this folder
+            {message("next.ui.jobs.alternateOutput.start-offline-in-this-folder")}
           </button>{/if}
       {/if}
     {/if}

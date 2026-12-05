@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { message } from "../locale.ts";
   import { onDestroy } from "svelte";
   import type { JobProvenance, JobsApi } from "./api.ts";
   import { numberReported } from "./details.ts";
@@ -28,20 +29,22 @@
     if (event.currentTarget.open && status === "idle") void load();
   }}
 >
-  <summary>Run details and provenance</summary>
+  <summary>{message("next.ui.jobs.resultProvenance.run-details-and-provenance")}</summary>
   {#if status === "loading"}
-    <p role="status">Loading run details…</p>
+    <p role="status">{message("next.ui.jobs.resultProvenance.loading-run-details")}</p>
   {:else if status === "error"}
-    <p role="alert">Couldn’t load the saved provenance.</p>
-    <button class="job-button" type="button" onclick={load}>Try again</button>
+    <p role="alert">{message("next.ui.jobs.resultProvenance.couldn-t-load-the-saved-provenance")}</p>
+    <button class="job-button" type="button" onclick={load}>
+      {message("next.ui.jobs.resultProvenance.try-again")}
+    </button>
   {:else if provenance}
     <dl>
-      {#if provenance.version}<dt>WGS Extract</dt>
+      {#if provenance.version}<dt>{message("next.ui.jobs.resultProvenance.wgs-extract")}</dt>
         <dd>{provenance.version}</dd>{/if}
-      {#if numberReported(provenance.elapsed_s)}<dt>Run time</dt>
+      {#if numberReported(provenance.elapsed_s)}<dt>{message("next.ui.jobs.resultProvenance.run-time")}</dt>
         <dd>{duration(provenance.elapsed_s)}</dd>{/if}
       {#if provenance.reference?.path || provenance.reference?.build}
-        <dt>Reference</dt>
+        <dt>{message("next.ui.jobs.resultProvenance.reference")}</dt>
         <dd>{[provenance.reference.build, fileName(provenance.reference.path ?? "")].filter(Boolean).join(" · ")}</dd>
       {/if}
       {#each Object.entries(provenance.tools ?? {}) as [tool, version] (tool)}
@@ -51,12 +54,12 @@
     </dl>
     {#if Object.keys(provenance.params ?? {}).length}
       <details>
-        <summary>Recorded options</summary>
+        <summary>{message("next.ui.jobs.resultProvenance.recorded-options")}</summary>
         <pre>{JSON.stringify(provenance.params, null, 2)}</pre>
       </details>
     {/if}
   {:else if status === "loaded"}
-    <p>No provenance was saved for this job.</p>
+    <p>{message("next.ui.jobs.resultProvenance.no-provenance-was-saved-for-this")}</p>
   {/if}
 </details>
 

@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { message } from "../../locale.ts";
   import { ancestryRows, lineageOptions, percent, reportedTree, supportsLineage } from "../../guided/ancestry.ts";
   import AncestryBar from "../../guided/AncestryBar.svelte";
   import type { SavedResult } from "../../guided/saved-results.svelte.ts";
@@ -38,14 +39,16 @@
   );
 </script>
 
-<section class="summary" aria-label="Ancestry and lineage results">
+<section class="summary" aria-label={message("next.ui.routes.personAncestry.ancestry-and-lineage-results")}>
   <div class="summary-head">
-    <h2>Lineage</h2>
-    {#if lineageSource}<a href={guidedFileHref("ancestry", person.id, lineageSource.id)}>Lineage details</a>{/if}
+    <h2>{message("next.ui.routes.personAncestry.lineage")}</h2>
+    {#if lineageSource}<a href={guidedFileHref("ancestry", person.id, lineageSource.id)}>
+        {message("next.ui.routes.personAncestry.lineage-details")}
+      </a>{/if}
   </div>
   {#if !lineageSource && !results.some(({ job }) => lineageOptions.some(({ op }) => op === job.op))}
     <p class="sheet empty">
-      No sequencing file is ready for lineage. A DNA-test kit can estimate proportions, not haplogroups.
+      {message("next.ui.routes.personAncestry.no-sequencing-file-is-ready-for")}
     </p>
   {:else}
     <dl class="sheet lineage">
@@ -63,7 +66,9 @@
             {line.description}
           </dt>
           {#if entry && historic}
-            <dd>{historic} <a href={jobHref(entry.job.id)}>View anyway</a></dd>
+            <dd>
+              {historic} <a href={jobHref(entry.job.id)}>{message("next.ui.routes.personAncestry.view-anyway")}</a>
+            </dd>
           {:else if entry && typeof haplogroup === "string" && haplogroup}
             {@const metrics = entry.job.result?.metrics}
             {@const evidence = [
@@ -81,7 +86,8 @@
                 />
               {:else}<strong class="lineage-mt">{haplogroup}</strong>{/if}
               <small>
-                From <a
+                {message("next.ui.routes.personAncestry.from")}
+                <a
                   href={sources.includes(entry.file)
                     ? guidedFileHref("ancestry", person.id, entry.file.id)
                     : jobHref(entry.job.id)}
@@ -92,18 +98,20 @@
               {#if evidence}<small>{evidence}</small>{/if}
             </dd>
           {:else if line.key === "y" && yBlocked}
-            <dd>Y-DNA analysis is unavailable.</dd>
+            <dd>{message("next.ui.routes.personAncestry.y-dna-analysis-is-unavailable")}</dd>
           {:else if sources.some((file) => file.path && supportsLineage(file.path, line.key))}
             <dd>
               {loading ? "Looking for saved results…" : unavailable ? "No result confirmed." : "No saved result."}
             </dd>
           {:else}
-            <dd>Needs a BAM, CRAM or VCF.</dd>
+            <dd>{message("next.ui.routes.personAncestry.needs-a-bam-cram-or-vcf")}</dd>
           {/if}
           {#if line.key === "y" && yBlocked}
             <dd>
               {#if !historic}{yBlocked}
-              {/if}{#if lineageSource}<a href={maternalTool(person.id, lineageSource.id)}>Use mtDNA instead</a>{/if}
+              {/if}{#if lineageSource}<a href={maternalTool(person.id, lineageSource.id)}>
+                  {message("next.ui.routes.personAncestry.use-mtdna-instead")}
+                </a>{/if}
             </dd>
           {/if}
         </div>
@@ -111,7 +119,7 @@
     </dl>
   {/if}
   <div class="summary-head">
-    <h2>Ancestry proportions</h2>
+    <h2>{message("next.ui.routes.personAncestry.ancestry-proportions")}</h2>
     {#if proportionsHref}<a href={proportionsHref}>
         {savedOnly ? "View result" : rows.length ? "Intervals and regions" : "Estimate proportions"}
       </a>{/if}
@@ -121,20 +129,24 @@
       <div class="proportions">
         <AncestryBar rows={rows.filter(({ share }) => share > 0)} />
       </div>
-      <ul class="shares" aria-label="Largest reported components">
+      <ul class="shares" aria-label={message("next.ui.routes.personAncestry.largest-reported-components")}>
         {#each rows.filter(({ share }) => share > 0).slice(0, 4) as row (row.label)}
           <li>{row.label} <strong>{percent.format(row.share)}</strong></li>
         {/each}
       </ul>
       <small>
-        <strong>Not an ethnicity.</strong> These are shares of reference populations. From {proportions.file.name}.
+        <strong>{message("next.ui.routes.personAncestry.not-an-ethnicity")}</strong>
+        {message("next.ui.routes.personAncestry.these-are-shares-of-reference-populations")}
+        {proportions.file.name}.
       </small>
     {:else}
       <p>
         {loading ? "Looking for saved results…" : unavailable ? "No result confirmed." : "No saved ancestry result."}
       </p>
     {/if}
-    {#if unavailable}<button type="button" class="quiet" onclick={retry}>Check saved results again</button>{/if}
+    {#if unavailable}<button type="button" class="quiet" onclick={retry}>
+        {message("next.ui.routes.personAncestry.check-saved-results-again")}
+      </button>{/if}
   </div>
 </section>
 

@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { message } from "../../locale.ts";
   import { Plus } from "@lucide/svelte";
   import StateEmpty from "../../components/StateEmpty.svelte";
 
@@ -6,13 +7,13 @@
 </script>
 
 <StateEmpty
-  title="Add your first genome"
-  description="A BAM, CRAM, FASTQ or VCF file, or raw data from 23andMe, AncestryDNA or a similar test. Files stay where they are."
+  title={message("next.ui.routes.libraryEmpty.add-your-first-genome")}
+  description={message("next.ui.routes.libraryEmpty.a-bam-cram-fastq-or-vcf")}
 >
   {#snippet actions()}
     {#if canAdd}<a class="ui-button" data-kind="primary" href="#add">
-        <Plus size={16} aria-hidden="true" />Add files
+        <Plus size={16} aria-hidden="true" />{message("next.ui.routes.libraryEmpty.add-files")}
       </a>{/if}
-    <a class="ui-button" href="#references/examples">Try an example</a>
+    <a class="ui-button" href="#references/examples">{message("next.ui.routes.libraryEmpty.try-an-example")}</a>
   {/snippet}
 </StateEmpty>

@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { message } from "../../locale.ts";
   import { ListChecks, Wrench } from "@lucide/svelte";
   import BatchAnalysisPicker from "../../batch/BatchAnalysisPicker.svelte";
   import BatchOutcomes from "../../batch/BatchOutcomes.svelte";
@@ -191,7 +192,7 @@
           </button>
         {:else if batch.canRetry(outcome.item)}
           <button type="button" class="ui-button" data-size="small" onclick={() => batch.retry(outcome.item)}>
-            Retry submission
+            {message("next.ui.routes.libraryPage.retry-submission")}
           </button>
         {/if}
       {/snippet}
@@ -212,7 +213,10 @@
 {/if}
 {#if disks.length || files.length}
   <ul class="disk-note library-storage" aria-label={text.diskSpace}>
-    {#if files.length}<li>{bytes(files.reduce((sum, file) => sum + file.size_gb, 0) * 1e9)} of genome files</li>{/if}
+    {#if files.length}<li>
+        {bytes(files.reduce((sum, file) => sum + file.size_gb, 0) * 1e9)}
+        {message("next.ui.routes.libraryPage.of-genome-files")}
+      </li>{/if}
     {#each disks as disk (disk.id)}
       {@const budget = diskBudget(disk)}
       <li>{text.freeOn(diskSize(disk.free_gb), volumeName(disk.name) || text.local)}{budget ? ` · ${budget}` : ""}</li>
@@ -222,8 +226,8 @@
 {/if}
 {#if files.length}
   <p class="disk-note library-file-help">
-    <a href="#learn/files">BAM and CRAM</a> hold reads; FASTQ holds reads not yet aligned. A VCF lists variant calls, and
-    a kit file contains DNA-test data.
+    <a href="#learn/files">{message("next.ui.routes.libraryPage.bam-and-cram")}</a>
+    {message("next.ui.routes.libraryPage.hold-reads-fastq-holds-reads-not")}
   </p>
 {/if}
 {#if restore && unlisted.length}

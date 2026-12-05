@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { message } from "../../locale.ts";
   import {
     ArrowRightLeft,
     ChevronRight,
@@ -173,10 +174,10 @@
     {/if}
     {@render item("#tools", text.allTools, "Quality checks, annotation, extracts", SlidersHorizontal)}
     {#if transition && !exports}
-      <p class="task-after">After the realign</p>
+      <p class="task-after">{message("next.ui.routes.personTasks.after-the-realign")}</p>
       {@render item(jobHref(transition.id), "Follow the realign", "Use the new alignment once it’s verified", Dna)}
     {:else if blockedAlignment}
-      <p class="task-after">After the fix</p>
+      <p class="task-after">{message("next.ui.routes.personTasks.after-the-fix")}</p>
       {#if !callsOnly && !exports}{@render afterFix(text.makeDna, "Make formats for DNA-testing services", Table2)}{/if}
       {@render afterFix("Call variants", "Make a VCF of where the genome differs", ListFilter)}
       {@render afterFix("Convert", "Make a BAM, CRAM or FASTQ", ArrowRightLeft)}

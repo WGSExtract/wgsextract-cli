@@ -107,7 +107,7 @@ export function fileKind(kind: string) {
 export function fileDepth(file: GenomeFile | undefined) {
   return file?.depth == null
     ? undefined
-    : `${file.depth_estimated ? "≈ " : ""}${new Intl.NumberFormat(undefined, { maximumFractionDigits: 1 }).format(file.depth)}×`;
+    : `${file.depth_estimated ? "≈ " : ""}${formatNumber(file.depth, { maximumFractionDigits: 1 })}×`;
 }
 
 export function lineageEvidence(metrics: Record<string, unknown> | undefined, score?: string) {
@@ -125,3 +125,4 @@ export function derivedFiles(person: Person, inventory: GenomeFile[]) {
     (file) => file.person_sources_complete && file.source_ids?.length && file.source_ids.every((id) => own.has(id))
   );
 }
+import { formatNumber } from "../../locale.ts";

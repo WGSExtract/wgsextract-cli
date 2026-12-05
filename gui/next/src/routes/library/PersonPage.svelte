@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { message } from "../../locale.ts";
   import { Ellipsis, Plus, Wrench } from "@lucide/svelte";
   import { ancestrySource } from "../../guided/ancestry.ts";
   import { localPath } from "../../guided/operations.ts";
@@ -124,8 +125,9 @@
     <div>
       <strong>{realign.status === "running" ? "A new alignment is being made" : "Realign is queued"}</strong>
       <p>
-        {realignSource ? `${realignSource.name} remains in the Library. ` : ""}The new alignment will be available after
-        the job finishes and its output is verified.
+        {realignSource ? `${realignSource.name} remains in the Library. ` : ""}{message(
+          "next.ui.routes.personPage.the-new-alignment-will-be-available"
+        )}
       </p>
     </div>
     <JobProgress job={realign} />
@@ -139,7 +141,7 @@
       <span>
         {fixes.length === 1 ? `${fixes[0].name} · ${fileIssue(fixes[0])}` : text.reviewFixHelp}
         {#if kinds.has("RAW") && sources.some((file) => file.tag === "RAW")}
-          · The DNA-test kit can still be used to estimate proportions.{/if}
+          {message("next.ui.routes.personPage.the-dna-test-kit-can-still")}{/if}
       </span>
     </div>
     {#if quickFix && !quickFix.busy && quickFix.count(person.id)}
@@ -187,12 +189,12 @@
       {/if}
       {#if realign || alignment}
         <details class="realign-lesson">
-          <summary>Why make a new alignment?</summary>
+          <summary>{message("next.ui.routes.personPage.why-make-a-new-alignment")}</summary>
           <p>
-            Different builds use different genome coordinates. Realignment maps the original reads to another reference.
-            <a href={learnHref("reference")}>Learn about reference builds</a>
+            {message("next.ui.routes.personPage.different-builds-use-different-genome-coordinates")}
+            <a href={learnHref("reference")}>{message("next.ui.routes.personPage.learn-about-reference-builds")}</a>
           </p>
-          {#if realign}<a href={jobHref(realign.id)}>View realign job</a>
+          {#if realign}<a href={jobHref(realign.id)}>{message("next.ui.routes.personPage.view-realign-job")}</a>
           {:else if alignment?.job}<a href={jobHref(alignment.job)}>{text.viewResult}</a>{/if}
         </details>
       {/if}
@@ -206,7 +208,7 @@
   {:else}
     <section class="person-section">
       <div class="person-section-head">
-        <h2>What you can do</h2>
+        <h2>{message("next.ui.routes.personPage.what-you-can-do")}</h2>
         <a href="#tools">{text.allTools}</a>
       </div>
     </section>

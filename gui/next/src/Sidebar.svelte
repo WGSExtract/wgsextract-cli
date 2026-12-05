@@ -14,6 +14,7 @@
   import type { RailJob } from "./jobs/rail.ts";
   import { initials, type Person } from "./library.ts";
   import logo from "./logo.svg";
+  import { formatNumber } from "./locale.ts";
   import { text } from "./strings.ts";
   import { accessText, type DesktopAccessPage } from "./routes/access/text.ts";
   import { jobsText } from "./jobs/text.ts";
@@ -123,7 +124,7 @@
   <a class="nav" href="#jobs" aria-current={jobsRoute ? "page" : undefined}>
     <Terminal size={17} aria-hidden="true" />{text.jobs}
     {#if activeJobs > 0}
-      <span class="job-count" aria-hidden="true">{activeJobs.toLocaleString()}</span>
+      <span class="job-count" aria-hidden="true">{formatNumber(activeJobs)}</span>
       <span class="visually-hidden"> {jobsText.countInRail(activeJobs)}</span>
     {/if}
   </a>

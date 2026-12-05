@@ -1,117 +1,309 @@
+import { message, plural } from "../locale.ts";
 import type { JobStatus } from "./api.ts";
 
 export const statusLabel: Record<JobStatus, string> = {
-  running: "Running",
-  queued: "Queued",
-  succeeded: "Finished",
-  failed: "Failed",
-  cancelled: "Stopped",
-  interrupted: "Interrupted",
+  get running() {
+    return message("next.jobs.status.running");
+  },
+  get queued() {
+    return message("next.jobs.status.queued");
+  },
+  get succeeded() {
+    return message("next.jobs.status.succeeded");
+  },
+  get failed() {
+    return message("next.jobs.status.failed");
+  },
+  get cancelled() {
+    return message("next.jobs.status.cancelled");
+  },
+  get interrupted() {
+    return message("next.jobs.status.interrupted");
+  },
 };
 
 export const jobsText = {
-  jobs: "Jobs",
-  result: "Result",
-  intro: "Closing a log doesn’t stop its job.",
-  stop: "Stop job…",
-  loading: "Loading jobs…",
-  empty: "No jobs yet",
-  emptyHelp: "Jobs appear here when an operation starts on this computer.",
-  disconnected: "Lost the connection to the server",
-  unavailable: "Couldn’t load jobs from the server",
-  staleAt: (time: string) => `Job status is unknown while reconnecting. Last update: ${time}.`,
-  retry: "Try again",
-  running: "Running",
-  queued: "Queued",
-  downloads: "Downloads",
-  attention: "Needs you",
-  history: "History",
-  nothingRunning: "No jobs running.",
-  nothingQueued: "No jobs waiting.",
-  nothingStopped: "Nothing needs your attention.",
-  noHistory: "No finished jobs.",
-  noDownloads: "No downloads running or queued.",
-  historyHelp: "Up to 50 saved runs, with warnings and links to results.",
-  downloadsHelp: "Downloads have their own queue. A shared output folder can still delay either kind of job.",
-  queueReasonUnknown: "The server hasn’t reported what this job is waiting for.",
-  queuePosition: (position: number) => `Queue position ${position}`,
-  queuePositionUnknown: "Queue position unknown",
-  queueEta: (time: string) => `Starts in about ${time}`,
-  queueEtaUnknown: "Start time unknown",
-  etaUnknown: "Time remaining unknown",
-  alternate: "Choose another output folder",
-  stopping: "Stopping…",
-  working: "Working…",
-  activeCount: (count: number) => `${count} ${count === 1 ? "job" : "jobs"} running or queued`,
-  estimate: (time: string, wholeJob: boolean) => (wholeJob ? `About ${time} left` : `About ${time} left in this step`),
-  countInRail: (count: number) => `${count} active`,
-  progressFor: (op: string) => `Progress for ${op}`,
-  stepPercent: (value: string) => `${value} of current step`,
-  transferred: (done: string, total?: string) => (total ? `${done} of ${total} transferred` : `${done} transferred`),
-  started: (time: string) => `Started ${time}`,
-  warningCount: (count: number) => `${count} ${count === 1 ? "warning" : "warnings"}`,
-  outputCount: (count: number) => `${count} ${count === 1 ? "output" : "outputs"}`,
-  log: "Log",
-  loadLog: "Loading log…",
-  noLog: "No log is available for this job.",
-  waitForLog: "Waiting for the job to write output.",
-  logFailed: "Couldn’t load the job log.",
-  jobOutput: "Job output",
-  logTruncated: "Earlier output isn’t shown. Download the full log to see it.",
-  fullLog: "Download full log",
-  followLog: "Jump to latest output",
-  copyLog: "Copy visible log",
-  logCopied: "Log copied.",
-  logCopyFailed: "Couldn’t copy the log. Select the text to copy it manually.",
-  jobCommand: "Equivalent CLI command",
-  commandText: "Recorded command",
-  commandCopied: "Command copied.",
-  commandCopyFailed: "Couldn’t copy the command. Select the text to copy it manually.",
-  copyCommand: "Copy command",
-  powerShell: "PowerShell 7",
-  posixShell: "POSIX shell",
-  refreshLog: "Refresh log",
-  stopTitle: (op: string) => `Stop “${op}”?`,
-  stopCopy: "This stops the job or removes it from the queue. You may need to run it again from the beginning.",
-  stopDownloadCopy:
-    "This stops the transfer or removes it from the queue. A partial download can be reused when the source still matches.",
-  keepRunning: "Keep job",
-  confirmStop: "Stop job",
-  startOver: "Run again offline",
-  resume: "Resume offline",
-  resumeHelp: "The server reuses steps whose inputs and outputs still match.",
-  resumeDownload: "Resume download…",
-  downloadResumeHelp: "Open the original tool to review and authorize this job again.",
-  downloadTitle: "Resume this public download?",
-  downloadDisclosure:
-    "WGS Extract will request public files from the servers below, using your network proxy if configured. It won’t send your samples or results. A matching partial download is reused.",
-  downloadHosts: "Requests go to",
-  downloadFolders: "Files are saved on this computer in",
-  downloadFiles: (count: number) => `Public files (${count})`,
-  downloadBlocked: "Your current Network settings block this download. Review them before trying again.",
-  downloadLow: "Network mode is Low. Allow this transfer once without changing your preference.",
-  allowDownload: "Allow and resume",
-  cancel: "Cancel",
-  openSettings: "Open Settings",
-  actionError: "The server didn’t confirm the request. Check the job list before trying again.",
-  actionUnavailable: "The job server was unavailable and didn’t receive the request. Try again when it’s available.",
-  rerunSending: "Sending rerun request…",
-  rerunAccepted: "Rerun accepted. Waiting for the new job to appear in Jobs.",
-  rerunWaiting: "Waiting for a fresh job list before enabling retry.",
-  allowRerun: "No new job appeared — allow retry",
-  allowRerunHelp: "This only unlocks the controls. A delayed request might still appear in Jobs.",
-  actionDemo: "This preview doesn’t change jobs.",
-  queuedNew: "The server accepted the new job.",
-  viewResult: "View result",
-  unavailableResult: "No result manifest was recorded for this job.",
-  files: "Files made",
-  noFiles: "The manifest lists no output files.",
-  warnings: "Warnings",
-  outcome: "How it went",
-  resultMissing: "This job wasn’t found.",
-  resultError: "Couldn’t load this job.",
-  pathIssue: "The server can’t open a file from a folder it isn’t allowed to use.",
-  previousJob: "View previous attempt",
-  unknownDiagnostic: "The server did not include a message.",
-  oldServer: "Update the CLI for detailed progress and offline reruns. You can still stop jobs.",
+  get jobs() {
+    return message("next.jobs.jobs");
+  },
+  get result() {
+    return message("next.jobs.result");
+  },
+  get intro() {
+    return message("next.jobs.intro");
+  },
+  get stop() {
+    return message("next.jobs.stop");
+  },
+  get loading() {
+    return message("next.jobs.loading");
+  },
+  get empty() {
+    return message("next.jobs.empty");
+  },
+  get emptyHelp() {
+    return message("next.jobs.emptyHelp");
+  },
+  get disconnected() {
+    return message("next.jobs.disconnected");
+  },
+  get unavailable() {
+    return message("next.jobs.unavailable");
+  },
+  staleAt: (time: string) => message("next.jobs.staleAt", { time }),
+  get retry() {
+    return message("next.jobs.retry");
+  },
+  get running() {
+    return message("next.jobs.running");
+  },
+  get queued() {
+    return message("next.jobs.queued");
+  },
+  get downloads() {
+    return message("next.jobs.downloads");
+  },
+  get attention() {
+    return message("next.jobs.attention");
+  },
+  get history() {
+    return message("next.jobs.history");
+  },
+  get nothingRunning() {
+    return message("next.jobs.nothingRunning");
+  },
+  get nothingQueued() {
+    return message("next.jobs.nothingQueued");
+  },
+  get nothingStopped() {
+    return message("next.jobs.nothingStopped");
+  },
+  get noHistory() {
+    return message("next.jobs.noHistory");
+  },
+  get noDownloads() {
+    return message("next.jobs.noDownloads");
+  },
+  get historyHelp() {
+    return message("next.jobs.historyHelp");
+  },
+  get downloadsHelp() {
+    return message("next.jobs.downloadsHelp");
+  },
+  get queueReasonUnknown() {
+    return message("next.jobs.queueReasonUnknown");
+  },
+  queuePosition: (position: number) => message("next.jobs.queuePosition", { position }),
+  get queuePositionUnknown() {
+    return message("next.jobs.queuePositionUnknown");
+  },
+  queueEta: (time: string) => message("next.jobs.queueEta", { time }),
+  get queueEtaUnknown() {
+    return message("next.jobs.queueEtaUnknown");
+  },
+  get etaUnknown() {
+    return message("next.jobs.etaUnknown");
+  },
+  get alternate() {
+    return message("next.jobs.alternate");
+  },
+  get stopping() {
+    return message("next.jobs.stopping");
+  },
+  get working() {
+    return message("next.jobs.working");
+  },
+  activeCount: (count: number) =>
+    plural({ one: "next.jobs.activeCount.one", other: "next.jobs.activeCount.other" }, count),
+  estimate: (time: string, wholeJob: boolean) =>
+    wholeJob ? message("next.jobs.estimate.with", { time }) : message("next.jobs.estimate.without", { time }),
+  countInRail: (count: number) => message("next.jobs.countInRail", { count }),
+  progressFor: (op: string) => message("next.jobs.progressFor", { op }),
+  stepPercent: (value: string) => message("next.jobs.stepPercent", { value }),
+  transferred: (done: string, total?: string) =>
+    total ? message("next.jobs.transferred.with", { done, total }) : message("next.jobs.transferred.without", { done }),
+  started: (time: string) => message("next.jobs.started", { time }),
+  warningCount: (count: number) =>
+    plural({ one: "next.jobs.warningCount.one", other: "next.jobs.warningCount.other" }, count),
+  outputCount: (count: number) =>
+    plural({ one: "next.jobs.outputCount.one", other: "next.jobs.outputCount.other" }, count),
+  get log() {
+    return message("next.jobs.log");
+  },
+  get loadLog() {
+    return message("next.jobs.loadLog");
+  },
+  get noLog() {
+    return message("next.jobs.noLog");
+  },
+  get waitForLog() {
+    return message("next.jobs.waitForLog");
+  },
+  get logFailed() {
+    return message("next.jobs.logFailed");
+  },
+  get jobOutput() {
+    return message("next.jobs.jobOutput");
+  },
+  get logTruncated() {
+    return message("next.jobs.logTruncated");
+  },
+  get fullLog() {
+    return message("next.jobs.fullLog");
+  },
+  get followLog() {
+    return message("next.jobs.followLog");
+  },
+  get copyLog() {
+    return message("next.jobs.copyLog");
+  },
+  get logCopied() {
+    return message("next.jobs.logCopied");
+  },
+  get logCopyFailed() {
+    return message("next.jobs.logCopyFailed");
+  },
+  get jobCommand() {
+    return message("next.jobs.jobCommand");
+  },
+  get commandText() {
+    return message("next.jobs.commandText");
+  },
+  get commandCopied() {
+    return message("next.jobs.commandCopied");
+  },
+  get commandCopyFailed() {
+    return message("next.jobs.commandCopyFailed");
+  },
+  get copyCommand() {
+    return message("next.jobs.copyCommand");
+  },
+  get powerShell() {
+    return message("next.jobs.powerShell");
+  },
+  get posixShell() {
+    return message("next.jobs.posixShell");
+  },
+  get refreshLog() {
+    return message("next.jobs.refreshLog");
+  },
+  stopTitle: (op: string) => message("next.jobs.stopTitle", { op }),
+  get stopCopy() {
+    return message("next.jobs.stopCopy");
+  },
+  get stopDownloadCopy() {
+    return message("next.jobs.stopDownloadCopy");
+  },
+  get keepRunning() {
+    return message("next.jobs.keepRunning");
+  },
+  get confirmStop() {
+    return message("next.jobs.confirmStop");
+  },
+  get startOver() {
+    return message("next.jobs.startOver");
+  },
+  get resume() {
+    return message("next.jobs.resume");
+  },
+  get resumeHelp() {
+    return message("next.jobs.resumeHelp");
+  },
+  get resumeDownload() {
+    return message("next.jobs.resumeDownload");
+  },
+  get downloadResumeHelp() {
+    return message("next.jobs.downloadResumeHelp");
+  },
+  get downloadTitle() {
+    return message("next.jobs.downloadTitle");
+  },
+  get downloadDisclosure() {
+    return message("next.jobs.downloadDisclosure");
+  },
+  get downloadHosts() {
+    return message("next.jobs.downloadHosts");
+  },
+  get downloadFolders() {
+    return message("next.jobs.downloadFolders");
+  },
+  downloadFiles: (count: number) => message("next.jobs.downloadFiles", { count }),
+  get downloadBlocked() {
+    return message("next.jobs.downloadBlocked");
+  },
+  get downloadLow() {
+    return message("next.jobs.downloadLow");
+  },
+  get allowDownload() {
+    return message("next.jobs.allowDownload");
+  },
+  get cancel() {
+    return message("next.jobs.cancel");
+  },
+  get openSettings() {
+    return message("next.jobs.openSettings");
+  },
+  get actionError() {
+    return message("next.jobs.actionError");
+  },
+  get actionUnavailable() {
+    return message("next.jobs.actionUnavailable");
+  },
+  get rerunSending() {
+    return message("next.jobs.rerunSending");
+  },
+  get rerunAccepted() {
+    return message("next.jobs.rerunAccepted");
+  },
+  get rerunWaiting() {
+    return message("next.jobs.rerunWaiting");
+  },
+  get allowRerun() {
+    return message("next.jobs.allowRerun");
+  },
+  get allowRerunHelp() {
+    return message("next.jobs.allowRerunHelp");
+  },
+  get actionDemo() {
+    return message("next.jobs.actionDemo");
+  },
+  get queuedNew() {
+    return message("next.jobs.queuedNew");
+  },
+  get viewResult() {
+    return message("next.jobs.viewResult");
+  },
+  get unavailableResult() {
+    return message("next.jobs.unavailableResult");
+  },
+  get files() {
+    return message("next.jobs.files");
+  },
+  get noFiles() {
+    return message("next.jobs.noFiles");
+  },
+  get warnings() {
+    return message("next.jobs.warnings");
+  },
+  get outcome() {
+    return message("next.jobs.outcome");
+  },
+  get resultMissing() {
+    return message("next.jobs.resultMissing");
+  },
+  get resultError() {
+    return message("next.jobs.resultError");
+  },
+  get pathIssue() {
+    return message("next.jobs.pathIssue");
+  },
+  get previousJob() {
+    return message("next.jobs.previousJob");
+  },
+  get unknownDiagnostic() {
+    return message("next.jobs.unknownDiagnostic");
+  },
+  get oldServer() {
+    return message("next.jobs.oldServer");
+  },
 };

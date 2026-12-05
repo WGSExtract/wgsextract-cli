@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { message } from "../locale.ts";
   import { tick } from "svelte";
   import StateNotice from "../components/StateNotice.svelte";
   import Status from "../components/Status.svelte";
@@ -90,7 +91,7 @@
         tone={stale && running ? "neutral" : running ? "being_made" : job.status === "failed" ? "failed" : "needs_fix"}
       >
         {#if job.cancel_requested && running}{text.stopping}
-        {:else if stale && running}Last reported running
+        {:else if stale && running}{message("next.ui.jobs.jobCard.last-reported-running")}
         {:else if measuredJob !== undefined}
           {running ? percent(measuredJob) : `${statusLabel[job.status]} at ${percent(measuredJob)}`}
         {:else}{statusLabel[job.status]}{/if}

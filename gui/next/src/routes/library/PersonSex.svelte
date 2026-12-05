@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { message } from "../../locale.ts";
   import type { Person } from "../../library.ts";
   import { sampleSex, sexSource } from "../../sample-sex.ts";
 
@@ -18,20 +19,23 @@
 </script>
 
 <p>
-  <strong>Sample sex:</strong>
+  <strong>{message("next.ui.routes.personSex.sample-sex")}</strong>
   {fact?.value ?? "Unknown"} ({sexSource(fact)}).
-  {#if editable && choices.length}<a href={`#tools/sample-facts?${correction}`}>Correct sample sex</a>{/if}
+  {#if editable && choices.length}<a href={`#tools/sample-facts?${correction}`}>
+      {message("next.ui.routes.personSex.correct-sample-sex")}
+    </a>{/if}
 </p>
 {#if reported.length}
   <details>
-    <summary>Sex evidence by file</summary>
+    <summary>{message("next.ui.routes.personSex.sex-evidence-by-file")}</summary>
     <ul>
       {#each reported as file (file.id)}
         <li>
           <bdi>{file.name}</bdi>: {file.observed_sex?.value} ({sexSource(file.observed_sex)}
-          {#if file.observed_sex?.value !== "Unknown"}; {file.observed_sex?.confidence} confidence{/if}).
+          {#if file.observed_sex?.value !== "Unknown"}; {file.observed_sex?.confidence}
+            {message("next.ui.routes.personSex.confidence")}{/if}).
           {#if file.sex_evidence?.declared}
-            Declared {file.sex_evidence.value}.{/if}
+            {message("next.ui.routes.personSex.declared")} {file.sex_evidence.value}.{/if}
         </li>
       {/each}
     </ul>
