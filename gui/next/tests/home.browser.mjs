@@ -2224,6 +2224,11 @@ test("#1992: person shortcuts prefill tools only from the scoped Library", { tim
     );
   }
   await page.goto(`${url}${personPage}`);
+  // Owner review: FASTQ beside an alignment are raw reads, not "Needs aligning".
+  const readsCard = page.getByRole("listitem").filter({ hasText: "reads.fq.gz" });
+  await readsCard.getByText("Raw reads", { exact: true }).waitFor();
+  await readsCard.getByText(/Analyses use fixture\.cram/).waitFor();
+  assert.equal(await page.getByText("Needs aligning").count(), 0);
   const coverage = page.getByRole("link", { name: "Estimate coverage" });
   const changeSource = page.getByRole("button", { name: "Change", exact: true });
   assert.equal(await coverage.getAttribute("href"), `#tools/coverage-sample?person=${personId}&file=${fileId}`);

@@ -3613,7 +3613,6 @@
 "next.shell.makeDna" = "DNA-Test-Dateien erstellen"  # i18n-source-hash:468a4a46
 "next.shell.maternal" = "Mutterschaft"  # i18n-source-hash:3cc17950
 "next.shell.name" = "Bezeichnung"  # i18n-source-hash:709a2322
-"next.shell.needsAligning" = "Bedarfsabstimmung"  # i18n-source-hash:3d0d9569
 "next.shell.needsCompressedCopy" = "Benötigt eine BGZF Kopie"  # i18n-source-hash:c65d0e32
 "next.shell.needsFix" = "braucht Aufmerksamkeit"  # i18n-source-hash:a126722e
 "next.shell.needsIndex" = "Bedarfsindex"  # i18n-source-hash:640d8259
@@ -3663,10 +3662,11 @@
 "next.shell.quickFix.one" = "%{count} Datei schnell korrigieren"  # i18n-source-hash:fdb0042d
 "next.shell.quickFix.other" = "%{count} Dateien schnell korrigieren"  # i18n-source-hash:1080693d
 "next.shell.quickTasks" = "Schnelle Aufgaben"  # i18n-source-hash:ee3f54c6
+"next.shell.rawReads" = "Rohe Reads"  # i18n-source-hash:c0931f8a
 "next.shell.reads" = "Reads"  # i18n-ignore
 "next.shell.readsSource" = "Raw Sequencing Reads"  # i18n-source-hash:78f9c98f
 "next.shell.ready" = "Bereit"  # i18n-source-hash:20c7c552
-"next.shell.readySourceFiles" = "Ready-Source-Dateien verfügbar"  # i18n-source-hash:a29a67bb
+"next.shell.readySourceFiles" = "Die Ausgangsdateien verwenden"  # i18n-source-hash:5555819e
 "next.shell.realignJob" = "Genom neu ausrichten"  # i18n-source-hash:9826fa8f
 "next.shell.referenceAvailability" = "Überprüfen Sie die Referenzdaten für diese Katalogkopie. Preflight kann auch ein lokales FASTA überprüfen, das Sie auswählen."  # i18n-source-hash:b23158bf
 "next.shell.referenceIncomplete" = "Download unvollständig"  # i18n-source-hash:4792a5e3
@@ -4602,10 +4602,11 @@
 "next.ui.routes.personSources.a-kit-checks-a-fixed-set" = "Ein Kit überprüft einen festen Satz von Markern. Sequenzierung liest Abschnitte von DNA im gesamten Genom."  # i18n-source-hash:b0b27607
 "next.ui.routes.personSources.a-missing-site-isn-t-the" = "Eine fehlende Seite ist nicht dasselbe wie ein Referenzaufruf. Verwenden Sie die Anrufe, wo vorhanden; Konvertieren, Neuausrichten und Aufrufen von Varianten aus Lesevorgängen erfordert ein BAM oder CRAM."  # i18n-source-hash:b139d9ba
 "next.ui.routes.personSources.a-vcf-holds-variants-not-reads" = "Ein VCF hält Varianten, nicht liest"  # i18n-source-hash:74db948f
-"next.ui.routes.personSources.align-reads-before-analysis" = "Align liest vor der Analyse."  # i18n-source-hash:5c37de18
 "next.ui.routes.personSources.estimate-proportions-from-this-kit" = "Proportionen aus diesem Kit schätzen"  # i18n-source-hash:fb7b980a
 "next.ui.routes.personSources.microarrays-versus-sequencing" = "Microarrays versus Sequenzierung"  # i18n-source-hash:a4efbfc9
 "next.ui.routes.personSources.once-this-file-is-fixed-you" = "Sobald diese Datei behoben ist, können Sie Abstammung und Abstammung daraus erneut ausführen."  # i18n-source-hash:46dd502d
+"next.ui.routes.personSources.raw-reads-with-alignment" = "Analysen verwenden %{file}. Behalten Sie diese Roh-Reads, falls Sie später neu alignieren möchten."  # i18n-source-hash:261e2117
+"next.ui.routes.personSources.raw-reads-without-alignment" = "Die meisten Analysen brauchen diese Reads zuerst als alignierte BAM- oder CRAM-Datei."  # i18n-source-hash:91683394
 "next.ui.routes.personSources.sequencing-reads-cover-sites-a-dna" = "Die Sequenzierung liest Deckstellen, die ein DNA-Testkit möglicherweise nicht austestet."  # i18n-source-hash:00ebcaed
 "next.ui.routes.personSources.this-verified-realignment-is-the-suggested" = "Diese verifizierte Neuausrichtung ist die vorgeschlagene Eingabe für Sequenzierungsaufgaben, das Original bleibt in der Bibliothek."  # i18n-source-hash:4691f519
 "next.ui.routes.personSources.use-this-sequencing-file-for-ancestry" = "Verwenden Sie diese Sequenzierungsdatei für Ancestry"  # i18n-source-hash:84af7f4b

@@ -83,7 +83,7 @@
       </td>
       <td>
         {[file.kit, buildReference(file)].filter(Boolean).join(" · ") ||
-          (fastq ? text.notAligned : file.tag === "CRAM" ? text.referenceUnknown : "—")}
+          (file.tag === "CRAM" ? text.referenceUnknown : "—")}
         {#if reference}<span class="tag genome-tag ref-tag">{reference}</span>{/if}
       </td>
       <td class="num">
@@ -109,7 +109,7 @@
             >
               {building
                 ? `${text.beingMade}${fraction === undefined ? "" : ` · ${percent(fraction)}`}`
-                : (issue ?? (pending || unverified ? text.checkBeforeUse : fastq ? text.needsAligning : text.ready))}
+                : (issue ?? (pending || unverified ? text.checkBeforeUse : fastq ? text.rawReads : text.ready))}
             </Status>{/if}
           {#if unlist}
             <FileActions
