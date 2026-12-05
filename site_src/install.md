@@ -13,6 +13,8 @@ footer_link_href: 'cli.html'
 ---
 
 ::: section id=quickstart
+::: section-head
+## MacOS/Linux Install
 ::: split
 ::: steps
 ::: step
@@ -66,25 +68,6 @@ wgsextract deps check
 :::
 :::
 
-::: section id=running
-::: wrap
-::: section-head
-## Running the CLI
-Commands on this site are written as plain `wgsextract`. Use the form that matches how you installed it.
-:::
-
-::: table-wrap
-| Install type | How to run | Notes |
-| --- | --- | --- |
-| Standalone installer (macOS/Linux) | `./wgsextract-cli/wgsextract`, or `wgsextract` after adding `wgsextract-cli/` to `PATH` | Relative paths resolve against your current directory. |
-| Windows installer or source checkout | `pixi run wgsextract`, from the project folder | |
-| Specialized Pixi environments | `pixi run -e pacbio wgsextract ...` (also `vep`), from the app or project folder | See [Pixi environments](cli.html#environments){.inline-link}. |
-:::
-
-To keep the standalone launcher on `PATH`, add `export PATH="/path/to/wgsextract-cli:$PATH"` to your shell profile.
-:::
-:::
-
 ::: section id=windows
 ::: split
 ::: block
@@ -133,6 +116,25 @@ pixi run wgsextract deps check
 ::: callout
 {{ text: **Windows prerequisites:** Download the repository or clone it with Git, then run the BAT installer; it downloads Pixi when missing. Reopen your shell after a first Pixi installation. Older installs used MSYS2, which is no longer needed. See the [Windows guide](https://github.com/WGSExtract/wgsextract-cli/blob/main/docs/windows.md){.inline-link} for details. }}
 :::
+:::
+:::
+
+::: section id=running
+::: wrap
+::: section-head
+## Running the CLI
+Commands on this site are written as plain `wgsextract`. Use the form that matches how you installed it.
+:::
+
+::: table-wrap
+| Install type | How to run | Notes |
+| --- | --- | --- |
+| Standalone installer (macOS/Linux) | `./wgsextract-cli/wgsextract`, or `wgsextract` after adding `wgsextract-cli/` to `PATH` | Relative paths resolve against your current directory. |
+| Windows installer or source checkout | `pixi run wgsextract`, from the project folder | |
+| Specialized Pixi environments | `pixi run -e pacbio wgsextract ...` (also `vep`), from the app or project folder | See [Pixi environments](cli.html#environments){.inline-link}. |
+:::
+
+To keep the standalone launcher on `PATH`, add `export PATH="/path/to/wgsextract-cli:$PATH"` to your shell profile.
 :::
 :::
 
