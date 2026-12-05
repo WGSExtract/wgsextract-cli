@@ -115,7 +115,7 @@
   <p>
     {message("next.ui.routes.sequencing.coverage-can-mean-either-average-depth")}
   </p>
-  <figure data-diagram="read-pileup" class="v2-diagram">
+  <figure id="diagram-read-pileup" tabindex="-1" data-diagram="read-pileup" class="v2-diagram">
     <svg
       viewBox="0 0 360 510"
       width="360"

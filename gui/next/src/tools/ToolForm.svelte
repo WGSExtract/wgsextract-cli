@@ -644,7 +644,7 @@
 {:else if !operation}
   <p role="status">{formText.loadingToolOptions}</p>
 {:else}
-  <ToolInstructions {recipe} />
+  <ToolInstructions {slug} {recipe} />
   {#if dryRunJob}{#key dryRunJob}<JobReceipt id={dryRunJob} {op} api={jobsApi} dryRun />{/key}{/if}
   <form onsubmit={preflight} novalidate>
     {#if sourceRows.length}

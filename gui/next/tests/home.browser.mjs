@@ -2410,6 +2410,33 @@ async function openLibraryPerson(t, { people, unassigned = [], jobs }, id) {
 }
 
 test(
+  "The VCF-only person explanation links directly to the lesson on missing calls",
+  { timeout: 45_000 },
+  async (t) => {
+    const page = await openLibraryPerson(
+      t,
+      {
+        people: [
+          {
+            id: "ada",
+            name: "Ada",
+            files: [{ id: "calls", name: "calls.vcf.gz", kind: "VCF", size_bytes: 4096, status: "ready" }],
+          },
+        ],
+        jobs: [],
+      },
+      "ada"
+    );
+    await page.getByText(/^What’s a VCF/).press("Enter");
+    await page.getByRole("link", { name: "Why missing from a VCF is not a reference call" }).click();
+    await page
+      .locator("#missing:focus")
+      .getByRole("heading", { name: "Why an unlisted site in a plain VCF stays unknown" })
+      .waitFor();
+  }
+);
+
+test(
   "#2091: reassigned kit and reads remain visible on their new owner’s person page",
   { timeout: 45_000 },
   async (t) => {

@@ -631,6 +631,11 @@ test(
     await instructions.getByRole("heading", { name: "GEDmatch" }).waitFor();
     await instructions.getByRole("heading", { name: "MyHeritage format" }).waitFor();
     await instructions.getByText(/plain-text file example_CombinedKit\.txt/).waitFor();
+    await outputs.getByText("What are these files?", { exact: true }).click();
+    assert.equal(
+      await outputs.getByRole("link", { name: "DNA-test exports and their limits" }).getAttribute("href"),
+      "#learn/files/kits"
+    );
     assert.equal(await instructions.getByText("not-a-kit_MyHeritage.txt").count(), 0);
     assert.equal(await page.getByText("fixture-version").count(), 0);
     assert.equal(await page.getByRole("link", { name: "Back to Ada" }).count(), 0);

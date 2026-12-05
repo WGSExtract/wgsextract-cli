@@ -20,6 +20,7 @@
 }
 
 .learn .v2-head h1 {
+  width: fit-content;
   margin: 0;
   font-size: 26px;
   font-weight: 650;
@@ -50,7 +51,7 @@
   justify-content: space-between;
   gap: 4px 12px;
 }
-.learn :is(section, article) {
+.learn [id][tabindex="-1"] {
   scroll-margin-block-start: 24px;
 }
 .learn h2 {
@@ -121,6 +122,12 @@
 }
 .learn .v2-sheet.v2-section > * + * {
   margin-block-start: 8px;
+}
+.learn #try-it > * + * {
+  margin-block-start: 0;
+}
+.learn-index-note p + p:has(> strong:only-child) {
+  margin-block-start: 10px;
 }
 .learn .v2-btn {
   display: inline-flex;

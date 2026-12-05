@@ -21,14 +21,14 @@
   const examples = getContext<ExampleDisclosures>(exampleDisclosures);
 </script>
 
-<section class="v2-sheet v2-sheet__pad learn-example" {id} tabindex="-1">
+<section class="v2-sheet v2-sheet__pad learn-example" {id} tabindex="-1" aria-label={title}>
   <SectionHeading anchor={id} {title} level={3} />
   <p>{note}</p>
+  {@render actions?.()}
   <details open={examples.isOpen(id)} ontoggle={(event) => examples.setOpen(id, event.currentTarget.open)}>
     <summary>{disclosure}</summary>
     {@render children()}
   </details>
-  {@render actions?.()}
 </section>
 
 <style>
@@ -37,14 +37,17 @@
     gap: 8px;
   }
   details {
-    border-block-start: 1px solid var(--c-border);
-    padding-block-start: 6px;
+    padding-block: 2px;
   }
   summary {
-    width: fit-content;
+    max-width: fit-content;
+    padding-block: 4px;
     color: var(--c-primary);
     cursor: pointer;
     font-weight: 600;
+  }
+  summary:hover {
+    text-decoration: underline;
   }
   details :global(dl) {
     margin: 8px 0 0;

@@ -3612,7 +3612,7 @@
 "next.shell.updateFailed" = "Não foi possível verificar as atualizações. Verifique suas permissões de rede em Configurações Clássicas."  # i18n-source-hash:2bbce2f2
 "next.shell.useDifferentFile" = "Usar um arquivo diferente"  # i18n-source-hash:54a39f47
 "next.shell.variantCannotUse" = "Não é possível usar este VCF"  # i18n-source-hash:6d96740e
-"next.shell.variantSourceHelp" = "O que um VCF pode dizer-lhe"  # i18n-source-hash:7acb600e
+"next.shell.variantSourceHelp" = "Por que a ausência em um VCF não é uma chamada de referência"  # i18n-source-hash:7e89cfca
 "next.shell.viewIndexJob" = "Ver a tarefa do índice"  # i18n-source-hash:5529fd98
 "next.shell.viewResult" = "Ver o resultado"  # i18n-source-hash:a4a3e204
 "next.shell.whichFiles" = "Quais arquivos posso adicionar?"  # i18n-source-hash:b05ebd00
@@ -4467,7 +4467,7 @@
 "next.ui.routes.personAncestry.view-anyway" = "Ver de qualquer forma"  # i18n-source-hash:bde1767c
 "next.ui.routes.personAncestry.y-dna-analysis-is-unavailable" = "A análise do ADN-Y não está disponível."  # i18n-source-hash:a8dcf841
 "next.ui.routes.personPage.different-builds-use-different-genome-coordinates" = "Diferentes compilações usam diferentes coordenadas do genoma. O realinhamento mapeia as leituras originais para outra referência."  # i18n-source-hash:e14a47d9
-"next.ui.routes.personPage.learn-about-reference-builds" = "Saiba mais sobre compilações de referência"  # i18n-source-hash:77b6422e
+"next.ui.routes.personPage.learn-about-reference-builds" = "Realinhamento ou conversão de coordenadas (liftover)"  # i18n-source-hash:d8383096
 "next.ui.routes.personPage.the-dna-test-kit-can-still" = "· O kit de teste de DNA ainda pode ser usado para estimar proporções."  # i18n-source-hash:7bef249d
 "next.ui.routes.personPage.the-new-alignment-will-be-available" = "O novo alinhamento estará disponível após a conclusão do trabalho e sua saída será verificada."  # i18n-source-hash:5ba5bd9e
 "next.ui.routes.personPage.view-realign-job" = "Ver realinhar o trabalho"  # i18n-source-hash:985014ac

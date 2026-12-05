@@ -31,3 +31,6 @@
 .tool-disclosure summary::-webkit-details-marker {
   display: none;
 }
+.tool-disclosure a {
+  color: var(--c-primary);
+}
