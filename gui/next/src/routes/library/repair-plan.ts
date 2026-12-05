@@ -15,10 +15,12 @@ export function indexRepair(file: GenomeFile): BatchEligibility {
   const recipe = indexRecipes[file.tag as keyof typeof indexRecipes];
   if (facts?.variant_problem) return { kind: "decision", reason: facts.variant_problem };
   if (facts?.index_blocker) return { kind: "decision", reason: facts.index_blocker };
+  const hint = facts?.repairs?.find(({ op, path }) => path === file.location &&
+    (op === recipe?.op || op === "vcf/bgzf"));
   if (facts?.quick_compress && file.location) {
     return {
       kind: "eligible", op: "vcf/bgzf",
-      params: { input: file.location, new_copy: true },
+      params: hint?.op === "vcf/bgzf" ? hint.params : { input: file.location, new_copy: true },
       creates: `${file.name}.gz and its index (.tbi or .csi) beside the original`,
     };
   }
@@ -26,7 +28,7 @@ export function indexRepair(file: GenomeFile): BatchEligibility {
   if (facts?.index !== "missing" || !file.location || !recipe) {
     return { kind: "decision", reason: fileIssue(file) ?? text.needsFix };
   }
-  return { kind: "eligible", op: recipe.op, params: { input: file.location }, creates: `${recipe.creates} beside this file` };
+  return { kind: "eligible", op: recipe.op, params: hint?.op === recipe.op ? hint.params : { input: file.location }, creates: `${recipe.creates} beside this file` };
 }
 
 export function possibleSources(file: GenomeFile, person?: string) {

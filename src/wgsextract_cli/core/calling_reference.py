@@ -80,6 +80,7 @@ def validate_calling_reference(
     if problems:
         from wgsextract_cli.core.artifact_checks import ArtifactIncompatible
         from wgsextract_cli.core.artifact_facts import assembly_of
+        from wgsextract_cli.core.errors import ArtifactProblem
 
         reads = assembly_of({row["SN"]: int(row["LN"]) for row in sequences})
         built = assembly_of(lengths)
@@ -94,6 +95,7 @@ def validate_calling_reference(
             )
             + "; ".join(problems[:5])
             + ". Use the FASTA used to align this input (same build and contig names).",
+            artifact=ArtifactProblem(alignment),
         )
     return reference_build
 

@@ -129,7 +129,8 @@
   const eligibility = $derived(yDnaEligibility(op, ySource?.file, drafts.force === true));
   const blocked = $derived(eligibility.blocked);
   const blockingDiagnostic = $derived(plan?.diagnostics.find(({ severity }) => severity === "error"));
-  const fix = $derived(blockingDiagnostic && repairTarget(blockingDiagnostic, op));
+  const fix = $derived(plan?.diagnostics.filter(({ severity }) => severity === "error")
+    .map((item) => repairTarget(item, op)).find(Boolean));
   const incomplete = $derived(validation && Object.values(validation.problems)[0]);
   const estimates = $derived(plan && estimateSummary(plan));
 
@@ -137,8 +138,7 @@
     loadError = "";
     try {
       operation = await describe(op, controller.signal);
-      const input = repairDraft(op, repair, operation.params);
-      if (input) drafts[input.name] = input.value;
+      Object.assign(drafts, repairDraft(op, repair, operation.params));
       if (op === scoresOp && slug === "scores") drafts.annotations = "";
     }
     catch (error) {
@@ -315,6 +315,9 @@
     const problems = { ...validated.errors, ...recipeErrors(op, slug, details.params, values),
       ...(regionChooser ? regionErrors(regionMode, values) : {}),
       ...(trio.length === 3 ? trioErrors(values) : {}) };
+    if (op === "vcf/bgzf" && repair && values.new_copy !== true && !validated.params.output) {
+      problems.output = "Choose a new output file for the compressed copy.";
+    }
     const jointVcf = requirePair && multiSelected.length === 1 && isVariantInput(multiSelected[0].path);
     if (multi && multiSelected.length < multi.minimum && !jointVcf) {
       if (multi.primary) delete problems[multi.primary];

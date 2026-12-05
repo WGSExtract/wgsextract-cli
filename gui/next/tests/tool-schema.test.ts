@@ -147,15 +147,15 @@ test("#2062: prefill distinguishes source alignments, calls and optional FASTQ o
 
 test("#1992: an index repair fills the typed field without putting the affected path in the link", () => {
   const path = "/fixture/private-reads.bam";
-  const target = repairTarget({ code: "index_missing", repair_op: "bam/index", message: "", path }, "vcf/call");
+  const target = repairTarget({ repair_op: "bam/index", path }, "vcf/call");
   assert.ok(target);
   assert.ok(!target.href.includes(path));
   assert.match(target.href, /^#tools\/sort-index\?/);
   const query = new URLSearchParams(target.href.split("?")[1]);
   target.remember?.();
-  assert.deepEqual(repairDraft("bam/index", query.get("repair"), schema), { name: "input", value: path });
+  assert.deepEqual(repairDraft("bam/index", query.get("repair"), schema), { input: path });
   assert.equal(repairDraft("bam/sort", query.get("repair"), schema), undefined);
-  const second = repairTarget({ code: "index_missing", repair_op: "bam/index", message: "", path: "/fixture/other.bam" }, "vcf/call");
+  const second = repairTarget({ repair_op: "bam/index", path: "/fixture/other.bam" }, "vcf/call");
   second?.remember?.();
   assert.equal(repairDraft("bam/index", query.get("repair"), schema), undefined);
 });

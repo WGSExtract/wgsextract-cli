@@ -9,6 +9,7 @@ from dataclasses import dataclass
 from typing import Any
 
 from wgsextract_cli.api._params import Params, with_config_defaults
+from wgsextract_cli.api._ref_genomes import RefIndexParams
 from wgsextract_cli.core import read_scope
 from wgsextract_cli.core.network_options import NETWORK_MODES
 from wgsextract_cli.core.network_policy import network_mode
@@ -25,6 +26,7 @@ from .operations import (
     params_from_json,
 )
 from .preflight_sex import sex_diagnostic
+from .repair_hints import safe_ref_index_destination
 from .transport import Diagnostic
 
 # In precedence order: a trio's proband overrides its other inputs.
@@ -90,11 +92,26 @@ def prepare_submission(
                 effective.preflight()
     except UsageError as error:
         raise RequestError(400, "usage", str(error)) from None
+    issue = sex_diagnostic(effective, guard) if guard is not None else None
+    if (
+        guard is not None
+        and isinstance(effective, RefIndexParams)
+        and effective.ref is not None
+        and effective.ref.is_file()
+        and not safe_ref_index_destination(effective.ref, guard, effective.aligner)
+    ):
+        issue = {
+            "code": "index_destination_unavailable",
+            "field": "ref",
+            "message": "Reference index files must be writable and must not replace links or nonstandard files.",
+            "severity": "error",
+            "path": str(effective.ref),
+        }
     return Submission(
         values,
         effective,
         output_folder(op, values, default_outdir),
-        sex_diagnostic(effective, guard) if guard is not None else None,
+        issue,
     )
 
 

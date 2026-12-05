@@ -52,12 +52,30 @@ class DiagnosticRequired(TypedDict):
     message: str
 
 
-FailedJobRepair = Literal["bam/index", "ref/library-list"]
-ReadinessRepair = FailedJobRepair | Literal["bam/sort", "vcf/index", "vcf/bgzf"]
+ReadinessRepair = Literal[
+    "bam/index",
+    "bam/sort",
+    "vcf/index",
+    "vcf/bgzf",
+    "ref/index",
+    "ref/library-list",
+    "ref/library",
+]
+
+
+class RepairTarget(TypedDict):
+    op: ReadinessRepair
+    path: str
+    params: dict[str, str | bool]
+
+
+class RepairHint(RepairTarget, total=False):
+    requires_consent: Literal[True]
 
 
 class Diagnostic(DiagnosticRequired, total=False):
     repair_op: ReadinessRepair
+    repair: RepairHint
     path: str
 
 
@@ -114,6 +132,7 @@ class LibraryFileRequired(TypedDict):
 
 
 class LibraryReadiness(TypedDict, total=False):
+    repairs: list[RepairHint]
     index: Literal["present", "missing"]
     index_blocker: str
     variant_problem: str
@@ -386,7 +405,8 @@ class JobError(TypedDict, total=False):
     kind: str
     message: str
     code: str | None
-    repair_op: FailedJobRepair
+    repair_op: ReadinessRepair
+    repair: RepairHint
 
 
 class JobDetailRequired(JobRequired):

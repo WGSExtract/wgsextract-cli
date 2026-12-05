@@ -32,17 +32,24 @@ from wgsextract_cli.core.vcf_repair import (
     copy_conflict,
     copy_destination,
     copy_order_problem,
+    gzip_copy_problem,
     probe_vcf_header,
 )
 
 from .index_access import index_access_problem
 from .library import file_stamp
-from .library_catalog import CatalogMatch, catalog_readiness, match_catalog
+from .library_catalog import (
+    CatalogMatch,
+    catalog_readiness,
+    catalog_repair,
+    match_catalog,
+)
 from .library_variant_facts import VariantVerdicts
 from .library_variant_sources import VariantHeader, variant_header
 from .operations import PathGuard
 from .preflight_readiness import alignment_sort_order
-from .transport import LibraryFile, LibraryReadiness
+from .repair_hints import alignment_indexable, bgzf_hint, index_hint, sort_hint
+from .transport import LibraryFile, LibraryReadiness, RepairHint
 
 _HEADER_LIMIT = 256 << 10
 _ALIGNMENT_HEADER_LIMIT = (
@@ -71,6 +78,7 @@ class HeaderFacts(NamedTuple):
     variant: VariantHeader | None = None
     variant_problem: str | None = None
     plain_vcf: bool = False
+    has_contigs: bool = False
 
 
 def _caller(header: str) -> str | None:
@@ -154,7 +162,10 @@ def _header_facts(path: Path, kind: str, _stamp: tuple[int, ...]) -> HeaderFacts
     except ValueError:
         build = reference = None
         catalog = None
-    return HeaderFacts(build, sorted_in_header, True, reference, catalog)
+        lengths = {}
+    return HeaderFacts(
+        build, sorted_in_header, True, reference, catalog, has_contigs=bool(lengths)
+    )
 
 
 def add_readiness(
@@ -181,6 +192,8 @@ def add_readiness(
         facts = _header_facts(path, kind, stamp)
         reference = facts.reference
         readiness = LibraryReadiness()
+        bgzf_copy = False
+        gzip_problem = None
         if facts.indexable:
             with read_scope.limited_to(
                 lambda p: any(scope.allows(p) for scope in allowed)
@@ -226,9 +239,17 @@ def add_readiness(
             else:
                 readiness["quick_compress"] = True
         elif kind == "vcf" and not facts.indexable:
-            readiness["index_blocker"] = (
-                "This VCF isn't BGZF. Make a separate BGZF copy before indexing it."
-            )
+            gzip_problem = None if facts.plain_vcf else gzip_copy_problem(path, stamp)
+            if gzip_problem is None:
+                bgzf_copy = True
+                readiness["index_blocker"] = (
+                    "This VCF isn't BGZF. Make a separate BGZF copy before indexing it."
+                )
+            elif gzip_problem.code == "variant_truncated":
+                readiness["variant_problem"] = gzip_problem.message
+                file["status"] = "needs_fix"
+            else:
+                readiness["index_blocker"] = gzip_problem.message
         if facts.catalog and ref_root:
             with read_scope.limited_to(
                 lambda p: any(scope.allows(p) for scope in scopes)
@@ -241,6 +262,33 @@ def add_readiness(
             file["ref"] = reference
         if facts.sorted is not None:
             readiness["coordinate_sorted"] = facts.sorted
+        # Summary Library reads intentionally omit the absolute file location.
+        if "location" in file and gzip_problem is None and guard.allows(path):
+            repairs: list[RepairHint] = []
+            if not readiness.get("variant_problem"):
+                if (
+                    facts.sorted is False
+                    and facts.has_contigs
+                    and alignment_indexable(path, kind)
+                ):
+                    repairs.append(sort_hint(path))
+                elif readiness.get("quick_compress"):
+                    repairs.append(bgzf_hint(path, quick=True))
+                elif bgzf_copy:
+                    repairs.append(bgzf_hint(path))
+                elif (
+                    readiness.get("index") == "missing"
+                    and (kind == "vcf" or facts.sorted is True)
+                    and (index := index_hint(path, kind, guard))
+                ):
+                    repairs.append(index)
+            if facts.catalog and ref_root:
+                if reference_fix := catalog_repair(
+                    path, facts.catalog, ref_root, guard, reference, readiness
+                ):
+                    repairs.append(reference_fix)
+            if repairs:
+                readiness["repairs"] = repairs
         if readiness:
             file["readiness"] = readiness
         if facts.build is not None:

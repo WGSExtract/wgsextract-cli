@@ -2,6 +2,7 @@ import type { InputSchema, Params } from "./schema.ts";
 import { desktopFetch } from "../desktop-api.ts";
 import type { BrowseEntry, FolderListing, Location } from "../library-edit.ts";
 import type { Progress } from "../jobs/api.ts";
+import type { RepairHint } from "../repair.ts";
 
 export interface Operation {
   op: string;
@@ -22,6 +23,7 @@ export interface Diagnostic {
   severity?: "error" | "warning";
   message: string;
   repair_op?: string;
+  repair?: RepairHint;
   path?: string;
 }
 

@@ -24,6 +24,7 @@ from .preflight_analysis_data import Asset
 from .preflight_downloads import estimate_downloads
 from .preflight_readiness import check_inputs, diagnostic, has_relatedness_pair
 from .preflight_resources import plan_resources
+from .repair_hints import repair_hint
 from .transport import Capabilities, Diagnostic, Estimate
 
 # These are inputs in the named operations, not outputs or installation targets.
@@ -162,7 +163,7 @@ def estimate(
                         "Choose an existing, accessible path.",
                         severity="error",
                         path=path,
-                        repair="ref/library-list"
+                        repair=repair_hint("ref/library-list", path)
                         if code == "reference_missing"
                         else None,
                     )

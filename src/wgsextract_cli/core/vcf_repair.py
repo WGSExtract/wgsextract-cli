@@ -1,5 +1,6 @@
 """Bounded facts shared by Library inventory, preflight and safe VCF copying."""
 
+import gzip
 import os
 import re
 import zlib
@@ -7,12 +8,18 @@ from functools import lru_cache
 from pathlib import Path
 from typing import NamedTuple
 
-from .artifact_facts import HeaderLimit, _text_header
+from .artifact_facts import HeaderLimit, _gzip_reader, _text_header
+from .paths import file_generation
+from .variant_integrity import VariantProblem
 
 COPY_BYTES = 16 << 20
 HEADER_BYTES = 16 << 20
 UNSORTED_VCF = "This VCF isn't sorted by position within contiguous contig blocks. Sort it before making an indexed copy."
 _COLUMNS = ["#CHROM", "POS", "ID", "REF", "ALT", "QUAL", "FILTER", "INFO"]
+_GZIP_UNVERIFIED = VariantProblem(
+    "variant_not_indexable",
+    "The gzip stream's integrity could not be verified by the bounded repair check.",
+)
 
 
 class VcfHeader(NamedTuple):
@@ -54,6 +61,38 @@ def probe_vcf_header(path: Path) -> VcfHeader:
 
 def copy_destination(path: Path) -> Path:
     return path.with_name(path.name + ".gz")
+
+
+def gzip_copy_problem(
+    path: Path, stamp: tuple[int, ...] | None = None
+) -> VariantProblem | None:
+    """Offer a BGZF copy only after verifying an ordinary gzip stream."""
+    try:
+        generation = stamp if stamp is not None else file_generation(path)
+        problem = _gzip_copy_problem(path, generation)
+        return problem if file_generation(path) == generation else _GZIP_UNVERIFIED
+    except OSError:
+        return _GZIP_UNVERIFIED
+
+
+@lru_cache(maxsize=256)
+def _gzip_copy_problem(path: Path, stamp: tuple[int, ...]) -> VariantProblem | None:
+    if stamp[2] > COPY_BYTES:
+        return _GZIP_UNVERIFIED
+    remaining = COPY_BYTES
+    try:
+        with path.open("rb") as source, _gzip_reader(source, COPY_BYTES) as stream:
+            # Reading through EOF checks CRC and ISIZE for every gzip member.
+            while block := stream.read(min(1 << 20, remaining + 1)):
+                remaining -= len(block)
+                if remaining < 0:
+                    return _GZIP_UNVERIFIED
+    except (EOFError, gzip.BadGzipFile, zlib.error):
+        return VariantProblem(
+            "variant_truncated",
+            "This compressed file is cut off or damaged. Get a fresh copy from where it came from.",
+        )
+    return None
 
 
 @lru_cache(maxsize=256)

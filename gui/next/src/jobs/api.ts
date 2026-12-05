@@ -1,4 +1,5 @@
 import { desktopFetch } from "../desktop-api.ts";
+import type { RepairHint } from "../repair.ts";
 import type { Estimate } from "../tools/api.ts";
 import { readDownloadConsent, type DownloadConsent } from "./consent.ts";
 import type { WorkingCopyUsage } from "../working-copies.ts";
@@ -58,6 +59,7 @@ export interface Diagnostic {
   kind?: string;
   message?: string;
   repair_op?: string;
+  repair?: RepairHint;
 }
 
 export interface Job {
