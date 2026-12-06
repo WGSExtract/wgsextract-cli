@@ -352,14 +352,6 @@ class LongRun:
         finally:
             self._defer_signal = True
             try:
-                if child is not None and status != 0:
-                    # A failed leader may already be reaped while its workers are still alive.
-                    try:
-                        os.killpg(child.pid, signal.SIGKILL)
-                    except ProcessLookupError:
-                        pass
-                    child.wait()
-            finally:
                 try:
                     if wakeup_installed:
                         signal.set_wakeup_fd(previous_wakeup)
@@ -371,6 +363,16 @@ class LongRun:
                         os.close(wake_read)
                     if wake_write >= 0:
                         os.close(wake_write)
+            finally:
+                try:
+                    if child is not None and (status != 0 or self._pending_signal):
+                        # A failed or interrupted leader may already be reaped while its workers are still alive.
+                        try:
+                            os.killpg(child.pid, signal.SIGKILL)
+                        except ProcessLookupError:
+                            pass
+                        child.wait()
+                finally:
                     self._defer_signal = False
         if self._pending_signal:
             raise SystemExit(128 + self._pending_signal)
