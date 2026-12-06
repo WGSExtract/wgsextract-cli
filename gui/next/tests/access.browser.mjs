@@ -35,6 +35,7 @@ test(
     await page.getByRole("heading", { name: "Genome viewer", exact: true }).waitFor();
     await page.getByText(/available in the installed app/).waitFor();
     assert.equal(await page.getByRole("link", { name: "Choose files manually" }).count(), 0);
+    assert.equal(await page.getByText("View files on a remote server").count(), 0);
     assert.equal(await page.getByRole("heading", { name: "Library tracks" }).count(), 0);
     assert.deepEqual(remote, []);
   }
@@ -249,5 +250,349 @@ test(
       assert.equal(page.url(), location);
       assert.equal(await opener.evaluate((element) => element === document.activeElement), true);
     }
+  }
+);
+
+function remoteSessionFixture() {
+  return {
+    id: "remote-session-1",
+    locus: "chr20:1000-2000",
+    files: {
+      reference: {
+        id: "remote",
+        name: "hs38.fa.gz",
+        fastaURL: "/viewer-remote-data/remote-session-1/ref",
+        indexURL: "/viewer-remote-data/remote-session-1/fai",
+        compressedIndexURL: "/viewer-remote-data/remote-session-1/gzi",
+        headers: { "x-gfc-viewer-token": "file-only-grant" },
+        wholeGenomeView: false,
+      },
+      tracks: [
+        {
+          name: "sample.cram",
+          format: "cram",
+          type: "alignment",
+          indexed: true,
+          url: "/viewer-remote-data/remote-session-1/track",
+          indexURL: "/viewer-remote-data/remote-session-1/index",
+          headers: { "x-gfc-viewer-token": "file-only-grant" },
+        },
+      ],
+    },
+  };
+}
+
+test(
+  "#2196: Settings Network links in-app to #viewer and remote desktop sessions hide remote viewer controls",
+  { timeout: 45_000 },
+  async (t) => {
+    const url = await startPreview(t);
+    const browser = await launchBrowser(t);
+    const page = await browser.newPage({ viewport: { width: 1400, height: 900 } });
+    const outside = [];
+    await page.addInitScript(() => {
+      globalThis.__GFC_API_TOKEN__ = "test-host";
+    });
+    await page.route(
+      (target) => target.origin !== new URL(url).origin,
+      (route) => {
+        outside.push(route.request().url());
+        return route.abort();
+      }
+    );
+    let isRemoteClient = false;
+    await page.route("**/api/next/settings", (route) =>
+      route.fulfill({
+        json: {
+          remote: isRemoteClient,
+          ui: "next",
+          workspace: "/fixture",
+          bundleWorkspace: "/fixture/app",
+          path: "/fixture/config.toml",
+          target: "/fixture/config.toml",
+          values: { keep_awake: false },
+          network: { mode: "full", consent: "accepted", allowUpdateChecks: false, detectedCost: "unconstrained" },
+        },
+      })
+    );
+    await page.route(/\/v1\/library\?/, (route) =>
+      route.fulfill({ json: { version: "fixture", people: [], unassigned: [] } })
+    );
+    await page.route("**/api/manifest", (route) => route.fulfill({ json: { labels: {} } }));
+
+    await page.goto(`${url}/next/#settings/network`);
+    const viewerLink = page.getByRole("link", { name: "Open genome viewer", exact: true });
+    await viewerLink.waitFor();
+    assert.equal(await viewerLink.getAttribute("href"), "#viewer");
+    await viewerLink.click();
+    assert.equal(page.url(), `${url}/next/#viewer`);
+    await page.getByText("View files on a remote server", { exact: true }).waitFor();
+
+    isRemoteClient = true;
+    await page.reload();
+    await page.getByText(/Open the genome viewer on the computer running the app/).waitFor();
+    assert.equal(await page.getByText("View files on a remote server").count(), 0);
+    await page.goto(`${url}/next/#settings/network`);
+    await page.getByRole("heading", { name: "Network and privacy" }).waitFor();
+    assert.equal(await page.getByRole("link", { name: "Open genome viewer" }).count(), 0);
+    assert.deepEqual(outside, []);
+  }
+);
+
+test(
+  "#2196: #viewer remote server stays offline by default and blocks connects when Network mode is off",
+  { timeout: 45_000 },
+  async (t) => {
+    const url = await startPreview(t);
+    const browser = await launchBrowser(t);
+    const page = await browser.newPage({ viewport: { width: 1400, height: 900 } });
+    const outside = [];
+    const calls = [];
+    await page.addInitScript(() => {
+      globalThis.__GFC_API_TOKEN__ = "test-host";
+    });
+    await page.route(
+      (target) => target.origin !== new URL(url).origin,
+      (route) => {
+        outside.push(route.request().url());
+        return route.abort();
+      }
+    );
+    let networkMode = "off";
+    await page.route("**/api/next/settings", (route) =>
+      route.fulfill({
+        json: {
+          remote: false,
+          ui: "next",
+          network: { mode: networkMode, consent: "deferred", allowUpdateChecks: false, detectedCost: "unknown" },
+        },
+      })
+    );
+    await page.route(/\/v1\/library\?/, (route) =>
+      route.fulfill({ json: { version: "fixture", people: [], unassigned: [] } })
+    );
+    await page.route("**/api/manifest", (route) => route.fulfill({ json: { labels: {} } }));
+    await page.route("**/api/viewer/remote/*", (route) => {
+      const action = route.request().url().split("/").at(-1);
+      calls.push({ action, body: route.request().postDataJSON() });
+      if (action === "status") {
+        return route.fulfill({ json: { id: "conn-1", destination: "https://genomes.example/v1" } });
+      }
+      if (action === "open") {
+        return route.fulfill({
+          status: 403,
+          json: { error: "This operation is not allowed by the Network mode setting." },
+        });
+      }
+      return route.fulfill({ json: {} });
+    });
+
+    await page.goto(`${url}/next/#viewer`);
+    const summary = page.getByText("View files on a remote server", { exact: true });
+    await summary.waitFor();
+    assert.deepEqual(calls, []);
+
+    await summary.click();
+    await page.getByText("Destination: https://genomes.example/v1", { exact: true }).waitFor();
+    assert.deepEqual(
+      calls.map((call) => call.action),
+      ["status"]
+    );
+    await page.getByText(/Remote viewing is turned off by your Network settings/).waitFor();
+    const settingsLink = page.locator("details.remote-viewer").getByRole("link", { name: "Network settings" });
+    assert.equal(await settingsLink.getAttribute("href"), "#settings/network");
+    const connectButton = page.getByRole("button", { name: "Connect and view remote file", exact: true });
+    assert.equal(await connectButton.isDisabled(), true);
+
+    // Also verify server-side 403 enforcement if Network mode changed after settings were read.
+    networkMode = "full";
+    await page.reload();
+    await page.getByText("View files on a remote server", { exact: true }).click();
+    await page.locator('[name="remote-path"]').fill("/srv/sample.cram");
+    await page.locator('[name="remote-index"]').fill("/srv/sample.cram.crai");
+    await page.locator('[name="remote-reference"]').fill("/srv/hs38.fa.gz");
+    await page.locator('[name="remote-locus"]').fill("chr20:1000-2000");
+    await page.locator('[name="remote-consent"]').check();
+    await page.getByRole("button", { name: "Connect and view remote file", exact: true }).click();
+    await page
+      .locator("details.remote-viewer")
+      .getByRole("alert")
+      .filter({ hasText: /Remote viewing is turned off by your Network settings/ })
+      .waitFor();
+    assert.equal(await page.locator("iframe").count(), 0);
+    assert.deepEqual(outside, []);
+  }
+);
+
+test(
+  "#2196: #viewer remote server enforces consent, plaintext warning, open, session revoke and forget",
+  { timeout: 45_000 },
+  async (t) => {
+    const url = await startPreview(t);
+    const browser = await launchBrowser(t);
+    const page = await browser.newPage({ viewport: { width: 1400, height: 900 } });
+    const outside = [];
+    const openCalls = [];
+    const closeCalls = [];
+    let forgetCalls = 0;
+    let saved = {};
+    let importIndex = 0;
+    await page.addInitScript(() => {
+      globalThis.__GFC_API_TOKEN__ = "test-host";
+    });
+    await page.route(
+      (target) => target.origin !== new URL(url).origin,
+      (route) => {
+        outside.push(route.request().url());
+        return route.abort();
+      }
+    );
+    await page.route("**/api/next/settings", (route) =>
+      route.fulfill({
+        json: {
+          remote: false,
+          ui: "next",
+          network: { mode: "full", consent: "accepted", allowUpdateChecks: false, detectedCost: "unconstrained" },
+        },
+      })
+    );
+    await page.route(/\/v1\/library\?/, (route) =>
+      route.fulfill({ json: { version: "fixture", people: [], unassigned: [] } })
+    );
+    await page.route("**/api/manifest", (route) => route.fulfill({ json: { labels: { viewerStrings: {} } } }));
+    await page.route("**/viewer/context", (route) =>
+      route.fulfill({
+        contentType: "text/html",
+        body: `<!doctype html><html><body><p id="ready">iframe</p><script>
+          window.addEventListener("message", (event) => {
+            if (event.data && event.data.type === "genomeViewerLabels") {
+              document.getElementById("ready").textContent = event.data.session.id + ":" + event.data.session.files.reference.id;
+            }
+          });
+          window.parent.postMessage({ type: "genomeViewerReady" }, location.origin);
+        </script></body></html>`,
+      })
+    );
+    await page.route("**/api/viewer/close", (route) => {
+      closeCalls.push(route.request().postDataJSON());
+      return route.fulfill({ json: { ok: true } });
+    });
+    await page.route("**/api/viewer/remote/*", (route) => {
+      const action = route.request().url().split("/").at(-1);
+      const body = route.request().postDataJSON();
+      if (action === "status") return route.fulfill({ json: saved });
+      if (action === "import") {
+        importIndex++;
+        if (importIndex === 1) {
+          return route.fulfill({ status: 400, json: { error: "remoteConfigurationInvalid" } });
+        }
+        if (importIndex === 2) {
+          saved = { id: "conn-http", destination: "http://10.0.0.8:8787/v1" };
+          return route.fulfill({ json: saved });
+        }
+        saved = { id: "conn-https", destination: "https://genomes.example/v1" };
+        return route.fulfill({ json: saved });
+      }
+      if (action === "forget") {
+        forgetCalls++;
+        saved = {};
+        return route.fulfill({ json: {} });
+      }
+      if (action === "open") {
+        openCalls.push(body);
+        return route.fulfill({ json: remoteSessionFixture() });
+      }
+      return route.fulfill({ status: 404, json: {} });
+    });
+
+    await page.goto(`${url}/next/#viewer`);
+    await page.getByText("View files on a remote server", { exact: true }).click();
+    await page.getByText("No remote server configured. Remote viewing is off.").waitFor();
+    assert.equal(await page.getByRole("button", { name: "Forget server and revoke access" }).count(), 0);
+
+    const chooseConfig = page.getByRole("button", { name: "Choose remote server config.toml", exact: true });
+    await chooseConfig.click();
+    await page
+      .locator("details.remote-viewer")
+      .getByRole("alert")
+      .filter({ hasText: /Choose a regular config\.toml/ })
+      .waitFor();
+
+    await chooseConfig.click();
+    await page.getByText("Destination: http://10.0.0.8:8787/v1", { exact: true }).waitFor();
+    await page.getByText(/unencrypted HTTP/).waitFor();
+
+    await chooseConfig.click();
+    await page.getByText("Destination: https://genomes.example/v1", { exact: true }).waitFor();
+    assert.equal(await page.getByText(/unencrypted HTTP/).count(), 0);
+
+    const pathInput = page.locator('[name="remote-path"]');
+    const indexInput = page.locator('[name="remote-index"]');
+    const refInput = page.locator('[name="remote-reference"]');
+    const locusInput = page.locator('[name="remote-locus"]');
+    const consentBox = page.locator('[name="remote-consent"]');
+    const connectButton = page.getByRole("button", { name: "Connect and view remote file", exact: true });
+
+    await pathInput.fill("/srv/sample.cram");
+    await indexInput.fill("/srv/sample.cram.crai");
+    await refInput.fill("/srv/hs38.fa.gz");
+    await locusInput.fill("chr20:1000-2000");
+
+    // Submitting without consent must not contact /api/viewer/remote/open.
+    await connectButton.click();
+    assert.deepEqual(openCalls, []);
+
+    // Editing any input clears prior transfer consent.
+    await consentBox.check();
+    assert.equal(await consentBox.isChecked(), true);
+    await locusInput.fill("bad-locus");
+    assert.equal(await consentBox.isChecked(), false);
+
+    // Invalid locus is rejected locally before contacting /api/viewer/remote/open.
+    await consentBox.check();
+    await connectButton.click();
+    await page
+      .locator("details.remote-viewer")
+      .getByRole("alert")
+      .filter({ hasText: /chromosome:start-end/ })
+      .waitFor();
+    assert.deepEqual(openCalls, []);
+
+    await locusInput.fill("chr20:1000-2000");
+    assert.equal(await consentBox.isChecked(), false);
+    await consentBox.check();
+    await connectButton.click();
+
+    await page
+      .getByText("Reading selected byte ranges from https://genomes.example/v1. Closing this view revokes access.")
+      .waitFor();
+    await page.getByText("Remote reference", { exact: true }).waitFor();
+    assert.equal(await page.getByText("Reads and calls stay on this computer.").count(), 0);
+    await page
+      .frameLocator('iframe[src="/viewer/context"]')
+      .locator("#ready")
+      .filter({ hasText: "remote-session-1:remote" })
+      .waitFor();
+    assert.equal(openCalls.length, 1);
+    assert.equal(openCalls[0].id, "conn-https");
+    assert.equal(openCalls[0].path, "/srv/sample.cram");
+    assert.equal(openCalls[0].index, "/srv/sample.cram.crai");
+    assert.equal(openCalls[0].reference, "/srv/hs38.fa.gz");
+    assert.equal(openCalls[0].locus, "chr20:1000-2000");
+    assert.equal(openCalls[0].confirmed, true);
+    assert.equal(typeof openCalls[0].requestID, "string");
+
+    // Closing the viewer revokes the grant and requires fresh confirmation on return.
+    await page.getByRole("button", { name: "Back to genome viewer", exact: true }).click();
+    await page.waitForFunction(() => !document.querySelector('iframe[src="/viewer/context"]'));
+    assert.deepEqual(closeCalls, [{ id: "remote-session-1" }]);
+    assert.equal(await consentBox.isChecked(), false);
+
+    // Forgetting the server revokes access and removes the remote file form.
+    await page.getByRole("button", { name: "Forget server and revoke access", exact: true }).click();
+    await page.getByText("No remote server configured. Remote viewing is off.").waitFor();
+    assert.equal(forgetCalls, 1);
+    assert.equal(await pathInput.count(), 0);
+    assert.deepEqual(outside, []);
   }
 );

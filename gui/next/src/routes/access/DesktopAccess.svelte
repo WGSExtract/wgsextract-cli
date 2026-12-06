@@ -6,6 +6,7 @@
   import { accessText, type DesktopAccessPage } from "./text.ts";
   import { libraryViewerEntry, viewerFormat, type OpenViewer } from "./viewer.ts";
   import ManualViewer from "./ManualViewer.svelte";
+  import RemoteViewer from "./RemoteViewer.svelte";
 
   let {
     page,
@@ -39,6 +40,9 @@
     <p>{open ? viewer.data : remote() ? message("next.access.viewer.onDesktop") : viewer.demo}</p>
     {#if open}
       <ManualViewer {open} />
+      {#if !remote()}
+        <RemoteViewer {open} />
+      {/if}
       <section aria-labelledby="viewer-tracks">
         <h2 id="viewer-tracks">{viewer.tracks}</h2>
         {#if tracks.length}
