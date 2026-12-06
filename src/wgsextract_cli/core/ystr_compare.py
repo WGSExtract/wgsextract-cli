@@ -124,6 +124,27 @@ class ConcordanceReport:
         }
 
 
+def _has_consistent_part_support(call: Call) -> bool:
+    if not call.alleles:
+        return False
+    called = normalize_allele(call.value)
+    for table in call.alleles:
+        part_spanning = sum(table.values())
+        if part_spanning <= 0:
+            return False
+        part_support = sum(
+            count
+            for allele, count in table.items()
+            if normalize_allele(allele) == called
+        )
+        if (
+            part_support < CONSISTENT_OFFSET_MIN_SUPPORT
+            or part_support / part_spanning < CONSISTENT_OFFSET_MIN_FRACTION
+        ):
+            return False
+    return True
+
+
 def _consistent_offset_reason(
     *,
     marker: Marker,
@@ -138,13 +159,23 @@ def _consistent_offset_reason(
         return "nist_convention"
     if call.support < CONSISTENT_OFFSET_MIN_SUPPORT:
         return None
-    if sum(table.get(lab_value, 0) for table in call.alleles) > 0:
+    if not call.alleles:
+        return None
+    if (
+        sum(
+            count
+            for table in call.alleles
+            for allele, count in table.items()
+            if normalize_allele(allele) == lab_value
+        )
+        > 0
+    ):
+        return None
+    if marker.kind != "multicopy" and not _has_consistent_part_support(call):
         return None
     if not marker.value_verified:
         return "unverified_convention"
-    if marker.kind == "multicopy" or call.fraction >= CONSISTENT_OFFSET_MIN_FRACTION:
-        return "consistent_reads"
-    return None
+    return "consistent_reads"
 
 
 def _build_row(

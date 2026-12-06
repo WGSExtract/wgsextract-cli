@@ -506,3 +506,253 @@ def test_y_str_cli_compare_fails_fast_on_missing_csv(tmp_path: Path) -> None:
             str(tmp_path / "does_not_exist.csv"),
         )
     assert not (tmp_path / "WGSEv6" / "ystr" / "kit.ystr.tsv").exists()
+
+
+@needs_htslib
+def test_y_str_cli_compare_rejects_output_alias_before_writing(
+    tmp_path: Path,
+) -> None:
+    reads = _spanning_reads("DYS393", 13, 4) + _spanning_reads("DYS390", 24, 4)
+    bam = sam_to_bam(
+        ["@SQ\tSN:chr1\tLN:248956422", "@SQ\tSN:chrY\tLN:57227415", *reads],
+        tmp_path / "kit.bam",
+    )
+    outdir = tmp_path / "out"
+    ystr_dir = outdir / "ystr"
+    ystr_dir.mkdir(parents=True)
+    ftdna_out = ystr_dir / "kit.ftdna.csv"
+    original_csv = "DYS393,DYS390\n13,23\n"
+    ftdna_out.write_text(original_csv, encoding="utf-8", newline="\n")
+    concordance_out = ystr_dir / "kit.ystr.concordance.tsv"
+    original_tsv = "Marker\tValue\nDYS393\t13\n"
+    concordance_out.write_text(original_tsv, encoding="utf-8", newline="\n")
+
+    aliases: list[Path] = [
+        ftdna_out,
+        ystr_dir / ".." / "ystr" / "kit.ftdna.csv",
+        concordance_out,
+    ]
+    symlink_alias = tmp_path / "lab_link.csv"
+    try:
+        symlink_alias.symlink_to(ftdna_out)
+    except OSError:
+        pass
+    else:
+        aliases.append(symlink_alias)
+
+    for alias in aliases:
+        with pytest.raises(WGSExtractError, match="aliases generated output"):
+            run_wgsextract(
+                "lineage",
+                "y-str",
+                "--input",
+                str(bam),
+                "--outdir",
+                str(outdir),
+                "--panel",
+                "Y-12",
+                "--build",
+                "hg38",
+                "--compare",
+                str(alias),
+            )
+    assert ftdna_out.read_text(encoding="utf-8") == original_csv
+    assert concordance_out.read_text(encoding="utf-8") == original_tsv
+    assert not (ystr_dir / "kit.ystr.tsv").exists()
+
+
+def test_parse_extra_copies_c_and_d_for_two_copy_families(tmp_path: Path) -> None:
+    three_copy = tmp_path / "dys385_abc.csv"
+    three_copy.write_text("DYS385a,DYS385b,DYS385c\n11,14,15\n", encoding="utf-8")
+    profile_3 = load_ftdna_csv(three_copy)
+    assert profile_3.multicopy_mismatches == {
+        "DYS385a": "11-14-15",
+        "DYS385b": "11-14-15",
+    }
+    report = compare_calls(
+        [
+            _call(
+                "DYS385a", "11", spanning=16, support=8, alleles=[{"11": 8, "14": 8}]
+            ),
+            _call(
+                "DYS385b", "14", spanning=16, support=8, alleles=[{"11": 8, "14": 8}]
+            ),
+        ],
+        profile_3,
+    )
+    by_marker = {row.marker: row for row in report.rows}
+    assert by_marker["DYS385a"].concordance == "mismatch"
+    assert (
+        "copy count mismatch (lab has 3 copies, panel has 2)"
+        in by_marker["DYS385a"].note
+    )
+    assert by_marker["DYS385b"].concordance == "mismatch"
+
+    four_copy = tmp_path / "dys385_abcd.csv"
+    four_copy.write_text(
+        "DYS385a,DYS385b,DYS385c,DYS385d\n11,14,15,16\n", encoding="utf-8"
+    )
+    assert load_ftdna_csv(four_copy).multicopy_mismatches == {
+        "DYS385a": "11-14-15-16",
+        "DYS385b": "11-14-15-16",
+    }
+
+    # Legitimate C/D copies of four-copy DYS464 remain normal; E triggers mismatch.
+    dys464_ok = tmp_path / "dys464_abcd.csv"
+    dys464_ok.write_text(
+        "DYS464a,DYS464b,DYS464c,DYS464d\n15,15,17,17\n", encoding="utf-8"
+    )
+    p464 = load_ftdna_csv(dys464_ok)
+    assert not p464.multicopy_mismatches
+    assert [p464.markers[f"DYS464{c}"] for c in "abcd"] == ["15", "15", "17", "17"]
+
+    dys464_extra = tmp_path / "dys464_abcde.csv"
+    dys464_extra.write_text(
+        "DYS464a,DYS464b,DYS464c,DYS464d,DYS464e\n15,15,17,17,18\n", encoding="utf-8"
+    )
+    assert load_ftdna_csv(dys464_extra).multicopy_mismatches == {
+        f"DYS464{c}": "15-15-17-17-18" for c in "abcd"
+    }
+
+
+def test_parse_rejects_conflicting_duplicate_markers_and_aliases(
+    tmp_path: Path,
+) -> None:
+    cases = [
+        (
+            "vertical_dup.csv",
+            "Marker,Value\nDYS393,13\nDYS390,24\nDYS393,12\n",
+            "DYS393",
+        ),
+        ("alias_conflict.csv", "DYS19,DYS394\n14,15\n", "DYS19"),
+        ("family_conflict.csv", "DYS385,DYS385a\n11-14,12\n", "DYS385a"),
+        ("vertical_fam.csv", "Marker,Value\nDYS385,11-14\nDYS385,12-15\n", "DYS385"),
+    ]
+    for name, body, marker in cases:
+        path = tmp_path / name
+        path.write_text(body, encoding="utf-8", newline="\n")
+        with pytest.raises(
+            WGSExtractError, match=f"Conflicting duplicate values for marker {marker}"
+        ):
+            load_ftdna_csv(path)
+
+    # Identical normalized duplicates (e.g. DYS19 and alias DYS394 agreeing) are allowed.
+    same = tmp_path / "alias_same.csv"
+    same.write_text("DYS19,DYS394\n14,14.0\n", encoding="utf-8", newline="\n")
+    assert load_ftdna_csv(same).markers["DYS19"] == "14"
+
+
+def test_parse_vertical_rejects_multiple_kit_ids_and_allows_single_kit(
+    tmp_path: Path,
+) -> None:
+    for name, body in [
+        (
+            "vertical_multikit.csv",
+            "Kit Number,Marker,Value\nSYN1,DYS393,13\nSYN2,DYS390,24\n",
+        ),
+        (
+            "vertical_multisample.csv",
+            "Sample ID,Locus,Result\nKIT-A,DYS393,13\nKIT-B,DYS390,24\n",
+        ),
+    ]:
+        path = tmp_path / name
+        path.write_text(body, encoding="utf-8", newline="\n")
+        with pytest.raises(WGSExtractError, match="2 kits"):
+            load_ftdna_csv(path)
+
+    single_kit = tmp_path / "vertical_singlekit.csv"
+    single_kit.write_text(
+        "Kit Number,Marker,Value\nSYN1,DYS393,13\nSYN1,DYS390,24\n,DYS391,11\n",
+        encoding="utf-8",
+        newline="\n",
+    )
+    profile = load_ftdna_csv(single_kit)
+    assert profile.layout == "vertical"
+    assert profile.markers == {"DYS393": "13", "DYS390": "24", "DYS391": "11"}
+
+
+def test_consistent_offset_requires_80pct_per_part_without_unverified_bypass(
+    tmp_path: Path,
+) -> None:
+    csv_path = tmp_path / "offset_thresholds.csv"
+    csv_path.write_text(
+        "DYS607,DYS389II,DYS552,DYS385,Y-GATA-H4\n14,28,23,11-14,12\n",
+        encoding="utf-8",
+        newline="\n",
+    )
+    profile = load_ftdna_csv(csv_path)
+
+    # Noisy unverified marker (6/10 = 60%, 0 reads at lab=14) and noisy summed markers
+    # (part 1: 10/10, part 2: 60/100 -> Call.fraction == 1.0 despite part 2 at 60%).
+    noisy_report = compare_calls(
+        [
+            _call("DYS607", "15", spanning=10, support=6, alleles=[{"15": 6, "16": 4}]),
+            _call(
+                "DYS389II",
+                "29",
+                spanning=10,
+                support=10,
+                alleles=[{"29": 10}, {"29": 60, "30": 40}],
+            ),
+            _call(
+                "DYS552",
+                "24",
+                spanning=10,
+                support=10,
+                alleles=[{"24": 10}, {"24": 60, "25": 40}],
+            ),
+            # Multicopy exception preserved (10/20 pooled reads for each copy).
+            _call(
+                "DYS385a", "12", spanning=20, support=10, alleles=[{"12": 10, "14": 10}]
+            ),
+            _call(
+                "DYS385b", "14", spanning=20, support=10, alleles=[{"12": 10, "14": 10}]
+            ),
+            # Separate NIST-match rule preserved even with noisy reads.
+            _call(
+                "Y-GATA-H4", "11", spanning=10, support=6, alleles=[{"11": 6, "12": 4}]
+            ),
+        ],
+        profile,
+    )
+    noisy_by_marker = {row.marker: row for row in noisy_report.rows}
+    assert noisy_by_marker["DYS607"].consistent_offset is False
+    assert noisy_by_marker["DYS389II"].consistent_offset is False
+    assert noisy_by_marker["DYS552"].consistent_offset is False
+    assert noisy_by_marker["DYS385a"].consistent_offset is True
+    assert noisy_by_marker["Y-GATA-H4"].matches_nist is True
+    assert noisy_by_marker["Y-GATA-H4"].consistent_offset is True
+    assert {
+        entry.marker: entry.reason
+        for entry in noisy_report.summary.consistent_offset_markers
+    } == {"DYS385a": "consistent_reads", "Y-GATA-H4": "nist_convention"}
+
+    # Once every part meets 80%, both verified and unverified markers qualify.
+    clean_report = compare_calls(
+        [
+            _call("DYS607", "15", spanning=10, support=8, alleles=[{"15": 8, "16": 2}]),
+            _call(
+                "DYS389II",
+                "29",
+                spanning=10,
+                support=10,
+                alleles=[{"29": 10}, {"29": 80, "30": 20}],
+            ),
+            _call(
+                "DYS552",
+                "24",
+                spanning=10,
+                support=10,
+                alleles=[{"24": 10}, {"24": 80, "25": 20}],
+            ),
+        ],
+        profile,
+    )
+    assert {
+        entry.marker: entry.reason
+        for entry in clean_report.summary.consistent_offset_markers
+    } == {
+        "DYS607": "unverified_convention",
+        "DYS389II": "consistent_reads",
+        "DYS552": "unverified_convention",
+    }

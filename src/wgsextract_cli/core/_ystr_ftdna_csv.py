@@ -55,9 +55,22 @@ _METADATA_HEADERS = frozenset(
         "ID",
     }
 )
-_VERTICAL_MARKER_HEADERS = frozenset({"MARKER", "LOCUS", "STR", "YSTR", "NAME"})
+_VERTICAL_EXPLICIT_MARKER_HEADERS = frozenset({"MARKER", "LOCUS", "STR", "YSTR"})
+_VERTICAL_MARKER_HEADERS = _VERTICAL_EXPLICIT_MARKER_HEADERS | {"NAME"}
 _VERTICAL_VALUE_HEADERS = frozenset(
     {"VALUE", "ALLELE", "ALLELES", "RESULT", "RESULTS", "REPEATS", "COUNT", "CALL"}
+)
+_VERTICAL_KIT_HEADERS = frozenset(
+    {
+        "KITNUMBER",
+        "KIT",
+        "KITNO",
+        "KITID",
+        "SAMPLE",
+        "SAMPLEID",
+        "SAMPLENAME",
+        "ID",
+    }
 )
 
 _ALLELE_RE = re.compile(r"^(\d+)(?:\.(\d+))?$")
@@ -116,7 +129,7 @@ def _lookup() -> _MarkerLookup:
             for idx, name in enumerate(ordered, start=1):
                 single[_norm_token(name)] = name
                 single[f"{fam_norm}{idx}"] = name
-            for suffix in "EFGH":
+            for suffix in "CDEFGH":
                 candidate = f"{fam_norm}{suffix}"
                 if candidate not in single:
                     extra_family_copies[candidate] = fam
@@ -261,6 +274,23 @@ def _infer_lab_panel(marker_names: Sequence[str]) -> str | None:
     return FTDNA_PANELS[highest] if highest >= 0 else None
 
 
+def _merge_family_cells(
+    fam: str, cells: Sequence[list[str]], source: Path
+) -> list[str]:
+    if all(len(group) == 1 for group in cells):
+        return [allele for group in cells for allele in group]
+    canonical = sorted(cells[0], key=_allele_sort_key)
+    canonical_key = [allele.lower() for allele in canonical]
+    for group in cells[1:]:
+        candidate = sorted(group, key=_allele_sort_key)
+        if [allele.lower() for allele in candidate] != canonical_key:
+            raise WGSExtractError(
+                f"Conflicting duplicate values for marker {fam} in "
+                f"{source.name}: {'-'.join(canonical)!r} vs {'-'.join(candidate)!r}."
+            )
+    return canonical
+
+
 def _finalize_pairs(
     pairs: Sequence[tuple[str, str]],
     *,
@@ -269,7 +299,7 @@ def _finalize_pairs(
 ) -> FtdnaProfile:
     lut = _lookup()
     single_values: dict[str, str] = {}
-    family_cells: dict[str, list[str]] = defaultdict(list)
+    family_cells: dict[str, list[list[str]]] = defaultdict(list)
     extra_copy_cells: dict[str, list[str]] = defaultdict(list)
     unrecognized: list[str] = []
     seen_unrecognized: set[str] = set()
@@ -290,9 +320,18 @@ def _finalize_pairs(
             continue
         kind, target = kind_target
         if kind == "single":
-            single_values[target] = normalize_allele(raw_value)
+            normalized = normalize_allele(raw_value)
+            existing = single_values.get(target)
+            if existing is not None and existing.lower() != normalized.lower():
+                raise WGSExtractError(
+                    f"Conflicting duplicate values for marker {target} in "
+                    f"{source.name}: {existing!r} vs {normalized!r}."
+                )
+            single_values[target] = normalized
         elif kind == "family":
-            family_cells[target].extend(_split_multicopy_alleles(raw_value))
+            parts = _split_multicopy_alleles(raw_value)
+            if parts:
+                family_cells[target].append(parts)
         else:
             extra_copy_cells[target].extend(_split_multicopy_alleles(raw_value))
 
@@ -300,23 +339,53 @@ def _finalize_pairs(
     mismatches: dict[str, str] = {}
 
     for fam, members in lut.family_members.items():
+        present = [
+            (name, single_values[name]) for name in members if name in single_values
+        ]
         if fam in family_cells:
             alleles = sorted(
-                family_cells[fam] + extra_copy_cells.get(fam, []),
+                _merge_family_cells(fam, family_cells[fam], source)
+                + extra_copy_cells.get(fam, []),
                 key=_allele_sort_key,
             )
             if len(alleles) == len(members):
                 for name, allele in zip(members, alleles, strict=True):
                     resolved[name] = allele
+                if present:
+                    if len(present) == len(members):
+                        single_sorted = sorted(
+                            (v for _, v in present), key=_allele_sort_key
+                        )
+                        if [v.lower() for v in single_sorted] != [
+                            v.lower() for v in alleles
+                        ]:
+                            raise WGSExtractError(
+                                f"Conflicting duplicate values for marker {fam} in "
+                                f"{source.name}: {'-'.join(alleles)!r} vs "
+                                f"{'-'.join(single_sorted)!r}."
+                            )
+                    else:
+                        for name, value in present:
+                            if value.lower() != resolved[name].lower():
+                                raise WGSExtractError(
+                                    f"Conflicting duplicate values for marker {name} "
+                                    f"in {source.name}: {resolved[name]!r} vs {value!r}."
+                                )
             elif alleles:
                 joined = "-".join(alleles)
+                if present:
+                    single_joined = "-".join(
+                        sorted((v for _, v in present), key=_allele_sort_key)
+                    )
+                    if single_joined.lower() != joined.lower():
+                        raise WGSExtractError(
+                            f"Conflicting duplicate values for marker {fam} in "
+                            f"{source.name}: {joined!r} vs {single_joined!r}."
+                        )
                 for name in members:
                     resolved[name] = mismatches[name] = joined
             continue
 
-        present = [
-            (name, single_values[name]) for name in members if name in single_values
-        ]
         extras = extra_copy_cells.get(fam, [])
         if present and extras:
             joined = "-".join(
@@ -354,7 +423,46 @@ def _finalize_pairs(
     )
 
 
+def _vertical_header_columns(
+    row: Sequence[str],
+) -> tuple[int, int, tuple[int, ...]] | None:
+    tokens = [_norm_token(c) for c in row]
+    marker_col = next(
+        (
+            idx
+            for idx, tok in enumerate(tokens)
+            if tok in _VERTICAL_EXPLICIT_MARKER_HEADERS
+        ),
+        None,
+    )
+    if marker_col is None:
+        marker_col = next(
+            (idx for idx, tok in enumerate(tokens) if tok in _VERTICAL_MARKER_HEADERS),
+            None,
+        )
+    value_col = next(
+        (
+            idx
+            for idx, tok in enumerate(tokens)
+            if tok in _VERTICAL_VALUE_HEADERS and idx != marker_col
+        ),
+        None,
+    )
+    if marker_col is None or value_col is None:
+        return None
+    kit_cols = tuple(
+        idx
+        for idx, tok in enumerate(tokens)
+        if tok in _VERTICAL_KIT_HEADERS and idx not in (marker_col, value_col)
+    )
+    return marker_col, value_col, kit_cols
+
+
 def _find_horizontal_header(rows: Sequence[Sequence[str]]) -> int | None:
+    if rows and _vertical_header_columns(rows[0]) is not None:
+        row0_hits = sum(1 for cell in rows[0] if _classify_header(cell) is not None)
+        if row0_hits == 0:
+            return None
     best_idx: int | None = None
     best_hits = 0
     for idx, row in enumerate(rows[:5]):
@@ -378,13 +486,10 @@ def _find_horizontal_header(rows: Sequence[Sequence[str]]) -> int | None:
 def _parse_vertical(rows: Sequence[Sequence[str]], source: Path) -> FtdnaProfile | None:
     if not rows:
         return None
-    marker_col = value_col = None
-    for idx, tok in enumerate(_norm_token(c) for c in rows[0]):
-        if tok in _VERTICAL_MARKER_HEADERS and marker_col is None:
-            marker_col = idx
-        elif tok in _VERTICAL_VALUE_HEADERS and value_col is None:
-            value_col = idx
-    if marker_col is not None and value_col is not None:
+    header_cols = _vertical_header_columns(rows[0])
+    kit_cols: tuple[int, ...] = ()
+    if header_cols is not None:
+        marker_col, value_col, kit_cols = header_cols
         start = 1
     else:
         start = 0
@@ -398,6 +503,18 @@ def _parse_vertical(rows: Sequence[Sequence[str]], source: Path) -> FtdnaProfile
         if best_col is None or best_hits == 0:
             return None
         marker_col, value_col = best_col, best_col + 1
+
+    for kit_col in kit_cols:
+        kit_ids = {
+            row[kit_col].strip()
+            for row in rows[start:]
+            if kit_col < len(row) and not _is_blank(row[kit_col])
+        }
+        if len(kit_ids) > 1:
+            raise WGSExtractError(
+                f"FTDNA Y-STR CSV {source.name} contains {len(kit_ids)} kits "
+                f"({', '.join(sorted(kit_ids)[:3])}); pass a single-kit export."
+            )
 
     pairs = [
         (row[marker_col], row[value_col] if value_col < len(row) else "")
