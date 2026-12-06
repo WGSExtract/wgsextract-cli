@@ -176,15 +176,21 @@ export async function openLibraryViewer(requested: string, locus: string, contex
     }
     await guardedViewerPath(fasta, library.referenceRoots);
     await guardedViewerPath(fai, library.referenceRoots);
-    const onlineOnlyOptions = {
+    // Confirming the primary file or one named dependency must not implicitly
+    // approve reads of auto-discovered optional tables or annotation tracks.
+    const optionalOnlineOnlyOptions = {
+        allowOnlineOnly: false,
+        checkOnlineOnly: context.isOnlineOnlyPath,
+    };
+    const supplementalOnlineOnlyOptions = {
         allowOnlineOnly: confirmOnlineOnly,
         checkOnlineOnly: context.isOnlineOnlyPath,
     };
-    const genes = await installedViewerGenes(fasta, library.referenceRoot, onlineOnlyOptions);
-    const cytobands = await installedViewerCytobands(fasta, library.referenceRoot, onlineOnlyOptions);
-    const transcripts = await installedViewerTranscripts(fasta, library.referenceRoot, onlineOnlyOptions);
-    const annotations = await installedViewerAnnotations(fasta, library.referenceRoot, onlineOnlyOptions);
-    const rsid = await installedViewerRsidIndex(fasta, library.referenceRoot, onlineOnlyOptions);
+    const genes = await installedViewerGenes(fasta, library.referenceRoot, optionalOnlineOnlyOptions);
+    const cytobands = await installedViewerCytobands(fasta, library.referenceRoot, optionalOnlineOnlyOptions);
+    const transcripts = await installedViewerTranscripts(fasta, library.referenceRoot, optionalOnlineOnlyOptions);
+    const annotations = await installedViewerAnnotations(fasta, library.referenceRoot, optionalOnlineOnlyOptions);
+    const rsid = await installedViewerRsidIndex(fasta, library.referenceRoot, optionalOnlineOnlyOptions);
     if (initialRsid) {
         if (!rsid.index) {
             return { problem: "invalidLocus" };
@@ -212,7 +218,7 @@ export async function openLibraryViewer(requested: string, locus: string, contex
     position ??= localViewerLocus(resolved.locus);
     let supplemental;
     try {
-        supplemental = await supplementalViewerTracks(trackPaths, fasta, context.bundleRoot, onlineOnlyOptions);
+        supplemental = await supplementalViewerTracks(trackPaths, fasta, context.bundleRoot, supplementalOnlineOnlyOptions);
     } catch (error) {
         if (error instanceof ViewerFileError) return { problem: error.code, fileName: error.fileName };
         throw error;

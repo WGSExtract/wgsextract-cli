@@ -14,7 +14,13 @@ from wgsextract_cli.api._params import Params, param_fields, with_config_default
 from wgsextract_cli.api._ref_genomes import RefIndexParams
 from wgsextract_cli.core import read_scope
 from wgsextract_cli.core.alignment.cram_header import read_cram_header
-from wgsextract_cli.core.artifact_facts import header_lengths, index_paths, read_header
+from wgsextract_cli.core.alignment.metadata import vcf_metadata_build_hint
+from wgsextract_cli.core.artifact_facts import (
+    assembly_of,
+    header_lengths,
+    index_paths,
+    read_header,
+)
 from wgsextract_cli.core.network_options import NETWORK_MODES
 from wgsextract_cli.core.network_policy import network_mode
 from wgsextract_cli.core.paths import absolute_path, is_cloud_offline_path
@@ -23,8 +29,10 @@ from wgsextract_cli.core.ref_library.assets import (
     is_fasta_path,
     reference_dict_path,
     reference_genomes_dir,
+    sequence_signature,
 )
 from wgsextract_cli.core.ref_library.download_manifest import manifest_path
+from wgsextract_cli.core.ref_library.resolver import resolve_metadata_reference
 from wgsextract_cli.core.utils import UsageError
 from wgsextract_cli.core.variant_files import is_vcf_path
 from wgsextract_cli.core.vcf_repair import probe_vcf_header
@@ -207,6 +215,11 @@ def online_only_input_entries(
                         continue
                     lengths = header_lengths(header)
                     sequences = header_sequences(header) if alignment else []
+                    md5_sig = sequence_signature(lengths) if lengths else None
+                    build = assembly_of(lengths) or (
+                        None if alignment else vcf_metadata_build_hint(header)
+                    )
+                    resolved_refs: list[Path] = []
                     reference, _, _ = local_reference(
                         specified,
                         input_path,
@@ -216,7 +229,18 @@ def online_only_input_entries(
                         allow_subset=not alignment,
                     )
                     if reference is not None:
-                        for candidate in _online_only_fasta_candidates(reference):
+                        resolved_refs.append(reference)
+                    for candidate_input in (None, input_path):
+                        worker_ref = resolve_metadata_reference(
+                            specified,
+                            md5_sig=md5_sig,
+                            build=build,
+                            input_path=candidate_input,
+                        )
+                        if worker_ref is not None:
+                            resolved_refs.append(worker_ref)
+                    for ref_path in resolved_refs:
+                        for candidate in _online_only_fasta_candidates(ref_path):
                             record(ref_field, candidate)
     return tuple(found)
 

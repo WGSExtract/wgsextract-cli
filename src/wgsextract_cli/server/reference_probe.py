@@ -11,9 +11,9 @@ from wgsextract_cli.core.ref_library.assets import (
     is_fasta_path,
     read_fai_lengths,
     reference_dict_path,
-    reference_genomes_dir,
     resolve_reference_library,
 )
+from wgsextract_cli.core.ref_library.resolver import reference_search_dirs
 from wgsextract_cli.core.variant_files import match_chromosome_name
 
 from .operations import PathGuard
@@ -74,12 +74,14 @@ def local_reference(
     if not lengths:
         return None, {}, []
     library = specified or Path(resolve_reference_library())
-    parents = (input_path.parent, library, Path(reference_genomes_dir(library)))
-    for folder in dict.fromkeys(parents):
+    parents = tuple(
+        Path(folder) for folder in reference_search_dirs(library, input_path)
+    )
+    for folder in parents:
         if not _allows(guard, folder) or not folder.is_dir():
             continue
         try:
-            for candidate in islice(folder.iterdir(), 256):
+            for candidate in islice(sorted(folder.iterdir()), 256):
                 if (
                     not is_fasta_path(candidate)
                     or not _allows(guard, candidate)

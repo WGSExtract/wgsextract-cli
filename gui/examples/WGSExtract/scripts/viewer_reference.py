@@ -274,7 +274,8 @@ def resolve_reference(
                     tool,
                     is_alignment,
                     reflib_root=root,
-                    allow_online_only=allow_online_only,
+                    # Confirming the primary file does not approve optional online-only tables.
+                    allow_online_only=False,
                 ),
                 # Only asked for rCRS-numbered positions, such as haplogroup variants.
                 **(
@@ -307,7 +308,8 @@ def resolve_reference(
                     tool,
                     False,
                     reflib_root=root,
-                    allow_online_only=allow_online_only,
+                    # Confirming the primary file does not approve optional online-only tables.
+                    allow_online_only=False,
                 ),
                 **(
                     {"mitoOrigin": mitochondrial_origin(fasta, effective_lengths)}

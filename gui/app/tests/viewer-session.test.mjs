@@ -1136,15 +1136,20 @@ test("#2253: local viewer track omits online-only optional annotation files with
     await writeFile(dbsnpPath, minimalBgzf("##fileformat=VCFv4.0\n#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\nchr1\t100\trs1\tA\tG\t.\t.\t.\n"));
     await writeFile(`${dbsnpPath}.tbi`, minimalTabix(["chr1"], "vcf"));
 
+    const gnomadPath = path.join(downloads, "gnomad_hg38.vcf.gz");
+    await writeFile(gnomadPath, minimalBgzf("##fileformat=VCFv4.0\n#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\nchr1\t100\t.\tA\tG\t.\t.\t.\n"));
+    await writeFile(`${gnomadPath}.tbi`, minimalTabix(["chr1"], "vcf"));
+
     const rsidPath = path.join(downloads, "dbsnp_common_hg38.rsid.sqlite");
     writeRsidSqlite(rsidPath, "hg38", [[1001, "1", 100]]);
 
-    const optionalPaths = [genesPath, cytoPath, transcriptsPath, dbsnpPath, rsidPath];
+    const optionalPaths = [genesPath, cytoPath, transcriptsPath, dbsnpPath, gnomadPath, rsidPath];
     const canonicalOptional = new Set(await Promise.all(optionalPaths.map((file) => realpath(file))));
     const checked = [];
+    let optionalOffline = true;
     f.context.isOnlineOnlyPath = async (filePath) => {
         checked.push(filePath);
-        return canonicalOptional.has(filePath);
+        return optionalOffline && canonicalOptional.has(filePath);
     };
 
     // Removing read bits proves open() is never invoked (otherwise readers would emit *Invalid on EACCES).
@@ -1155,33 +1160,45 @@ test("#2253: local viewer track omits online-only optional annotation files with
         });
     }
 
+    const assertOptionalOmitted = (opened) => {
+        assert.equal(opened.problem, undefined);
+        assert.deepEqual(opened.files.genes, { features: [], notices: [{ code: "geneMapMissing", fileName: "genes_hg38.tsv" }] });
+        assert.equal(opened.files.cytobands.features.length, 0);
+        assert.equal(opened.files.cytobands.notices[0].code, "cytobandMissing");
+        assert.equal(opened.files.transcripts.url, undefined);
+        assert.equal(opened.files.transcripts.notices[0].code, "transcriptsMissing");
+        assert.deepEqual(opened.files.tracks.map((track) => track.name), ["sample.bam"]);
+        assert.equal(opened.files.rsids.available, false);
+        assert.equal(opened.files.rsids.notices[0].code, "rsidMissing");
+    };
+
     const session = await (await f.open()).json();
-    assert.equal(session.problem, undefined);
-    assert.deepEqual(session.files.genes, { features: [], notices: [{ code: "geneMapMissing", fileName: "genes_hg38.tsv" }] });
-    assert.equal(session.files.cytobands.features.length, 0);
-    assert.equal(session.files.cytobands.notices[0].code, "cytobandMissing");
-    assert.equal(session.files.transcripts.url, undefined);
-    assert.equal(session.files.transcripts.notices[0].code, "transcriptsMissing");
-    assert.deepEqual(session.files.tracks.map((track) => track.name), ["sample.bam"]);
-    assert.equal(session.files.rsids.available, false);
-    assert.equal(session.files.rsids.notices[0].code, "rsidMissing");
+    assertOptionalOmitted(session);
     for (const target of canonicalOptional) {
         assert.ok(checked.includes(target), `expected cloud check for ${target}`);
     }
 
-    // With explicit confirmation via contextual open, readable optional files are loaded.
+    // Confirming the primary file must NOT implicitly approve auto-discovered online-only
+    // optional annotations/tables (dbSNP, gnomAD, genes, cytobands, transcripts, rsIDs).
+    const fileId = "b".repeat(64);
+    const next = await contextViewer(t, f, {
+        "/v1/library?include_unlisted=1": { people: [{ files: [{ id: fileId, location: f.input, status: "online_only" }] }], unassigned: [] },
+    });
+    const confirmed = await (await next({ source: "library", fileId, confirmOnlineOnly: true })).json();
+    assertOptionalOmitted(confirmed);
+    await fetch(`${f.base}/api/viewer/close`, nextPost({ id: confirmed.id }));
+
+    // Once optional files are locally available, they load normally.
+    optionalOffline = false;
     if (process.platform !== "win32") {
         for (const file of optionalPaths) await chmod(file, 0o644);
     }
-    const fileId = "b".repeat(64);
-    const next = await contextViewer(t, f, {
-        "/v1/library?include_unlisted=1": { people: [{ files: [{ id: fileId, location: f.input, status: "ready" }] }], unassigned: [] },
-    });
-    const confirmed = await (await next({ source: "library", fileId, confirmOnlineOnly: true })).json();
-    assert.equal(confirmed.problem, undefined);
-    assert.equal(confirmed.files.genes.features.length, 1);
-    assert.equal(confirmed.files.cytobands.features.length, 1);
-    assert.ok(confirmed.files.transcripts.url);
-    assert.equal(confirmed.files.rsids.available, true);
-    assert.deepEqual(confirmed.files.tracks.map((track) => track.name), ["sample.bam", "dbSNP"]);
+    const hydrated = await (await next({ source: "library", fileId, confirmOnlineOnly: true })).json();
+    assert.equal(hydrated.problem, undefined);
+    assert.equal(hydrated.files.genes.features.length, 1);
+    assert.equal(hydrated.files.cytobands.features.length, 1);
+    assert.ok(hydrated.files.transcripts.url);
+    assert.equal(hydrated.files.rsids.available, true);
+    assert.deepEqual(hydrated.files.tracks.map((track) => track.name), ["sample.bam", "dbSNP", "gnomAD"]);
+    await fetch(`${f.base}/api/viewer/close`, nextPost({ id: hydrated.id }));
 });

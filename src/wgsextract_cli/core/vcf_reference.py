@@ -432,7 +432,21 @@ def identify_vcf_reference(
 ) -> VcfReferenceDetection:
     """Identify a VCF's reference model (header first) or Major Build (body sampling fallback)."""
     path_str = os.fspath(vcf_path)
-    hdr = vcf_detection_header(path_str, header)
+    permitted = allow_online_only or execution_context.current().allow_online_only
+    vcf_online_only = not permitted and is_cloud_offline_path(path_str)
+    if vcf_online_only:
+        if header is None:
+            return VcfReferenceDetection(
+                model=None,
+                build=None,
+                major_build=None,
+                signature=None,
+                naming="",
+                evidence="",
+            )
+        hdr = header
+    else:
+        hdr = vcf_detection_header(path_str, header)
     lengths = sequence_lengths(hdr)
     signature = calculate_bam_md5(path_str, header=hdr) if lengths else None
 
@@ -467,8 +481,7 @@ def identify_vcf_reference(
             evidence="header reference",
         )
 
-    permitted = allow_online_only or execution_context.current().allow_online_only
-    if not allow_body_sampling or (not permitted and is_cloud_offline_path(path_str)):
+    if not allow_body_sampling or vcf_online_only:
         return VcfReferenceDetection(
             model=None,
             build=None,
@@ -508,7 +521,8 @@ def identify_vcf_reference(
         )
 
     # Layer 3b: rsID -> coordinate match (local dbSNP SQLite + bundled diagnostic panel).
-    rsid_match = _match_rsids(sites, ref_lib_dir, allow_online_only=permitted)
+    # Keep auto-discovered dbSNP SQLite placeholders omitted even after primary confirmation.
+    rsid_match = _match_rsids(sites, ref_lib_dir, allow_online_only=False)
     if rsid_match is not None:
         major, canon, matched, total = rsid_match
         return VcfReferenceDetection(

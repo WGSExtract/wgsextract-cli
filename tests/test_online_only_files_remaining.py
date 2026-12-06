@@ -32,8 +32,12 @@ from wgsextract_cli.core.paths import (
     FILE_ATTRIBUTE_OFFLINE,
     FILE_ATTRIBUTE_RECALL_ON_DATA_ACCESS,
 )
-from wgsextract_cli.core.ref_library.assets import read_fai_lengths
+from wgsextract_cli.core.ref_library.assets import (
+    read_fai_lengths,
+    sequence_signature,
+)
 from wgsextract_cli.core.ref_library.download_manifest import manifest_path
+from wgsextract_cli.core.ref_library.resolver import ReferenceLibrary
 from wgsextract_cli.core.utils import WGSExtractError
 from wgsextract_cli.server import worker as server_worker
 from wgsextract_cli.server.jobs import JobManager
@@ -760,6 +764,270 @@ def test_2253_qc_roh_online_only_af_file_gets_preflight_warning_and_dedup(
 
         submission = manager.prepare_submission(op, params, guard)
         submission.require_admissible(allow_online_only=True)
+    finally:
+        manager.shutdown()
+
+    assert attempts == []
+
+
+# ---------------------------------------------------------------------------
+# PR #2267 review regressions
+# ---------------------------------------------------------------------------
+
+
+def test_2253_viewer_reference_primary_confirmation_keeps_optional_tables_omitted(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """#2253: confirming the primary file (allow_online_only=True) in viewer_reference
+    must not implicitly approve reads of optional online-only cytoband/gene tables
+    during initial locus selection (both alignment and VCF fallback paths)."""
+    module = _load_viewer_reference_module("viewer_reference_2253_optional_tables")
+    import viewer_region
+
+    reflib = tmp_path / "reference"
+    genomes = reflib / "genomes"
+    downloads = reflib / "downloads"
+    genomes.mkdir(parents=True)
+    downloads.mkdir(parents=True)
+
+    chrom_len = 248_956_422
+    fasta = genomes / "hg38.fa"
+    fasta.write_text(">chr1\n" + "ACGT" * 25 + "\n", encoding="utf-8")
+    (genomes / "hg38.fa.fai").write_text(
+        f"chr1\t{chrom_len}\t6\t50\t51\n", encoding="utf-8"
+    )
+    cyto = downloads / "cytobands_hg38.tsv"
+    cyto.write_text("chr1\t10000000\t20000000\tp11\tacen\n", encoding="utf-8")
+    genes = downloads / "genes_hg38.tsv"
+    genes.write_text(
+        "symbol\tchrom\tstart\tend\nGENE1\tchr1\t50000000\t50010000\n",
+        encoding="utf-8",
+    )
+
+    config = tmp_path / "config.toml"
+    config.write_text(f'reference_library = "{reflib.as_posix()}"\n', encoding="utf-8")
+
+    bam = tmp_path / "sample.bam"
+    bam.write_bytes(b"placeholder-bam")
+    (tmp_path / "sample.bam.bai").write_bytes(b"BAI\x01")
+    vcf = tmp_path / "sample.vcf.gz"
+    vcf.write_bytes(b"placeholder-vcf")
+    (tmp_path / "sample.vcf.gz.tbi").write_bytes(b"TBI\x01")
+
+    _patch_cloud_stats(
+        monkeypatch,
+        {
+            bam.stat().st_ino: (
+                FILE_ATTRIBUTE_RECALL_ON_DATA_ACCESS,
+                _CLOUD_REPARSE_TAG,
+            ),
+            vcf.stat().st_ino: (
+                FILE_ATTRIBUTE_RECALL_ON_DATA_ACCESS,
+                _CLOUD_REPARSE_TAG,
+            ),
+            cyto.stat().st_ino: (
+                FILE_ATTRIBUTE_RECALL_ON_DATA_ACCESS,
+                _CLOUD_REPARSE_TAG,
+            ),
+            genes.stat().st_ino: (FILE_ATTRIBUTE_OFFLINE, _CLOUD_REPARSE_TAG),
+        },
+    )
+    attempts = _forbid_reads(monkeypatch, {cyto, genes})
+
+    monkeypatch.setattr(
+        "wgsextract_cli.core.dependencies.get_tool_path", lambda name: name
+    )
+    monkeypatch.setattr(
+        "wgsextract_cli.core.alignment.metadata.get_bam_header",
+        lambda _p: f"@HD\tVN:1.6\tSO:coordinate\n@SQ\tSN:chr1\tLN:{chrom_len}\n",
+    )
+    monkeypatch.setattr(
+        viewer_region,
+        "_score_probe",
+        lambda *_a, **_kw: ((1, 1, 1, 1, 1, 0.0, 20, 20, 200), 1000, 1099),
+    )
+    monkeypatch.setattr(viewer_region, "_first_mapped_position", lambda *_a: 1000)
+
+    # Path 1 (viewer_reference.py:277): alignment primary confirmation.
+    bam_result = module.resolve_reference(str(bam), str(config), allow_online_only=True)
+    assert bam_result["fasta"] == str(fasta)
+    assert bam_result["locus"].startswith("chr1:")
+
+    # Path 2 (viewer_reference.py:310): VCF fallback primary confirmation.
+    def fake_vcf_run(
+        cmd: list[str], **_kwargs: Any
+    ) -> subprocess.CompletedProcess[str]:
+        if len(cmd) >= 2 and cmd[1] == "view":
+            return subprocess.CompletedProcess(
+                cmd,
+                0,
+                stdout=(
+                    "##fileformat=VCFv4.2\n"
+                    "##assembly=GRCh38\n"
+                    "#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\n"
+                ),
+                stderr="",
+            )
+        if len(cmd) >= 2 and cmd[1] == "-l":
+            return subprocess.CompletedProcess(cmd, 0, stdout="chr1\n", stderr="")
+        raise AssertionError(f"Unexpected command: {cmd}")
+
+    monkeypatch.setattr("wgsextract_cli.core.utils.run_command", fake_vcf_run)
+    monkeypatch.setattr(viewer_region, "_vcf_present_contigs", lambda *_a: ["chr1"])
+    monkeypatch.setattr(
+        viewer_region, "_first_variant_position", lambda *_a: 50_000_000
+    )
+    monkeypatch.setattr(
+        viewer_region, "_first_variant_record", lambda *_a: ("chr1", 50_000_000)
+    )
+
+    vcf_result = module.resolve_reference(str(vcf), str(config), allow_online_only=True)
+    assert vcf_result["fasta"] == str(fasta)
+    assert vcf_result["locus"].startswith("chr1:")
+    assert attempts == []
+
+
+def test_2253_identify_vcf_reference_checks_online_only_before_header_detection(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """#2253: identify_vcf_reference must check online-only availability before
+    vcf_detection_header() so an online-only VCF is never opened when unapproved,
+    and uses only a supplied header when one is provided."""
+    vcf = tmp_path / "cloud.vcf"
+    vcf.write_text(
+        "##fileformat=VCFv4.2\n"
+        "##contig=<ID=chr1,length=249250621>\n"
+        "#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\n"
+        "chr1\t100\t.\tA\tG\t.\tPASS\t.\n",
+        encoding="utf-8",
+    )
+
+    _patch_cloud_stats(
+        monkeypatch,
+        {
+            vcf.stat().st_ino: (
+                FILE_ATTRIBUTE_RECALL_ON_DATA_ACCESS,
+                _CLOUD_REPARSE_TAG,
+            )
+        },
+    )
+
+    with monkeypatch.context() as mp:
+        attempts = _forbid_reads(mp, {vcf})
+
+        # Without a supplied header, returns unknown without opening the VCF.
+        no_header = vcf_reference.identify_vcf_reference(vcf)
+        assert no_header.build is None
+        assert no_header.model is None
+
+        # With a supplied header declaring GRCh38, uses ONLY the supplied header
+        # (never calling vcf_detection_header to open the on-disk hg19 placeholder).
+        supplied = (
+            "##fileformat=VCFv4.2\n"
+            "##contig=<ID=chr1,length=248956422>\n"
+            "#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\n"
+        )
+        from_supplied = vcf_reference.identify_vcf_reference(vcf, header=supplied)
+        assert from_supplied.build == "hg38"
+
+        # With a supplied header that lacks build metadata, still never opens the VCF.
+        minimal_header = (
+            "##fileformat=VCFv4.2\n#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\n"
+        )
+        unresolved = vcf_reference.identify_vcf_reference(vcf, header=minimal_header)
+        assert unresolved.build is None
+        assert attempts == []
+
+    # When explicitly approved, on-disk header detection proceeds normally.
+    approved = vcf_reference.identify_vcf_reference(vcf, allow_online_only=True)
+    assert approved.build == "hg19"
+
+
+@pytest.mark.parametrize("fai_online_only", [False, True])
+def test_2253_admission_and_preflight_prefer_library_reference_over_beside_input(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, fai_online_only: bool
+) -> None:
+    """#2253: with a matching local FASTA beside the BAM AND a matching online-only
+    FASTA in the reference library, admission and preflight must use the same
+    library-first rules as base_args()/ReferenceLibrary and report the online-only
+    library dependency without reading it."""
+    chrom_len = 248_956_422
+    sample_dir = tmp_path / "sample"
+    sample_dir.mkdir()
+    bam = _write_bam_with_m5(
+        sample_dir / "sample.bam", "chr1", chrom_len, hashlib.md5(b"A" * 50).hexdigest()
+    )
+    (sample_dir / "sample.bam.bai").write_bytes(b"BAI\x01")
+
+    # Local matching FASTA beside the BAM.
+    local_fasta = sample_dir / "local_hg38.fa"
+    local_fasta.write_text(">chr1\n" + "A" * 50 + "\n", encoding="utf-8")
+    (sample_dir / "local_hg38.fa.fai").write_text(
+        f"chr1\t{chrom_len}\t6\t50\t51\n", encoding="utf-8"
+    )
+
+    # Matching online-only FASTA in the configured reference library.
+    reflib = tmp_path / "reflib"
+    genomes = reflib / "genomes"
+    genomes.mkdir(parents=True)
+    library_fasta = genomes / "hg38.fa"
+    library_fasta.write_text(">chr1\n" + "A" * 50 + "\n", encoding="utf-8")
+    library_fai = genomes / "hg38.fa.fai"
+    library_fai.write_text(f"chr1\t{chrom_len}\t6\t50\t51\n", encoding="utf-8")
+
+    outdir = tmp_path / "out"
+    outdir.mkdir()
+
+    monkeypatch.setitem(settings, "reference_library", str(reflib))
+    offline_inodes: dict[int, tuple[int, int]] = {
+        library_fasta.stat().st_ino: (
+            FILE_ATTRIBUTE_RECALL_ON_DATA_ACCESS,
+            _CLOUD_REPARSE_TAG,
+        )
+    }
+    forbidden = {library_fasta}
+    if fai_online_only:
+        offline_inodes[library_fai.stat().st_ino] = (
+            FILE_ATTRIBUTE_OFFLINE,
+            _CLOUD_REPARSE_TAG,
+        )
+        forbidden.add(library_fai)
+    _patch_cloud_stats(monkeypatch, offline_inodes)
+    attempts = _forbid_reads(monkeypatch, forbidden)
+
+    # Verify the worker's ReferenceLibrary (called by base_args) actually selects the
+    # library FASTA rather than the local FASTA beside the BAM.
+    md5_sig = sequence_signature({"chr1": chrom_len})
+    worker_lib = ReferenceLibrary(
+        None, md5_sig, skip_full_search=True, verify_download=False
+    )
+    assert worker_lib.fasta == str(library_fasta)
+
+    guard = PathGuard([tmp_path])
+    manager = JobManager(tmp_path / "state", config_path=tmp_path / "config.toml")
+    try:
+        params = {"input": str(bam), "outdir": str(outdir)}
+        est = estimate({"op": "bam/to-cram", "params": params}, guard, manager)
+        matching = [
+            d
+            for d in est["diagnostics"]
+            if d["code"] == "input_online_only" and d.get("path") == str(library_fasta)
+        ]
+        assert len(matching) == 1
+        assert matching[0]["field"] == "ref"
+        assert matching[0]["severity"] == "warning"
+
+        op = find("bam/to-cram")
+        with pytest.raises(RequestError) as exc_info:
+            manager.submit(op, params, guard=guard)
+        assert exc_info.value.status == 409
+        assert exc_info.value.code == "file_online_only"
+        assert library_fasta.name in str(exc_info.value)
+
+        submission = manager.prepare_submission(op, params, guard)
+        assert library_fasta in submission.online_only
+        if fai_online_only:
+            assert library_fai in submission.online_only
     finally:
         manager.shutdown()
 

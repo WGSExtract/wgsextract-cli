@@ -101,6 +101,131 @@ def library_roots(root_path: PathInput | None) -> LibraryRoots:
     return LibraryRoots(str(fasta_dir), root)
 
 
+def reference_search_dirs(
+    root: PathInput, input_path: PathInput | None = None
+) -> list[str]:
+    """Reference search folders in worker precedence: library first, then beside the input."""
+    candidates = [str(root), reference_genomes_dir(root)]
+    if input_path:
+        candidates.append(str(Path(input_path).parent))
+    return list(
+        dict.fromkeys(path for path in candidates if read_scope.may_follow(path))
+    )
+
+
+def default_reference_fasta(
+    root: PathInput,
+    root_path: PathInput | None = None,
+    input_path: PathInput | None = None,
+) -> str | None:
+    """Default reference FASTA using worker precedence: known library names, then library scan, then beside the input."""
+    for search_dir in reference_search_dirs(root):
+        if not Path(search_dir).is_dir():
+            continue
+        for file_name in REF_GENOME_FILENAMES.values():
+            potential = str(Path(search_dir, file_name))
+            if read_scope.may_follow(potential) and Path(potential).exists():
+                return potential
+    return (
+        find_reference_fasta(root, input_path, root_path)
+        or resolve_input_reference_fasta(input_path)
+        or None
+    )
+
+
+def build_from_signature(md5_sig: str | None) -> str | None:
+    """Identify the canonical build for a known reference sequence-dictionary MD5."""
+    if not md5_sig:
+        return None
+    from wgsextract_cli.core.constants import REFERENCE_MODELS
+
+    model = REFERENCE_MODELS.get(md5_sig)
+    if not model:
+        return None
+    build = canonical_build(model[0]) or model[0]
+    logging.debug(f"ReferenceLibrary: Identified build as {build} from MD5")
+    return build
+
+
+def reresolve_reference_for_build(
+    root: PathInput,
+    guessed: str | None,
+    build: str | None,
+    *,
+    explicit: bool = False,
+    warn: bool = True,
+) -> str | None:
+    """Swap a guessed FASTA for one of the detected build when they disagree.
+
+    A FASTA the user named is kept (with a warning); a guessed one with no
+    replacement is dropped, so commands ask for --ref instead of calling
+    variants against the wrong build."""
+    target = canonical_build(build)
+    if not guessed or not target:
+        return guessed
+    # The FASTA's own chr1 length, else its name (human_g1k_v37 names no build).
+    path_build = fasta_index_build(guessed) or build_from_path(Path(guessed).name)
+    if not path_build or path_build == target:
+        return guessed
+
+    if explicit:
+        if warn:
+            logging.warning(
+                f"{guessed} looks like {path_build}, but the input is {build}; "
+                "using it as given."
+            )
+        return guessed
+    logging.debug(
+        f"Build mismatch detected (Build={build}, Path={guessed}). Re-resolving FASTA..."
+    )
+    for search_dir in reference_search_dirs(root):
+        if not Path(search_dir).is_dir():
+            continue
+        for key, file_name in REF_GENOME_FILENAMES.items():
+            if build_from_path(f"{key} {file_name}") != target:
+                continue
+            potential = str(Path(search_dir, file_name))
+            if read_scope.may_follow(potential) and Path(potential).exists():
+                return potential
+    if warn:
+        logging.warning(
+            f"The input is {build}, but the reference library has no {build} "
+            f"genome (it has {Path(guessed).name}); pass --ref <FASTA>."
+        )
+    return None
+
+
+def resolve_metadata_reference(
+    root_path: PathInput | None,
+    *,
+    md5_sig: str | None = None,
+    build: str | None = None,
+    input_path: PathInput | None = None,
+) -> Path | None:
+    """Resolve a reference FASTA with ``ReferenceLibrary``'s precedence using
+    metadata and local indexes only (never invoking tools or opening online-only
+    files)."""
+    root_expanded = expand_path(root_path) if root_path is not None else None
+    input_expanded = expand_path(input_path) if input_path is not None else None
+    library = library_roots(root_expanded)
+    if not library.root:
+        return None
+    if library.fasta:
+        return Path(library.fasta) if read_scope.may_follow(library.fasta) else None
+    if md5_sig and md5_sig != _UNKNOWN_SIGNATURE:
+        matched = find_fasta_by_signature(
+            reference_search_dirs(library.root, input_expanded), md5_sig
+        )
+        if matched:
+            return Path(matched)
+    guessed = default_reference_fasta(library.root, root_expanded, input_expanded)
+    resolved_build = canonical_build(build) or build_from_signature(md5_sig)
+    resolved = reresolve_reference_for_build(
+        library.root, guessed, resolved_build, explicit=False, warn=False
+    )
+    return Path(resolved) if resolved else None
+
+
 class ReferenceLibrary:
     """Helper to manage and resolve reference genome paths."""
 
@@ -209,11 +334,7 @@ class ReferenceLibrary:
 
     def _genome_dirs(self) -> list[str]:
         assert self.root is not None
-        return [
-            path
-            for path in (self.root, reference_genomes_dir(self.root))
-            if read_scope.may_follow(path)
-        ]
+        return reference_search_dirs(self.root)
 
     def matching_alignment_fastas(self, lengths: dict[str, int]) -> list[str]:
         """Find indexed library FASTAs with exactly the alignment's names and lengths."""
@@ -242,28 +363,16 @@ class ReferenceLibrary:
         library, else beside the input (a dataset that ships its reference)."""
         if not self.md5 or self.md5 == _UNKNOWN_SIGNATURE:
             return None
-        search_dirs = self._genome_dirs()
-        if self.input_path:
-            search_dirs.append(str(Path(self.input_path).parent))
+        assert self.root is not None
+        search_dirs = reference_search_dirs(self.root, self.input_path)
         fasta = find_fasta_by_signature(search_dirs, self.md5)
         if fasta:
             logging.debug(f"ReferenceLibrary: {fasta} matches signature {self.md5}")
         return fasta
 
     def _default_fasta(self, root_path: str | None) -> str | None:
-        for search_dir in self._genome_dirs():
-            if not Path(search_dir).is_dir():
-                continue
-            for file_name in REF_GENOME_FILENAMES.values():
-                potential = str(Path(search_dir, file_name))
-                if read_scope.may_follow(potential) and Path(potential).exists():
-                    return potential
         assert self.root is not None
-        return (
-            find_reference_fasta(self.root, self.input_path, root_path)
-            or resolve_input_reference_fasta(self.input_path)
-            or None
-        )
+        return default_reference_fasta(self.root, root_path, self.input_path)
 
     def _reresolve_fasta_for_build(self, explicit: bool) -> None:
         """Swap a guessed FASTA for one of the detected build when they disagree.
@@ -271,39 +380,10 @@ class ReferenceLibrary:
         A FASTA the user named is kept (with a warning); a guessed one with no
         replacement is dropped, so commands ask for --ref instead of calling
         variants against the wrong build."""
-        target = canonical_build(self.build)
-        guessed = self.fasta
-        if not guessed or not target:
-            return
-        # The FASTA's own chr1 length, else its name (human_g1k_v37 names no build).
-        path_build = fasta_index_build(guessed) or build_from_path(Path(guessed).name)
-        if not path_build or path_build == target:
-            return
-
-        if explicit:
-            logging.warning(
-                f"{self.fasta} looks like {path_build}, but the input is {self.build}; "
-                "using it as given."
-            )
-            return
-        logging.debug(
-            f"Build mismatch detected (Build={self.build}, Path={self.fasta}). Re-resolving FASTA..."
+        assert self.root is not None
+        self.fasta = reresolve_reference_for_build(
+            self.root, self.fasta, self.build, explicit=explicit
         )
-        for search_dir in self._genome_dirs():
-            if not Path(search_dir).is_dir():
-                continue
-            for key, file_name in REF_GENOME_FILENAMES.items():
-                if build_from_path(f"{key} {file_name}") != target:
-                    continue
-                potential = str(Path(search_dir, file_name))
-                if read_scope.may_follow(potential) and Path(potential).exists():
-                    self.fasta = potential
-                    return
-        logging.warning(
-            f"The input is {self.build}, but the reference library has no {self.build} "
-            f"genome (it has {Path(guessed).name}); pass --ref <FASTA>."
-        )
-        self.fasta = None
 
     # --- Build detection --------------------------------------------------
 
@@ -342,16 +422,7 @@ class ReferenceLibrary:
         )
 
     def _build_from_signature(self) -> str | None:
-        if not self.md5:
-            return None
-        from wgsextract_cli.core.constants import REFERENCE_MODELS
-
-        model = REFERENCE_MODELS.get(self.md5)
-        if not model:
-            return None
-        build = canonical_build(model[0]) or model[0]
-        logging.debug(f"ReferenceLibrary: Identified build as {build} from MD5")
-        return build
+        return build_from_signature(self.md5)
 
     @staticmethod
     def _build_from_header(
