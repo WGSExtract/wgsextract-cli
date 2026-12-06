@@ -105,15 +105,17 @@
   const hasVisibleResults = $derived(
     (activeView === "people" ? sortedPeople.length > 0 : visibleFileGroups.length > 0) || visibleUnassigned.length > 0
   );
+  const rowCount = (files: GenomeFile[]) => listedFileGroups(files).length;
   const totalCount = $derived(
-    activeView === "people"
-      ? summaries.length + unassigned.length
-      : summaries.reduce((sum, row) => sum + Math.max(row.person.files.length, 1), 0) + unassigned.length
+    (activeView === "people"
+      ? summaries.length
+      : summaries.reduce((sum, row) => sum + Math.max(rowCount(row.person.files), 1), 0)) + rowCount(unassigned)
   );
   const shownCount = $derived(
-    activeView === "people"
-      ? sortedPeople.length + visibleUnassigned.length
-      : visibleFileGroups.reduce((sum, group) => sum + Math.max(group.files.length, 1), 0) + visibleUnassigned.length
+    (activeView === "people"
+      ? sortedPeople.length
+      : visibleFileGroups.reduce((sum, group) => sum + Math.max(rowCount(group.files), 1), 0)) +
+      rowCount(visibleUnassigned)
   );
   const sortColumns = $derived<ReadonlyArray<SortOption<PersonSortColumn>>>([
     { id: "person", label: message("next.library.summary.person") },
