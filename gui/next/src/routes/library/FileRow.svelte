@@ -24,7 +24,7 @@
     fileUnverified,
     guidedFileHref,
     isAlignment,
-    referenceHref,
+    isGeneratedFile,
     referenceIssue,
     sourceFolder,
   } from "./model.ts";
@@ -44,6 +44,8 @@
     openViewer,
     review,
     unlist,
+    toggleOrigin,
+    moveFile,
   }: {
     group: { name: string; files: GenomeFile[] };
     copy?: GenomeFile;
@@ -58,6 +60,8 @@
     openViewer?: OpenViewer;
     review: (files: GenomeFile[]) => void;
     unlist?: (file: GenomeFile) => void;
+    toggleOrigin?: (file: GenomeFile) => void;
+    moveFile?: (file: GenomeFile) => void;
   } = $props();
 
   const file = $derived(group.files[0]);
@@ -73,7 +77,12 @@
   const pending = $derived(related.some(({ status }) => status === "being_made"));
   const building = $derived(pending && job && active(job));
   const issue = $derived(related.map(fileIssue).find(Boolean));
-  const reference = $derived(related.find((candidate) => candidate.ref && referenceIssue(candidate))?.ref);
+  const referenceWarning = $derived.by(() => {
+    const missing = related.find((candidate) => referenceIssue(candidate));
+    if (!missing) return undefined;
+    const status = referenceIssue(missing);
+    return missing.ref ? `${missing.ref}: ${status}` : status;
+  });
   const assigned = $derived(assign && group.files.find((candidate) => candidate.selection));
   const folder = $derived(sourceFolder(file));
   const unverified = $derived(related.some(fileUnverified));
@@ -101,8 +110,8 @@
             ? undefined
             : percent(fraction)
       : issue !== text.needsFix
-        ? issue
-        : undefined
+        ? (issue ?? referenceWarning)
+        : referenceWarning
   );
   const coverage = $derived.by(() => {
     if (!isAlignment(file) || file.status === "being_made") return "";
@@ -134,8 +143,14 @@
     <div class="file-title">
       {#if kindIcon}<WgseIcon name={kindIcon} size={16} class="file-kind-icon" aria-hidden="true" />{/if}
       <span class="tag">
-        {#if file.tag === "CRAM"}<TermLink term="cram" />{:else}{file.tag === "RAW" ? "KIT" : file.tag}{/if}
+        {#if file.tag === "CRAM"}<TermLink term="cram" />{:else}{file.tag === "RAW" ? "MICROARRAY" : file.tag}{/if}
       </span>
+      {#if file.origin !== undefined || isGeneratedFile(file)}
+        {@const generated = isGeneratedFile(file)}
+        <span class="origin-tag" class:origin-lab={!generated}>
+          {generated ? message("next.files.generated") : message("next.files.labOriginal")}
+        </span>
+      {/if}
       <bdi class="filename">{group.name}</bdi>
     </div>
     {#if folder}<small class="file-folder"><bdi>{folder}</bdi></small>{/if}
@@ -185,9 +200,6 @@
           {message(file.tag === "RAW" ? "next.files.estimateProportions" : "next.files.useForAncestry")}
         </a>
       {/if}
-      {#if reference}
-        <a class="ui-button" data-size="small" href={referenceHref(reference)}>{text.references}</a>
-      {/if}
       {#if showCoverage && !coverage && isAlignment(file) && file.status !== "being_made"}
         <button
           type="button"
@@ -216,7 +228,7 @@
         </a>
       {/if}
       {#if unlist}
-        <FileActions files={related} label={group.name} {review} {unlist} />
+        <FileActions files={related} label={group.name} {review} {unlist} {toggleOrigin} {moveFile} />
       {/if}
     </div>
   </div>
@@ -253,6 +265,21 @@
   }
   .file-title .tag {
     flex: none;
+  }
+  .origin-tag {
+    flex: none;
+    font-size: 0.7rem;
+    padding: 0.08rem 0.45rem;
+    border-radius: 999px;
+    border: 1px solid var(--c-border);
+    color: var(--c-text-2);
+    background: var(--c-surface-2);
+    white-space: nowrap;
+  }
+  .origin-tag.origin-lab {
+    border-color: var(--c-ok, #2d8a56);
+    color: var(--c-ok, #2d8a56);
+    background: transparent;
   }
   .file-title .filename {
     min-inline-size: 0;

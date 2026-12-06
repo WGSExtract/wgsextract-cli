@@ -341,7 +341,7 @@
       <section class="guided-action-copy" aria-label={message("next.ui.guided.dnaTest.output-preview")}>
         <strong>
           {fileCount
-            ? `${fileCount} ${fileCount === 1 ? "kit file" : "kit files"}`
+            ? `${fileCount} ${fileCount === 1 ? "microarray file" : "microarray files"}`
             : message("next.ui.guided.dnaTest.choose-at-least-one-format")}
         </strong>
         {#if fileCount}

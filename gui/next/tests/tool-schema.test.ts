@@ -67,7 +67,7 @@ test("#1993: relatedness prefers an indexed alignment, skips unindexed reads and
     second.files.map(({ name }) => name),
     ["calls2.vcf.gz"]
   );
-  assert.match(third.reason, /Only DNA-test files/);
+  assert.match(third.reason, /Only microarray files/);
   assert.equal(acceptsPath(relate, "/outside/example.somalier"), true);
   assert.equal(acceptsPath(relate, "/outside/example.zip"), false);
   assert.equal(acceptsPath(relate, "/outside/blocks.g.vcf.gz"), false);

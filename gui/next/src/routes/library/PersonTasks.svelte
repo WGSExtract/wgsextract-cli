@@ -85,7 +85,7 @@
       {@render item(
         `#dna-test/${id}`,
         exports ? "Make another export" : text.dnaTest,
-        transition ? "Use a currently available file" : "Make formats for DNA-testing services",
+        transition ? "Use a currently available file" : "Make microarray formats for genotyping services",
         "microarray"
       )}
     {/if}
@@ -178,10 +178,17 @@
       <p class="task-after">{message("next.ui.routes.personTasks.after-the-fix")}</p>
       {#if !callsOnly && !exports}{@render afterFix(
           text.makeDna,
+<<<<<<< HEAD
           "Make formats for DNA-testing services",
           "microarray"
         )}{/if}
       {@render afterFix("Call variants", "Make a VCF of where the genome differs", "vcf")}
+=======
+          "Make microarray formats for genotyping services",
+          Table2
+        )}{/if}
+      {@render afterFix("Call variants", "Make a VCF of where the genome differs", ListFilter)}
+>>>>>>> 62560218 (Share My Genomes database with New UI Library, add folder scan qualifiers, and align readiness/terminology)
       {@render afterFix("Convert", "Make a BAM, CRAM or FASTQ", ArrowRightLeft)}
     {/if}
   </div>

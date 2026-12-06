@@ -26,6 +26,7 @@ export interface GenomeFile {
   kit?: string;
   size_gb: number;
   status: "ready" | "needs_fix" | "being_made";
+  origin?: "lab" | "generated";
   job?: string;
   active_job?: string;
   location?: string;
@@ -34,10 +35,11 @@ export interface GenomeFile {
   folder?: string;
   readiness?: {
     repairs?: RepairHint[];
-    index?: "present" | "missing";
+    index?: "present" | "missing" | "stale";
     index_blocker?: string;
     variant_problem?: string;
     variant_check_pending?: boolean;
+    fastq_uncompressed?: boolean;
     quick_compress?: boolean;
     quick_sort?: boolean;
     possible_source_names?: string[];

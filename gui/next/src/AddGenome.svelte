@@ -4,6 +4,7 @@
   import { Plus, Upload } from "@lucide/svelte";
   import AddFilePicker from "./AddFilePicker.svelte";
   import AddIndex from "./AddIndex.svelte";
+  import FolderScanImport from "./FolderScanImport.svelte";
   import Status from "./components/Status.svelte";
   import { LibraryError, register, sameBrowseFile, type BrowseEntry, type Registration } from "./library-edit.ts";
   import PersonSuggestions from "./PersonSuggestions.svelte";
@@ -15,7 +16,6 @@
     fileIssue,
     fileKind,
     personHref,
-    referenceHref,
     referenceIssue,
     relativeFolder,
   } from "./routes/library/model.ts";
@@ -61,6 +61,7 @@
   let trail: BrowseEntry[] = $state([]);
   let choices: Choice[] = $state([]);
   let picking = $state(false);
+  let scanningFolder = $state(false);
   let dragOver = $state(false);
   let dropHelp = $state(false);
   let droppedReports = $state<string[]>([]);
@@ -142,10 +143,16 @@
   });
 
   async function pick(mode: "files" | "folder") {
+    scanningFolder = false;
     pickerMode = mode;
     picking = true;
     await tick();
     pickerHeading?.focus();
+  }
+
+  function openFolderScan() {
+    picking = false;
+    scanningFolder = true;
   }
 
   function drag(event: DragEvent) {
@@ -322,6 +329,16 @@
     <div class="drop-actions">
       <button
         class="ui-button"
+        data-kind="primary"
+        data-size="small"
+        type="button"
+        disabled={saving || refreshing}
+        onclick={openFolderScan}
+      >
+        {message("next.scan.scanFolderAction")}
+      </button>
+      <button
+        class="ui-button"
         data-size="small"
         type="button"
         disabled={saving || refreshing}
@@ -351,6 +368,9 @@
           <span class="filename">{name}</span> · {text.skipReport}
         </li>{/each}
     </ul>
+  {/if}
+  {#if scanningFolder}
+    <FolderScanImport {people} {initialPerson} {version} signal={scope.signal} {refresh} />
   {/if}
   {#if picking}
     <AddFilePicker
@@ -402,7 +422,7 @@
             {@const folder = relativeFolder(members[0].folder)}
             <li>
               <div class="file-line">
-                <span class="tag">{members[0].file.kind === "RAW" ? "KIT" : members[0].file.kind}</span>
+                <span class="tag">{members[0].file.kind === "RAW" ? "MICROARRAY" : members[0].file.kind}</span>
                 <strong class="filename">{group.name}</strong>
                 <span class="file-path">
                   {[
@@ -505,9 +525,8 @@
                   {#if file && fileIssue(file)}
                     <p><Status tone="needs_fix">{fileIssue(file)}</Status></p>
                     {#if file.readiness?.index === "missing"}<p class="file-path">{text.indexHelp}</p>{/if}
-                    {#if referenceIssue(file) && file.ref}<a href={referenceHref(file.ref)}>
-                        {text.referenceNeeded(file.ref)}
-                      </a>{/if}
+                  {:else if file && referenceIssue(file) && file.ref}
+                    <p class="file-path">{text.referenceNeeded(file.ref)} {text.referenceAvailability}</p>
                   {/if}
                   {#if choice.file.kind === "VCF" || choice.file.kind === "gVCF"}
                     <PersonSuggestions

@@ -61,6 +61,7 @@ class CatalogFile:
     added: str = ""
     user: bool = False
     archive: bool = False
+    hidden: bool = False
     stats: dict[str, Any] = field(default_factory=dict)
 
     def to_toml(self, folder: Path) -> dict[str, Any]:
@@ -78,7 +79,7 @@ class CatalogFile:
                 table[key] = getattr(self, key)
         if self.added:
             table["added"] = self.added
-        for key in ("user", "archive"):
+        for key in ("user", "archive", "hidden"):
             if getattr(self, key):
                 table[key] = True
         if self.stats:
@@ -102,6 +103,7 @@ class CatalogFile:
             added=str(table.get("added", "")),
             user=table.get("user") is True,
             archive=table.get("archive") is True,
+            hidden=table.get("hidden") is True,
             stats=dict(stats) if isinstance(stats, dict) else {},
         )
 
@@ -117,6 +119,9 @@ class Entry:
     sample_id: str = ""
     first_tested: str = ""
     created: str = ""
+    note: str = ""
+    relationship: str = ""
+    removed: bool = False
     files: list[CatalogFile] = field(default_factory=list)
     excluded: list[str] = field(default_factory=list)
     raw: dict[str, Any] = field(default_factory=dict)
@@ -154,9 +159,11 @@ class Entry:
 
     def save(self) -> None:
         entry: dict[str, Any] = {"name": self.name, "kind": self.kind}
-        for key in ("sample_id", "first_tested", "created"):
+        for key in ("sample_id", "first_tested", "created", "note", "relationship"):
             if getattr(self, key):
                 entry[key] = getattr(self, key)
+        if self.removed:
+            entry["removed"] = True
         if self.excluded:
             entry["excluded"] = sorted(set(self.excluded))
         document = {k: v for k, v in self.raw.items() if k not in ("entry", "files")}
@@ -189,6 +196,9 @@ def load_entry(folder: Path, entry_id: str) -> Entry:
         sample_id=str(table.get("sample_id", "")),
         first_tested=str(table.get("first_tested", "")),
         created=str(table.get("created", "")),
+        note=str(table.get("note", "")),
+        relationship=str(table.get("relationship", "")),
+        removed=table.get("removed") is True,
         files=files,
         excluded=[str(p) for p in excluded] if isinstance(excluded, list) else [],
         raw=raw,

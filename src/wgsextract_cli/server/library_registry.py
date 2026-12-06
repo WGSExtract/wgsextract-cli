@@ -18,6 +18,14 @@ from .library import LibraryScan, _id, file_order, file_stamp, scan_library
 from .library_active import SourceStamp
 from .library_browse import GenomeSelection, canonical_library_scope, genome_selection
 from .library_lineage import LibraryIdentity, LibraryResult, relate_library
+from .library_mygenomes import (
+    CatalogSnapshot,
+    apply_mygenomes_edit,
+    apply_mygenomes_registration,
+    migrate_registry_to_mygenomes,
+    overlay_mygenomes,
+    set_visibility_in_mygenomes,
+)
 from .library_readiness import add_readiness
 from .library_sex import LibrarySexScreen, LibrarySexSnapshot, summarize_person_sex
 from .library_variant_facts import VariantVerdicts
@@ -94,6 +102,7 @@ class ResolvedScan:
     aliases: dict[str, set[str]]
     visibility_only: set[str]
     truncated: bool
+    catalog: CatalogSnapshot | None = None
 
 
 def _encoded(value: object) -> bytes:
@@ -182,13 +191,26 @@ def _registration_values(value: object) -> dict[str, str]:
 
 
 class LibraryRegistry:
-    def __init__(self, path: Path) -> None:
+    def __init__(self, path: Path, *, mygenomes_root: Path | None = None) -> None:
         self.path = path
+        self.mygenomes_root = mygenomes_root
         self.lock = threading.Lock()
         self.variant_verdicts = VariantVerdicts(
             path.with_name("library-variant-facts.json")
         )
         self._sex = LibrarySexScreen(path.parent / "library-sex-facts")
+
+    def migrate_mygenomes(self) -> None:
+        """One-time startup migration of legacy ``library.json`` entries into ``mygenomes_root``."""
+        if self.mygenomes_root is None or not self.path.is_file():
+            return
+        with self.lock:
+            try:
+                registry = self._read()
+                if migrate_registry_to_mygenomes(self.mygenomes_root, registry):
+                    self._write(registry, registration=registry.registration)
+            except (OSError, ValueError, RequestError):
+                pass
 
     def close(self) -> None:
         self._sex.close()
@@ -393,6 +415,20 @@ class LibraryRegistry:
         files.update((file["id"], (file, None)) for file in scanned.unassigned)
         stamps = scanned.stamps.copy()
         locations = scanned.locations.copy()
+        catalog = (
+            overlay_mygenomes(
+                self.mygenomes_root,
+                scanned,
+                registry,
+                guard,
+                names,
+                files,
+                stamps,
+                locations,
+            )
+            if self.mygenomes_root is not None
+            else None
+        )
         aliases: dict[str, set[str]] = {}
         assigned: set[str] = set()
         migrated: dict[str, Assignment] = {}
@@ -457,7 +493,14 @@ class LibraryRegistry:
             except (OSError, RequestError):
                 continue
         resolved = ResolvedScan(
-            names, files, stamps, locations, aliases, visibility_only, scanned.truncated
+            names,
+            files,
+            stamps,
+            locations,
+            aliases,
+            visibility_only,
+            scanned.truncated,
+            catalog=catalog,
         )
         for file_id, assignment in migrated.items():
             self._set_assignment(registry, resolved, file_id, assignment)
@@ -474,28 +517,50 @@ class LibraryRegistry:
         people: dict[str, LibraryPerson] = {}
         unassigned: list[LibraryFile] = []
         unlisted: list[LibraryFile] = []
+
+        catalog = scanned.catalog
+        catalog_notes = catalog.notes if catalog else {}
+        catalog_relationships = catalog.relationships if catalog else {}
+        catalog_removed = catalog.removed if catalog else set()
+        catalog_hidden = catalog.hidden if catalog else set()
+
+        def ensure_person(pid: str, edit: PersonEdit) -> LibraryPerson:
+            if pid not in people:
+                person = LibraryPerson(
+                    id=pid,
+                    name=edit.get("name", scanned.names[pid]),
+                    files=[],
+                )
+                if note := edit.get("note", catalog_notes.get(pid, "")):
+                    person["note"] = note
+                if relationship := edit.get(
+                    "relationship", catalog_relationships.get(pid, "")
+                ):
+                    person["relationship"] = relationship
+                people[pid] = person
+            return people[pid]
+
         for file, person_id in scanned.files.values():
-            hidden = registry.is_hidden(file["id"])
+            hidden = registry.is_hidden(file["id"]) or file["id"] in catalog_hidden
             if hidden:
                 unlisted.append(file)
             edit = registry.people.get(person_id, {}) if person_id is not None else {}
-            if person_id is None or edit.get("removed"):
+            removed = bool(edit.get("removed")) or (
+                person_id is not None and person_id in catalog_removed
+            )
+            if person_id is None or removed:
                 if not hidden:
                     unassigned.append(file)
                 continue
-            if person_id not in people:
-                person = LibraryPerson(
-                    id=person_id,
-                    name=edit.get("name", scanned.names[person_id]),
-                    files=[],
-                )
-                if note := edit.get("note"):
-                    person["note"] = note
-                if relationship := edit.get("relationship"):
-                    person["relationship"] = relationship
-                people[person_id] = person
+            person = ensure_person(person_id, edit)
             if not hidden:
-                people[person_id]["files"].append(file)
+                person["files"].append(file)
+        for person_id in catalog.active_people if catalog else ():
+            if person_id in people or person_id in catalog_removed:
+                continue
+            edit = registry.people.get(person_id, {})
+            if not edit.get("removed"):
+                ensure_person(person_id, edit)
         for person in people.values():
             person["files"].sort(key=file_order)
         # Cover both registry edits and an inventory change under the same opaque token.
@@ -539,6 +604,11 @@ class LibraryRegistry:
             library = self._checked(version, scanned, registry)
             if not any(person["id"] == person_id for person in library["people"]):
                 raise _not_found("person")
+            if self.mygenomes_root is not None and apply_mygenomes_edit(
+                self.mygenomes_root, person_id, changes, registry, scanned, guard
+            ):
+                self._write(registry)
+                return {"version": self._combine(scanned, registry)["version"]}
             if person_id not in registry.people and len(registry.people) >= MAX_RECORDS:
                 raise _limit()
             registry.people.setdefault(person_id, {}).update(changes)
@@ -567,12 +637,24 @@ class LibraryRegistry:
             if not any(file["id"] == file_id for file in candidates):
                 raise _not_found("file")
             if listed:
+                if self.mygenomes_root is not None:
+                    set_visibility_in_mygenomes(
+                        self.mygenomes_root, scanned.locations[file_id], listed=True
+                    )
+                    if scanned.catalog is not None:
+                        scanned.catalog.hidden.discard(file_id)
                 if file_id in scanned.visibility_only:
                     # Remember an out-of-scan location without overriding a future grouping.
                     registry.visibility[file_id]["hidden"] = False
-                else:
+                elif file_id in registry.visibility:
                     del registry.visibility[file_id]
             else:
+                if self.mygenomes_root is not None:
+                    set_visibility_in_mygenomes(
+                        self.mygenomes_root, scanned.locations[file_id], listed=False
+                    )
+                    if scanned.catalog is not None:
+                        scanned.catalog.hidden.add(file_id)
                 if (
                     file_id not in registry.visibility
                     and len(registry.visibility) >= MAX_RECORDS
@@ -620,12 +702,15 @@ class LibraryRegistry:
                 return replay
             scanned = self._inventory(registry, guard, browse_guard)
             library = self._checked(data["version"], scanned, registry)
-            if registry.is_hidden(file_id):
+            if registry.is_hidden(file_id) or (
+                scanned.catalog is not None and file_id in scanned.catalog.hidden
+            ):
                 raise RequestError(
                     409, "file_unlisted", "Restore this file before adding it."
                 )
+            existing_person: LibraryPerson | None = None
             if person_id:
-                person = next(
+                existing_person = next(
                     (
                         person
                         for person in library["people"]
@@ -633,10 +718,10 @@ class LibraryRegistry:
                     ),
                     None,
                 )
-                if not person:
+                if not existing_person:
                     raise _not_found("person")
-                name = person["name"]
-            else:
+                name = existing_person["name"]
+            elif self.mygenomes_root is None:
                 person_id = uuid4().hex
             current_selection = genome_selection(
                 browse_guard, data["root"], data["path"]
@@ -649,17 +734,30 @@ class LibraryRegistry:
                 raise RequestError(
                     409, "file_changed", "The genome file changed; choose it again."
                 )
-            self._set_assignment(
-                registry,
-                scanned,
-                file_id,
-                {
-                    "person": person_id,
-                    "name": name,
-                    "fingerprint": selection.fingerprint,
-                    "location": str(selection.path),
-                },
-            )
+            if self.mygenomes_root is not None:
+                person_id, name = apply_mygenomes_registration(
+                    self.mygenomes_root,
+                    selection.path,
+                    file_id,
+                    person_id,
+                    name,
+                    existing_person,
+                    registry,
+                    scanned,
+                )
+            else:
+                assert person_id is not None
+                self._set_assignment(
+                    registry,
+                    scanned,
+                    file_id,
+                    {
+                        "person": person_id,
+                        "name": name,
+                        "fingerprint": selection.fingerprint,
+                        "location": str(selection.path),
+                    },
+                )
             # Derive the new version from the checked scan, not from a fresh scan
             # that could silently accept an unrelated filesystem change.
             stamp = file_stamp(selection.info)
@@ -672,6 +770,7 @@ class LibraryRegistry:
             scanned.names[person_id] = name
             scanned.files[file_id] = (file, person_id)
             scanned.stamps[file_id] = stamp
+            scanned.locations[file_id] = selection.path
             revision = uuid4().hex
             registry.revision = revision
             receipt = LibraryRegistration(

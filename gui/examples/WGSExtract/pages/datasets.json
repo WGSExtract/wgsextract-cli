@@ -630,6 +630,50 @@
           "tooltip": "controls.mygenomes.mygenomes_scan_path.tooltip"
         },
         {
+          "id": "mygenomes_scan_layout",
+          "label": "controls.mygenomes.mygenomes_scan_layout.label",
+          "kind": "dropdown",
+          "options": [
+            {
+              "id": "",
+              "title": "options.mygenomes.layout.auto.title"
+            },
+            {
+              "id": "single-tester",
+              "title": "options.mygenomes.layout.single-tester.title"
+            },
+            {
+              "id": "subfolders-per-tester",
+              "title": "options.mygenomes.layout.subfolders-per-tester.title"
+            },
+            {
+              "id": "multi-tester",
+              "title": "options.mygenomes.layout.multi-tester.title"
+            }
+          ],
+          "tooltip": "controls.mygenomes.mygenomes_scan_layout.tooltip"
+        },
+        {
+          "id": "mygenomes_scan_origin_mode",
+          "label": "controls.mygenomes.mygenomes_scan_origin_mode.label",
+          "kind": "dropdown",
+          "options": [
+            {
+              "id": "",
+              "title": "options.mygenomes.origin_mode.auto.title"
+            },
+            {
+              "id": "top-lab-subfolders-generated",
+              "title": "options.mygenomes.origin_mode.top-lab-subfolders-generated.title"
+            },
+            {
+              "id": "mixed",
+              "title": "options.mygenomes.origin_mode.mixed.title"
+            }
+          ],
+          "tooltip": "controls.mygenomes.mygenomes_scan_origin_mode.tooltip"
+        },
+        {
           "id": "mygenomes_new_name",
           "label": "controls.mygenomes.mygenomes_new_name.label",
           "kind": "text",
@@ -701,6 +745,14 @@
               [
                 "--mygenomes-library",
                 "{{mygenomes_library}}"
+              ],
+              [
+                "--layout",
+                "{{mygenomes_scan_layout}}"
+              ],
+              [
+                "--origin-mode",
+                "{{mygenomes_scan_origin_mode}}"
               ]
             ],
             "transform": {
@@ -757,6 +809,14 @@
                   [
                     "--mygenomes-library",
                     "{{mygenomes_library}}"
+                  ],
+                  [
+                    "--layout",
+                    "{{mygenomes_scan_layout}}"
+                  ],
+                  [
+                    "--origin-mode",
+                    "{{mygenomes_scan_origin_mode}}"
                   ]
                 ]
               }
@@ -788,6 +848,14 @@
               [
                 "--mygenomes-library",
                 "{{mygenomes_library}}"
+              ],
+              [
+                "--layout",
+                "{{mygenomes_scan_layout}}"
+              ],
+              [
+                "--origin-mode",
+                "{{mygenomes_scan_origin_mode}}"
               ]
             ]
           },

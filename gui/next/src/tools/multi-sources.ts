@@ -66,8 +66,8 @@ const rules: Readonly<Record<string, SourceRule | undefined>> = {
   },
   "microarray/merge": {
     field: "inputs",
-    title: "DNA-test files to merge",
-    accepts: "a raw DNA-test file",
+    title: "Microarray files to merge",
+    accepts: "a raw microarray file",
     formats: ["RAW", "KIT"],
     minimum: 2,
     onePerson: true,
@@ -187,7 +187,7 @@ export function peopleFor(rule: SourceRule, library?: Library): PeopleSourceRow[
           )
         ? "Create an index for this person’s BAM or CRAM first."
         : rule.indexedReads && person.files.every(({ tag }) => ["RAW", "KIT"].includes(tag.toUpperCase()))
-          ? "Only DNA-test files. Relatedness needs a genome, VCF or sketch."
+          ? "Only microarray files. Relatedness needs a genome, VCF or sketch."
           : `No compatible file. This tool needs ${rule.accepts}.`;
     return { person, files, reason };
   });
