@@ -1807,7 +1807,7 @@ test(
     await history.getByRole("button", { name: "Clear finished history" }).waitFor();
     await assertMainFits(page);
 
-    // Per-row remove with confirmation stating outputs are kept.
+    // Per-row remove: cancelling keeps the entry; confirming removes it while keeping outputs.
     const firstRow = history.getByRole("listitem").first();
     await firstRow.getByText("sample-6.bam", { exact: true }).waitFor();
     await firstRow.getByRole("button", { name: /Remove .* from history/ }).click();
@@ -1817,6 +1817,12 @@ test(
       await dialog.getByRole("button", { name: "Keep history" }).evaluate((el) => el === document.activeElement),
       true
     );
+    await dialog.getByRole("button", { name: "Keep history" }).click();
+    assert.equal(await dialog.count(), 0);
+    assert.equal(await history.getByText("sample-6.bam", { exact: true }).count(), 1);
+    assert.deepEqual(historyRequests, []);
+
+    await firstRow.getByRole("button", { name: /Remove .* from history/ }).click();
     await dialog.getByRole("button", { name: "Remove from history" }).click();
     await page.getByText("Removed 1 entry from history. Saved output files were kept.").waitFor();
     assert.equal(await history.getByText("sample-6.bam", { exact: true }).count(), 0);
@@ -1824,10 +1830,18 @@ test(
     await history.getByRole("button", { name: "Clear finished history" }).waitFor();
     assert.equal(await history.getByText("sample-6.bam", { exact: true }).count(), 0);
 
+    // Select all toggles all visible rows; partial selection marks it indeterminate.
+    const selectAll = history.getByRole("checkbox", { name: "Select all" });
+    await selectAll.check();
+    await history.getByRole("button", { name: "Remove selected (5)" }).waitFor();
+    await selectAll.uncheck();
+    assert.equal(await history.getByRole("button", { name: /Remove selected/ }).count(), 0);
+
     // Bulk checkbox selection + Remove selected.
     const rows = history.getByRole("listitem");
     await rows.nth(0).getByRole("checkbox").check();
     await rows.nth(1).getByRole("checkbox").check();
+    assert.equal(await selectAll.evaluate((el) => Boolean(el.indeterminate)), true);
     await history.getByRole("button", { name: "Remove selected (2)" }).click();
     await dialog.getByRole("heading", { name: "Remove 2 selected jobs from history?" }).waitFor();
     await dialog.getByText(/Saved output files on disk are kept/).waitFor();

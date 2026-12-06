@@ -728,8 +728,8 @@ def test_2203_remove_history_refuses_active_jobs_and_clears_only_finished(
             deadline_job = client.request("GET", f"/jobs/{running['id']}?wait=0.05")[1]
         assert deadline_job["status"] == "running"
 
-        # Single removal refuses running and queued jobs.
-        for active_id in (running["id"], queued["id"]):
+        # Single removal refuses running and queued jobs (including case variants).
+        for active_id in (running["id"], running["id"].upper(), queued["id"]):
             status, err = client.request("DELETE", f"/job-history/{active_id}")
             assert (status, err["error"]["code"]) == (409, "job_active")
 

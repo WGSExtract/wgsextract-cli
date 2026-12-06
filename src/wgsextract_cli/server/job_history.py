@@ -81,7 +81,7 @@ def validate_job_id(job_id: object) -> str:
         or not _JOB_ID.fullmatch(job_id)
     ):
         raise RequestError(400, "invalid_job_id", "Invalid job ID.")
-    return job_id
+    return os.path.normcase(job_id)
 
 
 @dataclass(frozen=True)
@@ -609,6 +609,10 @@ class JobHistory:
                     continue
                 record = self.directory / f"{job_id}.json"
                 has_record = _file_stat(record) is not None
+                if row is None and has_record:
+                    saved = read_record(record)
+                    if saved is None or saved.id != job_id or not saved.done:
+                        continue
                 with self._pending_lock:
                     was_pending = self._pending.pop(job_id, None) is not None
                 if not (has_record or row is not None or was_pending):
@@ -678,12 +682,16 @@ class JobHistory:
 
 
 def _is_active(manager: JobManager, job_id: str) -> bool:
-    job = manager._jobs.get(job_id)
-    return (
-        job_id in manager._submitting
-        or job_id in manager._active
-        or job_id in manager._queue
-        or (job is not None and not job.done)
+    key = job_id.lower()
+    if (
+        any(existing.lower() == key for existing in manager._submitting)
+        or any(existing.lower() == key for existing in manager._active)
+        or any(existing.lower() == key for existing in manager._queue)
+    ):
+        return True
+    return any(
+        existing.lower() == key and not job.done
+        for existing, job in manager._jobs.items()
     )
 
 
@@ -782,6 +790,25 @@ def remove_job_history(
                 lambda: any(_is_busy(manager, job_id) for job_id in reserved),
                 deadline,
             )
+            if all_finished:
+                newly_active = [
+                    job_id for job_id in reserved if _is_active(manager, job_id)
+                ]
+                if newly_active:
+                    manager._removing.difference_update(newly_active)
+                    reserved = [
+                        job_id for job_id in reserved if job_id not in newly_active
+                    ]
+                    if not reserved:
+                        return []
+            else:
+                for job_id in reserved:
+                    if _is_active(manager, job_id):
+                        raise RequestError(
+                            409,
+                            "job_active",
+                            f"Active job {job_id} cannot be removed from history; cancel it first.",
+                        )
             for job_id in reserved:
                 if job_id in manager._jobs:
                     in_memory.add(job_id)

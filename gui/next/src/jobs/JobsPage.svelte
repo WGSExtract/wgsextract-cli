@@ -58,7 +58,7 @@
   ]);
   const historyPreviewSize = 5;
   const { installed, remote } = desktopLocation();
-  const canRemoveHistory = $derived(installed && !remote());
+  const canRemoveHistory = $derived(!demo && installed && !remote());
   let showHistory = $state(false);
   const openedRecovery = new SvelteSet<string>();
   const selectedHistory = new SvelteSet<string>();
