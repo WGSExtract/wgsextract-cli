@@ -417,6 +417,7 @@ export function cloneSeedToRunDir(seedDir, runDir, runOwner) {
   writeOwnerJsonAtomic(runDir, runOwner);
   // Copy _svelte_metadata.json (never hardlink) because vite-plugin-svelte overwrites it in place on startup.
   copyFileSync(path.join(seedDir, "_svelte_metadata.json"), path.join(runDir, "_svelte_metadata.json"));
+  let usedCopyFallback = false;
   for (const entry of readdirSync(srcDeps, { withFileTypes: true })) {
     const src = path.join(srcDeps, entry.name);
     const dst = path.join(dstDeps, entry.name);
@@ -427,9 +428,11 @@ export function cloneSeedToRunDir(seedDir, runDir, runOwner) {
         linkSync(src, dst);
       } catch {
         copyFileSync(src, dst);
+        usedCopyFallback = true;
       }
     }
   }
+  return { usedCopyFallback };
 }
 
 async function ensureSeedReady(resolvedRoot, seedDir, signal, warmSeed) {
@@ -489,12 +492,13 @@ export async function preparePreviewCache(
     );
     activeRunDirs.set(runDir, runOwner.token);
     try {
-      cloneSeed(seedDir, runDir, runOwner);
+      const cloneResult = cloneSeed(seedDir, runDir, runOwner);
       if (!isSeedReady(seedDir) || !hasSeedArtifacts(runDir)) {
         throw new Error(`Cloned Vite cache from ${seedDir} into ${runDir} is incomplete`);
       }
       return {
         dir: runDir,
+        usedCopyFallback: Boolean(cloneResult?.usedCopyFallback),
         cleanup() {
           activeRunDirs.delete(runDir);
           removeOwnedDir(runDir, runOwner.token);

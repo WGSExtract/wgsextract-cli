@@ -181,8 +181,14 @@ test(
 
     const seedMetaPath = path.join(seedDir, "deps", "_metadata.json");
     const seedSveltePath = path.join(seedDir, "_svelte_metadata.json");
+    const runMetaPath = path.join(clone.dir, "deps", "_metadata.json");
+    const runSveltePath = path.join(clone.dir, "_svelte_metadata.json");
     const seedIno = statSync(seedMetaPath).ino;
     const seedSvelteIno = statSync(seedSveltePath).ino;
+    const preStartRunMetaIno = statSync(runMetaPath).ino;
+    if (!clone.usedCopyFallback) {
+      assert.equal(preStartRunMetaIno, seedIno, "Hardlinked clone deps/_metadata.json must share the seed inode");
+    }
     const seedMeta = JSON.parse(readFileSync(seedMetaPath, "utf8"));
     const seedSvelte = JSON.parse(readFileSync(seedSveltePath, "utf8"));
 
@@ -230,15 +236,13 @@ test(
     const depRes = await fetch(`${baseUrl}${match[1]}`);
     assert.equal(depRes.status, 200, logs);
 
-    const runMetaPath = path.join(clone.dir, "deps", "_metadata.json");
-    const runSveltePath = path.join(clone.dir, "_svelte_metadata.json");
     const runMeta = JSON.parse(readFileSync(runMetaPath, "utf8"));
     const runSvelte = JSON.parse(readFileSync(runSveltePath, "utf8"));
 
     assert.equal(
       statSync(runMetaPath).ino,
-      seedIno,
-      `Preview replaced deps/_metadata.json instead of reusing the seed:\n${logs}`
+      preStartRunMetaIno,
+      `Preview replaced deps/_metadata.json instead of reusing the cloned seed:\n${logs}`
     );
     assert.notEqual(
       statSync(runSveltePath).ino,

@@ -503,18 +503,22 @@ test(
         let clone = null;
         try {
           clone = await preparePreviewCache(root, controller.signal, { seedDir: msg.seedDir });
+          const runMetaPath = path.join(clone.dir, "deps", "_metadata.json");
+          const preStartMetaIno = statSync(runMetaPath).ino;
           const url = await startPreview(
             { signal: controller.signal, after: (hook) => hooks.push(hook) },
             ["--cache-dir", clone.dir, "--mock-speed", "10"]
           );
           const res = await fetch(\`\${url}/next/src/main.ts\`);
           const body = await res.text();
-          const runMetaIno = statSync(path.join(clone.dir, "deps", "_metadata.json")).ino;
+          const runMetaIno = statSync(runMetaPath).ino;
           process.send({
             type: "done",
             pid: process.pid,
             status: res.status,
             runDir: clone.dir,
+            usedCopyFallback: clone.usedCopyFallback,
+            preStartMetaIno,
             runMetaIno,
             hasDeps: body.includes("/deps/"),
           });
@@ -567,7 +571,18 @@ test(
       );
       assert.equal(reply.status, 200);
       assert.equal(reply.hasDeps, true);
-      assert.equal(reply.runMetaIno, realSeedIno, "Live preview must reuse the published seed without re-optimizing");
+      if (!reply.usedCopyFallback) {
+        assert.equal(
+          reply.preStartMetaIno,
+          realSeedIno,
+          "Hardlinked clone deps/_metadata.json must share the published seed inode"
+        );
+      }
+      assert.equal(
+        reply.runMetaIno,
+        reply.preStartMetaIno,
+        "Live preview must reuse its cloned seed without re-optimizing"
+      );
       assert.equal(existsSync(reply.runDir), false, "Preview clone dir must be cleaned up on exit");
     }
     assert.equal(isSeedReady(realSeed), true);
