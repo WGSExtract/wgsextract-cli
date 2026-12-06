@@ -3497,6 +3497,9 @@
 "next.settings.addFirst" = "Adicionar o seu primeiro genoma"  # i18n-source-hash:8182d44a
 "next.settings.addRoot" = "Adicionar uma pasta..."  # i18n-source-hash:cb3c631a
 "next.settings.additionalFolders" = "Pastas de bibliotecas e logs"  # i18n-source-hash:6350555f
+"next.settings.allowRemovals" = "Permitir remoções confirmadas"  # i18n-source-hash:215fff2e
+"next.settings.allowRemovalsHelp" = "Desativado por padrão. Habilita a remoção confirmada de índices de alinhamento e VCF, substituições de sexo e plataforma da amostra, genomas de referência instalados, dados de referência, caches do VEP e o genoma de teste. Cada remoção continua exigindo confirmação explícita. Aplica-se após reiniciar o WGS Extract."  # i18n-source-hash:10ddb558
+"next.settings.allowRemovalsRemote" = "Alterável apenas neste computador. Sessões remotas e em celular não podem alterar permissões de remoção."  # i18n-source-hash:68dafda2
 "next.settings.allowRoot" = "Permitir o acesso a esta pasta?"  # i18n-source-hash:eadabda9
 "next.settings.allowRootAction" = "Permitir pasta"  # i18n-source-hash:65788ca6
 "next.settings.allowRootHelp" = "WGS Extract pode navegar nesta pasta e suas subpastas, e criar saídas de análise lá."  # i18n-source-hash:816a4972
@@ -3594,6 +3597,7 @@
 "next.settings.removeRootLabel" = "Remover o acesso ao %{folder}"  # i18n-source-hash:7295e801
 "next.settings.report" = "Relatório de problemas"  # i18n-source-hash:e91718c2
 "next.settings.reportPreview" = "Previsão do relatório redigido"  # i18n-source-hash:a329aa05
+"next.settings.restartRemovals" = "Reinicie o WGS Extract para aplicar a configuração de remoção. A CLI em execução ainda usa sua permissão anterior."  # i18n-source-hash:754a8b81
 "next.settings.restartRoots" = "Reinicie o WGS Extract para aplicar as alterações da pasta. O CLI em execução ainda pode usar as suas permissões anteriores."  # i18n-source-hash:f22f4979
 "next.settings.restartSettings" = "Reinicie o WGS Extract antes de usar estas configurações para novos trabalhos."  # i18n-source-hash:cdf1b38c
 "next.settings.reviewReferences" = "Dados de referência de revisão"  # i18n-source-hash:9ab2db1e

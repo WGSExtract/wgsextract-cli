@@ -3497,6 +3497,9 @@
 "next.settings.addFirst" = "Ajouter votre premier génome"  # i18n-source-hash:8182d44a
 "next.settings.addRoot" = "Ajouter un dossier..."  # i18n-source-hash:cb3c631a
 "next.settings.additionalFolders" = "Dossiers des bibliothèques et des journaux"  # i18n-source-hash:6350555f
+"next.settings.allowRemovals" = "Autoriser les suppressions confirmées"  # i18n-source-hash:215fff2e
+"next.settings.allowRemovalsHelp" = "Désactivé par défaut. Active la suppression confirmée des index d’alignement et VCF, des remplacements de sexe et de plateforme d’échantillon, des génomes de référence installés, des données de référence, des caches VEP et du génome de test. Chaque suppression demande toujours une confirmation explicite. S’applique après le redémarrage de WGS Extract."  # i18n-source-hash:10ddb558
+"next.settings.allowRemovalsRemote" = "Modifiable uniquement sur cet ordinateur. Les sessions distantes et sur téléphone ne peuvent pas modifier les autorisations de suppression."  # i18n-source-hash:68dafda2
 "next.settings.allowRoot" = "Permettre l'accès à ce dossier ?"  # i18n-source-hash:eadabda9
 "next.settings.allowRootAction" = "Autoriser le dossier"  # i18n-source-hash:65788ca6
 "next.settings.allowRootHelp" = "WGS Extract peut parcourir ce dossier et ses sous-dossiers et y créer des sorties d'analyse."  # i18n-source-hash:816a4972
@@ -3594,6 +3597,7 @@
 "next.settings.removeRootLabel" = "Supprimer l'accès à %{folder}"  # i18n-source-hash:7295e801
 "next.settings.report" = "Rapport de problème"  # i18n-source-hash:e91718c2
 "next.settings.reportPreview" = "Aperçu du rapport revu"  # i18n-source-hash:a329aa05
+"next.settings.restartRemovals" = "Redémarrez WGS Extract pour appliquer le paramètre de suppression. La CLI en cours d’exécution utilise toujours son autorisation précédente."  # i18n-source-hash:754a8b81
 "next.settings.restartRoots" = "Redémarrer WGS Extract pour appliquer les modifications du dossier. Le CLI en cours d'exécution peut toujours utiliser ses autorisations précédentes."  # i18n-source-hash:f22f4979
 "next.settings.restartSettings" = "Redémarrer WGS Extract avant d'utiliser ces paramètres pour de nouveaux jobs."  # i18n-source-hash:cdf1b38c
 "next.settings.reviewReferences" = "Examiner les données de référence"  # i18n-source-hash:9ab2db1e

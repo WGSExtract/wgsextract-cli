@@ -3497,6 +3497,9 @@
 "next.settings.addFirst" = "Hinzufügen Ihres ersten Genoms"  # i18n-source-hash:8182d44a
 "next.settings.addRoot" = "Fügen Sie einen Ordner hinzu..."  # i18n-source-hash:cb3c631a
 "next.settings.additionalFolders" = "Bibliotheks- und Protokollordner"  # i18n-source-hash:6350555f
+"next.settings.allowRemovals" = "Bestätigte Entfernungen zulassen"  # i18n-source-hash:215fff2e
+"next.settings.allowRemovalsHelp" = "Standardmäßig deaktiviert. Ermöglicht das bestätigte Entfernen von Alignment- und VCF-Indizes, Überschreibungen für Probengeschlecht und -plattform, installierten Referenzgenomen, Referenzdaten, VEP-Caches und dem Testgenom. Jede Entfernung erfordert weiterhin eine ausdrückliche Bestätigung. Gilt nach einem Neustart von WGS Extract."  # i18n-source-hash:10ddb558
+"next.settings.allowRemovalsRemote" = "Nur auf diesem Computer änderbar. Remote- und Smartphone-Sitzungen können Entfernungsberechtigungen nicht ändern."  # i18n-source-hash:68dafda2
 "next.settings.allowRoot" = "Erlauben Sie den Zugriff auf diesen Ordner?"  # i18n-source-hash:eadabda9
 "next.settings.allowRootAction" = "Ordner zulassen"  # i18n-source-hash:65788ca6
 "next.settings.allowRootHelp" = "WGS Extract kann diesen Ordner und seine Unterordner durchsuchen und dort Analyseausgaben erstellen."  # i18n-source-hash:816a4972
@@ -3594,6 +3597,7 @@
 "next.settings.removeRootLabel" = "Zugriff auf %{folder} entfernen"  # i18n-source-hash:7295e801
 "next.settings.report" = "Problembericht"  # i18n-source-hash:e91718c2
 "next.settings.reportPreview" = "Redacted Report Preview"  # i18n-source-hash:a329aa05
+"next.settings.restartRemovals" = "Starten Sie WGS Extract neu, um die Entfernungseinstellung anzuwenden. Das laufende CLI verwendet weiterhin seine vorherige Berechtigung."  # i18n-source-hash:754a8b81
 "next.settings.restartRoots" = "Starten Sie WGS Extract neu, um die Ordneränderungen anzuwenden. Das laufende CLI kann weiterhin seine vorherigen Berechtigungen verwenden."  # i18n-source-hash:f22f4979
 "next.settings.restartSettings" = "Starten Sie WGS Extract neu, bevor Sie diese Einstellungen für neue Jobs verwenden."  # i18n-source-hash:cdf1b38c
 "next.settings.reviewReferences" = "Referenzdaten der Überprüfung"  # i18n-source-hash:9ab2db1e
