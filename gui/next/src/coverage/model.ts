@@ -36,7 +36,7 @@ export function isCoverageOp(op: string) {
   return op === "info/calculate-coverage" || op === "info/coverage-sample";
 }
 
-function validDepth(depth: number | null | undefined): depth is number {
+export function validDepth(depth: number | null | undefined): depth is number {
   return typeof depth === "number" && Number.isFinite(depth) && depth >= 0;
 }
 

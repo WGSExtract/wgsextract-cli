@@ -11,6 +11,7 @@
   import { useSavedResults, type SavedResult } from "../../guided/saved-results.svelte.ts";
   import type { Job, Progress } from "../../jobs/api.ts";
   import { bytes, jobHref } from "../../jobs/format.ts";
+  import type { ActiveWork } from "../../jobs/rail.ts";
   import { historicYResultNotice, yResultForceNote } from "../../sample-sex.ts";
   import { preferredLineage, type LineageSummary } from "../../y-result.ts";
   import { diskSize, volumeName, type Disk, type GenomeFile, type JobUpdate, type Person } from "../../library.ts";
@@ -26,8 +27,7 @@
     unlisted,
     files,
     jobs,
-    liveWork,
-    attentionJobs,
+    rail,
     jobProgress,
     progress,
     disks,
@@ -49,8 +49,7 @@
     unlisted: GenomeFile[];
     files: GenomeFile[];
     jobs: ReadonlyMap<string, Job>;
-    liveWork: ReadonlyMap<string, Job>;
-    attentionJobs: number;
+    rail: ActiveWork;
     jobProgress: (job: Job) => Progress | undefined;
     progress: Record<string, JobUpdate>;
     disks: Disk[];
@@ -117,10 +116,10 @@
   }
 </script>
 
-{#if attentionJobs}
+{#if rail.attention}
   <aside class="notice library-notice">
     <Terminal size={19} aria-hidden="true" />
-    <div><strong>{message("next.intake.attentionCount", { count: attentionJobs })}</strong></div>
+    <div><strong>{message("next.intake.attentionCount", { count: rail.attention })}</strong></div>
     <a class="ui-button" data-size="small" href="#jobs">{message("next.intake.reviewJobs")}</a>
   </aside>
 {/if}
@@ -216,7 +215,9 @@
     {unassigned}
     inventory={files}
     {jobs}
-    {liveWork}
+    liveWork={rail.activeByPerson}
+    attentionWork={rail.attentionByPerson}
+    activePaths={rail.activePaths}
     {jobProgress}
     {progress}
     {review}
