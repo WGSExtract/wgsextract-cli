@@ -242,6 +242,39 @@ def plan_resources(
         )
 
 
+def _vcf_sort_disk_rows(
+    out_dir: str, temp_dir: str, components: Mapping[str, int] | None
+) -> list[ResourceEstimate]:
+    out_dev, out_free = _disk_space(out_dir)
+    temp_dev, temp_free = _disk_space(temp_dir)
+    if out_dev == temp_dev:
+        paths = (out_dir,) if temp_dir == out_dir else (out_dir, temp_dir)
+        return [
+            ResourceEstimate(
+                "disk",
+                sum(components.values()) if components is not None else None,
+                out_free,
+                dict(components) if components is not None else {},
+                paths,
+            )
+        ]
+    if components is None:
+        return [
+            ResourceEstimate("disk", None, out_free, {}, (out_dir,)),
+            ResourceEstimate("disk", None, temp_free, {}, (temp_dir,)),
+        ]
+    out_comp = {"output": components["output"], "indexes": components["indexes"]}
+    temp_size = components["temporary"]
+    return [
+        ResourceEstimate(
+            "disk", sum(out_comp.values()), out_free, out_comp, (out_dir,)
+        ),
+        ResourceEstimate(
+            "disk", temp_size, temp_free, {"temporary": temp_size}, (temp_dir,)
+        ),
+    ]
+
+
 def _plan_vcf_sort(
     result: Estimate,
     params: VcfSortParams,
@@ -278,44 +311,10 @@ def _plan_vcf_sort(
         and guard.allows(dest_folder)
     ):
         out_dir = str(dest_folder)
-        out_dev, out_free = _disk_space(out_dir)
         components = sort_disk_components(path)
         if components is None:
-            resources.append(ResourceEstimate("disk", None, out_free, {}, (out_dir,)))
             notes = ("The expanded size of this compressed VCF is unknown.",)
-        else:
-            temp_dir = temp or out_dir
-            temp_dev, temp_free = _disk_space(temp_dir)
-            if out_dev == temp_dev:
-                paths_tuple = (out_dir,) if temp_dir == out_dir else (out_dir, temp_dir)
-                resources.append(
-                    ResourceEstimate(
-                        "disk",
-                        sum(components.values()),
-                        out_free,
-                        components,
-                        paths_tuple,
-                    )
-                )
-            else:
-                out_comp = {
-                    "output": components["output"],
-                    "indexes": components["indexes"],
-                }
-                resources.append(
-                    ResourceEstimate(
-                        "disk", sum(out_comp.values()), out_free, out_comp, (out_dir,)
-                    )
-                )
-                resources.append(
-                    ResourceEstimate(
-                        "disk",
-                        components["temporary"],
-                        temp_free,
-                        {"temporary": components["temporary"]},
-                        (temp_dir,),
-                    )
-                )
+        resources.extend(_vcf_sort_disk_rows(out_dir, temp or out_dir, components))
     _publish(result, [PreflightEstimate("sort", tuple(resources), notes)], guard)
 
 

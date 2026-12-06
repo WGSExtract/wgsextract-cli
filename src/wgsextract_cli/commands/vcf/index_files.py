@@ -8,6 +8,7 @@ import subprocess
 import tempfile
 from pathlib import Path
 
+from wgsextract_cli.api._runtime import cancel_event
 from wgsextract_cli.api.vcf_specs.files import (
     VcfBgzfParams,
     VcfGvcfToVcfParams,
@@ -55,6 +56,7 @@ from wgsextract_cli.core.vcf_repair import (
 
 from .basic import require_vcf_input, vcf_input_handler
 from .prepare import input_compression
+from .prepare_header import plan_header, scan_records
 
 _INDEX_SUFFIXES = (".tbi", ".csi")
 
@@ -305,6 +307,75 @@ def _vcf_record_count(indexed: Path) -> int:
     return int(records.strip() or 0)
 
 
+def _is_missing_header_error(detail: str) -> bool:
+    return (
+        "is not defined in the header" in detail
+        or "Could not add dummy header for" in detail
+    )
+
+
+def _sort_with_declared_header(
+    vcf: Path,
+    staged: Path,
+    work: Path,
+    sort_mem: str,
+    threads: str,
+) -> bool:
+    """Declare missing contigs/tags using ``vcf prepare``'s header planner and
+    stream the reheadered VCF through ``bcftools sort``."""
+    header = run_command(
+        ["bcftools", "view", "-h", "--no-version", str(vcf)], capture_output=True
+    ).stdout
+    scan = scan_records(str(vcf), work)
+    plan = plan_header(header, scan, None, declared_by="vcf sort")
+    if not plan.changed:
+        return False
+    staged.unlink(missing_ok=True)
+    header_file = work / "header.vcf"
+    header_file.write_text(plan.text, encoding="utf-8", newline="\n")
+    logging.info(
+        "Declaring missing VCF header entries for %s before sorting...", vcf.name
+    )
+    run_pipeline(
+        [
+            ["bcftools", "view", "--no-version", "-Ov", str(vcf)],
+            ["bcftools", "reheader", "-h", str(header_file), "-"],
+            [
+                "bcftools",
+                "sort",
+                "-m",
+                sort_mem,
+                "--threads",
+                threads,
+                "-T",
+                str(work / "sort_repaired"),
+                "-Oz",
+                "-o",
+                str(staged),
+                "-",
+            ],
+        ],
+        description=f"Sorting {vcf.name} with declared header lines",
+        cancel_event=cancel_event(),
+        stderr_dir=work,
+    )
+    if plan.declared_contigs:
+        warn(
+            "vcf_sort_contigs_declared",
+            f"Declared {len(plan.declared_contigs)} contig(s) the records use but "
+            "the header did not.",
+            contigs=len(plan.declared_contigs),
+        )
+    if plan.declared_tags:
+        warn(
+            "vcf_sort_ids_declared",
+            f"Declared {len(plan.declared_tags)} ID(s) the records use without a "
+            "header line.",
+            ids=len(plan.declared_tags),
+        )
+    return True
+
+
 def run_vcf_sort(params: VcfSortParams) -> None:
     verify_dependencies(["bcftools", "tabix"])
     vcf = _input(params)
@@ -352,9 +423,15 @@ def run_vcf_sort(params: VcfSortParams) -> None:
             )
         except subprocess.CalledProcessError as error:
             detail = (error.stderr or error.stdout or "").strip()
-            raise WGSExtractError(
-                f"Sorting {vcf.name} failed{f': {detail}' if detail else '.'}"
-            ) from None
+            if not (
+                _is_missing_header_error(detail)
+                and _sort_with_declared_header(
+                    vcf, staged, Path(work_dir), sort_mem, threads
+                )
+            ):
+                raise WGSExtractError(
+                    f"Sorting {vcf.name} failed{f': {detail}' if detail else '.'}"
+                ) from None
         report("step", "Sort variants", step="Sort variants", step_status="succeeded")
         apply_source_read_mode(staged, vcf)
 
