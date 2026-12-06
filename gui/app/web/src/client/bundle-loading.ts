@@ -6,7 +6,7 @@ import { errorMessage } from "./model.js";
 import { clearActionPrecheckCache, clearDataSourceCache, clearFileStateCache } from "./operations-data.js";
 import { blockSetupDuringContextChange } from "./operations-setup.js";
 import { clearSetupPreflight } from "./operations-setup-preflight.js";
-import { blockStateSavesDuringBundleSwitch, waitForSectionSaves } from "./operations-state.js";
+import { waitForSectionSaves } from "./operations-state.js";
 import { chooseLocalPath } from "./path-picker.js";
 import { scheduleRender } from "./rerender.js";
 import { state } from "./state.js";
@@ -34,7 +34,6 @@ export async function loadBundleFromPicker(bootstrap: Bootstrap) {
     }
     bundleLoadInFlight = true;
     let unblockSetup: (() => void) | undefined;
-    let unblockStateSaves: (() => void) | undefined;
     try {
         const selectedPath = await chooseLocalPath(
             {
@@ -49,7 +48,6 @@ export async function loadBundleFromPicker(bootstrap: Bootstrap) {
             return;
         }
         unblockSetup = blockSetupDuringContextChange();
-        unblockStateSaves = blockStateSavesDuringBundleSwitch();
         await waitForSectionSaves();
         await api<void>("/api/bundle/load", {
             method: "POST",
@@ -68,7 +66,6 @@ export async function loadBundleFromPicker(bootstrap: Bootstrap) {
         scheduleRender();
     }
     finally {
-        unblockStateSaves?.();
         unblockSetup?.();
         bundleLoadInFlight = false;
     }
