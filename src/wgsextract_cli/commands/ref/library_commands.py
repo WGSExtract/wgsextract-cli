@@ -570,11 +570,8 @@ def run_gnomad(params: RefGnomadParams) -> None:
     reflib = _library(params.ref)
     if params.delete:
         _delete(
-            "gnomAD files",
-            [
-                *library_removal.annotation_resource_paths(reflib, "gnomad"),
-                *library_removal.gnomad_staging_dirs(reflib),
-            ],
+            f"gnomAD v{params.release} files",
+            library_removal.gnomad_release_paths(reflib, params.release),
         )
         return
     if params.release == "4.1":

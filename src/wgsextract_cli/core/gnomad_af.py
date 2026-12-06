@@ -19,6 +19,7 @@ from pathlib import Path
 from typing import IO
 from urllib.request import Request
 
+from wgsextract_cli.core import read_scope
 from wgsextract_cli.core.atomic_output import publish_output_set
 from wgsextract_cli.core.cancellable_http import cancellable_http, open_http
 from wgsextract_cli.core.dependency_checks import verify_dependencies
@@ -34,6 +35,7 @@ from wgsextract_cli.core.execution_context import (
 )
 from wgsextract_cli.core.gnomad_fields import GNOMAD_JOINT_FAF95
 from wgsextract_cli.core.network_policy import NetworkRestricted, require_network
+from wgsextract_cli.core.paths import PathInput
 from wgsextract_cli.core.process_registry import terminate_trees
 from wgsextract_cli.core.ref_library.layout import download_path
 from wgsextract_cli.core.resource_mirrors import mirror_chunks, mirror_for
@@ -326,6 +328,46 @@ def _stream_gnomad_contig(
     )
 
 
+def gnomad_v4_parts_dir(reflib: PathInput) -> Path:
+    """Staging folder for per-contig gnomAD v4.1 BGZF parts."""
+    return download_path(reflib, f".gnomad_hg38_parts_v{_TABLE_SCHEMA}")
+
+
+def gnomad_v4_table_path(reflib: PathInput) -> Path:
+    """Final path written for the gnomAD v4.1 frequency table."""
+    dest = download_path(reflib, GNOMAD_AF_TABLE)
+    if dest.exists():
+        return dest
+    return gnomad_v4_parts_dir(reflib).parent / GNOMAD_AF_TABLE
+
+
+def gnomad_v4_guarded_paths(reflib: PathInput) -> tuple[Path, ...]:
+    """Paths read or written while building the gnomAD v4.1 table."""
+    parts_dir = gnomad_v4_parts_dir(reflib)
+    tables = dict.fromkeys(
+        (download_path(reflib, GNOMAD_AF_TABLE), gnomad_v4_table_path(reflib))
+    )
+    paths: list[Path] = []
+    for table in tables:
+        paths.extend(
+            (
+                table,
+                Path(f"{table}.tbi"),
+                Path(f"{table}.partial"),
+                Path(f"{table}.partial.tbi"),
+            )
+        )
+    paths.append(parts_dir)
+    return tuple(dict.fromkeys(paths))
+
+
+def _require_allowed_path(path: Path) -> None:
+    if not read_scope.may_follow(path):
+        raise WGSExtractError(
+            f"gnomAD v4.1 path ({path}) is outside the allowed folders."
+        )
+
+
 def build_gnomad_af(
     reflib_dir: str,
     workers: int = 6,
@@ -341,7 +383,10 @@ def build_gnomad_af(
     Contigs stream in parallel (the build is network-bound) into resumable
     per-contig parts, which are then concatenated (BGZF allows that) and indexed.
     """
-    dest = str(download_path(reflib_dir, GNOMAD_AF_TABLE))
+    dest_path = download_path(reflib_dir, GNOMAD_AF_TABLE)
+    _require_allowed_path(dest_path)
+    _require_allowed_path(Path(f"{dest_path}.tbi"))
+    dest = str(dest_path)
     installed = _installed_table_header(dest)
     if installed.is_current or (installed.is_pre_faf and not download):
         if not Path(dest + ".tbi").is_file():
@@ -361,11 +406,12 @@ def build_gnomad_af(
             f"gnomAD v4.1 table ({dest}) {problem}. "
             f"To stream the public VCFs, run: {GNOMAD_V4_REBUILD}"
         )
+    for guarded in gnomad_v4_guarded_paths(reflib_dir):
+        _require_allowed_path(guarded)
     verify_dependencies(["bcftools", "bgzip", "tabix"])
     # Older parts don't have the same columns and may have unsplit alleles.
-    parts_dir = str(download_path(reflib_dir, f".gnomad_hg38_parts_v{_TABLE_SCHEMA}"))
-    if not Path(dest).exists():
-        dest = str(Path(parts_dir).parent / GNOMAD_AF_TABLE)
+    parts_dir = str(gnomad_v4_parts_dir(reflib_dir))
+    dest = str(gnomad_v4_table_path(reflib_dir))
     Path(parts_dir).mkdir(parents=True, exist_ok=True)
 
     def part_path(contig: str) -> str:

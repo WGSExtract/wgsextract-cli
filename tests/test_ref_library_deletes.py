@@ -304,7 +304,7 @@ def test_2194_extended_annotation_deletes_scope_to_resource_and_build(tmp_path):
 
     with pytest.raises(UsageError, match="--download and --delete"):
         api.RefGnomadParams(ref=reflib, download=True, delete=True)
-    api.ref.gnomad(api.RefGnomadParams(ref=reflib, delete=True))
+    api.ref.gnomad(api.RefGnomadParams(ref=reflib, release="4.1", delete=True))
     assert not (downloads / "gnomad_hg38.tsv.gz").exists()
     assert not (downloads / ".gnomad_hg38_parts_v4").exists()
 
@@ -366,6 +366,7 @@ def test_2194_annotation_delete_never_follows_symlinked_dirs_outside_scope(
         outside / "clinvar_hg38.vcf.gz",
         outside / "clinvar_hg38.vcf.gz.tbi",
         outside / "cadd_hg38.tsv.gz.partial",
+        outside / "gnomad_hg38.vcf.bgz",
         outside / "gnomad_hg38.tsv.gz",
         outside / "pharmgkb_hg38.tsv.gz",
         outside / "dbsnp_common_hg38.vcf.gz",
@@ -381,9 +382,46 @@ def test_2194_annotation_delete_never_follows_symlinked_dirs_outside_scope(
 
         api.ref.clinvar(api.RefClinvarParams(ref=library, delete=True))
         api.ref.cadd(api.RefCaddParams(ref=library, build="hg38", delete=True))
-        api.ref.gnomad(api.RefGnomadParams(ref=library, delete=True))
+        api.ref.gnomad(api.RefGnomadParams(ref=library, release="2.1.1", delete=True))
+        api.ref.gnomad(api.RefGnomadParams(ref=library, release="4.1", delete=True))
         api.ref.pharmgkb(api.RefPharmgkbParams(ref=library, delete=True))
         api.ref.dbsnp(api.RefDbsnpParams(ref=library, delete=True))
 
     for path in outside_files:
+        assert path.is_file(), path
+
+
+def test_2194_gnomad_delete_scopes_to_selected_release(tmp_path: Path) -> None:
+    reflib = tmp_path / "reference"
+    downloads = reflib / "downloads"
+    v211_files = [
+        downloads / "gnomad_hg38.vcf.bgz",
+        downloads / "gnomad_hg38.vcf.bgz.tbi",
+        downloads / "gnomad_hg19.vcf.bgz",
+        downloads / "gnomad_hg19.vcf.bgz.tbi",
+        downloads / "gnomad_hg19.vcf.bgz.partial",
+    ]
+    v41_files = [
+        downloads / "gnomad_hg38.tsv.gz",
+        downloads / "gnomad_hg38.tsv.gz.tbi",
+        downloads / "gnomad_hg38.tsv.gz.partial",
+        downloads / "gnomad_hg38.tsv.gz.partial.tbi",
+        downloads / ".gnomad_hg38_parts_v4" / "chr1.tsv.gz",
+    ]
+    _touch(*v211_files, *v41_files)
+
+    # Deleting 4.1 removes the v4.1 table, partials and staging, keeping v2.1.1 intact.
+    api.ref.gnomad(api.RefGnomadParams(ref=reflib, release="4.1", delete=True))
+    for path in v41_files:
+        assert not path.exists(), path
+    assert not (downloads / ".gnomad_hg38_parts_v4").exists()
+    for path in v211_files:
+        assert path.is_file(), path
+
+    # Re-create 4.1 and delete 2.1.1 (default): removes v2.1.1, keeping v4.1 intact.
+    _touch(*v41_files)
+    api.ref.gnomad(api.RefGnomadParams(ref=reflib, release="2.1.1", delete=True))
+    for path in v211_files:
+        assert not path.exists(), path
+    for path in v41_files:
         assert path.is_file(), path

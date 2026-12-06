@@ -151,7 +151,7 @@ test("Reference data can verify a build and refuses removal until confirmed", { 
     const payload = route.request().postDataJSON();
     assert.equal(payload.resource, "dbsnp");
     assert.deepEqual(payload.options, { build: "hg38" });
-    if (payload.action === "verify") return route.fulfill({ json: { checked: { status: "verified" } } });
+    if (payload.action === "verify") return route.fulfill({ json: { job: { id: "verify-dbsnp" } } });
     assert.equal(payload.confirmed, true);
     removed = true;
     return route.fulfill({ json: { job: { id: "remove-fixture" } } });
@@ -164,7 +164,7 @@ test("Reference data can verify a build and refuses removal until confirmed", { 
   await data.getByText("Manage VEP cache", { exact: true }).click();
   await data.getByRole("button", { name: "116_GRCh38 · Installed" }).waitFor();
   await data.getByRole("button", { name: "Verify dbSNP common rsIDs · GRCh38" }).click();
-  await data.getByText("Verified offline.", { exact: true }).waitFor();
+  await data.locator('a[href="#jobs/verify-dbsnp"]').waitFor();
   const remove = data.getByRole("button", { name: "Remove dbSNP common rsIDs · GRCh38" });
   await remove.click();
   const dialog = page.getByRole("dialog", { name: "Remove dbSNP common rsIDs · GRCh38?" });
@@ -172,7 +172,7 @@ test("Reference data can verify a build and refuses removal until confirmed", { 
   assert.equal(removed, false);
   await remove.click();
   await dialog.getByRole("button", { name: "Remove dbSNP common rsIDs · GRCh38" }).click();
-  await data.getByRole("link", { name: "View job result" }).waitFor();
+  await data.locator('a[href="#jobs/remove-fixture"]').waitFor();
   assert.equal(removed, true);
   await page.getByRole("combobox", { name: "Show" }).selectOption("viewer");
   await data.getByRole("row", { name: /dbSNP common rsIDs · GRCh38/ }).waitFor();
@@ -847,7 +847,10 @@ test(
           hg38: { installed: true, file: `${library}/downloads/clinvar_hg38.vcf.gz` },
           hg19: { installed: false },
         },
-        gnomad: { hg38: { installed: false }, hg19: { installed: false } },
+        gnomad: {
+          hg38: { installed: true, file: `${library}/downloads/gnomad_hg38.vcf.bgz` },
+          hg19: { installed: false },
+        },
         cadd: { hg38: { installed: false }, hg19: { installed: true, file: `${library}/downloads/cadd_hg19.tsv.gz` } },
         spliceai: { hg38: { installed: false }, hg19: { installed: false } },
         pharmgkb: { hg38: { installed: true, file: `${library}/downloads/pharmgkb_hg38.tsv.gz` } },
@@ -904,7 +907,7 @@ test(
     await page.route("**/api/next/references/resource", (route) => {
       const payload = route.request().postDataJSON();
       resourceCalls.push(payload);
-      if (payload.action === "verify") return route.fulfill({ json: { checked: { status: "verified" } } });
+      if (payload.action === "verify") return route.fulfill({ json: { job: { id: `verify-${payload.resource}` } } });
       assert.equal(payload.confirmed, true);
       if (payload.resource === "ancestry") status.ancestry.installed = false;
       if (payload.resource === "cadd" && payload.options?.build === "hg19")
@@ -937,15 +940,28 @@ test(
     assert.equal(downloadCalls.length, 2);
     assert.equal(downloadCalls[1].approval, "approve-bootstrap");
 
-    // gnomAD release selector passes release=4.1 and surfaces the 900 GB streaming note in consent.
+    // gnomAD release selector passes release=4.1 for install/update and scopes Remove to the selected release.
     const gnomadRow = table.getByRole("row", { name: /gnomAD allele frequencies/ });
-    await gnomadRow.getByRole("combobox", { name: "Release for gnomAD allele frequencies" }).selectOption("4.1");
-    await gnomadRow.getByRole("button", { name: "Install gnomAD allele frequencies · v4.1…" }).click();
+    const gnomadSelect = gnomadRow.getByRole("combobox", { name: "Release for gnomAD allele frequencies" });
+    await gnomadRow.getByRole("button", { name: "Remove gnomAD allele frequencies · v2.1.1" }).waitFor();
+    await gnomadSelect.selectOption("4.1");
+    await gnomadRow.getByRole("button", { name: "Update gnomAD allele frequencies · v4.1…" }).click();
     const gnomadDialog = page.getByRole("dialog", { name: "Download gnomAD allele frequencies · v4.1?" });
     assert.match(await gnomadDialog.innerText(), /900 GB/);
     assert.deepEqual(downloadCalls.at(-1), { kind: "resource", id: "gnomad", options: { release: "4.1" } });
     await gnomadDialog.getByRole("button", { name: "Cancel" }).click();
     await gnomadDialog.waitFor({ state: "hidden" });
+    await gnomadRow.getByRole("button", { name: "Remove gnomAD allele frequencies · v4.1" }).click();
+    const gnomadConfirm = page.getByRole("dialog", { name: "Remove gnomAD allele frequencies · v4.1?" });
+    await gnomadConfirm.getByRole("button", { name: "Remove gnomAD allele frequencies · v4.1" }).click();
+    await gnomadConfirm.waitFor({ state: "hidden" });
+    assert.deepEqual(resourceCalls.at(-1), {
+      resource: "gnomad",
+      expected: library,
+      options: { release: "4.1" },
+      action: "remove",
+      confirmed: true,
+    });
 
     // CADD build selector switches between GRCh38 (missing -> Install) and GRCh37 (installed -> Verify/Remove).
     const caddRow = table.getByRole("row", { name: /CADD/ });
@@ -954,7 +970,7 @@ test(
     assert.equal(await caddRow.getByRole("button", { name: /Remove CADD/ }).count(), 0);
     await caddSelect.selectOption("hg19");
     await caddRow.getByRole("button", { name: "Verify CADD · GRCh37" }).click();
-    await caddRow.getByText("Verified offline.", { exact: true }).waitFor();
+    await caddRow.locator('a[href="#jobs/verify-cadd"]').waitFor();
     await caddRow.getByRole("button", { name: "Remove CADD · GRCh37" }).click();
     const caddConfirm = page.getByRole("dialog", { name: "Remove CADD · GRCh37?" });
     await caddConfirm.getByRole("button", { name: "Remove CADD · GRCh37" }).click();

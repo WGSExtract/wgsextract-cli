@@ -159,14 +159,12 @@ def _annotation_download_files(params: Params) -> list[tuple[str, Path]]:
     if isinstance(params, RefGnomadParams) and params.download:
         if params.release == "4.1":
             from wgsextract_cli.core.gnomad_af import (
-                _TABLE_SCHEMA,
                 GNOMAD_V4_CONTIGS,
                 GNOMAD_V4_URL,
+                gnomad_v4_parts_dir,
             )
 
-            parts = download_path(
-                params.library(), f".gnomad_hg38_parts_v{_TABLE_SCHEMA}"
-            )
+            parts = gnomad_v4_parts_dir(params.library())
             return [
                 (GNOMAD_V4_URL.format(contig=contig), parts / f"{contig}.tsv.gz")
                 for contig in GNOMAD_V4_CONTIGS
@@ -259,6 +257,19 @@ def _vep_files(params: VepDownloadParams) -> list[tuple[str, Path]]:
             params.cache_root() / filename,
         )
     ]
+
+
+def resource_extra_folders(params: Params) -> list[Path]:
+    """Output folders written by an installer outside direct download targets."""
+    if (
+        isinstance(params, RefGnomadParams)
+        and params.download
+        and params.release == "4.1"
+    ):
+        from wgsextract_cli.core.gnomad_af import gnomad_v4_table_path
+
+        return [gnomad_v4_table_path(params.library()).parent]
+    return []
 
 
 def resource_transfer_size(params: Params, files: list[tuple[str, Path]]) -> int | None:

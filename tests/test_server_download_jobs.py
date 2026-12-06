@@ -1072,10 +1072,11 @@ def test_2194_annotation_bootstrap_and_ancestry_download_reviews_stay_offline(
             plans[(resource_id, json.dumps(options, sort_keys=True))] = plan
 
         # Distinct build / release options yield distinct reviewed plans.
+        gnomad_41_plan = plans[("gnomad", '{"release": "4.1"}')]
         assert (
-            plans[("gnomad", '{"release": "2.1.1"}')]["plan"]
-            != plans[("gnomad", '{"release": "4.1"}')]["plan"]
+            plans[("gnomad", '{"release": "2.1.1"}')]["plan"] != gnomad_41_plan["plan"]
         )
+        assert str((library / "downloads").resolve()) in gnomad_41_plan["folders"]
         assert (
             plans[("cadd", '{"build": "hg38"}')]["plan"]
             != plans[("cadd", '{"build": "hg19"}')]["plan"]
@@ -1094,3 +1095,62 @@ def test_2194_annotation_bootstrap_and_ancestry_download_reviews_stay_offline(
             assert (status, error["error"]["code"]) == (400, "usage")
         assert client.request("GET", "/jobs")[1]["jobs"] == []
         assert not library.exists()
+
+
+def test_2194_gnomad_v4_refuses_symlinked_legacy_ref_outside_scope(
+    tmp_path: Path,
+) -> None:
+    from wgsextract_cli.core import read_scope
+    from wgsextract_cli.core.gnomad_af import GNOMAD_AF_TABLE, build_gnomad_af
+    from wgsextract_cli.core.utils import WGSExtractError
+
+    allowed = tmp_path / "allowed"
+    library = allowed / "reference"
+    outside = tmp_path / "outside"
+    library.mkdir(parents=True)
+    outside.mkdir(parents=True)
+    legacy_table = outside / GNOMAD_AF_TABLE
+    legacy_table.write_bytes(b"pre-faf-placeholder")
+    (library / "ref").symlink_to(outside, target_is_directory=True)
+    with get_config_path().open("a", encoding="utf-8") as config:
+        config.write(f'\nreference_library = "{library.as_posix()}"\n')
+    reload_settings()
+
+    with _serve(allowed, [allowed], network="full") as client:
+        status, error = client.request(
+            "POST",
+            "/downloads",
+            {"kind": "resource", "id": "gnomad", "options": {"release": "4.1"}},
+        )
+        assert (status, error["error"]["code"]) == (403, "path_not_allowed")
+
+        status, error = client.request(
+            "POST",
+            "/ops/ref/gnomad",
+            {
+                "ref": str(library),
+                "release": "4.1",
+                "download": True,
+                "network": "full",
+            },
+        )
+        assert (status, error["error"]["code"]) == (403, "path_not_allowed")
+        assert client.request("GET", "/jobs")[1]["jobs"] == []
+
+    with read_scope.limited_to_folders([allowed]):
+        with pytest.raises(WGSExtractError, match="outside the allowed folders"):
+            build_gnomad_af(str(library), download=True)
+
+    # An in-scope legacy ref/ holding an existing table is disclosed in plan folders.
+    (library / "ref").unlink()
+    in_scope_ref = library / "ref"
+    in_scope_ref.mkdir()
+    (in_scope_ref / GNOMAD_AF_TABLE).write_bytes(b"pre-faf-placeholder")
+    with _serve(allowed, [allowed], network="off") as client:
+        status, plan = client.request(
+            "POST",
+            "/downloads",
+            {"kind": "resource", "id": "gnomad", "options": {"release": "4.1"}},
+        )
+        assert status == 200, plan
+        assert str(in_scope_ref.resolve()) in plan["folders"]

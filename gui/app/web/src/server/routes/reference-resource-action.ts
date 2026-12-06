@@ -11,9 +11,22 @@ const resources = new Set([
 const perBuildResources = new Set(["dbsnp", "cytobands", "cadd", "gerp", "phylop"]);
 const vepChoices = new Set(["species", "assembly", "vep_version", "engine"]);
 const builds = new Set(["hg19", "hg38"]);
+const gnomadReleases = new Set(["2.1.1", "4.1"]);
 
 function object(value: unknown): LooseRecord {
     return value && typeof value === "object" && !Array.isArray(value) ? value as LooseRecord : {};
+}
+
+function validChoices(resource: string, action: string, choices: LooseRecord): boolean {
+    const keys = Object.keys(choices);
+    if (resource === "vep") return keys.every((key) => vepChoices.has(key));
+    if (resource === "gnomad" && action === "remove") {
+        return keys.length === 1 && keys[0] === "release" &&
+            typeof choices.release === "string" && gnomadReleases.has(choices.release);
+    }
+    if (keys.some((key) => key !== "build")) return false;
+    if (choices.build !== undefined && (typeof choices.build !== "string" || !builds.has(choices.build))) return false;
+    return !perBuildResources.has(resource) || choices.build !== undefined;
 }
 
 function assertRemovalAllowed(server: JobServerAddress) {
@@ -34,9 +47,7 @@ export async function referenceResourceAction(
         (resource === "bootstrap" && action === "remove") ||
         (options !== undefined && options !== choices) ||
         Object.keys(body).some((key) => !["resource", "action", "expected", "confirmed", "options"].includes(key)) ||
-        Object.keys(choices).some((key) => resource === "vep" ? !vepChoices.has(key) : key !== "build") ||
-        (choices.build !== undefined && (typeof choices.build !== "string" || !builds.has(choices.build))) ||
-        (perBuildResources.has(resource) && !choices.build)) {
+        !validChoices(resource, action, choices)) {
         throw new HttpError(400, "Select a reference resource and supported action.");
     }
     if (action === "remove" && (confirmed !== true || typeof expected !== "string")) {
@@ -68,12 +79,12 @@ export async function referenceResourceAction(
             throw new HttpError(409, "The reference data library is unavailable.");
         params = { ref: root };
         if (action === "verify" && resource !== "cytobands") {
-            if (expected !== location) throw new HttpError(409, "The reference folder changed. Refresh and verify again.");
-            return { checked: await query("ref/status", {
-                ...params, verify_resource: resource, resource_build: choices.build ?? "hg38",
-            }) };
+            operation = "ref/status";
+            params = { ...params, verify_resource: resource, resource_build: choices.build ?? "hg38" };
+        } else {
+            if (perBuildResources.has(resource)) params.build = choices.build;
+            if (resource === "gnomad") params.release = choices.release;
         }
-        if (perBuildResources.has(resource)) params.build = choices.build;
     }
     if (expected !== location) throw new HttpError(409, "The configured location changed. Refresh and try again.");
     if (action === "remove" && resource !== "vep") params.delete = true;

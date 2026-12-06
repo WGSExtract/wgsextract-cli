@@ -1182,7 +1182,7 @@ test("#1999: the desktop confirms a reference entry before requesting offline re
   assert.equal((await disconnected.json()).removalAllowed, false);
 });
 
-test("#2194: annotation, ancestry and bootstrap resource actions validate builds, verify offline and confirm removal", async (t) => {
+test("#2194: annotation, ancestry and bootstrap resource actions validate builds, start verify jobs without waiting and scope gnomAD removal by release", async (t) => {
   const library = path.resolve("reference-fixture");
   const status = {
     referenceLibrary: { path: library, exists: true }, referenceGenomeLibrary: { available: true },
@@ -1191,6 +1191,8 @@ test("#2194: annotation, ancestry and bootstrap resource actions validate builds
   const cliToken = "private-cli-test-token";
   const verified = [];
   const startedJobs = [];
+  let followedSlowVerify = false;
+  let verifySeq = 0;
   const cli = createServer(async (request, response) => {
     assert.equal(request.headers.authorization, `Bearer ${cliToken}`);
     const url = new URL(request.url, "http://localhost");
@@ -1202,18 +1204,28 @@ test("#2194: annotation, ancestry and bootstrap resource actions validate builds
       assert.equal(params.network, "off");
       if (operation === "ref/status" && params.verify_resource) {
         verified.push({ resource: params.verify_resource, build: params.resource_build });
-        return response.writeHead(202, { "content-type": "application/json" }).end(JSON.stringify({ id: "verify", status: "running" }));
+        const id = `verify-${++verifySeq}`;
+        return response.writeHead(202, { "content-type": "application/json" }).end(JSON.stringify({ id, status: "running" }));
       }
       if (operation !== "ref/status") startedJobs.push({ operation, params });
       const id = operation.split("/").at(-1);
       return response.writeHead(202, { "content-type": "application/json" }).end(JSON.stringify({ id, status: "running" }));
     }
+    if (url.pathname.includes("/verify-")) {
+      // Simulate a slow multi-minute verify (e.g. 85 GB CADD): stream never finishes.
+      followedSlowVerify = true;
+      if (url.pathname.endsWith("/events")) {
+        response.writeHead(200, { "content-type": "text/event-stream" });
+        response.write(": running\n\n");
+        return;
+      }
+      return response.writeHead(200, { "content-type": "application/json" }).end(JSON.stringify({ id: "verify", status: "running" }));
+    }
     if (url.pathname.endsWith("/events")) {
       return response.writeHead(200, { "content-type": "text/event-stream" }).end('data: {"status":"succeeded"}\n\n');
     }
     const id = url.pathname.split("/").at(-1);
-    const details = id === "verify" ? { status: "verified" } : status;
-    response.writeHead(200, { "content-type": "application/json" }).end(JSON.stringify({ id, status: "succeeded", result: { details } }));
+    response.writeHead(200, { "content-type": "application/json" }).end(JSON.stringify({ id, status: "succeeded", result: { details: status } }));
   });
   t.after(() => new Promise((resolve) => {
     cli.closeAllConnections();
@@ -1225,32 +1237,50 @@ test("#2194: annotation, ancestry and bootstrap resource actions validate builds
   const { baseURL } = await withTestServer(t, { manifest, jobServer: { address: () => Promise.resolve(address) } }, { fresh: true });
   const manage = (body) => apiFetch(baseURL, "/api/next/references/resource", { body });
 
-  // Bootstrap supports verify only, never remove.
+  // Bootstrap supports verify only, never remove. Verify starts a job immediately without waiting.
   assert.equal((await manage({ resource: "bootstrap", action: "remove", expected: library, confirmed: true })).status, 400);
   const bootstrapVerify = await manage({ resource: "bootstrap", action: "verify", expected: library });
   assert.equal(bootstrapVerify.status, 200);
-  assert.equal((await bootstrapVerify.json()).checked.status, "verified");
+  assert.equal((await bootstrapVerify.json()).job.id, "verify-1");
 
   // Per-build annotation resources require an explicit build choice.
   assert.equal((await manage({ resource: "cadd", action: "verify", expected: library })).status, 400);
   assert.equal((await manage({ resource: "gerp", action: "remove", expected: library, confirmed: true })).status, 400);
+  const caddVerify = await manage({ resource: "cadd", action: "verify", expected: library, options: { build: "hg38" } });
+  assert.equal(caddVerify.status, 200);
+  assert.equal((await caddVerify.json()).job.id, "verify-2");
   const caddRemove = await manage({ resource: "cadd", action: "remove", expected: library, confirmed: true, options: { build: "hg19" } });
   assert.equal(caddRemove.status, 200);
   assert.equal((await caddRemove.json()).job.id, "cadd");
 
-  // Multi-build and shared resources verify and remove cleanly.
+  // gnomAD removal requires and forwards an explicit release.
+  assert.equal((await manage({ resource: "gnomad", action: "remove", expected: library, confirmed: true })).status, 400);
+  assert.equal((await manage({ resource: "gnomad", action: "remove", expected: library, confirmed: true, options: { release: "9.9" } })).status, 400);
+  const gnomad41Remove = await manage({ resource: "gnomad", action: "remove", expected: library, confirmed: true, options: { release: "4.1" } });
+  assert.equal(gnomad41Remove.status, 200);
+  assert.equal((await gnomad41Remove.json()).job.id, "gnomad");
+  const gnomad211Remove = await manage({ resource: "gnomad", action: "remove", expected: library, confirmed: true, options: { release: "2.1.1" } });
+  assert.equal(gnomad211Remove.status, 200);
+  assert.equal((await gnomad211Remove.json()).job.id, "gnomad");
+
+  // Multi-build and shared resources verify (as async job) and remove cleanly.
   const clinvarVerify = await manage({ resource: "clinvar", action: "verify", expected: library, options: { build: "hg38" } });
   assert.equal(clinvarVerify.status, 200);
+  assert.equal((await clinvarVerify.json()).job.id, "verify-3");
   const ancestryRemove = await manage({ resource: "ancestry", action: "remove", expected: library, confirmed: true });
   assert.equal(ancestryRemove.status, 200);
   assert.equal((await ancestryRemove.json()).job.id, "ancestry");
 
+  assert.equal(followedSlowVerify, false);
   assert.deepEqual(verified, [
     { resource: "bootstrap", build: "hg38" },
+    { resource: "cadd", build: "hg38" },
     { resource: "clinvar", build: "hg38" },
   ]);
   assert.deepEqual(startedJobs, [
     { operation: "ref/cadd", params: { ref: library, build: "hg19", delete: true, network: "off" } },
+    { operation: "ref/gnomad", params: { ref: library, release: "4.1", delete: true, network: "off" } },
+    { operation: "ref/gnomad", params: { ref: library, release: "2.1.1", delete: true, network: "off" } },
     { operation: "ref/ancestry", params: { ref: library, delete: true, network: "off" } },
   ]);
 });

@@ -74,6 +74,7 @@ def _with_sidecars(path: Path) -> Iterator[Path]:
     for suffix in (*_INDEXES, *_DOWNLOAD_LEFTOVERS):
         yield Path(f"{path}{suffix}")
     for suffix in _INDEXES:
+        yield Path(f"{path}.partial{suffix}")
         yield manifest_path(Path(f"{path}{suffix}"))
         for leftover in _DOWNLOAD_LEFTOVERS:
             yield Path(f"{path}{suffix}{leftover}")
@@ -170,6 +171,55 @@ def gnomad_staging_dirs(reflib: str) -> list[Path]:
         for path in sorted(directory.glob(".gnomad_hg38_parts*"))
         if read_scope.may_follow(path) and path.is_dir() and not path.is_symlink()
     ]
+
+
+def gnomad_release_paths(reflib: str, release: str) -> list[Path]:
+    """Installed files and leftovers for one gnomAD release, inside ``read_scope``."""
+    from wgsextract_cli.core.annotation_resources import annotation_source_key
+    from wgsextract_cli.core.gnomad_af import GNOMAD_AF_TABLE
+
+    if release == "2.1.1":
+        patterns = ("gnomad_*.vcf.bgz",)
+    elif release == "4.1":
+        patterns = (GNOMAD_AF_TABLE,)
+    else:
+        raise UsageError(f"Unsupported gnomAD release: {release!r}.")
+
+    directories = _discovery_dirs(reflib)
+    suffixes = (
+        "",
+        ".download.json",
+        *_DOWNLOAD_LEFTOVERS,
+        *(f".partial{index}" for index in _INDEXES),
+        *(
+            f"{index}{extra}"
+            for index in _INDEXES
+            for extra in ("", ".download.json", *_DOWNLOAD_LEFTOVERS)
+        ),
+    )
+    found = {
+        directory / path.name.removesuffix(suffix)
+        for directory in directories
+        for pattern in patterns
+        for suffix in suffixes
+        for path in directory.glob(f"{pattern}{suffix}")
+        if path.is_file() or path.is_symlink()
+    }
+    paths = [sidecar for path in sorted(found) for sidecar in _with_sidecars(path)]
+    paths.extend(
+        path
+        for directory in directories
+        for pattern in patterns
+        for path in sorted(
+            directory.glob(
+                manifest_path(annotation_source_key(directory / pattern)).name
+            )
+        )
+    )
+    file_paths = [path for path in paths if not path.is_dir() or path.is_symlink()]
+    if release == "4.1":
+        file_paths.extend(gnomad_staging_dirs(reflib))
+    return file_paths
 
 
 def remove_pharmgkb(reflib: str) -> list[Path]:

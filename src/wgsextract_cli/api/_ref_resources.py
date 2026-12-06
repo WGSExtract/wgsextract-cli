@@ -10,7 +10,7 @@ from typing import Any
 from wgsextract_cli.core.utils import UsageError
 
 from ._params import Params, param, with_config_defaults
-from ._ref_library import _InLibrary
+from ._ref_library import _InLibrary, _library_named
 from ._shared import gtex_pairs_param, ref_param, threads_param
 
 BUILDS = ("hg38", "hg19")
@@ -147,7 +147,7 @@ class RefGnomadParams(_Resource):
     )
     delete: bool = param(
         False,
-        help="Delete the installed gnomAD frequency files",
+        help="Delete the installed gnomAD frequency files for the selected release",
         action="store_true",
         deletes=True,
         exclusive="gnomad-mode",
@@ -157,6 +157,23 @@ class RefGnomadParams(_Resource):
         super().__post_init__()
         if self.download and self.delete:
             raise UsageError("--download and --delete can't be used together.")
+
+    def implied_paths(self) -> Iterator[tuple[str, Path]]:
+        yield from super().implied_paths()
+        if not (self.download and self.release == "4.1"):
+            return
+        from wgsextract_cli.core.gnomad_af import gnomad_v4_guarded_paths
+
+        filled = with_config_defaults(self, only={"ref"})
+        if filled.ref is not None:
+            if self.ref is None:
+                yield "ref", filled.ref.expanduser()
+            library = _library_named(filled.ref)
+        else:
+            library = self.library()
+        yield "ref", library
+        for path in gnomad_v4_guarded_paths(library):
+            yield "ref", path
 
 
 @dataclass(frozen=True, kw_only=True)

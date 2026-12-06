@@ -47,7 +47,7 @@
   const removeLabel = $derived(message("next.references.removeAction"));
 </script>
 
-{#snippet multiVerifyRemove(resourceId: ResourceID, name: string, builds: DataBuildState[], present: boolean)}
+{#snippet multiVerify(resourceId: ResourceID, name: string, builds: DataBuildState[])}
   {#each builds as item (item.buildKey)}
     {#if item.state !== "missing"}
       <ResourceAction
@@ -60,6 +60,10 @@
       />
     {/if}
   {/each}
+{/snippet}
+
+{#snippet multiVerifyRemove(resourceId: ResourceID, name: string, builds: DataBuildState[], present: boolean)}
+  {@render multiVerify(resourceId, name, builds)}
   {#if canRemove && present}
     <ResourceAction
       action="remove"
@@ -267,7 +271,17 @@
       >
         {present ? r.updateAction : installLabel}
       </button>
-      {@render multiVerifyRemove(resourceId, row.name, row.builds, present)}
+      {@render multiVerify(resourceId, row.name, row.builds)}
+      {#if canRemove && present}
+        <ResourceAction
+          action="remove"
+          copy={r}
+          label={targetLabel}
+          buttonLabel={`${removeLabel} v${selectedRelease}`}
+          selection={{ resource: resourceId, expected: library, options: { release: selectedRelease } }}
+          {changed}
+        />
+      {/if}
     {:else if row.mode === "single"}
       <button
         type="button"
