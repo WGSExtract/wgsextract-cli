@@ -144,6 +144,23 @@ test("#2009: ordered scores, explicit builds and offline diagnostics are visible
   await page.getByText("Choose the mother’s file.", { exact: true }).first().waitFor();
   await go("microarray");
   assert.ok(await page.getByRole("checkbox", { name: /Assume unreported sites/ }).isVisible());
+  const formats = page.getByRole("group", { name: "Which files" });
+  assert.equal(await formats.getByRole("checkbox").count(), 34);
+  assert.equal(await formats.getByRole("checkbox", { checked: true }).count(), 3);
+  await formats.getByRole("button", { name: "Select All" }).click();
+  assert.equal(await formats.getByRole("checkbox", { checked: true }).count(), 33);
+  assert.equal(await formats.getByRole("checkbox", { name: "AADR · 2M", exact: true }).isDisabled(), true);
+  await formats.getByRole("button", { name: "Select Recommended" }).click();
+  assert.equal(await formats.getByRole("checkbox", { checked: true }).count(), 3);
+  await formats.getByRole("button", { name: "Select None" }).click();
+  assert.equal(await formats.getByRole("checkbox", { checked: true }).count(), 0);
+  await formats.getByRole("checkbox", { name: "AncestryDNA · v2cd", exact: true }).check();
+  await formats.getByRole("checkbox", { name: "AADR · 1240K", exact: true }).check();
+  const microEstimate = page.waitForRequest(
+    (item) => item.url().endsWith("/v1/estimate") && item.postDataJSON()?.params?.formats === "ancestry_v2cd,aadr_1240k"
+  );
+  await page.locator("#tool-field-input").fill("/allowed/sample.bam");
+  assert.equal((await microEstimate).postDataJSON().params.download, false);
 });
 
 test(

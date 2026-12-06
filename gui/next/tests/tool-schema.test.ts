@@ -4,7 +4,7 @@ import { collectParams, groupedFields, type InputSchema } from "../src/tools/sch
 import { compatibleFile, primaryInputs, repairDraft, repairTarget } from "../src/tools/context.ts";
 import type { GenomeFile, Person } from "../src/library.ts";
 import { catalog } from "../src/tools/catalog.ts";
-import { recipeErrors, recipeFor, resolveRows, scoresOp } from "../src/tools/recipes.ts";
+import { initialRecipeDrafts, recipeErrors, recipeFor, resolveRows, scoresOp } from "../src/tools/recipes.ts";
 import { acceptsPath, addSources, linkedSources, peopleFor, sourceRule } from "../src/tools/multi-sources.ts";
 import { libraryPedigree } from "../src/tools/pedigree.ts";
 import { chromosomeRows, ystrRows } from "../src/tools/compact-results.ts";
@@ -289,6 +289,18 @@ test("#1992: an empty score checklist cannot silently start the server’s defau
   assert.ok(recipeErrors(scoresOp, "scores", chain, { annotations: "" }).annotations);
   assert.deepEqual(recipeErrors(scoresOp, "scores", chain, { annotations: "gnomad,revel" }), {});
   assert.deepEqual(recipeErrors(scoresOp, "annotation-chain", chain, {}), {});
+});
+
+test("#2201: microarray tool recipe defaults to Classic recommended formats and exposes the full matrix", () => {
+  assert.deepEqual(initialRecipeDrafts("microarray", "microarray"), { formats: "all,23andme_v5,23andme_v35" });
+  assert.deepEqual(initialRecipeDrafts(scoresOp, "scores"), { annotations: "" });
+  assert.deepEqual(initialRecipeDrafts("vcf/call", "call-variants"), {});
+  const formats = recipeFor("microarray", "microarray")?.rows.find(
+    (row) => typeof row !== "string" && row.name === "formats"
+  );
+  assert.ok(formats && typeof formats !== "string");
+  assert.equal(formats.matrix, "microarray");
+  assert.equal(formats.choices?.length, 34);
 });
 
 test("#2009: compatibility only lists capabilities the connected operation describes", () => {

@@ -1,3 +1,4 @@
+import { recommendedMicroarrayFormats } from "../guided/microarray-formats.ts";
 import { recipes } from "./recipe-data.ts";
 import { combinedScores } from "./recipe-shared.ts";
 import type { Recipe, RecipeField } from "./recipe-types.ts";
@@ -141,6 +142,12 @@ export function listValue(field: Field, value?: Draft) {
           .filter(Boolean)
       : [];
   return { values, separator };
+}
+
+export function initialRecipeDrafts(op: string, slug: string): Record<string, Draft> {
+  if (op === scoresOp && slug === "scores") return { annotations: "" };
+  if (op === "microarray") return { formats: recommendedMicroarrayFormats.join(",") };
+  return {};
 }
 
 export function recipeErrors(op: string, slug: string, schema: InputSchema, drafts: Record<string, Draft>) {

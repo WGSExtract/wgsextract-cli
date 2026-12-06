@@ -26,6 +26,7 @@
   import type { Library } from "../library.ts";
   import { collectParams, fieldType, incompatibleInputs, type Draft, type Params } from "./schema.ts";
   import {
+    initialRecipeDrafts,
     recipeErrors,
     recipeFor,
     regionErrors,
@@ -253,8 +254,7 @@
     loadError = "";
     try {
       operation = await describe(op, controller.signal);
-      Object.assign(drafts, repairDraft(op, repair, operation.params));
-      if (op === scoresOp && slug === "scores") drafts.annotations = "";
+      Object.assign(drafts, initialRecipeDrafts(op, slug), repairDraft(op, repair, operation.params));
     } catch (error) {
       if (!controller.signal.aborted)
         loadError = error instanceof ApiError ? error.message : formText.couldNotLoadThisTool;

@@ -1,4 +1,4 @@
-import { chips, destinations } from "../guided/dna-test.ts";
+import { microarrayFormatChoices } from "../guided/microarray-formats.ts";
 import type { MockupOperation } from "./catalog.ts";
 import { message } from "../locale.ts";
 import { pgsRecipe } from "./pgs-recipe.ts";
@@ -594,19 +594,10 @@ export const recipes: Readonly<Record<MockupOperation, Recipe>> = {
         name: "formats",
         label: "next.data.recipe.which-files",
         control: "checklist",
+        matrix: "microarray",
         editList: "next.data.recipe.other-format-ids",
         help: "next.data.recipe.these-files-are-written-locally-wgs",
-        choices: [
-          ...destinations
-            .filter(({ key }) => key !== "myheritage")
-            .map(({ key, name, description }) => choice(key, name, description)),
-          ...chips.map(({ value, name }) => choice(value, name)),
-          choice(
-            "aadr_1240k",
-            "next.data.recipe.aadr-k-research",
-            "next.data.recipe.research-panel-in-plink-and-eigenstrat"
-          ),
-        ],
+        choices: microarrayFormatChoices,
       },
       "strand_ambiguous",
       {
