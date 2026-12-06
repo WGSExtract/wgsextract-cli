@@ -1,10 +1,8 @@
 # WGS Extract icons for the New UI
 
 Original artwork for WGS Extract, drawn for the New UI (`gui/next`) to cover
-genomics concepts that Lucide doesn't. Licensed under GPL-3.0, the licence of
-the WGS Extract project (see the repository's top-level `LICENSE`). The `gui/`
-tree also carries an older MIT `LICENSE` from the imported GUI; these icons
-aren't covered by it.
+genomics concepts that Lucide doesn't. Licensed under the MIT licence in
+`gui/LICENSE`, like the rest of the `gui/` tree.
 
 Status: design draft for owner review in #2192 (custom genomics icon set). The
 icons aren't wired into the app yet. Names ending in `-a` and `-b` are
