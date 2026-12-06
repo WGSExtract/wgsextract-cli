@@ -957,6 +957,92 @@ test(
   }
 );
 
+test(
+  "#2192: All tools categories and items render finalized WGS Extract and Lucide icons",
+  { timeout: 45_000 },
+  async (t) => {
+    const url = await startPreview(t);
+    const page = await (await launchBrowser(t)).newPage({ viewport: { width: 1280, height: 900 } });
+    await page.route("**/v1/ops", (route) => route.fulfill({ json: { ops: [] } }));
+    await page.goto(`${url}/next/#tools/diploid-consensus`);
+
+    const catalogNav = page.getByRole("navigation", { name: "Tool catalog", exact: true });
+    await catalogNav.waitFor();
+
+    const expectedGroups = [
+      ["Align", "reference-genome"],
+      ["Call variants", "vcf"],
+      ["Quality", "coverage"],
+      ["Extract", "chromosome"],
+      ["Lineage", "haplogroup"],
+    ];
+    for (const [heading, icon] of expectedGroups) {
+      assert.equal(
+        await catalogNav
+          .getByRole("heading", { name: heading, exact: true })
+          .locator(`svg[data-wgse-icon="${icon}"][aria-hidden="true"]`)
+          .count(),
+        1,
+        `Category ${heading} should render ${icon}`
+      );
+    }
+
+    const expectedTools = [
+      ["Realign", "reference-genome"],
+      ["Variant calling", "vcf"],
+      ["Detailed Coverage", "coverage"],
+      ["DNA-test files", "microarray"],
+      ["Generate dFASTA (diploid consensus FASTA, .dfna)", "dfasta"],
+      ["YFull upload", "yfull-upload"],
+      ["Y chromosome", "y-chromosome"],
+      ["Mitochondrial DNA", "mtdna"],
+      ["Y haplogroup", "haplogroup"],
+      ["Ancestral Roots (Admixture)", "ancestry"],
+      ["Relatedness", "relatives"],
+      ["Personal report", "person-genome"],
+    ];
+    for (const [label, icon] of expectedTools) {
+      assert.equal(
+        await catalogNav
+          .getByRole("link", { name: label, exact: true })
+          .locator(`svg[data-wgse-icon="${icon}"][aria-hidden="true"]`)
+          .count(),
+        1,
+        `Tool ${label} should render ${icon}`
+      );
+    }
+
+    const fastqLink = catalogNav.getByRole("link", { name: "Merge FASTQ files", exact: true });
+    assert.equal(await fastqLink.locator("svg[data-wgse-icon]").count(), 0);
+    assert.equal(await fastqLink.locator('svg.lucide-file[aria-hidden="true"]').count(), 1);
+
+    const activeHeading = page.locator("article h2.tool-heading");
+    const activeIcon = activeHeading.locator('svg[data-wgse-icon="dfasta"][aria-hidden="true"]');
+    await activeIcon.waitFor();
+    const iconState = await activeIcon.evaluate((svg) => {
+      const children = [...svg.querySelectorAll("path, rect, circle, ellipse")];
+      const box = svg.getBoundingClientRect();
+      return {
+        ns: svg.namespaceURI,
+        stroke: svg.getAttribute("stroke"),
+        width: svg.getAttribute("width"),
+        childCount: children.length,
+        allSvgNs: children.every((node) => node.namespaceURI === "http://www.w3.org/2000/svg"),
+        boxWidth: box.width,
+        boxHeight: box.height,
+      };
+    });
+    assert.equal(iconState.ns, "http://www.w3.org/2000/svg");
+    assert.equal(iconState.stroke, "currentColor");
+    assert.equal(iconState.width, "20");
+    assert.ok(iconState.childCount > 0);
+    assert.equal(iconState.allSvgNs, true);
+    assert.ok(iconState.boxWidth >= 16 && iconState.boxHeight >= 16);
+
+    await assertMainFits(page);
+  }
+);
+
 test("#2195: destructive ToolForm operations require explicit confirmation before submitting", async (t) => {
   const url = await startPreview(t);
   const page = await (await launchBrowser(t)).newPage({ viewport: { width: 1280, height: 900 } });
