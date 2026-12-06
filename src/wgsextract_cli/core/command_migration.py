@@ -34,6 +34,8 @@ MIGRATION_VERSION = 1
 
 MARKER_SCHEMA = "wgsextract.command-migration/1"
 MARKER_FILENAME = "command-migration.json"
+_AUTO_LOCK_TIMEOUT = 10.0
+_EXPLICIT_LOCK_TIMEOUT = 120.0
 
 _RESULT_SCHEMA = "wgsextract.result/1"
 _JOB_SCHEMA = "wgsextract.job/1"
@@ -580,17 +582,29 @@ def migrate_paths(
     return summary
 
 
-def _jobs_dir_locked(jobs_dir: Path) -> bool:
+@contextlib.contextmanager
+def _acquire_jobs_dir_lock(jobs_dir: Path) -> Iterator[bool]:
+    """Hold ``jobs_dir/owner.guard`` across migration when ``jobs_dir`` exists."""
     guard = jobs_dir / "owner.guard"
-    try:
-        if not guard.exists() or guard.is_symlink():
-            return False
-        from wgsextract_cli.core.file_lock import try_local_lock
+    with contextlib.ExitStack() as stack:
+        acquired = True
+        try:
+            if (
+                jobs_dir.is_dir()
+                and not jobs_dir.is_symlink()
+                and not guard.is_symlink()
+            ):
+                if not guard.exists():
+                    with contextlib.suppress(FileExistsError):
+                        os.close(
+                            os.open(guard, os.O_CREAT | os.O_EXCL | os.O_RDWR, 0o666)
+                        )
+                from wgsextract_cli.core.file_lock import try_local_lock
 
-        with try_local_lock(guard) as acquired:
-            return not acquired
-    except OSError:
-        return False
+                acquired = stack.enter_context(try_local_lock(guard))
+        except OSError:
+            acquired = True
+        yield acquired
 
 
 def _default_targets(
@@ -797,15 +811,38 @@ def _partition_targets(
     return selected, tuple(dict.fromkeys(missing))
 
 
-def _run_migration(
+@contextlib.contextmanager
+def _migration_lock(marker: Path, *, timeout: float) -> Iterator[None]:
+    """Serialize marker read, file rewrites and marker publication across processes."""
+    from wgsextract_cli.core.file_lock import exclusive_lock
+    from wgsextract_cli.core.utils import WGSExtractError
+
+    marker.parent.mkdir(parents=True, exist_ok=True)
+    lock_target = marker.parent.resolve() / marker.name
+    guard = Path(f"{lock_target}.guard")
+    with contextlib.ExitStack() as stack:
+        try:
+            stack.enter_context(exclusive_lock(lock_target, timeout=timeout))
+        except WGSExtractError as exc:
+            if isinstance(exc.__cause__, PermissionError):
+                raise PermissionError(str(exc)) from exc.__cause__
+            raise WGSExtractError(
+                f"Timed out after {timeout:g}s waiting for command-name migration "
+                f"lock ({guard}): another migration is still running. Wait for it "
+                "to finish and run 'wgsextract mygenomes migrate' if needed."
+            ) from None
+        yield
+
+
+def _run_migration_locked(
     *,
+    marker: Path,
     library: Path | None,
     extra_roots: Sequence[Path],
     state_dir: Path | None,
     incremental: bool,
     write_marker: bool,
 ) -> MigrationSummary | None:
-    marker = marker_path(state_dir)
     existing = _read_marker(marker)
     already_migrated = _marker_strings(existing, "migrated_roots")
     prior_skipped = _marker_strings(existing, "skipped_files") if incremental else set()
@@ -814,32 +851,39 @@ def _run_migration(
     configured_roots, optional_roots, excludes, jobs_dir = _default_targets(
         library=library, extra_roots=extra_roots, state_dir=state_dir
     )
-    if _jobs_dir_locked(jobs_dir):
-        logging.warning(
-            "Skipping %s during command-name migration because a wgsextract "
-            "server holds its lock; stop the server and run 'wgsextract "
-            "mygenomes migrate' if old job records remain.",
-            jobs_dir,
+    jobs_resolved = _resolve_root(jobs_dir, _resolved_excludes(excludes))
+    needs_jobs = jobs_resolved is not None and not (
+        incremental and existing is not None and str(jobs_resolved) in already_migrated
+    )
+    with contextlib.ExitStack() as jobs_stack:
+        if needs_jobs and not jobs_stack.enter_context(
+            _acquire_jobs_dir_lock(jobs_dir)
+        ):
+            logging.warning(
+                "Skipping %s during command-name migration because a wgsextract "
+                "server holds its lock; stop the server and run 'wgsextract "
+                "mygenomes migrate' if old job records remain.",
+                jobs_dir,
+            )
+            excludes.append(jobs_dir)
+
+        targets, missing_roots = _partition_targets(
+            configured_roots,
+            optional_roots,
+            excludes,
+            already_migrated=already_migrated
+            if (incremental and existing is not None)
+            else None,
         )
-        excludes.append(jobs_dir)
+        if incremental and existing is not None and not targets:
+            return None
 
-    targets, missing_roots = _partition_targets(
-        configured_roots,
-        optional_roots,
-        excludes,
-        already_migrated=already_migrated
-        if (incremental and existing is not None)
-        else None,
-    )
-    if incremental and existing is not None and not targets:
-        return None
-
-    summary, new_digests = _migrate_paths_with_digests(
-        targets,
-        exclude_dirs=excludes,
-        prior_digests=prior_digests,
-        missing_roots=missing_roots,
-    )
+        summary, new_digests = _migrate_paths_with_digests(
+            targets,
+            exclude_dirs=excludes,
+            prior_digests=prior_digests,
+            missing_roots=missing_roots,
+        )
     _log_summary(summary)
     if write_marker:
         _write_marker(
@@ -853,8 +897,64 @@ def _run_migration(
     return summary
 
 
+def _run_migration(
+    *,
+    library: Path | None,
+    extra_roots: Sequence[Path],
+    state_dir: Path | None,
+    incremental: bool,
+    write_marker: bool,
+    lock_timeout: float | None = None,
+) -> MigrationSummary | None:
+    from wgsextract_cli.core.utils import WGSExtractError
+
+    marker = marker_path(state_dir)
+    timeout = (
+        lock_timeout
+        if lock_timeout is not None
+        else (_AUTO_LOCK_TIMEOUT if incremental else _EXPLICIT_LOCK_TIMEOUT)
+    )
+    with contextlib.ExitStack() as stack:
+        try:
+            stack.enter_context(_migration_lock(marker, timeout=timeout))
+        except WGSExtractError as exc:
+            if incremental:
+                logging.warning(
+                    "%s Skipping automatic migration for now; it will retry "
+                    "on the next start.",
+                    exc,
+                )
+                return None
+            raise
+        except OSError as exc:
+            if incremental:
+                logging.warning(
+                    "Could not write command migration marker %s "
+                    "(could not acquire migration lock: %s); skipping "
+                    "automatic migration.",
+                    marker,
+                    exc,
+                )
+                return None
+            raise WGSExtractError(
+                f"Could not acquire command-name migration lock for {marker}: {exc}"
+            ) from exc
+
+        return _run_migration_locked(
+            marker=marker,
+            library=library,
+            extra_roots=extra_roots,
+            state_dir=state_dir,
+            incremental=incremental,
+            write_marker=write_marker,
+        )
+
+
 def ensure_migrated(
-    *, extra_roots: Sequence[Path] = (), state_dir: Path | None = None
+    *,
+    extra_roots: Sequence[Path] = (),
+    state_dir: Path | None = None,
+    lock_timeout: float | None = None,
 ) -> MigrationSummary | None:
     """Run one-time on-disk migration for any roots not yet recorded in the marker."""
     return _run_migration(
@@ -863,6 +963,7 @@ def ensure_migrated(
         state_dir=state_dir,
         incremental=True,
         write_marker=True,
+        lock_timeout=lock_timeout,
     )
 
 
@@ -872,6 +973,7 @@ def migrate_workspace(
     library: Path | None = None,
     state_dir: Path | None = None,
     write_marker: bool = True,
+    lock_timeout: float | None = None,
 ) -> MigrationSummary:
     """Explicitly migrate manifests and saved job records (for scripts/CLI)."""
     summary = _run_migration(
@@ -880,6 +982,7 @@ def migrate_workspace(
         state_dir=state_dir,
         incremental=False,
         write_marker=write_marker,
+        lock_timeout=lock_timeout,
     )
     assert summary is not None
     return summary
