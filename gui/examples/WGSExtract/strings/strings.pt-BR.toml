@@ -40,7 +40,7 @@
 "actions.info-bam.info-commands.detailed-info.tooltip" = "Realize uma análise rápida do seu arquivo BAM/CRAM para identificar a build do genoma de referência, a integridade do arquivo e as métricas de sequenciamento."  # i18n-source-hash:270435bd
 "actions.info-bam.info-commands.show-header.title" = "Cabeçalho"  # i18n-source-hash:31341c6f
 "actions.info-bam.info-commands.show-header.tooltip" = "Mostre o cabeçalho completo do arquivo BAM/CRAM selecionado (suas linhas @HD, @SQ, @RG, @PG e @CO) em um cartão. Linhas longas são quebradas; o cartão rola."  # i18n-source-hash:64f88019
-"actions.info-bam.info-commands.view-bam.title" = "Visualizador"  # i18n-source-hash:dbad9f12
+"actions.info-bam.info-commands.view-bam.title" = "Visualizador IGV"  # i18n-source-hash:ee4462b2
 "actions.info-bam.info-commands.view-bam.tooltip" = "Abra o visualizador de genoma IGV integrado para o arquivo BAM/CRAM selecionado com seu genoma de referência correspondente, com zoom em uma região mapeada de 100 pb e todas as anotações disponíveis."  # i18n-source-hash:9ba3ca31
 "actions.info-bam.info-commands.clear-cache.title" = "Limpar cache de informações"  # i18n-source-hash:fd26fce5
 "actions.info-bam.info-commands.clear-cache.tooltip" = "Exclua o .wgse_info.json em cache para o arquivo de entrada atual."  # i18n-source-hash:e9e8e870
@@ -247,7 +247,7 @@
 "sections.vcf.info-commands.title" = "Informações"  # i18n-source-hash:0eb5ed50
 "actions.vcf.info-commands.vcf-basic-info.title" = "Informações Básicas"  # i18n-source-hash:09a7b0b9
 "actions.vcf.info-commands.vcf-basic-info.tooltip" = "Resumo rápido do arquivo VCF, gVCF ou BCF selecionado: modelo de referência ou Major Build (cabeçalho primeiro, depois amostragem do corpo), amostras, formato, status do índice e contagem de variantes."  # i18n-source-hash:7e8d3302
-"actions.vcf.info-commands.view-vcf.title" = "Visualizador"  # i18n-source-hash:dbad9f12
+"actions.vcf.info-commands.view-vcf.title" = "Visualizador IGV"  # i18n-source-hash:ee4462b2
 "actions.vcf.info-commands.view-vcf.tooltip" = "Abra o visualizador de genoma IGV integrado para o arquivo VCF selecionado com seu genoma de referência correspondente, com zoom em uma janela legível de 4 kb centrada em uma variante com todas as anotações disponíveis."  # i18n-source-hash:90ef9181
 "actions.vcf.info-commands.vcf-variantqc.title" = "VariantQC (DISCVRSeq)"  # i18n-ignore
 "actions.vcf.info-commands.vcf-variantqc.tooltip" = "Análise mais longa do DISCVRSeq VariantQC que gera um relatório HTML interativo de qualidade do VCF. Requer a ferramenta opcional discvrseq (DISCVRseq.jar) e Java 17; veja Ferramentas."  # i18n-source-hash:28905374

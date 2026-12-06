@@ -162,6 +162,8 @@ def missing_references(args: argparse.Namespace) -> list[MissingReference]:
                 need = annotation_need(f"vcf {name}", args)
                 if need and need.missing:
                     missing.append(need.missing)
+    if ancestry := ancestry_reference_need(command, args):
+        missing.append(ancestry)
     if models := gene_models_need(command, args):
         missing.append(models)
     return missing
@@ -663,4 +665,32 @@ def gene_models_need(command: str, args: argparse.Namespace) -> MissingReference
         name="Gene Maps",
         reason=command,
         install_arguments=["ref", "gene-map", *_library_option(explicit_lib)],
+    )
+
+
+def ancestry_reference_need(
+    command: str, args: argparse.Namespace
+) -> MissingReference | None:
+    """The HGDP + 1KG reference ``qc ancestry`` (Ancestral Roots) reads,
+    installed by ``wgsextract ref ancestry --install``, when the library lacks
+    it and the command line doesn't allow downloading it (``--download``)."""
+    if command != "qc ancestry" or getattr(args, "download", False):
+        return None
+    from wgsextract_cli.core import ancestry_reference
+
+    ref = _given_path(args, "ref")
+    reflib = ancestry_reference.library_for(ref)
+    if ancestry_reference.installed(reflib):
+        return None
+    return MissingReference(
+        id="ancestry-reference",
+        kind="annotation",
+        name="Ancestral Roots Reference (HGDP + 1KG)",
+        reason=command,
+        install_arguments=[
+            "ref",
+            "ancestry",
+            "--install",
+            *_library_option(_explicit_library(ref)),
+        ],
     )

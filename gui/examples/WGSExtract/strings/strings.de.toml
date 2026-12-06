@@ -40,7 +40,7 @@
 "actions.info-bam.info-commands.detailed-info.tooltip" = "Führen Sie eine schnelle Analyse Ihrer BAM/CRAM-Datei aus, um Referenzgenom-Build, Dateiintegrität und Sequenzierungsmetriken zu bestimmen."  # i18n-source-hash:270435bd
 "actions.info-bam.info-commands.show-header.title" = "Header"  # i18n-ignore
 "actions.info-bam.info-commands.show-header.tooltip" = "Den vollständigen Header der ausgewählten BAM/CRAM-Datei (ihre @HD-, @SQ-, @RG-, @PG- und @CO-Zeilen) in einer Karte anzeigen. Lange Zeilen werden umbrochen; die Karte ist scrollbar."  # i18n-source-hash:64f88019
-"actions.info-bam.info-commands.view-bam.title" = "Viewer"  # i18n-ignore
+"actions.info-bam.info-commands.view-bam.title" = "IGV Viewer"  # i18n-ignore
 "actions.info-bam.info-commands.view-bam.tooltip" = "Öffnen Sie den integrierten IGV-Genom-Viewer für die ausgewählte BAM/CRAM-Datei mit ihrem passenden Referenzgenom, gezoomt auf eine 100-bp-kartierte Region mit allen verfügbaren Annotationen."  # i18n-source-hash:9ba3ca31
 "actions.info-bam.info-commands.clear-cache.title" = "Info-Cache leeren"  # i18n-source-hash:fd26fce5
 "actions.info-bam.info-commands.clear-cache.tooltip" = "Löschen Sie die zwischengespeicherte .wgse_info.json für die aktuelle Eingabedatei."  # i18n-source-hash:e9e8e870
@@ -247,7 +247,7 @@
 "sections.vcf.info-commands.title" = "Informationen"  # i18n-source-hash:0eb5ed50
 "actions.vcf.info-commands.vcf-basic-info.title" = "Basisinfo"  # i18n-source-hash:09a7b0b9
 "actions.vcf.info-commands.vcf-basic-info.tooltip" = "Schnelle Übersicht der ausgewählten VCF-, gVCF- oder BCF-Datei: Referenzmodell oder Major Build (zuerst Header, dann Body-Stichprobe), Proben, Format, Indexstatus und Variantenanzahl."  # i18n-source-hash:7e8d3302
-"actions.vcf.info-commands.view-vcf.title" = "Viewer"  # i18n-ignore
+"actions.vcf.info-commands.view-vcf.title" = "IGV Viewer"  # i18n-ignore
 "actions.vcf.info-commands.view-vcf.tooltip" = "Öffnen Sie den integrierten IGV-Genom-Viewer für die ausgewählte VCF-Datei mit ihrem passenden Referenzgenom, gezoomt auf ein lesbares 4-kb-Fenster rund um einen Varianteneintrag mit allen verfügbaren Annotationen."  # i18n-source-hash:90ef9181
 "actions.vcf.info-commands.vcf-variantqc.title" = "VariantQC (DISCVRSeq)"  # i18n-ignore
 "actions.vcf.info-commands.vcf-variantqc.tooltip" = "Länger laufende DISCVRSeq-VariantQC-Analyse für einen interaktiven HTML-Qualitätsbericht. Benötigt das optionale Tool discvrseq (DISCVRseq.jar) und Java 17; siehe Tools."  # i18n-source-hash:28905374
