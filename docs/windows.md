@@ -304,7 +304,9 @@ require Linux with an NVIDIA GPU.
 `vcf clair3-onnx` runs the Clair3 neural network on precomputed tensors with
 ONNX Runtime CPU. It does not take a BAM or produce a VCF. Clair3's CFFI
 pileup and full-alignment tensor generation, phasing, and the complete caller
-still need Linux or WSL. DeepVariant is unchanged.
+still need Linux or WSL. DeepVariant's [local ONNX export](
+../native/deepvariant/README.md#local-onnx-export-for-inference-experiments)
+also covers inference only; there is no native Windows DeepVariant caller.
 
 Install the optional runtime yourself with `pixi install --locked -e onnx`.
 Then use graphs exported locally on Linux x64 from the pinned Clair3
