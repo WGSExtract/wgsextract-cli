@@ -67,10 +67,11 @@ test(
       [`ancestry/${personId}`, /^Ancestry and lineage/],
       [`dna-test/${personId}`, /^DNA-test files/],
       [`convert/${personId}`, /^Convert/],
-      ["references", "Reference data"],
+      ["references/genomes", "Reference genomes"],
+      ["references/data", "Reference data"],
       ["references/examples", /datasets/i],
       ["settings", "Settings"],
-      ["settings/tools", "Analysis tools"],
+      ["tools/programs", "Tools"],
       ["setup", "Welcome to WGS Extract"],
       ["learn", "Understand your genome"],
       ["learn/glossary", "Glossary", 2],
@@ -3205,7 +3206,7 @@ test("#2061: Review fix shows a size only when the reference needs a download", 
     if (status !== "installed") {
       assert.equal(
         await dialog.getByRole("link", { name: "Reference data" }).getAttribute("href"),
-        "#references?genome=hs38"
+        "#references/genomes?genome=hs38"
       );
     }
   }

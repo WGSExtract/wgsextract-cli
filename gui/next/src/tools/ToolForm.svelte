@@ -819,7 +819,7 @@
       </section>
     {/if}
     {#if offlineData || operation.params.properties.download}
-      <p class="offline">{referenceText.toolOffline} <a href="#references">{referenceText.manage}</a></p>
+      <p class="offline">{referenceText.toolOffline} <a href="#references/data">{referenceText.manage}</a></p>
     {/if}
     {#if advanced.length}
       <details

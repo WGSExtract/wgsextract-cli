@@ -56,7 +56,7 @@
   {:else if canReviewDownload(job) && needsPublicData(job)}
     <a class="ui-button" data-size="small" href={jobHref(job.id)}>{message("next.jobs.reviewDownloadRetry")}</a>
   {:else if needsPublicData(job) && job.failure?.reason !== "offline"}
-    <a class="ui-button" data-size="small" href="#references">{message("next.settings.reviewReferences")}</a>
+    <a class="ui-button" data-size="small" href="#references/genomes">{message("next.settings.reviewReferences")}</a>
   {/if}
   {@render actions?.()}
 {/snippet}

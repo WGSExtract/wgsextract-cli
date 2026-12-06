@@ -1,6 +1,8 @@
 <script lang="ts">
   import { onMount } from "svelte";
+  import Status from "../components/Status.svelte";
   import ExternalLink from "../routes/learn/ExternalLink.svelte";
+  import { text } from "../strings.ts";
   import { desktop, type DesktopSettings, type Inventory, type Tool } from "./api.ts";
   import SetupLog from "./SetupLog.svelte";
   import ToolAction from "./ToolAction.svelte";
@@ -13,12 +15,14 @@
     docsAllowed = false,
     settings,
     requested,
+    returnTo,
     changed,
   }: {
     demo?: boolean;
     docsAllowed?: boolean;
     settings?: DesktopSettings;
     requested?: string;
+    returnTo?: string;
     changed: () => void;
   } = $props();
   let inventory = $state<Inventory>();
@@ -34,6 +38,7 @@
   const target = $derived(listed.find(({ name }) => name === requested));
   const canDownload = $derived(installAllowed(settings?.network));
   let filter = $state("all");
+  let query = $state("");
   let table = $state<HTMLTableElement>();
   const required = $derived(listed.filter((tool) => tool.group === "mandatory" && matchesFilter(tool)));
   const groups = $derived(optional.filter((group) => group.tools.some(matchesFilter)));
@@ -46,7 +51,14 @@
   });
 
   function matchesFilter(tool: Tool) {
-    return filter === "all" || (filter === "installed") === (tool.status === "installed");
+    if (filter !== "all" && (filter === "installed") !== (tool.status === "installed")) return false;
+    const term = query.trim().toLocaleLowerCase();
+    if (!term) return true;
+    const haystack = [tool.name, tool.group, tool.environment, tool.status, tool.version, tool.note]
+      .filter(Boolean)
+      .join(" ")
+      .toLocaleLowerCase();
+    return haystack.includes(term);
   }
 
   async function check() {
@@ -114,14 +126,20 @@
 </script>
 
 <div class="tool-inventory utility-page">
+  {#if returnTo}<a class="ui-button return-link" data-size="small" href={returnTo}>{t.returnToTask}</a>{/if}
   <div class="heading">
     <div>
-      <h1>{t.analysisTools}</h1>
+      <h1>{text.programTools}</h1>
       <p>{t.toolsHelp}</p>
     </div>
-    {#if !demo}<button type="button" class="ui-button" disabled={checking || !!active} onclick={check}>
-        {t.check}
-      </button>{/if}
+    {#if !demo}
+      <div class="utility-actions">
+        <a class="ui-button" data-kind="quiet" href="#setup">{t.setupLink}</a>
+        <button type="button" class="ui-button" disabled={checking || !!active} onclick={check}>
+          {t.check}
+        </button>
+      </div>
+    {/if}
   </div>
   {#if demo}<p>{t.demo}</p>{/if}
   {#if checking}<p role="status">{t.checking}</p>{/if}
@@ -146,15 +164,26 @@
       {@const focused = tool.name === requested}
       <tr data-requested={focused || undefined} tabindex={focused ? -1 : undefined}>
         <th scope="row">
-          <span>{tool.name}</span>
-          {#if tool.group === "mandatory"}<span class="tag">{t.mandatory}</span>{/if}
+          <div class="inventory-row-title">
+            <span>{tool.name}</span>
+            {#if tool.group === "mandatory"}<span class="tag">{t.mandatory}</span>{/if}
+          </div>
           {#if focused}<small class="requested-label">{t.dependencySetup(tool.name)}</small>{/if}
         </th>
-        <td>{t.toolStatuses[tool.status]}</td>
-        <td>{tool.version ?? (tool.status === "installed" ? t.toolVersionUnknown : "—")}</td>
         <td>
-          {#if install}{@render action(install, "install", focused)}{/if}
-          {#if remove}{@render action(remove, "remove")}{/if}
+          <Status tone={tool.status === "installed" ? "ready" : tool.status === "blocked" ? "needs_fix" : "neutral"}>
+            {t.toolStatuses[tool.status]}
+          </Status>
+        </td>
+        <td class="tool-version">{tool.version ?? (tool.status === "installed" ? t.toolVersionUnknown : "—")}</td>
+        <td>
+          <div class="inventory-row-actions">
+            {#if install}{@render action(install, "install", focused)}{/if}
+            {#if remove}{@render action(remove, "remove")}{/if}
+            {#if tool.group === "mandatory" && (tool.status === "missing" || tool.status === "blocked")}
+              <a class="utility-button" href="#setup">{t.updateInSetup}</a>
+            {/if}
+          </div>
           {#if tool.location || tool.note || tool.provenance || (tool.license && !install)}
             <details class="tool-details">
               <summary>{t.toolDiagnostic}</summary>
@@ -179,19 +208,29 @@
     {#if requested && !target}<p role="status">{t.toolNotListed(requested)}</p>{/if}
     <div class="setup-tool-check"><ToolHealth tools={listed} /></div>
     <section class="utility-section" aria-labelledby="tool-inventory-title">
-      <div class="utility-spread inventory-heading">
+      <div class="inventory-toolbar inventory-heading">
         <div>
           <h2 id="tool-inventory-title">{t.toolInventory}</h2>
           {#if inventory.cliVersion}<p class="utility-caption">{t.cliVersion(inventory.cliVersion)}</p>{/if}
         </div>
-        <label class="utility-actions">
-          <span>{t.toolFilter}</span>
-          <select bind:value={filter} disabled={!!active}>
-            <option value="all">{t.toolsAll}</option>
-            <option value="installed">{t.toolStatuses.installed}</option>
-            <option value="not-installed">{t.toolsNotInstalled}</option>
-          </select>
-        </label>
+        <div class="inventory-controls">
+          <label class="inventory-filter">
+            <span>{t.toolFilter}</span>
+            <select bind:value={filter} disabled={!!active}>
+              <option value="all">{t.toolsAll}</option>
+              <option value="installed">{t.toolStatuses.installed}</option>
+              <option value="not-installed">{t.toolsNotInstalled}</option>
+            </select>
+          </label>
+          <input
+            type="search"
+            class="inventory-search"
+            bind:value={query}
+            disabled={!!active}
+            placeholder={t.searchTools}
+            aria-label={t.searchTools}
+          />
+        </div>
       </div>
       {#if required.length || groups.length}
         <!-- svelte-ignore a11y_no_noninteractive_tabindex (Keyboard users can scroll the tool inventory.) -->
@@ -257,21 +296,27 @@
 </div>
 
 <style>
+  .return-link {
+    margin-block-end: var(--sp-2);
+  }
   .inventory-heading {
     margin-bottom: var(--sp-2);
   }
   .inventory-heading :is(h2, p) {
     margin: 0;
   }
+  .tool-version {
+    font-variant-numeric: tabular-nums;
+  }
   .data-table {
     table-layout: fixed;
-    min-width: 32rem;
+    min-width: 34rem;
   }
   thead th:nth-child(1) {
-    width: 27%;
+    width: 24%;
   }
   thead th:nth-child(2) {
-    width: 21%;
+    width: 22%;
   }
   thead th:nth-child(3) {
     width: 16%;
@@ -289,7 +334,7 @@
   }
   [data-requested] {
     background: var(--c-surface-2);
-    outline: 1px solid var(--c-accent);
+    outline: 1px solid var(--c-primary);
     outline-offset: -1px;
   }
   .requested-label,

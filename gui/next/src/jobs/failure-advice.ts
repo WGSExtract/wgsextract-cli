@@ -107,7 +107,7 @@ export function explainFailure(advice?: FailureAdvice) {
           ? message("next.jobs.failure.toolsNamed", { tools: formatList(advice.tools) })
           : message("next.jobs.failure.tools"),
         help: message("next.jobs.failure.toolsHelp"),
-        href: "#settings/tools",
+        href: "#tools/programs",
         label: message("next.jobs.failure.analysisTools"),
       };
     case "reference_missing":
@@ -119,7 +119,7 @@ export function explainFailure(advice?: FailureAdvice) {
             : "next.jobs.failure.referenceMismatch"
         ),
         help: message("next.jobs.failure.referenceHelp"),
-        href: "#references",
+        href: "#references/genomes",
         label: message("next.settings.reviewReferences"),
       };
     case "input_unreadable":

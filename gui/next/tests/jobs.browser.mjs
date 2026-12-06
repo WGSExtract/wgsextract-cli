@@ -177,7 +177,7 @@ test("#2009: a reference-blocked job links to recovery without claiming a result
   await page.getByText("No result manifest was recorded for this job.").waitFor();
   assert.equal(await page.getByRole("button", { name: "Show in folder" }).count(), 0);
   await page.getByRole("main").getByRole("link", { name: "Review reference data" }).press("Enter");
-  await page.waitForURL(/#references$/);
+  await page.waitForURL(/#references\/genomes$/);
 });
 
 test(
@@ -789,7 +789,7 @@ test("#2009: jobs with the same operation are distinguishable by person and inpu
   await failure.getByText("Missing analysis tools: samtools", { exact: true }).waitFor();
   assert.equal(
     await failure.getByRole("link", { name: "Open Analysis tools" }).getAttribute("href"),
-    "#settings/tools"
+    "#tools/programs"
   );
   const raw = failure.getByText(/\/fixture\/pixi install/);
   assert.equal(await raw.isVisible(), false);

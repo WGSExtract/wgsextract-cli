@@ -197,7 +197,7 @@
   <SectionHeading anchor="try-it" title={message("next.ui.routes.reference.try-it-2")} />
   <p>
     {message("next.ui.routes.reference.browse")}
-    <a class="v2-link" href="#references?genome=hs38">{message("next.ui.routes.reference.reference-data")}</a>
+    <a class="v2-link" href="#references/genomes?genome=hs38">{message("next.ui.routes.reference.reference-data")}</a>
     {message("next.ui.routes.reference.to-compare")} <code>hs37d5</code>,
     <code>hs38</code>
     {message("next.ui.routes.reference.and")} <code>hs38d1</code>{message(
