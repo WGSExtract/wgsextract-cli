@@ -22,7 +22,7 @@
 }
 
 /* Leave room for the floating toggles, so they never cover a button or the end of the page. */
-.app-shell.sidebar-hidden :is(.bundle-action-bar, .setup-global-banner) {
+.app-shell.sidebar-hidden :is(.bundle-action-bar, .bundle-stale-banner, .setup-global-banner) {
   padding-inline-start: 56px;
 }
 

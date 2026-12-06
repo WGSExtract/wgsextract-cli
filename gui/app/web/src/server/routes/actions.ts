@@ -15,7 +15,7 @@ import { optionalString, parseActionReference, parseCommandContext, parseLabels,
 import { readResultCard } from "../result-card.js";
 import { openResultPath, type ResultPaths } from "../result-paths.js";
 import type { PostRoutes, RequestHandlerContext } from "./context.js";
-import { jsonRoute, readBody } from "./json.js";
+import { assertCurrentBundleGeneration, jsonRoute, readBody } from "./json.js";
 
 export function actionRoutes(context: RequestHandlerContext, resultPaths: ResultPaths): PostRoutes {
     type ActiveRun = { stop?: () => void | Promise<void>; detached?: boolean };
@@ -24,8 +24,17 @@ export function actionRoutes(context: RequestHandlerContext, resultPaths: Result
     return {
         "/api/datasource": jsonRoute(context, async (body) => {
             const location = parseManifestLocation(body.source);
-            const payload = await runDataSource(resolveDataSource(context.manifest, location), commandContext(body, context), context.bundleRoot, context.runProcess);
-            rememberDynamicActions(context, location, payload);
+            const { bundleRoot, dynamicActions, manifest } = context;
+            const bundleGeneration = context.bundleGeneration ?? 0;
+            const payload = await runDataSource(resolveDataSource(manifest, location), commandContext(body, context), bundleRoot, context.runProcess);
+            if (
+                !context.setupContextChanging &&
+                context.dynamicActions === dynamicActions &&
+                context.bundleRoot === bundleRoot &&
+                (context.bundleGeneration ?? 0) === bundleGeneration
+            ) {
+                rememberDynamicActions(context, location, payload);
+            }
             return payload;
         }),
         "/api/existing-output": jsonRoute(context, async (body) => {
@@ -38,6 +47,10 @@ export function actionRoutes(context: RequestHandlerContext, resultPaths: Result
             const { bundleRoot, manifest } = context;
             const actionContext = { ...commandContext(body, context), lastResultDocumentPaths: await lastResultDocumentPaths(bundleRoot) };
             const action = body.force === true ? await actionWithForce(resolvedAction, actionContext, bundleRoot) : resolvedAction;
+            assertCurrentBundleGeneration(context, request);
+            if (context.bundleRoot !== bundleRoot) {
+                throw new HttpError(412, "bundleStateStale", "stale_bundle_generation");
+            }
             const resultSpec = resultDocumentSpecFor(manifest, action);
             const runID = optionalString(body, "runID");
             if (runID && activeRuns.has(runID)) throw new HttpError(409, "Run ID is already in use.");

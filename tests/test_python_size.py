@@ -93,7 +93,8 @@ def test_1930_refresh_lowers_budgets_and_retires_entries_at_new_scope_limits(
     module(tmp_path, "src/reduced.py", 1050)
     module(tmp_path, "tests/split.py", 1200)
     stale = check(tmp_path)
-    assert stale.returncode == 1
+    assert stale.returncode == 0
+    assert "scripts/deleted.py: python_size_stale_baseline" in stale.stdout
     assert "unrelated ceilings" in stale.stdout
     result = check(tmp_path, "--refresh")
     assert result.returncode == 0, result.stdout
@@ -103,6 +104,17 @@ def test_1930_refresh_lowers_budgets_and_retires_entries_at_new_scope_limits(
 
     module(tmp_path, "src/reduced.py", 1051)
     assert check(tmp_path).returncode == 1
+
+
+def test_2240_stale_baseline_warning_does_not_mask_exceeded_ceiling(
+    tmp_path: Path,
+) -> None:
+    baseline(tmp_path, {"scripts/deleted.py": 1100, "src/large.py": 1100})
+    module(tmp_path, "src/large.py", 1101)
+    result = check(tmp_path)
+    assert result.returncode == 1
+    assert "scripts/deleted.py: python_size_stale_baseline" in result.stdout
+    assert "src/large.py: python_size_exceeded" in result.stdout
 
 
 @pytest.mark.parametrize("name", ["src/existing.py", "scripts/new.py"])

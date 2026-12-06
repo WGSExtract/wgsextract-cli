@@ -267,7 +267,7 @@ def test_issue_1155_restored_strs_and_ambiguous_dys425_export(
         "DYS449": "30",
         "DYS459a": "11",
         "DYS459b": "13",
-        "DYS589": "14",
+        "DYS589": "13",
     }
     assert {
         name: (table[name]["status"], table[name]["value"]) for name in expected
@@ -305,7 +305,7 @@ def test_issue_1155_reference_paralogs_do_not_create_dys425_conflict(tmp_path):
     }
     assert (rows["DYS425"]["status"], rows["DYS425"]["value"]) == ("not_callable", "")
     # CHM13 has 12 repeat units plus a non-STR poly-T insertion: not 12.1.
-    assert (rows["DYS589"]["status"], rows["DYS589"]["value"]) == ("called", "12")
+    assert (rows["DYS589"]["status"], rows["DYS589"]["value"]) == ("called", "11")
 
 
 @needs_htslib
@@ -333,7 +333,7 @@ def test_issue_1155_dys425_spanning_reads_do_not_hide_an_unspanned_paralog(tmp_p
 
 
 @needs_htslib
-@pytest.mark.parametrize("source,value", [("hg38", "13"), ("t2t", "12")])
+@pytest.mark.parametrize("source,value", [("hg38", "12"), ("t2t", "11")])
 def test_issue_1155_same_dys589_read_has_same_value_on_all_builds(
     tmp_path, source, value
 ):
@@ -400,8 +400,33 @@ def test_issue_1155_dys589_poly_t_boundary_is_not_a_fractional_allele(
     (row,) = list(csv.DictReader(table.open(encoding="utf-8"), delimiter="\t"))
     assert (row["status"], row["value"]) == (
         "called",
-        "14.1" if repeat_insertion else "14",
+        "13.1" if repeat_insertion else "13",
     )
+
+
+def test_ftdna_checked_markers_report_familytreedna_numbering():
+    from scripts.build_ystr_panel import ftdna_checked
+
+    checks = ftdna_checked()
+    by_group: dict[str, list] = {}
+    for m in markers():
+        by_group.setdefault(m.group, []).append(m)
+    for group, check in checks.items():
+        for m in by_group[group]:
+            assert m.value_verified, group
+            assert m.value_source == f"FamilyTreeDNA results ({check.men} men)"
+            if m.kind == "multicopy":
+                copies = {t.copy_value for t in tracts("hg38")[group]}
+                assert copies == {check.panel_value + check.offset}, group
+            else:
+                assert m.hg38_value == check.panel_value + check.offset, group
+    # Non-zero offsets were seen with more than one FTDNA allele.
+    assert all(c.alleles >= 2 for c in checks.values() if c.offset)
+    # FTDNA numbers these two NIST-anchored markers one lower than NIST.
+    assert {m.name: m.ftdna_minus_nist for m in markers()}.items() >= {
+        "DYS434": -1,
+        "DYS520": -1,
+    }.items()
 
 
 def test_issue_1155_panel_builder_finds_inverted_and_duplicated_tracts():

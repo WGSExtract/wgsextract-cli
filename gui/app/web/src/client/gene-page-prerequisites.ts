@@ -2,6 +2,7 @@ import type { CommandContext, MissingPrerequisite } from "../../../shared/types.
 import { api } from "./api.js";
 import { errorMessage, formatLabel } from "./model.js";
 import { streamCommand } from "./operations-actions.js";
+import { captureBundleToken, type BundleToken } from "./operations-state.js";
 import { state } from "./state.js";
 
 export interface GenePageInputs {
@@ -24,6 +25,7 @@ export interface PendingGenePrerequisites {
 }
 
 export interface GenePrerequisitesCallbacks {
+    bundle?: BundleToken;
     onChecking: (checking: boolean) => void;
     onPending: (pending: PendingGenePrerequisites | null) => void;
     onInstallStart: (title: string) => void;
@@ -43,6 +45,7 @@ const emptyContext: CommandContext = { fieldValues: {}, checkedOptions: {}, conf
  * installs each still-missing item before loading the gene.
  */
 export function createGenePrerequisitesController(callbacks: GenePrerequisitesCallbacks) {
+    const bundle = callbacks.bundle ?? captureBundleToken();
     let pending: PendingGenePrerequisites | null = null;
     let activeController: AbortController | undefined;
     let disposed = false;
@@ -64,7 +67,11 @@ export function createGenePrerequisitesController(callbacks: GenePrerequisitesCa
     const checkMissing = async (inputs: GenePageInputs, controller: AbortController): Promise<{ missing: MissingPrerequisite[] } | GenePageProblem | null> => {
         callbacks.onChecking(true);
         try {
-            const result = await api<CheckResponse>("/api/gene/prerequisites", { body: inputs, signal: controller.signal });
+            const result = await api<CheckResponse>("/api/gene/prerequisites", {
+                bundleGeneration: bundle.bundleGeneration,
+                body: inputs,
+                signal: controller.signal,
+            });
             if (!isCurrent(controller)) return null;
             if ("problem" in result) return result;
             return { missing: result.missing ?? [] };
@@ -153,6 +160,7 @@ export function createGenePrerequisitesController(callbacks: GenePrerequisitesCa
                     null,
                     {
                         signal: controller.signal,
+                        bundleToken: bundle,
                         onOutput: (text) => {
                             sawOutput = true;
                             if (isCurrent(controller)) callbacks.onInstallOutput(text);

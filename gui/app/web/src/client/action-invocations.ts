@@ -1,4 +1,5 @@
 import type { ActionReference, ActionSpec, CommandContext } from "../../../shared/types.js";
+import { isBundleSwitching } from "./operations-state.js";
 
 export type ActionInvocation = {
     action: ActionSpec;
@@ -28,10 +29,13 @@ export function setActionInvocations(root: HTMLElement, invocations?: ActionInvo
 
 export function bindActionEvents(root: HTMLElement, run: (invocation: ActionInvocation, button: HTMLButtonElement) => void) {
     root.addEventListener("click", (event) => {
+        if (root.inert || isBundleSwitching()) {
+            return;
+        }
         const button = event.target instanceof Element
             ? event.target.closest<HTMLButtonElement>(actionSelector)
             : null;
-        if (!button || !root.contains(button) || button.matches(":disabled")) {
+        if (!button || !root.contains(button) || button.matches(":disabled") || button.closest("[inert]")) {
             return;
         }
         const invocation = actionInvocationFor(root, button.dataset.actionKey);
