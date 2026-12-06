@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { message } from "../locale.ts";
+  import { message, plural } from "../locale.ts";
   import { text } from "../strings.ts";
   import { untrack } from "svelte";
   import { watchJob, type Person } from "../library.ts";
@@ -8,17 +8,22 @@
   import Segmented from "../components/Segmented.svelte";
   import EstimateSummary from "./EstimateSummary.svelte";
   import Preflight from "./Preflight.svelte";
+  import MicroarrayFormatMatrix from "./MicroarrayFormatMatrix.svelte";
+  import { useMicroarrayResources } from "./microarray-resources.svelte.ts";
   import { usePreflight } from "./preflight.svelte.ts";
   import { JobRequestError, type JobsApi } from "../jobs/api.ts";
   import { newJobId } from "../tools/api.ts";
   import {
+    aadrSampleIdError,
     acceptsDna,
-    chips,
     defaultDnaOptions,
-    destinations,
     dnaRequest,
     dnaSourcePath,
+    filterEnabledFormats,
+    hasAadrFormat,
     isVcf,
+    microarrayOutputPreview,
+    unavailableFormats,
     type DnaAttempt,
     type DnaExportOptions,
     type DnaSubmission,
@@ -43,9 +48,12 @@
   } = $props();
   const initialInput = untrack(() => sources.get(formKey) ?? "");
   let input = $state(initialInput);
-  let options = $state<DnaExportOptions>(untrack(() => savedOptions(initialInput) ?? defaultDnaOptions));
+  let options = $state<DnaExportOptions>(
+    untrack(() => savedOptions(initialInput) ?? { ...defaultDnaOptions, selected: [...defaultDnaOptions.selected] })
+  );
   let available = $state<"checking" | "ready" | "missing" | "error">("checking");
   let checking = $state(0);
+  const resources = useMicroarrayResources({ onResourceUpdate: () => preflight.recheck() });
   const title = $derived(person ? message("next.guided.dna.personTitle", { person: person.name }) : text.dnaTest);
   const selectableFiles = $derived(
     person?.files
@@ -56,25 +64,61 @@
       .sort((a, b) => Number(Boolean(fileIssue(a))) - Number(Boolean(fileIssue(b)))) ?? []
   );
   const sourcePerson = $derived(person && { ...person, files: selectableFiles });
-  const params = $derived(
-    person && !selectableFiles.some((file) => file.path === input) ? undefined : dnaRequest({ input, ...options })
+  const activeSelected = $derived(
+    filterEnabledFormats(options.selected, { aadr2mInstalled: resources.aadr2mInstalled })
   );
   const submission = $derived(submissions.get(input.trim()));
   const locked = $derived(submission !== undefined && submission.state !== "rejected");
+  const formatsError = $derived(
+    !locked && unavailableFormats(options.selected, { aadr2mInstalled: resources.aadr2mInstalled }).length
+      ? message("next.data.dna-test.aadr-2m-needs-panel")
+      : undefined
+  );
+  const params = $derived(
+    formatsError || (person && !selectableFiles.some((file) => file.path === input))
+      ? undefined
+      : dnaRequest({ input, ...options, aadr2mInstalled: resources.aadr2mInstalled })
+  );
   const preflight = usePreflight(
     () => "microarray",
     () => (available === "ready" && !locked ? params : undefined)
   );
-  const outputFormats = $derived(
-    destinations
-      .filter((item) => options.selected.includes(item.key))
-      .map((item) =>
-        item.key === "myheritage" ? (chips.find((value) => value.value === options.chip)?.name ?? item.name) : item.name
-      )
+  const outputPreview = $derived(microarrayOutputPreview(activeSelected));
+  const previewText = $derived(
+    outputPreview.items.length <= 5
+      ? outputPreview.items.join(" · ")
+      : `${outputPreview.items.slice(0, 4).join(" · ")} · +${outputPreview.items.length - 4}`
   );
-  const addsCombined = $derived(outputFormats.length > 0 && !options.selected.includes("all"));
-  const fileCount = $derived(outputFormats.length + Number(addsCombined));
-  const chipOptions = chips.map(({ value, name }) => ({ value, label: name.replace("MyHeritage: ", "") }));
+  const hasOutputs = $derived(outputPreview.totalFiles > 0);
+  const previewHeadline = $derived.by(() => {
+    const parts: string[] = [];
+    if (outputPreview.kitCount) {
+      parts.push(
+        plural(
+          {
+            one: "next.ui.guided.dnaTest.kit-file-count.one",
+            other: "next.ui.guided.dnaTest.kit-file-count.other",
+          },
+          outputPreview.kitCount
+        )
+      );
+    }
+    if (outputPreview.researchPanelCount) {
+      parts.push(
+        plural(
+          {
+            one: "next.ui.guided.dnaTest.aadr-panel-count.one",
+            other: "next.ui.guided.dnaTest.aadr-panel-count.other",
+          },
+          outputPreview.researchPanelCount,
+          { files: outputPreview.researchFileCount }
+        )
+      );
+    }
+    return parts.length ? parts.join(" · ") : message("next.ui.guided.dnaTest.choose-at-least-one-format");
+  });
+  const aadrSelected = $derived(hasAadrFormat(activeSelected));
+  const aadrSampleError = $derived(aadrSelected ? aadrSampleIdError(options.aadrSampleId) : undefined);
 
   function savedOptions(path: string) {
     const saved = submissions.get(path.trim())?.options;
@@ -125,7 +169,7 @@
 
   function run(event: SubmitEvent) {
     event.preventDefault();
-    if (available !== "ready" || !params || locked || !preflight.ready) return;
+    if (available !== "ready" || !params || formatsError || locked || !preflight.ready) return;
     void submit(input.trim(), { id: newJobId(), options: $state.snapshot(options), params });
   }
 
@@ -207,31 +251,23 @@
 
   <form onsubmit={run}>
     <fieldset disabled={locked}>
-      <legend>{message("next.ui.guided.dnaTest.which-formats-do-you-need")}</legend>
-      <div class="sheet guided-choices">
-        {#each destinations as item (item.key)}
-          {#if item.key === "23andme_v5"}<div class="guided-divider">
-              {message("next.ui.guided.dnaTest.other-file-formats")}
-            </div>{/if}
-          <label class="guided-choice">
-            <input type="checkbox" bind:group={options.selected} value={item.key} />
-            <span class="choice-copy"><strong>{item.name}</strong><small>{item.description}</small></span>
-            <small class="choice-meta">
-              {["23andme_v5", "ancestry_v2"].includes(item.key)
-                ? message("next.ui.guided.dnaTest.tool-format")
-                : message("next.ui.guided.dnaTest.file")}
-            </small>
-          </label>
-        {/each}
-      </div>
-
-      <style>
-        .source-caveat {
-          margin-block: 6px 0;
-          color: var(--c-text-2);
-          font-size: 13px;
-        }
-      </style>
+      <legend id="dna-test-formats-legend">{message("next.ui.guided.dnaTest.which-formats-do-you-need")}</legend>
+      <MicroarrayFormatMatrix
+        id="dna-test-formats"
+        labelledBy="dna-test-formats-legend"
+        describedBy={formatsError ? "dna-test-formats-error" : undefined}
+        invalid={Boolean(formatsError)}
+        selected={options.selected}
+        disabled={locked}
+        {resources}
+        showOfflineLink
+        onchange={(next: string[]) => {
+          options.selected = next;
+        }}
+      />
+      {#if formatsError}
+        <p id="dna-test-formats-error" class="field-error" role="alert">{formatsError}</p>
+      {/if}
       <p class="guided-note">
         {message("next.ui.guided.dnaTest.each-format-has-its-own-marker")}
       </p>
@@ -241,18 +277,6 @@
       <summary>{message("next.ui.guided.dnaTest.more-options")}</summary>
       <fieldset class="guided-fields" disabled={locked}>
         <legend class="guided-visually-hidden">{message("next.ui.guided.dnaTest.export-options")}</legend>
-        <div class="guided-segment">
-          <span>{message("next.ui.guided.dnaTest.myheritage-chip-version")}</span>
-          <Segmented
-            label={message("next.ui.guided.dnaTest.myheritage-chip-version")}
-            value={options.chip}
-            options={chipOptions}
-            change={(value: DnaExportOptions["chip"]) => {
-              options.chip = value;
-            }}
-            disabled={!options.selected.includes("myheritage")}
-          />
-        </div>
         <div class="guided-segment">
           <span>{message("next.ui.guided.dnaTest.a-t-and-c-g-markers")}</span>
           <Segmented
@@ -308,6 +332,38 @@
             />
           </label>
         {/if}
+        {#if aadrSelected}
+          <label>
+            {message("next.ui.guided.dnaTest.aadr-sample-label")}
+            <input
+              type="text"
+              bind:value={options.aadrSampleId}
+              placeholder="sample"
+              spellcheck="false"
+              aria-invalid={Boolean(aadrSampleError)}
+              aria-describedby={aadrSampleError ? "dna-test-aadr-sample-error" : undefined}
+            />
+          </label>
+          {#if aadrSampleError}
+            <p id="dna-test-aadr-sample-error" class="field-error" role="alert">{aadrSampleError}</p>
+          {/if}
+          <div class="guided-segment">
+            <span>{message("next.ui.guided.dnaTest.aadr-metadata-sex")}</span>
+            <Segmented
+              label={message("next.ui.guided.dnaTest.aadr-metadata-sex")}
+              value={options.aadrSex ?? ""}
+              options={[
+                { value: "", label: message("next.ui.guided.dnaTest.aadr-metadata-sex-default") },
+                { value: "U", label: "U" },
+                { value: "M", label: "M" },
+                { value: "F", label: "F" },
+              ] as const}
+              change={(value: NonNullable<DnaExportOptions["aadrSex"]>) => {
+                options.aadrSex = value;
+              }}
+            />
+          </div>
+        {/if}
       </fieldset>
     </details>
 
@@ -339,16 +395,10 @@
     <Preflight check={preflight} op="microarray" part="notices" />
     <div class="guided-action sticky-actions">
       <section class="guided-action-copy" aria-label={message("next.ui.guided.dnaTest.output-preview")}>
-        <strong>
-          {fileCount
-            ? `${fileCount} ${fileCount === 1 ? "kit file" : "kit files"}`
-            : message("next.ui.guided.dnaTest.choose-at-least-one-format")}
-        </strong>
-        {#if fileCount}
+        <strong>{previewHeadline}</strong>
+        {#if hasOutputs}
           <small>
-            {[...outputFormats, ...(addsCombined ? ["CombinedKit v5"] : [])].join(" · ")}{options.reasons
-              ? message("next.ui.guided.dnaTest.blank-call-table")
-              : ""}
+            {previewText}{options.reasons ? message("next.ui.guided.dnaTest.blank-call-table") : ""}
           </small>
           <small class="guided-destination">{message("next.context.exportDestination")}</small>
           {#if !locked}<EstimateSummary check={preflight} />{/if}
@@ -371,7 +421,7 @@
           >
             {message("next.ui.guided.dnaTest.try-again")}
           </button>
-        {:else if !locked && fileCount}
+        {:else if !locked && hasOutputs}
           {#if params}<Preflight check={preflight} op="microarray" compact part="summary" />
           {:else}<small>{message("next.ui.guided.dnaTest.check-the-source-and-settings-before")}</small>{/if}
         {/if}
@@ -392,7 +442,7 @@
           class="ui-button"
           data-kind="primary"
           type="submit"
-          disabled={!params || locked || available !== "ready" || !preflight.ready}
+          disabled={!params || Boolean(formatsError) || locked || available !== "ready" || !preflight.ready}
         >
           {submission?.state === "pending"
             ? message("next.ui.guided.dnaTest.starting")
@@ -402,3 +452,19 @@
     </div>
   </form>
 </article>
+
+<style>
+  .source-caveat {
+    margin-block: 6px 0;
+    color: var(--c-text-2);
+    font-size: 13px;
+  }
+  .field-error {
+    margin: 0;
+    color: var(--c-danger);
+    font-size: 13px;
+  }
+  input[aria-invalid="true"] {
+    border-color: var(--c-danger);
+  }
+</style>

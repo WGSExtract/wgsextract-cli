@@ -28,7 +28,10 @@ export function usePreflight(getOp: () => string, getParams: () => Parameters | 
   $effect(() => {
     const currentKey = key;
     const [op, params] = untrack(() => [getOp(), getParams()] as const);
-    if (!params) return;
+    if (!params) {
+      result = undefined;
+      return;
+    }
     const controller = new AbortController();
     result = { key: currentKey, state: "checking" };
     const timer = setTimeout(() => {
