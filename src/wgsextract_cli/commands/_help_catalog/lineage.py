@@ -17,8 +17,9 @@ ENTRIES: dict[str, CommandHelp] = {
     ),
     "lineage y-str": _h(
         "ystr/: <sample>.ystr.tsv, <sample>.ftdna.csv (FTDNA marker order) and "
-        "run.json.",
+        "run.json; with --compare, also <sample>.ystr.concordance.tsv and .json.",
         "wgsextract lineage y-str --input sample.cram --panel Y-37",
+        "wgsextract lineage y-str --input sample.cram --compare ftdna.csv",
     ),
     "lineage mt-haplogroup": _h(
         "haplogrep_results.txt; prints the mtDNA haplogroup and Haplogrep 3 tree. "
