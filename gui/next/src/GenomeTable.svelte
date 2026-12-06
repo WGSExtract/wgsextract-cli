@@ -51,6 +51,7 @@
     openViewer?: OpenViewer;
   } = $props();
 
+  const filterId = $props.id();
   let filter = $state<LibraryFilter>("all");
   let query = $state("");
   let view = $state<LibraryView>("people");
@@ -164,9 +165,9 @@
 {#if people.length || unassigned.length}
   <div class="inventory-toolbar library-toolbar">
     <div class="inventory-controls">
-      <label class="inventory-filter">
-        <span>{message("next.library.summary.filterStatus")}</span>
-        <select bind:value={filter}>
+      <div class="inventory-filter">
+        <label for={filterId}>{message("next.library.summary.filterStatus")}</label>
+        <select id={filterId} bind:value={filter}>
           <option value="all">{message("next.library.summary.filterAll")}</option>
           <option value="attention">
             {message("next.library.summary.filterAttention")}{attentionCount > 0 ? ` (${attentionCount})` : ""}
@@ -175,7 +176,7 @@
             {message("next.library.summary.filterRunning")}{runningCount > 0 ? ` (${runningCount})` : ""}
           </option>
         </select>
-      </label>
+      </div>
       <input
         type="search"
         class="inventory-search"
@@ -260,10 +261,15 @@
               </td>
               <td class="person-state-cell" data-actions>
                 <div class="person-state-stack">
-                  {#if row.work && (row.running || row.failedJob)}
+                  {#if row.work && row.running}
                     <JobProgress job={row.work} person={person.name} />
                   {/if}
-                  {#if row.fixes.length > 0 || !(row.work && (row.running || row.failedJob))}
+                  {#if row.failedJob && row.work}
+                    <div class="person-failed-job">
+                      <Status tone="failed">{row.statusLabel}</Status>
+                      <JobProgress job={row.work} person={person.name} />
+                    </div>
+                  {:else if row.fixes.length > 0 || (!row.running && (person.files.length > 0 || !unlist))}
                     <Status tone={row.statusTone}>{row.statusLabel}</Status>
                   {/if}
                   <div class="person-row-actions">
