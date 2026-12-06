@@ -19,8 +19,11 @@ const workingCopies = "/v1/working-copies";
 const jobHistoryEntry = /^\/v1\/job-history\/[A-Za-z0-9-]+$/;
 const jobHistoryRemove = "/v1/job-history/remove";
 const alternateOutput = /^\/v1\/jobs\/[A-Za-z0-9-]+\/alternate-output$/;
-const libraryPersonEdit = /^\/v1\/library\/people\/(?:[a-f0-9]{32}|[a-f0-9]{64})(?:\/remove)?$/;
+const libraryPersonEdit = /^\/v1\/library\/people\/(?:[a-f0-9]{32}|[a-f0-9]{64})(?:\/(?:remove|primary))?$/;
+const libraryRemovableOutputs = /^\/v1\/library\/people\/(?:[a-f0-9]{32}|[a-f0-9]{64})\/removable-outputs$/;
 const libraryVisibility = /^\/v1\/library\/files\/[a-f0-9]{64}\/visibility$/;
+const libraryFilesVisibility = "/v1/library/files/visibility";
+const libraryFilesOrigin = "/v1/library/files/origin";
 const librarySuggest = "/v1/library/suggest";
 const reads = new Set([
     "/v1/ops", "/v1/system", "/v1/library", "/v1/disks", "/v1/browse", "/v1/jobs", "/v1/manifest", "/v1/job-history",
@@ -28,6 +31,7 @@ const reads = new Set([
 ]);
 const posts = new Set([
     "/v1/estimate", "/v1/jobs/analysis-batch", jobHistoryRemove, "/v1/library/register", librarySuggest,
+    libraryFilesVisibility, libraryFilesOrigin,
 ]);
 const verifyConversion = "/v1/ops/bam/verify-conversion";
 const removeSource = "/v1/ops/bam/remove-source";
@@ -38,7 +42,7 @@ function isAllowed(method: string, pathname: string) {
     // still checks the opt-in, confirmation and receipt before any move.
     if (pathname === verifyConversion || pathname === removeSource) return method === "GET" || method === "POST";
     if (method === "GET") return reads.has(pathname) || operation.test(pathname) || job.test(pathname) || artifactRoute.test(pathname)
-        || eventStream.test(pathname) || /^\/v1\/jobs\/[A-Za-z0-9-]+\/log$/.test(pathname);
+        || eventStream.test(pathname) || /^\/v1\/jobs\/[A-Za-z0-9-]+\/log$/.test(pathname) || libraryRemovableOutputs.test(pathname);
     if (method === "POST") return posts.has(pathname) || operation.test(pathname) || jobRerunRoute.test(pathname)
         || alternateOutput.test(pathname) || libraryPersonEdit.test(pathname) || libraryVisibility.test(pathname);
     return method === "DELETE" && (
@@ -70,6 +74,9 @@ export async function serveJobServerBridge(
     }
     if ((url.pathname === jobHistoryRemove || jobHistoryEntry.test(url.pathname)) && url.search) {
         throw new HttpError(400, "Job history removal does not accept query parameters.", "usage");
+    }
+    if (libraryRemovableOutputs.test(url.pathname) && url.search) {
+        throw new HttpError(400, "Removable outputs preview does not accept query parameters.", "usage");
     }
     if (alternateOutput.test(url.pathname) && url.search && url.search !== "?check=1") {
         throw new HttpError(400, "Alternate output only accepts the preflight flag.", "usage");

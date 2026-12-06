@@ -803,6 +803,15 @@
         },
         "compressed_copy_id": {
           "type": "string"
+        },
+        "origin": {
+          "enum": [
+            "lab",
+            "generated"
+          ]
+        },
+        "primary": {
+          "type": "boolean"
         }
       },
       "required": [
@@ -832,6 +841,9 @@
           "type": "string"
         },
         "relationship": {
+          "type": "string"
+        },
+        "first_tested": {
           "type": "string"
         },
         "folder": {
@@ -1145,6 +1157,10 @@
         "relationship": {
           "type": "string",
           "pattern": "^.{0,60}$"
+        },
+        "first_tested": {
+          "type": "string",
+          "pattern": "^.{0,60}$"
         }
       },
       "required": [
@@ -1171,6 +1187,159 @@
       ],
       "additionalProperties": false
     },
+    "LibraryPersonRemove": {
+      "type": "object",
+      "properties": {
+        "version": {
+          "type": "string",
+          "pattern": "^[a-f0-9]{64}$"
+        },
+        "confirmed": {
+          "const": true
+        },
+        "delete_outputs": {
+          "type": "boolean"
+        },
+        "delete_file_ids": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "pattern": "^[a-f0-9]{64}$"
+          },
+          "minItems": 1,
+          "uniqueItems": true
+        }
+      },
+      "required": [
+        "version",
+        "confirmed"
+      ],
+      "additionalProperties": false
+    },
+    "LibraryPersonRemoved": {
+      "type": "object",
+      "properties": {
+        "version": {
+          "type": "string",
+          "pattern": "^[a-f0-9]{64}$"
+        },
+        "deleted": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        }
+      },
+      "required": [
+        "version"
+      ]
+    },
+    "LibraryRemovableFile": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "pattern": "^[a-f0-9]{64}$"
+        },
+        "name": {
+          "type": "string"
+        },
+        "path": {
+          "type": "string"
+        },
+        "size_bytes": {
+          "type": "integer"
+        },
+        "indexes": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        }
+      },
+      "required": [
+        "id",
+        "name",
+        "path",
+        "size_bytes",
+        "indexes"
+      ]
+    },
+    "LibraryRemovableOutputs": {
+      "type": "object",
+      "properties": {
+        "version": {
+          "type": "string",
+          "pattern": "^[a-f0-9]{64}$"
+        },
+        "destructive_allowed": {
+          "type": "boolean"
+        },
+        "files": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/LibraryRemovableFile"
+          }
+        }
+      },
+      "required": [
+        "version",
+        "destructive_allowed",
+        "files"
+      ]
+    },
+    "LibraryPrimaryUpdate": {
+      "type": "object",
+      "properties": {
+        "version": {
+          "type": "string",
+          "pattern": "^[a-f0-9]{64}$"
+        },
+        "file_id": {
+          "type": "string",
+          "pattern": "^[a-f0-9]{64}$"
+        },
+        "mate_file_id": {
+          "type": "string",
+          "pattern": "^[a-f0-9]{64}$"
+        }
+      },
+      "required": [
+        "version",
+        "file_id"
+      ],
+      "additionalProperties": false
+    },
+    "LibraryFileOriginUpdate": {
+      "type": "object",
+      "properties": {
+        "version": {
+          "type": "string",
+          "pattern": "^[a-f0-9]{64}$"
+        },
+        "file_ids": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "pattern": "^[a-f0-9]{64}$"
+          },
+          "minItems": 1,
+          "uniqueItems": true
+        },
+        "origin": {
+          "enum": [
+            "lab",
+            "generated"
+          ]
+        }
+      },
+      "required": [
+        "version",
+        "file_ids",
+        "origin"
+      ],
+      "additionalProperties": false
+    },
     "LibraryVisibility": {
       "type": "object",
       "properties": {
@@ -1189,6 +1358,37 @@
         "version",
         "confirmed",
         "listed"
+      ],
+      "additionalProperties": false
+    },
+    "LibraryBatchVisibility": {
+      "type": "object",
+      "properties": {
+        "version": {
+          "type": "string",
+          "pattern": "^[a-f0-9]{64}$"
+        },
+        "confirmed": {
+          "const": true
+        },
+        "listed": {
+          "type": "boolean"
+        },
+        "file_ids": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "pattern": "^[a-f0-9]{64}$"
+          },
+          "minItems": 1,
+          "uniqueItems": true
+        }
+      },
+      "required": [
+        "version",
+        "confirmed",
+        "listed",
+        "file_ids"
       ],
       "additionalProperties": false
     },
