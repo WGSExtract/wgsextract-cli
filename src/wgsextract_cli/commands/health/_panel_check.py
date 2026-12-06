@@ -183,8 +183,8 @@ def _haplotypes(
             warn(
                 "panel_haplotype_pharmcat_gene",
                 f"{where}: PharmCAT calls {symbol}'s star alleles, with its "
-                "exceptions and copy-number alleles; prefer `wgsextract vcf "
-                "pharmcat` for them. This watch only matches the panel's "
+                "exceptions and copy-number alleles; prefer `wgsextract health "
+                "pgx` for them. This watch only matches the panel's "
                 "allele combinations.",
                 gene=symbol,
                 location=where,

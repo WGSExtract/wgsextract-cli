@@ -1,4 +1,4 @@
-"""``panel check`` and the ``wgsextract.panel/1`` research panel format (#1287)."""
+"""``health panel check`` and the ``wgsextract.panel/1`` research panel format (#1287)."""
 
 import copy
 import gzip
@@ -36,7 +36,9 @@ def _panel() -> Panel:
 
 
 def _check(path: Path, **fields: Any) -> api.Result:
-    return api.panel.check(api.PanelCheckParams(panel=path, **fields), check=False)
+    return api.health.panel_check(
+        api.HealthPanelCheckParams(panel=path, **fields), check=False
+    )
 
 
 def _write(tmp_path: Path, document: Panel, suffix: str) -> Path:
@@ -174,7 +176,7 @@ def test_each_problem_is_reported_with_its_location(
 @pytest.mark.parametrize(("code", "location", "edit", "in_schema"), CASES)
 def test_the_schema_refuses_what_it_can_express(code, location, edit, in_schema):
     """The generated JSON Schema refuses every structural problem; the
-    cross-field ones pass it, and only `panel check` finds them."""
+    cross-field ones pass it, and only `health panel check` finds them."""
     document = _panel()
     edit(document)
     errors = list(jsonschema.Draft202012Validator(SCHEMA).iter_errors(document))
@@ -229,7 +231,7 @@ def test_haplotype_in_a_pharmcat_gene_is_allowed_with_a_pointer_to_pharmcat():
     (warning,) = [
         w for w in result.warnings if w.code == "panel_haplotype_pharmcat_gene"
     ]
-    assert "vcf pharmcat" in warning.message
+    assert "health pgx" in warning.message
 
 
 def test_the_cli_fails_an_invalid_panel_with_its_problems(tmp_path):
@@ -239,8 +241,10 @@ def test_the_cli_fails_an_invalid_panel_with_its_problems(tmp_path):
     document["defaults"]["max_af"] = 2
     path = _write(tmp_path, document, ".toml")
     with pytest.raises(CodedError, match=r"defaults\.max_af: must be at most 1"):
-        run_wgsextract("panel", "check", "--panel", str(path))
-    run_wgsextract("panel", "check", "--panel", str(FIXTURES / "research_panel.toml"))
+        run_wgsextract("health", "panel", "check", "--panel", str(path))
+    run_wgsextract(
+        "health", "panel", "check", "--panel", str(FIXTURES / "research_panel.toml")
+    )
     assert not [p for p in tmp_path.iterdir() if p != path]
 
 
@@ -338,8 +342,8 @@ def test_1287_audit_never_overwrites_its_panel(tmp_path: Path) -> None:
     panel, vcf, _ = _audit_inputs(tmp_path, phase_set="1")
     original = panel.read_bytes()
     panel = panel.rename(tmp_path / "audit.panel_audit.json")
-    result = api.panel.audit(
-        api.PanelAuditParams(
+    result = api.health.panel_audit(
+        api.HealthPanelAuditParams(
             panel=panel,
             vcf_input=vcf,
             research_panel=True,
@@ -362,8 +366,8 @@ def test_1287_one_complete_unphased_heterozygote_is_one_copy(tmp_path: Path) -> 
     sample = tmp_path / "unphased.vcf"
     with gzip.open(vcf, "rt", encoding="utf-8") as stream:
         sample.write_text(stream.read().replace("1|0:30:", "1/0:30:"), encoding="utf-8")
-    result = api.panel.audit(
-        api.PanelAuditParams(panel=panel, vcf_input=sample, research_panel=True)
+    result = api.health.panel_audit(
+        api.HealthPanelAuditParams(panel=panel, vcf_input=sample, research_panel=True)
     )
     report = next(o for o in result.outputs if o.role == "panel_audit")
     details = json.loads(Path(report.path).read_text(encoding="utf-8"))
@@ -416,8 +420,8 @@ chr1\t11796321\t.\t{ref}\t{alts}\t50\tPASS\tCSQ=A|stop_gained|HIGH|MTHFR,T|stop_
         ]
     )
     run_command(["bcftools", "index", str(split)])
-    result = api.panel.audit(
-        api.PanelAuditParams(panel=panel, vcf_input=split, research_panel=True)
+    result = api.health.panel_audit(
+        api.HealthPanelAuditParams(panel=panel, vcf_input=split, research_panel=True)
     )
     report = next(o for o in result.outputs if o.role == "panel_audit")
     details = json.loads(Path(report.path).read_text(encoding="utf-8"))
@@ -435,7 +439,9 @@ def test_1287_audit_requires_explicit_research_opt_in() -> None:
     from wgsextract_cli.core.utils import UsageError
 
     with pytest.raises(UsageError, match="--research-panel"):
-        api.PanelAuditParams(panel=Path("panel.toml"), vcf_input=Path("sample.vcf.gz"))
+        api.HealthPanelAuditParams(
+            panel=Path("panel.toml"), vcf_input=Path("sample.vcf.gz")
+        )
 
 
 @needs_htslib
@@ -519,8 +525,8 @@ def test_1287_1617_null_applies_the_same_filters_to_callable_panel_and_controls(
     def audit(
         directory: str, reference: Path | None
     ) -> tuple[dict[str, Any], set[str]]:
-        result = api.panel.audit(
-            api.PanelAuditParams(
+        result = api.health.panel_audit(
+            api.HealthPanelAuditParams(
                 panel=panel,
                 vcf_input=indexed,
                 gvcf=reference,
@@ -667,8 +673,8 @@ def test_1287_null_matches_x_controls_and_counts_haploid_evidence(
         ),
         encoding="utf-8",
     )
-    result = api.panel.audit(
-        api.PanelAuditParams(
+    result = api.health.panel_audit(
+        api.HealthPanelAuditParams(
             panel=panel,
             vcf_input=Path(bgzip_index(vcf)),
             gvcf=gvcf,
@@ -729,8 +735,8 @@ def test_1287_only_incomplete_called_regions_block_null_calibration(
         "MTHFR\tNM_005957.5\tMANE Select\t+\t1\t1\tchr1\t11796321\t11796330\t11796321\t11796330\t\n",
         encoding="utf-8",
     )
-    result = api.panel.audit(
-        api.PanelAuditParams(
+    result = api.health.panel_audit(
+        api.HealthPanelAuditParams(
             panel=panel,
             vcf_input=restricted,
             research_panel=True,
@@ -753,8 +759,8 @@ def test_1287_missing_mane_reference_requires_explicit_download(tmp_path: Path) 
     panel, vcf, _ = _audit_inputs(tmp_path, phase_set="1")
     library = tmp_path / "library"
     library.mkdir()
-    result = api.panel.audit(
-        api.PanelAuditParams(
+    result = api.health.panel_audit(
+        api.HealthPanelAuditParams(
             panel=panel,
             vcf_input=vcf,
             ref=library,
@@ -785,8 +791,8 @@ def test_1429_expected_counts_cannot_replace_callable_cds(tmp_path: Path) -> Non
 
 
 def test_panel_bed_accepts_hgnc_ids(tmp_path):
-    result = api.panel.bed(
-        api.PanelBedParams(genes=("HGNC:613",), pad_kb=0, outdir=tmp_path)
+    result = api.health.panel_bed(
+        api.HealthPanelBedParams(genes=("HGNC:613",), pad_kb=0, outdir=tmp_path)
     )
     (output,) = result.outputs
     assert Path(output.path).read_text(encoding="utf-8").split() == [

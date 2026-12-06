@@ -24,7 +24,7 @@ from tests.test_ref_acmg_data import (
 from tests.test_ref_acmg_data import library as library
 from tests.test_ref_acmg_data import publishers as publishers
 from wgsextract_cli import api
-from wgsextract_cli.api.vcf import VcfAcmgParams
+from wgsextract_cli.api.health import HealthAcmgParams
 from wgsextract_cli.core import acmg_data
 from wgsextract_cli.core.dependencies import get_tool_path
 from wgsextract_cli.core.utils import run_command
@@ -42,8 +42,8 @@ def test_629_default_and_auto_are_offline_without_site_databases(
     vcf = _input(tmp_path)
     before = len(publishers.requests)
     extra = {"site_data": mode} if mode else {}
-    result = api.vcf.acmg(
-        VcfAcmgParams(
+    result = api.health.acmg(
+        HealthAcmgParams(
             research_acmg=True,
             input=vcf,
             ref=lib / "genomes" / "genome.fa",

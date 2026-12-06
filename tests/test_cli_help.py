@@ -150,7 +150,9 @@ def test_top_level_help_starts_with_the_core_journey(capsys):
     out = capsys.readouterr().out
     core = out.split("Start here, in this order:", 1)[1].split("\n\n", 1)[0]
     assert [line.split()[0] for line in core.splitlines() if line] == JOURNEY
-    assert "Advanced: bam, qc," in out and "wgsextract help --all" in out
+    assert (
+        "Advanced: bam, ancestry, health, qc," in out and "wgsextract help --all" in out
+    )
     assert max(len(line) for line in cli_help.command_map(False).splitlines()) <= 80
     assert not ANSI.search(out)
 
@@ -200,8 +202,8 @@ def test_help_all_json_is_a_versioned_command_index(capsys, entries):
         ["info", "--help"],
         ["serve", "--help"],
         ["help", "serve"],
-        ["qc", "ancestry", "--help"],
-        ["score", "pgs", "--help"],
+        ["ancestry", "admixture", "--help"],
+        ["health", "pgs", "--help"],
         ["vcf", "impute", "--help"],
     ],
 )
@@ -232,10 +234,10 @@ with contextlib.redirect_stdout(io.StringIO()):
             assert error.code == 0, error.code
 heavy = {{"numpy", "pandas", "polars", "scipy", "jsonschema", "pyarrow", "psutil"}}
 implementations = {{
-    "wgsextract_cli.commands.qc.ancestry",
+    "wgsextract_cli.commands.ancestry.admixture",
     "wgsextract_cli.core.ancestry",
     "wgsextract_cli.core.ancestry_reference",
-    "wgsextract_cli.commands.score",
+    "wgsextract_cli.commands.health.pgs",
     "wgsextract_cli.core.pgs",
     "wgsextract_cli.commands.vcf.imputation",
     "wgsextract_cli.server",
@@ -639,7 +641,7 @@ def test_typed_commands_embed_their_input_schema(capsys, root):
     main(["help", "--all", "--json", "--full"])
     doc = json.loads(capsys.readouterr().out)
     typed = {c["path"]: c for c in doc["commands"] if "input_schema" in c}
-    assert {"microarray", "vcf snp", "lineage y-haplogroup"} <= set(typed)
+    assert {"microarray", "vcf snp", "lineage y"} <= set(typed)
     kinds = {"integer": "integer", "number": "number", "boolean": "flag"}
     for path, command in typed.items():
         known = cli_help.resolve_command(root, path.split())._option_string_actions

@@ -218,14 +218,14 @@ def test_needs_leaves_a_tool_the_user_installs_to_them(host, capsys):
 
 
 _PLINK2_CHECK = (
-    "score", "pgs", "--build", "GRCh38", "--pgs-id", "PGS000001",
+    "health", "pgs", "--build", "GRCh38", "--pgs-id", "PGS000001",
     "--plink2-check", "--input", "x.vcf.gz",
 )  # fmt: skip
 
 
 @pytest.mark.skipif(sys.platform == "win32", reason="Windows downloads plink2")
 def test_plink2_installs_from_its_own_environment(host, fake_pixi, capsys):
-    """score pgs --plink2-check offers plink2's Pixi environment (Linux, macOS)."""
+    """health pgs --plink2-check offers plink2's Pixi environment (Linux, macOS)."""
     fake_pixi.env("plink2", locked=("plink2",), installed=False)
 
     row = _row(_json(capsys, "deps", "list")[1], "plink2")
@@ -362,7 +362,7 @@ def test_needs_matches_a_caller_whatever_its_case(host, fake_pixi, capsys):
     fake_pixi.env("expansionhunter", locked=("expansionhunter",), installed=False)
 
     missing = _needs(
-        capsys, "typing", "str", "--caller", "expansionhunter", "--input", "x.bam"
+        capsys, "health", "repeats", "--caller", "expansionhunter", "--input", "x.bam"
     )
 
     assert [item["name"] for item in missing] == ["ExpansionHunter"]
@@ -405,7 +405,7 @@ def test_needs_whatshap_when_no_phaser_is_installed(host, fake_pixi, capsys):
 def test_needs_pharmcats_own_environment(host, fake_pixi, capsys):
     fake_pixi.env("pharmcat", locked=("pandas",), installed=False)
 
-    missing = _needs(capsys, "vcf", "pharmcat", "--vcf-input", "x.vcf.gz")
+    missing = _needs(capsys, "health", "pgx", "--vcf-input", "x.vcf.gz")
 
     (item,) = [item for item in missing if item["name"] == "pharmcat_python"]
     assert item["installArguments"] == ["deps", "install", "pharmcat_python"]

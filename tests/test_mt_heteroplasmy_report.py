@@ -22,7 +22,7 @@ from wgsextract_cli.core import personal_report as pr
 from wgsextract_cli.core.ref_library.mitochondrial import pinned_sequences
 
 RCRS = pinned_sequences()[0]
-MT = "lineage mt-haplogroup"
+MT = "lineage mt"
 
 
 def _reads(pos: int, n: int, alt: str | None = None, *, both: bool = True) -> list[str]:
@@ -77,10 +77,8 @@ def test_1175_report_keeps_mutserve_levels_at_reviewed_variants(
 
         monkeypatch.setattr(Path, "open", without_raw_table)
 
-    result = api.lineage.mt_haplogroup(
-        api.MtHaplogroupParams(
-            input=Path(bam), ref=ref, outdir=folder, contamination=True
-        )
+    result = api.lineage.mt(
+        api.LineageMtParams(input=Path(bam), ref=ref, outdir=folder, contamination=True)
     )
     kept = {o.role: Path(o.path).name for o in result.outputs}
     if raw_state != "normal":
@@ -188,7 +186,7 @@ def _mutserve_run(
     contamination: str = "NO",
     keep_raw: bool = True,
 ) -> None:
-    """A `lineage mt-haplogroup --contamination` run's manifest and files."""
+    """A `lineage mt --contamination` run's manifest and files."""
     (folder / "manifests").mkdir(parents=True, exist_ok=True)
     cram = folder / "kit.cram"
     cram.write_text("x", encoding="utf-8")

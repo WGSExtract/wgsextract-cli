@@ -307,7 +307,7 @@ def test_2066_guided_lineage_requires_complete_single_sample_bam(
     report.write_text("Sample\tHaplogroup\nAlice\tH1\n", encoding="utf-8")
     job = _saved_library_result(
         tmp_path,
-        "lineage/mt-haplogroup",
+        "lineage/mt",
         source,
         FileRecord.describe(report, "haplogroup_report"),
         input=source.path,

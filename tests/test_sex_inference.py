@@ -21,7 +21,7 @@ from tests.test_sample_ploidy import _snp_bam
 from tests.yleaf_helpers import native_tables as native_tables
 from wgsextract_cli import api
 from wgsextract_cli.api.lineage import (
-    YHaplogroupParams,
+    LineageYParams,
     YPrivateParams,
     YStrParams,
     y_haplogroup,
@@ -170,7 +170,7 @@ def test_2105_dense_gvcf_blocks_do_not_hide_sex_chromosome_evidence(
     vcf = Path(bgzip_index(plain))
     assert detect_sex(vcf).value == expected
     if expected == "Female":
-        result = y_haplogroup(YHaplogroupParams(input=vcf), check=False)
+        result = y_haplogroup(LineageYParams(input=vcf), check=False)
         assert result.error and result.error.code == "no_y_chromosome"
 
 
@@ -206,7 +206,7 @@ def test_2102_raw_kit_sex_uses_nonpar_markers(
 def test_2102_y_haplogroup_refuses_a_female_bam_before_analysis(tmp_path: Path) -> None:
     bam = Path(distributed_alignment(tmp_path / "female.bam", x_depth=4, y_depth=0))
     out = tmp_path / "out"
-    result = y_haplogroup(YHaplogroupParams(input=bam, outdir=out), check=False)
+    result = y_haplogroup(LineageYParams(input=bam, outdir=out), check=False)
     assert result.exit_code == 1
     assert result.error is not None and result.error.code == "no_y_chromosome"
     assert "female, from chrX/chrY depth" in result.error.message
@@ -219,7 +219,7 @@ def test_2105_all_y_operations_check_low_pass_alignments(tmp_path: Path) -> None
     assert detect_sex(bam).value == "Unknown"
     out = tmp_path / "out"
     for result in (
-        y_haplogroup(YHaplogroupParams(input=bam, outdir=out), check=False),
+        y_haplogroup(LineageYParams(input=bam, outdir=out), check=False),
         y_private(YPrivateParams(input=bam, outdir=out), check=False),
         y_str(YStrParams(input=bam, outdir=out), check=False),
     ):
@@ -254,7 +254,7 @@ def test_2105_y_screen_reuses_version_seven_info_in_the_command_outdir(
     cache.write_text(json.dumps(record), encoding="utf-8")
     Path(f"{bam}.bai").unlink()
     assert detect_sex(bam).value == "Unknown"
-    result = y_haplogroup(YHaplogroupParams(input=bam, outdir=out), check=False)
+    result = y_haplogroup(LineageYParams(input=bam, outdir=out), check=False)
     assert result.error and result.error.code == "no_y_chromosome"
     assert not Path(f"{bam}.bai").exists()
 
@@ -306,7 +306,7 @@ def test_2105_reference_dependent_cram_is_screened_with_the_library_fasta(
         assert detect_sex(cram, ref=incomplete).value == "Unknown"
         diagnostic = y_lineage_diagnostic(cram, ref=library, force=False)
         assert diagnostic and diagnostic.blocked
-        result = y_haplogroup(YHaplogroupParams(input=cram, ref=library), check=False)
+        result = y_haplogroup(LineageYParams(input=cram, ref=library), check=False)
         assert (
             result.error and result.error.code == diagnostic.code == "no_y_chromosome"
         )
@@ -357,7 +357,7 @@ def test_2105_trio_y_gate_only_honors_the_files_own_declaration(
     assert not index.exists()
     saved_index.rename(index)
 
-    params = YHaplogroupParams(input=vcf, sample="DAD", no_ref_inference=True)
+    params = LineageYParams(input=vcf, sample="DAD", no_ref_inference=True)
     if file_declared:
         blocked = y_haplogroup(params, check=False)
         assert blocked.error and blocked.error.code == expected_code
@@ -386,7 +386,7 @@ def test_2102_y_haplogroup_unknown_warns_and_force_respects_explicit_opt_in(
         encoding="utf-8",
     )
     vcf = Path(bgzip_index(plain))
-    params = YHaplogroupParams(
+    params = LineageYParams(
         input=vcf, no_ref_inference=True, outdir=tmp_path / "unknown"
     )
     unknown = y_haplogroup(params)
@@ -586,7 +586,7 @@ def test_issue_856_multisample_detection_does_not_publish_last_sample_sex(
 ) -> None:
     a = distributed_alignment(tmp_path / "a.bam")
     b = distributed_alignment(tmp_path / "b.bam", x_depth=4, y_depth=0)
-    result = CommandResult(command="qc relate")
+    result = CommandResult(command="ancestry relate")
     with collecting(result):
         assert sample_sex(a) == "Male"
         assert sample_sex(b) == "Female"

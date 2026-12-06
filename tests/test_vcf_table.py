@@ -675,7 +675,7 @@ def test_732_non_probability_gp_never_becomes_a_probability(gp):
     assert _rows([record])[("800", "T")]["genotype_probability"] is None
 
 
-# What `vcf acmg` writes (issue 629): Number=A classes on a vep-rs VCF.
+# What `health acmg` writes (issue 629): Number=A classes on a vep-rs VCF.
 ACMG_HEADER = HEADER.replace(
     "##FORMAT=<ID=GT,",
     '##INFO=<ID=ACMG_CLASS,Number=A,Type=String,Description="Research only">\n'

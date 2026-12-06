@@ -500,7 +500,7 @@ def test_1288_cohort_api_bed_parquet_and_opt_in(cohort, tmp_path):
     ancestry.write_text(
         json.dumps(
             {
-                "command": "qc ancestry",
+                "command": "ancestry admixture",
                 "status": "ok",
                 "inputs": [
                     {"role": "input", "fingerprint": fingerprint(source)},
@@ -603,7 +603,7 @@ def test_1288_cohort_refuses_unverifiable_bindings(cohort, tmp_path, problem, ex
         path.write_text(
             json.dumps(
                 {
-                    "command": "qc ancestry",
+                    "command": "ancestry admixture",
                     "status": "ok",
                     "inputs": [
                         {
@@ -725,7 +725,7 @@ def test_1442_cohort_warns_only_for_assessed_relatedness(
     relate.write_text(
         json.dumps(
             {
-                "command": "qc relate",
+                "command": "ancestry relate",
                 "status": "ok",
                 "inputs": [
                     {"role": "input", "path": str(alias), "fingerprint": fingerprint(p)}

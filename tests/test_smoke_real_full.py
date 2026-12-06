@@ -515,7 +515,7 @@ def test_real_mt_lineage(real_dataset: RealDataset, tmp_path: Path) -> None:
     _run_ok(
         [
             "lineage",
-            "mt-haplogroup",
+            "mt",
             "--download",
             "--input",
             str(real_dataset.bam),
@@ -541,7 +541,7 @@ def test_real_y_lineage(real_dataset: RealDataset, tmp_path: Path) -> None:
     rc, stdout, stderr = run_cli(
         [
             "lineage",
-            "y-haplogroup",
+            "y",
             "--download",
             "--input",
             str(real_dataset.vcf),
@@ -632,8 +632,8 @@ def test_real_pharmcat(real_dataset: RealDataset, tmp_path: Path) -> None:
 
     _run_ok(
         [
-            "vcf",
-            "pharmcat",
+            "health",
+            "pgx",
             "--download",
             "--input",
             str(real_dataset.vcf),

@@ -107,7 +107,7 @@ def test_1711_sign_checks_implied_output_after_configured_outdir(tmp_path, monke
             "usage",
         ),
         (
-            "lineage/mt-haplogroup",
+            "lineage/mt",
             {"input": "{work}/a.bam", "haplogrep_path": "/bin/sh"},
             400,
             "usage",
@@ -171,7 +171,7 @@ def test_1711_sign_checks_implied_output_after_configured_outdir(tmp_path, monke
         # values the schema forbids.
         ("vcf/snp", {}, 400, "usage"),
         (
-            "lineage/y-haplogroup",
+            "lineage/y",
             {"input": "{work}/a.bam", "min_reads": None},
             400,
             "usage",

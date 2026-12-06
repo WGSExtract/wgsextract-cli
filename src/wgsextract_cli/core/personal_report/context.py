@@ -485,7 +485,13 @@ class _Context:
 
     def command_for(self, command: str, input_file: str | None, what: str) -> str:
         target = input_file or f"YOUR.{what}"
-        flag = "--vcf-input" if command.startswith("vcf ") and what != "cram" else "-i"
+        uses_vcf_flag = command.startswith("vcf ") or command in {
+            "health acmg",
+            "health pgx",
+            "health callability",
+            "health panel audit",
+        }
+        flag = "--vcf-input" if uses_vcf_flag and what != "cram" else "-i"
         return f"wgsextract {command} {flag} {_quote(target)}"
 
 

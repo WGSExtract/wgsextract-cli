@@ -91,7 +91,7 @@ def test_smn_typing_refuses_mixed_platforms_with_one_message(reads, tmp_path):
     # SMNCopyNumberCaller is short-read only: no option can pick a platform.
     with pytest.raises(UsageError, match="short-read") as error:
         run_wgsextract(
-            "typing", "smn", "--input", reads.mixed, "--ref", reads.ref,
+            "health", "smn", "--input", reads.mixed, "--ref", reads.ref,
             "--outdir", str(tmp_path),
         )  # fmt: skip
     assert "illumina, ont" in str(error.value)

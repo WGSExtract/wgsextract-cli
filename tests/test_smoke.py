@@ -72,14 +72,14 @@ COMMANDS: list[tuple[str, list[str]]] = [
     ),
     ("microarray", ["microarray", "--input", "{bam}", "--ref", "{ref}"]),
     (
-        "lineage mt-haplogroup",
-        ["lineage", "mt-haplogroup", "--input", "{vcf}", "--haplogrep-path", "x.jar"],
+        "lineage mt",
+        ["lineage", "mt", "--input", "{vcf}", "--haplogrep-path", "x.jar"],
     ),
     (
-        "lineage y-haplogroup",
+        "lineage y",
         [
             "lineage",
-            "y-haplogroup",
+            "y",
             "--input",
             "{bam}",
             "--pos-file",
@@ -108,10 +108,10 @@ COMMANDS: list[tuple[str, list[str]]] = [
     ("vep download", ["vep", "download", "--assembly", "GRCh38"]),
     ("sign create", ["sign", "create", "{bam}"]),
     ("sign verify", ["sign", "verify", "{dir}/SHA256SUMS"]),
-    ("typing cyp2d6", ["typing", "cyp2d6", "--input", "{bam}"]),
-    ("typing smn", ["typing", "smn", "--input", "{bam}"]),
-    ("typing hla", ["typing", "hla", "--input", "{bam}", "--hla-index", "x.fa"]),
-    ("typing str", ["typing", "str", "--input", "{bam}", "--sex", "male"]),
+    ("health cyp2d6", ["health", "cyp2d6", "--input", "{bam}"]),
+    ("health smn", ["health", "smn", "--input", "{bam}"]),
+    ("health hla", ["health", "hla", "--input", "{bam}", "--hla-index", "x.fa"]),
+    ("health repeats", ["health", "repeats", "--input", "{bam}", "--sex", "male"]),
 ]
 
 

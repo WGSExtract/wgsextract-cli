@@ -678,7 +678,7 @@ class TestLineageSmoke:
             pytest.skip("Native Yleaf reference tables are not cached")
         args = [
             "lineage",
-            "y-haplogroup",
+            "y",
             "--download",
             "--input",
             self.fake_vcf,

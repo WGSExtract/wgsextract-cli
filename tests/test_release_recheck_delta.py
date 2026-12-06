@@ -235,7 +235,7 @@ def test_1179_one_failed_run_in_a_shared_section_removes_none_of_its_findings(
     runs, tmp_path
 ):
     # The section stays "ok" while another of its runs succeeds in both reports.
-    cyrius = {"command": "typing cyp2d6", "status": "ok", "finished": None,
+    cyrius = {"command": "health cyp2d6", "status": "ok", "finished": None,
               "manifest": "cyp2d6.manifest.json", "latest_attempt": None}  # fmt: skip
     finding = {"section": "clinvar", "label": "CYP2D6 diplotype (Cyrius)",
                "value": "*1/*2", "detail": None, "gene": "CYP2D6", "note": None,

@@ -24,10 +24,10 @@ UNSUPPORTED = [
     (["vep", "run", "--engine", "ensembl"], "Ensembl VEP"),
     (["vep", "download", "--engine", "ensembl"], "Ensembl VEP"),
     (["vep", "verify", "--engine", "ensembl"], "Ensembl VEP"),
-    (["typing", "cyp2d6"], "Cyrius"),
-    (["typing", "hla"], "T1K"),
-    (["typing", "smn"], "SMNCopyNumberCaller"),
-    (["typing", "str"], "ExpansionHunter"),
+    (["health", "cyp2d6"], "Cyrius"),
+    (["health", "hla"], "T1K"),
+    (["health", "smn"], "SMNCopyNumberCaller"),
+    (["health", "repeats"], "ExpansionHunter"),
     (["qc", "contamination"], "VerifyBamID2"),
     (["align", "--aligner", "pbmm2"], "pbmm2"),
     (["realign", "--aligner", "pbmm2"], "pbmm2"),
@@ -145,4 +145,4 @@ def test_windows_restrictions_do_not_change_unix_dispatch(
 def test_issue_629_acmg_packaging_removes_windows_refusal(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    _passes_platform_check(["vcf", "acmg", "--research-acmg"], "win32", monkeypatch)
+    _passes_platform_check(["health", "acmg", "--research-acmg"], "win32", monkeypatch)

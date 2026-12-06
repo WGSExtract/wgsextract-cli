@@ -64,7 +64,7 @@ def test_2102_library_preserves_conflicting_evidence_and_honors_declaration(
             "POST",
             "/estimate",
             {
-                "op": "lineage/y-haplogroup",
+                "op": "lineage/y",
                 "params": {
                     "input": str(path),
                     "outdir": str(work / "result"),
@@ -133,7 +133,7 @@ def test_2102_nested_file_keeps_inherited_y_eligibility_without_index(
         "POST",
         "/estimate",
         {
-            "op": "lineage/y-haplogroup",
+            "op": "lineage/y",
             "params": {"input": str(reads), "outdir": str(work / "result")},
         },
     )

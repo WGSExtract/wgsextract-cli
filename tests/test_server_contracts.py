@@ -115,19 +115,19 @@ def test_2009_job_command_uses_worker_arguments_and_survives_restart(
     ("op", "kind", "message", "reason"),
     [
         (
-            "qc/relate",
+            "ancestry/relate",
             "missing_dependency",
             "Missing required optional tool(s): somalier. Run: /fixture/pixi install",
             "missing_tool",
         ),
         (
-            "lineage/y-haplogroup",
+            "lineage/y",
             "failure",
             "Yleaf could not predict: no Y-chromosome markers matched.",
             "no_y_markers",
         ),
         (
-            "score/pgs",
+            "health/pgs",
             "failure",
             "The worker exited (-15) without a result.",
             "interrupted",
@@ -230,7 +230,7 @@ def test_1992_guided_lineage_returns_the_y_haplogroup_in_the_job(
     with _serve(tmp_path, [tmp_path]) as client:
         status, queued = client.request(
             "POST",
-            "/ops/lineage/y-haplogroup",
+            "/ops/lineage/y",
             {
                 "input": bgzip_index(vcf),
                 "outdir": str(tmp_path / "output"),
@@ -466,7 +466,7 @@ def test_2062_served_schema_preserves_directory_inputs(tmp_path: Path) -> None:
     with _serve(tmp_path, [tmp_path]) as client:
         for op, field, kind in (
             ("analyze/batch-gen", "directory", "directory"),
-            ("vcf/callability", "ref", "directory"),
+            ("health/callability", "ref", "directory"),
             ("align", "r1", "file"),
         ):
             status, payload = client.request("GET", f"/ops/{op}")
@@ -578,7 +578,7 @@ def test_1998_stat_estimate_checks_inputs_without_preparing_output_or_job(
     [
         "info/coverage-sample",
         "vcf/snp",
-        "lineage/y-haplogroup",
+        "lineage/y",
         "example-genome/download",
         "microarray",
     ],
@@ -611,7 +611,7 @@ def test_1998_estimate_and_job_admission_use_the_same_params(
     reload_settings()
     params: dict[str, Any] = {"input": str(bam), "network": "full"}
     destination_field, destination = "outdir", out
-    if op == "lineage/y-haplogroup":
+    if op == "lineage/y":
         assets = make_data(allowed / "lineage")
         params.update(
             tree_file=str(assets / "tree.json"),
@@ -825,9 +825,7 @@ def test_929_job_projections_preserve_omission_and_extension_data(full: bool) ->
 
 
 def test_2102_compact_y_job_keeps_force_without_other_job_parameters() -> None:
-    job = Job(
-        "example", "lineage/y-haplogroup", "job", {"input": "sample.bam", "force": True}
-    )
+    job = Job("example", "lineage/y", "job", {"input": "sample.bam", "force": True})
     for saved in (job, job.snapshot()):
         compact = saved.view()
         validate(compact, "Job")

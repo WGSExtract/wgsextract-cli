@@ -106,7 +106,7 @@ def test_1464_replay_uses_only_comparable_full_main_passes(
     [
         ("src/wgsextract_cli/core/writer.py", {"tests/test_text_newlines.py"}),
         (
-            "src/wgsextract_cli/commands/vcf/pharmcat.py",
+            "src/wgsextract_cli/commands/health/pgx.py",
             {"tests/test_command_needs.py"},
         ),
         (
