@@ -1,6 +1,7 @@
 <script lang="ts">
   import type { Snippet } from "svelte";
-  import { Folder } from "@lucide/svelte";
+  import { Database, Folder } from "@lucide/svelte";
+  import WgseIcon from "../icons/WgseIcon.svelte";
   import type { Inventory } from "./api.ts";
   import type { ReferenceSection } from "./routes.ts";
   import { referenceText as t } from "./strings.ts";
@@ -48,7 +49,10 @@
 
 <div class="heading">
   <div>
-    <h1>{title}</h1>
+    <h1 class:heading-title={section === "genomes" || section === "data"}>
+      {#if section === "genomes"}<WgseIcon name="reference-genome" size={20} aria-hidden="true" />
+      {:else if section === "data"}<Database size={20} aria-hidden="true" />{/if}{title}
+    </h1>
     <p>{intro}</p>
     {#if !demo}<p class="utility-caption">{t.offline}</p>{/if}
   </div>
@@ -100,6 +104,14 @@
 {/if}
 
 <style>
+  .heading-title {
+    display: inline-flex;
+    align-items: center;
+    gap: 10px;
+  }
+  .heading-title :global(svg) {
+    flex: none;
+  }
   .ref-actions {
     display: flex;
     flex-wrap: wrap;

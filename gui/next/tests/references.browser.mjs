@@ -765,6 +765,28 @@ test(
       await nav.getByRole("link", { name: "Reference genomes", exact: true }).getAttribute("aria-current"),
       "page"
     );
+    assert.equal(
+      await nav
+        .getByRole("link", { name: "Reference genomes", exact: true })
+        .locator('svg[data-wgse-icon="reference-genome"][aria-hidden="true"]')
+        .count(),
+      1
+    );
+    assert.equal(
+      await page
+        .getByRole("heading", { name: "Reference genomes", exact: true })
+        .locator('svg[data-wgse-icon="reference-genome"][aria-hidden="true"]')
+        .count(),
+      1
+    );
+    assert.equal(
+      await nav
+        .getByRole("link", { name: "Phone access", exact: true })
+        .locator('svg.lucide-smartphone[aria-hidden="true"]')
+        .count(),
+      1
+    );
+    assert.equal(await nav.locator("svg.lucide-server").count(), 0);
 
     const genomesTable = page.getByRole("table", { name: "Reference genomes" });
     const t2tRow = genomesTable.getByRole("row", { name: /T2T-CHM13 v2\.0/ });
@@ -780,6 +802,20 @@ test(
 
     await nav.getByRole("link", { name: "Reference data", exact: true }).click();
     await page.getByRole("heading", { name: "Reference data", exact: true }).waitFor();
+    assert.equal(
+      await nav
+        .getByRole("link", { name: "Reference data", exact: true })
+        .locator('svg.lucide-database[aria-hidden="true"]')
+        .count(),
+      1
+    );
+    assert.equal(
+      await page
+        .getByRole("heading", { name: "Reference data", exact: true })
+        .locator('svg.lucide-database[aria-hidden="true"]')
+        .count(),
+      1
+    );
     assert.equal(new URL(page.url()).pathname, "/next/references/data");
     assert.equal(
       await nav.getByRole("link", { name: "Reference data", exact: true }).getAttribute("aria-current"),

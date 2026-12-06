@@ -4124,3 +4124,203 @@ test(
       .waitFor();
   }
 );
+
+test(
+  "#2192: sidebar, Library rows, person tasks, and Phone access render finalized icons",
+  { timeout: 60_000 },
+  async (t) => {
+    const url = await startPreview(t);
+    const page = await (await openBrowser(t)).newPage({ viewport: { width: 1280, height: 900 } });
+    await page.addInitScript(() => {
+      globalThis.__GFC_API_TOKEN__ = "test-shell";
+    });
+    const adaId = "1".repeat(32);
+    const vcfPersonId = "2".repeat(32);
+    await page.route("**/v1/library?include_unlisted=1", (route) =>
+      route.fulfill({
+        json: {
+          version: "icons",
+          people: [
+            {
+              id: adaId,
+              name: "Ada Lovelace",
+              sex_evidence: { value: "Female", method: "declared", declared: true, confidence: "high" },
+              files: [
+                {
+                  id: "a".repeat(64),
+                  name: "ada.cram",
+                  location: "/fixture/ada.cram",
+                  kind: "CRAM",
+                  size_bytes: 1_000_000_000,
+                  status: "ready",
+                  build: "GRCh38",
+                  sex_evidence: { value: "Female", method: "declared", declared: true, confidence: "high" },
+                },
+                {
+                  id: "b".repeat(64),
+                  name: "ada.vcf.gz",
+                  location: "/fixture/ada.vcf.gz",
+                  kind: "VCF",
+                  size_bytes: 100_000_000,
+                  status: "ready",
+                  build: "GRCh38",
+                },
+                {
+                  id: "c".repeat(64),
+                  name: "ada-kit.txt",
+                  location: "/fixture/ada-kit.txt",
+                  kind: "RAW",
+                  size_bytes: 15_000_000,
+                  status: "ready",
+                  build: "GRCh37",
+                },
+                {
+                  id: "d".repeat(64),
+                  name: "ada_R1.fastq.gz",
+                  location: "/fixture/ada_R1.fastq.gz",
+                  kind: "FASTQ",
+                  size_bytes: 500_000_000,
+                  status: "ready",
+                },
+              ],
+            },
+            {
+              id: vcfPersonId,
+              name: "Charles Babbage",
+              files: [
+                {
+                  id: "e".repeat(64),
+                  name: "charles.vcf.gz",
+                  location: "/fixture/charles.vcf.gz",
+                  kind: "VCF",
+                  size_bytes: 90_000_000,
+                  status: "ready",
+                  build: "GRCh38",
+                },
+              ],
+            },
+          ],
+          unassigned: [
+            {
+              id: "f".repeat(64),
+              name: "incoming.bam",
+              location: "/fixture/incoming.bam",
+              kind: "BAM",
+              size_bytes: 800_000_000,
+              status: "ready",
+              selection: { root: "/fixture", path: "/fixture/incoming.bam", file_version: "1" },
+            },
+          ],
+        },
+      })
+    );
+    await page.route("**/api/next/jobs?detail=1*", (route) => route.fulfill({ json: { jobs: [] } }));
+    await page.route("**/api/next/settings", (route) =>
+      route.fulfill({ json: { remote: false, network: { consent: "deferred" }, values: {} } })
+    );
+    await page.route("**/v1/results**", (route) => route.fulfill({ json: { results: [] } }));
+
+    await page.goto(`${url}/next/`, { waitUntil: "domcontentloaded" });
+    const nav = page.getByRole("navigation", { name: "WGS Extract", exact: true });
+    await nav.waitFor();
+
+    // Sidebar icons: WGSE reference-genome, Lucide Database, Lucide Smartphone (never Server), Lucide Jobs/Tools.
+    assert.equal(
+      await nav
+        .getByRole("link", { name: "Reference genomes", exact: true })
+        .locator('svg[data-wgse-icon="reference-genome"][aria-hidden="true"]')
+        .count(),
+      1
+    );
+    assert.equal(
+      await nav
+        .getByRole("link", { name: "Reference data", exact: true })
+        .locator('svg.lucide-database[aria-hidden="true"]')
+        .count(),
+      1
+    );
+    assert.equal(
+      await nav
+        .getByRole("link", { name: "Phone access", exact: true })
+        .locator('svg.lucide-smartphone[aria-hidden="true"]')
+        .count(),
+      1
+    );
+    assert.equal(await nav.locator("svg.lucide-server").count(), 0);
+
+    // Person avatars stay initials rather than person-genome icons.
+    assert.equal(await nav.locator(".avatar svg").count(), 0);
+
+    // Library All files rows and unassigned "Choose person" action.
+    await page.getByText("All files", { exact: true }).click();
+    const fileRow = (name) =>
+      page.locator(".file-row").filter({ has: page.locator("bdi.filename", { hasText: name }) });
+    await fileRow("ada.cram").locator('svg[data-wgse-icon="genome"][aria-hidden="true"]').waitFor();
+    await fileRow("ada.vcf.gz").locator('svg[data-wgse-icon="vcf"][aria-hidden="true"]').waitFor();
+    await fileRow("ada-kit.txt").locator('svg[data-wgse-icon="microarray"][aria-hidden="true"]').waitFor();
+    assert.equal(await fileRow("ada_R1.fastq.gz").locator("svg[data-wgse-icon]").count(), 0);
+
+    const unassigned = page.getByRole("region", { name: "Not assigned", exact: true });
+    await unassigned
+      .getByRole("link", { name: "Choose a person", exact: true })
+      .locator('svg[data-wgse-icon="person-genome"][aria-hidden="true"]')
+      .waitFor();
+    assert.equal(await page.locator("svg.lucide-user").count(), 0);
+
+    // Person page task list (alignment + female sex -> microarray, vcf, coverage, reference-genome, ancestry, y-chromosome, mtdna).
+    await page.goto(`${url}/next/people/${slugFor(adaId)}`, { waitUntil: "domcontentloaded" });
+    const tasks = page.locator(".person-options");
+    await tasks.waitFor();
+    for (const icon of ["microarray", "vcf", "coverage", "reference-genome", "ancestry", "y-chromosome", "mtdna"]) {
+      assert.ok(
+        (await tasks.locator(`svg[data-wgse-icon="${icon}"][aria-hidden="true"]`).count()) >= 1,
+        `Person tasks should render ${icon}`
+      );
+    }
+    assert.equal(
+      await fileRow("ada.cram").locator('button svg[data-wgse-icon="coverage"][aria-hidden="true"]').count(),
+      1
+    );
+
+    // VCF-only person renders relatives icon for "Compare with family".
+    await page.goto(`${url}/next/people/${slugFor(vcfPersonId)}`, { waitUntil: "domcontentloaded" });
+    await page.locator('.person-options svg[data-wgse-icon="relatives"][aria-hidden="true"]').waitFor();
+
+    // Verify icons stay consistent in dark theme too (currentColor, SVG namespace, non-zero size).
+    await page.evaluate(() => {
+      document.documentElement.dataset.theme = "dark";
+    });
+    const darkCheck = await page.evaluate(() => {
+      const icons = [...document.querySelectorAll("svg[data-wgse-icon]")];
+      return icons.map((svg) => {
+        const box = svg.getBoundingClientRect();
+        return {
+          name: svg.getAttribute("data-wgse-icon"),
+          hidden: svg.getAttribute("aria-hidden"),
+          stroke: svg.getAttribute("stroke"),
+          size: Number(svg.getAttribute("width")),
+          primitives: svg.querySelectorAll("path, rect, circle, ellipse").length,
+          visible: box.width >= 16 && box.height >= 16,
+        };
+      });
+    });
+    assert.ok(darkCheck.length > 0);
+    for (const item of darkCheck) {
+      assert.equal(item.hidden, "true", `${item.name} must be aria-hidden`);
+      assert.equal(item.stroke, "currentColor", `${item.name} must use currentColor`);
+      assert.ok(item.size >= 16 && item.size <= 20, `${item.name} size ${item.size} outside 16–20px`);
+      assert.ok(item.primitives > 0, `${item.name} missing SVG primitives`);
+      assert.equal(item.visible, true, `${item.name} rendered box too small`);
+    }
+
+    // Phone access page header and notice card both use Lucide Smartphone.
+    await page.goto(`${url}/next/phone`, { waitUntil: "domcontentloaded" });
+    await page
+      .getByRole("heading", { name: "Phone access", exact: true })
+      .locator('svg.lucide-smartphone[aria-hidden="true"]')
+      .waitFor();
+    await page.locator('aside.notice svg.lucide-smartphone[aria-hidden="true"]').waitFor();
+    assert.equal(await page.locator("svg.lucide-server").count(), 0);
+    await assertMainFits(page);
+  }
+);

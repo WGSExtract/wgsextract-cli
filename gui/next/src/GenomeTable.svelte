@@ -1,5 +1,6 @@
 <script lang="ts">
-  import { ChevronRight, User, Wrench } from "@lucide/svelte";
+  import { ChevronRight, Wrench } from "@lucide/svelte";
+  import WgseIcon from "./icons/WgseIcon.svelte";
   import Segmented from "./components/Segmented.svelte";
   import SortableHeader from "./components/SortableHeader.svelte";
   import Status from "./components/Status.svelte";
@@ -401,7 +402,7 @@
           </div>
           {#if unlist && firstAssignable}
             <a class="ui-button" data-size="small" href={assignHref(firstAssignable)}>
-              <User size={14} aria-hidden="true" />{text.choosePerson}
+              <WgseIcon name="person-genome" size={16} aria-hidden="true" />{text.choosePerson}
             </a>
           {:else if visibleUnassigned.some(fileIssue)}
             <button

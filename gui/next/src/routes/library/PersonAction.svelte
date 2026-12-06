@@ -1,5 +1,6 @@
 <script lang="ts">
-  import { ChevronRight, Plus, Table2, Wrench } from "@lucide/svelte";
+  import { ChevronRight, Plus, Wrench } from "@lucide/svelte";
+  import WgseIcon from "../../icons/WgseIcon.svelte";
   import { active, type Job } from "../../jobs/api.ts";
   import { jobHref } from "../../jobs/format.ts";
   import type { GenomeFile, Person } from "../../library.ts";
@@ -61,7 +62,7 @@
     </a>
   {:else if !work && showDna && person.files.some(canMakeDna)}
     <a class="ui-button" data-size="small" href={dnaTestHref(person)}>
-      <Table2 size={14} aria-hidden="true" />{text.makeDna}
+      <WgseIcon name="microarray" size={16} aria-hidden="true" />{text.makeDna}
     </a>
   {:else if canEdit && !person.files.length}
     <a class="ui-button" data-size="small" href={addHref(person)}><Plus size={14} aria-hidden="true" />{text.add}</a>

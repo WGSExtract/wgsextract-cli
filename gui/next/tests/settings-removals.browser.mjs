@@ -68,7 +68,7 @@ async function openSettings(t, options = {}) {
       },
     });
   });
-  await page.goto(`${url}/next/#settings`);
+  await page.goto(`${url}/next/settings`);
   return { page, saves };
 }
 

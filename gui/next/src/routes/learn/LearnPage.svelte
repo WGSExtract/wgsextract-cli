@@ -87,6 +87,7 @@
       }
     };
     let active = true;
+    let ready = false;
     void tick().then(() => {
       if (!active) return;
       if (position) {
@@ -97,14 +98,16 @@
       }
       // Native restoration may have been clamped by the outgoing page's height.
       if (lastTop !== undefined) viewport.scrollTop = lastTop;
+      ready = true;
       rememberScroll();
       viewport.addEventListener("scroll", rememberScroll, { passive: true });
-      window.addEventListener("popstate", rememberScroll);
+      window.addEventListener("popstate", rememberScroll, true);
     });
     return () => {
       active = false;
+      if (ready) scrollPositions.set(visit.id, viewport.scrollTop);
       viewport.removeEventListener("scroll", rememberScroll);
-      window.removeEventListener("popstate", rememberScroll);
+      window.removeEventListener("popstate", rememberScroll, true);
     };
   });
 

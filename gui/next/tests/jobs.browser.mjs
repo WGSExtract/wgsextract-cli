@@ -2011,7 +2011,7 @@ test(
     await page.route("**/api/next/jobs/*/outputs", (route) => route.fulfill({ json: { files: [] } }));
     await page.route("**/api/next/jobs/*/provenance", (route) => route.fulfill({ json: { version: "1.0" } }));
 
-    await page.goto(`${url}/next/#jobs`);
+    await page.goto(`${url}/next/jobs`);
     const attention = page.getByRole("region", { name: "Needs you" });
     await attention.waitFor();
     const unindexCard = attention.locator("article.job-card").filter({ hasText: "Could not remove index" });
@@ -2027,11 +2027,11 @@ test(
     assert.equal(await indexCard.getByRole("button", { name: "Run again offline", exact: true }).count(), 1);
 
     // JobResult also hides "Run again offline" for destructive jobs while keeping it for non-destructive jobs.
-    await page.goto(`${url}/next/#jobs/done-unset`);
+    await page.goto(`${url}/next/jobs/done-unset`);
     await page.getByRole("link", { name: "Set up a new run" }).waitFor();
     assert.equal(await page.getByRole("button", { name: "Run again offline", exact: true }).count(), 0);
 
-    await page.goto(`${url}/next/#jobs/failed-index`);
+    await page.goto(`${url}/next/jobs/failed-index`);
     await page.getByRole("button", { name: "Run again offline", exact: true }).waitFor();
   }
 );

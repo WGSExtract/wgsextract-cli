@@ -2,7 +2,22 @@
   import { message } from "../locale.ts";
   import { onMount, tick } from "svelte";
   import { MediaQuery } from "svelte/reactivity";
-  import { ChevronDown, Search } from "@lucide/svelte";
+  import {
+    ArrowRightLeft,
+    ArrowUpDown,
+    ChevronDown,
+    File,
+    Folder,
+    HeartPulse,
+    ListChecks,
+    Pill,
+    Search,
+    ShieldCheck,
+    Table2,
+    Wrench,
+  } from "@lucide/svelte";
+  import WgseIcon from "../icons/WgseIcon.svelte";
+  import { toolGroupIcon, toolIcon } from "../icons/wgse-icons.ts";
   import ToolForm from "./ToolForm.svelte";
   import JobReceipt from "./JobReceipt.svelte";
   import { readOperations, type Operation } from "./api.ts";
@@ -161,6 +176,29 @@
     });
   }
 
+  const lucideGroupIcons: Record<string, typeof File> = {
+    Files: Folder,
+    Reports: ListChecks,
+  };
+  const lucideToolIcons: Record<string, typeof File> = {
+    "convert-format": ArrowRightLeft,
+    "sort-index": ArrowUpDown,
+    "repair-ftdna": Wrench,
+    "sign-verify": ShieldCheck,
+    contamination: ShieldCheck,
+    clinvar: HeartPulse,
+    pharmacogenomics: Pill,
+    pharmgkb: Pill,
+    "variant-table": Table2,
+    multiqc: ListChecks,
+    "batch-file": ListChecks,
+    "panel-audit": ListChecks,
+  };
+
+  function lucideIconForTool(slug: string) {
+    return lucideToolIcons[slug] ?? File;
+  }
+
   $effect(() => {
     const current = tool?.slug;
     if (!current) return;
@@ -177,6 +215,14 @@
     });
   });
 </script>
+
+{#snippet catalogIcon(wgse: ReturnType<typeof toolIcon>, Fallback: typeof File, size = 16)}
+  {#if wgse}
+    <WgseIcon name={wgse} {size} aria-hidden="true" />
+  {:else}
+    <Fallback {size} aria-hidden="true" />
+  {/if}
+{/snippet}
 
 <header class="heading">
   <div>
@@ -218,7 +264,10 @@
         {#each groupOrder as group (group)}
           {@const links = linksInGroup(group, filtered)}
           {#if links.length}
-            <h2 class:current={tool?.group === group}>{toolGroup(group)}</h2>
+            <h2 class:current={tool?.group === group}>
+              {@render catalogIcon(toolGroupIcon(group), lucideGroupIcons[group] ?? Folder)}
+              <span>{toolGroup(group)}</span>
+            </h2>
             <ul>
               {#each links as item (item.slug)}
                 <li>
@@ -230,7 +279,8 @@
                       search = "";
                     }}
                   >
-                    {item.label}
+                    {@render catalogIcon(toolIcon(item.slug), lucideIconForTool(item.slug))}
+                    <span>{item.label}</span>
                   </a>
                 </li>
               {/each}
@@ -245,7 +295,10 @@
   </nav>
   <article>
     {#if tool}
-      <h2>{tool.label}</h2>
+      <h2 class="tool-heading">
+        {@render catalogIcon(toolIcon(tool.slug), lucideIconForTool(tool.slug), 20)}
+        <span>{tool.label}</span>
+      </h2>
       {#if linkAmbiguous}
         <p role="alert">{text.linkAmbiguous}</p>
         <a class="back" href={`/next/tools/${tool.slug}`}>
@@ -384,9 +437,15 @@
     background: transparent;
   }
   nav h2 {
+    display: flex;
+    align-items: center;
+    gap: 6px;
     font-size: var(--fs-xs);
     color: var(--c-text-3);
     margin: var(--sp-3) 0 var(--sp-1);
+  }
+  nav h2 :global(svg) {
+    flex: none;
   }
   nav h2.current {
     color: var(--c-primary);
@@ -401,11 +460,19 @@
     align-self: start;
   }
   li a {
-    display: block;
+    display: flex;
+    align-items: center;
+    gap: 8px;
     padding: 5px 10px;
     border-radius: var(--v2-r);
     text-decoration: none;
     color: var(--c-text-2);
+  }
+  li a :global(svg) {
+    flex: none;
+  }
+  li a span {
+    min-width: 0;
   }
   li a:focus-visible {
     outline-offset: -2px;
@@ -425,6 +492,14 @@
     margin: 0 0 var(--section-heading-gap);
     font-size: var(--subheading-size);
     line-height: var(--heading-leading);
+  }
+  article h2.tool-heading {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+  }
+  article h2.tool-heading :global(svg) {
+    flex: none;
   }
   .operation {
     display: flex;
