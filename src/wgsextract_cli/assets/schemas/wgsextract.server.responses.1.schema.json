@@ -1398,6 +1398,20 @@
         "max_bytes"
       ]
     },
+    "JobHistoryRemoved": {
+      "type": "object",
+      "properties": {
+        "removed": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        }
+      },
+      "required": [
+        "removed"
+      ]
+    },
     "WorkingCopyView": {
       "type": "object",
       "properties": {

@@ -1,5 +1,7 @@
 """The SQLite summary index is derived from the durable job records."""
 
+from __future__ import annotations
+
 import json
 import logging
 import os
@@ -7,11 +9,12 @@ import re
 import sqlite3
 import stat
 import threading
+import time
 from collections.abc import Callable, Collection, Iterable, Mapping
 from contextlib import closing
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any, Literal, TypeVar
+from typing import TYPE_CHECKING, Any, Literal, TypeVar
 
 from wgsextract_cli.api._specs._server_bam import REMOVE
 from wgsextract_cli.core.settings_schema import (
@@ -23,6 +26,7 @@ from .coverage_results import Source, coverage_receipt, current_digest
 from .download_jobs import is_download
 from .guided_results import source_path
 from .job_record import (
+    FINISHED,
     Job,
     append_completion_notes,
     job_timestamp,
@@ -40,6 +44,9 @@ from .library_lineage import (
 )
 from .operations import RequestError
 from .transport import CoverageSummary, JobDetail, JobHistoryUsage, JobSummary
+
+if TYPE_CHECKING:
+    from .jobs import JobManager
 
 Listing = TypeVar("Listing", JobSummary, JobDetail)
 
@@ -61,6 +68,20 @@ _PRUNE_BATCH = 64
 _NEWEST = "finished DESC, record_mtime DESC, id DESC"
 _OLDEST = "finished, record_mtime, id"
 _JOB_ID = re.compile(r"[A-Za-z0-9-]+")
+MAX_JOB_ID_LENGTH = 128
+MAX_HISTORY_REMOVE_IDS = 10_000
+_REMOVE_BUSY_TIMEOUT_SECONDS = 10.0
+
+
+def validate_job_id(job_id: object) -> str:
+    if (
+        not isinstance(job_id, str)
+        or not job_id
+        or len(job_id) > MAX_JOB_ID_LENGTH
+        or not _JOB_ID.fullmatch(job_id)
+    ):
+        raise RequestError(400, "invalid_job_id", "Invalid job ID.")
+    return job_id
 
 
 @dataclass(frozen=True)
@@ -541,11 +562,74 @@ class JobHistory:
         os.replace(record, retired)
         try:
             with db:
-                db.execute("DELETE FROM jobs WHERE id = ?", (job_id,))
+                self._delete_index_rows(db, job_id)
         except sqlite3.Error:
             os.replace(retired, record)
             raise
         self._discard(retired)
+
+    @staticmethod
+    def _delete_index_rows(db: sqlite3.Connection, job_id: str) -> None:
+        db.execute("DELETE FROM jobs WHERE id = ?", (job_id,))
+        db.execute("DELETE FROM library_outputs WHERE job_id = ?", (job_id,))
+        db.execute("DELETE FROM guided_sources WHERE job_id = ?", (job_id,))
+        db.execute(
+            "DELETE FROM coverage_sources WHERE json_extract(coverage, '$.job_id') = ?",
+            (job_id,),
+        )
+
+    def finished_ids(self) -> list[str]:
+        with self._pending_lock:
+            pending = [
+                job_id
+                for job_id, job in self._pending.items()
+                if job.status in FINISHED
+            ]
+        with self._lock, closing(sqlite3.connect(self.path)) as db:
+            rows = db.execute(
+                "SELECT id FROM jobs WHERE status IN ('succeeded', 'failed', 'cancelled', 'interrupted')"
+            ).fetchall()
+        return list(dict.fromkeys([*(row[0] for row in rows), *pending]))
+
+    def remove(self, job_ids: Iterable[str]) -> list[str]:
+        """Remove durable history records and logs without touching output files."""
+        removed: list[str] = []
+        with (
+            self._lock,
+            self._rerun_lock,
+            closing(sqlite3.connect(self.path)) as db,
+        ):
+            for job_id in job_ids:
+                if not _JOB_ID.fullmatch(job_id):
+                    continue
+                row = db.execute(
+                    "SELECT status FROM jobs WHERE id = ?", (job_id,)
+                ).fetchone()
+                if row is not None and row[0] not in FINISHED:
+                    continue
+                record = self.directory / f"{job_id}.json"
+                has_record = _file_stat(record) is not None
+                with self._pending_lock:
+                    was_pending = self._pending.pop(job_id, None) is not None
+                if not (has_record or row is not None or was_pending):
+                    continue
+                retired = record.with_suffix(".json.retired")
+                if has_record:
+                    os.replace(record, retired)
+                try:
+                    with db:
+                        self._delete_index_rows(db, job_id)
+                except sqlite3.Error:
+                    if has_record:
+                        os.replace(retired, record)
+                    raise
+                if has_record:
+                    self._discard(retired)
+                (self.directory / f"{job_id}.log").unlink(missing_ok=True)
+                (self.directory / f"{job_id}.rerun").unlink(missing_ok=True)
+                self._rerun_origins.discard(job_id)
+                removed.append(job_id)
+        return removed
 
     def prune(self, release: Callable[[str, bool], bool]) -> bool:
         """Prune one bounded batch; return whether to schedule another."""
@@ -591,3 +675,128 @@ class JobHistory:
         with self._pending_lock:
             self._pending.pop(job.id, None)
         return True
+
+
+def _is_active(manager: JobManager, job_id: str) -> bool:
+    job = manager._jobs.get(job_id)
+    return (
+        job_id in manager._submitting
+        or job_id in manager._active
+        or job_id in manager._queue
+        or (job is not None and not job.done)
+    )
+
+
+def _is_busy(manager: JobManager, job_id: str) -> bool:
+    return (
+        job_id in manager._launchers
+        or job_id in manager._finishing
+        or job_id in manager._record_readers
+        or job_id in manager._saving
+    )
+
+
+def _wait_condition(
+    lock: threading.Condition,
+    predicate: Callable[[], bool],
+    deadline: float,
+) -> None:
+    while predicate():
+        remaining = deadline - time.monotonic()
+        if remaining <= 0:
+            raise RequestError(
+                409, "job_busy", "Job record is temporarily busy; try again."
+            )
+        lock.wait(remaining)
+
+
+def _prepare_removal_targets(
+    manager: JobManager,
+    job_ids: list[str] | None,
+    *,
+    all_finished: bool,
+    saved: list[str],
+    deadline: float,
+) -> list[str]:
+    if all_finished:
+        live = [job.id for job in manager._jobs.values() if job.done]
+        return [
+            job_id
+            for job_id in dict.fromkeys([*saved, *live])
+            if not _is_active(manager, job_id) and job_id not in manager._removing
+        ]
+    assert job_ids is not None
+    _wait_condition(
+        manager._lock,
+        lambda: any(job_id in manager._removing for job_id in job_ids),
+        deadline,
+    )
+    for job_id in job_ids:
+        if _is_active(manager, job_id):
+            raise RequestError(
+                409,
+                "job_active",
+                f"Active job {job_id} cannot be removed from history; cancel it first.",
+            )
+    return job_ids
+
+
+def remove_job_history(
+    manager: JobManager,
+    job_ids: Iterable[str] | None = None,
+    *,
+    all_finished: bool = False,
+    strict: bool = False,
+) -> list[str]:
+    """Remove finished job-history records from memory and disk, never outputs."""
+    saved = manager.history.finished_ids() if all_finished else []
+    validated: list[str] | None = None
+    if not all_finished:
+        if job_ids is None:
+            raise RequestError(400, "usage", "Expected job IDs to remove.")
+        validated = list(dict.fromkeys(validate_job_id(job_id) for job_id in job_ids))
+        if not validated or len(validated) > MAX_HISTORY_REMOVE_IDS:
+            raise RequestError(
+                400,
+                "usage",
+                f"Expected between 1 and {MAX_HISTORY_REMOVE_IDS} job IDs.",
+            )
+
+    reserved: list[str] = []
+    in_memory: set[str] = set()
+    deadline = time.monotonic() + _REMOVE_BUSY_TIMEOUT_SECONDS
+    try:
+        with manager._lock:
+            reserved = _prepare_removal_targets(
+                manager,
+                validated,
+                all_finished=all_finished,
+                saved=saved,
+                deadline=deadline,
+            )
+            if not reserved:
+                return []
+            manager._removing.update(reserved)
+            _wait_condition(
+                manager._lock,
+                lambda: any(_is_busy(manager, job_id) for job_id in reserved),
+                deadline,
+            )
+            for job_id in reserved:
+                if job_id in manager._jobs:
+                    in_memory.add(job_id)
+                    del manager._jobs[job_id]
+                manager._unsaved.pop(job_id, None)
+                manager._prune_blocked.discard(job_id)
+                if job_id in manager._finished:
+                    manager._finished.remove(job_id)
+        removed_all = set(manager.history.remove(reserved)) | in_memory
+        removed = [job_id for job_id in reserved if job_id in removed_all]
+        if strict and not removed:
+            raise RequestError(404, "unknown_job", f"No job {reserved[0]!r}.")
+        return removed
+    finally:
+        if reserved:
+            with manager._lock:
+                manager._removing.difference_update(reserved)
+                manager._lock.notify_all()
