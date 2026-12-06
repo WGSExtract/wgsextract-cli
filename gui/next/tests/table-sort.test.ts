@@ -13,7 +13,7 @@ import { buildDataRows, filterDataRows, sortDataRows } from "../src/references/d
 import { buildGenomeRows, filterGenomeRows, sortGenomeRows } from "../src/references/genome-rows.ts";
 import { sortPersonSummaries, summarizePerson } from "../src/routes/library/person-summary.ts";
 import type { Tool } from "../src/settings/api.ts";
-import { matchesToolFilter, sortTools } from "../src/settings/tool-inventory.ts";
+import { inventoryGroups, matchesToolFilter, sortedToolInstall, sortTools } from "../src/settings/tool-inventory.ts";
 
 test("#2200: matchesKeywordQuery matches every whitespace-separated term case-insensitively", () => {
   assert.equal(matchesKeywordQuery(["Ada Lovelace", "GRCh38", undefined], ""), true);
@@ -261,4 +261,29 @@ test("#2200: Tools sort naturally by name, status and version and filter by mult
     sortTools(tools, null, "en").map((t) => t.name),
     ["samtools", "bcftools", "sniffles", "plink2"]
   );
+});
+
+test("#2200: sortedToolInstall preserves the requested tool install target in shared environments", () => {
+  const samtools: Tool = { name: "samtools", group: "mandatory", status: "installed", version: "1.21" };
+  const pbsv: Tool = { name: "pbsv", group: "optional", status: "missing", environment: "pacbio", canInstall: true };
+  const sniffles: Tool = {
+    name: "sniffles",
+    group: "optional",
+    status: "missing",
+    environment: "pacbio",
+    canInstall: true,
+  };
+  const [group] = inventoryGroups([samtools, pbsv, sniffles]);
+  assert.equal(group.install, pbsv);
+
+  assert.equal(sortedToolInstall(sniffles, group, "sniffles"), sniffles);
+  assert.equal(sortedToolInstall(pbsv, group, "sniffles"), pbsv);
+  assert.equal(sortedToolInstall(sniffles, group, undefined), pbsv);
+  assert.equal(sortedToolInstall(samtools, undefined, "samtools"), undefined);
+
+  const installedSniffles: Tool = { ...sniffles, status: "installed", canInstall: false };
+  const [mixedGroup] = inventoryGroups([pbsv, installedSniffles]);
+  assert.equal(mixedGroup.install, pbsv);
+  assert.equal(sortedToolInstall(installedSniffles, mixedGroup, "sniffles"), undefined);
+  assert.equal(sortedToolInstall(pbsv, mixedGroup, "sniffles"), pbsv);
 });

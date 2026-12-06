@@ -14,6 +14,8 @@ export type ToolGroup = {
   remove?: Tool;
 };
 
+const validToolName = /^[\w.-]+$/;
+
 export function inventoryGroups(tools: Tool[]): ToolGroup[] {
   const groups = new Map<string, ToolGroup>();
   for (const tool of tools) {
@@ -23,13 +25,22 @@ export function inventoryGroups(tools: Tool[]): ToolGroup[] {
     const id = pixi ? `pixi:${pixi}` : `tool:${name}`;
     const group = groups.get(id) ?? { id, environment: pixi, tools: [] };
     group.tools.push(tool);
-    if (environment && /^[\w.-]+$/.test(name)) {
+    if (environment && validToolName.test(name)) {
       if (canInstall) group.install ??= tool;
       if (canUninstall) group.remove ??= tool;
     }
     groups.set(id, group);
   }
   return [...groups.values()];
+}
+
+export function sortedToolInstall(tool: Tool, group: ToolGroup | undefined, requested?: string): Tool | undefined {
+  if (!group) return undefined;
+  const shared = group.tools.length > 1 && Boolean(group.environment);
+  if (shared && tool.name === requested) {
+    return tool.canInstall && validToolName.test(tool.name) ? tool : undefined;
+  }
+  return group.install;
 }
 
 export function matchesToolFilter(tool: Tool, filter: ToolFilter, query: string): boolean {

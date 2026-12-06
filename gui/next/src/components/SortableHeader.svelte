@@ -1,5 +1,6 @@
 <script lang="ts" generics="K extends string">
   import { ArrowDown, ArrowUp, ArrowUpDown } from "@lucide/svelte";
+  import { MediaQuery } from "svelte/reactivity";
   import { message } from "../locale.ts";
   import { ariaSort, type TableSort } from "./table-sort.ts";
 
@@ -19,6 +20,7 @@
     disabled?: boolean;
   } = $props();
 
+  const compact = new MediaQuery("(max-width: 720px)");
   const direction = $derived(ariaSort(sort, column));
   const active = $derived(direction !== "none");
 </script>
@@ -29,6 +31,7 @@
     class="table-sort-button"
     class:active
     class:num={align === "end"}
+    tabindex={compact.current ? -1 : undefined}
     title={message("next.table.sortColumnTooltip", { column: label })}
     {disabled}
     onclick={() => onSort(column)}

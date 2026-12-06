@@ -3,7 +3,7 @@ import test from "node:test";
 import { assertMainFits, launchBrowser } from "./browser.mjs";
 import { startPreview } from "./preview.mjs";
 
-async function createPage(t, options = {}) {
+async function createPage(t, options = {}, network = { mode: "off", consent: "deferred", allowUpdateChecks: false }) {
   const url = await startPreview(t);
   const browser = await launchBrowser(t);
   const page = await browser.newPage({ viewport: { width: 1200, height: 860 }, ...options });
@@ -21,7 +21,7 @@ async function createPage(t, options = {}) {
         path: "/fixture/config.toml",
         target: "/fixture/config.toml",
         remote: false,
-        network: { mode: "off", consent: "deferred", allowUpdateChecks: false },
+        network,
         values: { output_directory: "", temp_directory: "", keep_awake: false },
       },
     })
@@ -328,6 +328,64 @@ test(
 );
 
 test(
+  "#2200: sorting a shared tool environment preserves the requested tool install action",
+  { timeout: 60_000 },
+  async (t) => {
+    const { page, url } = await createPage(t, {}, { mode: "full", consent: "accepted", allowUpdateChecks: false });
+    let installed = false;
+    await page.route("**/api/next/tools", (route) =>
+      route.fulfill({
+        json: {
+          status: "ok",
+          cliVersion: "1.2.3",
+          tools: [
+            { name: "samtools", group: "mandatory", status: "installed", version: "1.21" },
+            ...["pbsv", "sniffles"].map((name) => ({
+              name,
+              group: "optional",
+              status: installed ? "installed" : "missing",
+              environment: "pacbio",
+              canInstall: !installed,
+              canUninstall: installed,
+            })),
+          ],
+        },
+      })
+    );
+    const received = [];
+    await page.route("**/api/next/setup/tool/stream", (route) => {
+      const { tool, action } = route.request().postDataJSON();
+      received.push({ tool, action });
+      installed = action === "install";
+      return route.fulfill({
+        contentType: "application/x-ndjson",
+        body: `${JSON.stringify({ type: "complete", result: { exitCode: 0 } })}\n`,
+      });
+    });
+
+    await page.goto(`${url}/next/#tools/programs?tool=sniffles`);
+    const toolsTable = page.getByRole("table", { name: "Mandatory and optional tools" });
+    await toolsTable.waitFor();
+    const snifflesRow = toolsTable.getByRole("row", { name: /^sniffles/ });
+    await snifflesRow.getByText("Install sniffles", { exact: true }).waitFor();
+
+    await toolsTable
+      .getByRole("columnheader", { name: "Tool" })
+      .getByRole("button", { name: "Tool", exact: true })
+      .click();
+    assert.equal(await toolsTable.locator("tr.tool-group").count(), 0);
+
+    await snifflesRow.getByText("Install sniffles", { exact: true }).waitFor();
+    assert.equal(await snifflesRow.getByText("Install pbsv", { exact: true }).count(), 0);
+    await toolsTable.getByRole("row", { name: /^pbsv/ }).getByText("Install environment", { exact: true }).waitFor();
+
+    await snifflesRow.getByRole("button", { name: "Download and install" }).click();
+    await snifflesRow.getByRole("cell", { name: "Installed", exact: true }).waitFor();
+    assert.deepEqual(received, [{ tool: "sniffles", action: "install" }]);
+  }
+);
+
+test(
   "#2200: narrow viewports expose an accessible sort control without horizontal overflow",
   { timeout: 60_000 },
   async (t) => {
@@ -335,12 +393,22 @@ test(
     await page.route("**/v1/library?include_unlisted=1", (route) => route.fulfill({ json: libraryFixture() }));
     await page.route("**/api/next/references", (route) => route.fulfill({ json: referencesFixture() }));
 
+    const headerTabIndices = (table) =>
+      table
+        .locator("thead button.table-sort-button")
+        .evaluateAll((buttons) => buttons.map((button) => button.getAttribute("tabindex")));
+
     await page.goto(`${url}/next/#references/genomes`);
     const genomesTable = page.getByRole("table", { name: "Reference genomes" });
     await genomesTable.waitFor();
     const genomeNames = () =>
       genomesTable.locator('tbody tr th[scope="row"] .inventory-row-title > span:first-child').allTextContents();
     const defaultGenomes = await genomeNames();
+
+    assert.equal(await genomesTable.getByRole("columnheader", { name: "Size" }).count(), 1);
+    const genomeHeaderTabs = await headerTabIndices(genomesTable);
+    assert.ok(genomeHeaderTabs.length > 0);
+    assert.ok(genomeHeaderTabs.every((value) => value === "-1"));
 
     const sortSelect = page.getByRole("combobox", { name: "Sort", exact: true });
     await sortSelect.waitFor({ state: "visible" });
@@ -356,8 +424,26 @@ test(
     await assertMainFits(page);
 
     await page.goto(`${url}/next/#library`);
-    await page.getByRole("table", { name: "Library" }).waitFor();
+    const libraryTable = page.getByRole("table", { name: "Library" });
+    await libraryTable.waitFor();
+    assert.equal(await libraryTable.getByRole("columnheader", { name: "Coverage" }).count(), 1);
+    const libraryHeaderTabs = await headerTabIndices(libraryTable);
+    assert.ok(libraryHeaderTabs.length > 0);
+    assert.ok(libraryHeaderTabs.every((value) => value === "-1"));
     await page.getByRole("combobox", { name: "Sort", exact: true }).waitFor({ state: "visible" });
     await assertMainFits(page);
+
+    await page.setViewportSize({ width: 1200, height: 860 });
+    await page.waitForFunction(() =>
+      [...document.querySelectorAll("thead button.table-sort-button")].every(
+        (button) => button.getAttribute("tabindex") === null
+      )
+    );
+    await page.setViewportSize({ width: 720, height: 844 });
+    await page.waitForFunction(() =>
+      [...document.querySelectorAll("thead button.table-sort-button")].every(
+        (button) => button.getAttribute("tabindex") === "-1"
+      )
+    );
   }
 );

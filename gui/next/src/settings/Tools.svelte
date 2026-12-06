@@ -17,6 +17,7 @@
     downloadSource,
     inventoryGroups,
     matchesToolFilter,
+    sortedToolInstall,
     sortTools,
     type ToolFilter,
     type ToolGroup,
@@ -299,7 +300,7 @@
                   {@const group = groupByTool.get(tool.name)}
                   {@const shared = Boolean(group && group.tools.length > 1 && group.environment)}
                   {@const members = shared && group ? group.tools.map(({ name }) => name) : undefined}
-                  {@render row(tool, group?.install, group?.remove, false, members)}
+                  {@render row(tool, sortedToolInstall(tool, group, requested), group?.remove, false, members)}
                 {/each}
               </tbody>
             {:else}
