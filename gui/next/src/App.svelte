@@ -100,7 +100,6 @@
   let loadState: "loading" | "error" | "unavailable" | "ready" = $state("loading");
   let desktopSettings = $state<DesktopSettings>();
   const remote = $derived(desktopSettings?.remote === true);
-  setDesktopLocation({ remote: () => remote, installed, network: () => desktopSettings?.network });
   let desktopError = $state(false);
   useLanguage(installed, () => void loadDesktop());
   const updates = useUpdates(installed, () => desktopSettings?.network);
@@ -206,6 +205,7 @@
   const jobsRoute = $derived(route === "jobs" || jobId !== undefined || statesRoute);
   const jobsApi = createJobsApi(demo, desktopToken);
   const jobs = createJobsStore(jobsApi);
+  setDesktopLocation({ installed, settings: () => desktopSettings, patchSettings: patchDesktop, jobs });
   const batch = createBatchRun(
     () => jobs.jobs,
     () => {
@@ -895,20 +895,21 @@
           <a class="back" href="#library">{text.allPeople}</a>
         {:else}
           {#if selection}
-            {@const person = selection}
-            {@const work = rail.byPerson.get(person.id)}
+            {@const work = rail.byPerson.get(selection.id)}
             <PersonPage
-              {person}
+              person={selection}
               inventory={files}
               {jobs}
               work={work && { ...work, progress: jobs.progress(work) }}
               api={installed ? jobsApi : undefined}
               {review}
               unlist={canEdit ? unlist : undefined}
-              edit={canEdit ? () => openEditor({ kind: "person", person }) : undefined}
+              edit={canEdit ? () => openEditor({ kind: "person", person: selection }) : undefined}
+              refreshLibrary={canEdit ? () => void load(false) : undefined}
               {installed}
               {historyRevision}
               {quickFix}
+              libraryManage={canEdit && version ? { version, edited, reload: refreshLibrary } : undefined}
               openViewer={installed && !remote ? openViewer : undefined}
             />
           {:else}
@@ -938,6 +939,7 @@
                 })}
               unlist={canEdit ? unlist : undefined}
               restore={canEdit ? (file: GenomeFile) => openEditor({ kind: "file", file, listed: true }) : undefined}
+              createPerson={canEdit ? () => openEditor({ kind: "new_person" }) : undefined}
             />
           {/if}
           {#if editor}
@@ -949,17 +951,13 @@
     {#if fixes}<FixReview
         files={fixes}
         canEdit={installed && canEdit}
-        close={() => {
-          fixes = undefined;
-        }}
+        close={() => (fixes = undefined)}
         submitted={watchLibraryJob}
         unlist={canEdit ? unlist : undefined}
         owner={(id) => people.find((person) => person.files.some((file) => file.id === id))?.name}
         failure={repairFailure}
         reserved={batch.isReserved}
-        checked={() => {
-          void load(false);
-        }}
+        checked={() => void load(false)}
       />{/if}
     {#if batchReview.plan}<BatchSheet
         plan={batchReview.plan}

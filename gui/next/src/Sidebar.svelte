@@ -15,9 +15,10 @@
     Terminal,
     Wrench,
   } from "@lucide/svelte";
+  import Avatar from "./components/Avatar.svelte";
   import type { Job } from "./jobs/api.ts";
   import type { RailJob } from "./jobs/rail.ts";
-  import { initials, type Person } from "./library.ts";
+  import type { Person } from "./library.ts";
   import logo from "./logo.svg";
   import { formatNumber, message } from "./locale.ts";
   import { text } from "./strings.ts";
@@ -120,7 +121,7 @@
       aria-current={selection === person.id ? "page" : undefined}
       onclick={reopen}
     >
-      <span class="avatar" aria-hidden="true">{initials(person.name)}</span>
+      <Avatar {person} />
       <span class="rail-person">
         {person.name}{#if person.relationship}<small>
             {` ${person.relationship}`}

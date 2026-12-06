@@ -17,7 +17,7 @@ from __future__ import annotations
 import os
 import re
 from collections import Counter, defaultdict
-from collections.abc import Iterable, Iterator
+from collections.abc import Iterable, Iterator, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
@@ -291,7 +291,9 @@ def _common_folder(files: list[Found]) -> str:
     return str(Counter(_home(f.path) for f in lab).most_common(1)[0][0])
 
 
-def _existing(files: list[Found], sample_id: str, known: list[Entry], kind: str) -> str:
+def _existing(
+    files: list[Found], sample_id: str, known: Sequence[Entry], kind: str
+) -> str:
     catalogued = Counter(f.catalogued_in for f in files if f.catalogued_in)
     if catalogued:
         return catalogued.most_common(1)[0][0]
@@ -305,18 +307,13 @@ def _existing(files: list[Found], sample_id: str, known: list[Entry], kind: str)
     return ""
 
 
-def scan(
-    paths: list[Path], known: list[Entry], library: Path | None = None
-) -> dict[str, Any]:
-    """Proposed entries and Microarray Singlets for the files under ``paths``
-    (a file stands for its folder, and only its own entry is proposed)."""
-    library = library or library_root()
-    catalogued = {path_key(f.path): e.id for e in known for f in e.files}
-    files = [
-        found
-        for path in dict.fromkeys(_walk(paths, library))
-        if (found := _found(path, library, catalogued))
-    ]
+def group_found(
+    files: list[Found],
+    known: Sequence[Entry] = (),
+    *,
+    focus: set[str] | None = None,
+) -> list[Proposal]:
+    """Group pre-discovered files into proposed genome and microarray entries."""
     raw = [f for f in files if f.role == "microarray" and f.origin == "lab"]
     sequencing = [
         f for f in files if not (f.role == "microarray" and f.origin == "lab")
@@ -335,7 +332,7 @@ def scan(
         else:
             clusters[test].append(len(sequencing))
             sequencing.append(f)
-    proposals = []
+    proposals: list[Proposal] = []
     for members in clusters.values():
         group = [sequencing[i] for i in members]
         sample_id = _sample_id(group)
@@ -363,13 +360,29 @@ def scan(
             )
         )
     _distinct_names(proposals)
-    focus = {path_key(p) for p in paths if p.is_file()}
     if focus:
         proposals = [
             p for p in proposals if focus & {path_key(f.path) for f in p.files}
         ]
     proposals.sort(key=lambda p: (p.kind != "genome", p.folder.lower(), p.name.lower()))
     _keys(proposals)
+    return proposals
+
+
+def scan(
+    paths: list[Path], known: list[Entry], library: Path | None = None
+) -> dict[str, Any]:
+    """Proposed entries and Microarray Singlets for the files under ``paths``
+    (a file stands for its folder, and only its own entry is proposed)."""
+    library = library or library_root()
+    catalogued = {path_key(f.path): e.id for e in known for f in e.files}
+    files = [
+        found
+        for path in dict.fromkeys(_walk(paths, library))
+        if (found := _found(path, library, catalogued))
+    ]
+    focus = {path_key(p) for p in paths if p.is_file()}
+    proposals = group_found(files, known, focus=focus or None)
     return {
         "schema": PLAN_SCHEMA,
         "scanned": [str(p) for p in paths],
@@ -443,7 +456,7 @@ def _testers(files: list[Found]) -> dict[str, list[Found]]:
     return testers
 
 
-def _singlet_named(name: str, known: list[Entry]) -> str:
+def _singlet_named(name: str, known: Sequence[Entry]) -> str:
     key = tester_name(name)[1] or name.casefold()
     for entry in known:
         if (

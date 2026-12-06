@@ -154,9 +154,7 @@ class Entry:
     def is_excluded(self, path: Path) -> bool:
         return path_key(path) in {path_key(self.folder / p) for p in self.excluded}
 
-    def save(self) -> None:
-        if self.config_online_only or is_cloud_offline_path(self.config_path):
-            raise UsageError(online_only_message(self.config_path))
+    def to_document(self) -> dict[str, Any]:
         entry: dict[str, Any] = {"name": self.name, "kind": self.kind}
         for key in ("sample_id", "first_tested", "created"):
             if getattr(self, key):
@@ -167,24 +165,38 @@ class Entry:
         document["entry"] = entry
         if self.files:
             document["files"] = [f.to_toml(self.folder) for f in self.files]
+        return document
+
+    def save(self) -> None:
+        if self.config_online_only or is_cloud_offline_path(self.config_path):
+            raise UsageError(online_only_message(self.config_path))
+        document = self.to_document()
         self.folder.mkdir(parents=True, exist_ok=True)
         write_genome_config(self.config_path, document)
         self.raw = document
 
 
-def load_entry(folder: Path, entry_id: str) -> Entry:
-    """The entry in ``folder``; a folder without a catalog yet (an older
-    --genome folder) is an entry named after the folder."""
-    config_path = folder / GENOME_CONFIG_NAME
-    config_online_only = is_cloud_offline_path(config_path)
-    raw = {} if config_online_only else read_genome_config(config_path)
+def entry_from_raw(
+    folder: Path,
+    entry_id: str,
+    raw: dict[str, Any],
+    *,
+    config_online_only: bool = False,
+) -> Entry:
+    """Build an ``Entry`` from an already-parsed ``genome-config.toml`` mapping."""
     found = raw.get("entry")
     table: dict[str, Any] = found if isinstance(found, dict) else {}
-    files = [
-        parsed
-        for item in raw.get("files", [])
-        if isinstance(item, dict) and (parsed := CatalogFile.from_toml(item, folder))
-    ]
+    raw_files = raw.get("files")
+    files = (
+        [
+            parsed
+            for item in raw_files
+            if isinstance(item, dict)
+            and (parsed := CatalogFile.from_toml(item, folder))
+        ]
+        if isinstance(raw_files, list)
+        else []
+    )
     kind = table.get("kind")
     excluded = table.get("excluded", [])
     return Entry(
@@ -200,6 +212,15 @@ def load_entry(folder: Path, entry_id: str) -> Entry:
         raw=raw,
         config_online_only=config_online_only,
     )
+
+
+def load_entry(folder: Path, entry_id: str) -> Entry:
+    """The entry in ``folder``; a folder without a catalog yet (an older
+    --genome folder) is an entry named after the folder."""
+    config_path = folder / GENOME_CONFIG_NAME
+    config_online_only = is_cloud_offline_path(config_path)
+    raw = {} if config_online_only else read_genome_config(config_path)
+    return entry_from_raw(folder, entry_id, raw, config_online_only=config_online_only)
 
 
 def _default_kind(entry_id: str) -> Kind:

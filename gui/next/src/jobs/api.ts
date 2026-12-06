@@ -197,7 +197,11 @@ export function onlineOnlyName(message: string | undefined, fallback: string) {
 export function jobMayHaveStarted(error: unknown) {
   if (!(error instanceof JobRequestError)) return true;
   if (error.code === "job_id_in_use") return true;
-  if (error.status === 503 && ["job_server_unavailable", "busy", "stopping"].includes(error.code ?? "")) return false;
+  if (
+    error.status === 503 &&
+    ["job_server_unavailable", "job_server_restarting", "busy", "stopping"].includes(error.code ?? "")
+  )
+    return false;
   return error.status >= 500 && !["job_rerun_unsupported", "job_rerun_unavailable"].includes(error.code ?? "");
 }
 

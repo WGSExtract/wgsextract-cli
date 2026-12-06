@@ -1,5 +1,6 @@
 import { desktopFetch, desktopJson, desktopProblem } from "./desktop-api.ts";
 import type { GenomeFile, Person } from "./library.ts";
+import type { ScanResult } from "./routes/library/scan-model.ts";
 
 export interface Location {
   root: string;
@@ -43,14 +44,17 @@ export interface LibrarySuggestion {
   incomplete: boolean;
 }
 
-export type LibraryAction = { kind: "person"; person: Person } | { kind: "file"; file: GenomeFile; listed: boolean };
+export type LibraryAction =
+  { kind: "person"; person: Person } | { kind: "new_person" } | { kind: "file"; file: GenomeFile; listed: boolean };
 
 export class LibraryError extends Error {
-  constructor(
-    readonly status: number,
-    readonly code?: string
-  ) {
+  readonly status: number;
+  readonly code?: string;
+
+  constructor(status: number, code?: string) {
     super(code ?? "library_request_failed");
+    this.status = status;
+    this.code = code;
   }
 }
 
@@ -73,6 +77,21 @@ export function browse(location: Location | undefined, signal: AbortSignal) {
 
 export type Registration = { person_id: string; file_id: string; version?: string };
 
+export type PersonCreated = { person_id: string; version: string };
+
+export function scanFolder({ root, path }: Location, signal: AbortSignal) {
+  return request<ScanResult>("/v1/library/scan", signal, { root, path });
+}
+
+export function createPerson(name: string, note: string, relationship: string, version: string, signal: AbortSignal) {
+  return request<PersonCreated>("/v1/library/people", signal, {
+    name,
+    ...(note ? { note } : {}),
+    ...(relationship ? { relationship } : {}),
+    version,
+  });
+}
+
 export function register(
   { root, path, file_version }: BrowseEntry,
   person: { person_id: string } | { name: string },
@@ -82,25 +101,80 @@ export function register(
   return request<Registration>("/v1/library/register", signal, { root, path, file_version, ...person, version });
 }
 
+export type FileOrigin = "lab" | "generated";
+
+export interface RemovableOutputFile {
+  id: string;
+  name: string;
+  path: string;
+  size_bytes: number;
+  indexes: string[];
+}
+
+export interface RemovableOutputsPreview {
+  version: string;
+  destructive_allowed: boolean;
+  files: RemovableOutputFile[];
+}
+
+export interface PersonRemoveOptions {
+  deleteOutputs: true;
+  deleteFileIds: string[];
+}
+
+export interface PersonRemoveResult {
+  version: string;
+  deleted?: string[];
+}
+
 export function savePerson(
   id: string,
   name: string,
   note: string,
   relationship: string,
   version: string,
-  signal: AbortSignal
+  signal: AbortSignal,
+  firstTested?: string
 ) {
   return request<{ version: string }>(`/v1/library/people/${encodeURIComponent(id)}`, signal, {
     name,
     note,
     relationship,
+    ...(firstTested !== undefined ? { first_tested: firstTested } : {}),
     version,
   });
 }
 
-export function removePerson(id: string, version: string, signal: AbortSignal) {
-  return request<{ version: string }>(`/v1/library/people/${encodeURIComponent(id)}/remove`, signal, {
+export function previewRemovableOutputs(id: string, signal: AbortSignal) {
+  return request<RemovableOutputsPreview>(`/v1/library/people/${encodeURIComponent(id)}/removable-outputs`, signal);
+}
+
+export function removePerson(id: string, version: string, signal: AbortSignal, options?: PersonRemoveOptions) {
+  return request<PersonRemoveResult>(`/v1/library/people/${encodeURIComponent(id)}/remove`, signal, {
     confirmed: true,
+    version,
+    ...(options ? { delete_outputs: true, delete_file_ids: options.deleteFileIds } : {}),
+  });
+}
+
+export function setPrimaryFile(
+  personId: string,
+  fileId: string,
+  version: string,
+  signal: AbortSignal,
+  mateFileId?: string
+) {
+  return request<{ version: string }>(`/v1/library/people/${encodeURIComponent(personId)}/primary`, signal, {
+    file_id: fileId,
+    ...(mateFileId ? { mate_file_id: mateFileId } : {}),
+    version,
+  });
+}
+
+export function setFilesOrigin(fileIds: string[], origin: FileOrigin, version: string, signal: AbortSignal) {
+  return request<{ version: string }>("/v1/library/files/origin", signal, {
+    file_ids: fileIds,
+    origin,
     version,
   });
 }
@@ -109,6 +183,15 @@ export function changeVisibility(id: string, listed: boolean, version: string, s
   return request<{ version: string }>(`/v1/library/files/${encodeURIComponent(id)}/visibility`, signal, {
     confirmed: true,
     listed,
+    version,
+  });
+}
+
+export function changeFilesVisibility(fileIds: string[], listed: boolean, version: string, signal: AbortSignal) {
+  return request<{ version: string }>("/v1/library/files/visibility", signal, {
+    confirmed: true,
+    listed,
+    file_ids: fileIds,
     version,
   });
 }

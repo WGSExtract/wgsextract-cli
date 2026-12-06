@@ -489,3 +489,50 @@ def test_y_only_and_mtdna_files_have_a_build(tmp_path):
     assert build(_fasta(tmp_path / "yoruba_mtdna.fa", 16571), "fasta") == "hg19"
     assert build(_fasta(tmp_path / "other.fa", 16000), "fasta") is None
     assert build(_fasta(tmp_path / "two.fa", 16569, records=2), "fasta") is None
+
+
+def test_set_primary_preserves_implicit_lab_origin_in_legacy_folder(
+    tmp_path: Path, library: Path
+) -> None:
+    """Setting a default on an uncatalogued file in a legacy folder keeps its lab origin."""
+    from wgsextract_cli.core.mygenomes.catalog import create_entry, load_entry
+    from wgsextract_cli.core.mygenomes.plan import set_primary
+
+    legacy_folder = library / "LegacyPerson"
+    legacy_folder.mkdir(parents=True)
+    lab_bam = _data(legacy_folder / "sample.bam", 200)
+    gen_vcf = _data(legacy_folder / "sample_VarQC.vcf.gz", 200)
+
+    legacy = load_entry(legacy_folder, "LegacyPerson")
+    assert legacy.created == ""
+    assert set_primary(legacy, lab_bam, library=library) == "alignment"
+    assert set_primary(legacy, gen_vcf, library=library) == "vcf"
+    lab_record = legacy.find(lab_bam)
+    gen_record = legacy.find(gen_vcf)
+    assert lab_record is not None and lab_record.origin == "lab"
+    assert gen_record is not None and gen_record.origin == "generated"
+
+    # A catalog-created entry still treats uncatalogued in-folder files as generated.
+    created = create_entry("CreatedPerson", "genome", library)
+    out_bam = _data(created.folder / "derived.bam", 200)
+    assert set_primary(created, out_bam, library=library) == "alignment"
+    out_record = created.find(out_bam)
+    assert out_record is not None and out_record.origin == "generated"
+
+
+def test_entry_from_raw_handles_malformed_shapes(tmp_path: Path) -> None:
+    """Malformed-but-valid TOML shapes (e.g. files = true) do not raise TypeError."""
+    from wgsextract_cli.core.mygenomes.catalog import entry_from_raw
+
+    folder = tmp_path / "Bad"
+    folder.mkdir()
+    parsed = entry_from_raw(folder, "Bad", {"files": True, "entry": True})
+    assert parsed.name == "Bad"
+    assert parsed.files == []
+    assert parsed.excluded == []
+
+    parsed_list = entry_from_raw(
+        folder, "Bad", {"files": [True, "bad"], "entry": {"excluded": True}}
+    )
+    assert parsed_list.files == []
+    assert parsed_list.excluded == []

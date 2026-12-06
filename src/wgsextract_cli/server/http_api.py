@@ -45,6 +45,7 @@ from .library_http import (
     MUTATION_PREFIX,
     library_paths,
 )
+from .library_photo import require_photo_upload_headers, upload_person_photo
 from .library_suggest_http import ComparisonSlot
 from .listener import (
     advertised_listener_url,
@@ -268,6 +269,8 @@ class Handler(LimitedHandler):
                 if method == self.command and pattern.fullmatch(path):
                     if route is Handler.rerun_job:
                         require_empty_body(self.headers)
+                    elif route is upload_person_photo:
+                        require_photo_upload_headers(self.headers)
                     elif method == "POST" and body_length(self.headers):
                         require_json(self.headers)
                     return super().handle_expect_100()

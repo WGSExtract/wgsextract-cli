@@ -32,6 +32,7 @@ from wgsextract_cli.core.mygenomes.files import (
 )
 from wgsextract_cli.core.mygenomes.outputs import RECORD_FOLDERS
 from wgsextract_cli.core.paths import is_cloud_offline, is_cloud_offline_path
+from wgsextract_cli.core.person_photo import detect_person_photo
 from wgsextract_cli.core.sample_workspace import WORKSPACE_FILE, SampleWorkspace
 
 _MAX_DEPTH = 3
@@ -190,6 +191,7 @@ def summary(entry: Entry, files: list[FileView] | None = None) -> dict[str, Any]
         p.stat().st_size for v in present for p in v.indexes
     )
     primary = entry.primary
+    photo = detect_person_photo(entry.folder, person_name=entry.name)
     return {
         "id": entry.id,
         "name": entry.name,
@@ -211,6 +213,15 @@ def summary(entry: Entry, files: list[FileView] | None = None) -> dict[str, Any]
             (str(v.file.path) for v in present if v.file.role == "microarray"), ""
         ),
         "outputs": sum(v.in_folder and v.file.origin == "generated" for v in present),
+        "photo": (
+            {
+                "path": photo.rel_path,
+                "mtime": photo.mtime_ms,
+                "media_type": photo.media_type,
+            }
+            if photo is not None
+            else None
+        ),
     }
 
 
