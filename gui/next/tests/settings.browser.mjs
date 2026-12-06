@@ -379,7 +379,12 @@ test("#2009: an up-to-date version is shown in About, not the rail", async (t) =
   await settings.getByRole("button", { name: "Open About" }).click();
   const about = page.getByRole("dialog");
   await about.getByText("You’re up to date.").waitFor();
-  await about.getByText("Version 1.0.0").waitFor();
+  await about.getByText("App version", { exact: true }).waitFor();
+  await about
+    .locator("dd")
+    .first()
+    .filter({ hasText: /^1\.0\.0$/ })
+    .waitFor();
   await about.getByRole("button", { name: "Done" }).click();
   const rail = page.getByRole("navigation", { name: "WGS Extract" });
   assert.equal(await rail.getByRole("button", { name: /Open About|Update available/ }).count(), 0);
@@ -1109,8 +1114,115 @@ test("first-run Next setup stays offline and job settings require Save", { timeo
   await systemName.waitFor();
   await page.evaluate(() => globalThis.dispatchEvent(new globalThis.Event("wgsextract-gui-show-about")));
   const about = page.getByRole("dialog", { name: "About WGS Extract" });
-  await about.getByText("Version 9.8.7").waitFor();
+  await about.getByText("App version", { exact: true }).waitFor();
+  await about
+    .locator("dd")
+    .first()
+    .filter({ hasText: /^9\.8\.7$/ })
+    .waitFor();
   await about.getByRole("button", { name: "Done" }).click();
   await about.waitFor({ state: "detached" });
   assert.deepEqual(outbound, []);
 });
+
+test(
+  "#2187: queued theme saves keep the bundleGeneration captured at selection time across settings refreshes",
+  { timeout: 45_000 },
+  async (t) => {
+    const { page, url } = await setupBrowser(t, { mode: "off", consent: "deferred", allowUpdateChecks: false });
+    let currentGeneration = 1;
+    const saves = [];
+    let markFirstSaveStarted;
+    const firstSaveStarted = new Promise((resolve) => {
+      markFirstSaveStarted = resolve;
+    });
+    let releaseFirstSave;
+    const firstSaveHeld = new Promise((resolve) => {
+      releaseFirstSave = resolve;
+    });
+    await page.route("**/api/next/settings", (route) =>
+      route.fulfill({
+        json: {
+          ui: "next",
+          appVersion: `1.0.0-gen${currentGeneration}`,
+          setupRevision: 4,
+          bundleGeneration: currentGeneration,
+          workspace: "/fixture",
+          bundleWorkspace: "/fixture/app",
+          path: "/fixture/config.toml",
+          target: "/fixture/config.toml",
+          colorTheme: "system",
+          network: { mode: "off", consent: "deferred", allowUpdateChecks: false },
+          values: { output_directory: "", temp_directory: "", keep_awake: false },
+        },
+      })
+    );
+    await page.route("**/api/manifest", (route) =>
+      route.fulfill({
+        json: {
+          localizationCode: "en",
+          bundleGeneration: currentGeneration,
+          bundleState: { localizationCode: null },
+        },
+      })
+    );
+    await page.route("**/api/state/save", async (route) => {
+      const body = route.request().postDataJSON();
+      saves.push(body);
+      if (body.state?.colorTheme === "light") {
+        markFirstSaveStarted();
+        await firstSaveHeld;
+      }
+      if (body.bundleGeneration !== currentGeneration) {
+        return route.fulfill({
+          status: 412,
+          json: { error: "bundleStateStale", code: "stale_bundle_generation" },
+        });
+      }
+      return route.fulfill({ json: {} });
+    });
+
+    await Promise.all([
+      page.waitForResponse("**/api/next/settings"),
+      page.waitForResponse("**/api/manifest"),
+      page.goto(`${url}/next/#settings`),
+    ]);
+    await page.getByText("Version 1.0.0-gen1").waitFor();
+    const languageSelect = page.getByRole("combobox", { name: "Language" });
+    await languageSelect.waitFor();
+    await page.waitForFunction(() => !document.querySelector("select[disabled]"));
+
+    const theme = page.getByRole("group", { name: "Color theme" });
+    await theme.getByText("Light", { exact: true }).click();
+    await firstSaveStarted;
+
+    await theme.getByText("Dark", { exact: true }).click();
+    assert.equal(saves.length, 1, "second theme save must wait behind the held first save");
+
+    currentGeneration = 2;
+    await Promise.all([
+      page.waitForResponse("**/api/next/settings"),
+      page.evaluate(() => globalThis.dispatchEvent(new globalThis.Event("languagechange"))),
+    ]);
+    await page.getByText("Version 1.0.0-gen2").waitFor();
+
+    const darkResponse = page.waitForResponse(
+      (response) =>
+        response.url().endsWith("/api/state/save") && response.request().postDataJSON().state?.colorTheme === "dark"
+    );
+    releaseFirstSave();
+    assert.equal((await darkResponse).status(), 412);
+    assert.deepEqual(saves, [
+      { bundleGeneration: 1, state: { colorTheme: "light" } },
+      { bundleGeneration: 1, state: { colorTheme: "dark" } },
+    ]);
+
+    const systemResponse = page.waitForResponse(
+      (response) =>
+        response.url().endsWith("/api/state/save") && response.request().postDataJSON().state?.colorTheme === "system"
+    );
+    await theme.getByText("System", { exact: true }).click();
+    assert.equal((await systemResponse).status(), 200);
+    assert.deepEqual(saves.at(-1), { bundleGeneration: 2, state: { colorTheme: "system" } });
+  }
+);

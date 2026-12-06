@@ -1,4 +1,6 @@
 import { once } from "node:events";
+import { existsSync } from "node:fs";
+import path from "node:path";
 import { parseArgs } from "node:util";
 import { fileURLToPath } from "node:url";
 import { createServer } from "vite";
@@ -21,8 +23,11 @@ const { values } = parseArgs({
     "server-json": { type: "string" },
     "review-password-file": { type: "string" },
     "library-edits": { type: "boolean" },
+    "cache-dir": { type: "string" },
+    "warm-cache": { type: "boolean" },
   },
 });
+const cacheDir = values["cache-dir"] ? path.resolve(root, values["cache-dir"]) : undefined;
 const port = Number(values.port);
 const speed = Number(values["mock-speed"]);
 if (!Number.isInteger(port) || port < 1 || port > 65535) throw new Error("Invalid --port");
@@ -40,6 +45,7 @@ const guideOps = new Set([
   "/v1/ops/extract/bam-subset",
 ]);
 if (!["mock", "real"].includes(values.api)) throw new Error("--api must be mock or real");
+if (values["warm-cache"] && values.api !== "mock") throw new Error("--warm-cache requires mock mode");
 for (const option of ["mock-guided", "mock-tool-jobs"]) {
   if (values[option] && (values.api !== "mock" || values.host !== "127.0.0.1")) {
     throw new Error(`--${option} requires a loopback mock preview`);
@@ -82,6 +88,35 @@ if (process.channel) {
   else process.once("disconnect", shutdown);
 }
 
+if (values["warm-cache"]) {
+  const targetCacheDir = cacheDir ?? path.join(root, "node_modules", ".vite");
+  const metadataPath = path.join(targetCacheDir, "deps", "_metadata.json");
+  try {
+    vite = await createServer({
+      root,
+      cacheDir: targetCacheDir,
+      optimizeDeps: { holdUntilCrawlEnd: false },
+      plugins: [{ name: "next-preview-api" }],
+      server: { middlewareMode: true, ws: false, watch: null },
+    });
+    const optimizer = vite.environments.client.depsOptimizer;
+    if (optimizer) {
+      await optimizer.init();
+      await optimizer.scanProcessing;
+      const deadline = Date.now() + 60_000;
+      while (!stopping && !existsSync(metadataPath)) {
+        if (Date.now() >= deadline) {
+          throw new Error(`Timed out waiting for Vite dependency cache at ${metadataPath}`);
+        }
+        await new Promise((resolve) => setTimeout(resolve, 25));
+      }
+    }
+  } finally {
+    await vite?.close().catch(() => {});
+  }
+  if (!stopping) process.exit(0);
+}
+
 let target = real?.target;
 if (!target) {
   ({ server: mock } = createMockServer({
@@ -96,6 +131,7 @@ if (!target) {
 try {
   vite = await createServer({
     root,
+    ...(cacheDir ? { cacheDir } : {}),
     define: {
       __WGSE_LIBRARY_EDITS__: JSON.stringify(values["library-edits"] === true),
       __WGSE_REAL_PREVIEW__: JSON.stringify(real !== null),

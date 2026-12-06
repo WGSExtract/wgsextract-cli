@@ -47,6 +47,33 @@ export function bundleRoutes(context: RequestHandlerContext): PostRoutes {
     };
 }
 
+/** Captures the active bundle context before async reads and rejects with 409 if a switch starts or completes. */
+export function captureBundleSnapshot(context: RequestHandlerContext) {
+    const { bundleRoot, manifest, localizedBundleLoader, jobServer, workspaceMoveRevision } = context;
+    const setupRevision = context.setupRevision ?? 0;
+    const bundleGeneration = context.bundleGeneration ?? 0;
+    const assertCurrent = () => {
+        if (
+            context.setupContextChanging ||
+            context.bundleRoot !== bundleRoot ||
+            (context.setupRevision ?? 0) !== setupRevision ||
+            (context.bundleGeneration ?? 0) !== bundleGeneration
+        ) {
+            throw new HttpError(409, "setupBundleChanged");
+        }
+    };
+    return {
+        bundleRoot,
+        manifest,
+        localizedBundleLoader,
+        jobServer,
+        workspaceMoveRevision,
+        setupRevision,
+        bundleGeneration,
+        assertCurrent,
+    };
+}
+
 export async function serveBundleInfo(url: URL, request: IncomingMessage, response: ServerResponse, context: RequestHandlerContext) {
     if (url.pathname === "/api/locales") {
         json(response, await loadLocaleOptions(context.repoRoot, context.bundleRoot));
@@ -57,20 +84,22 @@ export async function serveBundleInfo(url: URL, request: IncomingMessage, respon
         return true;
     }
     if (url.pathname === "/api/manifest") {
-        const setupRevision = context.setupRevision ?? 0;
+        const snapshot = captureBundleSnapshot(context);
+        snapshot.assertCurrent();
         const before = await assertCurrentWorkspace(context);
         const locale = url.searchParams.has("locale") ? url.searchParams.get("locale") || undefined : context.defaultLocale;
-        const loaded = await context.localizedBundleLoader.load(locale, preferredLocales(request.headers["accept-language"]));
+        const loaded = await snapshot.localizedBundleLoader.load(locale, preferredLocales(request.headers["accept-language"]));
         if (before !== await assertCurrentWorkspace(context)) throw new HttpError(409, "workspaceMoveStale");
         const body = {
             ...withAutoRunSetup(withAppVersion(loaded, context.appVersion, context.appVersionDev)),
             networkSettings: await readNetworkSettings(),
             ...(await canUseNextUI(context) ? { uiPreference: await savedAppUI() } : {}),
-            workspaceLocation: await usersWorkspaceLocationInfo(context.manifest, usersWorkspaceFor(context.bundleRoot)),
+            workspaceLocation: await usersWorkspaceLocationInfo(snapshot.manifest, usersWorkspaceFor(snapshot.bundleRoot)),
             workspaceMoveRevision: before,
-            setupRevision,
+            setupRevision: snapshot.setupRevision,
+            bundleGeneration: snapshot.bundleGeneration,
         };
-        if (setupRevision !== (context.setupRevision ?? 0)) throw new HttpError(409, "setupBundleChanged");
+        snapshot.assertCurrent();
         json(response, context.enableDevReload ? { ...body, devReload: true, ...(context.devReloadId ? { devReloadId: context.devReloadId } : {}) } : body);
         return true;
     }

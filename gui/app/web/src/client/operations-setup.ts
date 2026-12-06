@@ -8,6 +8,7 @@ import { runningJobControls } from "./job-controls.js";
 import { findTerminalEntry } from "./terminal-output.js";
 import { clearActionPrecheckCache, clearDataSourceCache } from "./operations-data.js";
 import { clearSetupPreflight, resolveSetupPreflight } from "./operations-setup-preflight.js";
+import { captureBundleToken, isBundleTokenCurrent, saveStatePatch, type BundleToken } from "./operations-state.js";
 import { effectiveNetworkMode, networkAllowed } from "../../../shared/network-settings.js";
 import { confirmSetupDownload, fetchNetworkSettings } from "./network-consent.js";
 import { checkForUpdates, updateInProgressOrCached } from "./tauri-updater.js";
@@ -40,7 +41,7 @@ export function blockSetupDuringContextChange() {
 }
 
 export async function runSetup(automatic = false) {
-    if (setupContextChanges || pendingSetup || runningSetup || state.setupRun?.status === "running") return;
+    if (setupContextChanges || pendingSetup || runningSetup || state.setupRun?.status === "running" || !isBundleTokenCurrent(captureBundleToken())) return;
     const request = new AbortController();
     pendingSetup = request;
     const run = executeSetup(automatic, request);
@@ -69,19 +70,21 @@ registerSetupStopper(() => {
 async function executeSetup(automatic: boolean, controller: AbortController) {
     const { signal } = controller;
     const setupRevision = state.setupRevision;
+    const bundleToken = captureBundleToken();
+    if (!isBundleTokenCurrent(bundleToken)) return;
     const contextRevision = currentSetupContextRevision();
     const settings = await fetchNetworkSettings().catch(() => undefined);
-    if (signal.aborted || !settings || !networkAllowed(settings, automatic ? "startup-setup" : "external")) return;
+    if (signal.aborted || !isBundleTokenCurrent(bundleToken) || !settings || !networkAllowed(settings, automatic ? "startup-setup" : "external")) return;
     const mode = effectiveNetworkMode(settings);
     const allowLargeDownload = mode === "low" && await confirmSetupDownload(signal);
-    if (signal.aborted || (mode === "low" && !allowLargeDownload)) return;
+    if (signal.aborted || !isBundleTokenCurrent(bundleToken) || (mode === "low" && !allowLargeDownload)) return;
     // Rerunning setup also checks whether the app itself has an update, when allowed; at startup the launch check does.
     // An update already downloading, installing or downloaded keeps its result, so its bytes are not fetched again.
     if (!automatic && settings.allowUpdateChecks && !updateInProgressOrCached()) {
         void checkForUpdates({ revealOnAvailable: true, requireEnabled: true });
     }
-    const preflight = await resolveSetupPreflight(signal);
-    if (signal.aborted) return;
+    const preflight = await resolveSetupPreflight(signal, bundleToken);
+    if (signal.aborted || !isBundleTokenCurrent(bundleToken)) return;
     if (preflight?.severity === "warning") {
         const setupID = appendTerminal("error", preflight.title ?? state.labels.setupTitle ?? "Setup", preflight.message ?? "");
         state.activeTerminalID = setupID;
@@ -91,8 +94,8 @@ async function executeSetup(automatic: boolean, controller: AbortController) {
             ...(preflight.message != null ? { error: preflight.message } : {}),
             completedAt: new Date().toISOString(),
         };
-        await persistSetupRun();
-        scheduleRender();
+        await persistSetupRun(bundleToken);
+        if (isBundleTokenCurrent(bundleToken)) scheduleRender();
         return;
     }
     const setupID = appendTerminal("command", state.labels.setupTitle ?? "Setup", state.labels.setupRunningTitle ?? "Running setup...", "", { waitingForStream: true });
@@ -109,23 +112,26 @@ async function executeSetup(automatic: boolean, controller: AbortController) {
         await apiStream<SetupStreamEvent>(
             "/api/setup/stream",
             { locale: state.localizationCode, automatic, allowLargeDownload, setupRevision },
-            (event) => { if (!signal.aborted) applySetupEvent(event, entry()); },
+            (event) => { if (!signal.aborted && isBundleTokenCurrent(bundleToken)) applySetupEvent(event, entry()); },
             {
                 signal,
                 label: "Setup stream",
+                bundleGeneration: bundleToken.bundleGeneration,
                 onRequest: () => {
+                    if (!isBundleTokenCurrent(bundleToken)) return;
                     const tab = entry();
                     if (tab) delete tab.waitingForStream;
                     scheduleRender();
                 },
             },
         );
-        if (!signal.aborted && state.setupRun?.status && state.setupRun.status !== "running") {
-            await persistSetupRun();
+        if (!signal.aborted && isBundleTokenCurrent(bundleToken) && state.setupRun?.status && state.setupRun.status !== "running") {
+            await persistSetupRun(bundleToken);
         }
     }
     catch (error) {
         clearSetupElapsedTimer();
+        if (!isBundleTokenCurrent(bundleToken)) return;
         const contextChanged = contextRevision !== currentSetupContextRevision();
         if (contextChanged && (!state.setupRun || state.setupRevision !== setupRevision)) return;
         const message = signal.aborted ? "Setup cancelled." : errorMessage(error);
@@ -135,28 +141,32 @@ async function executeSetup(automatic: boolean, controller: AbortController) {
             tab.body = [tab.body, message].filter(Boolean).join("\n");
         }
         state.setupRun = { status: "failed", results: state.setupRun?.results ?? [], error: message, completedAt: new Date().toISOString() };
-        if (!contextChanged && !stoppedForUpdate) await persistSetupRun();
+        if (!contextChanged && !stoppedForUpdate) await persistSetupRun(bundleToken);
     }
     finally {
         runningJobControls.delete(setupID);
         runningSetup = null;
         // Results from before setup, errors included, may no longer hold now that its tools are installed.
-        if (state.setupRevision === setupRevision) {
+        if (isBundleTokenCurrent(bundleToken) && state.setupRevision === setupRevision) {
             clearDataSourceCache();
             clearActionPrecheckCache();
         }
-        scheduleRender();
+        if (isBundleTokenCurrent(bundleToken)) scheduleRender();
     }
 }
-function persistSetupRun() {
-    return api<void>("/api/state/save", { body: { state: { setupRun: state.setupRun } } });
+function persistSetupRun(bundleToken: BundleToken) {
+    return saveStatePatch({ setupRun: state.setupRun }, bundleToken);
 }
 /** Cancels the running setup, if any; the server terminates the current step's process tree. */
 export function cancelSetup() {
     runningSetup?.abort();
 }
 export async function openBundleWorkspace() {
-    await api<void>("/api/open-bundle-workspace", { method: "POST", body: {} });
+    const bundle = captureBundleToken();
+    if (!isBundleTokenCurrent(bundle)) {
+        return;
+    }
+    await api<void>("/api/open-bundle-workspace", { method: "POST", bundleGeneration: bundle.bundleGeneration, body: {} });
 }
 type SetupStreamEvent =
     | { type: "step-start"; step: { id: string; label?: string; command?: string } }

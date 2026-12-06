@@ -8,7 +8,7 @@ import { holdRendersDuringPresses, scheduleRender, setRender } from "./rerender.
 import { captureFocus, restoreFocus } from "./focus-state.js";
 import { captureKeyedScrollStates, captureScrollState, restoreKeyedScrollStates, restoreScrollState, type ScrollSnapshot } from "./scroll-state.js";
 import { runSetup } from "./operations-setup.js";
-import { waitForSectionSaves } from "./operations-state.js";
+import { clearBundleSwitchingUI, completeBundleInstall, isBundleSwitching, syncBundleSwitchingUI, waitForSectionSaves } from "./operations-state.js";
 import { runAction } from "./operations-actions.js";
 import { beginActionPrecheckRender, clearActionPrecheckCache, clearStorageSummaryCache, endActionPrecheckRender } from "./operations-data.js";
 import { finishSplitterDrag, refreshSplitterSizes } from "./splitters.js";
@@ -51,6 +51,7 @@ const app: HTMLElement = (() => {
 })();
 let bindEventsModulePromise: Promise<typeof import("./events.js")> | null = null;
 let renderSerial = 0;
+let bootstrapSerial = 0;
 let initialLaunch = true;
 // Declared before the top-level await below: bootstrap() reaches installDevReload().
 let devReloadInstalled = false;
@@ -89,14 +90,18 @@ if (initialDevReloadId) {
     installDevReload(initialDevReloadId);
 }
 await bootstrap();
-async function bootstrap(locale?: string) {
+async function bootstrap(locale?: string): Promise<boolean> {
+    const serial = ++bootstrapSerial;
     try {
         await waitForSectionSaves();
-        const bundle = await api<ManifestResponse>(`/api/manifest${locale ? `?locale=${encodeURIComponent(locale)}` : ""}`);
+        if (serial !== bootstrapSerial) return false;
+        const bundle = await api<ManifestResponse>(`/api/manifest${locale ? `?locale=${encodeURIComponent(locale)}` : ""}`, { bundleGeneration: null });
+        if (serial !== bootstrapSerial) return false;
         clearActionPrecheckCache();
         clearStorageSummaryCache();
         setWorkspaceMoveRevision(bundle.workspaceMoveRevision);
         state.setupRevision = bundle.setupRevision ?? 0;
+        state.bundleGeneration = bundle.bundleGeneration ?? 0;
         state.manifest = bundle.manifest;
         state.uiPreference = bundle.uiPreference;
         state.iconMap = bundle.iconMap ?? {};
@@ -159,6 +164,7 @@ async function bootstrap(locale?: string) {
         else {
             state.setupPromptVisible = mayStartSetup && setupHasNeverRun() && !state.setupPromptDismissed;
         }
+        completeBundleInstall();
         render();
         initializeTauriUpdater(initialLaunch && state.networkSettings.consent !== "pending");
         initialLaunch = false;
@@ -169,9 +175,12 @@ async function bootstrap(locale?: string) {
         if (shouldAutoRunSetup) {
             void runStartupSetup(true);
         }
+        return true;
     }
     catch (error) {
+        if (serial !== bootstrapSerial) return false;
         renderError(error);
+        return false;
     }
 }
 function onNetworkChoice(acceptedHere: boolean) {
@@ -200,6 +209,9 @@ function validPageID(pageID: string | undefined | null, manifest: BundleManifest
     return pageID && manifest.pages.some((page) => page.id === pageID) ? pageID : undefined;
 }
 function render() {
+    if (isBundleSwitching()) {
+        return;
+    }
     const serial = ++renderSerial;
     discardPendingTerminalOutput();
     const focus = captureFocus(app);
@@ -240,6 +252,7 @@ function render() {
         : ""}
     <div class="detail-shell">
       ${showBundleLoader ? renderBundleActionBar() : ""}
+      ${renderBundleStateStaleBanner()}
       ${renderSetupGlobalStatusBar()}
       <main class="page-panel" data-page-panel-id="${escapeAttribute(activePage?.id ?? "")}">${activePage
           ? networkAllowed(state.networkSettings, "explicit") ? renderPage(activePage, invocations) : renderPagePreview(activePage)
@@ -267,8 +280,20 @@ function render() {
     revealPathInputEnds(app);
     syncNetworkSettingsControls(app);
     app.dataset.state = "ready";
+    syncBundleSwitchingUI();
     window.dispatchEvent(new Event("wgsextract-gui-rendered"));
     bindEventsAfterFirstPaint(serial);
+}
+function renderBundleStateStaleBanner() {
+    if (!state.bundleStateStale) {
+        return "";
+    }
+    return `
+      <div class="bundle-stale-banner" role="alert" data-bundle-stale-banner>
+        <span class="setup-global-icon" aria-hidden="true">⚠</span>
+        <span>${escapeHTML(errorMessage("bundleStateStale"))}</span>
+      </div>
+    `;
 }
 function renderBundleActionBar() {
     return `
@@ -349,6 +374,7 @@ function renderError(error: unknown) {
     hideFloatingTooltip();
     finishSplitterDrag();
     setActionInvocations(app);
+    clearBundleSwitchingUI();
     const message = errorMessage(error);
     app.dataset.state = "error";
     app.innerHTML = `<main class="loading-screen"><h1>${escapeHTML(state.labels.loadWebUITitle ?? "Could not load Web UI")}</h1><p class="inline-error">${escapeHTML(message)}</p></main>`;

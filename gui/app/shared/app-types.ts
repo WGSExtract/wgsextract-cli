@@ -58,11 +58,16 @@ export type ProcessResult = {
     stderrTruncated?: boolean;
 };
 
+export type ProcessRun = Promise<ProcessResult> & {
+    /** Resolves only once the spawned child process is confirmed to have exited (or failed before spawning). */
+    exited?: Promise<void>;
+};
+
 export type RunProcess = (
     executable: string,
     args: string[],
     options: ProcessRunOptions,
-) => Promise<ProcessResult>;
+) => ProcessRun;
 
 /** A table's column sort: the column clicked, ascending on the first click and reversed on each click after. */
 export type LibrarySort = { column: string; descending: boolean };
@@ -167,6 +172,7 @@ export interface ManifestResponse {
     workspaceLocation?: WorkspaceLocationInfo;
     workspaceMoveRevision?: string;
     setupRevision?: number;
+    bundleGeneration?: number;
     bundleRootPath: string;
     usersWorkspacePath?: string;
     cloudStorageAliases?: import("./storage-paths.js").CloudStorageAliases | null;
@@ -332,6 +338,8 @@ export interface WebUIState {
     storageSummaryKey: string;
     loadingStorageSummary: boolean;
     setupRevision: number;
+    bundleGeneration: number;
+    bundleStateStale: boolean;
     workspaceLocationDraft: string | null;
     /** A move of the users workspace (`folder` null for its default location) or, with `setting`, of one setting's folder. */
     workspaceMove: { folder: string | null; setting?: { controlID: string; key: string; from: string } | undefined; running: boolean; percent: number; remainingSource?: string } | null;

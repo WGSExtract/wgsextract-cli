@@ -15,6 +15,8 @@ export interface ProcessManagerOptions {
     terminationGraceMs?: number;
     /** How long to keep reading output after the direct child exits while descendants still hold its pipes. */
     exitDrainMs?: number;
+    /** Overrides process-tree termination (defaults to `terminateProcessTree`); intended for tests. */
+    terminateTree?: (pid: number, graceMs: number, signal: AbortSignal) => Promise<void>;
 }
 
 export interface ProcessManager {
@@ -30,27 +32,43 @@ const terminationExitMs = 1000;
 export function createProcessManager(options: ProcessManagerOptions): ProcessManager {
     const terminationGraceMs = options.terminationGraceMs ?? defaultTerminationGraceMs;
     const exitDrainMs = options.exitDrainMs ?? defaultExitDrainMs;
+    const terminateTree = options.terminateTree ?? terminateProcessTree;
     // Keep tracking children while descendants hold their pipes or a requested tree stop
     // remains unconfirmed.
     const active = new Set<() => Promise<void>>();
 
-    const runProcess: RunProcess = async (executable, args, runOptions) => {
-        const baseCommand = await platformCommand(executable, args);
-        const elevated = runOptions.requiresAdmin && platform() === "win32"
-            ? await windowsAdminCommand(baseCommand, runOptions)
-            : undefined;
-        try {
-            if (runOptions.signal?.aborted) {
-                throw new Error("Process cancelled.");
+    const runProcess: RunProcess = (executable, args, runOptions) => {
+        let resolveExited!: () => void;
+        const exited = new Promise<void>((resolve) => {
+            resolveExited = resolve;
+        });
+        const run = (async () => {
+            let spawned = false;
+            let elevated: Awaited<ReturnType<typeof windowsAdminCommand>> | undefined;
+            try {
+                const baseCommand = await platformCommand(executable, args);
+                elevated = runOptions.requiresAdmin && platform() === "win32"
+                    ? await windowsAdminCommand(baseCommand, runOptions)
+                    : undefined;
+                if (runOptions.signal?.aborted) {
+                    throw new Error("Process cancelled.");
+                }
+                spawned = true;
+                return await spawnAndCollect(elevated?.command ?? baseCommand, runOptions, resolveExited);
             }
-            return await spawnAndCollect(elevated?.command ?? baseCommand, runOptions);
-        }
-        finally {
-            await cleanupElevated(elevated);
-        }
+            finally {
+                if (!spawned) resolveExited();
+                await cleanupElevated(elevated);
+            }
+        })();
+        return Object.assign(run, { exited });
     };
 
-    function spawnAndCollect(command: { executable: string; args: string[] }, runOptions: ProcessRunOptions): Promise<ProcessResult> {
+    function spawnAndCollect(
+        command: { executable: string; args: string[] },
+        runOptions: ProcessRunOptions,
+        confirmExited: () => void,
+    ): Promise<ProcessResult> {
         return new Promise((resolve, reject) => {
             const child = spawn(command.executable, command.args, {
                 cwd: runOptions.cwd,
@@ -70,19 +88,24 @@ export function createProcessManager(options: ProcessManagerOptions): ProcessMan
             let closed = false;
             let finished = false;
             let drainTimer: NodeJS.Timeout | undefined;
-            const exited = new Promise<void>((done) => child.once("exit", () => done()));
+            const childExited = new Promise<void>((done) => child.once("exit", () => done()));
 
             const terminate = () => {
-                if (pid == null) return Promise.resolve();
+                if (pid == null) {
+                    confirmExited();
+                    return Promise.resolve();
+                }
                 // Once the child has exited, its PID may have been reused. Keep a failed
                 // tree stop visible to later callers rather than retrying against that PID.
                 if (!termination || (terminationState === "failed" && !exit)) {
                     terminationState = "pending";
                     termination = terminateAndWait(pid).then(() => {
                         terminationState = "confirmed";
+                        confirmExited();
                         if (closed) active.delete(terminate);
                     }, (error: unknown) => {
                         terminationState = "failed";
+                        if (closed) confirmExited();
                         throw error;
                     });
                 }
@@ -93,7 +116,7 @@ export function createProcessManager(options: ProcessManagerOptions): ProcessMan
                 let timer: NodeJS.Timeout | undefined;
                 try {
                     await Promise.race([
-                        Promise.all([terminateProcessTree(pid, terminationGraceMs, controller.signal), exited]),
+                        Promise.all([terminateTree(pid, terminationGraceMs, controller.signal), childExited]),
                         new Promise<never>((_, rejectDeadline) => {
                             timer = setTimeout(() => {
                                 rejectDeadline(new Error(`Timed out waiting for process ${pid} to terminate.`));
@@ -141,14 +164,13 @@ export function createProcessManager(options: ProcessManagerOptions): ProcessMan
                     });
                 }
             };
-            // A stopped run settles once its direct child has exited (escalating to SIGKILL if needed),
-            // so callers never start follow-up work while it is still running.
+            // A stopped run settles once termination finishes (or fails) so callers do not hang forever;
+            // `exited` tracks confirmed child/tree exit separately so restarts wait until the process is gone.
             const stop = (reason: "cancelled" | "timeout") => {
                 stopReason ??= reason;
-                void terminate().catch((error: unknown) => console.warn(errorMessage(error)));
-                if (exit) {
-                    finish();
-                }
+                void terminate()
+                    .catch((error: unknown) => console.warn(errorMessage(error)))
+                    .finally(() => finish());
             };
             const onAbort = () => stop("cancelled");
             const timeoutTimer = runOptions.timeoutMs ? setTimeout(() => stop("timeout"), runOptions.timeoutMs) : undefined;
@@ -158,8 +180,10 @@ export function createProcessManager(options: ProcessManagerOptions): ProcessMan
             child.stderr.on("data", (chunk: Buffer) => stderr.write(chunk));
             child.once("exit", (code, signal) => {
                 exit = { code, signal };
+                if (!termination && !stopReason) {
+                    confirmExited();
+                }
                 if (stopReason) {
-                    finish();
                     return;
                 }
                 // Descendants (for example `cmd &`) may keep the pipes open; don't wait for them.
@@ -170,10 +194,16 @@ export function createProcessManager(options: ProcessManagerOptions): ProcessMan
                 if (!termination || terminationState === "confirmed") {
                     active.delete(terminate);
                 }
-                finish();
+                if (terminationState !== "pending") {
+                    confirmExited();
+                }
+                if (!stopReason) {
+                    finish();
+                }
             });
             child.on("error", (error) => {
                 if (exit == null && pid == null) {
+                    confirmExited();
                     finish(error);
                     return;
                 }

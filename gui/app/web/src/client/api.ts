@@ -5,18 +5,46 @@ type ApiOptions = {
     body?: unknown;
     signal?: AbortSignal;
     keepalive?: boolean;
+    /** Explicit bundle generation header override; `null` omits the header. */
+    bundleGeneration?: number | null;
 };
 
 type TokenGlobal = typeof globalThis & { __GFC_API_TOKEN__?: unknown };
 
+export const STALE_BUNDLE_GENERATION_STATUS = 412;
+export const STALE_BUNDLE_GENERATION_CODE = "stale_bundle_generation";
+
 export class ApiResponseError extends Error {
-    constructor(message: string, readonly body: unknown) {
+    constructor(message: string, readonly body: unknown, readonly status?: number) {
         super(message);
     }
 }
 
+export function isStaleBundleGenerationError(error: unknown): error is ApiResponseError {
+    if (!(error instanceof ApiResponseError)) {
+        return false;
+    }
+    if (error.status === STALE_BUNDLE_GENERATION_STATUS) {
+        return true;
+    }
+    return Boolean(
+        error.body &&
+        typeof error.body === "object" &&
+        "code" in error.body &&
+        error.body.code === STALE_BUNDLE_GENERATION_CODE,
+    );
+}
+
+type BundleResponseErrorReporter = (error: ApiResponseError, bundleGeneration: number | null | undefined) => void;
+type BundleRequestTracker = () => BundleResponseErrorReporter;
+
 let cachedToken: string | undefined;
 let workspaceMoveRevision: string | undefined;
+let bundleRequestTracker: BundleRequestTracker | undefined;
+
+export function registerBundleRequestTracker(tracker: BundleRequestTracker) {
+    bundleRequestTracker = tracker;
+}
 
 export function setWorkspaceMoveRevision(revision: string | undefined) {
     workspaceMoveRevision = revision;
@@ -36,6 +64,9 @@ function apiToken(): string {
 function requestInit(options: ApiOptions): RequestInit {
     const headers: Record<string, string> = { "x-gfc-token": apiToken() };
     if (workspaceMoveRevision !== undefined) headers["x-wgse-workspace-revision"] = workspaceMoveRevision;
+    if (options.bundleGeneration !== undefined && options.bundleGeneration !== null) {
+        headers["x-wgse-bundle-generation"] = String(options.bundleGeneration);
+    }
     const method = options.method ?? (options.body === undefined ? "GET" : "POST");
     if (method !== "GET") {
         headers["content-type"] = "application/json";
@@ -51,6 +82,7 @@ function requestInit(options: ApiOptions): RequestInit {
 }
 
 export async function api<T = unknown>(path: string, options: ApiOptions = {}): Promise<T> {
+    const reportResponseError = bundleRequestTracker?.();
     const response = await fetch(path, requestInit(options));
     const text = await response.text();
     let body: unknown = null;
@@ -60,13 +92,17 @@ export async function api<T = unknown>(path: string, options: ApiOptions = {}): 
         }
         catch (_error) {
             if (!response.ok) {
-                throw new Error(response.statusText || `HTTP ${response.status}`);
+                const error = new ApiResponseError(response.statusText || `HTTP ${response.status}`, text, response.status);
+                reportResponseError?.(error, options.bundleGeneration);
+                throw error;
             }
             throw new Error(`Expected JSON response from ${path}.`);
         }
     }
     if (!response.ok) {
-        throw new ApiResponseError(responseError(body, response), body);
+        const error = new ApiResponseError(responseError(body, response), body, response.status);
+        reportResponseError?.(error, options.bundleGeneration);
+        throw error;
     }
     return (body ?? {}) as T;
 }
@@ -79,8 +115,8 @@ export async function apiStream<Event extends { type?: unknown }>(
     path: string,
     body: unknown,
     onEvent: (event: Event) => void,
-    { signal, label, onRequest, useReservedConnection }: {
-        signal?: AbortSignal; label: string; onRequest?: () => void; useReservedConnection?: boolean;
+    { signal, label, onRequest, useReservedConnection, bundleGeneration }: {
+        signal?: AbortSignal; label: string; onRequest?: () => void; useReservedConnection?: boolean; bundleGeneration?: number | null;
     },
 ): Promise<void> {
     const slot = useReservedConnection ? undefined : reserveStream(signal);
@@ -88,7 +124,7 @@ export async function apiStream<Event extends { type?: unknown }>(
     try {
         signal?.throwIfAborted();
         onRequest?.();
-        await readStream(path, body, onEvent, signal, label);
+        await readStream(path, body, onEvent, signal, label, bundleGeneration);
     }
     finally {
         release?.();
@@ -96,9 +132,23 @@ export async function apiStream<Event extends { type?: unknown }>(
 }
 
 async function readStream<Event extends { type?: unknown }>(
-    path: string, body: unknown, onEvent: (event: Event) => void, signal: AbortSignal | undefined, label: string,
+    path: string,
+    body: unknown,
+    onEvent: (event: Event) => void,
+    signal: AbortSignal | undefined,
+    label: string,
+    bundleGeneration?: number | null,
 ) {
-    const response = await fetch(path, requestInit({ method: "POST", body, ...(signal ? { signal } : {}) }));
+    const reportResponseError = bundleRequestTracker?.();
+    const response = await fetch(
+        path,
+        requestInit({
+            method: "POST",
+            body,
+            ...(signal ? { signal } : {}),
+            ...(bundleGeneration !== undefined ? { bundleGeneration } : {}),
+        }),
+    );
     if (!response.ok) {
         const text = await response.text();
         let parsed: unknown = null;
@@ -108,7 +158,9 @@ async function readStream<Event extends { type?: unknown }>(
         catch {
             parsed = text;
         }
-        throw new Error(responseError(parsed, response));
+        const error = new ApiResponseError(responseError(parsed, response), parsed, response.status);
+        reportResponseError?.(error, bundleGeneration);
+        throw error;
     }
     if (!response.body) {
         throw new Error(`${label} did not include a response body.`);

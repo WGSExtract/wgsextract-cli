@@ -1,4 +1,8 @@
-import { ViewerFileError, type ViewerPresentation } from "../../../../app/shared/genome-viewer.js";
+import {
+  ViewerFileError,
+  type LibraryViewerSession,
+  type ViewerPresentation,
+} from "../../../../app/shared/genome-viewer.js";
 import type { ViewerBuild } from "../../../../app/shared/viewer-rows.js";
 import { desktopFetch } from "../../desktop-api.ts";
 import type { GenomeFile } from "../../library.ts";
@@ -8,7 +12,11 @@ type Selection =
   | { source: "library"; fileId: string }
   | { source: "result"; jobId: string; outputIndex: number }
   | { source: "job-input"; jobId: string };
-export type ViewerEntry = (Selection | { source: "manual"; presentation: ViewerPresentation }) & {
+export type ViewerEntry = (
+  | Selection
+  | { source: "manual"; presentation: ViewerPresentation }
+  | { source: "remote"; presentation: LibraryViewerSession; destination: string }
+) & {
   name: string;
   context?: string;
   file?: GenomeFile;
@@ -16,7 +24,7 @@ export type ViewerEntry = (Selection | { source: "manual"; presentation: ViewerP
   build?: ViewerBuild;
   backLabel?: string;
 };
-export type OpenViewer = (entry: ViewerEntry, opener: HTMLElement) => void;
+export type OpenViewer = (entry: ViewerEntry, opener: HTMLElement) => boolean;
 export type ViewerResult = ViewerPresentation | { problem: string };
 export type ViewerLabels = {
   locale: string;
@@ -54,7 +62,7 @@ export async function viewerPost<T>(action: "open-context" | "close" | "rsid", b
 }
 
 export function resolveViewer(entry: ViewerEntry) {
-  if (entry.source === "manual") return Promise.resolve(entry.presentation);
+  if (entry.source === "manual" || entry.source === "remote") return Promise.resolve(entry.presentation);
   const selection: Selection =
     entry.source === "library"
       ? { source: "library", fileId: entry.fileId }

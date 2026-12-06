@@ -1,13 +1,32 @@
 <script lang="ts">
-  import { User, Wrench } from "@lucide/svelte";
+  import { ChevronRight, User, Wrench } from "@lucide/svelte";
+  import Segmented from "./components/Segmented.svelte";
+  import SortableHeader from "./components/SortableHeader.svelte";
+  import Status from "./components/Status.svelte";
+  import TableControls from "./components/TableControls.svelte";
+  import { nextTableSort, type SortOption, type TableSort } from "./components/table-sort.ts";
   import YHaplogroup from "./components/YHaplogroup.svelte";
-  import type { Job, Progress } from "./jobs/api.ts";
+  import { fraction, type Job, type Progress } from "./jobs/api.ts";
+  import { activeInputPaths } from "./jobs/rail.ts";
   import { initials, type GenomeFile, type JobUpdate, type Person } from "./library.ts";
-  import { message } from "./locale.ts";
+  import { activeLocale, message } from "./locale.ts";
   import type { OpenViewer } from "./routes/access/viewer.ts";
   import FileRow from "./routes/library/FileRow.svelte";
+  import JobProgress from "./routes/library/JobProgress.svelte";
   import PersonAction from "./routes/library/PersonAction.svelte";
   import { assignHref, fileIssue, listedFileGroups, personHref } from "./routes/library/model.ts";
+  import {
+    fileIsRunning,
+    filterLibraryFileGroups,
+    filterLibraryFiles,
+    filterPersonSummaries,
+    resolveJobProgress,
+    sortPersonSummaries,
+    summarizePerson,
+    type LibraryFilter,
+    type LibraryView,
+    type PersonSortColumn,
+  } from "./routes/library/person-summary.ts";
   import type { QuickFix } from "./routes/library/repair-plan.ts";
   import { text } from "./strings.ts";
   import type { LineageSummary } from "./y-result.ts";
@@ -19,6 +38,8 @@
     progress,
     jobs,
     liveWork,
+    attentionWork,
+    activePaths,
     jobProgress,
     review,
     unlist,
@@ -32,6 +53,8 @@
     progress: Record<string, JobUpdate>;
     jobs: ReadonlyMap<string, Job>;
     liveWork: ReadonlyMap<string, Job>;
+    attentionWork?: ReadonlyMap<string, Job>;
+    activePaths?: ReadonlySet<string>;
     jobProgress: (job: Job) => Progress | undefined;
     review: (files: GenomeFile[]) => void;
     unlist?: (file: GenomeFile) => void;
@@ -39,13 +62,135 @@
     quickFix?: QuickFix;
     openViewer?: OpenViewer;
   } = $props();
-  const firstAssignable = $derived(unassigned.find((file) => file.selection));
+
+  const filterId = $props.id();
+  let filter = $state<LibraryFilter>("all");
+  let query = $state("");
+  let view = $state<LibraryView>("people");
+  let sort = $state<TableSort<PersonSortColumn> | null>(null);
+
+  const hasPersonFiles = $derived(people.some((person) => person.files.length > 0));
+  const activeView = $derived<LibraryView>(hasPersonFiles ? view : "people");
+  const runningPaths = $derived(activePaths ?? activeInputPaths(jobs.values()));
+  const summaries = $derived(
+    people.map((person) =>
+      summarizePerson(person, {
+        jobs,
+        liveWork,
+        attentionWork,
+        activePaths: runningPaths,
+        jobProgress,
+        progress,
+        quickFix,
+      })
+    )
+  );
+  const attentionCount = $derived(
+    summaries.filter((row) => row.needsAttention).length + (unassigned.some(fileIssue) ? 1 : 0)
+  );
+  const runningCount = $derived(
+    summaries.filter((row) => row.running).length +
+      (unassigned.some((file) => fileIsRunning(file, jobs, runningPaths)) ? 1 : 0)
+  );
+  const visiblePeople = $derived(filterPersonSummaries(summaries, filter, query));
+  const sortedPeople = $derived(sortPersonSummaries(visiblePeople, sort, activeLocale()));
+  const visibleUnassigned = $derived(
+    filterLibraryFiles(unassigned, filter, query, jobs, text.unassigned, runningPaths)
+  );
+  const visibleFileGroups = $derived(
+    activeView === "files" ? filterLibraryFileGroups(summaries, filter, query, jobs, runningPaths) : []
+  );
+  const firstAssignable = $derived(visibleUnassigned.find((file) => file.selection));
+  const filtering = $derived(filter !== "all" || query.trim().length > 0);
+  const hasVisibleResults = $derived(
+    (activeView === "people" ? sortedPeople.length > 0 : visibleFileGroups.length > 0) || visibleUnassigned.length > 0
+  );
+  const rowCount = (files: GenomeFile[]) => listedFileGroups(files).length;
+  const totalCount = $derived(
+    (activeView === "people"
+      ? summaries.length
+      : summaries.reduce((sum, row) => sum + Math.max(rowCount(row.person.files), 1), 0)) + rowCount(unassigned)
+  );
+  const shownCount = $derived(
+    (activeView === "people"
+      ? sortedPeople.length
+      : visibleFileGroups.reduce((sum, group) => sum + Math.max(rowCount(group.files), 1), 0)) +
+      rowCount(visibleUnassigned)
+  );
+  const sortColumns = $derived<ReadonlyArray<SortOption<PersonSortColumn>>>([
+    { id: "person", label: message("next.library.summary.person") },
+    { id: "files", label: text.filesHeading },
+    { id: "build", label: text.build },
+    { id: "coverage", label: message("next.library.summary.coverage") },
+    { id: "state", label: text.state },
+  ]);
+  const viewOptions = $derived<ReadonlyArray<{ value: LibraryView; label: string }>>([
+    { value: "people", label: text.people },
+    { value: "files", label: message("next.library.summary.allFiles") },
+  ]);
+
+  function openPersonRow(event: MouseEvent, id: string) {
+    if (
+      event.defaultPrevented ||
+      event.button !== 0 ||
+      event.metaKey ||
+      event.ctrlKey ||
+      event.shiftKey ||
+      event.altKey
+    ) {
+      return;
+    }
+    const target = event.target;
+    if (target instanceof Element && target.closest("a, button, input, select, summary, details, label")) return;
+    if (window.getSelection()?.toString()) return;
+    location.hash = personHref(id);
+  }
+
+  function clearFilters() {
+    filter = "all";
+    query = "";
+  }
+
+  function chooseView(choice: LibraryView) {
+    view = choice;
+  }
+
+  function toggleSort(column: PersonSortColumn) {
+    sort = nextTableSort(sort, column);
+  }
+
+  function setSort(next: TableSort<PersonSortColumn> | null) {
+    sort = next;
+  }
 </script>
 
-{#snippet rows(files: GenomeFile[], person?: Person)}
+{#snippet lineageBadges(person: Person)}
+  {@const paternal = lineage?.(person, "y")}
+  {@const maternal = lineage?.(person, "mt")}
+  {#if paternal || maternal}
+    <div class="person-lineage">
+      {#if paternal?.notice}
+        <span>
+          {paternal.notice} <a href={paternal.href}>{message("next.ui.shell.genomeTable.view-anyway")}</a>
+        </span>
+      {:else if paternal?.value}
+        <div class="lineage-y">
+          {text.paternal}
+          <YHaplogroup value={paternal.value} note={paternal.note} metrics={paternal.metrics} mode="compact" />
+        </div>
+      {/if}
+      {#if maternal?.value}
+        <span>{text.maternal} <b class="lineage-mt">{maternal.value}</b></span>
+      {/if}
+    </div>
+  {/if}
+{/snippet}
+
+{#snippet fileRows(files: GenomeFile[], person?: Person)}
   {#each listedFileGroups(files) as { group, copy } (group.files[0].id)}
     {@const pending = copy?.status === "being_made" ? copy : group.files[0]}
     {@const job = pending.job ? jobs.get(pending.job) : undefined}
+    {@const liveProgress = job ? resolveJobProgress(job, jobProgress, progress) : undefined}
     <tr class="genome-row">
       <td>
         <FileRow
@@ -53,7 +198,7 @@
           {copy}
           {person}
           {job}
-          fraction={job ? (progress[job.id]?.fraction ?? jobProgress(job)?.fraction) : undefined}
+          fraction={liveProgress?.fraction_scope === "step" ? undefined : fraction(liveProgress)}
           assign={!person && !group.files.some(({ id }) => id === firstAssignable?.id)}
           {openViewer}
           {review}
@@ -64,85 +209,230 @@
   {/each}
 {/snippet}
 
-<div class="sheet genome-sheet">
-  <table class="data-table" aria-label={text.library}>
-    <thead>
-      <tr><th scope="col">{text.file}</th></tr>
-    </thead>
-    {#each people as person (person.id)}
-      {@const work = liveWork.get(person.id)}
-      {@const paternal = lineage?.(person, "y")}
-      {@const maternal = lineage?.(person, "mt")}
-      <tbody>
-        <tr class="person-row">
-          <th scope="rowgroup">
-            <div class="person">
-              <span class="avatar" aria-hidden="true">{initials(person.name)}</span>
-              <a href={personHref(person.id)}>{person.name}</a>
-              {#if person.relationship}<small>{person.relationship}</small>{/if}
-              {#if paternal || maternal}
-                <div class="person-lineage">
-                  {#if paternal?.notice}<span>
-                      {paternal.notice} <a href={paternal.href}>{message("next.ui.shell.genomeTable.view-anyway")}</a>
-                    </span>
-                  {:else if paternal?.value}<div class="lineage-y">
-                      {text.paternal}
-                      <YHaplogroup
-                        value={paternal.value}
-                        note={paternal.note}
-                        metrics={paternal.metrics}
-                        mode="compact"
-                      />
-                    </div>{/if}
-                  {#if maternal?.value}<span>{text.maternal} <b class="lineage-mt">{maternal.value}</b></span>{/if}
+{#if people.length || unassigned.length}
+  <TableControls
+    toolbarClass="library-toolbar"
+    bind:query
+    searchLabel={message("next.library.summary.search")}
+    sort={activeView === "people" ? sort : null}
+    sortColumns={activeView === "people" ? sortColumns : []}
+    onSortChange={activeView === "people" ? setSort : undefined}
+    total={totalCount}
+    shown={shownCount}
+    {filtering}
+    noMatchesMessage={message("next.library.summary.noMatches")}
+    onClearFilters={clearFilters}
+  >
+    {#snippet filters()}
+      <div class="inventory-filter">
+        <label for={filterId}>{message("next.library.summary.filterStatus")}</label>
+        <select id={filterId} bind:value={filter}>
+          <option value="all">{message("next.library.summary.filterAll")}</option>
+          <option value="attention">
+            {message("next.library.summary.filterAttention")}{attentionCount > 0 ? ` (${attentionCount})` : ""}
+          </option>
+          <option value="running">
+            {message("next.library.summary.filterRunning")}{runningCount > 0 ? ` (${runningCount})` : ""}
+          </option>
+        </select>
+      </div>
+    {/snippet}
+    {#snippet trailing()}
+      {#if hasPersonFiles}
+        <Segmented
+          label={message("next.library.summary.view")}
+          options={viewOptions}
+          value={activeView}
+          change={chooseView}
+        />
+      {/if}
+    {/snippet}
+  </TableControls>
+{/if}
+
+{#if hasVisibleResults || !filtering}
+  {#if activeView === "people" && sortedPeople.length}
+    <div class="sheet genome-sheet library-people-sheet">
+      <table class="data-table library-people-table" aria-label={text.library}>
+        <thead>
+          <tr>
+            <SortableHeader column="person" label={message("next.library.summary.person")} {sort} onSort={toggleSort} />
+            <SortableHeader column="files" label={text.filesHeading} {sort} onSort={toggleSort} />
+            <SortableHeader column="build" label={text.build} {sort} onSort={toggleSort} />
+            <SortableHeader
+              column="coverage"
+              label={message("next.library.summary.coverage")}
+              align="end"
+              {sort}
+              onSort={toggleSort}
+            />
+            <SortableHeader column="state" label={text.state} {sort} onSort={toggleSort} />
+          </tr>
+        </thead>
+        <tbody>
+          {#each sortedPeople as row (row.person.id)}
+            {@const person = row.person}
+            <tr class="person-summary-row" onclick={(event) => openPersonRow(event, person.id)}>
+              <th scope="row" class="person-cell">
+                <div class="person-identity">
+                  <!-- TODO(#2212): replace initials span with Avatar component once #2212 merges -->
+                  <span class="avatar" aria-hidden="true">{initials(person.name)}</span>
+                  <div class="person-meta">
+                    <div class="person-title">
+                      <a class="person-link" href={personHref(person.id)}>{person.name}</a>
+                      {#if person.relationship}<small class="person-role">{person.relationship}</small>{/if}
+                    </div>
+                    {@render lineageBadges(person)}
+                  </div>
+                  <ChevronRight size={16} class="person-chevron" aria-hidden="true" />
                 </div>
-              {/if}
-              <div class="person-action">
-                <PersonAction
-                  {person}
-                  {inventory}
-                  {jobs}
-                  work={work && { ...work, progress: jobProgress(work) }}
-                  {review}
-                  {quickFix}
-                  canEdit={!!unlist}
-                />
-              </div>
-            </div>
-          </th>
-        </tr>
-        {@render rows(person.files, person)}
-      </tbody>
-    {/each}
-    {#if unassigned.length}
-      <tbody>
-        <tr class="person-row">
-          <th scope="rowgroup">
-            <div class="person">
-              <span class="avatar" aria-hidden="true">?</span>{text.unassigned}<small>{text.unassignedHelp}</small>
-              {#if unlist && firstAssignable}
-                <div class="person-action">
-                  <a class="ui-button" data-size="small" href={assignHref(firstAssignable.id)}>
-                    <User size={14} aria-hidden="true" />{text.choosePerson}
-                  </a>
+              </th>
+              <td class="person-files-cell" data-label={text.filesHeading}>
+                {#if row.fileSummary}
+                  <span class="file-summary">{row.fileSummary}</span>
+                {:else}
+                  <span class="summary-empty">{message("next.library.summary.noFiles")}</span>
+                {/if}
+              </td>
+              <td class="person-build-cell" data-label={text.build} data-empty={!row.builds.length || undefined}>
+                {#if row.builds.length}
+                  {row.builds.join(" · ")}
+                {:else}
+                  <span class="summary-empty" aria-hidden="true">—</span>
+                {/if}
+              </td>
+              <td
+                class="num person-coverage-cell"
+                data-label={message("next.library.summary.coverage")}
+                data-empty={!row.coverage || undefined}
+              >
+                {#if row.coverage}
+                  {row.coverage}
+                {:else}
+                  <span class="summary-empty" aria-hidden="true">—</span>
+                {/if}
+              </td>
+              <td class="person-state-cell" data-actions>
+                <div class="person-state-stack">
+                  {#if row.work}
+                    <JobProgress job={row.work} person={person.name} />
+                  {/if}
+                  {#if row.attentionJob}
+                    <div class="person-failed-job">
+                      <Status tone="failed">{message("next.library.summary.jobAttention")}</Status>
+                      <JobProgress job={row.attentionJob} person={person.name} />
+                    </div>
+                  {/if}
+                  {#if row.fixes.length > 0}
+                    <Status tone="needs_fix">{row.statusLabel}</Status>
+                  {:else if !row.work && !row.attentionJob && (row.running || person.files.length > 0 || !unlist)}
+                    <Status tone={row.statusTone}>{row.statusLabel}</Status>
+                  {/if}
+                  <div class="person-row-actions">
+                    <PersonAction
+                      {person}
+                      {inventory}
+                      {jobs}
+                      work={row.work ?? row.attentionJob}
+                      {review}
+                      {quickFix}
+                      canEdit={!!unlist}
+                      showWork={false}
+                      showDna={false}
+                    />
+                  </div>
                 </div>
-              {:else if unassigned.some(fileIssue)}
-                <div class="person-action">
-                  <button
-                    class="ui-button"
-                    data-size="small"
-                    type="button"
-                    onclick={() => review(unassigned.filter(fileIssue))}
-                  >
-                    <Wrench size={14} aria-hidden="true" />{text.reviewFix}
-                  </button>
+              </td>
+            </tr>
+          {/each}
+        </tbody>
+      </table>
+    </div>
+  {:else if activeView === "files" && visibleFileGroups.length}
+    <div class="sheet genome-sheet">
+      <table class="data-table" aria-label={text.library}>
+        <thead>
+          <tr><th scope="col">{text.file}</th></tr>
+        </thead>
+        {#each visibleFileGroups as { summary, files } (summary.person.id)}
+          {@const person = summary.person}
+          <tbody>
+            <tr class="person-row">
+              <th scope="rowgroup">
+                <div class="person">
+                  <!-- TODO(#2212): replace initials span with Avatar component once #2212 merges -->
+                  <span class="avatar" aria-hidden="true">{initials(person.name)}</span>
+                  <a href={personHref(person.id)}>{person.name}</a>
+                  {#if person.relationship}<small>{person.relationship}</small>{/if}
+                  {@render lineageBadges(person)}
+                  <div class="person-action">
+                    {#if summary.work && summary.attentionJob}
+                      <JobProgress job={summary.attentionJob} person={person.name} />
+                    {/if}
+                    <PersonAction
+                      {person}
+                      {inventory}
+                      {jobs}
+                      work={summary.work ?? summary.attentionJob}
+                      {review}
+                      {quickFix}
+                      canEdit={!!unlist}
+                    />
+                  </div>
                 </div>
-              {/if}
-            </div>
-          </th>
-        </tr>
-        {@render rows(unassigned)}
-      </tbody>
-    {/if}
-  </table>
-</div>
+              </th>
+            </tr>
+            {@render fileRows(files, person)}
+          </tbody>
+        {/each}
+      </table>
+    </div>
+  {/if}
+
+  {#if visibleUnassigned.length}
+    <section class="unassigned-section" aria-labelledby="library-unassigned-heading">
+      <div class="sheet">
+        <div class="unassigned-header">
+          <div class="person">
+            <span class="avatar" aria-hidden="true">?</span>
+            <h2 id="library-unassigned-heading">{text.unassigned}</h2>
+            <small>{text.unassignedHelp}</small>
+          </div>
+          {#if unlist && firstAssignable}
+            <a class="ui-button" data-size="small" href={assignHref(firstAssignable.id)}>
+              <User size={14} aria-hidden="true" />{text.choosePerson}
+            </a>
+          {:else if visibleUnassigned.some(fileIssue)}
+            <button
+              class="ui-button"
+              data-size="small"
+              type="button"
+              onclick={() => review(visibleUnassigned.filter(fileIssue))}
+            >
+              <Wrench size={14} aria-hidden="true" />{text.reviewFix}
+            </button>
+          {/if}
+        </div>
+        <ul class="sheet-rows unassigned-list">
+          {#each listedFileGroups(visibleUnassigned) as { group, copy } (group.files[0].id)}
+            {@const pending = copy?.status === "being_made" ? copy : group.files[0]}
+            {@const job = pending.job ? jobs.get(pending.job) : undefined}
+            {@const liveProgress = job ? resolveJobProgress(job, jobProgress, progress) : undefined}
+            <li>
+              <FileRow
+                {group}
+                {copy}
+                {job}
+                fraction={liveProgress?.fraction_scope === "step" ? undefined : fraction(liveProgress)}
+                assign={!group.files.some(({ id }) => id === firstAssignable?.id)}
+                {openViewer}
+                {review}
+                {unlist}
+              />
+            </li>
+          {/each}
+        </ul>
+      </div>
+    </section>
+  {/if}
+{/if}
