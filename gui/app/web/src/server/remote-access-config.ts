@@ -1,4 +1,5 @@
 import { createHash, randomBytes, scrypt, timingSafeEqual } from "node:crypto";
+import { chmod, stat } from "node:fs/promises";
 import { writeFileAtomically } from "./atomic-file.js";
 import { readOptionalFlatToml, serializeConfigToml } from "./config-toml.js";
 import { HttpError } from "./errors.js";
@@ -130,6 +131,8 @@ export async function readRemoteAccessConfig(configFilePath: string): Promise<Re
     return { enabled: false, ...shared };
 }
 
+const CREDENTIAL_CONFIG_MODE = 0o600;
+
 export async function writeRemoteAccessConfig(
     configFilePath: string,
     next: { enabled: true; passwordHash: string } | { enabled: false },
@@ -141,6 +144,16 @@ export async function writeRemoteAccessConfig(
         const updatedTable = next.enabled
             ? { enabled: true, password_hash: next.passwordHash }
             : { enabled: false };
-        await writeFileAtomically(target, serializeConfigToml({ ...existing, remote_access: updatedTable }));
+        if (next.enabled && process.platform !== "win32") {
+            const existingMode = await stat(target).then((info) => info.mode & 0o7777, () => undefined);
+            if (existingMode !== undefined && (existingMode & 0o077) !== 0) {
+                await chmod(target, CREDENTIAL_CONFIG_MODE);
+            }
+        }
+        await writeFileAtomically(
+            target,
+            serializeConfigToml({ ...existing, remote_access: updatedTable }),
+            next.enabled ? { mode: CREDENTIAL_CONFIG_MODE } : undefined,
+        );
     });
 }

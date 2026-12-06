@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import { once } from "node:events";
-import { cp, mkdir, mkdtemp, readFile, realpath, rm, symlink, truncate, writeFile } from "node:fs/promises";
+import { chmod, cp, mkdir, mkdtemp, readFile, realpath, rm, stat, symlink, truncate, writeFile } from "node:fs/promises";
 import { createServer, request as httpRequest } from "node:http";
 import { tmpdir } from "node:os";
 import path from "node:path";
@@ -1802,4 +1802,39 @@ test("#2260: stale status session listing filters non-destructively without prun
     const persisted = JSON.parse(await readFile(path.join(env.tempRoot, "remote-sessions.json"), "utf8"));
     assert.deepEqual(persisted.map((s) => s.id), [newSessionId]);
 });
+
+test(
+    "#2260: enabling remote access or changing password restricts config.toml to 0600 on POSIX",
+    { skip: process.platform === "win32" },
+    async (t) => {
+        const env = await setupServer(t);
+        await mkdir(path.dirname(env.configFile), { recursive: true });
+        await writeFile(env.configFile, "keep_awake = false\n", { mode: 0o644 });
+        await chmod(env.configFile, 0o644);
+        assert.equal((await stat(env.configFile)).mode & 0o777, 0o644);
+
+        const enableRes = await env.desktop("/api/remote-access/config", {
+            body: { action: "enable", password: "owner-only-password-1" },
+        });
+        assert.equal(enableRes.status, 200);
+        assert.equal((await stat(env.configFile)).mode & 0o777, 0o600);
+
+        // Changing password also tightens a group/world-readable config.toml back to 0600.
+        await chmod(env.configFile, 0o644);
+        assert.equal((await stat(env.configFile)).mode & 0o777, 0o644);
+        const changeRes = await env.desktop("/api/remote-access/config", {
+            body: { action: "change_password", password: "owner-only-password-2" },
+        });
+        assert.equal(changeRes.status, 200);
+        assert.equal((await stat(env.configFile)).mode & 0o777, 0o600);
+
+        // Creating a fresh config.toml from scratch when enabling also produces 0600.
+        await rm(env.configFile, { force: true });
+        const freshRes = await env.desktop("/api/remote-access/config", {
+            body: { action: "enable", password: "owner-only-password-3" },
+        });
+        assert.equal(freshRes.status, 200);
+        assert.equal((await stat(env.configFile)).mode & 0o777, 0o600);
+    },
+);
 

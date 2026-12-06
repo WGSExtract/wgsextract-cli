@@ -1925,9 +1925,20 @@ test(
       { method: "POST", ids: ["done-3", "done-2", "done-1"] },
     ]);
 
-    // Remote browser must not expose history-removal controls.
+    // Remote browser must not expose history-removal controls and must lock running and queued cancel actions.
     remote = true;
     jobs = [
+      { id: "active-run", op: "realign", status: "running", created: "2026-12-06T06:00:00Z", output_count: 0 },
+      { id: "remote-queued", op: "bam/sort", status: "queued", created: "2026-12-06T06:01:00Z", output_count: 0 },
+      {
+        id: "remote-queued-dl",
+        op: "ref/library",
+        lane: "download",
+        status: "queued",
+        created: "2026-12-06T06:02:00Z",
+        output_count: 0,
+        queue: { position: 2, eta_s: 30, reason: "download_slot" },
+      },
       {
         id: "remote-done",
         op: "bam/index",
@@ -1942,6 +1953,22 @@ test(
     assert.equal(await history.getByRole("button", { name: "Clear finished history" }).count(), 0);
     assert.equal(await history.getByRole("button", { name: /Remove .* from history/ }).count(), 0);
     assert.equal(await history.getByRole("checkbox").count(), 0);
+    const runningStop = page
+      .getByRole("region", { name: "Running", exact: true })
+      .getByRole("button", { name: "Stop job…" });
+    await runningStop.waitFor();
+    assert.equal(await runningStop.isDisabled(), true);
+    const queuedCancel = page
+      .getByRole("region", { name: "Queued", exact: true })
+      .getByRole("button", { name: "Cancel" });
+    await queuedCancel.waitFor();
+    assert.equal(await queuedCancel.isDisabled(), true);
+    const queuedDownloadRemove = page
+      .getByRole("region", { name: "Downloads", exact: true })
+      .getByRole("button", { name: "Remove" });
+    await queuedDownloadRemove.waitFor();
+    assert.equal(await queuedDownloadRemove.isDisabled(), true);
+    assert.deepEqual(cancelRequests, []);
   }
 );
 

@@ -353,7 +353,7 @@
                       title={titleFor(job)}
                       blocker={blockerFor(job)}
                       stale={store.disconnected}
-                      locked={busy || store.disconnected}
+                      locked={busy || store.disconnected || remote()}
                       stop={() => void askStop(job)}
                     />
                   {:else}
