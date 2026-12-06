@@ -51,6 +51,12 @@ export function scanFileKey(file: Pick<BrowseEntry, "root" | "path">): string {
   return `${file.root}/${file.path}`;
 }
 
+export function proposalIdentity(proposal: ScanProposal): string {
+  const fileKeys = proposal.files.map((file) => scanFileKey(file)).sort();
+  if (fileKeys.length > 0) return `${proposal.kind}:${fileKeys.join("\0")}`;
+  return `${proposal.kind}:${proposal.folder}:${proposal.sample_id ?? ""}:${proposal.key}`;
+}
+
 export function pendingProposalFiles(draft: ProposalDraft): ScanProposalFile[] {
   const imported = new Set(draft.importedKeys);
   return draft.proposal.files.filter((file) => !file.in_library && !file.unlisted && !imported.has(scanFileKey(file)));
@@ -199,30 +205,95 @@ export function reconcileScanResult(result: ScanResult, library: Library): ScanR
   };
 }
 
+function matchPreviousDrafts(
+  previous: readonly ProposalDraft[],
+  nextProposals: readonly ScanProposal[]
+): Map<number, ProposalDraft> {
+  const prevFileSets = previous.map((draft) => new Set(draft.proposal.files.map((file) => scanFileKey(file))));
+  const candidates: Array<{
+    prevIndex: number;
+    nextIndex: number;
+    overlap: number;
+    sameMeta: number;
+    exactFiles: number;
+  }> = [];
+
+  for (let nextIndex = 0; nextIndex < nextProposals.length; nextIndex += 1) {
+    const proposal = nextProposals[nextIndex];
+    const nextKeys = proposal.files.map((file) => scanFileKey(file));
+    for (let prevIndex = 0; prevIndex < previous.length; prevIndex += 1) {
+      const prevKeys = prevFileSets[prevIndex];
+      let overlap = 0;
+      for (const key of nextKeys) {
+        if (prevKeys.has(key)) overlap += 1;
+      }
+      if (overlap === 0) continue;
+      const prevProposal = previous[prevIndex].proposal;
+      const sameMeta = Number(prevProposal.kind === proposal.kind) + Number(prevProposal.folder === proposal.folder);
+      const exactFiles = Number(overlap === prevKeys.size && overlap === nextKeys.length);
+      candidates.push({ prevIndex, nextIndex, overlap, sameMeta, exactFiles });
+    }
+  }
+
+  candidates.sort(
+    (a, b) =>
+      b.overlap - a.overlap ||
+      b.sameMeta - a.sameMeta ||
+      b.exactFiles - a.exactFiles ||
+      a.prevIndex - b.prevIndex ||
+      a.nextIndex - b.nextIndex
+  );
+
+  const matched = new Map<number, ProposalDraft>();
+  const usedPrev = new Set<number>();
+  for (const candidate of candidates) {
+    if (matched.has(candidate.nextIndex) || usedPrev.has(candidate.prevIndex)) continue;
+    matched.set(candidate.nextIndex, previous[candidate.prevIndex]);
+    usedPrev.add(candidate.prevIndex);
+  }
+  return matched;
+}
+
+function mergeProposalDraft(
+  proposal: ScanProposal,
+  prev: ProposalDraft | undefined,
+  personIds: ReadonlySet<string>,
+  preserveStatus: boolean
+): ProposalDraft {
+  const fileKeys = new Set(proposal.files.map((file) => scanFileKey(file)));
+  const matchedId =
+    proposal.existing_person_id && personIds.has(proposal.existing_person_id) ? proposal.existing_person_id : "";
+  const prevPersonId = prev?.personId && personIds.has(prev.personId) ? prev.personId : "";
+  const userChangedPerson = prev !== undefined && prev.personId !== (prev.proposal.existing_person_id ?? "");
+  const draft: ProposalDraft = {
+    proposal,
+    selected: false,
+    dismissed: prev?.dismissed ?? false,
+    personId: userChangedPerson ? prevPersonId || matchedId : matchedId || prevPersonId,
+    name: prev ? prev.name : proposal.name,
+    importedKeys: prev ? prev.importedKeys.filter((key) => fileKeys.has(key)) : [],
+  };
+  if (preserveStatus && prev?.uncertain) draft.uncertain = true;
+  if (preserveStatus && prev?.error) draft.error = prev.error;
+  const hadPending = prev !== undefined && pendingProposalFiles(prev).length > 0;
+  draft.selected =
+    !draft.dismissed &&
+    !draft.uncertain &&
+    pendingProposalFiles(draft).length > 0 &&
+    (hadPending && prev ? prev.selected : true);
+  return draft;
+}
+
 export function mergeProposalDrafts(
   previous: readonly ProposalDraft[],
   nextResult: ScanResult,
-  people: readonly Person[]
+  people: readonly Person[],
+  options?: { preserveStatus?: boolean }
 ): ProposalDraft[] {
   const personIds = new Set(people.map((person) => person.id));
-  const previousByKey = new Map(previous.map((draft) => [draft.proposal.key, draft]));
-  return nextResult.proposals.map((proposal) => {
-    const prev = previousByKey.get(proposal.key);
-    const fileKeys = new Set(proposal.files.map((file) => scanFileKey(file)));
-    const matchedId =
-      proposal.existing_person_id && personIds.has(proposal.existing_person_id) ? proposal.existing_person_id : "";
-    const prevPersonId = prev?.personId && personIds.has(prev.personId) ? prev.personId : "";
-    const draft: ProposalDraft = {
-      proposal,
-      selected: false,
-      dismissed: prev ? prev.dismissed : false,
-      personId: prevPersonId || matchedId,
-      name: prev ? prev.name : proposal.name,
-      importedKeys: prev ? prev.importedKeys.filter((key) => fileKeys.has(key)) : [],
-    };
-    const hadPending = prev !== undefined && pendingProposalFiles(prev).length > 0;
-    draft.selected =
-      !draft.dismissed && pendingProposalFiles(draft).length > 0 && (hadPending && prev ? prev.selected : true);
-    return draft;
-  });
+  const matchedPrevious = matchPreviousDrafts(previous, nextResult.proposals);
+  const preserveStatus = Boolean(options?.preserveStatus);
+  return nextResult.proposals.map((proposal, index) =>
+    mergeProposalDraft(proposal, matchedPrevious.get(index), personIds, preserveStatus)
+  );
 }

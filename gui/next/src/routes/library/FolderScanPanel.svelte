@@ -23,6 +23,7 @@
     isDraftReady,
     mergeProposalDrafts,
     pendingProposalFiles,
+    proposalIdentity,
     reconcileScanResult,
     selectedActionableDrafts,
     type ProposalDraft,
@@ -254,6 +255,7 @@
     requiresReview = "";
     refreshFailed = false;
     let activeVersion = selectionVersion || version;
+    let lastReceiptVersion = "";
     let batchAdded = 0;
     try {
       outer: for (const draft of batch) {
@@ -270,6 +272,7 @@
             if (!importedPeople.includes(receipt.person_id)) importedPeople = [...importedPeople, receipt.person_id];
             if (receipt.version) {
               activeVersion = receipt.version;
+              lastReceiptVersion = receipt.version;
               selectionVersion = receipt.version;
             } else if (index + 1 < files.length) {
               requiresReview = text.addReviewRequired;
@@ -286,8 +289,20 @@
         try {
           const updated = await refresh();
           if (requestSignal.aborted) return;
-          if (updated?.version) selectionVersion = updated.version;
-          else refreshFailed = true;
+          if (!updated?.version) {
+            refreshFailed = true;
+          } else {
+            if (scanResult) {
+              const reconciled = reconcileScanResult(scanResult, updated);
+              scanResult = reconciled;
+              drafts = mergeProposalDrafts(drafts, reconciled, updated.people, { preserveStatus: true });
+            }
+            if (lastReceiptVersion && updated.version === lastReceiptVersion) {
+              selectionVersion = updated.version;
+            } else if (!requiresReview && drafts.some((draft) => pendingProposalFiles(draft).length > 0)) {
+              requiresReview = text.libraryChanged;
+            }
+          }
         } finally {
           refreshing = false;
         }
@@ -433,7 +448,7 @@
       <p role="status">{message("next.library.scan.allDismissed")}</p>
     {:else}
       <ol class="sheet sheet-rows proposal-list">
-        {#each visible as draft (draft.proposal.key)}
+        {#each visible as draft (proposalIdentity(draft.proposal))}
           <ScanProposalCard {draft} {people} {busy} dismiss={() => dismissProposal(draft)} />
         {/each}
       </ol>

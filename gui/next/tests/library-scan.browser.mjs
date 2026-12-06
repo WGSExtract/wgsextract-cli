@@ -79,7 +79,11 @@ async function walkFiles(baseDir, currentDir = baseDir, acc = []) {
   return acc;
 }
 
-async function startFixtureServer(t, fixtureRoot, { forceTruncated = false, onRegister = null } = {}) {
+async function startFixtureServer(
+  t,
+  fixtureRoot,
+  { forceTruncated = false, onRegister = null, onLibraryGet = null } = {}
+) {
   const rootId = sha256(fixtureRoot);
   const rootName = basename(fixtureRoot);
   let generation = 1;
@@ -121,6 +125,7 @@ async function startFixtureServer(t, fixtureRoot, { forceTruncated = false, onRe
       return send(200, { name: "wgsextract", version: "fixture" });
     }
     if (request.method === "GET" && url.pathname === "/v1/library") {
+      if (onLibraryGet) await onLibraryGet({ registerDirectly, registeredPaths, people });
       return send(200, {
         people,
         unassigned: [],
@@ -458,6 +463,65 @@ test("#2198: library_changed refresh reconciles proposals before retrying Add al
     registeredPaths.some((path) => path.includes("Alice/")),
     false,
     "Externally registered Alice files must not be re-registered"
+  );
+  assert.deepEqual(people.map((person) => person.name).sort(), ["Alice External", "Bob", "Carol Smith"]);
+  const aliceExternal = people.find((person) => person.name === "Alice External");
+  assert.equal(aliceExternal?.files.length, 2);
+});
+
+test("#2198: post-import refresh reconciles external registrations and requires review when version advances", async (t) => {
+  const fixtureRoot = await createFixtureTree(t);
+  let externalApplied = false;
+  const { discovery, rootName, people, registeredPaths } = await startFixtureServer(t, fixtureRoot, {
+    onLibraryGet: ({ registerDirectly, registeredPaths: paths }) => {
+      // Right after Bob's 2 files finish registering and before the post-import GET responds,
+      // another session registers Alice's pending files to "Alice External".
+      if (!externalApplied && paths.length === 2) {
+        externalApplied = true;
+        registerDirectly("family/Alice/S101_wgs.bam", "Alice External");
+        registerDirectly("family/Alice/S101_calls.vcf", "Alice External");
+      }
+    },
+  });
+  const previewUrl = await startPreview(t, ["--api", "real", "--server-json", discovery, "--library-edits"]);
+  const browser = await launchBrowser(t);
+  const page = await browser.newPage({ viewport: { width: 1280, height: 860 } });
+
+  await page.goto(`${previewUrl}/next/#add`);
+  await page.getByRole("button", { name: "Scan a folder" }).click();
+  await page.getByRole("button", { name: rootName }).click();
+  await page.getByRole("button", { name: "family", exact: true }).click();
+  await page.getByRole("button", { name: "Scan this folder" }).click();
+  await page.getByRole("heading", { name: "Proposals from family" }).waitFor();
+
+  // Uncheck Alice and Carol Smith so only Bob (2 files) is imported first
+  await page.getByRole("checkbox", { name: "Select Alice" }).uncheck();
+  await page.getByRole("checkbox", { name: "Select Carol Smith" }).uncheck();
+  await page.getByRole("button", { name: "Add selected (2)" }).click();
+  await page.getByText(/Added 2 files for 1 person/).waitFor();
+
+  // Post-import refresh saw a newer version: Alice's files were reconciled to already in library,
+  // and because Carol Smith is still pending under a newer version, review is required before Add all.
+  assert.equal(externalApplied, true);
+  await page.getByRole("button", { name: "Refresh library" }).waitFor();
+  const addRemaining = page.getByRole("button", { name: "Add all (1)" });
+  await addRemaining.waitFor();
+  assert.equal(await addRemaining.isDisabled(), true);
+
+  // Refreshing review clears the gate and lets the user add only Carol Smith's remaining file
+  await page.getByRole("button", { name: "Refresh library" }).click();
+  await page.waitForFunction(() => {
+    const buttons = [...document.querySelectorAll("button")];
+    const target = buttons.find((button) => button.textContent?.includes("Add all (1)"));
+    return Boolean(target && !target.disabled);
+  });
+  await addRemaining.click();
+  await page.getByText(/Added 3 files for 2 people/).waitFor();
+
+  assert.equal(
+    registeredPaths.some((path) => path.includes("Alice/")),
+    false,
+    "Externally registered Alice files must not be reassigned after post-import refresh"
   );
   assert.deepEqual(people.map((person) => person.name).sort(), ["Alice External", "Bob", "Carol Smith"]);
   const aliceExternal = people.find((person) => person.name === "Alice External");

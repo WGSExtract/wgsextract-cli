@@ -8,9 +8,11 @@ from __future__ import annotations
 import gzip
 import re
 import zipfile
+import zlib
 from pathlib import Path
 from typing import BinaryIO, Literal
 
+from wgsextract_cli.core.artifact_facts import _gzip_reader
 from wgsextract_cli.core.genome_library import (
     ALIGNMENT_SUFFIXES,
     FASTQ_SUFFIXES,
@@ -149,9 +151,9 @@ def _prefix_from_stream(stream: BinaryIO, name: str) -> str:
             data = stream.read(_SNIFF_BYTES)
             if data[:2] == b"\x1f\x8b":
                 stream.seek(0)
-                with gzip.GzipFile(fileobj=stream, mode="rb") as unzipped:
+                with _gzip_reader(stream, _SNIFF_BYTES) as unzipped:
                     data = unzipped.read(_SNIFF_BYTES)
-    except (OSError, EOFError, zipfile.BadZipFile, gzip.BadGzipFile):
+    except (OSError, EOFError, zipfile.BadZipFile, gzip.BadGzipFile, zlib.error):
         return ""
     if data[:2] in (b"\xff\xfe", b"\xfe\xff"):
         return data.decode("utf-16", "replace")

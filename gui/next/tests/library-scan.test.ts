@@ -11,6 +11,7 @@ import {
   mergeProposalDrafts,
   pendingProposalFiles,
   proposalFileSummary,
+  proposalIdentity,
   reconcileScanResult,
   selectedActionableDrafts,
   type ScanProposalFile,
@@ -271,4 +272,89 @@ test("#2198: reconcileScanResult and mergeProposalDrafts update ownership, in_li
   assert.equal(pendingProposalFiles(fullyRegistered[0]).length, 0);
   assert.equal(fullyRegistered[0].selected, false);
   assert.equal(actionableDrafts(fullyRegistered).length, 0);
+});
+
+test("#2198: mergeProposalDrafts matches by stable file identity when collision-suffixed keys shift on rescan", () => {
+  const initial: ScanResult = {
+    root: "root-1",
+    path: "",
+    folder_name: "intake",
+    file_count: 2,
+    truncated: false,
+    proposals: [
+      {
+        key: "sample",
+        kind: "genome",
+        name: "sample",
+        folder: "intake/A/sample",
+        files: [makeFile({ path: "A/sample/a.bam", name: "a.bam", kind: "BAM" })],
+      },
+      {
+        key: "sample#2",
+        kind: "genome",
+        name: "sample",
+        folder: "intake/B/sample",
+        files: [makeFile({ path: "B/sample/b.bam", name: "b.bam", kind: "BAM" })],
+      },
+    ],
+  };
+
+  const drafts = buildProposalDrafts(initial, existingPeople);
+  // User edits and dismisses the first proposal, and assigns the second proposal to Bob
+  drafts[0].personId = "p-alice";
+  drafts[0].name = "Alice Custom";
+  drafts[0].dismissed = true;
+  drafts[0].selected = false;
+
+  drafts[1].personId = "p-bob";
+  drafts[1].name = "Bob Custom";
+  drafts[1].dismissed = false;
+  drafts[1].selected = true;
+
+  // On rescan, A/sample was deleted so B/sample shifts from key "sample#2" to "sample",
+  // and an unrelated C/sample appears at "sample#2".
+  const rescanned: ScanResult = {
+    root: "root-1",
+    path: "",
+    folder_name: "intake",
+    file_count: 2,
+    truncated: false,
+    proposals: [
+      {
+        key: "sample",
+        kind: "genome",
+        name: "sample",
+        folder: "intake/B/sample",
+        files: [makeFile({ path: "B/sample/b.bam", name: "b.bam", kind: "BAM" })],
+      },
+      {
+        key: "sample#2",
+        kind: "genome",
+        name: "sample",
+        folder: "intake/C/sample",
+        files: [makeFile({ path: "C/sample/c.bam", name: "c.bam", kind: "BAM" })],
+      },
+    ],
+  };
+
+  // Stable identity stays invariant across key shifts
+  assert.equal(proposalIdentity(initial.proposals[1]), proposalIdentity(rescanned.proposals[0]));
+  assert.notEqual(proposalIdentity(initial.proposals[0]), proposalIdentity(rescanned.proposals[0]));
+
+  const merged = mergeProposalDrafts(drafts, rescanned, existingPeople);
+  assert.equal(merged.length, 2);
+
+  // B/sample keeps its own destination, edited name, and active state instead of inheriting A/sample's
+  assert.equal(merged[0].proposal.folder, "intake/B/sample");
+  assert.equal(merged[0].personId, "p-bob");
+  assert.equal(merged[0].name, "Bob Custom");
+  assert.equal(merged[0].dismissed, false);
+  assert.equal(merged[0].selected, true);
+
+  // Brand-new C/sample does not inherit B/sample's state even though it took key "sample#2"
+  assert.equal(merged[1].proposal.folder, "intake/C/sample");
+  assert.equal(merged[1].personId, "");
+  assert.equal(merged[1].name, "sample");
+  assert.equal(merged[1].dismissed, false);
+  assert.equal(merged[1].selected, true);
 });

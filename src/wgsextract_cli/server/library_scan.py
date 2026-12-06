@@ -103,6 +103,19 @@ def _display_folder(
     return PurePath(root_label, *common).as_posix() if common else root_label
 
 
+def _is_reference_dir(
+    candidate_dir: Path, root: Path, reference_roots: tuple[Path, ...]
+) -> bool:
+    if any(candidate_dir.is_relative_to(ref) for ref in reference_roots):
+        return True
+    for ancestor in (candidate_dir, *candidate_dir.parents):
+        if reference_folder(ancestor):
+            return True
+        if ancestor == root:
+            break
+    return False
+
+
 def _safe_stream_facts(
     stream: BinaryIO, name: str, role: Role, is_zip: bool
 ) -> dict[str, object]:
@@ -208,105 +221,113 @@ def scan_folder(
             break
         dir_parts, depth = queue.popleft()
         candidate_dir = root.joinpath(*dir_parts)
-        if dir_parts != start_parts and (
-            reference_folder(candidate_dir)
-            or any(candidate_dir.is_relative_to(ref) for ref in reference_roots)
+        if dir_parts != start_parts and _is_reference_dir(
+            candidate_dir, root, reference_roots
         ):
             continue
         try:
-            with _directory(root, dir_parts) as directory, os.scandir(directory) as ls:
-                subdirs: list[tuple[str, tuple[str, ...]]] = []
-                for item in ls:
-                    visited += 1
-                    if visited > entry_limit:
-                        truncated = True
-                        break
-                    if (
-                        not _valid_part(item.name)
-                        or item.name in BOOKKEEPING
-                        or is_index(Path(item.name))
-                    ):
-                        continue
-                    child_parts = (*dir_parts, item.name)
-                    rel_path = "/".join(child_parts)
-                    if (
-                        len(child_parts) > MAX_PATH_DEPTH
-                        or len(rel_path) > MAX_PATH_LENGTH
-                    ):
-                        truncated = True
-                        continue
-                    try:
-                        info = _entry_info(directory, item.name)
-                        if _linked(info):
-                            continue
-                        if stat.S_ISDIR(info.st_mode):
-                            if item.name in _SKIP_DIRS:
-                                continue
-                            if depth >= depth_limit:
-                                truncated = True
-                                continue
-                            subdirs.append((item.name.casefold(), child_parts))
-                            continue
-                        if not stat.S_ISREG(info.st_mode):
-                            continue
-                        kind = _file_kind(directory, root, child_parts, info)
-                        if kind is None:
-                            continue
-                        if len(found_items) >= file_limit:
+            with _directory(root, dir_parts) as directory:
+                if dir_parts == start_parts and _is_reference_dir(
+                    candidate_dir, root, reference_roots
+                ):
+                    break
+                with os.scandir(directory) as ls:
+                    subdirs: list[tuple[str, tuple[str, ...]]] = []
+                    for item in ls:
+                        visited += 1
+                        if visited > entry_limit:
                             truncated = True
                             break
-                        role = _KIND_TO_ROLE[kind]
-                        is_zip = item.name.lower().endswith(".zip")
-                        candidate_path = root.joinpath(*child_parts)
-                        with _open_file(directory, root, child_parts, info) as stream:
-                            if kind == "RAW" and _header_only_stream(
-                                stream, candidate_path, info.st_size
-                            ):
+                        if (
+                            not _valid_part(item.name)
+                            or item.name in BOOKKEEPING
+                            or is_index(Path(item.name))
+                        ):
+                            continue
+                        child_parts = (*dir_parts, item.name)
+                        rel_path = "/".join(child_parts)
+                        if (
+                            len(child_parts) > MAX_PATH_DEPTH
+                            or len(rel_path) > MAX_PATH_LENGTH
+                        ):
+                            truncated = True
+                            continue
+                        try:
+                            info = _entry_info(directory, item.name)
+                            if _linked(info):
                                 continue
-                            fingerprint = _fingerprint(stream, info)
-                            file_version = _file_version(
-                                root, child_parts, info, fingerprint
+                            if stat.S_ISDIR(info.st_mode):
+                                if item.name in _SKIP_DIRS:
+                                    continue
+                                if depth >= depth_limit:
+                                    truncated = True
+                                    continue
+                                subdirs.append((item.name.casefold(), child_parts))
+                                continue
+                            if not stat.S_ISREG(info.st_mode):
+                                continue
+                            kind = _file_kind(directory, root, child_parts, info)
+                            if kind is None:
+                                continue
+                            if len(found_items) >= file_limit:
+                                truncated = True
+                                break
+                            role = _KIND_TO_ROLE[kind]
+                            is_zip = item.name.lower().endswith(".zip")
+                            candidate_path = root.joinpath(*child_parts)
+                            with _open_file(
+                                directory, root, child_parts, info
+                            ) as stream:
+                                if kind == "RAW" and _header_only_stream(
+                                    stream, candidate_path, info.st_size
+                                ):
+                                    continue
+                                fingerprint = _fingerprint(stream, info)
+                                file_version = _file_version(
+                                    root, child_parts, info, fingerprint
+                                )
+                                actual_path = candidate_path
+                                if sys.platform == "win32":
+                                    actual_path = actual_path.resolve(strict=True)
+                                    if not browse_guard.allows(
+                                        actual_path
+                                    ) or not _same_file(info, actual_path.lstat()):
+                                        continue
+                                elif sys.platform == "darwin":
+                                    actual_path = _apple_path(stream.fileno())
+                                    if not browse_scope.allows(
+                                        actual_path
+                                    ) or not _same_file(info, actual_path.lstat()):
+                                        continue
+                                facts = _safe_stream_facts(
+                                    stream, item.name, role, is_zip
+                                )
+                            origin: Origin = (
+                                "generated" if generated_origin(actual_path) else "lab"
                             )
-                            actual_path = candidate_path
-                            if sys.platform == "win32":
-                                actual_path = actual_path.resolve(strict=True)
-                                if not browse_guard.allows(
-                                    actual_path
-                                ) or not _same_file(info, actual_path.lstat()):
-                                    continue
-                            elif sys.platform == "darwin":
-                                actual_path = _apple_path(stream.fileno())
-                                if not browse_scope.allows(
-                                    actual_path
-                                ) or not _same_file(info, actual_path.lstat()):
-                                    continue
-                            facts = _safe_stream_facts(stream, item.name, role, is_zip)
-                        origin: Origin = (
-                            "generated" if generated_origin(actual_path) else "lab"
-                        )
-                        found = Found(
-                            path=actual_path,
-                            role=role,
-                            origin=origin,
-                            archive=is_zip,
-                            ids=id_tokens(item.name),
-                            facts=facts,
-                            size=info.st_size,
-                        )
-                        found_items.append(found)
-                        meta_by_id[id(found)] = _ScannedMeta(
-                            root_id=root_id,
-                            rel_path=rel_path,
-                            rel_dir=dir_parts,
-                            kind=kind,
-                            file_version=file_version,
-                            file_id=_id(actual_path),
-                        )
-                    except (OSError, ValueError, RequestError):
-                        continue
-                subdirs.sort(key=lambda pair: pair[0])
-                for _, child_parts in subdirs:
-                    queue.append((child_parts, depth + 1))
+                            found = Found(
+                                path=actual_path,
+                                role=role,
+                                origin=origin,
+                                archive=is_zip,
+                                ids=id_tokens(item.name),
+                                facts=facts,
+                                size=info.st_size,
+                            )
+                            found_items.append(found)
+                            meta_by_id[id(found)] = _ScannedMeta(
+                                root_id=root_id,
+                                rel_path=rel_path,
+                                rel_dir=dir_parts,
+                                kind=kind,
+                                file_version=file_version,
+                                file_id=_id(actual_path),
+                            )
+                        except (OSError, ValueError, RequestError):
+                            continue
+                    subdirs.sort(key=lambda pair: pair[0])
+                    for _, child_parts in subdirs:
+                        queue.append((child_parts, depth + 1))
         except RequestError:
             if dir_parts == start_parts:
                 raise
