@@ -2,8 +2,9 @@
   import { inlineType, systemOpenable } from "../../../../app/shared/artifact-type.ts";
   import ArtifactActions from "../../components/ArtifactActions.svelte";
   import { desktopLocation } from "../../desktop-location.ts";
-  import { ChartNoAxesColumn, User } from "@lucide/svelte";
   import Status from "../../components/Status.svelte";
+  import WgseIcon from "../../icons/WgseIcon.svelte";
+  import { fileTagIcon } from "../../icons/wgse-icons.ts";
   import { formatPercent } from "../../coverage/model.ts";
   import { active, type Job } from "../../jobs/api.ts";
   import { bytes, percent } from "../../jobs/format.ts";
@@ -67,6 +68,7 @@
   } = $props();
 
   const file = $derived(group.files[0]);
+  const kindIcon = $derived(fileTagIcon(file.tag));
   const related = $derived(copy ? [...group.files, copy] : group.files);
   const onlineOnlyMessage = $derived(onlineOnlyReason(related));
   const onlineOnly = $derived(onlineOnlyMessage !== undefined);
@@ -147,6 +149,7 @@
 <div class="file-row">
   <div class="file-identity">
     <div class="file-title">
+      {#if kindIcon}<WgseIcon name={kindIcon} size={16} class="file-kind-icon" aria-hidden="true" />{/if}
       <span class="tag">
         {#if file.tag === "CRAM"}<TermLink term="cram" />{:else}{file.tag === "RAW"
             ? "KIT"
@@ -215,7 +218,7 @@
           aria-controls="person-coverage"
           onclick={() => showCoverage?.(file.id)}
         >
-          <ChartNoAxesColumn size={15} aria-hidden="true" />{message("next.coverage.sourceUnmeasured")}
+          <WgseIcon name="coverage" size={16} aria-hidden="true" />{message("next.coverage.sourceUnmeasured")}
         </button>
       {/if}
       {#if openViewer && file.status !== "being_made" && viewerFormat(file.name)}
@@ -231,7 +234,7 @@
       {/if}
       {#if assigned && unlist}
         <a class="ui-button" data-size="small" href={assignHref(assigned.id)}>
-          <User size={15} aria-hidden="true" />{text.choosePerson}
+          <WgseIcon name="person-genome" size={16} aria-hidden="true" />{text.choosePerson}
         </a>
       {/if}
       {#if unlist}
@@ -264,7 +267,11 @@
     min-inline-size: 0;
   }
   .file-title {
-    align-items: baseline;
+    align-items: center;
+  }
+  .file-title :global(.file-kind-icon) {
+    flex: none;
+    color: var(--c-text-2);
   }
   .file-title .tag {
     flex: none;
